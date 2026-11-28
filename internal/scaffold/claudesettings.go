@@ -24,6 +24,13 @@ func AllowOrchTools(root string) ([]string, error) {
 	return addAllowRules(filepath.Join(root, ".claude", "settings.json"), doctor.MissingOrchRules(root))
 }
 
+// AllowClaudeRules adds rules the caller found missing to the project's
+// .claude/settings.json the same way, such as doctor.MissingToolchainRules
+// (#618).
+func AllowClaudeRules(root string, rules []string) ([]string, error) {
+	return addAllowRules(filepath.Join(root, ".claude", "settings.json"), rules)
+}
+
 // AllowAgyTools adds the rules that are missing to agy's settings file at
 // path, the same way (#383).
 func AllowAgyTools(path string, rules []string) ([]string, error) {

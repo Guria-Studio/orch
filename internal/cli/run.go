@@ -186,6 +186,7 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	noteEstimate(ctx, os.Stderr, p, run.Queue, opts)
 	used := usedBackends(run.Tasks, run.Router, paths.TasksJSON())
 	warnMissingPermissions(os.Stderr, paths.Root, used)
+	warnMissingToolchain(os.Stderr, paths.Root, cfg, used)
 	if !opts.isolated {
 		noteOutdatedCLIs(ctx, os.Stderr, used, cliLatest(cfg))
 	}

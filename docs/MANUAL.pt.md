@@ -180,6 +180,14 @@ pasta que não foi marcada como confiável, e cada tarefa roda num worktree novo
 então o orch define `GEMINI_CLI_TRUST_WORKSPACE=true` em cada dispatch do
 gemini; defina como `false` no seu ambiente para manter esse controle.
 
+As regras do orch não bastam para um agente do claude verificar o seu
+trabalho: quando o Done-when dele é que os testes passem, ele precisa rodar
+`pnpm`, `uv` ou `docker compose`, e o claude recusa. `orch doctor`
+(`claude.toolchain`) e `orch run` citam a regra `Bash(<programa>:*)` que falta
+para cada programa que os checks do projeto rodam (`verify.commands`, ou o que
+o verify detecta quando não há), e `orch claude-permissions` as adiciona depois
+de perguntar. `init` e `start` nunca as escrevem sozinhos.
+
 Um projeto novo vem com `report_findings.enabled: true`: o wizard e o
 `orch start` perguntam uma vez, com sim por padrão. Os agentes que encontram
 um bug no próprio orch **enfileiram** um relatório; nada é publicado por
@@ -1021,7 +1029,7 @@ as flags.
 | `orch config show` / `set` / `unset` | A config efetiva e de onde vem cada valor; edita chaves mantendo os comentários do arquivo ([§10](#10-inspecionar-a-config)). |
 | `orch findings` | A fila de relatórios de bugs que os agentes escreveram sobre o próprio orch; leia cada um e envie ou descarte. |
 | `orch upgrade` | Instala a última versão sobre este binário, verificada por checksum ([§14](#14-atualizar-o-orch)). |
-| `orch claude-permissions` / `agy-permissions` | Adiciona as regras de que essas CLIs precisam para que os seus agentes possam reportar uma tarefa como concluída. |
+| `orch claude-permissions` / `agy-permissions` | Adiciona as regras de que essas CLIs precisam para que os seus agentes possam reportar uma tarefa como concluída; a do claude, também as dos programas que os checks do projeto rodam. |
 
 ---
 

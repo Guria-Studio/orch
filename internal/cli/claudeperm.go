@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -20,14 +21,15 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 	var dryRun, yes bool
 	cmd := &cobra.Command{
 		Use:   "claude-permissions",
-		Short: "Allow claude agents orch's own tools in .claude/settings.json",
-		Long: "Show the claude permission rules orch's agents need — orch's MCP tools and\n" +
-			"scripts/task-finish.sh / task-block.sh — that the project's settings do not\n" +
-			"allow yet, then add them to .claude/settings.json after asking. It only adds:\n" +
-			"no rule you wrote is removed or reordered.",
+		Short: "Allow claude agents orch's tools and the project's toolchain in .claude/settings.json",
+		Long: "Show the claude permission rules orch's agents need — orch's MCP tools,\n" +
+			"scripts/task-finish.sh / task-block.sh, and the programs the project's checks\n" +
+			"run (verify.commands, or the checks orch detects: pnpm, uv, docker, ...) — that\n" +
+			"the project's settings do not allow yet, then add them to .claude/settings.json\n" +
+			"after asking. It only adds: no rule you wrote is removed or reordered.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			paths, _, err := loadProjectConfig(flags)
+			paths, cfg, err := loadProjectConfig(flags)
 			if err != nil {
 				return err
 			}
@@ -36,7 +38,7 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 			if yes {
 				ask = nil
 			}
-			return offerClaudePermissions(ask, cmd.OutOrStdout(), paths.Root, dryRun)
+			return offerClaudePermissions(ask, cmd.OutOrStdout(), paths.Root, doctor.MissingToolchainRules(paths.Root, cfg), dryRun)
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show the rules that would be added; write nothing")
@@ -44,18 +46,25 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 	return cmd
 }
 
-// offerClaudePermissions shows the missing rules and, unless dryRun, adds
+// offerClaudePermissions shows the missing rules — orch's, then toolchain,
+// the project's programs the caller found missing — and, unless dryRun, adds
 // them once ask says yes (nil ask: without asking). `orch init`'s wizard
-// asks the same question through it.
-func offerClaudePermissions(ask func(question string) (bool, error), out io.Writer, root string, dryRun bool) error {
+// asks the same question through it, for orch's rules only.
+func offerClaudePermissions(ask func(question string) (bool, error), out io.Writer, root string, toolchain []string, dryRun bool) error {
 	say := func(format string, a ...any) { _, _ = fmt.Fprintf(out, format+"\n", a...) }
-	missing := doctor.MissingOrchRules(root)
-	if len(missing) == 0 {
-		say("claude settings already allow orch's tools.")
+	orch := doctor.MissingOrchRules(root)
+	if len(orch) == 0 && len(toolchain) == 0 {
+		say("claude settings already allow orch's tools and the programs the project's checks run.")
 		return nil
 	}
 	path := filepath.Join(root, ".claude", "settings.json")
-	say("Claude agents are refused orch's own tools until the project allows them.")
+	if len(orch) > 0 {
+		say("Claude agents are refused orch's own tools until the project allows them.")
+	}
+	if len(toolchain) > 0 {
+		say("Claude agents are refused the programs the project's checks run, so they cannot check their work, until the project allows them.")
+	}
+	missing := slices.Concat(orch, toolchain)
 	say("These rules would be added to permissions.allow in %s:", path)
 	for _, rule := range missing {
 		say("  %s", rule)
@@ -73,7 +82,7 @@ func offerClaudePermissions(ask func(question string) (bool, error), out io.Writ
 			return nil
 		}
 	}
-	added, err := scaffold.AllowOrchTools(root)
+	added, err := scaffold.AllowClaudeRules(root, missing)
 	if err != nil {
 		return err
 	}

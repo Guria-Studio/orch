@@ -90,7 +90,7 @@ func sectionOf(name string) string {
 		return "backends"
 	case strings.HasPrefix(name, "tasks."):
 		return "tasks"
-	case strings.HasSuffix(name, ".permissions"), name == "claude.done_channel":
+	case strings.HasSuffix(name, ".permissions"), name == "claude.done_channel", name == "claude.toolchain":
 		return "permissions"
 	}
 	return "environment"

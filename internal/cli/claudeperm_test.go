@@ -101,3 +101,30 @@ func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
 }
+
+// #618: the programs the project's checks run are offered with orch's own
+// rules, and written on the same yes.
+func TestClaudePermissionsOffersTheToolchain(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	dir := filepath.Join(t.TempDir(), "proj")
+	if out, err := runOrch(t, "", "init", dir, "--no-permissions"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/x\n\ngo 1.22\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "x_test.go"), []byte("package x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := []string{"claude-permissions", "--project-root", dir}
+	out, err := runOrch(t, "", append(cmd, "--dry-run")...)
+	if err != nil || !strings.Contains(out, "Bash(go:*)") || !strings.Contains(out, "mcp__orch") {
+		t.Fatalf("--dry-run: err=%v\n%s", err, out)
+	}
+	if out, err = runOrch(t, "", append(cmd, "--yes")...); err != nil {
+		t.Fatalf("--yes: %v\n%s", err, out)
+	}
+	if out, _ = runOrch(t, "", cmd...); !strings.Contains(out, "already allow") {
+		t.Errorf("second run:\n%s", out)
+	}
+}
