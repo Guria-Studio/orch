@@ -193,8 +193,10 @@ holding a known token format (the pre-PR guard's list) is refused; for a
 secret, the agent uses `orch_block` naming the variable or file to set. The
 question stays in the operator's views: a client session (stakeholder profile,
 `both` under `/stakeholder/`, the portal) gets neither the `question` field nor
-its comment, the client page shows its generic blocked sentence, and a run's
-summary names `orch task answer` without the question's text.
+its comment, nor — once answered — the answer, an operator note of `kind`
+`operator_answer` that quotes it (the next attempt's prompt renders it under
+**Operator notes**); the client page shows its generic blocked sentence, and a
+run's summary names `orch task answer` without the question's text.
 
 ### `orch_budget`
 

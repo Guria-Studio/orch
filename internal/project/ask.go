@@ -109,7 +109,7 @@ func (s Steer) Answer(ctx context.Context, taskID, answer string) (StopResult, e
 			return nil, ErrNoOpenQuestion
 		}
 		return []state.Note{
-			{Author: OperatorAuthor, Kind: state.NoteKindOperator, Body: "You asked: " + q.Text + " — the operator answered: " + answer},
+			{Author: OperatorAuthor, Kind: state.NoteKindAnswer, Body: "You asked: " + q.Text + " — the operator answered: " + answer},
 			{Author: OperatorAuthor, Body: "answered by the operator"},
 		}, nil
 	})
@@ -120,15 +120,15 @@ func (s Steer) Answer(ctx context.Context, taskID, answer string) (StopResult, e
 		Message: fmt.Sprintf("%s %s -> %s", taskID, model.StatusBlocked, model.StatusTodo)}, nil
 }
 
-// WithoutQuestions is a task's comments without its agents' questions: what a
-// client's view of the task gets.
+// WithoutQuestions is a task's comments without its agents' questions and the
+// operator's answers, which quote them: what a client's view of the task gets.
 func WithoutQuestions(comments []json.RawMessage) []json.RawMessage {
 	kept := make([]json.RawMessage, 0, len(comments))
 	for _, c := range comments {
 		var k struct {
 			Kind string `json:"kind"`
 		}
-		if json.Unmarshal(c, &k) == nil && k.Kind == state.NoteKindQuestion {
+		if json.Unmarshal(c, &k) == nil && (k.Kind == state.NoteKindQuestion || k.Kind == state.NoteKindAnswer) {
 			continue
 		}
 		kept = append(kept, c)

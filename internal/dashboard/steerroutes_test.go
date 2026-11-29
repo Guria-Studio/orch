@@ -205,3 +205,61 @@ func TestQuestionStaysWithTheOperator(t *testing.T) {
 		}
 	}
 }
+
+// Answered, the exchange is still the operator's: a client session — the
+// stakeholder profile, or the portal behind the tunnel — gets neither the
+// question nor the answer that quotes it; the operator keeps both.
+func TestAnsweredQuestionStaysWithTheOperator(t *testing.T) {
+	ctx := context.Background()
+	s, backend := newSteerServer(t, ProfileStakeholder, "test-token-stakeholder")
+	s.cfg.StakeholderRoutes = append(s.cfg.StakeholderRoutes, "api_tasks", "api_task_detail")
+	if err := project.Ask(ctx, backend, "T-1", "Which port?", []string{"8000"}, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.steer.Answer(ctx, "T-1", "8080 please"); err != nil {
+		t.Fatal(err)
+	}
+	private := func(t *testing.T, where, body string) {
+		t.Helper()
+		if strings.Contains(body, "Which port?") || strings.Contains(body, "8080 please") {
+			t.Errorf("%s gave a client the exchange: %s", where, body)
+		}
+	}
+	for _, path := range []string{"/api/task/T-1", "/api/tasks"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = "127.0.0.1:7420"
+		req.Header.Set("Authorization", "Bearer test-token-stakeholder")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("stakeholder %s = %d: %s", path, rec.Code, rec.Body)
+		}
+		private(t, "stakeholder "+path, rec.Body.String())
+	}
+
+	op, _ := newSteerServer(t, ProfileOperator, "")
+	op.state, op.steer = s.state, s.steer
+	portal := func(r *http.Request) *http.Request {
+		return r.WithContext(context.WithValue(r.Context(), portalViewKey{}, true))
+	}
+	detail := httptest.NewRequest(http.MethodGet, "/api/task/T-1", nil)
+	detail.SetPathValue("task_id", "T-1")
+	for name, h := range map[string]func(http.ResponseWriter, *http.Request){
+		"detail": func(w http.ResponseWriter, r *http.Request) { op.handleTaskDetail(w, r) },
+		"list":   func(w http.ResponseWriter, r *http.Request) { op.handleTasks(w, r) },
+	} {
+		req := detail
+		if name == "list" {
+			req = httptest.NewRequest(http.MethodGet, "/api/tasks", nil)
+		}
+		rec := httptest.NewRecorder()
+		h(rec, portal(req))
+		private(t, "portal "+name, rec.Body.String())
+
+		rec = httptest.NewRecorder()
+		h(rec, req)
+		if body := rec.Body.String(); !strings.Contains(body, "8080 please") {
+			t.Errorf("the operator's %s lost the answer: %s", name, body)
+		}
+	}
+}

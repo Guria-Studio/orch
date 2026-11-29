@@ -587,7 +587,8 @@ func learnLine(on bool) string {
 }
 
 // OperatorNotes picks the operator's notes out of a task's own comment
-// trail, oldest first: the entries whose kind is state.NoteKindOperator.
+// trail, oldest first: the entries whose kind is state.NoteKindOperator or
+// state.NoteKindAnswer.
 func OperatorNotes(comments []json.RawMessage) []string {
 	var out []string
 	for _, raw := range comments {
@@ -595,7 +596,7 @@ func OperatorNotes(comments []json.RawMessage) []string {
 			Kind string `json:"kind"`
 			Body string `json:"body"`
 		}
-		if json.Unmarshal(raw, &c) == nil && c.Kind == state.NoteKindOperator && strings.TrimSpace(c.Body) != "" {
+		if json.Unmarshal(raw, &c) == nil && isOperatorKind(c.Kind) && strings.TrimSpace(c.Body) != "" {
 			out = append(out, c.Body)
 		}
 	}
@@ -680,7 +681,13 @@ func isOperatorNote(raw json.RawMessage) bool {
 	var c struct {
 		Kind string `json:"kind"`
 	}
-	return json.Unmarshal(raw, &c) == nil && c.Kind == state.NoteKindOperator
+	return json.Unmarshal(raw, &c) == nil && isOperatorKind(c.Kind)
+}
+
+// isOperatorKind: a note the operator wrote for the task's agent, or their
+// answer to its question (orch_ask).
+func isOperatorKind(kind string) bool {
+	return kind == state.NoteKindOperator || kind == state.NoteKindAnswer
 }
 
 // commentFields pulls the author and the body out of one entry.

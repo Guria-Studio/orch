@@ -90,6 +90,11 @@ const NoteKindOperator = "operator_note"
 // answers it.
 const NoteKindQuestion = "agent_question"
 
+// NoteKindAnswer is the `kind` of the operator's answer to one: an operator
+// note the next attempt's prompt renders like NoteKindOperator, kept out of
+// a client's view with the question it quotes.
+const NoteKindAnswer = "operator_answer"
+
 // Dispatch is one in-flight subprocess.
 type Dispatch struct {
 	RunID      string
