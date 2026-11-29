@@ -49,8 +49,16 @@ func TestCheckReviewer(t *testing.T) {
 		"the configured reviewer is not installed": {
 			cfg: reviewCfg("codex"), writers: []string{"claude"},
 			onPath: installed("claude", "gemini"), status: StatusWarn,
-			detail: []string{"verify.reviewer is codex", "not installed"},
+			detail: []string{"verify.reviewer is codex", "not installed", "claude's tasks fail"},
 			fix:    "gemini",
+		},
+		// #628 review: the configured reviewer's own tasks fall back to
+		// another installed provider, so only the others' reviews fail.
+		"the configured reviewer is not installed but also writes": {
+			cfg: reviewCfg("codex"), writers: []string{"codex", "claude"},
+			onPath: installed("claude"), status: StatusWarn,
+			detail: []string{"reviews of claude's tasks fail", "codex's tasks by claude"},
+			fix:    "Install codex",
 		},
 		"nobody but the writer is installed": {
 			cfg: reviewCfg(""), writers: []string{"claude"},

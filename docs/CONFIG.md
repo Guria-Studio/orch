@@ -877,8 +877,9 @@ a note and verifies nothing.
    the PR body says the change was not reviewed and why, and `orch metrics`
    counts the attempt as unavailable, not as a pass. `orch doctor`
    (`verify.reviewer`) and `orch run`, before the first dispatch, warn when it
-   would be: a `reviewer` that is not installed (verify still asks it, and the
-   review fails twice), or a provider whose tasks only it could review (#624).
+   would be: a `reviewer` that is not installed (verify still asks it for the
+   tasks it did not write, and the review fails twice), or a provider whose
+   tasks only it could review (#624).
    The review's spend is recorded like
    a task attempt's, under `<task>-verify-<attempt>` (#470), so it counts
    against the reviewer's budget window and shows in `orch report usage` and

@@ -848,8 +848,9 @@ Available Commands:
 $ orch mcp --help
 Serve orch's state to an MCP-capable agent over stdio.
 
-Seven tools: orch_list_tasks, orch_get_task, orch_set_status,
-orch_block, orch_budget, orch_events, orch_context.
+Its tools read the project's tasks, run, budget, events and lessons;
+report a task done or blocked, or ask the operator; and steer a task
+on the operator's behalf. docs/MCP.md lists each one.
 
 Speaks JSON-RPC on stdin/stdout; run it from an MCP client, not
 from a terminal. See docs/MCP.md.

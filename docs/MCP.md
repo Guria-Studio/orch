@@ -226,8 +226,11 @@ task counts per status (every status is a key, zeroes included).
 
 With a task, it also returns what that task's dispatch prompt carries —
 `description`, `files`, `spec_ref_path` (already joined to `spec_root`), its
-finished `dependencies` **with the last thing each one reported**, and
-`pending_dependencies`, the ids that are not done yet.
+finished `dependencies` **with the last thing each one reported**,
+`pending_dependencies`, the ids that are not done yet, and `operator_notes`:
+the operator's notes for the task and their answers to its questions, oldest
+first, as the prompt renders them under **Operator notes** (every one, not the
+prompt's newest five).
 
 `last_comment` is chosen exactly as the prompt chooses it
 (`prompt.AgentComment` — one implementation, two callers), so a tool call and a

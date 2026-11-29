@@ -165,6 +165,10 @@ type taskContextOut struct {
 	// the reason a task is not ready, named rather than implied.
 	PendingDependencies []string `json:"pending_dependencies"`
 	LegalTransitions    []string `json:"legal_transitions"`
+	// OperatorNotes are the notes the operator left for this task's agent,
+	// and their answers to its questions, oldest first — what the prompt
+	// renders under "Operator notes" (prompt.OperatorNotes), untruncated.
+	OperatorNotes []string `json:"operator_notes"`
 }
 
 type contextOut struct {
@@ -243,6 +247,7 @@ func (s *server) taskContext(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 		Dependencies:        []depContext{},
 		PendingDependencies: []string{},
 		LegalTransitions:    transitionNames(t.Status),
+		OperatorNotes:       nonNil(prompt.OperatorNotes(t.Comments)),
 	}
 	if t.SpecRef != "" {
 		tc.SpecRefPath = specRoot + "/" + t.SpecRef

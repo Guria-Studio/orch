@@ -45,6 +45,13 @@ function asComment(raw: unknown): TaskComment | null {
   }
 }
 
+/** Why a blocked task is blocked: its latest comment, which the block wrote. */
+function blockReason(task: Task): string | undefined {
+  if (statusKey(task.status) !== "blocked") return undefined
+  const comments = task.comments.map(asComment).filter((c): c is TaskComment => c !== null)
+  return comments[comments.length - 1]?.body
+}
+
 type ActivityTab = "all" | "comments" | "agent"
 
 const ACTIVITY_TABS: { id: ActivityTab; label: MessageKey }[] = [
@@ -729,14 +736,23 @@ export function TaskPage() {
                     </p>
                   ) : null}
 
-                  {data.reason ? (
+                  {blockReason(data) ? (
                     <div role="note" className="flex gap-2.5 rounded-lg border border-status-blocked/30 bg-status-blocked/10 px-3 py-2.5">
                       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-status-blocked" aria-hidden />
                       <div className="space-y-0.5">
                         <p className="font-medium text-status-blocked">{t(statusMeta(data.status).label)}</p>
-                        <p className="whitespace-pre-wrap">{data.reason}</p>
+                        <p className="whitespace-pre-wrap">{blockReason(data)}</p>
                       </div>
                     </div>
+                  ) : null}
+
+                  {data.reason ? (
+                    <section aria-labelledby="task-reason" className="space-y-1">
+                      <h2 id="task-reason" className="text-xs font-medium text-muted-foreground">
+                        {t("task.reason")}
+                      </h2>
+                      <p className="whitespace-pre-wrap text-sm text-muted-foreground">{data.reason}</p>
+                    </section>
                   ) : null}
 
                   {data.files.length > 0 ? (

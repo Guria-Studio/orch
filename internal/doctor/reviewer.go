@@ -27,33 +27,45 @@ func CheckReviewer(cfg config.Config, writers []string, onPath func(string) bool
 		}
 	}
 	configured := cfg.Verify.Reviewer
-	if configured != "" && !onPath(configured) {
-		fix := "Install " + configured + ", or leave verify.reviewer empty and orch picks an installed provider that did not write the task"
-		if len(installed) > 0 {
-			fix += " (installed: " + strings.Join(installed, ", ") + ")"
-		}
-		return Check{
-			Name: name, Status: StatusWarn,
-			Detail:      "verify.reviewer is " + configured + ", which is not installed: every review fails and the work merges unreviewed",
-			Remediation: fix + ".",
+	configuredMissing := configured != "" && !onPath(configured)
+	// Per writer, as verify picks: the configured reviewer unless it wrote
+	// the task — then another installed one (#539) — so a missing configured
+	// reviewer fails only the reviews it is asked for (#628 review).
+	var covered, failing, uncovered []string
+	for _, w := range writers {
+		switch r := reviewerFor(configured, w, installed); {
+		case r == "":
+			uncovered = append(uncovered, w+"'s tasks")
+		case r == configured && configuredMissing:
+			failing = append(failing, w+"'s tasks")
+		default:
+			covered = append(covered, w+"'s tasks by "+r)
 		}
 	}
-	var covered, uncovered []string
-	for _, w := range writers {
-		if r := reviewerFor(configured, w, installed); r != "" {
-			covered = append(covered, w+"'s tasks by "+r)
-		} else {
-			uncovered = append(uncovered, w+"'s tasks")
+	if configuredMissing && len(writers) == 0 {
+		failing = []string{"the tasks it is asked for"}
+	}
+	var detail, fix []string
+	if len(failing) > 0 {
+		detail = append(detail, "verify.reviewer is "+configured+", which is not installed: reviews of "+
+			strings.Join(failing, ", ")+" fail and their work merges unreviewed")
+		f := "Install " + configured + ", or leave verify.reviewer empty and orch picks an installed provider that did not write the task"
+		if len(installed) > 0 {
+			f += " (installed: " + strings.Join(installed, ", ") + ")"
 		}
+		fix = append(fix, f+".")
 	}
 	if len(uncovered) > 0 {
-		return Check{
-			Name: name, Status: StatusWarn,
-			Detail: "no installed provider but the one that wrote them can review " + strings.Join(uncovered, ", ") +
-				": they merge unreviewed",
-			Remediation: "Install one of " + strings.Join(missing, ", ") +
-				" (a task is reviewed by a provider that did not write it), or set verify.review: false to say the work goes unreviewed.",
+		detail = append(detail, "no installed provider but the one that wrote them can review "+
+			strings.Join(uncovered, ", ")+": they merge unreviewed")
+		fix = append(fix, "Install one of "+strings.Join(missing, ", ")+
+			" (a task is reviewed by a provider that did not write it), or set verify.review: false to say the work goes unreviewed.")
+	}
+	if len(detail) > 0 {
+		if len(covered) > 0 {
+			detail = append(detail, "the others have a reviewer: "+strings.Join(covered, ", "))
 		}
+		return Check{Name: name, Status: StatusWarn, Detail: strings.Join(detail, "; "), Remediation: strings.Join(fix, " ")}
 	}
 	if len(covered) == 0 {
 		return Check{Name: name, Status: StatusSkip, Detail: "no task routes to a provider yet"}

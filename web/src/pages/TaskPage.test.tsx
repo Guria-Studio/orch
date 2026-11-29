@@ -109,6 +109,34 @@ describe("TaskPage", () => {
     expect(within(props).getByText(/^Running for /)).toBeInTheDocument()
   })
 
+  // tasks.json's reason is why the task got its model, not why it is
+  // blocked: it reads as a plain section; the blocked alert is the block's
+  // own reason, the task's latest comment, and only while it is blocked.
+  it("tells the routing reason apart from the block's reason", async () => {
+    const withTask = (t: Partial<Task>) =>
+      get.mockImplementation((url: string) =>
+        Promise.resolve({ data: url === "/api/events" ? { count: 0, events: [] } : url.includes("/activity") ? { offset: 0, exists: false, steps: [] } : { ...task, ...t } }),
+      )
+    withTask({ status: "todo", reason: "one route and one test, small" })
+    const { unmount } = renderAt([taskPath("F6.1.T1")])
+    expect(await screen.findByText("one route and one test, small")).toBeInTheDocument()
+    expect(screen.queryByRole("note")).not.toBeInTheDocument()
+    unmount()
+
+    withTask({
+      status: "blocked",
+      reason: "one route and one test, small",
+      comments: [
+        { author: "orch", body: "in-progress", at: "2026-10-12T21:30:00Z" },
+        { author: "claude", body: "needs a Stripe test key in .env", at: "2026-10-12T21:40:00Z" },
+      ],
+    })
+    renderAt([taskPath("F6.1.T1")])
+    const note = await screen.findByRole("note")
+    expect(note).toHaveTextContent("needs a Stripe test key in .env")
+    expect(note).not.toHaveTextContent("one route and one test")
+  })
+
   it("opens a task straight from its address, dots in the id and all", async () => {
     renderAt([taskPath("F6.1.T1")])
     expect(await screen.findByRole("heading", { name: "Refill the slot once" })).toBeInTheDocument()
