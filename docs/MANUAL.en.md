@@ -176,9 +176,11 @@ each gemini dispatch; set it to `false` in your environment to keep the gate.
 orch's rules are not enough for a claude agent to check its work: when its
 Done-when is that the tests pass, it has to run `pnpm`, `uv` or
 `docker compose`, and claude refuses them. `orch doctor` (`claude.toolchain`)
-and `orch run` name the missing `Bash(<program>:*)` rule for each program the
-project's checks run (`verify.commands`, or what verify detects when there are
-none), and `orch claude-permissions` adds them after asking. `init` and `start`
+and `orch run` match each command the project's checks run (`verify.commands`,
+or what verify detects when there are none), with its arguments, against the
+allow and deny rules; they name each missing `Bash(<program>:*)` rule and each
+command a deny rule refuses. `orch claude-permissions` adds the missing ones
+after asking; a deny rule is yours to remove. `init` and `start`
 never write them on their own.
 
 A new project has `report_findings.enabled: true`: the wizard and `orch start`

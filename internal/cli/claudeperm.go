@@ -38,7 +38,11 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 			if yes {
 				ask = nil
 			}
-			return offerClaudePermissions(ask, cmd.OutOrStdout(), paths.Root, doctor.MissingToolchainRules(paths.Root, cfg), dryRun)
+			gaps := doctor.ToolchainGaps(paths.Root, cfg)
+			if len(gaps.Denied) > 0 {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Denied by a deny rule, which an allow rule does not undo: %s.\n", strings.Join(gaps.Denied, ", "))
+			}
+			return offerClaudePermissions(ask, cmd.OutOrStdout(), paths.Root, gaps.Missing, dryRun)
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show the rules that would be added; write nothing")
@@ -54,7 +58,7 @@ func offerClaudePermissions(ask func(question string) (bool, error), out io.Writ
 	say := func(format string, a ...any) { _, _ = fmt.Fprintf(out, format+"\n", a...) }
 	orch := doctor.MissingOrchRules(root)
 	if len(orch) == 0 && len(toolchain) == 0 {
-		say("claude settings already allow orch's tools and the programs the project's checks run.")
+		say("claude settings already allow orch's tools; no allow rule is missing for the project's checks.")
 		return nil
 	}
 	path := filepath.Join(root, ".claude", "settings.json")

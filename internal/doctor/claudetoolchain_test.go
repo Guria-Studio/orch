@@ -48,6 +48,20 @@ func TestToolchainPrograms(t *testing.T) {
 			}},
 			want: []string{"./scripts/check.sh", "docker", "npx"},
 		},
+		"separators inside quotes or $(...) do not split": {
+			cfg: config.Config{Verify: config.Verify{Commands: []string{
+				`sh -c 'pnpm i; pnpm build'`,
+				`python3 -c "import x; x.run() | y" && echo "$(date; uname)"`,
+			}}},
+			want: []string{"sh", "python3"},
+		},
+		"an absolute path is a program": {
+			cfg:  config.Config{Verify: config.Verify{Commands: []string{"/usr/local/bin/pnpm build"}}},
+			want: []string{"/usr/local/bin/pnpm"},
+		},
+		"a program the shell expands is not one": {
+			cfg: config.Config{Verify: config.Verify{Commands: []string{"$TOOL test", `"pnpm" build`}}},
+		},
 		"worktree_setup is orch's to run, not the agent's": {
 			cfg: config.Config{Dispatch: config.Dispatch{WorktreeSetup: "make deps"}},
 		},
@@ -72,25 +86,80 @@ func TestToolchainProgramsFallsBackToTheDetectedChecks(t *testing.T) {
 	}
 }
 
-func TestMissingToolchainRules(t *testing.T) {
-	cfg := config.Config{Verify: config.Verify{Commands: []string{"pnpm test", "docker compose up -d", "uv run pytest"}}}
+func TestToolchainGaps(t *testing.T) {
+	three := []string{"pnpm test", "docker compose up -d", "uv run pytest"}
 	tests := map[string]struct {
-		project, user string
-		want          []string
+		commands       []string
+		project, user  string
+		missing        []string
+		denied, unread int
 	}{
 		"nothing allowed": {
-			want: []string{"Bash(pnpm:*)", "Bash(docker:*)", "Bash(uv:*)"},
+			commands: three,
+			missing:  []string{"Bash(pnpm:*)", "Bash(docker:*)", "Bash(uv:*)"},
 		},
-		"exact, narrower and space-form rules all count": {
-			project: `{"permissions":{"allow":["Bash(pnpm:*)","Bash(docker compose:*)"]}}`,
-			user:    `{"permissions":{"allow":["Bash(uv *)"]}}`,
+		"prefix, subcommand and space-form rules allow what they name": {
+			commands: three,
+			project:  `{"permissions":{"allow":["Bash(pnpm:*)","Bash(docker compose:*)"]}}`,
+			user:     `{"permissions":{"allow":["Bash(uv *)"]}}`,
 		},
 		"a rule for a longer name is not a rule for this one": {
-			project: `{"permissions":{"allow":["Bash(pnpmx:*)","Bash(docker:*)","Bash(uvx:*)"]}}`,
-			want:    []string{"Bash(pnpm:*)", "Bash(uv:*)"},
+			commands: three,
+			project:  `{"permissions":{"allow":["Bash(pnpmx:*)","Bash(docker:*)","Bash(uvx:*)"]}}`,
+			missing:  []string{"Bash(pnpm:*)", "Bash(uv:*)"},
 		},
 		"all of Bash": {
-			project: `{"permissions":{"allow":["Bash"]}}`,
+			commands: three,
+			project:  `{"permissions":{"allow":["Bash"]}}`,
+		},
+		// #626 review: a subcommand's rule is not the whole program's.
+		"a subcommand rule does not allow another subcommand": {
+			commands: []string{"docker run --rm imagen"},
+			project:  `{"permissions":{"allow":["Bash(docker compose:*)"]}}`,
+			missing:  []string{"Bash(docker:*)"},
+		},
+		"an exact rule allows that command only": {
+			commands: []string{"pnpm test", "pnpm test --coverage"},
+			project:  `{"permissions":{"allow":["Bash(pnpm test)"]}}`,
+			missing:  []string{"Bash(pnpm:*)"},
+		},
+		"grouping and redirections are not part of the command": {
+			commands: []string{"(docker compose up -d --wait >/dev/null 2>&1)"},
+			project:  `{"permissions":{"allow":["Bash(docker compose:*)"]}}`,
+		},
+		"deny wins over allow": {
+			commands: []string{"docker run --rm imagen", "pnpm test"},
+			project:  `{"permissions":{"allow":["Bash(*)"],"deny":["Bash(docker:*)"]}}`,
+			denied:   1,
+		},
+		"a deny in the user's settings counts": {
+			commands: []string{"docker run --rm imagen"},
+			project:  `{"permissions":{"allow":["Bash(docker:*)"]}}`,
+			user:     `{"permissions":{"deny":["Bash(docker run:*)"]}}`,
+			denied:   1,
+		},
+		"an allow rule this check cannot read certifies nothing": {
+			commands: []string{"docker compose up"},
+			project:  `{"permissions":{"allow":["Bash(docker * up)"]}}`,
+			missing:  []string{"Bash(docker:*)"},
+		},
+		"a deny rule this check cannot read is taken as denying": {
+			commands: []string{"docker run --privileged imagen"},
+			project:  `{"permissions":{"allow":["Bash(*)"],"deny":["Bash(docker *--privileged*)"]}}`,
+			denied:   1,
+		},
+		// The verify command #618's finding came from, fully allowed: its
+		// assignments, arithmetic and subshell leave nothing unread.
+		"a compose verify command with shell around it": {
+			commands: []string{"test ! -f scraper/pyproject.toml || (set -a && . ./.env.example && DIRECTUS_PORT=$((8100 + ${ORCH_TASK_SLOT:-0})) && set +a && " +
+				"docker compose -p x-${ORCH_TASK_SLOT:-0} -f directus/docker-compose.yml down -v >/dev/null 2>&1; " +
+				"bash directus/scripts/aplicar.sh && uv run --directory scraper pytest -q)"},
+			project: `{"permissions":{"allow":["Bash(docker compose:*)","Bash(bash directus/scripts/aplicar.sh)","Bash(uv run:*)"]}}`,
+		},
+		"a command the shell expands cannot be checked": {
+			commands: []string{"$TOOL test"},
+			project:  `{"permissions":{"allow":["Bash(*)"]}}`,
+			unread:   1,
 		},
 	}
 	for name, tc := range tests {
@@ -103,8 +172,9 @@ func TestMissingToolchainRules(t *testing.T) {
 			if tc.user != "" {
 				writeFile(t, userDir, "settings.json", tc.user)
 			}
-			if got := MissingToolchainRules(root, cfg); !slices.Equal(got, tc.want) {
-				t.Errorf("got %q, want %q", got, tc.want)
+			got := ToolchainGaps(root, config.Config{Verify: config.Verify{Commands: tc.commands}})
+			if !slices.Equal(got.Missing, tc.missing) || len(got.Denied) != tc.denied || len(got.Unread) != tc.unread {
+				t.Errorf("got %+v, want missing %q, %d denied, %d unread", got, tc.missing, tc.denied, tc.unread)
 			}
 		})
 	}
@@ -128,6 +198,17 @@ func TestCheckClaudeToolchain(t *testing.T) {
 	writeClaudeSettings(t, root, "settings.json", `{"permissions":{"allow":["Bash(pnpm:*)"]}}`)
 	if c := CheckClaudeToolchain(root, cfg, true); c.Status != StatusOK {
 		t.Errorf("rule present: %+v, want ok", c)
+	}
+
+	writeClaudeSettings(t, root, "settings.json", `{"permissions":{"allow":["Bash(*)"],"deny":["Bash(pnpm build:*)"]}}`)
+	if c := CheckClaudeToolchain(root, cfg, true); c.Status != StatusWarn || !strings.Contains(c.Detail, "pnpm build") || !strings.Contains(c.Remediation, "deny") {
+		t.Errorf("denied: %+v, want warn naming the command and the deny rule", c)
+	}
+
+	writeClaudeSettings(t, root, "settings.json", `{"permissions":{"allow":["Bash(*)"]}}`)
+	unread := config.Config{Verify: config.Verify{Commands: []string{"pnpm build", "$TOOL test"}}}
+	if c := CheckClaudeToolchain(root, unread, true); c.Status == StatusOK || !strings.Contains(c.Detail, "$TOOL test") {
+		t.Errorf("unreadable command: %+v, want no ok and the command named", c)
 	}
 }
 

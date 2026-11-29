@@ -182,9 +182,11 @@ despacho de gemini; ponla en `false` en tu entorno para mantener ese control.
 Las reglas de orch no alcanzan para que un agente de claude verifique su
 trabajo: si su Done-when es que pasen los tests, necesita correr `pnpm`, `uv`
 o `docker compose` y claude se los rechaza. `orch doctor` (`claude.toolchain`)
-y `orch run` nombran la regla `Bash(<programa>:*)` que falta para cada programa
-que corren los checks del proyecto (`verify.commands`, o los que verify detecta
-si no hay), y `orch claude-permissions` las agrega después de preguntar. `init`
+y `orch run` comparan cada comando que corren los checks del proyecto
+(`verify.commands`, o los que verify detecta si no hay), con sus argumentos,
+con las reglas allow y deny; nombran la regla `Bash(<programa>:*)` que falta y
+los comandos que una regla deny rechaza. `orch claude-permissions` agrega las
+que faltan después de preguntar; una regla deny la quitas tú. `init`
 y `start` nunca las escriben por su cuenta.
 
 Un proyecto nuevo trae `report_findings.enabled: true`: el wizard y

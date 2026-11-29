@@ -124,15 +124,20 @@ func warnMissingPermissions(w io.Writer, root string, used []string) {
 	}
 }
 
-// warnMissingToolchain is the same guard for the programs the project's
+// warnMissingToolchain is the same guard for the commands the project's
 // checks run (#618): a claude agent refused them cannot check its work, so
 // it blocks after the attempt is paid for.
 func warnMissingToolchain(w io.Writer, root string, cfg config.Config, used []string) {
 	if !slices.Contains(used, "claude") || !router.OnPath(model.BackendClaude) {
 		return
 	}
-	if missing := doctor.MissingToolchainRules(root, cfg); len(missing) > 0 {
+	gaps := doctor.ToolchainGaps(root, cfg)
+	if len(gaps.Missing) > 0 {
 		_, _ = fmt.Fprintf(w, "note: claude agents cannot run the project's checks: %s not allowed; `%s` adds them.\n",
-			strings.Join(missing, ", "), doctor.ClaudePermissionsCommand)
+			strings.Join(gaps.Missing, ", "), doctor.ClaudePermissionsCommand)
+	}
+	if len(gaps.Denied) > 0 {
+		_, _ = fmt.Fprintf(w, "note: claude agents cannot run the project's checks: denied %s; remove the deny rule or change the check.\n",
+			strings.Join(gaps.Denied, ", "))
 	}
 }
