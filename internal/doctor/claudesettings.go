@@ -86,8 +86,8 @@ func CheckClaudePermissions(root string, usesClaude bool) Check {
 }
 
 type claudePermissionFile struct {
-	File        string
-	Allow, Deny []string
+	File             string
+	Allow, Ask, Deny []string
 }
 
 // claudePermissions reads the permission rules of the project's two claude
@@ -113,13 +113,14 @@ func readClaudePermissions(path string) (claudePermissionFile, bool) {
 	var doc struct {
 		Permissions struct {
 			Allow []string `json:"allow"`
+			Ask   []string `json:"ask"`
 			Deny  []string `json:"deny"`
 		} `json:"permissions"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
 		return claudePermissionFile{}, false
 	}
-	return claudePermissionFile{File: path, Allow: doc.Permissions.Allow, Deny: doc.Permissions.Deny}, true
+	return claudePermissionFile{File: path, Allow: doc.Permissions.Allow, Ask: doc.Permissions.Ask, Deny: doc.Permissions.Deny}, true
 }
 
 // deniesDoneChannel reports whether a claude deny rule covers

@@ -79,7 +79,8 @@ func splitCommands(line string) []string {
 		case '|', ';', '\n':
 			return true
 		case '&':
-			return !(i > 0 && (rs[i-1] == '>' || rs[i-1] == '<')) && !(i+1 < len(rs) && rs[i+1] == '>')
+			redirect := (i > 0 && (rs[i-1] == '>' || rs[i-1] == '<')) || (i+1 < len(rs) && rs[i+1] == '>')
+			return !redirect
 		}
 		return false
 	})
@@ -129,9 +130,10 @@ func splitUnquoted(line string, sep func(rs []rune, i int) bool) []string {
 			i++
 			r = rs[i]
 		case depth > 0:
-			if r == '(' {
+			switch r {
+			case '(':
 				depth++
-			} else if r == ')' {
+			case ')':
 				depth--
 			}
 		case sep(rs, i):
@@ -195,26 +197,29 @@ type ToolchainCoverage struct {
 	// Missing are the `Bash(<program>:*)` rules to allow, one per program
 	// with a command no rule allows.
 	Missing []string
-	// Denied are the commands a deny rule refuses, each with the rule: an
-	// allow rule cannot fix them.
-	Denied []string
+	// Refused are the commands a deny or an ask rule refuses, each with the
+	// rule: an allow rule cannot fix them, and a headless agent cannot answer
+	// an ask.
+	Refused []string
 	// Unread are the commands this check cannot match against the rules.
 	Unread []string
 }
 
 // ToolchainGaps matches each of toolchainCommands, with its arguments,
-// against the allow and deny rules of the project's settings and the
-// user's. Deny wins, as in claude. A rule whose pattern this check does not
-// read (a `*` that is not `:*` or a trailing ` *`) allows nothing and, as a
-// deny, denies every command its text before the `*` starts.
+// against the deny, ask and allow rules of the project's settings and the
+// user's, in that order, as claude weighs them. A rule whose pattern this
+// check does not read (a `*` that is not `:*` or a trailing ` *`) allows
+// nothing and, as a deny or an ask, refuses every command its text before
+// the `*` starts.
 func ToolchainGaps(root string, cfg config.Config) ToolchainCoverage {
 	files := claudePermissions(root)
 	if f, ok := readClaudePermissions(userClaudeSettings()); ok {
 		files = append(files, f)
 	}
-	var allow, deny []string
+	var allow, ask, deny []string
 	for _, f := range files {
 		allow = append(allow, f.Allow...)
+		ask = append(ask, f.Ask...)
 		deny = append(deny, f.Deny...)
 	}
 	var out ToolchainCoverage
@@ -224,8 +229,12 @@ func ToolchainGaps(root string, cfg config.Config) ToolchainCoverage {
 			out.Unread = append(out.Unread, c.Raw)
 			continue
 		}
-		if rule, ok := denyingRule(deny, c.Line); ok {
-			out.Denied = append(out.Denied, "`"+c.Line+"` ("+rule+")")
+		if rule, ok := refusingRule(deny, c.Line); ok {
+			out.Refused = append(out.Refused, "`"+c.Line+"` (deny "+rule+")")
+			continue
+		}
+		if rule, ok := refusingRule(ask, c.Line); ok {
+			out.Refused = append(out.Refused, "`"+c.Line+"` (ask "+rule+")")
 			continue
 		}
 		if allowed(allow, c.Line) {
@@ -253,8 +262,10 @@ func allowed(allow []string, line string) bool {
 	return false
 }
 
-func denyingRule(deny []string, line string) (string, bool) {
-	for _, rule := range deny {
+// refusingRule is the first deny or ask rule of rules that covers line,
+// reading a pattern it does not know as covering what starts with its text.
+func refusingRule(rules []string, line string) (string, bool) {
+	for _, rule := range rules {
 		match, known := bashRuleMatches(rule, line)
 		if known && match {
 			return rule, true
@@ -325,7 +336,7 @@ func CheckClaudeToolchain(root string, cfg config.Config, usesClaude bool) Check
 	if len(gaps.Unread) > 0 {
 		unread = "could not read, so not checked: `" + strings.Join(gaps.Unread, "`, `") + "`"
 	}
-	if len(gaps.Missing) == 0 && len(gaps.Denied) == 0 {
+	if len(gaps.Missing) == 0 && len(gaps.Refused) == 0 {
 		if unread != "" {
 			return Check{Name: name, Status: StatusSkip, Detail: "the other commands the project's checks run are allowed; " + unread}
 		}
@@ -336,9 +347,9 @@ func CheckClaudeToolchain(root string, cfg config.Config, usesClaude bool) Check
 		detail = append(detail, "not allowed: "+strings.Join(gaps.Missing, ", "))
 		fix = append(fix, "Run `"+ClaudePermissionsCommand+"` (it shows the rules and asks before writing), or add them to permissions.allow by hand.")
 	}
-	if len(gaps.Denied) > 0 {
-		detail = append(detail, "denied: "+strings.Join(gaps.Denied, ", "))
-		fix = append(fix, "Remove the deny rule from .claude/settings.json (or ~/.claude/settings.json), or change the check that runs the command.")
+	if len(gaps.Refused) > 0 {
+		detail = append(detail, "refused: "+strings.Join(gaps.Refused, ", "))
+		fix = append(fix, "Remove the deny or ask rule from .claude/settings.json (or ~/.claude/settings.json), or change the check that runs the command: a headless agent cannot answer an ask.")
 	}
 	if unread != "" {
 		detail = append(detail, unread)

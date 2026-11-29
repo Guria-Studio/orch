@@ -130,7 +130,7 @@ func TestWarnMissingToolchain(t *testing.T) {
 		[]byte(`{"permissions":{"allow":["Bash(*)"],"deny":["Bash(pnpm:*)"]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if warnMissingToolchain(&out, root, cfg, []string{"claude"}); !strings.Contains(out.String(), "denied `pnpm build` (Bash(pnpm:*))") {
+	if warnMissingToolchain(&out, root, cfg, []string{"claude"}); !strings.Contains(out.String(), "refused `pnpm build` (deny Bash(pnpm:*))") {
 		t.Errorf("rule denied: out = %q, want the command and the deny rule", out.String())
 	}
 }

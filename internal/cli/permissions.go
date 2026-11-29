@@ -136,8 +136,8 @@ func warnMissingToolchain(w io.Writer, root string, cfg config.Config, used []st
 		_, _ = fmt.Fprintf(w, "note: claude agents cannot run the project's checks: %s not allowed; `%s` adds them.\n",
 			strings.Join(gaps.Missing, ", "), doctor.ClaudePermissionsCommand)
 	}
-	if len(gaps.Denied) > 0 {
-		_, _ = fmt.Fprintf(w, "note: claude agents cannot run the project's checks: denied %s; remove the deny rule or change the check.\n",
-			strings.Join(gaps.Denied, ", "))
+	if len(gaps.Refused) > 0 {
+		_, _ = fmt.Fprintf(w, "note: claude agents cannot run the project's checks: refused %s; remove the deny or ask rule, or change the check.\n",
+			strings.Join(gaps.Refused, ", "))
 	}
 }

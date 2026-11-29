@@ -184,9 +184,10 @@ trabajo: si su Done-when es que pasen los tests, necesita correr `pnpm`, `uv`
 o `docker compose` y claude se los rechaza. `orch doctor` (`claude.toolchain`)
 y `orch run` comparan cada comando que corren los checks del proyecto
 (`verify.commands`, o los que verify detecta si no hay), con sus argumentos,
-con las reglas allow y deny; nombran la regla `Bash(<programa>:*)` que falta y
-los comandos que una regla deny rechaza. `orch claude-permissions` agrega las
-que faltan después de preguntar; una regla deny la quitas tú. `init`
+con las reglas deny, ask y allow, en ese orden como claude; nombran la regla
+`Bash(<programa>:*)` que falta y los comandos que una regla deny o ask rechaza
+(un agente headless no puede responder un ask). `orch claude-permissions` agrega
+las que faltan después de preguntar; una regla deny o ask la quitas tú. `init`
 y `start` nunca las escriben por su cuenta.
 
 Un proyecto nuevo trae `report_findings.enabled: true`: el wizard y

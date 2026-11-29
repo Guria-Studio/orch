@@ -39,8 +39,8 @@ func newClaudePermissionsCmd(flags *projectFlags) *cobra.Command {
 				ask = nil
 			}
 			gaps := doctor.ToolchainGaps(paths.Root, cfg)
-			if len(gaps.Denied) > 0 {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Denied by a deny rule, which an allow rule does not undo: %s.\n", strings.Join(gaps.Denied, ", "))
+			if len(gaps.Refused) > 0 {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Refused by a deny or ask rule, which an allow rule does not undo: %s.\n", strings.Join(gaps.Refused, ", "))
 			}
 			return offerClaudePermissions(ask, cmd.OutOrStdout(), paths.Root, gaps.Missing, dryRun)
 		},

@@ -89,10 +89,10 @@ func TestToolchainProgramsFallsBackToTheDetectedChecks(t *testing.T) {
 func TestToolchainGaps(t *testing.T) {
 	three := []string{"pnpm test", "docker compose up -d", "uv run pytest"}
 	tests := map[string]struct {
-		commands       []string
-		project, user  string
-		missing        []string
-		denied, unread int
+		commands        []string
+		project, user   string
+		missing         []string
+		refused, unread int
 	}{
 		"nothing allowed": {
 			commands: three,
@@ -130,13 +130,31 @@ func TestToolchainGaps(t *testing.T) {
 		"deny wins over allow": {
 			commands: []string{"docker run --rm imagen", "pnpm test"},
 			project:  `{"permissions":{"allow":["Bash(*)"],"deny":["Bash(docker:*)"]}}`,
-			denied:   1,
+			refused:  1,
 		},
 		"a deny in the user's settings counts": {
 			commands: []string{"docker run --rm imagen"},
 			project:  `{"permissions":{"allow":["Bash(docker:*)"]}}`,
 			user:     `{"permissions":{"deny":["Bash(docker run:*)"]}}`,
-			denied:   1,
+			refused:  1,
+		},
+		// #626 review: claude weighs deny, then ask, then allow, and a
+		// headless agent cannot answer an ask.
+		"an ask rule wins over an allow for the same command": {
+			commands: []string{"docker run --rm imagen", "docker compose up -d"},
+			project:  `{"permissions":{"allow":["Bash(docker:*)"],"ask":["Bash(docker run:*)"]}}`,
+			refused:  1,
+		},
+		"an ask in the user's settings counts": {
+			commands: []string{"pnpm test"},
+			project:  `{"permissions":{"allow":["Bash(pnpm:*)"]}}`,
+			user:     `{"permissions":{"ask":["Bash(pnpm test)"]}}`,
+			refused:  1,
+		},
+		"an ask rule this check cannot read is taken as asking": {
+			commands: []string{"pnpm test --coverage"},
+			project:  `{"permissions":{"allow":["Bash(*)"],"ask":["Bash(pnpm *--coverage)"]}}`,
+			refused:  1,
 		},
 		"an allow rule this check cannot read certifies nothing": {
 			commands: []string{"docker compose up"},
@@ -146,7 +164,7 @@ func TestToolchainGaps(t *testing.T) {
 		"a deny rule this check cannot read is taken as denying": {
 			commands: []string{"docker run --privileged imagen"},
 			project:  `{"permissions":{"allow":["Bash(*)"],"deny":["Bash(docker *--privileged*)"]}}`,
-			denied:   1,
+			refused:  1,
 		},
 		// The verify command #618's finding came from, fully allowed: its
 		// assignments, arithmetic and subshell leave nothing unread.
@@ -173,8 +191,8 @@ func TestToolchainGaps(t *testing.T) {
 				writeFile(t, userDir, "settings.json", tc.user)
 			}
 			got := ToolchainGaps(root, config.Config{Verify: config.Verify{Commands: tc.commands}})
-			if !slices.Equal(got.Missing, tc.missing) || len(got.Denied) != tc.denied || len(got.Unread) != tc.unread {
-				t.Errorf("got %+v, want missing %q, %d denied, %d unread", got, tc.missing, tc.denied, tc.unread)
+			if !slices.Equal(got.Missing, tc.missing) || len(got.Refused) != tc.refused || len(got.Unread) != tc.unread {
+				t.Errorf("got %+v, want missing %q, %d refused, %d unread", got, tc.missing, tc.refused, tc.unread)
 			}
 		})
 	}
@@ -201,8 +219,12 @@ func TestCheckClaudeToolchain(t *testing.T) {
 	}
 
 	writeClaudeSettings(t, root, "settings.json", `{"permissions":{"allow":["Bash(*)"],"deny":["Bash(pnpm build:*)"]}}`)
-	if c := CheckClaudeToolchain(root, cfg, true); c.Status != StatusWarn || !strings.Contains(c.Detail, "pnpm build") || !strings.Contains(c.Remediation, "deny") {
+	if c := CheckClaudeToolchain(root, cfg, true); c.Status != StatusWarn || !strings.Contains(c.Detail, "`pnpm build` (deny Bash(pnpm build:*))") || !strings.Contains(c.Remediation, "deny") {
 		t.Errorf("denied: %+v, want warn naming the command and the deny rule", c)
+	}
+	writeClaudeSettings(t, root, "settings.json", `{"permissions":{"allow":["Bash(pnpm:*)"],"ask":["Bash(pnpm build)"]}}`)
+	if c := CheckClaudeToolchain(root, cfg, true); c.Status != StatusWarn || !strings.Contains(c.Detail, "`pnpm build` (ask Bash(pnpm build))") || !strings.Contains(c.Remediation, "ask") {
+		t.Errorf("asked: %+v, want warn naming the command and the ask rule", c)
 	}
 
 	writeClaudeSettings(t, root, "settings.json", `{"permissions":{"allow":["Bash(*)"]}}`)
