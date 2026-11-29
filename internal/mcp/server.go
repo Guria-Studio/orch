@@ -149,6 +149,14 @@ func NewServer(opts Options) (*mcpsdk.Server, error) {
 	}, s.block)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name: "orch_ask",
+		Description: "Ask the operator a decision only they can make — a product choice, a " +
+			"credential, which of two specs wins — instead of guessing or blocking. The task " +
+			"is blocked on the question; commit what you have and stop. The answer reaches " +
+			"the task's next attempt as an operator note.",
+	}, s.ask)
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name: "orch_budget",
 		Description: "The rolling-window spend guardrail, per provider: " +
 			"tokens used against the window's budget, and when a capped " +

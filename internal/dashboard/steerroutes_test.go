@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -83,8 +84,8 @@ func TestSteerEndpointsRefuseAnyoneButTheLocalOperator(t *testing.T) {
 				token = "test-token-stakeholder"
 			}
 			s, backend := newSteerServer(t, tc.profile, token)
-			for _, path := range []string{"/api/task/T-1/stop", "/api/task/T-1/note"} {
-				rec := steerPost(t, s, path, `{"note":"x"}`, tc.remote, tc.origin)
+			for _, path := range []string{"/api/task/T-1/stop", "/api/task/T-1/note", "/api/task/T-1/answer"} {
+				rec := steerPost(t, s, path, `{"note":"x","answer":"x"}`, tc.remote, tc.origin)
 				if rec.Code != http.StatusForbidden {
 					t.Errorf("%s = %d, want 403: %s", path, rec.Code, rec.Body)
 				}
@@ -143,5 +144,41 @@ func TestSteerEndpointsConflictAndAbsence(t *testing.T) {
 		if rec := steerPost(t, off, path, `{"note":"x"}`, "127.0.0.1:50000", ""); rec.Code != http.StatusNotFound {
 			t.Errorf("%s without Steer = %d, want 404", path, rec.Code)
 		}
+	}
+}
+
+// orch_ask's question shows on the task, and the operator answers it from the
+// dashboard: back to todo with the answer for the next attempt.
+func TestAnswerEndpoint(t *testing.T) {
+	s, backend := newSteerServer(t, ProfileOperator, "")
+	ctx := context.Background()
+	if err := project.Ask(ctx, backend, "T-1", "Which port?", []string{"8000", "8080"}, "claude"); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := get(t, s, "/api/task/T-1")
+	var task struct {
+		Question *project.Question `json:"question"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&task); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if task.Question == nil || task.Question.Text != "Which port?" || len(task.Question.Options) != 2 {
+		t.Fatalf("question = %+v, want the open question", task.Question)
+	}
+
+	if rec := steerPost(t, s, "/api/task/T-1/answer", `{"answer":"  "}`, "127.0.0.1:50000", ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("empty answer = %d, want 400", rec.Code)
+	}
+	if rec := steerPost(t, s, "/api/task/T-1/answer", `{"answer":"8080"}`, "127.0.0.1:50000", "http://127.0.0.1:7420"); rec.Code != http.StatusOK {
+		t.Fatalf("answer = %d: %s", rec.Code, rec.Body)
+	}
+	rt, _ := backend.Task(ctx, "T-1")
+	if notes := prompt.OperatorNotes(rt.Comments); rt.Status != model.StatusTodo || len(notes) != 1 || !strings.Contains(notes[0], "8080") {
+		t.Errorf("T-1 = %s, notes %q; want todo with the answer", rt.Status, notes)
+	}
+	if rec := steerPost(t, s, "/api/task/T-1/answer", `{"answer":"8000"}`, "127.0.0.1:50000", ""); rec.Code != http.StatusConflict {
+		t.Errorf("a second answer = %d, want 409", rec.Code)
 	}
 }

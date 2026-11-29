@@ -94,6 +94,8 @@ export interface Task {
   stalled?: boolean
   /** The retry policy's cap, only on GET /api/task/{id}: the M of "attempt N of M". */
   max_attempts?: number
+  /** What the task's agent asked the operator with orch_ask, while it is blocked on it. */
+  question?: { text: string; options?: string[] }
 }
 
 export interface TasksSummary {

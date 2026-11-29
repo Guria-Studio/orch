@@ -38,6 +38,11 @@ Since G6.6 the dispatch prompt names both, MCP first:
    If you have orch's MCP tools, use them:
      done:    orch_set_status  task_id "F1.T3", status "done", note "<what you did>", author "claude/sonnet"
      blocked: orch_block       task_id "F1.T3", reason "<why>", author "claude/sonnet"  — then STOP.
+     a decision only the operator can make (a product choice, a credential,
+     specs that disagree), instead of guessing:
+              orch_ask         task_id "F1.T3", question "<it>", options ["<a>", "<b>"],
+                               author "claude/sonnet"  — commit what you have, then STOP;
+                               the answer reaches your next attempt.
    If you do not have those tools, run the project's scripts instead:
      done:    scripts/task-finish.sh F1.T3 "<what you did>" "claude/sonnet"
      blocked: scripts/task-block.sh F1.T3 "<why>" "claude/sonnet"  — then STOP.
@@ -163,6 +168,20 @@ that can retry, and a refusal without it is a dead end.
 `{task_id, reason, author?}` — `orch_set_status` with the status fixed to
 `blocked`. `reason` is required: a block nobody explained is a task nobody can
 pick up.
+
+### `orch_ask`
+
+`{task_id, question, options?, author?}` — asks the operator a decision only
+they can make, instead of guessing or blocking with no way back. The task is
+moved to `blocked` with the reason `Question for the operator: <question>`, so
+the block notifications and the client page say what is waiting, and the
+question (with its options) is written as the task's last comment, `kind`
+`agent_question`. The operator answers with `orch task answer` or the task
+page's **Steer** box (an option, or their own words); the task goes back to
+`todo`, and its next attempt's prompt carries `You asked: … — the operator
+answered: …` under **Operator notes**. The agent should commit what it has and
+stop. Returns `{ok, task_id, message}`; an empty question, an unknown task or a
+status that cannot block is refused with `isError`.
 
 ### `orch_budget`
 

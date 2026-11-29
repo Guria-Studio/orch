@@ -146,6 +146,9 @@ type taskPayload struct {
 	// Stalled: running, and its agent has been silent since the watch said so
 	// (#533).
 	Stalled bool `json:"stalled,omitempty"`
+	// Question is what the task's agent asked the operator with orch_ask,
+	// while the task is blocked on it.
+	Question *project.Question `json:"question,omitempty"`
 	// Parallelizable is only present on the single-task endpoint, which is
 	// where Python adds it.
 	Parallelizable *bool `json:"parallelizable,omitempty"`
@@ -155,7 +158,7 @@ type taskPayload struct {
 }
 
 func (v projectView) task(t model.Task) taskPayload {
-	return taskPayload{
+	p := taskPayload{
 		ID:            t.ID,
 		Phase:         t.Phase,
 		Title:         t.Title,
@@ -179,6 +182,10 @@ func (v projectView) task(t model.Task) taskPayload {
 		MergedLocally: v.MergedLocally[t.ID],
 		Stalled:       v.Stalled[t.ID],
 	}
+	if q, ok := project.OpenQuestion(t.Status, t.Comments); ok {
+		p.Question = &q
+	}
+	return p
 }
 
 // summaryPayload is the header bar. Both floats are rounded to one decimal,

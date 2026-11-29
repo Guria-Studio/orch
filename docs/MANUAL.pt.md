@@ -596,6 +596,16 @@ conflita com a base nada muda e o erro cita os arquivos, para você devolvê-la.
 Uma sessão de cliente não vê a aba a menos que `api_task_diff` esteja em
 `dashboard.stakeholder_routes`.
 
+Quando um agente precisa de uma decisão que só você pode tomar (uma escolha
+de produto, uma credencial, duas specs que se contradizem), ele pergunta em
+vez de adivinhar: a ferramenta MCP `orch_ask` bloqueia a tarefa com a pergunta
+e as opções. O bloqueio chega aos seus canais de notificação e o resumo do run
+cita `orch task answer --id ID`. Esse comando mostra a pergunta com as opções
+numeradas; você responde com `--option N` ou com as suas palavras, ou pela
+página da tarefa, onde a pergunta aparece com um botão por opção. A tarefa
+volta para todo e a próxima tentativa lê a pergunta e a sua resposta em
+"Operator notes".
+
 **Sistema › Conhecimento** lista as lições do projeto (`.orch/knowledge/`) com
 área, origem, tarefa e data, filtra por área e origem e busca do mesmo jeito
 que a ferramenta MCP `orch_knowledge_search`. Por lição mostra quantos prompts

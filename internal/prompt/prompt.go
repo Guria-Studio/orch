@@ -791,6 +791,11 @@ Coordination protocol:
    If you have orch's MCP tools, use them:
      done:    orch_set_status  task_id "{id}", status "done", note "<what you did>", author "{model}"
      blocked: orch_block       task_id "{id}", reason "<why>", author "{model}"  — then STOP.
+     a decision only the operator can make (a product choice, a credential,
+     specs that disagree), instead of guessing:
+              orch_ask         task_id "{id}", question "<it>", options ["<a>", "<b>"],
+                               author "{model}"  — commit what you have, then STOP;
+                               the answer reaches your next attempt.
    If you do not have those tools, run the project's scripts instead:
      done:    scripts/task-finish.sh {id} "<what you did>" "{model}"
      blocked: scripts/task-block.sh {id} "<why>" "{model}"  — then STOP.

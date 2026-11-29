@@ -578,6 +578,16 @@ changes and the error names the files, for you to send it back. A client
 session does not get the tab unless `api_task_diff` is in
 `dashboard.stakeholder_routes`.
 
+When an agent needs a decision only you can make (a product choice, a
+credential, two specs that disagree), it asks instead of guessing: the MCP
+tool `orch_ask` blocks its task on the question and its options. The block
+reaches your notification channels, and the run's summary names
+`orch task answer --id ID`. That command prints the question with numbered
+options; answer with `--option N` or in your own words, or from the task
+page, where the question shows with one button per option. The task goes back
+to todo and its next attempt reads the question and your answer under
+"Operator notes".
+
 **System › Knowledge** lists the project's lessons (`.orch/knowledge/`) with
 their area, source, task and date, filters them by area and source, and
 searches them the way the MCP tool `orch_knowledge_search` does. Per lesson

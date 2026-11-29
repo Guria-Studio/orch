@@ -81,6 +81,11 @@ type Note struct {
 // dashboard (#356).
 const NoteKindOperator = "operator_note"
 
+// NoteKindQuestion is the `kind` of the question an agent asked the operator
+// with orch_ask: it blocks the task until `orch task answer` or the dashboard
+// answers it.
+const NoteKindQuestion = "agent_question"
+
 // Dispatch is one in-flight subprocess.
 type Dispatch struct {
 	RunID      string
