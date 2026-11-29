@@ -10,10 +10,12 @@ vi.mock("@/hooks/useWhoami", () => ({ useWhoami: () => whoami() }))
 const stopTask = vi.fn()
 const noteTask = vi.fn()
 const moveTask = vi.fn()
+const answerTask = vi.fn()
 vi.mock("@/lib/api", () => ({
   stopTask: (...a: unknown[]) => stopTask(...a),
   noteTask: (...a: unknown[]) => noteTask(...a),
   moveTask: (...a: unknown[]) => moveTask(...a),
+  answerTask: (...a: unknown[]) => answerTask(...a),
 }))
 
 const task = { id: "F1.T2", status: "in-progress" } as Task
@@ -33,6 +35,25 @@ beforeEach(() => {
 })
 
 describe("TaskSteer", () => {
+  // orch_ask: the agent's question, answered with one of its options or in the
+  // operator's own words.
+  it("shows the agent's question and answers it with an option or the text", async () => {
+    answerTask.mockResolvedValue({ message: "F1.T2 blocked -> todo" })
+    const asked = { id: "F1.T2", status: "blocked", question: { text: "Which port?", options: ["8000", "8080"] } } as Task
+    renderSteer(asked)
+    expect(screen.getByText("Which port?")).toBeInTheDocument()
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "8080" }))
+    })
+    expect(answerTask).toHaveBeenCalledWith("F1.T2", "8080")
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "9000, it is free" } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Answer" }))
+    })
+    expect(answerTask).toHaveBeenLastCalledWith("F1.T2", "9000, it is free")
+  })
+
   // #549: the hint promised "until you unblock it" with nothing to press.
   it("unblocks a held task back to todo, with the note", async () => {
     moveTask.mockResolvedValue({ message: "F1.T2: blocked → todo" })

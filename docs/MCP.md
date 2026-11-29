@@ -38,6 +38,12 @@ Since G6.6 the dispatch prompt names both, MCP first:
    If you have orch's MCP tools, use them:
      done:    orch_set_status  task_id "F1.T3", status "done", note "<what you did>", author "claude/sonnet"
      blocked: orch_block       task_id "F1.T3", reason "<why>", author "claude/sonnet"  — then STOP.
+     a decision only the operator can make (a product choice, specs that
+     disagree), instead of guessing — never a secret: the answer is kept in
+     the task's notes; for one, orch_block naming what to set:
+              orch_ask         task_id "F1.T3", question "<it>", options ["<a>", "<b>"],
+                               author "claude/sonnet"  — commit what you have, then STOP;
+                               the answer reaches your next attempt.
    If you do not have those tools, run the project's scripts instead:
      done:    scripts/task-finish.sh F1.T3 "<what you did>" "claude/sonnet"
      blocked: scripts/task-block.sh F1.T3 "<why>" "claude/sonnet"  — then STOP.
@@ -163,6 +169,34 @@ that can retry, and a refusal without it is a dead end.
 `{task_id, reason, author?}` — `orch_set_status` with the status fixed to
 `blocked`. `reason` is required: a block nobody explained is a task nobody can
 pick up.
+
+### `orch_ask`
+
+`{task_id, question, options?, author?}` — asks the operator a decision only
+they can make (a product choice, which of two specs wins), instead of guessing
+or blocking with no way back. In one write the task moves to `blocked` with a
+generic reason (`waiting for the operator's answer to its agent's question
+(orch task answer --id ID shows it)`) — that is what the block notifications
+carry — and the question becomes the task's last comment, `kind`
+`agent_question`, with `options` as a JSON list. The operator answers with
+`orch task answer` or the task page's Steer box (an option, or their own
+words); in one write, only while the question is still open, the task goes back
+to `todo` and its next attempt's prompt carries `You asked: … — the operator
+answered: …` under **Operator notes**. The agent should commit what it has and
+stop. Returns `{ok, task_id, message}`; an empty question, an unknown task, a
+status that cannot block, or a question holding a known secret format is
+refused with `isError`.
+
+**Never a secret.** The question and the answer are kept in the task's notes
+and sent to the models of the task's next attempts. A question or an answer
+holding a known token format (the pre-PR guard's list) is refused; for a
+secret, the agent uses `orch_block` naming the variable or file to set. The
+question stays in the operator's views: a client session (stakeholder profile,
+`both` under `/stakeholder/`, the portal) gets neither the `question` field nor
+its comment, nor — once answered — the answer, an operator note of `kind`
+`operator_answer` that quotes it (the next attempt's prompt renders it under
+**Operator notes**); the client page shows its generic blocked sentence, and a
+run's summary names `orch task answer` without the question's text.
 
 ### `orch_budget`
 

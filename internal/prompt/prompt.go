@@ -587,7 +587,8 @@ func learnLine(on bool) string {
 }
 
 // OperatorNotes picks the operator's notes out of a task's own comment
-// trail, oldest first: the entries whose kind is state.NoteKindOperator.
+// trail, oldest first: the entries whose kind is state.NoteKindOperator or
+// state.NoteKindAnswer.
 func OperatorNotes(comments []json.RawMessage) []string {
 	var out []string
 	for _, raw := range comments {
@@ -595,7 +596,7 @@ func OperatorNotes(comments []json.RawMessage) []string {
 			Kind string `json:"kind"`
 			Body string `json:"body"`
 		}
-		if json.Unmarshal(raw, &c) == nil && c.Kind == state.NoteKindOperator && strings.TrimSpace(c.Body) != "" {
+		if json.Unmarshal(raw, &c) == nil && isOperatorKind(c.Kind) && strings.TrimSpace(c.Body) != "" {
 			out = append(out, c.Body)
 		}
 	}
@@ -680,7 +681,13 @@ func isOperatorNote(raw json.RawMessage) bool {
 	var c struct {
 		Kind string `json:"kind"`
 	}
-	return json.Unmarshal(raw, &c) == nil && c.Kind == state.NoteKindOperator
+	return json.Unmarshal(raw, &c) == nil && isOperatorKind(c.Kind)
+}
+
+// isOperatorKind: a note the operator wrote for the task's agent, or their
+// answer to its question (orch_ask).
+func isOperatorKind(kind string) bool {
+	return kind == state.NoteKindOperator || kind == state.NoteKindAnswer
 }
 
 // commentFields pulls the author and the body out of one entry.
@@ -791,6 +798,12 @@ Coordination protocol:
    If you have orch's MCP tools, use them:
      done:    orch_set_status  task_id "{id}", status "done", note "<what you did>", author "{model}"
      blocked: orch_block       task_id "{id}", reason "<why>", author "{model}"  — then STOP.
+     a decision only the operator can make (a product choice, specs that
+     disagree), instead of guessing — never a secret: the answer is kept in
+     the task's notes; for one, orch_block naming what to set:
+              orch_ask         task_id "{id}", question "<it>", options ["<a>", "<b>"],
+                               author "{model}"  — commit what you have, then STOP;
+                               the answer reaches your next attempt.
    If you do not have those tools, run the project's scripts instead:
      done:    scripts/task-finish.sh {id} "<what you did>" "{model}"
      blocked: scripts/task-block.sh {id} "<why>" "{model}"  — then STOP.

@@ -19,6 +19,7 @@ func (s *Server) steerRoutes() []route {
 	return []route{
 		{pattern: "POST /api/task/{id}/stop", name: "api_task_stop", handler: s.handleTaskStop},
 		{pattern: "POST /api/task/{id}/note", name: "api_task_note", handler: s.handleTaskNote},
+		{pattern: "POST /api/task/{id}/answer", name: "api_task_answer", handler: s.handleTaskAnswer},
 	}
 }
 
@@ -30,6 +31,8 @@ type steerBody struct {
 	Note string `json:"note"`
 	// Retry sends the task back to todo with the note (#454's Send back).
 	Retry bool `json:"retry"`
+	// Answer answers the question the task's agent asked with orch_ask.
+	Answer string `json:"answer"`
 }
 
 // steerGate answers whether the handler may go on, and the body it sent.
@@ -71,7 +74,7 @@ func (s *Server) steerFailed(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, project.ErrTaskNotFound):
 		writeJSON(w, http.StatusNotFound, errorPayload{Detail: err.Error()})
-	case errors.Is(err, project.ErrIllegalTransition), errors.Is(err, project.ErrRunOwnsTask):
+	case errors.Is(err, project.ErrIllegalTransition), errors.Is(err, project.ErrRunOwnsTask), errors.Is(err, project.ErrNoOpenQuestion):
 		writeJSON(w, http.StatusConflict, errorPayload{Detail: err.Error()})
 	default:
 		s.log.Error("dashboard steer failed", "err", err)
@@ -114,4 +117,19 @@ func (s *Server) handleTaskNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"task_id": id, "message": "note added; the task's next attempt's prompt carries it"})
+}
+
+func (s *Server) handleTaskAnswer(w http.ResponseWriter, r *http.Request) {
+	body, ok := s.steerGate(w, r)
+	if !ok {
+		return
+	}
+	steer := *s.steer
+	steer.Source = "dashboard"
+	res, err := steer.Answer(r.Context(), r.PathValue("id"), body.Answer)
+	if err != nil {
+		s.steerFailed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

@@ -74,12 +74,26 @@ type Note struct {
 	// task's agent (#356), which the prompt renders and the dependency
 	// block skips.
 	Kind string
+	// Options are an agent's question's answers to pick from (orch_ask),
+	// kept as a list so neither they nor the question have to be parsed out
+	// of the body.
+	Options []string
 }
 
 // NoteKindOperator is the `kind` of a note the operator wrote for a task's
 // agent: `orch task note`, `orch task stop --note`, orch_task_note and the
 // dashboard (#356).
 const NoteKindOperator = "operator_note"
+
+// NoteKindQuestion is the `kind` of the question an agent asked the operator
+// with orch_ask: it blocks the task until `orch task answer` or the dashboard
+// answers it.
+const NoteKindQuestion = "agent_question"
+
+// NoteKindAnswer is the `kind` of the operator's answer to one: an operator
+// note the next attempt's prompt renders like NoteKindOperator, kept out of
+// a client's view with the question it quotes.
+const NoteKindAnswer = "operator_answer"
 
 // Dispatch is one in-flight subprocess.
 type Dispatch struct {

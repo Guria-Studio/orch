@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -21,7 +22,7 @@ func newTaskCmd(flags *projectFlags) *cobra.Command {
 		Short: "Manual task mutations",
 	}
 	cmd.AddCommand(newTaskSetCmd(flags), newTaskAddCmd(flags), newTaskEditCmd(flags),
-		newTaskNoteCmd(flags), newTaskStopCmd(flags), newTaskSalvageCmd(flags), newTaskAcceptCmd(flags))
+		newTaskNoteCmd(flags), newTaskAnswerCmd(flags), newTaskStopCmd(flags), newTaskSalvageCmd(flags), newTaskAcceptCmd(flags))
 	return cmd
 }
 
@@ -87,6 +88,70 @@ func newTaskNoteCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().BoolVar(&retry, "retry", false, "Also send the task back to todo, so orch run dispatches it again with the note")
 	_ = cmd.MarkFlagRequired("id")
 	return cmd
+}
+
+// newTaskAnswerCmd is `orch task answer`: answer the question a task's agent
+// asked with orch_ask. The task goes back to todo, and its next attempt reads
+// the question and the answer under "Operator notes".
+func newTaskAnswerCmd(flags *projectFlags) *cobra.Command {
+	var id string
+	var option int
+	cmd := &cobra.Command{
+		Use:   "answer --id ID (--option N | TEXT)",
+		Short: "Answer the question a task's agent asked; the task is dispatched again with it",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			steer, closeDB, err := openSteer(cmd, flags)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = closeDB() }()
+			answer := strings.TrimSpace(strings.Join(args, " "))
+			if option > 0 || answer == "" {
+				t, err := steer.Backend.Task(cmd.Context(), id)
+				if err != nil {
+					return steerErr(id, err)
+				}
+				q, ok := project.OpenQuestion(t.Status, t.Comments)
+				if !ok {
+					return withExitCode(1, fmt.Errorf("%s: %w", id, project.ErrNoOpenQuestion))
+				}
+				if answer == "" && option == 0 {
+					return printQuestion(cmd.OutOrStdout(), id, q)
+				}
+				if answer, err = q.Option(option); err != nil {
+					return withExitCode(1, fmt.Errorf("%s: %w", id, err))
+				}
+			}
+			res, err := steer.Answer(cmd.Context(), id, answer)
+			if errors.Is(err, project.ErrNoOpenQuestion) {
+				return withExitCode(1, err)
+			}
+			if err != nil {
+				return steerErr(id, err)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "task %s: answered (%s); its next attempt's prompt carries the answer\n", id, res.Message)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&id, "id", "", "Task ID, e.g. F1.1.T3")
+	cmd.Flags().IntVar(&option, "option", 0, "Answer with the question's option N (from 1); `orch task answer --id ID` alone lists them")
+	_ = cmd.MarkFlagRequired("id")
+	return cmd
+}
+
+func printQuestion(w io.Writer, id string, q project.Question) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s asks: %s\n", id, q.Text)
+	for i, o := range q.Options {
+		fmt.Fprintf(&b, "  %d. %s\n", i+1, strings.ReplaceAll(o, "\n", "\n     "))
+	}
+	if len(q.Options) > 0 {
+		fmt.Fprintf(&b, "Answer: orch task answer --id %s --option N, or in your own words: orch task answer --id %s TEXT\n", id, id)
+	} else {
+		fmt.Fprintf(&b, "Answer: orch task answer --id %s TEXT\n", id)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // newTaskAcceptCmd is `orch task accept` (#454): merge a task's reviewed

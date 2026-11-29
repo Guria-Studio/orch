@@ -63,8 +63,9 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 
 	filtered := view.filter(filters)
 	rows := make([]taskPayload, 0, len(filtered))
+	client := s.clientView(r)
 	for _, t := range filtered {
-		rows = append(rows, view.task(t))
+		rows = append(rows, withoutQuestion(view.task(t), client))
 	}
 
 	writeJSON(w, http.StatusOK, tasksPayload{
@@ -88,7 +89,7 @@ func (s *Server) handleTaskDetail(w http.ResponseWriter, r *http.Request) {
 		if t.ID != taskID {
 			continue
 		}
-		payload := view.task(t)
+		payload := withoutQuestion(view.task(t), s.clientView(r))
 		// Only this endpoint carries it, because only this one is answering
 		// about a single task. On a list it would be a column repeating what
 		// the `parallelizable=1` filter already says.

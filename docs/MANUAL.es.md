@@ -595,6 +595,19 @@ choca con la base no cambia nada y el error nombra los archivos, para que la
 devuelvas. Una sesión de cliente no ve la pestaña salvo que `api_task_diff`
 esté en `dashboard.stakeholder_routes`.
 
+Cuando un agente necesita una decisión que solo tú puedes tomar (una elección
+de producto, dos specs que se contradicen), pregunta en vez de
+adivinar: la herramienta MCP `orch_ask` bloquea su tarea con la pregunta y sus
+opciones. El bloqueo llega a tus canales de notificación y el resumen del run
+nombra `orch task answer --id ID`. Ese comando muestra la pregunta con las
+opciones numeradas; respondes con `--option N` o con tus palabras, o desde la
+página de la tarea, donde la pregunta aparece con un botón por opción. La tarea
+vuelve a todo y su siguiente intento lee la pregunta y tu respuesta en
+"Operator notes". Nunca lo uses para un secreto: preguntas y respuestas quedan
+en las notas de la tarea y se envían al modelo, así que orch rechaza una que
+parezca una clave o un token; pon el secreto donde el proyecto lo lee. El
+cliente nunca ve la pregunta, solo que la tarea espera al equipo.
+
 **Sistema › Conocimiento** lista las lecciones del proyecto (`.orch/knowledge/`)
 con su área, origen, tarea y fecha, las filtra por área y origen y las busca
 igual que la herramienta MCP `orch_knowledge_search`. Por lección muestra

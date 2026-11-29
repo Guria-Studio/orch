@@ -125,7 +125,7 @@ function eventItem(e: FormattedEvent): TimelineItem {
 }
 
 function commentItem(c: TaskComment): TimelineItem {
-  const operator = c.kind === "operator_note"
+  const operator = c.kind === "operator_note" || c.kind === "operator_answer"
   return {
     at: c.at,
     who: c.author,

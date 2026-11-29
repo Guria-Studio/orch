@@ -587,3 +587,18 @@ func TestKnowledgeBlockIsBounded(t *testing.T) {
 		t.Errorf("a lesson rendered more than %d lines", lessonMaxLines)
 	}
 }
+
+// The operator's answer to an orch_ask question is an operator note for the
+// next attempt, and, like one, never what the task reports to its dependents.
+func TestTheAnswerToAQuestionIsAnOperatorNote(t *testing.T) {
+	comments := []json.RawMessage{
+		json.RawMessage(`{"author":"claude","body":"implemented the scaffold"}`),
+		json.RawMessage(`{"author":"operator","body":"You asked: Which port? — the operator answered: 8080","kind":"operator_answer"}`),
+	}
+	if got := OperatorNotes(comments); len(got) != 1 || got[0] != "You asked: Which port? — the operator answered: 8080" {
+		t.Errorf("OperatorNotes = %q, want the answer", got)
+	}
+	if got := AgentComment(comments); got != "implemented the scaffold" {
+		t.Errorf("AgentComment = %q, want the agent's own note, not the answer", got)
+	}
+}

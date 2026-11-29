@@ -22,6 +22,12 @@ Coordination protocol:
    If you have orch's MCP tools, use them:
      done:    orch_set_status  task_id "F1.T1", status "done", note "<what you did>", author "claude/claude-sonnet-4-6"
      blocked: orch_block       task_id "F1.T1", reason "<why>", author "claude/claude-sonnet-4-6"  — then STOP.
+     a decision only the operator can make (a product choice, specs that
+     disagree), instead of guessing — never a secret: the answer is kept in
+     the task's notes; for one, orch_block naming what to set:
+              orch_ask         task_id "F1.T1", question "<it>", options ["<a>", "<b>"],
+                               author "claude/claude-sonnet-4-6"  — commit what you have, then STOP;
+                               the answer reaches your next attempt.
    If you do not have those tools, run the project's scripts instead:
      done:    scripts/task-finish.sh F1.T1 "<what you did>" "claude/claude-sonnet-4-6"
      blocked: scripts/task-block.sh F1.T1 "<why>" "claude/claude-sonnet-4-6"  — then STOP.

@@ -133,3 +133,12 @@ func TestMatchPath(t *testing.T) {
 		}
 	}
 }
+
+func TestSecret(t *testing.T) {
+	if got := Secret("use the key\n" + "AKIA" + strings.Repeat("Q", 16) + " please"); got != "an AWS access key" {
+		t.Errorf("Secret = %q, want an AWS access key", got)
+	}
+	if got := Secret("Stripe, in test mode"); got != "" {
+		t.Errorf("Secret = %q, want none", got)
+	}
+}

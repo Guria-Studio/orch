@@ -35,6 +35,9 @@ type Backend interface {
 	// Transition moves a task, enforcing the legal-transition table and
 	// recording note in the task's comments.
 	Transition(ctx context.Context, id string, to model.Status, note Note) error
+	// TransitionWith is Transition whose notes are built, and can be refused,
+	// inside its transaction from the task as it reads it.
+	TransitionWith(ctx context.Context, id string, to model.Status, build func(model.Status, []json.RawMessage) ([]Note, error)) error
 	// AddNote appends note to the task's comments without moving it.
 	// ErrTaskNotFound when it does not exist.
 	AddNote(ctx context.Context, id string, note Note) error
@@ -386,10 +389,21 @@ func scanTask(rows *sql.Rows) (TaskRuntime, error) {
 //     mid-transaction — and the caller must never print success for a write
 //     that did nothing.
 func (b *SQLite) Transition(ctx context.Context, id string, to model.Status, note Note) error {
+	return b.TransitionWith(ctx, id, to, func(model.Status, []json.RawMessage) ([]Note, error) {
+		return []Note{note}, nil
+	})
+}
+
+// TransitionWith is Transition whose notes build makes from the task's status
+// and comments as this transaction reads them: build can refuse (its error is
+// returned and nothing is written) or return several notes, appended in order.
+// The read, build, the move and the notes are one transaction, so a caller
+// that checks a condition in build sees no other write between the check and
+// its own. The first note's At and KeepPR are the move's.
+func (b *SQLite) TransitionWith(ctx context.Context, id string, to model.Status, build func(model.Status, []json.RawMessage) ([]Note, error)) error {
 	if _, err := model.ParseStatus(string(to)); err != nil {
 		return fmt.Errorf("transition %q: %w", id, err)
 	}
-	at := b.ts(note.At)
 
 	return b.inTx(ctx, func(tx *sql.Tx) error {
 		var current, commentsJSON string
@@ -405,6 +419,19 @@ func (b *SQLite) Transition(ctx context.Context, id string, to model.Status, not
 		}
 
 		from := model.Status(current)
+		var existing []json.RawMessage
+		if json.Unmarshal([]byte(commentsJSON), &existing) != nil {
+			existing = nil
+		}
+		notes, err := build(from, existing)
+		if err != nil {
+			return err
+		}
+		note := Note{}
+		if len(notes) > 0 {
+			note = notes[0]
+		}
+		at := b.ts(note.At)
 		if !model.CanTransition(from, to) {
 			legal := model.Transitions(from)
 			names := make([]string, 0, len(legal))
@@ -415,9 +442,14 @@ func (b *SQLite) Transition(ctx context.Context, id string, to model.Status, not
 				id, ErrIllegalTransition, from, to, from, strings.Join(names, ", "))
 		}
 
-		comments, err := appendComment(commentsJSON, note, to, at)
-		if err != nil {
-			return fmt.Errorf("append the note for %q: %w", id, err)
+		comments := commentsJSON
+		if len(notes) == 0 {
+			notes = []Note{{}}
+		}
+		for _, n := range notes {
+			if comments, err = appendComment(comments, n, to, at); err != nil {
+				return fmt.Errorf("append the note for %q: %w", id, err)
+			}
 		}
 
 		// started_at and finished_at hold the MOST RECENT entry into each
@@ -525,9 +557,12 @@ func appendComment(existing string, note Note, to model.Status, at string) (stri
 	if author == "" {
 		author = "orch"
 	}
-	fields := map[string]string{"author": author, "body": body, "at": at}
+	fields := map[string]any{"author": author, "body": body, "at": at}
 	if note.Kind != "" {
 		fields["kind"] = note.Kind
+	}
+	if len(note.Options) > 0 {
+		fields["options"] = note.Options
 	}
 	entry, err := json.Marshal(fields)
 	if err != nil {

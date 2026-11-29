@@ -19,6 +19,12 @@ import (
 // blocked; D's agent blocked it and exited cleanly, so its outcome event says
 // success and only the task's status and note say why.
 func summaryRun() *Receipt {
+	note, _ := json.Marshal(map[string]string{"author": "claude", "body": "needs a Stripe test key in .env"})
+	return summaryRunWith(note)
+}
+
+// summaryRunWith is summaryRun with dNote as D's last comment.
+func summaryRunWith(dNote json.RawMessage) *Receipt {
 	ev := func(typ, task, ts string, extra map[string]any) state.Event {
 		return state.Event{RunID: "r", EventType: typ, TaskID: task, Backend: "claude", TS: "2026-09-10T" + ts + "Z", Extra: extra}
 	}
@@ -42,12 +48,11 @@ func summaryRun() *Receipt {
 		ev("fail", "B", "10:31:00", map[string]any{"failure_class": "", "reason": "local verify still failing after the agent's retries: " + verify}),
 		ev("sprint_done", "", "11:00:00", nil),
 	}
-	note, _ := json.Marshal(map[string]string{"author": "claude", "body": "needs a Stripe test key in .env"})
 	tasks := []state.TaskRuntime{
 		{ID: "A", Status: model.StatusDone, CIStatus: "success", PRURL: "https://github.com/x/y/pull/7"},
 		{ID: "B", Status: model.StatusBlocked, UpdatedAt: "2026-09-10T10:31:00Z"},
 		{ID: "C", Status: model.StatusBlocked, UpdatedAt: "2026-09-10T10:12:00Z"},
-		{ID: "D", Status: model.StatusBlocked, UpdatedAt: "2026-09-10T10:25:00Z", Comments: []json.RawMessage{note}},
+		{ID: "D", Status: model.StatusBlocked, UpdatedAt: "2026-09-10T10:25:00Z", Comments: []json.RawMessage{dNote}},
 	}
 	titles := map[string]string{"A": "Login form", "B": "Checkout page", "C": "Search index", "D": "Payments webhook"}
 	return Build(events, nil, tasks, titles, pricing.Table{}, "")
@@ -171,4 +176,27 @@ func TestSummaryRetriesACurationWithCurate(t *testing.T) {
 		}
 	}
 	t.Fatalf("no action names %s", id)
+}
+
+// A task blocked on its agent's question (orch_ask) is the operator's to
+// answer: the summary says so and names `orch task answer`, whose answer
+// reaches the next attempt, not a bare retry, whose would not.
+func TestSummaryAsksToAnswerAQuestion(t *testing.T) {
+	q, _ := json.Marshal(map[string]any{"author": "claude", "body": "Stripe or Paddle?", "options": []string{"Stripe", "Paddle"}, "kind": "agent_question"})
+	r := summaryRunWith(q)
+	var d TaskRef
+	for _, b := range r.Blocked {
+		if b.TaskID == "D" {
+			d = b
+		}
+	}
+	if d.Cause != "question" || d.Reason != "" {
+		t.Fatalf("D = %+v, want cause question and no text: the summary goes to the notification channels", d)
+	}
+	for _, a := range r.Summary("en", false).Actions {
+		if strings.Contains(a.Text, "D") && a.Command == "orch task answer --id D" {
+			return
+		}
+	}
+	t.Errorf("no action answers D: %+v", r.Summary("en", false).Actions)
 }

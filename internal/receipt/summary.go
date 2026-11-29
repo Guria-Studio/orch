@@ -62,7 +62,11 @@ func (r *Receipt) Summary(lang string, autoMerge bool) Summary {
 			line = strings.TrimSuffix(line, ".")
 		}
 		s.Lines = append(s.Lines, line)
-		s.Actions = append(s.Actions, Action{Text: fmt.Sprintf(w[actionKey(b)], b.TaskID, prURL(r, b.TaskID)), Command: retry(b.TaskID)})
+		cmd := retry(b.TaskID)
+		if b.Cause == "question" {
+			cmd = "orch task answer --id " + b.TaskID
+		}
+		s.Actions = append(s.Actions, Action{Text: fmt.Sprintf(w[actionKey(b)], b.TaskID, prURL(r, b.TaskID)), Command: cmd})
 	}
 	if !autoMerge {
 		for _, p := range r.PRs {
@@ -184,6 +188,7 @@ var words = map[string]map[string]string{
 		"cause.ci":            "its pull request kept failing CI",
 		"cause.not_started":   "orch could not start it",
 		"cause.agent":         "its agent blocked it",
+		"cause.question":      "its agent asked you",
 		"class.timeout":       "it ran past its time limit",
 		"class.rate_limit":    "the provider's rate limit was hit",
 		"class.permission":    "the provider CLI was refused (login or permissions)",
@@ -198,6 +203,7 @@ var words = map[string]map[string]string{
 		"do.ci":               "Fix the failing checks on %[2]s, then retry %[1]s.",
 		"do.not_started":      "Fix what stopped it (`orch doctor`), then retry %[1]s.",
 		"do.agent":            "Give the agent what it asked for (`orch logs %[1]s`), then retry %[1]s.",
+		"do.question":         "Answer it: `orch task answer --id %[1]s` shows the options; orch run picks %[1]s up again with your answer.",
 		"do.timeout":          "Split %[1]s or raise its estimate (`orch task edit --id %[1]s --estimate HOURS`), then retry it.",
 		"do.rate_limit":       "Wait for the provider's limit to reset, then retry %[1]s.",
 		"do.permission":       "Check the provider CLI's login with `orch doctor`, then retry %[1]s.",
@@ -217,6 +223,7 @@ var words = map[string]map[string]string{
 		"cause.ci":            "su pull request siguió fallando el CI",
 		"cause.not_started":   "orch no pudo iniciarla",
 		"cause.agent":         "su agente la bloqueó",
+		"cause.question":      "su agente te hizo una pregunta",
 		"class.timeout":       "superó su tiempo límite",
 		"class.rate_limit":    "se alcanzó el límite de uso del proveedor",
 		"class.permission":    "el CLI del proveedor fue rechazado (sesión o permisos)",
@@ -231,6 +238,7 @@ var words = map[string]map[string]string{
 		"do.ci":               "Corrige los checks que fallan en %[2]s y reintenta %[1]s.",
 		"do.not_started":      "Corrige lo que la detuvo (`orch doctor`) y reintenta %[1]s.",
 		"do.agent":            "Dale al agente lo que pidió (`orch logs %[1]s`) y reintenta %[1]s.",
+		"do.question":         "Respóndela: `orch task answer --id %[1]s` muestra las opciones; orch run retoma %[1]s con tu respuesta.",
 		"do.timeout":          "Divide %[1]s o sube su estimación (`orch task edit --id %[1]s --estimate HORAS`) y reinténtala.",
 		"do.rate_limit":       "Espera a que el límite del proveedor se reinicie y reintenta %[1]s.",
 		"do.permission":       "Revisa la sesión del CLI del proveedor con `orch doctor` y reintenta %[1]s.",
@@ -250,6 +258,7 @@ var words = map[string]map[string]string{
 		"cause.ci":            "o pull request continuou falhando no CI",
 		"cause.not_started":   "o orch não conseguiu iniciá-la",
 		"cause.agent":         "o agente a bloqueou",
+		"cause.question":      "o agente fez uma pergunta para você",
 		"class.timeout":       "passou do limite de tempo",
 		"class.rate_limit":    "o limite de uso do provedor foi atingido",
 		"class.permission":    "o CLI do provedor foi recusado (login ou permissões)",
@@ -264,6 +273,7 @@ var words = map[string]map[string]string{
 		"do.ci":               "Corrija as verificações que falham em %[2]s e tente %[1]s de novo.",
 		"do.not_started":      "Corrija o que a impediu (`orch doctor`) e tente %[1]s de novo.",
 		"do.agent":            "Dê ao agente o que ele pediu (`orch logs %[1]s`) e tente %[1]s de novo.",
+		"do.question":         "Responda: `orch task answer --id %[1]s` mostra as opções; o orch run retoma %[1]s com a sua resposta.",
 		"do.timeout":          "Divida %[1]s ou aumente a estimativa (`orch task edit --id %[1]s --estimate HORAS`) e tente de novo.",
 		"do.rate_limit":       "Espere o limite do provedor reiniciar e tente %[1]s de novo.",
 		"do.permission":       "Verifique o login do CLI do provedor com `orch doctor` e tente %[1]s de novo.",

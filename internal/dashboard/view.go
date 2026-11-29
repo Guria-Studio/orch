@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -146,6 +147,9 @@ type taskPayload struct {
 	// Stalled: running, and its agent has been silent since the watch said so
 	// (#533).
 	Stalled bool `json:"stalled,omitempty"`
+	// Question is what the task's agent asked the operator with orch_ask,
+	// while the task is blocked on it.
+	Question *project.Question `json:"question,omitempty"`
 	// Parallelizable is only present on the single-task endpoint, which is
 	// where Python adds it.
 	Parallelizable *bool `json:"parallelizable,omitempty"`
@@ -155,7 +159,7 @@ type taskPayload struct {
 }
 
 func (v projectView) task(t model.Task) taskPayload {
-	return taskPayload{
+	p := taskPayload{
 		ID:            t.ID,
 		Phase:         t.Phase,
 		Title:         t.Title,
@@ -179,6 +183,10 @@ func (v projectView) task(t model.Task) taskPayload {
 		MergedLocally: v.MergedLocally[t.ID],
 		Stalled:       v.Stalled[t.ID],
 	}
+	if q, ok := project.OpenQuestion(t.Status, t.Comments); ok {
+		p.Question = &q
+	}
+	return p
 }
 
 // summaryPayload is the header bar. Both floats are rounded to one decimal,
@@ -373,4 +381,21 @@ func agentWatchStates(tasks []model.Task, events []project.Event) (map[string]bo
 		}
 	}
 	return stalled, waiting
+}
+
+// clientView is whether r is a client's session: the stakeholder profile,
+// `both` under /stakeholder/, or the portal.
+func (s *Server) clientView(r *http.Request) bool {
+	return s.cfg.stakeholderContext(r.URL.Path) || r.Context().Value(portalViewKey{}) != nil
+}
+
+// withoutQuestion keeps an agent's question to the operator (orch_ask): a
+// client's session gets neither the question nor its comment.
+func withoutQuestion(p taskPayload, client bool) taskPayload {
+	if !client {
+		return p
+	}
+	p.Question = nil
+	p.Comments = project.WithoutQuestions(p.Comments)
+	return p
 }

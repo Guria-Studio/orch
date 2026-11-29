@@ -403,6 +403,8 @@ export const es = {
   "steer.redirect": "Detener y reintentar con la nota",
   "steer.unblock": "Desbloquear",
   "steer.hint": "La nota llega al prompt del próximo intento de la tarea. Detener y retener la bloquea (orch task stop --hold) hasta que la desbloquees; reintentar la vuelve a despachar enseguida con tu nota (orch task stop --note).",
+  "steer.question": "El agente pregunta y espera tu respuesta:",
+  "steer.answer": "Responder",
   "steer.noted": "Nota agregada.",
   "steer.failed": "No se pudo enviar: {detail}",
 

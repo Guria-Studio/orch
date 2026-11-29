@@ -399,6 +399,8 @@ export const en = {
   "steer.redirect": "Stop and retry with the note",
   "steer.unblock": "Unblock",
   "steer.hint": "A note reaches the prompt of the task's next attempt. Stop and hold blocks the task (orch task stop --hold) until you unblock it; retry dispatches it again at once with your note (orch task stop --note).",
+  "steer.question": "The agent asks, and waits for your answer:",
+  "steer.answer": "Answer",
   "steer.noted": "Note added.",
   "steer.failed": "Couldn't send it: {detail}",
 

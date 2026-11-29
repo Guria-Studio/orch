@@ -169,6 +169,10 @@ export const acceptTask = (id: string) => taskWrite<{ message: string }>("post",
 export const sendBackTask = (id: string, note: string) =>
   taskWrite<{ message: string }>("post", `/api/task/${encodeURIComponent(id)}/note`, { note, retry: true })
 
+/** Answers the question the task's agent asked with orch_ask: `orch task answer`. */
+export const answerTask = (id: string, answer: string) =>
+  taskWrite<{ message: string }>("post", `/api/task/${encodeURIComponent(id)}/answer`, { answer })
+
 /** A task's definition fields, as `PATCH /api/task/{id}` takes them; unset ones stay. */
 export interface TaskFields {
   title?: string
