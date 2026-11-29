@@ -91,8 +91,8 @@ func TestAskRefusesAndWritesNothing(t *testing.T) {
 		options  []string
 	}{
 		{"  ", nil},
-		{"use AKIAABCDEFGHIJKLMNOP?", nil},
-		{"which key?", []string{"sk-ant-abcdefghijklmnopqrstuvwxyz"}},
+		{"use " + "AKIA" + strings.Repeat("Q", 16) + "?", nil},
+		{"which key?", []string{"sk-" + "ant-" + strings.Repeat("x", 26)}},
 	} {
 		if err := project.Ask(ctx, b, "T-1", tc.question, tc.options, ""); err == nil {
 			t.Errorf("Ask(%q, %q) was accepted", tc.question, tc.options)
@@ -143,7 +143,7 @@ func TestAnswerRefusesASecret(t *testing.T) {
 	if err := project.Ask(ctx, b, "T-1", "Which key?", nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := steer.Answer(ctx, "T-1", "ghp_abcdefghijklmnopqrstuvwxyz0123456789"); err == nil || !strings.Contains(err.Error(), "GitHub token") {
+	if _, err := steer.Answer(ctx, "T-1", "ghp_"+strings.Repeat("A1b2", 9)); err == nil || !strings.Contains(err.Error(), "GitHub token") {
 		t.Fatalf("Answer with a token = %v, want a refusal naming it", err)
 	}
 	tk := taskOf(t, b)

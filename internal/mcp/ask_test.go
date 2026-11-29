@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/model"
@@ -53,7 +54,7 @@ func TestAskRequiresAQuestion(t *testing.T) {
 func TestAskRefusesASecret(t *testing.T) {
 	cs, _, backend := newTestSession(t)
 	var out askOut
-	res := call(t, cs, "orch_ask", map[string]any{"task_id": "F0.T1", "question": "is AKIAABCDEFGHIJKLMNOP the right key?"}, &out)
+	res := call(t, cs, "orch_ask", map[string]any{"task_id": "F0.T1", "question": "is " + "AKIA" + strings.Repeat("Q", 16) + " the right key?"}, &out)
 	if !res.IsError || out.OK {
 		t.Fatalf("a question with a key was accepted: %+v", out)
 	}
