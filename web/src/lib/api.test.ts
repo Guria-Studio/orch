@@ -103,8 +103,14 @@ describe("stopTask / noteTask", () => {
   })
 
   it("rejects with the server's detail", async () => {
+    vi.spyOn(apiClient, "post").mockRejectedValue({ response: { data: { detail: "F1.T2 is running: stop it first" } } })
+    await expect(stopTask("F1.T2", false, "")).rejects.toThrow("F1.T2 is running: stop it first")
+  })
+
+  // #617: "loopback only" says what to do instead.
+  it("turns loopback only into what to do", async () => {
     vi.spyOn(apiClient, "post").mockRejectedValue({ response: { data: { detail: "loopback only" } } })
-    await expect(stopTask("F1.T2", false, "")).rejects.toThrow("loopback only")
+    await expect(stopTask("F1.T2", false, "")).rejects.toThrow("This only works from this machine")
   })
 })
 

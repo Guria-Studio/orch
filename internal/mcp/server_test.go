@@ -769,3 +769,23 @@ func TestTheDefaultAuthorIsNotTheEngines(t *testing.T) {
 			"an agent that omits `author` would have its report skipped", defaultAuthor)
 	}
 }
+
+// orch_context carries what the dispatch prompt carries: the operator's
+// notes for the task, and an answer to its question, as the prompt renders
+// them under "Operator notes".
+func TestContextCarriesTheOperatorNotes(t *testing.T) {
+	cs, _, _ := newTestSession(t)
+	var note taskNoteOut
+	call(t, cs, "orch_task_note", map[string]any{"task_id": "F0.T1", "note": "keep the layout flat"}, &note)
+
+	var got contextOut
+	call(t, cs, "orch_context", map[string]any{"task_id": "F0.T1"}, &got)
+	if got.Task == nil || len(got.Task.OperatorNotes) != 1 || got.Task.OperatorNotes[0] != "keep the layout flat" {
+		t.Fatalf("task = %+v, want the operator's note", got.Task)
+	}
+
+	call(t, cs, "orch_context", map[string]any{"task_id": "F1.T1"}, &got)
+	if got.Task == nil || got.Task.OperatorNotes == nil || len(got.Task.OperatorNotes) != 0 {
+		t.Errorf("a task with no notes = %+v, want an empty list", got.Task)
+	}
+}

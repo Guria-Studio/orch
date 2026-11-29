@@ -30,8 +30,9 @@ func newMCPCmd(flags *projectFlags) *cobra.Command {
 		Use:   "mcp",
 		Short: "Serve orch's tools to an agent over stdio (MCP)",
 		Long: "Serve orch's state to an MCP-capable agent over stdio.\n\n" +
-			"Seven tools: orch_list_tasks, orch_get_task, orch_set_status,\n" +
-			"orch_block, orch_budget, orch_events, orch_context.\n\n" +
+			"Its tools read the project's tasks, run, budget, events and lessons;\n" +
+			"report a task done or blocked, or ask the operator; and steer a task\n" +
+			"on the operator's behalf. docs/MCP.md lists each one.\n\n" +
 			"Speaks JSON-RPC on stdin/stdout; run it from an MCP client, not\n" +
 			"from a terminal. See docs/MCP.md.",
 		Args: cobra.NoArgs,
