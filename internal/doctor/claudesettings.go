@@ -86,8 +86,8 @@ func CheckClaudePermissions(root string, usesClaude bool) Check {
 }
 
 type claudePermissionFile struct {
-	File        string
-	Allow, Deny []string
+	File             string
+	Allow, Ask, Deny []string
 }
 
 // claudePermissions reads the permission rules of the project's two claude
@@ -95,22 +95,32 @@ type claudePermissionFile struct {
 func claudePermissions(root string) []claudePermissionFile {
 	var out []claudePermissionFile
 	for _, file := range []string{"settings.json", "settings.local.json"} {
-		raw, err := os.ReadFile(filepath.Join(root, ".claude", file)) // #nosec G304 -- the project's own settings file
-		if err != nil {
-			continue
+		if f, ok := readClaudePermissions(filepath.Join(root, ".claude", file)); ok {
+			f.File = file
+			out = append(out, f)
 		}
-		var doc struct {
-			Permissions struct {
-				Allow []string `json:"allow"`
-				Deny  []string `json:"deny"`
-			} `json:"permissions"`
-		}
-		if json.Unmarshal(raw, &doc) != nil {
-			continue
-		}
-		out = append(out, claudePermissionFile{File: file, Allow: doc.Permissions.Allow, Deny: doc.Permissions.Deny})
 	}
 	return out
+}
+
+// readClaudePermissions reads the permission rules of one claude settings
+// file; false when it is missing or unreadable.
+func readClaudePermissions(path string) (claudePermissionFile, bool) {
+	raw, err := os.ReadFile(path) // #nosec G304 -- a claude settings file
+	if err != nil {
+		return claudePermissionFile{}, false
+	}
+	var doc struct {
+		Permissions struct {
+			Allow []string `json:"allow"`
+			Ask   []string `json:"ask"`
+			Deny  []string `json:"deny"`
+		} `json:"permissions"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return claudePermissionFile{}, false
+	}
+	return claudePermissionFile{File: path, Allow: doc.Permissions.Allow, Ask: doc.Permissions.Ask, Deny: doc.Permissions.Deny}, true
 }
 
 // deniesDoneChannel reports whether a claude deny rule covers

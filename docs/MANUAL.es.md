@@ -179,6 +179,17 @@ carpeta que no le dijeron que es de confianza, y cada tarea corre en un
 worktree nuevo, así que orch define `GEMINI_CLI_TRUST_WORKSPACE=true` en cada
 despacho de gemini; ponla en `false` en tu entorno para mantener ese control.
 
+Las reglas de orch no alcanzan para que un agente de claude verifique su
+trabajo: si su Done-when es que pasen los tests, necesita correr `pnpm`, `uv`
+o `docker compose` y claude se los rechaza. `orch doctor` (`claude.toolchain`)
+y `orch run` comparan cada comando que corren los checks del proyecto
+(`verify.commands`, o los que verify detecta si no hay), con sus argumentos,
+con las reglas deny, ask y allow, en ese orden como claude; nombran la regla
+`Bash(<programa>:*)` que falta y los comandos que una regla deny o ask rechaza
+(un agente headless no puede responder un ask). `orch claude-permissions` agrega
+las que faltan después de preguntar; una regla deny o ask la quitas tú. `init`
+y `start` nunca las escriben por su cuenta.
+
 Un proyecto nuevo trae `report_findings.enabled: true`: el wizard y
 `orch start` lo preguntan una vez, con sí por defecto. Los agentes que
 encuentran un bug en el propio orch **encolan** un reporte; nada se publica
@@ -1027,7 +1038,7 @@ los flags.
 | `orch config show` / `set` / `unset` | La config efectiva y de dónde sale cada valor; edita claves conservando los comentarios del archivo ([§10](#10-inspeccionar-la-config)). |
 | `orch findings` | La cola de reportes de bugs que los agentes escribieron sobre el propio orch; lee cada uno y envíalo o descártalo. |
 | `orch upgrade` | Instala la última versión sobre este binario, verificada con checksum ([§14](#14-actualizar-orch)). |
-| `orch claude-permissions` / `agy-permissions` | Agrega las reglas que esas CLIs necesitan para que sus agentes puedan reportar una tarea como terminada. |
+| `orch claude-permissions` / `agy-permissions` | Agrega las reglas que esas CLIs necesitan para que sus agentes puedan reportar una tarea como terminada; la de claude, también las de los programas que corren los checks del proyecto. |
 
 ---
 

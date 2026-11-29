@@ -173,6 +173,17 @@ codex, opencode and muse need nothing written; `orch doctor` reports each CLI
 task runs in a fresh worktree, so orch sets `GEMINI_CLI_TRUST_WORKSPACE=true` on
 each gemini dispatch; set it to `false` in your environment to keep the gate.
 
+orch's rules are not enough for a claude agent to check its work: when its
+Done-when is that the tests pass, it has to run `pnpm`, `uv` or
+`docker compose`, and claude refuses them. `orch doctor` (`claude.toolchain`)
+and `orch run` match each command the project's checks run (`verify.commands`,
+or what verify detects when there are none), with its arguments, against the
+deny, ask and allow rules, in that order as claude does; they name each missing
+`Bash(<program>:*)` rule and each command a deny or ask rule refuses (a headless
+agent cannot answer an ask). `orch claude-permissions` adds the missing ones
+after asking; a deny or ask rule is yours to remove. `init` and `start`
+never write them on their own.
+
 A new project has `report_findings.enabled: true`: the wizard and `orch start`
 ask once, yes by default. Agents that hit a bug in orch itself **queue** a
 report; nothing is filed on their own. You read each one, title and body as
@@ -1001,7 +1012,7 @@ none of them is required to start. [`CLI.md`](CLI.md) has every flag.
 | `orch config show` / `set` / `unset` | The effective config and where each value came from; edit keys keeping the file's comments ([§10](#10-inspecting-config)). |
 | `orch findings` | The queue of bug reports agents wrote about orch itself; read each, then send or dismiss it. |
 | `orch upgrade` | Installs the latest release over this binary, checksum-verified ([§14](#14-updating-orch)). |
-| `orch claude-permissions` / `agy-permissions` | Adds the rules those CLIs need before their agents can report a task done. |
+| `orch claude-permissions` / `agy-permissions` | Adds the rules those CLIs need before their agents can report a task done; claude's also adds those for the programs the project's checks run. |
 
 ---
 

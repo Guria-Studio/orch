@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -151,7 +152,9 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 				checks = append(checks, doctor.CheckCIMinutes(paths.Root, repoVisibility))
 			}
 			checks = append(checks, doctor.CheckClaudeDoneChannel(paths.Root))
-			checks = append(checks, doctor.CheckPermissions(usedBackends(tasks, rtr, paths.TasksJSON()), paths.Root, agySettingsPath(), doctor.CodexExecHelp)...)
+			used := usedBackends(tasks, rtr, paths.TasksJSON())
+			checks = append(checks, doctor.CheckPermissions(used, paths.Root, agySettingsPath(), doctor.CodexExecHelp)...)
+			checks = append(checks, doctor.CheckClaudeToolchain(paths.Root, cfg, slices.Contains(used, "claude")))
 			checks = append(checks, doctor.CheckReadiness(hydrateForDoctor(context.Background(), paths, cfg, tasks))...)
 			checks = append(checks, doctor.CheckComposeIsolation(paths.Root, cfg.Dispatch.IsolateCompose))
 			abi, abiErr := sandbox.ABI()

@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
+	"github.com/Guria-Studio/orch/internal/scaffold"
 )
 
 // fakeCLIs puts executables with these names alone on PATH.
@@ -97,5 +99,38 @@ func TestWarnMissingPermissions(t *testing.T) {
 	warnMissingPermissions(&out, t.TempDir(), []string{"claude"})
 	if !strings.Contains(out.String(), doctor.ClaudePermissionsCommand) {
 		t.Errorf("out = %q, want the command named", out.String())
+	}
+}
+
+// #618: `orch run` names the toolchain rules a claude agent lacks, and says
+// nothing once they are allowed or no task routes to claude.
+func TestWarnMissingToolchain(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	fakeCLIs(t, "claude")
+	root := t.TempDir()
+	cfg := config.Config{Verify: config.Verify{Commands: []string{"pnpm build"}}}
+
+	var out strings.Builder
+	warnMissingToolchain(&out, root, cfg, []string{"codex"})
+	if out.Len() != 0 {
+		t.Errorf("no claude route: out = %q, want nothing", out.String())
+	}
+	warnMissingToolchain(&out, root, cfg, []string{"claude"})
+	if !strings.Contains(out.String(), "Bash(pnpm:*)") || !strings.Contains(out.String(), doctor.ClaudePermissionsCommand) {
+		t.Errorf("out = %q, want the rule and the command named", out.String())
+	}
+	if _, err := scaffold.AllowClaudeRules(root, []string{"Bash(pnpm:*)"}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if warnMissingToolchain(&out, root, cfg, []string{"claude"}); out.Len() != 0 {
+		t.Errorf("rule allowed: out = %q, want nothing", out.String())
+	}
+	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"),
+		[]byte(`{"permissions":{"allow":["Bash(*)"],"deny":["Bash(pnpm:*)"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if warnMissingToolchain(&out, root, cfg, []string{"claude"}); !strings.Contains(out.String(), "refused `pnpm build` (deny Bash(pnpm:*))") {
+		t.Errorf("rule denied: out = %q, want the command and the deny rule", out.String())
 	}
 }

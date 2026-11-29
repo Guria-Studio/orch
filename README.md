@@ -249,7 +249,7 @@ are there when you need them.
 | `orch config show` / `set` / `unset` | The effective config and where each value came from; edit keys keeping the file's comments. |
 | `orch findings` | The queue of bug reports agents wrote about orch itself; read each, then send or dismiss it. |
 | `orch upgrade` | Installs the latest release over this binary, checksum-verified. |
-| `orch claude-permissions` / `agy-permissions` | Adds the rules those CLIs need before their agents can report a task done. |
+| `orch claude-permissions` / `agy-permissions` | Adds the rules those CLIs need before their agents can report a task done; claude's also adds those for the programs the project's checks run. |
 
 [`docs/CLI.md`](docs/CLI.md) has every flag; the [manual](docs/MANUAL.en.md#15-features-by-layer)
 has the same layers.

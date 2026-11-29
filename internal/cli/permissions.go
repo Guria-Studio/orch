@@ -3,7 +3,9 @@ package cli
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/doctor"
@@ -92,7 +94,7 @@ func grantPermissions(ask func(question string) (bool, error), out io.Writer, ro
 		}
 		var err error
 		if b == "claude" {
-			err = offerClaudePermissions(ask, out, root, false)
+			err = offerClaudePermissions(ask, out, root, nil, false)
 		} else {
 			err = offerAgyPermissions(ask, out, false, false)
 		}
@@ -119,5 +121,23 @@ func warnMissingPermissions(w io.Writer, root string, used []string) {
 		if cmd, ok := permissionCommands[b]; ok && router.OnPath(model.Backend(b)) && missingPermissions(b, root) {
 			_, _ = fmt.Fprintf(w, "note: %s agents cannot report a task done or blocked: orch's rules are missing; `%s` adds them.\n", b, cmd)
 		}
+	}
+}
+
+// warnMissingToolchain is the same guard for the commands the project's
+// checks run (#618): a claude agent refused them cannot check its work, so
+// it blocks after the attempt is paid for.
+func warnMissingToolchain(w io.Writer, root string, cfg config.Config, used []string) {
+	if !slices.Contains(used, "claude") || !router.OnPath(model.BackendClaude) {
+		return
+	}
+	gaps := doctor.ToolchainGaps(root, cfg)
+	if len(gaps.Missing) > 0 {
+		_, _ = fmt.Fprintf(w, "note: claude agents cannot run the project's checks: %s not allowed; `%s` adds them.\n",
+			strings.Join(gaps.Missing, ", "), doctor.ClaudePermissionsCommand)
+	}
+	if len(gaps.Refused) > 0 {
+		_, _ = fmt.Fprintf(w, "note: claude agents cannot run the project's checks: refused %s; remove the deny or ask rule, or change the check.\n",
+			strings.Join(gaps.Refused, ", "))
 	}
 }
