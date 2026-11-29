@@ -150,10 +150,13 @@ func NewServer(opts Options) (*mcpsdk.Server, error) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name: "orch_ask",
-		Description: "Ask the operator a decision only they can make — a product choice, a " +
-			"credential, which of two specs wins — instead of guessing or blocking. The task " +
-			"is blocked on the question; commit what you have and stop. The answer reaches " +
-			"the task's next attempt as an operator note.",
+		Description: "Ask the operator a decision only they can make — a product choice, which " +
+			"of two specs wins — instead of guessing or blocking. The task is blocked on the " +
+			"question; commit what you have and stop. The answer reaches the task's next " +
+			"attempt as an operator note. Never ask for a secret (a key, a password, a token): " +
+			"the answer is kept in the task's notes and sent to the model, and one that looks " +
+			"like a secret is refused. For a secret, orch_block naming the variable or file the " +
+			"operator should set.",
 	}, s.ask)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{

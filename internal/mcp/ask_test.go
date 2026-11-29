@@ -47,3 +47,17 @@ func TestAskRequiresAQuestion(t *testing.T) {
 		t.Errorf("status = %s, want it untouched", tk.Status)
 	}
 }
+
+// A question that holds a secret is refused: the answer and the question are
+// kept in the task's notes and sent to models.
+func TestAskRefusesASecret(t *testing.T) {
+	cs, _, backend := newTestSession(t)
+	var out askOut
+	res := call(t, cs, "orch_ask", map[string]any{"task_id": "F0.T1", "question": "is AKIAABCDEFGHIJKLMNOP the right key?"}, &out)
+	if !res.IsError || out.OK {
+		t.Fatalf("a question with a key was accepted: %+v", out)
+	}
+	if tk, _ := backend.Task(context.Background(), "F0.T1"); tk.Status != model.StatusTodo {
+		t.Errorf("status = %s, want it untouched", tk.Status)
+	}
+}

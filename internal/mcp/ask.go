@@ -12,7 +12,7 @@ import (
 
 type askIn struct {
 	TaskID   string   `json:"task_id" jsonschema:"the task's id, e.g. F1.T3"`
-	Question string   `json:"question" jsonschema:"the one decision you need from the operator, answerable without reading your session"`
+	Question string   `json:"question" jsonschema:"the one decision you need from the operator, answerable without reading your session. Never a secret: the answer is kept in the task's notes and sent to the model"`
 	Options  []string `json:"options,omitempty" jsonschema:"the answers you would accept, if there are a few; the operator can also answer in their own words"`
 	Author   string   `json:"author,omitempty" jsonschema:"who is asking; defaults to orch. Agents pass their model name."`
 }
@@ -44,12 +44,11 @@ func (s *server) ask(ctx context.Context, _ *mcpsdk.CallToolRequest, in askIn) (
 	if author == "" {
 		author = defaultAuthor
 	}
-	err := project.Ask(ctx, s.opts.Project.Backend, in.TaskID, in.Question, in.Options, author)
-	switch {
-	case errors.Is(err, project.ErrIllegalTransition):
-		return refuse(in.TaskID + " cannot be blocked from its current status: " + err.Error())
-	case err != nil:
-		return nil, askOut{}, err
+	if err := project.Ask(ctx, s.opts.Project.Backend, in.TaskID, in.Question, in.Options, author); err != nil {
+		if errors.Is(err, project.ErrIllegalTransition) {
+			return refuse(in.TaskID + " cannot be blocked from its current status: " + err.Error())
+		}
+		return refuse(err.Error())
 	}
 	out.OK = true
 	out.Message = in.TaskID + " is blocked until the operator answers. Commit what you have, then STOP: " +

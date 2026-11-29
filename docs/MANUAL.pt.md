@@ -597,14 +597,17 @@ Uma sessão de cliente não vê a aba a menos que `api_task_diff` esteja em
 `dashboard.stakeholder_routes`.
 
 Quando um agente precisa de uma decisão que só você pode tomar (uma escolha
-de produto, uma credencial, duas specs que se contradizem), ele pergunta em
+de produto, duas specs que se contradizem), ele pergunta em
 vez de adivinhar: a ferramenta MCP `orch_ask` bloqueia a tarefa com a pergunta
 e as opções. O bloqueio chega aos seus canais de notificação e o resumo do run
 cita `orch task answer --id ID`. Esse comando mostra a pergunta com as opções
 numeradas; você responde com `--option N` ou com as suas palavras, ou pela
 página da tarefa, onde a pergunta aparece com um botão por opção. A tarefa
 volta para todo e a próxima tentativa lê a pergunta e a sua resposta em
-"Operator notes".
+"Operator notes". Nunca use isso para um segredo: perguntas e respostas ficam
+nas notas da tarefa e são enviadas ao modelo, então o orch recusa uma que
+pareça uma chave ou um token; coloque o segredo onde o projeto o lê. O cliente
+nunca vê a pergunta, só que a tarefa espera a equipe.
 
 **Sistema › Conhecimento** lista as lições do projeto (`.orch/knowledge/`) com
 área, origem, tarefa e data, filtra por área e origem e busca do mesmo jeito

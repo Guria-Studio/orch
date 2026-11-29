@@ -182,3 +182,26 @@ func TestAnswerEndpoint(t *testing.T) {
 		t.Errorf("a second answer = %d, want 409", rec.Code)
 	}
 }
+
+// The agent's question is the operator's: a client session the operator
+// opened the task routes to gets neither the question nor its comment.
+func TestQuestionStaysWithTheOperator(t *testing.T) {
+	s, backend := newSteerServer(t, ProfileStakeholder, "test-token-stakeholder")
+	s.cfg.StakeholderRoutes = append(s.cfg.StakeholderRoutes, "api_tasks", "api_task_detail")
+	if err := project.Ask(context.Background(), backend, "T-1", "Which port?", []string{"8000"}, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/task/T-1", "/api/tasks"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = "127.0.0.1:7420"
+		req.Header.Set("Authorization", "Bearer test-token-stakeholder")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d: %s", path, rec.Code, rec.Body)
+		}
+		if body := rec.Body.String(); strings.Contains(body, "Which port?") || strings.Contains(body, `"question"`) {
+			t.Errorf("%s gave a client the question: %s", path, body)
+		}
+	}
+}

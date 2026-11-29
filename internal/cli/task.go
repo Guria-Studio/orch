@@ -143,7 +143,7 @@ func printQuestion(w io.Writer, id string, q project.Question) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s asks: %s\n", id, q.Text)
 	for i, o := range q.Options {
-		fmt.Fprintf(&b, "  %d. %s\n", i+1, o)
+		fmt.Fprintf(&b, "  %d. %s\n", i+1, strings.ReplaceAll(o, "\n", "\n     "))
 	}
 	if len(q.Options) > 0 {
 		fmt.Fprintf(&b, "Answer: orch task answer --id %s --option N, or in your own words: orch task answer --id %s TEXT\n", id, id)

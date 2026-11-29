@@ -70,6 +70,20 @@ func (p pattern) matches(line string) bool {
 	return false
 }
 
+// Secret is what the first line of text holding a known secret format
+// holds ("an AWS access key"), or "" when none does: the token formats Scan
+// blocks a pull request for, applied to free text.
+func Secret(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		for _, p := range patterns {
+			if p.rule == RuleSecrets && p.matches(line) {
+				return p.what
+			}
+		}
+	}
+	return ""
+}
+
 // Scan reads a unified diff (`git diff`) and returns what its added lines and
 // changed files hold, in diff order: at most one finding per line. A file the
 // diff adds, changes, deletes or renames that matches one of protected

@@ -74,6 +74,10 @@ type Note struct {
 	// task's agent (#356), which the prompt renders and the dependency
 	// block skips.
 	Kind string
+	// Options are an agent's question's answers to pick from (orch_ask),
+	// kept as a list so neither they nor the question have to be parsed out
+	// of the body.
+	Options []string
 }
 
 // NoteKindOperator is the `kind` of a note the operator wrote for a task's

@@ -76,7 +76,8 @@ type Merge struct {
 // failed; FailureClass is the classifier's verdict), "ci" (its PR kept
 // failing CI), "not_started" (orch could not start it), "agent" (its agent
 // blocked it) or "question" (its agent asked the operator with orch_ask).
-// Reason is the event's own text, the agent's note, or its question.
+// Reason is the event's own text or the agent's note; empty for a question,
+// which only the operator's views show.
 type TaskRef struct {
 	TaskID       string `json:"task_id"`
 	Title        string `json:"title"`
@@ -243,8 +244,10 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 			if t := ci[id]; t.Status == model.StatusBlocked && within(t.UpdatedAt, start, end) {
 				b := ref(id)
 				b.Cause, b.Reason = "agent", lastNote(t.Comments)
-				if q, ok := project.OpenQuestion(t.Status, t.Comments); ok {
-					b.Cause, b.Reason = "question", q.Text
+				// The question stays in the operator's views: the summary is
+				// posted to the notification channels.
+				if _, ok := project.OpenQuestion(t.Status, t.Comments); ok {
+					b.Cause, b.Reason = "question", ""
 				}
 				r.Blocked = append(r.Blocked, b)
 				continue

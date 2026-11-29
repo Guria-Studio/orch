@@ -182,7 +182,7 @@ func TestSummaryRetriesACurationWithCurate(t *testing.T) {
 // answer: the summary says so and names `orch task answer`, whose answer
 // reaches the next attempt, not a bare retry, whose would not.
 func TestSummaryAsksToAnswerAQuestion(t *testing.T) {
-	q, _ := json.Marshal(map[string]string{"author": "claude", "body": "Stripe or Paddle?\nOptions:\n- Stripe\n- Paddle", "kind": "agent_question"})
+	q, _ := json.Marshal(map[string]any{"author": "claude", "body": "Stripe or Paddle?", "options": []string{"Stripe", "Paddle"}, "kind": "agent_question"})
 	r := summaryRunWith(q)
 	var d TaskRef
 	for _, b := range r.Blocked {
@@ -190,8 +190,8 @@ func TestSummaryAsksToAnswerAQuestion(t *testing.T) {
 			d = b
 		}
 	}
-	if d.Cause != "question" || d.Reason != "Stripe or Paddle?" {
-		t.Fatalf("D = %+v, want cause question with the question as reason", d)
+	if d.Cause != "question" || d.Reason != "" {
+		t.Fatalf("D = %+v, want cause question and no text: the summary goes to the notification channels", d)
 	}
 	for _, a := range r.Summary("en", false).Actions {
 		if strings.Contains(a.Text, "D") && a.Command == "orch task answer --id D" {

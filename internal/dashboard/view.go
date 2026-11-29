@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -380,4 +381,21 @@ func agentWatchStates(tasks []model.Task, events []project.Event) (map[string]bo
 		}
 	}
 	return stalled, waiting
+}
+
+// clientView is whether r is a client's session: the stakeholder profile,
+// `both` under /stakeholder/, or the portal.
+func (s *Server) clientView(r *http.Request) bool {
+	return s.cfg.stakeholderContext(r.URL.Path) || r.Context().Value(portalViewKey{}) != nil
+}
+
+// withoutQuestion keeps an agent's question to the operator (orch_ask): a
+// client's session gets neither the question nor its comment.
+func withoutQuestion(p taskPayload, client bool) taskPayload {
+	if !client {
+		return p
+	}
+	p.Question = nil
+	p.Comments = project.WithoutQuestions(p.Comments)
+	return p
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/state"
 )
@@ -14,7 +15,9 @@ import (
 // An agent that needs a decision only the operator can make asks it with
 // orch_ask instead of guessing or giving up: the task is blocked on the
 // question, the operator answers it, and the answer reaches the task's next
-// attempt as an operator note.
+// attempt as an operator note. Never a secret: the answer is kept in the
+// task's notes and sent to the model, so one that looks like a secret is
+// refused, and so is a question that holds one.
 
 // ErrNoOpenQuestion is an answer to a task that is not blocked on a question.
 var ErrNoOpenQuestion = errors.New("no open question: the task is not blocked on one; `orch task note --retry` sends it a note instead")
@@ -33,18 +36,21 @@ func (q Question) Option(n int) (string, error) {
 	return q.Options[n-1], nil
 }
 
-const questionOptionsHeader = "Options:"
-
 // AskWriter is the slice of the backend Ask needs.
 type AskWriter interface {
-	Transition(ctx context.Context, id string, to model.Status, note state.Note) error
-	AddNote(ctx context.Context, id string, note state.Note) error
+	TransitionWith(ctx context.Context, id string, to model.Status, build func(model.Status, []json.RawMessage) ([]state.Note, error)) error
 }
 
-// Ask blocks a task on a question for the operator. The block's reason names
-// the question, so the notification channels and the client page say what is
-// waiting; the question itself is the task's last comment, which is what
-// makes it open.
+// questionReason is the block's reason. It names the command that shows the
+// question, not the question: the reason is what the block notifications
+// carry, and those channels may not be the operator's alone.
+func questionReason(taskID string) string {
+	return "waiting for the operator's answer to its agent's question (`orch task answer --id " + taskID + "` shows it)"
+}
+
+// Ask blocks a task on a question for the operator, in one write: the block,
+// then the question and its options as the task's last comment, which is
+// what makes it open.
 func Ask(ctx context.Context, b AskWriter, taskID, question string, options []string, author string) error {
 	question = strings.TrimSpace(question)
 	if question == "" {
@@ -56,60 +62,76 @@ func Ask(ctx context.Context, b AskWriter, taskID, question string, options []st
 			opts = append(opts, o)
 		}
 	}
-	if err := b.Transition(ctx, taskID, model.StatusBlocked, state.Note{
-		Author: author, Body: "Question for the operator: " + question,
-	}); err != nil {
-		return err
+	if what := guard.Secret(question + "\n" + strings.Join(opts, "\n")); what != "" {
+		return fmt.Errorf("the question holds %s: never ask for or pass a secret through orch_ask; orch_block naming the variable or file the operator should set", what)
 	}
-	body := question
-	if len(opts) > 0 {
-		body += "\n" + questionOptionsHeader + "\n- " + strings.Join(opts, "\n- ")
-	}
-	return b.AddNote(ctx, taskID, state.Note{Author: author, Body: body, Kind: state.NoteKindQuestion})
+	return b.TransitionWith(ctx, taskID, model.StatusBlocked, func(model.Status, []json.RawMessage) ([]state.Note, error) {
+		return []state.Note{
+			{Author: author, Body: questionReason(taskID)},
+			{Author: author, Body: question, Options: opts, Kind: state.NoteKindQuestion},
+		}, nil
+	})
 }
 
 // OpenQuestion is the question a task is blocked on: the task is blocked and
 // its last comment is an agent's question. Anything written after it — an
-// unblock, a note — closes it.
+// unblock, a note, an answer — closes it.
 func OpenQuestion(status model.Status, comments []json.RawMessage) (Question, bool) {
 	if status != model.StatusBlocked || len(comments) == 0 {
 		return Question{}, false
 	}
 	var c struct {
-		Kind string `json:"kind"`
-		Body string `json:"body"`
+		Kind    string   `json:"kind"`
+		Body    string   `json:"body"`
+		Options []string `json:"options"`
 	}
 	if json.Unmarshal(comments[len(comments)-1], &c) != nil || c.Kind != state.NoteKindQuestion {
 		return Question{}, false
 	}
-	text, opts, _ := strings.Cut(c.Body, "\n"+questionOptionsHeader+"\n")
-	q := Question{Text: strings.TrimSpace(text)}
-	for _, line := range strings.Split(opts, "\n") {
-		if o := strings.TrimSpace(strings.TrimPrefix(line, "- ")); o != "" {
-			q.Options = append(q.Options, o)
-		}
-	}
-	return q, true
+	return Question{Text: c.Body, Options: c.Options}, true
 }
 
-// Answer answers the question a task is blocked on: the question and the
-// answer become an operator note for its next attempt, and the task goes back
-// to todo.
+// Answer answers the question a task is blocked on, in one write: the
+// question and the answer become an operator note for its next attempt and
+// the task goes back to todo — only if the question is still open when the
+// write reads it, so two answers at once land once.
 func (s Steer) Answer(ctx context.Context, taskID, answer string) (StopResult, error) {
 	answer = strings.TrimSpace(answer)
 	if answer == "" {
 		return StopResult{}, errors.New("the answer is empty")
 	}
-	t, err := s.Backend.Task(ctx, taskID)
+	if what := guard.Secret(answer); what != "" {
+		return StopResult{}, fmt.Errorf("that answer looks like %s: orch keeps answers in the task's notes and sends them to the model. Put the secret where the project reads it (.env, a secret store) and answer with where it is", what)
+	}
+	err := s.Backend.TransitionWith(ctx, taskID, model.StatusTodo, func(status model.Status, comments []json.RawMessage) ([]state.Note, error) {
+		q, ok := OpenQuestion(status, comments)
+		if !ok {
+			return nil, ErrNoOpenQuestion
+		}
+		return []state.Note{
+			{Author: OperatorAuthor, Kind: state.NoteKindOperator, Body: "You asked: " + q.Text + " — the operator answered: " + answer},
+			{Author: OperatorAuthor, Body: "answered by the operator"},
+		}, nil
+	})
 	if err != nil {
-		return StopResult{}, fmt.Errorf("reading %s: %w", taskID, err)
+		return StopResult{}, fmt.Errorf("%s: %w", taskID, err)
 	}
-	q, ok := OpenQuestion(t.Status, t.Comments)
-	if !ok {
-		return StopResult{}, fmt.Errorf("%s: %w", taskID, ErrNoOpenQuestion)
+	return StopResult{TaskID: taskID, From: model.StatusBlocked, To: model.StatusTodo,
+		Message: fmt.Sprintf("%s %s -> %s", taskID, model.StatusBlocked, model.StatusTodo)}, nil
+}
+
+// WithoutQuestions is a task's comments without its agents' questions: what a
+// client's view of the task gets.
+func WithoutQuestions(comments []json.RawMessage) []json.RawMessage {
+	kept := make([]json.RawMessage, 0, len(comments))
+	for _, c := range comments {
+		var k struct {
+			Kind string `json:"kind"`
+		}
+		if json.Unmarshal(c, &k) == nil && k.Kind == state.NoteKindQuestion {
+			continue
+		}
+		kept = append(kept, c)
 	}
-	if err := s.Note(ctx, taskID, "You asked: "+q.Text+" — the operator answered: "+answer); err != nil {
-		return StopResult{}, err
-	}
-	return s.Move(ctx, taskID, model.StatusTodo, "answered by the operator")
+	return kept
 }
