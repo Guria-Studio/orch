@@ -134,3 +134,22 @@ func TestWarnMissingToolchain(t *testing.T) {
 		t.Errorf("rule denied: out = %q, want the command and the deny rule", out.String())
 	}
 }
+
+// #624: `orch run` says before the first dispatch that a task's work would
+// merge unreviewed, and nothing when every task has a reviewer.
+func TestWarnReviewer(t *testing.T) {
+	cfg := config.Config{Verify: config.Verify{Enabled: true, Review: true, Reviewer: "codex"}}
+
+	fakeCLIs(t, "claude")
+	var out strings.Builder
+	warnReviewer(&out, cfg, []string{"claude"})
+	if !strings.Contains(out.String(), "verify.reviewer is codex") || !strings.HasPrefix(out.String(), "note: ") {
+		t.Errorf("out = %q, want a note naming the missing reviewer", out.String())
+	}
+
+	fakeCLIs(t, "claude", "codex")
+	out.Reset()
+	if warnReviewer(&out, cfg, []string{"claude"}); out.Len() != 0 {
+		t.Errorf("out = %q, want nothing when codex reviews", out.String())
+	}
+}

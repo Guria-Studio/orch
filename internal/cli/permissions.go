@@ -141,3 +141,14 @@ func warnMissingToolchain(w io.Writer, root string, cfg config.Config, used []st
 			strings.Join(gaps.Refused, ", "))
 	}
 }
+
+// cliOnPath is whether a provider's CLI is installed, as `orch run` sees it.
+func cliOnPath(b string) bool { return router.OnPath(model.Backend(b)) }
+
+// warnReviewer is the same guard for verify's review (#624): a task whose
+// work no installed provider but its writer can review merges unreviewed.
+func warnReviewer(w io.Writer, cfg config.Config, used []string) {
+	if c := doctor.CheckReviewer(cfg, used, cliOnPath); c.Status == doctor.StatusWarn {
+		_, _ = fmt.Fprintf(w, "note: %s. %s\n", c.Detail, c.Remediation)
+	}
+}
