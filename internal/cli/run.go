@@ -187,6 +187,7 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	used := usedBackends(run.Tasks, run.Router, paths.TasksJSON())
 	warnMissingPermissions(os.Stderr, paths.Root, used)
 	warnMissingToolchain(os.Stderr, paths.Root, cfg, used)
+	warnReviewer(os.Stderr, cfg, used)
 	if !opts.isolated {
 		noteOutdatedCLIs(ctx, os.Stderr, used, cliLatest(cfg))
 	}

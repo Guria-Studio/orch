@@ -81,7 +81,7 @@ func SetSections(checks []Check) {
 
 func sectionOf(name string) string {
 	switch {
-	case name == "models.available": // what a backend serves (#397)
+	case name == "models.available", name == "verify.reviewer": // what a backend serves (#397), who reviews (#624)
 		return "backends"
 	case strings.HasPrefix(name, "config."), strings.HasPrefix(name, "router."), strings.HasPrefix(name, "models."),
 		name == "tasks.parse", name == "tasks.valid":
