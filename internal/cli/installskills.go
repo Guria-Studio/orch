@@ -16,9 +16,9 @@ import (
 // ~/.claude/skills/, skip-unless---force, --dry-run, --path override.
 //
 // --target is new capability, not a port: Python only ever wrote Claude
-// Code's own skills directory. codex/opencode read no such directory — an
-// AGENTS.md section is the closest equivalent they do read — and cursor has
-// no Python-side equivalent at all. See
+// Code's own skills directory. codex has its own ($CODEX_HOME/skills),
+// opencode reads none — an AGENTS.md section is the closest equivalent it
+// does read — and cursor has no Python-side equivalent at all. See
 // docs/brainstorm/go-migration-notes/sonnet-2.md.
 //
 // --all installs whatever internal/skills embeds — today orch and the five

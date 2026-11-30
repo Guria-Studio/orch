@@ -888,9 +888,11 @@ orch install-skills --dry-run                # vista previa primero
 ```
 
 `--target claude` escribe directorios de skills reales bajo `~/.claude/skills`.
-`codex`/`opencode` no tienen un mecanismo propio de skills, así que en su lugar
-reciben una sección claramente delimitada, que se puede reemplazar de forma
-idempotente, al final del `AGENTS.md` del proyecto; `cursor` recibe un archivo
+`--target codex` escribe los mismos directorios en la carpeta de skills de
+codex, `$CODEX_HOME/skills` (`~/.codex/skills` si `CODEX_HOME` no está
+definido), que codex descubre solo. `opencode` recibe en su lugar una sección
+claramente delimitada, que se puede reemplazar de forma idempotente, al final
+del `AGENTS.md` del proyecto; `cursor` recibe un archivo
 `.cursor/rules/<name>.mdc`. Nueve skills vienen embebidos en el binario:
 `orch-tdd`, cómo un agente trabaja una tarea con los tests primero (rojo,
 verde, limpiar); `orch-e2e`, cómo un agente recorre una app en marcha en un

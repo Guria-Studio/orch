@@ -15,10 +15,13 @@ const (
 	// (default ~/.claude/skills/<name>/SKILL.md) — Claude Code's own
 	// on-demand skill discovery mechanism.
 	TargetClaude Target = "claude"
-	// TargetCodex and TargetOpencode neither read ~/.claude/skills/ nor
-	// have a skills mechanism of their own; both read an AGENTS.md at the
-	// project root, so both install as a clearly-delimited section in it.
-	TargetCodex    Target = "codex"
+	// TargetCodex copies the skill verbatim into codex's own skills
+	// directory ($CODEX_HOME/skills/<name>/SKILL.md, ~/.codex/skills when
+	// CODEX_HOME is unset), which codex discovers the way Claude Code does
+	// its own (checked against codex 0.172).
+	TargetCodex Target = "codex"
+	// TargetOpencode installs as a clearly-delimited section of the
+	// project's AGENTS.md, which opencode reads.
 	TargetOpencode Target = "opencode"
 	// TargetCursor installs a Cursor rule file under .cursor/rules/.
 	TargetCursor Target = "cursor"
@@ -48,7 +51,10 @@ type Result struct {
 // it; DryRun computes and returns the Result without writing anything —
 // Action on a dry run is what WOULD happen, not what did.
 type Options struct {
-	ClaudeDir   string
+	ClaudeDir string
+	// CodexDir is codex's skills directory; empty means $CODEX_HOME/skills,
+	// else ~/.codex/skills.
+	CodexDir    string
 	ProjectRoot string
 	Force       bool
 	DryRun      bool
@@ -63,6 +69,20 @@ func (o Options) claudeDir() string {
 		return filepath.Join(".", ".claude", "skills")
 	}
 	return filepath.Join(home, ".claude", "skills")
+}
+
+func (o Options) codexDir() string {
+	if o.CodexDir != "" {
+		return o.CodexDir
+	}
+	if h := os.Getenv("CODEX_HOME"); h != "" {
+		return filepath.Join(h, "skills")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(".", ".codex", "skills")
+	}
+	return filepath.Join(home, ".codex", "skills")
 }
 
 func (o Options) projectRoot() string {
@@ -80,7 +100,10 @@ func Install(skill Skill, target Target, opts Options) (Result, error) {
 	case TargetClaude:
 		return writeFile(skill.Name, target,
 			filepath.Join(opts.claudeDir(), skill.Name, "SKILL.md"), skill.Content, opts)
-	case TargetCodex, TargetOpencode:
+	case TargetCodex:
+		return writeFile(skill.Name, target,
+			filepath.Join(opts.codexDir(), skill.Name, "SKILL.md"), skill.Content, opts)
+	case TargetOpencode:
 		return installAgentsMD(skill, target, opts)
 	case TargetCursor:
 		return installCursor(skill, opts)
@@ -124,7 +147,7 @@ func writeFile(skillName string, target Target, path, content string, opts Optio
 	}
 }
 
-// ---- AGENTS.md (codex, opencode) -------------------------------------------
+// ---- AGENTS.md (opencode) -------------------------------------------
 
 func agentsMarkers(skillName string) (start, end string) {
 	return fmt.Sprintf("<!-- orch:skill:%s:start -->", skillName),

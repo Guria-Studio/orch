@@ -44,18 +44,24 @@ func TestInstallSkillsSecondRunIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestInstallSkillsCodexTargetWritesAgentsMD(t *testing.T) {
-	dir := t.TempDir()
+// codex reads skills from $CODEX_HOME/skills, not from the project's
+// AGENTS.md; the project is left alone.
+func TestInstallSkillsCodexTargetWritesCodexSkills(t *testing.T) {
+	dir, home := t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", home)
 	rc := cli.Run("test", []string{"install-skills", "--target", "codex", "--project-root", dir})
 	if rc != 0 {
 		t.Fatalf("install-skills --target codex: rc = %d, want 0", rc)
 	}
-	got, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) // #nosec G304 -- t.TempDir()
+	got, err := os.ReadFile(filepath.Join(home, "skills", "orch", "SKILL.md")) // #nosec G304 -- t.TempDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(got), "orch:skill:orch:start") {
-		t.Errorf("AGENTS.md missing the orch skill section: %q", string(got))
+	if !strings.HasPrefix(string(got), "---\nname: orch") {
+		t.Errorf("codex skill is not the orch SKILL.md: %q", string(got)[:40])
+	}
+	if _, err := os.Stat(filepath.Join(dir, "AGENTS.md")); err == nil {
+		t.Error("the codex target wrote the project's AGENTS.md")
 	}
 }
 

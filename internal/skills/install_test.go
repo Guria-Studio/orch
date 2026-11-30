@@ -129,7 +129,7 @@ func TestInstallDryRunOnDifferingExistingFileReportsSkippedWithoutForce(t *testi
 
 func TestInstallAgentsMDCreatesFileWithMarkedSection(t *testing.T) {
 	dir := t.TempDir()
-	res, err := Install(testSkill(), TargetCodex, Options{ProjectRoot: dir})
+	res, err := Install(testSkill(), TargetOpencode, Options{ProjectRoot: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestInstallAgentsMDPreservesExistingContentOutsideMarkers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(preexisting), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Install(testSkill(), TargetCodex, Options{ProjectRoot: dir}); err != nil {
+	if _, err := Install(testSkill(), TargetOpencode, Options{ProjectRoot: dir}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) // #nosec G304 -- t.TempDir()
@@ -184,7 +184,7 @@ func TestInstallAgentsMDSecondCallIsUnchanged(t *testing.T) {
 
 func TestInstallAgentsMDReplacesItsOwnSectionInPlaceOnForce(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := Install(testSkill(), TargetCodex, Options{ProjectRoot: dir}); err != nil {
+	if _, err := Install(testSkill(), TargetOpencode, Options{ProjectRoot: dir}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) // #nosec G304 -- t.TempDir()
@@ -194,7 +194,7 @@ func TestInstallAgentsMDReplacesItsOwnSectionInPlaceOnForce(t *testing.T) {
 
 	changed := testSkill()
 	changed.Content = "---\nname: orch\ndescription: updated\n---\n\n# Orch\n\nnew body.\n"
-	res, err := Install(changed, TargetCodex, Options{ProjectRoot: dir, Force: true})
+	res, err := Install(changed, TargetOpencode, Options{ProjectRoot: dir, Force: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,5 +253,38 @@ func TestInstallCursorWritesMDCFileWithFrontmatter(t *testing.T) {
 func TestInstallUnknownTargetErrors(t *testing.T) {
 	if _, err := Install(testSkill(), Target("nonsense"), Options{}); err == nil {
 		t.Error("expected an error for an unknown target")
+	}
+}
+
+// codex has skills of its own: a SKILL.md under $CODEX_HOME/skills/<name>/,
+// the format Claude Code uses (checked against codex 0.172: an agent run as
+// orch runs it read such a skill and followed it). The codex target writes
+// there, not into AGENTS.md, which every agent in the repository reads.
+func TestInstallCodexWritesItsSkillsDir(t *testing.T) {
+	dir := t.TempDir()
+	res, err := Install(testSkill(), TargetCodex, Options{CodexDir: dir, ProjectRoot: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "orch", "SKILL.md")
+	if res.Action != ActionInstalled || res.Path != want {
+		t.Errorf("result = %+v, want installed at %s", res, want)
+	}
+	got, err := os.ReadFile(want) // #nosec G304 -- t.TempDir()
+	if err != nil || string(got) != testSkill().Content {
+		t.Errorf("SKILL.md = %q, %v; want the skill verbatim", got, err)
+	}
+}
+
+func TestInstallCodexDefaultsToCodexHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	if got, want := (Options{}).codexDir(), filepath.Join(home, "skills"); got != want {
+		t.Errorf("codex skills dir = %q, want %q", got, want)
+	}
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("HOME", home)
+	if got, want := (Options{}).codexDir(), filepath.Join(home, ".codex", "skills"); got != want {
+		t.Errorf("codex skills dir without CODEX_HOME = %q, want %q", got, want)
 	}
 }
