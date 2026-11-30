@@ -78,6 +78,10 @@ type Options struct {
 	// The wizard and batch init pick TierDefaults among the packaged routes
 	// it keeps; nil keeps every packaged route (#397).
 	Models ModelLists
+	// Chosen is, per CLI, the listed model the operator chose for it
+	// (--model CLI=MODEL, or the wizard): its route goes into the project's
+	// model_router.yaml whether or not a sample task is written.
+	Chosen map[model.Backend]string
 	// NoSampleTask leaves a blank project without the sample task — for
 	// `orch start`, which plans the real ones right away.
 	NoSampleTask bool
@@ -206,8 +210,9 @@ func Run(opts Options) (Result, error) {
 	w.ensureBlock(reKnowledgeBlock, knowledgeBlock, "knowledge")
 	w.semanticChecks()
 	w.stampTaskMeta(opts)
+	w.chosenRoutes(opts.Chosen)
 	if opts.Template == "" && !opts.NoSampleTask {
-		res.SampleTask = w.sampleTask(opts.TierDefaults)
+		res.SampleTask = w.sampleTask(opts.TierDefaults, opts.Models, opts.Chosen)
 	}
 	if w.err != nil {
 		return res, w.err
@@ -913,9 +918,10 @@ const FindingsOfferName = "report-findings.offer"
 
 // sampleTask gives a blank project one harmless task, so the first `orch run`
 // shows an agent at work instead of "no tasks" (#376). It runs on the
-// cheapest model of an installed CLI, routed with orch's own entry for it.
-// No model to give it, no task: the scaffold is complete without one.
-func (w *writer) sampleTask(tiers map[string]string) string {
+// cheapest model of an installed CLI, routed with orch's own entry for it or
+// the operator's chosen one. No model to give it, no task: the scaffold is
+// complete without one.
+func (w *writer) sampleTask(tiers map[string]string, models ModelLists, chosen map[model.Backend]string) string {
 	if w.err != nil {
 		return ""
 	}
@@ -924,6 +930,8 @@ func (w *writer) sampleTask(tiers map[string]string) string {
 		w.fail("%w", err)
 		return ""
 	}
+	packaged, _ = models.Available(packaged)
+	packaged = WithChosen(packaged, chosen)
 	key, entry := "", model.RouteEntry{}
 	for _, tier := range []string{"cheap", "standard", "premium"} {
 		if e, ok := packaged[tiers[tier]]; ok {
@@ -982,6 +990,41 @@ func (w *writer) sampleTask(tiers map[string]string) string {
 	body = append(body, "\n# The sample task's route, copied from orch's own router.\n"...)
 	w.write(rel, append(body, route...), 0o600)
 	return id
+}
+
+// chosenRoutes appends the operator's chosen routes to the project's
+// model_router.yaml: no packaged router has them for a dispatch to fall back
+// on, and tasks.json's tier defaults may name them with no sample task.
+func (w *writer) chosenRoutes(chosen map[model.Backend]string) {
+	if w.err != nil || len(chosen) == 0 {
+		return
+	}
+	rel := filepath.Join(".orchestrator", "model_router.yaml")
+	existing, err := router.Load(w.path(rel))
+	if err != nil {
+		return // `orch doctor` reports a router that does not load
+	}
+	add := map[string]model.RouteEntry{}
+	for b, id := range chosen {
+		if k, e := ChosenRoute(b, id); !hasKey(existing, k) {
+			add[k] = e
+		}
+	}
+	if len(add) == 0 {
+		return
+	}
+	body, err := os.ReadFile(w.path(rel)) // #nosec G304 -- the router this scaffold just wrote
+	if err != nil {
+		w.fail("read %s to add the chosen models: %w", rel, err)
+		return
+	}
+	route, err := yaml.Marshal(add)
+	if err != nil {
+		w.fail("encode the chosen models' routes: %w", err)
+		return
+	}
+	body = append(body, "\n# Models chosen at `orch init` (--model): orch does not know their cost.\n"...)
+	w.write(rel, append(body, route...), 0o600)
 }
 
 func hasKey(r router.Router, key string) bool {

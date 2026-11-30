@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,5 +202,134 @@ func TestAvailableClearsEscalationToADroppedRoute(t *testing.T) {
 	}
 	if e.FallbackCLIModel == nil || *e.FallbackCLIModel != "opencode-go/mimo-v2.5-pro" {
 		t.Errorf("fallback_cli_model lost: %v", e.FallbackCLIModel)
+	}
+}
+
+// What `opencode models` listed on an account with only opencode's free
+// models: none is a packaged route's model.
+var opencodeFreeListed = ModelLists{model.BackendOpencode: {
+	"opencode/beam-free", "opencode/big-pickle", "opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free",
+}}
+
+// A CLI whose list no packaged route runs is unserved; orch picks nothing
+// for it, a paid model listed first or a "free" one after it alike: it does
+// not know what either costs.
+func TestUnservedCLIsGetNoModelUnlessChosen(t *testing.T) {
+	packaged, err := PackagedRouter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := opencodeFreeListed.Available(packaged)
+	if got := opencodeFreeListed.Unserved(kept); !slices.Equal(got[model.BackendOpencode], opencodeFreeListed[model.BackendOpencode]) {
+		t.Errorf("unserved = %v, want opencode's list", got)
+	}
+	kept, _ = opencodeListed.Available(packaged)
+	if got := opencodeListed.Unserved(kept); len(got) != 0 {
+		t.Errorf("unserved = %v for a CLI that runs packaged routes", got)
+	}
+	paidFirst := ModelLists{model.BackendOpencode: {"acme/paid-pro", "acme/tiny-free"}}
+	tiers, err := InstalledTierDefaults(onlyInstalled(model.BackendOpencode), paidFirst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tiers) != 0 {
+		t.Errorf("tier defaults = %v, want none: orch must not pick a model it cannot price", tiers)
+	}
+	root := t.TempDir()
+	if _, err := Run(Options{Root: root, NoSampleTask: true}); err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := SeedInstalledRoutes(root, onlyInstalled(model.BackendOpencode), paidFirst); err != nil || len(keys) != 0 {
+		t.Errorf("seeded %q, %v; want nothing", keys, err)
+	}
+}
+
+func TestParseModelChoices(t *testing.T) {
+	got, err := ParseModelChoices([]string{"opencode=opencode/big-pickle"}, opencodeFreeListed)
+	if err != nil || got[model.BackendOpencode] != "opencode/big-pickle" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	for _, bad := range [][]string{
+		{"opencode/big-pickle"},
+		{"opencode=opencode/not-listed"},
+		{"claude=opus"},
+		{"opencode=opencode/big-pickle", "opencode=opencode/beam-free"},
+	} {
+		if _, err := ParseModelChoices(bad, opencodeFreeListed); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	_, err = ParseModelChoices([]string{"opencode=opencode/not-listed"}, opencodeFreeListed)
+	if err == nil || !strings.Contains(err.Error(), "opencode/big-pickle") {
+		t.Errorf("err = %v, want the models it lists", err)
+	}
+}
+
+func TestChosenTierDefaultsFillOnlyEmptyTiers(t *testing.T) {
+	chosen := map[model.Backend]string{model.BackendOpencode: "acme/zeta-free"}
+	got := ChosenTierDefaults(nil, chosen)
+	for _, tier := range []string{"premium", "standard", "cheap"} {
+		if got[tier] != "opencode/zeta-free" {
+			t.Errorf("%s = %q, want the chosen route", tier, got[tier])
+		}
+	}
+	got = ChosenTierDefaults(map[string]string{"premium": "claude/opus"}, chosen)
+	if got["premium"] != "claude/opus" || got["cheap"] != "opencode/zeta-free" {
+		t.Errorf("defaults = %v, want premium kept and the rest chosen", got)
+	}
+}
+
+// Review of #633: a template writes no sample task, and the tier defaults
+// named a route only the sample task wrote. The chosen route is written
+// either way, keyed by the CLI even when the model's namespace differs.
+func TestRunWritesTheChosenRouteWithATemplate(t *testing.T) {
+	root := t.TempDir()
+	chosen := map[model.Backend]string{model.BackendOpencode: "acme/zeta-free"}
+	if _, err := Run(Options{Root: root, Template: "python-api", Chosen: chosen, TierDefaults: ChosenTierDefaults(nil, chosen)}); err != nil {
+		t.Fatal(err)
+	}
+	rtr, err := router.Load(filepath.Join(root, ".orchestrator", "model_router.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := rtr["opencode/zeta-free"]; !ok || e.Backend != model.BackendOpencode || e.CLIModel != "acme/zeta-free" {
+		t.Errorf("router lacks the chosen route: %v", rtr["opencode/zeta-free"])
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "tasks.json")) // #nosec G304 -- the test's own project
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"default_cheap_model": "opencode/zeta-free"`) {
+		t.Errorf("tasks.json does not default to the chosen route:\n%s", raw)
+	}
+}
+
+func TestRunRoutesTheSampleTaskOnTheChosenModel(t *testing.T) {
+	root := t.TempDir()
+	chosen := map[model.Backend]string{model.BackendOpencode: "opencode/big-pickle"}
+	res, err := Run(Options{Root: root, Models: opencodeFreeListed, Chosen: chosen, TierDefaults: ChosenTierDefaults(nil, chosen)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.SampleTask == "" {
+		t.Fatal("no sample task")
+	}
+	raw, err := os.ReadFile(filepath.Join(root, ".orchestrator", "model_router.yaml")) // #nosec G304 -- the test's own project
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), "opencode/big-pickle:"); n != 1 {
+		t.Errorf("the chosen route is in the router %d times, want once:\n%s", n, raw)
+	}
+}
+
+// Init's summary says why the CLI has no model, that orch does not know the
+// cost, and how to choose one.
+func TestDiscoverySummaryAsksToChooseForAnUnservedCLI(t *testing.T) {
+	got := DiscoverySummary(onlyInstalled(model.BackendOpencode), opencodeFreeListed, nil, router.Router{})
+	want := "opencode lists 4 models, no orch route runs any, and orch does not know their cost: " +
+		"choose one with `orch init --model opencode=<model>` (e.g. opencode/beam-free) — see `orch router refresh`"
+	if got != want {
+		t.Errorf("summary =\n%s\nwant\n%s", got, want)
 	}
 }

@@ -39,6 +39,7 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 		sdd         bool
 		noFindings  bool
 		advanced    bool
+		models      []string
 		noPerms     bool
 	)
 
@@ -67,12 +68,17 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 
 			// Python's `_is_scaffolder_flag_provided`: a path or any of the
 			// flags means batch.
-			batch := opts.Root != "" || template != "" || projectName != "" || force || sdd || noFindings
+			batch := opts.Root != "" || template != "" || projectName != "" || force || sdd || noFindings || len(models) > 0
 			// Each installed CLI's current models, before the wizard shows a
 			// tier default: a packaged route its CLI no longer lists is not
 			// one (#397). Bounded per CLI; a failure keeps the packaged routes.
 			var failed []model.Backend
 			opts.Models, failed = scaffold.DiscoverModels(cmd.Context(), router.OnPath)
+			chosen, err := scaffold.ParseModelChoices(models, opts.Models)
+			if err != nil {
+				return withExitCode(2, err)
+			}
+			opts.Chosen = chosen
 			var term *scaffold.WizardIO
 			if !batch {
 				var confirmed bool
@@ -112,7 +118,7 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				opts.TierDefaults = tiers
+				opts.TierDefaults = scaffold.ChosenTierDefaults(tiers, opts.Chosen)
 			}
 
 			res, err := scaffold.Run(opts)
@@ -164,6 +170,8 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 		"Write report_findings.enabled: false (it is on by default: agents queue the bugs they find in orch, and you review each before it is sent)")
 	cmd.Flags().BoolVar(&noPerms, "no-permissions", false,
 		"Do not allow orch's agent rules in the settings of the CLIs the project uses; orch claude-permissions / orch agy-permissions add them later")
+	cmd.Flags().StringArrayVar(&models, "model", nil,
+		"Run CLI on MODEL, one it lists (CLI=MODEL, repeatable): for a CLI no orch route runs, e.g. an opencode with only free models; orch does not know their cost, so it never picks one itself")
 	cmd.Flags().BoolVar(&advanced, "advanced", false,
 		"Also ask the project root, state backend, budget preset, spec root, tier models and openspec layout")
 	return cmd

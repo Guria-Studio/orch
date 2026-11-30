@@ -6,10 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/doctor"
 	"github.com/Guria-Studio/orch/internal/engine"
+	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/scaffold"
 )
 
 // #437: the smoke dispatches through `orch run`'s own path (here with the
@@ -113,5 +116,23 @@ func TestDoctorSmokeFlagsNeedSmoke(t *testing.T) {
 		if !errors.As(err, &ee) || ee.code != 2 || !bytes.Contains([]byte(err.Error()), []byte("need --smoke")) {
 			t.Errorf("%v: err = %v\n%s", args, err, out)
 		}
+	}
+}
+
+// An opencode that lists only models no packaged route runs is smoked on
+// the model the operator chose, and without one the error says how to choose:
+// orch does not know what those models cost.
+func TestSmokeRoutesRunAnUnservedCLIOnlyOnAChosenModel(t *testing.T) {
+	lists := scaffold.ModelLists{model.BackendOpencode: {"opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"}}
+	_, err := smokeRoutes([]model.Backend{model.BackendOpencode}, lists, nil)
+	if err == nil || !strings.Contains(err.Error(), "--model opencode=") {
+		t.Fatalf("err = %v, want it to name --model", err)
+	}
+	got, err := smokeRoutes([]model.Backend{model.BackendOpencode}, lists, map[model.Backend]string{model.BackendOpencode: "opencode/big-pickle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := got[model.BackendOpencode]; r.Entry.CLIModel != "opencode/big-pickle" {
+		t.Errorf("smoke route = %+v, want the chosen model", r)
 	}
 }
