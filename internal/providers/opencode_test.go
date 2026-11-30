@@ -1,6 +1,8 @@
 package providers
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,6 +25,7 @@ func TestOpencodeArgv(t *testing.T) {
 		"--format", "json",
 		"--model", "deepseek/deepseek-v4-flash",
 		"--auto",
+		"--standalone",
 	}
 	if len(argv) != len(want) {
 		t.Fatalf("argv = %q, want %q", argv, want)
@@ -276,5 +279,32 @@ func TestOpencodeReasoningCountsAsOutput(t *testing.T) {
 	res := OpencodeProvider{}.Parse(0, readFixture(t, "opencode", "1.18.32", "tools.json"))
 	if res.TokensOut != 97+16+13+9 || res.ReasoningTokens != 13+9 {
 		t.Errorf("out %d, reasoning %d; want 135, 22", res.TokensOut, res.ReasoningTokens)
+	}
+}
+
+// opencode reads MCP servers from its own config, never from .mcp.json, so
+// its agents had no orch tools (smoke.mcp warned). Each dispatch hands it
+// orch's server in OPENCODE_CONFIG_CONTENT; --standalone runs a private
+// server that reads it, where opencode 2.x's background service would not.
+// Checked against opencode 2.4.3: an agent called orch_get_task with these,
+// and had no such tool without them.
+func TestOpencodeEnvHandsTheAgentOrchsMCPServer(t *testing.T) {
+	env := OpencodeProvider{}.Env(Request{})
+	if len(env) != 1 || !strings.HasPrefix(env[0], "OPENCODE_CONFIG_CONTENT=") {
+		t.Fatalf("env = %q, want OPENCODE_CONFIG_CONTENT", env)
+	}
+	var cfg struct {
+		MCP map[string]struct {
+			Type    string   `json:"type"`
+			Command []string `json:"command"`
+			Enabled bool     `json:"enabled"`
+		} `json:"mcp"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(env[0], "OPENCODE_CONFIG_CONTENT=")), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	orch := cfg.MCP["orch"]
+	if orch.Type != "local" || !slices.Equal(orch.Command, []string{"orch", "mcp"}) || !orch.Enabled {
+		t.Errorf("orch server = %+v, want a local, enabled `orch mcp`", orch)
 	}
 }

@@ -109,6 +109,19 @@ starts an MCP server with only the variables it is told to pass on. Nothing is
 written to the user's `~/.codex/config.toml`; a server named `orch` there is
 overridden for orch's dispatches only.
 
+### OpenCode's agents
+
+OpenCode also reads MCP servers from its own config, not `.mcp.json`. Every
+opencode dispatch sets `OPENCODE_CONFIG_CONTENT` to
+`{"mcp":{"orch":{"type":"local","command":["orch","mcp"],"enabled":true}}}` and
+runs `opencode run --standalone`: opencode 2.x's background service would not
+read a variable set for one run, a private server does. The server inherits
+the agent's environment, `ORCH_PROJECT_ROOT` included. `orch ci review`'s
+read-only opencode gets the same server with `"enabled":false`, which also
+turns off an `orch` server in the user's `opencode.json`. A value of
+`OPENCODE_CONFIG_CONTENT` in the operator's shell is replaced for orch's
+dispatches.
+
 `orch mcp` speaks JSON-RPC on stdin and stdout and writes nothing else to
 stdout — anything it printed there would be framed as a protocol message.
 Run it from a client, not from a terminal.

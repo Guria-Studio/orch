@@ -36,7 +36,8 @@ const ReviewTaskID = "ci-review"
 //     config.toml alike (codex refuses `enabled` on a server with no
 //     command, so the definition stays).
 //   - opencode: the built-in `plan` agent, which may not edit or run
-//     commands, instead of `--auto`'s approve-everything.
+//     commands, instead of `--auto`'s approve-everything, and orch's MCP
+//     server turned off (fixedArgv.Env).
 //   - gemini: `--approval-mode plan` is its read-only mode, and `--skip-trust`
 //     trusts the empty scratch directory, which gemini otherwise refuses to
 //     run in (exit 55). The prompt goes on stdin, which gemini prepends to
@@ -97,6 +98,15 @@ type fixedArgv struct {
 func (f fixedArgv) Argv(providers.Request) []string { return f.argv }
 
 func (fixedArgv) PromptDelivery() providers.PromptDelivery { return providers.PromptStdin }
+
+// Env turns orch's MCP server off for opencode, whose config, not the argv,
+// names it: the read-only review must not have tools that change tasks.
+func (f fixedArgv) Env(providers.Request) []string {
+	if f.Name() == model.BackendOpencode {
+		return providers.OpencodeEnvWithoutOrchMCP()
+	}
+	return nil
+}
 
 // Ask runs one provider on prompt, read-only, through run, and returns its
 // final answer. With engine.OneShot as run it gets the engine's own spawn and

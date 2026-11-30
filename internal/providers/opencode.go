@@ -21,7 +21,7 @@ func (OpencodeProvider) Name() model.Backend { return model.BackendOpencode }
 
 func (OpencodeProvider) PromptDelivery() PromptDelivery { return PromptStdin }
 
-// Argv returns the argv for `opencode run --format json --auto`.
+// Argv returns the argv for `opencode run --format json --auto --standalone`.
 //
 // No `--dir`: opencode 2.x removed it ("Unrecognized flag: --dir"), and every
 // dispatch failed with no JSONL events. opencode works where it starts — the
@@ -40,7 +40,33 @@ func (OpencodeProvider) Argv(req Request) []string {
 		"--format", "json",
 		"--model", req.Route.CLIModel,
 		"--auto",
+		// A private server that reads Env's OPENCODE_CONFIG_CONTENT;
+		// opencode 2.x's background service would not.
+		"--standalone",
 	}
+}
+
+// opencodeConfigVar is the variable opencode merges into its config.
+const opencodeConfigVar = "OPENCODE_CONFIG_CONTENT"
+
+// OpencodeOrchMCP is orch's MCP server as opencode config: opencode reads MCP
+// servers from its own config, never from .mcp.json. The server inherits the
+// agent's environment, ORCH_PROJECT_ROOT included, which names the project
+// from a worktree outside it.
+func OpencodeOrchMCP(enabled bool) string {
+	return fmt.Sprintf(`{"mcp":{"orch":{"type":"local","command":["orch","mcp"],"enabled":%t}}}`, enabled)
+}
+
+// Env hands the agent orch's MCP server (EnvProvider).
+func (OpencodeProvider) Env(Request) []string {
+	return []string{opencodeConfigVar + "=" + OpencodeOrchMCP(true)}
+}
+
+// OpencodeEnvWithoutOrchMCP turns orch's MCP server off, the dispatch's and
+// one in the user's opencode.json alike, for a run that must not change
+// tasks: orch ci review's.
+func OpencodeEnvWithoutOrchMCP() []string {
+	return []string{opencodeConfigVar + "=" + OpencodeOrchMCP(false)}
 }
 
 // opencodeFailureReasons are the terminal `step_finish` reasons that mean the

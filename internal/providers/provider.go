@@ -203,6 +203,13 @@ type QuotaWindow struct {
 // dispatcher.py actually does. See Request (argv inputs are not just a prompt,
 // a route and a budget) and Parse (the exit code decides success, and a parse
 // failure is a Result, not an error).
+// EnvProvider is a provider whose CLI needs variables for one request on top
+// of the inherited environment. The engine adds them last, so they win over
+// a value the operator's shell carried.
+type EnvProvider interface {
+	Env(req Request) []string
+}
+
 type Provider interface {
 	// Name is the model_router.yaml `backend:` literal this adapter serves.
 	Name() model.Backend
