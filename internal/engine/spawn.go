@@ -192,7 +192,12 @@ func Spawn(ctx context.Context, sr SpawnRequest) (*Spawned, error) {
 	env = append(providers.HeadlessEnv(provider.Name()), env...)
 	// sr.Provider, not the fake hook's wrapper, which swaps only the argv.
 	if ep, ok := sr.Provider.(providers.EnvProvider); ok {
-		env = append(env, ep.Env(sr.Req)...)
+		add, err := ep.Env(sr.Req, env)
+		if err != nil {
+			_ = logFile.Close()
+			return nil, fmt.Errorf("spawn: %s: %w", provider.Name(), err)
+		}
+		env = append(env, add...)
 	}
 	cmd.Env = append(withoutPWD(env), "PWD="+sr.Cwd)
 

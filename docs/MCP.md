@@ -118,9 +118,10 @@ runs `opencode run --standalone`: opencode 2.x's background service would not
 read a variable set for one run, a private server does. The server inherits
 the agent's environment, `ORCH_PROJECT_ROOT` included. `orch ci review`'s
 read-only opencode gets the same server with `"enabled":false`, which also
-turns off an `orch` server in the user's `opencode.json`. A value of
-`OPENCODE_CONFIG_CONTENT` in the operator's shell is replaced for orch's
-dispatches.
+turns off an `orch` server in the user's `opencode.json`. An
+`OPENCODE_CONFIG_CONTENT` already in the operator's environment is kept —
+permissions, other MCP servers — and only `mcp.orch` is set; one orch cannot
+read as a JSON object fails the dispatch with a message saying so.
 
 `orch mcp` speaks JSON-RPC on stdin and stdout and writes nothing else to
 stdout — anything it printed there would be framed as a protocol message.

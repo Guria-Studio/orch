@@ -921,9 +921,24 @@ func TestSpawnAppliesTheProvidersEnvLast(t *testing.T) {
 		t.Fatalf("Spawn: %v", err)
 	}
 	sp.Wait(10 * time.Second)
-	want := strings.TrimPrefix(providers.OpencodeProvider{}.Env(providers.Request{})[0], "OPENCODE_CONFIG_CONTENT=")
-	if got := lastEnv(sp.cmd.Env, "OPENCODE_CONFIG_CONTENT"); got != want {
-		t.Errorf("OPENCODE_CONFIG_CONTENT = %q, want the provider's %q", got, want)
+	if got := lastEnv(sp.cmd.Env, "OPENCODE_CONFIG_CONTENT"); !strings.Contains(got, `"orch"`) {
+		t.Errorf("OPENCODE_CONFIG_CONTENT = %q, want orch's server added to the inherited value", got)
+	}
+}
+
+// A provider env that cannot be built fails the spawn, with its reason.
+func TestSpawnFailsWhenTheProvidersEnvCannotBeBuilt(t *testing.T) {
+	t.Setenv(FakeProviderEnv, fakeDir(t, model.BackendOpencode, "O-2", "{}\n", 0, ""))
+	_, err := Spawn(context.Background(), SpawnRequest{
+		Provider:   providers.OpencodeProvider{},
+		Req:        providers.Request{TaskID: "O-2", Route: model.RouteEntry{Backend: model.BackendOpencode, CLIModel: "opencode/big-pickle"}},
+		PromptPath: promptFile(t, "hi"),
+		LogPath:    filepath.Join(t.TempDir(), "O-2.log"),
+		Cwd:        t.TempDir(),
+		Env:        []string{"OPENCODE_CONFIG_CONTENT=not json"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "OPENCODE_CONFIG_CONTENT") {
+		t.Errorf("Spawn err = %v, want one naming OPENCODE_CONFIG_CONTENT", err)
 	}
 }
 

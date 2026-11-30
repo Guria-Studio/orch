@@ -101,11 +101,11 @@ func (fixedArgv) PromptDelivery() providers.PromptDelivery { return providers.Pr
 
 // Env turns orch's MCP server off for opencode, whose config, not the argv,
 // names it: the read-only review must not have tools that change tasks.
-func (f fixedArgv) Env(providers.Request) []string {
+func (f fixedArgv) Env(_ providers.Request, env []string) ([]string, error) {
 	if f.Name() == model.BackendOpencode {
-		return providers.OpencodeEnvWithoutOrchMCP()
+		return providers.OpencodeEnvWithoutOrchMCP(env)
 	}
-	return nil
+	return nil, nil
 }
 
 // Ask runs one provider on prompt, read-only, through run, and returns its

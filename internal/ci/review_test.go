@@ -323,15 +323,18 @@ func TestReadOnlyOpencodeDisablesOrchsMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := fixedArgv{Provider: p}.Env(providers.Request{})
-	if len(env) != 1 || !strings.Contains(env[0], `"enabled":false`) || !strings.HasPrefix(env[0], "OPENCODE_CONFIG_CONTENT=") {
-		t.Errorf("env = %q, want orch's server disabled", env)
+	env, err := fixedArgv{Provider: p}.Env(providers.Request{}, []string{`OPENCODE_CONFIG_CONTENT={"permission":{"edit":"deny"}}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(env) != 1 || !strings.Contains(env[0], `"enabled":false`) || !strings.Contains(env[0], `"edit":"deny"`) {
+		t.Errorf("env = %q, want orch's server disabled and the operator's permission kept", env)
 	}
 	claude, err := providers.Get(model.BackendClaude)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if env := (fixedArgv{Provider: claude}).Env(providers.Request{}); len(env) != 0 {
+	if env, _ := (fixedArgv{Provider: claude}).Env(providers.Request{}, nil); len(env) != 0 {
 		t.Errorf("claude's review env = %q, want none", env)
 	}
 }

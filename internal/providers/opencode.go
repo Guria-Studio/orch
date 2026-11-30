@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -49,24 +50,52 @@ func (OpencodeProvider) Argv(req Request) []string {
 // opencodeConfigVar is the variable opencode merges into its config.
 const opencodeConfigVar = "OPENCODE_CONFIG_CONTENT"
 
-// OpencodeOrchMCP is orch's MCP server as opencode config: opencode reads MCP
+// Env hands the agent orch's MCP server (EnvProvider): opencode reads MCP
 // servers from its own config, never from .mcp.json. The server inherits the
 // agent's environment, ORCH_PROJECT_ROOT included, which names the project
 // from a worktree outside it.
-func OpencodeOrchMCP(enabled bool) string {
-	return fmt.Sprintf(`{"mcp":{"orch":{"type":"local","command":["orch","mcp"],"enabled":%t}}}`, enabled)
-}
-
-// Env hands the agent orch's MCP server (EnvProvider).
-func (OpencodeProvider) Env(Request) []string {
-	return []string{opencodeConfigVar + "=" + OpencodeOrchMCP(true)}
+func (OpencodeProvider) Env(_ Request, env []string) ([]string, error) {
+	return opencodeEnv(env, true)
 }
 
 // OpencodeEnvWithoutOrchMCP turns orch's MCP server off, the dispatch's and
 // one in the user's opencode.json alike, for a run that must not change
 // tasks: orch ci review's.
-func OpencodeEnvWithoutOrchMCP() []string {
-	return []string{opencodeConfigVar + "=" + OpencodeOrchMCP(false)}
+func OpencodeEnvWithoutOrchMCP(env []string) ([]string, error) {
+	return opencodeEnv(env, false)
+}
+
+// opencodeEnv is OPENCODE_CONFIG_CONTENT with mcp.orch set, on or off, and
+// everything else the operator's own value holds — permissions, other MCP
+// servers — kept. A value it cannot read is an error, never dropped.
+func opencodeEnv(env []string, enabled bool) ([]string, error) {
+	cfg := map[string]any{}
+	raw := ""
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == opencodeConfigVar {
+			raw = v // the last one is what the child would see
+		}
+	}
+	if strings.TrimSpace(raw) != "" {
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+			return nil, fmt.Errorf("%s in the environment is not a JSON object orch can add its MCP server to (%v): fix or unset it", opencodeConfigVar, err)
+		}
+	}
+	mcp := map[string]any{}
+	if v, ok := cfg["mcp"]; ok {
+		m, isObject := v.(map[string]any)
+		if !isObject {
+			return nil, fmt.Errorf("%s in the environment has an \"mcp\" that is not an object: fix or unset it", opencodeConfigVar)
+		}
+		mcp = m
+	}
+	mcp["orch"] = map[string]any{"type": "local", "command": []string{"orch", "mcp"}, "enabled": enabled}
+	cfg["mcp"] = mcp
+	out, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("encoding %s: %w", opencodeConfigVar, err)
+	}
+	return []string{opencodeConfigVar + "=" + string(out)}, nil
 }
 
 // opencodeFailureReasons are the terminal `step_finish` reasons that mean the
