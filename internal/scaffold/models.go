@@ -102,6 +102,52 @@ func (l ModelLists) Available(r router.Router) (kept router.Router, dropped []st
 	return kept, dropped
 }
 
+// WithListedRoute is r with one route added for each CLI that listed its
+// models while r runs none of them: an account with only a provider's free
+// models matches no packaged route, and would otherwise have no model at all.
+// The route is cheap, on the first listed model of a family a packaged route
+// runs on that CLI, else on the first listed; its key is the backend and the
+// model's last path segment. added names the new keys, sorted.
+func (l ModelLists) WithListedRoute(r router.Router) (out router.Router, added []string) {
+	out = router.Router{}
+	for k, e := range r {
+		out[k] = e
+	}
+	families := map[model.Backend][]string{}
+	if packaged, err := PackagedRouter(); err == nil {
+		for _, e := range packaged {
+			families[e.Backend] = append(families[e.Backend], modelFamily(e.CLIModel))
+		}
+	}
+	for b, listed := range l {
+		if len(listed) == 0 || slices.ContainsFunc(r.Keys(), func(k string) bool { return r[k].Backend == b }) {
+			continue
+		}
+		pick := listed[0]
+		for _, m := range listed {
+			if slices.Contains(families[b], modelFamily(m)) {
+				pick = m
+				break
+			}
+		}
+		key := string(b) + "/" + pick[strings.LastIndex(pick, "/")+1:]
+		out[key] = model.RouteEntry{Backend: b, CLIModel: pick, Tier: model.TierCheap}
+		added = append(added, key)
+	}
+	slices.Sort(added)
+	return out, added
+}
+
+// modelFamily is a model id's name up to its first dash: deepseek for
+// opencode/deepseek-v4.1-flash-free.
+func modelFamily(id string) string {
+	name := id[strings.LastIndex(id, "/")+1:]
+	if i := strings.Index(name, "-"); i > 0 {
+		return name[:i]
+	}
+	return name
+}
+
 // Unrouted is, per backend that listed its models, the ones no route in r
 // runs, in the CLI's order.
 func (l ModelLists) Unrouted(r router.Router) map[model.Backend][]string {
@@ -131,6 +177,7 @@ func (l ModelLists) Unrouted(r router.Router) map[model.Backend][]string {
 func DiscoverySummary(installed func(model.Backend) bool, lists ModelLists, failed []model.Backend, r router.Router) string {
 	var parts []string
 	detail := false
+	picked := pickedRoutes(lists, r)
 	for _, b := range router.BackendPreference {
 		if !installed(b) {
 			continue
@@ -146,14 +193,18 @@ func DiscoverySummary(installed func(model.Backend) bool, lists ModelLists, fail
 			detail = true
 			continue
 		}
+		routed := plural(routes, "route")
+		if k, ok := picked[b]; ok {
+			routed += fmt.Sprintf(" (no orch route runs a model it lists: picked %s from its list)", r[k].CLIModel)
+		}
 		unrouted := len(ModelLists{b: lists[b]}.Unrouted(r)[b])
 		switch {
 		case unrouted > 0:
-			parts = append(parts, fmt.Sprintf("%s %s, %s not routed", b, plural(routes, "route"), plural(unrouted, "listed model")))
+			parts = append(parts, fmt.Sprintf("%s %s, %s not routed", b, routed, plural(unrouted, "listed model")))
 			detail = true
 		case routes > 0:
 			// A CLI with no route and nothing listed has nothing to say.
-			parts = append(parts, fmt.Sprintf("%s %s", b, plural(routes, "route")))
+			parts = append(parts, fmt.Sprintf("%s %s", b, routed))
 		}
 	}
 	line := strings.Join(parts, " · ")
@@ -161,6 +212,24 @@ func DiscoverySummary(installed func(model.Backend) bool, lists ModelLists, fail
 		line += " — see `orch router refresh`"
 	}
 	return line
+}
+
+// pickedRoutes are, per backend, the route in r that WithListedRoute made
+// rather than one orch packages.
+func pickedRoutes(lists ModelLists, r router.Router) map[model.Backend]string {
+	out := map[model.Backend]string{}
+	packaged, err := PackagedRouter()
+	if err != nil {
+		return out
+	}
+	kept, _ := lists.Available(packaged)
+	_, added := lists.WithListedRoute(kept)
+	for _, k := range added {
+		if e, ok := r[k]; ok {
+			out[e.Backend] = k
+		}
+	}
+	return out
 }
 
 func plural(n int, noun string) string {

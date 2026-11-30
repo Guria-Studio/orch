@@ -203,3 +203,107 @@ func TestAvailableClearsEscalationToADroppedRoute(t *testing.T) {
 		t.Errorf("fallback_cli_model lost: %v", e.FallbackCLIModel)
 	}
 }
+
+// What `opencode models` listed on an account with only opencode's free
+// models: none is a packaged route's model.
+var opencodeFreeListed = ModelLists{model.BackendOpencode: {
+	"opencode/beam-free", "opencode/big-pickle", "opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free",
+}}
+
+// A CLI whose list no packaged route runs used to leave the project with no
+// model for it at all: init named no default and wrote no sample task, and
+// the smoke refused to run it. It gets one cheap route on a model it lists,
+// of a family orch already routes on that CLI when one is listed.
+func TestWithListedRouteRoutesACLINoRouteRuns(t *testing.T) {
+	packaged, err := PackagedRouter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := opencodeFreeListed.Available(packaged)
+	got, added := opencodeFreeListed.WithListedRoute(kept)
+	const key = "opencode/deepseek-v4.1-flash-free"
+	if !slices.Equal(added, []string{key}) {
+		t.Fatalf("added %q, want [%s]", added, key)
+	}
+	e := got[key]
+	if e.Backend != model.BackendOpencode || e.CLIModel != "opencode/deepseek-v4.1-flash-free" || e.Tier != model.TierCheap || e.IsPremium {
+		t.Errorf("route = %+v, want a cheap opencode route on the listed model", e)
+	}
+	if len(got) != len(kept)+1 {
+		t.Errorf("%d routes, want the %d kept and the new one", len(got), len(kept))
+	}
+
+	// No listed model of a family orch routes: the CLI's first.
+	odd := ModelLists{model.BackendOpencode: {"acme/zeta-free", "acme/alpha-free"}}
+	kept, _ = odd.Available(packaged)
+	if _, added := odd.WithListedRoute(kept); !slices.Equal(added, []string{"opencode/zeta-free"}) {
+		t.Errorf("added %q, want the first listed model", added)
+	}
+	// A CLI that still runs a packaged route gets nothing new.
+	kept, _ = opencodeListed.Available(packaged)
+	if _, added := opencodeListed.WithListedRoute(kept); len(added) != 0 {
+		t.Errorf("added %q to a CLI that already has routes", added)
+	}
+}
+
+func TestInstalledTierDefaultsRouteAFreeOnlyCLI(t *testing.T) {
+	got, err := InstalledTierDefaults(onlyInstalled(model.BackendOpencode), opencodeFreeListed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["cheap"] != "opencode/deepseek-v4.1-flash-free" {
+		t.Errorf("tier defaults = %v, want cheap on the listed free model", got)
+	}
+}
+
+// The sample task runs on the listed model, and the project's router carries
+// its route: it is in no packaged router a dispatch could fall back on.
+func TestRunRoutesTheSampleTaskOnAListedModel(t *testing.T) {
+	root := t.TempDir()
+	tiers, err := InstalledTierDefaults(onlyInstalled(model.BackendOpencode), opencodeFreeListed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(Options{Root: root, TierDefaults: tiers, Models: opencodeFreeListed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.SampleTask == "" {
+		t.Fatal("no sample task")
+	}
+	rtr, err := router.Load(filepath.Join(root, ".orchestrator", "model_router.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := rtr["opencode/deepseek-v4.1-flash-free"]; !ok || e.CLIModel != "opencode/deepseek-v4.1-flash-free" {
+		t.Errorf("project router lacks the listed route: %v", rtr)
+	}
+}
+
+func TestSeedInstalledRoutesRoutesAFreeOnlyCLI(t *testing.T) {
+	root := t.TempDir()
+	if _, err := Run(Options{Root: root, NoSampleTask: true}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := SeedInstalledRoutes(root, onlyInstalled(model.BackendOpencode), opencodeFreeListed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(keys, []string{"opencode/deepseek-v4.1-flash-free"}) {
+		t.Errorf("seeded %q, want the listed route", keys)
+	}
+}
+
+// A route orch made from a CLI's list is named in init's summary, so the
+// operator knows orch picked that model and can change it.
+func TestDiscoverySummaryNamesAPickedModel(t *testing.T) {
+	r := router.Router{"opencode/deepseek-v4.1-flash-free": {
+		Backend: model.BackendOpencode, CLIModel: "opencode/deepseek-v4.1-flash-free", Tier: model.TierCheap,
+	}}
+	got := DiscoverySummary(onlyInstalled(model.BackendOpencode), opencodeFreeListed, nil, r)
+	want := "opencode 1 route (no orch route runs a model it lists: picked opencode/deepseek-v4.1-flash-free from its list), " +
+		"3 listed models not routed — see `orch router refresh`"
+	if got != want {
+		t.Errorf("summary =\n%s\nwant\n%s", got, want)
+	}
+}

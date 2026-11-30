@@ -188,13 +188,15 @@ type smokeRoute struct {
 }
 
 // smokeRoutes picks each backend's cheapest packaged route its CLI still
-// lists, and asks the CLIs that take an effort for the lowest.
+// lists, else one on a model it lists (WithListedRoute), and asks the CLIs
+// that take an effort for the lowest.
 func smokeRoutes(backends []model.Backend, lists scaffold.ModelLists) (map[model.Backend]smokeRoute, error) {
 	packaged, err := scaffold.PackagedRouter()
 	if err != nil {
 		return nil, err
 	}
 	packaged, _ = lists.Available(packaged)
+	packaged, _ = lists.WithListedRoute(packaged)
 	out := map[model.Backend]smokeRoute{}
 	for _, b := range backends {
 		for _, tier := range []model.Tier{model.TierCheap, model.TierStandard, model.TierPremium} {

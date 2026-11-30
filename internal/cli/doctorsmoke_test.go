@@ -10,6 +10,8 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/doctor"
 	"github.com/Guria-Studio/orch/internal/engine"
+	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/scaffold"
 )
 
 // #437: the smoke dispatches through `orch run`'s own path (here with the
@@ -113,5 +115,19 @@ func TestDoctorSmokeFlagsNeedSmoke(t *testing.T) {
 		if !errors.As(err, &ee) || ee.code != 2 || !bytes.Contains([]byte(err.Error()), []byte("need --smoke")) {
 			t.Errorf("%v: err = %v\n%s", args, err, out)
 		}
+	}
+}
+
+// An opencode that lists only models no packaged route runs used to stop the
+// smoke ("no packaged route runs opencode on a model it lists"); it is
+// smoked on one it lists.
+func TestSmokeRoutesRunAFreeOnlyCLIOnAListedModel(t *testing.T) {
+	lists := scaffold.ModelLists{model.BackendOpencode: {"opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"}}
+	got, err := smokeRoutes([]model.Backend{model.BackendOpencode}, lists)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := got[model.BackendOpencode]; r.Entry.CLIModel != "opencode/deepseek-v4.1-flash-free" {
+		t.Errorf("smoke route = %+v, want the listed deepseek model", r)
 	}
 }

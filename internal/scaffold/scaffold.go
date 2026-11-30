@@ -207,7 +207,7 @@ func Run(opts Options) (Result, error) {
 	w.semanticChecks()
 	w.stampTaskMeta(opts)
 	if opts.Template == "" && !opts.NoSampleTask {
-		res.SampleTask = w.sampleTask(opts.TierDefaults)
+		res.SampleTask = w.sampleTask(opts.TierDefaults, opts.Models)
 	}
 	if w.err != nil {
 		return res, w.err
@@ -913,9 +913,10 @@ const FindingsOfferName = "report-findings.offer"
 
 // sampleTask gives a blank project one harmless task, so the first `orch run`
 // shows an agent at work instead of "no tasks" (#376). It runs on the
-// cheapest model of an installed CLI, routed with orch's own entry for it.
-// No model to give it, no task: the scaffold is complete without one.
-func (w *writer) sampleTask(tiers map[string]string) string {
+// cheapest model of an installed CLI, routed with orch's own entry for it,
+// or the one WithListedRoute made from the CLI's model list. No model to give
+// it, no task: the scaffold is complete without one.
+func (w *writer) sampleTask(tiers map[string]string, models ModelLists) string {
 	if w.err != nil {
 		return ""
 	}
@@ -924,6 +925,8 @@ func (w *writer) sampleTask(tiers map[string]string) string {
 		w.fail("%w", err)
 		return ""
 	}
+	packaged, _ = models.Available(packaged)
+	packaged, _ = models.WithListedRoute(packaged)
 	key, entry := "", model.RouteEntry{}
 	for _, tier := range []string{"cheap", "standard", "premium"} {
 		if e, ok := packaged[tiers[tier]]; ok {
@@ -979,7 +982,7 @@ func (w *writer) sampleTask(tiers map[string]string) string {
 		w.fail("encode the sample task's route: %w", err)
 		return ""
 	}
-	body = append(body, "\n# The sample task's route, copied from orch's own router.\n"...)
+	body = append(body, "\n# The sample task's route, from orch's own router or the CLI's model list.\n"...)
 	w.write(rel, append(body, route...), 0o600)
 	return id
 }
