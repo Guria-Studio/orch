@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -240,8 +241,10 @@ func TestReadOnlyArgv(t *testing.T) {
 	}{
 		{model.BackendClaude, []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--model", "m", "--add-dir", ".",
 			"--permission-mode", "default", "--tools", "", "--strict-mcp-config"}},
-		{model.BackendCodex, []string{"codex", "exec", "--skip-git-repo-check", "--json", "-o", "/scratch/last.md", "-C", ".",
-			"--sandbox", "read-only", "-m", "m"}},
+		// orch's MCP server is defined, as for any codex dispatch, and
+		// disabled: a definition in the user's config.toml is too.
+		{model.BackendCodex, slices.Concat([]string{"codex", "exec", "--skip-git-repo-check", "--json", "-o", "/scratch/last.md", "-C", ".",
+			"--sandbox", "read-only", "-c", "mcp_servers.orch.enabled=false", "-m", "m"}, codexMCPArgs())},
 		{model.BackendOpencode, []string{"opencode", "run", "--format", "json", "--model", "m", "--agent", "plan", "--dir", "/work"}},
 		{model.BackendGemini, []string{"gemini", "-p", geminiPrompt, "--model", "m", "--approval-mode", "plan", "--skip-trust"}},
 	}
@@ -300,4 +303,13 @@ func TestPRFromEvent(t *testing.T) {
 	if _, err := PRFromEvent(filepath.Join(dir, "missing.json")); err == nil {
 		t.Error("a missing file should be an error")
 	}
+}
+
+// codexMCPArgs is orch's MCP server as every codex argv defines it.
+func codexMCPArgs() []string {
+	var out []string
+	for _, kv := range providers.CodexOrchMCP {
+		out = append(out, "-c", kv)
+	}
+	return out
 }

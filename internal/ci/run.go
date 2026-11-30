@@ -31,7 +31,10 @@ const ReviewTaskID = "ci-review"
 //   - claude: `--tools ""` offers no built-in tool and `--strict-mcp-config`
 //     no MCP server; the permission mode goes back to the default.
 //   - codex: the read-only sandbox instead of `--approve-for-me`'s
-//     workspace-write one.
+//     workspace-write one, and orch's MCP server, whose tools change tasks,
+//     disabled: the argv's own definition and any in the user's
+//     config.toml alike (codex refuses `enabled` on a server with no
+//     command, so the definition stays).
 //   - opencode: the built-in `plan` agent, which may not edit or run
 //     commands, instead of `--auto`'s approve-everything.
 //   - gemini: `--approval-mode plan` is its read-only mode, and `--skip-trust`
@@ -45,7 +48,7 @@ var readOnly = map[model.Backend]struct{ grant, instead []string }{
 	},
 	model.BackendCodex: {
 		grant:   []string{"--approve-for-me"},
-		instead: []string{"--sandbox", "read-only"},
+		instead: []string{"--sandbox", "read-only", "-c", "mcp_servers.orch.enabled=false"},
 	},
 	model.BackendOpencode: {
 		grant:   []string{"--auto"},

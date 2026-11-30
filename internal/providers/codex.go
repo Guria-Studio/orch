@@ -50,6 +50,13 @@ func (CodexProvider) Argv(req Request) []string {
 		argv = append(argv, "-o", req.OutputPath)
 	}
 	argv = append(argv, "-C", ".", "--approve-for-me", "-m", req.Route.CLIModel)
+	// codex reads MCP servers from its config.toml, not the project's
+	// .mcp.json: hand it orch's, with the variables that name the project,
+	// since a worktree sits outside it and codex passes an MCP server only
+	// the variables listed here.
+	for _, kv := range CodexOrchMCP {
+		argv = append(argv, "-c", kv)
+	}
 	// The route's effort, else the user's ~/.codex/config.toml decides (#388).
 	if e := req.Route.Effort; e != nil && *e != "" {
 		argv = append(argv, "-c", fmt.Sprintf("model_reasoning_effort=%q", *e))
@@ -64,6 +71,14 @@ func (CodexProvider) Argv(req Request) []string {
 		argv = append(argv, "--add-dir", dir)
 	}
 	return argv
+}
+
+// CodexOrchMCP is orch's MCP server as codex -c overrides: TOML values, so
+// they hold quotes and brackets, but they are constants, never input.
+var CodexOrchMCP = []string{
+	`mcp_servers.orch.command="orch"`,
+	`mcp_servers.orch.args=["mcp"]`,
+	`mcp_servers.orch.env_vars=["ORCH_PROJECT_ROOT","ORCH_PROJECT_ID"]`,
 }
 
 // DefaultOutputPath is where codex's `-o` artefact goes: beside the dispatch
