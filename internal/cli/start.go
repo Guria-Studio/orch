@@ -359,11 +359,11 @@ func dashboardURL(r io.Reader, wait time.Duration) string {
 
 // errNoCLI is what `orch start` and the welcome page say when no AI CLI is
 // installed: claude first, since it is the one that plans.
-var errNoCLI = errors.New("no AI CLI on PATH (claude, codex, gemini, opencode, agy or muse); " +
+var errNoCLI = errors.New("no AI CLI on PATH (claude, codex, gemini, opencode, agy, muse or pi); " +
 	"install one — claude plans the work: https://docs.anthropic.com/en/docs/claude-code")
 
 // startBackends are the CLIs orch dispatches to, in the order it names them.
-var startBackends = []model.Backend{model.BackendClaude, model.BackendCodex, model.BackendGemini, model.BackendOpencode, model.BackendAgy, model.BackendMuse}
+var startBackends = []model.Backend{model.BackendClaude, model.BackendCodex, model.BackendGemini, model.BackendOpencode, model.BackendAgy, model.BackendMuse, model.BackendPi}
 
 // installedCLIs names the backends on PATH.
 func installedCLIs() []string {

@@ -10,7 +10,7 @@ Site: **[tryorch.us](https://tryorch.us)** — [try a spec in your browser](http
 
 orch is a local orchestrator for freelancers and agencies building with AI. It
 splits the work into a graph of tasks and runs each one on the coding agent CLI
-you route it to — `claude`, `codex`, `opencode`, `gemini`, `agy` or `muse` — in
+you route it to — `claude`, `codex`, `opencode`, `gemini`, `agy`, `muse` or `pi` — in
 parallel, and keeps a page your client can open to see where the work stands.
 No client? The same page is your own status board.
 
@@ -112,7 +112,7 @@ builders in that space actually reach for today.
 | GitHub stars | 49.6k | 28.1k | 65 | 8.5k | **2** |
 | Stack | Go + Next.js + Postgres | Rust | TypeScript (Electrobun) | Go | Go |
 | License | Apache-2.0 + commercial | Apache-2.0 | MIT | AGPL-3.0 | MIT |
-| CLIs/agents supported | 26 | 10+ | 5 | ~6 | 6 (claude, codex, opencode, gemini, agy, muse) |
+| CLIs/agents supported | 26 | 10+ | 5 | ~6 | 7 (claude, codex, opencode, gemini, agy, muse, pi) |
 | Desktop app | ✅ Electron | ❌ | ✅ macOS | ❌ (TUI) | ❌ |
 | Mobile app | ✅ iOS | ❌ | ❌ | ❌ | ❌ |
 | Cloud-hosted option | ✅ multica.ai | ❌ (shut down w/ Bloop) | ❌ | ❌ | ❌ |

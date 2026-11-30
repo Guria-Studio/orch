@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os/exec"
@@ -71,9 +72,16 @@ func listModels(ctx context.Context, l providers.ModelLister) []string {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) // #nosec G204 -- a fixed argv from the adapter
 	// A child that leaves a grandchild holding stdout must not hold init.
 	cmd.WaitDelay = time.Second
+	var stderr bytes.Buffer
+	if _, ok := l.(providers.StderrModelLister); ok {
+		cmd.Stderr = &stderr
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		return nil
+	}
+	if stderr.Len() > 0 {
+		out = stderr.Bytes()
 	}
 	return l.ParseModels(out)
 }

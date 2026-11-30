@@ -20,6 +20,13 @@ type ModelLister interface {
 	ParseModels(out []byte) []string
 }
 
+// StderrModelLister is a ModelLister whose CLI prints its list on stderr
+// when stdin is not a terminal, as it never is for orch: pi.
+type StderrModelLister interface {
+	ModelLister
+	ModelsOnStderr()
+}
+
 // ModelsArgv is `opencode models`.
 func (OpencodeProvider) ModelsArgv() []string { return []string{"opencode", "models"} }
 

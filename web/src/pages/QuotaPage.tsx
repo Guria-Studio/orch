@@ -37,6 +37,7 @@ const PRODUCT: Record<string, string> = {
   gemini: "Gemini CLI",
   agy: "Antigravity",
   muse: "Muse Code",
+  pi: "pi",
 }
 
 export function QuotaPage() {

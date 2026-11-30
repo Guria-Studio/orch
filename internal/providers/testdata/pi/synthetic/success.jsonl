@@ -1,0 +1,14 @@
+{"type":"session","version":3,"id":"0f6c2b4e-0000-4000-8000-000000000001","timestamp":"2026-11-30T18:40:00.000Z","cwd":"/work/app"}
+{"type":"agent_start"}
+{"type":"turn_start"}
+{"type":"message_start","message":{"role":"assistant","content":[],"provider":"anthropic","model":"claude-haiku-4-5","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse"}}
+{"type":"message_update","message":{"role":"assistant","content":[{"type":"toolCall","id":"t1","name":"bash","arguments":{"command":"ls"}}],"provider":"anthropic","model":"claude-haiku-4-5","usage":{"input":1200,"output":40,"cacheRead":0,"cacheWrite":0,"totalTokens":1240,"cost":{"input":0.0012,"output":0.0002,"cacheRead":0,"cacheWrite":0,"total":0.0014}},"stopReason":"toolUse"},"assistantMessageEvent":{"type":"toolcall_end"}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"t1","name":"bash","arguments":{"command":"ls"}}],"provider":"anthropic","model":"claude-haiku-4-5","usage":{"input":1200,"output":40,"cacheRead":0,"cacheWrite":0,"totalTokens":1240,"cost":{"input":0.0012,"output":0.0002,"cacheRead":0,"cacheWrite":0,"total":0.0014}},"stopReason":"toolUse"}}
+{"type":"tool_execution_start","toolCallId":"t1","toolName":"bash","args":{"command":"ls"}}
+{"type":"tool_execution_end","toolCallId":"t1","toolName":"bash","result":{"content":[{"type":"text","text":"note.txt"}]},"isError":false}
+{"type":"message_end","message":{"role":"toolResult","toolCallId":"t1","toolName":"bash","content":[{"type":"text","text":"note.txt"}],"isError":false}}
+{"type":"turn_end","message":{"role":"assistant","content":[],"stopReason":"toolUse"},"toolResults":[]}
+{"type":"turn_start"}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"The directory holds note.txt."}],"provider":"anthropic","model":"claude-haiku-4-5","usage":{"input":1300,"output":12,"cacheRead":1000,"cacheWrite":0,"totalTokens":2312,"cost":{"input":0.0003,"output":0.00006,"cacheRead":0.0001,"cacheWrite":0,"total":0.00046}},"stopReason":"stop"}}
+{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text","text":"The directory holds note.txt."}],"stopReason":"stop"},"toolResults":[]}
+{"type":"agent_end","messages":[]}

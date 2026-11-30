@@ -94,6 +94,7 @@ var cliRW = map[model.Backend][]string{
 	// agy keeps its settings under ~/.gemini/antigravity-cli.
 	model.BackendAgy:  {".gemini"},
 	model.BackendMuse: {".local/share/muse", ".config/muse"},
+	model.BackendPi:   {".pi"},
 }
 
 // For builds the policy of one dispatch.

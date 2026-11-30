@@ -1,0 +1,114 @@
+package providers
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Guria-Studio/orch/internal/model"
+)
+
+func piFixture(t *testing.T, rel string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "pi", rel)) // #nosec G304 -- the package's own fixtures
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestPiArgv(t *testing.T) {
+	low := "low"
+	argv := PiProvider{}.Argv(Request{Route: model.RouteEntry{Backend: model.BackendPi, CLIModel: "anthropic/claude-haiku-4-5", Effort: &low}})
+	want := []string{"pi", "--mode", "json", "--model", "anthropic/claude-haiku-4-5", "--thinking", "low"}
+	if !slices.Equal(argv, want) {
+		t.Errorf("argv = %q, want %q", argv, want)
+	}
+	if got := (PiProvider{}).Argv(Request{Route: model.RouteEntry{CLIModel: "m"}}); slices.Contains(got, "--thinking") {
+		t.Errorf("no effort, argv = %q: want pi's own default", got)
+	}
+	if (PiProvider{}).PromptDelivery() != PromptStdin {
+		t.Error("pi reads its prompt on stdin in print mode")
+	}
+}
+
+// The verdict is the last assistant message: pi retries on its own, so an
+// earlier error can be followed by a success. Cost and tokens are summed over
+// assistant message_end events only — message_update repeats the message.
+func TestPiParseSuccess(t *testing.T) {
+	r := PiProvider{}.Parse(0, piFixture(t, "synthetic/success.jsonl"))
+	if !r.Success || r.ErrorMessage != "" {
+		t.Fatalf("result = %+v, want success", r)
+	}
+	if r.Text != "The directory holds note.txt." {
+		t.Errorf("text = %q", r.Text)
+	}
+	if r.TokensIn != 2500 || r.TokensOut != 52 || r.CacheReadTokens != 1000 {
+		t.Errorf("tokens in/out/cached = %d/%d/%d, want 2500/52/1000", r.TokensIn, r.TokensOut, r.CacheReadTokens)
+	}
+	if r.CostUSD < 0.00185 || r.CostUSD > 0.00187 {
+		t.Errorf("cost = %v, want 0.00186", r.CostUSD)
+	}
+	if r.SessionID != "0f6c2b4e-0000-4000-8000-000000000001" {
+		t.Errorf("session = %q", r.SessionID)
+	}
+}
+
+// In JSON mode pi exits 0 when the model fails (pi 0.73.1, measured): the
+// last assistant message's stopReason says so. A real run with a rejected
+// Anthropic key, dispatched by orch.
+func TestPiParseModelErrorExitsZero(t *testing.T) {
+	r := PiProvider{}.Parse(0, piFixture(t, "0.73.1/auth-error.jsonl"))
+	if r.Success || !strings.Contains(r.ErrorMessage, "authentication_error") {
+		t.Errorf("result = %+v, want a failure carrying the provider's error", r)
+	}
+	if r.SessionID == "" {
+		t.Error("session id not read from the session line")
+	}
+}
+
+// pi 0.73.1 with no key for the model: the session line, then the reason on
+// stderr, exit 1.
+func TestPiParseNoAPIKey(t *testing.T) {
+	r := PiProvider{}.Parse(1, piFixture(t, "0.73.1/no-api-key.log"))
+	if r.Success || !strings.Contains(r.ErrorMessage, "No API key found for anthropic") {
+		t.Errorf("result = %+v, want the missing key named", r)
+	}
+	if r := (PiProvider{}).Parse(0, nil); r.Success || r.ErrorMessage == "" {
+		t.Errorf("no output = %+v, want a failure", r)
+	}
+}
+
+// `pi --list-models` prints a table, on stderr when stdin is not a terminal:
+// provider and model columns make the `provider/model` --model takes.
+func TestPiModels(t *testing.T) {
+	var p ModelLister = PiProvider{}
+	if !slices.Equal(p.ModelsArgv(), []string{"pi", "--list-models"}) {
+		t.Errorf("argv = %q", p.ModelsArgv())
+	}
+	if _, ok := p.(StderrModelLister); !ok {
+		t.Error("pi's model list is on stderr; the lister must say so")
+	}
+	ids := p.ParseModels(piFixture(t, "0.73.1/list-models.txt"))
+	if len(ids) != 23 || ids[0] != "anthropic/claude-3-5-haiku-20241022" {
+		t.Errorf("ids = %d, first %q; want 23 from anthropic/claude-3-5-haiku-20241022", len(ids), ids[:1])
+	}
+	if got := p.ParseModels([]byte("No models available. Use /login to log into a provider\n")); len(got) != 0 {
+		t.Errorf("no models = %q", got)
+	}
+}
+
+func TestPiIsRegistered(t *testing.T) {
+	p, err := Get(model.BackendPi)
+	if err != nil || p.Name() != model.BackendPi {
+		t.Fatalf("Get(pi) = %v, %v", p, err)
+	}
+	if d := (PiProvider{}).Distribution(); d.NPM != "@mariozechner/pi-coding-agent" {
+		t.Errorf("distribution = %+v", d)
+	}
+	if !slices.Contains(HeadlessEnv(model.BackendPi), "PI_OFFLINE=1") {
+		t.Error("pi's startup update checks and telemetry are not turned off")
+	}
+}

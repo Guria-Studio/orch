@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/providers"
 )
 
@@ -105,5 +106,20 @@ func TestEffortAboveHighIsCodexOnly(t *testing.T) {
 				t.Errorf("%s: error lacks %s: %v", backend, want, err)
 			}
 		}
+	}
+}
+
+// pi takes --thinking off|minimal|low|medium|high|xhigh (pi 0.73.1 --help):
+// its levels beyond the base ones pass for pi, and only for pi.
+func TestValidateEffortTakesPisLevels(t *testing.T) {
+	for _, level := range []string{"off", "minimal", "xhigh"} {
+		lv := level
+		if err := validateEffort("r.yaml", "pi/x", model.RouteEntry{Backend: model.BackendPi, CLIModel: "a/b", Effort: &lv}); err != nil {
+			t.Errorf("pi effort %s refused: %v", level, err)
+		}
+	}
+	off := "off"
+	if err := validateEffort("r.yaml", "agy/x", model.RouteEntry{Backend: model.BackendAgy, CLIModel: "m", Effort: &off}); err == nil {
+		t.Error("agy accepted pi's `off`")
 	}
 }

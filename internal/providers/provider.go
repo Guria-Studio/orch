@@ -262,12 +262,14 @@ func Get(name model.Backend) (Provider, error) {
 		return AgyProvider{}, nil
 	case model.BackendMuse:
 		return MuseProvider{}, nil
+	case model.BackendPi:
+		return PiProvider{}, nil
 	}
 	if notPorted[name] {
 		return nil, fmt.Errorf("backend %q: %w", name, ErrNotPorted)
 	}
 	return nil, fmt.Errorf(
-		"unknown backend %q; expected one of [claude codex opencode gemini agy muse]", name)
+		"unknown backend %q; expected one of [claude codex opencode gemini agy muse pi]", name)
 }
 
 // NewSessionID mints the per-dispatch session id claude correlates retries by.
