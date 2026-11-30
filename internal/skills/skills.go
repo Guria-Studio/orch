@@ -1,7 +1,7 @@
 // Package skills embeds orch's Claude Code skill(s) and installs them into
-// whichever agent CLI a project wants: Claude Code itself, Codex/OpenCode
-// (via an AGENTS.md section — neither reads ~/.claude/skills/), or Cursor
-// (via a .cursor/rules/*.mdc file).
+// whichever agent CLI a project wants: Claude Code itself, Codex (its own
+// $CODEX_HOME/skills), OpenCode (via an AGENTS.md section), or Cursor (via a
+// .cursor/rules/*.mdc file).
 //
 // Ports the shipped-skill half of orchestrator/orch.py's
 // _run_install_skills_subcommand (H-6): copying a packaged skill into
