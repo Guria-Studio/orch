@@ -23,7 +23,6 @@ func TestOpencodeArgv(t *testing.T) {
 		"--format", "json",
 		"--model", "deepseek/deepseek-v4-flash",
 		"--auto",
-		"--dir", "/abs/worktree",
 	}
 	if len(argv) != len(want) {
 		t.Fatalf("argv = %q, want %q", argv, want)
