@@ -181,7 +181,10 @@ merge changes a lockfile (`pnpm-lock.yaml`, `package-lock.json`,
 another task added a dependency, and the verify after the merge would
 otherwise fail on the missing module, not on the agent's work. A failure
 there keeps the merge, logs the command's output as a warning, and leaves the
-verify to report what is missing. The command must be safe to run twice.
+verify to report what is missing. The command must be safe to run twice. It
+runs with the task's own `COMPOSE_PROJECT_NAME` and `ORCH_TASK_SLOT`, so only
+for a worktree created in this run: one orch found from an earlier run, or
+recreated for a CI retry, is left as it is, with a warning in the run log.
 
 **`min_free_disk_mb`** (Go only, #497) holds back a new dispatch, in worktree
 mode, while the disk holding the project has less free space than this many

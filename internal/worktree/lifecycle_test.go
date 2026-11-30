@@ -1151,3 +1151,69 @@ func TestMergeBaseKeepsTheMergeWhenTheSetupFails(t *testing.T) {
 		t.Fatalf("MergeBase = %+v, %v; want moved, no error", got, err)
 	}
 }
+
+// A Manager that did not create the worktree (orch restarted, or a CI retry
+// recreated it) does not know the task's compose project and slot: it skips
+// the reinstall rather than run the setup against another task's containers.
+func TestMergeBaseSkipsTheReinstallWithoutTheTasksEnvironment(t *testing.T) {
+	root := newTestRepo(t)
+	newBareRemote(t, root)
+	runGit(t, root, "push", "-q", "origin", "main")
+	runs := filepath.Join(t.TempDir(), "runs")
+	first := NewManager(root, true)
+	first.Setup = `echo "slot=$ORCH_TASK_SLOT" >> ` + runs
+	if _, _, err := first.CreateWithEnv("T1", "main", []string{"ORCH_TASK_SLOT=3"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pnpm-lock.yaml"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", "-A")
+	runGit(t, root, "commit", "-q", "-m", "T0: lock")
+	runGit(t, root, "push", "-q", "origin", "main")
+
+	restarted := NewManager(root, true)
+	restarted.Setup = first.Setup
+	got, err := restarted.MergeBase("T1", "main")
+	if err != nil || !got.Moved {
+		t.Fatalf("MergeBase = %+v, %v; want moved, no error", got, err)
+	}
+	b, err := os.ReadFile(runs) // #nosec G304 -- the test's own temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Fields(string(b)); len(lines) != 1 {
+		t.Errorf("setup runs = %v, want only the Create's", lines)
+	}
+}
+
+// A renamed lockfile counts by either name.
+func TestMergeBaseRerunsSetupWhenALockfileIsRenamed(t *testing.T) {
+	root := newTestRepo(t)
+	if err := os.WriteFile(filepath.Join(root, "yarn.lock"), []byte("dep-a\ndep-b\ndep-c\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", "-A")
+	runGit(t, root, "commit", "-q", "-m", "lock")
+	newBareRemote(t, root)
+	runGit(t, root, "push", "-q", "origin", "main")
+	runs := filepath.Join(t.TempDir(), "runs")
+	m := NewManager(root, true)
+	m.Setup = `echo run >> ` + runs
+	if _, _, err := m.CreateWithEnv("T1", "main", nil); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "mv", "yarn.lock", "yarn.lock.old")
+	runGit(t, root, "commit", "-q", "-m", "T0: drop yarn")
+	runGit(t, root, "push", "-q", "origin", "main")
+	if _, err := m.MergeBase("T1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(runs) // #nosec G304 -- the test's own temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Fields(string(b)); len(lines) != 2 {
+		t.Errorf("setup runs = %d, want 2 (Create and the rename)", len(lines))
+	}
+}
