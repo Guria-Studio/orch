@@ -201,6 +201,7 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 	m.mu.Lock()
 	m.active[taskID] = wtPath
 	m.start[taskID] = strings.TrimSpace(head)
+	m.setupEnv[taskID] = setupEnv
 	m.mu.Unlock()
 	return wtPath, salvage, nil
 }
@@ -376,6 +377,7 @@ func (m *Manager) Remove(taskID string) error {
 	m.mu.Lock()
 	delete(m.active, taskID)
 	delete(m.start, taskID)
+	delete(m.setupEnv, taskID)
 	m.mu.Unlock()
 	return err
 }
@@ -495,6 +497,9 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 		if err != nil {
 			return MergeResult{}, fmt.Errorf("worktree: reading the head of %s after the merge: %w", taskID, err)
 		}
+		if after != before {
+			m.reinstallIfLockfileChanged(taskID, wt, before, after)
+		}
 		return MergeResult{Moved: after != before}, nil
 	}
 	out, err := m.run(taskID, "git", "-C", wt, "diff", "--name-only", "-z", "--diff-filter=U")
@@ -576,6 +581,52 @@ func (m *Manager) runSetup(taskID, wtPath string, env []string) error {
 		tail = "…" + tail[len(tail)-500:]
 	}
 	return fmt.Errorf("worktree: dispatch.worktree_setup %q failed for %s: %w: %s", m.Setup, taskID, err, tail)
+}
+
+// lockfiles are the installers' lockfiles: a merge that changes one brings
+// dependencies the worktree's install does not have. Go and Cargo fetch on
+// build, so go.sum and Cargo.lock are not here.
+var lockfiles = map[string]bool{
+	"pnpm-lock.yaml": true, "package-lock.json": true, "npm-shrinkwrap.json": true,
+	"yarn.lock": true, "bun.lock": true, "bun.lockb": true,
+	"uv.lock": true, "poetry.lock": true, "Pipfile.lock": true,
+	"Gemfile.lock": true, "composer.lock": true,
+}
+
+// reinstallIfLockfileChanged runs the setup again when the commits a merge
+// brought in changed a lockfile: another task added a dependency, and the
+// verify after the merge would fail on the missing module, not on the work.
+// A failed setup leaves the merge in place and is logged with its command;
+// the verify then reports what is missing.
+func (m *Manager) reinstallIfLockfileChanged(taskID, wt, before, after string) {
+	if strings.TrimSpace(m.Setup) == "" {
+		return
+	}
+	out, err := m.run(taskID, "git", "-C", wt, "diff", "--name-only", "-z", strings.TrimSpace(before), strings.TrimSpace(after))
+	if err != nil {
+		slog.Warn("worktree: listing the files a base merge changed failed; dependencies not reinstalled",
+			"task_id", taskID, "error", err)
+		return
+	}
+	var changed string
+	for _, f := range strings.FieldsFunc(out, func(r rune) bool { return r == 0 }) {
+		if lockfiles[filepath.Base(f)] {
+			changed = f
+			break
+		}
+	}
+	if changed == "" {
+		return
+	}
+	m.mu.Lock()
+	env := m.setupEnv[taskID]
+	m.mu.Unlock()
+	slog.Info("worktree: the base changed a lockfile; running dispatch.worktree_setup again",
+		"task_id", taskID, "lockfile", changed)
+	if err := m.runSetup(taskID, wt, env); err != nil {
+		slog.Warn("worktree: reinstalling after the base changed a lockfile failed; run dispatch.worktree_setup in the worktree, or fix the command",
+			"task_id", taskID, "worktree", wt, "error", err)
+	}
 }
 
 // overrideEnv is base with every variable vars sets replaced by vars' value.
