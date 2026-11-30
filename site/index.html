@@ -42,7 +42,7 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="hero-title">
       <h1 id="hero-title">Run AI agents as a team. Show your client a live page, not a status thread.</h1>
-      <p class="lede">orch is a local orchestrator for freelancers and agencies building with AI. It splits the work into a graph of tasks and runs each one on the coding agent you route it to — Claude Code, Codex, Gemini, OpenCode, Antigravity or Muse — in parallel, each in its own git worktree. It checks every change before it is pushed, pauses a provider when its budget window fills, and keeps a page your client can open to see where the work stands. No client? The same page is your own status board.</p>
+      <p class="lede">orch is a local orchestrator for freelancers and agencies building with AI. It splits the work into a graph of tasks and runs each one on the coding agent you route it to — Claude Code, Codex, Gemini, OpenCode, Antigravity, Muse or pi — in parallel, each in its own git worktree. It checks every change before it is pushed, pauses a provider when its budget window fills, and keeps a page your client can open to see where the work stands. No client? The same page is your own status board.</p>
       <div class="hero-actions">
         <a class="button" href="#install">Install orch</a>
         <a class="button quiet" href="playground/">Try a spec in your browser</a>
@@ -86,7 +86,7 @@ F3.T1  todo    claude/sonnet  [F0.T1 F2.T1]</code></pre>
         <li class="step">
           <div class="step-text">
             <h3>Route each task to an agent</h3>
-            <p><code>model_router.yaml</code> maps every model name to the CLI that runs it — <code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>opencode</code>, <code>agy</code> or <code>muse</code> — with your own logins and your own keys. <code>orch init</code> asks each installed CLI which models it really has. Concurrency caps and a rolling token budget per provider decide how much runs at once; when a provider runs out of quota, its tasks fail over to another. <code>orch estimate</code> says what the next run will cost and take before it starts, and <code>orch router suggest</code> tells you which route has worked for which kind of task.</p>
+            <p><code>model_router.yaml</code> maps every model name to the CLI that runs it — <code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>opencode</code>, <code>agy</code>, <code>muse</code> or <code>pi</code> — with your own logins and your own keys. <code>orch init</code> asks each installed CLI which models it really has, and when orch cannot tell what they cost, you pick one with <code>--model</code>: it never picks for you. Concurrency caps and a rolling token budget per provider decide how much runs at once; when a provider runs out of quota, its tasks fail over to another. <code>orch estimate</code> says what the next run will cost and take before it starts, and <code>orch router suggest</code> tells you which route has worked for which kind of task.</p>
           </div>
 <pre class="term" tabindex="0"><code><span class="c">$</span> orch doctor
 Ready to `orch run`.
@@ -135,10 +135,11 @@ Ready to dispatch: 1
         <div><dt>Tests first, if you want them.</dt><dd>With <code>dispatch.tdd</code> the agent writes one failing test per acceptance criterion before the code. <code>verify.e2e</code> brings the task's app up on its own port and runs Playwright against it, keeping the screenshot and video of what failed.</dd></div>
         <div><dt>No secrets in a pull request.</dt><dd>The pre-PR guard scans each diff: an API key, a private key or a <code>.env</code> file blocks the task; a stray <code>console.log</code> or <code>debugger</code> gets a warning.</dd></div>
         <div><dt>Parallel tasks that do not collide.</dt><dd>The conflict radar compares a task's files with the ones already running before it dispatches, and each new PR with the open ones. Warn, or wait your turn.</dd></div>
+        <div><dt>An agent that needs you asks.</dt><dd>Instead of guessing, an agent can stop on a question with options (<code>orch_ask</code>). You answer with <code>orch task answer</code> or on the task page, and its next attempt gets your answer. Your client never sees the question.</dd></div>
         <div><dt>An agent that stalls is noticed.</dt><dd>A log that goes silent or an agent repeating the same call is flagged while the run goes on, with the command to stop it.</dd></div>
         <div><dt>Committed work is never thrown away.</dt><dd>A retry keeps the earlier attempt's commits on their own branch, and a PR that conflicts with its base gets a conflict retry instead of a block.</dd></div>
         <div><dt>Agents stay in their folder.</dt><dd>On Linux, <code>dispatch.sandbox</code> confines each agent to its worktree with Landlock. It is opt-in and does not limit the network.</dd></div>
-        <div><dt>Ready before you run.</dt><dd><code>orch doctor</code> ends with a verdict — ready, or the first blocker and how to fix it — and <code>--smoke</code> sends a real throwaway task through every installed CLI.</dd></div>
+        <div><dt>Ready before you run.</dt><dd><code>orch doctor</code> ends with a verdict — ready, or the first blocker and how to fix it. It warns when work would merge unreviewed or when an agent could not run your checks, and <code>--smoke</code> sends a real throwaway task through every installed CLI.</dd></div>
       </dl>
     </section>
 
@@ -200,7 +201,7 @@ Ready to dispatch: 1
         <div><dt><code>orch sync issues</code></dt><dd>Turns the client's labelled GitHub issues into tasks, adding only what is new on each run.</dd></div>
         <div><dt><code>orch export clickup</code> · <code>multica</code></dt><dd>Mirrors the plan into ClickUp, or creates it as Multica issues, for a client who tracks work there.</dd></div>
         <div><dt><code>orch ci setup</code> · <code>review</code> · <code>usage</code></dt><dd>Writes the CI pipeline the repository calls for, runs an AI review of each pull request in CI, and adds up the billed minutes.</dd></div>
-        <div><dt><code>orch mcp</code></dt><dd>Lets an MCP-capable agent read and move orch's tasks as tools.</dd></div>
+        <div><dt><code>orch mcp</code></dt><dd>orch's tasks as tools: claude, codex and opencode agents get them on every dispatch, and any other MCP client can connect.</dd></div>
       </dl>
       <h3>Advanced — tuning and repair</h3>
       <dl>
