@@ -98,6 +98,17 @@ trust dialog in, and orch's worktrees are new directories beside the project.
 So for every claude dispatch the engine also passes the project's
 `permissions` through `--settings`, which claude honours either way (#361).
 
+### Codex's agents
+
+Codex reads MCP servers from its own `config.toml`, never from `.mcp.json`, so
+every codex dispatch passes orch's server on the command line: `-c
+mcp_servers.orch.command="orch"`, `-c mcp_servers.orch.args=["mcp"]` and `-c
+mcp_servers.orch.env_vars=["ORCH_PROJECT_ROOT","ORCH_PROJECT_ID"]`. The last
+one matters in worktree mode: the worktree sits outside the project, and codex
+starts an MCP server with only the variables it is told to pass on. Nothing is
+written to the user's `~/.codex/config.toml`; a server named `orch` there is
+overridden for orch's dispatches only.
+
 `orch mcp` speaks JSON-RPC on stdin and stdout and writes nothing else to
 stdout — anything it printed there would be framed as a protocol message.
 Run it from a client, not from a terminal.

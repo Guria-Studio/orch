@@ -2,6 +2,7 @@ package providers
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,7 +33,36 @@ func TestCodexArgv(t *testing.T) {
 		"-C", ".",
 		"--approve-for-me",
 		"-m", "gpt-5.6-codex",
+		"-c", `mcp_servers.orch.command="orch"`,
+		"-c", `mcp_servers.orch.args=["mcp"]`,
+		"-c", `mcp_servers.orch.env_vars=["ORCH_PROJECT_ROOT","ORCH_PROJECT_ID"]`,
 	})
+}
+
+// codex reads MCP servers from its own config.toml, never from the
+// project's .mcp.json, so its agents had no orch tools and reported through
+// the scripts (`orch doctor --smoke`: "did not reach the MCP tools"). The
+// argv hands it orch's server, and the variables that name the project: a
+// worktree sits outside it, and codex starts an MCP server with only the
+// variables it is told to pass on. Checked against codex 0.172: an agent
+// called orch_get_task with these, and had no such tool without them.
+func TestCodexArgvHandsTheAgentOrchsMCPServer(t *testing.T) {
+	argv := CodexProvider{}.Argv(Request{Route: codexRoute("gpt-5.6-codex")})
+	for _, want := range []string{
+		`mcp_servers.orch.command="orch"`,
+		`mcp_servers.orch.args=["mcp"]`,
+		`mcp_servers.orch.env_vars=["ORCH_PROJECT_ROOT","ORCH_PROJECT_ID"]`,
+	} {
+		found := false
+		for i := 0; i+1 < len(argv); i++ {
+			if argv[i] == "-c" && argv[i+1] == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("argv lacks -c %s: %v", want, argv)
+		}
+	}
 }
 
 // TestCodexArgvHasNoSandboxFlag pins the fix from the Python comment: codex
@@ -66,11 +96,14 @@ func TestCodexArgvIsPure(t *testing.T) {
 	assertArgv(t, CodexProvider{}.Argv(req), CodexProvider{}.Argv(req))
 }
 
+// The -c values of orch's MCP server are TOML constants, quotes and all;
+// everything else in the argv keeps the contract.
 func TestCodexArgvNoShellMetacharacters(t *testing.T) {
-	assertNoShellMetacharacters(t, CodexProvider{}.Argv(Request{
+	argv := CodexProvider{}.Argv(Request{
 		Route:      codexRoute("gpt-5.6-codex"),
 		OutputPath: "/tmp/state/logs/B-035.codex.json",
-	}))
+	})
+	assertNoShellMetacharacters(t, slices.DeleteFunc(argv, func(a string) bool { return slices.Contains(CodexOrchMCP, a) }))
 }
 
 func TestCodexDefaultOutputPath(t *testing.T) {
@@ -494,7 +527,7 @@ func TestCodexArgvForwardsTheRouteEffort(t *testing.T) {
 	if !found {
 		t.Errorf("argv does not set the route's effort: %v", argv)
 	}
-	if contains(CodexProvider{}.Argv(Request{Route: codexRoute("gpt-5.6-codex")}), "-c") {
+	if hasPrefix(CodexProvider{}.Argv(Request{Route: codexRoute("gpt-5.6-codex")}), "model_reasoning_effort=") {
 		t.Error("a route with no effort overrides codex's config")
 	}
 }
@@ -546,7 +579,7 @@ func TestCodexArgvForwardsTheRouteServiceTier(t *testing.T) {
 	if !found {
 		t.Errorf("argv does not set the route's service tier: %v", argv)
 	}
-	if contains(CodexProvider{}.Argv(Request{Route: codexRoute("gpt-5.6-codex")}), "-c") {
+	if hasPrefix(CodexProvider{}.Argv(Request{Route: codexRoute("gpt-5.6-codex")}), "service_tier=") {
 		t.Error("a route with no service tier overrides codex's config")
 	}
 }
@@ -558,4 +591,9 @@ func TestCodexTierTheModelDoesNotOfferIsNotAFailure(t *testing.T) {
 	if !res.Success || res.Text != "ok" {
 		t.Errorf("Parse = success %v, text %q, error %q; want a success", res.Success, res.Text, res.ErrorMessage)
 	}
+}
+
+// hasPrefix reports whether an argv entry starts with prefix.
+func hasPrefix(argv []string, prefix string) bool {
+	return slices.ContainsFunc(argv, func(a string) bool { return strings.HasPrefix(a, prefix) })
 }
