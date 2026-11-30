@@ -1510,14 +1510,15 @@ installed CLI that can list its models which ones it runs now:
 The list only **removes**: a packaged route whose `cli_model` its CLI does
 not list is not a tier default and is not seeded (an `escalation_model` that
 pointed at it is dropped with it). Tier, effort and fallbacks still come from
-the packaged route. Listed models with no route are printed, not added —
-except when a CLI lists models and no packaged route runs any of them (an
-opencode account with only its free models, say): that CLI gets one `cheap`
-route, keyed `<cli>/<model name>`, on the first listed model of a family a
-packaged route runs on it (`opencode/deepseek-v4.1-flash-free`), else on its
-first listed model. Init's summary names the pick; change it in
-`model_router.yaml` if you prefer another. `orch doctor --smoke` runs such a
-CLI on the same route. Each CLI gets 5 seconds; one that fails, hangs or prints nothing readable keeps
+the packaged route. Listed models with no route are printed, not added. A
+CLI that lists models while no packaged route runs any of them (an opencode
+account with only its free models, say) gets no model: orch cannot tell
+what they cost, so it never picks one. Init's summary says so and how to
+choose: `orch init --model opencode=<model>` (one it lists, repeatable per
+CLI), or the wizard, which shows the list and asks (Enter skips). The chosen
+route — keyed `<cli>/<model name>`, standard tier — goes into the project's
+`model_router.yaml`, template or not, and fills the tier defaults no other
+CLI fills. `orch doctor --smoke --model opencode=<model>` smokes it. Each CLI gets 5 seconds; one that fails, hangs or prints nothing readable keeps
 its packaged routes, and the summary says so. Discovery writes no config key
 and nothing to turn off: offline, it is the packaged router as before.
 

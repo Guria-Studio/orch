@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/templates"
 	"gopkg.in/yaml.v3"
@@ -106,6 +108,10 @@ func Wizard(term *WizardIO, args Options, advanced bool) (opts Options, confirme
 	if opts.TierDefaults, err = InstalledTierDefaults(onPath, opts.Models); err != nil {
 		return Options{}, false, err
 	}
+	if opts.Chosen, err = q.chooseModels(opts.Models, opts.Chosen); err != nil {
+		return Options{}, false, err
+	}
+	opts.TierDefaults = ChosenTierDefaults(opts.TierDefaults, opts.Chosen)
 	if advanced {
 		if err := q.advanced(&opts); err != nil {
 			return Options{}, false, err
@@ -152,6 +158,40 @@ func Wizard(term *WizardIO, args Options, advanced bool) (opts Options, confirme
 		return opts, false, nil
 	}
 	return opts, true, nil
+}
+
+// chooseModels asks, for each CLI that lists models no orch route runs, which
+// one to run it on: orch does not know their cost, so it never picks one
+// itself. "skip" leaves the CLI without a model.
+func (a *asker) chooseModels(lists ModelLists, chosen map[model.Backend]string) (map[model.Backend]string, error) {
+	packaged, err := PackagedRouter()
+	if err != nil {
+		return nil, err
+	}
+	kept, _ := lists.Available(packaged)
+	unserved := lists.Unserved(kept)
+	out := map[model.Backend]string{}
+	for b, id := range chosen {
+		out[b] = id
+	}
+	for _, b := range router.BackendPreference {
+		listed, ok := unserved[b]
+		if _, done := out[b]; !ok || done {
+			continue
+		}
+		a.io.say(fmt.Sprintf("%s lists %d models and no orch route runs any of them. orch does not know what they cost:", b, len(listed)))
+		for _, m := range listed {
+			a.io.say("  " + m)
+		}
+		pick, err := a.ask(fmt.Sprintf("model for %s, or skip", b), "skip", append(slices.Clone(listed), "skip"), nil)
+		if err != nil {
+			return nil, err
+		}
+		if pick != "skip" {
+			out[b] = pick
+		}
+	}
+	return out, nil
 }
 
 // advanced asks what the default wizard decides by itself.

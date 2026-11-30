@@ -66,7 +66,7 @@ type smokePayload struct {
 // CLI, dispatched by runProject — `orch run`'s own code path, with its prompt
 // builder, MCP config, permissions and worktrees — in a temporary project
 // that is removed afterwards. Nothing is pushed: the project has no remote.
-func runSmoke(cmd *cobra.Command, only string, asJSON, keep bool) error {
+func runSmoke(cmd *cobra.Command, only string, models []string, asJSON, keep bool) error {
 	ctx := cmd.Context()
 	_, fake := engine.FakeProviderDir()
 	backends, err := smokeBackends(only, fake)
@@ -77,7 +77,11 @@ func runSmoke(cmd *cobra.Command, only string, asJSON, keep bool) error {
 	if !fake {
 		lists, _ = scaffold.DiscoverModels(ctx, func(b model.Backend) bool { return slices.Contains(backends, b) })
 	}
-	routes, err := smokeRoutes(backends, lists)
+	chosen, err := scaffold.ParseModelChoices(models, lists)
+	if err != nil {
+		return withExitCode(2, err)
+	}
+	routes, err := smokeRoutes(backends, lists, chosen)
 	if err != nil {
 		return withExitCode(2, err)
 	}
@@ -188,15 +192,23 @@ type smokeRoute struct {
 }
 
 // smokeRoutes picks each backend's cheapest packaged route its CLI still
-// lists, else one on a model it lists (WithListedRoute), and asks the CLIs
-// that take an effort for the lowest.
-func smokeRoutes(backends []model.Backend, lists scaffold.ModelLists) (map[model.Backend]smokeRoute, error) {
+// lists, else the model the operator chose for it (--model), and asks the
+// CLIs that take an effort for the lowest.
+func smokeRoutes(backends []model.Backend, lists scaffold.ModelLists, chosen map[model.Backend]string) (map[model.Backend]smokeRoute, error) {
 	packaged, err := scaffold.PackagedRouter()
 	if err != nil {
 		return nil, err
 	}
 	packaged, _ = lists.Available(packaged)
-	packaged, _ = lists.WithListedRoute(packaged)
+	// A chosen model is the only route its CLI gets: the operator named it.
+	for b := range chosen {
+		for k, e := range packaged {
+			if e.Backend == b {
+				delete(packaged, k)
+			}
+		}
+	}
+	packaged = scaffold.WithChosen(packaged, chosen)
 	out := map[model.Backend]smokeRoute{}
 	for _, b := range backends {
 		for _, tier := range []model.Tier{model.TierCheap, model.TierStandard, model.TierPremium} {
@@ -214,6 +226,10 @@ func smokeRoutes(backends []model.Backend, lists scaffold.ModelLists) (map[model
 			break
 		}
 		if _, ok := out[b]; !ok {
+			if listed := lists[b]; len(listed) > 0 {
+				return nil, fmt.Errorf("no orch route runs a model %s lists, and orch does not know their cost: "+
+					"choose one with --model %s=<model> (it lists %s)", b, b, strings.Join(listed, ", "))
+			}
 			return nil, fmt.Errorf("no packaged route runs %s on a model it lists", b)
 		}
 	}

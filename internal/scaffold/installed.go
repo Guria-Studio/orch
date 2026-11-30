@@ -23,7 +23,6 @@ func InstalledTierDefaults(installed func(model.Backend) bool, lists ModelLists)
 		return nil, err
 	}
 	rtr, _ = lists.Available(rtr)
-	rtr, _ = lists.WithListedRoute(rtr)
 	out := map[string]string{}
 	for _, tier := range []model.Tier{model.TierPremium, model.TierStandard, model.TierCheap} {
 		if k := rtr.ForTier(tier, installed); k != "" {
@@ -82,7 +81,6 @@ func PlanRefresh(root string, installed func(model.Backend) bool, lists ModelLis
 		return RefreshPlan{}, err
 	}
 	packaged, _ = lists.Available(packaged)
-	packaged, _ = lists.WithListedRoute(packaged)
 	have, err := router.Load(filepath.Join(root, ".orchestrator", "model_router.yaml"))
 	if err != nil {
 		return RefreshPlan{}, fmt.Errorf("reading the project's router: %w", err)

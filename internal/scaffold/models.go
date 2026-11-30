@@ -102,50 +102,87 @@ func (l ModelLists) Available(r router.Router) (kept router.Router, dropped []st
 	return kept, dropped
 }
 
-// WithListedRoute is r with one route added for each CLI that listed its
-// models while r runs none of them: an account with only a provider's free
-// models matches no packaged route, and would otherwise have no model at all.
-// The route is cheap, on the first listed model of a family a packaged route
-// runs on that CLI, else on the first listed; its key is the backend and the
-// model's last path segment. added names the new keys, sorted.
-func (l ModelLists) WithListedRoute(r router.Router) (out router.Router, added []string) {
-	out = router.Router{}
+// Unserved is, per CLI that listed its models, its list when r runs none of
+// them: an account with only a provider's free models matches no packaged
+// route. orch does not pick one: it cannot tell what a model costs, so the
+// operator chooses (ParseModelChoices).
+func (l ModelLists) Unserved(r router.Router) map[model.Backend][]string {
+	out := map[model.Backend][]string{}
+	for b, listed := range l {
+		if len(listed) > 0 && !slices.ContainsFunc(r.Keys(), func(k string) bool { return r[k].Backend == b }) {
+			out[b] = listed
+		}
+	}
+	return out
+}
+
+// ChosenRoute is the route for the model id the operator chose for b: keyed
+// by the CLI and the model's last path segment, standard tier, not premium —
+// a tier is what the operator named, not a price orch knows.
+func ChosenRoute(b model.Backend, id string) (string, model.RouteEntry) {
+	return string(b) + "/" + id[strings.LastIndex(id, "/")+1:],
+		model.RouteEntry{Backend: b, CLIModel: id, Tier: model.TierStandard}
+}
+
+// WithChosen is r with the operator's chosen routes added.
+func WithChosen(r router.Router, chosen map[model.Backend]string) router.Router {
+	out := router.Router{}
 	for k, e := range r {
 		out[k] = e
 	}
-	families := map[model.Backend][]string{}
-	if packaged, err := PackagedRouter(); err == nil {
-		for _, e := range packaged {
-			families[e.Backend] = append(families[e.Backend], modelFamily(e.CLIModel))
-		}
+	for b, id := range chosen {
+		k, e := ChosenRoute(b, id)
+		out[k] = e
 	}
-	for b, listed := range l {
-		if len(listed) == 0 || slices.ContainsFunc(r.Keys(), func(k string) bool { return r[k].Backend == b }) {
-			continue
-		}
-		pick := listed[0]
-		for _, m := range listed {
-			if slices.Contains(families[b], modelFamily(m)) {
-				pick = m
-				break
-			}
-		}
-		key := string(b) + "/" + pick[strings.LastIndex(pick, "/")+1:]
-		out[key] = model.RouteEntry{Backend: b, CLIModel: pick, Tier: model.TierCheap}
-		added = append(added, key)
-	}
-	slices.Sort(added)
-	return out, added
+	return out
 }
 
-// modelFamily is a model id's name up to its first dash: deepseek for
-// opencode/deepseek-v4.1-flash-free.
-func modelFamily(id string) string {
-	name := id[strings.LastIndex(id, "/")+1:]
-	if i := strings.Index(name, "-"); i > 0 {
-		return name[:i]
+// ParseModelChoices reads --model CLI=MODEL values: each MODEL must be one
+// its CLI listed, and each CLI named once.
+func ParseModelChoices(values []string, lists ModelLists) (map[model.Backend]string, error) {
+	out := map[model.Backend]string{}
+	for _, v := range values {
+		cli, id, ok := strings.Cut(v, "=")
+		if !ok || cli == "" || id == "" {
+			return nil, fmt.Errorf("--model %q: want CLI=MODEL, e.g. --model opencode=opencode/big-pickle", v)
+		}
+		b := model.Backend(cli)
+		if _, dup := out[b]; dup {
+			return nil, fmt.Errorf("--model names %s twice", cli)
+		}
+		listed, ok := lists[b]
+		if !ok {
+			return nil, fmt.Errorf("--model %s: %s listed no models here (not installed, or it cannot list them)", v, cli)
+		}
+		if !slices.Contains(listed, id) {
+			return nil, fmt.Errorf("--model %s: %s does not list %q; it lists %s", v, cli, id, strings.Join(listed, ", "))
+		}
+		out[b] = id
 	}
-	return name
+	return out, nil
+}
+
+// ChosenTierDefaults fills the tiers defaults leaves empty with a chosen
+// route, the first by CLI preference: on a machine where it is the only
+// model, every tier runs on it.
+func ChosenTierDefaults(defaults map[string]string, chosen map[model.Backend]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range defaults {
+		out[k] = v
+	}
+	for _, b := range router.BackendPreference {
+		id, ok := chosen[b]
+		if !ok {
+			continue
+		}
+		k, _ := ChosenRoute(b, id)
+		for _, tier := range []string{"premium", "standard", "cheap"} {
+			if out[tier] == "" {
+				out[tier] = k
+			}
+		}
+	}
+	return out
 }
 
 // Unrouted is, per backend that listed its models, the ones no route in r
@@ -177,7 +214,7 @@ func (l ModelLists) Unrouted(r router.Router) map[model.Backend][]string {
 func DiscoverySummary(installed func(model.Backend) bool, lists ModelLists, failed []model.Backend, r router.Router) string {
 	var parts []string
 	detail := false
-	picked := pickedRoutes(lists, r)
+	unserved := lists.Unserved(r)
 	for _, b := range router.BackendPreference {
 		if !installed(b) {
 			continue
@@ -193,10 +230,13 @@ func DiscoverySummary(installed func(model.Backend) bool, lists ModelLists, fail
 			detail = true
 			continue
 		}
-		routed := plural(routes, "route")
-		if k, ok := picked[b]; ok {
-			routed += fmt.Sprintf(" (no orch route runs a model it lists: picked %s from its list)", r[k].CLIModel)
+		if listed, ok := unserved[b]; ok {
+			parts = append(parts, fmt.Sprintf("%s lists %s, no orch route runs any, and orch does not know their cost: "+
+				"choose one with `orch init --model %s=<model>` (e.g. %s)", b, plural(len(listed), "model"), b, listed[0]))
+			detail = true
+			continue
 		}
+		routed := plural(routes, "route")
 		unrouted := len(ModelLists{b: lists[b]}.Unrouted(r)[b])
 		switch {
 		case unrouted > 0:
@@ -212,24 +252,6 @@ func DiscoverySummary(installed func(model.Backend) bool, lists ModelLists, fail
 		line += " — see `orch router refresh`"
 	}
 	return line
-}
-
-// pickedRoutes are, per backend, the route in r that WithListedRoute made
-// rather than one orch packages.
-func pickedRoutes(lists ModelLists, r router.Router) map[model.Backend]string {
-	out := map[model.Backend]string{}
-	packaged, err := PackagedRouter()
-	if err != nil {
-		return out
-	}
-	kept, _ := lists.Available(packaged)
-	_, added := lists.WithListedRoute(kept)
-	for _, k := range added {
-		if e, ok := r[k]; ok {
-			out[e.Backend] = k
-		}
-	}
-	return out
 }
 
 func plural(n int, noun string) string {
