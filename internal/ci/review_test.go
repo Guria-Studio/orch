@@ -245,7 +245,7 @@ func TestReadOnlyArgv(t *testing.T) {
 		// disabled: a definition in the user's config.toml is too.
 		{model.BackendCodex, slices.Concat([]string{"codex", "exec", "--skip-git-repo-check", "--json", "-o", "/scratch/last.md", "-C", ".",
 			"--sandbox", "read-only", "-c", "mcp_servers.orch.enabled=false", "-m", "m"}, codexMCPArgs())},
-		{model.BackendOpencode, []string{"opencode", "run", "--format", "json", "--model", "m", "--agent", "plan", "--dir", "/work"}},
+		{model.BackendOpencode, []string{"opencode", "run", "--format", "json", "--model", "m", "--agent", "plan"}},
 		{model.BackendGemini, []string{"gemini", "-p", geminiPrompt, "--model", "m", "--approval-mode", "plan", "--skip-trust"}},
 	}
 	for _, tt := range tests {

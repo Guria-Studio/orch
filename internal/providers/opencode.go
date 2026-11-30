@@ -21,11 +21,12 @@ func (OpencodeProvider) Name() model.Backend { return model.BackendOpencode }
 
 func (OpencodeProvider) PromptDelivery() PromptDelivery { return PromptStdin }
 
-// Argv returns the argv for `opencode run --format json --auto --dir <abs>`.
+// Argv returns the argv for `opencode run --format json --auto`.
 //
-// `--dir` takes Request.Cwd rather than the literal dot claude and codex use:
-// opencode resolves file writes against $PWD or its own project detection and
-// ignores the child's working directory, so the value has to be absolute.
+// No `--dir`: opencode 2.x removed it ("Unrecognized flag: --dir"), and every
+// dispatch failed with no JSONL events. opencode works where it starts — the
+// engine sets the child's working directory and PWD to the worktree
+// (spawn.go), which covers the older opencode that read $PWD.
 //
 // Route.CLIModel goes in verbatim, prefix included. Router entries embed the
 // provider prefix themselves (`google/gemini-2.5-pro`); there is no separate
@@ -39,7 +40,6 @@ func (OpencodeProvider) Argv(req Request) []string {
 		"--format", "json",
 		"--model", req.Route.CLIModel,
 		"--auto",
-		"--dir", req.Cwd,
 	}
 }
 
