@@ -866,9 +866,11 @@ orch install-skills --dry-run                # preview first
 ```
 
 `--target claude` writes real skill directories under `~/.claude/skills`.
-`codex`/`opencode` have no skills mechanism of their own, so they get a
-clearly-delimited, idempotently-replaceable section appended to the
-project's `AGENTS.md` instead; `cursor` gets a `.cursor/rules/<name>.mdc`
+`--target codex` writes the same skill directories under codex's own
+`$CODEX_HOME/skills` (`~/.codex/skills` when `CODEX_HOME` is unset), which
+codex discovers. `opencode` gets a clearly-delimited,
+idempotently-replaceable section appended to the project's `AGENTS.md`
+instead; `cursor` gets a `.cursor/rules/<name>.mdc`
 file. Nine skills ship embedded in the binary: `orch-tdd`, how an agent
 works a task test-first (red, green, clean); `orch-e2e`, how an agent
 explores a running app in a browser and leaves Playwright specs; and `orch`,
