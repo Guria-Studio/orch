@@ -45,10 +45,13 @@ function asComment(raw: unknown): TaskComment | null {
   }
 }
 
-/** Why a blocked task is blocked: its latest comment, which the block wrote. */
+// Operator notes and answers are written to a task, not by its transitions.
+const NOTE_KINDS = new Set(["operator_note", "operator_answer"])
+
+/** Why a blocked task is blocked: the latest comment that is not an operator's note, which the block wrote. */
 function blockReason(task: Task): string | undefined {
   if (statusKey(task.status) !== "blocked") return undefined
-  const comments = task.comments.map(asComment).filter((c): c is TaskComment => c !== null)
+  const comments = task.comments.map(asComment).filter((c): c is TaskComment => c !== null && !NOTE_KINDS.has(c.kind ?? ""))
   return comments[comments.length - 1]?.body
 }
 

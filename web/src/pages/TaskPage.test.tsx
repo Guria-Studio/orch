@@ -137,6 +137,27 @@ describe("TaskPage", () => {
     expect(note).not.toHaveTextContent("one route and one test")
   })
 
+  // A note the operator writes after the block is not why the task is
+  // blocked: the alert keeps the block's own comment.
+  it("keeps the block's reason when a note follows it", async () => {
+    get.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url === "/api/events" ? { count: 0, events: [] } : url.includes("/activity") ? { offset: 0, exists: false, steps: [] } : {
+          ...task,
+          status: "blocked",
+          comments: [
+            { author: "claude", body: "needs a Stripe test key in .env", at: "2026-10-12T21:40:00Z" },
+            { author: "operator", body: "key is in 1Password, ask Ana", at: "2026-10-12T21:50:00Z", kind: "operator_note" },
+          ],
+        },
+      }),
+    )
+    renderAt([taskPath("F6.1.T1")])
+    const note = await screen.findByRole("note")
+    expect(note).toHaveTextContent("needs a Stripe test key in .env")
+    expect(note).not.toHaveTextContent("ask Ana")
+  })
+
   it("opens a task straight from its address, dots in the id and all", async () => {
     renderAt([taskPath("F6.1.T1")])
     expect(await screen.findByRole("heading", { name: "Refill the slot once" })).toBeInTheDocument()

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest"
-import { act, fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { RunReceipt } from "@/components/RunReceipt"
 import { receiptMarkdown, type ReceiptPayload } from "@/hooks/useReceipt"
@@ -75,7 +75,8 @@ describe("RunReceipt", () => {
     const png = new Blob(["png"], { type: "image/png" })
     receiptImage.mockResolvedValue(png)
     const createObjectURL = vi.fn().mockReturnValue("blob:card")
-    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL: vi.fn() })
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL })
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
     render(<RunReceipt payload={payload} />)
 
@@ -87,6 +88,8 @@ describe("RunReceipt", () => {
     expect(createObjectURL).toHaveBeenCalledWith(png)
     expect(click).toHaveBeenCalled()
     expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe("orch-r.png")
+    // The URL is freed on the next tick; wait for it, or it runs after the stub is gone.
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith("blob:card"))
     click.mockRestore()
   })
 
