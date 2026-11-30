@@ -29,6 +29,9 @@ jobs:
       - run: make web
       # oxlint over the SPA; `make web` above already installed node_modules.
       - run: cd web && pnpm lint
+      # The SPA's own vitest suite: without it a dashboard test went stale
+      # after #623 and no check saw it.
+      - run: cd web && pnpm test
       - run: make test
 
   go-lint:
