@@ -77,8 +77,12 @@ func opencodeEnv(env []string, enabled bool) ([]string, error) {
 		}
 	}
 	if strings.TrimSpace(raw) != "" {
-		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-			return nil, fmt.Errorf("%s in the environment is not a JSON object orch can add its MCP server to (%v): fix or unset it", opencodeConfigVar, err)
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil || cfg == nil {
+			reason := "null"
+			if err != nil {
+				reason = err.Error()
+			}
+			return nil, fmt.Errorf("%s in the environment is not a JSON object orch can add its MCP server to (%s): fix or unset it", opencodeConfigVar, reason)
 		}
 	}
 	mcp := map[string]any{}

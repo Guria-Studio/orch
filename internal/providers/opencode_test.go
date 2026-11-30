@@ -329,7 +329,7 @@ func TestOpencodeEnvKeepsTheOperatorsConfig(t *testing.T) {
 // A value orch cannot read is not dropped: the dispatch fails and says what
 // to fix.
 func TestOpencodeEnvRefusesAConfigItCannotMerge(t *testing.T) {
-	for _, v := range []string{`{"mcp":`, `{"mcp":["orch"]}`, `[1]`} {
+	for _, v := range []string{`{"mcp":`, `{"mcp":["orch"]}`, `[1]`, `null`} {
 		_, err := opencodeEnv([]string{"OPENCODE_CONFIG_CONTENT=" + v}, true)
 		if err == nil || !strings.Contains(err.Error(), "OPENCODE_CONFIG_CONTENT") {
 			t.Errorf("%s: err = %v, want one naming OPENCODE_CONFIG_CONTENT", v, err)
