@@ -429,9 +429,9 @@ no real API key, so nothing was spent:
   Anthropic key: the provider's 401 in the last assistant message's
   `errorMessage`, `stopReason: "error"`, and pi **exited 0**. Worktree
   paths rewritten to `/work/app`.
-
-## `pi/synthetic/` — not real output
-
-`success.jsonl` is built from pi's `docs/json.md` and the `AssistantMessage`
-type (`usage`, `cost`, `stopReason`) for a run that calls a tool and then
-answers. Replace it with a capture once a run with a working key is made.
+- `success.jsonl`: orch's sample task dispatched to
+  `ninerouter/openai/gpt-5.4-nano`, a custom OpenAI-compatible provider
+  (`models.json`, no prices, so every `cost.total` is 0): three tool turns,
+  then `stopReason: "stop"`. The `message_update` lines (each repeats the
+  whole partial message; the parser ignores them) were removed, and paths
+  rewritten to `/work/app`.

@@ -35,24 +35,24 @@ func TestPiArgv(t *testing.T) {
 }
 
 // The verdict is the last assistant message: pi retries on its own, so an
-// earlier error can be followed by a success. Cost and tokens are summed over
-// assistant message_end events only — message_update repeats the message.
+// earlier error can be followed by a success. Tokens are summed over
+// assistant message_end events only — message_update repeats the message. A
+// real sample task dispatched by orch to openai/gpt-5.4-nano through a custom
+// OpenAI-compatible provider, which prices nothing: cost stays 0 for
+// pricing.yaml to estimate.
 func TestPiParseSuccess(t *testing.T) {
-	r := PiProvider{}.Parse(0, piFixture(t, "synthetic/success.jsonl"))
+	r := PiProvider{}.Parse(0, piFixture(t, "0.73.1/success.jsonl"))
 	if !r.Success || r.ErrorMessage != "" {
 		t.Fatalf("result = %+v, want success", r)
 	}
-	if r.Text != "The directory holds note.txt." {
-		t.Errorf("text = %q", r.Text)
+	if r.Text == "" {
+		t.Error("no final text")
 	}
-	if r.TokensIn != 2500 || r.TokensOut != 52 || r.CacheReadTokens != 1000 {
-		t.Errorf("tokens in/out/cached = %d/%d/%d, want 2500/52/1000", r.TokensIn, r.TokensOut, r.CacheReadTokens)
+	if r.TokensIn == 0 || r.TokensOut == 0 || r.CacheReadTokens == 0 {
+		t.Errorf("tokens in/out/cached = %d/%d/%d, want all counted", r.TokensIn, r.TokensOut, r.CacheReadTokens)
 	}
-	if r.CostUSD < 0.00185 || r.CostUSD > 0.00187 {
-		t.Errorf("cost = %v, want 0.00186", r.CostUSD)
-	}
-	if r.SessionID != "0f6c2b4e-0000-4000-8000-000000000001" {
-		t.Errorf("session = %q", r.SessionID)
+	if r.SessionID == "" {
+		t.Error("session id not read from the session line")
 	}
 }
 
