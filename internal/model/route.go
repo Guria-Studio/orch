@@ -11,6 +11,7 @@ const (
 	BackendGemini   Backend = "gemini"
 	BackendAgy      Backend = "agy"
 	BackendMuse     Backend = "muse"
+	BackendPi       Backend = "pi"
 )
 
 // Tier is a route's cost/capability class — drives the semi-auto gate and

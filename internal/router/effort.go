@@ -15,6 +15,9 @@ import (
 // model whatever its catalog says.
 var baseEfforts = []string{"low", "medium", "high"}
 
+// piEfforts are pi's --thinking levels (pi 0.73.1 --help).
+var piEfforts = []string{"off", "minimal", "low", "medium", "high", "xhigh"}
+
 // validateEffort checks a route's `effort` (#576). low | medium | high go to
 // any backend. A level beyond them (xhigh, max, ultra…) is codex's, and only
 // for a model codex's own catalog lists it for: orch does not keep a table of
@@ -23,6 +26,9 @@ var baseEfforts = []string{"low", "medium", "high"}
 // levels, and the error names where the catalog was looked for.
 func validateEffort(path, key string, e model.RouteEntry) error {
 	if e.Effort == nil || slices.Contains(baseEfforts, *e.Effort) {
+		return nil
+	}
+	if e.Backend == model.BackendPi && slices.Contains(piEfforts, *e.Effort) {
 		return nil
 	}
 	if e.Backend != model.BackendCodex {

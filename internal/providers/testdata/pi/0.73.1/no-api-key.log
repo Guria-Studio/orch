@@ -1,0 +1,6 @@
+{"type":"session","version":3,"id":"01a22dba-9462-75ee-8bcb-ceca1a1e1a7a","timestamp":"2026-11-30T18:32:12.131Z","cwd":"/work/app"}
+No API key found for anthropic.
+
+Use /login to log into a provider via OAuth or API key. See:
+  /usr/lib/node_modules/@mariozechner/pi-coding-agent/docs/providers.md
+  /usr/lib/node_modules/@mariozechner/pi-coding-agent/docs/models.md

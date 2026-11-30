@@ -38,7 +38,7 @@ const smokeEffort = "low"
 // effortBackends are the CLIs the smoke hands an effort to (codex, muse
 // --reasoning-effort). agy takes --effort too, but its packaged models carry
 // theirs in the name (gemini-3.8-flash-medium) and agy refuses both at once.
-var effortBackends = []model.Backend{model.BackendCodex, model.BackendMuse}
+var effortBackends = []model.Backend{model.BackendCodex, model.BackendMuse, model.BackendPi}
 
 // smokeNonce is the token a smoke task's prompt carries; a variable so the
 // tests can know it.
@@ -253,7 +253,7 @@ func smokeProject(root string, routes map[model.Backend]smokeRoute, nonce string
 	}
 	config := fmt.Sprintf(`concurrency:
   global_max: 6
-  per_provider: {claude: 1, codex: 1, opencode: 1, gemini: 1, agy: 1, muse: 1}
+  per_provider: {claude: 1, codex: 1, opencode: 1, gemini: 1, agy: 1, muse: 1, pi: 1}
 budget:
   per_dispatch_usd: %g
 retry:

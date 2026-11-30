@@ -41,9 +41,15 @@ func (GeminiProvider) PromptDelivery() PromptDelivery { return PromptArg }
 // acceptEdits and codex's approval flags already open the same door; it is an
 // environment variable rather than `--skip-trust` because a gemini that
 // predates it ignores the variable but would reject the flag.
+//
+// pi checks for updates and sends install telemetry at startup; PI_OFFLINE=1
+// turns those off and nothing else.
 func HeadlessEnv(b model.Backend) []string {
-	if b == model.BackendGemini {
+	switch b {
+	case model.BackendGemini:
 		return []string{"GEMINI_CLI_TRUST_WORKSPACE=true"}
+	case model.BackendPi:
+		return []string{"PI_OFFLINE=1"}
 	}
 	return nil
 }

@@ -29,6 +29,9 @@ func CheckPermissions(used []string, root, agySettings string, codexHelp func() 
 		case "muse":
 			out = append(out, Check{Name: name, Status: StatusOK,
 				Detail: "orch runs `muse exec --approval-mode never --disable-sandbox`: no rule needed"})
+		case "pi":
+			out = append(out, Check{Name: name, Status: StatusOK,
+				Detail: "pi has no permission prompts: its tools run unasked, so no rule is needed — nor is any enforced"})
 		default:
 			// gemini: orch runs `gemini -p` in its default approval mode, and
 			// nothing in this repository shows whether that mode lets the

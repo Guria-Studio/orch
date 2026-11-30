@@ -412,3 +412,26 @@ because no capture yet shows codex carrying on after it. See bug 31.
 If you do capture one, drop the bytes in a **new** version directory and
 delete the synthetic file it replaces. Do not edit a synthetic file to match a
 real capture: the two say different things about how much the test is worth.
+
+---
+
+## `pi/0.73.1/` — real captures
+
+pi 0.73.1 (`@mariozechner/pi-coding-agent`), on this VPS, 2026-11-30, with
+no real API key, so nothing was spent:
+
+- `list-models.txt`: `pi --list-models` with a dummy `ANTHROPIC_API_KEY` and
+  stdin not a terminal — the table pi writes to **stderr** in that case.
+- `no-api-key.log`: `pi --mode json` with no key at all: the `session` line,
+  then the reason as text, exit 1. Paths rewritten to `/work/app` and
+  `/usr/lib/node_modules`.
+- `auth-error.jsonl`: a sample-task dispatch by orch with a rejected
+  Anthropic key: the provider's 401 in the last assistant message's
+  `errorMessage`, `stopReason: "error"`, and pi **exited 0**. Worktree
+  paths rewritten to `/work/app`.
+- `success.jsonl`: orch's sample task dispatched to
+  `ninerouter/openai/gpt-5.4-nano`, a custom OpenAI-compatible provider
+  (`models.json`, no prices, so every `cost.total` is 0): three tool turns,
+  then `stopReason: "stop"`. The `message_update` lines (each repeats the
+  whole partial message; the parser ignores them) were removed, and paths
+  rewritten to `/work/app`.

@@ -116,7 +116,7 @@ func loadRouterTolerant(paths config.Paths) router.Router {
 // bulk "every backend" query to fall back to.
 var knownBackends = []model.Backend{
 	model.BackendClaude, model.BackendCodex, model.BackendOpencode,
-	model.BackendGemini, model.BackendAgy, model.BackendMuse,
+	model.BackendGemini, model.BackendAgy, model.BackendMuse, model.BackendPi,
 }
 
 // computeCostByTask sums each task's spend across every backend and all of

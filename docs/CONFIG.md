@@ -120,6 +120,7 @@ lifted. What the agent may touch:
   | opencode | `~/.config/opencode`, `~/.local/share/opencode`, `~/.local/state/opencode` |
   | gemini, agy | `~/.gemini` |
   | muse | `~/.local/share/muse`, `~/.config/muse` |
+  | pi | `~/.pi` |
 
 - **read-only** (and executable): `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`,
   `/opt`, `/sys`, `/run`, `/dev`, `/nix`, `/snap`, `/home/linuxbrew`, the
@@ -1469,6 +1470,7 @@ the router) refuses a level the backend does not take, naming the ones it does.
 | `codex` | `low`, `medium`, `high`, plus any higher level (`xhigh`, `max`, `ultra`, …) codex's model catalog lists for the route's `cli_model` | `-c model_reasoning_effort="<level>"` |
 | `agy` | `low`, `medium`, `high` | `--effort <level>` |
 | `muse` | `low`, `medium`, `high` | `--reasoning-effort <level>` |
+| `pi` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` | `--thinking <level>` |
 | `claude`, `gemini`, `opencode` | `low`, `medium`, `high` (accepted, not passed) | — |
 
 The codex catalog is `$CODEX_HOME/models_cache.json` (`~/.codex/` when
@@ -1505,6 +1507,7 @@ installed CLI that can list its models which ones it runs now:
 | `opencode` | `opencode models` | one `provider/model` per line, only the providers you configured |
 | `agy` | `agy models` | `id<TAB>name` per line |
 | `codex` | `codex debug models` | the bundled catalog, JSON; the models it shows (`visibility: list`) |
+| `pi` | `pi --list-models --no-extensions --offline` | a `provider model …` table, on stderr when stdin is not a terminal; only providers with a key appear. Extensions are off here and in every pi dispatch (`--no-extensions`): a repository's `.pi/extensions` would otherwise run at pi's startup. No packaged route runs pi: choose its model with `--model pi=<provider/model>` |
 | `claude`, `gemini`, `muse` | none | packaged routes as they are |
 
 The list only **removes**: a packaged route whose `cli_model` its CLI does
