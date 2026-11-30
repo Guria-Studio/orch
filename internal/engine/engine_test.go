@@ -904,6 +904,44 @@ func lastEnv(env []string, key string) string {
 	return val
 }
 
+// A provider's own environment (EnvProvider) goes last: it is how opencode
+// gets orch's MCP server, and the review's "off" must not lose to a value
+// the operator's shell carried.
+func TestSpawnAppliesTheProvidersEnvLast(t *testing.T) {
+	t.Setenv(FakeProviderEnv, fakeDir(t, model.BackendOpencode, "O-1", "{}\n", 0, ""))
+	sp, err := Spawn(context.Background(), SpawnRequest{
+		Provider:   providers.OpencodeProvider{},
+		Req:        providers.Request{TaskID: "O-1", Route: model.RouteEntry{Backend: model.BackendOpencode, CLIModel: "opencode/big-pickle"}},
+		PromptPath: promptFile(t, "hi"),
+		LogPath:    filepath.Join(t.TempDir(), "O-1.log"),
+		Cwd:        t.TempDir(),
+		Env:        []string{"OPENCODE_CONFIG_CONTENT={}"},
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	sp.Wait(10 * time.Second)
+	if got := lastEnv(sp.cmd.Env, "OPENCODE_CONFIG_CONTENT"); !strings.Contains(got, `"orch"`) {
+		t.Errorf("OPENCODE_CONFIG_CONTENT = %q, want orch's server added to the inherited value", got)
+	}
+}
+
+// A provider env that cannot be built fails the spawn, with its reason.
+func TestSpawnFailsWhenTheProvidersEnvCannotBeBuilt(t *testing.T) {
+	t.Setenv(FakeProviderEnv, fakeDir(t, model.BackendOpencode, "O-2", "{}\n", 0, ""))
+	_, err := Spawn(context.Background(), SpawnRequest{
+		Provider:   providers.OpencodeProvider{},
+		Req:        providers.Request{TaskID: "O-2", Route: model.RouteEntry{Backend: model.BackendOpencode, CLIModel: "opencode/big-pickle"}},
+		PromptPath: promptFile(t, "hi"),
+		LogPath:    filepath.Join(t.TempDir(), "O-2.log"),
+		Cwd:        t.TempDir(),
+		Env:        []string{"OPENCODE_CONFIG_CONTENT=not json"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "OPENCODE_CONFIG_CONTENT") {
+		t.Errorf("Spawn err = %v, want one naming OPENCODE_CONFIG_CONTENT", err)
+	}
+}
+
 // TestSpawnTrustsTheWorktreeForGemini: gemini refuses to run in a directory it
 // was not told to trust (exit 55, testdata/gemini/0.59.0/untrusted-directory.log),
 // and every dispatch runs in a fresh worktree, so orch tells it to trust the

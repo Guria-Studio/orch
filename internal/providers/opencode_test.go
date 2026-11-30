@@ -1,6 +1,8 @@
 package providers
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,6 +25,7 @@ func TestOpencodeArgv(t *testing.T) {
 		"--format", "json",
 		"--model", "deepseek/deepseek-v4-flash",
 		"--auto",
+		"--standalone",
 	}
 	if len(argv) != len(want) {
 		t.Fatalf("argv = %q, want %q", argv, want)
@@ -277,4 +280,81 @@ func TestOpencodeReasoningCountsAsOutput(t *testing.T) {
 	if res.TokensOut != 97+16+13+9 || res.ReasoningTokens != 13+9 {
 		t.Errorf("out %d, reasoning %d; want 135, 22", res.TokensOut, res.ReasoningTokens)
 	}
+}
+
+// opencode reads MCP servers from its own config, never from .mcp.json, so
+// its agents had no orch tools (smoke.mcp warned). Each dispatch hands it
+// orch's server in OPENCODE_CONFIG_CONTENT; --standalone runs a private
+// server that reads it, where opencode 2.x's background service would not.
+// Checked against opencode 2.4.3: an agent called orch_get_task with these,
+// and had no such tool without them.
+func TestOpencodeEnvHandsTheAgentOrchsMCPServer(t *testing.T) {
+	env, err := OpencodeProvider{}.Env(Request{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orch := opencodeOrchServer(t, env)
+	if orch["type"] != "local" || !slices.Equal(toStrings(orch["command"]), []string{"orch", "mcp"}) || orch["enabled"] != true {
+		t.Errorf("orch server = %v, want a local, enabled `orch mcp`", orch)
+	}
+}
+
+// Review of #635: the operator's own OPENCODE_CONFIG_CONTENT may restrict
+// permissions or name other MCP servers. Both survive, in the dispatch and
+// in the review; only mcp.orch is set, on and off.
+func TestOpencodeEnvKeepsTheOperatorsConfig(t *testing.T) {
+	inherited := []string{"HOME=/h", `OPENCODE_CONFIG_CONTENT={"permission":{"bash":"deny"},"mcp":{"other":{"type":"local","command":["x"]}}}`}
+	for _, enabled := range []bool{true, false} {
+		env, err := opencodeEnv(inherited, enabled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(env[0], "OPENCODE_CONFIG_CONTENT=")), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if perm, _ := cfg["permission"].(map[string]any); perm["bash"] != "deny" {
+			t.Errorf("enabled=%v: the operator's permission was lost: %v", enabled, cfg)
+		}
+		mcp, _ := cfg["mcp"].(map[string]any)
+		if _, ok := mcp["other"]; !ok {
+			t.Errorf("enabled=%v: the operator's MCP server was lost: %v", enabled, cfg)
+		}
+		if orch, _ := mcp["orch"].(map[string]any); orch["enabled"] != enabled {
+			t.Errorf("enabled=%v: orch = %v", enabled, orch)
+		}
+	}
+}
+
+// A value orch cannot read is not dropped: the dispatch fails and says what
+// to fix.
+func TestOpencodeEnvRefusesAConfigItCannotMerge(t *testing.T) {
+	for _, v := range []string{`{"mcp":`, `{"mcp":["orch"]}`, `[1]`, `null`} {
+		_, err := opencodeEnv([]string{"OPENCODE_CONFIG_CONTENT=" + v}, true)
+		if err == nil || !strings.Contains(err.Error(), "OPENCODE_CONFIG_CONTENT") {
+			t.Errorf("%s: err = %v, want one naming OPENCODE_CONFIG_CONTENT", v, err)
+		}
+	}
+}
+
+func opencodeOrchServer(t *testing.T, env []string) map[string]any {
+	t.Helper()
+	if len(env) != 1 || !strings.HasPrefix(env[0], "OPENCODE_CONFIG_CONTENT=") {
+		t.Fatalf("env = %q, want OPENCODE_CONFIG_CONTENT", env)
+	}
+	var cfg struct {
+		MCP map[string]map[string]any `json:"mcp"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(env[0], "OPENCODE_CONFIG_CONTENT=")), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	return cfg.MCP["orch"]
+}
+
+func toStrings(v any) []string {
+	var out []string
+	for _, x := range v.([]any) {
+		out = append(out, x.(string))
+	}
+	return out
 }
