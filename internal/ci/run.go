@@ -31,23 +31,24 @@ const ReviewTaskID = "ci-review"
 //   - claude: `--tools ""` offers no built-in tool and `--strict-mcp-config`
 //     no MCP server; the permission mode goes back to the default.
 //   - codex: the read-only sandbox instead of `--approve-for-me`'s
-//     workspace-write one, and without orch's MCP server, whose tools change
-//     tasks.
+//     workspace-write one, and orch's MCP server, whose tools change tasks,
+//     disabled: the argv's own definition and any in the user's
+//     config.toml alike (codex refuses `enabled` on a server with no
+//     command, so the definition stays).
 //   - opencode: the built-in `plan` agent, which may not edit or run
 //     commands, instead of `--auto`'s approve-everything.
 //   - gemini: `--approval-mode plan` is its read-only mode, and `--skip-trust`
 //     trusts the empty scratch directory, which gemini otherwise refuses to
 //     run in (exit 55). The prompt goes on stdin, which gemini prepends to
 //     `-p`: a diff near --max-diff-bytes would not fit in one argument.
-var readOnly = map[model.Backend]struct{ grant, instead, without []string }{
+var readOnly = map[model.Backend]struct{ grant, instead []string }{
 	model.BackendClaude: {
 		grant:   []string{"--permission-mode", "acceptEdits"},
 		instead: []string{"--permission-mode", "default", "--tools", "", "--strict-mcp-config"},
 	},
 	model.BackendCodex: {
 		grant:   []string{"--approve-for-me"},
-		instead: []string{"--sandbox", "read-only"},
-		without: providers.CodexOrchMCP,
+		instead: []string{"--sandbox", "read-only", "-c", "mcp_servers.orch.enabled=false"},
 	},
 	model.BackendOpencode: {
 		grant:   []string{"--auto"},
@@ -74,7 +75,7 @@ func ReadOnlyArgv(p providers.Provider, req providers.Request) ([]string, error)
 	if !ok {
 		return nil, fmt.Errorf("orch ci review does not run %s", p.Name())
 	}
-	argv := withoutConfig(p.Argv(req), rule.without)
+	argv := p.Argv(req)
 	if rule.grant == nil {
 		return append(argv, rule.instead...), nil
 	}
@@ -85,19 +86,6 @@ func ReadOnlyArgv(p providers.Provider, req providers.Request) ([]string, error)
 	}
 	return nil, fmt.Errorf("the %s argv no longer contains %q, so orch ci review cannot make it read-only",
 		p.Name(), strings.Join(rule.grant, " "))
-}
-
-// withoutConfig drops each `-c <value>` pair whose value is in values.
-func withoutConfig(argv, values []string) []string {
-	out := make([]string, 0, len(argv))
-	for i := 0; i < len(argv); i++ {
-		if argv[i] == "-c" && i+1 < len(argv) && slices.Contains(values, argv[i+1]) {
-			i++
-			continue
-		}
-		out = append(out, argv[i])
-	}
-	return out
 }
 
 // fixedArgv runs a provider with an argv computed beforehand, prompt on stdin.
