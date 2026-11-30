@@ -174,6 +174,18 @@ with `sh -c` in the worktree, for at most 10 minutes; a non-zero exit blocks
 the task with the tail of its output, and the worktree is removed. Empty (the
 default) runs nothing. Go only.
 
+It runs once more when orch merges the base into a task's worktree and the
+merge changes a lockfile (`pnpm-lock.yaml`, `package-lock.json`,
+`npm-shrinkwrap.json`, `yarn.lock`, `bun.lock`, `bun.lockb`, `uv.lock`,
+`poetry.lock`, `Pipfile.lock`, `Gemfile.lock`, `composer.lock`, at any depth):
+another task added a dependency, and the verify after the merge would
+otherwise fail on the missing module, not on the agent's work. A failure
+there keeps the merge, logs the command's output as a warning, and leaves the
+verify to report what is missing. The command must be safe to run twice. It
+runs with the task's own `COMPOSE_PROJECT_NAME` and `ORCH_TASK_SLOT`, so only
+for a worktree created in this run: one orch found from an earlier run, or
+recreated for a CI retry, is left as it is, with a warning in the run log.
+
 **`min_free_disk_mb`** (Go only, #497) holds back a new dispatch, in worktree
 mode, while the disk holding the project has less free space than this many
 MB. Each worktree is a full checkout with its own dependencies and build

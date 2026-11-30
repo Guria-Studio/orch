@@ -83,6 +83,9 @@ type Manager struct {
 	mu     sync.Mutex
 	active map[string]string // task id -> worktree path
 	start  map[string]string // task id -> the commit Create handed the agent
+	// setupEnv is the environment each task's setup ran with, for the
+	// reinstall after a base merge changes a lockfile.
+	setupEnv map[string][]string
 }
 
 // NewManager builds a Manager rooted at root. pushEnabled mirrors Python's
@@ -100,6 +103,7 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		timeout:     defaultTimeout,
 		active:      map[string]string{},
 		start:       map[string]string{},
+		setupEnv:    map[string][]string{},
 	}
 }
 
