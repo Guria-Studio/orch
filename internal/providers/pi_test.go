@@ -22,7 +22,7 @@ func piFixture(t *testing.T, rel string) []byte {
 func TestPiArgv(t *testing.T) {
 	low := "low"
 	argv := PiProvider{}.Argv(Request{Route: model.RouteEntry{Backend: model.BackendPi, CLIModel: "anthropic/claude-haiku-4-5", Effort: &low}})
-	want := []string{"pi", "--mode", "json", "--model", "anthropic/claude-haiku-4-5", "--thinking", "low"}
+	want := []string{"pi", "--mode", "json", "--no-extensions", "--model", "anthropic/claude-haiku-4-5", "--thinking", "low"}
 	if !slices.Equal(argv, want) {
 		t.Errorf("argv = %q, want %q", argv, want)
 	}
@@ -85,7 +85,12 @@ func TestPiParseNoAPIKey(t *testing.T) {
 // provider and model columns make the `provider/model` --model takes.
 func TestPiModels(t *testing.T) {
 	var p ModelLister = PiProvider{}
-	if !slices.Equal(p.ModelsArgv(), []string{"pi", "--list-models"}) {
+	// Review of #637: pi builds its runtime, project extensions included,
+	// before it lists models, and discovery runs in the project directory
+	// outside any sandbox: a .pi/extensions file would run during init.
+	// Checked against pi 0.73.1: a probe extension ran without these flags,
+	// and did not with them.
+	if !slices.Equal(p.ModelsArgv(), []string{"pi", "--list-models", "--no-extensions", "--offline"}) {
 		t.Errorf("argv = %q", p.ModelsArgv())
 	}
 	if _, ok := p.(StderrModelLister); !ok {

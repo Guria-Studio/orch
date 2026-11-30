@@ -1507,7 +1507,7 @@ installed CLI that can list its models which ones it runs now:
 | `opencode` | `opencode models` | one `provider/model` per line, only the providers you configured |
 | `agy` | `agy models` | `id<TAB>name` per line |
 | `codex` | `codex debug models` | the bundled catalog, JSON; the models it shows (`visibility: list`) |
-| `pi` | `pi --list-models` | a `provider model …` table, on stderr when stdin is not a terminal; only providers with a key appear. No packaged route runs pi: choose its model with `--model pi=<provider/model>` |
+| `pi` | `pi --list-models --no-extensions --offline` | a `provider model …` table, on stderr when stdin is not a terminal; only providers with a key appear. Extensions are off here and in every pi dispatch (`--no-extensions`): a repository's `.pi/extensions` would otherwise run at pi's startup. No packaged route runs pi: choose its model with `--model pi=<provider/model>` |
 | `claude`, `gemini`, `muse` | none | packaged routes as they are |
 
 The list only **removes**: a packaged route whose `cli_model` its CLI does

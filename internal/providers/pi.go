@@ -26,10 +26,13 @@ func (PiProvider) Name() model.Backend { return model.BackendPi }
 // PromptDelivery is PromptStdin: print mode reads piped stdin as the prompt.
 func (PiProvider) PromptDelivery() PromptDelivery { return PromptStdin }
 
-// Argv returns `pi --mode json --model <provider/id> [--thinking <effort>]`.
-// No directory flag: pi works in its process's directory, the worktree.
+// Argv returns `pi --mode json --no-extensions --model <provider/id>
+// [--thinking <effort>]`. No directory flag: pi works in its process's
+// directory, the worktree. --no-extensions: a project's .pi/extensions are
+// code pi runs at startup, with the agent's access; orch does not run a
+// repository's code that way unasked.
 func (PiProvider) Argv(req Request) []string {
-	argv := []string{"pi", "--mode", "json", "--model", req.Route.CLIModel}
+	argv := []string{"pi", "--mode", "json", "--no-extensions", "--model", req.Route.CLIModel}
 	if req.Route.Effort != nil && *req.Route.Effort != "" {
 		argv = append(argv, "--thinking", *req.Route.Effort)
 	}
@@ -106,8 +109,13 @@ func firstPlainLine(output []byte) string {
 	return ""
 }
 
-// ModelsArgv is `pi --list-models`.
-func (PiProvider) ModelsArgv() []string { return []string{"pi", "--list-models"} }
+// ModelsArgv is `pi --list-models --no-extensions --offline`: pi loads its
+// extensions before it lists, and discovery runs in the project directory,
+// outside any sandbox, so a repository's .pi/extensions would run during
+// init. --offline because discovery does not get HeadlessEnv's PI_OFFLINE.
+func (PiProvider) ModelsArgv() []string {
+	return []string{"pi", "--list-models", "--no-extensions", "--offline"}
+}
 
 // ModelsOnStderr: pi moves its output to stderr when stdin is not a terminal,
 // as it never is for orch (StderrModelLister).
