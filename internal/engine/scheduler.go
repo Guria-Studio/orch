@@ -575,8 +575,9 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		return false, nil
 	}
 
-	// (1d) Too little disk for another worktree (#497): the task waits.
-	if s.lowDisk(task.ID) {
+	// (1d) Too little disk for another worktree (#497), or too little memory
+	// for another agent on this machine: the task waits.
+	if s.lowDisk(task.ID) || s.lowMemory(task.ID) {
 		lock.Release()
 		return false, nil
 	}

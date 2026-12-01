@@ -465,6 +465,11 @@ type Dispatch struct {
 	// project's disk has less free space than this (#497). 0, the default
 	// for a config without the key, never holds one. Go only.
 	MinFreeDiskMB int `yaml:"min_free_disk_mb"`
+	// MinFreeMemMB holds back a new dispatch while the machine has less
+	// available memory than this, in MB: agents hold hundreds of MB each, and
+	// several projects' runs add up. 0, the default for a config without the
+	// key, never holds one. Linux and macOS. Go only.
+	MinFreeMemMB int `yaml:"min_free_mem_mb"`
 	// UnestimatedTimeoutM is the timeout, in minutes, of a task with no
 	// estimateHours — every task `orch sync issues` creates (#529). 0, the
 	// default for a config without the key, means 60. Go only.
