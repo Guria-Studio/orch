@@ -30,6 +30,8 @@ export interface BudgetRow {
   source?: "tokens" | "provider"
   /** The account's windows not reset since their report; empty without one. */
   provider_windows?: { window: string; used_pct: number; resets_at: string }[]
+  /** The project routes a task or a default model to it, or it spent in the window. */
+  used?: boolean
 }
 
 export interface BudgetWaiting {

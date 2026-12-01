@@ -55,7 +55,12 @@ vi.mock("@/hooks/useBudgetSummary", () => ({
         {
           provider: "claude", token_budget: 480_000, tokens_used: 29_394, raw_tokens_used: 60_735, pct: 6,
           threshold_pct: 80, over_threshold: false, window_hours: 5, reset_at: null,
-          cost_usd: 1.2, cost_source: "reported", estimated_cost_usd: 0,
+          cost_usd: 1.2, cost_source: "reported", estimated_cost_usd: 0, used: true,
+        },
+        {
+          provider: "muse", token_budget: 2_000_000, tokens_used: 0, raw_tokens_used: 0, pct: 0,
+          threshold_pct: 70, over_threshold: false, window_hours: 24, reset_at: null,
+          cost_usd: 0, cost_source: "none", estimated_cost_usd: 0, used: false,
         },
       ],
     },
@@ -321,6 +326,13 @@ describe("NowPage", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Check again" }))
     expect(refetch).toHaveBeenCalled()
   })
+  // The panel shows the providers the project uses; the Budget page keeps them all.
+  it("shows only the budget windows of providers the project uses", async () => {
+    renderPage()
+    const budget = await screen.findByRole("region", { name: /budget/i })
+    expect(within(budget).getByText(/claude/)).toBeInTheDocument()
+    expect(within(budget).queryByText(/muse/)).not.toBeInTheDocument()
+  })
 })
 
 describe("NowPage in Portuguese", () => {
@@ -368,4 +380,5 @@ describe("formatElapsed", () => {
     expect(formatElapsed(3_729_000)).toBe("1:02:09")
     expect(formatElapsed(-5)).toBe("0:00")
   })
+
 })
