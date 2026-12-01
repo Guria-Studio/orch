@@ -60,6 +60,20 @@ func fakeAgent() {
 			model, _ = m.Params["value"].(string)
 			reply(map[string]any{"configOptions": []any{}})
 		case "session/prompt":
+			if p, _ := m.Params["prompt"].([]any); len(p) > 0 {
+				if b, _ := p[0].(map[string]any); b["text"] == "wait for cancel" {
+					for in.Scan() {
+						var n struct {
+							Method string `json:"method"`
+						}
+						if json.Unmarshal(in.Bytes(), &n) == nil && n.Method == "session/cancel" {
+							break
+						}
+					}
+					reply(map[string]any{"stopReason": "cancelled"})
+					continue
+				}
+			}
 			send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "sess_1",
 				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "Hello from " + model + ". "}}}})
 			// Ask permission; the client's answer decides the stop reason.
@@ -109,7 +123,7 @@ func startFake(t *testing.T) (*Client, *syncWriter) {
 		t.Fatal(err)
 	}
 	stderr := &syncWriter{b: &strings.Builder{}}
-	c, err := Start([]string{exe}, t.TempDir(), append(os.Environ(), "ACP_FAKE_AGENT=1"), stderr)
+	c, err := Start(context.Background(), StartOptions{Argv: []string{exe}, Dir: t.TempDir(), Env: append(os.Environ(), "ACP_FAKE_AGENT=1"), Stderr: stderr})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +219,7 @@ func TestPermissionDeniedWithoutAHandler(t *testing.T) {
 
 // An agent that exits mid-call fails the call instead of hanging it.
 func TestAgentThatDiesFailsPendingCalls(t *testing.T) {
-	c, err := Start([]string{"sh", "-c", "read line; exit 3"}, t.TempDir(), nil, nil)
+	c, err := Start(context.Background(), StartOptions{Argv: []string{"sh", "-c", "read line; exit 3"}, Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +242,7 @@ func TestRealAgent(t *testing.T) {
 	}
 	dir := t.TempDir()
 	stderr := &syncWriter{b: &strings.Builder{}}
-	c, err := Start(strings.Fields(cmdline), dir, nil, stderr)
+	c, err := Start(context.Background(), StartOptions{Argv: strings.Fields(cmdline), Dir: dir, Stderr: stderr})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,5 +337,49 @@ func TestAllowOnceNeverGrantsAlways(t *testing.T) {
 	both := PermissionRequest{Options: []PermissionOption{{OptionID: "always", Kind: "allow_always"}, {OptionID: "once", Kind: "allow_once"}}}
 	if got := AllowOnce(both); got != "once" {
 		t.Errorf("AllowOnce = %q, want once", got)
+	}
+}
+
+// Cancel stops the session's turn: the agent answers the open prompt with
+// stopReason "cancelled" (spec, prompt-turn).
+func TestCancelEndsTheTurn(t *testing.T) {
+	c, _ := startFake(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := c.Initialize(ctx, "orch", "test"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.NewSession(ctx, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string, 1)
+	go func() {
+		stop, _ := c.Prompt(ctx, s.ID, "wait for cancel")
+		done <- stop
+	}()
+	time.Sleep(100 * time.Millisecond) // let the prompt reach the agent
+	if err := c.Cancel(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if stop := <-done; stop != "cancelled" {
+		t.Errorf("stop = %q, want cancelled", stop)
+	}
+}
+
+// Cancelling Start's context stops the agent; a hung one does not block.
+func TestStartContextStopsTheAgent(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	c, err := Start(ctx, StartOptions{Argv: []string{"sleep", "60"}, Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	done := make(chan error, 1)
+	go func() { done <- c.Close() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the agent outlived its context")
 	}
 }

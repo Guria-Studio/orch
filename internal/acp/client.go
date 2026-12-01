@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // ProtocolVersion is the ACP major version the client speaks.
@@ -27,8 +28,9 @@ const ProtocolVersion = 1
 
 // Client is one running agent process and its JSON-RPC connection.
 type Client struct {
-	cmd *exec.Cmd
-	in  io.WriteCloser
+	cmd      *exec.Cmd
+	in       io.WriteCloser
+	ownGroup bool
 
 	mu           sync.Mutex
 	onUpdate     func(json.RawMessage)
@@ -64,18 +66,36 @@ type message struct {
 	Error   *RPCError        `json:"error,omitempty"`
 }
 
-// Start runs argv in dir with env (nil inherits) and connects to it. Its
-// stderr goes to stderr (nil discards). The process gets its own process
-// group, so Close can stop whatever it started.
-func Start(argv []string, dir string, env []string, stderr io.Writer) (*Client, error) {
-	if len(argv) == 0 {
+// StartOptions is the agent process to start.
+type StartOptions struct {
+	Argv   []string
+	Dir    string
+	Env    []string  // nil inherits
+	Stderr io.Writer // nil discards
+	// SameGroup keeps the agent in the caller's process group: orch's
+	// bridge runs under the engine, which stops a task by signalling the
+	// bridge's whole group, and an agent in a group of its own would outlive
+	// it. Otherwise (a desktop chat) the agent gets its own group, which
+	// Close stops whole.
+	SameGroup bool
+}
+
+// Start runs the agent under ctx — cancelling it stops the agent — and
+// connects to it.
+func Start(ctx context.Context, o StartOptions) (*Client, error) {
+	if len(o.Argv) == 0 {
 		return nil, errors.New("acp: no agent command")
 	}
-	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 G702 -- the agent command the operator configured or the ACP registry names, exec'd without a shell like every provider's argv
-	cmd.Dir = dir
-	cmd.Env = env
-	cmd.Stderr = stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd := exec.CommandContext(ctx, o.Argv[0], o.Argv[1:]...) // #nosec G204 G702 -- the agent command the operator configured or the ACP registry names, exec'd without a shell like every provider's argv
+	cmd.Dir = o.Dir
+	cmd.Env = o.Env
+	cmd.Stderr = o.Stderr
+	if !o.SameGroup {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
+	c := &Client{cmd: cmd, ownGroup: !o.SameGroup, pending: map[int]chan response{}, done: make(chan struct{})}
+	cmd.Cancel = func() error { return c.signal(syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -85,11 +105,23 @@ func Start(argv []string, dir string, env []string, stderr io.Writer) (*Client, 
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("acp: starting %s: %w", argv[0], err)
+		return nil, fmt.Errorf("acp: starting %s: %w", o.Argv[0], err)
 	}
-	c := &Client{cmd: cmd, in: in, pending: map[int]chan response{}, done: make(chan struct{})}
+	c.in = in
 	go c.read(out)
 	return c, nil
+}
+
+// signal sends sig to the agent's group when it has its own, else to the
+// agent alone.
+func (c *Client) signal(sig syscall.Signal) error {
+	if c.cmd.Process == nil {
+		return nil
+	}
+	if c.ownGroup {
+		return syscall.Kill(-c.cmd.Process.Pid, sig)
+	}
+	return c.cmd.Process.Signal(sig)
 }
 
 // OnUpdate sets the handler that receives every session/update
@@ -118,9 +150,7 @@ func (c *Client) handlers() (func(json.RawMessage), func(PermissionRequest) stri
 // Close ends the agent's process group and waits for it.
 func (c *Client) Close() error {
 	_ = c.in.Close()
-	if c.cmd.Process != nil {
-		_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)
-	}
+	_ = c.signal(syscall.SIGTERM)
 	<-c.done
 	err := c.cmd.Wait()
 	var exit *exec.ExitError

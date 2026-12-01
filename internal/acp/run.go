@@ -67,7 +67,7 @@ func Run(ctx context.Context, o RunOptions) Result {
 		return final
 	}
 
-	c, err := Start(o.Argv, o.Dir, o.Env, o.Stderr)
+	c, err := Start(ctx, StartOptions{Argv: o.Argv, Dir: o.Dir, Env: o.Env, Stderr: o.Stderr, SameGroup: true})
 	if err != nil {
 		return finish(err)
 	}

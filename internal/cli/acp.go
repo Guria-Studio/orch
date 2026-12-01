@@ -6,6 +6,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -44,7 +46,11 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 			if err != nil {
 				return withExitCode(2, err)
 			}
-			res := acp.Run(cmd.Context(), acp.RunOptions{
+			// The engine stops a task with SIGTERM, then SIGKILL, to the
+			// bridge's process group, which the agent shares (SameGroup).
+			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, os.Interrupt)
+			defer stop()
+			res := acp.Run(ctx, acp.RunOptions{
 				Argv: argv, Dir: dir, Model: model, Effort: effort, Prompt: string(prompt),
 				MCP: acpOrchServer(), Out: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
 				Client: "orch", Ver: version,
