@@ -493,7 +493,11 @@ Two different guardrails:
   `orch status` shows `defer_reason: blocked-by-budget:<provider> until <reset>`);
   when every configured provider is capped the run sleeps until the earliest
   reset (`budget_pause`). A provider the preset does not name is never gated;
-  the packaged presets name all six backends (gemini and muse since #543). A
+  the packaged presets name all seven backends (gemini and muse since #543, pi
+  since v0.33.1), and `orch doctor`'s `budget.coverage` warns about a provider
+  the project dispatches to that its own `budgets.yaml` leaves out — a project
+  keeps the file `orch init` wrote, so a backend added later is missing from
+  it until someone adds it. A
   gemini that has `--output-format stream-json` (0.59 does; orch checks
   `gemini --help` once per process) is run with it and reports its real tokens,
   cache reads apart and its thinking counted as output. A dispatch whose
