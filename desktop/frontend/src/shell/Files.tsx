@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronRight, File, Folder, FolderOpen, LoaderCircle } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Entry, FileContent } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
-import { isMarkdown, langFor } from "../highlight";
+import { isImage, isMarkdown, langFor } from "../highlight";
 import { Code, Markdown } from "./Code";
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err);
@@ -68,6 +68,51 @@ function Dir({ entry, root, depth, selected, onOpen }: { entry: Entry; root: str
 // A file, read-only: markdown as a reader (or its source), code highlighted
 // with line numbers.
 export function FileView({ root, path, onOpenFile }: { root: string; path: string; onOpenFile: (path: string) => void }) {
+  if (isImage(path)) return <ImageView root={root} path={path} />;
+  return <TextView root={root} path={path} onOpenFile={onOpenFile} />;
+}
+
+// An image on a checkerboard (so transparency shows), fit to the pane;
+// click for its actual size. An SVG is an <img> too: its scripts never run.
+function ImageView({ root, path }: { root: string; path: string }) {
+  const [src, setSrc] = useState("");
+  const [error, setError] = useState("");
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [actual, setActual] = useState(false);
+  useEffect(() => {
+    setSrc("");
+    setError("");
+    setSize(null);
+    Files.Image(root, path).then(setSrc, (err) => setError(errorText(err)));
+  }, [root, path]);
+  if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
+  if (!src) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-1.5 text-2xs text-muted-fg">
+        {size && <span className="tabular-nums">{size.w} × {size.h}</span>}
+        <button type="button" onClick={() => setActual(!actual)} className="ml-auto hover:text-fg">
+          {actual ? "Fit" : "Actual size"}
+        </button>
+      </div>
+      <div
+        className={`min-h-0 flex-1 overflow-auto p-6 ${actual ? "" : "flex items-center justify-center"}`}
+        style={{ backgroundImage: "repeating-conic-gradient(#1a1a1a 0% 25%, #121212 0% 50%)", backgroundSize: "16px 16px" }}
+      >
+        <img
+          src={src}
+          alt={path}
+          onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+          onClick={() => setActual(!actual)}
+          className={actual ? "max-w-none cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in object-contain"}
+          style={{ imageRendering: size && size.w <= 64 ? "pixelated" : "auto", minWidth: size && size.w <= 64 && !actual ? 128 : undefined }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function TextView({ root, path, onOpenFile }: { root: string; path: string; onOpenFile: (path: string) => void }) {
   const [file, setFile] = useState<FileContent | null>(null);
   const [error, setError] = useState("");
   const [source, setSource] = useState(false);

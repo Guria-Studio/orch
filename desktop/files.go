@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -103,6 +104,42 @@ func (f *Files) Read(root, rel string) (FileContent, error) {
 	}
 	c.Text = string(b)
 	return c, nil
+}
+
+// imageTypes are the images the window previews, by extension.
+var imageTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+	".webp": "image/webp", ".ico": "image/x-icon", ".svg": "image/svg+xml", ".bmp": "image/bmp",
+}
+
+// maxImage is the largest image the window is sent.
+const maxImage = 20 << 20
+
+// Image is bound: rel in root as a data URL for an <img> (where an SVG's
+// scripts never run). Only the image types above, up to 20 MB.
+func (f *Files) Image(root, rel string) (string, error) {
+	mime, ok := imageTypes[strings.ToLower(path.Ext(rel))]
+	if !ok {
+		return "", fmt.Errorf("%s is not an image", rel)
+	}
+	r, err := f.open(root)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = r.Close() }()
+	file, err := r.Open(clean(rel))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	b, err := io.ReadAll(io.LimitReader(file, maxImage+1))
+	if err != nil {
+		return "", err
+	}
+	if len(b) > maxImage {
+		return "", fmt.Errorf("%s is larger than 20 MB", rel)
+	}
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b), nil
 }
 
 // open is root as an os.Root, which refuses any path that leaves it (.., an

@@ -101,9 +101,16 @@ func main() {
 // `wails3 dev` that page is Vite's, through Wails' asset handler. There is no
 // listener: nothing is reachable from outside the window.
 func assets(page, projects http.Handler) http.Handler {
+	// Wails gives these requests RemoteAddr 192.0.2.1:1234; they come from
+	// this process's own webview, so the dashboard's loopback-only writes
+	// (notes, accept, stop, answer) must see them as local.
+	local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "127.0.0.1:0"
+		projects.ServeHTTP(w, r)
+	})
 	mux := http.NewServeMux()
-	mux.Handle("/api/", projects)
-	mux.Handle("/p/", projects)
+	mux.Handle("/api/", local)
+	mux.Handle("/p/", local)
 	mux.Handle("/", page)
 	return mux
 }

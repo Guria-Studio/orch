@@ -26,9 +26,40 @@ export type Task = {
   dependencies: string[];
   files: string[];
   last_updated: string;
+  reason?: string;
+  estimate_hours?: number;
+  spec_ref?: string;
+  on_critical_path?: boolean;
+  comments?: TaskComment[];
   pr_url?: string;
+  ci_status?: string;
+  ci_attempts?: number;
+  max_attempts?: number;
+  merged_locally?: boolean;
   stalled?: boolean;
 };
+
+// A task's comment as orch stores it: free-form, usually these keys.
+export type TaskComment = { author?: string; body?: string; at?: string; kind?: string };
+
+// Adds a note to a task: the agent's next attempt gets it in its prompt.
+export async function addNote(projectId: string, taskId: string, note: string): Promise<void> {
+  const res = await fetch(`/p/${encodeURIComponent(projectId)}/api/task/${encodeURIComponent(taskId)}/note`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ note }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let detail = text;
+    try {
+      detail = JSON.parse(text).detail ?? text;
+    } catch {
+      // not JSON: the text is the message
+    }
+    throw new Error(detail || `note failed (${res.status})`);
+  }
+}
 
 export type ProjectTasks = Project & { tasks: Task[] };
 

@@ -1,8 +1,8 @@
 import { useState, type RefObject } from "react";
 import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, Plus, Search, Settings, Sparkles } from "lucide-react";
-import { ago, canInitOrch, type ProjectTasks, type Task, type Workspace } from "../api";
+import { canInitOrch, type Workspace } from "../api";
 import type { Conversation } from "../chat";
-import { IconButton, ResizeHandle, StatusDot } from "./bits";
+import { IconButton, ResizeHandle } from "./bits";
 
 export type View = "home" | "tasks" | "agents" | "task" | "chat" | "new" | "file" | "init";
 export type Selection = { project: string; task: string } | null;
@@ -16,12 +16,10 @@ type Props = {
   conversations: Conversation[];
   chatId: string;
   view: View;
-  selected: Selection;
   query: string;
   searchRef: RefObject<HTMLInputElement>;
   onQuery: (q: string) => void;
   onView: (v: View) => void;
-  onSelect: (s: Selection) => void;
   onConversation: (id: string) => void;
   onWorkspace: (root: string) => void;
   onInitOrch: (root: string) => void;
@@ -31,22 +29,17 @@ type Props = {
   onSetup: () => void;
 };
 
-// The tasks a project shows: what matches the search, done ones folded
-// away unless asked for (as Orca folds old worktrees).
-export function visibleTasks(p: ProjectTasks, query: string, showDone: boolean): Task[] {
+// The conversations a folder lists: what matches the search (by title).
+export function folderChats(conversations: Conversation[], root: string, query: string): Conversation[] {
   const q = query.trim().toLowerCase();
-  return p.tasks.filter(
-    (t) =>
-      (showDone || t.status !== "done") &&
-      (!q || t.id.toLowerCase().includes(q) || t.title.toLowerCase().includes(q)),
-  );
+  return conversations.filter((c) => c.projectId === root && (!q || (c.title || "new conversation").toLowerCase().includes(q)));
 }
 
 export function Sidebar(props: Props) {
-  const { query, selected } = props;
+  const { query } = props;
+  const q = query.trim().toLowerCase();
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [closed, setClosed] = useState<Set<string>>(new Set());
-  const [showDone, setShowDone] = useState<Set<string>>(new Set());
   const toggleIn = (set: Set<string>, id: string) => {
     const next = new Set(set);
     if (!next.delete(id)) next.add(id);
@@ -70,7 +63,7 @@ export function Sidebar(props: Props) {
             ref={props.searchRef}
             value={query}
             onChange={(e) => props.onQuery(e.target.value)}
-            placeholder="Search tasks"
+            placeholder="Search folders and chats"
             className="min-w-0 flex-1 bg-transparent text-[13px] font-medium tracking-tight text-fg outline-none placeholder:text-fg/50"
           />
           <span className="text-3xs text-fg/40">⌘K</span>
@@ -105,9 +98,11 @@ export function Sidebar(props: Props) {
         {projectsOpen &&
           props.workspaces.map((w) => {
             const p = w.project;
-            const open = !closed.has(w.root);
-            const tasks = p ? visibleTasks(p, query, showDone.has(w.root)) : [];
-            const doneHidden = !p || showDone.has(w.root) ? 0 : p.tasks.filter((t) => t.status === "done").length;
+            const chats = folderChats(props.conversations, w.root, query);
+            const allChats = props.conversations.filter((c) => c.projectId === w.root);
+            // A search hides a folder whose name and chats all miss it.
+            if (q && !w.name.toLowerCase().includes(q) && chats.length === 0) return null;
+            const open = !closed.has(w.root) || (q !== "" && chats.length > 0);
             const active = props.activeRoot === w.root;
             return (
               <div key={w.root} className="mb-1">
@@ -133,7 +128,13 @@ export function Sidebar(props: Props) {
                   >
                     <Folder className={`size-4 shrink-0 ${p ? "text-accent-soft" : "text-muted-fg"}`} strokeWidth={1.75} />
                     <span className="truncate">{w.name}</span>
-                    {p && p.blocked > 0 && <span className="ml-auto text-3xs tabular-nums text-red-400">{p.blocked} blocked</span>}
+                    {allChats.length > 0 && (
+                      <span className="ml-auto flex shrink-0 items-center gap-1 text-[10px] font-normal tabular-nums text-muted-fg" title={`${allChats.length} open conversation(s)`}>
+                        {allChats.some((c) => c.busy) && <span className="size-1.5 animate-pulse rounded-full bg-yellow-500" />}
+                        <MessageSquare className="size-3" strokeWidth={1.75} />
+                        {allChats.length}
+                      </span>
+                    )}
                   </button>
                   <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
                     <IconButton label="New conversation here" onClick={() => props.onNewConversation(w.root)}>
@@ -142,9 +143,7 @@ export function Sidebar(props: Props) {
                   </span>
                 </div>
                 {open &&
-                  props.conversations
-                    .filter((c) => c.projectId === w.root)
-                    .map((c) => (
+                  chats.map((c) => (
                       <button
                         key={c.id}
                         type="button"
@@ -158,24 +157,6 @@ export function Sidebar(props: Props) {
                         {c.busy && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
                       </button>
                     ))}
-                {open && p &&
-                  tasks.map((t) => (
-                    <TaskRow
-                      key={t.id}
-                      task={t}
-                      active={selected?.project === p.project_id && selected.task === t.id}
-                      onClick={() => props.onSelect({ project: p.project_id, task: t.id })}
-                    />
-                  ))}
-                {open && doneHidden > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowDone(toggleIn(showDone, w.root))}
-                    className="flex h-6 w-full items-center gap-1 rounded-sm pl-7 text-2xs text-muted-fg/70 hover:text-fg"
-                  >
-                    <ChevronRight className="size-3" /> {doneHidden} done hidden
-                  </button>
-                )}
                 {open && canInitOrch(w) && (
                   <button
                     type="button"
@@ -185,7 +166,7 @@ export function Sidebar(props: Props) {
                     <Sparkles className="size-3" /> Set up orch here
                   </button>
                 )}
-                {open && !p && props.conversations.every((c) => c.projectId !== w.root) && (
+                {open && allChats.length === 0 && !q && (
                   <button
                     type="button"
                     onClick={() => props.onNewConversation(w.root)}
@@ -227,29 +208,6 @@ function NavItem({ icon, label, active, onClick, badge }: { icon: React.ReactNod
           {badge}
         </span>
       ) : null}
-    </button>
-  );
-}
-
-function TaskRow({ task, active, onClick }: { task: Task; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`group flex w-full flex-col rounded-md py-1 pr-2 pl-3 text-left ${active ? "bg-sidebar-accent" : "hover:bg-white/5"}`}
-    >
-      <span className="flex h-5 w-full items-center gap-2">
-        <StatusDot status={task.status} />
-        <span className={`truncate text-[13px] ${active ? "text-fg" : "text-fg/80"}`}>{task.title || task.id}</span>
-        <span className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-fg/70">{ago(task.last_updated)}</span>
-      </span>
-      {task.status === "in-progress" && (
-        <span className="flex h-5 items-center gap-1.5 pl-5 text-[11px] text-muted-fg">
-          <Bot className="size-3 text-accent-soft" />
-          <span className="font-medium text-fg/70">{task.id}</span>
-          {task.model && <span className="max-w-24 truncate font-mono text-3xs">{task.model}</span>}
-        </span>
-      )}
     </button>
   );
 }

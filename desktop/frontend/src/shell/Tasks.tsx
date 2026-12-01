@@ -1,12 +1,13 @@
 import { useState } from "react";
-import { Columns3, GitFork, Layers, ListTodo, Sparkles } from "lucide-react";
+import { Columns3, GitFork, Layers, List, ListTodo, Search, Sparkles } from "lucide-react";
 import { ago, canInitOrch, type Task, type Workspace } from "../api";
-import { CARD_H, CARD_W, COLUMNS, drawing, kanban, phases } from "../board";
+import { CARD_H, CARD_W, COLUMNS, drawing, filterTasks, kanban, phases } from "../board";
 import { StatusDot } from "./bits";
 
-type Tab = "kanban" | "phases" | "graph";
+type Tab = "list" | "kanban" | "phases" | "graph";
 
 const tabs: { id: Tab; label: string; icon: typeof Columns3 }[] = [
+  { id: "list", label: "List", icon: List },
   { id: "kanban", label: "Kanban", icon: Columns3 },
   { id: "phases", label: "Phases", icon: Layers },
   { id: "graph", label: "Graph", icon: GitFork },
@@ -23,7 +24,7 @@ const statusBorder: Record<string, string> = {
 // One folder's tasks, as the dashboard shows them: a kanban, the phases, the
 // graph. A folder that is not an orch project offers to set orch up.
 export function Tasks({ workspace, selected, onSelect, onInit }: { workspace: Workspace | null; selected: string; onSelect: (taskId: string) => void; onInit: (root: string) => void }) {
-  const [tab, setTab] = useState<Tab>("kanban");
+  const [tab, setTab] = useState<Tab>("list");
   if (!workspace) return <Empty title="No folder selected">Pick a folder in the sidebar to see its tasks.</Empty>;
   const p = workspace.project;
   if (!p) {
@@ -73,6 +74,8 @@ export function Tasks({ workspace, selected, onSelect, onInit }: { workspace: Wo
       <div className="min-h-0 flex-1">
         {p.tasks.length === 0 ? (
           <Empty title="No tasks yet">Plan the work with `orch start` or write specs and run `orch atomize`.</Empty>
+        ) : tab === "list" ? (
+          <TaskTable tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : tab === "kanban" ? (
           <Kanban tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : tab === "phases" ? (
@@ -86,6 +89,63 @@ export function Tasks({ workspace, selected, onSelect, onInit }: { workspace: Wo
 }
 
 type ViewProps = { tasks: Task[]; selected: string; onSelect: (id: string) => void };
+
+// The main view: every task as a row, searchable, done ones on request.
+function TaskTable({ tasks, selected, onSelect }: ViewProps) {
+  const [query, setQuery] = useState("");
+  const [showDone, setShowDone] = useState(false);
+  const rows = filterTasks(tasks, query, showDone);
+  const doneCount = tasks.filter((t) => t.status === "done").length;
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 items-center gap-3 px-5 py-2.5">
+        <label className="flex w-72 items-center gap-2 rounded-md border border-line-strong bg-card px-2 py-1 text-muted-fg focus-within:border-accent/60">
+          <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter by id or title"
+            className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-muted-fg/60"
+          />
+        </label>
+        <label className="flex items-center gap-1.5 text-xs text-muted-fg">
+          <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} className="accent-accent" />
+          Show done ({doneCount})
+        </label>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+        {rows.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-fg">No task matches.</p>
+        ) : (
+          <table className="w-full border-separate border-spacing-0 text-[13px]">
+            <thead className="sticky top-0 bg-bg text-left text-2xs text-muted-fg">
+              <tr>
+                {["", "Task", "Title", "Phase", "Model", "Depends on", "Updated"].map((h) => (
+                  <th key={h} className="border-b border-line px-2 py-1.5 font-medium">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((t) => (
+                <tr key={t.id} onClick={() => onSelect(t.id)} className={`cursor-pointer ${selected === t.id ? "bg-sidebar-accent" : "hover:bg-white/5"}`}>
+                  <td className="w-6 border-b border-line px-2 py-1.5"><StatusDot status={t.status} /></td>
+                  <td className="w-24 border-b border-line px-2 py-1.5 font-mono text-2xs text-muted-fg">{t.id}</td>
+                  <td className="max-w-0 truncate border-b border-line px-2 py-1.5">{t.title}</td>
+                  <td className="w-14 border-b border-line px-2 py-1.5 text-2xs tabular-nums text-muted-fg">{t.phase}</td>
+                  <td className="w-36 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">{t.model}</td>
+                  <td className="w-32 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">{t.dependencies.join(", ")}</td>
+                  <td className="w-16 border-b border-line px-2 py-1.5 text-right text-2xs tabular-nums text-muted-fg/70">{ago(t.last_updated)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function Kanban({ tasks, selected, onSelect }: ViewProps) {
   const cols = kanban(tasks);
@@ -178,19 +238,24 @@ function Graph({ tasks, selected, onSelect }: ViewProps) {
           const p = d.pos.get(t.id);
           if (!p) return null;
           return (
-            <button
+            // A div, not a button: WebKit does not clip a button's text to its
+            // box, so long titles spilled out of the card.
+            <div
               key={t.id}
-              type="button"
+              role="button"
+              tabIndex={0}
               onClick={() => onSelect(t.id)}
+              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onSelect(t.id)}
               title={t.title}
-              className={`absolute flex flex-col justify-center rounded-md border bg-card px-2.5 text-left hover:border-accent/60 ${selected === t.id ? "border-accent" : statusBorder[t.status]}`}
+              className={`absolute flex cursor-pointer flex-col justify-center gap-0.5 overflow-hidden rounded-md border bg-card px-2.5 py-1.5 hover:border-accent/60 ${selected === t.id ? "border-accent" : statusBorder[t.status]}`}
               style={{ left: p.x, top: p.y, width: CARD_W, height: CARD_H }}
             >
-              <span className="flex items-center gap-1.5 font-mono text-3xs text-muted-fg">
-                <StatusDot status={t.status} /> {t.id}
+              <span className="flex min-w-0 items-center gap-1.5 font-mono text-3xs text-muted-fg">
+                <StatusDot status={t.status} />
+                <span className="truncate">{t.id}</span>
               </span>
-              <span className="truncate text-xs">{t.title}</span>
-            </button>
+              <span className="line-clamp-2 text-xs leading-snug break-words">{t.title}</span>
+            </div>
           );
         })}
       </div>

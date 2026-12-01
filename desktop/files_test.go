@@ -62,6 +62,27 @@ func TestFiles(t *testing.T) {
 		t.Errorf("Read a binary = %+v, %v; want it flagged, no text", c, err)
 	}
 
+	// Images come as data URLs the window shows in an <img>.
+	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+	if err := os.WriteFile(filepath.Join(plain, "logo.png"), []byte(png), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plain, "icon.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := f.Image(plain, "logo.png"); err != nil || !strings.HasPrefix(u, "data:image/png;base64,") {
+		t.Errorf("Image png = %.40q, %v", u, err)
+	}
+	if u, err := f.Image(plain, "icon.svg"); err != nil || !strings.HasPrefix(u, "data:image/svg+xml;base64,") {
+		t.Errorf("Image svg = %.40q, %v", u, err)
+	}
+	if _, err := f.Image(plain, "README.md"); err == nil {
+		t.Error("Image of a markdown file was accepted")
+	}
+	if _, err := f.Image(plain, "../secret.txt"); err == nil {
+		t.Error("Image escaped the folder")
+	}
+
 	for _, rel := range []string{"../secret.txt", "src/../../secret.txt"} {
 		if _, err := f.Read(plain, rel); err == nil {
 			t.Errorf("Read(%q) escaped the folder", rel)

@@ -16,6 +16,14 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * Image is bound: rel in root as a data URL for an <img> (where an SVG's
+ * scripts never run). Only the image types above, up to 20 MB.
+ */
+export function Image(root: string, rel: string): $CancellablePromise<string> {
+    return $Call.ByID(1472068870, root, rel);
+}
+
+/**
  * List is bound: the entries of rel ("" is the folder itself) in root,
  * folders first; .git is left out.
  */

@@ -31,7 +31,7 @@ export function phases(tasks: Task[]): Phase[] {
 
 // Card and gap sizes of the dashboard's graph (web/src/pages/GraphPage.tsx).
 export const CARD_W = 220;
-export const CARD_H = 56;
+export const CARD_H = 64; // two lines of title
 const COL_GAP = 70;
 const ROW_GAP = 24;
 const LAYOUT_STEP = NODE_WIDTH + 32;
@@ -68,4 +68,13 @@ export function drawing(tasks: Task[]): Drawing {
   const width = Math.max(layers.length * (CARD_W + COL_GAP) - COL_GAP, CARD_W);
   const height = Math.max(CARD_H, ...[...pos.values()].map((p) => p.y + CARD_H));
   return { pos, edges, width, height };
+}
+
+// The list's tasks: what matches the search (id or title), done ones left
+// out unless asked for; most recently updated first.
+export function filterTasks(tasks: Task[], query: string, showDone: boolean): Task[] {
+  const q = query.trim().toLowerCase();
+  return tasks
+    .filter((t) => (showDone || t.status !== "done") && (!q || t.id.toLowerCase().includes(q) || t.title.toLowerCase().includes(q)))
+    .sort((a, b) => (Date.parse(b.last_updated) || 0) - (Date.parse(a.last_updated) || 0));
 }

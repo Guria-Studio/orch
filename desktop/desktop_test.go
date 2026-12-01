@@ -189,3 +189,20 @@ func TestAgents(t *testing.T) {
 		t.Error("a broken config.yaml must be an error")
 	}
 }
+
+// Wails gives the webview's requests RemoteAddr 192.0.2.1:1234, a
+// documentation address, and the dashboard refuses every write that is not
+// from loopback: the window could not add a note, accept, stop or answer.
+// They come from this process's own webview (there is no listener), so the
+// portfolio sees them as local.
+func TestAssetsRequestsAreLocal(t *testing.T) {
+	var seen string
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen = r.RemoteAddr })
+	h := assets(http.NotFoundHandler(), api)
+	req := httptest.NewRequest(http.MethodPost, "/p/alpha/api/task/T1/note", nil)
+	req.RemoteAddr = "192.0.2.1:1234"
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if seen != "127.0.0.1:0" {
+		t.Errorf("the portfolio saw RemoteAddr %q, want loopback", seen)
+	}
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMarkdown, langFor, resolveLink } from "./highlight";
+import { isImage, isMarkdown, langFor, resolveLink } from "./highlight";
 
 describe("langFor", () => {
   it("knows a file by its extension, through shiki's aliases", () => {
@@ -18,6 +18,11 @@ describe("langFor", () => {
   it("leaves unknown files plain", () => {
     expect(langFor("LICENSE")).toBeNull();
     expect(langFor("data.unknownext")).toBeNull();
+  });
+
+  it("tells images apart, svg and ico included", () => {
+    for (const p of ["a.png", "b.JPG", "c.jpeg", "favicon.ico", "logo.svg", "x.webp", "y.gif"]) expect(isImage(p)).toBe(true);
+    expect(isImage("main.go")).toBe(false);
   });
 
   it("tells markdown apart", () => {

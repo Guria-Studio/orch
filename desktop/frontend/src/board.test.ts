@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Task, TaskStatus } from "./api";
-import { drawing, kanban, phases } from "./board";
+import { drawing, filterTasks, kanban, phases } from "./board";
 
 const task = (id: string, status: TaskStatus, phase = 1, dependencies: string[] = []): Task => ({
   id, phase, title: id, description: "", model: "", status, dependencies, files: [], last_updated: "",
@@ -38,5 +38,19 @@ describe("drawing", () => {
     const d = drawing([task("b", "todo", 1, ["gone"])]);
     expect(d.edges).toEqual([]);
     expect(d.pos.has("b")).toBe(true);
+  });
+});
+
+describe("filterTasks", () => {
+  it("leaves done tasks out unless asked, matches id or title, newest first", () => {
+    const ts = [
+      { ...task("F1.T1", "done"), last_updated: "2026-01-01T00:00:00Z" },
+      { ...task("F1.T2", "todo"), title: "Login page", last_updated: "2026-01-02T00:00:00Z" },
+      { ...task("F2.T1", "blocked"), last_updated: "2026-01-03T00:00:00Z" },
+    ];
+    expect(filterTasks(ts, "", false).map((t) => t.id)).toEqual(["F2.T1", "F1.T2"]);
+    expect(filterTasks(ts, "", true).map((t) => t.id)).toEqual(["F2.T1", "F1.T2", "F1.T1"]);
+    expect(filterTasks(ts, "login", true).map((t) => t.id)).toEqual(["F1.T2"]);
+    expect(filterTasks(ts, "f2.", true).map((t) => t.id)).toEqual(["F2.T1"]);
   });
 });

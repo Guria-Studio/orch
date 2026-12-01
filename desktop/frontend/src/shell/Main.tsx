@@ -3,6 +3,7 @@ import { Folder, FolderCog, FolderPlus, MessageSquarePlus, X } from "lucide-reac
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { ago, type ProjectTasks, type Task } from "../api";
 import { IconButton, Kbd, StatusDot } from "./bits";
+import { Markdown } from "./Code";
 import type { Selection } from "./Sidebar";
 import logo from "../assets/orch.svg";
 
@@ -23,7 +24,7 @@ export function Landing({ setup, notice, onSetup, onAdd, onNew, onChanged }: { s
           <ProjectsSetup notice={notice} onChanged={onChanged} />
         ) : (
           <>
-            <p className="text-center text-sm text-muted-fg">Start a conversation with an agent, or pick a task in the sidebar.</p>
+            <p className="text-center text-sm text-muted-fg">Start a conversation with an agent, or open a folder's Tasks.</p>
             <div className="mt-2 flex flex-col items-center gap-2.5">
               <button type="button" className={button} onClick={onNew}>
                 <MessageSquarePlus className="size-3.5" /> New conversation
@@ -39,9 +40,9 @@ export function Landing({ setup, notice, onSetup, onAdd, onNew, onChanged }: { s
               {[
                 ["New conversation", ["⌘", "N"]],
                 ["Add folder", ["⌘", "O"]],
-                ["Search tasks", ["⌘", "K"]],
-                ["Previous task", ["⌘", "⇧", "↑"]],
-                ["Next task", ["⌘", "⇧", "↓"]],
+                ["Close tab", ["⌘", "W"]],
+                ["Previous / next tab", ["⇧", "⌘", "[ ]"]],
+                ["Previous / next conversation", ["⇧", "⌘", "↑ ↓"]],
                 ["Toggle sidebar", ["⌘", "B"]],
               ].map(([label, keys]) => (
                 <div key={label as string} className="grid grid-cols-[1fr_auto] items-center gap-3">
@@ -174,25 +175,42 @@ export function TaskList({ projects, running, onSelect }: { projects: ProjectTas
   );
 }
 
+// A task as the dashboard shows it: where it sits, its state, and its brief
+// rendered as markdown (the agent's own context lives in the right panel).
 export function TaskView({ project, task }: { project: ProjectTasks; task: Task }) {
+  const chip = "rounded border border-line-strong px-1.5 py-0.5";
   return (
-    <div className="h-full overflow-y-auto p-6 select-text">
-      <div className="mb-1 flex items-center gap-2 text-xs text-muted-fg">
-        <span>{project.project_name || project.project_id}</span>
-        <span>›</span>
-        <span className="font-mono">{task.id}</span>
-        <span>· phase {task.phase}</span>
+    <div className="h-full overflow-y-auto select-text">
+      <div className="mx-auto max-w-3xl px-8 py-6">
+        <div className="mb-1 flex items-center gap-2 text-xs text-muted-fg">
+          <span>{project.project_name || project.project_id}</span>
+          <span>›</span>
+          <span className="font-mono">{task.id}</span>
+          <span>· phase {task.phase}</span>
+        </div>
+        <h1 className="flex items-start gap-2 text-2xl font-semibold tracking-tight">
+          <span className="mt-2.5">
+            <StatusDot status={task.status} />
+          </span>
+          {task.title}
+        </h1>
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-2xs text-muted-fg">
+          <span className={chip}>{task.status}</span>
+          {task.model && <span className={`${chip} font-mono`}>{task.model}</span>}
+          {task.estimate_hours ? <span className={chip}>{task.estimate_hours}h</span> : null}
+          {task.on_critical_path && <span className={`${chip} border-accent/50 text-accent-soft`}>critical path</span>}
+          {task.stalled && <span className={`${chip} border-yellow-500/40 text-yellow-400`}>stalled</span>}
+          <span className="ml-auto">updated {ago(task.last_updated) || "—"}</span>
+        </div>
+        <div className="mt-6 border-t border-line pt-5">
+          {task.description ? <Markdown text={task.description} /> : <p className="text-sm text-muted-fg">No description.</p>}
+        </div>
+        {task.spec_ref && (
+          <p className="mt-6 text-2xs text-muted-fg">
+            Spec: <span className="font-mono">{task.spec_ref}</span>
+          </p>
+        )}
       </div>
-      <h2 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-        <StatusDot status={task.status} />
-        {task.title}
-      </h2>
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-2xs text-muted-fg">
-        <span className="rounded border border-line-strong px-1.5 py-0.5">{task.status}</span>
-        {task.model && <span className="rounded border border-line-strong px-1.5 py-0.5 font-mono">{task.model}</span>}
-        {task.stalled && <span className="rounded border border-yellow-500/40 px-1.5 py-0.5 text-yellow-400">stalled</span>}
-      </div>
-      {task.description && <p className="mt-5 max-w-3xl text-sm leading-relaxed whitespace-pre-wrap text-fg/85">{task.description}</p>}
     </div>
   );
 }
