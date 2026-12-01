@@ -268,14 +268,14 @@ type PermissionOption struct {
 	Kind     string `json:"kind"` // allow_once, allow_always, reject_once, reject_always
 }
 
-// AllowOnce picks the request's allow_once option, else allow_always: the
-// answer for an unattended run, where nobody is there to ask.
+// AllowOnce picks the request's allow_once option: the answer for an
+// unattended run, where nobody is there to ask. A request that offers no
+// allow_once is cancelled — allow_always would grant a lasting permission
+// nobody decided.
 func AllowOnce(req PermissionRequest) string {
-	for _, kind := range []string{"allow_once", "allow_always"} {
-		for _, o := range req.Options {
-			if o.Kind == kind {
-				return o.OptionID
-			}
+	for _, o := range req.Options {
+		if o.Kind == "allow_once" {
+			return o.OptionID
 		}
 	}
 	return ""

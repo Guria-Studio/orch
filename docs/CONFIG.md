@@ -1500,7 +1500,10 @@ in the task's worktree: it starts the agent, opens a session with orch's MCP
 server (so the agent reports through orch's tools), sets the model and the
 route's `effort` (as the agent's `thought_level` option, when it offers one;
 otherwise it says so and runs at the default), sends the prompt and answers
-every permission request with `allow_once` — nobody is there to ask. The
+every permission request with `allow_once` — nobody is there to ask; a
+request that offers no `allow_once` is cancelled, never answered with a
+lasting `allow_always`. A `config.yaml` that exists but does not load stops
+the dispatch instead of falling back to the registry. The
 session's updates go to the task's log; the run succeeds when the turn ends
 with `end_turn`. ACP reports no token counts, so the budget window estimates
 them from the prompt and the output; a cost the agent reports in USD is

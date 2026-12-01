@@ -309,3 +309,19 @@ func TestRunWritesATranscript(t *testing.T) {
 		t.Errorf("bad model: %+v", bad)
 	}
 }
+
+// Review of #642: with no allow_once on offer, the unattended answer is to
+// cancel, never allow_always (a lasting grant nobody decided).
+func TestAllowOnceNeverGrantsAlways(t *testing.T) {
+	onlyAlways := PermissionRequest{Options: []PermissionOption{
+		{OptionID: "always", Kind: "allow_always"},
+		{OptionID: "no", Kind: "reject_once"},
+	}}
+	if got := AllowOnce(onlyAlways); got != "" {
+		t.Errorf("AllowOnce = %q, want \"\" (cancel)", got)
+	}
+	both := PermissionRequest{Options: []PermissionOption{{OptionID: "always", Kind: "allow_always"}, {OptionID: "once", Kind: "allow_once"}}}
+	if got := AllowOnce(both); got != "once" {
+		t.Errorf("AllowOnce = %q, want once", got)
+	}
+}

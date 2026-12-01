@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -61,16 +62,43 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 }
 
 // acpCommand is the argv that runs agent id: config.yaml's acp.agents, else
-// orch's ACP registry snapshot.
+// orch's ACP registry snapshot. A config that exists but cannot be read stops
+// here: falling back to the registry would run a package (npx, uvx) the
+// operator may have pinned or replaced in that file.
 func acpCommand(flags *projectFlags, id string) ([]string, error) {
-	var configured map[string][]string
-	if paths, err := config.ResolvePaths(flags.root, flags.id, flags.configPath); err == nil {
-		if res, err := config.Load(paths.ConfigYAML, paths.Root); err == nil {
-			configured = res.Config.ACP.Agents
-		}
+	configured, err := acpConfiguredAgents(flags)
+	if err != nil {
+		return nil, err
 	}
 	reg, _ := acp.EmbeddedRegistry()
 	return acp.Command(id, configured, reg, acp.LookPath)
+}
+
+// acpConfiguredAgents is config.yaml's acp.agents. No config file is a
+// project without one (nil, no error); a file that exists but does not read
+// or load is an error.
+func acpConfiguredAgents(flags *projectFlags) (map[string][]string, error) {
+	paths, err := config.ResolvePaths(flags.root, flags.id, flags.configPath)
+	if err != nil {
+		return nil, fmt.Errorf("resolving the project for acp.agents: %w", err)
+	}
+	if _, err := os.Stat(paths.ConfigYAML); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("reading acp.agents: %w", err)
+	}
+	// config.Load reads a file it cannot open as empty; here that would
+	// mean the registry, so an unreadable file is an error first.
+	f, err := os.Open(paths.ConfigYAML) // #nosec G304 -- the project's own config path
+	if err != nil {
+		return nil, fmt.Errorf("reading acp.agents: %w", err)
+	}
+	_ = f.Close()
+	res, err := config.Load(paths.ConfigYAML, paths.Root)
+	if err != nil {
+		return nil, fmt.Errorf("reading acp.agents from %s: %w; fix the file before running an acp task", paths.ConfigYAML, err)
+	}
+	return res.Config.ACP.Agents, nil
 }
 
 // acpOrchServer is orch's MCP server for the agent: this binary's `mcp`, with
