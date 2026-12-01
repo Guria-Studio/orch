@@ -214,6 +214,14 @@ function Meter({ pct, tone, label }: { pct: number; tone: string; label: string 
   )
 }
 
+// The providers the project uses: a window for a CLI it
+// never routes to is noise on the screen that decides whether to run. A
+// server without the field, or a project that uses none yet, shows them all.
+function usedRows(rows: BudgetRow[]): BudgetRow[] {
+  const used = rows.filter((r) => r.used !== false)
+  return used.length > 0 ? used : rows
+}
+
 function BudgetGauge({ row, now }: { row: BudgetRow; now: number }) {
   const pct = row.token_budget > 0 ? Math.min(100, (row.tokens_used / row.token_budget) * 100) : 0
   return (
@@ -484,7 +492,7 @@ export function NowPage() {
             />
             {budget?.available && budget.rows.length > 0 ? (
               <ul className={cn(panel, "divide-y")}>
-                {budget.rows.map((row) => (
+                {usedRows(budget.rows).map((row) => (
                   <BudgetGauge key={row.provider} row={row} now={now} />
                 ))}
               </ul>

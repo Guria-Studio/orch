@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/pricing"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/router"
 )
 
 // The money endpoints of G5.2(b2): what the project has spent, and what the
@@ -198,6 +200,10 @@ type budgetSummaryRow struct {
 	// none means the gate is on the token window until a fresh report).
 	Source          string                  `json:"source"`
 	ProviderWindows []budget.ProviderWindow `json:"provider_windows"`
+	// Used says the project uses this provider: a task or a default model
+	// routes to it, or it spent in the window. Now shows only these; the
+	// Budget page lists every provider of the preset.
+	Used bool `json:"used"`
 }
 
 func (s *Server) handleBudgetSummary(w http.ResponseWriter, r *http.Request) {
@@ -224,6 +230,7 @@ func (s *Server) handleBudgetSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	routed := s.routedProviders()
 	for _, provider := range cfg.Names() {
 		pb := cfg.Providers[provider]
 		snap := snapshot[provider]
@@ -261,6 +268,7 @@ func (s *Server) handleBudgetSummary(w http.ResponseWriter, r *http.Request) {
 			EstimatedCostUSD: round4(c.Estimated),
 			Source:           source,
 			ProviderWindows:  windows,
+			Used:             routed[provider] || used > 0,
 		})
 	}
 	out.Available = true
@@ -368,4 +376,37 @@ func (s *Server) budgetConfig(out *budgetSummaryPayload) *budget.Config {
 	}
 	cfg.UnreportedDispatchTokens = c.TypicalDispatchToken
 	return cfg
+}
+
+// routedProviders is every backend the project's tasks and default models
+// route to: its model_router.yaml, else the key's backend prefix. A file
+// that does not load contributes nothing.
+func (s *Server) routedProviders() map[string]bool {
+	out := map[string]bool{}
+	tf, err := project.Definitions(s.paths.TasksJSON())
+	if err != nil {
+		return out
+	}
+	rtr, _ := router.Load(s.paths.RouterYAML())
+	keys := make([]string, 0, len(tf.Tasks)+3)
+	for _, t := range tf.Tasks {
+		keys = append(keys, t.Model)
+	}
+	for _, tier := range []string{"premium", "standard", "cheap"} {
+		var key string
+		if raw, ok := tf.Meta.Extra["default_"+tier+"_model"]; ok && json.Unmarshal(raw, &key) == nil {
+			keys = append(keys, key)
+		}
+	}
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		if e, ok := rtr[key]; ok {
+			out[string(e.Backend)] = true
+		} else if e, err := router.InferEntry(key, ""); err == nil {
+			out[string(e.Backend)] = true
+		}
+	}
+	return out
 }

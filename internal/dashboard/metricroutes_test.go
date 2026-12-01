@@ -502,3 +502,29 @@ func TestUsageCarriesThePlanQuota(t *testing.T) {
 		t.Errorf("quota = %+v", got.Quota)
 	}
 }
+
+// Now's budget panel showed every provider of the preset — agy, gemini and
+// muse on a project that never routes to them — so each row says whether
+// the project uses it: a task or a default model routes to it, or it spent
+// in the window. The Budget page still lists them all.
+func TestBudgetSummaryMarksTheProvidersTheProjectUses(t *testing.T) {
+	const presets = `presets:
+  conservative:
+    claude: {window_hours: 5, token_budget: 1000, threshold_pct: 60}
+    codex: {window_hours: 3, token_budget: 1000, threshold_pct: 60}
+    muse: {window_hours: 24, token_budget: 1000, threshold_pct: 60}
+`
+	s, _ := newMoneyServer(t, &fakeState{}, map[string]string{
+		"config.yaml":  "budgets_config: budgets.yaml\nbudgets_preset: conservative\n",
+		"budgets.yaml": presets,
+	})
+	var got budgetSummaryPayload
+	decode(t, get(t, s, "/api/budget/summary"), &got)
+	used := map[string]bool{}
+	for _, r := range got.Rows {
+		used[r.Provider] = r.Used
+	}
+	if len(used) != 3 || !used["claude"] || !used["codex"] || used["muse"] {
+		t.Errorf("used = %v, want claude and codex (testTasksJSON's models), not muse", used)
+	}
+}
