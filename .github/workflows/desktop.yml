@@ -1,10 +1,11 @@
 name: Desktop
 
-# The desktop app (desktop/, its own Go module). Tests run on Linux without
-# cgo; the macOS job builds orch.app. Only a push to main (reviewed code)
-# signs and notarizes it, and only the signing step sees the secrets: a pull
-# request's code (make web, the scripts) never runs next to them. The app is
-# an artifact of the run, not a release.
+# The desktop app (desktop/, its own Go module, a standard Wails v3 project).
+# Tests run on Linux without cgo; the macOS job packages orch.app with the
+# Wails Taskfile. Only a push to main (reviewed code) signs and notarizes it,
+# and only the signing step sees the secrets: a pull request's code (make web,
+# the frontend's install, the Taskfile) never runs next to them. The app is an
+# artifact of the run, not a release.
 on:
   pull_request:
     branches: [main]
@@ -32,10 +33,15 @@ jobs:
         with:
           node-version: 20
           cache: 'pnpm'
-          cache-dependency-path: web/pnpm-lock.yaml
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            desktop/frontend/pnpm-lock.yaml
       - run: make web
       - run: cd desktop && CGO_ENABLED=0 go test -tags purego ./...
       - run: cd desktop && CGO_ENABLED=0 GOOS=darwin go vet -tags purego ./...
+      # The bindings are committed (frontend/bindings): the typecheck catches
+      # a page that no longer matches them.
+      - run: cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
 
   desktop-macos:
     runs-on: macos-latest
@@ -51,9 +57,12 @@ jobs:
         with:
           node-version: 20
           cache: 'pnpm'
-          cache-dependency-path: web/pnpm-lock.yaml
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            desktop/frontend/pnpm-lock.yaml
       - run: make web
-      - run: sh desktop/scripts/package-macos.sh "0.0.0-${GITHUB_SHA::7}"
+      - run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+      - run: cd desktop && wails3 task darwin:package:universal
       - name: Sign and notarize
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
@@ -69,11 +78,15 @@ jobs:
             exit 0
           fi
           sh desktop/scripts/sign-macos.sh
+      - name: Zip
+        run: |
+          cd desktop/bin
+          [ -f orch-macos.zip ] || ditto -c -k --keepParent orch.app orch-macos.zip
       - name: Unsigned build
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
-        run: echo "::notice::Pull request build, unsigned by design (only main signs). Open it with right-click → Open."
+        run: echo "::notice::Pull request build, ad-hoc signed by design (only main signs). Open it with right-click → Open."
       - uses: actions/upload-artifact@v4
         with:
           name: orch-macos
-          path: desktop/dist/orch-macos.zip
+          path: desktop/bin/orch-macos.zip
           retention-days: 14

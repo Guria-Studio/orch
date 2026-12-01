@@ -1,0 +1,69 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+
+/*
+ * Dark palette and chrome sizes after Orca's (github.com/stablyai/orca,
+ * src/renderer/src/assets/main.css, MIT, (c) 2026 Lovecast Inc.); the accent
+ * is orch's violet (site/assets/icon.svg).
+ */
+@theme {
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+
+  --color-bg: #0a0a0a;
+  --color-fg: #f0f0f0;
+  --color-card: #171717;
+  --color-muted: #262626;
+  --color-muted-fg: #acacac;
+  --color-hover: #404040;
+  --color-line: rgb(255 255 255 / 0.07);
+  --color-line-strong: rgb(255 255 255 / 0.14);
+  --color-sidebar: #1c1c1c;
+  --color-sidebar-accent: #2a2a2a;
+  --color-accent: #8b5cf6;
+  --color-accent-soft: #a78bfa;
+
+  --text-2xs: 0.6875rem;
+  --text-3xs: 0.625rem;
+}
+
+:root {
+  --titlebar-h: 38px;
+  --statusbar-h: 24px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+
+/* Wails: these strips move the window; anything clickable inside opts out. */
+.drag {
+  --wails-draggable: drag;
+}
+.drag button,
+.drag input {
+  --wails-draggable: no-drag;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgb(255 255 255 / 0.08);
+  border-radius: 4px;
+}

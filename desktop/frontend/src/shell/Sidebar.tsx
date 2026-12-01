@@ -1,0 +1,203 @@
+import { useState, type RefObject } from "react";
+import { Bot, ChevronDown, ChevronRight, Folder, FolderX, ListTodo, PanelLeft, Plus, Search, Settings } from "lucide-react";
+import { ago, type ProjectTasks, type Task, type Unavailable } from "../api";
+import { IconButton, ResizeHandle, StatusDot } from "./bits";
+
+export type View = "home" | "tasks" | "agents" | "task";
+export type Selection = { project: string; task: string } | null;
+
+type Props = {
+  width: number;
+  onResize: (e: React.PointerEvent<HTMLElement>) => void;
+  projects: ProjectTasks[];
+  unavailable: Unavailable[];
+  running: number;
+  view: View;
+  selected: Selection;
+  query: string;
+  searchRef: RefObject<HTMLInputElement>;
+  onQuery: (q: string) => void;
+  onView: (v: View) => void;
+  onSelect: (s: Selection) => void;
+  onToggle: () => void;
+  onAdd: () => void;
+  onSetup: () => void;
+};
+
+// The tasks a project shows: what matches the search, done ones folded
+// away unless asked for (as Orca folds old worktrees).
+export function visibleTasks(p: ProjectTasks, query: string, showDone: boolean): Task[] {
+  const q = query.trim().toLowerCase();
+  return p.tasks.filter(
+    (t) =>
+      (showDone || t.status !== "done") &&
+      (!q || t.id.toLowerCase().includes(q) || t.title.toLowerCase().includes(q)),
+  );
+}
+
+export function Sidebar(props: Props) {
+  const { projects, query, selected } = props;
+  const [projectsOpen, setProjectsOpen] = useState(true);
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [showDone, setShowDone] = useState<Set<string>>(new Set());
+  const toggleIn = (set: Set<string>, id: string) => {
+    const next = new Set(set);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  };
+
+  return (
+    <aside className="relative flex shrink-0 flex-col bg-sidebar" style={{ width: props.width }}>
+      {/* title strip: the traffic lights sit in its first 80 px */}
+      <div className="drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-2 pl-[80px] pr-2">
+        <span className="text-[13px] font-semibold tracking-tight">orch</span>
+        <IconButton label="Hide sidebar (⌘B)" onClick={props.onToggle}>
+          <PanelLeft className="size-4" strokeWidth={1.75} />
+        </IconButton>
+      </div>
+
+      <nav className="flex flex-col gap-0.5 px-2 pt-1 pb-1">
+        <label className="flex items-center gap-2 rounded-md bg-white/5 px-2 py-1.5 text-fg/60 focus-within:bg-white/8">
+          <Search className="size-4 shrink-0" strokeWidth={1.75} />
+          <input
+            ref={props.searchRef}
+            value={query}
+            onChange={(e) => props.onQuery(e.target.value)}
+            placeholder="Search tasks"
+            className="min-w-0 flex-1 bg-transparent text-[13px] font-medium tracking-tight text-fg outline-none placeholder:text-fg/50"
+          />
+          <span className="text-3xs text-fg/40">⌘K</span>
+        </label>
+        <NavItem icon={<ListTodo className="size-4" strokeWidth={1.75} />} label="Tasks" active={props.view === "tasks"} onClick={() => props.onView("tasks")} />
+        <NavItem
+          icon={<Bot className="size-4" strokeWidth={1.75} />}
+          label="Agents"
+          active={props.view === "agents"}
+          onClick={() => props.onView("agents")}
+          badge={props.running}
+        />
+      </nav>
+
+      <div className="mx-2 mt-1 border-t border-line" />
+
+      <div className="mt-1 flex h-8 items-center px-2">
+        <button
+          type="button"
+          onClick={() => setProjectsOpen(!projectsOpen)}
+          className="flex flex-1 items-center gap-1 text-xs font-semibold text-muted-fg/80 hover:text-fg"
+        >
+          {projectsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          Projects
+        </button>
+        <IconButton label="Add project (⌘O)" onClick={props.onAdd}>
+          <Plus className="size-4" strokeWidth={1.75} />
+        </IconButton>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-2 pb-2">
+        {projectsOpen &&
+          projects.map((p) => {
+            const open = !closed.has(p.project_id);
+            const tasks = visibleTasks(p, query, showDone.has(p.project_id));
+            const doneHidden = showDone.has(p.project_id) ? 0 : p.tasks.filter((t) => t.status === "done").length;
+            return (
+              <div key={p.project_id} className="mb-1">
+                <button
+                  type="button"
+                  title={p.available ? p.root : p.reason}
+                  onClick={() => setClosed(toggleIn(closed, p.project_id))}
+                  className={`flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] font-semibold hover:bg-white/5 ${p.available ? "" : "opacity-40"}`}
+                >
+                  <Folder className="size-4 shrink-0 text-muted-fg" strokeWidth={1.75} />
+                  <span className="truncate">{p.project_name || p.project_id}</span>
+                  {p.blocked > 0 && <span className="ml-auto text-3xs tabular-nums text-red-400">{p.blocked} blocked</span>}
+                </button>
+                {open &&
+                  tasks.map((t) => (
+                    <TaskRow
+                      key={t.id}
+                      task={t}
+                      active={selected?.project === p.project_id && selected.task === t.id}
+                      onClick={() => props.onSelect({ project: p.project_id, task: t.id })}
+                    />
+                  ))}
+                {open && doneHidden > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowDone(toggleIn(showDone, p.project_id))}
+                    className="flex h-6 w-full items-center gap-1 rounded-sm pl-7 text-2xs text-muted-fg/70 hover:text-fg"
+                  >
+                    <ChevronRight className="size-3" /> {doneHidden} done hidden
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        {projectsOpen &&
+          props.unavailable.map((u) => (
+            <div
+              key={u.root}
+              title={`${u.root}\n${u.reason}`}
+              className="flex h-7 items-center gap-2 rounded-md px-2 text-[13px] text-fg/40"
+            >
+              <FolderX className="size-4 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">{u.root.split("/").pop()}</span>
+              <span className="ml-auto shrink-0 truncate text-3xs">{u.reason.startsWith("no tasks.json") ? "not a project" : "unavailable"}</span>
+            </div>
+          ))}
+      </div>
+
+      <div className="flex h-9 shrink-0 items-center border-t border-line px-2">
+        <IconButton label="Manage projects" onClick={props.onSetup}>
+          <Settings className="size-4" strokeWidth={1.75} />
+        </IconButton>
+      </div>
+
+      <ResizeHandle side="left" onPointerDown={props.onResize} />
+    </aside>
+  );
+}
+
+function NavItem({ icon, label, active, onClick, badge }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void; badge?: number }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] font-medium tracking-tight ${
+        active ? "bg-sidebar-accent text-fg" : "text-fg/60 hover:bg-white/8 hover:text-fg"
+      }`}
+    >
+      <span className={active ? "" : "opacity-70"}>{icon}</span>
+      {label}
+      {badge ? (
+        <span className="ml-auto flex items-center gap-1 text-[10px] tabular-nums text-fg/55">
+          <span className="size-1.5 rounded-full bg-yellow-500" />
+          {badge}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+function TaskRow({ task, active, onClick }: { task: Task; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`group flex w-full flex-col rounded-md py-1 pr-2 pl-3 text-left ${active ? "bg-sidebar-accent" : "hover:bg-white/5"}`}
+    >
+      <span className="flex h-5 w-full items-center gap-2">
+        <StatusDot status={task.status} />
+        <span className={`truncate text-[13px] ${active ? "text-fg" : "text-fg/80"}`}>{task.title || task.id}</span>
+        <span className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-fg/70">{ago(task.last_updated)}</span>
+      </span>
+      {task.status === "in-progress" && (
+        <span className="flex h-5 items-center gap-1.5 pl-5 text-[11px] text-muted-fg">
+          <Bot className="size-3 text-accent-soft" />
+          <span className="font-medium text-fg/70">{task.id}</span>
+          {task.model && <span className="max-w-24 truncate font-mono text-3xs">{task.model}</span>}
+        </span>
+      )}
+    </button>
+  );
+}

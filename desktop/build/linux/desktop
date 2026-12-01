@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=orch
+Comment=Run AI coding agents as a team
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/orch %u
+Terminal=false
+Type=Application
+Icon=orch
+Categories=Utility;
+StartupWMClass=orch
+
+ 

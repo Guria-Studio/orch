@@ -1,0 +1,41 @@
+version: '3'
+
+# orch desktop. `wails3 dev` runs it with Vite's hot reload; `wails3 task
+# package` builds bin/orch.app. The platform Taskfiles under build/ are the
+# ones `wails3 init` writes (Wails v3.1.0), regenerated with
+# `wails3 task common:update:build-assets`; iOS, Android and the server mode
+# are left out.
+
+vars:
+  APP_NAME: "orch"
+  BIN_DIR: "bin"
+  PACKAGE_MANAGER: '{{.PACKAGE_MANAGER | default "pnpm"}}'
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+  GOOS: '{{.GOOS | default OS}}'
+
+includes:
+  common: ./build/Taskfile.yml
+  windows: ./build/windows/Taskfile.yml
+  darwin: ./build/darwin/Taskfile.yml
+  linux: ./build/linux/Taskfile.yml
+
+tasks:
+  build:
+    summary: Builds the application
+    cmds:
+      - task: "{{.GOOS}}:build"
+
+  package:
+    summary: Packages a production build of the application
+    cmds:
+      - task: "{{.GOOS}}:package"
+
+  run:
+    summary: Runs the application
+    cmds:
+      - task: "{{.GOOS}}:run"
+
+  dev:
+    summary: Runs the application in development mode
+    cmds:
+      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}

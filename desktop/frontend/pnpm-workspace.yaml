@@ -1,0 +1,5 @@
+# Makes this folder its own pnpm root, like web/: pnpm stops looking upward
+# for a package.json (whose packageManager could name another tool), and
+# pnpm 9 refuses a workspace file without `packages`; this one package is it.
+packages:
+  - "."

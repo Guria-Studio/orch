@@ -1,6 +1,7 @@
 #!/bin/sh
-# Signs desktop/dist/orch.app with a Developer ID Application certificate,
-# notarizes it and staples the ticket, then re-zips it. Runs on macOS in CI,
+# Signs desktop/bin/orch.app (from `wails3 task darwin:package:universal`)
+# with a Developer ID Application certificate, notarizes it and staples the
+# ticket, then zips it to bin/orch-macos.zip. Runs on macOS in CI,
 # with these repository secrets (see desktop/README.md):
 #   MACOS_CERT_P12         the certificate and its key, .p12, base64
 #   MACOS_CERT_PASSWORD    the .p12's password
@@ -10,8 +11,8 @@
 #   APPLE_API_ISSUER       its issuer id
 set -eu
 cd "$(dirname "$0")/.."
-APP=dist/orch.app
-ZIP=dist/orch-macos.zip
+APP=bin/orch.app
+ZIP=bin/orch-macos.zip
 TMP="${RUNNER_TEMP:-$(mktemp -d)}"
 KEYCHAIN="$TMP/orch-signing.keychain-db"
 KEYCHAIN_PW="$(uuidgen)"

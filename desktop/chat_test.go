@@ -65,6 +65,9 @@ func fakeAgent() {
 					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
 			}})
 		case "session/set_config_option":
+			if os.Getenv("DESKTOP_FAKE_HANG_OPTION") != "" {
+				continue // never answer
+			}
 			reply(map[string]any{"configOptions": []any{}})
 		case "session/prompt":
 			send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
@@ -284,6 +287,56 @@ func TestUseLoginShellPath(t *testing.T) {
 	useLoginShellPath()
 	if got := os.Getenv("PATH"); got != "/usr/bin:/bin" {
 		t.Errorf("PATH after a failing shell = %q, want it unchanged", got)
+	}
+}
+
+// zsh reads .zshrc only when interactive, and that is where nvm, pnpm or
+// ~/.local/bin usually join PATH: the login shell is asked with -i too, as
+// editors do. The fake shell adds /rc/bin only when given -i.
+func TestLoginShellPathReadsRC(t *testing.T) {
+	dir := t.TempDir()
+	shell := filepath.Join(dir, "fake-shell")
+	script := "#!/bin/sh\n" +
+		"case \" $* \" in *\" -i \"*) PATH=/rc/bin:$PATH; export PATH;; esac\n" +
+		"for a; do cmd=$a; done\n" +
+		"exec /bin/sh -c \"$cmd\"\n"
+	if err := os.WriteFile(shell, []byte(script), 0o700); err != nil { // #nosec G306 -- a test shell that must run
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	if got := loginShellPath(shell); !strings.HasPrefix(got, "/rc/bin:") {
+		t.Errorf("loginShellPath = %q, want .zshrc's /rc/bin first", got)
+	}
+}
+
+// Review of #644: an agent that never answers a model change does not hang
+// the window's call forever.
+func TestSetOptionTimesOut(t *testing.T) {
+	defer func(d time.Duration) { optionTimeout = d }(optionTimeout)
+	optionTimeout = 200 * time.Millisecond
+	fakeOnPath(t)
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	c := newChatService()
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+	o, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DESKTOP_FAKE_HANG_OPTION", "1") // read by the agent only on its next start: restart it hung
+	_ = c.Close(o.ID)
+	if o, err = c.Open(root, "fake"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.SetOption(o.ID, "model", "b") }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("SetOption on a hung agent succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SetOption on a hung agent did not return")
 	}
 }
 

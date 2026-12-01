@@ -41,6 +41,10 @@ type conversation struct {
 // the model. npx may download the agent the first time.
 var openTimeout = 2 * time.Minute
 
+// optionTimeout bounds a running agent's answer to an option change: an
+// agent that never answers must not hang the window's call.
+var optionTimeout = 30 * time.Second
+
 func newChatService() *ChatService {
 	ctx, stop := context.WithCancel(context.Background())
 	return &ChatService{ctx: ctx, stop: stop, sessions: map[string]*conversation{}}
@@ -189,7 +193,9 @@ func (c *ChatService) SetOption(id, category, value string) error {
 	if err != nil {
 		return err
 	}
-	return s.SetOption(context.Background(), category, value)
+	ctx, cancel := context.WithTimeout(c.ctx, optionTimeout)
+	defer cancel()
+	return s.SetOption(ctx, category, value)
 }
 
 // Cancel stops the running turn.

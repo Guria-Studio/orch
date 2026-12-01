@@ -65,14 +65,22 @@ func TestShellPath(t *testing.T) {
 
 func TestSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "orch", "desktop.json")
-	if s, err := loadSettings(path); err != nil || s.Projects != "" {
+	if s, err := loadSettings(path); err != nil || len(s.Projects) != 0 {
 		t.Errorf("first launch = %+v, %v; want empty, no error", s, err)
 	}
-	if err := saveSettings(path, Settings{Projects: "~/code/*"}); err != nil {
+	want := []string{"~/code/*", "/work/api"}
+	if err := saveSettings(path, Settings{Projects: want}); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := loadSettings(path); err != nil || s.Projects != "~/code/*" {
+	if s, err := loadSettings(path); err != nil || !slices.Equal(s.Projects, want) {
 		t.Errorf("saved = %+v, %v", s, err)
+	}
+	// Phase 1 saved one pattern as a string: it still loads, as a list of one.
+	if err := os.WriteFile(path, []byte(`{"projects": "~/code/*"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := loadSettings(path); err != nil || !slices.Equal(s.Projects, []string{"~/code/*"}) {
+		t.Errorf("phase 1 settings = %+v, %v", s, err)
 	}
 	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
@@ -85,21 +93,20 @@ func TestSettings(t *testing.T) {
 // The window's own page is under /app/; the rest is the projects'
 // portfolio, which sends a first launch to the setup page.
 func TestAssets(t *testing.T) {
-	ui := fstest.MapFS{"index.html": {Data: []byte("<title>orch</title>")}}
-	h := assets(ui, newProjects(Settings{}))
+	page := http.FileServerFS(fstest.MapFS{"index.html": {Data: []byte("<title>orch</title>")}})
+	h := assets(page, newProjects(Settings{}))
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		return rec
 	}
-	if r := get("/app/"); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "orch") {
-		t.Errorf("/app/ = %d %q", r.Code, r.Body.String())
+	if r := get("/"); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "orch") {
+		t.Errorf("/ = %d %q, want the window's page", r.Code, r.Body.String())
 	}
-	if r := get("/"); r.Code != http.StatusFound || r.Header().Get("Location") != "/app/#setup" {
-		t.Errorf("/ with no projects = %d → %q, want the setup page", r.Code, r.Header().Get("Location"))
-	}
-	if r := get("/api/portfolio"); r.Code != http.StatusServiceUnavailable {
-		t.Errorf("/api/portfolio with no projects = %d, want 503", r.Code)
+	for _, path := range []string{"/api/portfolio", "/p/alpha/api/config"} {
+		if r := get(path); r.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s with no projects = %d, want 503 from the portfolio", path, r.Code)
+		}
 	}
 }
 
@@ -109,22 +116,59 @@ func TestProjects(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(os.Getenv("HOME"), ".config"))
 	dir := t.TempDir()
-	copyProject(t, filepath.Join(dir, "alpha"))
-
+	alpha, beta := filepath.Join(dir, "alpha"), filepath.Join(dir, "beta")
+	copyProject(t, alpha)
+	copyProject(t, beta)
 	p := newProjects(Settings{})
 	defer func() { _ = p.ServiceShutdown() }()
-	if err := p.SetPattern(filepath.Join(dir, "nothing-*")); err == nil {
-		t.Error("a pattern that matches nothing was accepted")
+	ids := func() []string {
+		rows, err := readPortfolio(p)
+		if err != nil {
+			return nil
+		}
+		var out []string
+		for _, r := range rows {
+			out = append(out, r.ID)
+		}
+		return out
 	}
-	if err := p.SetPattern(filepath.Join(dir, "*")); err != nil {
+
+	if err := p.Add(filepath.Join(dir, "nothing-*")); err == nil {
+		t.Error("a folder that matches nothing was accepted")
+	}
+	if st := p.Status(); len(st.Paths) != 0 {
+		t.Errorf("a refused folder changed the list: %+v", st)
+	}
+
+	// Projects are added one folder at a time, and served together.
+	for _, path := range []string{alpha, beta, alpha} {
+		if err := p.Add(path); err != nil {
+			t.Fatalf("Add(%s): %v", path, err)
+		}
+	}
+	if got := ids(); !slices.Equal(got, []string{"alpha", "beta"}) {
+		t.Errorf("portfolio = %v, want alpha and beta", got)
+	}
+	if st := p.Status(); !slices.Equal(st.Paths, []string{alpha, beta}) {
+		t.Errorf("Status = %+v; a folder added twice is kept once", st)
+	}
+
+	if err := p.Remove(alpha); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := readPortfolio(p)
-	if err != nil || len(rows) != 1 || rows[0].Name != "parity-project" {
-		t.Errorf("portfolio = %+v, %v", rows, err)
+	if got := ids(); !slices.Equal(got, []string{"beta"}) {
+		t.Errorf("portfolio after removing alpha = %v", got)
 	}
-	if s, err := loadSettings(settingsPath()); err != nil || s.Projects != filepath.Join(dir, "*") {
+	if s, err := loadSettings(settingsPath()); err != nil || !slices.Equal(s.Projects, []string{beta}) {
 		t.Errorf("saved settings = %+v, %v", s, err)
+	}
+
+	// Removing the last one leaves no projects, not the last served.
+	if err := p.Remove(beta); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); got != nil {
+		t.Errorf("portfolio with no folders = %v, want none", got)
 	}
 }
 

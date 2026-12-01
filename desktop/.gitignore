@@ -1,1 +1,9 @@
-dist/
+# Wails' build assets are source (config.yml, Info.plist, icons): the repo
+# root ignores every build/ for the Python era.
+!build/
+
+.task
+.wails
+bin
+frontend/dist/app
+frontend/node_modules

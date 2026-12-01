@@ -9,17 +9,42 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/Guria-Studio/orch/internal/cli"
 )
 
 // Settings is what the app keeps between launches.
 type Settings struct {
-	// Projects is a glob of project directories, as `orch dashboard
-	// --portfolio` takes: ~/code/* serves every orch project under ~/code.
-	Projects string `json:"projects"`
+	// Projects are folders with orch projects, or globs of them as `orch
+	// dashboard --portfolio` takes (~/code/* is every project under ~/code),
+	// added one at a time and served together.
+	Projects []string `json:"projects"`
+}
+
+// UnmarshalJSON also reads phase 1's file, whose projects was one pattern.
+func (s *Settings) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Projects json.RawMessage `json:"projects"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	var one string
+	if json.Unmarshal(raw.Projects, &one) == nil {
+		if one != "" {
+			s.Projects = []string{one}
+		}
+		return nil
+	}
+	if len(raw.Projects) == 0 || string(raw.Projects) == "null" {
+		return nil
+	}
+	return json.Unmarshal(raw.Projects, &s.Projects)
 }
 
 func settingsPath() string {
@@ -58,9 +83,11 @@ func saveSettings(path string, s Settings) error {
 }
 
 // Projects serves the portfolio of the configured projects and lets the
-// window change which ones (bound as a service).
+// window add and remove them (bound as a service).
 type Projects struct {
 	path string
+
+	change sync.Mutex // one Add or Remove at a time
 
 	mu       sync.RWMutex
 	settings Settings
@@ -71,77 +98,124 @@ type Projects struct {
 
 func newProjects(s Settings) *Projects {
 	p := &Projects{path: settingsPath(), settings: s}
-	if s.Projects != "" {
-		p.err = p.open(s.Projects)
+	if len(s.Projects) > 0 {
+		h, closeAll, err := open(s.Projects)
+		p.install(h, closeAll, err)
 	}
 	return p
 }
 
-// open serves the projects matching pattern, replacing what was served.
-func (p *Projects) open(pattern string) error {
-	h, closeAll, err := cli.PortfolioHandler(context.Background(), expandHome(pattern), nil)
-	if err != nil {
-		return err
+// open opens the projects of every path; none is no portfolio, not an error.
+func open(paths []string) (http.Handler, func(), error) {
+	if len(paths) == 0 {
+		return nil, nil, nil
 	}
+	expanded := make([]string, len(paths))
+	for i, path := range paths {
+		expanded[i] = expandHome(path)
+	}
+	return cli.PortfolioHandler(context.Background(), expanded, nil)
+}
+
+// install serves h, releasing what was served before.
+func (p *Projects) install(h http.Handler, closeAll func(), err error) {
 	p.mu.Lock()
 	old := p.closeAll
-	p.handler, p.closeAll, p.err = h, closeAll, nil
+	p.handler, p.closeAll, p.err = h, closeAll, err
 	p.mu.Unlock()
 	if old != nil {
 		old()
 	}
-	return nil
 }
 
-// ServeHTTP is the portfolio, or a pointer to the app's setup page while no
-// projects are configured.
+// ServeHTTP is the portfolio's API, or 503 while no projects are configured
+// (the window then shows its setup).
 func (p *Projects) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.RLock()
 	h := p.handler
 	p.mu.RUnlock()
 	if h == nil {
-		if r.URL.Path == "/" {
-			http.Redirect(w, r, "/app/#setup", http.StatusFound)
-			return
-		}
 		http.Error(w, "no projects configured: choose them in orch's setup", http.StatusServiceUnavailable)
 		return
 	}
 	h.ServeHTTP(w, r)
 }
 
-// Status is the projects setting and why it does not load, if it does not.
+// Status is the configured folders and why they do not load, if they do not.
 type Status struct {
-	Pattern string `json:"pattern"`
-	Error   string `json:"error,omitempty"`
+	Paths []string `json:"paths"`
+	Error string   `json:"error,omitempty"`
 }
 
-// Status is bound: the setup page shows it.
+// Status is bound: the setup shows it.
 func (p *Projects) Status() Status {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	st := Status{Pattern: p.settings.Projects}
+	st := Status{Paths: slices.Clone(p.settings.Projects)}
+	if st.Paths == nil {
+		st.Paths = []string{}
+	}
 	if p.err != nil {
 		st.Error = p.err.Error()
 	}
 	return st
 }
 
-// SetPattern is bound: it serves the projects matching pattern and saves it.
-// A pattern that opens nothing is refused and nothing changes.
-func (p *Projects) SetPattern(pattern string) error {
-	pattern = strings.TrimSpace(pattern)
-	if pattern == "" {
+// Add is bound: it serves the projects in path (a folder, or a glob of
+// folders) beside the others and saves the list. A path that opens nothing
+// is refused and nothing changes; one already listed is kept once.
+func (p *Projects) Add(path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
 		return errors.New("give a folder or a glob, e.g. ~/code/*")
 	}
-	if err := p.open(pattern); err != nil {
+	p.change.Lock()
+	defer p.change.Unlock()
+	p.mu.RLock()
+	paths := slices.Clone(p.settings.Projects)
+	p.mu.RUnlock()
+	if slices.Contains(paths, path) {
+		return nil
+	}
+	paths = append(paths, path)
+	h, closeAll, err := open(paths)
+	if err != nil {
 		return err
 	}
+	return p.save(paths, h, closeAll, nil)
+}
+
+// Remove is bound: it stops serving path's projects and saves the list. The
+// rest are served even if one of them no longer opens: its error shows in
+// Status, and it can be removed in turn.
+func (p *Projects) Remove(path string) error {
+	p.change.Lock()
+	defer p.change.Unlock()
+	p.mu.RLock()
+	paths := slices.DeleteFunc(slices.Clone(p.settings.Projects), func(s string) bool { return s == path })
+	p.mu.RUnlock()
+	h, closeAll, err := open(paths)
+	return p.save(paths, h, closeAll, err)
+}
+
+func (p *Projects) save(paths []string, h http.Handler, closeAll func(), err error) error {
+	p.install(h, closeAll, err)
 	p.mu.Lock()
-	p.settings.Projects = pattern
+	p.settings.Projects = paths
 	s := p.settings
 	p.mu.Unlock()
 	return saveSettings(p.path, s)
+}
+
+// ChooseFolder is bound: the system's folder picker, for Add. An empty path
+// is a cancel.
+func (p *Projects) ChooseFolder() (string, error) {
+	return application.Get().Dialog.OpenFile().
+		SetTitle("Add orch projects").
+		CanChooseDirectories(true).
+		CanChooseFiles(false).
+		CanCreateDirectories(false).
+		PromptForSingleSelection()
 }
 
 // ServiceShutdown releases the projects' databases.

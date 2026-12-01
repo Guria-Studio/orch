@@ -153,7 +153,11 @@ const pathMarker = "__ORCH_PATH__"
 func loginShellPath(shell string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, shell, "-l", "-c", `printf '`+pathMarker+`%s' "$PATH"`).Output() // #nosec G204 G702 -- $SHELL, the user's own login shell, exec'd without another shell
+	// -i as well as -l: zsh reads .zshrc only when interactive, and that is
+	// where nvm, pnpm or ~/.local/bin usually join PATH (editors ask the same
+	// way). printenv prints the exported, colon-joined PATH, which fish's own
+	// $PATH (a list) is not.
+	out, err := exec.CommandContext(ctx, shell, "-i", "-l", "-c", "printf '"+pathMarker+"'; /usr/bin/printenv PATH").Output() // #nosec G204 G702 -- $SHELL, the user's own login shell, exec'd without another shell
 	if err != nil {
 		return ""
 	}
