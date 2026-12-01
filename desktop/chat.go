@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+
 	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/chat"
 	"github.com/Guria-Studio/orch/internal/config"
@@ -55,6 +57,9 @@ type ChatEvent struct {
 	Session string     `json:"session"`
 	Event   chat.Event `json:"event"`
 }
+
+// Registered so `wails3 generate bindings` types the page's listener.
+func init() { application.RegisterEvent[ChatEvent]("chat") }
 
 // Opened describes a new conversation.
 type Opened struct {

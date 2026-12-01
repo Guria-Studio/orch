@@ -1,17 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { PanelLeft, PanelRight } from "lucide-react";
+import { PanelLeft, PanelRight, X } from "lucide-react";
+import { ChatService } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { useProjects } from "./api";
+import { useConversations } from "./chat";
 import { useResize } from "./useResize";
 import { IconButton } from "./shell/bits";
 import { addFolder, Landing, TaskList, TaskView } from "./shell/Main";
 import { RightSidebar } from "./shell/RightSidebar";
 import { Sidebar, visibleTasks, type Selection, type View } from "./shell/Sidebar";
 import { StatusBar } from "./shell/StatusBar";
+import { NewThread, Thread } from "./shell/Thread";
 
-// The window, after Orca's layout: sidebar (projects → tasks), the work in
-// the middle, the selected task's panel on the right, a status bar below.
+// The window, after Orca's layout: sidebar (projects → conversations and
+// tasks), the work in the middle (a conversation, after T3 Code, or a task),
+// the selected task's panel on the right, a status bar below.
 export default function App() {
   const { projects, unavailable, refresh } = useProjects();
+  const { conversations, dispatch } = useConversations();
+  const [chatId, setChatId] = useState("");
+  const [draftProject, setDraftProject] = useState("");
   const left = useResize("orch.sidebar", "left");
   const right = useResize("orch.panel", "right");
   const [leftOpen, setLeftOpen] = useState(true);
@@ -50,11 +57,61 @@ export default function App() {
     setSetup(false);
   };
 
+  // Conversations. A new one starts in the selected project, or the first.
+  const conversation = conversations[chatId] ?? null;
+  const newConversation = (projectId?: string) => {
+    const id = projectId || selected?.project || list.find((p) => p.available)?.project_id || "";
+    setDraftProject(id);
+    setView("new");
+    setSetup(false);
+  };
+  const openConversation = (id: string) => {
+    setChatId(id);
+    setView("chat");
+    setSetup(false);
+  };
+  const send = async (id: string, text: string) => {
+    dispatch({ type: "say", id, text });
+    try {
+      await ChatService.Send(id, text);
+    } catch (err) {
+      dispatch({ type: "set", id, patch: { busy: false } });
+      throw err;
+    }
+  };
+  const start = async (agent: string, text: string) => {
+    const p = list.find((x) => x.project_id === draftProject);
+    if (!p) throw new Error("choose a project");
+    const opened = await ChatService.Open(p.root, agent);
+    dispatch({
+      type: "add",
+      conversation: {
+        id: opened.id,
+        projectId: p.project_id,
+        root: p.root,
+        agent: opened.agent ? `${opened.agent} ${opened.version}`.trim() : agent,
+        version: opened.version,
+        options: opened.options ?? [],
+        title: "",
+        items: [],
+        busy: false,
+      },
+    });
+    openConversation(opened.id);
+    await send(opened.id, text);
+  };
+  const endConversation = async (id: string) => {
+    dispatch({ type: "remove", id });
+    setView("home");
+    await ChatService.Close(id).catch(() => {});
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey) return;
       const k = e.key.toLowerCase();
       if (k === "o") void add();
+      else if (k === "n") newConversation();
       else if (k === "b" && e.altKey) setRightOpen((o) => !o);
       else if (k === "b") setLeftOpen((o) => !o);
       else if (k === "k") {
@@ -83,7 +140,18 @@ export default function App() {
           setSetup(true);
         }}
         onAdd={() => void add()}
+        onNew={() => newConversation()}
         onChanged={() => void refresh()}
+      />
+    );
+  } else if (view === "new") {
+    main = <NewThread projects={list} projectId={draftProject} onProject={setDraftProject} onStart={start} />;
+  } else if (view === "chat" && conversation) {
+    main = (
+      <Thread
+        conversation={conversation}
+        onSend={(text) => send(conversation.id, text)}
+        onCancel={() => void ChatService.Cancel(conversation.id)}
       />
     );
   } else if (view === "task" && project && task) {
@@ -102,6 +170,8 @@ export default function App() {
             projects={list}
             unavailable={unavailable}
             running={running}
+            conversations={Object.values(conversations)}
+            chatId={chatId}
             view={view}
             selected={selected}
             query={query}
@@ -112,6 +182,8 @@ export default function App() {
               setSetup(false);
             }}
             onSelect={select}
+            onConversation={openConversation}
+            onNewConversation={newConversation}
             onToggle={() => setLeftOpen(false)}
             onAdd={() => void add()}
             onSetup={() => {
@@ -128,10 +200,22 @@ export default function App() {
               </IconButton>
             )}
             <span className="truncate px-1 text-xs text-muted-fg">
-              {view === "task" && task ? `${project?.project_name || project?.project_id} › ${task.id}` : ""}
+              {view === "task" && task
+                ? `${project?.project_name || project?.project_id} › ${task.id}`
+                : view === "chat" && conversation
+                  ? `${list.find((x) => x.project_id === conversation.projectId)?.project_name || conversation.projectId} › ${conversation.title || "New conversation"}`
+                  : view === "new"
+                    ? "New conversation"
+                    : ""}
             </span>
+            <span className="ml-auto" />
+            {view === "chat" && conversation && (
+              <IconButton label="End conversation (stops the agent)" onClick={() => void endConversation(conversation.id)}>
+                <X className="size-4" strokeWidth={1.75} />
+              </IconButton>
+            )}
             {!rightOpen && (
-              <span className="ml-auto">
+              <span>
                 <IconButton label="Show panel (⌥⌘B)" onClick={() => setRightOpen(true)}>
                   <PanelRight className="size-4" strokeWidth={1.75} />
                 </IconButton>

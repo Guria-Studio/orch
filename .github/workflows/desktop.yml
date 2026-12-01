@@ -41,7 +41,7 @@ jobs:
       - run: cd desktop && CGO_ENABLED=0 GOOS=darwin go vet -tags purego ./...
       # The bindings are committed (frontend/bindings): the typecheck catches
       # a page that no longer matches them.
-      - run: cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
+      - run: cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test
 
   desktop-macos:
     runs-on: macos-latest

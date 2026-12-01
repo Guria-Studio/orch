@@ -1,9 +1,10 @@
 import { useState, type RefObject } from "react";
-import { Bot, ChevronDown, ChevronRight, Folder, FolderX, ListTodo, PanelLeft, Plus, Search, Settings } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Folder, FolderX, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, Plus, Search, Settings } from "lucide-react";
 import { ago, type ProjectTasks, type Task, type Unavailable } from "../api";
+import type { Conversation } from "../chat";
 import { IconButton, ResizeHandle, StatusDot } from "./bits";
 
-export type View = "home" | "tasks" | "agents" | "task";
+export type View = "home" | "tasks" | "agents" | "task" | "chat" | "new";
 export type Selection = { project: string; task: string } | null;
 
 type Props = {
@@ -12,6 +13,8 @@ type Props = {
   projects: ProjectTasks[];
   unavailable: Unavailable[];
   running: number;
+  conversations: Conversation[];
+  chatId: string;
   view: View;
   selected: Selection;
   query: string;
@@ -19,6 +22,8 @@ type Props = {
   onQuery: (q: string) => void;
   onView: (v: View) => void;
   onSelect: (s: Selection) => void;
+  onConversation: (id: string) => void;
+  onNewConversation: (projectId: string) => void;
   onToggle: () => void;
   onAdd: () => void;
   onSetup: () => void;
@@ -102,16 +107,42 @@ export function Sidebar(props: Props) {
             const doneHidden = showDone.has(p.project_id) ? 0 : p.tasks.filter((t) => t.status === "done").length;
             return (
               <div key={p.project_id} className="mb-1">
-                <button
-                  type="button"
-                  title={p.available ? p.root : p.reason}
-                  onClick={() => setClosed(toggleIn(closed, p.project_id))}
-                  className={`flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] font-semibold hover:bg-white/5 ${p.available ? "" : "opacity-40"}`}
-                >
-                  <Folder className="size-4 shrink-0 text-muted-fg" strokeWidth={1.75} />
-                  <span className="truncate">{p.project_name || p.project_id}</span>
-                  {p.blocked > 0 && <span className="ml-auto text-3xs tabular-nums text-red-400">{p.blocked} blocked</span>}
-                </button>
+                <div className={`group flex h-7 items-center rounded-md pr-0.5 hover:bg-white/5 ${p.available ? "" : "opacity-40"}`}>
+                  <button
+                    type="button"
+                    title={p.available ? p.root : p.reason}
+                    onClick={() => setClosed(toggleIn(closed, p.project_id))}
+                    className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] font-semibold"
+                  >
+                    <Folder className="size-4 shrink-0 text-muted-fg" strokeWidth={1.75} />
+                    <span className="truncate">{p.project_name || p.project_id}</span>
+                    {p.blocked > 0 && <span className="ml-auto text-3xs tabular-nums text-red-400">{p.blocked} blocked</span>}
+                  </button>
+                  {p.available && (
+                    <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                      <IconButton label="New conversation here" onClick={() => props.onNewConversation(p.project_id)}>
+                        <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
+                      </IconButton>
+                    </span>
+                  )}
+                </div>
+                {open &&
+                  props.conversations
+                    .filter((c) => c.projectId === p.project_id)
+                    .map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => props.onConversation(c.id)}
+                        className={`flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-3 text-left ${
+                          props.view === "chat" && props.chatId === c.id ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"
+                        }`}
+                      >
+                        <MessageSquare className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} />
+                        <span className="truncate text-[13px]">{c.title || "New conversation"}</span>
+                        {c.busy && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
+                      </button>
+                    ))}
                 {open &&
                   tasks.map((t) => (
                     <TaskRow

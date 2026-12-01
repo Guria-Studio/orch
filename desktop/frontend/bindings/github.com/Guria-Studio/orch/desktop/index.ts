@@ -9,6 +9,7 @@ export {
 };
 
 export type {
+    ChatEvent,
     Opened,
     Status
 } from "./models.js";

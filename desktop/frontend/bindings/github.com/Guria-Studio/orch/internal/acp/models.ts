@@ -13,3 +13,16 @@ export interface ConfigOption {
     "currentValue": any;
     "options": {"value": string, "name": string}[] | null;
 }
+
+/**
+ * PermissionOption is one answer a permission request offers.
+ */
+export interface PermissionOption {
+    "optionId": string;
+    "name": string;
+
+    /**
+     * allow_once, allow_always, reject_once, reject_always
+     */
+    "kind": string;
+}

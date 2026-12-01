@@ -4,6 +4,17 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as acp$0 from "../internal/acp/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as chat$0 from "../internal/chat/models.js";
+
+/**
+ * ChatEvent is what the window receives.
+ */
+export interface ChatEvent {
+    "session": string;
+    "event": chat$0.Event;
+}
 
 /**
  * Opened describes a new conversation.

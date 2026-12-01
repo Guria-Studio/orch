@@ -11,7 +11,7 @@ const button =
 
 // The landing, after Orca's: logo tile, what to do next, the shortcuts. With
 // no projects yet (or when asked) it is the setup.
-export function Landing({ setup, notice, onSetup, onAdd, onChanged }: { setup: boolean; notice: string; onSetup: () => void; onAdd: () => void; onChanged: () => void }) {
+export function Landing({ setup, notice, onSetup, onAdd, onNew, onChanged }: { setup: boolean; notice: string; onSetup: () => void; onAdd: () => void; onNew: () => void; onChanged: () => void }) {
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto">
       <div className="flex max-w-lg flex-col items-center gap-4 px-6 py-8">
@@ -23,20 +23,21 @@ export function Landing({ setup, notice, onSetup, onAdd, onChanged }: { setup: b
           <ProjectsSetup notice={notice} onChanged={onChanged} />
         ) : (
           <>
-            <p className="text-center text-sm text-muted-fg">Pick a task in the sidebar, or start a conversation.</p>
+            <p className="text-center text-sm text-muted-fg">Start a conversation with an agent, or pick a task in the sidebar.</p>
             <div className="mt-2 flex flex-col items-center gap-2.5">
+              <button type="button" className={button} onClick={onNew}>
+                <MessageSquarePlus className="size-3.5" /> New conversation
+              </button>
               <button type="button" className={button} onClick={onAdd}>
                 <FolderPlus className="size-3.5" /> Add project
               </button>
               <button type="button" className={button} onClick={onSetup}>
                 <FolderCog className="size-3.5" /> Manage projects
               </button>
-              <button type="button" className={button} disabled title="Conversations arrive in the next phase">
-                <MessageSquarePlus className="size-3.5" /> New conversation
-              </button>
             </div>
             <dl className="mt-6 w-full max-w-xs space-y-2">
               {[
+                ["New conversation", ["⌘", "N"]],
                 ["Add project", ["⌘", "O"]],
                 ["Search tasks", ["⌘", "K"]],
                 ["Previous task", ["⌘", "⇧", "↑"]],
