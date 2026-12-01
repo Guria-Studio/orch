@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "@fontsource-variable/geist";
+@plugin "@tailwindcss/typography";
 
 /*
  * Dark palette and chrome sizes after Orca's (github.com/stablyai/orca,
@@ -66,4 +67,24 @@ body {
 ::-webkit-scrollbar-thumb {
   background: rgb(255 255 255 / 0.08);
   border-radius: 4px;
+}
+
+/* Shiki's output: its own background gives way to the panel's, and a
+   numbered block counts its lines in a gutter that is not selected. */
+.code .shiki {
+  margin: 0;
+  background-color: transparent !important;
+}
+.code.numbered .shiki {
+  counter-reset: line;
+}
+.code.numbered .line::before {
+  counter-increment: line;
+  content: counter(line);
+  display: inline-block;
+  width: 3rem;
+  padding-right: 1rem;
+  text-align: right;
+  color: rgb(255 255 255 / 0.25);
+  user-select: none;
 }

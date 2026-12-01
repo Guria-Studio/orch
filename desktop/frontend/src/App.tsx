@@ -160,13 +160,17 @@ export default function App() {
   } else if (view === "new") {
     main = <NewThread workspaces={workspaces} root={draftProject} onRoot={setDraftProject} onStart={start} />;
   } else if (view === "file" && openFile) {
-    main = <FileView root={openFile.root} path={openFile.path} />;
+    main = <FileView root={openFile.root} path={openFile.path} onOpenFile={(path) => setOpenFile({ root: openFile.root, path })} />;
   } else if (view === "chat" && conversation) {
     main = (
       <Thread
         conversation={conversation}
         onSend={(text) => send(conversation.id, text)}
         onCancel={() => void ChatService.Cancel(conversation.id)}
+        onOpenFile={(path) => {
+          setOpenFile({ root: conversation.root, path });
+          setView("file");
+        }}
       />
     );
   } else if (view === "task" && project && task) {

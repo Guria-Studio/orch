@@ -4,11 +4,12 @@ import { ChatService } from "../../bindings/github.com/Guria-Studio/orch/desktop
 import type { Workspace } from "../api";
 import type { Conversation, Item, ToolBody } from "../chat";
 import { hunks, lineDiff } from "../diff";
+import { Markdown } from "./Code";
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err);
 
 // A conversation with an agent, after T3 Code: the thread, then the composer.
-export function Thread({ conversation, onSend, onCancel }: { conversation: Conversation; onSend: (text: string) => Promise<void>; onCancel: () => void }) {
+export function Thread({ conversation, onSend, onCancel, onOpenFile }: { conversation: Conversation; onSend: (text: string) => Promise<void>; onCancel: () => void; onOpenFile: (path: string) => void }) {
   const end = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => end.current?.scrollIntoView({ block: "end" }), [conversation.items]);
   return (
@@ -16,7 +17,7 @@ export function Thread({ conversation, onSend, onCancel }: { conversation: Conve
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-6 select-text">
           {conversation.items.map((item, i) => (
-            <ItemView key={i} item={item} conversation={conversation} />
+            <ItemView key={i} item={item} conversation={conversation} onOpenFile={onOpenFile} />
           ))}
           {conversation.busy && <Working />}
           <div ref={end} />
@@ -35,12 +36,12 @@ function Working() {
   );
 }
 
-function ItemView({ item, conversation }: { item: Item; conversation: Conversation }) {
+function ItemView({ item, conversation, onOpenFile }: { item: Item; conversation: Conversation; onOpenFile: (path: string) => void }) {
   switch (item.kind) {
     case "user":
       return <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-muted px-4 py-2.5 text-sm whitespace-pre-wrap">{item.text}</div>;
     case "agent":
-      return <div className="text-sm leading-relaxed whitespace-pre-wrap text-fg/90">{item.text}</div>;
+      return <Markdown text={item.text} onOpenFile={onOpenFile} />;
     case "thought":
       return (
         <details className="group text-xs text-muted-fg">

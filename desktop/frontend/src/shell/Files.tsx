@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { ChevronRight, File, Folder, FolderOpen, LoaderCircle } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Entry, FileContent } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { isMarkdown, langFor } from "../highlight";
+import { Code, Markdown } from "./Code";
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err);
 
@@ -63,32 +65,49 @@ function Dir({ entry, root, depth, selected, onOpen }: { entry: Entry; root: str
   );
 }
 
-// A file, read-only, with line numbers.
-export function FileView({ root, path }: { root: string; path: string }) {
+// A file, read-only: markdown as a reader (or its source), code highlighted
+// with line numbers.
+export function FileView({ root, path, onOpenFile }: { root: string; path: string; onOpenFile: (path: string) => void }) {
   const [file, setFile] = useState<FileContent | null>(null);
   const [error, setError] = useState("");
+  const [source, setSource] = useState(false);
   useEffect(() => {
     setFile(null);
     setError("");
+    setSource(false);
     Files.Read(root, path).then(setFile, (err) => setError(errorText(err)));
   }, [root, path]);
   if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
   if (!file) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
   if (file.binary) return <div className="p-6 text-sm text-muted-fg">Binary file ({file.size.toLocaleString()} bytes) — not shown.</div>;
-  const lines = file.text.split("\n");
-  if (lines[lines.length - 1] === "") lines.pop();
+  const md = isMarkdown(path);
   return (
-    <div className="h-full overflow-auto select-text">
-      <table className="w-full border-collapse font-mono text-xs leading-5">
-        <tbody>
-          {lines.map((l, i) => (
-            <tr key={i}>
-              <td className="sticky left-0 w-12 bg-bg pr-3 pl-4 text-right align-top text-muted-fg/50 select-none">{i + 1}</td>
-              <td className="pr-6 whitespace-pre text-fg/90">{l || " "}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="relative h-full overflow-auto select-text">
+      {md && (
+        <div className="sticky top-0 z-10 flex justify-end px-4 pt-3">
+          <div className="flex rounded-md border border-line-strong bg-card p-0.5 text-2xs">
+            {(["Preview", "Source"] as const).map((label) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => setSource(label === "Source")}
+                className={`rounded px-2 py-0.5 ${source === (label === "Source") ? "bg-muted text-fg" : "text-muted-fg hover:text-fg"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {md && !source ? (
+        <div className="mx-auto max-w-3xl px-8 pb-10">
+          <Markdown text={file.text} file={path} onOpenFile={onOpenFile} />
+        </div>
+      ) : (
+        <div className="py-3 pr-6">
+          <Code code={file.text.replace(/\n$/, "")} lang={md ? "markdown" : langFor(path)} numbered />
+        </div>
+      )}
       {file.truncated && <div className="px-4 py-2 text-xs text-muted-fg">Only the first megabyte of {file.size.toLocaleString()} bytes is shown.</div>}
     </div>
   );
