@@ -1,0 +1,71 @@
+import type { Task, TaskStatus } from "./api";
+// The dashboard's own layered layout, shared rather than copied, so the
+// window's graph and the dashboard's never drift apart.
+import { layoutGraph, NODE_WIDTH } from "../../../web/src/lib/graphLayout";
+
+// The kanban's columns, in the dashboard's order.
+export const COLUMNS: { status: TaskStatus; label: string }[] = [
+  { status: "backlog", label: "Backlog" },
+  { status: "todo", label: "To do" },
+  { status: "in-progress", label: "In progress" },
+  { status: "blocked", label: "Blocked" },
+  { status: "done", label: "Done" },
+];
+
+export function kanban(tasks: Task[]): Record<TaskStatus, Task[]> {
+  const out = Object.fromEntries(COLUMNS.map((c) => [c.status, [] as Task[]])) as Record<TaskStatus, Task[]>;
+  for (const t of tasks) (out[t.status] ?? out.backlog).push(t);
+  return out;
+}
+
+export type Phase = { phase: number; tasks: Task[]; done: number };
+
+// Tasks by phase, in phase order, each with how many are done.
+export function phases(tasks: Task[]): Phase[] {
+  const by = new Map<number, Task[]>();
+  for (const t of tasks) by.set(t.phase, [...(by.get(t.phase) ?? []), t]);
+  return [...by.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([phase, ts]) => ({ phase, tasks: ts, done: ts.filter((t) => t.status === "done").length }));
+}
+
+// Card and gap sizes of the dashboard's graph (web/src/pages/GraphPage.tsx).
+export const CARD_W = 220;
+export const CARD_H = 56;
+const COL_GAP = 70;
+const ROW_GAP = 24;
+const LAYOUT_STEP = NODE_WIDTH + 32;
+
+export type Drawing = {
+  pos: Map<string, { x: number; y: number }>;
+  edges: { source: string; target: string; d: string }[];
+  width: number;
+  height: number;
+};
+
+// The task graph left to right: a task one column after the deepest task it
+// depends on. A dependency on a task not in the list draws no edge.
+export function drawing(tasks: Task[]): Drawing {
+  const ids = new Set(tasks.map((t) => t.id));
+  const layout = layoutGraph(
+    tasks.map((t) => ({ id: t.id, label: t.title })),
+    tasks.flatMap((t) => t.dependencies.filter((d) => ids.has(d)).map((d) => ({ source: d, target: t.id }))),
+  );
+  const layers = [...new Set(layout.nodes.map((n) => n.y))].sort((a, b) => a - b);
+  const pos = new Map(
+    layout.nodes.map((n) => [n.id, { x: layers.indexOf(n.y) * (CARD_W + COL_GAP), y: Math.round((n.x / LAYOUT_STEP) * (CARD_H + ROW_GAP)) }]),
+  );
+  const edges = layout.edges.map((e) => {
+    const s = pos.get(e.source)!;
+    const d = pos.get(e.target)!;
+    const x1 = s.x + CARD_W;
+    const y1 = s.y + CARD_H / 2;
+    const x2 = d.x;
+    const y2 = d.y + CARD_H / 2;
+    const mx = Math.round((x1 + x2) / 2);
+    return { source: e.source, target: e.target, d: `M${x1},${y1} H${mx} V${y2} H${x2}` };
+  });
+  const width = Math.max(layers.length * (CARD_W + COL_GAP) - COL_GAP, CARD_W);
+  const height = Math.max(CARD_H, ...[...pos.values()].map((p) => p.y + CARD_H));
+  return { pos, edges, width, height };
+}

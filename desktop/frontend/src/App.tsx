@@ -12,6 +12,7 @@ import { StatusBar } from "./shell/StatusBar";
 import { NewThread, Thread } from "./shell/Thread";
 import { FileView } from "./shell/Files";
 import { InitOrch } from "./shell/InitOrch";
+import { Tasks } from "./shell/Tasks";
 
 // The window, after Orca's layout: sidebar (projects → conversations and
 // tasks), the work in the middle (a conversation, after T3 Code, or a task),
@@ -169,6 +170,19 @@ export default function App() {
         onCancel={() => setView("home")}
       />
     );
+  } else if (view === "tasks") {
+    const w = workspaces.find((x) => x.root === activeRoot) ?? null;
+    main = (
+      <Tasks
+        workspace={w}
+        selected={w?.project && selected?.project === w.project.project_id ? selected.task : ""}
+        onSelect={(task) => w?.project && select({ project: w.project.project_id, task })}
+        onInit={(root) => {
+          setPickedRoot(root);
+          setView("init");
+        }}
+      />
+    );
   } else if (view === "file" && openFile) {
     main = <FileView root={openFile.root} path={openFile.path} onOpenFile={(path) => setOpenFile({ root: openFile.root, path })} />;
   } else if (view === "chat" && conversation) {
@@ -186,7 +200,7 @@ export default function App() {
   } else if (view === "task" && project && task) {
     main = <TaskView project={project} task={task} />;
   } else {
-    main = <TaskList projects={list} running={view === "agents"} onSelect={select} />;
+    main = <TaskList projects={list} running onSelect={select} />;
   }
 
   return (

@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -158,4 +157,3 @@ func (p *Projects) portfolioRoots() (projects, others []string) {
 	return projects, others
 }
 
-var _ = errors.New // ponytail: keeps errors imported for callers' wrapping

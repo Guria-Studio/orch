@@ -11,6 +11,9 @@ export default defineConfig({
     host: "127.0.0.1",
     port: Number(process.env.WAILS_VITE_PORT) || 9245,
     strictPort: true,
+    // The graph shares the dashboard's layout (web/src/lib/graphLayout.ts);
+    // dev serves only these two places.
+    fs: { allow: [".", "../../web/src/lib"] },
   },
   build: {
     outDir: "dist/app",
