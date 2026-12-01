@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/acp"
 )
@@ -55,6 +56,10 @@ type Options struct {
 	Emit    func(Event) // required; called from the session's goroutines
 }
 
+// closeGrace is how long Close waits for the agent to stop on SIGTERM
+// before it kills it.
+var closeGrace = 5 * time.Second
+
 // ErrBusy is Send while a turn runs.
 var ErrBusy = errors.New("chat: a turn is running; wait for it to end or cancel it")
 
@@ -68,11 +73,12 @@ type Session struct {
 	stop  context.CancelFunc
 	turns sync.WaitGroup
 
-	mu      sync.Mutex
-	busy    bool
-	closed  bool
-	nextID  int
-	pending map[string]*pending
+	mu        sync.Mutex
+	busy      bool
+	closed    bool
+	cancelled bool // this turn was cancelled: answer late requests cancelled
+	nextID    int
+	pending   map[string]*pending
 }
 
 type pending struct {
@@ -134,6 +140,7 @@ func (s *Session) Send(prompt string) error {
 		return ErrBusy
 	}
 	s.busy = true
+	s.cancelled = false
 	s.turns.Add(1)
 	go func() {
 		defer s.turns.Done()
@@ -166,9 +173,12 @@ func (s *Session) Answer(id, optionID string) error {
 }
 
 // Cancel stops the running turn: it tells the agent, and answers every
-// pending permission request with cancelled, as the protocol asks of a
-// client that cancels.
+// permission request with cancelled, as the protocol asks of a client that
+// cancels — the pending ones, and any the agent sends until the next turn.
 func (s *Session) Cancel() error {
+	s.mu.Lock()
+	s.cancelled = true
+	s.mu.Unlock()
 	err := s.c.Cancel(s.s.ID)
 	s.releaseAll()
 	return err
@@ -185,7 +195,18 @@ func (s *Session) Close() error {
 	s.closed = true
 	s.mu.Unlock()
 	s.releaseAll()
-	err := s.c.Close()
+	// The client's Close sends SIGTERM and waits for the agent's output to
+	// end; an agent that ignores it is killed after closeGrace, by
+	// cancelling the context it was started under.
+	done := make(chan error, 1)
+	go func() { done <- s.c.Close() }()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(closeGrace):
+		s.stop()
+		err = <-done
+	}
 	s.stop()
 	s.turns.Wait()
 	return err
@@ -195,7 +216,7 @@ func (s *Session) Close() error {
 // for Answer, Cancel or Close.
 func (s *Session) ask(req acp.PermissionRequest) string {
 	s.mu.Lock()
-	if s.closed {
+	if s.closed || s.cancelled {
 		s.mu.Unlock()
 		return ""
 	}

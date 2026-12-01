@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -25,6 +27,15 @@ func TestMain(m *testing.M) {
 }
 
 func fakeAgent() {
+	if os.Getenv("CHAT_FAKE_STUBBORN") != "" {
+		// An agent that ignores SIGTERM and outlives its stdin.
+		signal.Ignore(syscall.SIGTERM)
+		// Wait for a signal that never comes: unlike select{}, a pending
+		// signal.Notify keeps the runtime from calling it a deadlock.
+		hang := make(chan os.Signal, 1)
+		signal.Notify(hang, syscall.SIGUSR1)
+		defer func() { <-hang }()
+	}
 	in := bufio.NewScanner(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
 	send := func(m map[string]any) { m["jsonrpc"] = "2.0"; _ = out.Encode(m) }
@@ -62,6 +73,18 @@ func fakeAgent() {
 				text = m.Params.Prompt[0].Text
 			}
 			update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + text}})
+			if text == "late permission" {
+				// Ask only once the client has cancelled: the request
+				// reaches it after Cancel released what was pending.
+				for in.Scan() {
+					var n struct {
+						Method string `json:"method"`
+					}
+					if json.Unmarshal(in.Bytes(), &n) == nil && n.Method == "session/cancel" {
+						break
+					}
+				}
+			}
 			nextID++
 			send(map[string]any{"id": nextID, "method": "session/request_permission", "params": map[string]any{
 				"sessionId": "s1", "toolCall": map[string]string{"toolCallId": "t1", "title": "Edit note.txt"},
@@ -122,7 +145,7 @@ func (r recorder) next(t *testing.T, kind string) Event {
 	}
 }
 
-func open(t *testing.T) (*Session, recorder) {
+func open(t *testing.T, env ...string) (*Session, recorder) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -130,7 +153,7 @@ func open(t *testing.T) (*Session, recorder) {
 	}
 	rec := make(recorder, 64)
 	s, err := Open(context.Background(), Options{
-		Argv: []string{exe}, Dir: t.TempDir(), Env: append(os.Environ(), "CHAT_FAKE_AGENT=1"),
+		Argv: []string{exe}, Dir: t.TempDir(), Env: append(append(os.Environ(), "CHAT_FAKE_AGENT=1"), env...),
 		Client: "orch-test", Version: "0", Emit: rec.emit,
 	})
 	if err != nil {
@@ -249,6 +272,48 @@ func TestCloseEndsTheTurn(t *testing.T) {
 	}
 	if err := s.Send("again"); err == nil {
 		t.Error("Send after Close succeeded")
+	}
+}
+
+// Review of #643: a permission request the agent sends after the client
+// cancelled must be answered cancelled too, not left pending with the turn
+// waiting on it.
+func TestCancelAnswersALateRequest(t *testing.T) {
+	s, rec := open(t)
+	if err := s.Send("late permission"); err != nil {
+		t.Fatal(err)
+	}
+	rec.next(t, KindUpdate) // the turn is under way
+	if err := s.Cancel(); err != nil {
+		t.Fatal(err)
+	}
+	if e := rec.next(t, KindTurnEnd); e.StopReason != "cancelled" {
+		t.Errorf("turn end = %+v, want cancelled", e)
+	}
+	if err := s.Send("next"); err != nil {
+		t.Fatalf("Send after a cancelled turn: %v", err)
+	}
+	p := rec.next(t, KindPermission) // a new turn asks again
+	if err := s.Answer(p.Permission.ID, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	if e := rec.next(t, KindTurnEnd); e.StopReason != "end_turn" {
+		t.Errorf("turn after cancel = %+v, want end_turn", e)
+	}
+}
+
+// Review of #643: Close must not hang on an agent that ignores SIGTERM; after
+// the grace period it kills it.
+func TestCloseKillsAStubbornAgent(t *testing.T) {
+	defer func(g time.Duration) { closeGrace = g }(closeGrace)
+	closeGrace = 100 * time.Millisecond
+	s, _ := open(t, "CHAT_FAKE_STUBBORN=1")
+	done := make(chan error, 1)
+	go func() { done <- s.Close() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close hung on an agent that ignores SIGTERM")
 	}
 }
 
