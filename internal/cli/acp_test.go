@@ -38,3 +38,24 @@ func TestACPConfiguredAgents(t *testing.T) {
 		t.Errorf("invalid config: err = %v, want it named, not the registry's npx command", err)
 	}
 }
+
+// Review of #642: `orch run --config <file>` hands the bridge that file, and
+// an agent pinned there wins over the registry entry of the same id even
+// though .orchestrator/config.yaml does not pin it.
+func TestACPCommandReadsTheRunsConfig(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".orchestrator"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".orchestrator", "config.yaml"), []byte("acp:\n  agents: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alt := filepath.Join(root, "alt.yaml")
+	if err := os.WriteFile(alt, []byte("acp:\n  agents:\n    codex-acp: [/opt/pinned-codex-acp]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := acpCommand(&projectFlags{root: root, configPath: alt}, "codex-acp")
+	if err != nil || len(got) != 1 || got[0] != "/opt/pinned-codex-acp" {
+		t.Errorf("acpCommand = %q, %v; want the command pinned in %s", got, err, alt)
+	}
+}

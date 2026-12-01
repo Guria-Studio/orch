@@ -107,6 +107,9 @@ type SchedulerOptions struct {
 	// ProjectID is the project's id, handed to every child with Cwd as
 	// ORCH_PROJECT_ID / ORCH_PROJECT_ROOT: see childEnv.
 	ProjectID string
+	// ConfigPath is the run's config.yaml, handed to a provider whose child
+	// is orch itself (acp) so it reads the file this run did.
+	ConfigPath string
 	// RunID ties every event and dispatch row to this run.
 	RunID string
 
@@ -721,6 +724,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 			// The agent reports its task by writing orch.db, outside its
 			// worktree: a sandboxed CLI has to be told it may (#387).
 			WritableDirs: []string{s.dbDir()},
+			ConfigPath:   s.Opts.ConfigPath,
 		},
 		PromptPath: promptPath,
 		LogPath:    LogPathFor(s.Opts.StateDir, task.ID),

@@ -28,6 +28,13 @@ func TestACPArgv(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("argv = %q, want %q", got, want)
 	}
+	// Review of #642: the bridge reads acp.agents from the run's config,
+	// which `orch run --config` may have moved off .orchestrator/config.yaml.
+	got = ACPProvider{}.Argv(Request{ConfigPath: "/p/alt.yaml", Route: model.RouteEntry{Backend: model.BackendACP, CLIModel: "codex-acp"}})
+	want = []string{"orch", "acp", "run", "--config", "/p/alt.yaml", "--agent", "codex-acp"}
+	if !slices.Equal(got, want) {
+		t.Errorf("argv with a config = %q, want %q", got, want)
+	}
 	if (ACPProvider{}).PromptDelivery() != PromptStdin {
 		t.Error("the bridge reads the prompt on stdin")
 	}

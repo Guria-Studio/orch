@@ -195,6 +195,7 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 		DBDir:             filepath.Dir(paths.SQLitePath(cfg)),
 		Cwd:               paths.Root,
 		ProjectID:         paths.ID,
+		ConfigPath:        paths.ConfigYAML,
 		RunID:             r.RunID,
 		BudgetUSD:         perDispatchCap(cfg),
 	})

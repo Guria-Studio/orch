@@ -336,6 +336,27 @@ func TestDispatchGrantsTheDatabaseDir(t *testing.T) {
 	}
 }
 
+// A provider whose child is orch itself (acp's bridge) reads the run's
+// config.yaml, which `orch run --config` may have put anywhere (#642).
+func TestDispatchNamesTheRunsConfig(t *testing.T) {
+	f := newReapFixture(t,
+		[]model.Task{task("C-1", 1, "claude/opus")},
+		map[string]fakeResponse{"C-1": okResponse()},
+		SchedulerOptions{ConfigPath: "/p/alt.yaml"})
+	if _, err := f.s.Refill(context.Background()); err != nil {
+		t.Fatalf("Refill: %v", err)
+	}
+	t.Cleanup(func() { _, _ = f.s.DrainWait(context.Background(), 30*time.Second) })
+	for _, e := range f.s.inFlight {
+		if got := e.Dispatch.Req.ConfigPath; got != "/p/alt.yaml" {
+			t.Errorf("Req.ConfigPath = %q, want /p/alt.yaml", got)
+		}
+	}
+	if len(f.s.inFlight) != 1 {
+		t.Fatalf("in flight = %d, want 1", len(f.s.inFlight))
+	}
+}
+
 // TestVerifyIsToldWhatTheTaskAsked (#539): the verifier gets the task's title,
 // description and specRef, for the reviewer to check the change against.
 func TestVerifyIsToldWhatTheTaskAsked(t *testing.T) {

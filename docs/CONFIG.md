@@ -1495,8 +1495,9 @@ the snapshot, or a pinned version of one, goes in `acp.agents`. `orch init --mod
 model is checked when the session opens, against the choices the agent
 offers, since an agent lists them only then.
 
-Each dispatch runs orch's own bridge, `orch acp run --agent <cli_model>`,
-in the task's worktree: it starts the agent, opens a session with orch's MCP
+Each dispatch runs orch's own bridge, `orch acp run --config <the run's
+config.yaml> --agent <cli_model>`, in the task's worktree (with `orch run
+--config <file>`, `acp.agents` is read from that file): it starts the agent, opens a session with orch's MCP
 server (so the agent reports through orch's tools), sets the model and the
 route's `effort` (as the agent's `thought_level` option, when it offers one;
 otherwise it says so and runs at the default), sends the prompt and answers

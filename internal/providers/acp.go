@@ -21,9 +21,15 @@ func (ACPProvider) Name() model.Backend { return model.BackendACP }
 // PromptDelivery is PromptStdin: the bridge reads the prompt on stdin.
 func (ACPProvider) PromptDelivery() PromptDelivery { return PromptStdin }
 
-// Argv returns `orch acp run --agent <cli_model> [--effort <effort>]`.
+// Argv returns `orch acp run [--config <path>] --agent <cli_model>
+// [--effort <effort>]`: the run's config, so the bridge finds acp.agents
+// where the run did.
 func (ACPProvider) Argv(req Request) []string {
-	argv := []string{"orch", "acp", "run", "--agent", req.Route.CLIModel}
+	argv := []string{"orch", "acp", "run"}
+	if req.ConfigPath != "" {
+		argv = append(argv, "--config", req.ConfigPath)
+	}
+	argv = append(argv, "--agent", req.Route.CLIModel)
 	if req.Route.Effort != nil && *req.Route.Effort != "" {
 		argv = append(argv, "--effort", *req.Route.Effort)
 	}
