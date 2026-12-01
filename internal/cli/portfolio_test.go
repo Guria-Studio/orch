@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -336,5 +337,40 @@ func TestAllowRemoteWithoutPortfolioIsRefused(t *testing.T) {
 	code := Run("v-test", []string{"dashboard", "--allow-remote", "--project-root", root})
 	if code == 0 {
 		t.Fatal("--allow-remote was accepted without --portfolio")
+	}
+}
+
+// The desktop app serves the portfolio inside its own process, through its
+// webview's asset server, instead of a listener: PortfolioHandler opens the
+// projects and returns the same routes and page `orch dashboard --portfolio`
+// serves.
+func TestPortfolioHandler(t *testing.T) {
+	dir := t.TempDir()
+	scaffoldProject(t, filepath.Join(dir, "alpha"), "spec_root: specs\n")
+	if err := os.MkdirAll(filepath.Join(dir, "notes"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	h, closeAll, err := PortfolioHandler(context.Background(), filepath.Join(dir, "*"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeAll()
+
+	get := func(path string) (int, string) {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = "localhost"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	if code, body := get("/api/portfolio"); code != http.StatusOK || !strings.Contains(body, `"alpha"`) || !strings.Contains(body, "notes") {
+		t.Errorf("/api/portfolio = %d %s; want alpha listed and notes unavailable", code, body)
+	}
+	if code, _ := get("/p/alpha/api/config"); code != http.StatusOK {
+		t.Errorf("/p/alpha/api/config = %d, want 200", code)
+	}
+
+	if _, _, err := PortfolioHandler(context.Background(), filepath.Join(dir, "nothing-*"), nil); err == nil {
+		t.Error("a glob that matches nothing must be an error")
 	}
 }
