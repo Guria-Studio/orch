@@ -494,7 +494,7 @@ Two different guardrails:
   when every configured provider is capped the run sleeps until the earliest
   reset (`budget_pause`). A provider the preset does not name is never gated;
   the packaged presets name all seven backends (gemini and muse since #543, pi
-  since v0.33.1), and `orch doctor`'s `budget.coverage` warns about a provider
+  after #637), and `orch doctor`'s `budget.coverage` warns about a provider
   the project dispatches to that its own `budgets.yaml` leaves out — a project
   keeps the file `orch init` wrote, so a backend added later is missing from
   it until someone adds it. A
