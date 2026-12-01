@@ -52,7 +52,7 @@ func TestOpenPortfolioSkipsWhatIsNotAProject(t *testing.T) {
 	}
 
 	projects, unavailable, closeAll, err := openPortfolio(
-		context.Background(), filepath.Join(dir, "*"), http.NotFoundHandler(), nil)
+		context.Background(), []string{filepath.Join(dir, "*")}, http.NotFoundHandler(), nil)
 	if err != nil {
 		t.Fatalf("openPortfolio: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestOpenPortfolioReportsADuplicateID(t *testing.T) {
 	scaffoldProject(t, filepath.Join(dir, "b", "billing"), "spec_root: specs\n")
 
 	projects, unavailable, closeAll, err := openPortfolio(
-		context.Background(), filepath.Join(dir, "*", "billing"), http.NotFoundHandler(), nil)
+		context.Background(), []string{filepath.Join(dir, "*", "billing")}, http.NotFoundHandler(), nil)
 	if err != nil {
 		t.Fatalf("openPortfolio: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestOpenPortfolioReportsAMisconfiguredProject(t *testing.T) {
 		"dashboard:\n  profile: stakeholder\n  token: \"\"\n")
 
 	projects, unavailable, closeAll, err := openPortfolio(
-		context.Background(), filepath.Join(dir, "*"), http.NotFoundHandler(), nil)
+		context.Background(), []string{filepath.Join(dir, "*")}, http.NotFoundHandler(), nil)
 	if err != nil {
 		t.Fatalf("openPortfolio: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestOpenPortfolioReportsAMisconfiguredProject(t *testing.T) {
 
 func TestOpenPortfolioRefusesAGlobThatMatchesNothing(t *testing.T) {
 	_, _, _, err := openPortfolio(
-		context.Background(), filepath.Join(t.TempDir(), "nothing-here-*"), http.NotFoundHandler(), nil)
+		context.Background(), []string{filepath.Join(t.TempDir(), "nothing-here-*")}, http.NotFoundHandler(), nil)
 	if err == nil {
 		t.Fatal("a glob matching nothing was accepted")
 	}
@@ -350,7 +350,7 @@ func TestPortfolioHandler(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "notes"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	h, closeAll, err := PortfolioHandler(context.Background(), filepath.Join(dir, "*"), nil)
+	h, closeAll, err := PortfolioHandler(context.Background(), []string{filepath.Join(dir, "*")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,34 @@ func TestPortfolioHandler(t *testing.T) {
 		t.Errorf("/p/alpha/api/config = %d, want 200", code)
 	}
 
-	if _, _, err := PortfolioHandler(context.Background(), filepath.Join(dir, "nothing-*"), nil); err == nil {
+	if _, _, err := PortfolioHandler(context.Background(), []string{filepath.Join(dir, "nothing-*")}, nil); err == nil {
 		t.Error("a glob that matches nothing must be an error")
+	}
+}
+
+// The desktop app keeps a list of folders, one added at a time: every
+// pattern's projects are served together, a folder named twice once, and a
+// pattern that matches nothing beside others that do is no error.
+func TestPortfolioHandlerSeveralPatterns(t *testing.T) {
+	dir := t.TempDir()
+	scaffoldProject(t, filepath.Join(dir, "a", "alpha"), "spec_root: specs\n")
+	scaffoldProject(t, filepath.Join(dir, "b", "beta"), "spec_root: specs\n")
+	alpha := filepath.Join(dir, "a", "alpha")
+	h, closeAll, err := PortfolioHandler(context.Background(),
+		[]string{alpha, filepath.Join(dir, "b", "*"), alpha, filepath.Join(dir, "gone")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeAll()
+	req := httptest.NewRequest(http.MethodGet, "/api/portfolio", nil)
+	req.Host = "localhost"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `"alpha"`) || !strings.Contains(body, `"beta"`) {
+		t.Errorf("/api/portfolio = %d %s; want alpha and beta", rec.Code, body)
+	}
+	if strings.Count(body, `"project_id":"alpha"`) != 1 || strings.Contains(body, "already taken") {
+		t.Errorf("alpha named twice must be opened once: %s", body)
 	}
 }

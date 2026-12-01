@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -30,19 +31,26 @@ import (
 //
 // Returns a close func for the backends that did open, so a caller that fails
 // afterwards does not leak file handles.
-func openPortfolio(ctx context.Context, pattern string, static http.Handler, warn warnFunc) (
+func openPortfolio(ctx context.Context, patterns []string, static http.Handler, warn warnFunc) (
 	[]dashboard.PortfolioProject, []dashboard.UnavailableProject, func(), error,
 ) {
 	if warn == nil {
 		warn = func(string, ...any) {}
 	}
-	matches, err := filepath.Glob(pattern)
-	if err != nil {
-		// The only error Glob returns is a malformed pattern, which is a typo
-		// in the operator's command rather than anything about their projects
-		// — so this one does stop the process.
-		return nil, nil, nil, fmt.Errorf("--portfolio %q: %w", pattern, err)
+	// The command passes one pattern; the desktop app its list of folders,
+	// served together. A folder named twice is opened once.
+	var matches []string
+	for _, pattern := range patterns {
+		m, err := filepath.Glob(pattern)
+		if err != nil {
+			// The only error Glob returns is a malformed pattern, which is a
+			// typo in the operator's command rather than anything about their
+			// projects — so this one does stop the process.
+			return nil, nil, nil, fmt.Errorf("--portfolio %q: %w", pattern, err)
+		}
+		matches = append(matches, m...)
 	}
+	pattern := strings.Join(patterns, " ")
 	if len(matches) == 0 {
 		return nil, nil, nil, fmt.Errorf(
 			"--portfolio %q matched no directories (the shell expands globs too — "+
@@ -52,6 +60,7 @@ func openPortfolio(ctx context.Context, pattern string, static http.Handler, war
 	// sorts, but that is documented of its result, not of what survives the
 	// filtering below.
 	sort.Strings(matches)
+	matches = slices.Compact(matches)
 
 	var (
 		projects    []dashboard.PortfolioProject
@@ -229,20 +238,19 @@ func hostIsLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// runPortfolio serves N projects from one process (G8.5 / F3.6).
-// PortfolioHandler opens every project matching pattern and returns what
+// PortfolioHandler opens every project matching patterns and returns what
 // `orch dashboard --portfolio` serves (the operator portfolio's routes and
 // the SPA) for a caller that serves it itself: the desktop app, through its
 // webview's asset server, with no listener. closeAll releases the projects'
 // databases. Like the command, a directory that is not a project becomes an
 // unavailable row on the page, not an error.
-func PortfolioHandler(ctx context.Context, pattern string, warn func(format string, args ...any)) (h http.Handler, closeAll func(), err error) {
+func PortfolioHandler(ctx context.Context, patterns []string, warn func(format string, args ...any)) (h http.Handler, closeAll func(), err error) {
 	spa, err := dashboard.SPA()
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading the embedded SPA: %w", err)
 	}
 	static := dashboard.SPAHandler(spa)
-	projects, unavailable, closeAll, err := openPortfolio(ctx, pattern, static, warn)
+	projects, unavailable, closeAll, err := openPortfolio(ctx, patterns, static, warn)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -259,6 +267,7 @@ func PortfolioHandler(ctx context.Context, pattern string, warn func(format stri
 	return p.Handler(), closeAll, nil
 }
 
+// runPortfolio serves N projects from one process (G8.5 / F3.6).
 func runPortfolio(cmd *cobra.Command, pattern string, flags portfolioFlags) error {
 	ctx := cmd.Context()
 
@@ -321,7 +330,7 @@ func runPortfolio(cmd *cobra.Command, pattern string, flags portfolioFlags) erro
 	warn := func(format string, args ...any) {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "[warn] "+format+"\n", args...)
 	}
-	projects, unavailable, closeAll, err := openPortfolio(ctx, pattern, static, warn)
+	projects, unavailable, closeAll, err := openPortfolio(ctx, []string{pattern}, static, warn)
 	if err != nil {
 		return err
 	}
