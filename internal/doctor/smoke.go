@@ -112,6 +112,10 @@ func SmokeChecks(e SmokeEvidence) []Check {
 	switch {
 	case e.SpendRows == 0:
 		usage.Status, usage.Detail = StatusError, "no spend row was recorded"
+	case e.Route.Backend == model.BackendACP && e.CostUSD > 0:
+		usage.Detail = fmt.Sprintf("ACP reports no token counts; the agent reported $%.4f, and the budget window estimates tokens", e.CostUSD)
+	case e.Route.Backend == model.BackendACP:
+		usage.Status, usage.Detail = StatusWarn, "ACP reports no token counts and this agent reported no cost: the budget window estimates tokens, and spend reads $0"
 	case u.Estimated:
 		usage.Status, usage.Detail = StatusError, "the CLI reported no token usage; orch estimated it"
 	case u.TokensIn <= 0 || u.TokensOut <= 0:

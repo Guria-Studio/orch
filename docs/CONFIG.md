@@ -1464,6 +1464,46 @@ group, a `command` without `run`) is refused when the config loads. A check
 that cannot run (a branch missing, git failing, a command that cannot start
 or runs past its limit) is logged and finds nothing.
 
+### `acp` — new
+
+Routes any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com)
+— the 46 of the [ACP registry](https://agentclientprotocol.com/get-started/registry)
+(Claude through `claude-agent-acp`, Codex through `codex-acp`, Gemini CLI,
+OpenCode, pi, Copilot, Cursor, goose…) or any local ACP command — with one
+backend, `acp`:
+
+```yaml
+# model_router.yaml
+acp/codex-acp/gpt-5.6-luna:
+  backend: acp
+  cli_model: codex-acp/gpt-5.6-luna   # <agent id>[/<model>]
+  tier: standard
+# config.yaml (optional)
+acp:
+  agents:
+    opencode: [opencode, acp]         # the command that runs an agent id
+```
+
+`cli_model` is the agent's id and, after the first slash, the model to set
+(a model id may itself hold slashes: `opencode/opencode/big-pickle`). The id
+is looked up in `acp.agents`, else in the registry (cached a day under the
+user cache directory, `orch/acp-registry.json`), which runs it with `npx`,
+`uvx` or its binary on PATH; an id neither knows fails the dispatch with the
+list of ids. `orch init --model acp=<agent>/<model>` writes such a route; the
+model is checked when the session opens, against the choices the agent
+offers, since an agent lists them only then.
+
+Each dispatch runs orch's own bridge, `orch acp run --agent <cli_model>`,
+in the task's worktree: it starts the agent, opens a session with orch's MCP
+server (so the agent reports through orch's tools), sets the model and the
+route's `effort` (as the agent's `thought_level` option, when it offers one;
+otherwise it says so and runs at the default), sends the prompt and answers
+every permission request with `allow_once` — nobody is there to ask. The
+session's updates go to the task's log; the run succeeds when the turn ends
+with `end_turn`. ACP reports no token counts, so the budget window estimates
+them from the prompt and the output; a cost the agent reports in USD is
+recorded as spend.
+
 ### Misc
 
 ```yaml
@@ -1491,6 +1531,7 @@ the router) refuses a level the backend does not take, naming the ones it does.
 | `agy` | `low`, `medium`, `high` | `--effort <level>` |
 | `muse` | `low`, `medium`, `high` | `--reasoning-effort <level>` |
 | `pi` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` | `--thinking <level>` |
+| `acp` | whatever the agent offers (codex-acp: `low` … `ultra`) | the session's `thought_level` option; not offered → the agent's default, with a warning |
 | `claude`, `gemini`, `opencode` | `low`, `medium`, `high` (accepted, not passed) | — |
 
 The codex catalog is `$CODEX_HOME/models_cache.json` (`~/.codex/` when

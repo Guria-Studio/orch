@@ -136,3 +136,17 @@ func TestSmokeRoutesRunAnUnservedCLIOnlyOnAChosenModel(t *testing.T) {
 		t.Errorf("smoke route = %+v, want the chosen model", r)
 	}
 }
+
+// acp is never in the preference list ForTier walks, so a chosen ACP agent
+// is smoked on its own route (the smoke used to say "no packaged route runs
+// acp").
+func TestSmokeRoutesRunAChosenACPAgent(t *testing.T) {
+	got, err := smokeRoutes([]model.Backend{model.BackendACP}, nil, map[model.Backend]string{model.BackendACP: "codex-acp/gpt-5.6-luna"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := got[model.BackendACP]
+	if r.Key != "acp/codex-acp/gpt-5.6-luna" || r.Entry.CLIModel != "codex-acp/gpt-5.6-luna" || r.Entry.Effort == nil {
+		t.Errorf("smoke route = %+v", r)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/router"
 )
 
@@ -50,6 +51,9 @@ func TestLoadConfigReadsTheShippedPresets(t *testing.T) {
 		for _, b := range router.BackendPreference {
 			want = append(want, string(b))
 		}
+		// acp is never picked automatically, so it is not in the preference
+		// list, but a route can name it.
+		want = append(want, string(model.BackendACP))
 		sort.Strings(want)
 		got := cfg.Names()
 		if len(got) != len(want) {

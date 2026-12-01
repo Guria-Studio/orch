@@ -26,6 +26,7 @@ const BACKEND_COLORS: Record<string, string> = {
   agy: "#d16ba5",
   muse: "#c9a227",
   pi: "#5fa8d3",
+  acp: "#9ca3af",
 }
 const backendColor = (backend: string) => BACKEND_COLORS[backend] ?? "#8a8f98"
 

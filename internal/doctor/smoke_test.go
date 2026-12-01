@@ -140,3 +140,23 @@ func TestSmokeChecksEffortNotApplicable(t *testing.T) {
 		}
 	}
 }
+
+// ACP reports no token counts (only the context window and an optional
+// cost), so an acp smoke is not an adapter bug for lacking them: ok with a
+// reported cost, a warning without one, and the budget window estimates.
+func TestSmokeUsageForAnACPAgent(t *testing.T) {
+	e := passing()
+	e.Route = model.RouteEntry{Backend: model.BackendACP, CLIModel: "claude-acp"}
+	e.Usage = state.Spend{}
+	e.CostUSD = 0.2677
+	got := SmokeChecks(e)
+	for _, c := range got {
+		if c.Name == "smoke.usage" && (c.Status != StatusOK || !strings.Contains(c.Detail, "no token counts")) {
+			t.Errorf("with a cost: %+v", c)
+		}
+	}
+	e.CostUSD = 0
+	if s := statuses(SmokeChecks(e))["smoke.usage"]; s != StatusWarn {
+		t.Errorf("without a cost: %q, want warn", s)
+	}
+}
