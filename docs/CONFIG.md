@@ -200,8 +200,10 @@ are never stopped. `orch init` writes `2048`; a config without the key gets
 `0`, which never holds a dispatch, so an existing project behaves as before.
 
 **`min_free_mem_mb`** (Go only) holds back a new dispatch while the machine has
-less available memory than this many MB: Linux's `MemAvailable` in
-`/proc/meminfo`, or on macOS the free, inactive, speculative and purgeable
+less available memory than this many MB: on Linux the smaller of
+`MemAvailable` in `/proc/meminfo` and the headroom (limit minus usage) of
+orch's cgroup and every limited ancestor — a container's or a systemd slice's
+limit binds however much the host has free; cgroup v2 and v1 — or on macOS the free, inactive, speculative and purgeable
 pages `vm_stat` reports. It is the agents that fill memory — a running agent
 CLI holds hundreds of MB, orch itself a few dozen — and the runs of several
 projects on one machine add up, so the check reads the whole machine and

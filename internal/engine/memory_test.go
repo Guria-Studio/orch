@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -76,5 +78,73 @@ Pages purgeable:                           3000.
 	}
 	if _, err := parseVMStat([]byte("Pages free: 1.\n")); err == nil {
 		t.Error("no page size: want an error")
+	}
+}
+
+// Review of #639: a process in a cgroup gets OOM-killed at the cgroup's
+// limit, however much memory the host has. The effective free memory is the
+// smaller of MemAvailable and the headroom of every limited cgroup from the
+// process's own up to the root (an ancestor's limit binds too).
+func TestFreeMemHonoursCgroupLimits(t *testing.T) {
+	const meminfo = "MemTotal: 16000000 kB\nMemAvailable: 8192000 kB\n" // 8000 MB
+	cases := []struct {
+		name  string
+		files map[string]string // path under the cgroup root → content
+		self  string            // /proc/self/cgroup
+		want  uint64
+	}{
+		{
+			name: "host has plenty, cgroup is near its limit",
+			files: map[string]string{
+				"memory.max":   "max",
+				"a/memory.max": "2147483648", "a/memory.current": "1610612736", // 512 MB left
+				"a/b/memory.max": "max", "a/b/memory.current": "1000",
+			},
+			self: "0::/a/b\n", want: 512,
+		},
+		{
+			name:  "no limit anywhere",
+			files: map[string]string{"memory.max": "max", "a/memory.max": "max", "a/memory.current": "1"},
+			self:  "0::/a\n", want: 8000,
+		},
+		{
+			name:  "limit at the root, as in a container (this server: 10 GiB)",
+			files: map[string]string{"memory.max": "10737418240", "memory.current": "5368709120"},
+			self:  "0::/\n", want: 5120,
+		},
+		{
+			name: "cgroup v1",
+			files: map[string]string{
+				"memory/x/memory.limit_in_bytes": "1073741824", "memory/x/memory.usage_in_bytes": "805306368", // 256 MB left
+				"memory/memory.limit_in_bytes": "9223372036854771712", "memory/memory.usage_in_bytes": "1",
+			},
+			self: "12:memory:/x\n3:cpu:/x\n", want: 256,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			root := filepath.Join(dir, "cgroup")
+			for p, body := range c.files {
+				full := filepath.Join(root, p)
+				if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, []byte(body+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mi, self := filepath.Join(dir, "meminfo"), filepath.Join(dir, "self-cgroup")
+			if err := os.WriteFile(mi, []byte(meminfo), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(self, []byte(c.self), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := freeMemFrom(mi, root, self)
+			if err != nil || got != c.want {
+				t.Errorf("freeMemFrom = %d, %v; want %d MB", got, err, c.want)
+			}
+		})
 	}
 }
