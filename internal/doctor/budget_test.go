@@ -69,3 +69,28 @@ func TestCheckBudgetPresetErrorsOnUnknownPreset(t *testing.T) {
 		t.Errorf("checks[0] = %+v, want error", checks[0])
 	}
 }
+
+// A provider the project dispatches to with no window in the preset is never
+// paused by the spend gate (internal/budget/gate.go: no entry, OK). A project
+// keeps its own budgets.yaml, so a backend orch adds later (pi, #637) is
+// missing from it until someone adds it: doctor says which, and how.
+func TestCheckBudgetCoverageWarnsOnAnUncoveredProvider(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "budgets.yaml")
+	body := "presets:\n  conservative:\n    claude:\n      window_hours: 5\n      token_budget: 800000\n      threshold_pct: 60\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := CheckBudgetCoverage(path, "conservative", []string{"claude", "pi"})
+	if c.Status != StatusWarn || !strings.Contains(c.Detail, "pi") || strings.Contains(c.Detail, "claude") {
+		t.Errorf("check = %+v, want a warning naming pi alone", c)
+	}
+	if !strings.Contains(c.Remediation, "presets.conservative") {
+		t.Errorf("remediation = %q, want where to add it", c.Remediation)
+	}
+	if c := CheckBudgetCoverage(path, "conservative", []string{"claude"}); c.Status != StatusOK {
+		t.Errorf("every used provider covered: %+v, want ok", c)
+	}
+	if c := CheckBudgetCoverage("", "", []string{"pi"}); c.Status != StatusSkip {
+		t.Errorf("no preset configured: %+v, want skip", c)
+	}
+}

@@ -41,8 +41,10 @@
 # THEIR rate limits — not something you tune. Values below match public docs
 # as of 2026-08.
 #
-# gemini and muse are rationed like opencode and agy (#543): a daily window and
-# the same guessed budget, to calibrate the same way. A gemini without
+# gemini, muse and pi are rationed like opencode and agy (#543): a daily window
+# and the same guessed budget, to calibrate the same way. pi bills the
+# provider it is pointed at per token; with a custom provider it reports no
+# cost, so its tokens are what the window counts. A gemini without
 # stream-json reports no usage, so its rows are estimated from the size of the
 # prompt and output.
 
@@ -72,6 +74,10 @@ presets:
       window_hours: 24
       token_budget: 2000000
       threshold_pct: 70
+    pi:
+      window_hours: 24
+      token_budget: 2000000
+      threshold_pct: 70
 
   aggressive:
     claude:
@@ -98,6 +104,10 @@ presets:
       window_hours: 24
       token_budget: 2000000
       threshold_pct: 95
+    pi:
+      window_hours: 24
+      token_budget: 2000000
+      threshold_pct: 95
 
   shared:
     claude:
@@ -121,6 +131,10 @@ presets:
       token_budget: 2000000
       threshold_pct: 60
     muse:
+      window_hours: 24
+      token_budget: 2000000
+      threshold_pct: 60
+    pi:
       window_hours: 24
       token_budget: 2000000
       threshold_pct: 60

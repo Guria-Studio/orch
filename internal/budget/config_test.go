@@ -4,8 +4,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
+
+	"github.com/Guria-Studio/orch/internal/router"
 )
 
 func writeYAML(t *testing.T, body string) string {
@@ -40,8 +43,14 @@ func TestLoadConfigReadsTheShippedPresets(t *testing.T) {
 			t.Fatalf("LoadConfig(%q) returned no config", preset)
 		}
 		// Every backend orch dispatches to, so the gate sees every
-		// provider's spend (#543): gemini and muse were left unrationed.
-		want := []string{"agy", "claude", "codex", "gemini", "muse", "opencode"}
+		// provider's spend (#543): gemini and muse were left unrationed, and
+		// pi again when #637 added it. The list is the registered backends,
+		// not a copy of them, so the next one cannot be left out.
+		var want []string
+		for _, b := range router.BackendPreference {
+			want = append(want, string(b))
+		}
+		sort.Strings(want)
 		got := cfg.Names()
 		if len(got) != len(want) {
 			t.Fatalf("preset %q has providers %v, want %v", preset, got, want)
