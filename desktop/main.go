@@ -47,6 +47,7 @@ func main() {
 		Services: []application.Service{
 			application.NewService(chat),
 			application.NewService(projects),
+			application.NewService(&Files{projects: projects}),
 			application.NewService(notifier),
 		},
 		Assets: application.AssetOptions{Handler: assets(application.AssetFileServerFS(page), projects)},

@@ -1,17 +1,17 @@
 import { useState, type RefObject } from "react";
-import { Bot, ChevronDown, ChevronRight, Folder, FolderX, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, Plus, Search, Settings } from "lucide-react";
-import { ago, type ProjectTasks, type Task, type Unavailable } from "../api";
+import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, Plus, Search, Settings } from "lucide-react";
+import { ago, type ProjectTasks, type Task, type Workspace } from "../api";
 import type { Conversation } from "../chat";
 import { IconButton, ResizeHandle, StatusDot } from "./bits";
 
-export type View = "home" | "tasks" | "agents" | "task" | "chat" | "new";
+export type View = "home" | "tasks" | "agents" | "task" | "chat" | "new" | "file";
 export type Selection = { project: string; task: string } | null;
 
 type Props = {
   width: number;
   onResize: (e: React.PointerEvent<HTMLElement>) => void;
-  projects: ProjectTasks[];
-  unavailable: Unavailable[];
+  workspaces: Workspace[];
+  activeRoot: string;
   running: number;
   conversations: Conversation[];
   chatId: string;
@@ -23,6 +23,7 @@ type Props = {
   onView: (v: View) => void;
   onSelect: (s: Selection) => void;
   onConversation: (id: string) => void;
+  onWorkspace: (root: string) => void;
   onNewConversation: (projectId: string) => void;
   onToggle: () => void;
   onAdd: () => void;
@@ -41,7 +42,7 @@ export function visibleTasks(p: ProjectTasks, query: string, showDone: boolean):
 }
 
 export function Sidebar(props: Props) {
-  const { projects, query, selected } = props;
+  const { query, selected } = props;
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [showDone, setShowDone] = useState<Set<string>>(new Set());
@@ -94,47 +95,51 @@ export function Sidebar(props: Props) {
           {projectsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
           Projects
         </button>
-        <IconButton label="Add project (⌘O)" onClick={props.onAdd}>
+        <IconButton label="Add folder (⌘O)" onClick={props.onAdd}>
           <Plus className="size-4" strokeWidth={1.75} />
         </IconButton>
       </div>
 
       <div className="flex-1 overflow-y-auto px-2 pb-2">
         {projectsOpen &&
-          projects.map((p) => {
-            const open = !closed.has(p.project_id);
-            const tasks = visibleTasks(p, query, showDone.has(p.project_id));
-            const doneHidden = showDone.has(p.project_id) ? 0 : p.tasks.filter((t) => t.status === "done").length;
+          props.workspaces.map((w) => {
+            const p = w.project;
+            const open = !closed.has(w.root);
+            const tasks = p ? visibleTasks(p, query, showDone.has(w.root)) : [];
+            const doneHidden = !p || showDone.has(w.root) ? 0 : p.tasks.filter((t) => t.status === "done").length;
+            const active = props.activeRoot === w.root;
             return (
-              <div key={p.project_id} className="mb-1">
-                <div className={`group flex h-7 items-center rounded-md pr-0.5 hover:bg-white/5 ${p.available ? "" : "opacity-40"}`}>
+              <div key={w.root} className="mb-1">
+                <div className={`group flex h-7 items-center rounded-md pr-0.5 ${active ? "bg-white/5" : "hover:bg-white/5"}`}>
                   <button
                     type="button"
-                    title={p.available ? p.root : p.reason}
-                    onClick={() => setClosed(toggleIn(closed, p.project_id))}
+                    title={w.reason && !w.reason.startsWith("no tasks.json") ? `${w.root}\n${w.reason}` : w.root}
+                    onClick={() => {
+                      props.onWorkspace(w.root);
+                      setClosed(toggleIn(closed, w.root));
+                    }}
                     className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] font-semibold"
                   >
-                    <Folder className="size-4 shrink-0 text-muted-fg" strokeWidth={1.75} />
-                    <span className="truncate">{p.project_name || p.project_id}</span>
-                    {p.blocked > 0 && <span className="ml-auto text-3xs tabular-nums text-red-400">{p.blocked} blocked</span>}
+                    {open ? <ChevronDown className="size-3 shrink-0 text-muted-fg" /> : <ChevronRight className="size-3 shrink-0 text-muted-fg" />}
+                    <Folder className={`size-4 shrink-0 ${p ? "text-accent-soft" : "text-muted-fg"}`} strokeWidth={1.75} />
+                    <span className="truncate">{w.name}</span>
+                    {p && p.blocked > 0 && <span className="ml-auto text-3xs tabular-nums text-red-400">{p.blocked} blocked</span>}
                   </button>
-                  {p.available && (
-                    <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
-                      <IconButton label="New conversation here" onClick={() => props.onNewConversation(p.project_id)}>
-                        <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
-                      </IconButton>
-                    </span>
-                  )}
+                  <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                    <IconButton label="New conversation here" onClick={() => props.onNewConversation(w.root)}>
+                      <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                  </span>
                 </div>
                 {open &&
                   props.conversations
-                    .filter((c) => c.projectId === p.project_id)
+                    .filter((c) => c.projectId === w.root)
                     .map((c) => (
                       <button
                         key={c.id}
                         type="button"
                         onClick={() => props.onConversation(c.id)}
-                        className={`flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-3 text-left ${
+                        className={`flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-7 text-left ${
                           props.view === "chat" && props.chatId === c.id ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"
                         }`}
                       >
@@ -143,7 +148,7 @@ export function Sidebar(props: Props) {
                         {c.busy && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
                       </button>
                     ))}
-                {open &&
+                {open && p &&
                   tasks.map((t) => (
                     <TaskRow
                       key={t.id}
@@ -155,31 +160,28 @@ export function Sidebar(props: Props) {
                 {open && doneHidden > 0 && (
                   <button
                     type="button"
-                    onClick={() => setShowDone(toggleIn(showDone, p.project_id))}
+                    onClick={() => setShowDone(toggleIn(showDone, w.root))}
                     className="flex h-6 w-full items-center gap-1 rounded-sm pl-7 text-2xs text-muted-fg/70 hover:text-fg"
                   >
                     <ChevronRight className="size-3" /> {doneHidden} done hidden
                   </button>
                 )}
+                {open && !p && props.conversations.every((c) => c.projectId !== w.root) && (
+                  <button
+                    type="button"
+                    onClick={() => props.onNewConversation(w.root)}
+                    className="flex h-6 w-full items-center gap-1.5 rounded-sm pl-7 text-2xs text-muted-fg/70 hover:text-fg"
+                  >
+                    <MessageSquarePlus className="size-3" /> Start a conversation
+                  </button>
+                )}
               </div>
             );
           })}
-        {projectsOpen &&
-          props.unavailable.map((u) => (
-            <div
-              key={u.root}
-              title={`${u.root}\n${u.reason}`}
-              className="flex h-7 items-center gap-2 rounded-md px-2 text-[13px] text-fg/40"
-            >
-              <FolderX className="size-4 shrink-0" strokeWidth={1.75} />
-              <span className="truncate">{u.root.split("/").pop()}</span>
-              <span className="ml-auto shrink-0 truncate text-3xs">{u.reason.startsWith("no tasks.json") ? "not a project" : "unavailable"}</span>
-            </div>
-          ))}
       </div>
 
       <div className="flex h-9 shrink-0 items-center border-t border-line px-2">
-        <IconButton label="Manage projects" onClick={props.onSetup}>
+        <IconButton label="Manage folders" onClick={props.onSetup}>
           <Settings className="size-4" strokeWidth={1.75} />
         </IconButton>
       </div>

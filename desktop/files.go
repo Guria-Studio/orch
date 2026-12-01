@@ -1,0 +1,155 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path"
+	"slices"
+	"strings"
+)
+
+// Files lets the window browse the folders the person added (bound as a
+// service): any folder, an orch project or not, and nothing outside them.
+type Files struct {
+	projects *Projects
+}
+
+// Entry is one file or folder in a listing.
+type Entry struct {
+	Name string `json:"name"`
+	Path string `json:"path"` // relative to the folder, slash-separated
+	Dir  bool   `json:"dir"`
+}
+
+// FileContent is a file as the window shows it.
+type FileContent struct {
+	Text      string `json:"text"`
+	Binary    bool   `json:"binary"`
+	Truncated bool   `json:"truncated"`
+	Size      int64  `json:"size"`
+}
+
+// maxRead is how much of a file the window is sent.
+const maxRead = 1 << 20
+
+// List is bound: the entries of rel ("" is the folder itself) in root,
+// folders first; .git is left out.
+func (f *Files) List(root, rel string) ([]Entry, error) {
+	r, err := f.open(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+	dir, err := r.Open(clean(rel))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	items, err := dir.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Entry, 0, len(items))
+	for _, it := range items {
+		if it.Name() == ".git" {
+			continue
+		}
+		out = append(out, Entry{Name: it.Name(), Path: path.Join(rel, it.Name()), Dir: it.IsDir()})
+	}
+	slices.SortFunc(out, func(a, b Entry) int {
+		if a.Dir != b.Dir {
+			if a.Dir {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	return out, nil
+}
+
+// Read is bound: rel in root, its first megabyte; a file with a NUL byte in
+// its first 8 KiB is binary and sent without its text.
+func (f *Files) Read(root, rel string) (FileContent, error) {
+	r, err := f.open(root)
+	if err != nil {
+		return FileContent{}, err
+	}
+	defer func() { _ = r.Close() }()
+	file, err := r.Open(clean(rel))
+	if err != nil {
+		return FileContent{}, err
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return FileContent{}, err
+	}
+	if info.IsDir() {
+		return FileContent{}, fmt.Errorf("%s is a folder", rel)
+	}
+	b, err := io.ReadAll(io.LimitReader(file, maxRead))
+	if err != nil {
+		return FileContent{}, err
+	}
+	c := FileContent{Size: info.Size(), Truncated: info.Size() > maxRead}
+	if slices.Contains(b[:min(len(b), 8<<10)], 0) {
+		c.Binary = true
+		return c, nil
+	}
+	c.Text = string(b)
+	return c, nil
+}
+
+// open is root as an os.Root, which refuses any path that leaves it (.., an
+// absolute path, a symlink out), once root is known to be a folder the
+// person added.
+func (f *Files) open(root string) (*os.Root, error) {
+	if !slices.Contains(f.projects.folders(), root) {
+		return nil, fmt.Errorf("%s is not one of the folders added to orch", root)
+	}
+	return os.OpenRoot(root)
+}
+
+func clean(rel string) string {
+	if rel == "" {
+		return "."
+	}
+	return rel
+}
+
+// folders is every folder the portfolio matched, orch project or not.
+func (p *Projects) folders() []string {
+	p.mu.RLock()
+	h := p.handler
+	p.mu.RUnlock()
+	if h == nil {
+		return nil
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/portfolio", nil)
+	req.Host = "localhost"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var body struct {
+		Projects    []struct{ Root string } `json:"projects"`
+		Unavailable []struct{ Root string } `json:"unavailable"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+		return nil
+	}
+	var out []string
+	for _, r := range body.Projects {
+		out = append(out, r.Root)
+	}
+	for _, r := range body.Unavailable {
+		out = append(out, r.Root)
+	}
+	return out
+}
+
+var _ = errors.New // ponytail: keeps errors imported for callers' wrapping

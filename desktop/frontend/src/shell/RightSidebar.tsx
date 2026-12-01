@@ -1,20 +1,41 @@
 import { useState } from "react";
-import { Activity, FileText, GitCompare, PanelRight } from "lucide-react";
+import { Activity, FileText, FolderTree, GitCompare, PanelRight } from "lucide-react";
 import type { Task } from "../api";
 import { IconButton, ResizeHandle } from "./bits";
+import { FileTree } from "./Files";
 
-type Tab = "details" | "changes" | "activity";
+type Tab = "files" | "details" | "changes" | "activity";
 
 const tabs: { id: Tab; label: string; icon: typeof FileText }[] = [
+  { id: "files", label: "Files", icon: FolderTree },
   { id: "details", label: "Details", icon: FileText },
   { id: "changes", label: "Changes", icon: GitCompare },
   { id: "activity", label: "Activity", icon: Activity },
 ];
 
-// The panel beside the work, after Orca's: icon tabs on top, the selected
-// task's facts below. Changes and Activity fill in with the task API (F3).
-export function RightSidebar({ width, onResize, task, onToggle }: { width: number; onResize: (e: React.PointerEvent<HTMLElement>) => void; task: Task | null; onToggle: () => void }) {
-  const [tab, setTab] = useState<Tab>("details");
+// The panel beside the work, after Orca's: icon tabs on top; the active
+// folder's files, or the selected task's facts. Changes and Activity fill in
+// with the task API (F3).
+export function RightSidebar({
+  width,
+  onResize,
+  task,
+  root,
+  rootName,
+  openFile,
+  onOpenFile,
+  onToggle,
+}: {
+  width: number;
+  onResize: (e: React.PointerEvent<HTMLElement>) => void;
+  task: Task | null;
+  root: string;
+  rootName: string;
+  openFile: string;
+  onOpenFile: (path: string) => void;
+  onToggle: () => void;
+}) {
+  const [tab, setTab] = useState<Tab>("files");
   return (
     <aside className="relative flex shrink-0 flex-col border-l border-line bg-card" style={{ width }}>
       <div className="drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line px-2">
@@ -29,7 +50,18 @@ export function RightSidebar({ width, onResize, task, onToggle }: { width: numbe
         </IconButton>
       </div>
       <div className="flex-1 overflow-y-auto">
-        {!task ? (
+        {tab === "files" ? (
+          root ? (
+            <>
+              <div className="truncate px-3 pt-2 text-xs font-semibold text-muted-fg/80" title={root}>
+                {rootName}
+              </div>
+              <FileTree root={root} selected={openFile} onOpen={onOpenFile} />
+            </>
+          ) : (
+            <Empty>Select a folder in the sidebar to browse its files</Empty>
+          )
+        ) : !task ? (
           <Empty>Select a task to see its details</Empty>
         ) : tab === "details" ? (
           <Details task={task} />

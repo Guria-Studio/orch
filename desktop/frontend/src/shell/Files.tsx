@@ -1,0 +1,95 @@
+import { useEffect, useState } from "react";
+import { ChevronRight, File, Folder, FolderOpen, LoaderCircle } from "lucide-react";
+import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import type { Entry, FileContent } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+
+const errorText = (err: unknown) => String((err as Error)?.message ?? err);
+
+// A folder's tree, each level read when it is opened.
+export function FileTree({ root, selected, onOpen }: { root: string; selected: string; onOpen: (path: string) => void }) {
+  return (
+    <div className="py-1 text-[13px]">
+      <Level root={root} rel="" depth={0} selected={selected} onOpen={onOpen} />
+    </div>
+  );
+}
+
+function Level({ root, rel, depth, selected, onOpen }: { root: string; rel: string; depth: number; selected: string; onOpen: (path: string) => void }) {
+  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setEntries(null);
+    Files.List(root, rel).then((e) => setEntries(e ?? []), (err) => setError(errorText(err)));
+  }, [root, rel]);
+  const pad = { paddingLeft: 8 + depth * 12 };
+  if (error) return <div className="truncate py-1 text-2xs text-red-400" style={pad} title={error}>{error}</div>;
+  if (!entries) return <div className="py-1" style={pad}><LoaderCircle className="size-3 animate-spin text-muted-fg" /></div>;
+  if (!entries.length && depth === 0) return <div className="px-3 py-2 text-xs text-muted-fg">Empty folder</div>;
+  return (
+    <>
+      {entries.map((e) => (e.dir ? <Dir key={e.path} entry={e} root={root} depth={depth} selected={selected} onOpen={onOpen} /> : (
+        <button
+          key={e.path}
+          type="button"
+          onClick={() => onOpen(e.path)}
+          title={e.path}
+          className={`flex h-6 w-full items-center gap-1.5 pr-2 text-left ${selected === e.path ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"}`}
+          style={{ paddingLeft: 8 + depth * 12 + 14 }}
+        >
+          <File className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} />
+          <span className="truncate">{e.name}</span>
+        </button>
+      )))}
+    </>
+  );
+}
+
+function Dir({ entry, root, depth, selected, onOpen }: { entry: Entry; root: string; depth: number; selected: string; onOpen: (path: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="flex h-6 w-full items-center gap-1 pr-2 text-left text-fg/85 hover:bg-white/5"
+        style={{ paddingLeft: 8 + depth * 12 }}
+      >
+        <ChevronRight className={`size-3 shrink-0 text-muted-fg transition-transform ${open ? "rotate-90" : ""}`} />
+        {open ? <FolderOpen className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} /> : <Folder className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} />}
+        <span className="truncate">{entry.name}</span>
+      </button>
+      {open && <Level root={root} rel={entry.path} depth={depth + 1} selected={selected} onOpen={onOpen} />}
+    </>
+  );
+}
+
+// A file, read-only, with line numbers.
+export function FileView({ root, path }: { root: string; path: string }) {
+  const [file, setFile] = useState<FileContent | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setFile(null);
+    setError("");
+    Files.Read(root, path).then(setFile, (err) => setError(errorText(err)));
+  }, [root, path]);
+  if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
+  if (!file) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
+  if (file.binary) return <div className="p-6 text-sm text-muted-fg">Binary file ({file.size.toLocaleString()} bytes) — not shown.</div>;
+  const lines = file.text.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return (
+    <div className="h-full overflow-auto select-text">
+      <table className="w-full border-collapse font-mono text-xs leading-5">
+        <tbody>
+          {lines.map((l, i) => (
+            <tr key={i}>
+              <td className="sticky left-0 w-12 bg-bg pr-3 pl-4 text-right align-top text-muted-fg/50 select-none">{i + 1}</td>
+              <td className="pr-6 whitespace-pre text-fg/90">{l || " "}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {file.truncated && <div className="px-4 py-2 text-xs text-muted-fg">Only the first megabyte of {file.size.toLocaleString()} bytes is shown.</div>}
+    </div>
+  );
+}

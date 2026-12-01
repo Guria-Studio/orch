@@ -29,16 +29,16 @@ export function Landing({ setup, notice, onSetup, onAdd, onNew, onChanged }: { s
                 <MessageSquarePlus className="size-3.5" /> New conversation
               </button>
               <button type="button" className={button} onClick={onAdd}>
-                <FolderPlus className="size-3.5" /> Add project
+                <FolderPlus className="size-3.5" /> Add folder
               </button>
               <button type="button" className={button} onClick={onSetup}>
-                <FolderCog className="size-3.5" /> Manage projects
+                <FolderCog className="size-3.5" /> Manage folders
               </button>
             </div>
             <dl className="mt-6 w-full max-w-xs space-y-2">
               {[
                 ["New conversation", ["⌘", "N"]],
-                ["Add project", ["⌘", "O"]],
+                ["Add folder", ["⌘", "O"]],
                 ["Search tasks", ["⌘", "K"]],
                 ["Previous task", ["⌘", "⇧", "↑"]],
                 ["Next task", ["⌘", "⇧", "↓"]],
@@ -103,7 +103,7 @@ function ProjectsSetup({ notice, onChanged }: { notice: string; onChanged: () =>
 
   return (
     <div className="mt-2 flex w-[28rem] flex-col gap-3">
-      <p className="text-center text-sm text-muted-fg">The folders with your orch projects</p>
+      <p className="text-center text-sm text-muted-fg">Any folder: a code repository, or an orch project (its tasks show too)</p>
       {paths.length > 0 && (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {paths.map((path) => (

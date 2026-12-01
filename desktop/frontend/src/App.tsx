@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PanelLeft, PanelRight, X } from "lucide-react";
 import { ChatService } from "../bindings/github.com/Guria-Studio/orch/desktop";
-import { useProjects } from "./api";
+import { toWorkspaces, useProjects } from "./api";
 import { useConversations } from "./chat";
 import { useResize } from "./useResize";
 import { IconButton } from "./shell/bits";
@@ -10,6 +10,7 @@ import { RightSidebar } from "./shell/RightSidebar";
 import { Sidebar, visibleTasks, type Selection, type View } from "./shell/Sidebar";
 import { StatusBar } from "./shell/StatusBar";
 import { NewThread, Thread } from "./shell/Thread";
+import { FileView } from "./shell/Files";
 
 // The window, after Orca's layout: sidebar (projects → conversations and
 // tasks), the work in the middle (a conversation, after T3 Code, or a task),
@@ -18,7 +19,9 @@ export default function App() {
   const { projects, unavailable, refresh } = useProjects();
   const { conversations, dispatch } = useConversations();
   const [chatId, setChatId] = useState("");
-  const [draftProject, setDraftProject] = useState("");
+  const [draftProject, setDraftProject] = useState(""); // a workspace root
+  const [pickedRoot, setPickedRoot] = useState("");
+  const [openFile, setOpenFile] = useState<{ root: string; path: string } | null>(null);
   const left = useResize("orch.sidebar", "left");
   const right = useResize("orch.panel", "right");
   const [leftOpen, setLeftOpen] = useState(true);
@@ -31,6 +34,7 @@ export default function App() {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const list = projects ?? [];
+  const workspaces = useMemo(() => toWorkspaces(list, unavailable), [list, unavailable]);
   const running = list.reduce((n, p) => n + (p.in_progress || 0), 0);
   const project = list.find((p) => p.project_id === selected?.project) ?? null;
   const task = project?.tasks.find((t) => t.id === selected?.task) ?? null;
@@ -57,11 +61,20 @@ export default function App() {
     setSetup(false);
   };
 
-  // Conversations. A new one starts in the selected project, or the first.
+  // Conversations, keyed by workspace root. A new one starts in the given
+  // folder, else the active one, else the first.
   const conversation = conversations[chatId] ?? null;
-  const newConversation = (projectId?: string) => {
-    const id = projectId || selected?.project || list.find((p) => p.available)?.project_id || "";
-    setDraftProject(id);
+  // The folder the Files tab shows: the one in use, else the one clicked.
+  const activeRoot =
+    (view === "chat" && conversation?.projectId) ||
+    (view === "task" && project?.root) ||
+    (view === "new" && draftProject) ||
+    (view === "file" && openFile?.root) ||
+    pickedRoot ||
+    workspaces[0]?.root ||
+    "";
+  const newConversation = (root?: string) => {
+    setDraftProject(root || activeRoot || workspaces[0]?.root || "");
     setView("new");
     setSetup(false);
   };
@@ -80,15 +93,15 @@ export default function App() {
     }
   };
   const start = async (agent: string, text: string) => {
-    const p = list.find((x) => x.project_id === draftProject);
-    if (!p) throw new Error("choose a project");
-    const opened = await ChatService.Open(p.root, agent);
+    const w = workspaces.find((x) => x.root === draftProject);
+    if (!w) throw new Error("choose a folder");
+    const opened = await ChatService.Open(w.root, agent);
     dispatch({
       type: "add",
       conversation: {
         id: opened.id,
-        projectId: p.project_id,
-        root: p.root,
+        projectId: w.root,
+        root: w.root,
         agent: opened.agent ? `${opened.agent} ${opened.version}`.trim() : agent,
         version: opened.version,
         options: opened.options ?? [],
@@ -128,7 +141,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const noProjects = projects !== null && list.length === 0;
+  const noProjects = projects !== null && workspaces.length === 0;
   let main;
   if (setup || noProjects || view === "home" || (view === "task" && !task)) {
     main = (
@@ -145,7 +158,9 @@ export default function App() {
       />
     );
   } else if (view === "new") {
-    main = <NewThread projects={list} projectId={draftProject} onProject={setDraftProject} onStart={start} />;
+    main = <NewThread workspaces={workspaces} root={draftProject} onRoot={setDraftProject} onStart={start} />;
+  } else if (view === "file" && openFile) {
+    main = <FileView root={openFile.root} path={openFile.path} />;
   } else if (view === "chat" && conversation) {
     main = (
       <Thread
@@ -167,8 +182,8 @@ export default function App() {
           <Sidebar
             width={left.width}
             onResize={left.onPointerDown}
-            projects={list}
-            unavailable={unavailable}
+            workspaces={workspaces}
+            activeRoot={activeRoot}
             running={running}
             conversations={Object.values(conversations)}
             chatId={chatId}
@@ -183,6 +198,7 @@ export default function App() {
             }}
             onSelect={select}
             onConversation={openConversation}
+            onWorkspace={setPickedRoot}
             onNewConversation={newConversation}
             onToggle={() => setLeftOpen(false)}
             onAdd={() => void add()}
@@ -203,8 +219,10 @@ export default function App() {
               {view === "task" && task
                 ? `${project?.project_name || project?.project_id} › ${task.id}`
                 : view === "chat" && conversation
-                  ? `${list.find((x) => x.project_id === conversation.projectId)?.project_name || conversation.projectId} › ${conversation.title || "New conversation"}`
-                  : view === "new"
+                  ? `${workspaces.find((w) => w.root === conversation.projectId)?.name || conversation.projectId} › ${conversation.title || "New conversation"}`
+                  : view === "file" && openFile
+                    ? `${workspaces.find((w) => w.root === openFile.root)?.name ?? ""} › ${openFile.path}`
+                    : view === "new"
                     ? "New conversation"
                     : ""}
             </span>
@@ -224,7 +242,22 @@ export default function App() {
           </div>
           <div className="min-h-0 flex-1">{main}</div>
         </main>
-        {rightOpen && <RightSidebar width={right.width} onResize={right.onPointerDown} task={task} onToggle={() => setRightOpen(false)} />}
+        {rightOpen && (
+          <RightSidebar
+            width={right.width}
+            onResize={right.onPointerDown}
+            task={task}
+            root={activeRoot}
+            rootName={workspaces.find((w) => w.root === activeRoot)?.name ?? ""}
+            openFile={view === "file" && openFile?.root === activeRoot ? openFile.path : ""}
+            onOpenFile={(path) => {
+              setOpenFile({ root: activeRoot, path });
+              setView("file");
+              setSetup(false);
+            }}
+            onToggle={() => setRightOpen(false)}
+          />
+        )}
       </div>
       <StatusBar projects={list} />
     </div>

@@ -17,6 +17,29 @@ export interface ChatEvent {
 }
 
 /**
+ * Entry is one file or folder in a listing.
+ */
+export interface Entry {
+    "name": string;
+
+    /**
+     * relative to the folder, slash-separated
+     */
+    "path": string;
+    "dir": boolean;
+}
+
+/**
+ * FileContent is a file as the window shows it.
+ */
+export interface FileContent {
+    "text": string;
+    "binary": boolean;
+    "truncated": boolean;
+    "size": number;
+}
+
+/**
  * Opened describes a new conversation.
  */
 export interface Opened {

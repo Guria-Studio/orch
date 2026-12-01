@@ -44,6 +44,18 @@ async function getJSON<T>(url: string): Promise<T | null> {
 // A folder that matched but is not an orch project (or would not open).
 export type Unavailable = { root: string; reason: string };
 
+// A workspace is any folder the person added; `project` is its orch side
+// (tasks, dashboard) when the folder is an orch project.
+export type Workspace = { root: string; name: string; project: ProjectTasks | null; reason?: string };
+
+export function toWorkspaces(projects: ProjectTasks[], unavailable: Unavailable[]): Workspace[] {
+  const base = (root: string) => root.split("/").filter(Boolean).pop() ?? root;
+  return [
+    ...projects.map((p) => ({ root: p.root, name: p.project_name || p.project_id || base(p.root), project: p.available ? p : null, reason: p.available ? undefined : p.reason })),
+    ...unavailable.map((u) => ({ root: u.root, name: base(u.root), project: null, reason: u.reason })),
+  ].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 type Loaded = { projects: ProjectTasks[]; unavailable: Unavailable[] };
 
 async function loadAll(): Promise<Loaded> {

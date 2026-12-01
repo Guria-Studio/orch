@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowUp, Brain, Check, ChevronRight, Circle, LoaderCircle, Square, X } from "lucide-react";
 import { ChatService } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { ProjectTasks } from "../api";
+import type { Workspace } from "../api";
 import type { Conversation, Item, ToolBody } from "../chat";
 import { hunks, lineDiff } from "../diff";
 
@@ -256,8 +256,8 @@ export function Composer({
 
 // A conversation not started yet: pick the project and the agent, write the
 // first message; sending starts the agent and sends it.
-export function NewThread({ projects, projectId, onProject, onStart }: { projects: ProjectTasks[]; projectId: string; onProject: (id: string) => void; onStart: (agent: string, text: string) => Promise<void> }) {
-  const project = projects.find((p) => p.project_id === projectId);
+export function NewThread({ workspaces, root, onRoot, onStart }: { workspaces: Workspace[]; root: string; onRoot: (root: string) => void; onStart: (agent: string, text: string) => Promise<void> }) {
+  const project = workspaces.find((w) => w.root === root);
   const [agents, setAgents] = useState<string[]>([]);
   const [agent, setAgent] = useState(() => localStorageGet("orch.agent") || "claude-acp");
   const [busy, setBusy] = useState(false);
@@ -268,10 +268,10 @@ export function NewThread({ projects, projectId, onProject, onStart }: { project
 
   const header = (
     <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-2xs text-muted-fg">
-      <select aria-label="Project" value={projectId} onChange={(e) => onProject(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none">
-        {projects.filter((p) => p.available).map((p) => (
-          <option key={p.project_id} value={p.project_id}>
-            {p.project_name || p.project_id}
+      <select aria-label="Folder" value={root} onChange={(e) => onRoot(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none">
+        {workspaces.map((w) => (
+          <option key={w.root} value={w.root}>
+            {w.name}
           </option>
         ))}
       </select>
