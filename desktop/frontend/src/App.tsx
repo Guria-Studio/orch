@@ -11,6 +11,7 @@ import { Sidebar, visibleTasks, type Selection, type View } from "./shell/Sideba
 import { StatusBar } from "./shell/StatusBar";
 import { NewThread, Thread } from "./shell/Thread";
 import { FileView } from "./shell/Files";
+import { InitOrch } from "./shell/InitOrch";
 
 // The window, after Orca's layout: sidebar (projects → conversations and
 // tasks), the work in the middle (a conversation, after T3 Code, or a task),
@@ -70,6 +71,7 @@ export default function App() {
     (view === "task" && project?.root) ||
     (view === "new" && draftProject) ||
     (view === "file" && openFile?.root) ||
+    (view === "init" && pickedRoot) ||
     pickedRoot ||
     workspaces[0]?.root ||
     "";
@@ -159,6 +161,14 @@ export default function App() {
     );
   } else if (view === "new") {
     main = <NewThread workspaces={workspaces} root={draftProject} onRoot={setDraftProject} onStart={start} />;
+  } else if (view === "init" && workspaces.some((w) => w.root === pickedRoot)) {
+    main = (
+      <InitOrch
+        workspace={workspaces.find((w) => w.root === pickedRoot)!}
+        onDone={() => void refresh()}
+        onCancel={() => setView("home")}
+      />
+    );
   } else if (view === "file" && openFile) {
     main = <FileView root={openFile.root} path={openFile.path} onOpenFile={(path) => setOpenFile({ root: openFile.root, path })} />;
   } else if (view === "chat" && conversation) {
@@ -203,6 +213,11 @@ export default function App() {
             onSelect={select}
             onConversation={openConversation}
             onWorkspace={setPickedRoot}
+            onInitOrch={(root) => {
+              setPickedRoot(root);
+              setView("init");
+              setSetup(false);
+            }}
             onNewConversation={newConversation}
             onToggle={() => setLeftOpen(false)}
             onAdd={() => void add()}

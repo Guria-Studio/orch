@@ -125,11 +125,18 @@ func clean(rel string) string {
 
 // folders is every folder the portfolio matched, orch project or not.
 func (p *Projects) folders() []string {
+	projects, others := p.portfolioRoots()
+	return append(projects, others...)
+}
+
+// portfolioRoots is the folders the portfolio matched: the orch projects,
+// and the others (not a project, or one that would not open).
+func (p *Projects) portfolioRoots() (projects, others []string) {
 	p.mu.RLock()
 	h := p.handler
 	p.mu.RUnlock()
 	if h == nil {
-		return nil
+		return nil, nil
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/portfolio", nil)
 	req.Host = "localhost"
@@ -140,16 +147,15 @@ func (p *Projects) folders() []string {
 		Unavailable []struct{ Root string } `json:"unavailable"`
 	}
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
-		return nil
+		return nil, nil
 	}
-	var out []string
 	for _, r := range body.Projects {
-		out = append(out, r.Root)
+		projects = append(projects, r.Root)
 	}
 	for _, r := range body.Unavailable {
-		out = append(out, r.Root)
+		others = append(others, r.Root)
 	}
-	return out
+	return projects, others
 }
 
 var _ = errors.New // ponytail: keeps errors imported for callers' wrapping

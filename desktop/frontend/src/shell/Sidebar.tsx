@@ -1,10 +1,10 @@
 import { useState, type RefObject } from "react";
-import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, Plus, Search, Settings } from "lucide-react";
-import { ago, type ProjectTasks, type Task, type Workspace } from "../api";
+import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, Plus, Search, Settings, Sparkles } from "lucide-react";
+import { ago, canInitOrch, type ProjectTasks, type Task, type Workspace } from "../api";
 import type { Conversation } from "../chat";
 import { IconButton, ResizeHandle, StatusDot } from "./bits";
 
-export type View = "home" | "tasks" | "agents" | "task" | "chat" | "new" | "file";
+export type View = "home" | "tasks" | "agents" | "task" | "chat" | "new" | "file" | "init";
 export type Selection = { project: string; task: string } | null;
 
 type Props = {
@@ -24,6 +24,7 @@ type Props = {
   onSelect: (s: Selection) => void;
   onConversation: (id: string) => void;
   onWorkspace: (root: string) => void;
+  onInitOrch: (root: string) => void;
   onNewConversation: (projectId: string) => void;
   onToggle: () => void;
   onAdd: () => void;
@@ -113,14 +114,23 @@ export function Sidebar(props: Props) {
                 <div className={`group flex h-7 items-center rounded-md pr-0.5 ${active ? "bg-white/5" : "hover:bg-white/5"}`}>
                   <button
                     type="button"
+                    aria-label={open ? `Fold ${w.name}` : `Unfold ${w.name}`}
+                    onClick={() => setClosed(toggleIn(closed, w.root))}
+                    className="flex h-full items-center pl-2 text-muted-fg hover:text-fg"
+                  >
+                    {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
+                  </button>
+                  <button
+                    type="button"
                     title={w.reason && !w.reason.startsWith("no tasks.json") ? `${w.root}\n${w.reason}` : w.root}
                     onClick={() => {
+                      // Picks the folder (its files show on the right) and
+                      // unfolds it; only the chevron folds.
                       props.onWorkspace(w.root);
-                      setClosed(toggleIn(closed, w.root));
+                      if (!open) setClosed(toggleIn(closed, w.root));
                     }}
-                    className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] font-semibold"
+                    className="flex h-full min-w-0 flex-1 items-center gap-2 pr-2 pl-1.5 text-left text-[13px] font-semibold"
                   >
-                    {open ? <ChevronDown className="size-3 shrink-0 text-muted-fg" /> : <ChevronRight className="size-3 shrink-0 text-muted-fg" />}
                     <Folder className={`size-4 shrink-0 ${p ? "text-accent-soft" : "text-muted-fg"}`} strokeWidth={1.75} />
                     <span className="truncate">{w.name}</span>
                     {p && p.blocked > 0 && <span className="ml-auto text-3xs tabular-nums text-red-400">{p.blocked} blocked</span>}
@@ -164,6 +174,15 @@ export function Sidebar(props: Props) {
                     className="flex h-6 w-full items-center gap-1 rounded-sm pl-7 text-2xs text-muted-fg/70 hover:text-fg"
                   >
                     <ChevronRight className="size-3" /> {doneHidden} done hidden
+                  </button>
+                )}
+                {open && canInitOrch(w) && (
+                  <button
+                    type="button"
+                    onClick={() => props.onInitOrch(w.root)}
+                    className="flex h-6 w-full items-center gap-1.5 rounded-sm pl-7 text-2xs text-accent-soft/80 hover:text-accent-soft"
+                  >
+                    <Sparkles className="size-3" /> Set up orch here
                   </button>
                 )}
                 {open && !p && props.conversations.every((c) => c.projectId !== w.root) && (

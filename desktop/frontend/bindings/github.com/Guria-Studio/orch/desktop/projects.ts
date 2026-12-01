@@ -33,6 +33,18 @@ export function ChooseFolder(): $CancellablePromise<string> {
 }
 
 /**
+ * InitOrch is bound: it makes root, a folder the person added that is not an
+ * orch project yet, one with `orch init` (which writes tasks.json,
+ * .orchestrator/, AGENTS.md, .mcp.json, scripts/task-*.sh, specs/ and a CI
+ * workflow there, and allows orch's tools in .claude/settings.json; the
+ * window lists them before asking), then serves it as a project. It returns
+ * what orch printed.
+ */
+export function InitOrch(root: string): $CancellablePromise<string> {
+    return $Call.ByID(2270679830, root);
+}
+
+/**
  * Remove is bound: it stops serving path's projects and saves the list. The
  * rest are served even if one of them no longer opens: its error shows in
  * Status, and it can be removed in turn.

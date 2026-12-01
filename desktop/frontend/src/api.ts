@@ -48,6 +48,9 @@ export type Unavailable = { root: string; reason: string };
 // (tasks, dashboard) when the folder is an orch project.
 export type Workspace = { root: string; name: string; project: ProjectTasks | null; reason?: string };
 
+// A plain folder orch can be set up in (not a project that failed to open).
+export const canInitOrch = (w: Workspace) => !w.project && (w.reason ?? "").startsWith("no tasks.json");
+
 export function toWorkspaces(projects: ProjectTasks[], unavailable: Unavailable[]): Workspace[] {
   const base = (root: string) => root.split("/").filter(Boolean).pop() ?? root;
   return [

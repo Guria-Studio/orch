@@ -1,0 +1,62 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A folder that is not an orch project can be made one from the window: the
+// app runs `orch init` there and serves it as a project from then on.
+func TestInitOrch(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(os.Getenv("HOME"), ".config"))
+	fixture, err := filepath.Abs("testdata/project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A fake orch: `init <dir> --project-name <name>` lays the fixture project
+	// down in <dir> and records its arguments.
+	bin := t.TempDir()
+	args := filepath.Join(bin, "args")
+	fake := filepath.Join(bin, "orch")
+	script := "#!/bin/sh\necho \"$@\" > " + args + "\ncp -R " + fixture + "/. \"$2\"\necho 'orch project initialized'\n"
+	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil { // #nosec G306 -- a test binary that must run
+		t.Fatal(err)
+	}
+	defer func(c string) { orchCommand = c }(orchCommand)
+	orchCommand = fake
+
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "landing")
+	if err := os.MkdirAll(plain, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	p := newProjects(Settings{})
+	defer func() { _ = p.ServiceShutdown() }()
+	if err := p.Add(plain); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := p.InitOrch(filepath.Join(dir, "other")); err == nil || !strings.Contains(err.Error(), "not one of") {
+		t.Errorf("InitOrch of a folder nobody added: %v", err)
+	}
+
+	out, err := p.InitOrch(plain)
+	if err != nil || !strings.Contains(out, "initialized") {
+		t.Fatalf("InitOrch = %q, %v", out, err)
+	}
+	if b, _ := os.ReadFile(args); strings.TrimSpace(string(b)) != "init "+plain+" --project-name landing" { // #nosec G304 -- the test's own file
+		t.Errorf("orch ran with %q", b)
+	}
+	rows, err := readPortfolio(p)
+	if err != nil || !slices.ContainsFunc(rows, func(r portfolioRow) bool { return r.ID == "landing" }) {
+		t.Errorf("after init the portfolio = %+v, %v; want landing served as a project", rows, err)
+	}
+
+	if _, err := p.InitOrch(plain); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("InitOrch twice: %v", err)
+	}
+}
