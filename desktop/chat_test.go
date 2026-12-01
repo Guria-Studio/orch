@@ -1,0 +1,285 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"image/png"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestMain lets the test binary play an ACP agent (DESKTOP_FAKE_AGENT set):
+// a model option a/b, and each prompt streams "echo: <text>", asks to edit a
+// file and ends the turn by the answer.
+func TestMain(m *testing.M) {
+	if os.Getenv("DESKTOP_FAKE_AGENT") != "" {
+		fakeAgent()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+func fakeAgent() {
+	in := bufio.NewScanner(os.Stdin)
+	out := json.NewEncoder(os.Stdout)
+	send := func(m map[string]any) { m["jsonrpc"] = "2.0"; _ = out.Encode(m) }
+	for in.Scan() {
+		var m struct {
+			ID     *json.RawMessage `json:"id"`
+			Method string           `json:"method"`
+			Params struct {
+				Prompt []struct {
+					Text string `json:"text"`
+				} `json:"prompt"`
+			} `json:"params"`
+		}
+		if json.Unmarshal(in.Bytes(), &m) != nil {
+			continue
+		}
+		reply := func(result any) { send(map[string]any{"id": m.ID, "result": result}) }
+		switch m.Method {
+		case "initialize":
+			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}})
+		case "session/new":
+			reply(map[string]any{"sessionId": "s1", "configOptions": []any{
+				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
+					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
+			}})
+		case "session/set_config_option":
+			reply(map[string]any{"configOptions": []any{}})
+		case "session/prompt":
+			send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
+				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + m.Params.Prompt[0].Text}}}})
+			send(map[string]any{"id": 900, "method": "session/request_permission", "params": map[string]any{
+				"sessionId": "s1", "toolCall": map[string]string{"toolCallId": "t1", "title": "Edit note.txt"},
+				"options": []any{
+					map[string]string{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+					map[string]string{"optionId": "no", "name": "Reject", "kind": "reject_once"},
+				}}})
+			stop := ""
+			for stop == "" && in.Scan() {
+				var r struct {
+					ID     int `json:"id"`
+					Result struct {
+						Outcome struct {
+							Outcome  string `json:"outcome"`
+							OptionID string `json:"optionId"`
+						} `json:"outcome"`
+					} `json:"result"`
+				}
+				if json.Unmarshal(in.Bytes(), &r) != nil || r.ID != 900 {
+					continue
+				}
+				switch {
+				case r.Result.Outcome.Outcome == "cancelled":
+					stop = "cancelled"
+				case r.Result.Outcome.OptionID == "yes":
+					stop = "end_turn"
+				default:
+					stop = "refusal"
+				}
+			}
+			if stop == "" {
+				return
+			}
+			reply(map[string]any{"stopReason": stop})
+		}
+	}
+}
+
+// copyProject copies the shipped test project (testdata/project) to dst.
+func copyProject(t *testing.T, dst string) {
+	t.Helper()
+	err := fs.WalkDir(os.DirFS("testdata/project"), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, path)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o750)
+		}
+		b, err := os.ReadFile(filepath.Join("testdata/project", path)) // #nosec G304 -- the package's own fixture
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, b, 0o600) // #nosec G703 -- paths from the package's own fixture, under a temp dir
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeOnPath puts the test binary on PATH as desktop-fake-agent, the
+// command the fixture's acp.agents.fake names, and makes it play the agent.
+func fakeOnPath(t *testing.T) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(exe, filepath.Join(bin, "desktop-fake-agent")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DESKTOP_FAKE_AGENT", "1")
+}
+
+type events chan ChatEvent
+
+func (ev events) next(t *testing.T, kind string) ChatEvent {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case e := <-ev:
+			if e.Event.Kind == kind {
+				return e
+			}
+		case <-deadline:
+			t.Fatalf("no %s event", kind)
+		}
+	}
+}
+
+// The window's conversation: open an agent from the project's acp.agents
+// with a model, a turn with a permission card, a second conversation kept
+// apart from the first, cancel, and close; an unknown conversation is an
+// error that says what to do.
+func TestChatService(t *testing.T) {
+	fakeOnPath(t)
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	c := newChatService()
+	ev := make(events, 64)
+	c.emit = func(name string, data any) {
+		if name == "chat" {
+			ev <- data.(ChatEvent)
+		}
+	}
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+
+	if _, err := c.Open(root, "fake/z"); err == nil || !strings.Contains(err.Error(), "offers a, b") {
+		t.Errorf("Open with a model the agent lacks: %v", err)
+	}
+	if _, err := c.Open(root, "no-such-agent"); err == nil || !strings.Contains(err.Error(), "acp.agents") {
+		t.Errorf("Open with an unknown agent: %v", err)
+	}
+	o, err := c.Open(root, "fake/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Agent != "fake" || len(o.Options) != 1 {
+		t.Errorf("opened = %+v", o)
+	}
+
+	if err := c.Send(o.ID, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if u := ev.next(t, "update"); u.Session != o.ID || !strings.Contains(string(u.Event.Update), "echo: hi") {
+		t.Errorf("update = %+v", u)
+	}
+	p := ev.next(t, "permission")
+	if err := c.Answer(o.ID, p.Event.Permission.ID, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	if e := ev.next(t, "turn_end"); e.Event.StopReason != "end_turn" {
+		t.Errorf("turn end = %+v", e.Event)
+	}
+	if err := c.SetOption(o.ID, "model", "a"); err != nil {
+		t.Errorf("SetOption: %v", err)
+	}
+
+	o2, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o2.ID == o.ID {
+		t.Fatalf("two conversations share the id %q", o.ID)
+	}
+	if err := c.Send(o2.ID, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if p := ev.next(t, "permission"); p.Session != o2.ID {
+		t.Errorf("permission came from %q, want %q", p.Session, o2.ID)
+	}
+	if err := c.Cancel(o2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if e := ev.next(t, "turn_end"); e.Session != o2.ID || e.Event.StopReason != "cancelled" {
+		t.Errorf("cancelled turn = %+v", e)
+	}
+
+	if err := c.Close(o.ID); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+	for name, call := range map[string]func() error{
+		"Send":      func() error { return c.Send(o.ID, "x") },
+		"Answer":    func() error { return c.Answer(o.ID, "1", "yes") },
+		"SetOption": func() error { return c.SetOption(o.ID, "model", "a") },
+		"Cancel":    func() error { return c.Cancel(o.ID) },
+	} {
+		if err := call(); err == nil || !strings.Contains(err.Error(), "open one first") {
+			t.Errorf("%s on a closed conversation: %v", name, err)
+		}
+	}
+	if err := c.Close(o.ID); err != nil {
+		t.Errorf("Close twice: %v", err)
+	}
+}
+
+func TestExpandHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for in, want := range map[string]string{
+		"~":           home,
+		"~/code/*":    filepath.Join(home, "code/*"),
+		"/abs/*":      "/abs/*",
+		"rel/~/x":     "rel/~/x",
+		"~other/code": "~other/code",
+	} {
+		if got := expandHome(in); got != want {
+			t.Errorf("expandHome(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// useLoginShellPath puts the login shell's PATH first; a shell that fails
+// leaves PATH as it was.
+func TestUseLoginShellPath(t *testing.T) {
+	dir := t.TempDir()
+	shell := filepath.Join(dir, "fake-shell")
+	script := "#!/bin/sh\nprintf 'Welcome!\\n" + pathMarker + "/login/bin:/usr/bin'\n"
+	if err := os.WriteFile(shell, []byte(script), 0o700); err != nil { // #nosec G306 -- a test shell that must run
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	useLoginShellPath()
+	if got := os.Getenv("PATH"); got != "/login/bin:/usr/bin:/bin" {
+		t.Errorf("PATH = %q, want the login shell's first", got)
+	}
+
+	t.Setenv("SHELL", filepath.Join(dir, "missing-shell"))
+	t.Setenv("PATH", "/usr/bin:/bin")
+	useLoginShellPath()
+	if got := os.Getenv("PATH"); got != "/usr/bin:/bin" {
+		t.Errorf("PATH after a failing shell = %q, want it unchanged", got)
+	}
+}
+
+func TestTrayIcon(t *testing.T) {
+	b, err := trayIcon()
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(b))
+	if err != nil || img.Bounds().Dx() != 36 {
+		t.Errorf("tray icon: %v, %v", img, err)
+	}
+}

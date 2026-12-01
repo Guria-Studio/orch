@@ -115,8 +115,8 @@ func watch(h http.Handler, notifier *notifications.NotificationService, setLabel
 	}
 }
 
-// trayIcon is a template icon (macOS tints it): a filled circle.
-func trayIcon() []byte {
+// trayIcon is a template icon (macOS tints it): a ring.
+func trayIcon() ([]byte, error) {
 	const size = 36
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	c := float64(size-1) / 2
@@ -129,8 +129,10 @@ func trayIcon() []byte {
 		}
 	}
 	var buf bytes.Buffer
-	_ = png.Encode(&buf, img)
-	return buf.Bytes()
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, fmt.Errorf("drawing the tray icon: %w", err)
+	}
+	return buf.Bytes(), nil
 }
 
 // useLoginShellPath gives the app the PATH a terminal has. An app opened

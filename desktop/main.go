@@ -63,7 +63,11 @@ func main() {
 	})
 
 	tray := app.SystemTray.New()
-	tray.SetTemplateIcon(trayIcon())
+	if icon, err := trayIcon(); err == nil {
+		tray.SetTemplateIcon(icon)
+	} else {
+		log.Printf("orch-desktop: %v; the tray shows the label only", err)
+	}
 	menu := app.NewMenu()
 	menu.Add("Open orch").OnClick(func(*application.Context) {
 		window.Show()

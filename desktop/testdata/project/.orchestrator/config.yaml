@@ -1,0 +1,5 @@
+# The desktop tests' project: parity-project's tasks.json, and one ACP agent,
+# `fake`, which the tests put on PATH (the test binary playing an agent).
+acp:
+  agents:
+    fake: [desktop-fake-agent]

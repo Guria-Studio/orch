@@ -109,14 +109,7 @@ func TestProjects(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(os.Getenv("HOME"), ".config"))
 	dir := t.TempDir()
-	root := filepath.Join(dir, "alpha")
-	if err := os.MkdirAll(filepath.Join(root, ".orchestrator"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	tasks := `{"meta":{"project":"Alpha"},"tasks":[{"id":"T-1","phase":0,"title":"One","model":"claude/sonnet","status":"todo","dependencies":[],"estimateHours":1.0}]}`
-	if err := os.WriteFile(filepath.Join(root, "tasks.json"), []byte(tasks), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	copyProject(t, filepath.Join(dir, "alpha"))
 
 	p := newProjects(Settings{})
 	defer func() { _ = p.ServiceShutdown() }()
@@ -127,7 +120,7 @@ func TestProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := readPortfolio(p)
-	if err != nil || len(rows) != 1 || rows[0].Name != "Alpha" {
+	if err != nil || len(rows) != 1 || rows[0].Name != "parity-project" {
 		t.Errorf("portfolio = %+v, %v", rows, err)
 	}
 	if s, err := loadSettings(settingsPath()); err != nil || s.Projects != filepath.Join(dir, "*") {
@@ -138,17 +131,12 @@ func TestProjects(t *testing.T) {
 // A conversation's agents: the project's own acp.agents first, then the
 // registry; a config that does not load is an error, never the registry.
 func TestAgents(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, ".orchestrator"), 0o750); err != nil {
-		t.Fatal(err)
-	}
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
 	cfg := filepath.Join(root, ".orchestrator", "config.yaml")
-	if err := os.WriteFile(cfg, []byte("acp:\n  agents:\n    mine: [my-agent, acp]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	ids, err := newChatService().Agents(root)
-	if err != nil || len(ids) < 2 || ids[0] != "mine" || !slices.Contains(ids, "codex-acp") {
-		t.Errorf("agents = %v, %v; want mine first, then the registry", ids, err)
+	if err != nil || len(ids) < 2 || ids[0] != "fake" || !slices.Contains(ids, "codex-acp") {
+		t.Errorf("agents = %v, %v; want fake first, then the registry", ids, err)
 	}
 	if err := os.WriteFile(cfg, []byte("acp: [not a map\n"), 0o600); err != nil {
 		t.Fatal(err)
