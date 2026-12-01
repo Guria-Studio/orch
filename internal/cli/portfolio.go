@@ -17,6 +17,8 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/dashboard"
+	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/vcs"
 )
 
 // openPortfolio resolves a glob into opened projects, plus the directories it
@@ -31,7 +33,10 @@ import (
 //
 // Returns a close func for the backends that did open, so a caller that fails
 // afterwards does not leak file handles.
-func openPortfolio(ctx context.Context, patterns []string, static http.Handler, warn warnFunc) (
+// operator gives each project the writes `orch dashboard` has (notes, stop,
+// answer, accept; task edits): the desktop app is the operator at their own
+// machine. The command serves the portfolio without them, as before.
+func openPortfolio(ctx context.Context, patterns []string, static http.Handler, warn warnFunc, operator bool) (
 	[]dashboard.PortfolioProject, []dashboard.UnavailableProject, func(), error,
 ) {
 	if warn == nil {
@@ -88,7 +93,7 @@ func openPortfolio(ctx context.Context, patterns []string, static http.Handler, 
 			continue
 		}
 
-		proj, closer, reason := openPortfolioProject(ctx, root, static, warn)
+		proj, closer, reason := openPortfolioProject(ctx, root, static, warn, operator)
 		if reason != "" {
 			unavailable = append(unavailable, dashboard.UnavailableProject{Root: root, Reason: reason})
 			continue
@@ -127,7 +132,7 @@ func openPortfolio(ctx context.Context, patterns []string, static http.Handler, 
 // profile and its own token. That is what makes `/p/<id>/…` apply that
 // project's access model rather than the portfolio's: a project configured as
 // `stakeholder` still demands its own token, resolved against its own row.
-func openPortfolioProject(ctx context.Context, root string, static http.Handler, warn warnFunc) (
+func openPortfolioProject(ctx context.Context, root string, static http.Handler, warn warnFunc, operator bool) (
 	dashboard.PortfolioProject, func() error, string,
 ) {
 	// An explicit root, always: ResolvePaths selects the state layout from
@@ -173,12 +178,19 @@ func openPortfolioProject(ctx context.Context, root string, static http.Handler,
 		return dashboard.PortfolioProject{}, nil, err.Error()
 	}
 
-	server, err := dashboard.New(dashCfg, dashboard.Options{
+	opts := dashboard.Options{
 		Paths:    paths,
 		Static:   static,
 		State:    backend,
 		Releases: dashboardReleases(),
-	})
+	}
+	if operator {
+		// The same Steer and Editor `orch dashboard` gives its project.
+		opts.Steer = &project.Steer{Backend: backend, StateDir: paths.StateDir(), VCS: vcs.Config{Provider: cfg.VCS.Provider, Host: cfg.VCS.Host},
+			Root: paths.Root, BaseBranch: cfg.Dispatch.BaseBranch, TasksJSON: paths.TasksJSON()}
+		opts.Editor = &project.TaskEditor{TasksJSON: paths.TasksJSON(), StateDir: paths.StateDir(), Routes: routerKeys(paths), Backend: backend, Source: "dashboard"}
+	}
+	server, err := dashboard.New(dashCfg, opts)
 	if err != nil {
 		closeNow(closeDB, warn, root)
 		return dashboard.PortfolioProject{}, nil, err.Error()
@@ -250,7 +262,7 @@ func PortfolioHandler(ctx context.Context, patterns []string, warn func(format s
 		return nil, nil, fmt.Errorf("reading the embedded SPA: %w", err)
 	}
 	static := dashboard.SPAHandler(spa)
-	projects, unavailable, closeAll, err := openPortfolio(ctx, patterns, static, warn)
+	projects, unavailable, closeAll, err := openPortfolio(ctx, patterns, static, warn, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -330,7 +342,7 @@ func runPortfolio(cmd *cobra.Command, pattern string, flags portfolioFlags) erro
 	warn := func(format string, args ...any) {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "[warn] "+format+"\n", args...)
 	}
-	projects, unavailable, closeAll, err := openPortfolio(ctx, []string{pattern}, static, warn)
+	projects, unavailable, closeAll, err := openPortfolio(ctx, []string{pattern}, static, warn, false)
 	if err != nil {
 		return err
 	}

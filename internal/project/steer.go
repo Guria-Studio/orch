@@ -74,9 +74,26 @@ func (s Steer) Note(ctx context.Context, taskID, body string) error {
 	if body == "" {
 		return errors.New("the note is empty")
 	}
-	return s.Backend.AddNote(ctx, taskID, state.Note{
-		Author: OperatorAuthor, Body: body, Kind: state.NoteKindOperator,
-	})
+	note := state.Note{Author: OperatorAuthor, Body: body, Kind: state.NoteKindOperator}
+	err := s.Backend.AddNote(ctx, taskID, note)
+	if errors.Is(err, state.ErrTaskNotFound) && s.TasksJSON != "" {
+		// A task that has never run has no runtime row yet: seed the
+		// database from tasks.json (idempotent, as `orch run` does at
+		// start, and as orch_set_status does for the same miss) and retry.
+		// A task tasks.json does not have either stays not found.
+		tf, loadErr := Definitions(s.TasksJSON)
+		if loadErr != nil {
+			return fmt.Errorf("read %s while looking up %q: %w", s.TasksJSON, taskID, loadErr)
+		}
+		if !slices.ContainsFunc(tf.Tasks, func(t model.Task) bool { return t.ID == taskID }) {
+			return err
+		}
+		if bootErr := s.Backend.Bootstrap(ctx, tf.Tasks); bootErr != nil {
+			return fmt.Errorf("seed the project from %s: %w", s.TasksJSON, bootErr)
+		}
+		err = s.Backend.AddNote(ctx, taskID, note)
+	}
+	return err
 }
 
 // StopResult is what Stop did.

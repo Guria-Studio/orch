@@ -52,7 +52,7 @@ func TestOpenPortfolioSkipsWhatIsNotAProject(t *testing.T) {
 	}
 
 	projects, unavailable, closeAll, err := openPortfolio(
-		context.Background(), []string{filepath.Join(dir, "*")}, http.NotFoundHandler(), nil)
+		context.Background(), []string{filepath.Join(dir, "*")}, http.NotFoundHandler(), nil, false)
 	if err != nil {
 		t.Fatalf("openPortfolio: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestOpenPortfolioReportsADuplicateID(t *testing.T) {
 	scaffoldProject(t, filepath.Join(dir, "b", "billing"), "spec_root: specs\n")
 
 	projects, unavailable, closeAll, err := openPortfolio(
-		context.Background(), []string{filepath.Join(dir, "*", "billing")}, http.NotFoundHandler(), nil)
+		context.Background(), []string{filepath.Join(dir, "*", "billing")}, http.NotFoundHandler(), nil, false)
 	if err != nil {
 		t.Fatalf("openPortfolio: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestOpenPortfolioReportsAMisconfiguredProject(t *testing.T) {
 		"dashboard:\n  profile: stakeholder\n  token: \"\"\n")
 
 	projects, unavailable, closeAll, err := openPortfolio(
-		context.Background(), []string{filepath.Join(dir, "*")}, http.NotFoundHandler(), nil)
+		context.Background(), []string{filepath.Join(dir, "*")}, http.NotFoundHandler(), nil, false)
 	if err != nil {
 		t.Fatalf("openPortfolio: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestOpenPortfolioReportsAMisconfiguredProject(t *testing.T) {
 
 func TestOpenPortfolioRefusesAGlobThatMatchesNothing(t *testing.T) {
 	_, _, _, err := openPortfolio(
-		context.Background(), []string{filepath.Join(t.TempDir(), "nothing-here-*")}, http.NotFoundHandler(), nil)
+		context.Background(), []string{filepath.Join(t.TempDir(), "nothing-here-*")}, http.NotFoundHandler(), nil, false)
 	if err == nil {
 		t.Fatal("a glob matching nothing was accepted")
 	}
@@ -399,5 +399,26 @@ func TestPortfolioHandlerSeveralPatterns(t *testing.T) {
 	}
 	if strings.Count(body, `"project_id":"alpha"`) != 1 || strings.Contains(body, "already taken") {
 		t.Errorf("alpha named twice must be opened once: %s", body)
+	}
+}
+
+// The desktop app is the operator at their own machine: a note, a stop or an
+// answer from its window reaches the task. Without Steer each project's
+// server answered every such write with 404 "not found".
+func TestPortfolioHandlerSteersTasks(t *testing.T) {
+	dir := t.TempDir()
+	scaffoldProject(t, filepath.Join(dir, "alpha"), "spec_root: specs\n")
+	h, closeAll, err := PortfolioHandler(context.Background(), []string{filepath.Join(dir, "*")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeAll()
+	req := httptest.NewRequest(http.MethodPost, "/p/alpha/api/task/T-1/note", strings.NewReader(`{"note":"use the v2 API"}`))
+	req.Host, req.RemoteAddr = "localhost", "127.0.0.1:50000"
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("note on T-1 = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 }
