@@ -30,18 +30,14 @@ type Client struct {
 	cmd *exec.Cmd
 	in  io.WriteCloser
 
-	// OnUpdate receives every session/update notification's params, raw.
-	OnUpdate func(json.RawMessage)
-	// OnPermission picks the option to answer a session/request_permission
-	// with; "" cancels the request. Nil cancels every request.
-	OnPermission func(PermissionRequest) string
-
-	mu      sync.Mutex
-	nextID  int
-	pending map[int]chan response
-	closed  error
-	done    chan struct{}
-	writeMu sync.Mutex
+	mu           sync.Mutex
+	onUpdate     func(json.RawMessage)
+	onPermission func(PermissionRequest) string
+	nextID       int
+	pending      map[int]chan response
+	closed       error
+	done         chan struct{}
+	writeMu      sync.Mutex
 }
 
 type response struct {
@@ -94,6 +90,29 @@ func Start(argv []string, dir string, env []string, stderr io.Writer) (*Client, 
 	c := &Client{cmd: cmd, in: in, pending: map[int]chan response{}, done: make(chan struct{})}
 	go c.read(out)
 	return c, nil
+}
+
+// OnUpdate sets the handler that receives every session/update
+// notification's params, raw. Safe to call while the agent runs.
+func (c *Client) OnUpdate(f func(json.RawMessage)) {
+	c.mu.Lock()
+	c.onUpdate = f
+	c.mu.Unlock()
+}
+
+// OnPermission sets the handler that picks the option to answer a
+// session/request_permission with; "" cancels the request. Without one,
+// every request is cancelled.
+func (c *Client) OnPermission(f func(PermissionRequest) string) {
+	c.mu.Lock()
+	c.onPermission = f
+	c.mu.Unlock()
+}
+
+func (c *Client) handlers() (func(json.RawMessage), func(PermissionRequest) string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.onUpdate, c.onPermission
 }
 
 // Close ends the agent's process group and waits for it.
@@ -183,8 +202,8 @@ func (c *Client) read(out io.Reader) {
 		case m.Method != "" && m.ID != nil:
 			go c.answer(m)
 		case m.Method != "":
-			if m.Method == "session/update" && c.OnUpdate != nil {
-				c.OnUpdate(m.Params)
+			if onUpdate, _ := c.handlers(); m.Method == "session/update" && onUpdate != nil {
+				onUpdate(m.Params)
 			}
 		case m.ID != nil:
 			var id int
@@ -221,8 +240,8 @@ func (c *Client) answer(m message) {
 		var req PermissionRequest
 		_ = json.Unmarshal(m.Params, &req)
 		choice := ""
-		if c.OnPermission != nil {
-			choice = c.OnPermission(req)
+		if _, onPermission := c.handlers(); onPermission != nil {
+			choice = onPermission(req)
 		}
 		outcome := map[string]any{"outcome": "cancelled"}
 		if choice != "" {

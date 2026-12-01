@@ -102,19 +102,19 @@ func fakeAgent() {
 	}
 }
 
-func startFake(t *testing.T) (*Client, *strings.Builder) {
+func startFake(t *testing.T) (*Client, *syncWriter) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stderr strings.Builder
-	c, err := Start([]string{exe}, t.TempDir(), append(os.Environ(), "ACP_FAKE_AGENT=1"), &syncWriter{b: &stderr})
+	stderr := &syncWriter{b: &strings.Builder{}}
+	c, err := Start([]string{exe}, t.TempDir(), append(os.Environ(), "ACP_FAKE_AGENT=1"), stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
-	return c, &stderr
+	return c, stderr
 }
 
 type syncWriter struct {
@@ -128,12 +128,20 @@ func (w *syncWriter) Write(p []byte) (int, error) {
 	return w.b.Write(p)
 }
 
+// String reads what was written so far, under the same lock: the agent's
+// process writes from its own goroutine.
+func (w *syncWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
+}
+
 func TestPromptTurnEndToEnd(t *testing.T) {
 	c, stderr := startFake(t)
 	var mu sync.Mutex
 	var text strings.Builder
 	var cost float64
-	c.OnUpdate = func(raw json.RawMessage) {
+	c.OnUpdate(func(raw json.RawMessage) {
 		var u Update
 		if json.Unmarshal(raw, &u) != nil {
 			return
@@ -144,8 +152,8 @@ func TestPromptTurnEndToEnd(t *testing.T) {
 		if u.Update.Cost != nil {
 			cost = u.Update.Cost.Amount
 		}
-	}
-	c.OnPermission = AllowOnce
+	})
+	c.OnPermission(AllowOnce)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -219,8 +227,8 @@ func TestRealAgent(t *testing.T) {
 		t.Skip("set ORCH_ACP_AGENT to run against a real agent")
 	}
 	dir := t.TempDir()
-	var stderr strings.Builder
-	c, err := Start(strings.Fields(cmdline), dir, nil, &syncWriter{b: &stderr})
+	stderr := &syncWriter{b: &strings.Builder{}}
+	c, err := Start(strings.Fields(cmdline), dir, nil, stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +236,7 @@ func TestRealAgent(t *testing.T) {
 	var mu sync.Mutex
 	var text strings.Builder
 	kinds := map[string]int{}
-	c.OnUpdate = func(raw json.RawMessage) {
+	c.OnUpdate(func(raw json.RawMessage) {
 		var u Update
 		if json.Unmarshal(raw, &u) == nil {
 			mu.Lock()
@@ -236,8 +244,8 @@ func TestRealAgent(t *testing.T) {
 			kinds[u.Update.Kind]++
 			mu.Unlock()
 		}
-	}
-	c.OnPermission = AllowOnce
+	})
+	c.OnPermission(AllowOnce)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	info, err := c.Initialize(ctx, "orch", "test")
@@ -269,14 +277,15 @@ func TestRunWritesATranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out, stderr strings.Builder
+	out := &syncWriter{b: &strings.Builder{}}
+	stderr := &syncWriter{b: &strings.Builder{}}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	res := Run(ctx, RunOptions{
 		Argv: []string{exe}, Dir: t.TempDir(), Env: append(os.Environ(), "ACP_FAKE_AGENT=1"),
 		Model: "model-b", Effort: "high", Prompt: "say hello",
 		MCP: []MCPServer{{Name: "orch", Command: "orch", Args: []string{"mcp"}}},
-		Out: &syncWriter{b: &out}, Stderr: &syncWriter{b: &stderr}, Client: "orch", Ver: "test",
+		Out: out, Stderr: stderr, Client: "orch", Ver: "test",
 	})
 	if res.Error != "" || res.StopReason != "end_turn" || res.Text != "Hello from model-b. " || res.Cost != 0.0123 || res.Currency != "USD" {
 		t.Fatalf("result = %+v", res)

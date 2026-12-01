@@ -1486,10 +1486,12 @@ acp:
 
 `cli_model` is the agent's id and, after the first slash, the model to set
 (a model id may itself hold slashes: `opencode/opencode/big-pickle`). The id
-is looked up in `acp.agents`, else in the registry (cached a day under the
-user cache directory, `orch/acp-registry.json`), which runs it with `npx`,
-`uvx` or its binary on PATH; an id neither knows fails the dispatch with the
-list of ids. `orch init --model acp=<agent>/<model>` writes such a route; the
+is looked up in `acp.agents`, else in the registry snapshot orch ships
+(`internal/acp/registry.json`, refreshed before each release by
+`scripts/update-acp-registry.sh`; orch makes no runtime call to the
+registry), which runs it with `npx`, `uvx` or its binary on PATH; an id
+neither knows fails the dispatch with the list of ids. An agent newer than
+the snapshot, or a pinned version of one, goes in `acp.agents`. `orch init --model acp=<agent>/<model>` writes such a route; the
 model is checked when the session opens, against the choices the agent
 offers, since an agent lists them only then.
 

@@ -55,14 +55,16 @@ func Run(ctx context.Context, o RunOptions) Result {
 		_, _ = o.Out.Write(append(b, '\n'))
 	}
 	finish := func(err error) Result {
+		// A late update can still write the cost: read res under the lock.
+		mu.Lock()
 		if err != nil {
 			res.Error = err.Error()
 		}
-		mu.Lock()
 		res.Text = text.String()
+		final := res
 		mu.Unlock()
-		emit(res)
-		return res
+		emit(final)
+		return final
 	}
 
 	c, err := Start(o.Argv, o.Dir, o.Env, o.Stderr)
@@ -70,8 +72,8 @@ func Run(ctx context.Context, o RunOptions) Result {
 		return finish(err)
 	}
 	defer func() { _ = c.Close() }()
-	c.OnPermission = AllowOnce
-	c.OnUpdate = func(raw json.RawMessage) {
+	c.OnPermission(AllowOnce)
+	c.OnUpdate(func(raw json.RawMessage) {
 		emit(map[string]any{"type": "session_update", "update": raw})
 		var u Update
 		if json.Unmarshal(raw, &u) != nil {
@@ -83,18 +85,22 @@ func Run(ctx context.Context, o RunOptions) Result {
 		if u.Update.Cost != nil {
 			res.Cost, res.Currency = u.Update.Cost.Amount, u.Update.Cost.Currency
 		}
-	}
+	})
 
 	info, err := c.Initialize(ctx, o.Client, o.Ver)
 	if err != nil {
 		return finish(err)
 	}
+	mu.Lock()
 	res.Agent, res.AgentVersion = info.AgentInfo.Name, info.AgentInfo.Version
+	mu.Unlock()
 	s, err := c.NewSession(ctx, o.Dir, o.MCP)
 	if err != nil {
 		return finish(err)
 	}
+	mu.Lock()
 	res.SessionID = s.ID
+	mu.Unlock()
 	if o.Model != "" {
 		if err := c.SetOption(ctx, s, "model", o.Model); err != nil {
 			return finish(err)
@@ -108,6 +114,8 @@ func Run(ctx context.Context, o RunOptions) Result {
 		}
 	}
 	stop, err := c.Prompt(ctx, s.ID, o.Prompt)
+	mu.Lock()
 	res.StopReason = stop
+	mu.Unlock()
 	return finish(err)
 }

@@ -1,12 +1,10 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -37,7 +35,7 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 			if id == "" {
 				return withExitCode(2, errors.New("--agent is empty: want <id>[/<model>], e.g. codex-acp/gpt-5.6-luna"))
 			}
-			argv, err := acpCommand(cmd.Context(), flags, id)
+			argv, err := acpCommand(flags, id)
 			if err != nil {
 				return withExitCode(2, err)
 			}
@@ -63,22 +61,15 @@ func newACPCmd(flags *projectFlags, version string) *cobra.Command {
 }
 
 // acpCommand is the argv that runs agent id: config.yaml's acp.agents, else
-// the ACP registry (cached under the user cache directory).
-func acpCommand(ctx context.Context, flags *projectFlags, id string) ([]string, error) {
+// orch's ACP registry snapshot.
+func acpCommand(flags *projectFlags, id string) ([]string, error) {
 	var configured map[string][]string
 	if paths, err := config.ResolvePaths(flags.root, flags.id, flags.configPath); err == nil {
 		if res, err := config.Load(paths.ConfigYAML, paths.Root); err == nil {
 			configured = res.Config.ACP.Agents
 		}
 	}
-	var reg *acp.Registry
-	if _, ok := configured[id]; !ok {
-		cache, err := os.UserCacheDir()
-		if err != nil {
-			cache = os.TempDir()
-		}
-		reg, _ = acp.LoadRegistry(ctx, filepath.Join(cache, "orch"))
-	}
+	reg, _ := acp.EmbeddedRegistry()
 	return acp.Command(id, configured, reg, acp.LookPath)
 }
 

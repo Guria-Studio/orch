@@ -1,27 +1,17 @@
 package acp
 
 import (
-	"context"
+	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 )
 
-// RegistryURL is the official ACP registry (https://agentclientprotocol.com/get-started/registry).
-const RegistryURL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
-
-// registryTTL is how long a fetched registry is reused before fetching again.
-const registryTTL = 24 * time.Hour
-
-// Registry is the ACP registry's agent list.
+// Registry is the ACP registry's agent list
+// (https://agentclientprotocol.com/get-started/registry).
 type Registry struct {
 	Agents []RegistryAgent `json:"agents"`
 }
@@ -65,7 +55,7 @@ func Command(agent string, configured map[string][]string, reg *Registry, lookPa
 		return argv, nil
 	}
 	if reg == nil {
-		return nil, fmt.Errorf("acp agent %q is not in acp.agents and the ACP registry could not be read: add it to acp.agents in config.yaml", agent)
+		return nil, fmt.Errorf("acp agent %q is not in acp.agents and orch's ACP registry snapshot could not be read: add it to acp.agents in config.yaml", agent)
 	}
 	var known []string
 	for _, a := range reg.Agents {
@@ -96,64 +86,22 @@ func Command(agent string, configured map[string][]string, reg *Registry, lookPa
 		return nil, fmt.Errorf("acp agent %q has no distribution orch can run: set acp.agents.%s", agent, agent)
 	}
 	sort.Strings(known)
-	return nil, fmt.Errorf("acp agent %q is not in acp.agents nor the ACP registry (it lists %s)", agent, strings.Join(known, ", "))
+	return nil, fmt.Errorf("acp agent %q is not in acp.agents nor orch's ACP registry snapshot (it lists %s): add its command to acp.agents in config.yaml", agent, strings.Join(known, ", "))
 }
 
-// LoadRegistry is the registry from the cache under cacheDir when it is
-// fresher than a day, else fetched and cached; a failed fetch falls back to
-// an older cache.
-func LoadRegistry(ctx context.Context, cacheDir string) (*Registry, error) {
-	path := filepath.Join(cacheDir, "acp-registry.json")
-	if st, err := os.Stat(path); err == nil && time.Since(st.ModTime()) < registryTTL {
-		if reg, err := readRegistry(path); err == nil {
-			return reg, nil
-		}
-	}
-	body, fetchErr := fetchRegistry(ctx)
-	if fetchErr == nil {
-		var reg Registry
-		if err := json.Unmarshal(body, &reg); err == nil && len(reg.Agents) > 0 {
-			if os.MkdirAll(cacheDir, 0o750) == nil {
-				_ = os.WriteFile(path, body, 0o600)
-			}
-			return &reg, nil
-		}
-		fetchErr = errors.New("the registry's JSON lists no agents")
-	}
-	if reg, err := readRegistry(path); err == nil {
-		return reg, nil
-	}
-	return nil, fmt.Errorf("reading the ACP registry: %w", fetchErr)
-}
+//go:embed registry.json
+var registryJSON []byte
 
-func readRegistry(path string) (*Registry, error) {
-	b, err := os.ReadFile(path) // #nosec G304 -- orch's own cache file
-	if err != nil {
-		return nil, err
-	}
+// EmbeddedRegistry is the ACP registry snapshot orch ships
+// (internal/acp/registry.json, refreshed by scripts/update-acp-registry.sh
+// before a release): orch makes no runtime call to the registry's CDN. An id
+// it does not list goes in config.yaml's acp.agents.
+func EmbeddedRegistry() (*Registry, error) {
 	var reg Registry
-	if err := json.Unmarshal(b, &reg); err != nil {
-		return nil, err
+	if err := json.Unmarshal(registryJSON, &reg); err != nil {
+		return nil, fmt.Errorf("reading orch's ACP registry snapshot: %w", err)
 	}
 	return &reg, nil
-}
-
-func fetchRegistry(ctx context.Context) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, RegistryURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: %s", RegistryURL, resp.Status)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 }
 
 // LookPath is exec.LookPath, for Command's callers.

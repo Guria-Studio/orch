@@ -1,11 +1,8 @@
 package acp
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +10,7 @@ import (
 
 // Entries shaped like the registry's (registry v1, 2026-12-01): codex-acp
 // by npx, fast-agent by uvx, opencode as a binary.
-const registryJSON = `{"version":"1.0.0","agents":[
+const testRegistryJSON = `{"version":"1.0.0","agents":[
  {"id":"codex-acp","name":"Codex","version":"2.12.1","distribution":{"npx":{"package":"@agentclientprotocol/codex-acp@2.12.1"}}},
  {"id":"gemini","name":"Gemini CLI","version":"0.71.1","distribution":{"npx":{"package":"@google/gemini-cli@0.71.1","args":["--acp"]}}},
  {"id":"fast-agent","name":"fast-agent","version":"0.10.66","distribution":{"uvx":{"package":"fast-agent-acp==0.10.66"}}},
@@ -31,7 +28,7 @@ func onPath(names ...string) func(string) (string, error) {
 
 func TestCommand(t *testing.T) {
 	var reg Registry
-	if err := json.Unmarshal([]byte(registryJSON), &reg); err != nil {
+	if err := json.Unmarshal([]byte(testRegistryJSON), &reg); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
@@ -80,14 +77,25 @@ func TestSplitSpec(t *testing.T) {
 	}
 }
 
-// A fresh cache is used without fetching.
-func TestLoadRegistryUsesAFreshCache(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "acp-registry.json"), []byte(registryJSON), 0o600); err != nil {
+// orch ships the registry instead of fetching it at run time (no
+// third-party URL as a runtime dependency): the snapshot must hold the agents
+// orch documents and resolve them as the live registry does.
+func TestEmbeddedRegistry(t *testing.T) {
+	reg, err := EmbeddedRegistry()
+	if err != nil {
 		t.Fatal(err)
 	}
-	reg, err := LoadRegistry(context.Background(), dir)
-	if err != nil || len(reg.Agents) != 4 {
-		t.Fatalf("LoadRegistry = %v, %v", reg, err)
+	ids := map[string]bool{}
+	for _, a := range reg.Agents {
+		ids[a.ID] = true
+	}
+	for _, id := range []string{"claude-acp", "codex-acp", "gemini", "opencode", "pi-acp", "goose"} {
+		if !ids[id] {
+			t.Errorf("the registry snapshot lacks %s", id)
+		}
+	}
+	argv, err := Command("codex-acp", nil, reg, onPath("npx"))
+	if err != nil || argv[0] != "npx" || !strings.HasPrefix(argv[2], "@agentclientprotocol/codex-acp@") {
+		t.Errorf("codex-acp = %q, %v", argv, err)
 	}
 }
