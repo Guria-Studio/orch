@@ -94,6 +94,7 @@ dispatch:
   sandbox: false         # confine each agent to its worktree (Linux, Landlock)
   sandbox_allow: []      # extra read-write paths for a sandboxed agent
   min_free_disk_mb: 2048 # what `orch init` writes; absent = 0, never hold
+  min_free_mem_mb: 1024  # what `orch init` writes; absent = 0, never hold
   unestimated_timeout_m: 60 # timeout of a task with no estimateHours; absent = 60
 ```
 
@@ -197,6 +198,19 @@ warning names it (`low-disk`), and it is dispatched as soon as space is back,
 for instance when finished tasks have their worktrees removed. Running tasks
 are never stopped. `orch init` writes `2048`; a config without the key gets
 `0`, which never holds a dispatch, so an existing project behaves as before.
+
+**`min_free_mem_mb`** (Go only) holds back a new dispatch while the machine has
+less available memory than this many MB: Linux's `MemAvailable` in
+`/proc/meminfo`, or on macOS the free, inactive, speculative and purgeable
+pages `vm_stat` reports. It is the agents that fill memory — a running agent
+CLI holds hundreds of MB, orch itself a few dozen — and the runs of several
+projects on one machine add up, so the check reads the whole machine and
+protects every project on it. A held task waits like one over its budget (the
+run log says `deferred: low memory` once, with `free_mb`; a stalled run's
+warning names `low-memory`) and goes when memory is back. Running tasks are
+never stopped. Memory that cannot be read, or another platform, dispatches.
+`orch init` writes `1024`; a config without the key gets `0`, which never
+holds a dispatch.
 
 **`unestimated_timeout_m`** (default `60`, Go only, #529) is the timeout, in
 minutes, of a task with no `estimateHours`: every task `orch sync issues`

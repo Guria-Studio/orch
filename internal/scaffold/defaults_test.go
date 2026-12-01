@@ -27,6 +27,7 @@ var scaffoldOptIns = map[string]string{
 	"concurrency.per_provider.gemini": "the packaged file caps every backend; the loader caps only the first three",
 	"concurrency.per_provider.agy":    "the packaged file caps every backend; the loader caps only the first three",
 	"concurrency.per_provider.muse":   "the packaged file caps every backend; the loader caps only the first three",
+	"dispatch.min_free_mem_mb":        "on in a new project; a config without it never holds a dispatch",
 	"concurrency.per_provider.pi":     "the packaged file caps every backend; the loader caps only the first three",
 	"strict_files_phases":             "Python's packaged file enforced files[] in phase 10; the loader enforces none",
 	"dispatch.worktree_mode":          "on in a new project; a config without it runs agents in place",
