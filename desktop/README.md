@@ -45,10 +45,12 @@ cd desktop && CGO_ENABLED=0 go test -tags purego ./...
 ## Signing and notarization (CI)
 
 `.github/workflows/desktop.yml` builds `orch.app` on macOS for every PR that
-touches the app, and uploads `orch-macos.zip` as the run's artifact. With
-these repository secrets it signs it with your Developer ID and notarizes it
-(`desktop/scripts/sign-macos.sh`); without them the app is unsigned and
-macOS asks for right-click → Open the first time.
+touches the app, and uploads `orch-macos.zip` as the run's artifact. PR
+builds are always unsigned: the secrets never run next to code under review.
+A push to main signs the app with your Developer ID and notarizes it
+(`desktop/scripts/sign-macos.sh`), with these repository secrets visible to
+that one step only; without them it stays unsigned and macOS asks for
+right-click → Open the first time.
 
 | Secret | What |
 | --- | --- |

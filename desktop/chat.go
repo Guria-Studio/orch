@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/chat"
@@ -19,14 +20,30 @@ import (
 // event goes to the window as a "chat" event: {session, event}.
 type ChatService struct {
 	emit func(name string, data any)
+	// ctx lives as long as the service: every agent runs under it, so
+	// shutdown stops the ones still starting too.
+	ctx  context.Context
+	stop context.CancelFunc
 
 	mu       sync.Mutex
+	closed   bool
+	opening  sync.WaitGroup
 	next     int
-	sessions map[string]*chat.Session
+	sessions map[string]*conversation
 }
 
+type conversation struct {
+	*chat.Session
+	stop context.CancelFunc
+}
+
+// openTimeout bounds an agent's start: launch, initialize, session/new and
+// the model. npx may download the agent the first time.
+var openTimeout = 2 * time.Minute
+
 func newChatService() *ChatService {
-	return &ChatService{sessions: map[string]*chat.Session{}}
+	ctx, stop := context.WithCancel(context.Background())
+	return &ChatService{ctx: ctx, stop: stop, sessions: map[string]*conversation{}}
 }
 
 // ChatEvent is what the window receives.
@@ -84,10 +101,21 @@ func (c *ChatService) Open(projectDir, spec string) (Opened, error) {
 	}
 
 	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return Opened{}, errors.New("orch is closing")
+	}
+	c.opening.Add(1)
+	defer c.opening.Done()
 	c.next++
 	key := strconv.Itoa(c.next)
 	c.mu.Unlock()
-	s, err := chat.Open(context.Background(), chat.Options{
+
+	// The agent lives under ctx; a start that takes longer than
+	// openTimeout cancels it, which stops the agent.
+	ctx, stop := context.WithCancel(c.ctx)
+	timer := time.AfterFunc(openTimeout, stop)
+	s, err := chat.Open(ctx, chat.Options{
 		Argv: argv, Dir: projectDir, MCP: orchServer(projectDir),
 		Client: "orch-desktop", Version: version,
 		Emit: func(e chat.Event) {
@@ -96,23 +124,38 @@ func (c *ChatService) Open(projectDir, spec string) (Opened, error) {
 			}
 		},
 	})
-	if err != nil {
-		return Opened{}, err
-	}
-	if model != "" {
-		if err := s.SetOption(context.Background(), "model", model); err != nil {
+	if err == nil && model != "" {
+		if err = s.SetOption(ctx, "model", model); err != nil {
 			_ = s.Close()
-			return Opened{}, err
 		}
 	}
+	if !timer.Stop() {
+		// The timeout fired, so the agent's context is cancelled even if
+		// the start just succeeded.
+		if err == nil {
+			_ = s.Close()
+			err = context.Canceled
+		}
+		err = fmt.Errorf("%s did not start within %s: %w", id, openTimeout, err)
+	}
+	if err != nil {
+		stop()
+		return Opened{}, err
+	}
 	c.mu.Lock()
-	c.sessions[key] = s
+	if c.closed {
+		c.mu.Unlock()
+		_ = s.Close()
+		stop()
+		return Opened{}, errors.New("orch is closing")
+	}
+	c.sessions[key] = &conversation{Session: s, stop: stop}
 	c.mu.Unlock()
 	name, ver := s.Agent()
 	return Opened{ID: key, Agent: name, Version: ver, Options: s.ConfigOptions()}, nil
 }
 
-func (c *ChatService) session(id string) (*chat.Session, error) {
+func (c *ChatService) session(id string) (*conversation, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.sessions[id]
@@ -167,15 +210,21 @@ func (c *ChatService) Close(id string) error {
 	if s == nil {
 		return nil
 	}
-	return s.Close()
+	err := s.Close()
+	s.stop()
+	return err
 }
 
-// ServiceShutdown stops every agent the window started.
+// ServiceShutdown stops every agent the window started, those still
+// starting included, and waits for them.
 func (c *ChatService) ServiceShutdown() error {
 	c.mu.Lock()
+	c.closed = true
 	all := c.sessions
-	c.sessions = map[string]*chat.Session{}
+	c.sessions = map[string]*conversation{}
 	c.mu.Unlock()
+	c.stop()
+	c.opening.Wait()
 	for _, s := range all {
 		_ = s.Close()
 	}

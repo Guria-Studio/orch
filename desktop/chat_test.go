@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"image/png"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -44,6 +47,17 @@ func fakeAgent() {
 		reply := func(result any) { send(map[string]any{"id": m.ID, "result": result}) }
 		switch m.Method {
 		case "initialize":
+			if fifo := os.Getenv("DESKTOP_FAKE_HANG_INIT"); fifo != "" {
+				// Never answer; tell the test (through a FIFO, if named) we
+				// are here, and our pid.
+				if fifo != "1" {
+					if f, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil { // #nosec G304 G703 -- the FIFO the test made
+						_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+						_ = f.Close()
+					}
+				}
+				continue
+			}
 			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}})
 		case "session/new":
 			reply(map[string]any{"sessionId": "s1", "configOptions": []any{
@@ -281,5 +295,73 @@ func TestTrayIcon(t *testing.T) {
 	img, err := png.Decode(bytes.NewReader(b))
 	if err != nil || img.Bounds().Dx() != 36 {
 		t.Errorf("tray icon: %v, %v", img, err)
+	}
+}
+
+// Review of #644: an agent that hangs while starting is stopped after
+// openTimeout, with an error that names it.
+func TestOpenTimesOut(t *testing.T) {
+	defer func(d time.Duration) { openTimeout = d }(openTimeout)
+	openTimeout = 200 * time.Millisecond
+	fakeOnPath(t)
+	t.Setenv("DESKTOP_FAKE_HANG_INIT", "1")
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	c := newChatService()
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+	if _, err := c.Open(root, "fake"); err == nil || !strings.Contains(err.Error(), "did not start within") {
+		t.Errorf("Open on a hung agent: %v", err)
+	}
+}
+
+// Review of #644: closing the app while an agent is still starting stops
+// that agent and the open fails; no conversation is registered after.
+func TestShutdownDuringOpen(t *testing.T) {
+	fakeOnPath(t)
+	fifo := filepath.Join(t.TempDir(), "started")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DESKTOP_FAKE_HANG_INIT", fifo)
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	c := newChatService()
+
+	opened := make(chan error, 1)
+	go func() {
+		_, err := c.Open(root, "fake")
+		opened <- err
+	}()
+	f, err := os.Open(fifo) // #nosec G304 -- the test's FIFO; blocks until the agent is in initialize
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	_, _ = fmt.Fscan(f, &pid)
+	_ = f.Close()
+
+	shut := make(chan error, 1)
+	go func() { shut <- c.ServiceShutdown() }()
+	for _, ch := range []chan error{opened, shut} {
+		select {
+		case err := <-ch:
+			if ch == opened && err == nil {
+				t.Error("Open succeeded after shutdown")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("shutdown did not stop the agent being opened")
+		}
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("agent %d still exists after shutdown: %v", pid, err)
+	}
+	c.mu.Lock()
+	n := len(c.sessions)
+	c.mu.Unlock()
+	if n != 0 {
+		t.Errorf("%d conversation(s) registered after shutdown", n)
+	}
+	if _, err := c.Open(root, "fake"); err == nil {
+		t.Error("Open after shutdown succeeded")
 	}
 }

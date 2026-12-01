@@ -1,8 +1,10 @@
 name: Desktop
 
 # The desktop app (desktop/, its own Go module). Tests run on Linux without
-# cgo; the macOS job builds orch.app and, when the signing secrets are set,
-# signs and notarizes it. The app is an artifact of the run, not a release.
+# cgo; the macOS job builds orch.app. Only a push to main (reviewed code)
+# signs and notarizes it, and only the signing step sees the secrets: a pull
+# request's code (make web, the scripts) never runs next to them. The app is
+# an artifact of the run, not a release.
 on:
   pull_request:
     branches: [main]
@@ -37,13 +39,6 @@ jobs:
 
   desktop-macos:
     runs-on: macos-latest
-    env:
-      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
-      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
-      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -60,11 +55,23 @@ jobs:
       - run: make web
       - run: sh desktop/scripts/package-macos.sh "0.0.0-${GITHUB_SHA::7}"
       - name: Sign and notarize
-        if: env.MACOS_CERT_P12 != '' && env.APPLE_API_KEY_P8 != ''
-        run: sh desktop/scripts/sign-macos.sh
-      - name: Unsigned
-        if: env.MACOS_CERT_P12 == '' || env.APPLE_API_KEY_P8 == ''
-        run: echo "::warning::orch.app is not signed; set the MACOS_* and APPLE_API_* secrets (desktop/README.md). Open it with right-click → Open."
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          if [ -z "$MACOS_CERT_P12" ] || [ -z "$APPLE_API_KEY_P8" ]; then
+            echo "::warning::orch.app is not signed: set the MACOS_* and APPLE_API_* secrets (desktop/README.md)."
+            exit 0
+          fi
+          sh desktop/scripts/sign-macos.sh
+      - name: Unsigned build
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        run: echo "::notice::Pull request build, unsigned by design (only main signs). Open it with right-click → Open."
       - uses: actions/upload-artifact@v4
         with:
           name: orch-macos
