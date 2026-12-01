@@ -1,0 +1,72 @@
+name: Desktop
+
+# The desktop app (desktop/, its own Go module). Tests run on Linux without
+# cgo; the macOS job builds orch.app and, when the signing secrets are set,
+# signs and notarizes it. The app is an artifact of the run, not a release.
+on:
+  pull_request:
+    branches: [main]
+    paths: ['desktop/**', 'internal/**', 'web/**', '.github/workflows/desktop.yml']
+  push:
+    branches: [main]
+    paths: ['desktop/**', 'internal/**', 'web/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: make web
+      - run: cd desktop && CGO_ENABLED=0 go test -tags purego ./...
+      - run: cd desktop && CGO_ENABLED=0 GOOS=darwin go vet -tags purego ./...
+
+  desktop-macos:
+    runs-on: macos-latest
+    env:
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: make web
+      - run: sh desktop/scripts/package-macos.sh "0.0.0-${GITHUB_SHA::7}"
+      - name: Sign and notarize
+        if: env.MACOS_CERT_P12 != '' && env.APPLE_API_KEY_P8 != ''
+        run: sh desktop/scripts/sign-macos.sh
+      - name: Unsigned
+        if: env.MACOS_CERT_P12 == '' || env.APPLE_API_KEY_P8 == ''
+        run: echo "::warning::orch.app is not signed; set the MACOS_* and APPLE_API_* secrets (desktop/README.md). Open it with right-click → Open."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orch-macos
+          path: desktop/dist/orch-macos.zip
+          retention-days: 14

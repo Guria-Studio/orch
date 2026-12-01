@@ -230,6 +230,35 @@ func hostIsLoopback(host string) bool {
 }
 
 // runPortfolio serves N projects from one process (G8.5 / F3.6).
+// PortfolioHandler opens every project matching pattern and returns what
+// `orch dashboard --portfolio` serves (the operator portfolio's routes and
+// the SPA) for a caller that serves it itself: the desktop app, through its
+// webview's asset server, with no listener. closeAll releases the projects'
+// databases. Like the command, a directory that is not a project becomes an
+// unavailable row on the page, not an error.
+func PortfolioHandler(ctx context.Context, pattern string, warn func(format string, args ...any)) (h http.Handler, closeAll func(), err error) {
+	spa, err := dashboard.SPA()
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading the embedded SPA: %w", err)
+	}
+	static := dashboard.SPAHandler(spa)
+	projects, unavailable, closeAll, err := openPortfolio(ctx, pattern, static, warn)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := dashboard.NewPortfolio(dashboard.PortfolioOptions{
+		Config:      dashboard.Config{Profile: dashboard.ProfileOperator, Host: dashboard.DefaultHost, Port: dashboard.DefaultPort},
+		Projects:    projects,
+		Unavailable: unavailable,
+		Static:      static,
+	})
+	if err != nil {
+		closeAll()
+		return nil, nil, err
+	}
+	return p.Handler(), closeAll, nil
+}
+
 func runPortfolio(cmd *cobra.Command, pattern string, flags portfolioFlags) error {
 	ctx := cmd.Context()
 
