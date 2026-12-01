@@ -61,7 +61,38 @@ func fakeAgent() {
 			reply(map[string]any{"configOptions": []any{}})
 		case "session/prompt":
 			if p, _ := m.Params["prompt"].([]any); len(p) > 0 {
+				if b, _ := p[0].(map[string]any); b["text"] == "bad permission" {
+					// Params that are not a permission request: the client
+					// must answer with invalid params, not decide anything.
+					nextID++
+					send(map[string]any{"id": nextID, "method": "session/request_permission", "params": "not an object"})
+					code := 0
+					for in.Scan() {
+						var r struct {
+							ID    int `json:"id"`
+							Error *struct {
+								Code int `json:"code"`
+							} `json:"error"`
+						}
+						if json.Unmarshal(in.Bytes(), &r) == nil && r.ID == nextID {
+							if r.Error != nil {
+								code = r.Error.Code
+							}
+							break
+						}
+					}
+					stop := "refusal"
+					if code == -32602 {
+						stop = "end_turn"
+					}
+					reply(map[string]any{"stopReason": stop})
+					continue
+				}
 				if b, _ := p[0].(map[string]any); b["text"] == "wait for cancel" {
+					// Say the turn is under way, so the client knows when
+					// a cancel can reach it.
+					send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "sess_1",
+						"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "waiting"}}}})
 					for in.Scan() {
 						var n struct {
 							Method string `json:"method"`
@@ -353,12 +384,23 @@ func TestCancelEndsTheTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	started := make(chan struct{}, 1)
+	c.OnUpdate(func(json.RawMessage) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+	})
 	done := make(chan string, 1)
 	go func() {
 		stop, _ := c.Prompt(ctx, s.ID, "wait for cancel")
 		done <- stop
 	}()
-	time.Sleep(100 * time.Millisecond) // let the prompt reach the agent
+	select {
+	case <-started: // the agent is in the turn
+	case <-ctx.Done():
+		t.Fatal("the prompt never reached the agent")
+	}
 	if err := c.Cancel(s.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -381,5 +423,24 @@ func TestStartContextStopsTheAgent(t *testing.T) {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the agent outlived its context")
+	}
+}
+
+// Unreadable permission params get a JSON-RPC invalid-params error back
+// (the fake agent ends its turn with end_turn only when it sees -32602).
+func TestUnreadablePermissionRequestIsAnError(t *testing.T) {
+	c, _ := startFake(t)
+	c.OnPermission(AllowOnce)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := c.Initialize(ctx, "orch", "test"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.NewSession(ctx, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stop, err := c.Prompt(ctx, s.ID, "bad permission"); err != nil || stop != "end_turn" {
+		t.Errorf("Prompt = %q, %v; want end_turn (the agent got -32602)", stop, err)
 	}
 }

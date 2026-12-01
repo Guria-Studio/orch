@@ -268,7 +268,13 @@ func (c *Client) answer(m message) {
 	switch m.Method {
 	case "session/request_permission":
 		var req PermissionRequest
-		_ = json.Unmarshal(m.Params, &req)
+		if err := json.Unmarshal(m.Params, &req); err != nil {
+			// Unreadable params are the agent's bug: say so, rather than
+			// decide on a request nobody could read.
+			reply.Error = &RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
+			_ = c.write(reply)
+			return
+		}
 		choice := ""
 		if _, onPermission := c.handlers(); onPermission != nil {
 			choice = onPermission(req)

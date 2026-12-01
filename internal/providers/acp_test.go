@@ -42,30 +42,33 @@ func TestACPParseSuccess(t *testing.T) {
 	}
 }
 
-// A bridge that could not start the agent prints why and exits 2.
-func TestACPParseFailures(t *testing.T) {
-	r := ACPProvider{}.Parse(2, acpFixture(t, "unknown-agent.log"))
-	if r.Success || !strings.Contains(r.ErrorMessage, `acp agent "no-such-agent" is not in acp.agents`) {
-		t.Errorf("unknown agent = %+v", r)
+// How the bridge's result reads: a bridge that could not start the agent
+// prints why and exits 2 (a real capture); a turn that did not end with
+// end_turn fails; a cost counts only in USD.
+func TestACPParse(t *testing.T) {
+	line := func(s string) []byte { return []byte(s + "\n") }
+	cases := []struct {
+		name    string
+		exit    int
+		out     []byte
+		success bool
+		errHas  string
+		cost    float64
+	}{
+		{name: "unknown agent", exit: 2, out: acpFixture(t, "unknown-agent.log"), errHas: `acp agent "no-such-agent" is not in acp.agents`},
+		{name: "refusal", exit: 1, out: line(`{"type":"orch_acp_result","agent":"x","stop_reason":"refusal","text":""}`), errHas: "refusal"},
+		{name: "bridge error", exit: 1, out: line(`{"type":"orch_acp_result","agent":"x","error":"acp session/new: boom"}`), errHas: "acp session/new: boom"},
+		{name: "no output", exit: 0, out: nil, errHas: "no result"},
+		{name: "USD cost", exit: 0, out: line(`{"type":"orch_acp_result","stop_reason":"end_turn","cost":0.25,"currency":"USD"}`), success: true, cost: 0.25},
+		{name: "credits are not dollars", exit: 0, out: line(`{"type":"orch_acp_result","stop_reason":"end_turn","cost":3,"currency":"credits"}`), success: true},
 	}
-	refused := []byte(`{"type":"orch_acp_result","agent":"x","stop_reason":"refusal","text":""}` + "\n")
-	if r := (ACPProvider{}).Parse(1, refused); r.Success || !strings.Contains(r.ErrorMessage, "refusal") {
-		t.Errorf("refusal = %+v", r)
-	}
-	failed := []byte(`{"type":"orch_acp_result","agent":"x","error":"acp session/new: boom"}` + "\n")
-	if r := (ACPProvider{}).Parse(1, failed); r.Success || r.ErrorMessage != "acp session/new: boom" {
-		t.Errorf("error = %+v", r)
-	}
-	if r := (ACPProvider{}).Parse(0, nil); r.Success {
-		t.Errorf("no output = %+v", r)
-	}
-	usd := []byte(`{"type":"orch_acp_result","stop_reason":"end_turn","cost":0.25,"currency":"USD"}` + "\n")
-	if r := (ACPProvider{}).Parse(0, usd); !r.Success || r.CostUSD != 0.25 {
-		t.Errorf("USD cost = %+v", r)
-	}
-	credits := []byte(`{"type":"orch_acp_result","stop_reason":"end_turn","cost":3,"currency":"credits"}` + "\n")
-	if r := (ACPProvider{}).Parse(0, credits); r.CostUSD != 0 {
-		t.Errorf("a cost in credits is not dollars: %+v", r)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := ACPProvider{}.Parse(c.exit, c.out)
+			if r.Success != c.success || !strings.Contains(r.ErrorMessage, c.errHas) || r.CostUSD != c.cost {
+				t.Errorf("result = %+v", r)
+			}
+		})
 	}
 }
 
