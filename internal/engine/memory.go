@@ -139,7 +139,9 @@ func cgroupHeadroomMB(root, selfCgroup string) (mb uint64, ok bool) {
 			break
 		}
 	}
-	if dir == "" {
+	// The path comes from /proc/self/cgroup; one that climbs out of the
+	// cgroup root ("..") is not followed.
+	if dir == "" || !strings.HasPrefix(filepath.Clean(dir)+string(filepath.Separator), filepath.Clean(root)+string(filepath.Separator)) {
 		return 0, false
 	}
 	for {
@@ -167,7 +169,7 @@ func cgroupHeadroomMB(root, selfCgroup string) (mb uint64, ok bool) {
 // readCgroupUint reads a cgroup file holding one number; "max" or anything
 // unreadable is not a limit.
 func readCgroupUint(path string) (uint64, bool) {
-	b, err := os.ReadFile(path) // #nosec G304 -- a path under the cgroup root
+	b, err := os.ReadFile(path) // #nosec G304 G703 -- under the cgroup root: cgroupHeadroomMB refuses a path that leaves it
 	if err != nil {
 		return 0, false
 	}

@@ -113,6 +113,11 @@ func TestFreeMemHonoursCgroupLimits(t *testing.T) {
 			self:  "0::/\n", want: 5120,
 		},
 		{
+			name:  "a path that climbs out of the cgroup root is not followed",
+			files: map[string]string{"memory.max": "max"},
+			self:  "0::/../../etc\n", want: 8000,
+		},
+		{
 			name: "cgroup v1",
 			files: map[string]string{
 				"memory/x/memory.limit_in_bytes": "1073741824", "memory/x/memory.usage_in_bytes": "805306368", // 256 MB left
