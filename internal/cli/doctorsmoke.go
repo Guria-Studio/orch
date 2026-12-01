@@ -38,7 +38,7 @@ const smokeEffort = "low"
 // effortBackends are the CLIs the smoke hands an effort to (codex, muse
 // --reasoning-effort). agy takes --effort too, but its packaged models carry
 // theirs in the name (gemini-3.8-flash-medium) and agy refuses both at once.
-var effortBackends = []model.Backend{model.BackendCodex, model.BackendMuse, model.BackendPi}
+var effortBackends = []model.Backend{model.BackendCodex, model.BackendMuse, model.BackendPi, model.BackendACP}
 
 // smokeNonce is the token a smoke task's prompt carries; a variable so the
 // tests can know it.
@@ -211,6 +211,17 @@ func smokeRoutes(backends []model.Backend, lists scaffold.ModelLists, chosen map
 	packaged = scaffold.WithChosen(packaged, chosen)
 	out := map[model.Backend]smokeRoute{}
 	for _, b := range backends {
+		if id, ok := chosen[b]; ok {
+			// The operator named the model: that is the route, whatever
+			// ForTier's preference list holds (acp is not in it).
+			key, e := scaffold.ChosenRoute(b, id)
+			if slices.Contains(effortBackends, b) {
+				effort := smokeEffort
+				e.Effort = &effort
+			}
+			out[b] = smokeRoute{Key: key, Entry: e}
+			continue
+		}
 		for _, tier := range []model.Tier{model.TierCheap, model.TierStandard, model.TierPremium} {
 			key := packaged.ForTier(tier, func(x model.Backend) bool { return x == b })
 			if key == "" {
@@ -253,7 +264,7 @@ func smokeProject(root string, routes map[model.Backend]smokeRoute, nonce string
 	}
 	config := fmt.Sprintf(`concurrency:
   global_max: 6
-  per_provider: {claude: 1, codex: 1, opencode: 1, gemini: 1, agy: 1, muse: 1, pi: 1}
+  per_provider: {claude: 1, codex: 1, opencode: 1, gemini: 1, agy: 1, muse: 1, pi: 1, acp: 1}
 budget:
   per_dispatch_usd: %g
 retry:

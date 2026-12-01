@@ -92,6 +92,11 @@ type Request struct {
 	// to its workspace; it gets one --add-dir per entry.
 	WritableDirs []string
 
+	// ConfigPath is the run's config.yaml, which `orch run --config` may have
+	// put anywhere. Only acp reads it: its child is orch's own bridge, which
+	// takes the agents pinned in acp.agents from that file.
+	ConfigPath string
+
 	// StreamJSON asks the CLI for its structured output. Only gemini reads
 	// it (`--output-format stream-json`, #543): a gemini that predates the
 	// flag rejects it, so the engine sets this from a probe of the installed
@@ -264,12 +269,14 @@ func Get(name model.Backend) (Provider, error) {
 		return MuseProvider{}, nil
 	case model.BackendPi:
 		return PiProvider{}, nil
+	case model.BackendACP:
+		return ACPProvider{}, nil
 	}
 	if notPorted[name] {
 		return nil, fmt.Errorf("backend %q: %w", name, ErrNotPorted)
 	}
 	return nil, fmt.Errorf(
-		"unknown backend %q; expected one of [claude codex opencode gemini agy muse pi]", name)
+		"unknown backend %q; expected one of [claude codex opencode gemini agy muse pi acp]", name)
 }
 
 // NewSessionID mints the per-dispatch session id claude correlates retries by.

@@ -38,6 +38,7 @@ const PRODUCT: Record<string, string> = {
   agy: "Antigravity",
   muse: "Muse Code",
   pi: "pi",
+  acp: "ACP agents",
 }
 
 export function QuotaPage() {

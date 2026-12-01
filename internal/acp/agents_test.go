@@ -1,0 +1,101 @@
+package acp
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Entries shaped like the registry's (registry v1, 2026-12-01): codex-acp
+// by npx, fast-agent by uvx, opencode as a binary.
+const testRegistryJSON = `{"version":"1.0.0","agents":[
+ {"id":"codex-acp","name":"Codex","version":"2.12.1","distribution":{"npx":{"package":"@agentclientprotocol/codex-acp@2.12.1"}}},
+ {"id":"gemini","name":"Gemini CLI","version":"0.71.1","distribution":{"npx":{"package":"@google/gemini-cli@0.71.1","args":["--acp"]}}},
+ {"id":"fast-agent","name":"fast-agent","version":"0.10.66","distribution":{"uvx":{"package":"fast-agent-acp==0.10.66"}}},
+ {"id":"opencode","name":"OpenCode","version":"2.4.3","distribution":{"binary":{"linux-x86_64":{"archive":"x","cmd":"./opencode","args":["acp"]}}}}
+]}`
+
+func onPath(names ...string) func(string) (string, error) {
+	return func(n string) (string, error) {
+		if slices.Contains(names, n) {
+			return "/usr/bin/" + n, nil
+		}
+		return "", errors.New("not found")
+	}
+}
+
+func TestCommand(t *testing.T) {
+	var reg Registry
+	if err := json.Unmarshal([]byte(testRegistryJSON), &reg); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		agent      string
+		configured map[string][]string
+		path       []string
+		want       []string
+		errHas     string
+	}{
+		{agent: "codex-acp", path: []string{"npx"}, want: []string{"npx", "-y", "@agentclientprotocol/codex-acp@2.12.1"}},
+		{agent: "gemini", path: []string{"npx"}, want: []string{"npx", "-y", "@google/gemini-cli@0.71.1", "--acp"}},
+		{agent: "fast-agent", path: []string{"uvx"}, want: []string{"uvx", "fast-agent-acp==0.10.66"}},
+		{agent: "opencode", path: []string{"opencode"}, want: []string{"opencode", "acp"}},
+		// The operator's own command wins over the registry.
+		{agent: "opencode", configured: map[string][]string{"opencode": {"/opt/oc", "acp", "--port", "0"}}, want: []string{"/opt/oc", "acp", "--port", "0"}},
+		{agent: "codex-acp", errHas: "npx, which is not on PATH"},
+		{agent: "opencode", errHas: "opencode, which is not on PATH"},
+		{agent: "nope", path: []string{"npx"}, errHas: "codex-acp, fast-agent, gemini, opencode"},
+	}
+	for _, c := range cases {
+		got, err := Command(c.agent, c.configured, &reg, onPath(c.path...))
+		if c.errHas != "" {
+			if err == nil || !strings.Contains(err.Error(), c.errHas) {
+				t.Errorf("%s: err = %v, want it to say %q", c.agent, err, c.errHas)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, %v; want %q", c.agent, got, err, c.want)
+		}
+	}
+	if _, err := Command("x", nil, nil, onPath()); err == nil || !strings.Contains(err.Error(), "acp.agents") {
+		t.Errorf("no registry: err = %v, want it to point at acp.agents", err)
+	}
+}
+
+func TestSplitSpec(t *testing.T) {
+	for spec, want := range map[string][2]string{
+		"codex-acp":                    {"codex-acp", ""},
+		"codex-acp/gpt-5.6-luna":       {"codex-acp", "gpt-5.6-luna"},
+		"opencode/opencode/big-pickle": {"opencode", "opencode/big-pickle"},
+	} {
+		if a, m := SplitSpec(spec); a != want[0] || m != want[1] {
+			t.Errorf("SplitSpec(%q) = %q, %q", spec, a, m)
+		}
+	}
+}
+
+// orch ships the registry instead of fetching it at run time (no
+// third-party URL as a runtime dependency): the snapshot must hold the agents
+// orch documents and resolve them as the live registry does.
+func TestEmbeddedRegistry(t *testing.T) {
+	reg, err := EmbeddedRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, a := range reg.Agents {
+		ids[a.ID] = true
+	}
+	for _, id := range []string{"claude-acp", "codex-acp", "gemini", "opencode", "pi-acp", "goose"} {
+		if !ids[id] {
+			t.Errorf("the registry snapshot lacks %s", id)
+		}
+	}
+	argv, err := Command("codex-acp", nil, reg, onPath("npx"))
+	if err != nil || argv[0] != "npx" || !strings.HasPrefix(argv[2], "@agentclientprotocol/codex-acp@") {
+		t.Errorf("codex-acp = %q, %v", argv, err)
+	}
+}

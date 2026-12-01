@@ -31,6 +31,12 @@ func validateEffort(path, key string, e model.RouteEntry) error {
 	if e.Backend == model.BackendPi && slices.Contains(piEfforts, *e.Effort) {
 		return nil
 	}
+	// An ACP agent names its own reasoning levels (codex-acp: low…ultra); the
+	// bridge sets the one the route names if the agent offers it, and warns
+	// otherwise.
+	if e.Backend == model.BackendACP {
+		return nil
+	}
 	if e.Backend != model.BackendCodex {
 		return &FormatError{Path: path, Msg: fmt.Sprintf(
 			"entry %s field `effort` must be one of %s, got %s "+

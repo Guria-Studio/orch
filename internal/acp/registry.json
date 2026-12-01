@@ -1,0 +1,1337 @@
+{
+ "agents": [
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "--acp"
+     ],
+     "package": "agoragentic-mcp@1.3.0"
+    }
+   },
+   "id": "agoragentic-acp",
+   "name": "Agoragentic",
+   "version": "1.3.0"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [],
+      "cmd": "./amp-acp"
+     },
+     "darwin-x86_64": {
+      "args": [],
+      "cmd": "./amp-acp"
+     },
+     "linux-aarch64": {
+      "args": [],
+      "cmd": "./amp-acp"
+     },
+     "linux-x86_64": {
+      "args": [],
+      "cmd": "./amp-acp"
+     },
+     "windows-x86_64": {
+      "args": [],
+      "cmd": "amp-acp.exe"
+     }
+    }
+   },
+   "id": "amp-acp",
+   "name": "Amp",
+   "version": "0.13.0"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [],
+      "cmd": "./agy_acp_server.par"
+     },
+     "darwin-x86_64": {
+      "args": [],
+      "cmd": "./agy_acp_server.par"
+     },
+     "linux-aarch64": {
+      "args": [
+       "--uid="
+      ],
+      "cmd": "./agy_acp_server.par"
+     },
+     "linux-x86_64": {
+      "args": [
+       "--uid="
+      ],
+      "cmd": "./agy_acp_server.par"
+     },
+     "windows-aarch64": {
+      "args": [],
+      "cmd": "./agy_acp_server.exe"
+     },
+     "windows-x86_64": {
+      "args": [],
+      "cmd": "./agy_acp_server.exe"
+     }
+    }
+   },
+   "id": "antigravity-acp",
+   "name": "Google Antigravity",
+   "version": "1.5.2"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "--acp"
+     ],
+     "env": {
+      "AUGMENT_DISABLE_AUTO_UPDATE": "1"
+     },
+     "package": "@augmentcode/auggie@0.37.0"
+    }
+   },
+   "id": "auggie",
+   "name": "Auggie CLI",
+   "version": "0.37.0"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "--acp"
+      ],
+      "cmd": "./autohand"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "--acp"
+      ],
+      "cmd": "./autohand"
+     },
+     "linux-aarch64": {
+      "args": [
+       "--acp"
+      ],
+      "cmd": "./autohand"
+     },
+     "linux-aarch64-musl": {
+      "args": [
+       "--acp"
+      ],
+      "cmd": "./autohand"
+     },
+     "linux-x86_64": {
+      "args": [
+       "--acp"
+      ],
+      "cmd": "./autohand"
+     },
+     "linux-x86_64-musl": {
+      "args": [
+       "--acp"
+      ],
+      "cmd": "./autohand"
+     },
+     "windows-x86_64": {
+      "args": [
+       "--acp"
+      ],
+      "cmd": "./autohand.exe"
+     }
+    }
+   },
+   "id": "autohand",
+   "name": "Autohand Code",
+   "version": "0.9.12"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "acp"
+     ],
+     "package": "@ibm/bob@2.1.0"
+    }
+   },
+   "id": "bob",
+   "name": "Bob",
+   "version": "2.1.0"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [],
+      "cmd": "./claude-agent-acp"
+     },
+     "darwin-x86_64": {
+      "args": [],
+      "cmd": "./claude-agent-acp"
+     },
+     "linux-aarch64": {
+      "args": [],
+      "cmd": "./claude-agent-acp"
+     },
+     "linux-aarch64-musl": {
+      "args": [],
+      "cmd": "./claude-agent-acp"
+     },
+     "linux-x86_64": {
+      "args": [],
+      "cmd": "./claude-agent-acp"
+     },
+     "linux-x86_64-musl": {
+      "args": [],
+      "cmd": "./claude-agent-acp"
+     }
+    },
+    "npx": {
+     "package": "@agentclientprotocol/claude-agent-acp@0.113.0"
+    }
+   },
+   "id": "claude-acp",
+   "name": "Claude Agent",
+   "version": "0.113.0"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "--acp"
+     ],
+     "package": "cline@3.0.76"
+    }
+   },
+   "id": "cline",
+   "name": "Cline",
+   "version": "3.0.76"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "--acp"
+     ],
+     "package": "@tencent-ai/codebuddy-code@2.188.0"
+    }
+   },
+   "id": "codebuddy-code",
+   "name": "Codebuddy Code",
+   "version": "2.188.0"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "package": "@agentclientprotocol/codex-acp@2.12.1"
+    }
+   },
+   "id": "codex-acp",
+   "name": "Codex",
+   "version": "2.12.1"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp",
+       "serve"
+      ],
+      "cmd": "./coco-1.0.73+180523.e6179a031de9-darwin-arm64/cortex"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp",
+       "serve"
+      ],
+      "cmd": "./coco-1.0.73+180523.e6179a031de9-darwin-amd64/cortex"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp",
+       "serve"
+      ],
+      "cmd": "./coco-1.0.73+180523.e6179a031de9-linux-arm64/cortex"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp",
+       "serve"
+      ],
+      "cmd": "./coco-1.0.73+180523.e6179a031de9-linux-amd64/cortex"
+     },
+     "windows-aarch64": {
+      "args": [
+       "acp",
+       "serve"
+      ],
+      "cmd": "./coco-1.0.73+180523.e6179a031de9-windows-arm64/cortex.exe"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp",
+       "serve"
+      ],
+      "cmd": "./coco-1.0.73+180523.e6179a031de9-windows-amd64/cortex.exe"
+     }
+    }
+   },
+   "id": "cortex-code",
+   "name": "Cortex Code",
+   "version": "1.0.73"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [],
+      "cmd": "./corust-agent-acp"
+     },
+     "darwin-x86_64": {
+      "args": [],
+      "cmd": "./corust-agent-acp"
+     },
+     "linux-x86_64": {
+      "args": [],
+      "cmd": "./corust-agent-acp"
+     },
+     "windows-x86_64": {
+      "args": [],
+      "cmd": "./corust-agent-acp.exe"
+     }
+    }
+   },
+   "id": "corust-agent",
+   "name": "Corust Agent",
+   "version": "0.6.0"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./crow-cli"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./crow-cli"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./crow-cli"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./crow-cli"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./crow-cli.exe"
+     }
+    }
+   },
+   "id": "crow-cli",
+   "name": "crow-cli",
+   "version": "0.1.51"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./dist-package/cursor-agent"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./dist-package/cursor-agent"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./dist-package/cursor-agent"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./dist-package/cursor-agent"
+     },
+     "windows-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./dist-package\\cursor-agent.cmd"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./dist-package\\cursor-agent.cmd"
+     }
+    }
+   },
+   "id": "cursor",
+   "name": "Cursor",
+   "version": "2026.11.30"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [],
+     "package": "deepagents-acp@0.1.7"
+    }
+   },
+   "id": "deepagents",
+   "name": "DeepAgents",
+   "version": "0.1.7"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./bin/devin"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./bin/devin"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./bin/devin"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./bin/devin"
+     },
+     "windows-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./bin\\devin.exe"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./bin\\devin.exe"
+     }
+    }
+   },
+   "id": "devin",
+   "name": "Devin",
+   "version": "3000.15.14"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "acp"
+     ],
+     "package": "dimcode@0.5.36"
+    }
+   },
+   "id": "dimcode",
+   "name": "DimCode",
+   "version": "0.5.36"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "--acp"
+     ],
+     "package": "dirac-cli@0.6.3"
+    }
+   },
+   "id": "dirac",
+   "name": "Dirac",
+   "version": "0.6.3"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "exec",
+      "--output-format",
+      "acp-daemon"
+     ],
+     "env": {
+      "DROID_DISABLE_AUTO_UPDATE": "true",
+      "FACTORY_DROID_AUTO_UPDATE_ENABLED": "false"
+     },
+     "package": "droid@1.24.0"
+    }
+   },
+   "id": "factory-droid",
+   "name": "Factory Droid",
+   "version": "1.24.0"
+  },
+  {
+   "distribution": {
+    "uvx": {
+     "args": [
+      "-x"
+     ],
+     "env": {
+      "FAST_AGENT_MODEL": "codexplan"
+     },
+     "package": "fast-agent-acp==0.10.66"
+    }
+   },
+   "id": "fast-agent",
+   "name": "fast-agent",
+   "version": "0.10.66"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "--acp"
+     ],
+     "package": "@google/gemini-cli@0.71.1"
+    }
+   },
+   "id": "gemini",
+   "name": "Gemini CLI",
+   "version": "0.71.1"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "--acp"
+     ],
+     "package": "@github/copilot@1.0.117"
+    }
+   },
+   "id": "github-copilot-cli",
+   "name": "GitHub Copilot",
+   "version": "1.0.117"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "package": "glm-acp-agent@1.19.0"
+    }
+   },
+   "id": "glm-acp-agent",
+   "name": "GLM Agent",
+   "version": "1.19.0"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./goose"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./goose"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./goose"
+     },
+     "linux-aarch64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./goose"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./goose"
+     },
+     "linux-x86_64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./goose"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./goose-package\\goose.exe"
+     }
+    }
+   },
+   "id": "goose",
+   "name": "goose",
+   "version": "1.61.1"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "agent",
+      "stdio"
+     ],
+     "package": "@xai-official/grok@1.0.98"
+    }
+   },
+   "id": "grok-build",
+   "name": "Grok Build",
+   "version": "1.0.98"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "serve",
+       "acp"
+      ],
+      "cmd": "./harn"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "serve",
+       "acp"
+      ],
+      "cmd": "./harn"
+     },
+     "linux-aarch64": {
+      "args": [
+       "serve",
+       "acp"
+      ],
+      "cmd": "./harn"
+     },
+     "linux-x86_64": {
+      "args": [
+       "serve",
+       "acp"
+      ],
+      "cmd": "./harn"
+     },
+     "windows-x86_64": {
+      "args": [
+       "serve",
+       "acp"
+      ],
+      "cmd": "harn.exe"
+     }
+    }
+   },
+   "id": "harn",
+   "name": "Harn",
+   "version": "0.10.204"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "--acp=true"
+      ],
+      "cmd": "./Applications/junie.app/Contents/MacOS/junie"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "--acp=true"
+      ],
+      "cmd": "./Applications/junie.app/Contents/MacOS/junie"
+     },
+     "linux-aarch64": {
+      "args": [
+       "--acp=true"
+      ],
+      "cmd": "./junie-app/bin/junie"
+     },
+     "linux-x86_64": {
+      "args": [
+       "--acp=true"
+      ],
+      "cmd": "./junie-app/bin/junie"
+     },
+     "windows-aarch64": {
+      "args": [
+       "--acp=true"
+      ],
+      "cmd": "./junie/junie.exe"
+     },
+     "windows-x86_64": {
+      "args": [
+       "--acp=true"
+      ],
+      "cmd": "./junie/junie.exe"
+     }
+    }
+   },
+   "id": "junie",
+   "name": "Junie",
+   "version": "4171.7.0"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kilo"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kilo"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kilo"
+     },
+     "linux-aarch64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kilo"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kilo"
+     },
+     "linux-x86_64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kilo"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kilo.exe"
+     }
+    },
+    "npx": {
+     "args": [
+      "acp"
+     ],
+     "package": "@kilocode/cli@7.8.32"
+    }
+   },
+   "id": "kilo",
+   "name": "Kilo",
+   "version": "7.8.32"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "--mode",
+       "acp"
+      ],
+      "cmd": "./bin/kimchi"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "--mode",
+       "acp"
+      ],
+      "cmd": "./bin/kimchi"
+     },
+     "linux-aarch64": {
+      "args": [
+       "--mode",
+       "acp"
+      ],
+      "cmd": "./bin/kimchi"
+     },
+     "linux-x86_64": {
+      "args": [
+       "--mode",
+       "acp"
+      ],
+      "cmd": "./bin/kimchi"
+     },
+     "windows-x86_64": {
+      "args": [
+       "--mode",
+       "acp"
+      ],
+      "cmd": "./bin/kimchi.exe"
+     }
+    }
+   },
+   "id": "kimchi",
+   "name": "Kimchi",
+   "version": "1.43.2"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kimi"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kimi"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kimi"
+     },
+     "windows-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kimi.exe"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kimi.exe"
+     }
+    }
+   },
+   "id": "kimi",
+   "name": "Kimi CLI (Legacy)",
+   "version": "1.52.0"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "acp"
+     ],
+     "package": "@moonshot-ai/kimi-code@2.8.1"
+    }
+   },
+   "id": "kimi-code",
+   "name": "Kimi Code",
+   "version": "2.8.1"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kirocli/bin/kiro-cli"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kirocli/bin/kiro-cli"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kirocli/bin/kiro-cli"
+     },
+     "linux-aarch64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kirocli/bin/kiro-cli"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kirocli/bin/kiro-cli"
+     },
+     "linux-x86_64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./kirocli/bin/kiro-cli"
+     }
+    }
+   },
+   "id": "kiro",
+   "name": "Kiro CLI",
+   "version": "3.8.0"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "acp"
+     ],
+     "package": "@minimax-ai/code-acp@0.8.1"
+    }
+   },
+   "id": "minimax-code",
+   "name": "MiniMax Code",
+   "version": "0.8.1"
+  },
+  {
+   "distribution": {
+    "uvx": {
+     "args": [
+      "acp"
+     ],
+     "package": "minion-code@0.1.44"
+    }
+   },
+   "id": "minion-code",
+   "name": "Minion Code",
+   "version": "0.1.44"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [],
+      "cmd": "./vibe-acp"
+     },
+     "darwin-x86_64": {
+      "args": [],
+      "cmd": "./vibe-acp"
+     },
+     "linux-aarch64": {
+      "args": [],
+      "cmd": "./vibe-acp"
+     },
+     "linux-x86_64": {
+      "args": [],
+      "cmd": "./vibe-acp"
+     },
+     "windows-x86_64": {
+      "args": [],
+      "cmd": "./vibe-acp.exe"
+     }
+    }
+   },
+   "id": "mistral-vibe",
+   "name": "Mistral Vibe",
+   "version": "3.2.0"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./muse"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./muse"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./muse"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./muse"
+     },
+     "windows-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./muse.exe"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./muse.exe"
+     }
+    }
+   },
+   "id": "muse-code",
+   "name": "Muse Code",
+   "version": "1.4.25"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "acp"
+     ],
+     "package": "@compass-ai/nova@1.1.69"
+    }
+   },
+   "id": "nova",
+   "name": "Nova",
+   "version": "1.1.69"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "linux-aarch64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "linux-x86_64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "windows-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode.exe"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode.exe"
+     }
+    }
+   },
+   "id": "opencode",
+   "name": "OpenCode",
+   "version": "2.4.3"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "linux-aarch64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "linux-x86_64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode"
+     },
+     "windows-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode.exe"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./opencode.exe"
+     }
+    }
+   },
+   "id": "opencode-v2",
+   "name": "OpenCode (legacy ID)",
+   "version": "2.4.3"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "package": "pi-acp@0.0.35"
+    }
+   },
+   "id": "pi-acp",
+   "name": "pi ACP",
+   "version": "0.0.35"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./pool-darwin-arm64"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./pool-darwin-amd64"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./pool-linux-arm64"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./pool-linux-amd64"
+     },
+     "windows-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./pool-windows-arm64.exe"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./pool-windows-amd64.exe"
+     }
+    }
+   },
+   "id": "poolside",
+   "name": "Poolside",
+   "version": "1.0.16"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "--acp"
+     ],
+     "package": "@qoder-ai/qodercli@1.1.102"
+    }
+   },
+   "id": "qoder",
+   "name": "Qoder CLI",
+   "version": "1.1.102"
+  },
+  {
+   "distribution": {
+    "npx": {
+     "args": [
+      "--acp",
+      "--experimental-skills"
+     ],
+     "package": "@qwen-code/qwen-code@0.29.1"
+    }
+   },
+   "id": "qwen-code",
+   "name": "Qwen Code",
+   "version": "0.29.1"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [],
+      "cmd": "./sigit"
+     },
+     "darwin-x86_64": {
+      "args": [],
+      "cmd": "./sigit"
+     },
+     "linux-aarch64": {
+      "args": [],
+      "cmd": "./sigit-linux-arm64"
+     },
+     "linux-x86_64": {
+      "args": [],
+      "cmd": "./sigit-linux-amd64"
+     },
+     "windows-aarch64": {
+      "args": [],
+      "cmd": "./sigit-win-arm64.exe"
+     },
+     "windows-x86_64": {
+      "args": [],
+      "cmd": "./sigit-win-amd64.exe"
+     }
+    },
+    "npx": {
+     "package": "@smbcloud/sigit@1.7.11"
+    }
+   },
+   "id": "sigit",
+   "name": "siGit Code",
+   "version": "1.7.11"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./stakpak"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./stakpak"
+     },
+     "linux-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./stakpak"
+     },
+     "linux-aarch64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./stakpak"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./stakpak"
+     },
+     "linux-x86_64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./stakpak"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./stakpak.exe"
+     }
+    }
+   },
+   "id": "stakpak",
+   "name": "Stakpak",
+   "version": "0.3.88"
+  },
+  {
+   "distribution": {
+    "binary": {
+     "darwin-aarch64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./vtcode"
+     },
+     "darwin-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./vtcode"
+     },
+     "linux-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./vtcode"
+     },
+     "linux-x86_64-musl": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "./vtcode"
+     },
+     "windows-x86_64": {
+      "args": [
+       "acp"
+      ],
+      "cmd": "vtcode.exe"
+     }
+    }
+   },
+   "id": "vtcode",
+   "name": "VT Code",
+   "version": "0.96.14"
+  }
+ ],
+ "fetched": "2026-12-01",
+ "source": "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
+}

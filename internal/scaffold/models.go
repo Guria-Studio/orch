@@ -127,7 +127,13 @@ func (l ModelLists) Unserved(r router.Router) map[model.Backend][]string {
 // ChosenRoute is the route for the model id the operator chose for b: keyed
 // by the CLI and the model's last path segment, standard tier, not premium —
 // a tier is what the operator named, not a price orch knows.
+//
+// An acp route keeps the whole id, agent and model: two agents may run the
+// same model name.
 func ChosenRoute(b model.Backend, id string) (string, model.RouteEntry) {
+	if b == model.BackendACP {
+		return "acp/" + id, model.RouteEntry{Backend: b, CLIModel: id, Tier: model.TierStandard}
+	}
 	return string(b) + "/" + id[strings.LastIndex(id, "/")+1:],
 		model.RouteEntry{Backend: b, CLIModel: id, Tier: model.TierStandard}
 }
@@ -157,6 +163,12 @@ func ParseModelChoices(values []string, lists ModelLists) (map[model.Backend]str
 		b := model.Backend(cli)
 		if _, dup := out[b]; dup {
 			return nil, fmt.Errorf("--model names %s twice", cli)
+		}
+		if b == model.BackendACP {
+			// An ACP agent's models are known only once a session is open;
+			// the bridge checks the choice when it runs.
+			out[b] = id
+			continue
 		}
 		listed, ok := lists[b]
 		if !ok {

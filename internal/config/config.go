@@ -61,6 +61,7 @@ type Config struct {
 	Guard                Guard          `yaml:"guard"`
 	Gate                 Gate           `yaml:"gate"`
 	Watch                Watch          `yaml:"watch"`
+	ACP                  ACP            `yaml:"acp"`
 	// Radar is the conflict radar (#482): what orch does when a task about to
 	// dispatch declares files a running task also declares — warn records a
 	// files_overlap event and dispatches, serialize holds the task until the
@@ -439,6 +440,15 @@ type Dashboard struct {
 	// summary, the portal and the PDF report. summary_language is its older
 	// name; validate resolves both into the same value.
 	Language string `yaml:"language"`
+}
+
+// ACP configures the agents orch runs over the Agent Client Protocol: a
+// route with `backend: acp` and `cli_model: <agent>[/<model>]`. Go only.
+type ACP struct {
+	// Agents is the command that runs each agent id, e.g.
+	// `opencode: [opencode, acp]`. An id not listed here is looked up in the
+	// official ACP registry and run with npx, uvx or its binary on PATH.
+	Agents map[string][]string `yaml:"agents"`
 }
 
 // Dispatch controls per-task git isolation.

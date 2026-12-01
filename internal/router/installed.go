@@ -15,7 +15,13 @@ var BackendPreference = []model.Backend{
 
 // OnPath reports whether a backend's CLI is on PATH; each backend's binary
 // has the backend's name.
+//
+// acp is orch's own bridge (`orch acp run`), so it is always there; the
+// agent it runs is resolved at dispatch.
 func OnPath(b model.Backend) bool {
+	if b == model.BackendACP {
+		return true
+	}
 	_, err := exec.LookPath(string(b))
 	return err == nil
 }

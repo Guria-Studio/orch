@@ -129,7 +129,7 @@ func newRootCmd(version string) (*cobra.Command, *projectFlags) {
 		newConfigCmd(flags), newRouterCmd(flags), newProviderCmd(flags),
 		newBudgetCmd(flags), newKnowledgeCmd(flags), newMigrateCmd(flags),
 		newUpgradeCmd(version), newBenchCmd(version),
-		newTaskStatusCmd(flags), newSandboxExecCmd())
+		newTaskStatusCmd(flags), newSandboxExecCmd(), newACPCmd(flags, version))
 	root.SetHelpCommandGroupID("advanced")
 	root.SetCompletionCommandGroupID("advanced")
 
