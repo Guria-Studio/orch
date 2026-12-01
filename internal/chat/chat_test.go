@@ -1,0 +1,309 @@
+package chat
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Guria-Studio/orch/internal/acp"
+)
+
+// TestMain lets the test binary play an ACP agent (CHAT_FAKE_AGENT set): each
+// prompt streams "echo: <text>", asks to edit a file, and ends the turn by
+// the answer: allowed → end_turn, rejected → refusal, cancelled → cancelled.
+func TestMain(m *testing.M) {
+	if os.Getenv("CHAT_FAKE_AGENT") != "" {
+		fakeAgent()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+func fakeAgent() {
+	in := bufio.NewScanner(os.Stdin)
+	out := json.NewEncoder(os.Stdout)
+	send := func(m map[string]any) { m["jsonrpc"] = "2.0"; _ = out.Encode(m) }
+	update := func(u map[string]any) {
+		send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1", "update": u}})
+	}
+	nextID := 100
+	for in.Scan() {
+		var m struct {
+			ID     *json.RawMessage `json:"id"`
+			Method string           `json:"method"`
+			Params struct {
+				Prompt []struct {
+					Text string `json:"text"`
+				} `json:"prompt"`
+			} `json:"params"`
+		}
+		if json.Unmarshal(in.Bytes(), &m) != nil {
+			continue
+		}
+		reply := func(result any) { send(map[string]any{"id": m.ID, "result": result}) }
+		switch m.Method {
+		case "initialize":
+			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}})
+		case "session/new":
+			reply(map[string]any{"sessionId": "s1", "configOptions": []any{
+				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
+					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
+			}})
+		case "session/set_config_option":
+			reply(map[string]any{"configOptions": []any{}})
+		case "session/prompt":
+			text := ""
+			if len(m.Params.Prompt) > 0 {
+				text = m.Params.Prompt[0].Text
+			}
+			update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + text}})
+			nextID++
+			send(map[string]any{"id": nextID, "method": "session/request_permission", "params": map[string]any{
+				"sessionId": "s1", "toolCall": map[string]string{"toolCallId": "t1", "title": "Edit note.txt"},
+				"options": []any{
+					map[string]string{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+					map[string]string{"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+					map[string]string{"optionId": "no", "name": "Reject", "kind": "reject_once"},
+				}}})
+			stop := ""
+			for in.Scan() {
+				var r struct {
+					ID     int `json:"id"`
+					Result struct {
+						Outcome struct {
+							Outcome  string `json:"outcome"`
+							OptionID string `json:"optionId"`
+						} `json:"outcome"`
+					} `json:"result"`
+				}
+				if json.Unmarshal(in.Bytes(), &r) != nil || r.ID != nextID {
+					continue // session/cancel arrives first; the answer follows
+				}
+				switch {
+				case r.Result.Outcome.Outcome == "cancelled":
+					stop = "cancelled"
+				case r.Result.Outcome.OptionID == "yes" || r.Result.Outcome.OptionID == "always":
+					stop = "end_turn"
+				default:
+					stop = "refusal"
+				}
+				break
+			}
+			if stop == "" {
+				return // stdin closed before the answer: the client is gone
+			}
+			reply(map[string]any{"stopReason": stop})
+		}
+	}
+}
+
+type recorder chan Event
+
+func (r recorder) emit(e Event) { r <- e }
+
+// next is the next event of kind, skipping others; it fails after 10 s.
+func (r recorder) next(t *testing.T, kind string) Event {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case e := <-r:
+			if e.Kind == kind {
+				return e
+			}
+		case <-deadline:
+			t.Fatalf("no %s event", kind)
+		}
+	}
+}
+
+func open(t *testing.T) (*Session, recorder) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := make(recorder, 64)
+	s, err := Open(context.Background(), Options{
+		Argv: []string{exe}, Dir: t.TempDir(), Env: append(os.Environ(), "CHAT_FAKE_AGENT=1"),
+		Client: "orch-test", Version: "0", Emit: rec.emit,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s, rec
+}
+
+// A conversation: the person's choice on each permission card decides the
+// turn, turns follow one another in one session, and the session's options
+// are there for the model picker.
+func TestConversation(t *testing.T) {
+	s, rec := open(t)
+	if name, _ := s.Agent(); name != "fake" {
+		t.Errorf("agent = %q", name)
+	}
+	if opts := s.ConfigOptions(); len(opts) != 1 || opts[0].Category != "model" {
+		t.Errorf("config options = %+v", opts)
+	}
+	if err := s.SetOption(context.Background(), "model", "b"); err != nil {
+		t.Errorf("SetOption: %v", err)
+	}
+	if err := s.SetOption(context.Background(), "model", "z"); err == nil {
+		t.Error("SetOption accepted a model the agent does not offer")
+	}
+
+	for _, c := range []struct{ option, stop string }{
+		{"yes", "end_turn"},
+		{"no", "refusal"},
+		{"always", "end_turn"}, // a person may grant allow_always; the bridge never does
+	} {
+		if err := s.Send("hello " + c.option); err != nil {
+			t.Fatal(err)
+		}
+		if u := rec.next(t, KindUpdate); !strings.Contains(string(u.Update), "echo: hello "+c.option) {
+			t.Errorf("update = %s", u.Update)
+		}
+		p := rec.next(t, KindPermission)
+		if p.Permission == nil || len(p.Permission.Options) != 3 || !strings.Contains(string(p.Permission.ToolCall), "note.txt") {
+			t.Fatalf("permission = %+v", p.Permission)
+		}
+		if err := s.Answer(p.Permission.ID, c.option); err != nil {
+			t.Fatal(err)
+		}
+		if d := rec.next(t, KindPermissionDone); d.Permission.ID != p.Permission.ID || d.Choice != c.option {
+			t.Errorf("permission done = %+v", d)
+		}
+		if e := rec.next(t, KindTurnEnd); e.StopReason != c.stop || e.Error != "" {
+			t.Errorf("%s: turn end = %+v, want %s", c.option, e, c.stop)
+		}
+	}
+}
+
+// One turn at a time, and an answer must name a pending request and one of
+// its options.
+func TestSendAndAnswerAreChecked(t *testing.T) {
+	s, rec := open(t)
+	if err := s.Send("first"); err != nil {
+		t.Fatal(err)
+	}
+	p := rec.next(t, KindPermission)
+	if err := s.Send("second"); !errors.Is(err, ErrBusy) {
+		t.Errorf("Send during a turn: %v, want ErrBusy", err)
+	}
+	if err := s.Answer("nope", "yes"); err == nil {
+		t.Error("Answer accepted an unknown request")
+	}
+	if err := s.Answer(p.Permission.ID, "maybe"); err == nil {
+		t.Error("Answer accepted an option the agent did not offer")
+	}
+	if err := s.Answer(p.Permission.ID, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	if e := rec.next(t, KindTurnEnd); e.StopReason != "end_turn" {
+		t.Errorf("turn end = %+v", e)
+	}
+	if err := s.Send("third"); err != nil {
+		t.Errorf("Send after the turn ended: %v", err)
+	}
+}
+
+// Cancel stops the turn and, as the protocol asks, answers the agent's
+// pending permission request with cancelled.
+func TestCancelAnswersPendingPermissions(t *testing.T) {
+	s, rec := open(t)
+	if err := s.Send("go"); err != nil {
+		t.Fatal(err)
+	}
+	p := rec.next(t, KindPermission)
+	if err := s.Cancel(); err != nil {
+		t.Fatal(err)
+	}
+	if d := rec.next(t, KindPermissionDone); d.Permission.ID != p.Permission.ID || d.Choice != "" {
+		t.Errorf("permission done = %+v, want cancelled", d)
+	}
+	if e := rec.next(t, KindTurnEnd); e.StopReason != "cancelled" {
+		t.Errorf("turn end = %+v, want cancelled", e)
+	}
+}
+
+// Close with a card still open releases it and ends the turn with an error,
+// instead of leaving the agent waiting.
+func TestCloseEndsTheTurn(t *testing.T) {
+	s, rec := open(t)
+	if err := s.Send("go"); err != nil {
+		t.Fatal(err)
+	}
+	rec.next(t, KindPermission)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rec.next(t, KindPermissionDone)
+	if e := rec.next(t, KindTurnEnd); e.Error == "" && e.StopReason != "cancelled" {
+		t.Errorf("turn end = %+v, want an error or cancelled", e)
+	}
+	if err := s.Send("again"); err == nil {
+		t.Error("Send after Close succeeded")
+	}
+}
+
+// TestRealAgent holds a two-turn conversation with a real agent, named by
+// ORCH_CHAT_AGENT (a command line, e.g. "npx -y @agentclientprotocol/codex-acp@2.12.1"),
+// answering each permission request with its allow_once option. It spends a
+// few cents, so it is skipped unless asked for.
+func TestRealAgent(t *testing.T) {
+	cmdline := os.Getenv("ORCH_CHAT_AGENT")
+	if cmdline == "" {
+		t.Skip("set ORCH_CHAT_AGENT to run against a real agent")
+	}
+	dir := t.TempDir()
+	rec := make(recorder, 4096)
+	s, err := Open(context.Background(), Options{Argv: strings.Fields(cmdline), Dir: dir, Client: "orch-test", Version: "0", Emit: rec.emit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	name, version := s.Agent()
+	t.Logf("agent %s %s", name, version)
+	for _, prompt := range []string{
+		"Create a file named note.txt containing the word hello. Then reply with exactly: DONE",
+		"What word is in note.txt? Reply with only that word.",
+	} {
+		if err := s.Send(prompt); err != nil {
+			t.Fatal(err)
+		}
+		kinds := map[string]int{}
+	turn:
+		for {
+			select {
+			case e := <-rec:
+				kinds[e.Kind]++
+				switch e.Kind {
+				case KindPermission:
+					t.Logf("permission: %s", e.Permission.ToolCall)
+					if id := acp.AllowOnce(acp.PermissionRequest{Options: e.Permission.Options}); id != "" {
+						if err := s.Answer(e.Permission.ID, id); err != nil {
+							t.Error(err)
+						}
+					}
+				case KindTurnEnd:
+					t.Logf("turn end: %s %s; events %v", e.StopReason, e.Error, kinds)
+					if e.StopReason != "end_turn" {
+						t.Errorf("stop = %q, %q", e.StopReason, e.Error)
+					}
+					break turn
+				}
+			case <-time.After(4 * time.Minute):
+				t.Fatal("the turn did not end")
+			}
+		}
+	}
+	if b, err := os.ReadFile(dir + "/note.txt"); /* #nosec G304 -- the test's temp dir */ err != nil || !strings.Contains(string(b), "hello") {
+		t.Errorf("note.txt = %q, %v", b, err)
+	}
+}
