@@ -1,17 +1,22 @@
 import { useEffect, useState } from "react";
-import { Activity, FileText, FolderTree, GitCompare, PanelRight } from "lucide-react";
+import { Activity, FileText, FolderTree, GitBranch, GitCompare, PanelRight } from "lucide-react";
 import type { ProjectTasks, Task } from "../api";
 import { IconButton, ResizeHandle } from "./bits";
+import { useGitStatus } from "../gitStatus";
+import { totalChanges } from "../scm";
 import { FileTree } from "./Files";
+import { SourceControl } from "./SourceControl";
 import { TaskProperties } from "./TaskPage";
+import { useT, type MessageKey } from "../i18n";
 
-type Tab = "files" | "details" | "changes" | "activity";
+type Tab = "files" | "scm" | "details" | "changes" | "activity";
 
-const tabs: { id: Tab; label: string; icon: typeof FileText }[] = [
-  { id: "files", label: "Files", icon: FolderTree },
-  { id: "details", label: "Properties", icon: FileText },
-  { id: "changes", label: "Changes", icon: GitCompare },
-  { id: "activity", label: "Activity", icon: Activity },
+const tabs: { id: Tab; label: MessageKey; icon: typeof FileText }[] = [
+  { id: "files", label: "shell.panel.files", icon: FolderTree },
+  { id: "scm", label: "shell.panel.scm", icon: GitBranch },
+  { id: "details", label: "shell.panel.details", icon: FileText },
+  { id: "changes", label: "shell.panel.changes", icon: GitCompare },
+  { id: "activity", label: "shell.panel.activity", icon: Activity },
 ];
 
 // The panel beside the work, after Orca's: icon tabs on top; the active
@@ -28,6 +33,8 @@ export function RightSidebar({
   rootName,
   openFile,
   onOpenFile,
+  onOpenBrowser,
+  onOpenDiff,
   onToggle,
 }: {
   width: number;
@@ -40,22 +47,34 @@ export function RightSidebar({
   rootName: string;
   openFile: string;
   onOpenFile: (path: string) => void;
+  onOpenBrowser?: (path: string) => void;
+  onOpenDiff?: (path: string, staged: boolean) => void;
   onToggle: () => void;
 }) {
+  const t = useT();
   const [tab, setTab] = useState<Tab>("files");
   // Opening a task shows its details; leaving it goes back to the files.
   const taskId = task?.id ?? "";
   useEffect(() => setTab(taskId ? "details" : "files"), [taskId]);
+  const git = useGitStatus(root, tab === "scm");
+  const changed = git.status?.isRepo ? totalChanges(git.status) : 0;
   return (
     <aside className="relative flex shrink-0 flex-col border-l border-line bg-card" style={{ width }}>
       <div className="drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line px-2">
         {tabs.map(({ id, label, icon: Icon }) => (
-          <IconButton key={id} label={label} active={tab === id} onClick={() => setTab(id)}>
-            <Icon className="size-4" strokeWidth={1.75} />
-          </IconButton>
+          <span key={id} className="relative">
+            <IconButton label={id === "scm" && changed ? t("shell.panel.with_count", { label: t(label), count: changed }) : t(label)} active={tab === id} onClick={() => setTab(id)}>
+              <Icon className="size-4" strokeWidth={1.75} />
+            </IconButton>
+            {id === "scm" && changed > 0 && (
+              <span aria-hidden className="pointer-events-none absolute -right-0.5 -top-0.5 min-w-3.5 rounded-full bg-accent px-1 text-center text-[9px] leading-3.5 text-white">
+                {changed > 99 ? "99+" : changed}
+              </span>
+            )}
+          </span>
         ))}
         <span className="ml-auto" />
-        <IconButton label="Hide panel (⌥⌘B)" onClick={onToggle}>
+        <IconButton label={t("shell.hide_panel")} onClick={onToggle}>
           <PanelRight className="size-4" strokeWidth={1.75} />
         </IconButton>
       </div>
@@ -66,17 +85,19 @@ export function RightSidebar({
               <div className="truncate px-3 pt-2 text-xs font-semibold text-muted-fg/80" title={root}>
                 {rootName}
               </div>
-              <FileTree root={root} selected={openFile} onOpen={onOpenFile} />
+              <FileTree root={root} selected={openFile} onOpen={onOpenFile} onOpenBrowser={onOpenBrowser} />
             </>
           ) : (
-            <Empty>Select a folder in the sidebar to browse its files</Empty>
+            <Empty>{t("shell.panel.no_folder")}</Empty>
           )
+        ) : tab === "scm" ? (
+          <SourceControl root={root} status={git.status} error={git.error} refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
         ) : !task ? (
-          <Empty>Select a task to see its details</Empty>
+          <Empty>{t("shell.panel.no_task")}</Empty>
         ) : tab === "details" ? (
           project ? <TaskProperties project={project} task={task} onOpenTask={onOpenTask} onChanged={onChanged} /> : null
         ) : (
-          <Empty>{tab === "changes" ? "The task's diff" : "The task's activity"} lands in a later phase</Empty>
+          <Empty>{t(tab === "changes" ? "shell.panel.later_changes" : "shell.panel.later_activity")}</Empty>
         )}
       </div>
       <ResizeHandle side="right" onPointerDown={onResize} />

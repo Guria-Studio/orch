@@ -1,11 +1,18 @@
 import { useState, type RefObject } from "react";
-import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, Plus, Search, Settings, Sparkles } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, Network, PanelLeft, Plus, Puzzle, Search, Settings, Sparkles } from "lucide-react";
 import { canInitOrch, type Workspace } from "../api";
 import type { Conversation } from "../chat";
+import { OPEN_VAULT_SETTINGS_EVENT } from "../vault";
+import { vaultDot, type VaultDotState } from "../vaultDot";
+import { useVaultStatus } from "../vaultStatus";
 import { IconButton, ResizeHandle } from "./bits";
+import { ShareBadge } from "./Shares";
 import { Usage } from "./Usage";
+import { t as tr, useT } from "../i18n";
 
-export type View = "home" | "tasks" | "agents" | "task" | "chat" | "new" | "file" | "init";
+export type View = "home" | "tasks" | "agents" | "skills" | "vault" | "task" | "chat" | "new" | "file" | "init";
+
+const VAULT_DOT: Record<VaultDotState, string> = { ok: "bg-emerald-500", failing: "bg-amber-500", off: "bg-neutral-500/50" };
 export type Selection = { project: string; task: string } | null;
 
 type Props = {
@@ -33,14 +40,16 @@ type Props = {
 // The conversations a folder lists: what matches the search (by title).
 export function folderChats(conversations: Conversation[], root: string, query: string): Conversation[] {
   const q = query.trim().toLowerCase();
-  return conversations.filter((c) => c.projectId === root && (!q || (c.title || "new conversation").toLowerCase().includes(q)));
+  return conversations.filter((c) => c.projectId === root && (!q || (c.title || tr("shell.tab.new_conversation")).toLowerCase().includes(q)));
 }
 
 export function Sidebar(props: Props) {
+  const t = useT();
   const { query } = props;
   const q = query.trim().toLowerCase();
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [closed, setClosed] = useState<Set<string>>(new Set());
+  const vault = vaultDot(useVaultStatus());
   const toggleIn = (set: Set<string>, id: string) => {
     const next = new Set(set);
     if (!next.delete(id)) next.add(id);
@@ -52,7 +61,7 @@ export function Sidebar(props: Props) {
       {/* title strip: the traffic lights sit in its first 80 px */}
       <div className="drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-2 pl-[80px] pr-2">
         <span className="text-[13px] font-semibold tracking-tight">orch</span>
-        <IconButton label="Hide sidebar (⌘B)" onClick={props.onToggle}>
+        <IconButton label={t("shell.hide_sidebar")} onClick={props.onToggle}>
           <PanelLeft className="size-4" strokeWidth={1.75} />
         </IconButton>
       </div>
@@ -64,18 +73,29 @@ export function Sidebar(props: Props) {
             ref={props.searchRef}
             value={query}
             onChange={(e) => props.onQuery(e.target.value)}
-            placeholder="Search folders and chats"
+            placeholder={t("shell.sidebar.search")}
+            aria-label={t("shell.sidebar.search")}
             className="min-w-0 flex-1 bg-transparent text-[13px] font-medium tracking-tight text-fg outline-none placeholder:text-fg/50"
           />
           <span className="text-3xs text-fg/40">⌘K</span>
         </label>
-        <NavItem icon={<ListTodo className="size-4" strokeWidth={1.75} />} label="Tasks" active={props.view === "tasks"} onClick={() => props.onView("tasks")} />
+        <NavItem icon={<ListTodo className="size-4" strokeWidth={1.75} />} label={t("shell.sidebar.tasks")} active={props.view === "tasks"} onClick={() => props.onView("tasks")} />
         <NavItem
           icon={<Bot className="size-4" strokeWidth={1.75} />}
-          label="Agents"
+          label={t("shell.sidebar.agents")}
           active={props.view === "agents"}
           onClick={() => props.onView("agents")}
           badge={props.running}
+        />
+        <NavItem icon={<Puzzle className="size-4" strokeWidth={1.75} />} label={t("shell.sidebar.skills")} active={props.view === "skills"} onClick={() => props.onView("skills")} />
+        <NavItem
+          icon={<Network className="size-4" strokeWidth={1.75} />}
+          label={t("shell.sidebar.vault")}
+          active={props.view === "vault"}
+          // Not set up: Settings > NSD vault, not an empty graph tab.
+          onClick={() => (vault.opensSettings ? window.dispatchEvent(new Event(OPEN_VAULT_SETTINGS_EVENT)) : props.onView("vault"))}
+          title={vault.title}
+          dot={VAULT_DOT[vault.state]}
         />
       </nav>
 
@@ -88,9 +108,9 @@ export function Sidebar(props: Props) {
           className="flex flex-1 items-center gap-1 text-xs font-semibold text-muted-fg/80 hover:text-fg"
         >
           {projectsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-          Projects
+          {t("shell.sidebar.projects")}
         </button>
-        <IconButton label="Add folder (⌘O)" onClick={props.onAdd}>
+        <IconButton label={t("shell.sidebar.add_folder")} onClick={props.onAdd}>
           <Plus className="size-4" strokeWidth={1.75} />
         </IconButton>
       </div>
@@ -110,7 +130,7 @@ export function Sidebar(props: Props) {
                 <div className={`group flex h-7 items-center rounded-md pr-0.5 ${active ? "bg-white/5" : "hover:bg-white/5"}`}>
                   <button
                     type="button"
-                    aria-label={open ? `Fold ${w.name}` : `Unfold ${w.name}`}
+                    aria-label={t(open ? "shell.sidebar.fold" : "shell.sidebar.unfold", { name: w.name })}
                     onClick={() => setClosed(toggleIn(closed, w.root))}
                     className="flex h-full items-center pl-2 text-muted-fg hover:text-fg"
                   >
@@ -130,7 +150,7 @@ export function Sidebar(props: Props) {
                     <Folder className={`size-4 shrink-0 ${p ? "text-accent-soft" : "text-muted-fg"}`} strokeWidth={1.75} />
                     <span className="truncate">{w.name}</span>
                     {allChats.length > 0 && (
-                      <span className="ml-auto flex shrink-0 items-center gap-1 text-[10px] font-normal tabular-nums text-muted-fg" title={`${allChats.length} open conversation(s)`}>
+                      <span className="ml-auto flex shrink-0 items-center gap-1 text-[10px] font-normal tabular-nums text-muted-fg" title={t("shell.sidebar.open_conversations", { count: allChats.length })}>
                         {allChats.some((c) => c.busy) && <span className="size-1.5 animate-pulse rounded-full bg-yellow-500" />}
                         <MessageSquare className="size-3" strokeWidth={1.75} />
                         {allChats.length}
@@ -138,7 +158,7 @@ export function Sidebar(props: Props) {
                     )}
                   </button>
                   <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
-                    <IconButton label="New conversation here" onClick={() => props.onNewConversation(w.root)}>
+                    <IconButton label={t("shell.sidebar.new_here")} onClick={() => props.onNewConversation(w.root)}>
                       <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
                     </IconButton>
                   </span>
@@ -154,7 +174,7 @@ export function Sidebar(props: Props) {
                         }`}
                       >
                         <MessageSquare className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} />
-                        <span className="truncate text-[13px]">{c.title || "New conversation"}</span>
+                        <span className="truncate text-[13px]">{c.title || t("shell.tab.new_conversation")}</span>
                         {c.busy && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
                       </button>
                     ))}
@@ -164,7 +184,7 @@ export function Sidebar(props: Props) {
                     onClick={() => props.onInitOrch(w.root)}
                     className="flex h-6 w-full items-center gap-1.5 rounded-sm pl-7 text-2xs text-accent-soft/80 hover:text-accent-soft"
                   >
-                    <Sparkles className="size-3" /> Set up orch here
+                    <Sparkles className="size-3" /> {t("tasks.set_up_here")}
                   </button>
                 )}
                 {open && allChats.length === 0 && !q && (
@@ -173,7 +193,7 @@ export function Sidebar(props: Props) {
                     onClick={() => props.onNewConversation(w.root)}
                     className="flex h-6 w-full items-center gap-1.5 rounded-sm pl-7 text-2xs text-muted-fg/70 hover:text-fg"
                   >
-                    <MessageSquarePlus className="size-3" /> Start a conversation
+                    <MessageSquarePlus className="size-3" /> {t("shell.sidebar.start_conversation")}
                   </button>
                 )}
               </div>
@@ -181,12 +201,13 @@ export function Sidebar(props: Props) {
           })}
       </div>
 
+      <Usage projectIds={props.workspaces.flatMap((w) => (w.project ? [w.project.project_id] : []))} />
+
       <div className="flex h-9 shrink-0 items-center border-t border-line px-2">
-        <IconButton label="Settings (⌘,)" onClick={props.onSetup}>
+        <IconButton label={t("shell.sidebar.settings")} onClick={props.onSetup}>
           <Settings className="size-4" strokeWidth={1.75} />
         </IconButton>
-        <span className="ml-auto" />
-        <Usage projectIds={props.workspaces.flatMap((w) => (w.project ? [w.project.project_id] : []))} />
+        <ShareBadge />
       </div>
 
       <ResizeHandle side="left" onPointerDown={props.onResize} />
@@ -194,11 +215,29 @@ export function Sidebar(props: Props) {
   );
 }
 
-function NavItem({ icon, label, active, onClick, badge }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void; badge?: number }) {
+function NavItem({
+  icon,
+  label,
+  active,
+  onClick,
+  badge,
+  title,
+  dot,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  badge?: number;
+  title?: string;
+  dot?: string; // a status dot's colour class, at the row's end
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
+      title={title}
+      aria-current={active ? "page" : undefined}
       className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] font-medium tracking-tight ${
         active ? "bg-sidebar-accent text-fg" : "text-fg/60 hover:bg-white/8 hover:text-fg"
       }`}
@@ -211,6 +250,7 @@ function NavItem({ icon, label, active, onClick, badge }: { icon: React.ReactNod
           {badge}
         </span>
       ) : null}
+      {dot ? <span className={`ml-auto size-1.5 shrink-0 rounded-full ${dot}`} aria-hidden /> : null}
     </button>
   );
 }

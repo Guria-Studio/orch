@@ -1,0 +1,45 @@
+import type { Dictionary } from ".";
+import * as common from "./parts/common";
+import * as chat from "./parts/chat";
+import * as vault from "./parts/vault";
+import * as scm from "./parts/scm";
+import * as files from "./parts/files";
+import * as browser from "./parts/browser";
+import * as skills from "./parts/skills";
+import * as shell from "./parts/shell";
+import * as settings from "./parts/settings";
+import * as tasks from "./parts/tasks";
+import * as usage from "./parts/usage";
+
+// Português do Brasil, com você, como o dashboard (web/src/i18n/pt.ts) e
+// docs/MANUAL.pt.md. Nomes de marca, comandos, flags, caminhos e chaves de
+// config ficam como estão (orch, Claude, Codex, Git, ACP, MCP, PATH…).
+//
+// Glossário (use igual em todas as superfícies):
+//   agent → agente · conversation → conversa · chat → chat
+//   folder → pasta · project → projeto · file → arquivo · task → tarefa
+//   tab → aba · settings → Ajustes · sidebar → barra lateral
+//   usage → uso · quota → cota · spend → gasto · budget → orçamento
+//   tool call → chamada de ferramenta · permission → permissão · prompt → prompt
+//   queue → fila · send → enviar · stop → parar · mention → menção
+//   Trash → Lixeira · Finder → Finder · browser → navegador
+//   start page → página inicial · share → compartilhar · tunnel → túnel
+//   vault → vault (NSD) · note → nota · graph → grafo · skill → skill
+//   token, URL, commit, diff, hunk, push, pull → igual
+//   branch → branch · staged → preparadas · stage → preparar
+//   unstage → remover da preparação · discard → descartar
+//   untracked → não rastreados · working tree → árvore de trabalho
+//   run (do orch) → run · blocked → bloqueada · in progress → em andamento
+export const pt = {
+  ...common.pt,
+  ...chat.pt,
+  ...vault.pt,
+  ...scm.pt,
+  ...files.pt,
+  ...browser.pt,
+  ...skills.pt,
+  ...shell.pt,
+  ...settings.pt,
+  ...tasks.pt,
+  ...usage.pt,
+} satisfies Dictionary;

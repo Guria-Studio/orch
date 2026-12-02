@@ -4,6 +4,7 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { Terminals } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import { t as tr } from "../i18n";
 
 type TerminalEvent = { id: string; data?: string; exit?: boolean };
 
@@ -11,8 +12,9 @@ const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)
 
 // A shell in a folder (the Go side's Terminals: a login shell on a pty),
 // drawn by xterm.js. It stays mounted while its tab is in the background, so
-// the shell keeps running; unmounting (closing the tab) ends it.
-export function TerminalView({ root, active, fontSize }: { root: string; active: boolean; fontSize: number }) {
+// the shell keeps running; unmounting (closing the tab) ends it. With agent,
+// the pty runs that agent's CLI instead of a shell (Terminals.OpenAgent).
+export function TerminalView({ root, agent, active, fontSize }: { root: string; agent?: string; active: boolean; fontSize: number }) {
   const el = useRef<HTMLDivElement>(null);
   const term = useRef<XTerm | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -42,7 +44,7 @@ export function TerminalView({ root, active, fontSize }: { root: string; active:
     // prompt is not lost.
     let early: TerminalEvent[] = [];
     const show = (e: TerminalEvent) => {
-      if (e.exit) t.write("\r\n\x1b[2m[process exited]\x1b[0m\r\n");
+      if (e.exit) t.write(`\r\n\x1b[2m${tr("shell.terminal.exited")}\x1b[0m\r\n`);
       else if (e.data) t.write(bytes(e.data));
     };
     const off = Events.On("terminal", (ev: { data: TerminalEvent }) => {
@@ -50,7 +52,7 @@ export function TerminalView({ root, active, fontSize }: { root: string; active:
       if (!id) early.push(e);
       else if (e.id === id) show(e);
     });
-    Terminals.Open(root, t.cols, t.rows).then(
+    (agent ? Terminals.OpenAgent(root, agent, t.cols, t.rows) : Terminals.Open(root, t.cols, t.rows)).then(
       (opened) => {
         if (gone) return void Terminals.Close(opened);
         id = opened;
@@ -76,7 +78,7 @@ export function TerminalView({ root, active, fontSize }: { root: string; active:
       if (id) void Terminals.Close(id);
       t.dispose();
     };
-  }, [root]);
+  }, [root, agent]);
 
   useEffect(() => {
     if (!term.current || term.current.options.fontSize === fontSize) return;

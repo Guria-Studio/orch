@@ -37,6 +37,7 @@ type ChatService struct {
 type conversation struct {
 	*chat.Session
 	stop context.CancelFunc
+	dir  string // the folder it runs in: @-mentions must stay inside
 }
 
 // openTimeout bounds an agent's start: launch, initialize, session/new and
@@ -67,6 +68,10 @@ type Opened struct {
 	Agent   string             `json:"agent"`
 	Version string             `json:"version"`
 	Options []acp.ConfigOption `json:"options"`
+	// What the agent accepts in a message, and its slash commands so far
+	// (more may follow as "update" events, or Commands).
+	Capabilities chat.Capabilities      `json:"capabilities"`
+	Commands     []acp.AvailableCommand `json:"commands"`
 }
 
 // Agents lists the agent ids a conversation in projectDir can use: the
@@ -158,10 +163,10 @@ func (c *ChatService) Open(projectDir, spec string) (Opened, error) {
 		stop()
 		return Opened{}, errors.New("orch is closing")
 	}
-	c.sessions[key] = &conversation{Session: s, stop: stop}
+	c.sessions[key] = &conversation{Session: s, stop: stop, dir: projectDir}
 	c.mu.Unlock()
 	name, ver := s.Agent()
-	return Opened{ID: key, Agent: name, Version: ver, Options: s.ConfigOptions()}, nil
+	return Opened{ID: key, Agent: name, Version: ver, Options: s.ConfigOptions(), Capabilities: s.Capabilities(), Commands: s.Commands()}, nil
 }
 
 func (c *ChatService) session(id string) (*conversation, error) {

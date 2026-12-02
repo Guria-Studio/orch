@@ -2,17 +2,18 @@ import { useEffect, useState } from "react";
 import { Check, LoaderCircle, Sparkles, X } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Workspace } from "../api";
+import { useT, type MessageKey } from "../i18n";
 
 // What `orch init` writes, shown before it runs: it changes the person's
 // repository, so nothing is written without their yes.
-const writes: [string, string][] = [
-  ["tasks.json", "the task graph agents work through"],
-  [".orchestrator/", "config, model routes, budgets and run state"],
-  ["specs/", "where plans become tasks (orch atomize)"],
-  ["AGENTS.md, .mcp.json", "how agents talk to orch"],
-  ["scripts/task-*.sh", "how agents report a task done or blocked"],
-  [".github/workflows/orch-ci.yml", "a CI workflow for agents' pull requests"],
-  [".claude/settings.json", "orch's tools allowed for Claude (an existing file is extended)"],
+const writes: [string, MessageKey][] = [
+  ["tasks.json", "shell.init.writes.tasks"],
+  [".orchestrator/", "shell.init.writes.orchestrator"],
+  ["specs/", "shell.init.writes.specs"],
+  ["AGENTS.md, .mcp.json", "shell.init.writes.agents"],
+  ["scripts/task-*.sh", "shell.init.writes.scripts"],
+  [".github/workflows/orch-ci.yml", "shell.init.writes.ci"],
+  [".claude/settings.json", "shell.init.writes.claude"],
 ];
 
 type Phase = "confirm" | "running" | "done" | "failed";
@@ -21,6 +22,7 @@ type Phase = "confirm" | "running" | "done" | "failed";
 // progress while `orch init` runs; on success it closes by itself and the
 // window refreshes the folder's tasks and files (onDone).
 export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Workspace; onClose: () => void; onDone: () => void }) {
+  const t = useT();
   const [phase, setPhase] = useState<Phase>("confirm");
   const [error, setError] = useState("");
   const [step, setStep] = useState(0);
@@ -29,14 +31,14 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
   // is one call, so this is the list it works through, not a live report.
   useEffect(() => {
     if (phase !== "running") return;
-    const t = setInterval(() => setStep((s) => Math.min(s + 1, writes.length - 1)), 350);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setStep((s) => Math.min(s + 1, writes.length - 1)), 350);
+    return () => clearInterval(timer);
   }, [phase]);
 
   useEffect(() => {
     if (phase !== "done") return;
-    const t = setTimeout(onClose, 1200);
-    return () => clearTimeout(t);
+    const timer = setTimeout(onClose, 1200);
+    return () => clearTimeout(timer);
   }, [phase, onClose]);
 
   const run = async () => {
@@ -68,12 +70,12 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
           </div>
           <div className="min-w-0 flex-1">
             <h2 id="init-title" className="text-base font-semibold tracking-tight">
-              {phase === "done" ? `${workspace.name} is an orch project` : `Set up orch in ${workspace.name}`}
+              {t(phase === "done" ? "shell.init.done_title" : "shell.init.title", { name: workspace.name })}
             </h2>
             <p className="truncate font-mono text-2xs text-muted-fg">{workspace.root}</p>
           </div>
           {!busy && (
-            <button type="button" aria-label="Close" onClick={onClose} className="rounded p-1 text-muted-fg hover:bg-white/10 hover:text-fg">
+            <button type="button" aria-label={t("common.close")} title={t("common.close")} onClick={onClose} className="rounded p-1 text-muted-fg hover:bg-white/10 hover:text-fg">
               <X className="size-4" />
             </button>
           )}
@@ -81,10 +83,10 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
 
         {phase === "confirm" && (
           <p className="mb-3 text-sm text-fg/85">
-            orch turns this folder into a project: plan work as tasks and run agents on them in parallel, each in its own git worktree. It writes:
+            {t("shell.init.intro")}
           </p>
         )}
-        {phase === "running" && <p className="mb-3 text-sm text-fg/85">Installing orch — writing its files…</p>}
+        {phase === "running" && <p className="mb-3 text-sm text-fg/85">{t("shell.init.installing")}</p>}
 
         {phase !== "failed" && (
           <ul className="mb-4 space-y-1 rounded-lg border border-line bg-bg/60 p-2.5 text-[13px]">
@@ -102,7 +104,7 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
                     )}
                   </span>
                   <span className={`w-52 shrink-0 font-mono text-2xs ${state === "todo" && busy ? "text-muted-fg" : "text-fg/90"}`}>{path}</span>
-                  <span className="truncate text-2xs text-muted-fg">{what}</span>
+                  <span className="truncate text-2xs text-muted-fg">{t(what)}</span>
                 </li>
               );
             })}
@@ -117,19 +119,19 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
           {(phase === "confirm" || phase === "failed") && (
             <>
               <button type="button" onClick={onClose} className="rounded-md px-4 py-2 text-sm text-muted-fg hover:text-fg">
-                Not now
+                {t("shell.init.not_now")}
               </button>
               <button type="button" autoFocus onClick={() => void run()} className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90">
-                {phase === "failed" ? "Try again" : "Initialize orch"}
+                {t(phase === "failed" ? "shell.init.try_again" : "shell.init.initialize")}
               </button>
             </>
           )}
           {busy && (
             <span className="flex items-center gap-2 text-xs text-muted-fg">
-              <LoaderCircle className="size-3.5 animate-spin" /> running orch init
+              <LoaderCircle className="size-3.5 animate-spin" /> {t("shell.init.running")}
             </span>
           )}
-          {phase === "done" && <span className="text-xs text-emerald-400">Done — refreshing the folder</span>}
+          {phase === "done" && <span className="text-xs text-emerald-400">{t("shell.init.done")}</span>}
         </div>
       </div>
     </div>

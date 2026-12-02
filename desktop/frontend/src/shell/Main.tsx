@@ -3,22 +3,23 @@ import { Folder, FolderCog, FolderPlus, MessageSquarePlus, X } from "lucide-reac
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { ago, type ProjectTasks } from "../api";
 import { IconButton, Kbd, StatusDot } from "./bits";
+import { useT, type MessageKey } from "../i18n";
 import type { Selection } from "./Sidebar";
 import logo from "../assets/orch.svg";
 
 // The window's keyboard shortcuts: the landing shows the first ones,
-// Settings all of them.
-export const SHORTCUTS: [string, string[]][] = [
-  ["New conversation", ["⌘", "N"]],
-  ["Add folder", ["⌘", "O"]],
-  ["Close tab", ["⌘", "W"]],
-  ["Previous / next tab", ["⇧", "⌘", "[ ]"]],
-  ["Previous / next conversation", ["⇧", "⌘", "↑ ↓"]],
-  ["Toggle sidebar", ["⌘", "B"]],
-  ["Toggle right panel", ["⌥", "⌘", "B"]],
-  ["Search folders and chats", ["⌘", "K"]],
-  ["Settings", ["⌘", ","]],
-  ["Send a note to the agent", ["⌘", "↵"]],
+// Settings all of them. Labels are keys, named at render time.
+export const SHORTCUTS: [MessageKey, string[]][] = [
+  ["shell.shortcut.new_conversation", ["⌘", "N"]],
+  ["shell.shortcut.add_folder", ["⌘", "O"]],
+  ["shell.shortcut.close_tab", ["⌘", "W"]],
+  ["shell.shortcut.prev_next_tab", ["⇧", "⌘", "[ ]"]],
+  ["shell.shortcut.prev_next_conversation", ["⇧", "⌘", "↑ ↓"]],
+  ["shell.shortcut.toggle_sidebar", ["⌘", "B"]],
+  ["shell.shortcut.toggle_panel", ["⌥", "⌘", "B"]],
+  ["shell.shortcut.search", ["⌘", "K"]],
+  ["shell.shortcut.settings", ["⌘", ","]],
+  ["shell.shortcut.note", ["⌘", "↵"]],
 ];
 
 const button =
@@ -27,6 +28,7 @@ const button =
 // The landing, after Orca's: logo tile, what to do next, the shortcuts. With
 // no projects yet (or when asked) it is the setup.
 export function Landing({ setup, notice, onSetup, onAdd, onNew, onChanged }: { setup: boolean; notice: string; onSetup: () => void; onAdd: () => void; onNew: () => void; onChanged: () => void }) {
+  const t = useT();
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto">
       <div className="flex max-w-lg flex-col items-center gap-4 px-6 py-8">
@@ -38,22 +40,22 @@ export function Landing({ setup, notice, onSetup, onAdd, onNew, onChanged }: { s
           <ProjectsSetup notice={notice} onChanged={onChanged} />
         ) : (
           <>
-            <p className="text-center text-sm text-muted-fg">Start a conversation with an agent, or open a folder's Tasks.</p>
+            <p className="text-center text-sm text-muted-fg">{t("shell.landing.intro")}</p>
             <div className="mt-2 flex flex-col items-center gap-2.5">
               <button type="button" className={button} onClick={onNew}>
-                <MessageSquarePlus className="size-3.5" /> New conversation
+                <MessageSquarePlus className="size-3.5" /> {t("shell.tab.new_conversation")}
               </button>
               <button type="button" className={button} onClick={onAdd}>
-                <FolderPlus className="size-3.5" /> Add folder
+                <FolderPlus className="size-3.5" /> {t("shell.landing.add_folder")}
               </button>
               <button type="button" className={button} onClick={onSetup}>
-                <FolderCog className="size-3.5" /> Manage folders
+                <FolderCog className="size-3.5" /> {t("shell.landing.manage_folders")}
               </button>
             </div>
             <dl className="mt-6 w-full max-w-xs space-y-2">
               {SHORTCUTS.slice(0, 6).map(([label, keys]) => (
                 <div key={label} className="grid grid-cols-[1fr_auto] items-center gap-3">
-                  <dt className="text-sm text-muted-fg">{label}</dt>
+                  <dt className="text-sm text-muted-fg">{t(label)}</dt>
                   <dd className="flex gap-1">
                     {keys.map((k) => (
                       <Kbd key={k}>{k}</Kbd>
@@ -81,13 +83,14 @@ export async function addFolder(): Promise<string> {
 // The folders orch watches: added with the system picker (or typed, for a
 // glob such as ~/code/*), removed one by one.
 export function ProjectsSetup({ notice, onChanged }: { notice: string; onChanged: () => void }) {
+  const t = useT();
   const [paths, setPaths] = useState<string[]>([]);
   const [glob, setGlob] = useState("");
   const [message, setMessage] = useState("");
   const reload = async () => {
     const st = await Projects.Status();
     setPaths(st.paths ?? []);
-    setMessage(st.error ? `Not loaded: ${st.error}` : "");
+    setMessage(st.error ? t("shell.folders.not_loaded", { error: st.error }) : "");
   };
   useEffect(() => {
     void reload().then(() => notice && setMessage(notice));
@@ -111,7 +114,7 @@ export function ProjectsSetup({ notice, onChanged }: { notice: string; onChanged
 
   return (
     <div className="mt-2 flex w-[28rem] flex-col gap-3">
-      <p className="text-center text-sm text-muted-fg">Any folder: a code repository, or an orch project (its tasks show too)</p>
+      <p className="text-center text-sm text-muted-fg">{t("shell.folders.hint")}</p>
       {paths.length > 0 && (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {paths.map((path) => (
@@ -120,7 +123,7 @@ export function ProjectsSetup({ notice, onChanged }: { notice: string; onChanged
               <span className="min-w-0 flex-1 truncate font-mono text-xs select-text" title={path}>
                 {path}
               </span>
-              <IconButton label={`Remove ${path}`} onClick={() => void run(() => Projects.Remove(path))}>
+              <IconButton label={t("shell.folders.remove", { path })} onClick={() => void run(() => Projects.Remove(path))}>
                 <X className="size-3.5" />
               </IconButton>
             </li>
@@ -128,18 +131,18 @@ export function ProjectsSetup({ notice, onChanged }: { notice: string; onChanged
         </ul>
       )}
       <button type="button" className={`${button} justify-center`} onClick={() => void run(addFolder)}>
-        <FolderPlus className="size-3.5" /> Choose a folder…
+        <FolderPlus className="size-3.5" /> {t("shell.folders.choose")}
       </button>
       <form onSubmit={addGlob} className="flex gap-2 select-text">
         <input
           value={glob}
           onChange={(e) => setGlob(e.target.value)}
-          placeholder="or a glob: ~/code/*"
-          aria-label="Folder or glob"
+          placeholder={t("shell.folders.glob_placeholder")}
+          aria-label={t("shell.folders.glob_label")}
           className="min-w-0 flex-1 rounded-md border border-line-strong bg-card px-3 py-2 font-mono text-[13px] outline-none focus:border-accent"
         />
         <button type="submit" disabled={!glob.trim()} className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-40">
-          Add
+          {t("shell.folders.add")}
         </button>
       </form>
       {message && <p className="text-center text-xs text-red-400 select-text">{message}</p>}
@@ -149,15 +152,16 @@ export function ProjectsSetup({ notice, onChanged }: { notice: string; onChanged
 
 // Every task across projects, newest first; "agents" keeps the running ones.
 export function TaskList({ projects, running, onSelect }: { projects: ProjectTasks[]; running: boolean; onSelect: (s: Selection) => void }) {
+  const tr = useT();
   const rows = projects
     .flatMap((p) => p.tasks.map((t) => ({ p, t })))
     .filter(({ t }) => (running ? t.status === "in-progress" : t.status !== "done"))
     .sort((a, b) => Date.parse(b.t.last_updated || "0") - Date.parse(a.t.last_updated || "0"));
   return (
     <div className="h-full overflow-y-auto p-6">
-      <h2 className="mb-4 text-lg font-semibold tracking-tight">{running ? "Agents at work" : "Open tasks"}</h2>
+      <h2 className="mb-4 text-lg font-semibold tracking-tight">{tr(running ? "shell.list.agents_at_work" : "shell.list.open_tasks")}</h2>
       {rows.length === 0 ? (
-        <p className="text-sm text-muted-fg">{running ? "No agent is running." : "Nothing open."}</p>
+        <p className="text-sm text-muted-fg">{tr(running ? "shell.list.no_agent" : "shell.list.nothing_open")}</p>
       ) : (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {rows.map(({ p, t }) => (

@@ -13,6 +13,13 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as acp$0 from "../internal/acp/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as chat$0 from "../internal/chat/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
 /**
@@ -38,10 +45,33 @@ export function Cancel(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * Capabilities is what the agent accepts in a message (images…).
+ */
+export function Capabilities(id: string): $CancellablePromise<chat$0.Capabilities> {
+    return $Call.ByID(3164565217, id);
+}
+
+/**
  * Close ends a conversation and its agent.
  */
 export function Close(id: string): $CancellablePromise<void> {
     return $Call.ByID(2210351097, id);
+}
+
+/**
+ * Commands is the agent's latest slash-command list: empty when it sent
+ * none. A command runs as a message starting with "/name".
+ */
+export function Commands(id: string): $CancellablePromise<acp$0.AvailableCommand[] | null> {
+    return $Call.ByID(3355637721, id);
+}
+
+/**
+ * ConnectedAgents is bound: the agents a conversation in projectDir can pick,
+ * only those whose CLI (or configured command) is on this machine.
+ */
+export function ConnectedAgents(projectDir: string): $CancellablePromise<$models.AgentInfo[] | null> {
+    return $Call.ByID(1983096368, projectDir);
 }
 
 /**
@@ -56,6 +86,14 @@ export function Open(projectDir: string, spec: string): $CancellablePromise<$mod
  */
 export function Send(id: string, prompt: string): $CancellablePromise<void> {
     return $Call.ByID(2164379061, id, prompt);
+}
+
+/**
+ * SendBlocks starts a turn with blocks: text, @-mentions and images (see
+ * PromptBlock). Send is the same with one text block.
+ */
+export function SendBlocks(id: string, blocks: $models.PromptBlock[] | null): $CancellablePromise<void> {
+    return $Call.ByID(4176184243, id, blocks);
 }
 
 /**

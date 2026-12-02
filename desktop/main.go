@@ -14,6 +14,7 @@ import (
 	"net/http"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	wevents "github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
@@ -36,6 +37,8 @@ func main() {
 	projects := newProjects(settings)
 	chat := newChatService()
 	terminals := &Terminals{projects: projects}
+	browser := newBrowser(projects)
+	shares := newTunnels(browser)
 	notifier := notifications.New()
 
 	page, err := fs.Sub(dist, "frontend/dist/app")
@@ -50,9 +53,14 @@ func main() {
 			application.NewService(projects),
 			application.NewService(&Files{projects: projects}),
 			application.NewService(terminals),
+			application.NewService(browser),
+			application.NewService(shares),
+			application.NewService(newVault(projects)),
+			application.NewService(newSkills()),
+			application.NewService(newGit(projects)),
 			application.NewService(notifier),
 		},
-		Assets: application.AssetOptions{Handler: assets(application.AssetFileServerFS(page), projects)},
+		Assets: application.AssetOptions{Handler: withLocalFiles(assets(application.AssetFileServerFS(page), projects), browser.fileHandler())},
 		Mac: application.MacOptions{
 			// Closing the window keeps orch in the tray: runs go on.
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
@@ -60,6 +68,10 @@ func main() {
 	})
 	chat.emit = func(name string, data any) { app.Event.Emit(name, data) }
 	terminals.emit = chat.emit
+	browser.open = app.Browser.OpenURL
+	shares.emit = chat.emit
+	// Every shared port's tunnel ends with the app (Quit, ⌘Q): none outlives it.
+	app.OnShutdown(shares.shutdown)
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "orch",
@@ -68,6 +80,9 @@ func main() {
 		MinWidth:  900,
 		MinHeight: 560,
 		URL:       "/",
+		// Files dragged from the Finder onto an element marked
+		// data-file-drop-target (the file tree) arrive as one event.
+		EnableFileDrop: true,
 		// The page draws its own title bar: the traffic lights sit over the
 		// sidebar, and the strip at the top drags the window.
 		Mac: application.MacWindow{
@@ -75,6 +90,15 @@ func main() {
 			TitleBar:                application.MacTitleBarHiddenInset,
 		},
 		BackgroundColour: application.NewRGB(10, 10, 10), // the page's --color-bg
+	})
+
+	// Wails reports a drop with the paths and the drop target's attributes;
+	// the page's file tree turns it into Files.Import.
+	window.OnWindowEvent(wevents.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		app.Event.Emit("files-dropped", map[string]any{
+			"files":   e.Context().DroppedFiles(),
+			"details": e.Context().DropTargetDetails(),
+		})
 	})
 
 	tray := app.SystemTray.New()

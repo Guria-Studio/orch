@@ -44,16 +44,39 @@ func init() { application.RegisterEvent[TerminalEvent]("terminal") }
 // Open is bound: starts the shell (Prefs, $SHELL, zsh) as a login shell in dir, sized
 // cols×rows, and returns its id. dir must be one of the added folders.
 func (t *Terminals) Open(dir string, cols, rows int) (string, error) {
+	return t.start(dir, []string{t.shell(), "-l"}, cols, rows)
+}
+
+// OpenAgent is bound: like Open, but the terminal runs agent's CLI (an id the
+// agent picker lists, e.g. "claude-acp", or a CLI id) instead of a shell: its
+// binary by full path, no arguments, never through a shell. The tab ends when
+// the CLI exits.
+func (t *Terminals) OpenAgent(dir, agent string, cols, rows int) (string, error) {
 	if !slices.Contains(t.projects.folders(), dir) {
 		return "", fmt.Errorf("%s is not one of the folders added to orch", dir)
 	}
-	sh := t.shell()
-	cmd := exec.Command(sh, "-l") // #nosec G204 -- the person's own shell
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	argv, err := agentTerminalArgv(home, agent)
+	if err != nil {
+		return "", err
+	}
+	return t.start(dir, argv, cols, rows)
+}
+
+// start runs argv on a pty in dir, one of the added folders.
+func (t *Terminals) start(dir string, argv []string, cols, rows int) (string, error) {
+	if !slices.Contains(t.projects.folders(), dir) {
+		return "", fmt.Errorf("%s is not one of the folders added to orch", dir)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- the person's own shell, or a detected CLI by path
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
 	f, err := pty.StartWithSize(cmd, size(cols, rows))
 	if err != nil {
-		return "", fmt.Errorf("starting %s: %w", sh, err)
+		return "", fmt.Errorf("starting %s: %w", argv[0], err)
 	}
 
 	t.mu.Lock()

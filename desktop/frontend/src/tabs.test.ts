@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { closeTab, openTab, replaceTab, tabKey, type Tabs } from "./tabs";
+import { historyOf, navigate, type BrowserHistory } from "./browserHistory";
+import { closeTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./tabs";
 
 const empty: Tabs = { tabs: [], active: "" };
 const keys = (s: Tabs) => s.tabs.map(tabKey);
@@ -31,9 +32,48 @@ describe("tabs", () => {
     expect(s).toEqual({ tabs: [{ kind: "setup" }], active: "setup" });
   });
 
+  it("a browser tab keeps its history when it navigates, and one without history still opens", () => {
+    let s = openTab(empty, { kind: "browser", id: "b", url: "http://a/" }); // as before history existed
+    expect(historyOf(s.tabs[0] as { url: string })).toEqual({ stack: ["http://a/"], index: 0 });
+    const tab = s.tabs[0] as Extract<Tab, { kind: "browser" }>;
+    s = openTab(s, { ...tab, url: "http://b/", history: navigate(historyOf(tab), "http://b/") });
+    expect(keys(s)).toEqual(["browser:b"]);
+    expect(historyOf(s.tabs[0] as { url: string; history?: BrowserHistory }).stack).toEqual(["http://a/", "http://b/"]);
+  });
+
   it("turns the draft into its conversation in place", () => {
     const s = replaceTab({ tabs: [{ kind: "agents" }, { kind: "new", root: "/r" }], active: "new" }, "new", { kind: "chat", id: "7" });
     expect(keys(s)).toEqual(["agents", "chat:7"]);
     expect(s.active).toBe("chat:7");
+  });
+
+  it("keeps one vault tab, and re-opening it updates what it focuses", () => {
+    expect(tabKey({ kind: "vault" })).toBe("vault");
+    let s = openTab(empty, { kind: "vault" });
+    s = openTab(s, { kind: "chat", id: "1" });
+    s = openTab(s, { kind: "vault", focus: ["a"], note: "a", query: "q" });
+    expect(keys(s)).toEqual(["vault", "chat:1"]);
+    expect(s.active).toBe("vault");
+    expect(s.tabs[0]).toEqual({ kind: "vault", focus: ["a"], note: "a", query: "q" });
+  });
+
+  it("keeps one skills tab", () => {
+    expect(tabKey({ kind: "skills" })).toBe("skills");
+    let s = openTab(empty, { kind: "skills" });
+    s = openTab(s, { kind: "skills" });
+    expect(keys(s)).toEqual(["skills"]);
+  });
+
+  it("a diff tab is one per file and side: re-opening focuses it, staged and unstaged are two", () => {
+    const work: Tab = { kind: "diff", root: "/r", path: "a.go", staged: false };
+    const staged: Tab = { kind: "diff", root: "/r", path: "a.go", staged: true };
+    expect(tabKey(work)).not.toBe(tabKey(staged));
+    expect(tabKey({ ...work, root: "/other" })).not.toBe(tabKey(work));
+    let s = openTab(empty, work);
+    s = openTab(s, staged);
+    s = openTab(s, { kind: "chat", id: "1" });
+    s = openTab(s, work);
+    expect(s.tabs).toHaveLength(3);
+    expect(s.active).toBe(tabKey(work));
   });
 });

@@ -22,13 +22,62 @@ type Prefs struct {
 	FontSize int `json:"fontSize,omitempty"`
 	// NotificationsOff keeps the system notifications quiet.
 	NotificationsOff bool `json:"notificationsOff,omitempty"`
+	// UsageOff are the ids of the CLIs whose usage ring is switched off; a
+	// CLI not named (and every old file) has it on.
+	UsageOff []string `json:"usageOff,omitempty"`
+	// ClaudeLiveUsage lets the usage panel read Claude's 5-hour and weekly
+	// numbers from Anthropic with the login Claude Code keeps (usage_claude.go).
+	// Off unless the person turns it on; a file without the key has it off.
+	ClaudeLiveUsage bool `json:"claudeLiveUsage,omitempty"`
+	// BrowserRecent and BrowserHidden are the browser tab's start page: the
+	// http(s) addresses visited (newest first) and the local servers the
+	// person hid. The Browser service owns them; SetPrefs keeps what is saved.
+	BrowserRecent []string `json:"browserRecent,omitempty"`
+	BrowserHidden []string `json:"browserHidden,omitempty"`
+	// VaultURL is the base address of the NSD vault (vault.go); the token is
+	// never here. The Vault service owns it; SetPrefs keeps what is saved.
+	VaultURL string `json:"vaultURL,omitempty"`
+	// SpendBudgets are the weekly spend budgets of the pay-per-token CLIs, by
+	// CLI id (usage_spend.go); a CLI not named has none. SetSpendBudget owns
+	// them; SetPrefs keeps what is saved.
+	SpendBudgets map[string]SpendBudget `json:"spendBudgets,omitempty"`
+	// Language is the window's language: "en", "es" or "pt"; "" (and every
+	// old file) follows the system's. Prefs reads it as "system" then.
+	// SetLanguage owns it; SetPrefs keeps what is saved.
+	Language string `json:"language,omitempty"`
 }
 
-// Prefs is bound: the preferences as saved.
+// languages are the values SetLanguage takes; "system" is saved as "".
+var languages = map[string]bool{"system": true, "en": true, "es": true, "pt": true}
+
+// Prefs is bound: the preferences as saved, with Language read as "system"
+// when it is unset or a value the window does not speak.
 func (p *Projects) Prefs() Prefs {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.settings.Prefs
+	pr := p.settings.Prefs
+	if pr.Language == "" || !languages[pr.Language] {
+		pr.Language = "system"
+	}
+	return pr
+}
+
+// SetLanguage is bound: saves the window's language, one of system, en, es
+// or pt; anything else is refused and changes nothing.
+func (p *Projects) SetLanguage(lang string) error {
+	if !languages[lang] {
+		return fmt.Errorf("language %q: give system, en, es or pt", lang)
+	}
+	if lang == "system" {
+		lang = ""
+	}
+	p.change.Lock()
+	defer p.change.Unlock()
+	p.mu.Lock()
+	p.settings.Prefs.Language = lang
+	s := p.settings
+	p.mu.Unlock()
+	return saveSettings(p.path, s)
 }
 
 // SetPrefs is bound: checks pr and saves it; a refused one changes nothing.
@@ -50,9 +99,18 @@ func (p *Projects) SetPrefs(pr Prefs) error {
 			return fmt.Errorf("shell %s is not an executable", pr.Shell)
 		}
 	}
+	off, err := cleanUsageOff(pr.UsageOff)
+	if err != nil {
+		return err
+	}
+	pr.UsageOff = off
 	p.change.Lock()
 	defer p.change.Unlock()
 	p.mu.Lock()
+	pr.BrowserRecent, pr.BrowserHidden = p.settings.Prefs.BrowserRecent, p.settings.Prefs.BrowserHidden
+	pr.VaultURL = p.settings.Prefs.VaultURL
+	pr.SpendBudgets = p.settings.Prefs.SpendBudgets
+	pr.Language = p.settings.Prefs.Language
 	p.settings.Prefs = pr
 	s := p.settings
 	p.mu.Unlock()

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
+import { useT } from "../i18n";
 
 export type TabItem = { key: string; title: string; icon: ReactNode; busy?: boolean };
 
@@ -7,6 +8,7 @@ export type TabItem = { key: string; title: string; icon: ReactNode; busy?: bool
 // always on the active one); middle-click closes too. The strip between them
 // still drags the window.
 export function TabBar({ items, active, onActivate, onClose, after }: { items: TabItem[]; active: string; onActivate: (key: string) => void; onClose: (key: string) => void; after?: ReactNode }) {
+  const tr = useT();
   return (
     <div className="flex h-full min-w-0 flex-1 items-end gap-px overflow-x-auto">
       {items.map((t) => {
@@ -31,7 +33,7 @@ export function TabBar({ items, active, onActivate, onClose, after }: { items: T
             {t.busy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
             <button
               type="button"
-              aria-label={`Close ${t.title}`}
+              aria-label={tr("shell.tab.close", { title: t.title })}
               onClick={(e) => {
                 e.stopPropagation();
                 onClose(t.key);

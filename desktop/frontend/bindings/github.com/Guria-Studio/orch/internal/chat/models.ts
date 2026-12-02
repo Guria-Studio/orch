@@ -9,6 +9,17 @@ import * as json$0 from "../../../../../encoding/json/models.js";
 import * as acp$0 from "../acp/models.js";
 
 /**
+ * Capabilities are what the agent said it accepts, at initialize: content
+ * kinds in a prompt beyond text and resource links, and session/load.
+ */
+export interface Capabilities {
+    "image": boolean;
+    "audio": boolean;
+    "embeddedContext": boolean;
+    "loadSession": boolean;
+}
+
+/**
  * Event is one thing the view shows.
  */
 export interface Event {

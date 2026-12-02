@@ -2,16 +2,24 @@ import { useEffect, useReducer } from "react";
 import { Events } from "@wailsio/runtime";
 import "../bindings/events";
 import type { ChatEvent } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
-import type { ConfigOption, PermissionOption } from "../bindings/github.com/Guria-Studio/orch/internal/acp/models";
+import type { AvailableCommand, ConfigOption, PermissionOption } from "../bindings/github.com/Guria-Studio/orch/internal/acp/models";
+import type { Capabilities } from "../bindings/github.com/Guria-Studio/orch/internal/chat/models";
+import { emptyQueue, nextToSend, queueReducer, type QueueAction, type QueueState } from "./promptQueue";
+import { draftExtra, type SendExtra } from "./composer";
+import { t } from "./i18n";
 
 // What a conversation shows, built from the agent's ACP events.
 export type ToolBody = { type: "text"; text: string } | { type: "diff"; path: string; oldText: string; newText: string };
 
+// How a turn ended: when (ms) and the stop reason ("end_turn", "cancelled",
+// another ACP stop reason, or "error").
+export type TurnEnd = { at: number; reason: string };
+
 export type Item =
-  | { kind: "user"; text: string }
-  | { kind: "agent"; text: string }
+  | { kind: "user"; text: string; at?: number; end?: TurnEnd; images?: string[] } // at: when it was sent (ms); end: how its turn ended; images: data URLs, in memory only
+  | { kind: "agent"; text: string; at?: number } // at: when it began
   | { kind: "thought"; text: string }
-  | { kind: "tool"; id: string; title: string; status: string; body: ToolBody[] }
+  | { kind: "tool"; id: string; title: string; status: string; body: ToolBody[]; toolKind?: string } // toolKind: the ACP kind (read, edit, search, ...)
   | { kind: "permission"; id: string; title: string; options: PermissionOption[]; choice?: string; done: boolean }
   | { kind: "plan"; entries: { content: string; status: string }[] }
   | { kind: "note" | "error"; text: string };
@@ -21,17 +29,22 @@ export type Conversation = {
   projectId: string;
   root: string;
   agent: string;
+  agentId?: string; // the id it was started with (claude-acp…), for its logo
   version: string;
   options: ConfigOption[];
   title: string;
   items: Item[];
   busy: boolean;
   cost?: string;
+  commands?: AvailableCommand[]; // the agent's latest slash commands; undefined until it sends some
+  capabilities?: Capabilities; // what it accepts in a message (images…)
+  queue?: QueueState; // follow-ups typed while a turn runs
 };
 
 type Action =
   | { type: "add"; conversation: Conversation }
-  | { type: "say"; id: string; text: string }
+  | { type: "say"; id: string; text: string; images?: string[] }
+  | { type: "queue"; id: string; action: QueueAction }
   | { type: "event"; ev: ChatEvent }
   | { type: "set"; id: string; patch: Partial<Conversation> }
   | { type: "remove"; id: string };
@@ -50,7 +63,7 @@ function toolBody(content: any[] | undefined): ToolBody[] {
 }
 
 // apply folds one event into the conversation's items.
-export function apply(c: Conversation, ev: ChatEvent["event"]): Conversation {
+export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now()): Conversation {
   const items = [...c.items];
   const last = items[items.length - 1];
   switch (ev.kind) {
@@ -61,18 +74,18 @@ export function apply(c: Conversation, ev: ChatEvent["event"]): Conversation {
         case "agent_thought_chunk": {
           const kind = u.sessionUpdate === "agent_message_chunk" ? "agent" : "thought";
           if (last?.kind === kind) items[items.length - 1] = { ...last, text: last.text + textOf(u.content) };
-          else items.push({ kind, text: textOf(u.content) });
+          else items.push(kind === "agent" ? { kind, text: textOf(u.content), at: now } : { kind, text: textOf(u.content) });
           break;
         }
         case "tool_call":
         case "tool_call_update": {
           const i = items.findIndex((it) => it.kind === "tool" && it.id === u.toolCallId);
           if (i < 0) {
-            items.push({ kind: "tool", id: u.toolCallId, title: u.title ?? "Tool", status: u.status ?? "pending", body: toolBody(u.content) });
+            items.push({ kind: "tool", id: u.toolCallId, title: u.title ?? t("chat.thread.tool"), status: u.status ?? "pending", body: toolBody(u.content), ...(u.kind ? { toolKind: u.kind } : {}) });
           } else {
             const t = items[i] as Extract<Item, { kind: "tool" }>;
             const body = toolBody(u.content);
-            items[i] = { ...t, title: u.title ?? t.title, status: u.status ?? t.status, body: body.length ? body : t.body };
+            items[i] = { ...t, title: u.title ?? t.title, status: u.status ?? t.status, body: body.length ? body : t.body, ...(u.kind ? { toolKind: u.kind } : {}) };
           }
           break;
         }
@@ -80,6 +93,8 @@ export function apply(c: Conversation, ev: ChatEvent["event"]): Conversation {
           if (last?.kind === "plan") items[items.length - 1] = { kind: "plan", entries: u.entries ?? [] };
           else items.push({ kind: "plan", entries: u.entries ?? [] });
           break;
+        case "available_commands_update":
+          return { ...c, commands: Array.isArray(u.availableCommands) ? u.availableCommands : [] };
         case "usage_update":
           if (u.cost) return { ...c, cost: `${Number(u.cost.amount).toFixed(4)} ${u.cost.currency}` };
           return c;
@@ -91,7 +106,7 @@ export function apply(c: Conversation, ev: ChatEvent["event"]): Conversation {
     case "permission": {
       const p = ev.permission;
       if (!p) return c;
-      items.push({ kind: "permission", id: p.id, title: (p.toolCall as any)?.title ?? "The agent asks for permission", options: p.options ?? [], done: false });
+      items.push({ kind: "permission", id: p.id, title: (p.toolCall as any)?.title ?? t("chat.thread.asks_permission"), options: p.options ?? [], done: false });
       return { ...c, items };
     }
     case "permission_done": {
@@ -99,10 +114,19 @@ export function apply(c: Conversation, ev: ChatEvent["event"]): Conversation {
       if (i >= 0) items[i] = { ...(items[i] as Extract<Item, { kind: "permission" }>), done: true, choice: ev.choice };
       return { ...c, items };
     }
-    case "turn_end":
+    case "turn_end": {
+      // The user message that began the turn remembers how and when it ended.
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        if (it.kind === "user") {
+          items[i] = { ...it, end: { at: now, reason: ev.error ? "error" : ev.stopReason || "end_turn" } };
+          break;
+        }
+      }
       if (ev.error) items.push({ kind: "error", text: ev.error });
-      else if (ev.stopReason && ev.stopReason !== "end_turn") items.push({ kind: "note", text: `Turn ended: ${ev.stopReason}` });
+      else if (ev.stopReason && ev.stopReason !== "end_turn") items.push({ kind: "note", text: t("chat.thread.turn_ended", { reason: ev.stopReason }) });
       return { ...c, items, busy: false };
+    }
   }
   return c;
 }
@@ -114,7 +138,12 @@ function reduce(state: State, a: Action): State {
     case "say": {
       const c = state[a.id];
       if (!c) return state;
-      return { ...state, [a.id]: { ...c, busy: true, title: c.title || a.text.slice(0, 60), items: [...c.items, { kind: "user", text: a.text }] } };
+      const said: Item = a.images?.length ? { kind: "user", text: a.text, at: Date.now(), images: a.images } : { kind: "user", text: a.text, at: Date.now() };
+      return { ...state, [a.id]: { ...c, busy: true, title: c.title || a.text.slice(0, 60), items: [...c.items, said] } };
+    }
+    case "queue": {
+      const c = state[a.id];
+      return c ? { ...state, [a.id]: { ...c, queue: queueReducer(c.queue ?? emptyQueue, a.action) } } : state;
     }
     case "event": {
       const c = state[a.ev.session];
@@ -129,6 +158,22 @@ function reduce(state: State, a: Action): State {
       return rest;
     }
   }
+}
+
+// Sends each conversation's queued follow-ups, one as each turn ends, whether
+// or not its tab is showing. A send that fails goes back first in the queue,
+// which pauses with the reason.
+export function useQueueRunner(conversations: State, dispatch: (a: Action) => void, send: (id: string, text: string, extra?: SendExtra) => Promise<void>) {
+  useEffect(() => {
+    for (const c of Object.values(conversations)) {
+      const next = c.queue ? nextToSend(c.queue, c.busy) : null;
+      if (!next) continue;
+      dispatch({ type: "queue", id: c.id, action: { type: "dequeue" } });
+      send(c.id, next.text, draftExtra(next.text, next.mentions, next.images)).catch((err) =>
+        dispatch({ type: "queue", id: c.id, action: { type: "requeue", item: next, error: String((err as Error)?.message ?? err) } }),
+      );
+    }
+  }, [conversations]);
 }
 
 // The window's conversations, fed by the Go side's "chat" events.

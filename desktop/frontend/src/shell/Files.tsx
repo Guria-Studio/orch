@@ -1,18 +1,258 @@
-import { useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { Clipboard, Events } from "@wailsio/runtime";
 import { ChevronRight, File, Folder, FolderOpen, LoaderCircle, Search, X } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Entry, FileContent } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { isImage, isMarkdown, isPDF, langFor } from "../highlight";
 import { Code, Markdown } from "./Code";
+import { ContextMenu } from "./ContextMenu";
+import { absPath, baseOf, buildMenu, dirOf, importSummary, nameProblem, type Caps, type Target } from "./fileMenu";
+import { fmt, useT } from "../i18n";
+import { setPathDrag } from "../composer";
+
+// A row dragged onto the chat composer becomes an @-mention there (a custom
+// drag type, apart from the Finder drops this tree imports).
+const dragPath = (root: string, path: string, dir: boolean) => (ev: React.DragEvent) => {
+  ev.dataTransfer.effectAllowed = "copy";
+  setPathDrag(ev.dataTransfer, { root, path, dir });
+};
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err);
 
+// What the right-click menu is doing to the tree: a name being typed (a new
+// file or folder in `dir`, or a row's new name) and the row the menu is on.
+type Editing = { kind: "new"; dir: string; isDir: boolean } | { kind: "rename"; path: string; dir: boolean };
+type TreeActions = {
+  editing: Editing | null;
+  menuPath: string | null; // "" is the background, null no menu
+  openMenu: (e: ReactMouseEvent, target: Target) => void;
+  commit: (name: string) => Promise<string>; // "" when it worked, else why not
+  cancel: () => void;
+};
+const TreeCtx = createContext<TreeActions>({ editing: null, menuPath: null, openMenu: () => {}, commit: async () => "", cancel: () => {} });
+
+// The system clipboard: Wails' own (NSPasteboard through Go), then the
+// webview's when that fails.
+async function copyText(text: string) {
+  try {
+    await Clipboard.SetText(text);
+  } catch {
+    await navigator.clipboard.writeText(text);
+  }
+}
+
+// A name being typed in the tree: Enter confirms, Esc or leaving cancels, a
+// name that cannot be used (or that the Go side refuses) shows why and stays.
+function NameInput({ initial, siblings, dir, left }: { initial: string; siblings: string[]; dir: boolean; left: number }) {
+  const t = useT();
+  const { commit, cancel } = useContext(TreeCtx);
+  const [value, setValue] = useState(initial);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const busy = useRef(false);
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.focus();
+    const dot = initial.lastIndexOf(".");
+    el.setSelectionRange(0, dot > 0 && !dir ? dot : initial.length); // the name, not its extension
+  }, [initial, dir]);
+  const submit = async () => {
+    if (busy.current) return;
+    const problem = nameProblem(value, siblings, initial);
+    if (problem) return setError(problem);
+    if (value.trim() === initial) return cancel(); // renamed to itself
+    busy.current = true;
+    const why = await commit(value);
+    busy.current = false;
+    if (why) setError(why);
+  };
+  const Icon = dir ? Folder : File;
+  return (
+    <div style={{ paddingLeft: left }} className="pr-2">
+      <div className={`flex h-6 items-center gap-1.5 rounded border bg-bg px-1.5 ${error ? "border-red-400/70" : "border-accent/60"}`}>
+        <Icon className={`size-3.5 shrink-0 ${dir ? "text-accent-soft" : "text-muted-fg"}`} strokeWidth={1.75} />
+        <input
+          ref={input}
+          value={value}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setError("");
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void submit();
+            if (e.key === "Escape") cancel();
+          }}
+          onBlur={() => !busy.current && cancel()}
+          aria-label={initial ? t("files.name.new_label") : t("files.name.label")}
+          aria-invalid={!!error}
+          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+        />
+      </div>
+      {error && <div className="px-1 pt-0.5 text-2xs text-red-400" role="alert">{error}</div>}
+    </div>
+  );
+}
+
+// What Wails sends when files are dropped from the Finder: the paths, and the
+// attributes of the nearest [data-file-drop-target] under the pointer.
+type FilesDropped = { files?: string[]; details?: { attributes?: Record<string, string> } | null };
+
+// Files dragged from the Finder onto the tree are copied into the folder under
+// the pointer (a file's own folder, or the project's root for the background).
+// Wails turns the OS drop into a "files-dropped" event; the dir comes from the
+// data-drop-dir of the nearest drop target.
+function useFileDrop(root: string, onDone: (dir: string) => void) {
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  useEffect(() => {
+    let timer = 0;
+    const off = Events.On("files-dropped", (ev: { data: FilesDropped }) => {
+      const attrs = ev.data?.details?.attributes;
+      const files = ev.data?.files ?? [];
+      if (!attrs || attrs["data-drop-root"] !== root || !files.length) return; // not on this tree
+      const dir = attrs["data-drop-dir"] ?? "";
+      const show = (m: { text: string; error: boolean }) => {
+        setMessage(m);
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => setMessage(null), 8000);
+      };
+      Files.Import(root, dir, files).then(
+        (res) => {
+          show(importSummary(res));
+          onDone(dir);
+        },
+        (err) => show({ text: errorText(err), error: true }),
+      );
+    });
+    return () => {
+      off();
+      window.clearTimeout(timer);
+    };
+  }, [root, onDone]);
+  return message;
+}
+
 // A folder's tree, each level read when it is opened, under a box that finds
 // files by name anywhere below (the Go side walks the folder).
-export function FileTree({ root, selected, onOpen }: { root: string; selected: string; onOpen: (path: string) => void }) {
+// The last drop: its folder and a counter, so the levels reload and that folder opens.
+type Dropped = { dir: string; n: number };
+
+export function FileTree({ root, selected, onOpen, onOpenBrowser }: { root: string; selected: string; onOpen: (path: string) => void; onOpenBrowser?: (path: string) => void }) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Entry[] | null>(null);
   const q = query.trim();
+  const [dropped, setDropped] = useState<Dropped>({ dir: "", n: 0 });
+  const onDone = useCallback((dir: string) => setDropped((d) => ({ dir, n: d.n + 1 })), []);
+  const message = useFileDrop(root, onDone);
+
+  // The right-click menu and what it starts.
+  const [caps, setCaps] = useState<Caps>({ reveal: false, trash: false, apps: [] });
+  const [menu, setMenu] = useState<{ at: { x: number; y: number }; target: Target } | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [clip, setClip] = useState<{ root: string; path: string } | null>(null); // "Copy", for "Paste"
+  const [confirm, setConfirm] = useState<{ path: string; dir: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const noticeTimer = useRef(0);
+  const flash = useCallback((text: string, error = false) => {
+    setNotice({ text, error });
+    window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 6000);
+  }, []);
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+  useEffect(() => {
+    Files.Capabilities().then((c) => setCaps({ reveal: !!c.reveal, trash: !!c.trash, apps: c.apps ?? [] }), () => {});
+  }, []);
+  useEffect(() => {
+    setMenu(null);
+    setEditing(null);
+    setConfirm(null);
+  }, [root]);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  const act = async (id: string) => {
+    const tg = menu?.target ?? null;
+    setMenu(null);
+    const into = tg ? (tg.dir ? tg.path : dirOf(tg.path)) : ""; // the folder a new item or a paste goes in
+    const copied = (r: { path: string; skipped?: string[] | null }) => {
+      const n = r.skipped?.length ?? 0;
+      flash(n ? t("files.created_skipped", { path: r.path, count: n }) : t("files.created", { path: r.path }));
+      onDone(dirOf(r.path));
+    };
+    try {
+      if (id.startsWith("open:")) return await Files.OpenWith(root, tg?.path ?? "", id.slice(5));
+      switch (id) {
+        case "new-file":
+        case "new-dir":
+          return setEditing({ kind: "new", dir: into, isDir: id === "new-dir" });
+        case "copy":
+          return void (tg && setClip({ root, path: tg.path }));
+        case "paste":
+          return clip && copied(await Files.Paste(root, clip.path, into));
+        case "copy-path":
+          return tg && (await copyText(absPath(root, tg.path)), flash(t("files.path_copied")));
+        case "copy-rel":
+          return tg && (await copyText(tg.path), flash(t("files.rel_path_copied")));
+        case "duplicate":
+          return tg && copied(await Files.Duplicate(root, tg.path));
+        case "view":
+          return tg && onOpen(tg.path);
+        case "browser":
+          return tg && onOpenBrowser?.(tg.path);
+        case "reveal":
+          return await Files.Reveal(root, tg?.path ?? "");
+        case "rename":
+          return void (tg && setEditing({ kind: "rename", path: tg.path, dir: tg.dir }));
+        case "trash":
+          return void (tg && setConfirm(tg));
+      }
+    } catch (err) {
+      flash(errorText(err), true);
+    }
+  };
+
+  const commit = async (name: string) => {
+    if (!editing) return "";
+    try {
+      if (editing.kind === "new") {
+        const made = await Files.Create(root, editing.dir, name, editing.isDir);
+        setEditing(null);
+        onDone(editing.dir);
+        if (!editing.isDir) onOpen(made);
+      } else {
+        await Files.Rename(root, editing.path, name);
+        setEditing(null);
+        onDone(dirOf(editing.path));
+      }
+      return "";
+    } catch (err) {
+      return errorText(err);
+    }
+  };
+  const trash = async () => {
+    const tg = confirm;
+    setConfirm(null);
+    if (!tg) return;
+    try {
+      await Files.Trash(root, tg.path);
+      flash(t("files.trashed", { name: baseOf(tg.path) }));
+      onDone(dirOf(tg.path));
+    } catch (err) {
+      flash(errorText(err), true);
+    }
+  };
+  const actions: TreeActions = {
+    editing,
+    menuPath: menu ? (menu.target?.path ?? "") : null,
+    openMenu: (e, target) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setMenu({ at: { x: e.clientX, y: e.clientY }, target });
+    },
+    commit,
+    cancel: () => setEditing(null),
+  };
+  const shown = notice ?? message;
   useEffect(() => {
     setFound(null);
     if (!q) return;
@@ -31,7 +271,22 @@ export function FileTree({ root, selected, onOpen }: { root: string; selected: s
   useEffect(() => setQuery(""), [root]);
 
   return (
-    <div className="text-[13px]">
+    <TreeCtx.Provider value={actions}>
+    <div
+      className="min-h-full text-[13px]"
+      data-file-drop-target
+      data-drop-root={root}
+      data-drop-dir=""
+      onContextMenu={(e) => {
+        if ((e.target as HTMLElement).closest("input")) return; // the text field's own menu
+        actions.openMenu(e, null);
+      }}
+    >
+      {shown && (
+        <div className={`px-3 py-1.5 text-2xs select-text ${shown.error ? "text-red-400" : "text-accent-soft"}`} role="status">
+          {shown.text}
+        </div>
+      )}
       <div className="sticky top-0 z-10 bg-card px-2 pt-1 pb-1.5">
         <label className="flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-bg px-2 focus-within:border-accent/60">
           <Search className="size-3.5 shrink-0 text-muted-fg" />
@@ -42,12 +297,12 @@ export function FileTree({ root, selected, onOpen }: { root: string; selected: s
               if (e.key === "Escape") setQuery("");
               if (e.key === "Enter" && found?.[0]) onOpen(found[0].path);
             }}
-            placeholder="Find files"
-            aria-label="Find files"
+            placeholder={t("files.find")}
+            aria-label={t("files.find")}
             className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-fg/70"
           />
           {query && (
-            <button type="button" aria-label="Clear" onClick={() => setQuery("")} className="text-muted-fg hover:text-fg">
+            <button type="button" aria-label={t("files.clear")} onClick={() => setQuery("")} className="text-muted-fg hover:text-fg">
               <X className="size-3" />
             </button>
           )}
@@ -55,14 +310,14 @@ export function FileTree({ root, selected, onOpen }: { root: string; selected: s
       </div>
       {!q ? (
         <div className="pb-1">
-          <Level root={root} rel="" depth={0} selected={selected} onOpen={onOpen} />
+          <Level root={root} rel="" depth={0} selected={selected} onOpen={onOpen} dropped={dropped} />
         </div>
       ) : found === null ? (
         <div className="px-3 py-1">
           <LoaderCircle className="size-3 animate-spin text-muted-fg" />
         </div>
       ) : found.length === 0 ? (
-        <div className="px-3 py-2 text-xs text-muted-fg">No file matches “{q}”</div>
+        <div className="px-3 py-2 text-xs text-muted-fg">{t("files.no_match", { query: q })}</div>
       ) : (
         <ul className="pb-1">
           {found.map((e) => {
@@ -72,8 +327,11 @@ export function FileTree({ root, selected, onOpen }: { root: string; selected: s
                 <button
                   type="button"
                   onClick={() => onOpen(e.path)}
+                  onContextMenu={(ev) => actions.openMenu(ev, { path: e.path, dir: false })}
+                  draggable
+                  onDragStart={dragPath(root, e.path, false)}
                   title={e.path}
-                  className={`flex h-6 w-full items-center gap-1.5 px-2 text-left ${selected === e.path ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"}`}
+                  className={`flex h-6 w-full items-center gap-1.5 px-2 text-left ${actions.menuPath === e.path ? "bg-white/10" : ""} ${selected === e.path ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"}`}
                 >
                   <File className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} />
                   <span className="shrink-0">
@@ -84,9 +342,38 @@ export function FileTree({ root, selected, onOpen }: { root: string; selected: s
               </li>
             );
           })}
-          {found.length >= 200 && <li className="px-3 py-1 text-2xs text-muted-fg">First 200 matches; type more to narrow.</li>}
+          {found.length >= 200 && <li className="px-3 py-1 text-2xs text-muted-fg">{t("files.first_matches", { count: 200 })}</li>}
         </ul>
       )}
+      {menu && <ContextMenu at={menu.at} items={buildMenu(menu.target, caps, !!clip && clip.root === root)} onPick={(id) => void act(id)} onClose={closeMenu} />}
+      {confirm && <ConfirmTrash name={baseOf(confirm.path)} dir={confirm.dir} onConfirm={() => void trash()} onCancel={() => setConfirm(null)} />}
+    </div>
+    </TreeCtx.Provider>
+  );
+}
+
+// Asks before a file or folder goes to the Trash.
+function ConfirmTrash({ name, dir, onConfirm, onCancel }: { name: string; dir: boolean; onConfirm: () => void; onCancel: () => void }) {
+  const t = useT();
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onCancel]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onMouseDown={onCancel}>
+      <div role="alertdialog" aria-modal="true" aria-label={t("files.menu.trash")} onMouseDown={(e) => e.stopPropagation()} className="w-80 rounded-lg border border-line-strong bg-sidebar p-4 shadow-xl shadow-black/50">
+        <div className="text-sm font-medium">{t("files.trash_confirm.title", { name })}</div>
+        <p className="mt-1 text-xs text-muted-fg">{dir ? t("files.trash_confirm.folder") : t("files.trash_confirm.file")}</p>
+        <div className="mt-4 flex justify-end gap-2 text-xs">
+          <button type="button" autoFocus onClick={onCancel} className="rounded-md border border-line-strong px-3 py-1 hover:bg-white/5">
+            {t("common.cancel")}
+          </button>
+          <button type="button" onClick={onConfirm} className="rounded-md bg-red-500/90 px-3 py-1 text-white hover:bg-red-500">
+            {t("files.menu.trash")}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -104,26 +391,46 @@ function Highlight({ text, q }: { text: string; q: string }) {
   );
 }
 
-function Level({ root, rel, depth, selected, onOpen }: { root: string; rel: string; depth: number; selected: string; onOpen: (path: string) => void }) {
+function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; rel: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState("");
+  const { editing, menuPath, openMenu } = useContext(TreeCtx);
+  const t = useT();
+  useEffect(() => setEntries(null), [root, rel]);
+  // Reads again after a drop, without the spinner, so the tree does not blink.
   useEffect(() => {
-    setEntries(null);
-    Files.List(root, rel).then((e) => setEntries(e ?? []), (err) => setError(errorText(err)));
-  }, [root, rel]);
+    let cancelled = false;
+    Files.List(root, rel).then(
+      (e) => !cancelled && (setError(""), setEntries(e ?? [])),
+      (err) => !cancelled && setError(errorText(err)),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [root, rel, dropped.n]);
   const pad = { paddingLeft: 8 + depth * 12 };
   if (error) return <div className="truncate py-1 text-2xs text-red-400" style={pad} title={error}>{error}</div>;
   if (!entries) return <div className="py-1" style={pad}><LoaderCircle className="size-3 animate-spin text-muted-fg" /></div>;
-  if (!entries.length && depth === 0) return <div className="px-3 py-2 text-xs text-muted-fg">Empty folder</div>;
+  const adding = editing?.kind === "new" && editing.dir === rel ? editing : null;
+  if (!entries.length && depth === 0 && !adding) return <div className="px-3 py-2 text-xs text-muted-fg">{t("files.empty_folder")}</div>;
   return (
     <>
-      {entries.map((e) => (e.dir ? <Dir key={e.path} entry={e} root={root} depth={depth} selected={selected} onOpen={onOpen} /> : (
+      {adding && <NameInput initial="" siblings={entries.map((x) => x.name)} dir={adding.isDir} left={8 + depth * 12 + 14} />}
+      {entries.map((e) => (e.dir ? <Dir key={e.path} entry={e} root={root} depth={depth} selected={selected} onOpen={onOpen} dropped={dropped} siblings={entries.map((x) => x.name)} /> : editing?.kind === "rename" && editing.path === e.path ? (
+        <NameInput key={e.path} initial={e.name} siblings={entries.map((x) => x.name)} dir={false} left={8 + depth * 12 + 14} />
+      ) : (
         <button
           key={e.path}
           type="button"
           onClick={() => onOpen(e.path)}
+          onContextMenu={(ev) => openMenu(ev, { path: e.path, dir: false })}
+          draggable
+          onDragStart={dragPath(root, e.path, false)}
           title={e.path}
-          className={`flex h-6 w-full items-center gap-1.5 pr-2 text-left ${selected === e.path ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"}`}
+          data-file-drop-target
+          data-drop-root={root}
+          data-drop-dir={rel}
+          className={`flex h-6 w-full items-center gap-1.5 pr-2 text-left ${selected === e.path ? "bg-sidebar-accent text-fg" : menuPath === e.path ? "bg-white/10 text-fg" : "text-fg/80 hover:bg-white/5"}`}
           style={{ paddingLeft: 8 + depth * 12 + 14 }}
         >
           <File className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} />
@@ -134,21 +441,39 @@ function Level({ root, rel, depth, selected, onOpen }: { root: string; rel: stri
   );
 }
 
-function Dir({ entry, root, depth, selected, onOpen }: { entry: Entry; root: string; depth: number; selected: string; onOpen: (path: string) => void }) {
+function Dir({ entry, root, depth, selected, onOpen, dropped, siblings }: { entry: Entry; root: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped; siblings: string[] }) {
   const [open, setOpen] = useState(false);
+  const { editing, menuPath, openMenu } = useContext(TreeCtx);
+  useEffect(() => {
+    if (dropped.n && dropped.dir === entry.path) setOpen(true); // show what was dropped in
+  }, [dropped, entry.path]);
+  useEffect(() => {
+    if (editing?.kind === "new" && editing.dir === entry.path) setOpen(true); // where the new name is typed
+  }, [editing, entry.path]);
+  const renaming = editing?.kind === "rename" && editing.path === entry.path;
   return (
     <>
+      {renaming ? (
+        <NameInput initial={entry.name} siblings={siblings} dir left={8 + depth * 12 + 14} />
+      ) : (
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="flex h-6 w-full items-center gap-1 pr-2 text-left text-fg/85 hover:bg-white/5"
+        onContextMenu={(ev) => openMenu(ev, { path: entry.path, dir: true })}
+        draggable
+        onDragStart={dragPath(root, entry.path, true)}
+        data-file-drop-target
+        data-drop-root={root}
+        data-drop-dir={entry.path}
+        className={`flex h-6 w-full items-center gap-1 pr-2 text-left text-fg/85 hover:bg-white/5 ${menuPath === entry.path ? "bg-white/10" : ""}`}
         style={{ paddingLeft: 8 + depth * 12 }}
       >
         <ChevronRight className={`size-3 shrink-0 text-muted-fg transition-transform ${open ? "rotate-90" : ""}`} />
         {open ? <FolderOpen className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} /> : <Folder className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} />}
         <span className="truncate">{entry.name}</span>
       </button>
-      {open && <Level root={root} rel={entry.path} depth={depth + 1} selected={selected} onOpen={onOpen} />}
+      )}
+      {open && <Level root={root} rel={entry.path} depth={depth + 1} selected={selected} onOpen={onOpen} dropped={dropped} />}
     </>
   );
 }
@@ -198,6 +523,7 @@ function ImageView({ root, path }: { root: string; path: string }) {
   const [error, setError] = useState("");
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [actual, setActual] = useState(false);
+  const t = useT();
   useEffect(() => {
     setSrc("");
     setError("");
@@ -211,7 +537,7 @@ function ImageView({ root, path }: { root: string; path: string }) {
       <div className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-1.5 text-2xs text-muted-fg">
         {size && <span className="tabular-nums">{size.w} × {size.h}</span>}
         <button type="button" onClick={() => setActual(!actual)} className="ml-auto hover:text-fg">
-          {actual ? "Fit" : "Actual size"}
+          {actual ? t("files.image.fit") : t("files.image.actual")}
         </button>
       </div>
       <div
@@ -235,6 +561,7 @@ function TextView({ root, path, onOpenFile }: { root: string; path: string; onOp
   const [file, setFile] = useState<FileContent | null>(null);
   const [error, setError] = useState("");
   const [source, setSource] = useState(false);
+  const t = useT();
   useEffect(() => {
     setFile(null);
     setError("");
@@ -243,21 +570,21 @@ function TextView({ root, path, onOpenFile }: { root: string; path: string; onOp
   }, [root, path]);
   if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
   if (!file) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
-  if (file.binary) return <div className="p-6 text-sm text-muted-fg">Binary file ({file.size.toLocaleString()} bytes) — not shown.</div>;
+  if (file.binary) return <div className="p-6 text-sm text-muted-fg">{t("files.binary", { size: fmt.number(file.size) })}</div>;
   const md = isMarkdown(path);
   return (
     <div className="relative h-full overflow-auto select-text">
       {md && (
         <div className="sticky top-0 z-10 flex justify-end px-4 pt-3">
           <div className="flex rounded-md border border-line-strong bg-card p-0.5 text-2xs">
-            {(["Preview", "Source"] as const).map((label) => (
+            {([false, true] as const).map((isSource) => (
               <button
-                key={label}
+                key={String(isSource)}
                 type="button"
-                onClick={() => setSource(label === "Source")}
-                className={`rounded px-2 py-0.5 ${source === (label === "Source") ? "bg-muted text-fg" : "text-muted-fg hover:text-fg"}`}
+                onClick={() => setSource(isSource)}
+                className={`rounded px-2 py-0.5 ${source === isSource ? "bg-muted text-fg" : "text-muted-fg hover:text-fg"}`}
               >
-                {label}
+                {isSource ? t("files.source") : t("files.preview")}
               </button>
             ))}
           </div>
@@ -272,7 +599,7 @@ function TextView({ root, path, onOpenFile }: { root: string; path: string; onOp
           <Code code={file.text.replace(/\n$/, "")} lang={md ? "markdown" : langFor(path)} numbered />
         </div>
       )}
-      {file.truncated && <div className="px-4 py-2 text-xs text-muted-fg">Only the first megabyte of {file.size.toLocaleString()} bytes is shown.</div>}
+      {file.truncated && <div className="px-4 py-2 text-xs text-muted-fg">{t("files.truncated", { size: fmt.number(file.size) })}</div>}
     </div>
   );
 }

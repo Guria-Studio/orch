@@ -1,0 +1,77 @@
+import type { Shape } from "./shape";
+
+// Words many surfaces share, and the Settings page's Language section.
+export const en = {
+  "common.cancel": "Cancel",
+  "common.save": "Save",
+  "common.saving": "Saving…",
+  "common.saved": "Saved",
+  "common.close": "Close",
+  "common.delete": "Delete",
+  "common.remove": "Remove",
+  "common.edit": "Edit",
+  "common.copy": "Copy",
+  "common.copied": "Copied",
+  "common.open": "Open",
+  "common.retry": "Retry",
+  "common.refresh": "Refresh",
+  "common.loading": "Loading…",
+  "common.unknown_error": "Unknown error",
+  "common.files": { one: "{count} file", other: "{count} files" },
+
+  "settings.language.title": "Language",
+  "settings.language.hint": "The app's language. System follows your Mac's preferred languages.",
+  "settings.language.label": "Language",
+  "settings.language.system": "System",
+  "settings.language.system_is": "System ({language})",
+};
+
+export const es = {
+  "common.cancel": "Cancelar",
+  "common.save": "Guardar",
+  "common.saving": "Guardando…",
+  "common.saved": "Guardado",
+  "common.close": "Cerrar",
+  "common.delete": "Eliminar",
+  "common.remove": "Quitar",
+  "common.edit": "Editar",
+  "common.copy": "Copiar",
+  "common.copied": "Copiado",
+  "common.open": "Abrir",
+  "common.retry": "Reintentar",
+  "common.refresh": "Actualizar",
+  "common.loading": "Cargando…",
+  "common.unknown_error": "Error desconocido",
+  "common.files": { one: "{count} archivo", other: "{count} archivos" },
+
+  "settings.language.title": "Idioma",
+  "settings.language.hint": "El idioma de la app. Sistema sigue los idiomas preferidos de tu Mac.",
+  "settings.language.label": "Idioma",
+  "settings.language.system": "Sistema",
+  "settings.language.system_is": "Sistema ({language})",
+} satisfies Shape<typeof en>;
+
+export const pt = {
+  "common.cancel": "Cancelar",
+  "common.save": "Salvar",
+  "common.saving": "Salvando…",
+  "common.saved": "Salvo",
+  "common.close": "Fechar",
+  "common.delete": "Excluir",
+  "common.remove": "Remover",
+  "common.edit": "Editar",
+  "common.copy": "Copiar",
+  "common.copied": "Copiado",
+  "common.open": "Abrir",
+  "common.retry": "Tentar de novo",
+  "common.refresh": "Atualizar",
+  "common.loading": "Carregando…",
+  "common.unknown_error": "Erro desconhecido",
+  "common.files": { one: "{count} arquivo", other: "{count} arquivos" },
+
+  "settings.language.title": "Idioma",
+  "settings.language.hint": "O idioma do app. Sistema segue os idiomas preferidos do seu Mac.",
+  "settings.language.label": "Idioma",
+  "settings.language.system": "Sistema",
+  "settings.language.system_is": "Sistema ({language})",
+} satisfies Shape<typeof en>;

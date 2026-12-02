@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { canInitOrch, toWorkspaces, type ProjectTasks } from "./api";
+import { afterEach, describe, expect, it } from "vitest";
+import { ago, canInitOrch, toWorkspaces, type ProjectTasks } from "./api";
+import { setLanguage, type Lang } from "./i18n";
+
+afterEach(() => setLanguage("en"));
 
 const project = (id: string, root: string, available = true): ProjectTasks => ({
   project_id: id, project_name: "", root, available, in_progress: 0, blocked: 0, done: 0, tasks: [],
@@ -32,5 +35,20 @@ describe("canInitOrch", () => {
     const [broken] = toWorkspaces([{ ...project("x", "/c/x", false), reason: "config load failed" }], []);
     const [ok] = toWorkspaces([project("api", "/c/api")], []);
     expect([canInitOrch(plain), canInitOrch(broken), canInitOrch(ok)]).toEqual([true, false, false]);
+  });
+});
+
+describe("ago", () => {
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const at = (secondsAgo: number) => new Date(now - secondsAgo * 1000).toISOString();
+  // Compact, for the narrow "updated" columns, in the window's language.
+  it.each([
+    ["en", ["now", "3m", "2h", "5d"]],
+    ["es", ["ahora", "3min", "2h", "5d"]],
+    ["pt", ["agora", "3min", "2h", "5d"]],
+  ] as [Lang, string[]][])("says how long ago in %s", (lang, want) => {
+    setLanguage(lang);
+    expect([at(10), at(180), at(7200), at(5 * 86400)].map((iso) => ago(iso, now))).toEqual(want);
+    expect(ago("", now)).toBe("");
   });
 });

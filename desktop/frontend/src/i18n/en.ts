@@ -1,0 +1,28 @@
+import * as common from "./parts/common";
+import * as chat from "./parts/chat";
+import * as vault from "./parts/vault";
+import * as scm from "./parts/scm";
+import * as files from "./parts/files";
+import * as browser from "./parts/browser";
+import * as skills from "./parts/skills";
+import * as shell from "./parts/shell";
+import * as settings from "./parts/settings";
+import * as tasks from "./parts/tasks";
+import * as usage from "./parts/usage";
+
+// English, the source dictionary. Each surface keeps its messages in
+// parts/<surface>.ts, English beside its translations; this file is the
+// whole dictionary every key is typed against.
+export const en = {
+  ...common.en,
+  ...chat.en,
+  ...vault.en,
+  ...scm.en,
+  ...files.en,
+  ...browser.en,
+  ...skills.en,
+  ...shell.en,
+  ...settings.en,
+  ...tasks.en,
+  ...usage.en,
+};

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -183,6 +184,175 @@ func (f *Files) Image(root, rel string) (string, error) {
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b), nil
 }
 
+// ImportItem is what became of one dropped file or folder.
+type ImportItem struct {
+	Source  string   `json:"source"`
+	Dest    string   `json:"dest"`              // where it landed, relative to the folder; "" on error
+	Renamed bool     `json:"renamed"`           // the name was taken, so the copy got another
+	Skipped []string `json:"skipped,omitempty"` // symlinks inside a copied folder, left out
+	Error   string   `json:"error,omitempty"`
+}
+
+// ImportResult has one item per source, in order, so a partial failure shows.
+type ImportResult struct {
+	Items []ImportItem `json:"items"`
+}
+
+// Import is bound: copies each of srcPaths (absolute paths of files or
+// folders, as dropped from the Finder) into rel of root. Nothing is
+// overwritten: a name already there gets " (1)", " (2)"... before its
+// extension, and the item says so. Symlinks are never followed or copied (one
+// inside a folder is listed in Skipped; one dropped itself is an error). A
+// folder cannot be copied into itself. One failing item does not stop the
+// others. An error is returned only when root or rel are not usable.
+func (f *Files) Import(root, rel string, srcPaths []string) (ImportResult, error) {
+	r, err := f.open(root)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer func() { _ = r.Close() }()
+	rel = path.Clean(filepath.ToSlash(clean(rel)))
+	if info, err := r.Stat(rel); err != nil {
+		return ImportResult{}, err
+	} else if !info.IsDir() {
+		return ImportResult{}, fmt.Errorf("%s is not a folder", rel)
+	}
+	destDir, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return ImportResult{}, err
+	}
+	res := ImportResult{Items: make([]ImportItem, 0, len(srcPaths))}
+	for _, src := range srcPaths {
+		item := ImportItem{Source: src}
+		item.Dest, item.Renamed, item.Skipped, err = importOne(r, rel, destDir, src)
+		if err != nil {
+			item.Dest, item.Error = "", err.Error()
+		}
+		res.Items = append(res.Items, item)
+	}
+	return res, nil
+}
+
+func importOne(r *os.Root, rel, destDir, src string) (dest string, renamed bool, skipped []string, err error) {
+	if !filepath.IsAbs(src) {
+		return "", false, nil, fmt.Errorf("%s is not an absolute path", src)
+	}
+	info, err := os.Lstat(src)
+	if err != nil {
+		return "", false, nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", false, nil, fmt.Errorf("%s is a symlink; not copied", src)
+	}
+	if info.IsDir() {
+		srcReal, err := filepath.EvalSymlinks(src)
+		if err != nil {
+			return "", false, nil, err
+		}
+		if within, _ := filepath.Rel(srcReal, destDir); within != ".." && !strings.HasPrefix(within, ".."+string(filepath.Separator)) {
+			return "", false, nil, fmt.Errorf("cannot copy %s into itself", filepath.Base(src))
+		}
+	} else if !info.Mode().IsRegular() {
+		return "", false, nil, fmt.Errorf("%s is not a regular file or folder", src)
+	}
+	dest, renamed, err = freeName(r, rel, filepath.Base(src), info.IsDir())
+	if err != nil {
+		return "", false, nil, err
+	}
+	if !info.IsDir() {
+		return dest, renamed, nil, copyFile(r, src, dest, info.Mode())
+	}
+	err = copyTree(r, src, dest, info.Mode(), &skipped)
+	for i, s := range skipped {
+		skipped[i] = path.Join(dest, s)
+	}
+	return dest, renamed, skipped, err
+}
+
+// freeName is dir/name, or dir/name (1)... when that exists (a dangling
+// symlink counts as existing), and whether it had to change.
+func freeName(r *os.Root, dir, name string, isDir bool) (string, bool, error) {
+	stem, ext := name, ""
+	if !isDir {
+		if ext = filepath.Ext(name); ext == name { // ".env" is a name, not an extension
+			ext = ""
+		}
+		stem = strings.TrimSuffix(name, ext)
+	}
+	for i := 0; i < 10000; i++ {
+		cand := name
+		if i > 0 {
+			cand = fmt.Sprintf("%s (%d)%s", stem, i, ext)
+		}
+		p := path.Join(dir, cand)
+		if _, err := r.Lstat(p); os.IsNotExist(err) {
+			return p, i > 0, nil
+		} else if err != nil {
+			return "", false, err
+		}
+	}
+	return "", false, fmt.Errorf("no free name for %s", name)
+}
+
+// copyFile writes src to dest (inside r) with src's permissions, failing
+// rather than overwriting.
+func copyFile(r *os.Root, src, dest string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := r.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return r.Chmod(dest, mode.Perm()) // the umask took bits off at create
+}
+
+// copyTree copies the folder src to dest (inside r); symlinks are left out
+// and their paths, relative to src, appended to skipped.
+func copyTree(r *os.Root, src, dest string, mode os.FileMode, skipped *[]string) error {
+	if err := r.Mkdir(dest, 0o700); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		from, to := filepath.Join(src, e.Name()), path.Join(dest, e.Name())
+		info, err := os.Lstat(from)
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			*skipped = append(*skipped, e.Name())
+		case info.IsDir():
+			var sub []string
+			err = copyTree(r, from, to, info.Mode(), &sub)
+			for _, s := range sub {
+				*skipped = append(*skipped, path.Join(e.Name(), s))
+			}
+			if err != nil {
+				return err
+			}
+		case info.Mode().IsRegular():
+			if err := copyFile(r, from, to, info.Mode()); err != nil {
+				return err
+			}
+		}
+	}
+	return r.Chmod(dest, mode.Perm()|0o700) // writable by its owner, as it was while copying
+}
+
 // open is root as an os.Root, which refuses any path that leaves it (.., an
 // absolute path, a symlink out), once root is known to be a folder the
 // person added.
@@ -234,4 +404,3 @@ func (p *Projects) portfolioRoots() (projects, others []string) {
 	}
 	return projects, others
 }
-

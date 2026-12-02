@@ -1,16 +1,22 @@
 import type { Task, TaskStatus } from "./api";
+import { t, type MessageKey } from "./i18n";
 // The dashboard's own layered layout, shared rather than copied, so the
 // window's graph and the dashboard's never drift apart.
 import { layoutGraph, NODE_WIDTH } from "../../../web/src/lib/graphLayout";
 
 // The kanban's columns, in the dashboard's order.
-export const COLUMNS: { status: TaskStatus; label: string }[] = [
-  { status: "backlog", label: "Backlog" },
-  { status: "todo", label: "To do" },
-  { status: "in-progress", label: "In progress" },
-  { status: "blocked", label: "Blocked" },
-  { status: "done", label: "Done" },
-];
+export const COLUMNS: { status: TaskStatus }[] = [{ status: "backlog" }, { status: "todo" }, { status: "in-progress" }, { status: "blocked" }, { status: "done" }];
+
+const STATUS_KEY: Record<TaskStatus, MessageKey> = {
+  backlog: "tasks.status.backlog",
+  todo: "tasks.status.todo",
+  "in-progress": "tasks.status.in_progress",
+  blocked: "tasks.status.blocked",
+  done: "tasks.status.done",
+};
+
+// A status's name in the window's language; an unknown one as it came.
+export const statusLabel = (s: TaskStatus) => (STATUS_KEY[s] ? t(STATUS_KEY[s]) : s);
 
 export function kanban(tasks: Task[]): Record<TaskStatus, Task[]> {
   const out = Object.fromEntries(COLUMNS.map((c) => [c.status, [] as Task[]])) as Record<TaskStatus, Task[]>;

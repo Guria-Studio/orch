@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="580" height="288" viewBox="0 0 580 288">
+  <!-- logos/export/icon.svg #icon, unchanged geometry, scaled 2x (512 -> 1024 canvas) and cropped to its bounding box -->
+  <g transform="scale(2) translate(-106 -139)">
+    <rect x="106" y="139" width="262" height="30" rx="15" fill="#7c3aed"/>
+    <rect x="106" y="177" width="194" height="30" rx="15" fill="#a78bfa"/>
+    <rect x="106" y="215" width="290" height="30" rx="15" fill="#7c3aed"/>
+    <rect x="106" y="253" width="162" height="30" rx="15" fill="#a78bfa"/>
+  </g>
+</svg>

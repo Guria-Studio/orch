@@ -36,13 +36,22 @@ func fakeAgent() {
 			ID     *json.RawMessage `json:"id"`
 			Method string           `json:"method"`
 			Params struct {
-				Prompt []struct {
-					Text string `json:"text"`
-				} `json:"prompt"`
+				Prompt json.RawMessage `json:"prompt"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(in.Bytes(), &m) != nil {
 			continue
+		}
+		var blocks []struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(m.Params.Prompt, &blocks)
+		echo := ""
+		if len(blocks) > 0 {
+			echo = blocks[0].Text
+		}
+		if os.Getenv("DESKTOP_FAKE_ECHO_PROMPT") != "" {
+			echo = string(m.Params.Prompt) // the prompt as it arrived
 		}
 		reply := func(result any) { send(map[string]any{"id": m.ID, "result": result}) }
 		switch m.Method {
@@ -58,12 +67,22 @@ func fakeAgent() {
 				}
 				continue
 			}
-			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}})
+			hello := map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}}
+			if os.Getenv("DESKTOP_FAKE_IMAGES") != "" {
+				hello["agentCapabilities"] = map[string]any{"promptCapabilities": map[string]bool{"image": true}}
+			}
+			reply(hello)
 		case "session/new":
 			reply(map[string]any{"sessionId": "s1", "configOptions": []any{
 				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
 					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
 			}})
+			if os.Getenv("DESKTOP_FAKE_COMMANDS") != "" {
+				send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
+					"update": map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{
+						map[string]any{"name": "web", "description": "Search the web", "input": map[string]string{"hint": "query"}},
+					}}}})
+			}
 		case "session/set_config_option":
 			if os.Getenv("DESKTOP_FAKE_HANG_OPTION") != "" {
 				continue // never answer
@@ -71,7 +90,7 @@ func fakeAgent() {
 			reply(map[string]any{"configOptions": []any{}})
 		case "session/prompt":
 			send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
-				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + m.Params.Prompt[0].Text}}}})
+				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + echo}}}})
 			send(map[string]any{"id": 900, "method": "session/request_permission", "params": map[string]any{
 				"sessionId": "s1", "toolCall": map[string]string{"toolCallId": "t1", "title": "Edit note.txt"},
 				"options": []any{

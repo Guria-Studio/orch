@@ -32,6 +32,14 @@ export function Add(path: string): $CancellablePromise<void> {
 }
 
 /**
+ * CLIUsage is bound: the connected CLIs (and any switched off) with the quota
+ * each really reports. A CLI that fails to read does not affect the others.
+ */
+export function CLIUsage(): $CancellablePromise<$models.CLIUsage[] | null> {
+    return $Call.ByID(4288274027);
+}
+
+/**
  * ChooseFolder is bound: the system's folder picker, for Add. An empty path
  * is a cancel.
  */
@@ -52,7 +60,8 @@ export function InitOrch(root: string): $CancellablePromise<string> {
 }
 
 /**
- * Prefs is bound: the preferences as saved.
+ * Prefs is bound: the preferences as saved, with Language read as "system"
+ * when it is unset or a value the window does not speak.
  */
 export function Prefs(): $CancellablePromise<$models.Prefs> {
     return $Call.ByID(727457188);
@@ -68,6 +77,14 @@ export function Remove(path: string): $CancellablePromise<void> {
 }
 
 /**
+ * SetLanguage is bound: saves the window's language, one of system, en, es
+ * or pt; anything else is refused and changes nothing.
+ */
+export function SetLanguage(lang: string): $CancellablePromise<void> {
+    return $Call.ByID(175134136, lang);
+}
+
+/**
  * SetPrefs is bound: checks pr and saves it; a refused one changes nothing.
  */
 export function SetPrefs(pr: $models.Prefs): $CancellablePromise<void> {
@@ -75,8 +92,25 @@ export function SetPrefs(pr: $models.Prefs): $CancellablePromise<void> {
 }
 
 /**
+ * SetSpendBudget is bound: sets a pay-per-token CLI's weekly budget in USD; 0
+ * removes it. A refused one changes nothing.
+ */
+export function SetSpendBudget(cli: string, weekly: number): $CancellablePromise<void> {
+    return $Call.ByID(2229820351, cli, weekly);
+}
+
+/**
  * Status is bound: the setup shows it.
  */
 export function Status(): $CancellablePromise<$models.Status> {
     return $Call.ByID(2389401812);
+}
+
+/**
+ * UsageSpend is bound: the spend of the pay-per-token CLIs that are connected
+ * and whose ring is on, each with its budget. One CLI failing to read never
+ * affects another.
+ */
+export function UsageSpend(): $CancellablePromise<$models.CLISpend[] | null> {
+    return $Call.ByID(4211505539);
 }

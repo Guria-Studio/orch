@@ -16,12 +16,57 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * Branch is bound: the branch checked out in root, read from .git/HEAD
+ * without running git. A detached HEAD is its short hash; a folder that is
+ * not a repository, or a HEAD that is neither, is "". root must be one of
+ * the folders added to orch.
+ */
+export function Branch(root: string): $CancellablePromise<string> {
+    return $Call.ByID(2090956281, root);
+}
+
+/**
+ * Capabilities is bound: what the context menu can offer here.
+ */
+export function Capabilities(): $CancellablePromise<$models.Caps> {
+    return $Call.ByID(2552024995);
+}
+
+/**
+ * Create is bound: a new empty file or folder called name inside the folder
+ * rel ("" is the project's root). It fails if the name is taken, and returns
+ * the new path.
+ */
+export function Create(root: string, rel: string, name: string, isDir: boolean): $CancellablePromise<string> {
+    return $Call.ByID(2670487329, root, rel, name, isDir);
+}
+
+/**
+ * Duplicate is bound: copies rel next to itself as "name copy.ext", then
+ * "name copy 2.ext"...; never overwrites. Symlinks inside a folder are left
+ * out and listed; a symlink itself cannot be duplicated.
+ */
+export function Duplicate(root: string, rel: string): $CancellablePromise<$models.CopyResult> {
+    return $Call.ByID(4252908290, root, rel);
+}
+
+/**
  * Find is bound: the files below root whose name contains query, ignoring
  * case, in walk order, up to 200; .git and node_modules are skipped.
  * ponytail: walks the tree on every call; an index if large repos feel slow.
  */
 export function Find(root: string, query: string): $CancellablePromise<$models.Entry[] | null> {
     return $Call.ByID(2782586046, root, query);
+}
+
+/**
+ * FindMentions is bound: the files and folders below root to @-mention for
+ * query, in walk order, up to 50: those whose name contains it, ignoring case,
+ * or, for a query with a slash, whose path does. .git and node_modules are
+ * skipped, as Find skips them.
+ */
+export function FindMentions(root: string, query: string): $CancellablePromise<$models.Entry[] | null> {
+    return $Call.ByID(740584169, root, query);
 }
 
 /**
@@ -34,6 +79,19 @@ export function Image(root: string, rel: string): $CancellablePromise<string> {
 }
 
 /**
+ * Import is bound: copies each of srcPaths (absolute paths of files or
+ * folders, as dropped from the Finder) into rel of root. Nothing is
+ * overwritten: a name already there gets " (1)", " (2)"... before its
+ * extension, and the item says so. Symlinks are never followed or copied (one
+ * inside a folder is listed in Skipped; one dropped itself is an error). A
+ * folder cannot be copied into itself. One failing item does not stop the
+ * others. An error is returned only when root or rel are not usable.
+ */
+export function Import(root: string, rel: string, srcPaths: string[] | null): $CancellablePromise<$models.ImportResult> {
+    return $Call.ByID(330917384, root, rel, srcPaths);
+}
+
+/**
  * List is bound: the entries of rel ("" is the folder itself) in root,
  * folders first; .git is left out.
  */
@@ -42,9 +100,61 @@ export function List(root: string, rel: string): $CancellablePromise<$models.Ent
 }
 
 /**
+ * Machine is bound: this computer's name, for a conversation's footer.
+ */
+export function Machine(): $CancellablePromise<string> {
+    return $Call.ByID(1610204154);
+}
+
+/**
+ * OpenWith is bound: opens rel with one of the apps Capabilities lists
+ * ("default" is the system's handler for it). A terminal is opened on the
+ * file's folder.
+ */
+export function OpenWith(root: string, rel: string, app: string): $CancellablePromise<void> {
+    return $Call.ByID(1852153377, root, rel, app);
+}
+
+/**
+ * Paste is bound: copies srcRel (what Copy remembered) into the folder
+ * dirRel of the same project, under its own name, or "name copy.ext" if that
+ * is taken. A folder cannot go into itself.
+ */
+export function Paste(root: string, srcRel: string, dirRel: string): $CancellablePromise<$models.CopyResult> {
+    return $Call.ByID(1443381340, root, srcRel, dirRel);
+}
+
+/**
  * Read is bound: rel in root, its first megabyte; a file with a NUL byte in
  * its first 8 KiB is binary and sent without its text.
  */
 export function Read(root: string, rel: string): $CancellablePromise<$models.FileContent> {
     return $Call.ByID(1757410417, root, rel);
+}
+
+/**
+ * Rename is bound: rel gets newName in the same folder. It fails if that name
+ * is taken (changing only the case of a name is fine) and refuses the
+ * project's folder. Returns the new path.
+ */
+export function Rename(root: string, rel: string, newName: string): $CancellablePromise<string> {
+    return $Call.ByID(4131448175, root, rel, newName);
+}
+
+/**
+ * Reveal is bound: shows rel ("" is the folder) in the Finder.
+ */
+export function Reveal(root: string, rel: string): $CancellablePromise<void> {
+    return $Call.ByID(656127020, root, rel);
+}
+
+/**
+ * Trash is bound: moves rel to the Trash (macOS: ~/.Trash, a taken name gets
+ * " (1)"...), so it can be put back by hand. It refuses the project's folder.
+ * ponytail: a plain rename, so no "Put Back" in the Finder and a project on
+ * another volume than the home folder is refused; NSFileManager's trashItem
+ * (cgo) would fix both.
+ */
+export function Trash(root: string, rel: string): $CancellablePromise<void> {
+    return $Call.ByID(2173642097, root, rel);
 }

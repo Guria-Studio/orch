@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLanguage, type Lang } from "./i18n";
 import type { Task, TaskStatus } from "./api";
-import { drawing, filterTasks, kanban, phases } from "./board";
+import { COLUMNS, drawing, filterTasks, kanban, phases, statusLabel } from "./board";
+
+afterEach(() => setLanguage("en"));
 
 const task = (id: string, status: TaskStatus, phase = 1, dependencies: string[] = []): Task => ({
   id, phase, title: id, description: "", model: "", status, dependencies, files: [], last_updated: "",
@@ -52,5 +55,17 @@ describe("filterTasks", () => {
     expect(filterTasks(ts, "", true).map((t) => t.id)).toEqual(["F2.T1", "F1.T2", "F1.T1"]);
     expect(filterTasks(ts, "login", true).map((t) => t.id)).toEqual(["F1.T2"]);
     expect(filterTasks(ts, "f2.", true).map((t) => t.id)).toEqual(["F2.T1"]);
+  });
+});
+
+describe("statusLabel", () => {
+  // The kanban's columns and the status picker name a status in the window's language.
+  it.each([
+    ["en", ["Backlog", "To do", "In progress", "Blocked", "Done"]],
+    ["es", ["Backlog", "Por hacer", "En curso", "Bloqueada", "Hecha"]],
+    ["pt", ["Backlog", "A fazer", "Em andamento", "Bloqueada", "Concluída"]],
+  ] as [Lang, string[]][])("names each column in %s", (lang, want) => {
+    setLanguage(lang);
+    expect(COLUMNS.map((c) => statusLabel(c.status))).toEqual(want);
   });
 });

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { t } from "./i18n";
 
 // The parts of the portfolio API (served in-process by the Go side) that the
 // window reads. Field names are the dashboard's own.
@@ -98,13 +99,14 @@ export function useProjects() {
   return { projects: loaded?.projects ?? null, unavailable: loaded?.unavailable ?? [], refresh };
 }
 
-// "3m", "2h", "5d" since an ISO time; "" when unknown.
-export function ago(iso: string): string {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "";
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  return `${Math.floor(s / 86400)}d`;
+// "3m", "2h", "5d" since an ISO time, compact for narrow columns, in the
+// window's language ("3min" in es and pt); "" when unknown.
+export function ago(iso: string, now: number = Date.now()): string {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return "";
+  const s = Math.max(0, (now - then) / 1000);
+  if (s < 60) return t("tasks.ago.now");
+  if (s < 3600) return t("tasks.ago.minutes", { n: Math.floor(s / 60) });
+  if (s < 86400) return t("tasks.ago.hours", { n: Math.floor(s / 3600) });
+  return t("tasks.ago.days", { n: Math.floor(s / 86400) });
 }

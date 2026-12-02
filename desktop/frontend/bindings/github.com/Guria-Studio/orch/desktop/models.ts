@@ -28,11 +28,213 @@ export interface About {
 }
 
 /**
+ * AgentInfo is one agent the picker offers.
+ */
+export interface AgentInfo {
+    /**
+     * ID is what ChatService.Open takes (before any "/<model>").
+     */
+    "id": string;
+    "name": string;
+
+    /**
+     * CLI is the knownCLIs id it drives ("claude", "agy"…), "" for an agent
+     * of the project's acp.agents that orch does not know.
+     */
+    "cli": string;
+
+    /**
+     * Via says how it was found: "PATH", "install dir", "config" (or a "+" of
+     * two), or "acp.agents".
+     */
+    "via": string;
+
+    /**
+     * Launch is how a chat starts it: "npx", "uvx", "binary" or "acp.agents".
+     */
+    "launch": string;
+
+    /**
+     * ChatError is why a chat cannot start it on this machine; "" when it can.
+     */
+    "chatError": string;
+
+    /**
+     * Terminal: its CLI's binary was found, so a terminal tab can run it.
+     */
+    "terminal": boolean;
+}
+
+/**
+ * BrowserState is the start page's lists.
+ */
+export interface BrowserState {
+    "recent": string[] | null;
+    "hidden": string[] | null;
+}
+
+/**
+ * CLISpend is one pay-per-token CLI's spend.
+ */
+export interface CLISpend {
+    "cli": string;
+
+    /**
+     * Mode is "api" (it spends money: an API key, in a login file or the
+     * environment), "subscription" (logged in only with a subscription) or
+     * "unknown" (no login and no usage found).
+     */
+    "mode": string;
+
+    /**
+     * SharesQuotaWith names the CLIs whose subscription quota its logins use
+     * ("claude", "codex"), sorted; empty when none. Set with either mode.
+     */
+    "sharesQuotaWith": string[] | null;
+    "today": SpendTotals;
+    "week": SpendTotals;
+
+    /**
+     * TodayFrom and WeekFrom are where the windows start (RFC 3339, UTC).
+     */
+    "todayFrom": string;
+    "weekFrom": string;
+
+    /**
+     * CostKnown is false when some of the week's tokens had neither a
+     * recorded cost nor a price (UnpricedModels, as "provider/model").
+     * Estimated is true when part of the cost comes from the price table.
+     */
+    "costKnown": boolean;
+    "estimated": boolean;
+    "unpricedModels": string[] | null;
+
+    /**
+     * LastAt is the newest message in the week, any login (RFC 3339, UTC).
+     */
+    "lastAt": string;
+
+    /**
+     * Budget is the person's weekly budget for it; nil when none.
+     */
+    "budget": SpendBudget | null;
+
+    /**
+     * Partial: a size or time cap stopped the read; the numbers are a floor.
+     */
+    "partial": boolean;
+
+    /**
+     * Error says what could not be read; the other fields hold what could.
+     * ErrorCode says it for the page to translate (coded.go).
+     */
+    "error": string;
+    "errorCode"?: string;
+}
+
+/**
+ * CLIUsage is one card of the usage panel.
+ */
+export interface CLIUsage {
+    "id": string;
+    "name": string;
+
+    /**
+     * Detected: its binary is on PATH and/or its config is under HOME. Via
+     * says which ("PATH", "install dir", "config" or a "+" of two).
+     */
+    "detected": boolean;
+    "via": string;
+
+    /**
+     * Off: the person switched its ring off in Settings; no data is read.
+     */
+    "off": boolean;
+    "windows": UsageWindow[] | null;
+
+    /**
+     * AsOf is when the windows were written (RFC 3339); Source says where.
+     */
+    "asOf": string;
+    "source": string;
+
+    /**
+     * Note explains an empty Windows; NoteCode says it for the page to
+     * translate (coded.go).
+     */
+    "note": string;
+    "noteCode"?: string;
+
+    /**
+     * Live is the opt-in live read of Claude's numbers (usage_claude.go): ""
+     * for a CLI without one, "off" when the switch in Settings is off, else
+     * "ok" or "unavailable".
+     */
+    "live": string;
+}
+
+/**
+ * Caps is what this OS can do for the tree's menu.
+ */
+export interface Caps {
+    /**
+     * show in the Finder
+     */
+    "reveal": boolean;
+
+    /**
+     * move to the Trash
+     */
+    "trash": boolean;
+
+    /**
+     * only the ones installed
+     */
+    "apps": OpenApp[] | null;
+}
+
+/**
  * ChatEvent is what the window receives.
  */
 export interface ChatEvent {
     "session": string;
     "event": chat$0.Event;
+}
+
+/**
+ * CopyResult is where a duplicate or a paste landed.
+ */
+export interface CopyResult {
+    /**
+     * relative to the folder
+     */
+    "path": string;
+
+    /**
+     * symlinks inside a copied folder, left out
+     */
+    "skipped"?: string[] | null;
+}
+
+/**
+ * DiscardFacts is what the confirmation dialog shows, and the token that
+ * proves it was shown.
+ */
+export interface DiscardFacts {
+    "root": string;
+    "path": string;
+    "status": string;
+    "summary": string;
+
+    /**
+     * SummaryCode says Summary for the page to translate (coded.go); the
+     * counts it embeds are Added and Deleted.
+     */
+    "summaryCode": string;
+    "added": number;
+    "deleted": number;
+    "token": string;
+    "expiresAt": string;
 }
 
 /**
@@ -59,6 +261,241 @@ export interface FileContent {
 }
 
 /**
+ * GitChange is one changed path. A file with both staged and unstaged edits is
+ * listed once in Staged and once in Changes.
+ */
+export interface GitChange {
+    "path": string;
+
+    /**
+     * renames and copies: where it came from
+     */
+    "origPath"?: string;
+
+    /**
+     * added | modified | deleted | renamed | copied | typechange | untracked | conflicted
+     */
+    "status": string;
+    "staged": boolean;
+}
+
+/**
+ * GitCommitResult is what Commit reports; failures are values, not errors, so
+ * the panel can show the hook's output beside the reason.
+ */
+export interface GitCommitResult {
+    "ok": boolean;
+    "hash": string;
+    "summary": string;
+    "error": string;
+
+    /**
+     * ErrorCode and ErrorParams say Error for the page to translate
+     * (coded.go); empty when Error has no code.
+     */
+    "errorCode"?: string;
+    "errorParams"?: { [_ in string]?: string } | null;
+    "hookOutput": string;
+}
+
+/**
+ * GitDiff is one file's diff. DiffHash must be echoed by StageHunk /
+ * UnstageHunk: it changes when the file's diff does.
+ */
+export interface GitDiff {
+    "path": string;
+    "origPath"?: string;
+    "status": string;
+    "staged": boolean;
+    "binary": boolean;
+    "tooLarge": boolean;
+    "truncated": boolean;
+    "hunks": GitHunk[] | null;
+
+    /**
+     * git's header lines before the first hunk (modes, renames...)
+     */
+    "patchHeader": string;
+    "diffHash": string;
+    "context": number;
+    "added": number;
+    "deleted": number;
+}
+
+/**
+ * GitHunk is one @@ block.
+ */
+export interface GitHunk {
+    "header": string;
+    "oldStart": number;
+    "oldLines": number;
+    "newStart": number;
+    "newLines": number;
+    "lines": GitLine[] | null;
+}
+
+/**
+ * GitLine is one line of a hunk. OldNo / NewNo are 0 where the line has none.
+ */
+export interface GitLine {
+    /**
+     * context | add | del | meta
+     */
+    "kind": string;
+    "oldNo": number;
+    "newNo": number;
+    "text": string;
+}
+
+/**
+ * GitStatus is the working tree's state. A folder that is not a repository has
+ * IsRepo false and no Error.
+ */
+export interface GitStatus {
+    "isRepo": boolean;
+    "branch": string;
+    "detached": boolean;
+
+    /**
+     * short hash of HEAD, "" before the first commit
+     */
+    "head": string;
+    "ahead": number;
+    "behind": number;
+    "hasCommits": boolean;
+    "staged": GitChange[] | null;
+    "changes": GitChange[] | null;
+    "untracked": GitChange[] | null;
+    "conflicted": GitChange[] | null;
+
+    /**
+     * the untracked list was cut at 5000
+     */
+    "truncated": boolean;
+    "gitMissing": boolean;
+    "error": string;
+
+    /**
+     * ErrorCode says Error for the page to translate (coded.go); "" when the
+     * text is git's own or has no code.
+     */
+    "errorCode"?: string;
+}
+
+/**
+ * ImportItem is what became of one dropped file or folder.
+ */
+export interface ImportItem {
+    "source": string;
+
+    /**
+     * where it landed, relative to the folder; "" on error
+     */
+    "dest": string;
+
+    /**
+     * the name was taken, so the copy got another
+     */
+    "renamed": boolean;
+
+    /**
+     * symlinks inside a copied folder, left out
+     */
+    "skipped"?: string[] | null;
+    "error"?: string;
+}
+
+/**
+ * ImportResult has one item per source, in order, so a partial failure shows.
+ */
+export interface ImportResult {
+    "items": ImportItem[] | null;
+}
+
+/**
+ * InspectFile is one thing in a folder offered as a skill.
+ */
+export interface InspectFile {
+    "path": string;
+    "size": number;
+    "executable": boolean;
+    "script": boolean;
+    "symlink": boolean;
+    "link": string;
+    "special": boolean;
+    "ignored": boolean;
+}
+
+/**
+ * Inspection is what Inspect found. Nothing has been installed or run.
+ */
+export interface Inspection {
+    "src": string;
+
+    /**
+     * where it would be installed; "" if no valid one
+     */
+    "name": string;
+    "description": string;
+    "frontmatter": { [_ in string]?: string } | null;
+
+    /**
+     * Preview is the first previewLines lines of SKILL.md's body.
+     */
+    "preview": string;
+    "previewTruncated": boolean;
+    "files": InspectFile[] | null;
+    "fileCount": number;
+    "totalSize": number;
+
+    /**
+     * Token is the content hash: Install takes it back and refuses a folder
+     * that no longer hashes to it.
+     */
+    "token": string;
+    "warnings": string[] | null;
+}
+
+/**
+ * InstallResult is what Install did.
+ */
+export interface InstallResult {
+    "name": string;
+    "target": string;
+    "path": string;
+
+    /**
+     * State: "installed" | "updated" | "unchanged", or a refusal that wrote
+     * nothing: "exists" (installed and different; needs force) and "reserved"
+     * (the name is one of orch's own skills; needs force).
+     */
+    "state": string;
+    "skipped": string[] | null;
+}
+
+/**
+ * Listener is a TCP port some process listens on, on this machine only.
+ */
+export interface Listener {
+    "port": number;
+    "url": string;
+    "process": string;
+
+    /**
+     * Matched: the process's working directory is inside the project.
+     */
+    "matched": boolean;
+}
+
+/**
+ * OpenApp is an app the tree's "Open in..." menu offers.
+ */
+export interface OpenApp {
+    "id": string;
+    "label": string;
+}
+
+/**
  * Opened describes a new conversation.
  */
 export interface Opened {
@@ -66,6 +503,13 @@ export interface Opened {
     "agent": string;
     "version": string;
     "options": acp$0.ConfigOption[] | null;
+
+    /**
+     * What the agent accepts in a message, and its slash commands so far
+     * (more may follow as "update" events, or Commands).
+     */
+    "capabilities": chat$0.Capabilities;
+    "commands": acp$0.AvailableCommand[] | null;
 }
 
 /**
@@ -92,6 +536,235 @@ export interface Prefs {
      * NotificationsOff keeps the system notifications quiet.
      */
     "notificationsOff"?: boolean;
+
+    /**
+     * UsageOff are the ids of the CLIs whose usage ring is switched off; a
+     * CLI not named (and every old file) has it on.
+     */
+    "usageOff"?: string[] | null;
+
+    /**
+     * ClaudeLiveUsage lets the usage panel read Claude's 5-hour and weekly
+     * numbers from Anthropic with the login Claude Code keeps (usage_claude.go).
+     * Off unless the person turns it on; a file without the key has it off.
+     */
+    "claudeLiveUsage"?: boolean;
+
+    /**
+     * BrowserRecent and BrowserHidden are the browser tab's start page: the
+     * http(s) addresses visited (newest first) and the local servers the
+     * person hid. The Browser service owns them; SetPrefs keeps what is saved.
+     */
+    "browserRecent"?: string[] | null;
+    "browserHidden"?: string[] | null;
+
+    /**
+     * VaultURL is the base address of the NSD vault (vault.go); the token is
+     * never here. The Vault service owns it; SetPrefs keeps what is saved.
+     */
+    "vaultURL"?: string;
+
+    /**
+     * SpendBudgets are the weekly spend budgets of the pay-per-token CLIs, by
+     * CLI id (usage_spend.go); a CLI not named has none. SetSpendBudget owns
+     * them; SetPrefs keeps what is saved.
+     */
+    "spendBudgets"?: { [_ in string]?: SpendBudget } | null;
+
+    /**
+     * Language is the window's language: "en", "es" or "pt"; "" (and every
+     * old file) follows the system's. Prefs reads it as "system" then.
+     * SetLanguage owns it; SetPrefs keeps what is saved.
+     */
+    "language"?: string;
+}
+
+/**
+ * PromptBlock is one part of a message the window sends: Kind "text" (Text),
+ * "resource_link" (Path: a file or folder relative to the conversation's
+ * folder, an @-mention) or "image" (MimeType, Data in base64). The window
+ * never names an absolute path or a URI: the Go side makes the file:// link.
+ */
+export interface PromptBlock {
+    "kind": string;
+    "text"?: string;
+    "path"?: string;
+
+    /**
+     * ignored: a mention is named by its path
+     */
+    "name"?: string;
+
+    /**
+     * an image's; a mention's, optional
+     */
+    "mimeType"?: string;
+    "data"?: string;
+}
+
+/**
+ * Share is one port on the internet (or on its way there).
+ */
+export interface Share {
+    "id": string;
+    "root": string;
+    "port": number;
+    "process": string;
+
+    /**
+     * URL is empty until cloudflared reports it and it matches the quick
+     * tunnel's address in full.
+     */
+    "url": string;
+
+    /**
+     * starting | live | failed | stopped
+     */
+    "state": string;
+    "startedAt": string;
+    "error": string;
+
+    /**
+     * ErrorCode and ErrorParams say Error for the page to translate
+     * (coded.go); params: "port", "exitCode", and "detail" (cloudflared's
+     * sanitized last lines, as Error ends with them).
+     */
+    "errorCode"?: string;
+    "errorParams"?: { [_ in string]?: string } | null;
+}
+
+/**
+ * ShareCapability says whether this machine can share, and when it cannot,
+ * how to fix it. orch never installs anything: the guides are for the person.
+ */
+export interface ShareCapability {
+    "available": boolean;
+
+    /**
+     * tunnel.ReasonOK, ReasonBinaryMissing or config_blocked
+     */
+    "reason": string;
+    "version": string;
+    "blocker": string;
+
+    /**
+     * BlockerPath is the config file Blocker names, for the page's own wording.
+     */
+    "blockerPath"?: string;
+    "guides": ShareInstallGuide[] | null;
+    "recommendedGuide": string;
+    "docsUrl": string;
+}
+
+/**
+ * ShareFacts is what the confirmation dialog shows, and the token that proves
+ * it was shown for this port of this folder.
+ */
+export interface ShareFacts {
+    "root": string;
+    "port": number;
+    "process": string;
+    "command": string;
+    "warnings": string[] | null;
+
+    /**
+     * WarningCodes say each of Warnings for the page to translate, in the
+     * same order (coded.go); the port they name is Port.
+     */
+    "warningCodes": string[] | null;
+
+    /**
+     * Token is single use, bound to Root and Port, and valid until ExpiresAt.
+     */
+    "token": string;
+    "expiresAt": string;
+}
+
+export interface ShareInstallGuide {
+    "id": string;
+    "label": string;
+    "steps": ShareInstallStep[] | null;
+}
+
+export interface ShareInstallStep {
+    "title": string;
+    "command": string;
+}
+
+/**
+ * SkillList is what List returns: a source that fails is a warning, never
+ * the end of the list.
+ */
+export interface SkillList {
+    "skills": SkillRow[] | null;
+    "warnings": SourceWarning[] | null;
+}
+
+/**
+ * SkillRow is one skill in the list.
+ */
+export interface SkillRow {
+    "name": string;
+
+    /**
+     * "orch" | "claude" | "codex" | "agents"
+     */
+    "source": string;
+    "description": string;
+
+    /**
+     * Path is the folder it was found in; "" for orch's embedded ones.
+     */
+    "path": string;
+
+    /**
+     * Symlink marks an entry that is a link. One that points into the three
+     * skills folders is followed and read; one that points anywhere else (or
+     * nowhere) is listed with Problem set and is never read.
+     */
+    "symlink": boolean;
+    "problem": string;
+
+    /**
+     * Targets is only for orch's embedded skills.
+     */
+    "targets": TargetState[] | null;
+}
+
+/**
+ * SourceWarning is a source that could not be listed.
+ */
+export interface SourceWarning {
+    "source": string;
+    "message": string;
+}
+
+/**
+ * SpendBudget is a CLI's weekly budget, in Currency (always USD: every cost
+ * read here is in dollars).
+ */
+export interface SpendBudget {
+    "weekly": number;
+    "currency": string;
+}
+
+/**
+ * SpendTotals is one window's spend.
+ */
+export interface SpendTotals {
+    /**
+     * Cost is in Currency: recorded plus estimated, without unpriced tokens.
+     */
+    "cost": number;
+
+    /**
+     * TokensIn is the input not read from or written to the prompt cache;
+     * TokensCache is the cache reads plus writes; TokensOut includes reasoning.
+     */
+    "tokensIn": number;
+    "tokensOut": number;
+    "tokensCache": number;
+    "currency": string;
 }
 
 /**
@@ -103,6 +776,22 @@ export interface Status {
 }
 
 /**
+ * TargetState is an embedded skill in one agent's skills folder.
+ */
+export interface TargetState {
+    /**
+     * "claude" | "codex"
+     */
+    "target": string;
+
+    /**
+     * "current" | "missing" | "different"
+     */
+    "state": string;
+    "path": string;
+}
+
+/**
  * TerminalEvent is what a shell printed (Data, base64: a read can split a
  * UTF-8 character, which JSON text would mangle) or that it ended (Exit).
  */
@@ -110,4 +799,134 @@ export interface TerminalEvent {
     "id": string;
     "data"?: string;
     "exit"?: boolean;
+}
+
+/**
+ * UsageWindow is one quota window: how full it is and when it resets.
+ */
+export interface UsageWindow {
+    "window": string;
+
+    /**
+     * Utilization is the used fraction, 0 to 1.
+     */
+    "utilization": number;
+
+    /**
+     * ResetsAt is Unix seconds; 0 when the CLI did not say.
+     */
+    "resets_at": number;
+}
+
+/**
+ * VaultFacet is a value of a note field and how many notes have it.
+ */
+export interface VaultFacet {
+    "name": string;
+    "count": number;
+}
+
+/**
+ * VaultFacets are the filters the graph tab offers.
+ */
+export interface VaultFacets {
+    "projetos": VaultFacet[] | null;
+    "tipos": VaultFacet[] | null;
+    "estados": VaultFacet[] | null;
+}
+
+/**
+ * VaultGraph is the link graph. Stale is true when the site could not be
+ * reached and this is the last good copy.
+ */
+export interface VaultGraph {
+    "nodes": VaultNode[] | null;
+    "links": VaultLink[] | null;
+    "indexedAt": string;
+    "stale": boolean;
+    "fetchedAt": string;
+}
+
+/**
+ * VaultHit is one search result.
+ */
+export interface VaultHit {
+    "id": string;
+    "title": string;
+    "score": number;
+    "snippet": string;
+}
+
+/**
+ * VaultLink is an edge. Estrutural ones are drawing only (a project's hub to
+ * the Núcleo), not links of a note.
+ */
+export interface VaultLink {
+    "source": string;
+    "target": string;
+    "estrutural": boolean;
+}
+
+/**
+ * VaultNode is a note as a node of the graph.
+ */
+export interface VaultNode {
+    "id": string;
+    "title": string;
+
+    /**
+     * "" for a loose note
+     */
+    "projeto": string;
+
+    /**
+     * "" when the note has none
+     */
+    "tipo": string;
+    "estado": string;
+
+    /**
+     * Degree is links + backlinks; it sizes the node.
+     */
+    "degree": number;
+}
+
+/**
+ * VaultNote is one note with its markdown, cut at 24,000 characters.
+ */
+export interface VaultNote {
+    "id": string;
+    "title": string;
+    "projeto": string;
+    "tipo": string;
+    "estado": string;
+    "atualizado": string;
+    "content": string;
+    "links": string[] | null;
+    "backlinks": string[] | null;
+    "truncated": boolean;
+}
+
+/**
+ * VaultStatus is what the Settings page and the graph tab say about the
+ * connection. It never carries the token.
+ */
+export interface VaultStatus {
+    "configured": boolean;
+    "url": string;
+
+    /**
+     * Reachable is null until something has asked the site.
+     */
+    "reachable": boolean | null;
+    "error": string;
+
+    /**
+     * ErrorCode and ErrorParams say Error for the page to translate (coded.go);
+     * empty when Error has no code.
+     */
+    "errorCode"?: string;
+    "errorParams"?: { [_ in string]?: string } | null;
+    "notes": number;
+    "indexedAt": string;
 }

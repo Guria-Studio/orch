@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import type { TaskStatus } from "../api";
+import { statusLabel } from "../board";
+import { useLanguage } from "../i18n";
 
 // Status colours after Orca's sidebar: working yellow, done emerald,
 // blocked red, waiting grey.
@@ -12,8 +14,9 @@ const dot: Record<TaskStatus, string> = {
 };
 
 export function StatusDot({ status }: { status: TaskStatus }) {
+  useLanguage();
   return (
-    <span className="flex size-3 shrink-0 items-center justify-center" title={status}>
+    <span className="flex size-3 shrink-0 items-center justify-center" title={statusLabel(status)}>
       <span className={`size-2 rounded-full ${dot[status] ?? dot.todo}`} />
     </span>
   );

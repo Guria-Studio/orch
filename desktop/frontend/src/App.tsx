@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, FileImage, Globe, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, PanelRight, Sparkles, X } from "lucide-react";
+import { Bot, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, Network, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { toWorkspaces, useProjects } from "./api";
-import { useConversations } from "./chat";
+import { useConversations, useQueueRunner } from "./chat";
+import type { SendExtra } from "./composer";
 import { isImage } from "./highlight";
 import { closeTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./tabs";
 import { useResize } from "./useResize";
+import { useT } from "./i18n";
 import { IconButton, StatusDot } from "./shell/bits";
 import { FileView } from "./shell/Files";
 import { InitOrchDialog } from "./shell/InitOrch";
@@ -13,13 +15,24 @@ import { addFolder, Landing, TaskList } from "./shell/Main";
 import { TaskPage } from "./shell/TaskPage";
 import { TerminalView } from "./shell/Terminal";
 import { SettingsPage, usePrefs, type Section } from "./shell/Settings";
+import { OPEN_USAGE_SETTINGS_EVENT } from "./shell/Usage";
 import { BrowserView, NewTabMenu, type NewTabChoice } from "./shell/NewTab";
+import { Browser as BrowserService } from "../bindings/github.com/Guria-Studio/orch/desktop";
+import { appOrigin, fileRouteURL } from "./browserUrl";
+import { start as startHistory } from "./browserHistory";
 import { RightSidebar } from "./shell/RightSidebar";
+import { GitDiffView } from "./shell/GitDiff";
+import { SkillsView } from "./shell/Skills";
+import { VaultView } from "./shell/Vault";
+import { OPEN_VAULT_EVENT, OPEN_VAULT_SETTINGS_EVENT, type VaultOpen } from "./vault";
 import { folderChats, Sidebar } from "./shell/Sidebar";
 import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabItem } from "./shell/TabBar";
 import { Tasks } from "./shell/Tasks";
 import { NewThread, Thread } from "./shell/Thread";
+import { AgentLogo } from "./shell/AgentPicker";
+import { brandFor } from "./agentBrand";
+import { OPEN_AGENT_SETTINGS_EVENT, rememberOptions, splitSpec, withCurrent } from "./agentPicker";
 
 const icon = "size-3.5";
 
@@ -27,6 +40,7 @@ const icon = "size-3.5";
 // the middle as tabs (files, conversations after T3 Code, tasks), the right
 // panel (the folder's files, a task's agent side), a status bar below.
 export default function App() {
+  const t = useT();
   const { projects, unavailable, refresh } = useProjects();
   const { conversations, dispatch } = useConversations();
   const [state, setState] = useState<Tabs>({ tabs: [], active: "" });
@@ -58,7 +72,7 @@ export default function App() {
 
   // The folder in use: the current tab's, else the one picked, else the first.
   const activeRoot =
-    (current?.kind === "file" && current.root) ||
+    ((current?.kind === "file" || current?.kind === "diff") && current.root) ||
     (conversation && conversation.root) ||
     (taskProject && taskProject.root) ||
     ((current?.kind === "tasks" || current?.kind === "new" || current?.kind === "init") && current.root) ||
@@ -82,25 +96,66 @@ export default function App() {
     setNotice("");
     open({ kind: "setup" });
   };
-  const newConversation = (root?: string, agent?: string) => open({ kind: "new", root: root || activeRoot || workspaces[0]?.root || "", agent });
+  const newConversation = (root?: string, agent?: string, effort?: string, prompt?: string) =>
+    open({ kind: "new", root: root || activeRoot || workspaces[0]?.root || "", agent, effort, prompt });
   const newTab = (c: NewTabChoice) =>
-    c.kind === "browser"
-      ? open({ kind: "browser", id: crypto.randomUUID(), url: c.url ?? "" })
+    c.kind === "skills"
+      ? open({ kind: "skills" })
+      : c.kind === "vault"
+      ? open(state.tabs.find((t) => t.kind === "vault") ?? { kind: "vault" }) // an open one keeps its note and search
+      : c.kind === "browser"
+      ? open({ kind: "browser", id: crypto.randomUUID(), url: c.url ?? "", root: activeRoot })
       : c.kind === "terminal"
-        ? activeRoot && open({ kind: "terminal", id: crypto.randomUUID(), root: activeRoot })
-        : newConversation(undefined, c.agent);
+        ? activeRoot && open({ kind: "terminal", id: crypto.randomUUID(), root: activeRoot, agent: c.agent })
+        : newConversation(undefined, c.agent, c.effort, c.prompt);
 
-  const send = async (id: string, text: string) => {
-    dispatch({ type: "say", id, text });
+  // A page or image of a project in a browser tab, through the Go file route.
+  const openInBrowser = async (root: string, path: string) => {
     try {
-      await ChatService.Send(id, text);
+      const url = fileRouteURL(appOrigin(), await BrowserService.FileURL(root, path));
+      open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root });
+    } catch (err) {
+      setNotice(String((err as Error)?.message ?? err));
+    }
+  };
+
+  // "Chat about this note": the vault's note goes to a new conversation in the
+  // folder in use, with the default agent (else the folder's first one).
+  const chatAboutNote = async (prompt: string) => {
+    if (!activeRoot) throw new Error(t("shell.chat_needs_folder"));
+    const agents = (await ChatService.Agents(activeRoot).catch(() => null)) ?? [];
+    const agent = prefs.defaultAgent && agents.includes(prefs.defaultAgent) ? prefs.defaultAgent : agents[0];
+    if (!agent) throw new Error(t("shell.no_agent", { name: nameOf(activeRoot) }));
+    await start(activeRoot, agent, prompt);
+  };
+
+  // extra: a message with mentions or images (its blocks), else plain text.
+  const send = async (id: string, text: string, extra?: SendExtra) => {
+    dispatch({ type: "say", id, text, images: extra?.images });
+    try {
+      if (extra) await ChatService.SendBlocks(id, extra.blocks);
+      else await ChatService.Send(id, text);
     } catch (err) {
       dispatch({ type: "set", id, patch: { busy: false } });
       throw err;
     }
   };
-  const start = async (root: string, agent: string, text: string) => {
+  useQueueRunner(conversations, dispatch, send);
+  // agent is "<id>[/<model>]"; effort, when given, is set once the session is
+  // open (ACP offers it only then). A refused effort leaves the agent's own.
+  const start = async (root: string, agent: string, text: string, effort?: string, extra?: SendExtra) => {
     const opened = await ChatService.Open(root, agent);
+    const { id: agentId, model } = splitSpec(agent);
+    let options = withCurrent(opened.options ?? [], "model", model);
+    if (effort) {
+      try {
+        await ChatService.SetOption(opened.id, "thought_level", effort);
+        options = withCurrent(options, "thought_level", effort);
+      } catch {
+        // the composer's picker shows the effort the agent kept
+      }
+    }
+    rememberOptions(agentId, options);
     dispatch({
       type: "add",
       conversation: {
@@ -108,15 +163,20 @@ export default function App() {
         projectId: root,
         root,
         agent: opened.agent ? `${opened.agent} ${opened.version}`.trim() : agent,
+        agentId,
         version: opened.version,
-        options: opened.options ?? [],
+        options,
         title: "",
         items: [],
         busy: false,
+        capabilities: opened.capabilities,
+        commands: opened.commands ?? [],
       },
     });
+    // Commands the agent sent before the conversation was added here.
+    void ChatService.Commands(opened.id).then((commands) => dispatch({ type: "set", id: opened.id, patch: { commands: commands ?? [] } }), () => {});
     setState((s) => replaceTab(s, "new", { kind: "chat", id: opened.id }));
-    await send(opened.id, text);
+    await send(opened.id, text, extra);
   };
   // Ends a conversation: stops its agent and closes its tab. Closing the tab
   // alone keeps it in the sidebar.
@@ -161,49 +221,99 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // The usage panel's "Enable live usage" opens Settings on its Usage section.
+  useEffect(() => {
+    const onOpen = () => {
+      setSection("usage");
+      setup();
+    };
+    window.addEventListener(OPEN_USAGE_SETTINGS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_USAGE_SETTINGS_EVENT, onOpen);
+  });
+
+  // The agent picker's "Manage agents" opens Settings on its Agents section.
+  useEffect(() => {
+    const onOpen = () => {
+      setSection("agents");
+      setup();
+    };
+    window.addEventListener(OPEN_AGENT_SETTINGS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_AGENT_SETTINGS_EVENT, onOpen);
+  });
+
+  // The vault tab opens from elsewhere (a task, a citation in a message) and
+  // its "Connect" button opens Settings on its section.
+  useEffect(() => {
+    const onVault = (e: Event) => open({ kind: "vault", ...((e as CustomEvent<VaultOpen>).detail ?? {}) });
+    const onSettings = () => {
+      setSection("vault");
+      setup();
+    };
+    window.addEventListener(OPEN_VAULT_EVENT, onVault);
+    window.addEventListener(OPEN_VAULT_SETTINGS_EVENT, onSettings);
+    return () => {
+      window.removeEventListener(OPEN_VAULT_EVENT, onVault);
+      window.removeEventListener(OPEN_VAULT_SETTINGS_EVENT, onSettings);
+    };
+  });
+
   // Each tab's title and icon.
-  const item = (t: Tab): TabItem => {
-    const key = tabKey(t);
-    switch (t.kind) {
+  const item = (tab: Tab): TabItem => {
+    const key = tabKey(tab);
+    switch (tab.kind) {
       case "file": {
-        const name = t.path.split("/").pop() ?? t.path;
-        return { key, title: name, icon: isImage(t.path) ? <FileImage className={icon} /> : <FileText className={icon} /> };
+        const name = tab.path.split("/").pop() ?? tab.path;
+        return { key, title: name, icon: isImage(tab.path) ? <FileImage className={icon} /> : <FileText className={icon} /> };
+      }
+      case "diff": {
+        const name = tab.path.split("/").pop() ?? tab.path;
+        return { key, title: t(tab.staged ? "shell.tab.staged" : "shell.tab.working_tree", { name }), icon: <GitCompare className={icon} /> };
       }
       case "chat": {
-        const c = conversations[t.id];
-        return { key, title: c?.title || "New conversation", icon: <MessageSquare className={`${icon} text-accent-soft`} />, busy: c?.busy };
+        const c = conversations[tab.id];
+        return { key, title: c?.title || t("shell.tab.new_conversation"), icon: <MessageSquare className={`${icon} text-accent-soft`} />, busy: c?.busy };
       }
       case "task": {
-        const tk = projectOf(t.project)?.tasks.find((x) => x.id === t.task);
-        return { key, title: tk ? `${tk.id} ${tk.title}` : t.task, icon: tk ? <StatusDot status={tk.status} /> : <ListTodo className={icon} /> };
+        const tk = projectOf(tab.project)?.tasks.find((x) => x.id === tab.task);
+        return { key, title: tk ? `${tk.id} ${tk.title}` : tab.task, icon: tk ? <StatusDot status={tk.status} /> : <ListTodo className={icon} /> };
       }
       case "tasks":
-        return { key, title: `Tasks · ${nameOf(t.root)}`, icon: <ListTodo className={icon} /> };
+        return { key, title: t("shell.tab.tasks", { name: nameOf(tab.root) }), icon: <ListTodo className={icon} /> };
       case "agents":
-        return { key, title: "Agents", icon: <Bot className={icon} /> };
+        return { key, title: t("shell.tab.agents"), icon: <Bot className={icon} /> };
+      case "skills":
+        return { key, title: t("shell.tab.skills"), icon: <Puzzle className={icon} /> };
+      case "vault":
+        return { key, title: t("shell.tab.vault"), icon: <Network className={icon} /> };
       case "terminal":
-        return { key, title: `Terminal · ${nameOf(t.root)}`, icon: <SquareTerminal className={icon} /> };
+        return tab.agent
+          ? { key, title: `${brandFor(tab.agent).name} · ${nameOf(tab.root)}`, icon: <AgentLogo id={tab.agent} className={icon} /> }
+          : { key, title: t("shell.tab.terminal", { name: nameOf(tab.root) }), icon: <SquareTerminal className={icon} /> };
       case "browser": {
         let host = "";
         try {
-          host = t.url ? new URL(t.url).host : "";
+          host = tab.url ? (tab.url.includes("/_file/") ? decodeURIComponent(tab.url.split("/").pop() ?? "") : new URL(tab.url).host) : "";
         } catch {
-          host = t.url;
+          host = tab.url;
         }
-        return { key, title: host || "New tab", icon: <Globe className={icon} /> };
+        return { key, title: host || t("shell.tab.new_tab"), icon: <Globe className={icon} /> };
       }
       case "new":
-        return { key, title: "New conversation", icon: <MessageSquarePlus className={icon} /> };
+        return { key, title: t("shell.tab.new_conversation"), icon: <MessageSquarePlus className={icon} /> };
       case "init":
-        return { key, title: `Set up orch · ${nameOf(t.root)}`, icon: <Sparkles className={icon} /> };
+        return { key, title: t("shell.tab.init", { name: nameOf(tab.root) }), icon: <Sparkles className={icon} /> };
       case "setup":
-        return { key, title: "Settings", icon: <SettingsIcon className={icon} /> };
+        return { key, title: t("shell.tab.settings"), icon: <SettingsIcon className={icon} /> };
     }
   };
 
   const noProjects = projects !== null && workspaces.length === 0;
   let main;
-  if (current?.kind === "setup" && !noProjects) {
+  if (current?.kind === "skills") {
+    main = <SkillsView />; // needs no folder
+  } else if (current?.kind === "vault") {
+    main = null; // drawn below, mounted once opened so its graph keeps its place
+  } else if (current?.kind === "setup" && !noProjects) {
     main = (
       <SettingsPage
         section={section}
@@ -232,33 +342,51 @@ export default function App() {
         workspaces={workspaces}
         root={current.root}
         agent={current.agent || prefs.defaultAgent || undefined}
-        onRoot={(root) => open({ kind: "new", root, agent: current.agent })}
-        onStart={(agent, text) => start(current.root, agent, text)}
+        effort={current.effort}
+        prompt={current.prompt}
+        defaultAgent={prefs.defaultAgent ?? ""}
+        onRoot={(root) => open({ kind: "new", root, agent: current.agent, effort: current.effort })}
+        onStart={(agent, text, effort, extra) => start(current.root, agent, text, effort, extra)}
+        onPromptTaken={() => setState((s) => ({ ...s, tabs: s.tabs.map((x) => (x.kind === "new" ? { ...x, prompt: undefined } : x)) }))}
+        onTerminal={(agentId) => open({ kind: "terminal", id: crypto.randomUUID(), root: current.root, agent: agentId })}
       />
     );
   } else if (current.kind === "chat") {
     main = conversation ? (
       <Thread
         conversation={conversation}
-        onSend={(text) => send(conversation.id, text)}
+        onSend={(text, extra) => send(conversation.id, text, extra)}
+        onQueue={(action) => dispatch({ type: "queue", id: conversation.id, action })}
         onCancel={() => void ChatService.Cancel(conversation.id)}
         onOpenFile={(path) => open({ kind: "file", root: conversation.root, path })}
       />
     ) : (
-      <div className="p-6 text-sm text-muted-fg">This conversation has ended.</div>
+      <div className="p-6 text-sm text-muted-fg">{t("shell.conversation_ended")}</div>
     );
   } else if (current.kind === "terminal") {
     main = null; // drawn below, mounted while its tab is open
   } else if (current.kind === "browser") {
     const tab = current;
-    main = <BrowserView url={tab.url} onNavigate={(url) => open({ ...tab, url })} />;
+    main = <BrowserView tab={tab} root={tab.root || activeRoot} onChange={(next) => open(next)} />;
+  } else if (current.kind === "diff") {
+    const d = current;
+    main = (
+      <GitDiffView
+        key={tabKey(d)}
+        root={d.root}
+        path={d.path}
+        staged={d.staged}
+        onOpenFile={(path) => open({ kind: "file", root: d.root, path })}
+        onOpenDiff={(path, staged) => open({ kind: "diff", root: d.root, path, staged })}
+      />
+    );
   } else if (current.kind === "file") {
     const root = current.root;
     main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} />;
   } else if (current.kind === "task") {
     main = taskProject && task ? (
       <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: taskProject.project_id, task: id })} onChanged={() => void refresh()} />
-    ) : <div className="p-6 text-sm text-muted-fg">This task is gone.</div>;
+    ) : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
   } else if (current.kind === "tasks") {
     const w = workspaces.find((x) => x.root === current.root) ?? null;
     main = (
@@ -285,11 +413,21 @@ export default function App() {
             running={running}
             conversations={Object.values(conversations)}
             chatId={conversation?.id ?? ""}
-            view={current?.kind === "tasks" ? "tasks" : current?.kind === "agents" ? "agents" : current?.kind === "chat" ? "chat" : "home"}
+            view={
+              current?.kind === "tasks" || current?.kind === "agents" || current?.kind === "skills" || current?.kind === "vault" || current?.kind === "chat"
+                ? current.kind
+                : "home"
+            }
             query={query}
             searchRef={searchRef}
             onQuery={setQuery}
-            onView={(v) => (v === "agents" ? open({ kind: "agents" }) : open({ kind: "tasks", root: activeRoot }))}
+            onView={(v) =>
+              v === "agents"
+                ? open({ kind: "agents" })
+                : v === "skills" || v === "vault"
+                  ? newTab({ kind: v }) // as the new-tab menu: an open vault tab keeps its note and search
+                  : open({ kind: "tasks", root: activeRoot })
+            }
             onConversation={(id) => open({ kind: "chat", id })}
             onWorkspace={(root) => {
               setPickedRoot(root);
@@ -306,28 +444,32 @@ export default function App() {
         <main className="flex min-w-0 flex-1 flex-col border-l border-line bg-bg">
           <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${leftOpen ? "pl-1" : "pl-[80px]"}`}>
             {!leftOpen && (
-              <IconButton label="Show sidebar (⌘B)" onClick={() => setLeftOpen(true)}>
+              <IconButton label={t("shell.show_sidebar")} onClick={() => setLeftOpen(true)}>
                 <PanelLeft className="size-4" strokeWidth={1.75} />
               </IconButton>
             )}
-            <TabBar items={state.tabs.map(item)} active={state.active} onActivate={(key) => setState((s) => ({ ...s, active: key }))} onClose={close} after={<NewTabMenu root={activeRoot} onPick={newTab} />} />
+            <TabBar items={state.tabs.map(item)} active={state.active} onActivate={(key) => setState((s) => ({ ...s, active: key }))} onClose={close} after={<NewTabMenu root={activeRoot} defaultAgent={prefs.defaultAgent ?? ""} onPick={newTab} />} />
             {conversation && (
-              <IconButton label="End conversation (stops the agent)" onClick={() => void endConversation(conversation.id)}>
+              <IconButton label={t("shell.end_conversation")} onClick={() => void endConversation(conversation.id)}>
                 <X className="size-4" strokeWidth={1.75} />
               </IconButton>
             )}
             {!rightOpen && (
-              <IconButton label="Show panel (⌥⌘B)" onClick={() => setRightOpen(true)}>
+              <IconButton label={t("shell.show_panel")} onClick={() => setRightOpen(true)}>
                 <PanelRight className="size-4" strokeWidth={1.75} />
               </IconButton>
             )}
           </div>
           <div className="relative min-h-0 flex-1">
             {main}
-            {state.tabs.map((t) =>
-              t.kind === "terminal" ? (
-                <div key={tabKey(t)} className={`absolute inset-0 ${state.active === tabKey(t) ? "" : "invisible"}`}>
-                  <TerminalView root={t.root} active={state.active === tabKey(t)} fontSize={prefs.fontSize || 12} />
+            {state.tabs.map((tab) =>
+              tab.kind === "vault" ? (
+                <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
+                  <VaultView tab={tab} active={state.active === tabKey(tab)} onChat={chatAboutNote} />
+                </div>
+              ) : tab.kind === "terminal" ? (
+                <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
+                  <TerminalView root={tab.root} agent={tab.agent} active={state.active === tabKey(tab)} fontSize={prefs.fontSize || 12} />
                 </div>
               ) : null,
             )}
@@ -346,6 +488,8 @@ export default function App() {
             rootName={nameOf(activeRoot)}
             openFile={current?.kind === "file" && current.root === activeRoot ? current.path : ""}
             onOpenFile={(path) => open({ kind: "file", root: activeRoot, path })}
+            onOpenBrowser={(path) => void openInBrowser(activeRoot, path)}
+            onOpenDiff={(path, staged) => open({ kind: "diff", root: activeRoot, path, staged })}
             onToggle={() => setRightOpen(false)}
           />
         )}

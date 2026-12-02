@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, FileText, GitMerge, GitPullRequest, LoaderCircle, MessageSquare, Play, Wrench } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, FileText, GitMerge, GitPullRequest, LoaderCircle, MessageSquare, Network, Play, Search, Wrench } from "lucide-react";
 import { ago, type ProjectTasks, type Task, type TaskComment } from "../api";
 import { StatusDot } from "./bits";
+import { statusLabel } from "../board";
+import { fmt, hasKey, t as tr, useT, type MessageKey } from "../i18n";
 import { Markdown } from "./Code";
+import { openVault } from "../vault";
+import { taskVaultLink, useVaultConfigured } from "../vaultStatus";
+import type { TaskLink } from "../vaultTask";
 
 // A task as the dashboard's task page draws it (web/src/pages/TaskPage.tsx):
 // the brief in the middle with its activity and the operator's controls; the
@@ -22,7 +27,7 @@ async function post<T>(url: string, body: unknown): Promise<T> {
   } catch {
     // not JSON: the text is the message
   }
-  if (!res.ok) throw new Error((data as { detail?: string })?.detail || text || `failed (${res.status})`);
+  if (!res.ok) throw new Error((data as { detail?: string })?.detail || text || tr("tasks.page.request_failed", { status: res.status }));
   return data as T;
 }
 const message = (r: unknown, fallback: string) => (r as { message?: string })?.message || fallback;
@@ -89,43 +94,11 @@ function useAgentLog(projectId: string, taskId: string, live: boolean): { steps:
   return state;
 }
 
-// What each event says, in words (web's task.ev.* strings).
-const VERB: Record<string, string> = {
-  dispatch: "dispatched attempt {attempt} to {model}",
-  success: "finished",
-  fail: "failed",
-  timeout: "timed out",
-  block: "blocked the task",
-  retry: "queued a retry",
-  verify_failed: "failed",
-  verify_passed: "passed",
-  files_overlap: "flags files this task shares with a running one",
-  branch_conflict: "flags that this PR conflicts with another open one",
-  semantic_collision: "flags a semantic collision",
-  queue_enqueued: "put the green PR in the merge queue",
-  queue_merged: "merged the PR from the merge queue",
-  queue_ejected: "took the PR out of the merge queue",
-  agent_stalled: "says the agent looks stuck: its log went silent",
-  agent_looping: "says the agent looks stuck: it repeats the same call",
-  model_mismatch: "ran something other than its route asked for",
-  agent_waiting: "says the agent is silent but working",
-  agent_resumed: "says the agent is writing again",
-  operator_stop: "stopped the attempt",
-  pr_created: "opened the pull request",
-  ci_success: "passed",
-  ci_failure_retry: "failed; sent it back to the agent",
-  ci_conflict_retry: "conflicted with the base; brought it up to date",
-  ci_blocked: "failed too often; blocked it",
-  pr_merged: "merged the pull request",
-  pr_auto_merged: "merged the pull request",
-  budget_pause: "paused it for the budget",
-  task_added: "added the task",
-  task_edited: "edited the task",
-  salvage_accepted: "accepted the earlier attempt's work",
-  issue_closed: "closed the GitHub issue",
-  issue_close_failed: "could not close the GitHub issue",
-  knowledge_used: "put project lessons in its prompt",
-  provider_skip: "is waiting: its provider is turned off",
+// What each event says, in words (web's task.ev.* strings): tasks.ev.<type>;
+// a type orch adds later shows as its words.
+const verbOf = (type: string): string | undefined => {
+  const key = `tasks.ev.${type}`;
+  return hasKey(key) ? tr(key) : undefined;
 };
 const GOOD = new Set(["success", "pr_merged", "pr_auto_merged", "ci_success", "verify_passed", "queue_merged", "issue_closed"]);
 const BAD = new Set(["fail", "timeout"]);
@@ -139,15 +112,18 @@ function eventItem(e: Event): Item {
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
   const t = e.event_type;
   const who = ["success", "fail", "timeout"].includes(t)
-    ? e.backend || "agent"
+    ? e.backend || tr("tasks.who.agent")
     : t.startsWith("verify_")
       ? "verify"
       : t.startsWith("ci_") || t.startsWith("pr_")
         ? "CI"
         : ["operator_stop", "task_edited", "task_added"].includes(t)
-          ? "operator"
+          ? tr("tasks.who.operator")
           : "orch";
-  const verb = (VERB[t] ?? t.replace(/_/g, " ")).replace("{attempt}", String(extra.attempt ?? "")).replace("{model}", String(extra.cli_model ?? e.backend ?? ""));
+  const verb =
+    t === "dispatch"
+      ? tr("tasks.ev.dispatch", { attempt: String(extra.attempt ?? ""), model: String(extra.cli_model ?? e.backend ?? "") })
+      : (verbOf(t) ?? t.replace(/_/g, " "));
   return {
     at: e.ts,
     who,
@@ -166,7 +142,7 @@ function commentItem(c: TaskComment): Item {
   return {
     at: c.at ?? "",
     who,
-    verb: operator ? "left a note" : "commented",
+    verb: operator ? tr("tasks.ev.note") : tr("tasks.ev.commented"),
     body: c.body,
     dot: operator ? "bg-accent" : who === "orch" ? "bg-muted-fg" : "bg-sky-500",
     muted: who === "orch",
@@ -180,14 +156,14 @@ const comments = (task: Task) => (task.comments ?? []).filter((c) => typeof c.bo
 // Why a blocked task is blocked: the latest comment that is not an operator's note.
 function blockReason(task: Task): string | undefined {
   if (task.status !== "blocked") return undefined;
-  return comments(task)
-    .filter((c) => !NOTE_KINDS.has(c.kind ?? ""))
-    .at(-1)?.body;
+  const own = comments(task).filter((c) => !NOTE_KINDS.has(c.kind ?? ""));
+  return own[own.length - 1]?.body;
 }
 
 const pill = (on: boolean) => `h-[26px] rounded-md border px-2.5 text-xs ${on ? "border-line-strong bg-muted text-fg" : "border-transparent text-muted-fg hover:text-fg"}`;
 
 export function TaskPage({ project, task, onOpenTask, onChanged }: { project: ProjectTasks; task: Task; onOpenTask: (id: string) => void; onChanged: () => void }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   const live = task.status === "in-progress";
   const events = useEvents(project.project_id, task.id, live, task.last_updated);
@@ -217,17 +193,17 @@ export function TaskPage({ project, task, onOpenTask, onChanged }: { project: Pr
         <div className="ml-auto flex items-center gap-1.5">
           {index >= 0 && (
             <span className="text-xs tabular-nums text-muted-fg">
-              {index + 1} of {all.length}
+              {t("tasks.page.position", { index: index + 1, total: all.length })}
             </span>
           )}
-          <button type="button" aria-label="Previous task" disabled={!prev} onClick={() => prev && onOpenTask(prev.id)} className={arrow}>
+          <button type="button" aria-label={t("tasks.page.prev")} title={t("tasks.page.prev")} disabled={!prev} onClick={() => prev && onOpenTask(prev.id)} className={arrow}>
             <ChevronUp className="size-3.5" />
           </button>
-          <button type="button" aria-label="Next task" disabled={!next} onClick={() => next && onOpenTask(next.id)} className={arrow}>
+          <button type="button" aria-label={t("tasks.page.next")} title={t("tasks.page.next")} disabled={!next} onClick={() => next && onOpenTask(next.id)} className={arrow}>
             <ChevronDown className="size-3.5" />
           </button>
           <button type="button" onClick={() => void copyId()} className="h-7 rounded-md border border-line-strong bg-card px-2.5 text-xs hover:bg-hover">
-            {copied ? "Copied" : "Copy ID"}
+            {copied ? t("common.copied") : t("tasks.page.copy_id")}
           </button>
         </div>
       </div>
@@ -241,14 +217,14 @@ export function TaskPage({ project, task, onOpenTask, onChanged }: { project: Pr
               </span>
               {task.title}
             </h1>
-            {task.description ? <Markdown text={task.description} /> : <p className="text-sm text-muted-fg">No description.</p>}
+            {task.description ? <Markdown text={task.description} /> : <p className="text-sm text-muted-fg">{t("tasks.page.no_description")}</p>}
           </div>
 
           {reason && (
             <div role="note" className="flex gap-2.5 rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-3 py-2.5">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-yellow-400" />
               <div className="space-y-0.5">
-                <p className="font-medium text-yellow-400">Blocked</p>
+                <p className="font-medium text-yellow-400">{statusLabel("blocked")}</p>
                 <p className="whitespace-pre-wrap">{reason}</p>
               </div>
             </div>
@@ -256,14 +232,14 @@ export function TaskPage({ project, task, onOpenTask, onChanged }: { project: Pr
 
           {task.reason && (
             <section className="space-y-1">
-              <h2 className="text-xs font-medium text-muted-fg">Why this model</h2>
+              <h2 className="text-xs font-medium text-muted-fg">{t("tasks.page.why_model")}</h2>
               <p className="text-sm whitespace-pre-wrap text-muted-fg">{task.reason}</p>
             </section>
           )}
 
           {task.files.length > 0 && (
             <section className="space-y-2">
-              <h2 className="text-xs font-medium text-muted-fg">Files it touches ({task.files.length})</h2>
+              <h2 className="text-xs font-medium text-muted-fg">{t("tasks.page.files", { count: task.files.length })}</h2>
               <ul className="flex flex-wrap gap-1.5">
                 {task.files.map((f) => (
                   <li key={f} className="rounded-md border border-line-strong px-2 py-0.5 font-mono text-xs text-fg/85">
@@ -285,6 +261,7 @@ export function TaskPage({ project, task, onOpenTask, onChanged }: { project: Pr
 // The task's history as one timeline: orch's events interleaved with the
 // comments by time; the Agent tab is the latest attempt's own log.
 function Activity({ projectId, task, events, live }: { projectId: string; task: Task; events: Event[]; live: boolean }) {
+  const t = useT();
   const [tab, setTab] = useState<"all" | "comments" | "agent">("all");
   const cs = comments(task);
   // orch's own comments restate an event the timeline already shows.
@@ -295,17 +272,17 @@ function Activity({ projectId, task, events, live }: { projectId: string; task: 
   return (
     <section className="space-y-3.5">
       <div className="flex flex-wrap items-center gap-2.5 border-b border-line pb-2.5">
-        <h2 className="text-sm font-semibold">Activity</h2>
+        <h2 className="text-sm font-semibold">{t("tasks.activity.title")}</h2>
         <div role="tablist" className="flex gap-0.5">
           {(["all", "comments", "agent"] as const).map((x) => (
             <button key={x} type="button" role="tab" aria-selected={tab === x} onClick={() => setTab(x)} className={pill(tab === x)}>
-              {x === "all" ? "All" : x === "comments" ? "Comments" : "Agent"}
+              {t(x === "all" ? "tasks.activity.all" : x === "comments" ? "tasks.activity.comments" : "tasks.activity.agent")}
             </button>
           ))}
         </div>
         {live && (
           <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-emerald-400">
-            <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" /> Live
+            <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" /> {t("tasks.activity.live")}
           </span>
         )}
       </div>
@@ -314,11 +291,11 @@ function Activity({ projectId, task, events, live }: { projectId: string; task: 
       ) : shown.length > 0 ? (
         <Timeline items={shown} />
       ) : (
-        <p className="text-muted-fg">{tab === "comments" ? "No comments yet." : "Nothing has happened to this task yet."}</p>
+        <p className="text-muted-fg">{t(tab === "comments" ? "tasks.activity.no_comments" : "tasks.activity.nothing")}</p>
       )}
       {tab === "all" && (
         <button type="button" onClick={() => setTab("agent")} className="h-7 rounded-md border border-line-strong px-2.5 text-xs text-fg/90 hover:bg-muted">
-          See the agent's full log
+          {t("tasks.activity.full_log")}
         </button>
       )}
     </section>
@@ -326,6 +303,7 @@ function Activity({ projectId, task, events, live }: { projectId: string; task: 
 }
 
 function Timeline({ items }: { items: Item[] }) {
+  const t = useT();
   return (
     <ol className="flex flex-col">
       {items.map((x, i) => (
@@ -337,9 +315,9 @@ function Timeline({ items }: { items: Item[] }) {
             <div className="flex flex-wrap items-baseline gap-x-1.5">
               <span className={`font-medium ${x.muted ? "text-muted-fg" : ""}`}>{x.who}</span>
               <span className="text-muted-fg">{x.verb}</span>
-              {x.operator && <span className="rounded border border-line-strong px-1 text-[10px] text-muted-fg">operator note</span>}
+              {x.operator && <span className="rounded border border-line-strong px-1 text-[10px] text-muted-fg">{t("tasks.activity.operator_note")}</span>}
               {x.at && (
-                <time dateTime={x.at} title={new Date(x.at).toLocaleString()} className="text-xs text-muted-fg">
+                <time dateTime={x.at} title={fmt.dateTime(x.at)} className="text-xs text-muted-fg">
                   · {ago(x.at)}
                 </time>
               )}
@@ -362,10 +340,11 @@ function Timeline({ items }: { items: Item[] }) {
 
 // What the agent is doing, step by step, as its console shows it.
 function AgentLog({ projectId, task, live }: { projectId: string; task: Task; live: boolean }) {
+  const t = useT();
   const { steps, exists, loaded } = useAgentLog(projectId, task.id, live);
   const box = "rounded-md border border-line bg-sidebar p-2.5 font-mono text-xs";
-  if (!loaded) return <div className={`${box} text-muted-fg`}>Reading the log…</div>;
-  if (!exists || steps.length === 0) return <div className={`${box} text-muted-fg`}>{live ? "Waiting for the agent's first words…" : "No log yet: the task has not been dispatched."}</div>;
+  if (!loaded) return <div className={`${box} text-muted-fg`}>{t("tasks.log.reading")}</div>;
+  if (!exists || steps.length === 0) return <div className={`${box} text-muted-fg`}>{t(live ? "tasks.log.waiting" : "tasks.log.none")}</div>;
   return (
     <ol className={`${box} max-h-[60vh] space-y-1 overflow-y-auto`}>
       {steps.map((s, i) => (
@@ -388,18 +367,18 @@ function AgentLog({ projectId, task, live }: { projectId: string; task: Task; li
             </>
           ) : s.kind === "start" ? (
             <>
-              <Play className="size-3 shrink-0 translate-y-0.5" /> Started
+              <Play className="size-3 shrink-0 translate-y-0.5" /> {t("tasks.log.started")}
             </>
           ) : (
             <>
-              <CheckCircle2 className="size-3 shrink-0 translate-y-0.5" /> Done
+              <CheckCircle2 className="size-3 shrink-0 translate-y-0.5" /> {t("tasks.log.done")}
             </>
           )}
         </li>
       ))}
       {live && (
         <li className="flex items-center gap-2 text-muted-fg">
-          <LoaderCircle className="size-3 animate-spin" /> working…
+          <LoaderCircle className="size-3 animate-spin" /> {t("tasks.log.working")}
         </li>
       )}
     </ol>
@@ -410,6 +389,7 @@ function AgentLog({ projectId, task, live }: { projectId: string; task: Task; li
 // while it runs, stop and hold or stop and retry; once held, unblock; a
 // question the agent asked, answered.
 function Steer({ projectId, task, onChanged }: { projectId: string; task: Task; onChanged: () => void }) {
+  const t = useT();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
@@ -428,21 +408,21 @@ function Steer({ projectId, task, onChanged }: { projectId: string; task: Task; 
       setNote("");
       onChanged();
     } catch (err) {
-      setError(`Couldn't send it: ${errorText(err)}`);
+      setError(t("tasks.steer.send_failed", { error: errorText(err) }));
     } finally {
       setBusy(false);
     }
   };
-  const stop = (hold: boolean) => run(async () => message(await post(`${url}/stop`, { hold, note }), "Stopped."));
-  const answer = (text: string) => run(async () => message(await post(`${url}/answer`, { answer: text }), "Answered."));
+  const stop = (hold: boolean) => run(async () => message(await post(`${url}/stop`, { hold, note }), t("tasks.steer.stopped")));
+  const answer = (text: string) => run(async () => message(await post(`${url}/answer`, { answer: text }), t("tasks.steer.answered")));
   const btn = "h-7 rounded-md border border-line-strong px-2.5 text-xs hover:bg-muted disabled:opacity-40";
 
   return (
     <section className="space-y-2 rounded-[10px] border border-line-strong bg-card p-3">
-      <h2 className="text-xs font-medium text-muted-fg">Steer this task</h2>
+      <h2 className="text-xs font-medium text-muted-fg">{t("tasks.steer.title")}</h2>
       {question && (
         <div className="space-y-1.5 rounded-md border border-yellow-500/40 bg-bg p-2.5">
-          <p className="text-xs text-muted-fg">The agent asks, and waits for your answer:</p>
+          <p className="text-xs text-muted-fg">{t("tasks.steer.asks")}</p>
           <p className="text-[13px] font-medium whitespace-pre-wrap">{question.text}</p>
           {question.options?.length ? (
             <div className="flex flex-wrap gap-1.5">
@@ -456,47 +436,47 @@ function Steer({ projectId, task, onChanged }: { projectId: string; task: Task; 
         </div>
       )}
       <textarea
-        aria-label="A note for its next attempt"
-        placeholder="A note for its next attempt, e.g. do not touch the migration"
+        aria-label={t("tasks.steer.note_label")}
+        placeholder={t("tasks.steer.note_placeholder")}
         rows={3}
         maxLength={2000}
         value={note}
         onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && note.trim()) void run(async () => (await post(`${url}/note`, { note }), "Note added."));
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && note.trim()) void run(async () => (await post(`${url}/note`, { note }), t("tasks.steer.note_added")));
         }}
         className="block min-h-16 w-full resize-y rounded-md border border-line-strong bg-bg px-2.5 py-2 text-[13px] outline-none placeholder:text-muted-fg/60 focus:border-accent/60"
       />
       <div className="flex flex-wrap items-center gap-2">
-        <p className="text-xs text-muted-fg">The note reaches the prompt of its next attempt.</p>
+        <p className="text-xs text-muted-fg">{t("tasks.steer.note_hint")}</p>
         <div className="ml-auto flex flex-wrap gap-1.5">
           {running && (
             <>
               <button type="button" disabled={busy} onClick={() => void stop(true)} className={`${btn} border-red-500/40 text-red-400`}>
-                Stop and hold
+                {t("tasks.steer.stop_hold")}
               </button>
               <button type="button" disabled={busy} onClick={() => void stop(false)} className={btn}>
-                Stop and retry with the note
+                {t("tasks.steer.stop_retry")}
               </button>
             </>
           )}
           {question && (
             <button type="button" disabled={busy || !note.trim()} onClick={() => void answer(note)} className={btn}>
-              Answer
+              {t("tasks.steer.answer")}
             </button>
           )}
           {held && (
-            <button type="button" disabled={busy} onClick={() => void run(async () => message(await post(`${url}/status`, { status: "todo", note }), "Unblocked."))} className={btn}>
-              Unblock
+            <button type="button" disabled={busy} onClick={() => void run(async () => message(await post(`${url}/status`, { status: "todo", note }), t("tasks.steer.unblocked")))} className={btn}>
+              {t("tasks.steer.unblock")}
             </button>
           )}
           <button
             type="button"
             disabled={busy || !note.trim()}
-            onClick={() => void run(async () => (await post(`${url}/note`, { note }), "Note added."))}
+            onClick={() => void run(async () => (await post(`${url}/note`, { note }), t("tasks.steer.note_added")))}
             className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 text-xs font-medium text-white hover:bg-accent/90 disabled:opacity-40"
           >
-            {busy && <LoaderCircle className="size-3 animate-spin" />} Add note
+            {busy && <LoaderCircle className="size-3 animate-spin" />} {t("tasks.steer.add_note")}
           </button>
         </div>
       </div>
@@ -506,11 +486,52 @@ function Steer({ projectId, task, onChanged }: { projectId: string; task: Task; 
   );
 }
 
+// A task's note in the vault, when a vault is set up: found lazily by the name
+// of its spec file and its title (vaultTask.ts), cached, and never shown as a
+// failure. One match opens that note in the graph; otherwise the graph opens
+// with the title searched.
+function VaultLink({ task }: { task: Task }) {
+  const t = useT();
+  const on = useVaultConfigured();
+  const [link, setLink] = useState<TaskLink | null>(null);
+  useEffect(() => {
+    setLink(null);
+    if (!on) return;
+    let live = true;
+    void taskVaultLink(task.spec_ref, task.title).then((l) => live && setLink(l));
+    return () => {
+      live = false;
+    };
+  }, [on, task.id, task.spec_ref, task.title]);
+  if (!on || !link) return null;
+  const note = link.kind === "note";
+  return (
+    <section className="flex flex-col gap-1.5 border-t border-line pt-4">
+      <h3 className="text-xs font-medium text-muted-fg">{t("tasks.vault.title")}</h3>
+      <button
+        type="button"
+        onClick={() => openVault(note ? { focus: [link.id], note: link.id } : { query: link.query })}
+        className="flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-muted"
+      >
+        {note ? <Network className="size-3.5 shrink-0 text-accent-soft" /> : <Search className="size-3.5 shrink-0 text-muted-fg" />}
+        {t(note ? "tasks.vault.open" : "tasks.vault.search")}
+      </button>
+    </section>
+  );
+}
+
+// A CI status in words when it is one orch names; else as it came.
+const ciStatus = (s: string) => {
+  const key = `tasks.props.ci.${s}`;
+  return hasKey(key) ? tr(key as MessageKey) : s;
+};
+
 // What a task can be moved to by hand; in progress is the run's to set.
 const MOVABLE = ["backlog", "todo", "blocked", "done"] as const;
 
 // The task's properties, for the right panel (web's Properties aside).
 export function TaskProperties({ project, task, onOpenTask, onChanged }: { project: ProjectTasks; task: Task; onOpenTask: (id: string) => void; onChanged: () => void }) {
+  const t = useT();
   const [error, setError] = useState("");
   const byId = new Map(project.tasks.map((x) => [x.id, x]));
   const blocks = project.tasks.filter((x) => x.dependencies.includes(task.id));
@@ -518,7 +539,7 @@ export function TaskProperties({ project, task, onOpenTask, onChanged }: { proje
   const move = async (status: string) => {
     let note = "";
     if (status === "blocked") {
-      note = window.prompt("Why is it blocked?")?.trim() ?? "";
+      note = window.prompt(t("tasks.props.block_prompt"))?.trim() ?? "";
       if (!note) return;
     }
     setError("");
@@ -536,52 +557,52 @@ export function TaskProperties({ project, task, onOpenTask, onChanged }: { proje
     </>
   );
   const ref = (id: string) => {
-    const t = byId.get(id);
+    const dep = byId.get(id);
     return (
       <button key={id} type="button" onClick={() => onOpenTask(id)} className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-muted">
-        <StatusDot status={t?.status ?? "backlog"} />
+        <StatusDot status={dep?.status ?? "backlog"} />
         <span className="shrink-0 font-mono text-xs text-muted-fg">{id}</span>
-        <span className="truncate">{t?.title ?? ""}</span>
+        <span className="truncate">{dep?.title ?? ""}</span>
       </button>
     );
   };
 
   return (
     <div className="flex flex-col gap-5 px-4 py-5 text-[13px] select-text">
-      <h2 className="-mb-2 text-xs font-medium text-muted-fg">Properties</h2>
+      <h2 className="-mb-2 text-xs font-medium text-muted-fg">{t("tasks.props.title")}</h2>
       <dl className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
-        <dt className="text-xs text-muted-fg">Status</dt>
+        <dt className="text-xs text-muted-fg">{t("tasks.props.status")}</dt>
         <dd className="flex min-w-0 items-center gap-1 pl-2">
           <StatusDot status={task.status} />
           <select
-            aria-label="Status"
+            aria-label={t("tasks.props.status")}
             value={task.status}
             disabled={running}
             onChange={(e) => void move(e.target.value)}
             className="h-[26px] min-w-0 flex-1 cursor-pointer rounded-md bg-transparent px-1 text-[13px] outline-none disabled:cursor-default"
           >
-            {running && <option value={task.status}>in progress</option>}
+            {running && <option value={task.status}>{statusLabel("in-progress")}</option>}
             {MOVABLE.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {statusLabel(s)}
               </option>
             ))}
           </select>
         </dd>
-        {prop("Model", <span className="font-mono text-xs">{task.model || "—"}</span>)}
-        {prop("Phase", <span className="tabular-nums">{task.phase}</span>)}
-        {prop("Estimate", <span className="tabular-nums">{task.estimate_hours ? `${task.estimate_hours}h` : "—"}</span>)}
-        {task.max_attempts ? prop("Attempts", <span className="tabular-nums">max {task.max_attempts}</span>) : null}
-        {prop("Critical path", <span className={task.on_critical_path ? "text-accent-soft" : "text-muted-fg"}>{task.on_critical_path ? "yes" : "no"}</span>)}
+        {prop(t("tasks.props.model"), <span className="font-mono text-xs">{task.model || "—"}</span>)}
+        {prop(t("tasks.props.phase"), <span className="tabular-nums">{task.phase}</span>)}
+        {prop(t("tasks.props.estimate"), <span className="tabular-nums">{task.estimate_hours ? fmt.unit(task.estimate_hours, "hour") : "—"}</span>)}
+        {task.max_attempts ? prop(t("tasks.props.attempts"), <span className="tabular-nums">{t("tasks.props.attempts_max", { count: task.max_attempts })}</span>) : null}
+        {prop(t("tasks.props.critical"), <span className={task.on_critical_path ? "text-accent-soft" : "text-muted-fg"}>{t(task.on_critical_path ? "tasks.props.yes" : "tasks.props.no")}</span>)}
       </dl>
       {error && <p className="-mt-3 text-xs text-red-400">{error}</p>}
 
       <section className="flex flex-col gap-1.5 border-t border-line pt-4">
-        <h3 className="text-xs font-medium text-muted-fg">Depends on</h3>
-        {task.dependencies.length ? task.dependencies.map(ref) : <span className="px-2 text-xs text-muted-fg/60">none</span>}
+        <h3 className="text-xs font-medium text-muted-fg">{t("tasks.props.depends")}</h3>
+        {task.dependencies.length ? task.dependencies.map(ref) : <span className="px-2 text-xs text-muted-fg/60">{t("tasks.props.none")}</span>}
         {blocks.length > 0 && (
           <>
-            <h3 className="mt-2 text-xs font-medium text-muted-fg">Blocks</h3>
+            <h3 className="mt-2 text-xs font-medium text-muted-fg">{t("tasks.props.blocks")}</h3>
             {blocks.map((x) => ref(x.id))}
           </>
         )}
@@ -589,20 +610,20 @@ export function TaskProperties({ project, task, onOpenTask, onChanged }: { proje
 
       {(task.pr_url || task.spec_ref || task.merged_locally) && (
         <section className="flex flex-col gap-1.5 border-t border-line pt-4">
-          <h3 className="text-xs font-medium text-muted-fg">Links</h3>
+          <h3 className="text-xs font-medium text-muted-fg">{t("tasks.props.links")}</h3>
           {task.pr_url && (
             <a href={task.pr_url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-muted">
-              <GitPullRequest className="size-3.5 text-muted-fg" /> Pull request
+              <GitPullRequest className="size-3.5 text-muted-fg" /> {t("tasks.props.pr")}
               {task.ci_status && (
                 <span className={`ml-auto text-xs ${task.ci_status === "failure" ? "text-red-400" : task.ci_status === "success" ? "text-emerald-400" : "text-sky-400"}`}>
-                  CI {task.ci_status}
+                  {t("tasks.props.ci", { status: ciStatus(task.ci_status) })}
                 </span>
               )}
             </a>
           )}
           {task.merged_locally && (
             <span className="flex items-center gap-2 px-2 py-1">
-              <GitMerge className="size-3.5 text-muted-fg" /> Merged locally
+              <GitMerge className="size-3.5 text-muted-fg" /> {t("tasks.props.merged_locally")}
             </span>
           )}
           {task.spec_ref && (
@@ -614,16 +635,18 @@ export function TaskProperties({ project, task, onOpenTask, onChanged }: { proje
         </section>
       )}
 
+      <VaultLink task={task} />
+
       {running && (
         <section className="space-y-1 rounded-lg border border-line-strong bg-bg p-3">
           <h3 className="flex items-center gap-1.5 text-xs font-medium text-emerald-400">
-            <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" /> Agent working
+            <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" /> {t("tasks.props.agent_working")}
           </h3>
           <p className="font-mono text-xs text-muted-fg">{task.model}</p>
         </section>
       )}
 
-      {task.last_updated && <p className="text-xs text-muted-fg">Updated {ago(task.last_updated)}</p>}
+      {task.last_updated && <p className="text-xs text-muted-fg">{t("tasks.props.updated", { when: fmt.relative(task.last_updated) })}</p>}
     </div>
   );
 }

@@ -28,6 +28,16 @@ export function Open(dir: string, cols: number, rows: number): $CancellablePromi
 }
 
 /**
+ * OpenAgent is bound: like Open, but the terminal runs agent's CLI (an id the
+ * agent picker lists, e.g. "claude-acp", or a CLI id) instead of a shell: its
+ * binary by full path, no arguments, never through a shell. The tab ends when
+ * the CLI exits.
+ */
+export function OpenAgent(dir: string, agent: string, cols: number, rows: number): $CancellablePromise<string> {
+    return $Call.ByID(64078784, dir, agent, cols, rows);
+}
+
+/**
  * Resize is bound: the terminal's new size in cells.
  */
 export function Resize(id: string, cols: number, rows: number): $CancellablePromise<void> {

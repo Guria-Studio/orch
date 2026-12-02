@@ -1,16 +1,17 @@
 import { useState } from "react";
 import { Columns3, GitFork, Layers, List, ListTodo, Search, Sparkles } from "lucide-react";
 import { ago, canInitOrch, type Task, type Workspace } from "../api";
-import { CARD_H, CARD_W, COLUMNS, drawing, filterTasks, kanban, phases } from "../board";
+import { CARD_H, CARD_W, COLUMNS, drawing, filterTasks, kanban, phases, statusLabel } from "../board";
+import { useT, type MessageKey } from "../i18n";
 import { StatusDot } from "./bits";
 
 type Tab = "list" | "kanban" | "phases" | "graph";
 
-const tabs: { id: Tab; label: string; icon: typeof Columns3 }[] = [
-  { id: "list", label: "List", icon: List },
-  { id: "kanban", label: "Kanban", icon: Columns3 },
-  { id: "phases", label: "Phases", icon: Layers },
-  { id: "graph", label: "Graph", icon: GitFork },
+const tabs: { id: Tab; label: MessageKey; icon: typeof Columns3 }[] = [
+  { id: "list", label: "tasks.view.list", icon: List },
+  { id: "kanban", label: "tasks.view.kanban", icon: Columns3 },
+  { id: "phases", label: "tasks.view.phases", icon: Layers },
+  { id: "graph", label: "tasks.view.graph", icon: GitFork },
 ];
 
 const statusBorder: Record<string, string> = {
@@ -24,21 +25,22 @@ const statusBorder: Record<string, string> = {
 // One folder's tasks, as the dashboard shows them: a kanban, the phases, the
 // graph. A folder that is not an orch project offers to set orch up.
 export function Tasks({ workspace, selected, onSelect, onInit }: { workspace: Workspace | null; selected: string; onSelect: (taskId: string) => void; onInit: (root: string) => void }) {
+  const t = useT();
   const [tab, setTab] = useState<Tab>("list");
-  if (!workspace) return <Empty title="No folder selected">Pick a folder in the sidebar to see its tasks.</Empty>;
+  if (!workspace) return <Empty title={t("tasks.no_folder.title")}>{t("tasks.no_folder.body")}</Empty>;
   const p = workspace.project;
   if (!p) {
     return (
-      <Empty title={`${workspace.name} has no orch tasks`}>
+      <Empty title={t("tasks.no_orch.title", { name: workspace.name })}>
         {canInitOrch(workspace) ? (
           <>
-            <p>Set orch up here to plan the work as tasks and run agents on them.</p>
+            <p>{t("tasks.no_orch.body")}</p>
             <button
               type="button"
               onClick={() => onInit(workspace.root)}
               className="mt-4 inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90"
             >
-              <Sparkles className="size-3.5" /> Set up orch here
+              <Sparkles className="size-3.5" /> {t("tasks.set_up_here")}
             </button>
           </>
         ) : (
@@ -48,15 +50,15 @@ export function Tasks({ workspace, selected, onSelect, onInit }: { workspace: Wo
     );
   }
 
-  const done = p.tasks.filter((t) => t.status === "done").length;
+  const done = p.tasks.filter((x) => x.status === "done").length;
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-2.5">
         <h2 className="text-sm font-semibold tracking-tight">{workspace.name}</h2>
         <span className="text-2xs text-muted-fg tabular-nums">
-          {done}/{p.tasks.length} done
-          {p.in_progress ? ` · ${p.in_progress} running` : ""}
-          {p.blocked ? ` · ${p.blocked} blocked` : ""}
+          {t("tasks.summary.done", { done, total: p.tasks.length })}
+          {p.in_progress ? ` · ${t("tasks.summary.running", { count: p.in_progress })}` : ""}
+          {p.blocked ? ` · ${t("tasks.summary.blocked", { count: p.blocked })}` : ""}
         </span>
         <div className="ml-auto flex rounded-md border border-line-strong bg-card p-0.5 text-xs">
           {tabs.map(({ id, label, icon: Icon }) => (
@@ -66,14 +68,14 @@ export function Tasks({ workspace, selected, onSelect, onInit }: { workspace: Wo
               onClick={() => setTab(id)}
               className={`flex items-center gap-1.5 rounded px-2.5 py-1 ${tab === id ? "bg-muted text-fg" : "text-muted-fg hover:text-fg"}`}
             >
-              <Icon className="size-3.5" strokeWidth={1.75} /> {label}
+              <Icon className="size-3.5" strokeWidth={1.75} /> {t(label)}
             </button>
           ))}
         </div>
       </div>
       <div className="min-h-0 flex-1">
         {p.tasks.length === 0 ? (
-          <Empty title="No tasks yet">Plan the work with `orch start` or write specs and run `orch atomize`.</Empty>
+          <Empty title={t("tasks.empty.title")}>{t("tasks.empty.body")}</Empty>
         ) : tab === "list" ? (
           <TaskTable tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : tab === "kanban" ? (
@@ -92,10 +94,11 @@ type ViewProps = { tasks: Task[]; selected: string; onSelect: (id: string) => vo
 
 // The main view: every task as a row, searchable, done ones on request.
 function TaskTable({ tasks, selected, onSelect }: ViewProps) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [showDone, setShowDone] = useState(false);
   const rows = filterTasks(tasks, query, showDone);
-  const doneCount = tasks.filter((t) => t.status === "done").length;
+  const doneCount = tasks.filter((x) => x.status === "done").length;
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-3 px-5 py-2.5">
@@ -104,39 +107,40 @@ function TaskTable({ tasks, selected, onSelect }: ViewProps) {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter by id or title"
+            placeholder={t("tasks.filter")}
+            aria-label={t("tasks.filter")}
             className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-muted-fg/60"
           />
         </label>
         <label className="flex items-center gap-1.5 text-xs text-muted-fg">
           <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} className="accent-accent" />
-          Show done ({doneCount})
+          {t("tasks.show_done", { count: doneCount })}
         </label>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
         {rows.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-fg">No task matches.</p>
+          <p className="py-6 text-center text-sm text-muted-fg">{t("tasks.no_match")}</p>
         ) : (
           <table className="w-full border-separate border-spacing-0 text-[13px]">
             <thead className="sticky top-0 bg-bg text-left text-2xs text-muted-fg">
               <tr>
-                {["", "Task", "Title", "Phase", "Model", "Depends on", "Updated"].map((h) => (
+                {(["", "tasks.col.task", "tasks.col.title", "tasks.col.phase", "tasks.col.model", "tasks.col.depends", "tasks.col.updated"] as const).map((h) => (
                   <th key={h} className="border-b border-line px-2 py-1.5 font-medium">
-                    {h}
+                    {h && t(h)}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {rows.map((t) => (
-                <tr key={t.id} onClick={() => onSelect(t.id)} className={`cursor-pointer ${selected === t.id ? "bg-sidebar-accent" : "hover:bg-white/5"}`}>
-                  <td className="w-6 border-b border-line px-2 py-1.5"><StatusDot status={t.status} /></td>
-                  <td className="w-24 border-b border-line px-2 py-1.5 font-mono text-2xs text-muted-fg">{t.id}</td>
-                  <td className="max-w-0 truncate border-b border-line px-2 py-1.5">{t.title}</td>
-                  <td className="w-14 border-b border-line px-2 py-1.5 text-2xs tabular-nums text-muted-fg">{t.phase}</td>
-                  <td className="w-36 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">{t.model}</td>
-                  <td className="w-32 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">{t.dependencies.join(", ")}</td>
-                  <td className="w-16 border-b border-line px-2 py-1.5 text-right text-2xs tabular-nums text-muted-fg/70">{ago(t.last_updated)}</td>
+              {rows.map((x) => (
+                <tr key={x.id} onClick={() => onSelect(x.id)} className={`cursor-pointer ${selected === x.id ? "bg-sidebar-accent" : "hover:bg-white/5"}`}>
+                  <td className="w-6 border-b border-line px-2 py-1.5"><StatusDot status={x.status} /></td>
+                  <td className="w-24 border-b border-line px-2 py-1.5 font-mono text-2xs text-muted-fg">{x.id}</td>
+                  <td className="max-w-0 truncate border-b border-line px-2 py-1.5">{x.title}</td>
+                  <td className="w-14 border-b border-line px-2 py-1.5 text-2xs tabular-nums text-muted-fg">{x.phase}</td>
+                  <td className="w-36 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">{x.model}</td>
+                  <td className="w-32 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">{x.dependencies.join(", ")}</td>
+                  <td className="w-16 border-b border-line px-2 py-1.5 text-right text-2xs tabular-nums text-muted-fg/70">{ago(x.last_updated)}</td>
                 </tr>
               ))}
             </tbody>
@@ -148,6 +152,7 @@ function TaskTable({ tasks, selected, onSelect }: ViewProps) {
 }
 
 function Kanban({ tasks, selected, onSelect }: ViewProps) {
+  useT();
   const cols = kanban(tasks);
   return (
     <div className="flex h-full gap-3 overflow-x-auto p-4">
@@ -155,7 +160,7 @@ function Kanban({ tasks, selected, onSelect }: ViewProps) {
         <section key={c.status} className="flex w-64 shrink-0 flex-col rounded-lg bg-card/60">
           <header className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-muted-fg">
             <StatusDot status={c.status} />
-            {c.label}
+            {statusLabel(c.status)}
             <span className="ml-auto tabular-nums text-muted-fg/70">{cols[c.status].length}</span>
           </header>
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
@@ -182,13 +187,14 @@ function Kanban({ tasks, selected, onSelect }: ViewProps) {
 }
 
 function Phases({ tasks, selected, onSelect }: ViewProps) {
+  const t = useT();
   return (
     <div className="h-full space-y-4 overflow-y-auto p-5">
       {phases(tasks).map((ph) => (
         <section key={ph.phase} className="rounded-lg border border-line">
           <header className="flex items-center gap-3 border-b border-line px-3 py-2">
             <Layers className="size-3.5 text-muted-fg" strokeWidth={1.75} />
-            <span className="text-[13px] font-semibold">Phase {ph.phase}</span>
+            <span className="text-[13px] font-semibold">{t("tasks.phase", { phase: ph.phase })}</span>
             <div className="h-1.5 w-32 overflow-hidden rounded-full bg-muted">
               <div className="h-full bg-emerald-500" style={{ width: `${(ph.done / ph.tasks.length) * 100}%` }} />
             </div>

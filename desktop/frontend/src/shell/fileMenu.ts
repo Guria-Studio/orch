@@ -1,0 +1,81 @@
+// The file tree's context menu: what it offers for a row (or the background)
+// and the checks on a typed name. Pure, so it is tested without a window.
+import type { ImportResult } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { t } from "../i18n";
+
+export type OpenApp = { id: string; label: string };
+export type Caps = { reveal: boolean; trash: boolean; apps: OpenApp[] };
+
+// The row right-clicked; null is the tree's background, i.e. the project's root.
+export type Target = { path: string; dir: boolean } | null;
+
+export type MenuItem =
+  | { kind: "sep" }
+  | { kind: "item"; id: string; label: string; danger?: boolean; submenu?: MenuItem[] };
+
+const sep: MenuItem = { kind: "sep" };
+const item = (id: string, label: string, extra: Partial<MenuItem> = {}): MenuItem => ({ kind: "item", id, label, ...extra }) as MenuItem;
+
+// The files the browser tab can show from the project: pages and images (the
+// types desktop/browser.go's file route serves for them). A PDF is left out:
+// a sandboxed frame may not show it.
+const BROWSABLE = /\.(html|htm|svg|png|jpe?g|gif|webp)$/i;
+export const isBrowsable = (path: string) => BROWSABLE.test(path);
+
+// Groups of entries, in order, with a separator between the groups that are
+// not empty. A first or last separator never shows.
+export function buildMenu(target: Target, caps: Caps, canPaste: boolean): MenuItem[] {
+  const groups: MenuItem[][] = [[item("new-file", t("files.menu.new_file")), item("new-dir", t("files.menu.new_folder"))]];
+  if (target) {
+    groups.push([
+      item("copy", t("files.menu.copy")),
+      ...(canPaste ? [item("paste", t("files.menu.paste"))] : []),
+      item("copy-path", t("files.menu.copy_path")),
+      item("copy-rel", t("files.menu.copy_rel_path")),
+      item("duplicate", t("files.menu.duplicate")),
+      ...(target.dir ? [] : [item("view", t("files.menu.view"))]),
+      ...(!target.dir && isBrowsable(target.path) ? [item("browser", t("files.menu.browser"))] : []),
+    ]);
+  } else if (canPaste) {
+    groups[0].push(item("paste", t("files.menu.paste")));
+  }
+  const where: MenuItem[] = [];
+  if (target && caps.apps.length) where.push(item("open-in", t("files.menu.open_in"), { submenu: caps.apps.map((a) => item(`open:${a.id}`, a.id === "default" ? t("files.menu.default_app") : a.label)) }));
+  if (caps.reveal) where.push(item("reveal", t("files.menu.reveal")));
+  groups.push(where);
+  if (target) groups.push([item("rename", t("files.menu.rename")), ...(caps.trash ? [item("trash", t("files.menu.trash"), { danger: true })] : [])]);
+  return groups
+    .filter((g) => g.length)
+    .flatMap((g, i) => (i ? [sep, ...g] : g));
+}
+
+// Why a typed name cannot be used, or "" when it can. The Go side checks it
+// again; this is for answering before the round trip.
+export function nameProblem(name: string, siblings: string[] = [], current = ""): string {
+  const n = name.trim();
+  if (!n) return t("files.name.empty");
+  if (n === "." || n === "..") return t("files.name.invalid", { name: n });
+  if (/[\\/\0]/.test(n)) return t("files.name.slash");
+  if (n !== current && siblings.includes(n)) return t("files.name.exists", { name: n });
+  return "";
+}
+
+export const dirOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+export const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+export const absPath = (root: string, rel: string) => (rel ? `${root.replace(/\/$/, "")}/${rel}` : root);
+
+// A line saying what a drop from the Finder did: how many copied, what was
+// renamed or left out or failed.
+export function importSummary(res: ImportResult): { text: string; error: boolean } {
+  const items = res.items ?? [];
+  const failed = items.filter((i) => i.error);
+  const done = items.length - failed.length;
+  const parts: string[] = [];
+  if (done) parts.push(t("files.import.copied", { count: done }));
+  const renamed = items.filter((i) => i.renamed).map((i) => i.dest);
+  if (renamed.length) parts.push(t("files.import.renamed", { names: renamed.join(", ") }));
+  const skipped = items.reduce((n, i) => n + (i.skipped?.length ?? 0), 0);
+  if (skipped) parts.push(t("files.import.skipped", { count: skipped }));
+  if (failed.length) parts.push(t("files.import.failed", { count: failed.length, errors: failed.map((i) => i.error).join("; ") }));
+  return { text: parts.join(". ") || t("files.import.nothing"), error: failed.length > 0 };
+}
