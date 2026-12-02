@@ -9,17 +9,25 @@ import (
 )
 
 // Metrics is how good the agents' work is, from the attempts table (#538):
-// in total, and by route (backend/model) and by tier.
+// in total, and by route (backend/model), by tier and by reviewer.
 type Metrics struct {
 	Total   MetricsRow   `json:"total"`
 	ByRoute []MetricsRow `json:"by_route"`
 	ByTier  []MetricsRow `json:"by_tier"`
+	// ByReviewer groups the attempts whose review completed by the provider
+	// that reviewed them. A reviewer row carries only what a review can
+	// answer for: Attempts and Verified are the attempts it reviewed,
+	// SentBack those it blocked, the findings are its own and the CI figures
+	// are of the attempts it approved. The task figures and ModelMismatches
+	// describe the agent that wrote the work and stay at zero.
+	ByReviewer []MetricsRow `json:"by_reviewer"`
 }
 
 // MetricsRow is one group's figures. Task figures (Tasks, DoneTasks,
 // FirstAttempt, RetriesPerDone, CostPerDone) put a task in the group of its
 // first attempt, the route it was planned for; attempt figures (Attempts,
-// verify, findings, CI) count each attempt in the group it ran on.
+// verify, findings, CI) count each attempt in the group it ran on. A reviewer's
+// row is narrower: see Metrics.ByReviewer.
 type MetricsRow struct {
 	Key      string `json:"key,omitempty"`
 	Attempts int    `json:"attempts"`
@@ -73,7 +81,7 @@ func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime) Metrics
 	}
 
 	total := &MetricsRow{}
-	routes, tiers := map[string]*MetricsRow{}, map[string]*MetricsRow{}
+	routes, tiers, reviewers := map[string]*MetricsRow{}, map[string]*MetricsRow{}, map[string]*MetricsRow{}
 	group := func(m map[string]*MetricsRow, key string) *MetricsRow {
 		if m[key] == nil {
 			m[key] = &MetricsRow{Key: key}
@@ -100,7 +108,19 @@ func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime) Metrics
 		}
 		for i, a := range as {
 			fixed, ignored := findingOutcomes(as, i, done[id])
-			for _, r := range []*MetricsRow{total, group(routes, routeOf(a)), group(tiers, a.Tier)} {
+			rows := []*MetricsRow{total, group(routes, routeOf(a)), group(tiers, a.Tier)}
+			if len(a.Mismatch()) > 0 {
+				for _, r := range rows {
+					r.ModelMismatches++
+				}
+			}
+			// A send-back with a reviewer is the review's (it runs last, on
+			// work the checks passed), so the same counts read per reviewer
+			// as reviewed, blocked, and CI after its approval.
+			if reviewed(a) {
+				rows = append(rows, group(reviewers, a.Reviewer))
+			}
+			for _, r := range rows {
 				r.Attempts++
 				if a.Verify != "" {
 					r.Verified++
@@ -116,24 +136,27 @@ func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime) Metrics
 				}
 				r.FindingsFixed += fixed
 				r.FindingsIgnored += ignored
-				if len(a.Mismatch()) > 0 {
-					r.ModelMismatches++
-				}
 			}
 		}
 	}
 
-	out := Metrics{Total: *finish(total), ByRoute: []MetricsRow{}, ByTier: []MetricsRow{}}
+	out := Metrics{Total: *finish(total), ByRoute: []MetricsRow{}, ByTier: []MetricsRow{}, ByReviewer: []MetricsRow{}}
 	for _, m := range []struct {
 		groups map[string]*MetricsRow
 		into   *[]MetricsRow
-	}{{routes, &out.ByRoute}, {tiers, &out.ByTier}} {
+	}{{routes, &out.ByRoute}, {tiers, &out.ByTier}, {reviewers, &out.ByReviewer}} {
 		for _, r := range m.groups {
 			*m.into = append(*m.into, *finish(r))
 		}
 		slices.SortFunc(*m.into, func(a, b MetricsRow) int { return strings.Compare(a.Key, b.Key) })
 	}
 	return out
+}
+
+// reviewed says whether a named provider completed a review of a: an
+// unavailable review is nobody's verdict.
+func reviewed(a state.Attempt) bool {
+	return a.Reviewer != "" && (a.Review == "pass" || a.Review == "blocks")
 }
 
 // findingOutcomes splits attempt i's findings into fixed and ignored by the
