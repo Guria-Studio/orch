@@ -16,7 +16,7 @@ type Step = { kind: "start" | "text" | "tool" | "error" | "end"; tool?: string; 
 // Events, oldest first: a task's (taskId) or the project's (""). Re-read every
 // `every` ms while live, and whenever stamp changes. The server takes its
 // window of `limit` events before the task filter.
-function useEvents(projectId: string, taskId: string, live: boolean, stamp: string, limit = 200, every = 5_000): Event[] {
+export function useEvents(projectId: string, taskId: string, live: boolean, stamp: string, limit = 200, every = 5_000): Event[] {
   const [events, setEvents] = useState<Event[]>([]);
   useEffect(() => {
     let cancelled = false;

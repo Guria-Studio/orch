@@ -52,10 +52,19 @@ export type Drawing = {
 // The task graph left to right: a task one column after the deepest task it
 // depends on. A dependency on a task not in the list draws no edge.
 export function drawing(tasks: Task[]): Drawing {
-  const ids = new Set(tasks.map((t) => t.id));
-  const layout = layoutGraph(
+  return drawGraph(
     tasks.map((t) => ({ id: t.id, label: t.title })),
-    tasks.flatMap((t) => t.dependencies.filter((d) => ids.has(d)).map((d) => ({ source: d, target: t.id }))),
+    tasks.flatMap((t) => t.dependencies.map((d) => ({ source: d, target: t.id }))),
+  );
+}
+
+// Any DAG in the task graph's cards and elbows (the CI view's jobs too): a
+// link whose end is not a node draws no edge.
+export function drawGraph(nodes: { id: string; label: string }[], links: { source: string; target: string }[]): Drawing {
+  const ids = new Set(nodes.map((n) => n.id));
+  const layout = layoutGraph(
+    nodes,
+    links.filter((l) => ids.has(l.source) && ids.has(l.target)),
   );
   const layers = [...new Set(layout.nodes.map((n) => n.y))].sort((a, b) => a - b);
   const pos = new Map(

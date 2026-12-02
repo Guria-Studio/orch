@@ -1,17 +1,20 @@
 import { useState } from "react";
-import { Columns3, GitFork, Layers, List, ListTodo, Search, Sparkles } from "lucide-react";
+import { Columns3, GitFork, GitPullRequest, Layers, List, ListTodo, Search, ShieldCheck, Sparkles } from "lucide-react";
 import { ago, canInitOrch, type Task, type Workspace } from "../api";
 import { CARD_H, CARD_W, COLUMNS, drawing, filterTasks, kanban, phases, statusLabel } from "../board";
 import { useT, type MessageKey } from "../i18n";
 import { StatusDot } from "./bits";
+import { CIView, ReviewView } from "./Delivery";
 
-type Tab = "list" | "kanban" | "phases" | "graph";
+type Tab = "list" | "kanban" | "phases" | "graph" | "ci" | "review";
 
 const tabs: { id: Tab; label: MessageKey; icon: typeof Columns3 }[] = [
   { id: "list", label: "tasks.view.list", icon: List },
   { id: "kanban", label: "tasks.view.kanban", icon: Columns3 },
   { id: "phases", label: "tasks.view.phases", icon: Layers },
   { id: "graph", label: "tasks.view.graph", icon: GitFork },
+  { id: "ci", label: "tasks.view.ci", icon: GitPullRequest },
+  { id: "review", label: "tasks.view.review", icon: ShieldCheck },
 ];
 
 const statusBorder: Record<string, string> = {
@@ -74,7 +77,12 @@ export function Tasks({ workspace, selected, onSelect, onInit }: { workspace: Wo
         </div>
       </div>
       <div className="min-h-0 flex-1">
-        {p.tasks.length === 0 ? (
+        {tab === "ci" ? (
+          // The pipeline is the project's, with or without tasks.
+          <CIView project={p} selected={selected} onSelect={onSelect} />
+        ) : tab === "review" ? (
+          <ReviewView project={p} />
+        ) : p.tasks.length === 0 ? (
           <Empty title={t("tasks.empty.title")}>{t("tasks.empty.body")}</Empty>
         ) : tab === "list" ? (
           <TaskTable tasks={p.tasks} selected={selected} onSelect={onSelect} />

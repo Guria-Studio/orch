@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThemedToken } from "shiki";
-import { ChevronDown, ChevronRight, LoaderCircle, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, LoaderCircle, MessageSquareWarning, RefreshCw } from "lucide-react";
 import type { GitLine } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import type { ProjectTasks, Task } from "../api";
 import { tokenLines } from "../gitHighlight";
 import { langFor } from "../highlight";
 import { useT } from "../i18n";
+import { placeFindings, verdicts, type Finding, type Verdict } from "../delivery";
 import { foldRuns, highlightPlan, splitPath, type Fold } from "../scm";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
 import { diffProblem, diffTotals, parsePatch, type DiffProblem, type TaskDiff, type TaskDiffFile } from "../taskDiff";
 import { IconButton } from "./bits";
+import { useEvents } from "./TaskActivity";
 
 // The right panel's Changes tab: what the selected task's branch changed
 // against its base (GET …/task/{id}/diff), file by file, each file's diff on a
 // click in the diff tab's colours, folds and highlighting (scm.ts); and the
 // operator's review — Accept, Send back with a note, Block with a reason —
-// each confirmed first. CI and the verify's evidence are the task page's, later.
+// each confirmed first; and what the local verify said of each attempt, its
+// reviewer's findings at their file and line in the diff.
 
 type Load = { diff: TaskDiff | null; problem: { kind: DiffProblem; detail: string } | null; loading: boolean };
 
@@ -57,6 +60,12 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
   const [openPath, setOpenPath] = useState("");
   useEffect(() => setOpenPath(""), [task.id]);
   const totals = diffTotals(diff?.files ?? []);
+  // ponytail: the events read windows the project's last 1000 events before
+  // its task filter, so an older verdict is not shown; a per-task read on the
+  // Go side lifts that if a busy project hits it.
+  const events = useEvents(project.project_id, task.id, task.status === "in-progress", task.last_updated, 1000);
+  const verify = useMemo(() => verdicts(events), [events]);
+  const placed = useMemo(() => placeFindings(verify, (diff?.files ?? []).map((f) => f.path)), [verify, diff]);
 
   const body = (() => {
     if (problem) {
@@ -86,6 +95,7 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
         {diff.files.map((f) => {
           const open = openPath === f.path;
           const { name, dir } = splitPath(f.path);
+          const found = placed.byFile.get(f.path) ?? [];
           return (
             <li key={f.path} className="flex flex-col">
               <button
@@ -99,11 +109,12 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
                 {open ? <ChevronDown className="size-3 shrink-0 text-muted-fg" /> : <ChevronRight className="size-3 shrink-0 text-muted-fg" />}
                 <span className="shrink-0 text-fg/90">{name}</span>
                 <span className="min-w-0 flex-1 truncate text-2xs text-muted-fg">{dir}</span>
+                {found.length > 0 && <span className="shrink-0 rounded border border-amber-500/40 px-1 text-3xs text-amber-300">{t("delivery.findings", { count: found.length })}</span>}
                 <span className="shrink-0 font-mono text-2xs tabular-nums">
                   <span className="text-emerald-400">+{f.additions}</span> <span className="text-red-400">−{f.deletions}</span>
                 </span>
               </button>
-              {open && <FileDiff file={f} />}
+              {open && <FileDiff file={f} findings={found} />}
             </li>
           );
         })}
@@ -134,8 +145,75 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
         </IconButton>
       </div>
       <Review project={project} task={task} canAccept={!!diff && !task.merged_locally} onChanged={onChanged} />
+      <Verify verify={verify} loose={placed.loose} />
       {body}
     </div>
+  );
+}
+
+// A review finding, where the reviewer put it.
+function FindingNote({ f, withFile }: { f: Finding; withFile?: boolean }) {
+  const t = useT();
+  const where = [withFile ? f.file : "", f.line ? t("delivery.finding.line", { line: f.line }) : ""].filter(Boolean).join(" · ");
+  return (
+    <div role="note" className="flex gap-1.5 border-y border-amber-500/30 bg-amber-500/10 px-2 py-1.5 font-sans text-xs leading-snug whitespace-normal select-text">
+      <MessageSquareWarning className="mt-0.5 size-3.5 shrink-0 text-amber-300" strokeWidth={1.75} />
+      <span className="min-w-0 break-words">
+        {where && <span className="font-mono text-2xs text-muted-fg">{where} · </span>}
+        <span className="text-fg/90">{f.title}</span>
+        {f.detail && <span className="block text-muted-fg">{f.detail}</span>}
+      </span>
+    </div>
+  );
+}
+
+// What the local verify said of each attempt, oldest first, and the latest
+// review's findings that are about no changed file. Nothing when the verify
+// never ran on the task.
+function Verify({ verify, loose }: { verify: Verdict[]; loose: Finding[] }) {
+  const t = useT();
+  if (verify.length === 0) return null;
+  return (
+    <section aria-label={t("delivery.verify.title")} className="flex flex-col gap-1.5 border-b border-line px-3 py-2.5">
+      <h3 className="text-2xs font-medium text-muted-fg">{t("delivery.verify.title")}</h3>
+      {verify.map((v, i) => {
+        const attempt = String(v.attempt ?? "?");
+        return (
+          <div key={i} className="flex flex-col gap-0.5">
+            {v.passed ? (
+              <p className="text-emerald-400">
+                {t("delivery.verify.passed", { attempt })}
+                {v.reviewer && <span className="text-muted-fg"> · {t("delivery.verify.reviewer", { reviewer: v.reviewer })}</span>}
+              </p>
+            ) : (
+              <p className={v.sentBack ? "text-amber-300" : "text-red-400"}>{t(v.sentBack ? "delivery.verify.sent_back" : "delivery.verify.blocked", { attempt })}</p>
+            )}
+            {v.commands.length > 0 && (
+              <ul className="font-mono text-2xs text-muted-fg">
+                {v.commands.map((c, j) => (
+                  <li key={j} className="truncate" title={c.command}>
+                    {c.command} <span className="tabular-nums">{c.duration_s}s</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {v.structured && v.findings.length > 0 ? (
+              <p className="text-2xs text-muted-fg">{t("delivery.findings", { count: v.findings.length })}</p>
+            ) : (
+              v.reason && <p className="font-mono text-2xs break-words whitespace-pre-wrap text-muted-fg select-text">{v.reason}</p>
+            )}
+          </div>
+        );
+      })}
+      {loose.length > 0 && (
+        <div className="mt-1 flex flex-col gap-1">
+          <p className="text-2xs text-muted-fg">{t("delivery.finding.elsewhere")}</p>
+          {loose.map((f, i) => (
+            <FindingNote key={i} f={f} withFile />
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -259,13 +337,26 @@ type Item = { li: number; line: GitLine };
 
 const KEEP = 3; // unchanged lines kept beside a change
 const PAGE = 1500; // lines drawn before "show more"
-const isChange = (i: Item) => i.line.kind !== "context";
 const bg = (k: string) => (k === "add" ? "bg-emerald-500/10" : k === "del" ? "bg-red-500/10" : "");
 const gutter = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/50");
 
-function FileDiff({ file }: { file: TaskDiffFile }) {
+function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Finding[] }) {
   const t = useT();
   const hunks = useMemo(() => parsePatch(file.patch ?? ""), [file.patch]);
+  // A finding sits under its line when the diff has that line on the new
+  // side; the rest (no line, or a line outside the hunks) head the file.
+  const { at, rest } = useMemo(() => {
+    const shown = new Set(hunks.flatMap((h) => h.lines.filter((l) => l.kind !== "del" && l.newNo).map((l) => l.newNo)));
+    const at = new Map<number, Finding[]>();
+    const rest: Finding[] = [];
+    for (const f of findings) {
+      if (f.line && shown.has(f.line)) at.set(f.line, [...(at.get(f.line) ?? []), f]);
+      else rest.push(f);
+    }
+    return { at, rest };
+  }, [hunks, findings]);
+  // A line with a finding stays out of the folds, like a changed one.
+  const isChange = (i: Item) => i.line.kind !== "context" || at.has(i.line.newNo);
   const plan = useMemo(() => highlightPlan(hunks), [hunks]);
   const [tokens, setTokens] = useState<Tokens>({ old: null, new: null });
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -282,8 +373,15 @@ function FileDiff({ file }: { file: TaskDiffFile }) {
   }, [hunks, plan, file.path]);
 
   const note = "px-3 py-2 text-2xs text-muted-fg";
-  if (file.binary) return <p className={note}>{t("shell.changes.binary")}</p>;
-  if (!hunks.length) return <p className={note}>{t("shell.changes.no_lines")}</p>;
+  const heading = rest.map((f, i) => <FindingNote key={i} f={f} />);
+  if (file.binary || !hunks.length) {
+    return (
+      <>
+        {heading}
+        <p className={note}>{t(file.binary ? "shell.changes.binary" : "shell.changes.no_lines")}</p>
+      </>
+    );
+  }
 
   let budget = limit;
   let total = 0;
@@ -320,6 +418,15 @@ function FileDiff({ file }: { file: TaskDiffFile }) {
           <span className={`pr-3 whitespace-pre ${line.kind === "meta" ? "text-muted-fg/70 italic" : ""}`}>{text(hi, li, line)}</span>
         </div>,
       );
+      // Pinned to the panel's width (100cqw), not the widest line's.
+      if (line.kind !== "del")
+        (at.get(line.newNo) ?? []).forEach((f, k) =>
+          rows.push(
+            <div key={`${hi}:${li}:f${k}`} className="sticky left-0 w-[100cqw]">
+              <FindingNote f={f} />
+            </div>,
+          ),
+        );
     };
     foldRuns(
       h.lines.map((line, li) => ({ li, line })),
@@ -342,7 +449,8 @@ function FileDiff({ file }: { file: TaskDiffFile }) {
   return (
     <div className="my-1 ml-1.5 overflow-hidden rounded-md border border-line bg-bg">
       {file.truncated && <p className="border-b border-line px-2 py-1 text-2xs text-amber-300">{t("shell.changes.truncated")}</p>}
-      <div className="overflow-x-auto py-1 font-mono text-2xs leading-4 select-text">
+      {heading}
+      <div className="@container overflow-x-auto py-1 font-mono text-2xs leading-4 select-text">
         <div className="w-max min-w-full">{rows}</div>
         {cut && (
           <button type="button" onClick={() => setLimit(limit + PAGE)} className="sticky left-0 mx-2 my-1 rounded border border-line-strong px-2 py-0.5 text-2xs text-muted-fg hover:bg-white/8">
