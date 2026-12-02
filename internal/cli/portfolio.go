@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -18,7 +19,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/dashboard"
 	"github.com/Guria-Studio/orch/internal/project"
-	"github.com/Guria-Studio/orch/internal/vcs"
+	"github.com/Guria-Studio/orch/internal/publish"
 )
 
 // openPortfolio resolves a glob into opened projects, plus the directories it
@@ -33,9 +34,11 @@ import (
 //
 // Returns a close func for the backends that did open, so a caller that fails
 // afterwards does not leak file handles.
-// operator gives each project the writes `orch dashboard` has (notes, stop,
-// answer, accept; task edits): the desktop app is the operator at their own
-// machine. The command serves the portfolio without them, as before.
+// Each project is served what `orch dashboard` serves it
+// (projectDashboardOptions). operator keeps the operator actions — task
+// writes, a curation, sending a finding: the desktop app is the operator at
+// their own machine. The command serves the portfolio without them, as
+// before (withoutOperatorActions).
 func openPortfolio(ctx context.Context, patterns []string, static http.Handler, warn warnFunc, operator bool) (
 	[]dashboard.PortfolioProject, []dashboard.UnavailableProject, func(), error,
 ) {
@@ -67,6 +70,13 @@ func openPortfolio(ctx context.Context, patterns []string, static http.Handler, 
 	sort.Strings(matches)
 	matches = slices.Compact(matches)
 
+	// Read once, served by every project at /p/<id>/stakeholder/, as
+	// `orch dashboard` serves it at /stakeholder/.
+	portal, err := publish.Bundle()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("reading the embedded client portal: %w", err)
+	}
+
 	var (
 		projects    []dashboard.PortfolioProject
 		unavailable []dashboard.UnavailableProject
@@ -93,7 +103,7 @@ func openPortfolio(ctx context.Context, patterns []string, static http.Handler, 
 			continue
 		}
 
-		proj, closer, reason := openPortfolioProject(ctx, root, static, warn, operator)
+		proj, closer, reason := openPortfolioProject(ctx, root, static, portal, warn, operator)
 		if reason != "" {
 			unavailable = append(unavailable, dashboard.UnavailableProject{Root: root, Reason: reason})
 			continue
@@ -132,7 +142,7 @@ func openPortfolio(ctx context.Context, patterns []string, static http.Handler, 
 // profile and its own token. That is what makes `/p/<id>/…` apply that
 // project's access model rather than the portfolio's: a project configured as
 // `stakeholder` still demands its own token, resolved against its own row.
-func openPortfolioProject(ctx context.Context, root string, static http.Handler, warn warnFunc, operator bool) (
+func openPortfolioProject(ctx context.Context, root string, static http.Handler, portal fs.FS, warn warnFunc, operator bool) (
 	dashboard.PortfolioProject, func() error, string,
 ) {
 	// An explicit root, always: ResolvePaths selects the state layout from
@@ -158,10 +168,13 @@ func openPortfolioProject(ctx context.Context, root string, static http.Handler,
 		return dashboard.PortfolioProject{}, nil, err.Error()
 	}
 
-	backend, closeDB, err := openBackend(ctx, paths, cfg)
+	// project.OpenWith rather than openBackend: the client portal's snapshot
+	// is built from the project, as `orch dashboard` builds it.
+	p, err := project.OpenWith(ctx, paths, cfg)
 	if err != nil {
 		return dashboard.PortfolioProject{}, nil, fmt.Sprintf("state: %v", err)
 	}
+	backend, closeDB := p.Backend, p.Close
 
 	// The same resolution `orch dashboard` does, per project: the database
 	// wins whenever this project has rotated a token (G8.2/F3.3).
@@ -178,24 +191,29 @@ func openPortfolioProject(ctx context.Context, root string, static http.Handler,
 		return dashboard.PortfolioProject{}, nil, err.Error()
 	}
 
-	opts := dashboard.Options{
-		Paths:    paths,
-		Static:   static,
-		State:    backend,
-		Releases: dashboardReleases(),
-	}
-	if operator {
-		// The same Steer and Editor `orch dashboard` gives its project.
-		opts.Steer = &project.Steer{Backend: backend, StateDir: paths.StateDir(), VCS: vcs.Config{Provider: cfg.VCS.Provider, Host: cfg.VCS.Host},
-			Root: paths.Root, BaseBranch: cfg.Dispatch.BaseBranch, TasksJSON: paths.TasksJSON()}
-		opts.Editor = &project.TaskEditor{TasksJSON: paths.TasksJSON(), StateDir: paths.StateDir(), Routes: routerKeys(paths), Backend: backend, Source: "dashboard"}
-	}
-	server, err := dashboard.New(dashCfg, opts)
+	server, err := dashboard.New(dashCfg, portfolioProjectOptions(p, static, portal, operator))
 	if err != nil {
 		closeNow(closeDB, warn, root)
 		return dashboard.PortfolioProject{}, nil, err.Error()
 	}
 	return dashboard.PortfolioProject{ID: paths.ID, Server: server}, closeDB, ""
+}
+
+// portfolioProjectOptions is a portfolio project's dashboard options:
+// projectDashboardOptions, what `orch dashboard` gives the same project, less
+// the operator actions when operator is false (the command, not the desktop).
+//
+// Curate finds the project again through flags naming exactly this one —
+// root, id and config as opened here — which is `orch dashboard` run in it
+// with no flags, without depending on the portfolio process's working
+// directory or environment.
+func portfolioProjectOptions(p *project.Project, static http.Handler, portal fs.FS, operator bool) dashboard.Options {
+	flags := &projectFlags{root: p.Paths.Root, id: p.Paths.ID, configPath: p.Paths.ConfigYAML}
+	opts := projectDashboardOptions(p, flags, static, portal)
+	if !operator {
+		withoutOperatorActions(&opts)
+	}
+	return opts
 }
 
 // warnFunc is where a portfolio's non-fatal problems go — stderr in the

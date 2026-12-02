@@ -2,15 +2,28 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
+	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/dashboard"
+	"github.com/Guria-Studio/orch/internal/findings"
+	"github.com/Guria-Studio/orch/internal/knowledge"
+	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/state"
+	"github.com/Guria-Studio/orch/internal/update"
 )
 
 // scaffoldProject writes the two files resolveAndValidate and the portfolio
@@ -420,5 +433,218 @@ func TestPortfolioHandlerSteersTasks(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Errorf("note on T-1 = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+// portfolioFixture is a project with something on each page the portfolio
+// once served empty or not at all: a lesson, a queued finding, and an agent
+// CLI one release behind. All fakes: a `claude` on a PATH of its own, a local
+// npm registry, a Filer that records instead of calling gh.
+func portfolioFixture(t *testing.T) (dir string) {
+	t.Helper()
+	withFakeClaude(t, "2.1.290", "2.1.301")
+	prev := newFindingsFiler
+	newFindingsFiler = func() findings.Filer { return &recordingFiler{} }
+	t.Cleanup(func() { newFindingsFiler = prev })
+
+	dir = t.TempDir()
+	root := filepath.Join(dir, "alpha")
+	scaffoldProject(t, root, "spec_root: specs\n")
+	if _, err := knowledge.Add(root, knowledge.Lesson{Title: "Run the migrations first", Body: "The API tests need the schema."}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	paths, err := config.ResolvePaths(root, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.Load(paths.ConfigYAML, paths.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := project.OpenWith(ctx, paths, loaded.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Close() }()
+	if _, err := p.Backend.QueueFinding(ctx, state.QueuedFinding{Title: "explain lists backlog as ready", Body: "## Summary", QueuedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// localRequest is a request from the operator's own machine, which is what
+// every operator write is gated on.
+func localRequest(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Host, req.RemoteAddr = "localhost", "127.0.0.1:50000"
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// A project in a portfolio is served what `orch dashboard` serves it: the
+// Knowledge page's lessons, the Findings queue as it is, the Tools page's
+// outdated CLIs and the client portal's data.json. The portfolio once wired
+// only Steer and Editor, so these answered 404, an empty queue that said it
+// could not send, no outdated rows, and 404.
+//
+// Both forms: the desktop app (PortfolioHandler, the operator at their own
+// machine) and `orch dashboard --portfolio`, which withholds the operator
+// actions it always withheld — task writes — and with them the curation
+// (an agent run) and sending a finding (a GitHub issue).
+func TestPortfolioProjectServesWhatOrchDashboardServes(t *testing.T) {
+	for _, form := range []struct {
+		name     string
+		operator bool
+	}{{"desktop", true}, {"command", false}} {
+		t.Run(form.name, func(t *testing.T) {
+			dir := portfolioFixture(t)
+			var h http.Handler
+			if form.operator {
+				ph, closeAll, err := PortfolioHandler(context.Background(), []string{filepath.Join(dir, "*")}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer closeAll()
+				h = ph
+			} else {
+				projects, _, closeAll, err := openPortfolio(context.Background(), []string{filepath.Join(dir, "*")}, http.NotFoundHandler(), nil, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer closeAll()
+				h = http.StripPrefix("/p/alpha", projects[0].Server.Handler())
+			}
+
+			rec := localRequest(h, http.MethodGet, "/p/alpha/api/knowledge", "")
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Run the migrations first") {
+				t.Errorf("knowledge = %d %s; want 200 with the project's lesson", rec.Code, rec.Body.String())
+			}
+
+			rec = localRequest(h, http.MethodGet, "/p/alpha/api/findings", "")
+			var queue struct {
+				Findings []struct{ Title string } `json:"findings"`
+				Pending  int                      `json:"pending"`
+				CanSend  bool                     `json:"can_send"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &queue); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("findings = %d %s (%v)", rec.Code, rec.Body.String(), err)
+			}
+			if len(queue.Findings) != 1 || queue.Pending != 1 {
+				t.Errorf("findings = %+v; want the one queued finding, pending", queue)
+			}
+			if queue.CanSend != form.operator {
+				t.Errorf("can_send = %v, want %v: it says whether this server can file one", queue.CanSend, form.operator)
+			}
+
+			rec = localRequest(h, http.MethodGet, "/p/alpha/api/tools", "")
+			var tools struct {
+				Tools []struct{ ID, Latest, Update string } `json:"tools"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &tools); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("tools = %d %s (%v)", rec.Code, rec.Body.String(), err)
+			}
+			outdated := false
+			for _, tool := range tools.Tools {
+				if tool.ID == "claude" && tool.Latest == "2.1.301" && tool.Update != "" {
+					outdated = true
+				}
+			}
+			if !outdated {
+				t.Errorf("tools = %+v; want claude 2.1.290 shown behind 2.1.301", tools.Tools)
+			}
+
+			rec = localRequest(h, http.MethodGet, "/p/alpha/stakeholder/data.json", "")
+			if rec.Code != http.StatusOK || !json.Valid(rec.Body.Bytes()) {
+				t.Errorf("stakeholder/data.json = %d %s; want the snapshot", rec.Code, rec.Body.String())
+			}
+
+			// Wired in the desktop, and refused here only because the fixture
+			// has no scripts/task-start.sh — nothing is estimated or
+			// dispatched. Off (404) in the command, like a note.
+			rec = localRequest(h, http.MethodPost, "/p/alpha/api/knowledge/curate/estimate", "{}")
+			if form.operator && rec.Code == http.StatusNotFound {
+				t.Errorf("curate estimate = 404 %s; want it wired", rec.Body.String())
+			}
+			if !form.operator && rec.Code != http.StatusNotFound {
+				t.Errorf("curate estimate = %d %s; want 404 in the command", rec.Code, rec.Body.String())
+			}
+			rec = localRequest(h, http.MethodPost, "/p/alpha/api/task/T-1/note", `{"note":"x"}`)
+			if wantOK := form.operator; (rec.Code == http.StatusOK) != wantOK {
+				t.Errorf("note = %d %s; want 200 only in the desktop", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+// processOnly are the dashboard.Options fields `orch dashboard` sets on top
+// of projectDashboardOptions, because they belong to its one process rather
+// than to a project: a tunnel forwards to one listener, Flow runs this orch
+// binary (which the desktop app is not), the version is the binary's, and
+// neither path sets a Logger.
+var processOnly = map[string]bool{"Tunnel": true, "Flow": true, "Version": true, "Logger": true}
+
+// setOptions names the dashboard.Options fields that are set.
+func setOptions(o dashboard.Options) map[string]bool {
+	out := map[string]bool{}
+	v := reflect.ValueOf(o)
+	for i := range v.NumField() {
+		if !v.Field(i).IsZero() {
+			out[v.Type().Field(i).Name] = true
+		}
+	}
+	return out
+}
+
+// The guard on the shared wiring: every dashboard.Options field is either
+// given by projectDashboardOptions — so `orch dashboard` and every portfolio
+// project get it alike — or declared process-only above. A field added to
+// Options and wired into `orch dashboard` alone fails here, which is how the
+// portfolio lost Knowledge, Findings, Curate, CLILatest and Snapshot.
+func TestDashboardOptionsAreSharedWithThePortfolio(t *testing.T) {
+	t.Setenv(update.DisableEnv, "") // Releases and CLILatest are nil when update checks are off
+	root := filepath.Join(t.TempDir(), "alpha")
+	scaffoldProject(t, root, "spec_root: specs\n")
+	paths, err := config.ResolvePaths(root, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := project.OpenWith(context.Background(), paths, config.Defaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Close() }()
+	static, portal := http.NotFoundHandler(), fstest.MapFS{}
+
+	shared := setOptions(projectDashboardOptions(p, &projectFlags{root: root}, static, portal))
+	typ := reflect.TypeFor[dashboard.Options]()
+	for i := range typ.NumField() {
+		name := typ.Field(i).Name
+		switch {
+		case processOnly[name] && shared[name]:
+			t.Errorf("projectDashboardOptions sets %s, declared process-only", name)
+		case !processOnly[name] && !shared[name]:
+			t.Errorf("projectDashboardOptions leaves %s unset: wire it there, or declare it process-only", name)
+		}
+	}
+
+	if desktop := setOptions(portfolioProjectOptions(p, static, portal, true)); !maps.Equal(desktop, shared) {
+		t.Errorf("desktop project options = %v, want what `orch dashboard` gets: %v", desktop, shared)
+	}
+
+	command := portfolioProjectOptions(p, static, portal, false)
+	want := maps.Clone(shared)
+	for _, action := range []string{"Steer", "Editor", "Curate"} {
+		delete(want, action)
+	}
+	if got := setOptions(command); !maps.Equal(got, want) {
+		t.Errorf("command project options = %v, want %v", got, want)
+	}
+	if command.Findings == nil || command.Findings.Store == nil || command.Findings.Filer != nil {
+		t.Errorf("command findings = %+v, want the queue without a Filer", command.Findings)
 	}
 }
