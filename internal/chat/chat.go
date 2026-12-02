@@ -57,6 +57,11 @@ type Options struct {
 	Version string
 	Stderr  io.Writer
 	Emit    func(Event) // required; called from the session's goroutines
+	// Resume is the id of an earlier ACP session to continue with
+	// session/load, "" for a new one. An agent that cannot load sessions, or
+	// that fails to load this one, gets a new session instead: Resumed tells
+	// which happened.
+	Resume string
 }
 
 // closeGrace is how long Close waits for the agent to stop on SIGTERM
@@ -95,6 +100,9 @@ type Session struct {
 	optsSeen  bool   // a config_option_update came before session/new's answer was stored
 	modeSeen  string // likewise a current_mode_update
 	sessionUp bool   // session/new's answer is stored
+
+	loading bool // session/load is replaying the history: its updates are not events
+	resumed bool // the session is the one Options.Resume named
 }
 
 // State is the session's settings and usage as the agent last reported
@@ -144,6 +152,15 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 			s.apply(u)
 			s.mu.Unlock()
 		}
+		s.mu.Lock()
+		loading := s.loading
+		s.mu.Unlock()
+		if loading {
+			// session/load replays the conversation the window already
+			// shows from its saved transcript; only the state it carries
+			// (options, mode, usage, commands) is kept.
+			return
+		}
 		// The state is updated first: a window that reads State on this
 		// event sees it.
 		s.emit(Event{Kind: KindUpdate, Update: raw})
@@ -157,14 +174,56 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 	if s.info, err = c.Initialize(ctx, o.Client, o.Version); err != nil {
 		return fail(err)
 	}
-	if s.s, err = c.NewSession(ctx, o.Dir, o.MCP); err != nil {
-		return fail(err)
+	if o.Resume != "" && s.info.AgentCapabilities.LoadSession {
+		s.load(ctx, o)
 	}
-	s.mu.Lock()
-	s.start(s.s)
-	s.mu.Unlock()
+	if !s.resumed {
+		if s.s, err = c.NewSession(ctx, o.Dir, o.MCP); err != nil {
+			return fail(err)
+		}
+		s.mu.Lock()
+		s.start(s.s)
+		s.mu.Unlock()
+	}
 	return s, nil
 }
+
+// load continues the session o.Resume with session/load. The client hands
+// over each update before the answer that follows it on the wire, so the
+// whole replay is past when the call returns. A load the agent refuses
+// leaves the session as it was before it: Open then starts a new one.
+func (s *Session) load(ctx context.Context, o Options) {
+	s.mu.Lock()
+	s.loading = true
+	s.mu.Unlock()
+	sess, err := s.c.LoadSession(ctx, o.Resume, o.Dir, o.MCP)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loading = false
+	if err != nil {
+		// What a half-done replay said belongs to no session.
+		s.opts, s.modes, s.usage, s.model, s.commands = nil, nil, nil, "", nil
+		s.optsSeen, s.modeSeen = false, ""
+		return
+	}
+	// The answer is the session as it is now; the replay's updates are
+	// its past, and win only where the answer says nothing.
+	if sess.ConfigOptions != nil {
+		s.optsSeen = false
+	}
+	if sess.Modes != nil {
+		s.modeSeen = ""
+	}
+	s.s, s.resumed = sess, true
+	s.start(sess)
+}
+
+// Resumed reports whether the session continues the one Options.Resume
+// named, rather than being a new one.
+func (s *Session) Resumed() bool { return s.resumed }
+
+// ID is the agent's id for the session: what Options.Resume takes later.
+func (s *Session) ID() string { return s.s.ID }
 
 // start stores session/new's answer, under s.mu. An update that arrived
 // before it was stored came after the answer on the wire (the agent knows
