@@ -6,7 +6,7 @@ import type { ProjectTasks } from "../api";
 import { errorText } from "../coded";
 import { relInRoot } from "../composer";
 import { useT, type MessageKey } from "../i18n";
-import { changedValues, configValues, editedSections, MASKED, type Effective } from "../projectConfig";
+import { changedValues, configValues, editedSections, fieldKind, MASKED, type Effective } from "../projectConfig";
 import { postJSON } from "../taskApi";
 import { sharedPort } from "../shares";
 import { ShareDialog, SharingStrip, useShares, type ShareDialogState } from "./Shares";
@@ -274,39 +274,59 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
   );
 }
 
-// One key: a switch for true/false, else a text field. A credential prints
-// MASKED and starts empty; typing replaces it.
+// One key: a switch, a number, a list or a text field (fieldKind), under a
+// name a person reads and the key docs/CONFIG.md documents. A credential
+// prints MASKED and starts empty; typing replaces it.
 function ConfigField({ name, value, onChange }: { name: string; value: string; onChange: (v: string) => void }) {
   const t = useT();
-  const leaf = name.slice(name.lastIndexOf(".") + 1);
-  const label = (
-    <span className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-fg" title={name}>
-      {leaf}
+  const field = fieldKind(name, value);
+  const label = t(`shell.config.f.${name}` as MessageKey);
+  const control = "h-6 min-w-0 rounded border border-line bg-bg px-1.5 font-mono text-2xs text-fg outline-none focus:border-accent";
+  const head = (
+    <span className="min-w-0 flex-1">
+      <span className="block truncate text-xs text-fg/90">{label}</span>
+      <code className="block truncate font-mono text-[10px] text-muted-fg/80" title={name}>
+        {name}
+      </code>
     </span>
   );
-  if (value === "true" || value === "false") {
+  if (field.kind === "bool") {
     const on = value === "true";
     return (
-      <label className="flex items-center gap-3 px-2 py-1.5">
-        {label}
-        <button type="button" role="switch" aria-checked={on} aria-label={name} onClick={() => onChange(on ? "false" : "true")} className={`relative h-4 w-7 shrink-0 rounded-full ${on ? "bg-accent" : "bg-white/15"}`}>
+      <div className="flex items-center gap-3 px-2 py-1.5">
+        {head}
+        <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(on ? "false" : "true")} className={`relative h-4 w-7 shrink-0 rounded-full ${on ? "bg-accent" : "bg-white/15"}`}>
           <span className={`absolute top-0.5 size-3 rounded-full bg-white transition-[left] ${on ? "left-3.5" : "left-0.5"}`} />
         </button>
-      </label>
+      </div>
     );
   }
   const masked = value === MASKED;
+  const shown = masked || value === '""' ? "" : value;
   return (
-    <label className="flex items-center gap-3 px-2 py-1">
-      {label}
-      <input
-        aria-label={name}
-        value={masked || value === '""' ? "" : value}
-        placeholder={masked ? t("shell.config.secret_set") : "—"}
-        spellCheck={false}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-6 w-[55%] min-w-0 rounded border border-line bg-bg px-1.5 text-right font-mono text-2xs text-fg outline-none focus:border-accent"
-      />
+    <label className="flex items-center gap-3 px-2 py-1.5">
+      {head}
+      {field.kind === "select" ? (
+        <select aria-label={label} value={shown} onChange={(e) => onChange(e.target.value)} className={`${control} w-[45%]`}>
+          {field.options.map((o) => (
+            <option key={o} value={o}>
+              {o || t("shell.config.auto")}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          aria-label={label}
+          type={field.kind === "number" ? "number" : "text"}
+          min={field.kind === "number" ? 0 : undefined}
+          step={field.kind === "number" ? field.step : undefined}
+          value={shown}
+          placeholder={masked ? t("shell.config.secret_set") : "—"}
+          spellCheck={false}
+          onChange={(e) => onChange(e.target.value)}
+          className={`${control} ${field.kind === "number" ? "w-20 text-right tabular-nums" : "w-[45%]"}`}
+        />
+      )}
     </label>
   );
 }

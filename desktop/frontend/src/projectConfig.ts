@@ -18,3 +18,34 @@ export function configValues(data: Effective): Map<string, string> {
 export function editedSections(values: Map<string, string>) {
   return SETTINGS_SECTIONS.map((s) => ({ id: s.id, keys: s.keys.filter((k) => values.has(k)) })).filter((s) => s.keys.length > 0);
 }
+
+export type FieldKind = { kind: "bool" } | { kind: "number"; step: number } | { kind: "select"; options: string[] } | { kind: "text" };
+
+// The keys with a closed list. budgets_preset names the packaged presets
+// (internal/scaffold/defaults/budgets.yaml) and verify.reviewer the backends
+// (internal/router: validBackends) after "" for the first one installed.
+const CHOICES: Record<string, string[]> = {
+  "dashboard.language": ["en", "es", "pt"],
+  budgets_preset: ["conservative", "aggressive", "shared"],
+  "verify.reviewer": ["", "claude", "codex", "opencode", "gemini", "agy", "muse", "pi"],
+};
+// Whole numbers step by 1; money by a cent; the rest are seconds or percents.
+const NUMBERS: Record<string, number> = {
+  "concurrency.global_max": 1,
+  "retry.max_attempts": 1,
+  "retry.backoff_seconds": 1,
+  "retry.rate_limit_backoff_seconds": 1,
+  "budget.per_dispatch_usd": 0.01,
+  "notifications.budget_alert_pct": 1,
+  "tunnel.url_parse_timeout_s": 1,
+};
+
+// The control a key gets. A value the list does not know (a preset the
+// project defines in its own budgets.yaml) stays one of the options.
+export function fieldKind(key: string, value: string): FieldKind {
+  if (value === "true" || value === "false") return { kind: "bool" };
+  if (key in NUMBERS) return { kind: "number", step: NUMBERS[key] };
+  const options = CHOICES[key];
+  if (options) return { kind: "select", options: options.includes(value) ? options : [...options, value] };
+  return { kind: "text" };
+}
