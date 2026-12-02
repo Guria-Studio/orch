@@ -48,29 +48,54 @@ func fakeAgent() {
 			ID     *json.RawMessage `json:"id"`
 			Method string           `json:"method"`
 			Params struct {
-				Prompt []struct {
-					Text string `json:"text"`
-				} `json:"prompt"`
+				Prompt json.RawMessage `json:"prompt"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(in.Bytes(), &m) != nil {
 			continue
 		}
 		reply := func(result any) { send(map[string]any{"id": m.ID, "result": result}) }
+		commands := func(list []any) {
+			update(map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": list})
+		}
 		switch m.Method {
 		case "initialize":
-			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}})
+			caps := map[string]any{"loadSession": true}
+			if os.Getenv("CHAT_FAKE_IMAGES") != "" {
+				caps["promptCapabilities"] = map[string]bool{"image": true, "embeddedContext": true}
+			}
+			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}, "agentCapabilities": caps})
 		case "session/new":
 			reply(map[string]any{"sessionId": "s1", "configOptions": []any{
 				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
 					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
 			}})
+			if os.Getenv("CHAT_FAKE_COMMANDS") != "" {
+				// After session/new, as agents send it.
+				commands([]any{
+					map[string]any{"name": "web", "description": "Search the web", "input": map[string]string{"hint": "query"}},
+					map[string]any{"name": "compact", "description": "Compact the session"},
+				})
+			}
 		case "session/set_config_option":
 			reply(map[string]any{"configOptions": []any{}})
 		case "session/prompt":
+			var blocks []struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(m.Params.Prompt, &blocks)
 			text := ""
-			if len(m.Params.Prompt) > 0 {
-				text = m.Params.Prompt[0].Text
+			if len(blocks) > 0 {
+				text = blocks[0].Text
+			}
+			switch text {
+			case "replace commands":
+				commands([]any{map[string]any{"name": "review", "description": "Review changes"}})
+			case "drop commands":
+				commands([]any{})
+			}
+			if os.Getenv("CHAT_FAKE_ECHO_PROMPT") != "" {
+				text = string(m.Params.Prompt) // the prompt as it arrived
 			}
 			update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + text}})
 			if text == "late permission" {
@@ -315,6 +340,142 @@ func TestCloseKillsAStubbornAgent(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Close hung on an agent that ignores SIGTERM")
 	}
+}
+
+// finish answers the turn's permission request and waits for its end.
+func finish(t *testing.T, s *Session, rec recorder) {
+	t.Helper()
+	p := rec.next(t, KindPermission)
+	if err := s.Answer(p.Permission.ID, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	if e := rec.next(t, KindTurnEnd); e.StopReason != "end_turn" {
+		t.Fatalf("turn end = %+v", e)
+	}
+}
+
+// waitCommands polls Commands until it has n entries.
+func waitCommands(t *testing.T, s *Session, n int) []acp.AvailableCommand {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		c := s.Commands()
+		if len(c) == n {
+			return c
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("commands = %+v, want %d", c, n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The capabilities come from initialize: an agent that sends no
+// promptCapabilities takes text and resource links only.
+func TestCapabilities(t *testing.T) {
+	plain, _ := open(t)
+	if c := plain.Capabilities(); c != (Capabilities{LoadSession: true}) {
+		t.Errorf("plain agent = %+v", c)
+	}
+	rich, _ := open(t, "CHAT_FAKE_IMAGES=1")
+	if c := rich.Capabilities(); c != (Capabilities{Image: true, EmbeddedContext: true, LoadSession: true}) {
+		t.Errorf("agent with images = %+v", c)
+	}
+}
+
+// The session keeps the agent's latest command list: each update replaces
+// it, an empty one empties it; the updates still reach the view raw.
+func TestCommandsFollowTheAgent(t *testing.T) {
+	none, _ := open(t)
+	if c := none.Commands(); len(c) != 0 {
+		t.Errorf("an agent that sent no commands has %+v", c)
+	}
+
+	s, rec := open(t, "CHAT_FAKE_COMMANDS=1")
+	c := waitCommands(t, s, 2)
+	if c[0].Name != "web" || c[0].Input == nil || c[0].Input.Hint != "query" || c[1].Name != "compact" || c[1].Input != nil {
+		t.Errorf("commands = %+v", c)
+	}
+	if u := rec.next(t, KindUpdate); !strings.Contains(string(u.Update), "available_commands_update") {
+		t.Errorf("first update = %s", u.Update)
+	}
+	c[0].Name = "mutated" // a copy: the caller cannot change the session's list
+	if s.Commands()[0].Name != "web" {
+		t.Error("Commands returned the session's own slice")
+	}
+
+	if err := s.Send("replace commands"); err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, rec)
+	if c := waitCommands(t, s, 1); c[0].Name != "review" {
+		t.Errorf("after the second update = %+v", c)
+	}
+	if err := s.Send("drop commands"); err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, rec)
+	if c := waitCommands(t, s, 0); c == nil {
+		t.Error("an empty update gave nil, want an empty list")
+	}
+}
+
+// SendBlocks puts each block on the wire in its kind's shape, in order.
+func TestSendBlocksJSON(t *testing.T) {
+	s, rec := open(t, "CHAT_FAKE_IMAGES=1", "CHAT_FAKE_ECHO_PROMPT=1")
+	err := s.SendBlocks([]acp.ContentBlock{
+		acp.TextBlock("look at "),
+		acp.ResourceLinkBlock("file:///p/a%20b.go", "a b.go", ""),
+		acp.ImageBlock("image/png", "iVBORw0KGgo="),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := rec.next(t, KindUpdate)
+	var got struct {
+		Update struct {
+			Content struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"update"`
+	}
+	if err := json.Unmarshal(u.Update, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := `echo: [{"type":"text","text":"look at "},{"type":"resource_link","uri":"file:///p/a%20b.go","name":"a b.go"},{"type":"image","mimeType":"image/png","data":"iVBORw0KGgo="}]`
+	if got.Update.Content.Text != want {
+		t.Errorf("the agent received\n %s\nwant\n %s", got.Update.Content.Text, want)
+	}
+	finish(t, s, rec)
+
+	// Send is a single text block, as before.
+	if err := s.Send("plain"); err != nil {
+		t.Fatal(err)
+	}
+	if u := rec.next(t, KindUpdate); !strings.Contains(string(u.Update), `[{\"type\":\"text\",\"text\":\"plain\"}]`) {
+		t.Errorf("Send's prompt = %s", u.Update)
+	}
+	finish(t, s, rec)
+}
+
+// An image goes only to an agent that said it takes images; an empty prompt
+// goes nowhere. Neither starts a turn.
+func TestSendBlocksIsGated(t *testing.T) {
+	s, rec := open(t)
+	if err := s.SendBlocks([]acp.ContentBlock{acp.TextBlock("see"), acp.ImageBlock("image/png", "iVBORw0KGgo=")}); err == nil || !strings.Contains(err.Error(), "does not accept images") {
+		t.Errorf("an image to an agent without the capability: %v", err)
+	}
+	if err := s.SendBlocks(nil); err == nil {
+		t.Error("an empty prompt was sent")
+	}
+	if err := s.SendBlocks([]acp.ContentBlock{{Type: "audio"}}); err == nil {
+		t.Error("an unknown block kind was sent")
+	}
+	// No turn started: the next one is not busy.
+	if err := s.Send("after"); err != nil {
+		t.Fatalf("Send after refused blocks: %v", err)
+	}
+	finish(t, s, rec)
 }
 
 // TestRealAgent holds a two-turn conversation with a real agent, named by

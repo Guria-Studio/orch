@@ -98,3 +98,23 @@ func TestTailscaleURLPatternTakesTheNodeNotTheLoginLink(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// IsQuickTunnelURL is what a caller outside the package checks a URL with
+// before showing or opening it: the whole string must be a quick tunnel host.
+func TestIsQuickTunnelURLIsAnchored(t *testing.T) {
+	for in, want := range map[string]bool{
+		"https://seasonal-deck-organisms-sf.trycloudflare.com":     true,
+		"https://api.trycloudflare.com":                            false,
+		"http://seasonal-deck.trycloudflare.com":                   false,
+		"https://seasonal-deck.trycloudflare.com/path":             false,
+		"https://seasonal-deck.trycloudflare.com.evil.com":         false,
+		"https://evil.com/https://seasonal-deck.trycloudflare.com": false,
+		" https://seasonal-deck.trycloudflare.com":                 false,
+		"https://user@seasonal-deck.trycloudflare.com":             false,
+		"": false,
+	} {
+		if got := IsQuickTunnelURL(in); got != want {
+			t.Errorf("IsQuickTunnelURL(%q) = %v, want %v", in, got, want)
+		}
+	}
+}

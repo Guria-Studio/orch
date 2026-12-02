@@ -48,6 +48,14 @@ const TailscaleCommand = "tailscale"
 // URL anybody should be handed.
 var urlPattern = regexp.MustCompile(`https://[a-z0-9]+(?:-[a-z0-9]+)+\.trycloudflare\.com`)
 
+// IsQuickTunnelURL reports whether s is, in full, a cloudflared quick tunnel's
+// URL (the same pattern the Manager captures with, anchored): nothing before
+// or after it, no path, no credentials.
+func IsQuickTunnelURL(s string) bool {
+	loc := urlPattern.FindStringIndex(s)
+	return loc != nil && loc[0] == 0 && loc[1] == len(s)
+}
+
 // tailscaleURLPattern matches the node's MagicDNS name tailscale prints under
 // "Available within your tailnet:" / "Available on the internet:"
 // ("https://box.tail1234.ts.net/"). The login.tailscale.com link it prints

@@ -79,6 +79,16 @@ type Session struct {
 	cancelled bool // this turn was cancelled: answer late requests cancelled
 	nextID    int
 	pending   map[string]*pending
+	commands  []acp.AvailableCommand // the agent's latest available_commands_update
+}
+
+// Capabilities are what the agent said it accepts, at initialize: content
+// kinds in a prompt beyond text and resource links, and session/load.
+type Capabilities struct {
+	Image           bool `json:"image"`
+	Audio           bool `json:"audio"`
+	EmbeddedContext bool `json:"embeddedContext"`
+	LoadSession     bool `json:"loadSession"`
 }
 
 type pending struct {
@@ -98,7 +108,14 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 		return nil, err
 	}
 	s := &Session{c: c, emit: o.Emit, ctx: ctx, stop: stop, pending: map[string]*pending{}}
-	c.OnUpdate(func(raw json.RawMessage) { s.emit(Event{Kind: KindUpdate, Update: raw}) })
+	c.OnUpdate(func(raw json.RawMessage) {
+		if cmds, ok := acp.CommandsUpdate(raw); ok {
+			s.mu.Lock()
+			s.commands = cmds
+			s.mu.Unlock()
+		}
+		s.emit(Event{Kind: KindUpdate, Update: raw})
+	})
 	c.OnPermission(s.ask)
 	fail := func(err error) (*Session, error) {
 		_ = c.Close()
@@ -128,9 +145,51 @@ func (s *Session) SetOption(ctx context.Context, category, value string) error {
 	return s.c.SetOption(ctx, s.s, category, value)
 }
 
+// Capabilities is what the agent accepts, as it said at initialize.
+func (s *Session) Capabilities() Capabilities {
+	a := s.info.AgentCapabilities
+	return Capabilities{
+		Image:           a.PromptCapabilities.Image,
+		Audio:           a.PromptCapabilities.Audio,
+		EmbeddedContext: a.PromptCapabilities.EmbeddedContext,
+		LoadSession:     a.LoadSession,
+	}
+}
+
+// Commands is a copy of the agent's latest slash-command list: empty until
+// it sends one, and none are made up. A command runs as a prompt whose text
+// starts with "/name".
+func (s *Session) Commands() []acp.AvailableCommand {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]acp.AvailableCommand{}, s.commands...)
+}
+
 // Send starts a turn with prompt and returns; its updates, permission
 // requests and end arrive as events.
 func (s *Session) Send(prompt string) error {
+	return s.SendBlocks([]acp.ContentBlock{acp.TextBlock(prompt)})
+}
+
+// SendBlocks starts a turn with blocks, as Send does with text. An image
+// goes only to an agent that said it takes images; a refused prompt starts
+// no turn.
+func (s *Session) SendBlocks(blocks []acp.ContentBlock) error {
+	if len(blocks) == 0 {
+		return errors.New("chat: an empty prompt")
+	}
+	caps := s.Capabilities()
+	for _, b := range blocks {
+		switch b.Type {
+		case "text", "resource_link":
+		case "image":
+			if !caps.Image {
+				return errors.New("chat: this agent does not accept images")
+			}
+		default:
+			return fmt.Errorf("chat: no prompt content of type %q", b.Type)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
@@ -144,7 +203,7 @@ func (s *Session) Send(prompt string) error {
 	s.turns.Add(1)
 	go func() {
 		defer s.turns.Done()
-		stop, err := s.c.Prompt(s.ctx, s.s.ID, prompt)
+		stop, err := s.c.PromptBlocks(s.ctx, s.s.ID, blocks)
 		s.mu.Lock()
 		s.busy = false
 		s.mu.Unlock()

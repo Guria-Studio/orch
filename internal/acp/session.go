@@ -16,8 +16,9 @@ type InitializeResult struct {
 		Version string `json:"version"`
 	} `json:"agentInfo"`
 	AgentCapabilities struct {
-		LoadSession     bool `json:"loadSession"`
-		MCPCapabilities struct {
+		LoadSession        bool               `json:"loadSession"`
+		PromptCapabilities PromptCapabilities `json:"promptCapabilities"`
+		MCPCapabilities    struct {
 			HTTP bool `json:"http"`
 			SSE  bool `json:"sse"`
 		} `json:"mcpCapabilities"`
@@ -135,17 +136,7 @@ func (c *Client) SetOption(ctx context.Context, s Session, category, value strin
 // updates stream to OnUpdate meanwhile. It returns the stop reason: end_turn,
 // max_tokens, max_turn_requests, refusal or cancelled.
 func (c *Client) Prompt(ctx context.Context, sessionID, text string) (string, error) {
-	var res struct {
-		StopReason string `json:"stopReason"`
-	}
-	err := c.Call(ctx, "session/prompt", map[string]any{
-		"sessionId": sessionID,
-		"prompt":    []map[string]string{{"type": "text", "text": text}},
-	}, &res)
-	if err != nil {
-		return "", fmt.Errorf("acp session/prompt: %w", err)
-	}
-	return res.StopReason, nil
+	return c.PromptBlocks(ctx, sessionID, []ContentBlock{TextBlock(text)})
 }
 
 // Cancel asks the agent to stop the session's turn.
