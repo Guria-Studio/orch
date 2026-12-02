@@ -33,6 +33,8 @@ export const en = {
   "home.conversations.title": "Conversations",
   "home.conversations.none": "No conversations yet.",
 
+  "home.hint.new": "new conversation",
+  "home.hint.add": "add folder",
   "home.hint.search": "search",
   "home.hint.settings": "settings",
 };
@@ -68,6 +70,8 @@ export const es = {
   "home.conversations.title": "Conversaciones",
   "home.conversations.none": "Todavía no hay conversaciones.",
 
+  "home.hint.new": "nueva conversación",
+  "home.hint.add": "agregar carpeta",
   "home.hint.search": "buscar",
   "home.hint.settings": "ajustes",
 } satisfies Shape<typeof en>;
@@ -103,6 +107,8 @@ export const pt = {
   "home.conversations.title": "Conversas",
   "home.conversations.none": "Ainda não há conversas.",
 
+  "home.hint.new": "nova conversa",
+  "home.hint.add": "adicionar pasta",
   "home.hint.search": "buscar",
   "home.hint.settings": "ajustes",
 } satisfies Shape<typeof en>;

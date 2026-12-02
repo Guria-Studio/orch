@@ -65,6 +65,11 @@ export function Sidebar(props: Props) {
         <IconButton label={t("shell.hide_sidebar")} onClick={props.onToggle}>
           <PanelLeft className="size-4" strokeWidth={1.75} />
         </IconButton>
+        {/* the window's own actions sit up here, as VS Code's view title bar does */}
+        <span className="ml-auto" />
+        <IconButton label={t("shell.sidebar.new_conversation")} onClick={() => props.onNewConversation("")}>
+          <MessageSquarePlus className="size-4" strokeWidth={1.75} />
+        </IconButton>
       </div>
 
       <nav className="flex flex-col gap-0.5 px-2 pt-1 pb-1">
