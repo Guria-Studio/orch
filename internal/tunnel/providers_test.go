@@ -118,3 +118,23 @@ func TestIsQuickTunnelURLIsAnchored(t *testing.T) {
 		}
 	}
 }
+
+// A share can point at IPv6 loopback, for a server that listens there only,
+// and at no host that is not loopback.
+func TestCommandLineHost(t *testing.T) {
+	argv, err := commandLine(ManagerConfig{Port: 4321, Host: LoopbackV6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := argv[len(argv)-1], "http://[::1]:4321"; got != want {
+		t.Errorf("target = %q, want %q", got, want)
+	}
+	if argv, _ = commandLine(ManagerConfig{Port: 4321}); argv[len(argv)-1] != "http://127.0.0.1:4321" {
+		t.Errorf("default target = %q", argv[len(argv)-1])
+	}
+	for _, host := range []string{"example.com", "192.168.1.10", "localhost --flag"} {
+		if _, err := commandLine(ManagerConfig{Port: 4321, Host: host}); err == nil {
+			t.Errorf("host %q was accepted", host)
+		}
+	}
+}

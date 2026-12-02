@@ -239,8 +239,7 @@ func (t *Tunnels) ready() (tunnel.Binary, error) {
 }
 
 // listener is the project's process listening on port right now, by the same
-// detection the start page lists. A server on ::1 only is refused: the tunnel
-// connects to 127.0.0.1 and would serve an error page.
+// detection the start page lists.
 func (t *Tunnels) listener(root string, port int) (Listener, error) {
 	if port < 1 || port > 65535 {
 		return Listener{}, errInvalidPort(port)
@@ -253,16 +252,23 @@ func (t *Tunnels) listener(root string, port int) (Listener, error) {
 		if l.Port != port || !l.Matched {
 			continue
 		}
-		if strings.Contains(l.URL, "[::1]") {
-			return Listener{}, codedErr("share.ipv6_only", fmt.Sprintf("the server on port %d only listens on ::1 (IPv6) and the tunnel connects to 127.0.0.1: make it listen on IPv4 too", port), "port", strconv.Itoa(port))
-		}
 		return l, nil
 	}
 	return Listener{}, codedErr("share.not_listening", fmt.Sprintf("port %d is not listening in this project", port), "port", strconv.Itoa(port))
 }
 
-func shareCommand(port int) string {
-	return tunnel.Command + " " + strings.Join(tunnel.ProviderArgs(tunnel.ProviderCloudflared, port), " ")
+// tunnelHost is where the tunnel reaches l: a server on ::1 only (a dev server
+// bound to "localhost") is not on 127.0.0.1, where the tunnel connects by
+// default, and would be shared as an error page.
+func tunnelHost(l Listener) string {
+	if strings.Contains(l.URL, tunnel.LoopbackV6) {
+		return tunnel.LoopbackV6
+	}
+	return ""
+}
+
+func shareCommand(l Listener) string {
+	return tunnel.Command + " " + strings.Join(tunnel.ProviderArgsTo(tunnel.ProviderCloudflared, tunnelHost(l), l.Port), " ")
 }
 
 func (s *share) active() bool { return s.view().State == ShareStarting || s.view().State == ShareLive }
@@ -312,7 +318,7 @@ func (t *Tunnels) PrepareShare(root string, port int) (ShareFacts, error) {
 	expires := now.Add(shareTokenTTL)
 	t.tokens[token] = pendingShare{root: root, port: port, expires: expires}
 	return ShareFacts{
-		Root: root, Port: port, Process: l.Process, Command: shareCommand(port),
+		Root: root, Port: port, Process: l.Process, Command: shareCommand(l),
 		Warnings: []string{
 			fmt.Sprintf("A public URL on the internet will be created that points to localhost:%d.", port),
 			"Anyone with the link can reach this server. There is no authentication.",
@@ -419,7 +425,7 @@ func (t *Tunnels) startLocked(bin tunnel.Binary, root string, l Listener) (*shar
 	}
 	mgr := tunnel.NewManager(dir, t.spawn, 200)
 	st, err := mgr.Start(tunnel.ManagerConfig{
-		Provider: tunnel.ProviderCloudflared, Command: bin.Path, Port: l.Port, URLParseTimeoutS: urlWaitSeconds,
+		Provider: tunnel.ProviderCloudflared, Command: bin.Path, Port: l.Port, Host: tunnelHost(l), URLParseTimeoutS: urlWaitSeconds,
 	})
 	if err != nil {
 		_ = os.RemoveAll(dir)

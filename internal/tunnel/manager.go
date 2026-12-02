@@ -183,6 +183,9 @@ type ManagerConfig struct {
 	Command string
 	// Port is the dashboard's bound port, which the tunnel forwards to.
 	Port int
+	// Host is the loopback address the tunnel forwards to: empty means
+	// 127.0.0.1, LoopbackV6 a server that listens on ::1 only.
+	Host string
 	// URLParseTimeoutS is how long to wait for the URL line before flagging
 	// url_parse_timeout in state (the child keeps running).
 	URLParseTimeoutS int

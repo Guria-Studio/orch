@@ -102,7 +102,21 @@ func Args(port int) []string {
 // config then goes away with the process, so stopping the child is the
 // whole of stopping the share.
 func ProviderArgs(provider string, port int) []string {
-	target := "http://127.0.0.1:" + strconv.Itoa(port)
+	return ProviderArgsTo(provider, "", port)
+}
+
+// LoopbackV6 is the host of a server that listens on IPv6 loopback only (a
+// dev server bound to "localhost" on a machine that resolves it to ::1), as a
+// URL writes it.
+const LoopbackV6 = "[::1]"
+
+// ProviderArgsTo is ProviderArgs for a server on host: "" is the default,
+// 127.0.0.1; LoopbackV6 reaches one that 127.0.0.1 would not.
+func ProviderArgsTo(provider, host string, port int) []string {
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	target := "http://" + host + ":" + strconv.Itoa(port)
 	spec := providers[provider]
 	if spec.verb != "" {
 		return []string{spec.verb, target}
@@ -133,5 +147,8 @@ func commandLine(cfg ManagerConfig) ([]string, error) {
 	if command == "" {
 		command = spec.command
 	}
-	return append([]string{command}, ProviderArgs(provider, cfg.Port)...), nil
+	if cfg.Host != "" && cfg.Host != "127.0.0.1" && cfg.Host != LoopbackV6 {
+		return nil, fmt.Errorf("tunnel: host %q is not a loopback address a share can point at", cfg.Host)
+	}
+	return append([]string{command}, ProviderArgsTo(provider, cfg.Host, cfg.Port)...), nil
 }
