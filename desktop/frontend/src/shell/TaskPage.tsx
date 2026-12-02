@@ -6,6 +6,7 @@ import { statusLabel } from "../board";
 import { fmt, hasKey, t as tr, useT, type MessageKey } from "../i18n";
 import { Markdown } from "./Code";
 import { TaskActivity } from "./TaskActivity";
+import { TaskEvidence } from "./TestsView";
 import { blockReason } from "../taskOverview";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
 import { openVault } from "../vault";
@@ -104,6 +105,7 @@ export function TaskPage({ project, task, onOpenTask, onChanged }: { project: Pr
             </section>
           )}
 
+          <TaskEvidence projectId={project.project_id} taskId={task.id} />
           <TaskActivity key={task.id} projectId={project.project_id} task={task} />
           <Steer projectId={project.project_id} task={task} onChanged={onChanged} />
         </div>
