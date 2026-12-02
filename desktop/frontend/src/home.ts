@@ -1,0 +1,142 @@
+import type { ProjectTasks } from "./api";
+import type { CiConfig } from "./delivery";
+import type { Quota } from "./shell/Usage";
+
+// The home screen's figures, read off each project's dashboard API served
+// in-process: /api/now (internal/dashboard/nowroutes.go), /api/ci and
+// /api/quota. Pure, so the screen only draws.
+
+export type NowRun = { run_id: string; started_at: string; updated_at: string; mode: string; status: string };
+export type NowDispatch = {
+  task_id: string;
+  title: string;
+  phase: number;
+  provider: string;
+  model: string;
+  attempt: number;
+  max_attempts: number; // config.yaml's retry.max_attempts; 0 when unset
+  started_at: string;
+  stalled: boolean; // the agent's log went silent (#533)
+};
+// /api/sprint's blockers: a blocked task and its reason.
+export type Blocker = { task_id: string; title: string; phase: number; reason: string; blocked_at: string | null; estimate_hours: number };
+// internal/budget.Waiting: a ready task the scheduler holds for a capped provider.
+export type BudgetWaiting = { task_id: string; provider: string; reset_at: string; reason: string };
+export type Now = {
+  project: string;
+  run: NowRun | null; // null when the project never ran
+  working: NowDispatch[] | null;
+  slots: { used: number; max: number };
+  attention: Blocker[] | null;
+  waiting_for_budget: BudgetWaiting[] | null;
+};
+
+// Whether orch is running the project: "live" only while a run holds the run
+// lock or a dispatch is alive. null until /api/now answers.
+export type Engine = { running: boolean; used: number; max: number };
+export function engine(now: Now | null): Engine | null {
+  if (!now) return null;
+  return { running: now.run?.status === "live", used: now.slots?.used ?? 0, max: now.slots?.max ?? 0 };
+}
+
+// Where the project's PRs go (vcs.provider / vcs.host). The host only when
+// it is not the forge's own; local is a project that merges here, no forge.
+// null when /api/ci has not answered (or names no provider).
+export type Forge = { name: string; host: string; local: boolean };
+const FORGES: Record<string, [name: string, host: string]> = { github: ["GitHub", "github.com"], gitlab: ["GitLab", "gitlab.com"] };
+export function forge(c: CiConfig | null | undefined): Forge | null {
+  const provider = (c?.provider ?? "").toLowerCase();
+  if (!c || !provider) return null;
+  if (provider === "local") return { name: "", host: "", local: true };
+  const [name, own] = FORGES[provider] ?? [provider.charAt(0).toUpperCase() + provider.slice(1), ""];
+  return { name, host: c.host && c.host !== own ? c.host : "", local: false };
+}
+
+export type ProjectNow = { project: ProjectTasks; now: Now | null };
+type Where = { projectId: string; projectName: string; taskId: string; title: string };
+
+const time = (iso: string) => Date.parse(iso) || 0;
+
+// What needs a person, across projects, newest first: the blocked tasks with
+// their reason, agents gone silent, PRs whose CI failed on a task not done,
+// and tasks held for a provider's budget. A task is listed once, by the first
+// of those that applies (a reason says more than a CI reading).
+export type AttentionKind = "blocked" | "stalled" | "ci" | "budget";
+export type Attention = Where & { kind: AttentionKind; detail: string; resetAt?: string; at: string };
+export function needsAttention(list: ProjectNow[]): Attention[] {
+  const out: Attention[] = [];
+  for (const { project: p, now } of list) {
+    const tasks = new Map(p.tasks.map((x) => [x.id, x]));
+    const seen = new Set<string>();
+    const add = (kind: AttentionKind, taskId: string, title: string, detail: string, at: string, resetAt?: string) => {
+      if (seen.has(taskId)) return;
+      seen.add(taskId);
+      const tk = tasks.get(taskId);
+      out.push({
+        kind,
+        projectId: p.project_id,
+        projectName: p.project_name || p.project_id,
+        taskId,
+        title: title || tk?.title || taskId,
+        detail,
+        at: at || tk?.last_updated || "",
+        ...(resetAt ? { resetAt } : {}),
+      });
+    };
+    for (const b of now?.attention ?? []) add("blocked", b.task_id, b.title, b.reason ?? "", b.blocked_at ?? "");
+    for (const d of now?.working ?? []) if (d.stalled) add("stalled", d.task_id, d.title, "", d.started_at);
+    for (const x of p.tasks) if (x.ci_status === "failure" && x.status !== "done") add("ci", x.id, x.title, "", x.last_updated);
+    for (const w of now?.waiting_for_budget ?? []) add("budget", w.task_id, "", w.provider, "", w.reset_at);
+  }
+  return out.sort((a, b) => time(b.at) - time(a.at));
+}
+
+// The agents at work across projects, newest first. A stalled one is under
+// Needs attention instead.
+export type Working = Where & { provider: string; attempt: number; maxAttempts: number; startedAt: string };
+export function workingNow(list: ProjectNow[]): Working[] {
+  return list
+    .flatMap(({ project: p, now }) =>
+      (now?.working ?? [])
+        .filter((d) => !d.stalled)
+        .map((d) => ({
+          projectId: p.project_id,
+          projectName: p.project_name || p.project_id,
+          taskId: d.task_id,
+          title: d.title || d.task_id,
+          provider: d.provider,
+          attempt: d.attempt,
+          maxAttempts: d.max_attempts,
+          startedAt: d.started_at,
+        })),
+    )
+    .sort((a, b) => time(b.startedAt) - time(a.startedAt));
+}
+
+// The conversations to offer: the busy ones first, then the sidebar's order
+// (chatOrder), at most `max`.
+// ponytail: a Conversation (chat.ts) carries no time, so "recent" is the
+// sidebar's order; a last-activity timestamp on it would sort by recency.
+export function homeConversations<C extends { id: string; busy: boolean }>(all: C[], order: string[], max = 5): C[] {
+  const rank = new Map(order.map((id, i) => [id, i]));
+  const pos = (c: C) => rank.get(c.id) ?? order.length;
+  return [...all].sort((a, b) => Number(b.busy) - Number(a.busy) || pos(a) - pos(b)).slice(0, max);
+}
+
+// Each provider's 5-hour and weekly windows as whole percents, those two only
+// and in that order; a provider with neither is left out unless it is paused
+// (`orch provider disable`), which is worth saying.
+export type QuotaChip = { backend: string; disabled: boolean; windows: { window: "five_hour" | "seven_day"; pct: number }[] };
+const WINDOWS = ["five_hour", "seven_day"] as const;
+export function quotaChips(quotas: Quota[]): QuotaChip[] {
+  return quotas
+    .map((q) => ({
+      backend: q.backend,
+      disabled: q.disabled,
+      windows: WINDOWS.flatMap((name) => {
+        const w = q.windows.find((x) => x.window === name);
+        return w ? [{ window: name, pct: Math.round(w.utilization * 100) }] : [];
+      }),
+    }))
+    .filter((c) => c.windows.length > 0 || c.disabled);
+}
