@@ -217,16 +217,29 @@ func TestPrepareShareRefusals(t *testing.T) {
 		}
 	}
 
-	// A server bound to ::1 only is not reachable through 127.0.0.1, where the
-	// tunnel connects: refused rather than shared as a dead URL.
-	r.setListeners(fakeListener{port: 3000, process: "node", host: "[::1]", inside: true})
-	if _, err := r.PrepareShare(r.root, 3000); err == nil || !strings.Contains(err.Error(), "::1") {
-		t.Errorf("an IPv6-only listener: err = %v", err)
-	} else if code, params := codeOf(err); code != "share.ipv6_only" || params["port"] != "3000" {
-		t.Errorf("an IPv6-only listener: code = %q %v", code, params)
-	}
 	if r.spawnCount() != 0 {
 		t.Error("a refusal started something")
+	}
+}
+
+// A server bound to ::1 only (a dev server on "localhost") is not reachable
+// through 127.0.0.1: the tunnel is pointed at [::1], and the dialog says so.
+func TestShareReachesAnIPv6OnlyServer(t *testing.T) {
+	r := newTunnelRig(t)
+	r.setListeners(fakeListener{port: 3000, process: "node", host: "[::1]", inside: true})
+	f, err := r.PrepareShare(r.root, 3000)
+	if err != nil {
+		t.Fatalf("PrepareShare of an IPv6-only listener: %v", err)
+	}
+	if want := "cloudflared tunnel --no-autoupdate --url http://[::1]:3000"; f.Command != want {
+		t.Errorf("Command = %q, want %q", f.Command, want)
+	}
+	if _, err := r.Share(r.root, 3000, f.Token); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/fake/bin/cloudflared", "tunnel", "--no-autoupdate", "--url", "http://[::1]:3000"}
+	if len(r.spawns) != 1 || !slices.Equal(r.spawns[0], want) {
+		t.Errorf("argv = %v, want %v", r.spawns, want)
 	}
 }
 
