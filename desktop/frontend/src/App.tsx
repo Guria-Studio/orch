@@ -400,9 +400,6 @@ export default function App() {
         workspaces={workspaces}
         conversations={Object.values(conversations)}
         chatOrder={chatOrder}
-        onNew={() => newConversation()}
-        onAdd={() => void add()}
-        onSetup={setup}
         onInit={setInitRoot}
         onOpenFolder={(root) => {
           setPickedRoot(root);

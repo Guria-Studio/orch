@@ -1,11 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, CirclePause, Clock, FolderCog, FolderPlus, Hourglass, MessageSquarePlus, Play, Sparkles } from "lucide-react";
+import { AlertTriangle, CirclePause, Clock, Hourglass, Play, Sparkles } from "lucide-react";
 import { ago, canInitOrch, type Workspace } from "../api";
 import type { Conversation } from "../chat";
 import type { CiResponse } from "../delivery";
 import { engine, forge, homeConversations, needsAttention, quotaChips, workingNow, type Attention, type Engine, type Now, type ProjectNow } from "../home";
 import { useT } from "../i18n";
-import { IconButton } from "./bits";
 import { mergeQuotas, type Quota } from "./Usage";
 import { until } from "./usageRings";
 import { cliName } from "./usageSpend";
@@ -20,9 +19,6 @@ type Props = {
   workspaces: Workspace[];
   conversations: Conversation[];
   chatOrder: string[];
-  onNew: () => void;
-  onAdd: () => void;
-  onSetup: () => void;
   onInit: (root: string) => void;
   onOpenFolder: (root: string) => void;
   onOpenTask: (project: string, task: string) => void;
@@ -197,27 +193,22 @@ export function Home(props: Props) {
           )}
         </section>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
-          <button type="button" onClick={props.onNew} className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent/90">
-            <MessageSquarePlus className="size-3.5" /> {t("shell.tab.new_conversation")}
-            <Keys>⌘N</Keys>
-          </button>
-          <button type="button" onClick={props.onAdd} className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-muted/70 px-3 py-1.5 text-sm hover:bg-hover">
-            <FolderPlus className="size-3.5" /> {t("shell.landing.add_folder")}
-            <Keys>⌘O</Keys>
-          </button>
-          <IconButton label={t("shell.landing.manage_folders")} onClick={props.onSetup}>
-            <FolderCog className="size-4" strokeWidth={1.75} />
-          </IconButton>
-          <span className="ml-auto flex items-center gap-3 text-xs text-muted-fg">
-            <span>
-              <Keys>⌘K</Keys> {t("home.hint.search")}
+        {/* the actions live in the sidebar (new conversation up top, + on
+            Projects, Settings below); the home only reminds their keys */}
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-4 text-xs text-muted-fg">
+          {(
+            [
+              ["⌘N", "home.hint.new"],
+              ["⌘O", "home.hint.add"],
+              ["⌘K", "home.hint.search"],
+              ["⌘,", "home.hint.settings"],
+            ] as const
+          ).map(([keys, label]) => (
+            <span key={keys}>
+              <Keys>{keys}</Keys> {t(label)}
             </span>
-            <span>
-              <Keys>⌘,</Keys> {t("home.hint.settings")}
-            </span>
-          </span>
-        </div>
+          ))}
+        </p>
       </div>
     </div>
   );

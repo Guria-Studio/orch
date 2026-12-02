@@ -37,6 +37,7 @@ export const en = {
   "shell.sidebar.unfold": "Unfold {name}",
   "shell.sidebar.open_conversations": { one: "{count} open conversation", other: "{count} open conversations" },
   "shell.sidebar.new_here": "New conversation here",
+  "shell.sidebar.new_conversation": "New conversation (⌘N)",
   "shell.sidebar.start_conversation": "Start a conversation",
   "shell.sidebar.settings": "Settings (⌘,)",
 
@@ -235,6 +236,7 @@ export const es = {
   "shell.sidebar.unfold": "Expandir {name}",
   "shell.sidebar.open_conversations": { one: "{count} conversación abierta", other: "{count} conversaciones abiertas" },
   "shell.sidebar.new_here": "Nueva conversación aquí",
+  "shell.sidebar.new_conversation": "Nueva conversación (⌘N)",
   "shell.sidebar.start_conversation": "Iniciar una conversación",
   "shell.sidebar.settings": "Ajustes (⌘,)",
 
@@ -433,6 +435,7 @@ export const pt = {
   "shell.sidebar.unfold": "Expandir {name}",
   "shell.sidebar.open_conversations": { one: "{count} conversa aberta", other: "{count} conversas abertas" },
   "shell.sidebar.new_here": "Nova conversa aqui",
+  "shell.sidebar.new_conversation": "Nova conversa (⌘N)",
   "shell.sidebar.start_conversation": "Iniciar uma conversa",
   "shell.sidebar.settings": "Ajustes (⌘,)",
 
