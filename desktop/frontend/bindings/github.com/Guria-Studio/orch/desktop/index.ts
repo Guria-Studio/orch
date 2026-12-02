@@ -51,6 +51,7 @@ export type {
     Opened,
     Prefs,
     PromptBlock,
+    SavedConversation,
     Share,
     ShareCapability,
     ShareFacts,

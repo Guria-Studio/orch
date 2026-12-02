@@ -13,6 +13,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as json$0 from "../../../../encoding/json/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as acp$0 from "../internal/acp/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -52,7 +55,9 @@ export function Capabilities(id: string): $CancellablePromise<chat$0.Capabilitie
 }
 
 /**
- * Close ends a conversation and its agent.
+ * Close ends a conversation and its agent, and forgets its saved
+ * transcript: the person closed it. (Quitting the app keeps it:
+ * ServiceShutdown does not come through here.)
  */
 export function Close(id: string): $CancellablePromise<void> {
     return $Call.ByID(2210351097, id);
@@ -79,6 +84,36 @@ export function ConnectedAgents(projectDir: string): $CancellablePromise<$models
  */
 export function Open(projectDir: string, spec: string): $CancellablePromise<$models.Opened> {
     return $Call.ByID(3630030191, projectDir, spec);
+}
+
+/**
+ * Resume is bound: starts the agent of the saved conversation id again, in
+ * its folder, under the same id. Opened.Resumed says whether the agent
+ * continues its earlier session (session/load) or starts a new one without
+ * the earlier context: it cannot load sessions, or could not load this one.
+ */
+export function Resume(id: string): $CancellablePromise<$models.Opened> {
+    return $Call.ByID(1858111864, id);
+}
+
+/**
+ * Save is bound: keeps the conversation's title and transcript, with what
+ * the Go side knows of it (its folder, agent and ACP session). The window
+ * calls it as the conversation goes on: when a message is sent and when a
+ * turn ends. A conversation that is neither running nor saved is refused, so
+ * a late Save cannot bring back one that was closed.
+ */
+export function Save(id: string, title: string, items: json$0.RawMessage): $CancellablePromise<void> {
+    return $Call.ByID(3186900350, id, title, items);
+}
+
+/**
+ * Saved is bound: the kept conversations, oldest first. It starts no agent.
+ * A file that does not read is skipped and logged, never fatal: the others
+ * still show.
+ */
+export function Saved(): $CancellablePromise<$models.SavedConversation[] | null> {
+    return $Call.ByID(561786862);
 }
 
 /**

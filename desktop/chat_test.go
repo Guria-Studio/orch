@@ -71,7 +71,28 @@ func fakeAgent() {
 			if os.Getenv("DESKTOP_FAKE_IMAGES") != "" {
 				hello["agentCapabilities"] = map[string]any{"promptCapabilities": map[string]bool{"image": true}}
 			}
+			if os.Getenv("DESKTOP_FAKE_LOAD") != "" {
+				hello["agentCapabilities"] = map[string]any{"loadSession": true}
+			}
 			reply(hello)
+		case "session/load":
+			if os.Getenv("DESKTOP_FAKE_LOAD") == "" {
+				os.Exit(3) // the protocol forbids the call: fail whoever made it
+			}
+			// The history comes back first; only session s1 is known.
+			send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
+				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "earlier answer"}}}})
+			var p struct {
+				Params struct {
+					SessionID string `json:"sessionId"`
+				} `json:"params"`
+			}
+			_ = json.Unmarshal(in.Bytes(), &p)
+			if p.Params.SessionID != "s1" {
+				send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32002, "message": "no session " + p.Params.SessionID}})
+				continue
+			}
+			reply(nil)
 		case "session/new":
 			res := map[string]any{"sessionId": "s1", "configOptions": []any{
 				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
