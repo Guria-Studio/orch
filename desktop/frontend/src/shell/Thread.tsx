@@ -791,9 +791,10 @@ export function Composer({
             onFiles={(files) => void addImages(files.map((f) => ({ blob: f, name: f.name, type: f.type, size: f.size })))}
           />
           {conversation && (
-            <span className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-fg">
+            <span className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-fg" title={conversation.agent}>
               {conversation.agentId && <AgentLogo id={conversation.agentId} className="size-3.5" />}
-              <span className="truncate">{conversation.agent}</span>
+              {/* The brand (Claude, Codex…); what the adapter calls itself, with its version, is the tooltip. */}
+              <span className="truncate">{conversation.agentId ? brandFor(conversation.agentId).name : conversation.agent}</span>
             </span>
           )}
           {conversation && <ModelPill conversation={conversation} onError={setError} />}
