@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -136,5 +137,24 @@ func TestCommandLineHost(t *testing.T) {
 		if _, err := commandLine(ManagerConfig{Port: 4321, Host: host}); err == nil {
 			t.Errorf("host %q was accepted", host)
 		}
+	}
+}
+
+// A dev server that checks the Host header (Vite, Astro) answers 403 to the
+// tunnel's hostname: a share of one says localhost, as the browser on this
+// machine does. The dashboard's own share never does.
+func TestCommandLineAsLocalhost(t *testing.T) {
+	argv, err := commandLine(ManagerConfig{Port: 4321, Host: LoopbackV6, AsLocalhost: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(argv[len(argv)-2:], " "), "--http-host-header localhost:4321"; got != want {
+		t.Errorf("argv ends %q, want %q", got, want)
+	}
+	if argv, _ = commandLine(ManagerConfig{Port: 4321}); strings.Contains(strings.Join(argv, " "), "host-header") {
+		t.Errorf("default argv rewrites the Host: %v", argv)
+	}
+	if argv, _ = commandLine(ManagerConfig{Port: 4321, Provider: ProviderTailscaleFunnel, AsLocalhost: true}); strings.Contains(strings.Join(argv, " "), "host-header") {
+		t.Errorf("tailscale got cloudflared's flag: %v", argv)
 	}
 }
