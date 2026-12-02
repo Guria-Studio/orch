@@ -82,3 +82,52 @@ func TestComputeMetricsCountsModelMismatches(t *testing.T) {
 		}
 	}
 }
+
+// TestComputeMetricsByReviewer: each completed review counts under the
+// provider that gave it — how often it sends work back, what became of its
+// findings, and how CI went on what it approved. An attempt nobody reviewed,
+// or whose review was unavailable, is in no reviewer's row, and the figures
+// that describe the agent that wrote the work stay at zero.
+func TestComputeMetricsByReviewer(t *testing.T) {
+	leak := state.AttemptFinding{Severity: "blocking", File: "a.go", Title: "leak"}
+	style := state.AttemptFinding{Severity: "minor", File: "b.go", Title: "naming"}
+	attempts := []state.Attempt{
+		// T1: codex blocks (leak + naming); gemini then approves with the
+		// naming still there, and CI fails on what gemini approved.
+		{TaskID: "T1", Attempt: 1, Backend: "claude", Model: "sonnet", Tier: "standard", Result: "success", Verify: "fail", Review: "blocks", Reviewer: "codex", Findings: []state.AttemptFinding{leak, style}, CostUSD: 2},
+		{TaskID: "T1", Attempt: 2, Backend: "claude", Model: "sonnet", Tier: "standard", Result: "success", Verify: "pass", Review: "pass", Reviewer: "gemini", Findings: []state.AttemptFinding{style}, CI: "failure", CostUSD: 2, EffectiveModel: "opus"},
+		// The CI retry had no review: no reviewer's row.
+		{TaskID: "T1", Attempt: 1, Backend: "claude", Model: "sonnet", Tier: "standard", Result: "success", Verify: "pass", CI: "success", CostUSD: 1},
+		// T2: codex approves, CI green.
+		{TaskID: "T2", Attempt: 1, Backend: "claude", Model: "sonnet", Tier: "standard", Result: "success", Verify: "pass", Review: "pass", Reviewer: "codex", CI: "success", CostUSD: 1},
+		// T3: the checks failed before any review; T4: the review was unavailable.
+		{TaskID: "T3", Attempt: 1, Backend: "claude", Model: "sonnet", Tier: "standard", Result: "success", Verify: "fail"},
+		{TaskID: "T4", Attempt: 1, Backend: "claude", Model: "sonnet", Tier: "standard", Result: "success", Verify: "pass", Review: "unavailable", Reviewer: "gemini", CI: "failure"},
+	}
+	tasks := []state.TaskRuntime{{ID: "T1", Status: model.StatusDone}, {ID: "T2", Status: model.StatusDone}}
+	m := ComputeMetrics(attempts, tasks)
+
+	if len(m.ByReviewer) != 2 || m.ByReviewer[0].Key != "codex" || m.ByReviewer[1].Key != "gemini" {
+		t.Fatalf("reviewers = %+v", m.ByReviewer)
+	}
+	codex, gemini := m.ByReviewer[0], m.ByReviewer[1]
+	if codex.Attempts != 2 || codex.Verified != 2 || codex.SentBack != 1 || codex.SendBackRate != 0.5 {
+		t.Errorf("codex reviews = %+v, want 2 reviewed, 1 sent back", codex)
+	}
+	if codex.FindingsFixed != 1 || codex.FindingsIgnored != 1 || codex.CIAfterVerify != 1 || codex.CIFailedAfterVerify != 0 {
+		t.Errorf("codex findings and CI = %+v, want 1 fixed, 1 ignored, CI 0 of 1", codex)
+	}
+	if gemini.Attempts != 1 || gemini.SentBack != 0 || gemini.FindingsFixed != 0 || gemini.FindingsIgnored != 1 ||
+		gemini.CIAfterVerify != 1 || gemini.CIFailedAfterVerify != 1 || gemini.CIFailRate != 1 {
+		t.Errorf("gemini = %+v, want 1 reviewed, 1 ignored, CI 1 of 1 failed", gemini)
+	}
+	// The task figures and the model mismatches are the writing agent's.
+	for _, r := range m.ByReviewer {
+		if r.Tasks != 0 || r.DoneTasks != 0 || r.FirstAttempt != 0 || r.RetriesPerDone != 0 || r.CostPerDone != 0 || r.ModelMismatches != 0 {
+			t.Errorf("%s carries figures that are not a reviewer's: %+v", r.Key, r)
+		}
+	}
+	if none := ComputeMetrics(attempts[4:5], nil).ByReviewer; none == nil || len(none) != 0 {
+		t.Errorf("with no review, by_reviewer = %#v, want an empty list", none)
+	}
+}

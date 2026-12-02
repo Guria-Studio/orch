@@ -20,7 +20,9 @@ func newMetricsCmd(flags *projectFlags) *cobra.Command {
 		Short: "First-attempt rate, retries and cost per done task, verify send-backs, review findings and CI after verify, by route and tier",
 		Long: "Reads the attempts table, one row per finished attempt (recorded since orch v0.31). " +
 			"Task figures count a task under the route and tier of its first attempt; " +
-			"attempt figures count each attempt where it ran.",
+			"attempt figures count each attempt where it ran. " +
+			"A second table lists each reviewer: the attempts it reviewed, the share it sent back, " +
+			"what became of its findings and CI failing on what it approved.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p, err := openProject(cmd.Context(), flags)
@@ -69,6 +71,18 @@ func writeMetrics(w io.Writer, m project.Metrics) error {
 			key = "(none)"
 		}
 		row("tier "+key, r)
+	}
+	if err := tw.Flush(); err != nil || len(m.ByReviewer) == 0 {
+		return err
+	}
+	// The reviewers get their own table: a second writer leaves the widths
+	// of the lines above alone, and a reviewer has no task figures to show.
+	_, _ = fmt.Fprintln(w)
+	tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "REVIEWER\tREVIEWED\tSEND-BACK\tFINDINGS FIXED/IGNORED\tCI FAILED AFTER APPROVAL")
+	for _, r := range m.ByReviewer {
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%d/%d\t%s\n", r.Key, r.Attempts,
+			pct(r.SendBackRate, r.Verified), r.FindingsFixed, r.FindingsIgnored, pct(r.CIFailRate, r.CIAfterVerify))
 	}
 	return tw.Flush()
 }
