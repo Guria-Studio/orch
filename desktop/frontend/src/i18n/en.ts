@@ -10,6 +10,7 @@ import * as settings from "./parts/settings";
 import * as tasks from "./parts/tasks";
 import * as usage from "./parts/usage";
 import * as delivery from "./parts/delivery";
+import * as tests from "./parts/tests";
 
 // English, the source dictionary. Each surface keeps its messages in
 // parts/<surface>.ts, English beside its translations; this file is the
@@ -27,4 +28,5 @@ export const en = {
   ...tasks.en,
   ...usage.en,
   ...delivery.en,
+  ...tests.en,
 };

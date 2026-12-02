@@ -11,6 +11,7 @@ import * as settings from "./parts/settings";
 import * as tasks from "./parts/tasks";
 import * as usage from "./parts/usage";
 import * as delivery from "./parts/delivery";
+import * as tests from "./parts/tests";
 
 // Español neutro con tú, como el dashboard (web/src/i18n/es.ts) y
 // docs/MANUAL.es.md. Nombres de marca, comandos, flags, rutas y claves de
@@ -44,4 +45,5 @@ export const es = {
   ...tasks.es,
   ...usage.es,
   ...delivery.es,
+  ...tests.es,
 } satisfies Dictionary;
