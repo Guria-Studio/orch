@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import type { Conversation, Item } from "./chat";
+import { fromSaved, savedItems, saveMark } from "./chatStore";
+
+const base: Conversation = { id: "00000000000000aa", projectId: "/p", root: "/p", agent: "fake 1.0", agentId: "fake", version: "1.0", options: [], title: "hi", items: [], busy: false };
+const saved = (items: unknown) => ({ id: base.id, folder: "/p", agent: "fake", agentName: "fake 1.0", sessionId: "s1", title: "hi", createdAt: "", updatedAt: "", items });
+
+describe("savedItems", () => {
+  it("leaves the images' data out and keeps how many there were", () => {
+    const items: Item[] = [
+      { kind: "user", text: "look", at: 1, images: ["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"] },
+      { kind: "agent", text: "I see", at: 2 },
+      { kind: "user", text: "plain" },
+    ];
+    const out = savedItems(items);
+    expect(out).toEqual([{ kind: "user", text: "look", at: 1, imagesLeftOut: 2 }, items[1], items[2]]);
+    expect(JSON.stringify(out)).not.toContain("base64");
+    expect(items[0]).toHaveProperty("images"); // the thread on screen keeps them
+  });
+});
+
+describe("saveMark", () => {
+  it("changes when a message is sent and when its turn ends, not while the answer streams", () => {
+    expect(saveMark(base)).toBeNull(); // nothing said yet
+    const sent: Conversation = { ...base, busy: true, items: [{ kind: "user", text: "hi" }] };
+    const streaming: Conversation = { ...sent, items: [...sent.items, { kind: "agent", text: "he" }] };
+    const more: Conversation = { ...sent, items: [...sent.items, { kind: "agent", text: "hello" }, { kind: "thought", text: "…" }] };
+    const ended: Conversation = { ...more, busy: false };
+    expect(saveMark(sent)).not.toBeNull();
+    expect(saveMark(streaming)).toBe(saveMark(sent));
+    expect(saveMark(more)).toBe(saveMark(sent));
+    expect(saveMark(ended)).not.toBe(saveMark(sent));
+    const next: Conversation = { ...ended, busy: true, items: [...ended.items, { kind: "user", text: "and?" }] };
+    expect(saveMark(next)).not.toBe(saveMark(sent));
+  });
+
+  it("never saves a conversation that was only read from disk", () => {
+    expect(saveMark({ ...base, dormant: true, items: [{ kind: "user", text: "hi" }] })).toBeNull();
+  });
+});
+
+describe("fromSaved", () => {
+  it("shows the transcript under its folder, with no agent running", () => {
+    const items: Item[] = [{ kind: "user", text: "hi", at: 1, end: { at: 2, reason: "end_turn" } }, { kind: "agent", text: "hello", at: 1 }];
+    const c = fromSaved(saved(items));
+    expect(c).toMatchObject({ id: base.id, projectId: "/p", root: "/p", agent: "fake 1.0", agentId: "fake", title: "hi", busy: false, dormant: true, options: [] });
+    expect(c.items).toEqual(items);
+    // what was saved reads back as it was written
+    expect(fromSaved(saved(JSON.parse(JSON.stringify(savedItems(items))))).items).toEqual(items);
+  });
+
+  it("closes a permission card left open and drops what the thread cannot draw", () => {
+    const c = fromSaved(saved([{ kind: "permission", id: "1", title: "Edit", options: [], done: false }, null, "x", { kind: "unknown" }, { kind: "note", text: "n" }]));
+    expect(c.items).toEqual([{ kind: "permission", id: "1", title: "Edit", options: [], done: true }, { kind: "note", text: "n" }]);
+    expect(fromSaved(saved(null)).items).toEqual([]);
+    expect(fromSaved(saved({ not: "a list" })).items).toEqual([]);
+  });
+});

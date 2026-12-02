@@ -22,7 +22,7 @@ export const en = {
   "shell.task_gone": "This task is gone.",
   "shell.show_sidebar": "Show sidebar (⌘B)",
   "shell.hide_sidebar": "Hide sidebar (⌘B)",
-  "shell.end_conversation": "End conversation (stops the agent)",
+  "shell.end_conversation": "Delete conversation (stops the agent)",
   "shell.show_panel": "Show panel (⌥⌘B)",
   "shell.hide_panel": "Hide panel (⌥⌘B)",
 
@@ -183,7 +183,7 @@ export const es = {
   "shell.task_gone": "Esta tarea ya no existe.",
   "shell.show_sidebar": "Mostrar barra lateral (⌘B)",
   "shell.hide_sidebar": "Ocultar barra lateral (⌘B)",
-  "shell.end_conversation": "Terminar conversación (detiene el agente)",
+  "shell.end_conversation": "Eliminar conversación (detiene el agente)",
   "shell.show_panel": "Mostrar panel (⌥⌘B)",
   "shell.hide_panel": "Ocultar panel (⌥⌘B)",
 
@@ -344,7 +344,7 @@ export const pt = {
   "shell.task_gone": "Esta tarefa não existe mais.",
   "shell.show_sidebar": "Mostrar barra lateral (⌘B)",
   "shell.hide_sidebar": "Ocultar barra lateral (⌘B)",
-  "shell.end_conversation": "Encerrar conversa (para o agente)",
+  "shell.end_conversation": "Excluir conversa (para o agente)",
   "shell.show_panel": "Mostrar painel (⌥⌘B)",
   "shell.hide_panel": "Ocultar painel (⌥⌘B)",
 

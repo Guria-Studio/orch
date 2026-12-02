@@ -217,6 +217,7 @@ function ItemView({ item, conversation, onOpenFile }: { item: Item; conversation
               ))}
             </div>
           )}
+          {!!item.imagesLeftOut && <div className="text-xs text-muted-fg">{t("chat.thread.images_left_out", { count: item.imagesLeftOut })}</div>}
           {item.text && <div className="rounded-2xl rounded-br-md bg-muted px-4 py-2.5 text-sm whitespace-pre-wrap">{item.text}</div>}
           <Actions text={item.text} at={item.at} />
         </div>

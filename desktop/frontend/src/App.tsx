@@ -3,6 +3,7 @@ import { Bot, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal
 import { ChatService } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { toWorkspaces, useProjects } from "./api";
 import { useConversations, useQueueRunner } from "./chat";
+import { fromSaved, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
 import { isImage } from "./highlight";
 import { closeTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./tabs";
@@ -133,8 +134,57 @@ export default function App() {
     await start(activeRoot, agent, prompt);
   };
 
+  // The conversations kept from earlier launches show at once, each under its
+  // folder, with no agent started: the next message to one wakes it.
+  useEffect(() => {
+    void ChatService.Saved().then((list) => (list ?? []).forEach((sv) => dispatch({ type: "add", conversation: fromSaved(sv) })), () => {});
+  }, []);
+  // Each conversation is saved when a message is sent and when a turn ends
+  // (saveMark), not on every streamed chunk. A save that fails is tried again
+  // at the conversation's next change.
+  const saved = useRef<Record<string, string>>({});
+  useEffect(() => {
+    for (const c of Object.values(conversations)) {
+      const mark = saveMark(c);
+      if (!mark || saved.current[c.id] === mark) continue;
+      saved.current[c.id] = mark;
+      ChatService.Save(c.id, c.title, savedItems(c.items)).catch((err) => {
+        console.warn("orch: saving the conversation failed", err);
+        if (saved.current[c.id] === mark) delete saved.current[c.id];
+      });
+    }
+  }, [conversations]);
+
+  // Starts the agent of a conversation kept from an earlier launch. It
+  // continues its session when it can (ACP session/load); when it cannot, it
+  // starts a new one and the thread says so, the transcript staying above.
+  const wake = async (id: string) => {
+    dispatch({ type: "set", id, patch: { busy: true } }); // a second message meanwhile queues
+    try {
+      const opened = await ChatService.Resume(id);
+      const st = normalizeState(await ChatService.State(id).catch(() => opened));
+      dispatch({
+        type: "set",
+        id,
+        patch: {
+          dormant: false,
+          agent: opened.agent ? `${opened.agent} ${opened.version}`.trim() : conversations[id]?.agent ?? "",
+          version: opened.version,
+          ...st,
+          capabilities: opened.capabilities,
+          commands: opened.commands ?? [],
+        },
+      });
+      if (!opened.resumed) dispatch({ type: "note", id, text: t("chat.thread.fresh_start") });
+    } catch (err) {
+      dispatch({ type: "set", id, patch: { busy: false } });
+      throw err;
+    }
+  };
+
   // extra: a message with mentions or images (its blocks), else plain text.
   const send = async (id: string, text: string, extra?: SendExtra) => {
+    if (conversations[id]?.dormant) await wake(id);
     dispatch({ type: "say", id, text, images: extra?.images });
     try {
       if (extra) await ChatService.SendBlocks(id, extra.blocks);
@@ -183,8 +233,8 @@ export default function App() {
     setState((s) => replaceTab(s, "new", { kind: "chat", id: opened.id }));
     await send(opened.id, text, extra);
   };
-  // Ends a conversation: stops its agent and closes its tab. Closing the tab
-  // alone keeps it in the sidebar.
+  // Ends a conversation: stops its agent, closes its tab and deletes its
+  // saved transcript. Closing the tab alone keeps it in the sidebar.
   const endConversation = async (id: string) => {
     dispatch({ type: "remove", id });
     close(`chat:${id}`);
