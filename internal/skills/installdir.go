@@ -100,11 +100,11 @@ func ScanDir(src string) (*Tree, error) {
 	for _, e := range t.Entries {
 		switch {
 		case e.Symlink:
-			fmt.Fprintf(h, "L\x00%s\x00%s\x00", e.Path, e.Link)
+			_, _ = fmt.Fprintf(h, "L\x00%s\x00%s\x00", e.Path, e.Link)
 		case e.Special || e.Ignored:
-			fmt.Fprintf(h, "S\x00%s\x00", e.Path)
+			_, _ = fmt.Fprintf(h, "S\x00%s\x00", e.Path)
 		default:
-			fmt.Fprintf(h, "F\x00%s\x00%t\x00%d\x00", e.Path, e.Executable, e.Size)
+			_, _ = fmt.Fprintf(h, "F\x00%s\x00%t\x00%d\x00", e.Path, e.Executable, e.Size)
 			h.Write(t.data[e.Path])
 			h.Write([]byte{0})
 		}
