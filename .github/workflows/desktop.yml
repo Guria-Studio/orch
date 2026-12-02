@@ -8,10 +8,10 @@ name: Desktop
 # artifact of the run, not a release.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, develop]
     paths: ['desktop/**', 'internal/**', 'web/**', '.github/workflows/desktop.yml']
   push:
-    branches: [main]
+    branches: [main, develop]
     paths: ['desktop/**', 'internal/**', 'web/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
 
