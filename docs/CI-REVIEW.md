@@ -385,6 +385,40 @@ person.
 `go.yml` does not filter on `paths`, so a docs-only PR does run `go-test` and
 can genuinely go green. Nothing to special-case.
 
+### 1b. Protect `develop`
+
+`develop` is the integration branch for the desktop work: task branches merge
+into it by pull request, and it reaches `main` by one of its own. The `policy`
+job does not look at the base branch, so an eligible PR into an unprotected
+`develop` would be merged the moment it is opened (`mergeStateStatus` is
+`CLEAN` when nothing is required), before any check ran. It carries the same
+required checks as `main`:
+
+```bash
+gh api -X PUT repos/Guria-Studio/orch/branches/develop/protection \
+  --input - <<'JSON'
+{
+  "required_status_checks": {
+    "strict": false,
+    "contexts": ["go-test", "go-lint", "gemini-review"]
+  },
+  "enforce_admins": false,
+  "required_pull_request_reviews": null,
+  "restrictions": null
+}
+JSON
+```
+
+`strict` is off here: several task branches are open against `develop` at
+once, and requiring each to be up to date would hold an armed PR until someone
+updated it by hand. What that gives up (two PRs green apart and broken
+together) is caught by the PR from `develop` into `main`, where it is on.
+
+The desktop's own jobs (`desktop-test`, `desktop-macos` in
+`.github/workflows/desktop.yml`) are **not** required: that workflow filters on
+`paths`, and a required check that never runs holds the PR forever. They still
+run and show on every PR that touches `desktop/`, `internal/` or `web/`.
+
 ### 2. Let PRs merge themselves
 
 ```bash
