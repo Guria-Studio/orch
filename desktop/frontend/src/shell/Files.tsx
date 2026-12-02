@@ -1,9 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Clipboard, Events } from "@wailsio/runtime";
 import { ChevronRight, File, Folder, FolderOpen, LoaderCircle, Search, X } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Entry, FileContent } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { isImage, isMarkdown, isPDF, langFor } from "../highlight";
+import { draftOf, editable } from "../editor";
+import { tabKey } from "../tabs";
 import { Code, Markdown } from "./Code";
 import { ContextMenu } from "./ContextMenu";
 import { absPath, baseOf, buildMenu, dirOf, importSummary, nameProblem, type Caps, type Target } from "./fileMenu";
@@ -355,6 +357,26 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser }: { root: stri
 // Asks before a file or folder goes to the Trash.
 function ConfirmTrash({ name, dir, onConfirm, onCancel }: { name: string; dir: boolean; onConfirm: () => void; onCancel: () => void }) {
   const t = useT();
+  return (
+    <ConfirmDialog
+      title={t("files.trash_confirm.title", { name })}
+      body={dir ? t("files.trash_confirm.folder") : t("files.trash_confirm.file")}
+      action={t("files.menu.trash")}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
+  );
+}
+
+// Asks before a file tab with unsaved changes is closed.
+export function ConfirmDiscard({ name, onConfirm, onCancel }: { name: string; onConfirm: () => void; onCancel: () => void }) {
+  const t = useT();
+  return <ConfirmDialog title={t("files.editor.discard_title", { name })} body={t("files.editor.discard_body")} action={t("files.editor.discard")} onConfirm={onConfirm} onCancel={onCancel} />;
+}
+
+// A destructive action's confirmation: Cancel has the focus, Esc cancels.
+function ConfirmDialog({ title, body, action, onConfirm, onCancel }: { title: string; body: string; action: string; onConfirm: () => void; onCancel: () => void }) {
+  const t = useT();
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
     window.addEventListener("keydown", esc);
@@ -362,15 +384,15 @@ function ConfirmTrash({ name, dir, onConfirm, onCancel }: { name: string; dir: b
   }, [onCancel]);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onMouseDown={onCancel}>
-      <div role="alertdialog" aria-modal="true" aria-label={t("files.menu.trash")} onMouseDown={(e) => e.stopPropagation()} className="w-80 rounded-lg border border-line-strong bg-sidebar p-4 shadow-xl shadow-black/50">
-        <div className="text-sm font-medium">{t("files.trash_confirm.title", { name })}</div>
-        <p className="mt-1 text-xs text-muted-fg">{dir ? t("files.trash_confirm.folder") : t("files.trash_confirm.file")}</p>
+      <div role="alertdialog" aria-modal="true" aria-label={action} onMouseDown={(e) => e.stopPropagation()} className="w-80 rounded-lg border border-line-strong bg-sidebar p-4 shadow-xl shadow-black/50">
+        <div className="text-sm font-medium">{title}</div>
+        <p className="mt-1 text-xs text-muted-fg">{body}</p>
         <div className="mt-4 flex justify-end gap-2 text-xs">
           <button type="button" autoFocus onClick={onCancel} className="rounded-md border border-line-strong px-3 py-1 hover:bg-white/5">
             {t("common.cancel")}
           </button>
           <button type="button" onClick={onConfirm} className="rounded-md bg-red-500/90 px-3 py-1 text-white hover:bg-red-500">
-            {t("files.menu.trash")}
+            {action}
           </button>
         </div>
       </div>
@@ -557,6 +579,13 @@ function ImageView({ root, path }: { root: string; path: string }) {
   );
 }
 
+// The editor pulls in Monaco (a few MB), so it loads the first time a file is
+// edited, not with the window.
+const FileEditor = lazy(() => import("./FileEditor"));
+
+// A text file: in the editor when it was sent whole; markdown opens on its
+// reader with a toggle to the editor; a binary or truncated file is a
+// read-only view, highlighted by shiki.
 function TextView({ root, path, onOpenFile }: { root: string; path: string; onOpenFile: (path: string) => void }) {
   const [file, setFile] = useState<FileContent | null>(null);
   const [error, setError] = useState("");
@@ -568,38 +597,47 @@ function TextView({ root, path, onOpenFile }: { root: string; path: string; onOp
     setSource(false);
     Files.Read(root, path).then(setFile, (err) => setError(errorText(err)));
   }, [root, path]);
+  const onDisk = useCallback((text: string, version: string) => setFile((f) => f && { ...f, text, version, size: new Blob([text]).size }), []);
   if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
   if (!file) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
   if (file.binary) return <div className="p-6 text-sm text-muted-fg">{t("files.binary", { size: fmt.number(file.size) })}</div>;
   const md = isMarkdown(path);
+  const toggle = md && (
+    <div className="flex rounded-md border border-line-strong bg-card p-0.5 text-2xs">
+      {([false, true] as const).map((isSource) => (
+        <button
+          key={String(isSource)}
+          type="button"
+          onClick={() => setSource(isSource)}
+          className={`rounded px-2 py-0.5 ${source === isSource ? "bg-muted text-fg" : "text-muted-fg hover:text-fg"}`}
+        >
+          {isSource ? t("files.source") : t("files.preview")}
+        </button>
+      ))}
+    </div>
+  );
+  if (editable(file) && (!md || source)) {
+    return (
+      <Suspense fallback={<div className="flex items-center gap-2 p-6 text-xs text-muted-fg"><LoaderCircle className="size-4 animate-spin" />{t("files.editor.loading")}</div>}>
+        <FileEditor root={root} path={path} file={file} toolbar={toggle || undefined} onDisk={onDisk} />
+      </Suspense>
+    );
+  }
+  // The reader shows the unsaved text when there is some.
+  const text = (md && !source && draftOf(tabKey({ kind: "file", root, path }))?.text) || file.text;
   return (
     <div className="relative h-full overflow-auto select-text">
-      {md && (
-        <div className="sticky top-0 z-10 flex justify-end px-4 pt-3">
-          <div className="flex rounded-md border border-line-strong bg-card p-0.5 text-2xs">
-            {([false, true] as const).map((isSource) => (
-              <button
-                key={String(isSource)}
-                type="button"
-                onClick={() => setSource(isSource)}
-                className={`rounded px-2 py-0.5 ${source === isSource ? "bg-muted text-fg" : "text-muted-fg hover:text-fg"}`}
-              >
-                {isSource ? t("files.source") : t("files.preview")}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+      {md && <div className="sticky top-0 z-10 flex justify-end px-4 pt-3">{toggle}</div>}
       {md && !source ? (
         <div className="mx-auto max-w-3xl px-8 pb-10">
-          <Markdown text={file.text} file={path} onOpenFile={onOpenFile} />
+          <Markdown text={text} file={path} onOpenFile={onOpenFile} />
         </div>
       ) : (
         <div className="py-3 pr-6">
           <Code code={file.text.replace(/\n$/, "")} lang={md ? "markdown" : langFor(path)} numbered />
         </div>
       )}
-      {file.truncated && <div className="px-4 py-2 text-xs text-muted-fg">{t("files.truncated", { size: fmt.number(file.size) })}</div>}
+      {file.truncated && <div className="px-4 py-2 text-xs text-muted-fg">{t("files.truncated", { size: fmt.number(file.size) })} {t("files.editor.read_only")}.</div>}
     </div>
   );
 }
