@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { useT } from "../i18n";
 
-export type TabItem = { key: string; title: string; icon: ReactNode; busy?: boolean };
+export type TabItem = { key: string; title: string; icon: ReactNode; busy?: boolean; dirty?: boolean }; // dirty: a file with unsaved changes
 
 // The middle's tabs, after Orca's: icon, title, a close button on hover (or
 // always on the active one); middle-click closes too. The strip between them
@@ -31,6 +31,7 @@ export function TabBar({ items, active, onActivate, onClose, after }: { items: T
             <span className="shrink-0">{t.icon}</span>
             <span className="min-w-0 flex-1 truncate">{t.title}</span>
             {t.busy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
+            {t.dirty && <span role="img" aria-label={tr("files.editor.unsaved")} title={tr("files.editor.unsaved")} className="size-1.5 shrink-0 rounded-full bg-fg/80" />}
             <button
               type="button"
               aria-label={tr("shell.tab.close", { title: t.title })}
