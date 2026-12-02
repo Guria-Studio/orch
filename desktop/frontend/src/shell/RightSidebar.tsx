@@ -63,13 +63,19 @@ export function RightSidebar({
   // Opening a task shows its details; leaving it goes back to the files.
   const taskId = task?.id ?? "";
   useEffect(() => setTab(taskId ? "details" : "files"), [taskId]);
+  // Settings is orch's config.yaml: a folder orch was never set up in has none,
+  // so the tab is not there, and leaving an orch folder leaves the tab too.
+  const isOrch = project !== null;
+  useEffect(() => {
+    if (!isOrch) setTab((x) => (x === "config" ? "files" : x));
+  }, [isOrch]);
   const git = useGitStatus(root, tab === "scm");
   const changed = git.status?.isRepo ? totalChanges(git.status) : 0;
   return (
     <aside className="relative flex shrink-0 flex-col border-l border-line bg-card" style={{ width }}>
       {/* the tabs keep the left sidebar's 8 px rhythm, 12 px off the frame */}
       <div className="drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1.5 border-b border-line pr-3 pl-2.5">
-        {tabs.map(({ id, label, icon: Icon }) => (
+        {tabs.filter(({ id }) => id !== "config" || isOrch).map(({ id, label, icon: Icon }) => (
           <span key={id} className="relative">
             <IconButton label={id === "scm" && changed ? t("shell.panel.with_count", { label: t(label), count: changed }) : t(label)} active={tab === id} onClick={() => setTab(id)}>
               <Icon className="size-4" strokeWidth={1.75} />
@@ -101,7 +107,7 @@ export function RightSidebar({
         ) : tab === "scm" ? (
           <SourceControl root={root} status={git.status} error={git.error} refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
         ) : tab === "config" ? (
-          project ? <ProjectSettings project={project} onOpenFile={onOpenFile} /> : <Empty>{t("shell.config.no_project")}</Empty>
+          project && <ProjectSettings project={project} onOpenFile={onOpenFile} />
         ) : !task || !project ? (
           tab === "details" ? (
             <TaskOverview project={project} onOpenTask={onOpenTask} />

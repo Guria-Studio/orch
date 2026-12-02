@@ -8,8 +8,8 @@ export const taskBase = (projectId: string, taskId: string) => `/p/${encodeURICo
 
 // A write the dashboard takes from its local operator; a refusal throws the
 // server's detail.
-export async function postJSON<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+export async function postJSON<T>(url: string, body: unknown, method = "POST"): Promise<T> {
+  const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const text = await res.text();
   let data: unknown = text;
   try {
