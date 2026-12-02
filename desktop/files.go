@@ -1,8 +1,12 @@
 package main
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -34,10 +38,146 @@ type FileContent struct {
 	Binary    bool   `json:"binary"`
 	Truncated bool   `json:"truncated"`
 	Size      int64  `json:"size"`
+	// Version is what the file was when read (a hash of its bytes), for
+	// Write to tell whether it changed on disk since; "" when truncated.
+	Version string `json:"version"`
 }
 
 // maxRead is how much of a file the window is sent.
 const maxRead = 1 << 20
+
+// WriteResult is what a save did.
+type WriteResult struct {
+	// Version is the file's version now: the one written, or on a conflict
+	// the one on disk ("" when the file is gone).
+	Version string `json:"version"`
+	// Conflict: the file changed on disk since it was read, so nothing was
+	// written.
+	Conflict bool `json:"conflict"`
+}
+
+// fileVersion is a file's version for the conflict check: a hash of its bytes.
+// A hash, not mtime+size: an edit that keeps the size within the clock's
+// resolution (a formatter, a quick agent) still changes it, and the file is
+// at most maxRead, which hashes in about a millisecond.
+func fileVersion(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// Write is bound: saves text as rel in root, unless the file changed on disk
+// since the version expected ("" expects no file: a new one). A conflict is
+// not an error: nothing is written and the result carries the disk's version,
+// which a deliberate overwrite then passes. The text goes to a temp file in
+// the same folder, renamed over the file, so a crash never leaves it half
+// written; its mode is kept. A symlink inside the folder is written through
+// in place (renaming over it would replace the link with a file). Text over
+// maxRead, a file that is larger, the folder itself and any path out of it
+// are refused.
+// ponytail: the check and the rename are not one step; a write landing
+// between them is lost. flock does not bind other editors, so no fix here.
+func (f *Files) Write(root, rel, text, expected string) (WriteResult, error) {
+	p, err := cleanRel(rel, false)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if len(text) > maxRead {
+		return WriteResult{}, fmt.Errorf("%s: %d bytes is more than the editor saves (%d)", rel, len(text), maxRead)
+	}
+	r, err := f.open(root)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	defer func() { _ = r.Close() }()
+
+	now, mode, link := "", os.FileMode(0), false
+	switch info, err := r.Stat(p); {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return WriteResult{}, err
+	case info.IsDir():
+		return WriteResult{}, fmt.Errorf("%s is a folder", rel)
+	case info.Size() > maxRead:
+		return WriteResult{}, fmt.Errorf("%s is larger than the editor saves (%d bytes)", rel, maxRead)
+	default:
+		b, err := r.ReadFile(p)
+		if err != nil {
+			return WriteResult{}, err
+		}
+		now, mode = fileVersion(b), info.Mode().Perm()
+		l, err := r.Lstat(p)
+		if err != nil {
+			return WriteResult{}, err
+		}
+		link = l.Mode()&os.ModeSymlink != 0
+	}
+	if now != expected {
+		return WriteResult{Version: now, Conflict: true}, nil
+	}
+	if link {
+		err = writeInPlace(r, p, text)
+	} else {
+		err = writeAtomic(r, p, text, mode)
+	}
+	if err != nil {
+		return WriteResult{}, err
+	}
+	return WriteResult{Version: fileVersion([]byte(text))}, nil
+}
+
+// writeInPlace truncates and writes p (a symlink, followed inside r).
+func writeInPlace(r *os.Root, p, text string) error {
+	out, err := r.OpenFile(p, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := out.WriteString(text); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// writeAtomic writes text to a temp file beside p and renames it over p.
+// mode 0 is a new file: 0644 less the umask; else that mode exactly.
+func writeAtomic(r *os.Root, p, text string, mode os.FileMode) error {
+	tmp := path.Join(path.Dir(p), "."+path.Base(p)+"."+rand.Text()[:8]+".tmp")
+	perm := mode
+	if perm == 0 {
+		perm = 0o644
+	}
+	out, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	done := false
+	defer func() {
+		if !done {
+			_ = r.Remove(tmp)
+		}
+	}()
+	if _, err := out.WriteString(text); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if mode != 0 {
+		if err := r.Chmod(tmp, mode); err != nil { // the umask took bits off at create
+			return err
+		}
+	}
+	if err := r.Rename(tmp, p); err != nil {
+		return err
+	}
+	done = true
+	return nil
+}
 
 // List is bound: the entries of rel ("" is the folder itself) in root,
 // folders first; .git is left out.
@@ -138,6 +278,9 @@ func (f *Files) Read(root, rel string) (FileContent, error) {
 		return FileContent{}, err
 	}
 	c := FileContent{Size: info.Size(), Truncated: info.Size() > maxRead}
+	if !c.Truncated {
+		c.Version = fileVersion(b)
+	}
 	if slices.Contains(b[:min(len(b), 8<<10)], 0) {
 		c.Binary = true
 		return c, nil

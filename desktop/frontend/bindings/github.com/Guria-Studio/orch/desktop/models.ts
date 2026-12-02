@@ -272,6 +272,12 @@ export interface FileContent {
     "binary": boolean;
     "truncated": boolean;
     "size": number;
+
+    /**
+     * Version is what the file was when read (a hash of its bytes), for
+     * Write to tell whether it changed on disk since; "" when truncated.
+     */
+    "version": string;
 }
 
 /**
@@ -991,4 +997,21 @@ export interface VaultStatus {
     "errorParams"?: { [_ in string]?: string } | null;
     "notes": number;
     "indexedAt": string;
+}
+
+/**
+ * WriteResult is what a save did.
+ */
+export interface WriteResult {
+    /**
+     * Version is the file's version now: the one written, or on a conflict
+     * the one on disk ("" when the file is gone).
+     */
+    "version": string;
+
+    /**
+     * Conflict: the file changed on disk since it was read, so nothing was
+     * written.
+     */
+    "conflict": boolean;
 }

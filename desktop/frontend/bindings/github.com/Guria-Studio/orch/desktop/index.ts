@@ -73,5 +73,6 @@ export type {
     VaultLink,
     VaultNode,
     VaultNote,
-    VaultStatus
+    VaultStatus,
+    WriteResult
 } from "./models.js";
