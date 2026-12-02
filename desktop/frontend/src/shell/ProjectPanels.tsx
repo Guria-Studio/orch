@@ -5,7 +5,9 @@ import type { Listener } from "../../bindings/github.com/Guria-Studio/orch/deskt
 import type { ProjectTasks } from "../api";
 import { errorText } from "../coded";
 import { relInRoot } from "../composer";
-import { useT } from "../i18n";
+import { useT, type MessageKey } from "../i18n";
+import { changedValues, configValues, editedSections, MASKED, type Effective } from "../projectConfig";
+import { postJSON } from "../taskApi";
 import { sharedPort } from "../shares";
 import { ShareDialog, SharingStrip, useShares, type ShareDialogState } from "./Shares";
 
@@ -166,38 +168,57 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
   );
 }
 
-// /api/config/effective (internal/dashboard/settingsroutes.go): the values orch
-// runs this project with, defaults included.
-type Effective = { path: string; sections: { name: string; entries: { key: string; value: string }[] }[] | null; sources: string[] | null; warnings: string[] | null; error?: string };
-
-// The project's orch configuration as it is in effect, read-only: it is
-// edited where it lives, config.yaml, in an editor tab.
-// ponytail: no form here; the dashboard's PATCH /api/config is there if
-// editing single values in place turns out to be wanted.
+// The project's orch configuration, from the panel: the keys the dashboard's
+// Settings page edits (web/src/lib/settingsSections.ts), saved through PATCH
+// /api/config, which is config.Set, the function behind `orch config set`:
+// all or nothing, typed, comments kept. Everything else is edited in
+// config.yaml, in an editor tab.
 export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks; onOpenFile: (path: string) => void }) {
   const t = useT();
+  const url = `/p/${encodeURIComponent(project.project_id)}/api/config`;
   const [state, setState] = useState<{ data: Effective | null; error: string }>({ data: null, error: "" });
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/p/${encodeURIComponent(project.project_id)}/api/config/effective`);
+      const res = await fetch(`${url}/effective`);
       const text = await res.text();
       if (res.ok) setState({ data: JSON.parse(text) as Effective, error: "" });
       else setState((s) => ({ ...s, error: text || String(res.status) }));
     } catch (err) {
       setState((s) => ({ ...s, error: errorText(err) }));
     }
-  }, [project.project_id]);
+  }, [url]);
   useEffect(() => {
     setState({ data: null, error: "" });
+    setDraft({});
+    setSaveError("");
     void load();
   }, [load]);
 
   const { data, error } = state;
   if (!data) return <p className={`px-3 py-6 text-center text-xs ${error ? "text-red-300" : "text-muted-fg"}`}>{error ? t("shell.config.failed", { error }) : t("shell.config.loading")}</p>;
+  const values = configValues(data);
+  const changed = changedValues(draft, values);
+  const dirty = Object.keys(changed).length > 0;
+  const save = async () => {
+    setSaving(true);
+    setSaveError("");
+    try {
+      setState({ data: await postJSON<Effective>(url, { set: changed }, "PATCH"), error: "" });
+      setDraft({});
+    } catch (err) {
+      setSaveError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
   const rel = relInRoot(project.root, data.path);
   const warnings = [...(data.error ? [data.error] : []), ...(data.warnings ?? [])];
+  const button = "flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong px-2 text-2xs text-muted-fg hover:bg-white/10 hover:text-fg disabled:opacity-50";
   return (
-    <div className="flex flex-col gap-3 px-3 py-3 text-xs">
+    <div className="flex min-h-full flex-col gap-3 px-3 pt-3 text-xs">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <h3 className="font-medium text-muted-fg">{t("shell.config.title")}</h3>
@@ -209,8 +230,8 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
           <RotateCw className="size-3.5" />
         </button>
         {rel && (
-          <button type="button" onClick={() => onOpenFile(rel)} className="flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong px-2 text-2xs text-muted-fg hover:bg-white/10 hover:text-fg">
-            <FilePen className="size-3" /> {t("common.edit")}
+          <button type="button" title={t("shell.config.edit_file")} onClick={() => onOpenFile(rel)} className={button}>
+            <FilePen className="size-3" /> config.yaml
           </button>
         )}
       </div>
@@ -223,23 +244,69 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
           ))}
         </ul>
       )}
-      {(data.sections ?? []).map((s) => (
-        <section key={s.name}>
-          <h4 className="mb-1 text-2xs font-medium text-muted-fg">{s.name}</h4>
-          <dl className="divide-y divide-line rounded-md border border-line">
-            {s.entries.map((e) => (
-              <div key={e.key} className="flex items-baseline justify-between gap-3 px-2 py-1">
-                <dt className="min-w-0 truncate font-mono text-2xs text-muted-fg" title={e.key}>
-                  {e.key}
-                </dt>
-                <dd className="max-w-[55%] truncate text-right font-mono text-2xs tabular-nums select-text" title={e.value}>
-                  {e.value}
-                </dd>
-              </div>
+      {editedSections(values).map((s) => (
+        <section key={s.id}>
+          <h4 className="mb-1 text-2xs font-medium text-muted-fg">{t(`shell.config.sec.${s.id}` as MessageKey)}</h4>
+          <div className="divide-y divide-line rounded-md border border-line">
+            {s.keys.map((key) => (
+              <ConfigField key={key} name={key} value={draft[key] ?? values.get(key) ?? ""} onChange={(v) => setDraft((d) => ({ ...d, [key]: v }))} />
             ))}
-          </dl>
+          </div>
         </section>
       ))}
+      <p className="text-2xs leading-relaxed text-muted-fg">{t("shell.config.rest")}</p>
+      <div className="sticky bottom-0 -mx-3 mt-auto flex items-center gap-2 border-t border-line bg-card px-3 py-2">
+        {saveError ? (
+          <p role="alert" className="min-w-0 flex-1 break-words text-red-300">
+            {t("shell.config.not_saved", { error: saveError })}
+          </p>
+        ) : (
+          <span className="min-w-0 flex-1 text-2xs text-muted-fg">{dirty ? t("shell.config.unsaved", { count: Object.keys(changed).length }) : ""}</span>
+        )}
+        <button type="button" disabled={!dirty || saving} onClick={() => (setDraft({}), setSaveError(""))} className={button}>
+          {t("shell.config.discard")}
+        </button>
+        <button type="button" disabled={!dirty || saving} onClick={() => void save()} className="flex h-6 shrink-0 items-center rounded bg-accent px-2 text-2xs font-medium text-white hover:bg-accent/90 disabled:opacity-50">
+          {t("common.save")}
+        </button>
+      </div>
     </div>
+  );
+}
+
+// One key: a switch for true/false, else a text field. A credential prints
+// MASKED and starts empty; typing replaces it.
+function ConfigField({ name, value, onChange }: { name: string; value: string; onChange: (v: string) => void }) {
+  const t = useT();
+  const leaf = name.slice(name.lastIndexOf(".") + 1);
+  const label = (
+    <span className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-fg" title={name}>
+      {leaf}
+    </span>
+  );
+  if (value === "true" || value === "false") {
+    const on = value === "true";
+    return (
+      <label className="flex items-center gap-3 px-2 py-1.5">
+        {label}
+        <button type="button" role="switch" aria-checked={on} aria-label={name} onClick={() => onChange(on ? "false" : "true")} className={`relative h-4 w-7 shrink-0 rounded-full ${on ? "bg-accent" : "bg-white/15"}`}>
+          <span className={`absolute top-0.5 size-3 rounded-full bg-white transition-[left] ${on ? "left-3.5" : "left-0.5"}`} />
+        </button>
+      </label>
+    );
+  }
+  const masked = value === MASKED;
+  return (
+    <label className="flex items-center gap-3 px-2 py-1">
+      {label}
+      <input
+        aria-label={name}
+        value={masked || value === '""' ? "" : value}
+        placeholder={masked ? t("shell.config.secret_set") : "—"}
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-6 w-[55%] min-w-0 rounded border border-line bg-bg px-1.5 text-right font-mono text-2xs text-fg outline-none focus:border-accent"
+      />
+    </label>
   );
 }
