@@ -190,6 +190,23 @@ func (c *Client) NewSession(ctx context.Context, cwd string, mcp []MCPServer) (S
 	return s, nil
 }
 
+// LoadSession resumes the session id in cwd with session/load, for an agent
+// whose initialize said loadSession (the protocol forbids the call
+// otherwise). The agent replays the whole conversation as session/update
+// notifications before it answers, so they reach OnUpdate before LoadSession
+// returns. The answer may carry the session's options and modes, or nothing.
+func (c *Client) LoadSession(ctx context.Context, id, cwd string, mcp []MCPServer) (Session, error) {
+	if mcp == nil {
+		mcp = []MCPServer{}
+	}
+	var s Session
+	if err := c.Call(ctx, "session/load", map[string]any{"sessionId": id, "cwd": cwd, "mcpServers": mcp}, &s); err != nil {
+		return s, fmt.Errorf("acp session/load: %w", err)
+	}
+	s.ID = id
+	return s, nil
+}
+
 // Option is the session's config option in category (model, thought_level…),
 // or false.
 func (s Session) Option(category string) (ConfigOption, bool) {

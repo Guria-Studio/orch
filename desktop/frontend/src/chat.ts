@@ -17,7 +17,9 @@ export type ToolBody = { type: "text"; text: string } | { type: "diff"; path: st
 export type TurnEnd = { at: number; reason: string };
 
 export type Item =
-  | { kind: "user"; text: string; at?: number; end?: TurnEnd; images?: string[] } // at: when it was sent (ms); end: how its turn ended; images: data URLs, in memory only
+  // at: when it was sent (ms); end: how its turn ended; images: data URLs, in
+  // memory only; imagesLeftOut: how many it had before it was saved without them
+  | { kind: "user"; text: string; at?: number; end?: TurnEnd; images?: string[]; imagesLeftOut?: number }
   | { kind: "agent"; text: string; at?: number } // at: when it began
   | { kind: "thought"; text: string }
   | { kind: "tool"; id: string; title: string; status: string; body: ToolBody[]; toolKind?: string } // toolKind: the ACP kind (read, edit, search, ...)
@@ -43,6 +45,7 @@ export type Conversation = {
   commands?: AvailableCommand[]; // the agent's latest slash commands; undefined until it sends some
   capabilities?: Capabilities; // what it accepts in a message (images…)
   queue?: QueueState; // follow-ups typed while a turn runs
+  dormant?: boolean; // read from disk at launch: no agent runs for it until the next message (chatStore.ts)
 };
 
 type Action =
@@ -51,6 +54,7 @@ type Action =
   | { type: "queue"; id: string; action: QueueAction }
   | { type: "event"; ev: ChatEvent }
   | { type: "set"; id: string; patch: Partial<Conversation> }
+  | { type: "note"; id: string; text: string }
   | { type: "remove"; id: string };
 
 type State = Record<string, Conversation>;
@@ -173,6 +177,10 @@ function reduce(state: State, a: Action): State {
     case "set": {
       const c = state[a.id];
       return c ? { ...state, [a.id]: { ...c, ...a.patch } } : state;
+    }
+    case "note": {
+      const c = state[a.id];
+      return c ? { ...state, [a.id]: { ...c, items: [...c.items, { kind: "note", text: a.text }] } } : state;
     }
     case "remove": {
       const { [a.id]: _gone, ...rest } = state;

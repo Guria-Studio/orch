@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"sort"
-	"strconv"
 	"sync"
 	"time"
 
@@ -30,14 +29,19 @@ type ChatService struct {
 	mu       sync.Mutex
 	closed   bool
 	opening  sync.WaitGroup
-	next     int
 	sessions map[string]*conversation
+
+	// dir is where conversations are kept between launches (chat_store.go);
+	// saving guards its files.
+	dir    string
+	saving sync.Mutex
 }
 
 type conversation struct {
 	*chat.Session
-	stop context.CancelFunc
-	dir  string // the folder it runs in: @-mentions must stay inside
+	stop  context.CancelFunc
+	dir   string // the folder it runs in: @-mentions must stay inside
+	agent string // the agent id it was started with
 }
 
 // openTimeout bounds an agent's start: launch, initialize, session/new and
@@ -50,7 +54,7 @@ var optionTimeout = 30 * time.Second
 
 func newChatService() *ChatService {
 	ctx, stop := context.WithCancel(context.Background())
-	return &ChatService{ctx: ctx, stop: stop, sessions: map[string]*conversation{}}
+	return &ChatService{ctx: ctx, stop: stop, sessions: map[string]*conversation{}, dir: conversationsDir()}
 }
 
 // ChatEvent is what the window receives.
@@ -76,6 +80,9 @@ type Opened struct {
 	// one) and the model a _meta named; State has them as they change.
 	Modes *acp.Modes `json:"modes,omitempty"`
 	Model string     `json:"model,omitempty"`
+	// Resumed is true when Resume continued the agent's earlier session;
+	// false there means the agent starts without the earlier context.
+	Resumed bool `json:"resumed"`
 }
 
 // Agents lists the agent ids a conversation in projectDir can use: the
@@ -104,6 +111,12 @@ func (c *ChatService) Agents(projectDir string) ([]string, error) {
 
 // Open starts the agent named by spec, "<id>[/<model>]", in projectDir.
 func (c *ChatService) Open(projectDir, spec string) (Opened, error) {
+	return c.open(projectDir, spec, newConversationID(), "")
+}
+
+// open starts the agent as conversation key; resume is the ACP session to
+// continue, "" for a new one.
+func (c *ChatService) open(projectDir, spec, key, resume string) (Opened, error) {
 	id, model := acp.SplitSpec(spec)
 	if id == "" {
 		return Opened{}, errors.New("choose an agent")
@@ -123,10 +136,12 @@ func (c *ChatService) Open(projectDir, spec string) (Opened, error) {
 		c.mu.Unlock()
 		return Opened{}, errors.New("orch is closing")
 	}
+	if c.sessions[key] != nil {
+		c.mu.Unlock()
+		return Opened{}, fmt.Errorf("conversation %q is already open", key)
+	}
 	c.opening.Add(1)
 	defer c.opening.Done()
-	c.next++
-	key := strconv.Itoa(c.next)
 	c.mu.Unlock()
 
 	// The agent lives under ctx; a start that takes longer than
@@ -135,7 +150,7 @@ func (c *ChatService) Open(projectDir, spec string) (Opened, error) {
 	timer := time.AfterFunc(openTimeout, stop)
 	s, err := chat.Open(ctx, chat.Options{
 		Argv: argv, Dir: projectDir, MCP: orchServer(projectDir),
-		Client: "orch-desktop", Version: version,
+		Client: "orch-desktop", Version: version, Resume: resume,
 		Emit: func(e chat.Event) {
 			if c.emit != nil {
 				c.emit("chat", ChatEvent{Session: key, Event: e})
@@ -167,11 +182,11 @@ func (c *ChatService) Open(projectDir, spec string) (Opened, error) {
 		stop()
 		return Opened{}, errors.New("orch is closing")
 	}
-	c.sessions[key] = &conversation{Session: s, stop: stop, dir: projectDir}
+	c.sessions[key] = &conversation{Session: s, stop: stop, dir: projectDir, agent: id}
 	c.mu.Unlock()
 	name, ver := s.Agent()
 	st := s.State()
-	return Opened{ID: key, Agent: name, Version: ver, Options: st.Options, Capabilities: s.Capabilities(), Commands: s.Commands(), Modes: st.Modes, Model: st.Model}, nil
+	return Opened{ID: key, Agent: name, Version: ver, Options: st.Options, Capabilities: s.Capabilities(), Commands: s.Commands(), Modes: st.Modes, Model: st.Model, Resumed: s.Resumed()}, nil
 }
 
 func (c *ChatService) session(id string) (*conversation, error) {
@@ -245,12 +260,15 @@ func (c *ChatService) Cancel(id string) error {
 	return s.Cancel()
 }
 
-// Close ends a conversation and its agent.
+// Close ends a conversation and its agent, and forgets its saved
+// transcript: the person closed it. (Quitting the app keeps it:
+// ServiceShutdown does not come through here.)
 func (c *ChatService) Close(id string) error {
 	c.mu.Lock()
 	s := c.sessions[id]
 	delete(c.sessions, id)
 	c.mu.Unlock()
+	c.forget(id)
 	if s == nil {
 		return nil
 	}

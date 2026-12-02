@@ -82,10 +82,11 @@ func fakeAgent() {
 			ID     *json.RawMessage `json:"id"`
 			Method string           `json:"method"`
 			Params struct {
-				Prompt   json.RawMessage `json:"prompt"`
-				ConfigID string          `json:"configId"`
-				Value    string          `json:"value"`
-				ModeID   string          `json:"modeId"`
+				Prompt    json.RawMessage `json:"prompt"`
+				ConfigID  string          `json:"configId"`
+				Value     string          `json:"value"`
+				ModeID    string          `json:"modeId"`
+				SessionID string          `json:"sessionId"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(in.Bytes(), &m) != nil {
@@ -97,7 +98,7 @@ func fakeAgent() {
 		}
 		switch m.Method {
 		case "initialize":
-			caps := map[string]any{"loadSession": true}
+			caps := map[string]any{"loadSession": os.Getenv("CHAT_FAKE_NO_LOAD") == ""}
 			if os.Getenv("CHAT_FAKE_IMAGES") != "" {
 				caps["promptCapabilities"] = map[string]bool{"image": true, "embeddedContext": true}
 			}
@@ -121,6 +122,20 @@ func fakeAgent() {
 					map[string]any{"name": "compact", "description": "Compact the session"},
 				})
 			}
+		case "session/load":
+			if os.Getenv("CHAT_FAKE_NO_LOAD") != "" {
+				os.Exit(3) // the protocol forbids the call: fail whoever made it
+			}
+			// The history comes back first, as the protocol asks; a session
+			// the agent does not know replays some of it and then fails.
+			update(map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]string{"type": "text", "text": "earlier question"}})
+			update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "earlier answer"}})
+			update(map[string]any{"sessionUpdate": "usage_update", "used": 700, "size": 200000})
+			if m.Params.SessionID != "known" {
+				send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32002, "message": "no session " + m.Params.SessionID}})
+				continue
+			}
+			reply(nil)
 		case "session/set_config_option":
 			switch m.Params.ConfigID {
 			case "model":

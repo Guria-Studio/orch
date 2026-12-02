@@ -3,6 +3,9 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as json$0 from "../../../../encoding/json/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as acp$0 from "../internal/acp/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -528,6 +531,12 @@ export interface Opened {
      */
     "modes"?: acp$0.Modes | null;
     "model"?: string;
+
+    /**
+     * Resumed is true when Resume continued the agent's earlier session;
+     * false there means the agent starts without the earlier context.
+     */
+    "resumed": boolean;
 }
 
 /**
@@ -618,6 +627,41 @@ export interface PromptBlock {
      */
     "mimeType"?: string;
     "data"?: string;
+}
+
+/**
+ * SavedConversation is a conversation as it is kept between launches: one
+ * JSON file each, <id>.json in conversations/ beside desktop.json.
+ */
+export interface SavedConversation {
+    "id": string;
+
+    /**
+     * Folder is the project it runs in and Agent the agent id it was started
+     * with: what a later launch needs to continue it. AgentName is how the
+     * agent named itself, for the thread's heading.
+     */
+    "folder": string;
+    "agent": string;
+    "agentName"?: string;
+
+    /**
+     * SessionID is the agent's ACP session id, what session/load takes.
+     */
+    "sessionId": string;
+    "title": string;
+
+    /**
+     * RFC 3339, UTC
+     */
+    "createdAt": string;
+    "updatedAt": string;
+
+    /**
+     * Items is the transcript as the window draws it. The Go side keeps it
+     * and never reads it; the window leaves image data out of it.
+     */
+    "items": json$0.RawMessage;
 }
 
 /**
