@@ -197,7 +197,11 @@ export type MetricsRow = {
   model_mismatches: number;
 };
 
-export type Metrics = { total: MetricsRow; by_route: MetricsRow[] | null; by_tier: MetricsRow[] | null };
+// by_reviewer rows carry only what a review answers for: attempts is the
+// attempts that provider reviewed, sent_back those it blocked, the findings
+// its own and the CI figures those of what it approved; the rest is 0. Absent
+// from an orch older than the field.
+export type Metrics = { total: MetricsRow; by_route: MetricsRow[] | null; by_tier: MetricsRow[] | null; by_reviewer?: MetricsRow[] | null };
 
 // Of the review's findings that are settled, the share the agent fixed;
 // undefined when none is settled yet.

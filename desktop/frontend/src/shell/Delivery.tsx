@@ -278,13 +278,18 @@ export function ReviewView({ project }: { project: ProjectTasks }) {
       )}
       <Rows title={t("review.by_route")} rows={data.by_route ?? []} />
       <Rows title={t("review.by_tier")} rows={data.by_tier ?? []} />
+      <Rows title={t("review.by_reviewer")} rows={data.by_reviewer ?? []} reviewer />
     </div>
   );
 }
 
 const COLS: MessageKey[] = ["review.col.attempts", "review.col.first_try", "review.col.sent_back", "review.col.fixed", "review.col.ci_fail", "review.col.retries", "review.col.cost"];
 
-function Rows({ title, rows }: { title: string; rows: MetricsRow[] }) {
+// A reviewer's row has no task figures (first attempt, retries, cost): those
+// are the writing agent's.
+const REVIEWER_COLS: MessageKey[] = ["review.col.reviewed", "review.col.sent_back", "review.col.fixed", "review.col.ci_fail"];
+
+function Rows({ title, rows, reviewer }: { title: string; rows: MetricsRow[]; reviewer?: boolean }) {
   const t = useT();
   if (rows.length === 0) return null;
   const td = "border-b border-line px-2 py-1.5 text-right tabular-nums";
@@ -296,7 +301,7 @@ function Rows({ title, rows }: { title: string; rows: MetricsRow[] }) {
           <thead className="text-2xs text-muted-fg">
             <tr>
               <th className="border-b border-line px-2 py-1.5 text-left font-medium">{title}</th>
-              {COLS.map((c) => (
+              {(reviewer ? REVIEWER_COLS : COLS).map((c) => (
                 <th key={c} className="border-b border-line px-2 py-1.5 text-right font-medium">
                   {t(c)}
                 </th>
@@ -310,12 +315,12 @@ function Rows({ title, rows }: { title: string; rows: MetricsRow[] }) {
                 <tr key={r.key}>
                   <td className="border-b border-line px-2 py-1.5 font-mono text-2xs">{r.key}</td>
                   <td className={td}>{fmt.number(r.attempts)}</td>
-                  <td className={td}>{rate(r.first_attempt, r.done_tasks)}</td>
+                  {!reviewer && <td className={td}>{rate(r.first_attempt, r.done_tasks)}</td>}
                   <td className={td}>{rate(r.sent_back, r.verified)}</td>
                   <td className={td}>{fixed === undefined ? "–" : fmt.percent(fixed)}</td>
                   <td className={`${td} ${r.ci_failed_after_verify > 0 ? "text-amber-300" : ""}`}>{rate(r.ci_failed_after_verify, r.ci_after_verify)}</td>
-                  <td className={td}>{r.done_tasks ? fmt.number(r.retries_per_done) : "–"}</td>
-                  <td className={td}>{r.done_tasks ? fmt.usd(r.cost_per_done_usd) : "–"}</td>
+                  {!reviewer && <td className={td}>{r.done_tasks ? fmt.number(r.retries_per_done) : "–"}</td>}
+                  {!reviewer && <td className={td}>{r.done_tasks ? fmt.usd(r.cost_per_done_usd) : "–"}</td>}
                 </tr>
               );
             })}
