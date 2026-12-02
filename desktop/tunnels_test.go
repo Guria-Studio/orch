@@ -167,7 +167,7 @@ func TestPrepareShareReturnsTheFactsAndStartsNothing(t *testing.T) {
 	if f.Port != 5173 || f.Process != "node" || f.Root != r.root {
 		t.Errorf("facts = %+v", f)
 	}
-	if want := "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:5173"; f.Command != want {
+	if want := "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:5173 --http-host-header localhost:5173"; f.Command != want {
 		t.Errorf("Command = %q, want %q", f.Command, want)
 	}
 	if f.Token == "" || len(f.Token) < 32 {
@@ -231,13 +231,13 @@ func TestShareReachesAnIPv6OnlyServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareShare of an IPv6-only listener: %v", err)
 	}
-	if want := "cloudflared tunnel --no-autoupdate --url http://[::1]:3000"; f.Command != want {
+	if want := "cloudflared tunnel --no-autoupdate --url http://[::1]:3000 --http-host-header localhost:3000"; f.Command != want {
 		t.Errorf("Command = %q, want %q", f.Command, want)
 	}
 	if _, err := r.Share(r.root, 3000, f.Token); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/fake/bin/cloudflared", "tunnel", "--no-autoupdate", "--url", "http://[::1]:3000"}
+	want := []string{"/fake/bin/cloudflared", "tunnel", "--no-autoupdate", "--url", "http://[::1]:3000", "--http-host-header", "localhost:3000"}
 	if len(r.spawns) != 1 || !slices.Equal(r.spawns[0], want) {
 		t.Errorf("argv = %v, want %v", r.spawns, want)
 	}
@@ -343,7 +343,7 @@ func TestShareStartsAQuickTunnelAndGoesLive(t *testing.T) {
 	if s.State != ShareStarting && s.State != ShareLive {
 		t.Errorf("State = %q", s.State)
 	}
-	want := []string{"/fake/bin/cloudflared", "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:5173"}
+	want := []string{"/fake/bin/cloudflared", "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:5173", "--http-host-header", "localhost:5173"}
 	if len(r.spawns) != 1 || !slices.Equal(r.spawns[0], want) {
 		t.Errorf("argv = %v, want %v", r.spawns, want)
 	}
