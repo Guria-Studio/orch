@@ -50,7 +50,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
+      # write: merging a PR, or arming GitHub to, writes to the base branch;
+      # with read the arm step failed with "Resource not accessible by
+      # integration" on every eligible PR (docs/CI-REVIEW.md). Only the
+      # collect, publish, arm and disarm steps are handed the token; the steps that run
+      # the PR's own scripts (the policy self-test and its evaluation) get none.
+      contents: write
       # write, not read: the arm/disarm steps below call `gh pr merge`.
       pull-requests: write
       checks: write

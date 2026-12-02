@@ -431,13 +431,14 @@ with a GraphQL error that names no cause — the step turns it into a
 warning pointing back here, but the fix is the flag.
 
 "Resource not accessible by integration" is the other cause, and the one seen
-on every eligible PR in November 2026: the `policy` job's token has
-`contents: read`, and arming auto-merge with the workflow token most likely
-needs `contents: write` as well (not verified here: it would take arming a
-real PR). Granting it is a decision, not a fix — that token
-would then be able to push — so it is not made here. Until someone makes it,
-eligible PRs are reviewed and wait for a human like the rest; set
-`ORCH_AUTOMERGE` to `off` if the warning is noise.
+on every eligible PR in November 2026: the `policy` job's token had
+`contents: read`, and merging a PR (or arming GitHub to) writes to the base
+branch. Since 2026-12-02 the job has `contents: write`, the maintainer's
+decision: that token can push, so the job hands it only to the steps that call
+`gh` (collect, publish, arm, disarm), never to the ones that run the PR's own scripts.
+That this was the whole cause is not verified until an eligible PR arms; if
+the warning still shows on one, read the step's error before anything else,
+and set `ORCH_AUTOMERGE` to `off` if it is noise.
 
 ### The switch
 
