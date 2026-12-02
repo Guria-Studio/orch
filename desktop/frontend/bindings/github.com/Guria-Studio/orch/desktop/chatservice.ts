@@ -97,8 +97,25 @@ export function SendBlocks(id: string, blocks: $models.PromptBlock[] | null): $C
 }
 
 /**
+ * SetMode switches the conversation's mode (its mode option, else
+ * session/set_mode) to one the agent offers.
+ */
+export function SetMode(id: string, modeID: string): $CancellablePromise<void> {
+    return $Call.ByID(663171742, id, modeID);
+}
+
+/**
  * SetOption sets a session option (model, thought_level…).
  */
 export function SetOption(id: string, category: string, value: string): $CancellablePromise<void> {
     return $Call.ByID(1296878992, id, category, value);
+}
+
+/**
+ * State is the conversation's options, modes, usage and model as the agent
+ * last reported them: what the composer shows after a change it asked for
+ * (set_config_option's answer is no event).
+ */
+export function State(id: string): $CancellablePromise<chat$0.State> {
+    return $Call.ByID(1868886516, id);
 }

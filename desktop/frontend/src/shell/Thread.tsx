@@ -32,6 +32,8 @@ import {
 import { loadHistory, remember, saveHistory, step, wantsHistory, type HistoryEntry, type Nav } from "../promptHistory";
 import type { Img, QueueAction, QueueState } from "../promptQueue";
 import { commandRows, ComposerMenu, ImageStrip, MentionBackdrop, pathRows, QueuePanel, useMentionSearch } from "./composerUI";
+import { AttachButton, ContextRing, ModelPill, ModeShield } from "./composerControls";
+import { checkoutKind, type CheckoutInfo } from "../sessionOptions";
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err);
 
@@ -713,7 +715,7 @@ export function Composer({
   return (
     <div className="mx-auto w-full max-w-3xl px-6 pb-5">
       {error && <div className="mb-2 text-xs text-red-400 select-text">{error}</div>}
-      {conversation && busy && <RunningPill conversation={conversation} stopping={stopping} />}
+      {conversation && (busy || !!queue?.items.length) && <RunningPill conversation={conversation} busy={busy} queued={queue?.items.length ?? 0} stopping={stopping} />}
       {queue && onQueue && <QueuePanel queue={queue} onAction={onQueue} />}
       <div className="relative">
       {menuOpen &&
@@ -783,16 +785,21 @@ export function Composer({
           </div>
         )}
         <div className="flex items-center gap-2 px-3 pb-2.5">
+          <AttachButton
+            allowed={!!imagesAllowed && !disabled}
+            reason={imagesReason ?? t("chat.images.unsupported")}
+            onFiles={(files) => void addImages(files.map((f) => ({ blob: f, name: f.name, type: f.type, size: f.size })))}
+          />
           {conversation && (
             <span className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-fg">
               {conversation.agentId && <AgentLogo id={conversation.agentId} className="size-3.5" />}
               <span className="truncate">{conversation.agent}</span>
             </span>
           )}
-          {conversation && <OptionPicker conversation={conversation} category="model" label={t("chat.composer.model")} onError={setError} />}
-          {conversation && <OptionPicker conversation={conversation} category="thought_level" label={t("chat.composer.effort")} onError={setError} />}
-          {conversation?.cost && <span className="text-2xs text-muted-fg/70 tabular-nums">{conversation.cost}</span>}
+          {conversation && <ModelPill conversation={conversation} onError={setError} />}
           <span className="ml-auto" />
+          {conversation && <ContextRing conversation={conversation} />}
+          {conversation && <ModeShield conversation={conversation} onError={setError} />}
           {busy && canQueue && hasContent && (
             <button
               type="button"
@@ -835,61 +842,35 @@ export function Composer({
   );
 }
 
-// The turn is running: how many tool calls are still going, or just that it is.
-function RunningPill({ conversation, stopping }: { conversation: Conversation; stopping: boolean }) {
+// Above the box while a turn runs or follow-ups wait: "2 running · 1 queued"
+// (the turn's tool calls still going, else that it is working; the queue).
+function RunningPill({ conversation, busy, queued, stopping }: { conversation: Conversation; busy: boolean; queued: number; stopping: boolean }) {
   const t = useT();
   const n = running(conversation.items);
+  const parts: string[] = [];
+  if (busy) parts.push(stopping ? t("chat.composer.stopping") : n > 0 ? t("chat.pending.running", { count: n }) : t("chat.status.working"));
+  if (queued > 0) parts.push(t("chat.pending.queued", { count: queued }));
   return (
     <div className="mb-2 flex justify-center">
-      <span className="flex items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1 text-xs text-muted-fg">
-        <LoaderCircle className="size-3 animate-spin" />
-        {stopping ? t("chat.composer.stopping") : n > 0 ? t("chat.status.running_calls", { count: n }) : t("chat.status.working")}
+      <span role="status" className="flex items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1 text-xs text-muted-fg">
+        {busy && <LoaderCircle className="size-3 animate-spin" />}
+        {parts.join(" · ")}
       </span>
     </div>
   );
 }
 
-// One of the agent's session options (model, reasoning effort): a picker when
-// the agent offers choices, the current value as text when it offers none,
-// nothing when it has no such option. The choice goes to the agent; the
-// picker follows it only when the agent accepted.
-function OptionPicker({ conversation, category, label, onError }: { conversation: Conversation; category: string; label: string; onError: (e: string) => void }) {
-  const opt = conversation.options.find((o) => o.category === category);
-  const [value, setValue] = useState(String(opt?.currentValue ?? ""));
-  if (!opt) return null;
-  const choices = opt.options ?? [];
-  const name = (v: string) => choices.find((o) => o.value === v)?.name || v;
-  if (choices.length < 2) return value ? <span className="truncate font-mono text-2xs text-muted-fg">{name(value)}</span> : null;
-  return (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(e) => {
-        const next = e.target.value;
-        ChatService.SetOption(conversation.id, category, next).then(
-          () => setValue(next),
-          (err) => onError(errorText(err)),
-        );
-      }}
-      className="max-w-40 truncate rounded-md bg-transparent py-0.5 font-mono text-2xs text-muted-fg outline-none hover:text-fg"
-    >
-      {choices.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.name || o.value}
-        </option>
-      ))}
-    </select>
-  );
-}
-
-// Where the conversation runs: this computer, its folder, the folder's branch.
+// Where the conversation runs: this computer, its folder (the full path in
+// its tooltip; the main checkout or a linked worktree), the folder's branch.
 function Footer({ conversation }: { conversation: Conversation }) {
+  const t = useT();
   const [machine, setMachine] = useState("");
-  const [branch, setBranch] = useState("");
+  const [checkout, setCheckout] = useState<CheckoutInfo | null>(null);
   useEffect(() => void Files.Machine().then(setMachine, () => {}), []);
   // The agent may switch branches: read again whenever a turn ends.
-  useEffect(() => void Files.Branch(conversation.root).then(setBranch, () => setBranch("")), [conversation.root, conversation.busy]);
+  useEffect(() => void Files.Checkout(conversation.root).then(setCheckout, () => setCheckout(null)), [conversation.root, conversation.busy]);
   const folder = conversation.root.replace(/\/+$/, "").split("/").pop() || conversation.root;
+  const kind = checkoutKind(checkout);
   return (
     <div className="mt-1.5 flex items-center gap-4 px-2 text-2xs text-muted-fg select-text">
       {machine && (
@@ -901,11 +882,12 @@ function Footer({ conversation }: { conversation: Conversation }) {
       <span className="flex min-w-0 items-center gap-1" title={conversation.root}>
         <FolderOpen className="size-3 shrink-0" />
         <span className="truncate">{folder}</span>
+        {kind && <span className="shrink-0 rounded bg-muted/70 px-1 text-muted-fg">{t(kind === "worktree" ? "chat.footer.worktree" : "chat.footer.main")}</span>}
       </span>
-      {branch && (
+      {checkout?.branch && (
         <span className="flex min-w-0 items-center gap-1">
           <GitBranch className="size-3 shrink-0" />
-          <span className="truncate">{branch}</span>
+          <span className="truncate">{checkout.branch}</span>
         </span>
       )}
     </div>

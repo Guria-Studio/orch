@@ -32,7 +32,8 @@ import { Tasks } from "./shell/Tasks";
 import { NewThread, Thread } from "./shell/Thread";
 import { AgentLogo } from "./shell/AgentPicker";
 import { brandFor } from "./agentBrand";
-import { OPEN_AGENT_SETTINGS_EVENT, rememberOptions, splitSpec, withCurrent } from "./agentPicker";
+import { OPEN_AGENT_SETTINGS_EVENT, rememberOptions, splitSpec } from "./agentPicker";
+import { normalizeState } from "./sessionOptions";
 
 const icon = "size-3.5";
 
@@ -80,6 +81,9 @@ export default function App() {
     workspaces[0]?.root ||
     "";
   const nameOf = (root: string) => workspaces.find((w) => w.root === root)?.name ?? root.split("/").pop() ?? root;
+  // The right panel's project: the open task's, else the active folder's (its
+  // task overview and latest events).
+  const panelProject = taskProject ?? workspaces.find((w) => w.root === activeRoot)?.project ?? null;
 
   // The system's folder picker; a folder that is refused opens the setup
   // with the reason.
@@ -145,17 +149,16 @@ export default function App() {
   // open (ACP offers it only then). A refused effort leaves the agent's own.
   const start = async (root: string, agent: string, text: string, effort?: string, extra?: SendExtra) => {
     const opened = await ChatService.Open(root, agent);
-    const { id: agentId, model } = splitSpec(agent);
-    let options = withCurrent(opened.options ?? [], "model", model);
+    const { id: agentId } = splitSpec(agent);
     if (effort) {
-      try {
-        await ChatService.SetOption(opened.id, "thought_level", effort);
-        options = withCurrent(options, "thought_level", effort);
-      } catch {
-        // the composer's picker shows the effort the agent kept
-      }
+      // A refused effort leaves the agent's own: the composer shows what the
+      // agent answered, never what was asked.
+      await ChatService.SetOption(opened.id, "thought_level", effort).catch(() => {});
     }
-    rememberOptions(agentId, options);
+    // Open's options and modes are the agent's answer (the model of the spec
+    // already set); State has them after the effort too.
+    const initial = normalizeState(await ChatService.State(opened.id).catch(() => opened));
+    rememberOptions(agentId, initial.options);
     dispatch({
       type: "add",
       conversation: {
@@ -165,7 +168,7 @@ export default function App() {
         agent: opened.agent ? `${opened.agent} ${opened.version}`.trim() : agent,
         agentId,
         version: opened.version,
-        options,
+        ...initial,
         title: "",
         items: [],
         busy: false,
@@ -173,8 +176,10 @@ export default function App() {
         commands: opened.commands ?? [],
       },
     });
-    // Commands the agent sent before the conversation was added here.
+    // Commands the agent sent before the conversation was added here, and
+    // its state (an effort option may arrive just after session/new).
     void ChatService.Commands(opened.id).then((commands) => dispatch({ type: "set", id: opened.id, patch: { commands: commands ?? [] } }), () => {});
+    void ChatService.State(opened.id).then((st) => dispatch({ type: "set", id: opened.id, patch: normalizeState(st) }), () => {});
     setState((s) => replaceTab(s, "new", { kind: "chat", id: opened.id }));
     await send(opened.id, text, extra);
   };
@@ -442,7 +447,7 @@ export default function App() {
           />
         )}
         <main className="flex min-w-0 flex-1 flex-col border-l border-line bg-bg">
-          <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${leftOpen ? "pl-1" : "pl-[80px]"}`}>
+          <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${leftOpen ? "pl-1" : "pl-[max(var(--traffic-lights-w),0.25rem)]"}`}>
             {!leftOpen && (
               <IconButton label={t("shell.show_sidebar")} onClick={() => setLeftOpen(true)}>
                 <PanelLeft className="size-4" strokeWidth={1.75} />
@@ -481,8 +486,8 @@ export default function App() {
             width={right.width}
             onResize={right.onPointerDown}
             task={task}
-            project={taskProject}
-            onOpenTask={(id) => taskProject && open({ kind: "task", project: taskProject.project_id, task: id })}
+            project={panelProject}
+            onOpenTask={(id) => panelProject && open({ kind: "task", project: panelProject.project_id, task: id })}
             onChanged={() => void refresh()}
             root={activeRoot}
             rootName={nameOf(activeRoot)}

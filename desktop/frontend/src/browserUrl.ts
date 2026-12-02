@@ -4,16 +4,14 @@
 // again (browser.go); this is for answering before the round trip and for
 // never putting a refused address in an iframe.
 
+import { t } from "./i18n";
+
 export type UrlResult = { ok: true; url: string } | { ok: false; reason: "empty" | "search" | "scheme" | "invalid"; hint: string };
 
-const HINT = {
-  empty: "Type an address: localhost:5173, example.com",
-  search: "That is not an address. Type a host (localhost:5173, example.com) or a full http(s) URL; searching is not supported here.",
-  scheme: "Only http, https and about:blank addresses open here.",
-  invalid: "That address is not valid.",
-} as const;
+type Reason = Extract<UrlResult, { ok: false }>["reason"];
 
-const refuse = (reason: keyof typeof HINT): UrlResult => ({ ok: false, reason, hint: HINT[reason] });
+// The hint is said in the language current when the address was refused.
+const refuse = (reason: Reason): UrlResult => ({ ok: false, reason, hint: t(`browser.url.${reason}`) });
 
 const KNOWN_SCHEME = /^(javascript|data|file|blob|about|mailto|tel|sms|wails|view-source|vbscript|chrome|ftp|ws|wss):/i;
 const HTTP = /^https?:\/\//i;

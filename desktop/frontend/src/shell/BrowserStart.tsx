@@ -4,11 +4,14 @@ import { Browser, Tunnels } from "../../bindings/github.com/Guria-Studio/orch/de
 import type { Listener } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { sharedPort } from "../shares";
 import { ShareDialog, SharingStrip, useShares, type ShareDialogState } from "./Shares";
+import { errorText } from "../coded";
+import { useT } from "../i18n";
 
 // The browser tab before an address: the running servers that belong to this
 // project, and the addresses visited. Both lists are read when this shows and
 // when the refresh button is pressed; nothing polls.
 export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: string) => void }) {
+  const t = useT();
   const [servers, setServers] = useState<Listener[]>([]);
   const [recent, setRecent] = useState<string[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
@@ -26,13 +29,13 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
       setRecent(st.recent ?? []);
       setHidden(st.hidden ?? []);
     } catch (err) {
-      setError(String((err as Error)?.message ?? err));
+      setError(errorText(err));
     }
     try {
       setServers(root ? ((await Browser.Listening(root)) ?? []) : []);
     } catch (err) {
       setServers([]);
-      setError(String((err as Error)?.message ?? err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -42,7 +45,7 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
     void load();
   }, [load]);
 
-  const fail = (err: unknown) => setError(String((err as Error)?.message ?? err));
+  const fail = (err: unknown) => setError(errorText(err));
   const mine = servers.filter((s) => s.matched);
   const shown = mine.filter((s) => !hidden.includes(s.url));
   const hiddenCount = mine.length - shown.length;
@@ -61,7 +64,7 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
   const stopShare = (id: string) => {
     Tunnels.Stop(id).catch(fail).finally(() => void refreshShares());
   };
-  // "Compartir": nothing is exposed here. The backend hands back what will
+  // Share: nothing is exposed here. The backend hands back what will
   // happen and a one-time token, and only the dialog's confirm button uses it.
   const share = async (port: number) => {
     setError("");
@@ -82,8 +85,8 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
     <div className="min-h-0 flex-1 overflow-y-auto p-6">
       <div className="mx-auto max-w-2xl space-y-6">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-medium">Navegador</h2>
-          <button type="button" aria-label="Actualizar" title="Actualizar" disabled={busy} onClick={() => void load()} className="flex size-6 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg disabled:opacity-40">
+          <h2 className="text-sm font-medium">{t("browser.title")}</h2>
+          <button type="button" aria-label={t("common.refresh")} title={t("common.refresh")} disabled={busy} onClick={() => void load()} className="flex size-6 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg disabled:opacity-40">
             <RotateCw className={`size-3.5 ${busy ? "animate-spin" : ""}`} />
           </button>
         </div>
@@ -92,7 +95,7 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
         <SharingStrip shares={shares} onStop={stopShare} onError={setError} />
 
         <section>
-          <h3 className={title}>Este espacio de trabajo</h3>
+          <h3 className={title}>{t("browser.start.workspace")}</h3>
           {shown.length ? (
             <ul className="grid gap-2 sm:grid-cols-2">
               {shown.map((s) => (
@@ -104,14 +107,14 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
                     </button>
                     {sharedPort(shares, s.port) ? (
                       <span className="mt-2 flex items-center gap-1 text-2xs font-medium text-red-300">
-                        <span className="size-1.5 rounded-full bg-red-400" /> Compartido
+                        <span className="size-1.5 rounded-full bg-red-400" /> {t("browser.start.shared")}
                       </span>
                     ) : (
                       <button type="button" onClick={() => void share(s.port)} className="mt-2 flex items-center gap-1 rounded border border-line-strong px-2 py-0.5 text-2xs text-muted-fg hover:bg-white/10 hover:text-fg">
-                        <Radio className="size-3" /> Compartir
+                        <Radio className="size-3" /> {t("browser.start.share")}
                       </button>
                     )}
-                    <button type="button" aria-label={`Quitar ${s.url}`} title="Quitar de la lista" className={corner} onClick={() => hide(s.url)}>
+                    <button type="button" aria-label={t("browser.start.remove", { url: s.url })} title={t("browser.start.remove_server")} className={corner} onClick={() => hide(s.url)}>
                       <X className="size-3" />
                     </button>
                   </div>
@@ -119,17 +122,17 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
               ))}
             </ul>
           ) : (
-            <p className="text-xs text-muted-fg">Ningún servidor local de este proyecto está escuchando. Inicia el tuyo y pulsa actualizar.</p>
+            <p className="text-xs text-muted-fg">{t("browser.start.no_servers")}</p>
           )}
           {hiddenCount > 0 && (
             <button type="button" onClick={unhide} className="mt-2 text-xs text-muted-fg underline hover:text-fg">
-              Mostrar {hiddenCount} oculto{hiddenCount === 1 ? "" : "s"}
+              {t("browser.start.show_hidden", { count: hiddenCount })}
             </button>
           )}
         </section>
 
         <section>
-          <h3 className={title}>Recientes</h3>
+          <h3 className={title}>{t("browser.start.recent")}</h3>
           {recent.length ? (
             <ul className="grid gap-2 sm:grid-cols-2">
               {recent.map((u) => (
@@ -138,7 +141,7 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
                     <button type="button" className="block w-full text-left" onClick={() => onOpen(u)}>
                       <span className="block truncate font-mono text-[13px]">{u.replace(/^https?:\/\//, "")}</span>
                     </button>
-                    <button type="button" aria-label={`Quitar ${u}`} title="Quitar de recientes" className={corner} onClick={() => forget(u)}>
+                    <button type="button" aria-label={t("browser.start.remove", { url: u })} title={t("browser.start.remove_recent")} className={corner} onClick={() => forget(u)}>
                       <X className="size-3" />
                     </button>
                   </div>
@@ -146,7 +149,7 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
               ))}
             </ul>
           ) : (
-            <p className="text-xs text-muted-fg">Todavía no hay direcciones recientes.</p>
+            <p className="text-xs text-muted-fg">{t("browser.start.no_recent")}</p>
           )}
         </section>
       </div>

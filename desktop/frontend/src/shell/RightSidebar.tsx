@@ -7,6 +7,9 @@ import { totalChanges } from "../scm";
 import { FileTree } from "./Files";
 import { SourceControl } from "./SourceControl";
 import { TaskProperties } from "./TaskPage";
+import { ProjectActivity, TaskActivity } from "./TaskActivity";
+import { TaskChanges } from "./TaskChanges";
+import { TaskOverview } from "./TaskOverview";
 import { useT, type MessageKey } from "../i18n";
 
 type Tab = "files" | "scm" | "details" | "changes" | "activity";
@@ -20,8 +23,10 @@ const tabs: { id: Tab; label: MessageKey; icon: typeof FileText }[] = [
 ];
 
 // The panel beside the work, after Orca's: icon tabs on top; the active
-// folder's files, or the selected task's facts. Changes and Activity fill in
-// with the task API (F3).
+// folder's files, its git status, and the selected task's properties, changes
+// (its branch's diff, with Accept / Send back / Block) and activity. With no
+// task selected, Properties is the project's task overview and Activity its
+// latest events; `project` is then the active folder's project.
 export function RightSidebar({
   width,
   onResize,
@@ -60,7 +65,8 @@ export function RightSidebar({
   const changed = git.status?.isRepo ? totalChanges(git.status) : 0;
   return (
     <aside className="relative flex shrink-0 flex-col border-l border-line bg-card" style={{ width }}>
-      <div className="drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line px-2">
+      {/* the tabs keep the left sidebar's 8 px rhythm, 12 px off the frame */}
+      <div className="drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1.5 border-b border-line pr-3 pl-2.5">
         {tabs.map(({ id, label, icon: Icon }) => (
           <span key={id} className="relative">
             <IconButton label={id === "scm" && changed ? t("shell.panel.with_count", { label: t(label), count: changed }) : t(label)} active={tab === id} onClick={() => setTab(id)}>
@@ -92,12 +98,22 @@ export function RightSidebar({
           )
         ) : tab === "scm" ? (
           <SourceControl root={root} status={git.status} error={git.error} refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
-        ) : !task ? (
-          <Empty>{t("shell.panel.no_task")}</Empty>
+        ) : !task || !project ? (
+          tab === "details" ? (
+            <TaskOverview project={project} onOpenTask={onOpenTask} />
+          ) : tab === "activity" && project ? (
+            <ProjectActivity project={project} onOpenTask={onOpenTask} />
+          ) : (
+            <Empty>{t(tab === "changes" ? "shell.changes.no_task" : "shell.panel.no_task")}</Empty>
+          )
         ) : tab === "details" ? (
-          project ? <TaskProperties project={project} task={task} onOpenTask={onOpenTask} onChanged={onChanged} /> : null
+          <TaskProperties project={project} task={task} onOpenTask={onOpenTask} onChanged={onChanged} />
+        ) : tab === "changes" ? (
+          <TaskChanges key={task.id} project={project} task={task} onChanged={onChanged} />
         ) : (
-          <Empty>{t(tab === "changes" ? "shell.panel.later_changes" : "shell.panel.later_activity")}</Empty>
+          <div className="px-3 py-3">
+            <TaskActivity key={task.id} projectId={project.project_id} task={task} compact />
+          </div>
         )}
       </div>
       <ResizeHandle side="right" onPointerDown={onResize} />

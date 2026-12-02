@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultIndex, filterAgents, lastKnownFrom, parseLastKnown, pickerKey, specFor, splitSpec, usable, withCurrent, type PickerAgent } from "./agentPicker";
+import { defaultIndex, filterAgents, lastKnownFrom, parseLastKnown, pickerKey, specFor, splitSpec, usable, type PickerAgent } from "./agentPicker";
 
 const agent = (id: string, name: string, over: Partial<PickerAgent> = {}): PickerAgent => ({ id, name, cli: id, via: "PATH", launch: "npx", chatError: "", terminal: true, ...over });
 const claude = agent("claude-acp", "Claude", { cli: "claude" });
@@ -109,15 +109,5 @@ describe("last-known options", () => {
     expect(parseLastKnown("{not json")).toBeNull();
     expect(parseLastKnown(JSON.stringify({ at: "x", models: [] }))).toBeNull();
     expect(parseLastKnown(JSON.stringify({ at: 1, models: [{ value: 3 }], efforts: [] }))).toBeNull();
-  });
-});
-
-describe("withCurrent", () => {
-  it("sets one category's current value and leaves the rest", () => {
-    const next = withCurrent(options, "model", "opus");
-    expect(next[0].currentValue).toBe("opus");
-    expect(next[1]).toBe(options[1]);
-    expect(options[0].currentValue).toBe("sonnet");
-    expect(withCurrent(options, "model", "")).toBe(options);
   });
 });

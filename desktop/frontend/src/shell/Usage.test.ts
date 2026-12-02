@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { CLIUsage } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
-import { ago, buildCards, mergeQuotas, until, type Quota } from "./Usage";
+import { setLanguage } from "../i18n";
+import { ago, buildCards, cardNote, mergeQuotas, until, windowLabel, type Quota } from "./Usage";
+
+afterEach(() => setLanguage("en"));
 
 const q = (backend: string, seen: string, util: number, resets = 0, disabled = false): Quota => ({
   backend,
@@ -84,5 +87,27 @@ describe("buildCards live", () => {
     expect(c.windows[0].utilization).toBe(0.34);
     expect(c.live).toBe("ok");
     expect(buildCards([cli("claude", { live: "off" })], [], now)[0].live).toBe("off");
+  });
+});
+
+describe("in Spanish and Portuguese", () => {
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  it("says how old the data is with the locale's relative time", () => {
+    setLanguage("es");
+    expect([ago("2026-12-01T11:59:50Z", now), ago("2026-12-01T11:57:00Z", now)]).toEqual(["ahora mismo", "hace 3 min"]);
+    setLanguage("pt");
+    expect(ago("2026-12-01T09:00:00Z", now)).toBe("há 3 h");
+    expect(windowLabel("seven_day_opus")).toBe("Semana · opus");
+  });
+
+  it("says a card's note by its code, else as Go wrote it", () => {
+    const [c] = buildCards([cli("pi", { note: "Connected. It exposes no usage limits on this machine.", noteCode: "usage.no_limits" })], [], now);
+    expect(cardNote(c)).toBe("Connected. It exposes no usage limits on this machine.");
+    setLanguage("es");
+    expect(cardNote(c)).toBe("Conectado. No expone límites de uso en esta máquina.");
+    setLanguage("pt");
+    const [codex] = buildCards([cli("codex", { note: "No recent Codex session with rate limits yet.", noteCode: "usage.codex_no_session" })], [], now);
+    expect(cardNote(codex)).toBe("Ainda não há uma sessão recente do Codex com limites de uso.");
+    expect(cardNote({ ...codex, noteCode: "" , note: "" })).toBe("Sem dados de cota.");
   });
 });

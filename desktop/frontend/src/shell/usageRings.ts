@@ -2,6 +2,8 @@
 // A CLI is one icon of up to two concentric rings, one per quota window (5 hours
 // inside, week outside), and the numbers live in the tooltip and aria-label.
 
+import { fmt, t } from "../i18n";
+
 export type Win = { window: string; utilization: number; resets_at: number };
 
 export type RingKind = "five_hour" | "seven_day" | "other";
@@ -77,41 +79,40 @@ export function concentric(c: { detected: boolean; windows: Win[] }, size: numbe
   };
 }
 
-export const RINGS_LEGEND = "inner: 5 hours · outer: week";
+// Which ring is which, in the current language.
+export const ringsLegend = () => t("usage.rings_legend");
 
 // The tooltip / accessible name with the ring legend on its own line, only
 // when both rings are drawn: on a single ring "inner/outer" would mislead.
 export function clusterLabel(name: string, detected: boolean, ws: Win[], now: number): string {
   const title = clusterTitle(name, detected, ws, now);
-  return detected && clusterRings(ws).length === 2 ? `${title}\n${RINGS_LEGEND}` : title;
+  return detected && clusterRings(ws).length === 2 ? `${title}\n${ringsLegend()}` : title;
 }
 
+// The time left to a reset in the locale's short units: "1d 1h", "1h 1m", "2m"
+// (es "1h 1min", pt "1 h 1 min"); always two units once past an hour.
 export function until(resetsAt: number, now: number): string {
   const s = Math.max(0, resetsAt - now / 1000);
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
-  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+  return d ? `${fmt.unit(d, "day")} ${fmt.unit(h, "hour")}` : h ? `${fmt.unit(h, "hour")} ${fmt.unit(m, "minute")}` : fmt.unit(m, "minute");
 }
-
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const two = (n: number) => String(n).padStart(2, "0");
 
 // "resets in 2h 0m" within a day, else "resets Fri 10:00" (local time).
 function resetNote(resetsAt: number, now: number): string {
   if (!resetsAt) return "";
-  if (resetsAt * 1000 - now < 86400_000) return ` (resets in ${until(resetsAt, now)})`;
-  const d = new Date(resetsAt * 1000);
-  return ` (resets ${DAYS[d.getDay()]} ${two(d.getHours())}:${two(d.getMinutes())})`;
+  if (resetsAt * 1000 - now < 86400_000) return ` (${t("usage.resets_in", { time: until(resetsAt, now) })})`;
+  return ` (${t("usage.resets_on", { day: fmt.weekday(resetsAt * 1000), time: fmt.time(resetsAt * 1000) })})`;
 }
 
-const KIND_LABEL: Record<RingKind, string> = { five_hour: "5h", seven_day: "Week", other: "" };
+const kindLabel = (k: RingKind) => (k === "five_hour" ? t("usage.kind.five_hour") : k === "seven_day" ? t("usage.kind.week") : "");
 
 // The tooltip / accessible name: "Codex · 5h 34% (resets in 2h) · Week 61% (resets Fri 10:00)".
 export function clusterTitle(name: string, detected: boolean, ws: Win[], now: number): string {
-  if (!detected) return `${name} · not detected`;
+  if (!detected) return `${name} · ${t("usage.not_detected")}`;
   const rings = clusterRings(ws);
-  if (rings.length === 0) return `${name} · connected, no quota data`;
-  const parts = rings.map((r) => `${KIND_LABEL[r.kind] ? `${KIND_LABEL[r.kind]} ` : ""}${r.pct}%${resetNote(r.resetsAt, now)}`);
+  if (rings.length === 0) return `${name} · ${t("usage.no_quota_data")}`;
+  const parts = rings.map((r) => `${kindLabel(r.kind) ? `${kindLabel(r.kind)} ` : ""}${fmt.percent(r.pct / 100)}${resetNote(r.resetsAt, now)}`);
   return [name, ...parts].join(" · ");
 }

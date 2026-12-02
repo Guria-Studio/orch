@@ -58,8 +58,9 @@ export function Sidebar(props: Props) {
 
   return (
     <aside className="relative flex shrink-0 flex-col bg-sidebar" style={{ width: props.width }}>
-      {/* title strip: the traffic lights sit in its first 80 px */}
-      <div className="drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-2 pl-[80px] pr-2">
+      {/* title strip: on macOS the traffic lights sit in its first
+          --traffic-lights-w (index.css), centred on its height */}
+      <div className="drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-2 pr-2 pl-[max(var(--traffic-lights-w),0.75rem)]">
         <span className="text-[13px] font-semibold tracking-tight">orch</span>
         <IconButton label={t("shell.hide_sidebar")} onClick={props.onToggle}>
           <PanelLeft className="size-4" strokeWidth={1.75} />

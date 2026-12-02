@@ -29,6 +29,7 @@ export interface Event {
     "choice"?: string;
     "stopReason"?: string;
     "error"?: string;
+    "state"?: State | null;
 }
 
 /**
@@ -38,4 +39,16 @@ export interface Permission {
     "id": string;
     "toolCall": json$0.RawMessage;
     "options": acp$0.PermissionOption[] | null;
+}
+
+/**
+ * State is the session's settings and usage as the agent last reported
+ * them: the options (model, thought_level, mode…), the modes it advertised,
+ * the context window's use and the cost, and the model a _meta named.
+ */
+export interface State {
+    "options": acp$0.ConfigOption[] | null;
+    "modes"?: acp$0.Modes | null;
+    "usage"?: acp$0.Usage | null;
+    "model"?: string;
 }

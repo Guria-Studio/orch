@@ -29,8 +29,24 @@
 }
 
 :root {
-  --titlebar-h: 38px;
+  /* The window's title strip. On macOS it matches the native title bar of
+     main.go's TitleBar (hidden, transparent, unified-compact toolbar), so the
+     strip's centre line is the traffic lights': measured on macOS 26, that bar
+     is 40 pt with the buttons at y 13-27 (centre 20) and x 12-72. Change both
+     together (main.go's InvisibleTitleBarHeight too). */
+  --titlebar-h: 40px;
   --statusbar-h: 24px;
+  /* Room the traffic lights take at the strip's left: none but on macOS
+     (windowChrome.ts sets data-mac), none in full screen, where macOS hides
+     them. 84 px = the zoom button's right edge (72) + the 12 px they keep from
+     the window's edge. */
+  --traffic-lights-w: 0px;
+}
+:root[data-mac] {
+  --traffic-lights-w: 84px;
+}
+:root[data-mac][data-fullscreen] {
+  --traffic-lights-w: 0px;
 }
 
 html,

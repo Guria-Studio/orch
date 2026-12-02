@@ -30,6 +30,7 @@ export type {
     CLIUsage,
     Caps,
     ChatEvent,
+    Checkout,
     CopyResult,
     DiscardFacts,
     Entry,

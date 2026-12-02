@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLanguage } from "./i18n";
 import { fileRouteURL, isAllowedURL, parseBrowserInput } from "./browserUrl";
+
+afterEach(() => setLanguage("en"));
 
 const ok = (text: string) => {
   const r = parseBrowserInput(text);
@@ -47,6 +50,14 @@ describe("parseBrowserInput", () => {
   it("has a hint for each refusal", () => {
     const r = parseBrowserInput("javascript:1");
     expect(!r.ok && r.hint.length > 0).toBe(true);
+  });
+  it("gives the hint in the current language", () => {
+    setLanguage("es");
+    const r = parseBrowserInput("javascript:1");
+    expect(!r.ok && r.hint).toBe("Aquí solo se abren direcciones http, https y about:blank.");
+    setLanguage("pt");
+    const e = parseBrowserInput("");
+    expect(!e.ok && e.hint).toBe("Digite um endereço: localhost:5173, example.com");
   });
 });
 

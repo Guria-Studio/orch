@@ -5,6 +5,8 @@ import { appOrigin, isAllowedURL, parseBrowserInput } from "../browserUrl";
 import { back, canBack, canForward, forward, historyOf, navigate } from "../browserHistory";
 import type { Tab } from "../tabs";
 import { BrowserStart } from "./BrowserStart";
+import { errorText } from "../coded";
+import { useT } from "../i18n";
 
 export type BrowserTab = Extract<Tab, { kind: "browser" }>;
 
@@ -22,6 +24,7 @@ const isWeb = (url: string) => /^https?:\/\//i.test(url);
 // is cross-origin the frame's own history is out of reach, so a link followed
 // inside the page is not an entry.
 export function BrowserView({ tab, root, onChange }: { tab: BrowserTab; root: string; onChange: (next: BrowserTab) => void }) {
+  const t = useT();
   const hist = historyOf(tab);
   const url = tab.url;
   const allowed = !!url && isAllowedURL(url, appOrigin());
@@ -37,8 +40,8 @@ export function BrowserView({ tab, root, onChange }: { tab: BrowserTab; root: st
     setSlow(false);
     setDismissed(false);
     if (!allowed || url === "about:blank") return;
-    const t = setTimeout(() => setSlow(true), SLOW_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => clearTimeout(timer);
   }, [url, nonce, allowed]);
 
   const visit = (next: string) => {
@@ -57,43 +60,43 @@ export function BrowserView({ tab, root, onChange }: { tab: BrowserTab; root: st
     setHint("");
     onChange({ ...tab, url: h.stack[h.index] ?? "", history: h });
   };
-  const external = () => Browser.OpenExternal(url).catch((err) => setHint(String((err as Error)?.message ?? err)));
+  const external = () => Browser.OpenExternal(url).catch((err) => setHint(errorText(err)));
 
   const nav = "flex size-6 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-muted-fg";
   return (
     <div className="flex h-full flex-col">
       <form onSubmit={go} className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1.5">
-        <button type="button" aria-label="Back" title="Back" disabled={!canBack(hist)} className={nav} onClick={() => step(back(hist))}>
+        <button type="button" aria-label={t("browser.back")} title={t("browser.back")} disabled={!canBack(hist)} className={nav} onClick={() => step(back(hist))}>
           <ArrowLeft className="size-3.5" />
         </button>
-        <button type="button" aria-label="Forward" title="Forward" disabled={!canForward(hist)} className={nav} onClick={() => step(forward(hist))}>
+        <button type="button" aria-label={t("browser.forward")} title={t("browser.forward")} disabled={!canForward(hist)} className={nav} onClick={() => step(forward(hist))}>
           <ArrowRight className="size-3.5" />
         </button>
-        <button type="button" aria-label="Reload" title="Reload" disabled={!allowed} className={nav} onClick={() => setNonce((n) => n + 1)}>
+        <button type="button" aria-label={t("browser.reload")} title={t("browser.reload")} disabled={!allowed} className={nav} onClick={() => setNonce((n) => n + 1)}>
           <RotateCw className="size-3.5" />
         </button>
         <input
           autoFocus={!url}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Type a URL: localhost:5173, example.com"
-          aria-label="URL"
+          placeholder={t("browser.address_placeholder")}
+          aria-label={t("browser.address")}
           className="min-w-0 flex-1 rounded-md border border-line-strong bg-card px-2.5 py-1 font-mono text-xs outline-none select-text focus:border-accent"
         />
-        <button type="button" aria-label="Abrir en el navegador del sistema" title="Abrir en el navegador del sistema" disabled={!isWeb(url)} className={nav} onClick={() => void external()}>
+        <button type="button" aria-label={t("browser.open_external")} title={t("browser.open_external")} disabled={!isWeb(url)} className={nav} onClick={() => void external()}>
           <ExternalLink className="size-3.5" />
         </button>
       </form>
       {hint && <p role="status" className="shrink-0 border-b border-line px-3 py-1.5 text-xs text-amber-300">{hint}</p>}
       {allowed && slow && !dismissed && (
         <div role="status" className="flex shrink-0 items-center gap-3 border-b border-line bg-card px-3 py-1.5 text-xs">
-          <span className="min-w-0 flex-1 truncate text-muted-fg">Este sitio puede no permitir ser embebido</span>
+          <span className="min-w-0 flex-1 truncate text-muted-fg">{t("browser.no_embed")}</span>
           {isWeb(url) && (
             <button type="button" onClick={() => void external()} className="shrink-0 rounded border border-line-strong px-2 py-0.5 hover:bg-white/10">
-              Abrir en el navegador del sistema
+              {t("browser.open_external")}
             </button>
           )}
-          <button type="button" aria-label="Cerrar aviso" onClick={() => setDismissed(true)} className="shrink-0 text-muted-fg hover:text-fg">
+          <button type="button" aria-label={t("browser.dismiss_notice")} onClick={() => setDismissed(true)} className="shrink-0 text-muted-fg hover:text-fg">
             <X className="size-3.5" />
           </button>
         </div>
@@ -115,7 +118,7 @@ export function BrowserView({ tab, root, onChange }: { tab: BrowserTab; root: st
           className="min-h-0 flex-1 bg-white"
         />
       ) : (
-        <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-fg">Esta dirección no se puede abrir aquí. Solo http, https y about:blank.</div>
+        <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-fg">{t("browser.not_allowed")}</div>
       )}
     </div>
   );

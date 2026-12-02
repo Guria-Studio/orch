@@ -132,9 +132,3 @@ export function lastKnownOptions(agentId: string): LastKnown | null {
     return null;
   }
 }
-
-// opts with category's current value set to value (a choice made at start).
-export function withCurrent<T extends Option>(opts: T[], category: string, value: string): T[] {
-  if (!value) return opts;
-  return opts.map((o) => (o.category === category ? { ...o, currentValue: value } : o));
-}

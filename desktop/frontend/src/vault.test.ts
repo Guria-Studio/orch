@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { VaultGraph, VaultNode } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { setLanguage } from "./i18n";
 import {
   BIG_GRAPH,
+  graphLabel,
+  NO_PROJECT,
+  problemOf,
+  projectLabel,
   buildGraphData,
   classifyVaultError,
   cycle,
@@ -15,6 +20,8 @@ import {
   tipoMeta,
   truncateTitle,
 } from "./vault";
+
+afterEach(() => setLanguage("en"));
 
 // Synthetic notes only: nothing here comes from a real vault.
 const n = (id: string, over: Partial<VaultNode> = {}): VaultNode => ({ id, title: id, projeto: "", tipo: "", estado: "ativo", degree: 0, ...over });
@@ -175,5 +182,39 @@ describe("cycle", () => {
     expect(cycle(["a", "b", "c"], null, 1)).toBe("a");
     expect(cycle(["a", "b", "c"], "zzz", -1)).toBe("c");
     expect(cycle([], "a", 1)).toBeNull();
+  });
+});
+
+describe("in Spanish and Portuguese", () => {
+  // A *Coded error as Wails throws it (desktop/coded.go).
+  const coded = (message: string, code: string, params?: Record<string, string>) => Object.assign(new Error(message), { cause: { code, params } });
+
+  it("names the tipos and the notes without a project", () => {
+    setLanguage("es");
+    expect([tipoMeta("projeto").label, tipoMeta("arquivo").label, tipoMeta("").label]).toEqual(["Proyecto", "Archivo", "Sin tipo"]);
+    setLanguage("pt");
+    expect(projectLabel(NO_PROJECT)).toBe("Sem projeto");
+    expect(projectLabel("Onboard")).toBe("Onboard"); // a project's name is data
+  });
+
+  it("tells a coded failure by its code and says it in the current language, with the wait's plural", () => {
+    setLanguage("pt");
+    expect(problemOf(coded("the vault is rate limiting this app (429): try again in 1 second", "vault.rate_limited_for", { seconds: "1" }))).toEqual({
+      kind: "rate",
+      text: "o vault está limitando as requisições deste app (429): tente de novo em 1 segundo",
+      waitSeconds: 1,
+    });
+    setLanguage("es");
+    expect(problemOf(coded("x", "vault.rate_limited_for", { seconds: "12" })).text).toBe("el vault está limitando las solicitudes de esta app (429): inténtalo de nuevo en 12 segundos");
+    expect(problemOf(coded("the vault rejected the token (401): save a new one in Settings", "vault.unauthorized"))).toMatchObject({ kind: "token", text: "el vault rechazó el token (401): guarda uno nuevo en Ajustes" });
+    expect(problemOf(coded("could not reach the vault (network error)", "vault.unreachable")).kind).toBe("network");
+    expect(problemOf(new Error("")).text).toBe("No se pudo leer el vault.");
+  });
+
+  it("describes the graph for a screen reader with plurals", () => {
+    setLanguage("pt");
+    expect(graphLabel(1, 2)).toBe("Grafo de documentos, 1 nota e 2 links. As setas movem entre notas ligadas, mais e menos dão zoom, 0 enquadra o grafo. A lista de notas tem as mesmas notas em texto.");
+    setLanguage("es");
+    expect(graphLabel(3, 1).startsWith("Grafo de documentos, 3 notas y 1 enlace.")).toBe(true);
   });
 });

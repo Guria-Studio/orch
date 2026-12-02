@@ -7,31 +7,40 @@
 // src/components/graph-view.tsx. Pure, no DOM: the canvas lives in
 // shell/VaultGraph.tsx.
 import type { VaultGraph, VaultLink, VaultNode } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { causeOf, codedText, type CodeParams } from "./coded";
+import { t, type MessageKey } from "./i18n";
 
 /** The one highlight colour (selection, pulse, focus). */
 export const ACCENT = "#ffb454";
 
 export type Shape = "filled" | "ring" | "hollow";
 export type TipoMeta = { label: string; color: string; shape: Shape };
+type TipoStyle = { key: MessageKey; color: string; shape: Shape };
 
 // Cool, desaturated colours; amber is reserved for highlights. The shape says
-// the tipo too, so it is not told by colour alone.
-export const TIPOS: Record<string, TipoMeta> = {
-  projeto: { label: "Project", color: "#dfe3ff", shape: "ring" },
-  modulo: { label: "Module", color: "#6c9bff", shape: "filled" },
-  adr: { label: "ADR", color: "#b08cff", shape: "filled" },
-  runbook: { label: "Runbook", color: "#4fd1c5", shape: "filled" },
-  estado: { label: "State", color: "#ff8fab", shape: "filled" },
-  arquivo: { label: "Archive", color: "#8a92a6", shape: "hollow" },
+// the tipo too, so it is not told by colour alone. The label is said in the
+// current language when asked for (tipoMeta); the tipo itself is the vault's.
+const TIPOS: Record<string, TipoStyle> = {
+  projeto: { key: "vault.tipo.projeto", color: "#dfe3ff", shape: "ring" },
+  modulo: { key: "vault.tipo.modulo", color: "#6c9bff", shape: "filled" },
+  adr: { key: "vault.tipo.adr", color: "#b08cff", shape: "filled" },
+  runbook: { key: "vault.tipo.runbook", color: "#4fd1c5", shape: "filled" },
+  estado: { key: "vault.tipo.estado", color: "#ff8fab", shape: "filled" },
+  arquivo: { key: "vault.tipo.arquivo", color: "#8a92a6", shape: "hollow" },
 };
-export const NO_TIPO: TipoMeta = { label: "No type", color: "#586075", shape: "filled" };
+const NO_TIPO: TipoStyle = { key: "vault.tipo.none", color: "#586075", shape: "filled" };
 export const TIPO_ORDER = ["projeto", "modulo", "adr", "runbook", "estado", "arquivo"];
 
+/** A tipo's colour, shape and label; "" (or one the app does not know) is "No type". */
 export function tipoMeta(tipo: string | null | undefined): TipoMeta {
-  return TIPOS[(tipo ?? "").trim().toLowerCase()] ?? NO_TIPO;
+  const { key, color, shape } = TIPOS[(tipo ?? "").trim().toLowerCase()] ?? NO_TIPO;
+  return { label: t(key), color, shape };
 }
 
+/** The project of notes that have none: an id for filtering, shown through projectLabel. */
 export const NO_PROJECT = "No project";
+/** A project as the chips show it: its own name, or "No project" in the current language. */
+export const projectLabel = (project: string): string => (project === NO_PROJECT ? t("vault.no_project") : project);
 /** The hub note every project hangs from. */
 export const NUCLEO_TITLE = "Núcleo de Soluções Digitais";
 /** Above this many nodes the canvas animates less. */
@@ -134,12 +143,14 @@ export function shouldLabel(p: { centro: boolean; hub: boolean; hasFocus: boolea
 
 export type VaultProblem = { kind: "unconfigured" | "token" | "forbidden" | "rate" | "network" | "other"; text: string; waitSeconds?: number };
 
+const cap = (text: string) => (text.length > 240 ? text.slice(0, 239) + "…" : text);
+
 // The Go service speaks in one sentence per failure with no token and no
 // piece of the response; this tells which, and caps whatever it did not
 // expect so a body could never be shown.
 export function classifyVaultError(message: string): VaultProblem {
   const text = message.trim();
-  if (!text) return { kind: "other", text: "The vault could not be read." };
+  if (!text) return { kind: "other", text: t("vault.unreadable") };
   if (/not configured/i.test(text)) return { kind: "unconfigured", text };
   if (/\(401\)/.test(text)) return { kind: "token", text };
   if (/\(403\)/.test(text)) return { kind: "forbidden", text };
@@ -148,10 +159,39 @@ export function classifyVaultError(message: string): VaultProblem {
     return { kind: "rate", text, waitSeconds: m ? Number(m[1]) : 0 };
   }
   if (/network error|did not answer in time|could not reach/i.test(text)) return { kind: "network", text };
-  return { kind: "other", text: text.length > 240 ? text.slice(0, 239) + "…" : text };
+  return { kind: "other", text: cap(text) };
 }
 
-export const problemOf = (err: unknown): VaultProblem => classifyVaultError(String((err as Error)?.message ?? err ?? ""));
+// A vault reason (desktop/vault.go's vault.* codes) in the current language,
+// else as sent; a wait in seconds is also the plural's count.
+export function vaultReason(code: string | null | undefined, params: CodeParams, fallback: string): string {
+  return codedText(code, params?.seconds ? { ...params, count: params.seconds } : params, fallback);
+}
+
+const KIND_OF_CODE: Record<string, VaultProblem["kind"]> = {
+  "vault.not_configured": "unconfigured",
+  "vault.unauthorized": "token",
+  "vault.forbidden": "forbidden",
+  "vault.rate_limited": "rate",
+  "vault.rate_limited_for": "rate",
+  "vault.timeout": "network",
+  "vault.unreachable": "network",
+};
+
+// A thrown failure: by its code when it has one (said in the current
+// language), else by its English sentence.
+export function problemOf(err: unknown): VaultProblem {
+  const message = String((err as Error | null)?.message ?? err ?? "");
+  const c = causeOf(err);
+  if (!c) return classifyVaultError(message);
+  const kind = KIND_OF_CODE[c.code] ?? "other";
+  const text = cap(vaultReason(c.code, c.params, message.trim()) || t("vault.unreadable"));
+  return kind === "rate" ? { kind, text, waitSeconds: Number(c.params?.seconds ?? 0) || 0 } : { kind, text };
+}
+
+/** The canvas's accessible name: what is drawn and how to move in it. */
+export const graphLabel = (notes: number, links: number): string =>
+  t("vault.graph.label", { notes: t("vault.count.notes", { count: notes }), links: t("vault.count.links", { count: links }) });
 
 // ---- events between the vault tab and the rest of the window ---------------
 

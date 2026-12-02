@@ -33,6 +33,15 @@ export function Capabilities(): $CancellablePromise<$models.Caps> {
 }
 
 /**
+ * Checkout is bound: root's Checkout, read from .git without running git. A
+ * linked worktree's .git is a file naming <repo>/.git/worktrees/<name>; a
+ * submodule's names <repo>/.git/modules/<name> and is no worktree.
+ */
+export function Checkout(root: string): $CancellablePromise<$models.Checkout> {
+    return $Call.ByID(974555301, root);
+}
+
+/**
  * Create is bound: a new empty file or folder called name inside the folder
  * rel ("" is the project's root). It fails if the name is taken, and returns
  * the new path.

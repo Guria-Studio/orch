@@ -438,7 +438,7 @@ function LanguageSettings({ onError }: { onError: (msg: string) => void }) {
     setPref(v);
     applyLanguagePref(v);
     try {
-      // TODO(i18n): await Projects.SetLanguage(v);
+      await Projects.SetLanguage(v);
     } catch (err) {
       onError(errorText(err));
     }

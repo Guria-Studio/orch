@@ -2,11 +2,12 @@ import { useEffect, useReducer } from "react";
 import { Events } from "@wailsio/runtime";
 import "../bindings/events";
 import type { ChatEvent } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
-import type { AvailableCommand, ConfigOption, PermissionOption } from "../bindings/github.com/Guria-Studio/orch/internal/acp/models";
+import type { AvailableCommand, PermissionOption } from "../bindings/github.com/Guria-Studio/orch/internal/acp/models";
 import type { Capabilities } from "../bindings/github.com/Guria-Studio/orch/internal/chat/models";
 import { emptyQueue, nextToSend, queueReducer, type QueueAction, type QueueState } from "./promptQueue";
 import { draftExtra, type SendExtra } from "./composer";
 import { t } from "./i18n";
+import { applyStateUpdate, normalizeState, type Modes, type SessionOption, type SessionState, type Usage } from "./sessionOptions";
 
 // What a conversation shows, built from the agent's ACP events.
 export type ToolBody = { type: "text"; text: string } | { type: "diff"; path: string; oldText: string; newText: string };
@@ -31,7 +32,10 @@ export type Conversation = {
   agent: string;
   agentId?: string; // the id it was started with (claude-acp…), for its logo
   version: string;
-  options: ConfigOption[];
+  options: SessionOption[]; // the agent's config options as it last reported them
+  modes?: Modes; // the modes it advertised (session/new), with the current one
+  usage?: Usage; // the context window and cost of its last usage_update
+  model?: string; // the model a _meta named
   title: string;
   items: Item[];
   busy: boolean;
@@ -62,6 +66,14 @@ function toolBody(content: any[] | undefined): ToolBody[] {
   return out;
 }
 
+export const stateOf = (c: Conversation): SessionState => ({ options: c.options, ...(c.modes ? { modes: c.modes } : {}), ...(c.usage ? { usage: c.usage } : {}), ...(c.model ? { model: c.model } : {}) });
+
+// c with the session state ChatService.State (or Open) answered, whole.
+export function withState(c: Conversation, raw: unknown): Conversation {
+  const st = normalizeState(raw);
+  return { ...c, options: st.options, modes: st.modes, usage: st.usage, model: st.model };
+}
+
 // apply folds one event into the conversation's items.
 export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now()): Conversation {
   const items = [...c.items];
@@ -69,6 +81,9 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
   switch (ev.kind) {
     case "update": {
       const u = (ev.update as any)?.update ?? {};
+      // The options, mode, usage and model the update changes.
+      const st = applyStateUpdate(stateOf(c), u);
+      if (st) c = { ...c, options: st.options, modes: st.modes, usage: st.usage, model: st.model };
       switch (u.sessionUpdate) {
         case "agent_message_chunk":
         case "agent_thought_chunk": {
@@ -98,6 +113,9 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
         case "usage_update":
           if (u.cost) return { ...c, cost: `${Number(u.cost.amount).toFixed(4)} ${u.cost.currency}` };
           return c;
+        case "config_option_update":
+        case "current_mode_update":
+          return c;
         default:
           return c;
       }
@@ -114,6 +132,9 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
       if (i >= 0) items[i] = { ...(items[i] as Extract<Item, { kind: "permission" }>), done: true, choice: ev.choice };
       return { ...c, items };
     }
+    case "state":
+      // The session's state after a change the window asked for.
+      return withState(c, ev.state);
     case "turn_end": {
       // The user message that began the turn remembers how and when it ended.
       for (let i = items.length - 1; i >= 0; i--) {

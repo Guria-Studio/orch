@@ -84,10 +84,22 @@ func main() {
 		// data-file-drop-target (the file tree) arrive as one event.
 		EnableFileDrop: true,
 		// The page draws its own title bar: the traffic lights sit over the
-		// sidebar, and the strip at the top drags the window.
+		// sidebar, and the strip at the top drags the window. HiddenInset's
+		// automatic toolbar style is AppKit's tall unified bar (buttons
+		// centred at y 26, x 19-79 on macOS 26), off the page's strip; the
+		// compact style puts them at y 13-27 (centre 20), x 12-72, so a 40 px
+		// strip centres on them. index.css's --titlebar-h and
+		// --traffic-lights-w hold the same numbers.
 		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 38, // the page's --titlebar-h
-			TitleBar:                application.MacTitleBarHiddenInset,
+			InvisibleTitleBarHeight: 40, // the page's --titlebar-h
+			TitleBar: application.MacTitleBar{
+				AppearsTransparent:   true,
+				HideTitle:            true,
+				FullSizeContent:      true,
+				UseToolbar:           true,
+				HideToolbarSeparator: true,
+				ToolbarStyle:         application.MacToolbarStyleUnifiedCompact,
+			},
 		},
 		BackgroundColour: application.NewRGB(10, 10, 10), // the page's --color-bg
 	})

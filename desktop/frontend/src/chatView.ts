@@ -204,7 +204,7 @@ export function isNearBottom(scrollTop: number, clientHeight: number, scrollHeig
 
 export function composerPlaceholder(o: { hasConversation: boolean; busy: boolean; stopping: boolean; noAgent?: boolean }): string {
   if (o.hasConversation && o.busy) return t(o.stopping ? "chat.composer.stopping" : "chat.composer.working");
-  if (o.hasConversation) return t("chat.composer.follow_up");
+  if (o.hasConversation) return t("chat.composer.ask_anything");
   return t(o.noAgent ? "chat.composer.no_agent" : "chat.composer.first");
 }
 

@@ -5,6 +5,8 @@
 // like a quota ring, with a "$" in it so it never reads as a quota.
 
 import type { CLISpend, SpendBudget, SpendTotals } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { codedText } from "../coded";
+import { fmt, getLocale, t } from "../i18n";
 import { arc, ringColor } from "./usageRings";
 
 // CLISpend with the arrays the bindings type as nullable made plain.
@@ -28,60 +30,66 @@ export type SpendRing = {
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", pi: "Pi", opencode: "OpenCode" };
 export const cliName = (id: string) => NAMES[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
 
-const empty = (t: SpendTotals | null | undefined): SpendTotals => t ?? { cost: 0, tokensIn: 0, tokensOut: 0, tokensCache: 0, currency: "USD" };
+const empty = (tt: SpendTotals | null | undefined): SpendTotals => tt ?? { cost: 0, tokensIn: 0, tokensOut: 0, tokensCache: 0, currency: "USD" };
 
 export function normSpend(s: CLISpend): Spend {
   return { ...s, today: empty(s.today), week: empty(s.week), sharesQuotaWith: s.sharesQuotaWith ?? [], unpricedModels: s.unpricedModels ?? [] };
 }
 
-const cents = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-// "$8.40"; "<$0.01" for a tiny non-zero amount; "$0.00" for nothing.
+// "$8.40" / "8,40 US$" / "US$ 8,40"; below a cent, "<" the cent; nothing, zero.
 export function formatUSD(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return "$0.00";
-  if (n < 0.01) return "<$0.01";
-  return `$${cents(n)}`;
+  if (!Number.isFinite(n) || n <= 0) return fmt.usd(0);
+  if (n < 0.01) return `<${fmt.usd(0.01)}`;
+  return fmt.usd(n);
+}
+
+// Whole dollars, for a budget without cents: "$20" / "20 US$" / "US$ 20".
+const wholeUSD = new Map<string, Intl.NumberFormat>();
+function formatWholeUSD(n: number): string {
+  const locale = getLocale();
+  let f = wholeUSD.get(locale);
+  if (!f) wholeUSD.set(locale, (f = new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 0 })));
+  return f.format(n);
 }
 
 // A budget is typed by a person: "$20", or "$12.50" when it has cents.
-export const formatBudget = (n: number): string => (Number.isInteger(n) ? `$${n.toLocaleString("en-US")}` : formatUSD(n));
+export const formatBudget = (n: number): string => (Number.isInteger(n) ? formatWholeUSD(n) : formatUSD(n));
 
-const oneDecimal = (v: number) => String(Math.round(v * 10) / 10);
-
-// 950, 12.3k, 80k, 1.2M.
+// 950, 12.3k, 80k, 1.2M (the decimal mark is the locale's: es "12,3k").
 export function compactTokens(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return "0";
   if (n < 1000) return String(Math.round(n));
   const k = Math.round(n / 100) / 10;
-  if (k < 1000) return `${oneDecimal(k)}k`;
-  return `${oneDecimal(n / 1e6)}M`;
+  if (k < 1000) return `${fmt.number(k, 1)}k`;
+  return `${fmt.number(Math.round((n / 1e6) * 10) / 10, 1)}M`;
 }
 
-const tokens = (t: SpendTotals) => t.tokensIn + t.tokensOut + t.tokensCache;
+const tokens = (tt: SpendTotals) => tt.tokensIn + tt.tokensOut + tt.tokensCache;
 
-export function tokenLine(t: SpendTotals): string {
-  if (tokens(t) === 0) return "no tokens";
-  const parts = [`${compactTokens(t.tokensIn)} in`, `${compactTokens(t.tokensOut)} out`];
-  if (t.tokensCache > 0) parts.push(`${compactTokens(t.tokensCache)} cache`);
+export function tokenLine(tt: SpendTotals): string {
+  if (tokens(tt) === 0) return t("usage.spend.no_tokens");
+  const parts = [t("usage.spend.tokens_in", { n: compactTokens(tt.tokensIn) }), t("usage.spend.tokens_out", { n: compactTokens(tt.tokensOut) })];
+  if (tt.tokensCache > 0) parts.push(t("usage.spend.tokens_cache", { n: compactTokens(tt.tokensCache) }));
   return parts.join(" · ");
 }
 
 // The cost, or "—" when tokens were used and none could be priced.
-export const costText = (t: SpendTotals, costKnown: boolean): string => (t.cost === 0 && !costKnown && tokens(t) > 0 ? "—" : formatUSD(t.cost));
+export const costText = (tt: SpendTotals, costKnown: boolean): string => (tt.cost === 0 && !costKnown && tokens(tt) > 0 ? "—" : formatUSD(tt.cost));
 
-export function quotaNames(ids: string[]): string {
-  const names = ids.map(cliName);
-  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
+// "Claude", "Claude and Codex" (es "Claude y Codex", pt "Claude e Codex").
+export const quotaNames = (ids: string[]): string => fmt.list(ids.map(cliName));
 
 // The CLIs whose subscription this one's logins use: "Uses your Claude
 // subscription" when that is its only login, "Also uses …" next to an API key.
 export function sharesNote(s: Spend): { text: string; ids: string[] } | null {
   const ids = s.sharesQuotaWith;
   if (!ids.length) return null;
-  const plan = `${quotaNames(ids)} subscription${ids.length > 1 ? "s" : ""}`;
-  return { text: s.mode === "api" ? `Also uses your ${plan}` : `Uses your ${plan}`, ids };
+  const vars = { names: quotaNames(ids), count: ids.length };
+  return { text: s.mode === "api" ? t("usage.spend.also_uses", vars) : t("usage.spend.uses", vars), ids };
 }
+
+// What could not be read, by its code (desktop/usage_spend.go), else as sent.
+export const spendErrorText = (s: Pick<Spend, "error" | "errorCode">): string => codedText(s.errorCode, null, s.error);
 
 const hasUsage = (s: Spend) => tokens(s.week) > 0 || s.week.cost > 0 || tokens(s.today) > 0 || s.today.cost > 0;
 
@@ -124,32 +132,37 @@ export function spendRing(s: Spend, size: number): SpendRing {
   }
 }
 
-const MODE: Record<string, string> = { api: "API key", subscription: "subscription" };
+const modeText = (mode: string) => (mode === "api" ? t("usage.mode.api") : mode === "subscription" ? t("usage.mode.subscription") : "");
 
 // The tooltip / accessible name: "Pi · today $1.20 · week $8.40 (of $20
 // budget) · API key", its flags, then the tokens on their own lines.
 export function spendTitle(name: string, s: Spend): string {
   const state = spendState(s);
-  if (state === "error") return `${name} · couldn't read usage: ${s.error}`;
-  if (state === "nodata") return `${name} · connected, no usage this week`;
-  const lines = (pairs: [string, SpendTotals][]) => pairs.filter(([, t]) => tokens(t) > 0).map(([w, t]) => `tokens ${w}: ${tokenLine(t)}`);
-  const tokenLines = lines([
-    ["today", s.today],
-    ["week", s.week],
-  ]);
+  const error = spendErrorText(s);
+  if (state === "error") return `${name} · ${t("usage.spend.title_unreadable", { error })}`;
+  if (state === "nodata") return `${name} · ${t("usage.spend.title_no_usage")}`;
+  const tokenLines = (
+    [
+      ["usage.spend.title_tokens_today", s.today],
+      ["usage.spend.title_tokens_week", s.week],
+    ] as const
+  )
+    .filter(([, tt]) => tokens(tt) > 0)
+    .map(([key, tt]) => t(key, { tokens: tokenLine(tt) }));
   const note = sharesNote(s);
-  const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+  const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
   if (state === "shared") return [`${name} · ${lowerFirst(note!.text)}`, ...tokenLines].join("\n");
+  const week = costText(s.week, s.costKnown);
   const head = [
     name,
-    `today ${costText(s.today, s.costKnown)}`,
-    `week ${costText(s.week, s.costKnown)}${s.budget && s.budget.weekly > 0 ? ` (of ${formatBudget(s.budget.weekly)} budget)` : ""}`,
-    MODE[s.mode] ?? "",
+    t("usage.spend.title_today", { cost: costText(s.today, s.costKnown) }),
+    s.budget && s.budget.weekly > 0 ? t("usage.spend.title_week_budget", { cost: week, budget: formatBudget(s.budget.weekly) }) : t("usage.spend.title_week", { cost: week }),
+    modeText(s.mode),
     note ? lowerFirst(note.text) : "",
-    s.estimated ? "estimated" : "",
-    s.unpricedModels.length ? `some models unpriced: ${s.unpricedModels.join(", ")}` : "",
-    s.partial ? "partial data" : "",
-    s.error ? `couldn't read all usage: ${s.error}` : "",
+    s.estimated ? t("usage.spend.title_estimated") : "",
+    s.unpricedModels.length ? t("usage.spend.title_unpriced", { models: s.unpricedModels.join(", ") }) : "",
+    s.partial ? t("usage.spend.title_partial") : "",
+    s.error ? t("usage.spend.title_unreadable_some", { error }) : "",
   ].filter(Boolean);
   return [head.join(" · "), ...tokenLines].join("\n");
 }
@@ -172,11 +185,11 @@ const MAX_BUDGET = 1_000_000;
 export function parseBudget(input: string): { ok: true; value: number } | { ok: false; error: string } {
   const v = input.trim().replace(/^\$/, "").trim();
   if (v === "") return { ok: true, value: 0 };
-  if (v.startsWith("-")) return { ok: false, error: "Must be 0 or more." };
-  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(v)) return { ok: false, error: "Enter an amount in USD, like 20 or 12.50." };
-  if ((v.split(".")[1] ?? "").length > 2) return { ok: false, error: "At most two decimals." };
+  if (v.startsWith("-")) return { ok: false, error: t("usage.budget.negative") };
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(v)) return { ok: false, error: t("usage.budget.format") };
+  if ((v.split(".")[1] ?? "").length > 2) return { ok: false, error: t("usage.budget.decimals") };
   const value = Number(v);
-  if (value > MAX_BUDGET) return { ok: false, error: "At most $1,000,000." };
+  if (value > MAX_BUDGET) return { ok: false, error: t("usage.budget.max", { max: formatBudget(MAX_BUDGET) }) };
   return { ok: true, value };
 }
 

@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { arc, clusterLabel, clusterRings, clusterState, clusterTitle, concentric, ringColor, RINGS_LEGEND, until, type Win } from "./usageRings";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLanguage } from "../i18n";
+import { arc, clusterLabel, clusterRings, clusterState, clusterTitle, concentric, ringColor, ringsLegend, until, type Win } from "./usageRings";
+
+afterEach(() => setLanguage("en"));
+const plain = (s: string) => s.replace(/\u00a0|\u202f/g, " ");
 
 const w = (window: string, utilization: number, resets_at = 0): Win => ({ window, utilization, resets_at });
 const now = new Date(2026, 11, 1, 8, 0).getTime(); // Tue 1 Dec 2026 08:00 local
@@ -144,7 +148,7 @@ describe("clusterLabel", () => {
   it("adds the inner/outer legend under the title when both rings are drawn", () => {
     const in2h = now / 1000 + 2 * 3600;
     const fri = new Date(2026, 11, 4, 10, 0).getTime() / 1000;
-    expect(RINGS_LEGEND).toBe("inner: 5 hours · outer: week");
+    expect(ringsLegend()).toBe("inner: 5 hours · outer: week");
     expect(clusterLabel("Codex", true, [w("five_hour", 0.34, in2h), w("seven_day", 0.61, fri)], now)).toBe(
       "Codex · 5h 34% (resets in 2h 0m) · Week 61% (resets Fri 10:00)\ninner: 5 hours · outer: week",
     );
@@ -161,5 +165,19 @@ describe("until", () => {
     expect(until(100 + 90061, 100_000)).toBe("1d 1h");
     expect(until(100 + 3660, 100_000)).toBe("1h 1m");
     expect(until(100 + 120, 100_000)).toBe("2m");
+  });
+});
+
+describe("in Spanish and Portuguese", () => {
+  const in2h = now / 1000 + 2 * 3600;
+  const fri = new Date(2026, 11, 4, 10, 0).getTime() / 1000;
+  const ws = [w("five_hour", 0.34, in2h), w("seven_day", 0.61, fri)];
+  it("says the resets with the locale's units, weekday and percent", () => {
+    setLanguage("es");
+    expect(plain(clusterTitle("Codex", true, ws, now))).toBe("Codex · 5h 34 % (se reinicia en 2h 0min) · Semana 61 % (se reinicia el vie a las 10:00)");
+    expect(plain(clusterLabel("Codex", true, ws, now)).split("\n")[1]).toBe("interior: 5 horas · exterior: semana");
+    setLanguage("pt");
+    expect(plain(clusterTitle("Codex", true, ws, now))).toBe("Codex · 5h 34% (reinicia em 2 h 0 min) · Semana 61% (reinicia sex. às 10:00)");
+    expect(clusterTitle("Pi", false, [], now)).toBe("Pi · não detectado");
   });
 });

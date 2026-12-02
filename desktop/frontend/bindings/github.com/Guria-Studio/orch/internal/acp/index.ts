@@ -5,5 +5,9 @@ export type {
     AvailableCommand,
     CommandInput,
     ConfigOption,
-    PermissionOption
+    Cost,
+    Mode,
+    Modes,
+    PermissionOption,
+    Usage
 } from "./models.js";

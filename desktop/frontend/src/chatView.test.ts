@@ -165,7 +165,7 @@ describe("isNearBottom", () => {
 
 describe("composer helpers", () => {
   it("picks a placeholder from the state", () => {
-    expect(composerPlaceholder({ hasConversation: true, busy: false, stopping: false })).toBe("Ask for follow-up changes");
+    expect(composerPlaceholder({ hasConversation: true, busy: false, stopping: false })).toBe("Ask anything, @ to mention files, / for commands");
     expect(composerPlaceholder({ hasConversation: true, busy: true, stopping: false })).toBe("Working… press Esc to stop");
     expect(composerPlaceholder({ hasConversation: true, busy: true, stopping: true })).toBe("Stopping…");
     expect(composerPlaceholder({ hasConversation: false, busy: false, stopping: false })).toBe("Ask the agent to do something in this project");
@@ -224,7 +224,7 @@ describe("in Spanish and Portuguese", () => {
 
   it("words the composer's placeholder and Send's reason in Portuguese", () => {
     setLanguage("pt");
-    expect(composerPlaceholder({ hasConversation: true, busy: false, stopping: false })).toBe("Peça mais alterações");
+    expect(composerPlaceholder({ hasConversation: true, busy: false, stopping: false })).toBe("Pergunte qualquer coisa, @ para mencionar arquivos, / para comandos");
     expect(composerPlaceholder({ hasConversation: false, busy: false, stopping: false, noAgent: true })).toBe("Selecione um agente para começar");
     expect(sendBlockedReason({ text: " ", busy: false })).toBe("Digite uma mensagem");
   });

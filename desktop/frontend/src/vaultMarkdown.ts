@@ -5,6 +5,8 @@
 // src/lib/ui/markdown.ts. Plain remark plugins over the raw mdast, with no
 // unist-util-visit; no HTML is ever injected.
 
+import { t, type MessageKey } from "./i18n";
+
 /** lowercase, no accents, collapsed spaces. */
 export function normalizeText(text: string): string {
   return text
@@ -133,29 +135,31 @@ export function remarkWikilinks() {
   return (tree: Node) => visit(tree);
 }
 
-export const CALLOUT_TITLES: Record<string, string> = {
-  note: "Note",
-  info: "Info",
-  tip: "Tip",
-  hint: "Tip",
-  important: "Important",
-  warning: "Warning",
-  caution: "Caution",
-  danger: "Danger",
-  error: "Error",
-  bug: "Bug",
-  success: "Success",
-  check: "Done",
-  question: "Question",
-  faq: "Question",
-  example: "Example",
-  quote: "Quote",
-  cite: "Quote",
-  abstract: "Summary",
-  summary: "Summary",
-  todo: "To do",
-  failure: "Failure",
+// A callout's default title, by kind, in the current language.
+const CALLOUT_TITLES: Record<string, MessageKey> = {
+  note: "vault.callout.note",
+  info: "vault.callout.info",
+  tip: "vault.callout.tip",
+  hint: "vault.callout.tip",
+  important: "vault.callout.important",
+  warning: "vault.callout.warning",
+  caution: "vault.callout.caution",
+  danger: "vault.callout.danger",
+  error: "vault.callout.error",
+  bug: "vault.callout.bug",
+  success: "vault.callout.success",
+  check: "vault.callout.done",
+  question: "vault.callout.question",
+  faq: "vault.callout.question",
+  example: "vault.callout.example",
+  quote: "vault.callout.quote",
+  cite: "vault.callout.quote",
+  abstract: "vault.callout.summary",
+  summary: "vault.callout.summary",
+  todo: "vault.callout.todo",
+  failure: "vault.callout.failure",
 };
+export const calloutTitle = (kind: string): string => (CALLOUT_TITLES[kind] ? t(CALLOUT_TITLES[kind]) : kind[0].toUpperCase() + kind.slice(1));
 
 const CALLOUT_RE = /^\[!([A-Za-z-]+)\][+-]?[ \t]*([^\n]*)\n?/;
 
@@ -166,14 +170,14 @@ export function remarkCallouts() {
     for (const child of node.children) {
       if (child.type === "blockquote") {
         const p = child.children?.[0];
-        const t = p?.type === "paragraph" ? p.children?.[0] : null;
-        if (t?.type === "text") {
-          const m = CALLOUT_RE.exec(t.value);
+        const first = p?.type === "paragraph" ? p.children?.[0] : null;
+        if (first?.type === "text") {
+          const m = CALLOUT_RE.exec(first.value);
           if (m) {
             const kind = m[1].toLowerCase();
-            const title = m[2].trim() || CALLOUT_TITLES[kind] || kind[0].toUpperCase() + kind.slice(1);
-            t.value = t.value.slice(m[0].length);
-            if (t.value === "") p.children.shift();
+            const title = m[2].trim() || calloutTitle(kind);
+            first.value = first.value.slice(m[0].length);
+            if (first.value === "") p.children.shift();
             if (p.children.length === 0) child.children.shift();
             child.data = { ...(child.data ?? {}), hProperties: { "data-callout": kind, "data-callout-title": title } };
           }
@@ -185,7 +189,7 @@ export function remarkCallouts() {
   return (tree: Node) => visit(tree);
 }
 
-const alnum = (t: string) => normalizeText(t).replace(/[^a-z0-9]/g, "");
+const alnum = (text: string) => normalizeText(text).replace(/[^a-z0-9]/g, "");
 
 /** Drops the body's first `# Heading` when it repeats the note's title (the header shows it). */
 export function removeLeadingH1(content: string, title: string): string {

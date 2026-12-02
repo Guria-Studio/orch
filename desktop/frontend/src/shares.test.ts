@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
-import type { Share } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
-import { activeShares, isQuickTunnelURL, openableURL, pollDelay, sharedPort, SHARE_POLL_FAST, SHARE_POLL_SLOW } from "./shares";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Share, ShareFacts } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { setLanguage } from "./i18n";
+import { activeShares, isQuickTunnelURL, openableURL, pollDelay, shareErrorText, sharedPort, shareWarnings, SHARE_POLL_FAST, SHARE_POLL_SLOW } from "./shares";
+
+afterEach(() => setLanguage("en"));
 
 const mk = (over: Partial<Share>): Share => ({ id: "a", root: "/p", port: 5173, process: "node", url: "", state: "starting", startedAt: "", error: "", ...over });
 
@@ -53,5 +56,32 @@ describe("pollDelay", () => {
     expect(pollDelay([mk({ state: "live" })])).toBe(SHARE_POLL_SLOW);
     expect(SHARE_POLL_FAST).toBeGreaterThanOrEqual(1000);
     expect(SHARE_POLL_SLOW).toBeGreaterThanOrEqual(15000);
+  });
+});
+
+describe("shareErrorText", () => {
+  it("translates the share's code and keeps cloudflared's own lines after it", () => {
+    const s = mk({ state: "failed", error: "cloudflared exited (code 1): boom", errorCode: "share.cloudflared_exited_code", errorParams: { exitCode: "1", detail: "boom" } });
+    expect(shareErrorText(s)).toBe("cloudflared exited (code 1): boom");
+    setLanguage("es");
+    expect(shareErrorText(s)).toBe("cloudflared terminó (código 1): boom");
+    setLanguage("pt");
+    expect(shareErrorText(s)).toBe("o cloudflared encerrou (código 1): boom");
+  });
+  it("is the Go text when there is no code", () => {
+    setLanguage("es");
+    expect(shareErrorText(mk({ error: "could not start cloudflared: x" }))).toBe("could not start cloudflared: x");
+    expect(shareErrorText(mk({}))).toBe("");
+  });
+});
+
+describe("shareWarnings", () => {
+  const facts = (over: Partial<ShareFacts>): ShareFacts => ({ root: "/p", port: 5173, process: "node", command: "", warnings: [], warningCodes: [], token: "", expiresAt: "", ...over });
+  it("says each warning by its code, with the port, else as the Go side wrote it", () => {
+    const f = facts({ warnings: ["A public URL … localhost:5173.", "Unknown one"], warningCodes: ["share.warning.public_url", "share.warning.nope"] });
+    setLanguage("pt");
+    expect(shareWarnings(f)).toEqual(["Será criada uma URL pública na internet que aponta para localhost:5173.", "Unknown one"]);
+    setLanguage("es");
+    expect(shareWarnings(facts({ warnings: ["x"], warningCodes: null }))).toEqual(["x"]);
   });
 });

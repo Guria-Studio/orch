@@ -6,6 +6,8 @@ import { AlertTriangle, ArchiveX, Bug, CalendarDays, CircleCheck, CircleQuestion
 import { Vault } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { VaultNode, VaultNote } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { problemOf, tipoMeta } from "../vault";
+import { causeOf, errorText } from "../coded";
+import { getLocale, t as say, useLanguage, useT } from "../i18n";
 import { alvoDeLinkMarkdown, remarkCallouts, remarkWikilinks, removeLeadingH1, resolveTarget, titleOfId, WIKI_PREFIX } from "../vaultMarkdown";
 import { Code } from "./Code";
 import { Swatch } from "./VaultGraph";
@@ -39,14 +41,16 @@ const CALLOUT_ICONS: Record<string, LucideIcon> = {
 
 const urlTransform = (url: string) => (url.startsWith(WIKI_PREFIX) ? url : defaultUrlTransform(url));
 
+// A note's date as the current language writes it: "Dec 2, 2026", "2 dic 2026", "2 de dez. de 2026".
 function when(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(getLocale(), { year: "numeric", month: "short", day: "numeric" });
 }
 
 type State = { id: string; note?: VaultNote; error?: string; notFound?: boolean };
 
 export function VaultReader({ id, byId, onOpen, onClose, onChat }: { id: string; byId: Map<string, VaultNode>; onOpen: (id: string) => void; onClose: () => void; onChat: (note: VaultNote) => Promise<void> }) {
+  const t = useT();
   const [res, setRes] = useState<State | null>(null);
   const [attempt, setAttempt] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
@@ -59,7 +63,8 @@ export function VaultReader({ id, byId, onOpen, onClose, onChat }: { id: string;
       (err) => {
         if (!live) return;
         const text = problemOf(err).text;
-        setRes({ id, error: text, notFound: /not found|not a note id/i.test(text) });
+        const message = String((err as Error | null)?.message ?? err ?? "");
+        setRes({ id, error: text, notFound: causeOf(err)?.code === "vault.note_not_found" || /not found|not a note id/i.test(message) });
       },
     );
     return () => {
@@ -72,13 +77,13 @@ export function VaultReader({ id, byId, onOpen, onClose, onChat }: { id: string;
   const failed = res?.id === id ? res : undefined;
 
   return (
-    <aside aria-label="Note" className="relative flex h-full min-h-0 flex-col border-l border-line bg-bg" data-testid="vault-reader">
+    <aside aria-label={t("vault.reader.label")} className="relative flex h-full min-h-0 flex-col border-l border-line bg-bg" data-testid="vault-reader">
       <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
         <span className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-fg" title={id}>
           {id}
         </span>
         {note && <ChatButton note={note} onChat={onChat} />}
-        <button type="button" aria-label="Close note (Esc)" title="Close note (Esc)" onClick={onClose} className="flex size-7 items-center justify-center rounded-md text-muted-fg hover:bg-white/8 hover:text-fg">
+        <button type="button" aria-label={t("vault.reader.close")} title={t("vault.reader.close")} onClick={onClose} className="flex size-7 items-center justify-center rounded-md text-muted-fg hover:bg-white/8 hover:text-fg">
           <X className="size-4" />
         </button>
       </div>
@@ -87,11 +92,11 @@ export function VaultReader({ id, byId, onOpen, onClose, onChat }: { id: string;
           {failed?.error ? (
             <div role="alert" className="mt-10 flex flex-col items-center gap-3 text-center">
               <Link2Off className="size-6 text-muted-fg" />
-              <h2 className="text-sm font-medium">{failed.notFound ? "This note no longer exists" : "The note could not be opened"}</h2>
-              <p className="max-w-xs text-xs text-muted-fg">{failed.notFound ? "It may have been renamed or removed from the vault." : failed.error}</p>
+              <h2 className="text-sm font-medium">{failed.notFound ? t("vault.reader.gone_title") : t("vault.reader.failed_title")}</h2>
+              <p className="max-w-xs text-xs text-muted-fg">{failed.notFound ? t("vault.reader.gone_body") : failed.error}</p>
               {!failed.notFound && (
                 <button type="button" onClick={() => setAttempt((a) => a + 1)} className="flex items-center gap-1.5 rounded-md border border-line-strong px-2.5 py-1 text-xs hover:bg-muted">
-                  <RefreshCw className="size-3.5" /> Retry
+                  <RefreshCw className="size-3.5" /> {t("common.retry")}
                 </button>
               )}
             </div>
@@ -104,15 +109,15 @@ export function VaultReader({ id, byId, onOpen, onClose, onChat }: { id: string;
                 <div role="note" className="my-4 flex items-start gap-2.5 rounded-lg border border-[#ffb454]/30 bg-[#ffb454]/10 px-3 py-2.5 text-xs text-[#ffb454]">
                   <ArchiveX className="mt-0.5 size-4 shrink-0" />
                   <div>
-                    <strong className="font-semibold">Archived note: not a source of truth.</strong>
-                    <p className="mt-0.5 text-[#ffb454]/80">Use it as history only; check the active note before acting.</p>
+                    <strong className="font-semibold">{t("vault.reader.archived_title")}</strong>
+                    <p className="mt-0.5 text-[#ffb454]/80">{t("vault.reader.archived_body")}</p>
                   </div>
                 </div>
               )}
               <Body note={note} onOpen={onOpen} />
               {note.truncated && (
                 <p role="note" className="mt-4 rounded-md border border-line bg-card/60 px-3 py-2 text-xs text-muted-fg">
-                  This note is long: only its first part is shown here.
+                  {t("vault.reader.truncated")}
                 </p>
               )}
               <Backlinks note={note} byId={byId} onOpen={onOpen} />
@@ -127,6 +132,7 @@ export function VaultReader({ id, byId, onOpen, onClose, onChat }: { id: string;
 // "Chat about this": the window's own conversation, opened with the note. A
 // refusal (no folder, no agent) is said right here.
 function ChatButton({ note, onChat }: { note: VaultNote; onChat: (note: VaultNote) => Promise<void> }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => setError(""), [note.id]);
@@ -136,7 +142,7 @@ function ChatButton({ note, onChat }: { note: VaultNote; onChat: (note: VaultNot
     try {
       await onChat(note);
     } catch (err) {
-      setError(String((err as Error)?.message ?? err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -144,7 +150,7 @@ function ChatButton({ note, onChat }: { note: VaultNote; onChat: (note: VaultNot
   return (
     <>
       <button type="button" onClick={() => void go()} disabled={busy} className="flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent/90 disabled:opacity-60">
-        {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <MessageSquareText className="size-3.5" />} Chat about this
+        {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <MessageSquareText className="size-3.5" />} {t("vault.reader.chat")}
       </button>
       {error && (
         <div role="alert" className="absolute top-12 right-3 left-3 z-10 rounded-md border border-red-500/30 bg-red-950/90 px-3 py-2 text-xs text-red-200 shadow-lg" onClick={() => setError("")}>
@@ -156,7 +162,8 @@ function ChatButton({ note, onChat }: { note: VaultNote; onChat: (note: VaultNot
 }
 
 function Header({ note }: { note: VaultNote }) {
-  const t = tipoMeta(note.tipo);
+  const t = useT();
+  const tipo = tipoMeta(note.tipo);
   const archived = note.estado === "arquivado";
   return (
     <header className="mb-3">
@@ -164,7 +171,7 @@ function Header({ note }: { note: VaultNote }) {
         {note.projeto && <span className="rounded-md border border-line bg-white/4 px-2 py-0.5 text-muted-fg">{note.projeto}</span>}
         {note.tipo && (
           <span className="flex items-center gap-1.5 rounded-md border border-line bg-white/4 px-2 py-0.5 text-muted-fg">
-            <Swatch color={t.color} shape={t.shape} /> {t.label}
+            <Swatch color={tipo.color} shape={tipo.shape} /> {tipo.label}
           </span>
         )}
         {note.estado && (
@@ -172,7 +179,7 @@ function Header({ note }: { note: VaultNote }) {
         )}
         {note.atualizado && (
           <span className="ml-auto flex items-center gap-1 text-muted-fg">
-            <CalendarDays className="size-3.5" /> Updated {when(note.atualizado)}
+            <CalendarDays className="size-3.5" /> {t("vault.reader.updated", { date: when(note.atualizado) })}
           </span>
         )}
       </div>
@@ -182,6 +189,7 @@ function Header({ note }: { note: VaultNote }) {
 }
 
 function Body({ note, onOpen }: { note: VaultNote; onOpen: (id: string) => void }) {
+  const lang = useLanguage(); // the components below say a few words: remade when it changes
   const links = useMemo(() => note.links ?? [], [note.links]);
   const components = useMemo<Components>(() => {
     const go = (id: string) => (e: MouseEvent) => {
@@ -194,7 +202,7 @@ function Body({ note, onOpen }: { note: VaultNote; onOpen: (id: string) => void 
           {children}
         </a>
       ) : (
-        <span className="cursor-help border-b border-dashed border-muted-fg/50 text-muted-fg" title={`"${target || "anchor"}" is not among this note's links`}>
+        <span className="cursor-help border-b border-dashed border-muted-fg/50 text-muted-fg" title={say("vault.reader.not_linked", { target: target || say("vault.reader.anchor") })}>
           {children}
         </span>
       );
@@ -238,7 +246,7 @@ function Body({ note, onOpen }: { note: VaultNote; onOpen: (id: string) => void 
         if (!lang && !text.includes("\n")) return <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] text-fg">{children}</code>;
         return (
           <div className="not-prose my-3 overflow-x-auto rounded-lg border border-line bg-[#0d1117] p-3">
-            {lang === "mermaid" && <div className="mb-1 text-3xs text-muted-fg">mermaid diagram, shown as code</div>}
+            {lang === "mermaid" && <div className="mb-1 text-3xs text-muted-fg">{say("vault.reader.mermaid")}</div>}
             <Code code={text.replace(/\n$/, "")} lang={lang === "mermaid" ? null : lang} />
           </div>
         );
@@ -249,9 +257,10 @@ function Body({ note, onOpen }: { note: VaultNote; onOpen: (id: string) => void 
           <table className="w-full border-collapse text-[13px] [&_td]:border [&_td]:border-line [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-line [&_th]:bg-muted/50 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left">{children}</table>
         </div>
       ),
-      img: ({ alt }) => <span className="text-muted-fg">[image{alt ? `: ${alt}` : ""}]</span>,
+      img: ({ alt }) => <span className="text-muted-fg">{alt ? say("vault.reader.image_alt", { alt }) : say("vault.reader.image")}</span>,
     };
-  }, [links, onOpen]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- lang: the words in them
+  }, [links, onOpen, lang]);
   const content = useMemo(() => removeLeadingH1(note.content, note.title), [note.content, note.title]);
   return (
     <div className="prose prose-sm prose-invert max-w-none prose-headings:font-semibold prose-pre:bg-transparent prose-pre:p-0 prose-code:before:content-none prose-code:after:content-none" data-testid="vault-note-body">
@@ -263,24 +272,25 @@ function Body({ note, onOpen }: { note: VaultNote; onOpen: (id: string) => void 
 }
 
 function Backlinks({ note, byId, onOpen }: { note: VaultNote; byId: Map<string, VaultNode>; onOpen: (id: string) => void }) {
+  const t = useT();
   const ids = note.backlinks ?? [];
   const label = useCallback((id: string) => byId.get(id)?.title ?? titleOfId(id), [byId]);
   return (
     <section aria-labelledby="vault-backlinks" className="mt-8 rounded-xl border border-line bg-white/2 p-1">
       <h2 id="vault-backlinks" className="flex items-center gap-2 px-3 pt-2.5 pb-1 text-3xs font-semibold tracking-[0.14em] text-muted-fg uppercase">
-        Backlinks <span className="rounded-full bg-white/8 px-1.5 font-mono tabular-nums">{ids.length}</span>
+        {t("vault.reader.backlinks")} <span className="rounded-full bg-white/8 px-1.5 font-mono tabular-nums">{ids.length}</span>
       </h2>
       {ids.length === 0 ? (
-        <p className="px-3 pt-1 pb-3 text-xs text-muted-fg">No note points here yet.</p>
+        <p className="px-3 pt-1 pb-3 text-xs text-muted-fg">{t("vault.reader.no_backlinks")}</p>
       ) : (
         <ul className="p-1">
           {ids.map((id) => {
             const b = byId.get(id);
-            const t = tipoMeta(b?.tipo);
+            const tipo = tipoMeta(b?.tipo);
             return (
               <li key={id}>
                 <button type="button" onClick={() => onOpen(id)} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-white/6">
-                  <Swatch color={t.color} shape={t.shape} />
+                  <Swatch color={tipo.color} shape={tipo.shape} />
                   <span className={`min-w-0 truncate ${b?.estado === "arquivado" ? "opacity-50" : ""}`}>{label(id)}</span>
                   {b?.projeto && <span className="ml-auto shrink-0 truncate text-2xs text-muted-fg">{b.projeto}</span>}
                 </button>
@@ -294,8 +304,9 @@ function Backlinks({ note, byId, onOpen }: { note: VaultNote; byId: Map<string, 
 }
 
 function ReaderSkeleton() {
+  const t = useT();
   return (
-    <div aria-busy="true" aria-label="Loading the note" role="status" className="space-y-3">
+    <div aria-busy="true" aria-label={t("vault.reader.loading")} role="status" className="space-y-3">
       <div className="h-4 w-40 animate-pulse rounded bg-muted" />
       <div className="h-7 w-3/4 animate-pulse rounded bg-muted" />
       <div className="space-y-2 pt-4">

@@ -3,15 +3,17 @@ import { Check, Copy, ExternalLink, LoaderCircle, Radio, X } from "lucide-react"
 import { Clipboard, Events } from "@wailsio/runtime";
 import { Browser, Tunnels } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Share, ShareCapability, ShareFacts } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
-import { activeShares, openableURL, pollDelay } from "../shares";
+import { activeShares, openableURL, pollDelay, shareErrorText, shareWarnings } from "../shares";
+import { codedText, errorText } from "../coded";
+import { useT, type MessageKey } from "../i18n";
 
-// Sharing a local port on the internet (the browser tab's "Compartir"): the
+// Sharing a local port on the internet (the browser tab's Share button): the
 // list kept in step with the backend, the confirmation dialog, the install
 // guide when cloudflared is missing, and the badge that keeps an open tunnel
 // visible everywhere. The rules (nothing is exposed without the confirmation
 // token) live in desktop/tunnels.go; this is only the page.
 
-const errText = (err: unknown) => String((err as Error)?.message ?? err);
+const errText = errorText;
 
 async function copyText(text: string) {
   try {
@@ -40,8 +42,8 @@ export function useShares() {
   const delay = pollDelay(shares);
   useEffect(() => {
     if (delay == null) return;
-    const t = setTimeout(() => void refresh(), delay);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => void refresh(), delay);
+    return () => clearTimeout(timer);
   }, [shares, delay, refresh]);
   return { shares, refresh };
 }
@@ -66,11 +68,13 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-const STATE_LABEL: Record<string, string> = { starting: "Creando URL…", live: "En línea", failed: "Falló", stopped: "Detenido" };
+const STATE_LABEL: Record<string, MessageKey> = { starting: "share.state.starting", live: "share.state.live", failed: "share.state.failed", stopped: "share.state.stopped" };
 
 // One share: its port, state and URL, with copy, open and the stop button. A
 // failed one says why and is dismissed with the same button.
 export function ShareRow({ share, onStop, onError }: { share: Share; onStop: (id: string) => void; onError: (msg: string) => void }) {
+  const t = useT();
+  const error = shareErrorText(share);
   const url = openableURL(share);
   const failed = share.state === "failed";
   return (
@@ -80,14 +84,14 @@ export function ShareRow({ share, onStop, onError }: { share: Share; onStop: (id
         <span className="truncate text-xs text-muted-fg">{share.process}</span>
         <span className={`ml-auto flex shrink-0 items-center gap-1 text-2xs ${failed ? "text-red-300" : "text-fg/70"}`}>
           {share.state === "starting" && <LoaderCircle className="size-3 animate-spin" />}
-          {STATE_LABEL[share.state] ?? share.state}
+          {STATE_LABEL[share.state] ? t(STATE_LABEL[share.state]) : share.state}
         </span>
         <button
           type="button"
           onClick={() => onStop(share.id)}
           className="shrink-0 rounded-md border border-red-400/60 bg-red-500/15 px-2.5 py-1 text-xs font-medium text-red-200 hover:bg-red-500/30"
         >
-          {failed ? "Descartar" : "Detener"}
+          {failed ? t("share.dismiss") : t("share.stop")}
         </button>
       </div>
       {url && (
@@ -95,11 +99,11 @@ export function ShareRow({ share, onStop, onError }: { share: Share; onStop: (id
           <span className="min-w-0 flex-1 select-text truncate rounded border border-line bg-bg/60 px-2 py-1 font-mono text-xs" title={url}>
             {url}
           </span>
-          <CopyButton text={url} label="Copiar URL pública" />
+          <CopyButton text={url} label={t("share.copy_url")} />
           <button
             type="button"
-            aria-label="Abrir en el navegador del sistema"
-            title="Abrir en el navegador del sistema"
+            aria-label={t("browser.open_external")}
+            title={t("browser.open_external")}
             onClick={() => Browser.OpenExternal(url).catch((e) => onError(errText(e)))}
             className="flex size-6 shrink-0 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg"
           >
@@ -107,19 +111,20 @@ export function ShareRow({ share, onStop, onError }: { share: Share; onStop: (id
           </button>
         </div>
       )}
-      {share.error && <p className={`mt-2 break-words text-xs ${failed ? "text-red-300" : "text-amber-300"}`}>{share.error}</p>}
+      {error && <p className={`mt-2 break-words text-xs ${failed ? "text-red-300" : "text-amber-300"}`}>{error}</p>}
     </li>
   );
 }
 
-// "Compartiendo (N)": the always-visible list of what is open to the internet.
+// "Sharing (N)": the always-visible list of what is open to the internet.
 export function SharingStrip({ shares, onStop, onError }: { shares: Share[]; onStop: (id: string) => void; onError: (msg: string) => void }) {
+  const t = useT();
   if (!shares.length) return null;
   const n = activeShares(shares).length;
   return (
-    <section aria-label="Compartiendo">
+    <section aria-label={t("share.sharing")}>
       <h3 className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-red-300">
-        <Radio className="size-3" /> Compartiendo ({n})
+        <Radio className="size-3" /> {t("share.sharing_count", { count: n })}
       </h3>
       <ul className="space-y-2">
         {shares.map((s) => (
@@ -133,6 +138,7 @@ export function SharingStrip({ shares, onStop, onError }: { shares: Share[]; onS
 // The sidebar's badge: shown while a port is open to the internet, whatever
 // tab is on screen. It opens the same rows, with their stop buttons.
 export function ShareBadge() {
+  const t = useT();
   const { shares, refresh } = useShares();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
@@ -152,11 +158,11 @@ export function ShareBadge() {
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        title={`${n} puerto${n === 1 ? "" : "s"} abierto${n === 1 ? "" : "s"} a internet`}
+        title={t("share.badge_title", { count: n })}
         className="flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs font-medium text-red-300 hover:bg-white/8"
       >
         <span className="size-1.5 animate-pulse rounded-full bg-red-400" />
-        Compartiendo ({n})
+        {t("share.sharing_count", { count: n })}
       </button>
       {open && (
         <div className="absolute bottom-full right-0 z-40 mb-1 w-72 rounded-lg border border-line-strong bg-sidebar p-2 shadow-xl shadow-black/50">
@@ -211,6 +217,7 @@ export function ShareDialog({ state, shares, onClose, onChanged, onStop }: { sta
 }
 
 function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFacts; shares: Share[]; onClose: () => void; onChanged: () => void; onStop: (id: string) => void }) {
+  const t = useT();
   const [phase, setPhase] = useState<"confirm" | "creating" | "result">("confirm");
   const [shareId, setShareId] = useState("");
   const [error, setError] = useState("");
@@ -242,11 +249,11 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
     return (
       <div role="dialog" aria-modal="true" aria-labelledby="share-title" className={panel}>
         <h2 id="share-title" className="mb-3 text-base font-semibold">
-          localhost:{facts.port} ya no se comparte
+          {t("share.no_longer", { port: facts.port })}
         </h2>
         <div className="flex justify-end">
           <button ref={close} type="button" onClick={onClose} className={ghost}>
-            Cerrar
+            {t("common.close")}
           </button>
         </div>
       </div>
@@ -257,16 +264,16 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
     return (
       <div role="dialog" aria-modal="true" aria-labelledby="share-title" className={panel}>
         <h2 id="share-title" className="mb-3 text-base font-semibold">
-          Compartiendo localhost:{share.port}
+          {t("share.sharing_port", { port: share.port })}
         </h2>
         <ul className="mb-4">
           <ShareRow share={share} onStop={onStop} onError={setError} />
         </ul>
         {error && <p className="mb-3 text-xs text-red-400">{error}</p>}
-        <p className="mb-4 text-xs text-muted-fg">Cualquiera con el enlace puede entrar. Sigue abierto hasta que lo detengas o cierres la aplicación; verás “Compartiendo” en la barra lateral mientras tanto.</p>
+        <p className="mb-4 text-xs text-muted-fg">{t("share.result_note")}</p>
         <div className="flex justify-end">
           <button ref={close} type="button" onClick={onClose} className={ghost}>
-            Cerrar
+            {t("common.close")}
           </button>
         </div>
       </div>
@@ -282,25 +289,25 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
         </div>
         <div className="min-w-0 flex-1">
           <h2 id="share-title" className="text-base font-semibold tracking-tight">
-            Compartir localhost:{facts.port} en internet
+            {t("share.confirm_title", { port: facts.port })}
           </h2>
-          <p className="truncate text-2xs text-muted-fg">Proceso: {facts.process}</p>
+          <p className="truncate text-2xs text-muted-fg">{t("share.process", { process: facts.process })}</p>
         </div>
-        <button type="button" aria-label="Cancelar" onClick={onClose} className="rounded p-1 text-muted-fg hover:bg-white/10 hover:text-fg">
+        <button type="button" aria-label={t("common.cancel")} onClick={onClose} className="rounded p-1 text-muted-fg hover:bg-white/10 hover:text-fg">
           <X className="size-4" />
         </button>
       </div>
       <ul id="share-warnings" className="mb-3 list-disc space-y-1.5 pl-5 text-[13px] text-fg/90">
-        {(facts.warnings ?? []).map((w) => (
+        {shareWarnings(facts).map((w) => (
           <li key={w}>{w}</li>
         ))}
       </ul>
-      <p className="mb-1 text-2xs text-muted-fg">Se ejecutará:</p>
+      <p className="mb-1 text-2xs text-muted-fg">{t("share.will_run")}</p>
       <pre className="mb-4 select-text overflow-x-auto rounded-lg border border-line bg-bg/60 px-2.5 py-2 font-mono text-2xs">{facts.command}</pre>
       {error && <p role="alert" className="mb-3 break-words text-xs text-red-400">{error}</p>}
       <div className="flex justify-end gap-2">
         <button ref={cancel} type="button" onClick={onClose} className={ghost}>
-          Cancelar
+          {t("common.cancel")}
         </button>
         <button
           type="button"
@@ -309,7 +316,7 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
           className="flex items-center gap-1.5 rounded-md bg-red-500/90 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-60"
         >
           {busy && <LoaderCircle className="size-3.5 animate-spin" />}
-          Crear URL pública
+          {t("share.create")}
         </button>
       </div>
     </div>
@@ -319,6 +326,8 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
 // cloudflared is missing (or a config file blocks quick tunnels): the guide,
 // and nothing else. orch installs nothing.
 function Install({ cap, onClose }: { cap: ShareCapability; onClose: () => void }) {
+  const t = useT();
+  const [introBefore, introAfter = ""] = t("share.install.intro").split("{cloudflared}");
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => close.current?.focus(), []);
   const guides = [...(cap.guides ?? [])].sort((a, b) => Number(b.id === cap.recommendedGuide) - Number(a.id === cap.recommendedGuide));
@@ -326,15 +335,19 @@ function Install({ cap, onClose }: { cap: ShareCapability; onClose: () => void }
     <div role="dialog" aria-modal="true" aria-labelledby="share-title" className={`${panel} max-h-[85vh] overflow-y-auto`}>
       <div className="mb-3 flex items-start gap-3">
         <h2 id="share-title" className="min-w-0 flex-1 text-base font-semibold tracking-tight">
-          {cap.reason === "binary_missing" ? "Falta cloudflared" : "cloudflared no puede crear la URL"}
+          {cap.reason === "binary_missing" ? t("share.install.missing_title") : t("share.install.blocked_title")}
         </h2>
-        <button type="button" aria-label="Cerrar" onClick={onClose} className="rounded p-1 text-muted-fg hover:bg-white/10 hover:text-fg">
+        <button type="button" aria-label={t("common.close")} onClick={onClose} className="rounded p-1 text-muted-fg hover:bg-white/10 hover:text-fg">
           <X className="size-4" />
         </button>
       </div>
       {cap.reason === "binary_missing" ? (
         <>
-          <p className="mb-3 text-[13px] text-fg/85">Compartir un puerto usa un túnel rápido de Cloudflare, que necesita <span className="font-mono">cloudflared</span> (sin cuenta de Cloudflare). orch no instala nada: copia y ejecuta los comandos tú mismo.</p>
+          <p className="mb-3 text-[13px] text-fg/85">
+            {introBefore}
+            <span className="font-mono">cloudflared</span>
+            {introAfter}
+          </p>
           <div className="space-y-2">
             {guides.map((g, i) => (
               <details key={g.id} open={i === 0} className="rounded-lg border border-line bg-bg/40 px-3 py-2">
@@ -345,7 +358,7 @@ function Install({ cap, onClose }: { cap: ShareCapability; onClose: () => void }
                       <p className="mb-1 text-2xs text-muted-fg">{s.title}</p>
                       <div className="flex items-start gap-1">
                         <pre className="min-w-0 flex-1 select-text overflow-x-auto rounded border border-line bg-bg/60 px-2 py-1.5 font-mono text-2xs">{s.command}</pre>
-                        <CopyButton text={s.command} label="Copiar comando" />
+                        <CopyButton text={s.command} label={t("share.install.copy_command")} />
                       </div>
                     </li>
                   ))}
@@ -355,16 +368,16 @@ function Install({ cap, onClose }: { cap: ShareCapability; onClose: () => void }
           </div>
           {cap.docsUrl && (
             <button type="button" onClick={() => void Browser.OpenExternal(cap.docsUrl).catch(() => {})} className="mt-3 text-xs text-muted-fg underline hover:text-fg">
-              Otros sistemas: página de descargas de Cloudflare
+              {t("share.install.docs")}
             </button>
           )}
         </>
       ) : (
-        <p className="mb-3 break-words text-[13px] text-fg/85">{cap.blocker}</p>
+        <p className="mb-3 break-words text-[13px] text-fg/85">{cap.blockerPath ? codedText("share.config_blocked", { path: cap.blockerPath }, cap.blocker) : cap.blocker}</p>
       )}
       <div className="mt-4 flex justify-end">
         <button ref={close} type="button" onClick={onClose} className={ghost}>
-          Cerrar
+          {t("common.close")}
         </button>
       </div>
     </div>

@@ -2,7 +2,9 @@
 // commit button is off, how a diff's lines pair up side by side, which runs of
 // unchanged lines fold. The panel (shell/SourceControl.tsx) and the diff tab
 // (shell/GitDiff.tsx) only draw what these return.
-import type { GitChange, GitDiff, GitHunk, GitLine, GitStatus } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { DiscardFacts, GitChange, GitCommitResult, GitDiff, GitHunk, GitLine, GitStatus } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { codedText, errorText, type CodeParams } from "./coded";
+import { hasKey, t } from "./i18n";
 
 // The bindings type every Go slice as `T[] | null` (a nil slice). The Go side
 // never sends one, but these are what the rest of the window works with, with
@@ -14,19 +16,23 @@ export type ScmDiff = Omit<GitDiff, "hunks"> & { hunks: ScmHunk[] };
 export const tidyStatus = (s: GitStatus): ScmStatus => ({ ...s, staged: s.staged ?? [], changes: s.changes ?? [], untracked: s.untracked ?? [], conflicted: s.conflicted ?? [] });
 export const tidyDiff = (d: GitDiff): ScmDiff => ({ ...d, hunks: (d.hunks ?? []).map((h) => ({ ...h, lines: h.lines ?? [] })) });
 
-// Every string the two components show, in one place for a translation pass.
-export const L = {
-  conflicts: "Merge conflicts",
-  staged: "Staged changes",
-  changes: "Changes",
-  untracked: "Untracked",
-  notRepo: "Not a git repository",
-  gitMissing: "git was not found on your PATH",
-  conflictsBlock: "Resolve the merge conflicts outside orch first",
-  nothingStaged: "Nothing staged: stage the changes to commit",
-  noMessage: "Write a commit message",
-  committing: "Committing…",
-};
+// A change's status word (git.go's GitChange.Status) in the current language;
+// one this page does not know is shown as sent.
+export function statusName(status: string): string {
+  const key = `scm.status.${status}`;
+  return hasKey(key) ? t(key) : status;
+}
+
+// The Go side's git reasons in the current language (desktop/git.go's git.*
+// codes), else as sent: a commit's failure, a status's error, a thrown error
+// (whose status param, as in git.whole_file_only, is said in words too).
+export const commitErrorText = (r: GitCommitResult): string => codedText(r.errorCode, r.errorParams, r.error);
+export const statusErrorText = (s: Pick<GitStatus, "error" | "errorCode">): string => codedText(s.errorCode, null, s.error);
+const sayStatus = (p: CodeParams): CodeParams => (p?.status ? { ...p, status: statusName(p.status) } : p);
+export const gitErrorText = (err: unknown): string => errorText(err, sayStatus);
+
+// What discarding will lose, by its summary code with the counts it embeds.
+export const discardSummary = (f: DiscardFacts): string => codedText(f.summaryCode, { added: String(f.added), deleted: String(f.deleted) }, f.summary);
 
 const letters: Record<string, string> = { modified: "M", added: "A", deleted: "D", renamed: "R", copied: "C", typechange: "T", untracked: "U", conflicted: "!" };
 const colors: Record<string, string> = {
@@ -61,10 +67,10 @@ const byFolderThenName = (a: GitChange, b: GitChange) => {
 // The panel's lists, in VS Code's order, empty ones left out.
 export function groupChanges(s: ScmStatus): Group[] {
   const all: Group[] = [
-    { id: "conflicted", label: L.conflicts, items: s.conflicted },
-    { id: "staged", label: L.staged, items: s.staged },
-    { id: "changes", label: L.changes, items: s.changes },
-    { id: "untracked", label: L.untracked, items: s.untracked },
+    { id: "conflicted", label: t("scm.group.conflicts"), items: s.conflicted },
+    { id: "staged", label: t("scm.group.staged"), items: s.staged },
+    { id: "changes", label: t("scm.group.changes"), items: s.changes },
+    { id: "untracked", label: t("scm.group.untracked"), items: s.untracked },
   ];
   return all.filter((g) => g.items.length).map((g) => ({ ...g, items: [...g.items].sort(byFolderThenName) }));
 }
@@ -76,12 +82,12 @@ export function totalChanges(s: ScmStatus): number {
 
 // Why the commit button is off, or null when it is on.
 export function commitBlock(s: ScmStatus, message: string, busy: boolean): string | null {
-  if (!s.isRepo) return L.notRepo;
-  if (s.gitMissing) return L.gitMissing;
-  if (s.conflicted.length) return L.conflictsBlock;
-  if (busy) return L.committing;
-  if (!s.staged.length) return L.nothingStaged;
-  if (!message.trim()) return L.noMessage;
+  if (!s.isRepo) return t("scm.not_repo");
+  if (s.gitMissing) return t("scm.block.git_missing");
+  if (s.conflicted.length) return t("scm.block.conflicts");
+  if (busy) return t("scm.block.committing");
+  if (!s.staged.length) return t("scm.block.nothing_staged");
+  if (!message.trim()) return t("scm.block.no_message");
   return null;
 }
 
@@ -128,7 +134,7 @@ export type Fold<T> = { fold: T[] };
 // Folds runs of unchanged items: `keep` of them stay next to a change, the
 // rest of a run becomes one Fold (when that is at least two items). Nothing is
 // dropped: the Folds' items and the others, in order, are the input.
-export function foldRuns<T>(items: T[], isChange: (t: T) => boolean, keep: number): (T | Fold<T>)[] {
+export function foldRuns<T>(items: T[], isChange: (item: T) => boolean, keep: number): (T | Fold<T>)[] {
   const out: (T | Fold<T>)[] = [];
   let i = 0;
   while (i < items.length) {
@@ -150,10 +156,10 @@ export function foldRuns<T>(items: T[], isChange: (t: T) => boolean, keep: numbe
 }
 
 // The first index of each run of changed items, for prev/next change.
-export function changeStarts<T>(items: T[], isChange: (t: T) => boolean): number[] {
+export function changeStarts<T>(items: T[], isChange: (item: T) => boolean): number[] {
   const out: number[] = [];
-  items.forEach((t, i) => {
-    if (isChange(t) && (i === 0 || !isChange(items[i - 1]))) out.push(i);
+  items.forEach((item, i) => {
+    if (isChange(item) && (i === 0 || !isChange(items[i - 1]))) out.push(i);
   });
   return out;
 }

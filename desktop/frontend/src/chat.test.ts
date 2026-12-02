@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} } }));
 vi.mock("../bindings/events", () => ({}));
 
-const { apply } = await import("./chat");
+const { apply, withState } = await import("./chat");
 type Conversation = Parameters<typeof apply>[0];
 
 const base: Conversation = { id: "1", projectId: "p", root: "/p", agent: "fake", version: "1", options: [], title: "", items: [], busy: true };
@@ -69,5 +69,48 @@ describe("apply", () => {
     expect(c.items[0]).not.toHaveProperty("end");
     expect(apply(c, { kind: "turn_end", error: "boom" }, 30).items[2]).toMatchObject({ end: { at: 30, reason: "error" } });
     expect(apply(c, { kind: "turn_end", stopReason: "cancelled" }, 30).items[2]).toMatchObject({ end: { reason: "cancelled" } });
+  });
+});
+
+describe("apply: the session's state", () => {
+  const model = { id: "model", name: "Model", category: "model", type: "select", currentValue: "opus", options: [{ value: "opus", name: "Opus" }] };
+  const effort = { id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "high", name: "High" }] };
+  const mode = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }] };
+
+  it("replaces the options with a config_option_update's (an effort absent at open appears)", () => {
+    const c = apply({ ...base, options: [{ ...model, options: [{ value: "opus", name: "Opus" }] }] }, update({ sessionUpdate: "config_option_update", configOptions: [model, effort] }));
+    expect(c.options.map((o) => o.category)).toEqual(["model", "thought_level"]);
+    expect(c.options[1].options).toEqual([{ value: "high", name: "High" }]);
+    expect(c.items).toEqual([]);
+  });
+
+  it("moves the current mode on a current_mode_update", () => {
+    let c = apply(base, update({ sessionUpdate: "config_option_update", configOptions: [mode] }));
+    c = { ...c, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }] } };
+    c = apply(c, update({ sessionUpdate: "current_mode_update", currentModeId: "plan" }));
+    expect(c.options[0].currentValue).toBe("plan");
+    expect(c.modes?.currentModeId).toBe("plan");
+  });
+
+  it("keeps a usage_update's window, cost and _meta model", () => {
+    const c = apply(base, update({ sessionUpdate: "usage_update", used: 10, size: 100, cost: { amount: 0.5, currency: "USD" }, _meta: { "_claude/model": "Opus" } }));
+    expect(c.usage).toEqual({ used: 10, size: 100, cost: { amount: 0.5, currency: "USD" } });
+    expect(c.cost).toBe("0.5000 USD");
+    expect(c.model).toBe("Opus");
+  });
+
+  it("rebuilds from a state event (a set_config_option's answer)", () => {
+    const c = apply({ ...base, options: [] }, { kind: "state", state: { options: [model, effort], modes: { currentModeId: "plan", availableModes: [] } } } as any);
+    expect(c.options.map((o) => o.category)).toEqual(["model", "thought_level"]);
+    expect(c.modes?.currentModeId).toBe("plan");
+    expect(c.busy).toBe(true);
+  });
+
+  it("takes ChatService.State's answer whole", () => {
+    const c = withState(base, { options: [model], modes: { currentModeId: "plan", availableModes: [{ id: "plan", name: "Plan" }] }, usage: { used: 1, size: 2 }, model: "x" });
+    expect(c.options[0].options).toEqual([{ value: "opus", name: "Opus" }]);
+    expect(c.modes?.currentModeId).toBe("plan");
+    expect(c.usage).toEqual({ used: 1, size: 2 });
+    expect(c.model).toBe("x");
   });
 });

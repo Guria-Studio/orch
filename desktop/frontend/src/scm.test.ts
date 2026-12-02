@@ -1,11 +1,14 @@
-import { describe, expect, it } from "vitest";
-import type { GitChange, GitLine } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
-import { type ScmStatus as GitStatus, tidyDiff, tidyStatus, headerNotes, highlightPlan, changeStarts, commitBlock, foldRuns, groupChanges, nextStart, pairRows, splitPath, statusColor, statusLetter, totalChanges, readDiffMode } from "./scm";
+import { afterEach, describe, expect, it } from "vitest";
+import type { DiscardFacts, GitChange, GitCommitResult, GitLine } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { setLanguage, t } from "./i18n";
+import { commitErrorText, discardSummary, gitErrorText, statusName, statusErrorText, type ScmStatus as GitStatus, tidyDiff, tidyStatus, headerNotes, highlightPlan, changeStarts, commitBlock, foldRuns, groupChanges, nextStart, pairRows, splitPath, statusColor, statusLetter, totalChanges, readDiffMode } from "./scm";
 
 const ch = (path: string, status = "modified", staged = false): GitChange => ({ path, status, staged }) as GitChange;
 const st = (p: Partial<GitStatus> = {}): GitStatus =>
   ({ isRepo: true, branch: "main", detached: false, head: "abc1234", ahead: 0, behind: 0, hasCommits: true, staged: [], changes: [], untracked: [], conflicted: [], truncated: false, gitMissing: false, error: "", ...p }) as GitStatus;
 const line = (kind: string, text: string, oldNo = 0, newNo = 0): GitLine => ({ kind, text, oldNo, newNo }) as GitLine;
+
+afterEach(() => setLanguage("en"));
 
 describe("status letters and colours", () => {
   it("uses VS Code's letters", () => {
@@ -172,5 +175,46 @@ describe("nil slices from Go", () => {
     const d = tidyDiff({ path: "a", hunks: [{ header: "@@", lines: null }, null as never].slice(0, 1) } as never);
     expect(d.hunks[0].lines).toEqual([]);
     expect(tidyDiff({ path: "a", hunks: null } as never).hunks).toEqual([]);
+  });
+});
+
+describe("in Spanish and Portuguese", () => {
+  it("names the groups and says why the commit button is off", () => {
+    setLanguage("es");
+    expect(groupChanges(st({ staged: [ch("a", "added", true)], untracked: [ch("b", "untracked")] })).map((g) => g.label)).toEqual(["Cambios preparados", "Sin seguimiento"]);
+    expect(commitBlock(st(), "x", false)).toBe("Nada preparado: prepara los cambios para hacer commit");
+    setLanguage("pt");
+    expect(commitBlock(st({ isRepo: false }), "x", false)).toBe("Não é um repositório git");
+    expect(statusName("deleted")).toBe("excluído");
+    expect(statusName("something new")).toBe("something new");
+  });
+
+  it("picks the plural of the folded lines", () => {
+    setLanguage("es");
+    expect([1, 4].map((count) => t("scm.diff.unchanged", { count }))).toEqual(["1 línea sin cambios", "4 líneas sin cambios"]);
+    setLanguage("pt");
+    expect([1, 4].map((count) => t("scm.ahead", { count }))).toEqual(["1 commit à frente do upstream", "4 commits à frente do upstream"]);
+  });
+
+  const facts = (over: Partial<DiscardFacts>): DiscardFacts => ({ root: "/r", path: "a.go", status: "modified", summary: "Go text", summaryCode: "", added: 0, deleted: 0, token: "", expiresAt: "", ...over });
+  it("says the discard summary by its code, with the counts", () => {
+    const f = facts({ summaryCode: "git.discard.lines_lost", added: 3, deleted: 1 });
+    expect(discardSummary(f)).toBe("Unstaged changes will be lost: +3 / -1 lines. The file goes back to its staged (or last committed) version.");
+    setLanguage("es");
+    expect(discardSummary(f)).toBe("Se perderán los cambios no preparados: +3 / -1 líneas. El archivo vuelve a su versión preparada (o a la del último commit).");
+    setLanguage("pt");
+    expect(discardSummary(f)).toBe("As alterações não preparadas serão perdidas: +3 / -1 linhas. O arquivo volta à versão preparada (ou à do último commit).");
+    expect(discardSummary(facts({ summaryCode: "git.discard.new_one" }))).toBe("Go text");
+  });
+
+  it("translates a commit's coded failure, a status error and a thrown git error", () => {
+    const r = { ok: false, hash: "", summary: "", error: "The message is too long (64 KB at most).", errorCode: "git.commit.too_long", errorParams: { kb: "64" }, hookOutput: "" } as GitCommitResult;
+    setLanguage("es");
+    expect(commitErrorText(r)).toBe("El mensaje es demasiado largo (64 KB como máximo).");
+    expect(commitErrorText({ ...r, errorCode: "", error: "hook said no" })).toBe("hook said no");
+    expect(statusErrorText(st({ error: "this folder is not a git repository", errorCode: "git.not_a_repo" }))).toBe("esta carpeta no es un repositorio git");
+    setLanguage("pt");
+    const thrown = Object.assign(new Error("a renamed file is staged as a whole, not by hunk"), { cause: { code: "git.whole_file_only", params: { status: "renamed" } } });
+    expect(gitErrorText(thrown)).toBe("um arquivo renomeado é preparado inteiro, não por hunk");
   });
 });

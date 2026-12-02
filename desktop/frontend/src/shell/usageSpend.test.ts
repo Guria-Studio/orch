@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { CLISpend, SpendTotals } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { setLanguage } from "../i18n";
 import {
   budgetInputValue,
   compactTokens,
@@ -12,11 +13,15 @@ import {
   quotaNames,
   sharesNote,
   spendRing,
+  spendErrorText,
   spendState,
   spendTitle,
   tokenLine,
   type Spend,
 } from "./usageSpend";
+
+afterEach(() => setLanguage("en"));
+const plain = (s: string) => s.replace(/\u00a0|\u202f/g, " ");
 
 const tot = (cost: number, tokensIn = 0, tokensOut = 0, tokensCache = 0): SpendTotals => ({ cost, tokensIn, tokensOut, tokensCache, currency: "USD" });
 const raw = (over: Partial<CLISpend> = {}): CLISpend => ({
@@ -242,5 +247,41 @@ describe("budgetInputValue", () => {
     expect(budgetInputValue(budget(0))).toBe("");
     expect(budgetInputValue(budget(20))).toBe("20");
     expect(budgetInputValue(budget(12.5))).toBe("12.50");
+  });
+});
+
+describe("in Spanish and Portuguese", () => {
+  it("formats dollars, budgets and token counts the locale's way", () => {
+    setLanguage("es");
+    expect([formatUSD(8.4), formatUSD(0.001), formatBudget(20)].map(plain)).toEqual(["8,40 US$", "<0,01 US$", "20 US$"]);
+    expect(tokenLine(tot(0, 12_345, 4_100, 80_000))).toBe("12,3k entrada · 4,1k salida · 80k caché");
+    setLanguage("pt");
+    expect([formatUSD(1234.5), formatBudget(1000)].map(plain)).toEqual(["US$ 1.234,50", "US$ 1.000"]);
+  });
+
+  it("picks the plural of the shared subscriptions and joins their names", () => {
+    setLanguage("es");
+    expect(sharesNote(sp({ mode: "subscription", sharesQuotaWith: ["claude"] }))?.text).toBe("Usa tu suscripción de Claude");
+    expect(sharesNote(sp({ mode: "api", sharesQuotaWith: ["claude", "codex"] }))?.text).toBe("También usa tus suscripciones de Claude y Codex");
+    setLanguage("pt");
+    expect(sharesNote(sp({ mode: "subscription", sharesQuotaWith: ["claude", "codex"] }))?.text).toBe("Usa suas assinaturas de Claude e Codex");
+    expect(sharesNote(sp({ mode: "api", sharesQuotaWith: ["codex"] }))?.text).toBe("Também usa sua assinatura de Codex");
+  });
+
+  it("says the spend read's error by its code", () => {
+    const s = sp({ mode: "unknown", error: "its database took too long to read", errorCode: "usage.spend.db_timeout" });
+    expect(spendErrorText(s)).toBe("its database took too long to read");
+    setLanguage("es");
+    expect(spendTitle("OpenCode", s)).toBe("OpenCode · no se pudo leer el uso: su base de datos tardó demasiado en leerse");
+    setLanguage("pt");
+    expect(spendErrorText(s)).toBe("o banco de dados dele demorou demais para ser lido");
+    expect(spendErrorText(sp({ error: "raw", errorCode: "usage.spend.new_one" }))).toBe("raw");
+  });
+
+  it("refuses a budget in the current language", () => {
+    setLanguage("es");
+    expect(parseBudget("1.234")).toMatchObject({ ok: false, error: "Como máximo dos decimales." });
+    setLanguage("pt");
+    expect(parseBudget("-1")).toMatchObject({ ok: false, error: "Deve ser 0 ou mais." });
   });
 });

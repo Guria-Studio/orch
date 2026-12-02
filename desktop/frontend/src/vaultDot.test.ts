@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLanguage } from "./i18n";
 import { vaultDot } from "./vaultDot";
+
+afterEach(() => setLanguage("en"));
 
 describe("vaultDot", () => {
   it("is green when configured and the last check reached the site", () => {
@@ -41,5 +44,17 @@ describe("vaultDot", () => {
     const d = vaultDot(null);
     expect(d.state).toBe("off");
     expect(d.opensSettings).toBe(false);
+  });
+});
+
+describe("vaultDot in Spanish and Portuguese", () => {
+  it("says the last check's coded reason in the current language", () => {
+    const st = { configured: true, reachable: false, error: "the vault did not answer in time", errorCode: "vault.timeout" };
+    expect(vaultDot(st).title).toBe("NSD vault: last check failed: the vault did not answer in time");
+    setLanguage("es");
+    expect(vaultDot(st).title).toBe("Vault NSD: la última comprobación falló: el vault no respondió a tiempo");
+    setLanguage("pt");
+    expect(vaultDot({ configured: false, reachable: null, error: "" }).title).toBe("Vault NSD não configurado: clique para configurá-lo em Ajustes");
+    expect(vaultDot({ ...st, errorCode: "vault.http_error", errorParams: { status: "502" } }).title).toBe("Vault NSD: a última verificação falhou: o vault respondeu com um erro (502)");
   });
 });

@@ -17,51 +17,22 @@ import {
   readDiffMode,
   statusColor,
   statusLetter,
+  statusName,
   tidyDiff,
   type ScmDiff,
   type ScmHunk,
   type DiffMode,
   type Fold,
   type Row,
+  gitErrorText,
 } from "../scm";
+import { t as say, useT } from "../i18n";
 import { IconButton } from "./bits";
-
-// Every string this view shows, in one place for a translation pass.
-const L = {
-  loading: "Loading diff…",
-  retry: "Retry",
-  refresh: "Refresh",
-  unified: "Unified",
-  split: "Split",
-  prev: "Previous change",
-  next: "Next change",
-  collapse: "Collapse unchanged lines",
-  stageFile: "Stage file",
-  unstageFile: "Unstage file",
-  stageHunk: "Stage hunk",
-  unstageHunk: "Unstage hunk",
-  openFile: "Open file",
-  copyPath: "Copy path",
-  staged: "Staged",
-  working: "Working tree",
-  binary: "Binary file changed",
-  tooLarge: "This diff is too large to show (over 1 MB). Open the file, or use git in a terminal.",
-  truncated: "Diff truncated: only the first lines of each block are shown.",
-  noChanges: "No changes on this side.",
-  showStaged: "Show the staged diff",
-  showWorking: "Show the working-tree diff",
-  showMore: (n: number) => `Show ${n} more lines`,
-  unchanged: (n: number) => `${n} unchanged lines`,
-  oldSide: "Before",
-  newSide: "After",
-  untrackedNote: "New file, not tracked yet. Stage it to track it.",
-  wholeFile: "A new, renamed or copied file is staged as a whole, not hunk by hunk.",
-};
 
 const CONTEXT = 10; // lines of context asked from git (hunk calls must repeat it)
 const KEEP = 3; // unchanged lines kept beside a change when collapsed
 const PAGE = 1500; // rows drawn before "show more"
-const msg = (e: unknown) => String((e as Error)?.message ?? e);
+const msg = gitErrorText;
 
 type Tokens = { old: ThemedToken[][] | null; new: ThemedToken[][] | null };
 type Item = { li: number; line: GitLine };
@@ -85,6 +56,7 @@ export function GitDiffView({
   onOpenFile: (path: string) => void;
   onOpenDiff: (path: string, staged: boolean) => void;
 }) {
+  const t = useT();
   const [diff, setDiff] = useState<ScmDiff | null>(null);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -181,38 +153,38 @@ export function GitDiffView({
         <Notice>
           <p className="text-red-300">{error}</p>
           <button type="button" onClick={() => void load()} className="mt-2 rounded-md border border-line-strong px-2 py-1 text-xs hover:bg-white/8">
-            {L.retry}
+            {t("common.retry")}
           </button>
         </Notice>
       );
     }
-    if (!diff) return <Notice>{L.loading}</Notice>;
+    if (!diff) return <Notice>{t("scm.diff.loading")}</Notice>;
     if (diff.status === "")
       return (
         <Notice>
-          {L.noChanges}
+          {t("scm.diff.no_changes")}
           <button type="button" onClick={() => onOpenDiff(path, other)} className="mt-2 block text-xs text-accent-soft hover:underline">
-            {other ? L.showStaged : L.showWorking}
+            {other ? t("scm.diff.show_staged") : t("scm.diff.show_working")}
           </button>
         </Notice>
       );
-    if (diff.tooLarge) return <Notice>{L.tooLarge}</Notice>;
+    if (diff.tooLarge) return <Notice>{t("scm.diff.too_large")}</Notice>;
     const notes = headerNotes(diff.patchHeader);
     return (
       <>
         {(notes.length > 0 || diff.status === "untracked" || diff.truncated) && (
           <div className="shrink-0 space-y-0.5 border-b border-line bg-muted/30 px-3 py-1.5 font-mono text-2xs text-muted-fg">
-            {diff.status === "untracked" && <div>{L.untrackedNote}</div>}
+            {diff.status === "untracked" && <div>{t("scm.diff.untracked_note")}</div>}
             {notes.map((n, i) => (
               <div key={i}>{n}</div>
             ))}
-            {diff.truncated && <div className="text-amber-300">{L.truncated}</div>}
+            {diff.truncated && <div className="text-amber-300">{t("scm.diff.truncated")}</div>}
           </div>
         )}
         {diff.binary ? (
-          <Notice>{L.binary}</Notice>
+          <Notice>{t("scm.diff.binary")}</Notice>
         ) : diff.hunks.length === 0 ? (
-          <Notice>{notes.length ? notes.join(" · ") : L.noChanges}</Notice>
+          <Notice>{notes.length ? notes.join(" · ") : t("scm.diff.no_changes")}</Notice>
         ) : mode === "unified" ? (
           <Unified diff={diff} plan={plan} tokens={tokens} collapse={collapse} open={open} setOpen={setOpen} limit={limit} setLimit={setLimit} hunkable={hunkable} staged={staged} busy={acting} onHunk={hunkOp} scroller={scroller} />
         ) : (
@@ -227,32 +199,32 @@ export function GitDiffView({
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line px-2">
-        <span className={`w-4 text-center font-mono text-2xs ${diff ? statusColor(diff.status) : ""}`} title={diff?.status}>
+        <span className={`w-4 text-center font-mono text-2xs ${diff ? statusColor(diff.status) : ""}`} title={diff?.status ? statusName(diff.status) : undefined}>
           {diff?.status ? statusLetter(diff.status) : ""}
         </span>
         <span className="min-w-0 truncate font-mono text-xs" title={path}>
           {diff?.origPath ? `${diff.origPath} → ${path}` : path}
         </span>
-        <span className="shrink-0 rounded border border-line-strong px-1 text-3xs text-muted-fg">{staged ? L.staged : L.working}</span>
+        <span className="shrink-0 rounded border border-line-strong px-1 text-3xs text-muted-fg">{staged ? t("scm.diff.staged") : t("scm.diff.working")}</span>
         {diff && (
           <span className="shrink-0 font-mono text-2xs">
             <span className="text-emerald-400">+{diff.added}</span> <span className="text-red-400">−{diff.deleted}</span>
           </span>
         )}
         <span className="ml-auto" />
-        <IconButton label={L.prev} onClick={() => go(-1)}>
+        <IconButton label={t("scm.diff.prev")} onClick={() => go(-1)}>
           <ChevronUp className="size-4" strokeWidth={1.75} />
         </IconButton>
-        <IconButton label={L.next} onClick={() => go(1)}>
+        <IconButton label={t("scm.diff.next")} onClick={() => go(1)}>
           <ChevronDown className="size-4" strokeWidth={1.75} />
         </IconButton>
-        <IconButton label={L.collapse} active={collapse} onClick={() => setCollapse((c) => !c)}>
+        <IconButton label={t("scm.diff.collapse")} active={collapse} onClick={() => setCollapse((c) => !c)}>
           <ChevronsDownUp className="size-4" strokeWidth={1.75} />
         </IconButton>
-        <div role="group" aria-label="View" className="mx-1 flex overflow-hidden rounded-md border border-line-strong text-2xs">
+        <div role="group" aria-label={t("scm.diff.view")} className="mx-1 flex overflow-hidden rounded-md border border-line-strong text-2xs">
           {(["unified", "split"] as const).map((m) => (
             <button key={m} type="button" aria-pressed={mode === m} onClick={() => pick(m)} className={`px-2 py-1 ${mode === m ? "bg-white/12 text-fg" : "text-muted-fg hover:bg-white/8"}`}>
-              {m === "unified" ? L.unified : L.split}
+              {m === "unified" ? t("scm.diff.unified") : t("scm.diff.split")}
             </button>
           ))}
         </div>
@@ -263,15 +235,15 @@ export function GitDiffView({
           className="flex items-center gap-1 rounded-md border border-line-strong px-2 py-1 text-2xs hover:bg-white/8 disabled:opacity-40"
         >
           {staged ? <Minus className="size-3" /> : <Plus className="size-3" />}
-          {staged ? L.unstageFile : L.stageFile}
+          {staged ? t("scm.diff.unstage_file") : t("scm.diff.stage_file")}
         </button>
-        <IconButton label={L.openFile} onClick={() => onOpenFile(path)}>
+        <IconButton label={t("scm.open_file")} onClick={() => onOpenFile(path)}>
           <FileText className="size-4" strokeWidth={1.75} />
         </IconButton>
-        <IconButton label={L.copyPath} onClick={copy}>
+        <IconButton label={t("files.menu.copy_path")} onClick={copy}>
           <Copy className="size-4" strokeWidth={1.75} />
         </IconButton>
-        <IconButton label={L.refresh} onClick={() => void load()}>
+        <IconButton label={t("common.refresh")} onClick={() => void load()}>
           <RefreshCw className="size-4" strokeWidth={1.75} />
         </IconButton>
       </div>
@@ -281,7 +253,7 @@ export function GitDiffView({
         </div>
       )}
       <div className="sr-only" aria-live="polite">
-        {diff ? `${name}: ${diff.added} added, ${diff.deleted} removed` : ""}
+        {diff ? t("scm.diff.live", { name, added: diff.added, deleted: diff.deleted }) : ""}
       </div>
       {body}
     </div>
@@ -317,9 +289,9 @@ function Text({ line, hi, li, plan, tokens }: { line: GitLine; hi: number; li: n
   if (!toks) return <>{line.text.replace(/\r$/, "")}</>;
   return (
     <>
-      {toks.map((t, k) => (
-        <span key={k} style={{ color: t.color, fontStyle: t.fontStyle && t.fontStyle & 1 ? "italic" : undefined }}>
-          {t.content}
+      {toks.map((tok, k) => (
+        <span key={k} style={{ color: tok.color, fontStyle: tok.fontStyle && tok.fontStyle & 1 ? "italic" : undefined }}>
+          {tok.content}
         </span>
       ))}
     </>
@@ -331,7 +303,8 @@ const gutterBg = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-2
 const marker = (k: string) => (k === "add" ? "+" : k === "del" ? "−" : "");
 
 function HunkBar({ hunk, hi, p }: { hunk: ScmHunk; hi: number; p: ViewProps }) {
-  const label = p.staged ? L.unstageHunk : L.stageHunk;
+  const t = useT();
+  const label = p.staged ? t("scm.diff.unstage_hunk") : t("scm.diff.stage_hunk");
   return (
     <div className="sticky left-0 flex w-max items-center gap-3 px-2">
       <span className="text-sky-200/80">{hunk.header}</span>
@@ -345,19 +318,21 @@ function HunkBar({ hunk, hi, p }: { hunk: ScmHunk; hi: number; p: ViewProps }) {
 }
 
 function ShowMore({ p, left }: { p: ViewProps; left: number }) {
+  const t = useT();
   return (
     <div className="sticky left-0 w-max px-3 py-2">
       <button type="button" onClick={() => p.setLimit(p.limit + PAGE)} className="rounded border border-line-strong px-2 py-1 text-2xs text-muted-fg hover:bg-white/8">
-        {L.showMore(left)}
+        {t("scm.diff.show_more", { count: left })}
       </button>
     </div>
   );
 }
 
 function FoldRow({ n, onOpen, cols }: { n: number; onOpen: () => void; cols?: number }) {
+  const t = useT();
   const btn = (
     <button type="button" onClick={onOpen} className="sticky left-0 w-max px-3 py-0.5 text-2xs text-muted-fg/80 hover:text-fg">
-      ⋯ {L.unchanged(n)}
+      ⋯ {t("scm.diff.unchanged", { count: n })}
     </button>
   );
   return cols ? (
@@ -428,7 +403,7 @@ function Unified(p: ViewProps) {
   });
   return (
     <div ref={p.scroller} className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-5">
-      <table role="table" aria-label={`Diff of ${p.diff.path}`} className="w-max min-w-full border-collapse">
+      <table role="table" aria-label={say("scm.diff.table", { path: p.diff.path })} className="w-max min-w-full border-collapse">
         <tbody>{out}</tbody>
       </table>
       {cut && <ShowMore p={p} left={Math.max(total - p.limit, 0)} />}
@@ -516,10 +491,10 @@ function Split(p: ViewProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col font-mono text-xs leading-5">
       <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-line-strong">
-        <div ref={(el) => { left.current = el; (p.scroller as React.MutableRefObject<HTMLDivElement | null>).current = el; }} role="region" aria-label={L.oldSide} onScroll={sync(left, right)} className="min-w-0 overflow-auto [scrollbar-width:none]">
+        <div ref={(el) => { left.current = el; (p.scroller as React.MutableRefObject<HTMLDivElement | null>).current = el; }} role="region" aria-label={say("scm.diff.old_side")} onScroll={sync(left, right)} className="min-w-0 overflow-auto [scrollbar-width:none]">
           <div className="w-max min-w-full">{lrows}</div>
         </div>
-        <div ref={right} role="region" aria-label={L.newSide} onScroll={sync(right, left)} className="min-w-0 overflow-auto">
+        <div ref={right} role="region" aria-label={say("scm.diff.new_side")} onScroll={sync(right, left)} className="min-w-0 overflow-auto">
           <div className="w-max min-w-full">{rrows}</div>
         </div>
       </div>

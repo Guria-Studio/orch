@@ -64,6 +64,35 @@ func TestFilesBranch(t *testing.T) {
 	if _, err := f.Branch(outside); err == nil {
 		t.Error("Branch of a folder that was not added should fail")
 	}
+
+	// The footer also says whether the folder is the repository's main
+	// checkout (.git a directory) or a linked worktree (.git a file naming
+	// <repo>/.git/worktrees/<name>); a submodule's .git file is neither.
+	submodule := filepath.Join(dir, "sub")
+	modDir := filepath.Join(dir, "main", ".git", "modules", "sub")
+	write(filepath.Join(modDir, "HEAD"), "ref: refs/heads/main\n")
+	write(filepath.Join(submodule, ".git"), "gitdir: ../main/.git/modules/sub\n")
+	if err := p.Add(submodule); err != nil {
+		t.Fatal(err)
+	}
+	for root, want := range map[string]Checkout{
+		onBranch:  {Branch: "desktop/wails-ide", Repo: true},
+		detached:  {Branch: sha[:7], Repo: true},
+		plain:     {},
+		linked:    {Branch: "feature", Repo: true, Worktree: true},
+		submodule: {Branch: "main", Repo: true},
+	} {
+		got, err := f.Checkout(root)
+		if err != nil {
+			t.Fatalf("Checkout(%s): %v", filepath.Base(root), err)
+		}
+		if got != want {
+			t.Errorf("Checkout(%s) = %+v, want %+v", filepath.Base(root), got, want)
+		}
+	}
+	if _, err := f.Checkout(outside); err == nil {
+		t.Error("Checkout of a folder that was not added should fail")
+	}
 }
 
 func TestFilesMachine(t *testing.T) {

@@ -202,6 +202,17 @@ export interface ChatEvent {
 }
 
 /**
+ * Checkout is what a conversation's footer says of its folder: the branch
+ * (as Branch), whether the folder is a git checkout at all, and whether it is
+ * a linked worktree rather than the repository's main checkout.
+ */
+export interface Checkout {
+    "branch": string;
+    "repo": boolean;
+    "worktree": boolean;
+}
+
+/**
  * CopyResult is where a duplicate or a paste landed.
  */
 export interface CopyResult {
@@ -510,6 +521,13 @@ export interface Opened {
      */
     "capabilities": chat$0.Capabilities;
     "commands": acp$0.AvailableCommand[] | null;
+
+    /**
+     * The modes the agent advertised (beside a mode option, or instead of
+     * one) and the model a _meta named; State has them as they change.
+     */
+    "modes"?: acp$0.Modes | null;
+    "model"?: string;
 }
 
 /**

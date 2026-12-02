@@ -72,6 +72,10 @@ type Opened struct {
 	// (more may follow as "update" events, or Commands).
 	Capabilities chat.Capabilities      `json:"capabilities"`
 	Commands     []acp.AvailableCommand `json:"commands"`
+	// The modes the agent advertised (beside a mode option, or instead of
+	// one) and the model a _meta named; State has them as they change.
+	Modes *acp.Modes `json:"modes,omitempty"`
+	Model string     `json:"model,omitempty"`
 }
 
 // Agents lists the agent ids a conversation in projectDir can use: the
@@ -166,7 +170,8 @@ func (c *ChatService) Open(projectDir, spec string) (Opened, error) {
 	c.sessions[key] = &conversation{Session: s, stop: stop, dir: projectDir}
 	c.mu.Unlock()
 	name, ver := s.Agent()
-	return Opened{ID: key, Agent: name, Version: ver, Options: s.ConfigOptions(), Capabilities: s.Capabilities(), Commands: s.Commands()}, nil
+	st := s.State()
+	return Opened{ID: key, Agent: name, Version: ver, Options: st.Options, Capabilities: s.Capabilities(), Commands: s.Commands(), Modes: st.Modes, Model: st.Model}, nil
 }
 
 func (c *ChatService) session(id string) (*conversation, error) {
@@ -206,6 +211,29 @@ func (c *ChatService) SetOption(id, category, value string) error {
 	ctx, cancel := context.WithTimeout(c.ctx, optionTimeout)
 	defer cancel()
 	return s.SetOption(ctx, category, value)
+}
+
+// SetMode switches the conversation's mode (its mode option, else
+// session/set_mode) to one the agent offers.
+func (c *ChatService) SetMode(id, modeID string) error {
+	s, err := c.session(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, optionTimeout)
+	defer cancel()
+	return s.SetMode(ctx, modeID)
+}
+
+// State is the conversation's options, modes, usage and model as the agent
+// last reported them: what the composer shows after a change it asked for
+// (set_config_option's answer is no event).
+func (c *ChatService) State(id string) (chat.State, error) {
+	s, err := c.session(id)
+	if err != nil {
+		return chat.State{}, err
+	}
+	return s.State(), nil
 }
 
 // Cancel stops the running turn.

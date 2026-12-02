@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Git } from "../bindings/github.com/Guria-Studio/orch/desktop";
-import { GIT_CHANGED_EVENT, tidyStatus, type ScmStatus } from "./scm";
+import { GIT_CHANGED_EVENT, gitErrorText, tidyStatus, type ScmStatus } from "./scm";
 
 const POLL_MS = 15_000;
 
@@ -24,7 +24,7 @@ export function useGitStatus(root: string, active: boolean) {
         setError("");
       }
     } catch (err) {
-      if (n === seq.current) setError(String((err as Error)?.message ?? err));
+      if (n === seq.current) setError(gitErrorText(err));
     }
   }, [root]);
 

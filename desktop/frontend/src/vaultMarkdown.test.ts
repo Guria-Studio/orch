@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLanguage } from "./i18n";
 import {
   alvoDeLinkMarkdown,
   parseWikilink,
@@ -83,6 +84,17 @@ describe("remarkWikilinks", () => {
 });
 
 describe("remarkCallouts", () => {
+  afterEach(() => setLanguage("en"));
+  it("names a callout without a title in the current language", () => {
+    setLanguage("es");
+    const bq = { type: "blockquote", children: [para(text("[!warning]"))] };
+    remarkCallouts()(root(bq));
+    expect((bq as N).data.hProperties["data-callout-title"]).toBe("Advertencia");
+    setLanguage("pt");
+    const tip = { type: "blockquote", children: [para(text("[!hint]"))] };
+    remarkCallouts()(root(tip));
+    expect((tip as N).data.hProperties["data-callout-title"]).toBe("Dica");
+  });
   it("marks a blockquote that opens with [!tip] and drops the marker", () => {
     const bq = { type: "blockquote", children: [para(text("[!tip] Handy\nbody"))] };
     remarkCallouts()(root(bq));

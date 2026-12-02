@@ -5,12 +5,11 @@ import type { VaultGraph as Graph } from "../../bindings/github.com/Guria-Studio
 import {
   ACCENT,
   BIG_GRAPH,
-  NO_TIPO,
   PULSE_MS,
-  TIPOS,
   TIPO_ORDER,
   buildGraphData,
   cycle,
+  graphLabel,
   idOf,
   neighborMap,
   nodeRadius,
@@ -21,6 +20,7 @@ import {
   type FNode,
   type Shape,
 } from "../vault";
+import { useT } from "../i18n";
 
 // The vault's link graph on a canvas, a port of the Onboard NSD site's graph
 // view (github.com/Condor-Martech/onboard-nsd, src/components/graph-view.tsx,
@@ -68,6 +68,7 @@ export const VaultCanvas = forwardRef<
   GraphHandle,
   { graph: Pick<Graph, "nodes" | "links">; project: string | null; selectedId: string | null; active: boolean; tipoCounts: Record<string, number>; onSelect: (id: string) => void; onWalk: (id: string) => void; onClear: () => void }
 >(function VaultCanvas({ graph, project, selectedId, active, tipoCounts, onSelect, onWalk, onClear }, handle) {
+  const t = useT();
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [pulsing, setPulsing] = useState(false);
   const [legend, setLegend] = useState<boolean | null>(null); // null follows the width; a click is the person's choice
@@ -272,12 +273,12 @@ export const VaultCanvas = forwardRef<
         ctx.stroke();
       } else {
         for (let k = 0; k < 3; k++) {
-          const t = (dt - k * 420) / (PULSE_MS - 900);
-          if (t < 0 || t > 1) continue;
-          ctx.strokeStyle = rgba(ACCENT, (1 - t) * 0.9);
-          ctx.lineWidth = (2.2 * (1 - t) + 0.5) / scale;
+          const f = (dt - k * 420) / (PULSE_MS - 900);
+          if (f < 0 || f > 1) continue;
+          ctx.strokeStyle = rgba(ACCENT, (1 - f) * 0.9);
+          ctx.lineWidth = (2.2 * (1 - f) + 0.5) / scale;
           ctx.beginPath();
-          ctx.arc(x, y, r + 2 + t * 46, 0, 2 * Math.PI);
+          ctx.arc(x, y, r + 2 + f * 46, 0, 2 * Math.PI);
           ctx.stroke();
         }
         ctx.fillStyle = rgba(ACCENT, Math.max(0, 1 - dt / 1500) * 0.55);
@@ -394,21 +395,21 @@ export const VaultCanvas = forwardRef<
   };
 
   const selectedTitle = data.nodes.find((n) => n.id === selectedId)?.title;
-  const legendRows = [...TIPO_ORDER.map((t) => ({ key: t, ...TIPOS[t] })), { key: "", ...NO_TIPO }].filter((r) => (tipoCounts[r.key] ?? 0) > 0);
+  const legendRows = [...TIPO_ORDER, ""].map((key) => ({ key, ...tipoMeta(key) })).filter((r) => (tipoCounts[r.key] ?? 0) > 0);
 
   return (
     <div
       ref={box}
       tabIndex={0}
       role="group"
-      aria-label={`Document graph, ${data.nodes.length} notes and ${data.links.length} links. Arrow keys move between linked notes, plus and minus zoom, 0 fits the graph. The notes list has the same notes as text.`}
+      aria-label={graphLabel(data.nodes.length, data.links.length)}
       onKeyDown={onKey}
       className="absolute inset-0 cursor-grab overflow-hidden outline-none focus-visible:ring-1 focus-visible:ring-accent/60 focus-visible:ring-inset"
       style={{ background: "radial-gradient(ellipse at 50% 42%, #14121f 0%, #0a0a0a 62%)" }}
       data-nodes={data.nodes.length}
     >
       <p className="sr-only" aria-live="polite">
-        {selectedTitle ? `Selected: ${selectedTitle}` : ""}
+        {selectedTitle ? t("vault.graph.selected", { title: selectedTitle }) : ""}
       </p>
       {size.w > 0 && data.nodes.length > 0 && (
         <Canvas
@@ -444,20 +445,20 @@ export const VaultCanvas = forwardRef<
         />
       )}
 
-      <div className="absolute bottom-3 left-3 max-w-[calc(100%-1.5rem)] rounded-xl border border-line bg-bg/80 backdrop-blur" role="region" aria-label="Legend: shape and colour by note type">
+      <div className="absolute bottom-3 left-3 max-w-[calc(100%-1.5rem)] rounded-xl border border-line bg-bg/80 backdrop-blur" role="region" aria-label={t("vault.legend.label")}>
         <button
           type="button"
           onClick={() => setLegend(!legendOpen)}
           aria-expanded={legendOpen}
           className="flex w-full items-center gap-1.5 rounded-xl px-3 py-1.5 text-3xs font-semibold tracking-[0.12em] text-muted-fg uppercase hover:text-fg"
         >
-          Legend <ChevronDown className={`ml-auto size-3.5 transition-transform ${legendOpen ? "rotate-180" : ""}`} aria-hidden />
+          {t("vault.legend.title")} <ChevronDown className={`ml-auto size-3.5 transition-transform ${legendOpen ? "rotate-180" : ""}`} aria-hidden />
         </button>
         {legendOpen && (
           <div className="px-3 pb-2.5">
             <ul className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-muted-fg sm:grid-cols-3">
               {legendRows.map((m) => (
-                <li key={m.label} className="flex items-center gap-1.5">
+                <li key={m.key} className="flex items-center gap-1.5">
                   <Swatch color={m.color} shape={m.shape} />
                   {m.label}
                   <span className="tabular-nums opacity-50">{tipoCounts[m.key]}</span>
@@ -465,10 +466,10 @@ export const VaultCanvas = forwardRef<
               ))}
             </ul>
             <p className="mt-2 flex items-center gap-1.5 border-t border-line pt-2 text-xs text-muted-fg">
-              <span className="size-2 rounded-full ring-2 ring-[#ffb454]/70" aria-hidden /> selected · size = links · faded = archived
+              <span className="size-2 rounded-full ring-2 ring-[#ffb454]/70" aria-hidden /> {t("vault.legend.marks")}
             </p>
             <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-fg">
-              <span className="inline-block w-4 border-t border-dashed border-[#ffb454]/60" aria-hidden /> project hub tied to the Núcleo (centre)
+              <span className="inline-block w-4 border-t border-dashed border-[#ffb454]/60" aria-hidden /> {t("vault.legend.hub")}
             </p>
           </div>
         )}
@@ -476,16 +477,16 @@ export const VaultCanvas = forwardRef<
 
       <div className="absolute right-3 bottom-3 flex items-center gap-2">
         <span className="rounded-lg border border-line bg-bg/80 px-2.5 py-1.5 font-mono text-3xs text-muted-fg tabular-nums backdrop-blur max-sm:hidden">
-          {data.nodes.length} notes · {data.links.length} links
+          {t("vault.count.notes", { count: data.nodes.length })} · {t("vault.count.links", { count: data.links.length })}
         </span>
         <div className="flex rounded-lg border border-line bg-bg/80 backdrop-blur">
-          <ZoomButton label="Zoom in (+)" onClick={() => zoomBy(1.5)}>
+          <ZoomButton label={t("vault.zoom_in")} onClick={() => zoomBy(1.5)}>
             <Plus className="size-4" />
           </ZoomButton>
-          <ZoomButton label="Zoom out (-)" onClick={() => zoomBy(1 / 1.5)}>
+          <ZoomButton label={t("vault.zoom_out")} onClick={() => zoomBy(1 / 1.5)}>
             <Minus className="size-4" />
           </ZoomButton>
-          <ZoomButton label="Fit all (0)" onClick={fit}>
+          <ZoomButton label={t("vault.fit")} onClick={fit}>
             <Maximize2 className="size-4" />
           </ZoomButton>
         </div>
@@ -515,8 +516,9 @@ export function Swatch({ color, shape }: { color: string; shape: Shape }) {
 
 // What shows while the graph is being read: a ring of dots breathing.
 export function GraphSkeleton() {
+  const t = useT();
   return (
-    <div className="absolute inset-0 grid place-items-center" aria-busy="true" aria-label="Loading the graph" role="status">
+    <div className="absolute inset-0 grid place-items-center" aria-busy="true" aria-label={t("vault.graph.loading")} role="status">
       <div className="relative size-40">
         {[0, 1, 2, 3, 4, 5, 6].map((i) => (
           <span

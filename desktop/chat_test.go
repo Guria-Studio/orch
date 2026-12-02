@@ -73,10 +73,18 @@ func fakeAgent() {
 			}
 			reply(hello)
 		case "session/new":
-			reply(map[string]any{"sessionId": "s1", "configOptions": []any{
+			res := map[string]any{"sessionId": "s1", "configOptions": []any{
 				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
 					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
-			}})
+			}}
+			if os.Getenv("DESKTOP_FAKE_MODES") != "" {
+				// Modes advertised as session/new's modes, and the model
+				// named in _meta, as claude-agent-acp does.
+				res["modes"] = map[string]any{"currentModeId": "default", "availableModes": []any{
+					map[string]string{"id": "default", "name": "Default"}, map[string]string{"id": "plan", "name": "Plan"}}}
+				res["_meta"] = map[string]any{"_claude/model": "Model A"}
+			}
+			reply(res)
 			if os.Getenv("DESKTOP_FAKE_COMMANDS") != "" {
 				send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
 					"update": map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{
@@ -87,7 +95,19 @@ func fakeAgent() {
 			if os.Getenv("DESKTOP_FAKE_HANG_OPTION") != "" {
 				continue // never answer
 			}
-			reply(map[string]any{"configOptions": []any{}})
+			var p struct {
+				Params struct {
+					Value string `json:"value"`
+				} `json:"params"`
+			}
+			_ = json.Unmarshal(in.Bytes(), &p)
+			// The whole new list, as claude-agent-acp answers.
+			reply(map[string]any{"configOptions": []any{
+				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": p.Params.Value,
+					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
+			}})
+		case "session/set_mode":
+			reply(map[string]any{})
 		case "session/prompt":
 			send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
 				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + echo}}}})
@@ -356,6 +376,54 @@ func TestSetOptionTimesOut(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("SetOption on a hung agent did not return")
+	}
+}
+
+// The composer's model pill, mode shield and context ring read the
+// conversation's state: Opened carries the modes and the _meta model, State
+// the options as the agent last answered, and SetMode switches a mode the
+// agent advertised.
+func TestChatServiceStateAndMode(t *testing.T) {
+	fakeOnPath(t)
+	t.Setenv("DESKTOP_FAKE_MODES", "1")
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	c := newChatService()
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+	o, err := c.Open(root, "fake/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Modes == nil || o.Modes.CurrentModeID != "default" || o.Model != "Model A" {
+		t.Errorf("opened modes %+v, model %q", o.Modes, o.Model)
+	}
+	if len(o.Options) != 1 || o.Options[0].CurrentValue != "b" {
+		t.Errorf("opened options = %+v, want the model the agent answered (b)", o.Options)
+	}
+	if err := c.SetMode(o.ID, "plan"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetMode(o.ID, "nope"); err == nil {
+		t.Error("SetMode with a mode the agent does not offer succeeded")
+	}
+	if err := c.SetOption(o.ID, "model", "a"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := c.State(o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Modes == nil || st.Modes.CurrentModeID != "plan" || len(st.Options) != 1 || st.Options[0].CurrentValue != "a" || st.Model != "Model A" {
+		t.Errorf("state = %+v (modes %+v)", st, st.Modes)
+	}
+	_ = c.Close(o.ID)
+	for name, call := range map[string]func() error{
+		"SetMode": func() error { return c.SetMode(o.ID, "plan") },
+		"State":   func() error { _, err := c.State(o.ID); return err },
+	} {
+		if err := call(); err == nil || !strings.Contains(err.Error(), "open one first") {
+			t.Errorf("%s on a closed conversation: %v", name, err)
+		}
 	}
 }
 
