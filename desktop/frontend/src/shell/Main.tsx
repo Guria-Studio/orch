@@ -1,14 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Folder, FolderCog, FolderPlus, MessageSquarePlus, X } from "lucide-react";
+import { Folder, FolderPlus, X } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { ago, type ProjectTasks } from "../api";
-import { IconButton, Kbd, StatusDot } from "./bits";
+import { IconButton, StatusDot } from "./bits";
 import { useT, type MessageKey } from "../i18n";
 import type { Selection } from "./Sidebar";
 import logo from "../assets/orch.svg";
 
-// The window's keyboard shortcuts: the landing shows the first ones,
-// Settings all of them. Labels are keys, named at render time.
+// The window's keyboard shortcuts, all of them in Settings (the home screen
+// hints at four). Labels are keys, named at render time.
 export const SHORTCUTS: [MessageKey, string[]][] = [
   ["shell.shortcut.new_conversation", ["⌘", "N"]],
   ["shell.shortcut.add_folder", ["⌘", "O"]],
@@ -25,10 +25,10 @@ export const SHORTCUTS: [MessageKey, string[]][] = [
 const button =
   "inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-muted/70 px-4 py-2 text-sm font-medium hover:bg-hover disabled:opacity-40 disabled:hover:bg-muted/70";
 
-// The landing, after Orca's: logo tile, what to do next, the shortcuts. With
-// no projects yet (or when asked) it is the setup.
-export function Landing({ setup, notice, onSetup, onAdd, onNew, onChanged }: { setup: boolean; notice: string; onSetup: () => void; onAdd: () => void; onNew: () => void; onChanged: () => void }) {
-  const t = useT();
+// The setup, after Orca's landing: logo tile and the folders orch watches.
+// Shown with no projects yet, or when asked; otherwise the window opens on
+// the home screen (Home.tsx).
+export function Landing({ notice, onChanged }: { notice: string; onChanged: () => void }) {
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto">
       <div className="flex max-w-lg flex-col items-center gap-4 px-6 py-8">
@@ -36,36 +36,7 @@ export function Landing({ setup, notice, onSetup, onAdd, onNew, onChanged }: { s
           <img src={logo} alt="" className="size-12" />
         </div>
         <h1 className="text-4xl font-bold tracking-tight">orch</h1>
-        {setup ? (
-          <ProjectsSetup notice={notice} onChanged={onChanged} />
-        ) : (
-          <>
-            <p className="text-center text-sm text-muted-fg">{t("shell.landing.intro")}</p>
-            <div className="mt-2 flex flex-col items-center gap-2.5">
-              <button type="button" className={button} onClick={onNew}>
-                <MessageSquarePlus className="size-3.5" /> {t("shell.tab.new_conversation")}
-              </button>
-              <button type="button" className={button} onClick={onAdd}>
-                <FolderPlus className="size-3.5" /> {t("shell.landing.add_folder")}
-              </button>
-              <button type="button" className={button} onClick={onSetup}>
-                <FolderCog className="size-3.5" /> {t("shell.landing.manage_folders")}
-              </button>
-            </div>
-            <dl className="mt-6 w-full max-w-xs space-y-2">
-              {SHORTCUTS.slice(0, 6).map(([label, keys]) => (
-                <div key={label} className="grid grid-cols-[1fr_auto] items-center gap-3">
-                  <dt className="text-sm text-muted-fg">{t(label)}</dt>
-                  <dd className="flex gap-1">
-                    {keys.map((k) => (
-                      <Kbd key={k}>{k}</Kbd>
-                    ))}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </>
-        )}
+        <ProjectsSetup notice={notice} onChanged={onChanged} />
       </div>
     </div>
   );

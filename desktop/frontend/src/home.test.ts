@@ -1,0 +1,174 @@
+import { describe, expect, it } from "vitest";
+import type { ProjectTasks, Task } from "./api";
+import type { CiConfig } from "./delivery";
+import { engine, forge, homeConversations, needsAttention, quotaChips, workingNow, type Now, type NowDispatch } from "./home";
+
+const task = (id: string, extra: Partial<Task> = {}): Task => ({
+  id,
+  phase: 1,
+  title: `title ${id}`,
+  description: "",
+  model: "",
+  status: "todo",
+  dependencies: [],
+  files: [],
+  last_updated: "2026-12-02T09:00:00Z",
+  ...extra,
+});
+
+const project = (id: string, tasks: Task[], name = id): ProjectTasks => ({
+  project_id: id,
+  project_name: name,
+  root: `/code/${id}`,
+  available: true,
+  in_progress: 0,
+  blocked: 0,
+  done: 0,
+  tasks,
+});
+
+const dispatch = (task_id: string, extra: Partial<NowDispatch> = {}): NowDispatch => ({
+  task_id,
+  title: `title ${task_id}`,
+  phase: 1,
+  provider: "claude",
+  model: "",
+  attempt: 1,
+  max_attempts: 3,
+  started_at: "2026-12-02T10:00:00Z",
+  stalled: false,
+  ...extra,
+});
+
+const now = (extra: Partial<Now> = {}): Now => ({
+  project: "p",
+  run: null,
+  working: [],
+  slots: { used: 0, max: 4 },
+  attention: [],
+  waiting_for_budget: [],
+  ...extra,
+});
+
+const run = (status: string) => ({ run_id: "r1", started_at: "", updated_at: "", mode: "", status });
+
+describe("engine", () => {
+  it("is running only while the run is live, with its slots", () => {
+    expect(engine(now({ run: run("live"), slots: { used: 2, max: 4 } }))).toEqual({ running: true, used: 2, max: 4 });
+    expect(engine(now({ run: run("ended") }))).toEqual({ running: false, used: 0, max: 4 });
+  });
+
+  it("is not running for a project that never ran, and unknown before /api/now answers", () => {
+    expect(engine(now({ run: null }))?.running).toBe(false);
+    expect(engine(null)).toBeNull();
+  });
+});
+
+describe("forge", () => {
+  const ci = (provider: string, host = ""): CiConfig => ({ worktree_mode: true, base_branch: "main", provider, host, auto_pr: true, ci_max_retries: 0, ci_poll_interval_s: 0, auto_merge: false, test_command: "" });
+
+  it("names the forge, with a host only when it is not the forge's own", () => {
+    expect(forge(ci("github"))).toEqual({ name: "GitHub", host: "", local: false });
+    expect(forge(ci("github", "github.com"))).toEqual({ name: "GitHub", host: "", local: false });
+    expect(forge(ci("gitlab", "git.acme.dev"))).toEqual({ name: "GitLab", host: "git.acme.dev", local: false });
+  });
+
+  it("says a local project has no forge, and knows nothing before /api/ci answers", () => {
+    expect(forge(ci("local"))).toEqual({ name: "", host: "", local: true });
+    expect(forge(null)).toBeNull();
+    expect(forge(ci(""))).toBeNull();
+  });
+});
+
+describe("needsAttention", () => {
+  it("gathers blocked, stalled, CI failures and budget waits across projects, newest first", () => {
+    const orch = project("orch", [
+      task("T-12", { status: "in-progress", ci_status: "failure", last_updated: "2026-12-02T11:00:00Z" }),
+      task("T-13", { status: "done", ci_status: "failure", last_updated: "2026-12-02T12:00:00Z" }),
+      task("T-19", { last_updated: "2026-12-02T08:00:00Z" }),
+    ]);
+    const web = project("web", [], "Web site");
+    const items = needsAttention([
+      {
+        project: orch,
+        now: now({
+          attention: [{ task_id: "T-15", title: "Tunnel", phase: 2, reason: "missing token", blocked_at: "2026-12-02T10:30:00Z", estimate_hours: 1 }],
+          working: [dispatch("T-14"), dispatch("T-18", { stalled: true, started_at: "2026-12-02T09:30:00Z" })],
+          waiting_for_budget: [{ task_id: "T-19", provider: "claude", reset_at: "2026-12-02T15:00:00Z", reason: "cap" }],
+        }),
+      },
+      { project: web, now: now({ attention: [{ task_id: "W-1", title: "", phase: 1, reason: "", blocked_at: "2026-12-02T10:45:00Z", estimate_hours: 0 }] }) },
+    ]);
+    expect(items.map((i) => [i.kind, i.projectId, i.taskId])).toEqual([
+      ["ci", "orch", "T-12"],
+      ["blocked", "web", "W-1"],
+      ["blocked", "orch", "T-15"],
+      ["stalled", "orch", "T-18"],
+      ["budget", "orch", "T-19"],
+    ]);
+    expect(items[1]).toMatchObject({ projectName: "Web site", title: "W-1", detail: "" });
+    expect(items[2]).toMatchObject({ title: "Tunnel", detail: "missing token" });
+    expect(items[4]).toMatchObject({ detail: "claude", resetAt: "2026-12-02T15:00:00Z" });
+  });
+
+  it("lists a task once, by the most telling reason", () => {
+    const p = project("orch", [task("T-1", { status: "blocked", ci_status: "failure", last_updated: "2026-12-02T12:00:00Z" })]);
+    const items = needsAttention([{ project: p, now: now({ attention: [{ task_id: "T-1", title: "x", phase: 1, reason: "CI failed twice", blocked_at: null, estimate_hours: 0 }] }) }]);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: "blocked", detail: "CI failed twice", at: "2026-12-02T12:00:00Z" });
+  });
+
+  it("still reads CI failures off the tasks when /api/now has not answered", () => {
+    const p = project("orch", [task("T-2", { status: "todo", ci_status: "failure" })]);
+    expect(needsAttention([{ project: p, now: null }]).map((i) => i.kind)).toEqual(["ci"]);
+  });
+
+  it("is empty when nothing needs a person", () => {
+    expect(needsAttention([{ project: project("orch", [task("T-1")]), now: now({ working: null, attention: null, waiting_for_budget: null }) }])).toEqual([]);
+  });
+});
+
+describe("workingNow", () => {
+  it("lists the agents at work across projects, newest first, leaving the stalled ones to attention", () => {
+    const rows = workingNow([
+      { project: project("orch", []), now: now({ working: [dispatch("T-14", { attempt: 2, started_at: "2026-12-02T10:00:00Z" }), dispatch("T-18", { stalled: true })] }) },
+      { project: project("web", []), now: now({ working: [dispatch("W-2", { provider: "codex", max_attempts: 0, started_at: "2026-12-02T10:05:00Z" })] }) },
+      { project: project("idle", []), now: null },
+    ]);
+    expect(rows.map((r) => [r.projectId, r.taskId, r.provider, r.attempt, r.maxAttempts])).toEqual([
+      ["web", "W-2", "codex", 1, 0],
+      ["orch", "T-14", "claude", 2, 3],
+    ]);
+    expect(rows[1]).toMatchObject({ title: "title T-14", startedAt: "2026-12-02T10:00:00Z" });
+  });
+});
+
+describe("homeConversations", () => {
+  const c = (id: string, busy = false) => ({ id, busy });
+
+  it("puts busy conversations first, then the sidebar's order, at most five", () => {
+    const all = [c("a"), c("b"), c("c", true), c("d"), c("e"), c("f", true), c("g")];
+    const order = ["g", "f", "e", "d", "c", "b", "a"];
+    expect(homeConversations(all, order).map((x) => x.id)).toEqual(["f", "c", "g", "e", "d"]);
+  });
+
+  it("puts one the sidebar does not list last", () => {
+    expect(homeConversations([c("x"), c("a")], ["a"]).map((x) => x.id)).toEqual(["a", "x"]);
+  });
+});
+
+describe("quotaChips", () => {
+  const w = (window: string, utilization: number) => ({ window, utilization, resets_at: 0 });
+
+  it("keeps the 5-hour and weekly windows of each provider, in that order, as percents", () => {
+    const chips = quotaChips([
+      { backend: "claude", windows: [w("seven_day", 0.304), w("seven_day_opus", 0.9), w("five_hour", 0.62)], seen_at: "", disabled: false },
+      { backend: "muse", windows: [], seen_at: "", disabled: false },
+      { backend: "codex", windows: [], seen_at: "", disabled: true },
+    ]);
+    expect(chips).toEqual([
+      { backend: "claude", disabled: false, windows: [{ window: "five_hour", pct: 62 }, { window: "seven_day", pct: 30 }] },
+      { backend: "codex", disabled: true, windows: [] },
+    ]);
+  });
+});

@@ -168,7 +168,6 @@ export const en = {
   "shell.shortcut.settings": "Settings",
   "shell.shortcut.note": "Send a note to the agent",
 
-  "shell.landing.intro": "Start a conversation with an agent, or open a folder's Tasks.",
   "shell.landing.add_folder": "Add folder",
   "shell.landing.manage_folders": "Manage folders",
   "shell.folders.hint": "Any folder: a code repository, or an orch project (its tasks show too)",
@@ -367,7 +366,6 @@ export const es = {
   "shell.shortcut.settings": "Ajustes",
   "shell.shortcut.note": "Enviar una nota al agente",
 
-  "shell.landing.intro": "Inicia una conversación con un agente, o abre las Tareas de una carpeta.",
   "shell.landing.add_folder": "Agregar carpeta",
   "shell.landing.manage_folders": "Administrar carpetas",
   "shell.folders.hint": "Cualquier carpeta: un repositorio de código, o un proyecto de orch (también muestra sus tareas)",
@@ -566,7 +564,6 @@ export const pt = {
   "shell.shortcut.settings": "Ajustes",
   "shell.shortcut.note": "Enviar uma nota ao agente",
 
-  "shell.landing.intro": "Inicie uma conversa com um agente, ou abra as Tarefas de uma pasta.",
   "shell.landing.add_folder": "Adicionar pasta",
   "shell.landing.manage_folders": "Gerenciar pastas",
   "shell.folders.hint": "Qualquer pasta: um repositório de código, ou um projeto do orch (as tarefas dele também aparecem)",

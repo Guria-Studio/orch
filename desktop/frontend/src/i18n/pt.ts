@@ -12,6 +12,7 @@ import * as tasks from "./parts/tasks";
 import * as usage from "./parts/usage";
 import * as delivery from "./parts/delivery";
 import * as tests from "./parts/tests";
+import * as home from "./parts/home";
 
 // Português do Brasil, com você, como o dashboard (web/src/i18n/pt.ts) e
 // docs/MANUAL.pt.md. Nomes de marca, comandos, flags, caminhos e chaves de
@@ -46,4 +47,5 @@ export const pt = {
   ...usage.pt,
   ...delivery.pt,
   ...tests.pt,
+  ...home.pt,
 } satisfies Dictionary;

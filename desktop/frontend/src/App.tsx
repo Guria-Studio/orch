@@ -13,6 +13,7 @@ import { IconButton, StatusDot } from "./shell/bits";
 import { FileView } from "./shell/Files";
 import { InitOrchDialog } from "./shell/InitOrch";
 import { addFolder, Landing, TaskList } from "./shell/Main";
+import { Home } from "./shell/Home";
 import { TaskPage } from "./shell/TaskPage";
 import { TerminalView } from "./shell/Terminal";
 import { SettingsPage, usePrefs, type Section } from "./shell/Settings";
@@ -380,15 +381,24 @@ export default function App() {
         workspaces={workspaces}
       />
     );
-  } else if (noProjects || !current || current.kind === "setup") {
+  } else if (noProjects || current?.kind === "setup") {
+    main = <Landing notice={notice} onChanged={() => void refresh()} />;
+  } else if (!current) {
     main = (
-      <Landing
-        setup={noProjects || current?.kind === "setup"}
-        notice={notice}
-        onSetup={setup}
-        onAdd={() => void add()}
+      <Home
+        workspaces={workspaces}
+        conversations={Object.values(conversations)}
+        chatOrder={chatOrder}
         onNew={() => newConversation()}
-        onChanged={() => void refresh()}
+        onAdd={() => void add()}
+        onSetup={setup}
+        onInit={setInitRoot}
+        onOpenFolder={(root) => {
+          setPickedRoot(root);
+          open({ kind: "tasks", root });
+        }}
+        onOpenTask={(project, task) => open({ kind: "task", project, task })}
+        onOpenChat={(id) => open({ kind: "chat", id })}
       />
     );
   } else if (current.kind === "new") {

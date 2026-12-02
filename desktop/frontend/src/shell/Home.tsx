@@ -1,0 +1,285 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { AlertTriangle, CirclePause, Clock, FolderCog, FolderPlus, Hourglass, MessageSquarePlus, Play, Sparkles } from "lucide-react";
+import { ago, canInitOrch, type Workspace } from "../api";
+import type { Conversation } from "../chat";
+import type { CiResponse } from "../delivery";
+import { engine, forge, homeConversations, needsAttention, quotaChips, workingNow, type Attention, type Engine, type Now, type ProjectNow } from "../home";
+import { useT } from "../i18n";
+import { IconButton } from "./bits";
+import { mergeQuotas, type Quota } from "./Usage";
+import { until } from "./usageRings";
+import { cliName } from "./usageSpend";
+
+// The home screen, an IDE's welcome page for the work: each folder's status
+// (is orch running it, where its PRs go), the provider quota once, what needs
+// a person across projects, the agents at work, the conversations, and the
+// two things to do next. Every figure is the dashboard API's, served
+// in-process under /p/<project>/api; the logic is in home.ts.
+
+type Props = {
+  workspaces: Workspace[];
+  conversations: Conversation[];
+  chatOrder: string[];
+  onNew: () => void;
+  onAdd: () => void;
+  onSetup: () => void;
+  onInit: (root: string) => void;
+  onOpenFolder: (root: string) => void;
+  onOpenTask: (project: string, task: string) => void;
+  onOpenChat: (id: string) => void;
+};
+
+// One read of /p/<id>/api/<path> per project, every `every` ms. A project
+// absent from the map has not answered yet; null, its read failed.
+function usePerProject<T>(ids: string[], path: string, every: number): Record<string, T | null> {
+  const [data, setData] = useState<Record<string, T | null>>({});
+  const key = ids.join("\n");
+  useEffect(() => {
+    let live = true;
+    const read = async () => {
+      const entries = await Promise.all(
+        key
+          .split("\n")
+          .filter(Boolean)
+          .map(async (id): Promise<[string, T | null]> => {
+            try {
+              const res = await fetch(`/p/${encodeURIComponent(id)}/api/${path}`);
+              return [id, res.ok ? ((await res.json()) as T) : null];
+            } catch {
+              return [id, null];
+            }
+          }),
+      );
+      if (live) setData(Object.fromEntries(entries));
+    };
+    void read();
+    const timer = window.setInterval(read, every);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [key, path, every]);
+  return data;
+}
+
+const h2 = "mb-1.5 text-xs font-medium text-muted-fg";
+const row = "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-white/5";
+const pctColor = (pct: number) => (pct >= 90 ? "text-red-400" : pct >= 70 ? "text-yellow-400" : "text-fg");
+
+// ponytail: polls /api/now every 10 s and /api/ci and /api/quota every
+// minute, like the other panels; the events stream would make it live.
+export function Home(props: Props) {
+  const t = useT();
+  const { workspaces } = props;
+  const ids = workspaces.flatMap((w) => (w.project ? [w.project.project_id] : []));
+  const nows = usePerProject<Now>(ids, "now", 10_000);
+  const cis = usePerProject<CiResponse>(ids, "ci", 60_000);
+  const quotas = usePerProject<{ providers?: Quota[] }>(ids, "quota", 60_000);
+
+  const list: ProjectNow[] = workspaces.flatMap((w) => (w.project ? [{ project: w.project, now: nows[w.project.project_id] ?? null }] : []));
+  const attention = needsAttention(list);
+  const working = workingNow(list);
+  const chips = quotaChips(mergeQuotas(Object.values(quotas).map((q) => q?.providers ?? []), Date.now()));
+  const chats = homeConversations(props.conversations, props.chatOrder);
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8 text-[13px]">
+        <section aria-label={t("home.folders")}>
+          <ul className="divide-y divide-line rounded-lg border border-line bg-card">
+            {workspaces.map((w) => (
+              <li key={w.root} className="flex h-8 items-center gap-3 px-3">
+                <button type="button" onClick={() => props.onOpenFolder(w.root)} title={t("home.open_tasks", { name: w.name })} className="w-40 shrink-0 truncate text-left font-medium hover:underline">
+                  {w.name}
+                </button>
+                {w.project ? (
+                  <FolderStatus loaded={w.project.project_id in nows} state={engine(nows[w.project.project_id] ?? null)} ci={cis[w.project.project_id]} />
+                ) : (
+                  <>
+                    <span className="shrink-0 text-muted-fg">○ {canInitOrch(w) ? t("home.no_orch") : t("home.unavailable")}</span>
+                    {canInitOrch(w) ? (
+                      <button type="button" onClick={() => props.onInit(w.root)} className="flex items-center gap-1 text-2xs text-accent-soft/80 hover:text-accent-soft">
+                        <Sparkles className="size-3" /> {t("tasks.set_up_here")}
+                      </button>
+                    ) : (
+                      w.reason && (
+                        <span className="min-w-0 truncate text-2xs text-muted-fg/70 select-text" title={w.reason}>
+                          {w.reason}
+                        </span>
+                      )
+                    )}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+          {chips.length > 0 && (
+            <p className="mt-1.5 flex flex-wrap gap-x-4 px-3 text-xs text-muted-fg" aria-label={t("home.quota")}>
+              {chips.map((c) => (
+                <span key={c.backend} className="tabular-nums">
+                  <span className="text-fg/80">{cliName(c.backend)}</span>
+                  {c.windows.map((w, i) => (
+                    <span key={w.window}>
+                      {i > 0 ? " ·" : ""} {t(w.window === "five_hour" ? "usage.kind.five_hour" : "usage.kind.week")} <span className={pctColor(w.pct)}>{w.pct}%</span>
+                    </span>
+                  ))}
+                  {c.disabled && <span className="text-yellow-400"> · {t("home.quota.paused")}</span>}
+                </span>
+              ))}
+            </p>
+          )}
+        </section>
+
+        <section>
+          <h2 className={h2}>{t("home.attention.title")}</h2>
+          {attention.length === 0 ? (
+            <p className="px-2 text-muted-fg/80">{t("home.attention.none")}</p>
+          ) : (
+            <ul>
+              {attention.map((a) => (
+                <li key={`${a.projectId}/${a.taskId}`}>
+                  <button type="button" onClick={() => props.onOpenTask(a.projectId, a.taskId)} className={row} title={a.title}>
+                    <AttentionIcon kind={a.kind} />
+                    <Where project={a.projectName} task={a.taskId} />
+                    <AttentionText a={a} />
+                    <span className="min-w-0 flex-1 truncate text-muted-fg/70">{a.title}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section>
+          <h2 className={h2}>{t("home.working.title")}</h2>
+          {working.length === 0 ? (
+            <p className="px-2 text-muted-fg/80">{t("home.working.none")}</p>
+          ) : (
+            <ul>
+              {working.map((d) => (
+                <li key={`${d.projectId}/${d.taskId}`}>
+                  <button type="button" onClick={() => props.onOpenTask(d.projectId, d.taskId)} className={row}>
+                    <Play className="size-3.5 shrink-0 text-emerald-400" />
+                    <Where project={d.projectName} task={d.taskId} />
+                    <span className="min-w-0 flex-1 truncate">{d.title}</span>
+                    <span className="shrink-0 text-xs text-muted-fg tabular-nums">
+                      {[
+                        cliName(d.provider),
+                        d.maxAttempts > 0 ? t("home.working.attempt", { n: d.attempt, max: d.maxAttempts }) : t("home.working.attempt_plain", { n: d.attempt }),
+                        ago(d.startedAt),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="flex flex-wrap items-center gap-2">
+          <h2 className="mr-1 text-xs font-medium text-muted-fg">{t("home.conversations.title")}</h2>
+          {chats.length === 0 ? (
+            <span className="text-muted-fg/80">{t("home.conversations.none")}</span>
+          ) : (
+            chats.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => props.onOpenChat(c.id)}
+                className="inline-flex max-w-40 items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs hover:bg-white/5"
+              >
+                <span className={`size-1.5 shrink-0 rounded-full ${c.busy ? "animate-pulse bg-yellow-500" : "bg-accent-soft/60"}`} />
+                <span className="truncate">{c.title || t("shell.tab.new_conversation")}</span>
+              </button>
+            ))
+          )}
+        </section>
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
+          <button type="button" onClick={props.onNew} className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent/90">
+            <MessageSquarePlus className="size-3.5" /> {t("shell.tab.new_conversation")}
+            <Keys>⌘N</Keys>
+          </button>
+          <button type="button" onClick={props.onAdd} className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-muted/70 px-3 py-1.5 text-sm hover:bg-hover">
+            <FolderPlus className="size-3.5" /> {t("shell.landing.add_folder")}
+            <Keys>⌘O</Keys>
+          </button>
+          <IconButton label={t("shell.landing.manage_folders")} onClick={props.onSetup}>
+            <FolderCog className="size-4" strokeWidth={1.75} />
+          </IconButton>
+          <span className="ml-auto flex items-center gap-3 text-xs text-muted-fg">
+            <span>
+              <Keys>⌘K</Keys> {t("home.hint.search")}
+            </span>
+            <span>
+              <Keys>⌘,</Keys> {t("home.hint.settings")}
+            </span>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// A shortcut, quieter than bits.Kbd: the home's hints are one muted line.
+const Keys = ({ children }: { children: ReactNode }) => <kbd className="font-sans text-2xs opacity-60">{children}</kbd>;
+
+const Where = ({ project, task }: { project: string; task: string }) => (
+  <>
+    <span className="w-24 shrink-0 truncate text-muted-fg">{project}</span>
+    <span className="w-14 shrink-0 truncate font-mono text-2xs text-muted-fg">{task}</span>
+  </>
+);
+
+function FolderStatus({ loaded, state, ci }: { loaded: boolean; state: Engine | null; ci: CiResponse | null | undefined }) {
+  const t = useT();
+  const f = forge(ci?.config);
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 truncate text-muted-fg">
+      {state === null ? (
+        <span>{loaded ? t("home.engine.unknown") : t("home.engine.reading")}</span>
+      ) : state.running ? (
+        <span className="text-fg">
+          <span className="text-emerald-400">●</span> {t("home.engine.running")}
+          {state.max > 0 && <span className="text-muted-fg tabular-nums"> {t("home.engine.slots", { used: state.used, max: state.max })}</span>}
+        </span>
+      ) : (
+        <span>○ {t("home.engine.idle")}</span>
+      )}
+      {f && (
+        <span className="truncate">
+          · {f.local ? t("home.forge.local") : f.name}
+          {f.host && <span className="text-muted-fg/70"> {f.host}</span>}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function AttentionIcon({ kind }: { kind: Attention["kind"] }) {
+  const cls = "size-3.5 shrink-0";
+  if (kind === "ci") return <AlertTriangle className={`${cls} text-red-400`} />;
+  if (kind === "blocked") return <CirclePause className={`${cls} text-red-400`} />;
+  if (kind === "stalled") return <Hourglass className={`${cls} text-yellow-400`} />;
+  return <Clock className={`${cls} text-muted-fg`} />;
+}
+
+function AttentionText({ a }: { a: Attention }) {
+  const t = useT();
+  let text: string;
+  if (a.kind === "ci") text = t("home.attention.ci");
+  else if (a.kind === "stalled") text = t("home.attention.stalled");
+  else if (a.kind === "blocked") text = a.detail ? t("home.attention.blocked", { reason: a.detail }) : t("home.attention.blocked_plain");
+  else {
+    const reset = a.resetAt ? Date.parse(a.resetAt) : NaN;
+    const provider = cliName(a.detail);
+    text = Number.isNaN(reset) ? t("home.attention.budget_plain", { provider }) : t("home.attention.budget", { provider, time: until(reset / 1000, Date.now()) });
+  }
+  return (
+    <span className="max-w-[50%] shrink-0 truncate" title={text}>
+      {text}
+    </span>
+  );
+}
