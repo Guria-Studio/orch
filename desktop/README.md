@@ -65,6 +65,11 @@ cd desktop/frontend && pnpm typecheck
    (`name copy.ext`), view, open in the default app, Terminal or VS Code,
    reveal in the Finder, rename, and move to the Trash (`~/.Trash`; nothing is
    deleted for good). Nothing is overwritten and nothing leaves the project.
+   A text file opens in an editor (Monaco, bundled, nothing from a CDN):
+   ⌘S saves, and a save is refused when the file changed on disk since it
+   was opened (*Reload* or *Overwrite*). A dot marks a tab with unsaved
+   changes and closing it asks; saving inside a task's worktree asks first.
+   Binary files and files over 1 MB stay read-only.
 6. *Skills* (the puzzle button in the new-tab menu) lists orch's skills and what is installed for Claude, Codex and `~/.agents`, and adds one from a local folder: it is inspected first (files, scripts, links, `SKILL.md`), then installed into `~/.claude/skills` or `~/.codex/skills` with a separate button each; nothing is fetched or run.
 7. The browser tab (**+** → globe) previews the project's running app and local pages, in a frame: its start page lists the local servers started from the project and recent addresses, and *Abrir en browser* in the Files menu opens an HTML, SVG or image file. Only http(s) opens (no search, no `file:`); sites that forbid framing stay blank, and the toolbar opens them in the system browser.
 8. *Compartir* on a listed port of the browser start page puts that server on the internet through a Cloudflare quick tunnel (a random `https://….trycloudflare.com`, no account; needs `cloudflared`, whose install steps the button shows when it is missing). A dialog says plainly that anyone with the link can reach the server, with no authentication, and nothing starts until you press *Crear URL pública* (the backend refuses without the confirmation it issued for that port). It stays open until you press *Detener* or quit the app, the start page's *Compartiendo* list and a sidebar badge show it meanwhile, and it closes by itself when the server stops listening.

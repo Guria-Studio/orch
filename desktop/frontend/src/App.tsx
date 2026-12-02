@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Bot, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, Network, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { toWorkspaces, useProjects } from "./api";
@@ -10,7 +10,8 @@ import { closeTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./ta
 import { useResize } from "./useResize";
 import { useT } from "./i18n";
 import { IconButton, StatusDot } from "./shell/bits";
-import { FileView } from "./shell/Files";
+import { ConfirmDiscard, FileView } from "./shell/Files";
+import { dirtyKeys, dropDraft, subscribeDrafts } from "./editor";
 import { InitOrchDialog } from "./shell/InitOrch";
 import { addFolder, Landing, TaskList } from "./shell/Main";
 import { Home } from "./shell/Home";
@@ -65,7 +66,17 @@ export default function App() {
   const running = list.reduce((n, p) => n + (p.in_progress || 0), 0);
   const current = state.tabs.find((t) => tabKey(t) === state.active) ?? null;
   const open = (t: Tab) => setState((s) => openTab(s, t));
-  const close = (key: string) => setState((s) => closeTab(s, key));
+  // A file tab with unsaved changes asks first (the tab's ×, middle-click, ⌘W).
+  // ponytail: quitting the window does not ask yet; that needs Wails'
+  // ShouldQuit hook on the Go side asking the window.
+  const dirty = useSyncExternalStore(subscribeDrafts, dirtyKeys);
+  const [closing, setClosing] = useState("");
+  const close = (key: string) => (dirty.has(key) ? setClosing(key) : setState((s) => closeTab(s, key)));
+  const discard = (key: string) => {
+    dropDraft(key); // before the editor unmounts, so nothing keeps the text
+    setClosing("");
+    setState((s) => closeTab(s, key));
+  };
 
   const projectOf = (id: string) => list.find((p) => p.project_id === id) ?? null;
   const taskTab = current?.kind === "task" ? current : null;
@@ -319,7 +330,7 @@ export default function App() {
     switch (tab.kind) {
       case "file": {
         const name = tab.path.split("/").pop() ?? tab.path;
-        return { key, title: name, icon: isImage(tab.path) ? <FileImage className={icon} /> : <FileText className={icon} /> };
+        return { key, title: name, icon: isImage(tab.path) ? <FileImage className={icon} /> : <FileText className={icon} />, dirty: dirty.has(key) };
       }
       case "diff": {
         const name = tab.path.split("/").pop() ?? tab.path;
@@ -560,6 +571,16 @@ export default function App() {
         )}
       </div>
       <StatusBar projects={list} root={activeRoot} onOpenURL={(url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: activeRoot })} />
+      {closing && (
+        <ConfirmDiscard
+          name={(() => {
+            const tab = state.tabs.find((x) => tabKey(x) === closing);
+            return tab?.kind === "file" ? (tab.path.split("/").pop() ?? tab.path) : closing;
+          })()}
+          onConfirm={() => discard(closing)}
+          onCancel={() => setClosing("")}
+        />
+      )}
       {initRoot && workspaces.some((w) => w.root === initRoot) && (
         <InitOrchDialog
           workspace={workspaces.find((w) => w.root === initRoot)!}

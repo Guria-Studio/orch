@@ -167,3 +167,20 @@ export function Reveal(root: string, rel: string): $CancellablePromise<void> {
 export function Trash(root: string, rel: string): $CancellablePromise<void> {
     return $Call.ByID(2173642097, root, rel);
 }
+
+/**
+ * Write is bound: saves text as rel in root, unless the file changed on disk
+ * since the version expected ("" expects no file: a new one). A conflict is
+ * not an error: nothing is written and the result carries the disk's version,
+ * which a deliberate overwrite then passes. The text goes to a temp file in
+ * the same folder, renamed over the file, so a crash never leaves it half
+ * written; its mode is kept. A symlink inside the folder is written through
+ * in place (renaming over it would replace the link with a file). Text over
+ * maxRead, a file that is larger, the folder itself and any path out of it
+ * are refused.
+ * ponytail: the check and the rename are not one step; a write landing
+ * between them is lost. flock does not bind other editors, so no fix here.
+ */
+export function Write(root: string, rel: string, text: string, expected: string): $CancellablePromise<$models.WriteResult> {
+    return $Call.ByID(26259960, root, rel, text, expected);
+}

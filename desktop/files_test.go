@@ -297,6 +297,135 @@ func mustExist(t *testing.T, p string, want bool) {
 	}
 }
 
+// Write saves what the editor holds: in place of the file (a temp file
+// renamed over it, its mode kept), only when the file is still the version
+// the editor read, never outside the folder.
+func TestFilesWrite(t *testing.T) {
+	f, root, outside := filesFixture(t)
+	read := func(rel string) FileContent {
+		t.Helper()
+		c, err := f.Read(root, rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	disk := func(rel string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	a := read("docs/a.txt")
+	if a.Version == "" {
+		t.Fatal("Read gave no version")
+	}
+	res, err := f.Write(root, "docs/a.txt", "edited\n", a.Version)
+	if err != nil || res.Conflict {
+		t.Fatalf("Write = %+v, %v", res, err)
+	}
+	if got := disk("docs/a.txt"); got != "edited\n" {
+		t.Errorf("a.txt = %q", got)
+	}
+	if again := read("docs/a.txt"); again.Version != res.Version || again.Version == a.Version {
+		t.Errorf("version after Write = %q, Read now says %q (was %q)", res.Version, again.Version, a.Version)
+	}
+
+	// The mode is kept (an executable stays one).
+	sh := read("script.sh")
+	if _, err := f.Write(root, "script.sh", "#!/bin/sh\necho hi\n", sh.Version); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(filepath.Join(root, "script.sh")); st.Mode().Perm() != 0o755 {
+		t.Errorf("script.sh mode = %v; want 0755 kept", st.Mode().Perm())
+	}
+
+	// Changed on disk since it was read: nothing written, and the result
+	// carries the disk's version, which an overwrite then passes.
+	b := read("docs/sub/b.txt")
+	if err := os.WriteFile(filepath.Join(root, "docs", "sub", "b.txt"), []byte("theirs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err = f.Write(root, "docs/sub/b.txt", "mine", b.Version)
+	if err != nil || !res.Conflict {
+		t.Fatalf("stale Write = %+v, %v; want a conflict", res, err)
+	}
+	if got := disk("docs/sub/b.txt"); got != "theirs" {
+		t.Errorf("a conflict wrote anyway: %q", got)
+	}
+	if res.Version != read("docs/sub/b.txt").Version {
+		t.Errorf("conflict version %q is not the disk's", res.Version)
+	}
+	if res, err = f.Write(root, "docs/sub/b.txt", "mine", res.Version); err != nil || res.Conflict || disk("docs/sub/b.txt") != "mine" {
+		t.Errorf("overwrite = %+v, %v", res, err)
+	}
+
+	// A file removed since it was read is a conflict whose version is "".
+	gone := read("docs/Makefile")
+	if err := os.Remove(filepath.Join(root, "docs", "Makefile")); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := f.Write(root, "docs/Makefile", "m2", gone.Version); err != nil || !res.Conflict || res.Version != "" {
+		t.Errorf("Write of a removed file = %+v, %v", res, err)
+	}
+	mustExist(t, filepath.Join(root, "docs", "Makefile"), false)
+
+	// "" expects no file: it creates one, and refuses one that exists.
+	if res, err := f.Write(root, "docs/new.txt", "fresh", ""); err != nil || res.Conflict || disk("docs/new.txt") != "fresh" {
+		t.Errorf("new file = %+v, %v", res, err)
+	}
+	if res, err := f.Write(root, "docs/.env", "x", ""); err != nil || !res.Conflict || disk("docs/.env") != "secret" {
+		t.Errorf("\"\" over an existing file = %+v, %v; want a conflict", res, err)
+	}
+
+	// A symlink inside the folder is written through, and stays a symlink.
+	if err := os.Symlink("docs/a.txt", filepath.Join(root, "alias.txt")); err != nil {
+		t.Fatal(err)
+	}
+	al := read("alias.txt")
+	if _, err := f.Write(root, "alias.txt", "via link", al.Version); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(filepath.Join(root, "alias.txt")); err != nil || st.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("alias.txt is no longer a symlink: %v, %v", st, err)
+	}
+	if got := disk("docs/a.txt"); got != "via link" {
+		t.Errorf("target = %q", got)
+	}
+
+	// Never outside the folder, never the folder or a folder in it.
+	for _, rel := range []string{"../outside/x.txt", "docs/../../outside/x.txt", "escape/x.txt", filepath.Join(outside, "x.txt"), "", ".", "docs"} {
+		if res, err := f.Write(root, rel, "pwned", ""); err == nil && !res.Conflict {
+			t.Errorf("Write(%q) was accepted", rel)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(outside, "x.txt")); string(b) != "x" {
+		t.Error("a file outside the folder was written")
+	}
+	if _, err := f.Write(filepath.Dir(root), "proj/docs/a.txt", "x", ""); err == nil || !strings.Contains(err.Error(), "not one of") {
+		t.Errorf("Write in a folder nobody added: %v", err)
+	}
+
+	// More than the editor is sent is refused, and so is a missing folder.
+	if _, err := f.Write(root, "docs/big.txt", strings.Repeat("x", maxRead+1), ""); err == nil {
+		t.Error("text over the cap was written")
+	}
+	if _, err := f.Write(root, "nope/x.txt", "x", ""); err == nil {
+		t.Error("Write into a missing folder was accepted")
+	}
+
+	// No temp file is left behind.
+	entries, _ := os.ReadDir(filepath.Join(root, "docs"))
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Errorf("temp file left: %s", e.Name())
+		}
+	}
+}
+
 func TestFilesCreate(t *testing.T) {
 	f, root, outside := filesFixture(t)
 	if got, err := f.Create(root, "docs", "new.md", false); err != nil || got != "docs/new.md" {
