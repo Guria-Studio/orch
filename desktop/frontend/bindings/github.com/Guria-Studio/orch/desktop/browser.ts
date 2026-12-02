@@ -79,3 +79,13 @@ export function Remember(u: string): $CancellablePromise<void> {
 export function State(): $CancellablePromise<$models.BrowserState> {
     return $Call.ByID(203401773);
 }
+
+/**
+ * StopServer is bound: asks the process of root's server on port to end
+ * (SIGTERM), found by the same detection Listening lists. A port that is not
+ * one of this project's servers is refused, so nothing outside the folder is
+ * ever signalled.
+ */
+export function StopServer(root: string, port: number): $CancellablePromise<void> {
+    return $Call.ByID(267887835, root, port);
+}

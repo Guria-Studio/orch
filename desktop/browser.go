@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -32,6 +33,8 @@ type Browser struct {
 	run func(ctx context.Context, name string, args ...string) ([]byte, error)
 	// open hands an http(s) URL to the system browser; main sets it.
 	open func(url string) error
+	// terminate asks a process to end; tests replace it so nothing is signalled.
+	terminate func(pid int) error
 }
 
 func newBrowser(p *Projects) *Browser {
@@ -39,6 +42,13 @@ func newBrowser(p *Projects) *Browser {
 		projects: p,
 		run:      runCapture,
 		open:     func(string) error { return errors.New("the system browser is not available") },
+		terminate: func(pid int) error {
+			p, err := os.FindProcess(pid)
+			if err != nil {
+				return err
+			}
+			return p.Signal(syscall.SIGTERM)
+		},
 	}
 }
 
@@ -206,16 +216,42 @@ func resolvedPath(p string) string {
 // ones whose working directory is inside root marked Matched. root must be a
 // folder the person added.
 func (b *Browser) Listening(root string) ([]Listener, error) {
+	ls, _, err := b.listening(root)
+	return ls, err
+}
+
+// StopServer is bound: asks the process of root's server on port to end
+// (SIGTERM), found by the same detection Listening lists. A port that is not
+// one of this project's servers is refused, so nothing outside the folder is
+// ever signalled.
+func (b *Browser) StopServer(root string, port int) error {
+	ls, pids, err := b.listening(root)
+	if err != nil {
+		return err
+	}
+	for i, l := range ls {
+		if l.Port == port && l.Matched {
+			if err := b.terminate(pids[i]); err != nil {
+				return fmt.Errorf("stopping the server on port %d (process %d): %w", port, pids[i], err)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("port %d is not a server of this project", port)
+}
+
+// listening is Listening with each listener's process id beside it.
+func (b *Browser) listening(root string) ([]Listener, []int, error) {
 	r, err := b.files().open(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	_ = r.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := b.run(ctx, "lsof", "-nP", "+c0", "-a", "-u", strconv.Itoa(os.Getuid()), "-iTCP", "-sTCP:LISTEN", "-F", "pcn")
 	if err != nil {
-		return nil, fmt.Errorf("listing the local servers (lsof): %w", err)
+		return nil, nil, fmt.Errorf("listing the local servers (lsof): %w", err)
 	}
 	raws := dedupeListeners(parseLsofListeners(string(out)))
 	sort.SliceStable(raws, func(i, j int) bool { return raws[i].Port < raws[j].Port })
@@ -238,7 +274,9 @@ func (b *Browser) Listening(root string) ([]Listener, error) {
 	}
 	base := resolvedPath(root)
 	res := make([]Listener, 0, len(raws))
+	pids := make([]int, 0, len(raws))
 	for _, l := range raws {
+		pids = append(pids, l.PID)
 		host := "127.0.0.1"
 		if l.Host == "[::1]" {
 			host = "[::1]"
@@ -251,7 +289,7 @@ func (b *Browser) Listening(root string) ([]Listener, error) {
 			Matched: known && cwdInside(base, resolvedPath(cwd)),
 		})
 	}
-	return res, nil
+	return res, pids, nil
 }
 
 // BrowserState is the start page's lists.

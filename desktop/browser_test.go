@@ -173,6 +173,41 @@ func TestListening(t *testing.T) {
 	}
 }
 
+// StopServer signals the process of the project's own server and nothing else:
+// a port of another folder's process, or one nobody listens on, is refused.
+func TestStopServer(t *testing.T) {
+	b, root := browserFixture(t)
+	outside := t.TempDir()
+	b.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "cwd") {
+			return []byte("p100\nfcwd\nn" + root + "\np300\nfcwd\nn" + outside + "\n"), nil
+		}
+		return []byte(lsofListen), nil
+	}
+	var killed []int
+	b.terminate = func(pid int) error {
+		killed = append(killed, pid)
+		return nil
+	}
+	if err := b.StopServer(root, 5173); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(killed, []int{100}) {
+		t.Errorf("signalled %v, want only the project's server (100)", killed)
+	}
+	for _, port := range []int{8000, 1} {
+		if err := b.StopServer(root, port); err == nil {
+			t.Errorf("StopServer(%d) stopped a port that is not this project's", port)
+		}
+	}
+	if len(killed) != 1 {
+		t.Errorf("signalled %v for refused ports", killed)
+	}
+	if err := b.StopServer(outside, 5173); err == nil || len(killed) != 1 {
+		t.Errorf("StopServer accepted a folder that was not added (err %v, signalled %v)", err, killed)
+	}
+}
+
 func TestListeningNothingListening(t *testing.T) {
 	b, root := browserFixture(t)
 	b.run = func(context.Context, string, ...string) ([]byte, error) { return nil, nil }

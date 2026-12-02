@@ -499,7 +499,7 @@ export default function App() {
           />
         )}
       </div>
-      <StatusBar projects={list} />
+      <StatusBar projects={list} root={activeRoot} onOpenURL={(url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: activeRoot })} />
       {initRoot && workspaces.some((w) => w.root === initRoot) && (
         <InitOrchDialog
           workspace={workspaces.find((w) => w.root === initRoot)!}

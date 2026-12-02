@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Activity, FileText, FolderTree, GitBranch, GitCompare, PanelRight } from "lucide-react";
+import { Activity, FileText, FolderTree, GitBranch, GitCompare, PanelRight, SlidersHorizontal } from "lucide-react";
 import type { ProjectTasks, Task } from "../api";
 import { IconButton, ResizeHandle } from "./bits";
 import { useGitStatus } from "../gitStatus";
 import { totalChanges } from "../scm";
 import { FileTree } from "./Files";
+import { ProjectSettings } from "./ProjectPanels";
 import { SourceControl } from "./SourceControl";
 import { TaskProperties } from "./TaskPage";
 import { ProjectActivity, TaskActivity } from "./TaskActivity";
@@ -12,7 +13,7 @@ import { TaskChanges } from "./TaskChanges";
 import { TaskOverview } from "./TaskOverview";
 import { useT, type MessageKey } from "../i18n";
 
-type Tab = "files" | "scm" | "details" | "changes" | "activity";
+type Tab = "files" | "scm" | "details" | "changes" | "activity" | "config";
 
 const tabs: { id: Tab; label: MessageKey; icon: typeof FileText }[] = [
   { id: "files", label: "shell.panel.files", icon: FolderTree },
@@ -20,10 +21,11 @@ const tabs: { id: Tab; label: MessageKey; icon: typeof FileText }[] = [
   { id: "details", label: "shell.panel.details", icon: FileText },
   { id: "changes", label: "shell.panel.changes", icon: GitCompare },
   { id: "activity", label: "shell.panel.activity", icon: Activity },
+  { id: "config", label: "shell.panel.config", icon: SlidersHorizontal },
 ];
 
 // The panel beside the work, after Orca's: icon tabs on top; the active
-// folder's files, its git status, and the selected task's properties, changes
+// folder's files, its git status and its orch configuration, and the selected task's properties, changes
 // (its branch's diff, with Accept / Send back / Block) and activity. With no
 // task selected, Properties is the project's task overview and Activity its
 // latest events; `project` is then the active folder's project.
@@ -98,6 +100,8 @@ export function RightSidebar({
           )
         ) : tab === "scm" ? (
           <SourceControl root={root} status={git.status} error={git.error} refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
+        ) : tab === "config" ? (
+          project ? <ProjectSettings project={project} onOpenFile={onOpenFile} /> : <Empty>{t("shell.config.no_project")}</Empty>
         ) : !task || !project ? (
           tab === "details" ? (
             <TaskOverview project={project} onOpenTask={onOpenTask} />
