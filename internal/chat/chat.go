@@ -13,6 +13,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ const (
 	KindPermission     = "permission"      // Permission: a request waiting for Answer
 	KindPermissionDone = "permission_done" // Permission, Choice ("" = cancelled)
 	KindTurnEnd        = "turn_end"        // StopReason, or Error
+	KindState          = "state"           // State: the session's state after a change the window asked for
 )
 
 // Event is one thing the view shows.
@@ -35,6 +37,7 @@ type Event struct {
 	Choice     string          `json:"choice,omitempty"`
 	StopReason string          `json:"stopReason,omitempty"`
 	Error      string          `json:"error,omitempty"`
+	State      *State          `json:"state,omitempty"`
 }
 
 // Permission is a request the agent made, for a person to answer.
@@ -80,6 +83,28 @@ type Session struct {
 	nextID    int
 	pending   map[string]*pending
 	commands  []acp.AvailableCommand // the agent's latest available_commands_update
+
+	// The session's state as the agent last told it: session/new's answer,
+	// then set_config_option answers and the session/updates that change
+	// it. Each slice is replaced, never written in place, so a copy handed
+	// out stays as it was.
+	opts      []acp.ConfigOption
+	modes     *acp.Modes
+	usage     *acp.Usage
+	model     string // the model a _meta named
+	optsSeen  bool   // a config_option_update came before session/new's answer was stored
+	modeSeen  string // likewise a current_mode_update
+	sessionUp bool   // session/new's answer is stored
+}
+
+// State is the session's settings and usage as the agent last reported
+// them: the options (model, thought_level, mode…), the modes it advertised,
+// the context window's use and the cost, and the model a _meta named.
+type State struct {
+	Options []acp.ConfigOption `json:"options"`
+	Modes   *acp.Modes         `json:"modes,omitempty"`
+	Usage   *acp.Usage         `json:"usage,omitempty"`
+	Model   string             `json:"model,omitempty"`
 }
 
 // Capabilities are what the agent said it accepts, at initialize: content
@@ -114,6 +139,13 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 			s.commands = cmds
 			s.mu.Unlock()
 		}
+		if u, ok := acp.ReadStateUpdate(raw); ok {
+			s.mu.Lock()
+			s.apply(u)
+			s.mu.Unlock()
+		}
+		// The state is updated first: a window that reads State on this
+		// event sees it.
 		s.emit(Event{Kind: KindUpdate, Update: raw})
 	})
 	c.OnPermission(s.ask)
@@ -128,7 +160,74 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 	if s.s, err = c.NewSession(ctx, o.Dir, o.MCP); err != nil {
 		return fail(err)
 	}
+	s.mu.Lock()
+	s.start(s.s)
+	s.mu.Unlock()
 	return s, nil
+}
+
+// start stores session/new's answer, under s.mu. An update that arrived
+// before it was stored came after the answer on the wire (the agent knows
+// no session before it answers), so it wins.
+func (s *Session) start(sess acp.Session) {
+	s.sessionUp = true
+	if !s.optsSeen {
+		s.opts = sess.ConfigOptions
+	}
+	if sess.Modes != nil {
+		m := *sess.Modes
+		m.AvailableModes = slices.Clone(m.AvailableModes)
+		s.modes = &m
+	}
+	if s.model == "" {
+		s.model = acp.MetaModel(sess.Meta)
+	}
+	if s.modeSeen != "" {
+		s.setMode(s.modeSeen)
+	}
+}
+
+// apply folds a state update in, under s.mu.
+func (s *Session) apply(u acp.StateUpdate) {
+	if u.Model != "" {
+		s.model = u.Model
+	}
+	switch u.Kind {
+	case "config_option_update":
+		s.opts = u.ConfigOptions
+		if !s.sessionUp {
+			s.optsSeen = true
+		}
+	case "current_mode_update":
+		if !s.sessionUp {
+			s.modeSeen = u.CurrentModeID
+		}
+		s.setMode(u.CurrentModeID)
+	case "usage_update":
+		s.usage = u.Usage
+	}
+}
+
+// setMode makes id the current mode, in the modes and on the mode option
+// alike, under s.mu.
+func (s *Session) setMode(id string) {
+	if s.modes != nil {
+		m := *s.modes
+		m.CurrentModeID = id
+		s.modes = &m
+	}
+	s.opts = withCurrent(s.opts, "mode", id)
+}
+
+// withCurrent is a copy of opts with category's current value set to value.
+func withCurrent(opts []acp.ConfigOption, category string, value string) []acp.ConfigOption {
+	i := slices.IndexFunc(opts, func(o acp.ConfigOption) bool { return o.Category == category })
+	if i < 0 {
+		return opts
+	}
+	out := slices.Clone(opts)
+	out[i].CurrentValue = value
+	return out
 }
 
 // Agent is the agent's name and version, as it reported them.
@@ -137,12 +236,104 @@ func (s *Session) Agent() (name, version string) {
 }
 
 // ConfigOptions are the session's settings (model, thought_level…) and the
-// values the agent offers for each.
-func (s *Session) ConfigOptions() []acp.ConfigOption { return s.s.ConfigOptions }
+// values the agent offers for each, as it last said.
+func (s *Session) ConfigOptions() []acp.ConfigOption { return s.State().Options }
 
-// SetOption sets the option in category to one of the values it offers.
+// State is a copy of the session's state.
+func (s *Session) State() State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := State{Options: slices.Clone(s.opts), Model: s.model}
+	if st.Options == nil {
+		st.Options = []acp.ConfigOption{}
+	}
+	if s.modes != nil {
+		m := *s.modes
+		m.AvailableModes = slices.Clone(m.AvailableModes)
+		st.Modes = &m
+	}
+	if s.usage != nil {
+		u := *s.usage
+		if u.Cost != nil {
+			c := *u.Cost
+			u.Cost = &c
+		}
+		st.Usage = &u
+	}
+	return st
+}
+
+// SetOption sets the option in category to one of the values it offers
+// now. The agent's answer is the session's new option list (an effort's
+// levels follow the model); one that carries none keeps the list, with the
+// value set.
 func (s *Session) SetOption(ctx context.Context, category, value string) error {
-	return s.c.SetOption(ctx, s.s, category, value)
+	s.mu.Lock()
+	sess := acp.Session{ID: s.s.ID, ConfigOptions: s.opts}
+	s.mu.Unlock()
+	opts, err := s.c.SetOption(ctx, sess, category, value)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if opts != nil {
+		s.opts = opts
+	} else {
+		s.opts = withCurrent(s.opts, category, value)
+	}
+	if category == "mode" && s.modes != nil && slices.ContainsFunc(s.modes.AvailableModes, func(m acp.Mode) bool { return m.ID == value }) {
+		m := *s.modes
+		m.CurrentModeID = value
+		s.modes = &m
+	}
+	s.mu.Unlock()
+	s.emitState()
+	return nil
+}
+
+// emitState tells the window the session's state, as a change it asked for
+// left it: set_config_option's answer reaches it no other way. Nothing
+// follows Close.
+func (s *Session) emitState() {
+	st := s.State()
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if !closed {
+		s.emit(Event{Kind: KindState, State: &st})
+	}
+}
+
+// SetMode switches the session's mode: through its mode option when it has
+// one, else with session/set_mode when it advertised modes; the mode must be
+// one it offers.
+func (s *Session) SetMode(ctx context.Context, modeID string) error {
+	s.mu.Lock()
+	hasOption := slices.ContainsFunc(s.opts, func(o acp.ConfigOption) bool { return o.Category == "mode" })
+	var ids []string
+	if s.modes != nil {
+		for _, m := range s.modes.AvailableModes {
+			ids = append(ids, m.ID)
+		}
+	}
+	advertised := s.modes != nil
+	s.mu.Unlock()
+	switch {
+	case hasOption:
+		return s.SetOption(ctx, "mode", modeID)
+	case !advertised:
+		return errors.New("chat: the agent offers no modes")
+	case !slices.Contains(ids, modeID):
+		return fmt.Errorf("chat: mode %q is not one the agent offers; it offers %s", modeID, strings.Join(ids, ", "))
+	}
+	if err := s.c.SetMode(ctx, s.s.ID, modeID); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.setMode(modeID)
+	s.mu.Unlock()
+	s.emitState()
+	return nil
 }
 
 // Capabilities is what the agent accepts, as it said at initialize.

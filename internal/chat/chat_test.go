@@ -43,12 +43,49 @@ func fakeAgent() {
 		send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1", "update": u}})
 	}
 	nextID := 100
+	// CHAT_FAKE_RICH plays claude-agent-acp's session state: a model
+	// option, a mode option with grouped choices (CHAT_FAKE_MODES=option)
+	// or only session/new's modes (=modes), an effort option that arrives
+	// after session/new in a config_option_update and whose levels follow
+	// the model, and the model named in _meta.
+	rich := os.Getenv("CHAT_FAKE_RICH") != ""
+	modesVia := os.Getenv("CHAT_FAKE_MODES")
+	model, mode, effort := "a", "default", "low"
+	effortSent := false
+	options := func() []any {
+		list := []any{map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": model,
+			"options": []any{map[string]string{"value": "a", "name": "Model A"}, map[string]string{"value": "b", "name": "Model B"}}}}
+		if !rich {
+			return list
+		}
+		if modesVia == "option" {
+			list = append(list, map[string]any{"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": mode,
+				"options": []any{
+					map[string]any{"group": "safe", "name": "Safe", "options": []any{map[string]string{"value": "default", "name": "Default"}, map[string]string{"value": "plan", "name": "Plan"}}},
+					map[string]any{"group": "danger", "name": "Danger", "options": []any{map[string]string{"value": "bypassPermissions", "name": "Bypass"}}},
+				}})
+		}
+		if effortSent {
+			levels := []any{map[string]string{"value": "low", "name": "Low"}, map[string]string{"value": "high", "name": "High"}}
+			if model == "b" {
+				levels = append(levels, map[string]string{"value": "max", "name": "Max"})
+			}
+			list = append(list, map[string]any{"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": effort, "options": levels})
+		}
+		return list
+	}
+	modes := map[string]any{"currentModeId": "default", "availableModes": []any{
+		map[string]string{"id": "default", "name": "Default"}, map[string]string{"id": "plan", "name": "Plan"}, map[string]string{"id": "bypassPermissions", "name": "Bypass"},
+	}}
 	for in.Scan() {
 		var m struct {
 			ID     *json.RawMessage `json:"id"`
 			Method string           `json:"method"`
 			Params struct {
-				Prompt json.RawMessage `json:"prompt"`
+				Prompt   json.RawMessage `json:"prompt"`
+				ConfigID string          `json:"configId"`
+				Value    string          `json:"value"`
+				ModeID   string          `json:"modeId"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(in.Bytes(), &m) != nil {
@@ -66,10 +103,17 @@ func fakeAgent() {
 			}
 			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}, "agentCapabilities": caps})
 		case "session/new":
-			reply(map[string]any{"sessionId": "s1", "configOptions": []any{
-				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
-					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
-			}})
+			res := map[string]any{"sessionId": "s1", "configOptions": options()}
+			if rich {
+				res["modes"] = modes
+				res["_meta"] = map[string]any{"_claude/model": "Model A (1M)"}
+			}
+			reply(res)
+			if rich {
+				// The effort option is absent at open and comes later.
+				effortSent = true
+				update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": options()})
+			}
 			if os.Getenv("CHAT_FAKE_COMMANDS") != "" {
 				// After session/new, as agents send it.
 				commands([]any{
@@ -78,7 +122,30 @@ func fakeAgent() {
 				})
 			}
 		case "session/set_config_option":
-			reply(map[string]any{"configOptions": []any{}})
+			switch m.Params.ConfigID {
+			case "model":
+				model = m.Params.Value
+				if effort == "max" && model != "b" {
+					effort = "high"
+				}
+			case "effort":
+				effort = m.Params.Value
+			case "mode":
+				if modesVia != "option" {
+					send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32602, "message": "no mode option"}})
+					continue
+				}
+				mode = m.Params.Value
+			}
+			// The whole new list, as claude-agent-acp answers.
+			reply(map[string]any{"configOptions": options()})
+		case "session/set_mode":
+			if modesVia != "modes" {
+				send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32601, "message": "method not found"}})
+				continue
+			}
+			mode = m.Params.ModeID
+			reply(map[string]any{})
 		case "session/prompt":
 			var blocks []struct {
 				Text string `json:"text"`
@@ -93,6 +160,13 @@ func fakeAgent() {
 				commands([]any{map[string]any{"name": "review", "description": "Review changes"}})
 			case "drop commands":
 				commands([]any{})
+			case "usage":
+				update(map[string]any{"sessionUpdate": "usage_update", "used": 1200, "size": 200000,
+					"cost": map[string]any{"amount": 0.5, "currency": "USD"}, "_meta": map[string]any{"_claude/model": "Model B"}})
+			}
+			if id, ok := strings.CutPrefix(text, "mode:"); ok {
+				mode = id
+				update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": id})
 			}
 			if os.Getenv("CHAT_FAKE_ECHO_PROMPT") != "" {
 				text = string(m.Params.Prompt) // the prompt as it arrived

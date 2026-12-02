@@ -57,8 +57,23 @@ func fakeAgent() {
 					"options": []any{map[string]string{"value": "model-a"}, map[string]string{"value": "model-b"}}},
 			}})
 		case "session/set_config_option":
-			model, _ = m.Params["value"].(string)
-			reply(map[string]any{"configOptions": []any{}})
+			if m.Params["configId"] == "model" {
+				model, _ = m.Params["value"].(string)
+			}
+			// The whole new list, as claude-agent-acp answers: picking a
+			// model brings its effort levels.
+			reply(map[string]any{"configOptions": []any{
+				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": model,
+					"options": []any{map[string]string{"value": "model-a"}, map[string]string{"value": "model-b"}}},
+				map[string]any{"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "high",
+					"options": []any{map[string]string{"value": "low"}, map[string]string{"value": "high"}}},
+			}})
+		case "session/set_mode":
+			if m.Params["modeId"] != "plan" {
+				send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32602, "message": "no such mode"}})
+				continue
+			}
+			reply(map[string]any{})
 		case "session/prompt":
 			if p, _ := m.Params["prompt"].([]any); len(p) > 0 {
 				if b, _ := p[0].(map[string]any); b["text"] == "bad permission" {
@@ -210,10 +225,10 @@ func TestPromptTurnEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.SetOption(ctx, s, "model", "model-z"); err == nil || !strings.Contains(err.Error(), "model-a, model-b") {
+	if _, err := c.SetOption(ctx, s, "model", "model-z"); err == nil || !strings.Contains(err.Error(), "model-a, model-b") {
 		t.Errorf("an unoffered model: err = %v, want the choices listed", err)
 	}
-	if err := c.SetOption(ctx, s, "model", "model-b"); err != nil {
+	if _, err := c.SetOption(ctx, s, "model", "model-b"); err != nil {
 		t.Fatal(err)
 	}
 	stop, err := c.Prompt(ctx, s.ID, "say hello")
@@ -302,7 +317,7 @@ func TestRealAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m := os.Getenv("ORCH_ACP_MODEL"); m != "" {
-		if err := c.SetOption(ctx, s, "model", m); err != nil {
+		if _, err := c.SetOption(ctx, s, "model", m); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -328,7 +343,7 @@ func TestRunWritesATranscript(t *testing.T) {
 	defer cancel()
 	res := Run(ctx, RunOptions{
 		Argv: []string{exe}, Dir: t.TempDir(), Env: append(os.Environ(), "ACP_FAKE_AGENT=1"),
-		Model: "model-b", Effort: "high", Prompt: "say hello",
+		Model: "model-b", Effort: "max", Prompt: "say hello",
 		MCP: []MCPServer{{Name: "orch", Command: "orch", Args: []string{"mcp"}}},
 		Out: out, Stderr: stderr, Client: "orch", Ver: "test",
 	})
@@ -343,8 +358,10 @@ func TestRunWritesATranscript(t *testing.T) {
 	if !strings.Contains(out.String(), `"sessionUpdate":"agent_message_chunk"`) {
 		t.Errorf("transcript lacks the updates: %q", out.String())
 	}
-	// The fake offers no thought_level: the effort is reported, not fatal.
-	if !strings.Contains(stderr.String(), `effort "high" not applied`) {
+	// The fake offers effort levels only once a model is set, and not
+	// "max": the effort is read from the refreshed options, and one the
+	// agent lacks is reported, not fatal.
+	if !strings.Contains(stderr.String(), `effort "max" not applied`) || !strings.Contains(stderr.String(), "offers low, high") {
 		t.Errorf("stderr = %q", stderr.String())
 	}
 	// A model the agent does not offer fails the run, with the choices.
