@@ -186,6 +186,11 @@ type ManagerConfig struct {
 	// Host is the loopback address the tunnel forwards to: empty means
 	// 127.0.0.1, LoopbackV6 a server that listens on ::1 only.
 	Host string
+	// AsLocalhost sends the server "localhost:<port>" as the Host instead
+	// of the public hostname: a dev server that checks it (Vite, Astro)
+	// answers 403 otherwise. Not for the dashboard, whose share is not a
+	// dev server. cloudflared only.
+	AsLocalhost bool
 	// URLParseTimeoutS is how long to wait for the URL line before flagging
 	// url_parse_timeout in state (the child keeps running).
 	URLParseTimeoutS int

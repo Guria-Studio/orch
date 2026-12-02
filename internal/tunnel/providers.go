@@ -150,5 +150,15 @@ func commandLine(cfg ManagerConfig) ([]string, error) {
 	if cfg.Host != "" && cfg.Host != "127.0.0.1" && cfg.Host != LoopbackV6 {
 		return nil, fmt.Errorf("tunnel: host %q is not a loopback address a share can point at", cfg.Host)
 	}
-	return append([]string{command}, ProviderArgsTo(provider, cfg.Host, cfg.Port)...), nil
+	argv := append([]string{command}, ProviderArgsTo(provider, cfg.Host, cfg.Port)...)
+	if cfg.AsLocalhost && spec.verb == "" {
+		argv = append(argv, AsLocalhostArgs(cfg.Port)...)
+	}
+	return argv, nil
+}
+
+// AsLocalhostArgs is what ManagerConfig.AsLocalhost adds to cloudflared's
+// argv: the server on port is sent "localhost:<port>" as the Host.
+func AsLocalhostArgs(port int) []string {
+	return []string{"--http-host-header", "localhost:" + strconv.Itoa(port)}
 }

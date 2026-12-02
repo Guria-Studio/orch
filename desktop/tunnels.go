@@ -268,7 +268,10 @@ func tunnelHost(l Listener) string {
 }
 
 func shareCommand(l Listener) string {
-	return tunnel.Command + " " + strings.Join(tunnel.ProviderArgsTo(tunnel.ProviderCloudflared, tunnelHost(l), l.Port), " ")
+	// The Host is rewritten to localhost (AsLocalhost in startLocked): a dev
+	// server that checks it (Vite, Astro) answers the tunnel's hostname 403.
+	args := append(tunnel.ProviderArgsTo(tunnel.ProviderCloudflared, tunnelHost(l), l.Port), tunnel.AsLocalhostArgs(l.Port)...)
+	return tunnel.Command + " " + strings.Join(args, " ")
 }
 
 func (s *share) active() bool { return s.view().State == ShareStarting || s.view().State == ShareLive }
@@ -425,7 +428,7 @@ func (t *Tunnels) startLocked(bin tunnel.Binary, root string, l Listener) (*shar
 	}
 	mgr := tunnel.NewManager(dir, t.spawn, 200)
 	st, err := mgr.Start(tunnel.ManagerConfig{
-		Provider: tunnel.ProviderCloudflared, Command: bin.Path, Port: l.Port, Host: tunnelHost(l), URLParseTimeoutS: urlWaitSeconds,
+		Provider: tunnel.ProviderCloudflared, Command: bin.Path, Port: l.Port, Host: tunnelHost(l), AsLocalhost: true, URLParseTimeoutS: urlWaitSeconds,
 	})
 	if err != nil {
 		_ = os.RemoveAll(dir)
