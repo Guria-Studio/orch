@@ -33,6 +33,8 @@ export const isMarkdown = (path: string) => /\.(md|mdx|markdown)$/i.test(path);
 
 // The images the window previews (the Go side's Files.Image takes the same).
 export const isImage = (path: string) => /\.(png|jpe?g|gif|webp|ico|svg|bmp)$/i.test(path);
+// PDFs come through the same binding, shown by the webview's own viewer.
+export const isPDF = (path: string) => /\.pdf$/i.test(path);
 
 // code as shiki's HTML (it escapes the code), loading shiki and the
 // language only when first needed.

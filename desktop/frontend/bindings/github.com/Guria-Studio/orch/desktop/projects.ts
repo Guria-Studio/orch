@@ -16,6 +16,13 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * About is bound.
+ */
+export function About(): $CancellablePromise<$models.About> {
+    return $Call.ByID(895716643);
+}
+
+/**
  * Add is bound: it serves the projects in path (a folder, or a glob of
  * folders) beside the others and saves the list. A path that opens nothing
  * is refused and nothing changes; one already listed is kept once.
@@ -45,12 +52,26 @@ export function InitOrch(root: string): $CancellablePromise<string> {
 }
 
 /**
+ * Prefs is bound: the preferences as saved.
+ */
+export function Prefs(): $CancellablePromise<$models.Prefs> {
+    return $Call.ByID(727457188);
+}
+
+/**
  * Remove is bound: it stops serving path's projects and saves the list. The
  * rest are served even if one of them no longer opens: its error shows in
  * Status, and it can be removed in turn.
  */
 export function Remove(path: string): $CancellablePromise<void> {
     return $Call.ByID(1963355310, path);
+}
+
+/**
+ * SetPrefs is bound: checks pr and saves it; a refused one changes nothing.
+ */
+export function SetPrefs(pr: $models.Prefs): $CancellablePromise<void> {
+    return $Call.ByID(2159194884, pr);
 }
 
 /**

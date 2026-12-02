@@ -6,7 +6,9 @@ export type Tab =
   | { kind: "task"; project: string; task: string }
   | { kind: "tasks"; root: string }
   | { kind: "agents" }
-  | { kind: "new"; root: string }
+  | { kind: "new"; root: string; agent?: string }
+  | { kind: "browser"; id: string; url: string }
+  | { kind: "terminal"; id: string; root: string }
   | { kind: "init"; root: string }
   | { kind: "setup" };
 
@@ -16,6 +18,10 @@ export function tabKey(t: Tab): string {
       return `file:${t.root}:${t.path}`;
     case "chat":
       return `chat:${t.id}`;
+    case "browser":
+      return `browser:${t.id}`;
+    case "terminal":
+      return `terminal:${t.id}`;
     case "task":
       return `task:${t.project}:${t.task}`;
     case "tasks":

@@ -3,6 +3,7 @@ import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, Messag
 import { canInitOrch, type Workspace } from "../api";
 import type { Conversation } from "../chat";
 import { IconButton, ResizeHandle } from "./bits";
+import { Usage } from "./Usage";
 
 export type View = "home" | "tasks" | "agents" | "task" | "chat" | "new" | "file" | "init";
 export type Selection = { project: string; task: string } | null;
@@ -181,9 +182,11 @@ export function Sidebar(props: Props) {
       </div>
 
       <div className="flex h-9 shrink-0 items-center border-t border-line px-2">
-        <IconButton label="Manage folders" onClick={props.onSetup}>
+        <IconButton label="Settings (⌘,)" onClick={props.onSetup}>
           <Settings className="size-4" strokeWidth={1.75} />
         </IconButton>
+        <span className="ml-auto" />
+        <Usage projectIds={props.workspaces.flatMap((w) => (w.project ? [w.project.project_id] : []))} />
       </div>
 
       <ResizeHandle side="left" onPointerDown={props.onResize} />

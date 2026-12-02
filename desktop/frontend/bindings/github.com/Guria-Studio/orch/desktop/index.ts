@@ -4,16 +4,21 @@
 import * as ChatService from "./chatservice.js";
 import * as Files from "./files.js";
 import * as Projects from "./projects.js";
+import * as Terminals from "./terminals.js";
 export {
     ChatService,
     Files,
-    Projects
+    Projects,
+    Terminals
 };
 
 export type {
+    About,
     ChatEvent,
     Entry,
     FileContent,
     Opened,
-    Status
+    Prefs,
+    Status,
+    TerminalEvent
 } from "./models.js";

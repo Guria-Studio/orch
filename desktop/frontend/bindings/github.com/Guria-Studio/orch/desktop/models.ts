@@ -9,6 +9,25 @@ import * as acp$0 from "../internal/acp/models.js";
 import * as chat$0 from "../internal/chat/models.js";
 
 /**
+ * About is what the Settings page says about this copy of the app.
+ */
+export interface About {
+    "version": string;
+
+    /**
+     * Orch is the orch on PATH that conversations get as their MCP server;
+     * "" when there is none. OrchVersion is what it says it is.
+     */
+    "orch": string;
+    "orchVersion": string;
+
+    /**
+     * the settings file
+     */
+    "settings": string;
+}
+
+/**
  * ChatEvent is what the window receives.
  */
 export interface ChatEvent {
@@ -50,9 +69,45 @@ export interface Opened {
 }
 
 /**
+ * Prefs are the window's own preferences, set on its Settings page and kept
+ * in desktop.json beside the folders.
+ */
+export interface Prefs {
+    /**
+     * DefaultAgent is the agent[/model] a new conversation starts with.
+     */
+    "defaultAgent"?: string;
+
+    /**
+     * Shell is a terminal's shell, an absolute path; "" is $SHELL.
+     */
+    "shell"?: string;
+
+    /**
+     * FontSize is a terminal's font size in px, 8 to 32; 0 is the default.
+     */
+    "fontSize"?: number;
+
+    /**
+     * NotificationsOff keeps the system notifications quiet.
+     */
+    "notificationsOff"?: boolean;
+}
+
+/**
  * Status is the configured folders and why they do not load, if they do not.
  */
 export interface Status {
     "paths": string[] | null;
     "error"?: string;
+}
+
+/**
+ * TerminalEvent is what a shell printed (Data, base64: a read can split a
+ * UTF-8 character, which JSON text would mangle) or that it ended (Exit).
+ */
+export interface TerminalEvent {
+    "id": string;
+    "data"?: string;
+    "exit"?: boolean;
 }

@@ -1,18 +1,106 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, File, Folder, FolderOpen, LoaderCircle } from "lucide-react";
+import { ChevronRight, File, Folder, FolderOpen, LoaderCircle, Search, X } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Entry, FileContent } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
-import { isImage, isMarkdown, langFor } from "../highlight";
+import { isImage, isMarkdown, isPDF, langFor } from "../highlight";
 import { Code, Markdown } from "./Code";
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err);
 
-// A folder's tree, each level read when it is opened.
+// A folder's tree, each level read when it is opened, under a box that finds
+// files by name anywhere below (the Go side walks the folder).
 export function FileTree({ root, selected, onOpen }: { root: string; selected: string; onOpen: (path: string) => void }) {
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<Entry[] | null>(null);
+  const q = query.trim();
+  useEffect(() => {
+    setFound(null);
+    if (!q) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      Files.Find(root, q).then(
+        (e) => !cancelled && setFound(e ?? []),
+        () => !cancelled && setFound([]),
+      );
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [root, q]);
+  useEffect(() => setQuery(""), [root]);
+
   return (
-    <div className="py-1 text-[13px]">
-      <Level root={root} rel="" depth={0} selected={selected} onOpen={onOpen} />
+    <div className="text-[13px]">
+      <div className="sticky top-0 z-10 bg-card px-2 pt-1 pb-1.5">
+        <label className="flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-bg px-2 focus-within:border-accent/60">
+          <Search className="size-3.5 shrink-0 text-muted-fg" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setQuery("");
+              if (e.key === "Enter" && found?.[0]) onOpen(found[0].path);
+            }}
+            placeholder="Find files"
+            aria-label="Find files"
+            className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-fg/70"
+          />
+          {query && (
+            <button type="button" aria-label="Clear" onClick={() => setQuery("")} className="text-muted-fg hover:text-fg">
+              <X className="size-3" />
+            </button>
+          )}
+        </label>
+      </div>
+      {!q ? (
+        <div className="pb-1">
+          <Level root={root} rel="" depth={0} selected={selected} onOpen={onOpen} />
+        </div>
+      ) : found === null ? (
+        <div className="px-3 py-1">
+          <LoaderCircle className="size-3 animate-spin text-muted-fg" />
+        </div>
+      ) : found.length === 0 ? (
+        <div className="px-3 py-2 text-xs text-muted-fg">No file matches “{q}”</div>
+      ) : (
+        <ul className="pb-1">
+          {found.map((e) => {
+            const dir = e.path.slice(0, e.path.length - e.name.length).replace(/\/$/, "");
+            return (
+              <li key={e.path}>
+                <button
+                  type="button"
+                  onClick={() => onOpen(e.path)}
+                  title={e.path}
+                  className={`flex h-6 w-full items-center gap-1.5 px-2 text-left ${selected === e.path ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"}`}
+                >
+                  <File className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} />
+                  <span className="shrink-0">
+                    <Highlight text={e.name} q={q} />
+                  </span>
+                  {dir && <span className="min-w-0 truncate text-2xs text-muted-fg/70">{dir}</span>}
+                </button>
+              </li>
+            );
+          })}
+          {found.length >= 200 && <li className="px-3 py-1 text-2xs text-muted-fg">First 200 matches; type more to narrow.</li>}
+        </ul>
+      )}
     </div>
+  );
+}
+
+// The name with the part that matched in the accent.
+function Highlight({ text, q }: { text: string; q: string }) {
+  const i = text.toLowerCase().indexOf(q.toLowerCase());
+  if (i < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, i)}
+      <span className="text-accent-soft">{text.slice(i, i + q.length)}</span>
+      {text.slice(i + q.length)}
+    </>
   );
 }
 
@@ -69,7 +157,38 @@ function Dir({ entry, root, depth, selected, onOpen }: { entry: Entry; root: str
 // with line numbers.
 export function FileView({ root, path, onOpenFile }: { root: string; path: string; onOpenFile: (path: string) => void }) {
   if (isImage(path)) return <ImageView root={root} path={path} />;
+  if (isPDF(path)) return <PDFView root={root} path={path} />;
   return <TextView root={root} path={path} onOpenFile={onOpenFile} />;
+}
+
+// A PDF in the webview's own viewer (WebKit's: pages, zoom, text selection).
+// ponytail: the data URL becomes a blob URL, which WebKit frames where it may
+// refuse a data: one; pdf.js only if a platform's webview cannot show PDFs.
+function PDFView({ root, path }: { root: string; path: string }) {
+  const [url, setURL] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let blobURL = "";
+    let cancelled = false;
+    setURL("");
+    setError("");
+    Files.Image(root, path)
+      .then((data) => fetch(data))
+      .then((res) => res.blob())
+      .then((blob) => {
+        if (cancelled) return;
+        blobURL = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+        setURL(blobURL);
+      })
+      .catch((err) => !cancelled && setError(errorText(err)));
+    return () => {
+      cancelled = true;
+      if (blobURL) URL.revokeObjectURL(blobURL);
+    };
+  }, [root, path]);
+  if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
+  if (!url) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
+  return <iframe src={url} title={path} className="size-full border-0 bg-[#525659]" />;
 }
 
 // An image on a checkerboard (so transparency shows), fit to the pane;

@@ -76,6 +76,36 @@ func TestFiles(t *testing.T) {
 	if u, err := f.Image(plain, "icon.svg"); err != nil || !strings.HasPrefix(u, "data:image/svg+xml;base64,") {
 		t.Errorf("Image svg = %.40q, %v", u, err)
 	}
+	// Find matches file names anywhere below, case-insensitive; .git and
+	// node_modules are not searched.
+	if err := os.MkdirAll(filepath.Join(plain, "node_modules", "main-pkg"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	found, err := f.Find(plain, "MAIN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, e := range found {
+		paths = append(paths, e.Path)
+	}
+	if !slices.Equal(paths, []string{"src/main.go"}) {
+		t.Errorf("Find MAIN = %v; want src/main.go only", paths)
+	}
+	if found, _ := f.Find(plain, "head"); len(found) != 0 {
+		t.Errorf("Find searched .git: %v", found)
+	}
+	if found, _ := f.Find(plain, "sr"); len(found) != 0 {
+		t.Errorf("Find sr = %v; want no folders, only files", found)
+	}
+
+	// A PDF comes the same way, for the webview's own PDF viewer.
+	if err := os.WriteFile(filepath.Join(plain, "doc.pdf"), []byte("%PDF-1.4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := f.Image(plain, "doc.pdf"); err != nil || !strings.HasPrefix(u, "data:application/pdf;base64,") {
+		t.Errorf("Image pdf = %.40q, %v", u, err)
+	}
 	if _, err := f.Image(plain, "README.md"); err == nil {
 		t.Error("Image of a markdown file was accepted")
 	}

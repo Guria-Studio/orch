@@ -35,6 +35,7 @@ func main() {
 	}
 	projects := newProjects(settings)
 	chat := newChatService()
+	terminals := &Terminals{projects: projects}
 	notifier := notifications.New()
 
 	page, err := fs.Sub(dist, "frontend/dist/app")
@@ -48,6 +49,7 @@ func main() {
 			application.NewService(chat),
 			application.NewService(projects),
 			application.NewService(&Files{projects: projects}),
+			application.NewService(terminals),
 			application.NewService(notifier),
 		},
 		Assets: application.AssetOptions{Handler: assets(application.AssetFileServerFS(page), projects)},
@@ -57,6 +59,7 @@ func main() {
 		},
 	})
 	chat.emit = func(name string, data any) { app.Event.Emit(name, data) }
+	terminals.emit = chat.emit
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "orch",
@@ -89,7 +92,7 @@ func main() {
 	menu.Add("Quit orch").OnClick(func(*application.Context) { app.Quit() })
 	tray.SetMenu(menu)
 
-	go watch(projects, notifier, func(label string) { tray.SetLabel(label) })
+	go watch(projects, notifier, func(label string) { tray.SetLabel(label) }, projects.notificationsOff)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

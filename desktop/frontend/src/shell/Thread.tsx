@@ -257,10 +257,11 @@ export function Composer({
 
 // A conversation not started yet: pick the project and the agent, write the
 // first message; sending starts the agent and sends it.
-export function NewThread({ workspaces, root, onRoot, onStart }: { workspaces: Workspace[]; root: string; onRoot: (root: string) => void; onStart: (agent: string, text: string) => Promise<void> }) {
+export function NewThread({ workspaces, root, agent: picked, onRoot, onStart }: { workspaces: Workspace[]; root: string; agent?: string; onRoot: (root: string) => void; onStart: (agent: string, text: string) => Promise<void> }) {
   const project = workspaces.find((w) => w.root === root);
   const [agents, setAgents] = useState<string[]>([]);
-  const [agent, setAgent] = useState(() => localStorageGet("orch.agent") || "claude-acp");
+  const [agent, setAgent] = useState(() => picked || localStorageGet("orch.agent") || "claude-acp");
+  useEffect(() => void (picked && setAgent(picked)), [picked]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!project) return;

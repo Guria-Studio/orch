@@ -24,16 +24,19 @@ type Settings struct {
 	// dashboard --portfolio` takes (~/code/* is every project under ~/code),
 	// added one at a time and served together.
 	Projects []string `json:"projects"`
+	Prefs
 }
 
 // UnmarshalJSON also reads phase 1's file, whose projects was one pattern.
 func (s *Settings) UnmarshalJSON(b []byte) error {
 	var raw struct {
 		Projects json.RawMessage `json:"projects"`
+		Prefs
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
+	s.Prefs = raw.Prefs
 	var one string
 	if json.Unmarshal(raw.Projects, &one) == nil {
 		if one != "" {

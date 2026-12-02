@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, FileImage, FileText, FolderCog, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, PanelRight, Sparkles, X } from "lucide-react";
+import { Bot, FileImage, Globe, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, PanelRight, Sparkles, X } from "lucide-react";
 import { ChatService } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { toWorkspaces, useProjects } from "./api";
 import { useConversations } from "./chat";
@@ -8,8 +8,12 @@ import { closeTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./ta
 import { useResize } from "./useResize";
 import { IconButton, StatusDot } from "./shell/bits";
 import { FileView } from "./shell/Files";
-import { InitOrch } from "./shell/InitOrch";
-import { addFolder, Landing, TaskList, TaskView } from "./shell/Main";
+import { InitOrchDialog } from "./shell/InitOrch";
+import { addFolder, Landing, TaskList } from "./shell/Main";
+import { TaskPage } from "./shell/TaskPage";
+import { TerminalView } from "./shell/Terminal";
+import { SettingsPage, usePrefs, type Section } from "./shell/Settings";
+import { BrowserView, NewTabMenu, type NewTabChoice } from "./shell/NewTab";
 import { RightSidebar } from "./shell/RightSidebar";
 import { folderChats, Sidebar } from "./shell/Sidebar";
 import { StatusBar } from "./shell/StatusBar";
@@ -27,7 +31,11 @@ export default function App() {
   const { conversations, dispatch } = useConversations();
   const [state, setState] = useState<Tabs>({ tabs: [], active: "" });
   const [pickedRoot, setPickedRoot] = useState("");
+  const [initRoot, setInitRoot] = useState(""); // the folder the setup dialog is for
+  const [treeVersion, setTreeVersion] = useState(0); // bumped to re-read the file tree
   const [notice, setNotice] = useState("");
+  const [section, setSection] = useState<Section>("folders");
+  const { prefs, reload: reloadPrefs } = usePrefs();
   const left = useResize("orch.sidebar", "left");
   const right = useResize("orch.panel", "right");
   const [leftOpen, setLeftOpen] = useState(true);
@@ -66,6 +74,7 @@ export default function App() {
       if (await addFolder()) await refresh();
     } catch (err) {
       setNotice(String((err as Error)?.message ?? err));
+      setSection("folders");
       open({ kind: "setup" });
     }
   };
@@ -73,7 +82,13 @@ export default function App() {
     setNotice("");
     open({ kind: "setup" });
   };
-  const newConversation = (root?: string) => open({ kind: "new", root: root || activeRoot || workspaces[0]?.root || "" });
+  const newConversation = (root?: string, agent?: string) => open({ kind: "new", root: root || activeRoot || workspaces[0]?.root || "", agent });
+  const newTab = (c: NewTabChoice) =>
+    c.kind === "browser"
+      ? open({ kind: "browser", id: crypto.randomUUID(), url: c.url ?? "" })
+      : c.kind === "terminal"
+        ? activeRoot && open({ kind: "terminal", id: crypto.randomUUID(), root: activeRoot })
+        : newConversation(undefined, c.agent);
 
   const send = async (id: string, text: string) => {
     dispatch({ type: "say", id, text });
@@ -126,6 +141,7 @@ export default function App() {
       else if (k === "w" && state.active) close(state.active);
       else if (k === "b" && e.altKey) setRightOpen((o) => !o);
       else if (k === "b") setLeftOpen((o) => !o);
+      else if (e.key === ",") setup();
       else if (k === "k") {
         setLeftOpen(true);
         setTimeout(() => searchRef.current?.focus());
@@ -165,18 +181,41 @@ export default function App() {
         return { key, title: `Tasks · ${nameOf(t.root)}`, icon: <ListTodo className={icon} /> };
       case "agents":
         return { key, title: "Agents", icon: <Bot className={icon} /> };
+      case "terminal":
+        return { key, title: `Terminal · ${nameOf(t.root)}`, icon: <SquareTerminal className={icon} /> };
+      case "browser": {
+        let host = "";
+        try {
+          host = t.url ? new URL(t.url).host : "";
+        } catch {
+          host = t.url;
+        }
+        return { key, title: host || "New tab", icon: <Globe className={icon} /> };
+      }
       case "new":
         return { key, title: "New conversation", icon: <MessageSquarePlus className={icon} /> };
       case "init":
         return { key, title: `Set up orch · ${nameOf(t.root)}`, icon: <Sparkles className={icon} /> };
       case "setup":
-        return { key, title: "Folders", icon: <FolderCog className={icon} /> };
+        return { key, title: "Settings", icon: <SettingsIcon className={icon} /> };
     }
   };
 
   const noProjects = projects !== null && workspaces.length === 0;
   let main;
-  if (noProjects || !current || current.kind === "setup") {
+  if (current?.kind === "setup" && !noProjects) {
+    main = (
+      <SettingsPage
+        section={section}
+        onSection={setSection}
+        notice={notice}
+        prefs={prefs}
+        onSaved={() => void reloadPrefs()}
+        onChanged={() => void refresh()}
+        workspaces={workspaces}
+      />
+    );
+  } else if (noProjects || !current || current.kind === "setup") {
     main = (
       <Landing
         setup={noProjects || current?.kind === "setup"}
@@ -192,7 +231,8 @@ export default function App() {
       <NewThread
         workspaces={workspaces}
         root={current.root}
-        onRoot={(root) => open({ kind: "new", root })}
+        agent={current.agent || prefs.defaultAgent || undefined}
+        onRoot={(root) => open({ kind: "new", root, agent: current.agent })}
         onStart={(agent, text) => start(current.root, agent, text)}
       />
     );
@@ -207,11 +247,18 @@ export default function App() {
     ) : (
       <div className="p-6 text-sm text-muted-fg">This conversation has ended.</div>
     );
+  } else if (current.kind === "terminal") {
+    main = null; // drawn below, mounted while its tab is open
+  } else if (current.kind === "browser") {
+    const tab = current;
+    main = <BrowserView url={tab.url} onNavigate={(url) => open({ ...tab, url })} />;
   } else if (current.kind === "file") {
     const root = current.root;
     main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} />;
   } else if (current.kind === "task") {
-    main = taskProject && task ? <TaskView project={taskProject} task={task} /> : <div className="p-6 text-sm text-muted-fg">This task is gone.</div>;
+    main = taskProject && task ? (
+      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: taskProject.project_id, task: id })} onChanged={() => void refresh()} />
+    ) : <div className="p-6 text-sm text-muted-fg">This task is gone.</div>;
   } else if (current.kind === "tasks") {
     const w = workspaces.find((x) => x.root === current.root) ?? null;
     main = (
@@ -219,12 +266,9 @@ export default function App() {
         workspace={w}
         selected=""
         onSelect={(id) => w?.project && open({ kind: "task", project: w.project.project_id, task: id })}
-        onInit={(root) => open({ kind: "init", root })}
+        onInit={setInitRoot}
       />
     );
-  } else if (current.kind === "init") {
-    const w = workspaces.find((x) => x.root === current.root);
-    main = w ? <InitOrch workspace={w} onDone={() => void refresh()} onCancel={() => close(state.active)} /> : null;
   } else {
     main = <TaskList projects={list} running onSelect={(s) => s && open({ kind: "task", project: s.project, task: s.task })} />;
   }
@@ -252,7 +296,7 @@ export default function App() {
               // On a folder's tasks, picking another folder shows its tasks.
               if (current?.kind === "tasks") open({ kind: "tasks", root });
             }}
-            onInitOrch={(root) => open({ kind: "init", root })}
+            onInitOrch={setInitRoot}
             onNewConversation={newConversation}
             onToggle={() => setLeftOpen(false)}
             onAdd={() => void add()}
@@ -266,7 +310,7 @@ export default function App() {
                 <PanelLeft className="size-4" strokeWidth={1.75} />
               </IconButton>
             )}
-            <TabBar items={state.tabs.map(item)} active={state.active} onActivate={(key) => setState((s) => ({ ...s, active: key }))} onClose={close} />
+            <TabBar items={state.tabs.map(item)} active={state.active} onActivate={(key) => setState((s) => ({ ...s, active: key }))} onClose={close} after={<NewTabMenu root={activeRoot} onPick={newTab} />} />
             {conversation && (
               <IconButton label="End conversation (stops the agent)" onClick={() => void endConversation(conversation.id)}>
                 <X className="size-4" strokeWidth={1.75} />
@@ -278,14 +322,25 @@ export default function App() {
               </IconButton>
             )}
           </div>
-          <div className="min-h-0 flex-1">{main}</div>
+          <div className="relative min-h-0 flex-1">
+            {main}
+            {state.tabs.map((t) =>
+              t.kind === "terminal" ? (
+                <div key={tabKey(t)} className={`absolute inset-0 ${state.active === tabKey(t) ? "" : "invisible"}`}>
+                  <TerminalView root={t.root} active={state.active === tabKey(t)} fontSize={prefs.fontSize || 12} />
+                </div>
+              ) : null,
+            )}
+          </div>
         </main>
         {rightOpen && (
           <RightSidebar
+            key={treeVersion}
             width={right.width}
             onResize={right.onPointerDown}
             task={task}
-            projectId={taskProject?.project_id ?? ""}
+            project={taskProject}
+            onOpenTask={(id) => taskProject && open({ kind: "task", project: taskProject.project_id, task: id })}
             onChanged={() => void refresh()}
             root={activeRoot}
             rootName={nameOf(activeRoot)}
@@ -296,6 +351,17 @@ export default function App() {
         )}
       </div>
       <StatusBar projects={list} />
+      {initRoot && workspaces.some((w) => w.root === initRoot) && (
+        <InitOrchDialog
+          workspace={workspaces.find((w) => w.root === initRoot)!}
+          onClose={() => setInitRoot("")}
+          onDone={() => {
+            void refresh();
+            setPickedRoot(initRoot);
+            setTreeVersion((v) => v + 1);
+          }}
+        />
+      )}
     </div>
   );
 }

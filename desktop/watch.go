@@ -93,7 +93,7 @@ func trayLabel(rows []portfolioRow) string {
 
 // watch polls the portfolio every 15 s, for the tray label and the
 // notifications.
-func watch(h http.Handler, notifier *notifications.NotificationService, setLabel func(string)) {
+func watch(h http.Handler, notifier *notifications.NotificationService, setLabel func(string), quiet func() bool) {
 	asked := false
 	var prev []portfolioRow
 	for range time.Tick(15 * time.Second) {
@@ -103,6 +103,9 @@ func watch(h http.Handler, notifier *notifications.NotificationService, setLabel
 		}
 		setLabel(trayLabel(rows))
 		for _, n := range changes(prev, rows) {
+			if quiet() {
+				break // turned off on the Settings page
+			}
 			if !asked {
 				asked = true
 				_, _ = notifier.RequestNotificationAuthorization()

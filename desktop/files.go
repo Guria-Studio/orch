@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -73,6 +74,44 @@ func (f *Files) List(root, rel string) ([]Entry, error) {
 	return out, nil
 }
 
+// skipFind are the folders Find does not walk into: history and installs.
+var skipFind = map[string]bool{".git": true, "node_modules": true}
+
+// maxFind is how many matches Find returns.
+const maxFind = 200
+
+// Find is bound: the files below root whose name contains query, ignoring
+// case, in walk order, up to 200; .git and node_modules are skipped.
+// ponytail: walks the tree on every call; an index if large repos feel slow.
+func (f *Files) Find(root, query string) ([]Entry, error) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil, nil
+	}
+	r, err := f.open(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+	var out []Entry
+	err = fs.WalkDir(r.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == "." {
+			return nil // an unreadable folder is passed over, not fatal
+		}
+		if d.IsDir() && skipFind[d.Name()] {
+			return fs.SkipDir
+		}
+		if !d.IsDir() && strings.Contains(strings.ToLower(d.Name()), q) {
+			out = append(out, Entry{Name: d.Name(), Path: p, Dir: d.IsDir()})
+			if len(out) >= maxFind {
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 // Read is bound: rel in root, its first megabyte; a file with a NUL byte in
 // its first 8 KiB is binary and sent without its text.
 func (f *Files) Read(root, rel string) (FileContent, error) {
@@ -110,13 +149,15 @@ func (f *Files) Read(root, rel string) (FileContent, error) {
 var imageTypes = map[string]string{
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
 	".webp": "image/webp", ".ico": "image/x-icon", ".svg": "image/svg+xml", ".bmp": "image/bmp",
+	".pdf": "application/pdf", // for the webview's own PDF viewer
 }
 
 // maxImage is the largest image the window is sent.
 const maxImage = 20 << 20
 
 // Image is bound: rel in root as a data URL for an <img> (where an SVG's
-// scripts never run). Only the image types above, up to 20 MB.
+// scripts never run), or for a PDF the window's viewer. Only the types above,
+// up to 20 MB.
 func (f *Files) Image(root, rel string) (string, error) {
 	mime, ok := imageTypes[strings.ToLower(path.Ext(rel))]
 	if !ok {

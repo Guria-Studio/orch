@@ -6,7 +6,7 @@ export type TabItem = { key: string; title: string; icon: ReactNode; busy?: bool
 // The middle's tabs, after Orca's: icon, title, a close button on hover (or
 // always on the active one); middle-click closes too. The strip between them
 // still drags the window.
-export function TabBar({ items, active, onActivate, onClose }: { items: TabItem[]; active: string; onActivate: (key: string) => void; onClose: (key: string) => void }) {
+export function TabBar({ items, active, onActivate, onClose, after }: { items: TabItem[]; active: string; onActivate: (key: string) => void; onClose: (key: string) => void; after?: ReactNode }) {
   return (
     <div className="flex h-full min-w-0 flex-1 items-end gap-px overflow-x-auto">
       {items.map((t) => {
@@ -43,6 +43,7 @@ export function TabBar({ items, active, onActivate, onClose }: { items: TabItem[
           </div>
         );
       })}
+      {after}
     </div>
   );
 }

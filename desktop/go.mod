@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/Guria-Studio/orch v0.0.0
+	github.com/creack/pty v1.1.24
 	github.com/wailsapp/wails/v3 v3.1.0
 )
 

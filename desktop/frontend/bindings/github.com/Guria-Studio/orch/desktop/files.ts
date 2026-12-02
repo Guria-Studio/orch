@@ -16,8 +16,18 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * Find is bound: the files below root whose name contains query, ignoring
+ * case, in walk order, up to 200; .git and node_modules are skipped.
+ * ponytail: walks the tree on every call; an index if large repos feel slow.
+ */
+export function Find(root: string, query: string): $CancellablePromise<$models.Entry[] | null> {
+    return $Call.ByID(2782586046, root, query);
+}
+
+/**
  * Image is bound: rel in root as a data URL for an <img> (where an SVG's
- * scripts never run). Only the image types above, up to 20 MB.
+ * scripts never run), or for a PDF the window's viewer. Only the types above,
+ * up to 20 MB.
  */
 export function Image(root: string, rel: string): $CancellablePromise<string> {
     return $Call.ByID(1472068870, root, rel);

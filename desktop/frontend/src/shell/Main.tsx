@@ -1,11 +1,25 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Folder, FolderCog, FolderPlus, MessageSquarePlus, X } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { ago, type ProjectTasks, type Task } from "../api";
+import { ago, type ProjectTasks } from "../api";
 import { IconButton, Kbd, StatusDot } from "./bits";
-import { Markdown } from "./Code";
 import type { Selection } from "./Sidebar";
 import logo from "../assets/orch.svg";
+
+// The window's keyboard shortcuts: the landing shows the first ones,
+// Settings all of them.
+export const SHORTCUTS: [string, string[]][] = [
+  ["New conversation", ["⌘", "N"]],
+  ["Add folder", ["⌘", "O"]],
+  ["Close tab", ["⌘", "W"]],
+  ["Previous / next tab", ["⇧", "⌘", "[ ]"]],
+  ["Previous / next conversation", ["⇧", "⌘", "↑ ↓"]],
+  ["Toggle sidebar", ["⌘", "B"]],
+  ["Toggle right panel", ["⌥", "⌘", "B"]],
+  ["Search folders and chats", ["⌘", "K"]],
+  ["Settings", ["⌘", ","]],
+  ["Send a note to the agent", ["⌘", "↵"]],
+];
 
 const button =
   "inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-muted/70 px-4 py-2 text-sm font-medium hover:bg-hover disabled:opacity-40 disabled:hover:bg-muted/70";
@@ -37,18 +51,11 @@ export function Landing({ setup, notice, onSetup, onAdd, onNew, onChanged }: { s
               </button>
             </div>
             <dl className="mt-6 w-full max-w-xs space-y-2">
-              {[
-                ["New conversation", ["⌘", "N"]],
-                ["Add folder", ["⌘", "O"]],
-                ["Close tab", ["⌘", "W"]],
-                ["Previous / next tab", ["⇧", "⌘", "[ ]"]],
-                ["Previous / next conversation", ["⇧", "⌘", "↑ ↓"]],
-                ["Toggle sidebar", ["⌘", "B"]],
-              ].map(([label, keys]) => (
-                <div key={label as string} className="grid grid-cols-[1fr_auto] items-center gap-3">
+              {SHORTCUTS.slice(0, 6).map(([label, keys]) => (
+                <div key={label} className="grid grid-cols-[1fr_auto] items-center gap-3">
                   <dt className="text-sm text-muted-fg">{label}</dt>
                   <dd className="flex gap-1">
-                    {(keys as string[]).map((k) => (
+                    {keys.map((k) => (
                       <Kbd key={k}>{k}</Kbd>
                     ))}
                   </dd>
@@ -73,7 +80,7 @@ export async function addFolder(): Promise<string> {
 
 // The folders orch watches: added with the system picker (or typed, for a
 // glob such as ~/code/*), removed one by one.
-function ProjectsSetup({ notice, onChanged }: { notice: string; onChanged: () => void }) {
+export function ProjectsSetup({ notice, onChanged }: { notice: string; onChanged: () => void }) {
   const [paths, setPaths] = useState<string[]>([]);
   const [glob, setGlob] = useState("");
   const [message, setMessage] = useState("");
@@ -171,46 +178,6 @@ export function TaskList({ projects, running, onSelect }: { projects: ProjectTas
           ))}
         </ul>
       )}
-    </div>
-  );
-}
-
-// A task as the dashboard shows it: where it sits, its state, and its brief
-// rendered as markdown (the agent's own context lives in the right panel).
-export function TaskView({ project, task }: { project: ProjectTasks; task: Task }) {
-  const chip = "rounded border border-line-strong px-1.5 py-0.5";
-  return (
-    <div className="h-full overflow-y-auto select-text">
-      <div className="mx-auto max-w-3xl px-8 py-6">
-        <div className="mb-1 flex items-center gap-2 text-xs text-muted-fg">
-          <span>{project.project_name || project.project_id}</span>
-          <span>›</span>
-          <span className="font-mono">{task.id}</span>
-          <span>· phase {task.phase}</span>
-        </div>
-        <h1 className="flex items-start gap-2 text-2xl font-semibold tracking-tight">
-          <span className="mt-2.5">
-            <StatusDot status={task.status} />
-          </span>
-          {task.title}
-        </h1>
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-2xs text-muted-fg">
-          <span className={chip}>{task.status}</span>
-          {task.model && <span className={`${chip} font-mono`}>{task.model}</span>}
-          {task.estimate_hours ? <span className={chip}>{task.estimate_hours}h</span> : null}
-          {task.on_critical_path && <span className={`${chip} border-accent/50 text-accent-soft`}>critical path</span>}
-          {task.stalled && <span className={`${chip} border-yellow-500/40 text-yellow-400`}>stalled</span>}
-          <span className="ml-auto">updated {ago(task.last_updated) || "—"}</span>
-        </div>
-        <div className="mt-6 border-t border-line pt-5">
-          {task.description ? <Markdown text={task.description} /> : <p className="text-sm text-muted-fg">No description.</p>}
-        </div>
-        {task.spec_ref && (
-          <p className="mt-6 text-2xs text-muted-fg">
-            Spec: <span className="font-mono">{task.spec_ref}</span>
-          </p>
-        )}
-      </div>
     </div>
   );
 }
