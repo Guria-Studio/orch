@@ -510,7 +510,7 @@ export default function App() {
   } else if (current.kind === "taskdiff") {
     const d = current;
     const p = projectOf(d.project);
-    main = p ? <TaskDiffTab key={tabKey(d)} root={p.root} task={d.task} /> : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
+    main = p ? <TaskDiffTab key={tabKey(d)} root={p.root} task={d.task} onOpenFile={(worktree, path) => open({ kind: "file", root: worktree, path })} /> : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
   } else if (current.kind === "tasks") {
     const w = workspaces.find((x) => x.root === current.root) ?? null;
     main = (

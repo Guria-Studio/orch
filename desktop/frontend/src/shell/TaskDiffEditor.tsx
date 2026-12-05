@@ -1,6 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TaskDiffSides } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { languageFor } from "../editor";
+import { codedText } from "../coded";
+import { useLanguage } from "../i18n";
+import { type CodedNotice, diffNotice } from "../taskDiffView";
 import { monaco, THEME } from "./monacoSetup";
 
 // The two sides of one task file in Monaco's diff editor, read-only. A chunk of
@@ -13,7 +16,10 @@ const MAX_COMPUTATION_MS = 5000; // a diff that takes longer falls back to a pla
 const uriOf = (side: "base" | "head", path: string) => monaco.Uri.from({ scheme: SCHEME, path: `/${side}/${path}` });
 
 export default function TaskDiffEditor({ path, sides }: { path: string; sides: TaskDiffSides }) {
+  useLanguage();
   const host = useRef<HTMLDivElement>(null);
+  // Set when Monaco reports it gave up on the diff (maxComputationTime).
+  const [notice, setNotice] = useState<CodedNotice | null>(null);
 
   useEffect(() => {
     if (!host.current) return;
@@ -22,8 +28,12 @@ export default function TaskDiffEditor({ path, sides }: { path: string; sides: T
     const headUri = uriOf("head", path);
     monaco.editor.getModel(baseUri)?.dispose();
     monaco.editor.getModel(headUri)?.dispose();
-    const original = monaco.editor.createModel(sides.Base.text, lang, baseUri);
-    const modified = monaco.editor.createModel(sides.Head.text, lang, headUri);
+    // A side that does not exist (an added or deleted file) is an empty text.
+    const baseText = sides.Base.missing ? "" : sides.Base.text;
+    const headText = sides.Head.missing ? "" : sides.Head.text;
+    const original = monaco.editor.createModel(baseText, lang, baseUri);
+    const modified = monaco.editor.createModel(headText, lang, headUri);
+    setNotice(null);
     const ed = monaco.editor.createDiffEditor(host.current, {
       theme: THEME,
       readOnly: true,
@@ -41,8 +51,15 @@ export default function TaskDiffEditor({ path, sides }: { path: string; sides: T
       scrollBeyondLastLine: false,
       fixedOverflowWidgets: true,
     });
+    // Monaco computes the diff after the models are attached and fires
+    // onDidUpdateDiff once it has a result; that result's quitEarly is its own
+    // early-exit status. The widget has getDiffComputationResult at runtime
+    // (diffEditorWidget.js) but not in its typings.
+    const widget = ed as unknown as { getDiffComputationResult?: () => { quitEarly: boolean } | null };
+    const sub = ed.onDidUpdateDiff(() => setNotice(diffNotice(widget.getDiffComputationResult?.(), MAX_COMPUTATION_MS)));
     ed.setModel({ original, modified });
     return () => {
+      sub.dispose();
       ed.setModel(null);
       ed.dispose();
       original.dispose();
@@ -50,5 +67,14 @@ export default function TaskDiffEditor({ path, sides }: { path: string; sides: T
     };
   }, [path, sides]);
 
-  return <div ref={host} className="h-full min-h-0 w-full" />;
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col">
+      {notice && (
+        <p role="status" className="shrink-0 border-b border-line px-3 py-1.5 text-2xs text-amber-300">
+          {codedText(notice.code, notice.params, notice.text)}
+        </p>
+      )}
+      <div ref={host} className="min-h-0 w-full flex-1" />
+    </div>
+  );
 }
