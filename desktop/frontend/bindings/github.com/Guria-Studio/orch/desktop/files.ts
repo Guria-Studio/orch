@@ -169,6 +169,14 @@ export function Trash(root: string, rel: string): $CancellablePromise<void> {
 }
 
 /**
+ * Worktrees is bound: the task worktrees of projectRoot, an orch project the
+ * person added, read from disk (no git process).
+ */
+export function Worktrees(projectRoot: string): $CancellablePromise<$models.WorktreeList> {
+    return $Call.ByID(1121085757, projectRoot);
+}
+
+/**
  * Write is bound: saves text as rel in root, unless the file changed on disk
  * since the version expected ("" expects no file: a new one). A conflict is
  * not an error: nothing is written and the result carries the disk's version,

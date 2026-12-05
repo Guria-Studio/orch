@@ -242,7 +242,7 @@ func (b *Browser) StopServer(root string, port int) error {
 
 // listening is Listening with each listener's process id beside it.
 func (b *Browser) listening(root string) ([]Listener, []int, error) {
-	r, err := b.files().open(root)
+	r, err := b.files().openAdded(root)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -457,7 +457,7 @@ func (b *Browser) FileURL(root, rel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	r, err := b.files().open(root)
+	r, err := b.files().openAdded(root)
 	if err != nil {
 		return "", err
 	}
@@ -513,7 +513,7 @@ func (b *Browser) fileHandler() http.Handler {
 			http.NotFound(w, req)
 			return
 		}
-		r, err := b.files().open(root)
+		r, err := b.files().openAdded(root)
 		if err != nil {
 			http.NotFound(w, req)
 			return
