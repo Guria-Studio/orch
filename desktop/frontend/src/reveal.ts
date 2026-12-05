@@ -39,3 +39,17 @@ export function onReveal(key: string, fn: (r: Reveal) => void): () => void {
     if (subs.size === 0 && listeners.get(key) === subs) listeners.delete(key);
   };
 }
+
+/** Where a reveal lands in a file of `lineCount` lines: lines and columns count from 1; a line past the end goes to the last line, a column past the line's end to its end (no error). */
+export function clampReveal(pos: Reveal, lineCount: number, lineLength: (line: number) => number): Reveal {
+  const line = Math.min(Math.max(1, Math.floor(pos.line)), Math.max(1, lineCount));
+  const end = lineLength(line) + 1;
+  const column = Math.min(Math.max(1, Math.floor(pos.column ?? 1)), end);
+  const length = pos.length === undefined ? undefined : Math.min(Math.max(0, pos.length), end - column);
+  return { line, column, length };
+}
+
+/** The scrollTop that centres `line` (from 1) in a viewport `viewport` px tall; `top` is the padding above the first line (Monaco's padding.top). */
+export function previewScrollTop(line: number, lineHeight = 20, viewport: number, top = 0): number {
+  return Math.max(0, top + (line - 1) * lineHeight + lineHeight / 2 - viewport / 2);
+}

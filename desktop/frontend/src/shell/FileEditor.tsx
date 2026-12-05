@@ -4,6 +4,7 @@ import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { FileContent } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, openingText, writeOutcome } from "../editor";
 import { tabKey } from "../tabs";
+import { clampReveal, onReveal, takeReveal, type Reveal } from "../reveal";
 import { useT } from "../i18n";
 import { errorText as codedErrorText } from "../coded";
 import { isGone, reportGone } from "../worktrees";
@@ -121,7 +122,18 @@ export default function FileEditor({ root, path, file, toolbar, onDisk }: { root
     const sub = m.onDidChangeContent(check);
     setDirty(!!draft);
     ed.focus();
+    // A search result: select the match and centre its line. The same tab
+    // moves to a second result while mounted; the text and draft stay as they are.
+    const reveal = (r: Reveal) => {
+      const c = clampReveal(r, m.getLineCount(), (l) => m.getLineLength(l));
+      ed.setSelection({ startLineNumber: c.line, startColumn: c.column!, endLineNumber: c.line, endColumn: c.column! + (c.length ?? 0) });
+      ed.revealLineInCenter(c.line);
+    };
+    const pending = takeReveal(key);
+    if (pending) reveal(pending);
+    const offReveal = onReveal(key, reveal);
     return () => {
+      offReveal();
       // The draft, if any, is already current; a discarded one stays gone.
       sub.dispose();
       ed.dispose();

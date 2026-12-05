@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Clipboard, Events } from "@wailsio/runtime";
 import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, Search, X } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
@@ -7,6 +7,7 @@ import { isImage, isMarkdown, isPDF, langFor } from "../highlight";
 import { draftOf, editable, inTaskWorktree, openingText } from "../editor";
 import { onceLoader } from "../chunkLoad";
 import { tabKey } from "../tabs";
+import { clampReveal, onReveal, peekReveal, previewScrollTop, requestReveal } from "../reveal";
 import { Code, Markdown } from "./Code";
 import { ContextMenu } from "./ContextMenu";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -615,7 +616,27 @@ export function prefetchEditor() {
 // from the same text Monaco will, the unsaved draft if there is one.
 function EditorPreview({ root, path, text, toolbar, failed, onRetry }: { root: string; path: string; text: string; toolbar?: ReactNode; failed?: string; onRetry?: () => void }) {
   const t = useT();
-  const dirty = !!draftOf(tabKey({ kind: "file", root, path }));
+  const key = tabKey({ kind: "file", root, path });
+  const dirty = !!draftOf(key);
+  const scroller = useRef<HTMLDivElement>(null);
+  // A pending reveal (a search result): scroll to its line and mark it, with
+  // Monaco's metrics. It is only peeked: Monaco takes it when its chunk arrives.
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    const r = peekReveal(key);
+    if (!box || !r) return;
+    const lines = text.split("\n");
+    const line = clampReveal(r, lines.length, (l) => lines[l - 1].length).line;
+    box.scrollTop = previewScrollTop(line, 20, box.clientHeight, 8);
+    const el = box.querySelectorAll<HTMLElement>(".line")[line - 1];
+    if (!el) return;
+    el.setAttribute("data-revealed", "");
+    el.style.backgroundColor = "rgba(250, 204, 21, 0.15)";
+    return () => {
+      el.removeAttribute("data-revealed");
+      el.style.backgroundColor = "";
+    };
+  }, [key, text]);
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-3 text-2xs text-muted-fg">
@@ -639,7 +660,7 @@ function EditorPreview({ root, path, text, toolbar, failed, onRetry }: { root: s
         </div>
       )}
       {/* pt-2: Monaco's padding.top. The trailing newline stays: Monaco shows that empty last line too. */}
-      <div className="min-h-0 flex-1 overflow-auto bg-bg pt-2 select-text">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto bg-bg pt-2 select-text">
         <Code code={text} lang={null} numbered />
       </div>
     </div>
@@ -654,17 +675,29 @@ function TextView({ root, path, onOpenFile }: { root: string; path: string; onOp
   const [error, setError] = useState("");
   const [source, setSource] = useState(false);
   const t = useT();
+  const key = tabKey({ kind: "file", root, path });
+  const md = isMarkdown(path);
+  // A reveal pending when the file opens means the source (it has the line), not the reader.
   useEffect(() => {
     setFile(null);
     setError("");
-    setSource(false);
+    setSource(peekReveal(key) !== undefined);
     Files.Read(root, path).then(setFile, (err) => setError(errorText(err, root)));
   }, [root, path]);
+  // A reveal for a markdown file open on its reader: switch to the source, which takes it.
+  useEffect(() => {
+    if (!md || source) return;
+    const off = onReveal(key, (r) => {
+      off();
+      requestReveal(key, r);
+      setSource(true);
+    });
+    return off;
+  }, [md, source, key]);
   const onDisk = useCallback((text: string, version: string) => setFile((f) => f && { ...f, text, version, size: new Blob([text]).size }), []);
   if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
   if (!file) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
   if (file.binary) return <div className="p-6 text-sm text-muted-fg">{t("files.binary", { size: fmt.number(file.size) })}</div>;
-  const md = isMarkdown(path);
   const toggle = md && (
     <div className="flex rounded-md border border-line-strong bg-card p-0.5 text-2xs">
       {([false, true] as const).map((isSource) => (
