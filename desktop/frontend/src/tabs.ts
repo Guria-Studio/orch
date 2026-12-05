@@ -8,6 +8,7 @@ export type Tab =
   | { kind: "chat"; id: string }
   | { kind: "task"; project: string; task: string }
   | { kind: "tasks"; root: string }
+  | { kind: "taskdiff"; project: string; task: string } // a task's changes against its base, side by side
   | { kind: "agents" }
   | { kind: "skills" }
   | { kind: "vault"; focus?: string[]; note?: string; query?: string } // the NSD vault's document graph (not the task graph); one per window, re-opening it updates these
@@ -30,7 +31,8 @@ export function tabKey(t: Tab): string {
     case "terminal":
       return `terminal:${t.id}`;
     case "task":
-      return `task:${t.project}:${t.task}`;
+    case "taskdiff":
+      return `${t.kind}:${t.project}:${t.task}`;
     case "tasks":
     case "init":
       return `${t.kind}:${t.root}`;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, FileText, GitMerge, GitPullRequest, LoaderCircle, Network, Search } from "lucide-react";
 import type { ProjectTasks, Task } from "../api";
+import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { StatusDot } from "./bits";
 import { statusLabel } from "../board";
 import { fmt, hasKey, t as tr, useT, type MessageKey } from "../i18n";
@@ -8,7 +9,9 @@ import { Markdown } from "./Code";
 import { TaskActivity } from "./TaskActivity";
 import { TaskEvidence } from "./TestsView";
 import { blockReason } from "../taskOverview";
+import { sourceState } from "../taskDiffView";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
+import { causeOf, codedText, errorText as bindingErrorText } from "../coded";
 import type { TaskWorktree } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { taskWorktree } from "../worktrees";
 import { useWorktrees } from "./Worktrees";
@@ -29,11 +32,27 @@ type Props = {
   onChanged: () => void;
   onOpenWorktree: (projectRoot: string, wt: TaskWorktree) => void;
   onOpenTerminal: (root: string) => void;
+  onOpenTaskDiff: (project: string, task: string) => void;
 };
 
-export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree, onOpenTerminal }: Props) {
+export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree, onOpenTerminal, onOpenTaskDiff }: Props) {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  // Whether there is anything to compare (FR-21, sourceState): a source, none
+  // yet (its reason kept as the hint), or a failed lookup, which shows its
+  // reason, never "nothing yet".
+  const [source, setSource] = useState<{ state: "some" | "none" | "error"; reason: string } | null>(null);
+  useEffect(() => {
+    setSource(null);
+    let live = true;
+    Git.TaskSource(project.root, task.id).then(
+      (s) => live && setSource({ state: sourceState(s), reason: codedText(s.errorCode, s.params, s.error ?? "") }),
+      (err) => live && setSource({ state: "error", reason: causeOf(err) ? bindingErrorText(err) : t("taskdiff.failed") }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [project.root, task.id, task.status]);
   // The project's worktrees, kept fresh; the actions show only when this task has one (FR-1).
   const wts = useWorktrees(project.root);
   const wt = taskWorktree(task.id, wts.list);
@@ -70,6 +89,21 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
                 {t("worktrees.open_terminal")}
               </button>
             </>
+          )}
+          {source?.state === "some" && (
+            <button type="button" onClick={() => onOpenTaskDiff(project.project_id, task.id)} className="h-7 rounded-md border border-line-strong bg-card px-2.5 text-xs hover:bg-hover">
+              {t("taskdiff.action")}
+            </button>
+          )}
+          {source?.state === "none" && (
+            <span title={source.reason || undefined} className="text-xs text-muted-fg">
+              {t("taskdiff.nothing")}
+            </span>
+          )}
+          {source?.state === "error" && (
+            <span role="alert" className="text-xs text-red-400">
+              {source.reason}
+            </span>
           )}
           {index >= 0 && (
             <span className="text-xs tabular-nums text-muted-fg">
