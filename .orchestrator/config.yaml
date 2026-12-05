@@ -149,6 +149,7 @@ verify:
     - cd desktop && CGO_ENABLED=0 GOOS=darwin go vet -tags purego ./...
     - cd desktop/frontend && pnpm install --frozen-lockfile --prefer-offline && pnpm typecheck && pnpm test
   reviewer: codex
+  review_model: gpt-6.2-sol
 # The evidence of what the verify proved about each task (#520): kept under
 # .orchestrator/state/<project>/evidence/<task>/, shown in `orch status
 # --json` and the dashboard, and summarised in one comment on the task's PR.
