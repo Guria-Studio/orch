@@ -147,7 +147,8 @@ verify:
     - make web
     - cd desktop && CGO_ENABLED=0 go test -tags purego ./...
     - cd desktop && CGO_ENABLED=0 GOOS=darwin go vet -tags purego ./...
-    - cd desktop/frontend && pnpm typecheck && pnpm test
+    - cd desktop/frontend && pnpm install --frozen-lockfile --prefer-offline && pnpm typecheck && pnpm test
+  reviewer: codex
 # The evidence of what the verify proved about each task (#520): kept under
 # .orchestrator/state/<project>/evidence/<task>/, shown in `orch status
 # --json` and the dashboard, and summarised in one comment on the task's PR.
@@ -162,7 +163,7 @@ evidence:
 knowledge:
   enabled: true
   max_in_prompt: 5
-  auto_capture: true
+  auto_capture: false
 # Sprint G-1 — CI workflow auto-generation + auto-merge.
 # `orch init` generates .github/workflows/orch-ci.yml from this section
 # when it's absent from the target repo (never overwrites an existing one).
