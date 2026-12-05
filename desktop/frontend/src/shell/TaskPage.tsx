@@ -9,10 +9,9 @@ import { TaskActivity } from "./TaskActivity";
 import { TaskEvidence } from "./TestsView";
 import { blockReason } from "../taskOverview";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
-import { errorText as codedErrorText } from "../coded";
-import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { TaskWorktree } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { taskWorktree } from "../worktrees";
+import { useWorktrees } from "./Worktrees";
 import { openVault } from "../vault";
 import { taskVaultLink, useVaultConfigured } from "../vaultStatus";
 import type { TaskLink } from "../vaultTask";
@@ -35,19 +34,9 @@ type Props = {
 export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree, onOpenTerminal }: Props) {
   const t = useT();
   const [copied, setCopied] = useState(false);
-  const [wtNote, setWtNote] = useState("");
-  // The task's worktree, when it has one, becomes the folder in use.
-  const openWorktree = async (terminal: boolean) => {
-    setWtNote("");
-    try {
-      const wt = taskWorktree(task.id, (await Files.Worktrees(project.root)).worktrees);
-      if (!wt) return setWtNote(t("worktrees.none"));
-      onOpenWorktree(project.root, wt);
-      if (terminal) onOpenTerminal(wt.root);
-    } catch (err) {
-      setWtNote(codedErrorText(err));
-    }
-  };
+  // The project's worktrees, kept fresh; the actions show only when this task has one (FR-1).
+  const wts = useWorktrees(project.root);
+  const wt = taskWorktree(task.id, wts.list);
   const all = project.tasks;
   const index = all.findIndex((x) => x.id === task.id);
   const prev = index > 0 ? all[index - 1] : undefined;
@@ -72,13 +61,16 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
         <span className="text-xs text-muted-fg">›</span>
         <span className="font-mono text-xs text-muted-fg select-text">{task.id}</span>
         <div className="ml-auto flex items-center gap-1.5">
-          {wtNote && <span className="text-xs text-muted-fg">{wtNote}</span>}
-          <button type="button" onClick={() => void openWorktree(false)}>
-            {t("worktrees.open")}
-          </button>
-          <button type="button" onClick={() => void openWorktree(true)}>
-            {t("worktrees.open_terminal")}
-          </button>
+          {wt && (
+            <>
+              <button type="button" onClick={() => onOpenWorktree(project.root, wt)} className="h-7 rounded-md border border-line-strong bg-card px-2.5 text-xs hover:bg-hover">
+                {t("worktrees.open")}
+              </button>
+              <button type="button" onClick={() => onOpenTerminal(wt.root)} className="h-7 rounded-md border border-line-strong bg-card px-2.5 text-xs hover:bg-hover">
+                {t("worktrees.open_terminal")}
+              </button>
+            </>
+          )}
           {index >= 0 && (
             <span className="text-xs tabular-nums text-muted-fg">
               {t("tasks.page.position", { index: index + 1, total: all.length })}

@@ -5,9 +5,15 @@ import type { FileContent } from "../../bindings/github.com/Guria-Studio/orch/de
 import { docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, openingText, writeOutcome } from "../editor";
 import { tabKey } from "../tabs";
 import { useT } from "../i18n";
+import { errorText as codedErrorText } from "../coded";
+import { isGone, reportGone } from "../worktrees";
 import { monaco, THEME } from "./monacoSetup";
 
-const errorText = (err: unknown) => String((err as Error)?.message ?? err);
+// A binding error as the person reads it, in their language; a worktree that is gone is also reported, so its list refreshes (FR-6).
+const errorText = (err: unknown, root: string) => {
+  if (isGone(err)) reportGone(root);
+  return codedErrorText(err);
+};
 
 // A text file in Monaco: ⌘S saves through Files.Write, which refuses when the
 // file changed on disk since it was read (a banner offers Reload or
@@ -65,7 +71,7 @@ export default function FileEditor({ root, path, file, toolbar, onDisk }: { root
         onDiskRef.current(text, ev.version);
       }
     } catch (err) {
-      dispatch({ type: "failed", message: errorText(err) });
+      dispatch({ type: "failed", message: errorText(err, root) });
     }
   };
   const saveRef = useRef(save);
@@ -86,7 +92,7 @@ export default function FileEditor({ root, path, file, toolbar, onDisk }: { root
       check();
       onDiskRef.current(c.text, c.version);
     } catch (err) {
-      dispatch({ type: "failed", message: errorText(err) });
+      dispatch({ type: "failed", message: errorText(err, root) });
     }
   };
 
