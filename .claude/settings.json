@@ -43,7 +43,22 @@
       "Bash(gh repo *)",
       "mcp__orch",
       "Bash(scripts/task-finish.sh:*)",
-      "Bash(scripts/task-block.sh:*)"
+      "Bash(scripts/task-block.sh:*)",
+      "Bash(go *)",
+      "Bash(make *)",
+      "Bash(cd *)",
+      "Bash(wc *)",
+      "Bash(head *)",
+      "Bash(tail *)",
+      "Bash(sort *)",
+      "Bash(git fetch*)",
+      "Bash(git merge*)",
+      "Bash(git checkout*)",
+      "Bash(git rebase*)",
+      "Bash(git restore*)",
+      "Bash(git rm*)",
+      "Bash(wails3 *)",
+      "Bash(golangci-lint *)"
     ],
     "deny": [
       "Bash(rm -rf /*)",
