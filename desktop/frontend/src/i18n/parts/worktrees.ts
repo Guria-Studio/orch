@@ -1,0 +1,31 @@
+import type { Shape } from "./shape";
+
+// Task worktrees in the shell: the buttons and the reasons Files gives when a
+// worktree cannot be opened (desktop/worktrees.go; the code.<code> convention
+// of src/coded.ts).
+export const en = {
+  "worktrees.open": "Open worktree",
+  "worktrees.open_terminal": "Open terminal",
+  "worktrees.none": "This task has no worktree yet.",
+  "code.files.not_added": "{root} is not one of the folders added to orch.",
+  "code.files.not_a_worktree": "{root} is not a task worktree of an orch project.",
+  "code.files.worktree_gone": "The worktree {root} no longer exists.",
+};
+
+export const es = {
+  "worktrees.open": "Abrir worktree",
+  "worktrees.open_terminal": "Abrir terminal",
+  "worktrees.none": "Esta tarea todavía no tiene worktree.",
+  "code.files.not_added": "{root} no es una de las carpetas agregadas a orch.",
+  "code.files.not_a_worktree": "{root} no es un worktree de tarea de un proyecto de orch.",
+  "code.files.worktree_gone": "El worktree {root} ya no existe.",
+} satisfies Shape<typeof en>;
+
+export const pt = {
+  "worktrees.open": "Abrir worktree",
+  "worktrees.open_terminal": "Abrir terminal",
+  "worktrees.none": "Esta tarefa ainda não tem worktree.",
+  "code.files.not_added": "{root} não é uma das pastas adicionadas ao orch.",
+  "code.files.not_a_worktree": "{root} não é um worktree de tarefa de um projeto do orch.",
+  "code.files.worktree_gone": "O worktree {root} não existe mais.",
+} satisfies Shape<typeof en>;
