@@ -12,3 +12,14 @@ claude/haiku:
     cli_model: haiku
     tier: cheap
     is_premium: false
+
+# ---- auto-added by `orch router add-missing` (review tiers) ----
+claude/opus:
+  backend: claude
+  cli_model: opus
+  tier: premium
+
+claude/sonnet:
+  backend: claude
+  cli_model: sonnet
+  tier: standard
