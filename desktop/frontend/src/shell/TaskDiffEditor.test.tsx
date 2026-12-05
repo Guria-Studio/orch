@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Monaco never loads in jsdom. The stand-in draws what Monaco's diff editor
@@ -10,6 +10,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => {
   const log: string[] = [];
   const options: Record<string, unknown>[] = [];
+  // Like Monaco, the diff is computed after the models are attached: there is
+  // no result until then, and onDidUpdateDiff fires once one is ready. The
+  // test emits it with emitDiff.
+  const state: { result: { quitEarly: boolean } | null; listeners: (() => void)[] } = { result: null, listeners: [] };
   type Uri = { scheme: string; path: string };
   type Model = { text: string; uri: Uri; dispose: () => void };
   const model = (text: string, uri: Uri): Model => ({ text, uri, dispose: () => log.push(`model.dispose ${uri.scheme}:${uri.path}`) });
@@ -38,11 +42,16 @@ const fake = vi.hoisted(() => {
           view.append(box("before", m.original.text, o.originalEditable !== true), box("after", m.modified.text, o.readOnly === true));
           host.append(view);
         },
+        getDiffComputationResult: () => state.result,
+        onDidUpdateDiff: (cb: () => void) => {
+          state.listeners.push(cb);
+          return { dispose: () => state.listeners.splice(state.listeners.indexOf(cb), 1) };
+        },
         dispose: () => log.push("editor.dispose"),
       }),
     },
   };
-  return { log, options, monaco };
+  return { log, options, state, monaco };
 });
 vi.mock("./monacoSetup", () => ({ monaco: fake.monaco, THEME: "t" }));
 
@@ -55,6 +64,8 @@ afterEach(() => {
   cleanup();
   fake.log.length = 0;
   fake.options.length = 0;
+  fake.state.result = null;
+  fake.state.listeners.length = 0;
 });
 
 const box = (label: string) => screen.getByLabelText(label) as HTMLTextAreaElement;
@@ -97,5 +108,44 @@ describe("TaskDiffEditor", () => {
     unmount();
 
     expect(fake.log).toEqual(["setModel null", "editor.dispose", "model.dispose orch-diff:/base/a/b.txt", "model.dispose orch-diff:/head/a/b.txt"]);
+  });
+
+  // Monaco reports the result after the models are attached, through
+  // onDidUpdateDiff; the notice follows the result it then reads.
+  const emitDiff = (quitEarly: boolean) =>
+    act(() => {
+      fake.state.result = { quitEarly };
+      for (const cb of [...fake.state.listeners]) cb();
+    });
+  const timeout = "The diff took longer than 5 s and was not computed";
+
+  it("says the diff was not computed once Monaco reports it quit early, after the models are attached", () => {
+    render(<TaskDiffEditor path="a.txt" sides={sides("old", "new")} />);
+    expect(fake.log).toEqual(["setModel orch-diff:/base/a.txt orch-diff:/head/a.txt"]);
+    expect(screen.queryByText(timeout)).toBeNull();
+
+    emitDiff(true);
+
+    expect(screen.getByRole("status").textContent).toBe(timeout);
+  });
+
+  it("says nothing when Monaco finishes the diff, and drops the notice once a later diff completes", () => {
+    render(<TaskDiffEditor path="a.txt" sides={sides("old", "new")} />);
+    emitDiff(false);
+    expect(screen.queryByText(timeout)).toBeNull();
+
+    emitDiff(true);
+    expect(screen.getByText(timeout)).toBeTruthy();
+    emitDiff(false);
+    expect(screen.queryByText(timeout)).toBeNull();
+  });
+
+  it("stops listening to the diff editor on unmount", () => {
+    const { unmount } = render(<TaskDiffEditor path="a.txt" sides={sides("old", "new")} />);
+    expect(fake.state.listeners).toHaveLength(1);
+
+    unmount();
+
+    expect(fake.state.listeners).toHaveLength(0);
   });
 });
