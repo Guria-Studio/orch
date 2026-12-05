@@ -113,7 +113,7 @@ export function RightSidebar({
             <Empty>{t("shell.panel.no_folder")}</Empty>
           )
         ) : tab === "search" ? (
-          <SearchPanel root={root} focusSignal={focusSearch} onOpenFile={onOpenFile} />
+          <SearchPanel root={root} scopeLabel={rootName} focusSignal={focusSearch} onOpenFile={onOpenFile} />
         ) : tab === "scm" ? (
           <SourceControl root={root} status={git.status} error={git.error} refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
         ) : tab === "config" ? (
