@@ -12,6 +12,7 @@ import * as usage from "./parts/usage";
 import * as delivery from "./parts/delivery";
 import * as tests from "./parts/tests";
 import * as home from "./parts/home";
+import * as worktrees from "./parts/worktrees";
 
 // English, the source dictionary. Each surface keeps its messages in
 // parts/<surface>.ts, English beside its translations; this file is the
@@ -31,4 +32,5 @@ export const en = {
   ...delivery.en,
   ...tests.en,
   ...home.en,
+  ...worktrees.en,
 };
