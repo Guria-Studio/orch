@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -1456,34 +1457,45 @@ func TestGitCtxStreamsStdout(t *testing.T) {
 func TestGitCtxCancelKillsProcess(t *testing.T) {
 	isolateGit(t)
 	bin := t.TempDir()
-	pidFile := filepath.Join(t.TempDir(), "pid")
-	script := "#!/bin/sh\necho $$ > \"$ORCH_TEST_PIDFILE\"\nexec sleep 30\n"
+	// The stub prints its pid on stdout, then becomes a long sleep (same pid).
+	script := "#!/bin/sh\necho $$\nexec sleep 30\n"
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil { // #nosec G306 -- an executable test stub
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("ORCH_TEST_PIDFILE", pidFile)
 
 	g := newGit(newProjects(Settings{}))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
+	started := make(chan int, 1)
+	var line []byte
+	onOut := func(p []byte) {
+		line = append(line, p...)
+		if i := bytes.IndexByte(line, '\n'); i >= 0 {
+			n, _ := strconv.Atoi(strings.TrimSpace(string(line[:i])))
+			line = nil
+			select {
+			case started <- n:
+			default:
+			}
+		}
+	}
 	dir := t.TempDir()
 	go func() {
-		_, err := g.gitCtx(ctx, dir, true, time.Minute, 1<<20, nil, nil, "ls-files", "-z")
+		_, err := g.gitCtx(ctx, dir, true, time.Minute, 1<<20, nil, onOut, "ls-files", "-z")
 		done <- err
 	}()
 	var pid int
-	for deadline := time.Now().Add(5 * time.Second); pid == 0 && time.Now().Before(deadline); {
-		if b, err := os.ReadFile(pidFile); err == nil {
-			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
-		}
-		if pid == 0 {
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-	if pid == 0 {
+	select {
+	case pid = <-started:
+	case err := <-done:
+		t.Fatalf("the stub git exited before printing its pid: %v", err)
+	case <-time.After(10 * time.Second):
 		t.Fatal("the stub git never started")
+	}
+	if pid <= 0 {
+		t.Fatalf("the stub git printed no pid: %d", pid)
 	}
 	start := time.Now()
 	cancel()
