@@ -14,6 +14,7 @@ export const en = {
   "code.git.config_invalid": "the project's config is not valid",
   "code.git.config_too_large": "the project's config {file} is over {limit} bytes",
   "code.git.config_timeout": "reading the project's config took too long",
+  "code.git.list_failed": "git could not list the task's changed files ({step})",
 };
 
 export const es = {
@@ -26,6 +27,7 @@ export const es = {
   "code.git.config_invalid": "la configuración del proyecto no es válida",
   "code.git.config_too_large": "la configuración del proyecto {file} supera los {limit} bytes",
   "code.git.config_timeout": "leer la configuración del proyecto tardó demasiado",
+  "code.git.list_failed": "git no pudo listar los archivos cambiados de la tarea ({step})",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -38,4 +40,5 @@ export const pt = {
   "code.git.config_invalid": "a configuração do projeto não é válida",
   "code.git.config_too_large": "a configuração do projeto {file} passa de {limit} bytes",
   "code.git.config_timeout": "ler a configuração do projeto demorou demais",
+  "code.git.list_failed": "o git não conseguiu listar os arquivos alterados da tarefa ({step})",
 } satisfies Shape<typeof en>;

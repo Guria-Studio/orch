@@ -329,9 +329,11 @@ var gitWrites = map[string]bool{"add": true, "restore": true, "rm": true, "reset
 // gitReadFlags is the flag allow-list of each hardened read (C3 of
 // docs/arch/001-ide-navigation-and-task-review.md). A flag not listed is
 // refused; merge-base takes none. grep's patterns come from stdin with the
-// single token "-f-", so a query like "-p" is data, never a flag.
+// single token "-f-", so a query like "-p" is data, never a flag. ls-files
+// takes one --exclude, the fixed pattern that keeps node_modules out of the
+// task diff's untracked files (never a pattern from elsewhere, never a file).
 var gitReadFlags = map[string]map[string]bool{
-	"ls-files": {"--cached": true, "--others": true, "--exclude-standard": true, "-z": true},
+	"ls-files": {"--cached": true, "--others": true, "--exclude-standard": true, "-z": true, "--exclude=node_modules/": true},
 	"grep": {
 		"--fixed-strings": true, "--ignore-case": true, "--untracked": true, "-I": true, "--null": true,
 		"--line-number": true, "--full-name": true, "--no-column": true, "--no-color": true, "-f-": true,
