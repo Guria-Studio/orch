@@ -5,6 +5,21 @@ import { closeTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./ta
 const empty: Tabs = { tabs: [], active: "" };
 const keys = (s: Tabs) => s.tabs.map(tabKey);
 
+describe("taskdiff tabs", () => {
+  it("keys a task's diff by project and task", () => {
+    expect(tabKey({ kind: "taskdiff", project: "p", task: "F1.T1" })).toBe("taskdiff:p:F1.T1");
+  });
+
+  it("opening the same task's diff twice keeps one tab, two tasks give two", () => {
+    let s = openTab(empty, { kind: "taskdiff", project: "p", task: "A" });
+    s = openTab(s, { kind: "taskdiff", project: "p", task: "A" });
+    expect(keys(s)).toEqual(["taskdiff:p:A"]);
+    s = openTab(s, { kind: "taskdiff", project: "p", task: "B" });
+    expect(keys(s)).toEqual(["taskdiff:p:A", "taskdiff:p:B"]);
+    expect(s.active).toBe("taskdiff:p:B");
+  });
+});
+
 describe("tabs", () => {
   it("opens beside the active tab, and brings an open one forward instead of a twin", () => {
     let s = openTab(empty, { kind: "file", root: "/r", path: "a.go" });
