@@ -340,12 +340,13 @@ func TestTaskDiffFileChecksShas(t *testing.T) {
 		}
 	}
 
-	// A full sha for mergeBase passes, with an empty head (live) or a full one,
-	// sha-1 or sha-256.
+	// A full sha for mergeBase passes the check, with an empty head (live) or a
+	// full one, sha-1 or sha-256. No such object is in the repo, so git show
+	// runs and fails: git.show_failed, not a bad ref.
 	for _, head := range []string{"", goodSha, strings.ToUpper(goodSha), goodSha + "0123456789abcdef01234567"} {
-		sides, err := g.TaskDiffFile(proj, "T1", e, goodSha, head)
-		if err != nil || !sides.Base.Missing || !sides.Head.Missing {
-			t.Errorf("head %q: %+v, %v; want the stub's two missing sides", head, sides, err)
+		_, err := g.TaskDiffFile(proj, "T1", e, goodSha, head)
+		if code, _ := codeOf(err); code != "git.show_failed" {
+			t.Errorf("head %q: %v (code %q); want git.show_failed from git show", head, err, code)
 		}
 	}
 }
