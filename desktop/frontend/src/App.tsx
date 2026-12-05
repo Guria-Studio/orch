@@ -39,6 +39,9 @@ import { brandFor } from "./agentBrand";
 import { OPEN_AGENT_SETTINGS_EVENT, rememberOptions, splitSpec } from "./agentPicker";
 import { normalizeState } from "./sessionOptions";
 import { openedWith, worktreeLabel, type Opened } from "./worktrees";
+import { globalShortcut } from "./shortcuts";
+import { markAllStale } from "./quickOpen";
+import { QuickOpen } from "./shell/QuickOpen";
 import type { TaskWorktree } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
 
 const icon = "size-3.5";
@@ -63,6 +66,7 @@ export default function App() {
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [query, setQuery] = useState("");
+  const [quickOpen, setQuickOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const list = projects ?? [];
@@ -273,6 +277,26 @@ export default function App() {
     () => workspaces.flatMap((w) => folderChats(Object.values(conversations), w.root, "").map((c) => c.id)),
     [workspaces, conversations],
   );
+
+  // ⌘P and ⇧⌘F in the capture phase (D4): Monaco binds neither, and capture
+  // keeps a Monaco chord or a later binding from eating them. ⇧⌘F is
+  // recognised and does nothing yet (F3.1.T2 wires it).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const which = globalShortcut(e);
+      if (!which) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (which === "quickOpen") setQuickOpen(true);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  // A window focus may follow edits made elsewhere: every kept index is stale.
+  useEffect(() => {
+    window.addEventListener("focus", markAllStale);
+    return () => window.removeEventListener("focus", markAllStale);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -606,6 +630,7 @@ export default function App() {
           }}
         />
       )}
+      {quickOpen && <QuickOpen root={activeRoot} onOpen={open} onClose={() => setQuickOpen(false)} />}
     </div>
   );
 }
