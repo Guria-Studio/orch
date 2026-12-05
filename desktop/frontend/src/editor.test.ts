@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { docReducer, dirtyKeys, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, subscribeDrafts, writeOutcome, type Doc, type LanguageInfo } from "./editor";
+import { docReducer, dirtyKeys, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, openingText, subscribeDrafts, writeOutcome, type Doc, type LanguageInfo } from "./editor";
 
 // A slice of what monaco.languages.getLanguages() returns.
 const langs: LanguageInfo[] = [
@@ -86,6 +86,22 @@ describe("docReducer", () => {
   it("reloading clears a conflict with the disk's version", () => {
     const c = docReducer(loaded, writeOutcome({ conflict: true, version: "v9" }));
     expect(docReducer(c, { type: "loaded", version: "v9" })).toEqual({ version: "v9", save: { kind: "idle" } });
+  });
+});
+
+describe("openingText", () => {
+  it("is the unsaved draft when there is one, even an emptied one", () => {
+    try {
+      keepDraft("file:/r:o.ts", { text: "edited", base: "v1" });
+      expect(openingText("file:/r:o.ts", "on disk")).toBe("edited");
+      keepDraft("file:/r:o.ts", { text: "", base: "v1" });
+      expect(openingText("file:/r:o.ts", "on disk")).toBe("");
+    } finally {
+      dropDraft("file:/r:o.ts"); // the drafts are one module-wide map
+    }
+  });
+  it("is the file's text otherwise", () => {
+    expect(openingText("file:/r:none.ts", "on disk")).toBe("on disk");
   });
 });
 

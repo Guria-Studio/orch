@@ -1,13 +1,15 @@
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Clipboard, Events } from "@wailsio/runtime";
-import { ChevronRight, File, Folder, FolderOpen, LoaderCircle, Search, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, Search, X } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Entry, FileContent } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { isImage, isMarkdown, isPDF, langFor } from "../highlight";
-import { draftOf, editable } from "../editor";
+import { draftOf, editable, inTaskWorktree, openingText } from "../editor";
+import { onceLoader } from "../chunkLoad";
 import { tabKey } from "../tabs";
 import { Code, Markdown } from "./Code";
 import { ContextMenu } from "./ContextMenu";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { absPath, baseOf, buildMenu, dirOf, importSummary, nameProblem, type Caps, type Target } from "./fileMenu";
 import { fmt, useT } from "../i18n";
 import { setPathDrag } from "../composer";
@@ -579,9 +581,64 @@ function ImageView({ root, path }: { root: string; path: string }) {
   );
 }
 
-// The editor pulls in Monaco (a few MB), so it loads the first time a file is
-// edited, not with the window.
-const FileEditor = lazy(() => import("./FileEditor"));
+// The editor pulls in Monaco (a few MB), so it is a chunk of its own, not part
+// of the window's: fetched in the background once the window is idle
+// (prefetchEditor, from App), else the first time a file is edited. The
+// prefetch and lazy() share one load.
+const loadEditor = onceLoader(() => import("./FileEditor"));
+// A rejected lazy() stays rejected, so a failed one swaps itself for a new
+// one: the next render (Retry, or another file opened) loads again.
+const editorLazy = () =>
+  lazy(() =>
+    loadEditor().catch((err: unknown) => {
+      FileEditor = editorLazy();
+      throw err;
+    }),
+  );
+let FileEditor = editorLazy();
+
+// A failed prefetch is left for the first open to show: loadEditor forgets
+// it, so that open loads again.
+export function prefetchEditor() {
+  loadEditor().catch(() => {});
+}
+
+// The file's text, read-only, while the editor loads or after it failed to:
+// laid out as FileEditor is (its header bar, 12px/20px mono, numbered lines,
+// the editor's background), so Monaco replaces it without a jump. It starts
+// from the same text Monaco will, the unsaved draft if there is one.
+function EditorPreview({ root, path, text, toolbar, failed, onRetry }: { root: string; path: string; text: string; toolbar?: ReactNode; failed?: string; onRetry?: () => void }) {
+  const t = useT();
+  const dirty = !!draftOf(tabKey({ kind: "file", root, path }));
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-3 text-2xs text-muted-fg">
+        <span className="min-w-0 truncate" title={path}>{path}</span>
+        {dirty && <span className="size-1.5 shrink-0 rounded-full bg-fg/80" aria-label={t("files.editor.unsaved")} title={t("files.editor.unsaved")} />}
+        {failed ? (
+          <span>{t("files.editor.read_only")}</span>
+        ) : (
+          <span className="flex items-center gap-1" role="status"><LoaderCircle className="size-3 animate-spin" />{t("files.editor.loading")}</span>
+        )}
+        {inTaskWorktree(root, path) && <span className="flex items-center gap-1 text-yellow-500/90" title={t("files.editor.worktree")}><AlertTriangle className="size-3" />{t("files.editor.worktree_short")}</span>}
+        <div className="ml-auto">{toolbar}</div>
+      </div>
+      {failed && (
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs text-red-300">
+          <AlertTriangle className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 select-text">{t("files.editor.load_failed", { error: failed })}</span>
+          <button type="button" onClick={onRetry} className="shrink-0 rounded-md border border-line-strong px-2 py-0.5 text-fg hover:bg-white/10">
+            {t("common.retry")}
+          </button>
+        </div>
+      )}
+      {/* pt-2: Monaco's padding.top. The trailing newline stays: Monaco shows that empty last line too. */}
+      <div className="min-h-0 flex-1 overflow-auto bg-bg pt-2 select-text">
+        <Code code={text} lang={null} numbered />
+      </div>
+    </div>
+  );
+}
 
 // A text file: in the editor when it was sent whole; markdown opens on its
 // reader with a toggle to the editor; a binary or truncated file is a
@@ -617,10 +674,14 @@ function TextView({ root, path, onOpenFile }: { root: string; path: string; onOp
     </div>
   );
   if (editable(file) && (!md || source)) {
+    // The text shows at once; Monaco takes its place once its chunk is in.
+    const preview = { root, path, text: openingText(tabKey({ kind: "file", root, path }), file.text), toolbar: toggle || undefined };
     return (
-      <Suspense fallback={<div className="flex items-center gap-2 p-6 text-xs text-muted-fg"><LoaderCircle className="size-4 animate-spin" />{t("files.editor.loading")}</div>}>
-        <FileEditor root={root} path={path} file={file} toolbar={toggle || undefined} onDisk={onDisk} />
-      </Suspense>
+      <ErrorBoundary fallback={(err, reset) => <EditorPreview {...preview} failed={errorText(err)} onRetry={reset} />}>
+        <Suspense fallback={<EditorPreview {...preview} />}>
+          <FileEditor root={root} path={path} file={file} toolbar={toggle || undefined} onDisk={onDisk} />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
   // The reader shows the unsaved text when there is some.
