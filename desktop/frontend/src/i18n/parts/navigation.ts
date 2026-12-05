@@ -19,7 +19,8 @@ export const en = {
   "nav.search.truncated.results": "Too many results; only the first are shown.",
   "nav.search.truncated.time": "The search took too long; the results are partial.",
   "nav.search.truncated.output": "The output was too large; the results are partial.",
-  "code.search.bad_query": "That search is not valid: it must be one line, not empty, and not too long.",
+  "code.search.bad_query": "The search text must be 1 to 1000 bytes on a single line.",
+  "code.search.failed": "The search failed: {detail}",
 };
 
 export const es = {
@@ -40,7 +41,8 @@ export const es = {
   "nav.search.truncated.results": "Demasiados resultados; solo se muestran los primeros.",
   "nav.search.truncated.time": "La búsqueda tardó demasiado; los resultados son parciales.",
   "nav.search.truncated.output": "La salida fue demasiado grande; los resultados son parciales.",
-  "code.search.bad_query": "Esa búsqueda no es válida: debe ser de una línea, no vacía y no demasiado larga.",
+  "code.search.bad_query": "El texto de búsqueda debe tener de 1 a 1000 bytes en una sola línea.",
+  "code.search.failed": "La búsqueda falló: {detail}",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -61,5 +63,6 @@ export const pt = {
   "nav.search.truncated.results": "Resultados demais; só os primeiros são mostrados.",
   "nav.search.truncated.time": "A busca demorou demais; os resultados são parciais.",
   "nav.search.truncated.output": "A saída ficou grande demais; os resultados são parciais.",
-  "code.search.bad_query": "Essa busca não é válida: deve ter uma linha, não ser vazia nem longa demais.",
+  "code.search.bad_query": "O texto da busca deve ter de 1 a 1000 bytes em uma única linha.",
+  "code.search.failed": "A busca falhou: {detail}",
 } satisfies Shape<typeof en>;
