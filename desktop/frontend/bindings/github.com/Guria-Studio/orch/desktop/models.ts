@@ -546,6 +546,26 @@ export interface Opened {
 }
 
 /**
+ * PathList is every file of a folder, for quick open.
+ */
+export interface PathList {
+    /**
+     * slash, relative to root, files only
+     */
+    "paths": string[] | null;
+
+    /**
+     * stopped at maxPaths or pathsTimeout
+     */
+    "truncated": boolean;
+
+    /**
+     * "git" | "walk"
+     */
+    "source": string;
+}
+
+/**
  * Prefs are the window's own preferences, set on its Settings page and kept
  * in desktop.json beside the folders.
  */
@@ -668,6 +688,60 @@ export interface SavedConversation {
      * and never reads it; the window leaves image data out of it.
      */
     "items": json$0.RawMessage;
+}
+
+/**
+ * SearchEvent is what the window receives, event "search".
+ */
+export interface SearchEvent {
+    "id": string;
+
+    /**
+     * this batch only
+     */
+    "files": SearchFile[] | null;
+    "done": boolean;
+
+    /**
+     * "" | "results" | "time" | "output"
+     */
+    "truncated": string;
+    "error"?: string;
+    "errorCode"?: string;
+    "params"?: { [_ in string]?: string } | null;
+}
+
+/**
+ * SearchFile is a file with its matches.
+ */
+export interface SearchFile {
+    "path": string;
+    "matches": SearchMatch[] | null;
+}
+
+/**
+ * SearchMatch is one matching line of a file.
+ */
+export interface SearchMatch {
+    /**
+     * 1-based
+     */
+    "line": number;
+
+    /**
+     * 1-based, UTF-16 units, first match
+     */
+    "column": number;
+
+    /**
+     * snippet, <= maxSnippet chars
+     */
+    "text": string;
+
+    /**
+     * [start, end) in Text, UTF-16 units
+     */
+    "ranges": [number, number][] | null;
 }
 
 /**
