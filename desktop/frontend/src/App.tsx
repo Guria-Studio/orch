@@ -10,7 +10,8 @@ import { closeTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./ta
 import { useResize } from "./useResize";
 import { useT } from "./i18n";
 import { IconButton, StatusDot } from "./shell/bits";
-import { ConfirmDiscard, FileView } from "./shell/Files";
+import { ConfirmDiscard, FileView, prefetchEditor } from "./shell/Files";
+import { whenIdle } from "./chunkLoad";
 import { dirtyKeys, dropDraft, subscribeDrafts } from "./editor";
 import { InitOrchDialog } from "./shell/InitOrch";
 import { addFolder, Landing, TaskList } from "./shell/Main";
@@ -145,6 +146,10 @@ export default function App() {
     if (!agent) throw new Error(t("shell.no_agent", { name: nameOf(activeRoot) }));
     await start(activeRoot, agent, prompt);
   };
+
+  // Monaco (the file editor's chunk) loads once startup has settled, so the
+  // first file opened usually finds it there.
+  useEffect(() => whenIdle(prefetchEditor), []);
 
   // The conversations kept from earlier launches show at once, each under its
   // folder, with no agent started: the next message to one wakes it.

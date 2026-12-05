@@ -103,6 +103,11 @@ export function dropDraft(key: string) {
 }
 
 export const draftOf = (key: string): Draft | undefined => drafts.get(key);
+
+// The text a file tab opens with: its unsaved draft when it has one (even an
+// emptied one), else what was read from disk. The editor and the read-only
+// view shown while it loads both start from it.
+export const openingText = (key: string, fileText: string): string => draftOf(key)?.text ?? fileText;
 export const dirtyKeys = (): ReadonlySet<string> => snapshot;
 
 export function subscribeDrafts(fn: () => void): () => void {

@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, LoaderCircle } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { FileContent } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
-import { docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, writeOutcome } from "../editor";
+import { docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, openingText, writeOutcome } from "../editor";
 import { tabKey } from "../tabs";
 import { useT } from "../i18n";
 import { monaco, THEME } from "./monacoSetup";
@@ -95,7 +95,7 @@ export default function FileEditor({ root, path, file, toolbar, onDisk }: { root
     const draft = draftOf(key);
     const uri = monaco.Uri.file(`${root}/${path}`); // a real path: the TS worker reads .tsx as TSX
     monaco.editor.getModel(uri)?.dispose();
-    const m = monaco.editor.createModel(draft ? draft.text : file.text, languageFor(path, monaco.languages.getLanguages()), uri);
+    const m = monaco.editor.createModel(openingText(key, file.text), languageFor(path, monaco.languages.getLanguages()), uri);
     model.current = m;
     savedAlt.current = draft ? -1 : m.getAlternativeVersionId();
     const ed = monaco.editor.create(host.current, {
