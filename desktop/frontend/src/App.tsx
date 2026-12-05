@@ -67,6 +67,7 @@ export default function App() {
   const [rightOpen, setRightOpen] = useState(true);
   const [query, setQuery] = useState("");
   const [quickOpen, setQuickOpen] = useState(false);
+  const [focusSearch, setFocusSearch] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const list = projects ?? [];
@@ -280,7 +281,7 @@ export default function App() {
 
   // ⌘P and ⇧⌘F in the capture phase (D4): Monaco binds neither, and capture
   // keeps a Monaco chord or a later binding from eating them. ⇧⌘F is
-  // recognised and does nothing yet (F3.1.T2 wires it).
+  // bumps focusSearch: the right panel shows the Search tab and focuses it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const which = globalShortcut(e);
@@ -288,6 +289,10 @@ export default function App() {
       e.preventDefault();
       e.stopPropagation();
       if (which === "quickOpen") setQuickOpen(true);
+      else {
+        setRightOpen(true);
+        setFocusSearch((n) => n + 1);
+      }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -604,6 +609,7 @@ export default function App() {
             onOpenFile={(path) => open({ kind: "file", root: activeRoot, path })}
             onOpenBrowser={(path) => void openInBrowser(activeRoot, path)}
             onOpenDiff={(path, staged) => open({ kind: "diff", root: activeRoot, path, staged })}
+            focusSearch={focusSearch}
             onToggle={() => setRightOpen(false)}
           />
         )}
