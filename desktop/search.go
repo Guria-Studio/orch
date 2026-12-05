@@ -28,6 +28,9 @@ type Search struct {
 
 	mu      sync.Mutex
 	running *runningSearch // one at a time
+	// wg counts search goroutines still alive; tests wait on it instead of
+	// sleeping.
+	wg sync.WaitGroup
 }
 
 // runningSearch is the search in flight: its page-made id and how to stop it.
@@ -152,7 +155,7 @@ func validSearchQuery(q string) bool {
 // at once; a search already running is cancelled first and emits nothing more.
 func (s *Search) Start(id, root, query string, matchCase bool) error {
 	if !validSearchID(id) || !validSearchQuery(query) {
-		return codedErr("search.bad_query", "The search text must be 1 to 1000 characters on a single line.")
+		return codedErr("search.bad_query", "The search text must be 1 to 1000 bytes on a single line.")
 	}
 	r, err := s.files.open(root)
 	if err != nil {
@@ -180,7 +183,11 @@ func (s *Search) Start(id, root, query string, matchCase bool) error {
 	s.mu.Unlock()
 
 	job := searchJob{Path: root, Root: r, Query: query, MatchCase: matchCase, Git: s.git}
-	go s.run(run, timeout, eng, job)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.run(run, timeout, eng, job)
+	}()
 	return nil
 }
 
@@ -210,12 +217,15 @@ func (s *Search) run(run *runningSearch, timeout time.Duration, eng engine, job 
 
 	var (
 		mu      sync.Mutex
+		sendMu  sync.Mutex // keeps batches in the order they were taken
 		pending []SearchFile
 		waiting int // lines in pending
 		total   int // lines taken so far
 		capped  bool
 	)
 	flush := func() {
+		sendMu.Lock()
+		defer sendMu.Unlock()
 		mu.Lock()
 		files := pending
 		pending, waiting = nil, 0
@@ -224,30 +234,41 @@ func (s *Search) run(run *runningSearch, timeout time.Duration, eng engine, job 
 			s.send(run, SearchEvent{ID: run.id, Files: files})
 		}
 	}
-	emit := func(f SearchFile) bool {
+	// add takes one chunk of lines (never more than a batch) and reports
+	// whether a batch is due and whether the line cap was reached.
+	add := func(path string, ms []SearchMatch) (full, stop, ok bool) {
 		mu.Lock()
+		defer mu.Unlock()
 		if capped || ctx.Err() != nil {
-			mu.Unlock()
-			return false
+			return false, false, false
 		}
-		if room := maxSearchLines - total; len(f.Matches) > room {
-			f.Matches = f.Matches[:room]
-		}
-		if len(f.Matches) > 0 {
-			pending = append(pending, f)
-			waiting += len(f.Matches)
-			total += len(f.Matches)
-		}
+		pending = append(pending, SearchFile{Path: path, Matches: ms})
+		waiting += len(ms)
+		total += len(ms)
 		capped = total >= maxSearchLines
-		full := waiting >= batchMatches || capped
-		stop := capped
-		mu.Unlock()
-		if full {
-			flush()
-		}
-		if stop {
-			cancel()
-			return false
+		return waiting >= batchMatches || capped, capped, true
+	}
+	emit := func(f SearchFile) bool {
+		ms := f.Matches
+		for len(ms) > 0 {
+			mu.Lock()
+			n := min(len(ms), batchMatches-waiting, maxSearchLines-total)
+			mu.Unlock()
+			if n <= 0 {
+				n = 1 // waiting is flushed below before the next chunk
+			}
+			full, stop, ok := add(f.Path, ms[:n])
+			if !ok {
+				return false
+			}
+			ms = ms[n:]
+			if full {
+				flush()
+			}
+			if stop {
+				cancel()
+				return false
+			}
 		}
 		return ctx.Err() == nil
 	}
@@ -285,9 +306,12 @@ func (s *Search) run(run *runningSearch, timeout time.Duration, eng engine, job 
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		final.Truncated = "time"
 	case err != nil:
-		final.Truncated = ""
 		final.Error = err.Error()
 		final.ErrorCode, final.Params = codeOf(err)
+		if final.ErrorCode == "" { // no sentence of its own: the page translates this one
+			final.ErrorCode = "search.failed"
+			final.Params = map[string]string{"detail": err.Error()}
+		}
 	}
 	s.send(run, final)
 }

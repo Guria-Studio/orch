@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"runtime"
 	"slices"
@@ -53,9 +54,19 @@ func TestSearchPathsRefusesAFolderNotAdded(t *testing.T) {
 
 // ---- Start / Cancel ----
 
+// evLog records the "search" events and wakes waiters on every one, so tests
+// wait on what the code signals and never on elapsed time. The 5 s timer is
+// only a guard that fails a test which would otherwise hang.
 type evLog struct {
-	mu  sync.Mutex
-	evs []SearchEvent
+	mu   sync.Mutex
+	cond *sync.Cond
+	evs  []SearchEvent
+}
+
+func newEvLog() *evLog {
+	l := &evLog{}
+	l.cond = sync.NewCond(&l.mu)
+	return l
 }
 
 func (l *evLog) add(name string, data any) {
@@ -63,14 +74,13 @@ func (l *evLog) add(name string, data any) {
 		l.mu.Lock()
 		l.evs = append(l.evs, e)
 		l.mu.Unlock()
+		l.cond.Broadcast()
 	}
 }
 
-func (l *evLog) forID(id string) []SearchEvent {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func filterID(evs []SearchEvent, id string) []SearchEvent {
 	var out []SearchEvent
-	for _, e := range l.evs {
+	for _, e := range evs {
 		if e.ID == id {
 			out = append(out, e)
 		}
@@ -78,22 +88,53 @@ func (l *evLog) forID(id string) []SearchEvent {
 	return out
 }
 
+func (l *evLog) forID(id string) []SearchEvent {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return filterID(l.evs, id)
+}
+
+// waitFor blocks until pred holds for the events of id, then returns them.
+func (l *evLog) waitFor(t *testing.T, id, what string, pred func([]SearchEvent) bool) []SearchEvent {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	expired := false
+	guard := time.AfterFunc(5*time.Second, func() {
+		l.mu.Lock()
+		expired = true
+		l.mu.Unlock()
+		l.cond.Broadcast()
+	})
+	defer guard.Stop()
+	for !pred(filterID(l.evs, id)) {
+		if expired {
+			t.Fatalf("waiting for %s of %s; got %+v", what, id, filterID(l.evs, id))
+		}
+		l.cond.Wait()
+	}
+	return filterID(l.evs, id)
+}
+
 func (l *evLog) waitDone(t *testing.T, id string) []SearchEvent {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		evs := l.forID(id)
-		if n := len(evs); n > 0 && evs[n-1].Done {
-			return evs
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("no Done event for %s; got %+v", id, l.forID(id))
-	return nil
+	return l.waitFor(t, id, "Done", func(evs []SearchEvent) bool {
+		return len(evs) > 0 && evs[len(evs)-1].Done
+	})
 }
 
 func oneFile(n int) SearchFile {
 	return SearchFile{Path: "f.txt", Matches: make([]SearchMatch, n)}
+}
+
+func lineCount(evs []SearchEvent) int {
+	n := 0
+	for _, e := range evs {
+		for _, f := range e.Files {
+			n += len(f.Matches)
+		}
+	}
+	return n
 }
 
 func nopEngine(context.Context, searchJob, func(SearchFile) bool) (string, error) { return "", nil }
@@ -102,9 +143,10 @@ func startFixture(t *testing.T, eng engine) (*Search, *evLog, string) {
 	t.Helper()
 	p, proj, _ := worktreeFixture(t)
 	s := newTestSearch(p)
-	log := &evLog{}
+	log := newEvLog()
 	s.emit = log.add
 	s.engineFor = func(bool) engine { return eng }
+	t.Cleanup(s.wg.Wait)
 	return s, log, proj
 }
 
@@ -119,12 +161,13 @@ func TestSearchStartReturnsBeforeEngineFinishes(t *testing.T) {
 		emit(oneFile(1))
 		return "", nil
 	})
-	start := time.Now()
+	// The engine is blocked on release, so Start returning at all proves it
+	// does not wait for the engine.
 	if err := s.Start("a", proj, "q", false); err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(start) > time.Second || len(log.forID("a")) != 0 {
-		t.Fatalf("Start blocked or emitted early: %v %v", time.Since(start), log.forID("a"))
+	if got := log.forID("a"); len(got) != 0 {
+		t.Fatalf("emitted before the engine finished: %+v", got)
 	}
 	close(release)
 	evs := log.waitDone(t, "a")
@@ -144,9 +187,9 @@ func TestSearchEventsCarryIDBatchAndEndWithOneDone(t *testing.T) {
 		t.Fatal(err)
 	}
 	log.waitDone(t, "run-1")
-	time.Sleep(50 * time.Millisecond)
+	s.wg.Wait() // nothing can follow Done
 	evs := log.forID("run-1")
-	dones, files := 0, 0
+	dones := 0
 	for _, e := range evs {
 		if e.ID != "run-1" {
 			t.Errorf("event id = %q", e.ID)
@@ -154,21 +197,62 @@ func TestSearchEventsCarryIDBatchAndEndWithOneDone(t *testing.T) {
 		if e.Done {
 			dones++
 		}
-		files += len(e.Files)
 	}
 	if dones != 1 || !evs[len(evs)-1].Done {
 		t.Errorf("Done events = %d (last done %v); want exactly one, last", dones, evs[len(evs)-1].Done)
 	}
-	if files != 5 {
-		t.Errorf("files delivered = %d; want 5", files)
+	if lines := lineCount(evs); lines != 500 {
+		t.Errorf("lines delivered = %d; want 500", lines)
 	}
 	if len(evs) < 3 {
 		t.Errorf("events = %d; want batches (>= 2 data + Done)", len(evs))
 	}
 }
 
+func TestSearchSplitsAnOversizedFileAtTheBatchBoundary(t *testing.T) {
+	s, log, proj := startFixture(t, func(ctx context.Context, _ searchJob, emit func(SearchFile) bool) (string, error) {
+		emit(oneFile(500)) // one file: must still leave as 200 + 200 + 100
+		return "", nil
+	})
+	if err := s.Start("a", proj, "q", false); err != nil {
+		t.Fatal(err)
+	}
+	evs := log.waitDone(t, "a")
+	var sizes []int
+	for _, e := range evs {
+		if n := lineCount([]SearchEvent{e}); n > 0 {
+			sizes = append(sizes, n)
+		}
+	}
+	if !slices.Equal(sizes, []int{200, 200, 100}) {
+		t.Errorf("batch sizes = %v; want [200 200 100]", sizes)
+	}
+}
+
+func TestSearchFlushesOnTheTimerBeforeTheEngineReturns(t *testing.T) {
+	release := make(chan struct{})
+	s, log, proj := startFixture(t, func(ctx context.Context, _ searchJob, emit func(SearchFile) bool) (string, error) {
+		emit(oneFile(3)) // far under 200: only the ticker can send it
+		<-release
+		return "", nil
+	})
+	if err := s.Start("a", proj, "q", false); err != nil {
+		t.Fatal(err)
+	}
+	evs := log.waitFor(t, "a", "a data event while the engine runs", func(evs []SearchEvent) bool {
+		return lineCount(evs) > 0
+	})
+	if evs[0].Done || lineCount(evs) != 3 {
+		t.Errorf("events = %+v; want the 3 lines, not Done", evs)
+	}
+	close(release)
+	log.waitDone(t, "a")
+}
+
 func TestSearchSecondStartCancelsFirst(t *testing.T) {
+	started := make(chan struct{})
 	seen := make(chan struct{})
+	exited := make(chan struct{})
 	var mu sync.Mutex
 	first := true
 	s, log, proj := startFixture(t, func(ctx context.Context, _ searchJob, emit func(SearchFile) bool) (string, error) {
@@ -179,7 +263,9 @@ func TestSearchSecondStartCancelsFirst(t *testing.T) {
 		if !isFirst {
 			return "", nil
 		}
+		defer close(exited)
 		emit(oneFile(1))
+		close(started)
 		<-ctx.Done()
 		close(seen)
 		emit(oneFile(1))
@@ -188,18 +274,20 @@ func TestSearchSecondStartCancelsFirst(t *testing.T) {
 	if err := s.Start("one", proj, "q", false); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(20 * time.Millisecond)
+	<-started
 	if err := s.Start("two", proj, "q", false); err != nil {
 		t.Fatal(err)
 	}
+	// No event of "one" may exist from here on: Start returned.
+	n := len(log.forID("one"))
 	select {
 	case <-seen:
 	case <-time.After(time.Second):
 		t.Fatal("first engine did not see ctx.Done within 1 s")
 	}
+	<-exited
 	log.waitDone(t, "two")
-	n := len(log.forID("one"))
-	time.Sleep(100 * time.Millisecond)
+	s.wg.Wait()
 	if got := len(log.forID("one")); got != n {
 		t.Errorf("events of the first id grew after the second Start: %d -> %d", n, got)
 	}
@@ -211,8 +299,10 @@ func TestSearchSecondStartCancelsFirst(t *testing.T) {
 }
 
 func TestSearchCancel(t *testing.T) {
+	started := make(chan struct{})
 	stopped := make(chan struct{})
 	s, log, proj := startFixture(t, func(ctx context.Context, _ searchJob, _ func(SearchFile) bool) (string, error) {
+		close(started)
 		<-ctx.Done()
 		close(stopped)
 		return "", ctx.Err()
@@ -220,12 +310,13 @@ func TestSearchCancel(t *testing.T) {
 	if err := s.Start("a", proj, "q", false); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(20 * time.Millisecond)
+	<-started
 	s.Cancel("other")
-	select {
-	case <-stopped:
-		t.Fatal("Cancel of another id stopped the search")
-	case <-time.After(100 * time.Millisecond):
+	s.mu.Lock()
+	still := s.running != nil && s.running.id == "a" && s.running.ctx.Err() == nil
+	s.mu.Unlock()
+	if !still {
+		t.Fatal("Cancel of another id touched the running search")
 	}
 	s.Cancel("a")
 	select {
@@ -233,7 +324,7 @@ func TestSearchCancel(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Cancel of the running id did not stop it")
 	}
-	time.Sleep(50 * time.Millisecond)
+	s.wg.Wait()
 	if evs := log.forID("a"); len(evs) != 0 {
 		t.Errorf("a cancelled search emitted %+v", evs)
 	}
@@ -278,14 +369,8 @@ func TestSearchStopsAtLineCap(t *testing.T) {
 	if got := evs[len(evs)-1].Truncated; got != "results" {
 		t.Errorf("Truncated = %q; want results", got)
 	}
-	lines := 0
-	for _, e := range evs {
-		for _, f := range e.Files {
-			lines += len(f.Matches)
-		}
-	}
-	if lines < maxSearchLines || lines > maxSearchLines+50 {
-		t.Errorf("lines delivered = %d; want about %d", lines, maxSearchLines)
+	if lines := lineCount(evs); lines != maxSearchLines {
+		t.Errorf("lines delivered = %d; want exactly %d", lines, maxSearchLines)
 	}
 }
 
@@ -304,27 +389,32 @@ func TestSearchTimeoutReportsTime(t *testing.T) {
 	}
 }
 
-func TestSearchPassesOutputAndCodedErrors(t *testing.T) {
-	s, log, proj := startFixture(t, func(context.Context, searchJob, func(SearchFile) bool) (string, error) {
-		return "output", nil
-	})
-	if err := s.Start("a", proj, "q", false); err != nil {
-		t.Fatal(err)
-	}
-	if got := log.waitDone(t, "a"); got[len(got)-1].Truncated != "output" {
-		t.Errorf("final = %+v; want output", got[len(got)-1])
-	}
-	s.engineFor = func(bool) engine {
-		return func(context.Context, searchJob, func(SearchFile) bool) (string, error) {
-			return "", newCoded("git.missing", "git is not installed")
+func TestSearchPassesOutputAndErrors(t *testing.T) {
+	s, log, proj := startFixture(t, nopEngine)
+	run := func(id string, eng engine) SearchEvent {
+		t.Helper()
+		s.engineFor = func(bool) engine { return eng }
+		if err := s.Start(id, proj, "q", false); err != nil {
+			t.Fatal(err)
 		}
+		got := log.waitDone(t, id)
+		return got[len(got)-1]
 	}
-	if err := s.Start("b", proj, "q", false); err != nil {
-		t.Fatal(err)
+	if f := run("a", func(context.Context, searchJob, func(SearchFile) bool) (string, error) {
+		return "output", nil
+	}); f.Truncated != "output" {
+		t.Errorf("final = %+v; want output", f)
 	}
-	got := log.waitDone(t, "b")
-	if f := got[len(got)-1]; f.ErrorCode != "git.missing" || f.Error == "" {
+	if f := run("b", func(context.Context, searchJob, func(SearchFile) bool) (string, error) {
+		return "", newCoded("git.missing", "git is not installed")
+	}); f.ErrorCode != "git.missing" || f.Error == "" {
 		t.Errorf("final = %+v; want git.missing", f)
+	}
+	f := run("c", func(context.Context, searchJob, func(SearchFile) bool) (string, error) {
+		return "output", errors.New("boom")
+	})
+	if f.Truncated != "output" || f.Error != "boom" || f.ErrorCode != "search.failed" || f.Params["detail"] != "boom" {
+		t.Errorf("final = %+v; want output kept, search.failed with detail", f)
 	}
 }
 
@@ -335,10 +425,16 @@ func TestSearchPicksEngineByGitEntry(t *testing.T) {
 	if funcName(defaultEngine(false)) != funcName(walkEngine) {
 		t.Errorf("without .git: %s; want walkEngine", funcName(defaultEngine(false)))
 	}
-	p, proj, _ := worktreeFixture(t)
+	p, withGit, _ := worktreeFixture(t)
+	plain := t.TempDir()
+	copyProject(t, plain) // an added folder with no .git
+	if err := p.Add(plain); err != nil {
+		t.Fatal(err)
+	}
 	s := newTestSearch(p)
-	log := &evLog{}
+	log := newEvLog()
 	s.emit = log.add
+	t.Cleanup(s.wg.Wait)
 	var mu sync.Mutex
 	var picked []bool
 	s.engineFor = func(hasGit bool) engine {
@@ -347,13 +443,15 @@ func TestSearchPicksEngineByGitEntry(t *testing.T) {
 		mu.Unlock()
 		return nopEngine
 	}
-	if err := s.Start("a", proj, "q", false); err != nil {
-		t.Fatal(err)
+	for _, c := range []struct{ id, root string }{{"git", withGit}, {"plain", plain}} {
+		if err := s.Start(c.id, c.root, "q", false); err != nil {
+			t.Fatal(err)
+		}
+		log.waitDone(t, c.id)
 	}
-	log.waitDone(t, "a")
 	mu.Lock()
 	defer mu.Unlock()
-	if len(picked) != 1 || !picked[0] {
-		t.Errorf("picked = %v; want [true] for a root with .git", picked)
+	if !slices.Equal(picked, []bool{true, false}) {
+		t.Errorf("picked = %v; want [true false] (with .git, without)", picked)
 	}
 }
