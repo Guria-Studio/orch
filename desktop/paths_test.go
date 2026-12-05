@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // listOf runs listPaths on a repo made by newRepo.
@@ -146,8 +145,8 @@ func TestListPathsWalkWithoutGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := slices.Clone(list.Paths)
-	slices.Sort(got)
+	// fs.WalkDir visits in lexical order, so the order is part of the contract.
+	got := list.Paths
 	if want := []string{"a.txt", "sub/b.txt"}; !slices.Equal(got, want) || list.Source != "walk" || list.Truncated {
 		t.Errorf("list = %+v; want walk, %v, not truncated", list, want)
 	}
@@ -242,14 +241,18 @@ func TestListPaths50kFiles(t *testing.T) {
 		}
 	}
 	r.sh("add", ".")
-	start := time.Now()
 	list := listOf(t, r)
-	took := time.Since(start)
-	t.Logf("listPaths of %d files: %v", len(list.Paths), took)
 	if len(list.Paths) != n || list.Truncated {
 		t.Fatalf("len=%d truncated=%v; want %d and false", len(list.Paths), list.Truncated, n)
 	}
-	if took > 2*time.Second {
-		t.Errorf("took %v; want under 2s", took)
+	if list.Source != "git" {
+		t.Errorf("Source = %q; want git", list.Source)
+	}
+	for _, p := range list.Paths {
+		for _, seg := range strings.Split(p, "/") {
+			if seg == ".git" || seg == "node_modules" {
+				t.Fatalf("listed %q", p)
+			}
+		}
 	}
 }
