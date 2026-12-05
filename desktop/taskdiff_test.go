@@ -304,8 +304,7 @@ func TestTaskDiffCodesAreTranslated(t *testing.T) {
 }
 
 func TestTaskDiffResolvesAndDelegates(t *testing.T) {
-	p, proj, wt := worktreeFixture(t)
-	g := newGit(p)
+	g, proj, wt := listFixture(t) // a project with a base branch to compare against
 
 	list := g.TaskDiff(proj, "T1")
 	if list.Source.Kind != "worktree" || list.Source.Root != wt || list.Error != "" || list.Files == nil || len(list.Files) != 0 {

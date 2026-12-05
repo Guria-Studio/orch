@@ -1311,6 +1311,7 @@ func TestCheckGitArgsReadAllowLists(t *testing.T) {
 	ok := [][]string{
 		{"ls-files", "--cached", "--others", "--exclude-standard", "-z"},
 		{"ls-files", "-z", "--", "-weird-name"},
+		{"ls-files", "--others", "--exclude-standard", "--exclude=node_modules/", "-z"},
 		{"grep", "--fixed-strings", "--ignore-case", "--untracked", "-I", "--null", "--line-number", "--full-name", "--no-column", "--no-color", "--threads=4", "-f-"},
 		{"grep", "-f-", "--", "-p"},
 		{"grep", "--fixed-strings", "-f-", "HEAD"},
@@ -1326,6 +1327,7 @@ func TestCheckGitArgsReadAllowLists(t *testing.T) {
 	}
 	bad := [][]string{
 		{"ls-files", "--stage"}, {"ls-files", "--others", "--directory"},
+		{"ls-files", "--others", "--exclude=*"}, {"ls-files", "--others", "--exclude-from=x"}, {"ls-files", "--others", "-x", "node_modules/"},
 		{"grep", "-e", "x"}, {"grep", "-n"}, {"grep", "--threads="}, {"grep", "--threads=x"}, {"grep", "-In"}, {"grep", "--perl-regexp"},
 		{"show", "--stat"}, {"show", "-s"},
 		{"merge-base", "--all", "a", "b"}, {"merge-base", "--is-ancestor", "a", "b"}, {"merge-base", "--fork-point", "a"},
