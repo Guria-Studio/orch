@@ -100,6 +100,18 @@ The app takes your shell's PATH at start (`$SHELL -i -l`), so agents
 installed with Homebrew, npm, nvm or uv are found when it is opened from the
 Finder.
 
+### Task diff
+
+A task's page offers *Changes side by side* when `Git.TaskSource` finds
+where the task's changes are; when it finds none, the page says there is
+nothing to compare yet, and when the lookup fails it says why. The action
+opens one tab per task (opening it again focuses that tab) listing the files
+the task changed, each with its status (A, M, D, R; a rename reads
+`old → new`). Click a file to compare it: its text at the merge-base and its
+text now open in Monaco's diff editor, read-only and in two columns
+however narrow the pane. A binary or too-large file shows a notice instead.
+The diff editor is a lazy chunk; if it fails to load, *Retry* loads it again.
+
 ## Package
 
 ```sh
