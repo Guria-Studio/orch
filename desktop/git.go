@@ -198,6 +198,10 @@ type gitCall struct {
 	Stdin   []byte
 	Timeout time.Duration
 	MaxOut  int // stdout bytes kept; past it the process is stopped and Capped is set
+	// OnOut, when set, receives stdout as it arrives instead of it being kept
+	// in gitOut.Stdout. MaxOut still counts every byte: OnOut never sees more
+	// than MaxOut in all. The slice is only valid during the call.
+	OnOut func([]byte)
 }
 
 type gitOut struct {
@@ -240,16 +244,31 @@ func gitEnv(environ []string) []string {
 }
 
 // capBuf keeps the first max bytes written and stops the process after that.
+// With onOut set it hands those bytes on instead of keeping them.
 type capBuf struct {
 	b      bytes.Buffer
+	n      int // bytes accepted so far
 	max    int
 	capped bool
 	stop   context.CancelFunc
+	onOut  func([]byte)
+}
+
+func (c *capBuf) keep(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	c.n += len(p)
+	if c.onOut != nil {
+		c.onOut(p)
+		return
+	}
+	c.b.Write(p)
 }
 
 func (c *capBuf) Write(p []byte) (int, error) {
-	if room := c.max - c.b.Len(); len(p) > room {
-		c.b.Write(p[:max(room, 0)])
+	if room := c.max - c.n; len(p) > room {
+		c.keep(p[:max(room, 0)])
 		if !c.capped {
 			c.capped = true
 			if c.stop != nil {
@@ -258,7 +277,8 @@ func (c *capBuf) Write(p []byte) (int, error) {
 		}
 		return len(p), nil
 	}
-	return c.b.Write(p)
+	c.keep(p)
+	return len(p), nil
 }
 
 // runGit is the real runner: the git on PATH (the app merges the login
@@ -276,7 +296,7 @@ func runGit(ctx context.Context, c gitCall) (gitOut, error) {
 	if c.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}
-	stdout := &capBuf{max: c.MaxOut, stop: cancel}
+	stdout := &capBuf{max: c.MaxOut, stop: cancel, onOut: c.OnOut}
 	stderr := &capBuf{max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.WaitDelay = 2 * time.Second
@@ -299,6 +319,45 @@ func runGit(ctx context.Context, c gitCall) (gitOut, error) {
 var gitSubcommands = map[string]bool{
 	"status": true, "diff": true, "log": true, "rev-parse": true,
 	"add": true, "restore": true, "rm": true, "reset": true, "apply": true, "commit": true,
+	"grep": true, "ls-files": true, "show": true, "merge-base": true,
+}
+
+// gitWrites are the subcommands that change the index or the working tree:
+// they never run with read set (the read hardening is not theirs).
+var gitWrites = map[string]bool{"add": true, "restore": true, "rm": true, "reset": true, "apply": true, "commit": true}
+
+// gitReadFlags is the flag allow-list of each hardened read (C3 of
+// docs/arch/001-ide-navigation-and-task-review.md). A flag not listed is
+// refused; merge-base takes none. grep's patterns come from stdin with the
+// single token "-f-", so a query like "-p" is data, never a flag.
+var gitReadFlags = map[string]map[string]bool{
+	"ls-files": {"--cached": true, "--others": true, "--exclude-standard": true, "-z": true},
+	"grep": {
+		"--fixed-strings": true, "--ignore-case": true, "--untracked": true, "-I": true, "--null": true,
+		"--line-number": true, "--full-name": true, "--no-column": true, "--no-color": true, "-f-": true,
+	},
+	"show":       {"--no-textconv": true, "--no-ext-diff": true, "--no-color": true},
+	"merge-base": {},
+}
+
+var gitThreadsFlag = regexp.MustCompile(`^--threads=[0-9]+$`)
+
+// refusedReadFlag says why a flag must never reach a hardened read, or "" when
+// it is not one of those. Defence in depth: the allow-list refuses them too.
+func refusedReadFlag(a string) string {
+	switch {
+	case a == "--output" || strings.HasPrefix(a, "--output="):
+		return "writes a file"
+	case strings.HasPrefix(a, "-O") || a == "--open-files-in-pager" || strings.HasPrefix(a, "--open-files-in-pager="):
+		return "runs a program"
+	case a == "--no-index" || a == "--no-exclude-standard":
+		return "reads outside the repository's rules"
+	case a == "--textconv" || a == "--ext-diff":
+		return "runs a program from the repository's config"
+	case strings.HasPrefix(a, "-f") && len(a) > 2 && a != "-f-" && !strings.HasPrefix(a, "--"):
+		return "reads patterns from a file"
+	}
+	return ""
 }
 
 // deniedGitFlags are refused for any subcommand: they discard work, skip hooks,
@@ -328,6 +387,19 @@ func checkGitArgs(args []string) error {
 	for _, a := range flags {
 		if deniedGitFlags[a] || (sub == "commit" && a == "-n") {
 			return fmt.Errorf("git %s %s is not allowed here", sub, a)
+		}
+	}
+	if allowed, isRead := gitReadFlags[sub]; isRead {
+		for _, a := range flags {
+			if !strings.HasPrefix(a, "-") {
+				continue // a revision, "<sha>:<path>" or pathspec, not a flag
+			}
+			if why := refusedReadFlag(a); why != "" {
+				return fmt.Errorf("git %s %s is never run here: it %s", sub, a, why)
+			}
+			if !allowed[a] && (sub != "grep" || !gitThreadsFlag.MatchString(a)) {
+				return fmt.Errorf("git %s %s is not allowed here", sub, a)
+			}
 		}
 	}
 	switch sub {
@@ -371,15 +443,29 @@ func checkGitArgs(args []string) error {
 // hostile repo should be opened in a sandbox, not here.
 // Commit and the writes run hooks as git does: the user's repo, the user's hooks.
 func (g *Git) git(root string, read bool, timeout time.Duration, maxOut int, stdin []byte, args ...string) (gitOut, error) {
+	return g.gitCtx(context.Background(), root, read, timeout, maxOut, stdin, nil, args...)
+}
+
+// gitCtx is git with a context and an optional stdout stream (gitCall.OnOut).
+// Cancelling ctx kills the process (exec.CommandContext in runGit). A write
+// subcommand never runs as a read, and the hardened reads of gitReadFlags
+// never run without the read hardening.
+func (g *Git) gitCtx(ctx context.Context, root string, read bool, timeout time.Duration, maxOut int, stdin []byte, onOut func([]byte), args ...string) (gitOut, error) {
 	if err := checkGitArgs(args); err != nil {
 		return gitOut{}, err
+	}
+	if _, hardened := gitReadFlags[args[0]]; hardened && !read {
+		return gitOut{}, fmt.Errorf("git %s only runs as a read", args[0])
+	}
+	if read && gitWrites[args[0]] {
+		return gitOut{}, fmt.Errorf("git %s is a write, not a read", args[0])
 	}
 	full := []string{"--no-pager", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "color.ui=false"}
 	if read {
 		full = append(full, "--no-optional-locks", "-c", "diff.external=")
 	}
 	full = append(full, args...)
-	return g.run(context.Background(), gitCall{Dir: root, Args: full, Stdin: stdin, Timeout: timeout, MaxOut: maxOut})
+	return g.run(ctx, gitCall{Dir: root, Args: full, Stdin: stdin, Timeout: timeout, MaxOut: maxOut, OnOut: onOut})
 }
 
 func (g *Git) gitRead(root string, args ...string) (gitOut, error) {
