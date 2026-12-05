@@ -500,6 +500,15 @@ func copyTree(r *os.Root, src, dest string, mode os.FileMode, skipped *[]string)
 // absolute path, a symlink out), once root is known to be a folder the
 // person added.
 func (f *Files) open(root string) (*os.Root, error) {
+	if slices.Contains(f.projects.folders(), root) {
+		return os.OpenRoot(root)
+	}
+	return f.projects.taskWorktree(root)
+}
+
+// openAdded is open with the strict rule: only a folder the person added,
+// never a task worktree. The browser's local-file route uses it.
+func (f *Files) openAdded(root string) (*os.Root, error) {
 	if !slices.Contains(f.projects.folders(), root) {
 		return nil, fmt.Errorf("%s is not one of the folders added to orch", root)
 	}

@@ -860,6 +860,29 @@ export interface TargetState {
 }
 
 /**
+ * TaskWorktree is one task's git worktree, as orch lays it out next to its
+ * project (internal/worktree): <project>.worktrees/<task id>.
+ */
+export interface TaskWorktree {
+    "taskId": string;
+
+    /**
+     * absolute, verified
+     */
+    "root": string;
+
+    /**
+     * from its HEAD; "" when detached/unreadable
+     */
+    "branch": string;
+
+    /**
+     * <project>/.worktrees/<id>
+     */
+    "legacy": boolean;
+}
+
+/**
  * TerminalEvent is what a shell printed (Data, base64: a read can split a
  * UTF-8 character, which JSON text would mangle) or that it ended (Exit).
  */
@@ -997,6 +1020,18 @@ export interface VaultStatus {
     "errorParams"?: { [_ in string]?: string } | null;
     "notes": number;
     "indexedAt": string;
+}
+
+/**
+ * WorktreeList is a project's task worktrees.
+ */
+export interface WorktreeList {
+    "worktrees": TaskWorktree[] | null;
+
+    /**
+     * more than maxWorktrees
+     */
+    "truncated": boolean;
 }
 
 /**
