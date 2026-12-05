@@ -6,6 +6,11 @@ state/*
 # Runtime state when running orch from a non-repo-root cwd (SQLite backend etc.)
 orchestrator/state/
 
+# This repo's own orch project (dogfooding): its config is tracked, its
+# runtime state (orch.db, onboarding.json) is not.
+.orchestrator/state/*
+!.orchestrator/state/.gitkeep
+
 # Python build / cache
 __pycache__/
 *.pyc
