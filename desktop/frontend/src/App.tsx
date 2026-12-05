@@ -17,6 +17,7 @@ import { InitOrchDialog } from "./shell/InitOrch";
 import { addFolder, Landing, TaskList } from "./shell/Main";
 import { Home } from "./shell/Home";
 import { TaskPage } from "./shell/TaskPage";
+import { TaskDiffTab } from "./shell/TaskDiffTab";
 import { TerminalView } from "./shell/Terminal";
 import { SettingsPage, usePrefs, type Section } from "./shell/Settings";
 import { OPEN_USAGE_SETTINGS_EVENT } from "./shell/Usage";
@@ -388,6 +389,8 @@ export default function App() {
         const tk = projectOf(tab.project)?.tasks.find((x) => x.id === tab.task);
         return { key, title: tk ? `${tk.id} ${tk.title}` : tab.task, icon: tk ? <StatusDot status={tk.status} /> : <ListTodo className={icon} /> };
       }
+      case "taskdiff":
+        return { key, title: t("taskdiff.tab", { task: tab.task }), icon: <GitCompare className={icon} /> };
       case "tasks":
         return { key, title: t("shell.tab.tasks", { name: nameOf(tab.root) }), icon: <ListTodo className={icon} /> };
       case "agents":
@@ -502,8 +505,12 @@ export default function App() {
     main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} />;
   } else if (current.kind === "task") {
     main = taskProject && task ? (
-      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: taskProject.project_id, task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} />
+      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: taskProject.project_id, task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} />
     ) : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
+  } else if (current.kind === "taskdiff") {
+    const d = current;
+    const p = projectOf(d.project);
+    main = p ? <TaskDiffTab key={tabKey(d)} root={p.root} task={d.task} /> : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
   } else if (current.kind === "tasks") {
     const w = workspaces.find((x) => x.root === current.root) ?? null;
     main = (
