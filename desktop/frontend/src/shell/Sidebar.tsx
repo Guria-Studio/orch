@@ -9,46 +9,8 @@ import { IconButton, ResizeHandle } from "./bits";
 import { ShareBadge } from "./Shares";
 import { Usage } from "./Usage";
 import { t as tr, useT } from "../i18n";
-import { errorText } from "../coded";
-import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import { Worktrees } from "./Worktrees";
 import type { TaskWorktree } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
-
-// A project's task worktrees, read when asked: a bare button per worktree to
-// open it as the folder in use, another for a terminal in it (F1.3 draws the
-// real list).
-function WorktreeButtons({ root, onOpenWorktree, onOpenTerminal }: { root: string; onOpenWorktree: Props["onOpenWorktree"]; onOpenTerminal: Props["onOpenTerminal"] }) {
-  const t = useT();
-  const [list, setList] = useState<TaskWorktree[] | null>(null);
-  const [note, setNote] = useState("");
-  const load = async () => {
-    setNote("");
-    try {
-      const got = (await Files.Worktrees(root)).worktrees ?? [];
-      setList(got);
-      if (got.length === 0) setNote(t("worktrees.none"));
-    } catch (err) {
-      setNote(errorText(err));
-    }
-  };
-  return (
-    <div className="pl-7 text-2xs text-muted-fg">
-      <button type="button" onClick={() => void load()}>
-        {t("worktrees.open")}
-      </button>
-      {note && <span> {note}</span>}
-      {(list ?? []).map((wt) => (
-        <div key={wt.taskId}>
-          <button type="button" onClick={() => onOpenWorktree(root, wt)}>
-            {wt.taskId}
-          </button>{" "}
-          <button type="button" onClick={() => onOpenTerminal(wt.root)}>
-            {t("worktrees.open_terminal")}
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 export type View = "home" | "tasks" | "agents" | "skills" | "vault" | "task" | "chat" | "new" | "file" | "init";
 
@@ -226,7 +188,7 @@ export function Sidebar(props: Props) {
                         {c.busy && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
                       </button>
                     ))}
-                {open && p && <WorktreeButtons root={w.root} onOpenWorktree={props.onOpenWorktree} onOpenTerminal={props.onOpenTerminal} />}
+                {open && p && <Worktrees root={w.root} onOpenWorktree={props.onOpenWorktree} onOpenTerminal={props.onOpenTerminal} />}
                 {open && canInitOrch(w) && (
                   <button
                     type="button"

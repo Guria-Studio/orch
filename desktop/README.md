@@ -82,6 +82,20 @@ cd desktop/frontend && pnpm typecheck
 14. *Settings > Language* switches the app between English, Español and Português (Brazil) at once, no restart; *System* (the default) follows the Mac's preferred languages (es… → Spanish, pt… → Portuguese, anything else → English). The choice is saved in `desktop.json` (`language`); the messages live in `frontend/src/i18n/` (English is the source, a missing translation fails `tsc`).
 15. Conversations survive a restart: each is a JSON file under `orch/conversations/` beside `desktop.json` (its transcript, title, folder, agent and ACP session id; image data is left out), written when a message is sent and when a turn ends (`chat_store.go`). They show in the sidebar at launch with no agent started; the next message starts the agent again and continues its session with ACP `session/load` when the agent advertises `loadSession`, else (or when the load fails) in a new session, and the thread says the earlier context is gone. The **×** beside the tabs deletes the conversation and its file.
 
+### Task worktrees
+
+Under each orch project in the sidebar, a foldable *Worktrees* list shows the
+task worktrees that project has (one row per task id, from `Files.Worktrees`):
+*Open* makes that worktree the folder in use (Files, Source Control, terminals
+and the scope label `<project> · <task id>`) and *Open terminal* starts a
+terminal in it. A task's page offers the same two actions when the task has a
+worktree. The list refreshes when unfolded, when the window regains focus and
+when a worktree turns out to be gone (its folder was removed; the message is
+translated and a tab with unsaved edits keeps its text and reports the failed
+save). An opened worktree lives for the session only: it is never saved to the
+folder list in `desktop.json`, and the browser's file route stays limited to
+the folders you added.
+
 The app takes your shell's PATH at start (`$SHELL -i -l`), so agents
 installed with Homebrew, npm, nvm or uv are found when it is opened from the
 Finder.

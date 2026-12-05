@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Workspace } from "./api";
-import { isTaskWorktreeRoot, openedWith, taskWorktree, worktreeLabel, type Opened } from "./worktrees";
+import { isGone, isTaskWorktreeRoot, onGone, openedWith, reportGone, taskWorktree, worktreeLabel, type Opened } from "./worktrees";
 
 const wt = (taskId: string, root: string, legacy = false) => ({ taskId, root, branch: "", legacy });
 const ws = (root: string, name: string): Workspace => ({ root, name, project: null });
@@ -38,6 +38,35 @@ describe("worktreeLabel", () => {
   });
   it("falls back to the folder's name when the root is unknown", () => {
     expect(worktreeLabel("/x/y/z", opened, workspaces)).toBe("z");
+  });
+});
+
+const coded = (code: string) => Object.assign(new Error("english"), { cause: { code, params: { root: "/a/p.worktrees/T1" } } });
+
+describe("isGone", () => {
+  it("is true for a worktree_gone cause", () => {
+    expect(isGone(coded("files.worktree_gone"))).toBe(true);
+  });
+  it("is false for not_added and for a plain Error", () => {
+    expect(isGone(coded("files.not_added"))).toBe(false);
+    expect(isGone(new Error("files.worktree_gone"))).toBe(false);
+  });
+});
+
+describe("reportGone / onGone", () => {
+  it("calls each subscriber once per report, with the root", () => {
+    const fn = vi.fn();
+    const off = onGone(fn);
+    reportGone("/a/p.worktrees/T1");
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fn).toHaveBeenCalledWith("/a/p.worktrees/T1");
+    off();
+  });
+  it("stops calling a subscriber that unsubscribed", () => {
+    const fn = vi.fn();
+    onGone(fn)();
+    reportGone("/x");
+    expect(fn).not.toHaveBeenCalled();
   });
 });
 
