@@ -50,12 +50,14 @@ presets:
   conservative:
     claude:
       window_hours: 5
-      token_budget: 800000
-      threshold_pct: 60
+      token_budget: 30000000
+      threshold_pct: 90
+      source: provider
     codex:
       window_hours: 3
-      token_budget: 400000
-      threshold_pct: 60
+      token_budget: 2000000
+      threshold_pct: 90
+      source: provider
     opencode:
       window_hours: 24
       token_budget: 2000000
@@ -72,7 +74,6 @@ presets:
       window_hours: 24
       token_budget: 2000000
       threshold_pct: 70
-
   aggressive:
     claude:
       window_hours: 5
@@ -98,7 +99,6 @@ presets:
       window_hours: 24
       token_budget: 2000000
       threshold_pct: 95
-
   shared:
     claude:
       window_hours: 5
