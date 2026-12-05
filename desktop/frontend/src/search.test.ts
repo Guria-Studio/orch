@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { initialSearch, searchReducer, type SearchEventData, type SearchState } from "./search";
+import { en } from "./i18n/parts/navigation";
+import { flatMatches, highlightSegments, initialSearch, moveSelection, searchNotice, searchReducer, selectedMatch, shouldRun, summaryVars, type SearchEventData, type SearchState } from "./search";
 
 // Fixtures shaped like the Go JSON of SearchEvent.
 const match = (line: number, text = "foo bar") => ({ line, column: 1, text, ranges: [[0, 3]] as [number, number][] });
@@ -75,5 +76,124 @@ describe("searchReducer", () => {
     let s = searchReducer(started(), { type: "event", event: batch("a", [], { error: "x", errorCode: "git.timeout" }) });
     s = searchReducer(s, { type: "event", event: batch("a", [], { done: true }) });
     expect(s.error?.code).toBe("git.timeout");
+  });
+});
+
+const withResults = (): SearchState =>
+  searchReducer(started(), {
+    type: "event",
+    event: batch(
+      "a",
+      [
+        { path: "a.ts", matches: [match(3), match(40)] },
+        { path: "b.ts", matches: [match(7)] },
+      ],
+      { done: true },
+    ),
+  });
+
+describe("grouping and totals", () => {
+  it("lines 3 and 40 of one file and 7 of another give two groups and '3 results in 2 files'", () => {
+    const s = withResults();
+    expect(s.groups).toHaveLength(2);
+    expect(s.groups[0].matches.map((m) => m.line)).toEqual([3, 40]);
+    const v = summaryVars(s);
+    expect(v).toEqual({ count: "3", files: "2" });
+    const text = en["nav.search.summary"].replace("{count}", v.count).replace("{files}", v.files);
+    expect(text).toBe("3 results in 2 files");
+  });
+});
+
+describe("highlightSegments", () => {
+  it("marks exactly the ranges and keeps the rest", () => {
+    expect(
+      highlightSegments("foo bar foo", [
+        [0, 3],
+        [8, 11],
+      ]),
+    ).toEqual([
+      { text: "foo", marked: true },
+      { text: " bar ", marked: false },
+      { text: "foo", marked: true },
+    ]);
+  });
+  it("without ranges the whole text is plain", () => {
+    expect(highlightSegments("abc", null)).toEqual([{ text: "abc", marked: false }]);
+    expect(highlightSegments("", [])).toEqual([]);
+  });
+  it("ignores empty, inverted or out-of-bounds ranges and clamps the end", () => {
+    expect(
+      highlightSegments("abcd", [
+        [2, 2],
+        [3, 1],
+        [9, 12],
+        [2, 99],
+      ]),
+    ).toEqual([
+      { text: "ab", marked: false },
+      { text: "cd", marked: true },
+    ]);
+  });
+});
+
+describe("selection", () => {
+  it("flatMatches lists every match in group order", () => {
+    expect(flatMatches(withResults()).map((m) => `${m.path}:${m.match.line}`)).toEqual(["a.ts:3", "a.ts:40", "b.ts:7"]);
+  });
+  it("moves across groups and stops at both ends", () => {
+    let s = withResults();
+    expect(selectedMatch(s)).toBeNull();
+    s = moveSelection(s, 1);
+    expect(selectedMatch(s)?.match.line).toBe(3);
+    s = moveSelection(moveSelection(s, 1), 1);
+    expect(selectedMatch(s)).toMatchObject({ path: "b.ts" });
+    expect(moveSelection(s, 1)).toBe(s);
+    s = moveSelection(moveSelection(moveSelection(s, -1), -1), -1);
+    expect(selectedMatch(s)?.match.line).toBe(3);
+  });
+  it("on an empty list nothing is selected", () => {
+    expect(selectedMatch(moveSelection(started(), 1))).toBeNull();
+  });
+  it("a new batch keeps the selection on the same row", () => {
+    let s = moveSelection(withResults(), 1);
+    s = searchReducer(s, { type: "event", event: batch("a", [{ path: "z.ts", matches: [match(1)] }]) });
+    expect(selectedMatch(s)?.match.line).toBe(3);
+  });
+});
+
+describe("shouldRun", () => {
+  it("an empty or blank query runs nothing", () => {
+    expect(shouldRun("")).toBe(false);
+    expect(shouldRun("   \t")).toBe(false);
+    expect(shouldRun(" a ")).toBe(true);
+  });
+});
+
+describe("searchNotice", () => {
+  it.each(["results", "time", "output"])("truncation by %s picks its notice", (why) => {
+    const s = searchReducer(started(), { type: "event", event: batch("a", [{ path: "a.ts", matches: [match(1)] }], { done: true, truncated: why }) });
+    expect(searchNotice(s)).toEqual({ kind: "truncated", key: `nav.search.truncated.${why}` });
+  });
+  it("zero matches with Done picks no results", () => {
+    const s = searchReducer(started(), { type: "event", event: batch("a", [], { done: true }) });
+    expect(searchNotice(s)).toEqual({ kind: "empty", key: "nav.search.empty" });
+  });
+  it("no notice while running or before any search", () => {
+    expect(searchNotice(started())).toBeNull();
+    expect(searchNotice(initialSearch)).toBeNull();
+  });
+  it("a git.missing error picks the error notice, not no results", () => {
+    const s = searchReducer(started(), { type: "event", event: batch("a", [], { done: true, error: "git missing", errorCode: "git.missing" }) });
+    expect(searchNotice(s)).toMatchObject({ kind: "error", code: "git.missing" });
+  });
+});
+
+describe("cancel", () => {
+  it("hides the indicator and no later event changes the state", () => {
+    const s = searchReducer(started(), { type: "cancel" });
+    expect(s.running).toBe(false);
+    expect(searchNotice(s)).toBeNull();
+    const after = searchReducer(s, { type: "event", event: batch("a", [{ path: "a.ts", matches: [match(1)] }], { done: true, error: "x", errorCode: "git.timeout" }) });
+    expect(after).toBe(s);
   });
 });
