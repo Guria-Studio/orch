@@ -121,6 +121,23 @@ func (p *Projects) taskWorktree(root string) (*os.Root, error) {
 	return wr, err
 }
 
+// liveWorktree is the root of taskID's worktree of projectRoot, in either
+// layout, once taskWorktree has verified it (an added orch project, the
+// layout, the task id, a real directory, the gitdir back-link). The task diff
+// asks here rather than spelling a worktree path itself.
+func (p *Projects) liveWorktree(projectRoot, taskID string) (string, error) {
+	for _, dir := range []string{worktree.Dir(projectRoot), worktree.LegacyDir(projectRoot)} {
+		root := filepath.Join(dir, taskID)
+		wr, err := p.taskWorktree(root)
+		if err != nil {
+			continue // not in this layout, or not a worktree: the next one
+		}
+		_ = wr.Close()
+		return root, nil
+	}
+	return "", errNotAWorktree(filepath.Join(worktree.Dir(projectRoot), taskID))
+}
+
 // locateWorktree runs steps 1 and 2 on root: an absolute clean path whose
 // parent is worktree.Dir or worktree.LegacyDir of an added orch project, and
 // whose base name is a task id. It reads nothing from disk.

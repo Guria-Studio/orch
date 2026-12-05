@@ -103,6 +103,31 @@ export function Status(root: string): $CancellablePromise<$models.GitStatus> {
 }
 
 /**
+ * TaskDiff is bound: the files taskID changed against the merge-base with the
+ * project's base branch.
+ */
+export function TaskDiff(projectRoot: string, taskID: string): $CancellablePromise<$models.TaskDiffList> {
+    return $Call.ByID(2557817550, projectRoot, taskID);
+}
+
+/**
+ * TaskDiffFile is bound: the two sides of one file of TaskDiff's list. It
+ * resolves the source itself, never trusting a root from the page, and takes
+ * mergeBase and head (empty for a live source) only as full hex shas.
+ */
+export function TaskDiffFile(projectRoot: string, taskID: string, e: $models.TaskDiffEntry, mergeBase: string, head: string): $CancellablePromise<$models.TaskDiffSides> {
+    return $Call.ByID(3875310824, projectRoot, taskID, e, mergeBase, head);
+}
+
+/**
+ * TaskSource is bound: where projectRoot's task taskID has its changes, the
+ * live worktree first. A reason there is none is in the value, not a Go error.
+ */
+export function TaskSource(projectRoot: string, taskID: string): $CancellablePromise<$models.TaskSource> {
+    return $Call.ByID(3546645004, projectRoot, taskID);
+}
+
+/**
  * Unstage is bound: takes paths out of the index, keeping the working tree.
  * Before the first commit there is no HEAD to restore from, so `rm --cached`.
  */

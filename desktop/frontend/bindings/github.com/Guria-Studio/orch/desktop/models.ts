@@ -231,6 +231,20 @@ export interface CopyResult {
 }
 
 /**
+ * DiffSide is one side of a file's diff.
+ */
+export interface DiffSide {
+    "text": string;
+
+    /**
+     * added (left) / deleted (right)
+     */
+    "missing": boolean;
+    "binary": boolean;
+    "tooLarge": boolean;
+}
+
+/**
  * DiscardFacts is what the confirmation dialog shows, and the token that
  * proves it was shown.
  */
@@ -741,7 +755,7 @@ export interface SearchMatch {
     /**
      * [start, end) in Text, UTF-16 units
      */
-    "ranges": [number, number][] | null;
+    "ranges": number[][] | null;
 }
 
 /**
@@ -931,6 +945,83 @@ export interface TargetState {
      */
     "state": string;
     "path": string;
+}
+
+/**
+ * TaskDiffEntry is one changed file.
+ */
+export interface TaskDiffEntry {
+    /**
+     * "A" | "M" | "D" | "R"
+     */
+    "status": string;
+    "path": string;
+    "oldPath"?: string;
+}
+
+/**
+ * TaskDiffList is a task's changed files.
+ */
+export interface TaskDiffList {
+    "source": TaskSource;
+
+    /**
+     * origin/main | main
+     */
+    "baseRef": string;
+
+    /**
+     * full sha
+     */
+    "mergeBase": string;
+
+    /**
+     * tip sha (branch) or "" (live)
+     */
+    "head": string;
+    "files": TaskDiffEntry[] | null;
+
+    /**
+     * more than maxTaskDiffFiles
+     */
+    "truncated": boolean;
+    "error"?: string;
+    "errorCode"?: string;
+    "params"?: { [_ in string]?: string } | null;
+}
+
+/**
+ * TaskDiffSides is a file's two sides: the merge-base's and the task's.
+ */
+export interface TaskDiffSides {
+    "Base": DiffSide;
+    "Head": DiffSide;
+}
+
+/**
+ * TaskSource says where a task's changes are read from. Errors are
+ * value-style, like GitStatus: Error is the English sentence, ErrorCode the
+ * code the page translates and Params the values the sentence embeds.
+ */
+export interface TaskSource {
+    /**
+     * "worktree" | "branch" | "remote" | "none"
+     */
+    "kind": string;
+
+    /**
+     * worktree root when Kind == "worktree"
+     */
+    "root": string;
+
+    /**
+     * orch/<id> | origin/orch/<id>
+     */
+    "ref": string;
+    "worktreeGone": boolean;
+    "error"?: string;
+    "errorCode"?: string;
+    "params"?: { [_ in string]?: string } | null;
 }
 
 /**

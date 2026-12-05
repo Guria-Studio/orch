@@ -21,7 +21,8 @@ export function Close(id: string): $CancellablePromise<void> {
 
 /**
  * Open is bound: starts the shell (Prefs, $SHELL, zsh) as a login shell in dir, sized
- * cols×rows, and returns its id. dir must be one of the added folders.
+ * cols×rows, and returns its id. dir must be an added folder or one of its
+ * task worktrees (allowedDir).
  */
 export function Open(dir: string, cols: number, rows: number): $CancellablePromise<string> {
     return $Call.ByID(1714386419, dir, cols, rows);

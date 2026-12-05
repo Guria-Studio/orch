@@ -34,6 +34,7 @@ export type {
     ChatEvent,
     Checkout,
     CopyResult,
+    DiffSide,
     DiscardFacts,
     Entry,
     FileContent,
@@ -70,6 +71,11 @@ export type {
     SpendTotals,
     Status,
     TargetState,
+    TaskDiffEntry,
+    TaskDiffList,
+    TaskDiffSides,
+    TaskSource,
+    TaskWorktree,
     TerminalEvent,
     UsageWindow,
     VaultFacet,
@@ -80,5 +86,6 @@ export type {
     VaultNode,
     VaultNote,
     VaultStatus,
+    WorktreeList,
     WriteResult
 } from "./models.js";

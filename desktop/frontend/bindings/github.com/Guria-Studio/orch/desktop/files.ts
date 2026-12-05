@@ -170,7 +170,8 @@ export function Trash(root: string, rel: string): $CancellablePromise<void> {
 
 /**
  * Worktrees is bound: the task worktrees of projectRoot, an orch project the
- * person added, read from disk (no git process).
+ * person added, read from disk (no git process): <P>.worktrees first, then
+ * the legacy <P>/.worktrees. Capped at maxWorktrees.
  */
 export function Worktrees(projectRoot: string): $CancellablePromise<$models.WorktreeList> {
     return $Call.ByID(1121085757, projectRoot);
