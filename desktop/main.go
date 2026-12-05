@@ -40,6 +40,7 @@ func main() {
 	browser := newBrowser(projects)
 	shares := newTunnels(browser)
 	notifier := notifications.New()
+	search := newSearch(&Files{projects: projects}, newGit(projects))
 
 	page, err := fs.Sub(dist, "frontend/dist/app")
 	if err != nil {
@@ -58,6 +59,7 @@ func main() {
 			application.NewService(newVault(projects)),
 			application.NewService(newSkills()),
 			application.NewService(newGit(projects)),
+			application.NewService(search),
 			application.NewService(notifier),
 		},
 		Assets: application.AssetOptions{Handler: withLocalFiles(assets(application.AssetFileServerFS(page), projects), browser.fileHandler())},
@@ -68,6 +70,7 @@ func main() {
 	})
 	chat.emit = func(name string, data any) { app.Event.Emit(name, data) }
 	terminals.emit = chat.emit
+	search.emit = chat.emit
 	browser.open = app.Browser.OpenURL
 	shares.emit = chat.emit
 	// Every shared port's tunnel ends with the app (Quit, ⌘Q): none outlives it.
