@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strconv"
 	"sync"
 
@@ -41,8 +40,13 @@ type TerminalEvent struct {
 
 func init() { application.RegisterEvent[TerminalEvent]("terminal") }
 
+// startPTY starts a terminal's command; tests wrap it to see which commands
+// start and in which folder.
+var startPTY = pty.StartWithSize
+
 // Open is bound: starts the shell (Prefs, $SHELL, zsh) as a login shell in dir, sized
-// cols×rows, and returns its id. dir must be one of the added folders.
+// cols×rows, and returns its id. dir must be an added folder or one of its
+// task worktrees (allowedDir).
 func (t *Terminals) Open(dir string, cols, rows int) (string, error) {
 	return t.start(dir, []string{t.shell(), "-l"}, cols, rows)
 }
@@ -52,8 +56,8 @@ func (t *Terminals) Open(dir string, cols, rows int) (string, error) {
 // binary by full path, no arguments, never through a shell. The tab ends when
 // the CLI exits.
 func (t *Terminals) OpenAgent(dir, agent string, cols, rows int) (string, error) {
-	if !slices.Contains(t.projects.folders(), dir) {
-		return "", fmt.Errorf("%s is not one of the folders added to orch", dir)
+	if err := t.allowedDir(dir); err != nil {
+		return "", err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -66,15 +70,27 @@ func (t *Terminals) OpenAgent(dir, agent string, cols, rows int) (string, error)
 	return t.start(dir, argv, cols, rows)
 }
 
-// start runs argv on a pty in dir, one of the added folders.
+// allowedDir admits dir only as Files.open does: an added folder, or a task
+// worktree that passes every check of taskWorktree. Anything else gets
+// Files.open's coded refusal (files.not_added, files.not_a_worktree,
+// files.worktree_gone). The root it opens is only proof, closed at once.
+func (t *Terminals) allowedDir(dir string) error {
+	r, err := (&Files{projects: t.projects}).open(dir)
+	if err != nil {
+		return err
+	}
+	return r.Close()
+}
+
+// start runs argv on a pty in dir, an added folder or a task worktree.
 func (t *Terminals) start(dir string, argv []string, cols, rows int) (string, error) {
-	if !slices.Contains(t.projects.folders(), dir) {
-		return "", fmt.Errorf("%s is not one of the folders added to orch", dir)
+	if err := t.allowedDir(dir); err != nil {
+		return "", err
 	}
 	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- the person's own shell, or a detected CLI by path
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
-	f, err := pty.StartWithSize(cmd, size(cols, rows))
+	f, err := startPTY(cmd, size(cols, rows))
 	if err != nil {
 		return "", fmt.Errorf("starting %s: %w", argv[0], err)
 	}
