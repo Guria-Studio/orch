@@ -36,6 +36,8 @@ export const en = {
   "scm.working": "Working…",
   "scm.lines": "lines",
   "scm.cannot_undo": "This cannot be undone.",
+  "scm.worktree_guard": "This is the worktree of {branch}: orch may also commit and push that branch. Continue?",
+  "scm.worktree_confirm": "Confirm",
 
   "scm.group.conflicts": "Merge conflicts",
   "scm.group.staged": "Staged changes",
@@ -155,6 +157,8 @@ export const es = {
   "scm.working": "Trabajando…",
   "scm.lines": "líneas",
   "scm.cannot_undo": "Esto no se puede deshacer.",
+  "scm.worktree_guard": "Este es el worktree de {branch}: orch también puede hacer commit y push de esa rama. ¿Continuar?",
+  "scm.worktree_confirm": "Confirmar",
 
   "scm.group.conflicts": "Conflictos de merge",
   "scm.group.staged": "Cambios preparados",
@@ -272,6 +276,8 @@ export const pt = {
   "scm.working": "Trabalhando…",
   "scm.lines": "linhas",
   "scm.cannot_undo": "Isso não pode ser desfeito.",
+  "scm.worktree_guard": "Este é o worktree de {branch}: o orch também pode fazer commit e push dessa branch. Continuar?",
+  "scm.worktree_confirm": "Confirmar",
 
   "scm.group.conflicts": "Conflitos de merge",
   "scm.group.staged": "Alterações preparadas",
