@@ -5,6 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { Terminals } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { t as tr } from "../i18n";
+import { errorText } from "../coded";
 
 type TerminalEvent = { id: string; data?: string; exit?: boolean };
 
@@ -59,7 +60,7 @@ export function TerminalView({ root, agent, active, fontSize }: { root: string; 
         early.filter((e) => e.id === id).forEach(show);
         early = [];
       },
-      (err) => t.write(`\x1b[31m${String((err as Error)?.message ?? err)}\x1b[0m\r\n`),
+      (err) => t.write(`\x1b[31m${errorText(err)}\x1b[0m\r\n`),
     );
     const input = t.onData((d) => id && void Terminals.Write(id, d).catch(() => {}));
     const resize = t.onResize(({ cols, rows }) => id && void Terminals.Resize(id, cols, rows).catch(() => {}));
