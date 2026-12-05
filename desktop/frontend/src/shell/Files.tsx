@@ -13,6 +13,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { absPath, baseOf, buildMenu, dirOf, importSummary, nameProblem, type Caps, type Target } from "./fileMenu";
 import { fmt, useT } from "../i18n";
 import { setPathDrag } from "../composer";
+import { errorText as codedErrorText } from "../coded";
+import { isGone, reportGone } from "../worktrees";
 
 // A row dragged onto the chat composer becomes an @-mention there (a custom
 // drag type, apart from the Finder drops this tree imports).
@@ -21,7 +23,11 @@ const dragPath = (root: string, path: string, dir: boolean) => (ev: React.DragEv
   setPathDrag(ev.dataTransfer, { root, path, dir });
 };
 
-const errorText = (err: unknown) => String((err as Error)?.message ?? err);
+// A binding error as the person reads it, in their language; a worktree that is gone is also reported, so its list refreshes (FR-6).
+const errorText = (err: unknown, root: string) => {
+  if (isGone(err)) reportGone(root);
+  return codedErrorText(err);
+};
 
 // What the right-click menu is doing to the tree: a name being typed (a new
 // file or folder in `dir`, or a row's new name) and the row the menu is on.
@@ -125,7 +131,7 @@ function useFileDrop(root: string, onDone: (dir: string) => void) {
           show(importSummary(res));
           onDone(dir);
         },
-        (err) => show({ text: errorText(err), error: true }),
+        (err) => show({ text: errorText(err, root), error: true }),
       );
     });
     return () => {
@@ -211,7 +217,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser }: { root: stri
           return void (tg && setConfirm(tg));
       }
     } catch (err) {
-      flash(errorText(err), true);
+      flash(errorText(err, root), true);
     }
   };
 
@@ -230,7 +236,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser }: { root: stri
       }
       return "";
     } catch (err) {
-      return errorText(err);
+      return errorText(err, root);
     }
   };
   const trash = async () => {
@@ -242,7 +248,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser }: { root: stri
       flash(t("files.trashed", { name: baseOf(tg.path) }));
       onDone(dirOf(tg.path));
     } catch (err) {
-      flash(errorText(err), true);
+      flash(errorText(err, root), true);
     }
   };
   const actions: TreeActions = {
@@ -426,7 +432,7 @@ function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; 
     let cancelled = false;
     Files.List(root, rel).then(
       (e) => !cancelled && (setError(""), setEntries(e ?? [])),
-      (err) => !cancelled && setError(errorText(err)),
+      (err) => !cancelled && setError(errorText(err, root)),
     );
     return () => {
       cancelled = true;
@@ -529,7 +535,7 @@ function PDFView({ root, path }: { root: string; path: string }) {
         blobURL = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
         setURL(blobURL);
       })
-      .catch((err) => !cancelled && setError(errorText(err)));
+      .catch((err) => !cancelled && setError(errorText(err, root)));
     return () => {
       cancelled = true;
       if (blobURL) URL.revokeObjectURL(blobURL);
@@ -552,7 +558,7 @@ function ImageView({ root, path }: { root: string; path: string }) {
     setSrc("");
     setError("");
     setSize(null);
-    Files.Image(root, path).then(setSrc, (err) => setError(errorText(err)));
+    Files.Image(root, path).then(setSrc, (err) => setError(errorText(err, root)));
   }, [root, path]);
   if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
   if (!src) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
@@ -652,7 +658,7 @@ function TextView({ root, path, onOpenFile }: { root: string; path: string; onOp
     setFile(null);
     setError("");
     setSource(false);
-    Files.Read(root, path).then(setFile, (err) => setError(errorText(err)));
+    Files.Read(root, path).then(setFile, (err) => setError(errorText(err, root)));
   }, [root, path]);
   const onDisk = useCallback((text: string, version: string) => setFile((f) => f && { ...f, text, version, size: new Blob([text]).size }), []);
   if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
@@ -677,7 +683,7 @@ function TextView({ root, path, onOpenFile }: { root: string; path: string; onOp
     // The text shows at once; Monaco takes its place once its chunk is in.
     const preview = { root, path, text: openingText(tabKey({ kind: "file", root, path }), file.text), toolbar: toggle || undefined };
     return (
-      <ErrorBoundary fallback={(err, reset) => <EditorPreview {...preview} failed={errorText(err)} onRetry={reset} />}>
+      <ErrorBoundary fallback={(err, reset) => <EditorPreview {...preview} failed={errorText(err, root)} onRetry={reset} />}>
         <Suspense fallback={<EditorPreview {...preview} />}>
           <FileEditor root={root} path={path} file={file} toolbar={toggle || undefined} onDisk={onDisk} />
         </Suspense>

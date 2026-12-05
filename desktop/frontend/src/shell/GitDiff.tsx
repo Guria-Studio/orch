@@ -28,6 +28,7 @@ import {
 } from "../scm";
 import { t as say, useT } from "../i18n";
 import { IconButton } from "./bits";
+import { useWorktreeGuard } from "./WorktreeWriteGuard";
 
 const CONTEXT = 10; // lines of context asked from git (hunk calls must repeat it)
 const KEEP = 3; // unchanged lines kept beside a change when collapsed
@@ -69,6 +70,7 @@ export function GitDiffView({
   const seq = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const cursor = useRef(-1);
+  const { guard, banner } = useWorktreeGuard(root);
 
   const load = useCallback(async () => {
     const n = ++seq.current;
@@ -133,8 +135,8 @@ export function GitDiffView({
       setActing(false);
     }
   };
-  const stageFile = () => act(() => (staged ? Git.Unstage(root, [path]) : Git.Stage(root, [path])));
-  const hunkOp = (hi: number) => act(() => (staged ? Git.UnstageHunk(root, path, hi, diff!.diffHash, CONTEXT) : Git.StageHunk(root, path, hi, diff!.diffHash, CONTEXT)));
+  const stageFile = () => guard(() => void act(() => (staged ? Git.Unstage(root, [path]) : Git.Stage(root, [path]))));
+  const hunkOp = (hi: number) => guard(() => void act(() => (staged ? Git.UnstageHunk(root, path, hi, diff!.diffHash, CONTEXT) : Git.StageHunk(root, path, hi, diff!.diffHash, CONTEXT))));
   const copy = () => void navigator.clipboard?.writeText(path).catch(() => {});
 
   const go = (dir: 1 | -1) => {
@@ -247,6 +249,7 @@ export function GitDiffView({
           <RefreshCw className="size-4" strokeWidth={1.75} />
         </IconButton>
       </div>
+      {banner}
       {actionError && (
         <div role="alert" className="shrink-0 border-b border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs text-red-300">
           {actionError}

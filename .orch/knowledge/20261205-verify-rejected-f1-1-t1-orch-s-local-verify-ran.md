@@ -17,7 +17,7 @@ created: "2026-12-05"
 The local verify rejected an attempt at F1.1.T1:
 orch's local verify ran `cd desktop/frontend && pnpm typecheck && pnpm test` in your working dir and it failed (exit status 1):
 ```
-> orch-desktop@0.0.0 typecheck <worktree>/F1.1.T1/desktop/frontend
+> orch-desktop@0.0.0 typecheck <worktree>/desktop/frontend
 > tsc
 sh: tsc: command not found
 ELIFECYCLE  Command failed.

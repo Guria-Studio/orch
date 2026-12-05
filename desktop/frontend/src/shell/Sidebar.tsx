@@ -9,6 +9,8 @@ import { IconButton, ResizeHandle } from "./bits";
 import { ShareBadge } from "./Shares";
 import { Usage } from "./Usage";
 import { t as tr, useT } from "../i18n";
+import { Worktrees } from "./Worktrees";
+import type { TaskWorktree } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 
 export type View = "home" | "tasks" | "agents" | "skills" | "vault" | "task" | "chat" | "new" | "file" | "init";
 
@@ -31,6 +33,8 @@ type Props = {
   onConversation: (id: string) => void;
   onWorkspace: (root: string) => void;
   onInitOrch: (root: string) => void;
+  onOpenWorktree: (projectRoot: string, wt: TaskWorktree) => void;
+  onOpenTerminal: (root: string) => void;
   onNewConversation: (projectId: string) => void;
   onToggle: () => void;
   onAdd: () => void;
@@ -184,6 +188,7 @@ export function Sidebar(props: Props) {
                         {c.busy && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
                       </button>
                     ))}
+                {open && p && <Worktrees root={w.root} onOpenWorktree={props.onOpenWorktree} onOpenTerminal={props.onOpenTerminal} />}
                 {open && canInitOrch(w) && (
                   <button
                     type="button"

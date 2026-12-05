@@ -4,7 +4,9 @@ import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { DiscardFacts, GitChange } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { type ScmStatus, commitBlock, commitErrorText, discardSummary, gitErrorText, groupChanges, notifyGitChanged, splitPath, statusColor, statusErrorText, statusLetter, statusName, totalChanges, type Group } from "../scm";
 import { fmt, useT } from "../i18n";
+import { branchFor, confirm as confirmRoot, needsConfirm } from "../scmGuard";
 import { IconButton } from "./bits";
+import { useWorktreeGuard } from "./WorktreeWriteGuard";
 
 // Commit messages survive switching tabs and folders: one draft per folder.
 const drafts = new Map<string, string>();
@@ -39,6 +41,7 @@ export function SourceControl({
   const [discard, setDiscard] = useState<DiscardFacts | null>(null);
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const list = useRef<HTMLDivElement>(null);
+  const { guard, banner } = useWorktreeGuard(root);
 
   useEffect(() => {
     setMessage(drafts.get(root) ?? "");
@@ -93,6 +96,11 @@ export function SourceControl({
       notifyGitChanged();
     }
   };
+
+  // A held commit runs the latest message and state, not the ones at the click.
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+  const askCommit = () => guard(() => void commitRef.current());
 
   // Up / Down move between the rows' main buttons.
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -161,6 +169,8 @@ export function SourceControl({
         </IconButton>
       </div>
 
+      {banner}
+
       <div className="space-y-1.5 border-b border-line p-3">
         <textarea
           aria-label={t("scm.message_label")}
@@ -171,7 +181,7 @@ export function SourceControl({
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
-              void commit();
+              askCommit();
             }
           }}
           className="w-full resize-y rounded-md border border-line-strong bg-bg px-2 py-1.5 text-xs outline-none focus:border-accent/60"
@@ -180,7 +190,7 @@ export function SourceControl({
           type="button"
           disabled={!!reason}
           aria-describedby="scm-reason"
-          onClick={() => void commit()}
+          onClick={askCommit}
           className="w-full rounded-md bg-accent px-2 py-1.5 text-xs font-medium text-white hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {committing ? t("scm.working") : t("scm.commit")}
@@ -223,11 +233,11 @@ export function SourceControl({
             folded={folded.has(g.id)}
             busy={busy}
             onFold={() => setFolded((f) => (f.has(g.id) ? new Set([...f].filter((x) => x !== g.id)) : new Set(f).add(g.id)))}
-            onBulk={() => void run(() => (g.id === "staged" ? Git.UnstageAll(root) : Git.Stage(root, g.items.map((c) => c.path))))}
+            onBulk={() => guard(() => void run(() => (g.id === "staged" ? Git.UnstageAll(root) : Git.Stage(root, g.items.map((c) => c.path)))))}
             onOpenDiff={(c) => (g.id === "conflicted" ? onOpenFile(c.path) : onOpenDiff(c.path, g.id === "staged"))}
             onOpenFile={(c) => onOpenFile(c.path)}
-            onStage={(c) => void run(() => Git.Stage(root, [c.path]))}
-            onUnstage={(c) => void run(() => Git.Unstage(root, [c.path]))}
+            onStage={(c) => guard(() => void run(() => Git.Stage(root, [c.path])))}
+            onUnstage={(c) => guard(() => void run(() => Git.Unstage(root, [c.path])))}
             onDiscard={(c) => void askDiscard(c.path)}
           />
         ))}
@@ -236,9 +246,11 @@ export function SourceControl({
       {discard && (
         <DiscardDialog
           facts={discard}
+          warning={needsConfirm(root) ? t("scm.worktree_guard", { branch: branchFor(root) }) : ""}
           onCancel={() => setDiscard(null)}
           onConfirm={async () => {
             await Git.Discard(root, discard.path, discard.token); // a failure shows in the dialog
+            confirmRoot(root);
             setDiscard(null);
             notifyGitChanged();
           }}
@@ -345,7 +357,7 @@ function GroupView({
 
 // What discarding will lose, asked before anything is touched. Cancel has the
 // focus, Tab stays inside the dialog and Esc cancels.
-function DiscardDialog({ facts, onCancel, onConfirm }: { facts: DiscardFacts; onCancel: () => void; onConfirm: () => Promise<void> }) {
+function DiscardDialog({ facts, warning, onCancel, onConfirm }: { facts: DiscardFacts; warning: string; onCancel: () => void; onConfirm: () => Promise<void> }) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -400,6 +412,7 @@ function DiscardDialog({ facts, onCancel, onConfirm }: { facts: DiscardFacts; on
             </p>
           )}
           {!untracked && <p className="text-amber-300">{t("scm.cannot_undo")}</p>}
+          {warning && <p className="text-amber-300">{warning}</p>}
           {error && (
             <p role="alert" className="text-red-300">
               {error}
