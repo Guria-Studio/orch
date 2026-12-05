@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,8 +12,9 @@ import (
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
-// maxWorktrees caps how many task worktrees one listing returns.
-const maxWorktrees = 500
+// maxWorktrees caps how many task worktrees one listing returns. A variable
+// so a test can lower it.
+var maxWorktrees = 500
 
 // TaskWorktree is one task's git worktree, as orch lays it out next to its
 // project (internal/worktree): <project>.worktrees/<task id>.
@@ -44,41 +47,45 @@ func errNotAWorktree(root string) error {
 	return codedErr("files.not_a_worktree", root+" is not a task worktree of an orch project", "root", root)
 }
 
-// errWorktreeGone is for F1.2: a worktree whose folder no longer exists.
-//
-//nolint:unused // F1.2 returns it when the layout matches but the root is gone.
 func errWorktreeGone(root string) error {
 	return codedErr("files.worktree_gone", "the worktree "+root+" no longer exists", "root", root)
 }
 
 // Worktrees is bound: the task worktrees of projectRoot, an orch project the
-// person added, read from disk (no git process).
+// person added, read from disk (no git process): <P>.worktrees first, then
+// the legacy <P>/.worktrees. Capped at maxWorktrees.
 func (f *Files) Worktrees(projectRoot string) (WorktreeList, error) {
 	list := WorktreeList{Worktrees: []TaskWorktree{}}
 	projects, _ := f.projects.portfolioRoots()
 	if !slices.Contains(projects, projectRoot) {
 		return list, errNotAdded(projectRoot)
 	}
-	// F1.2: the legacy layout, worktree.LegacyDir(projectRoot), is read too, with Legacy: true.
-	dir := worktree.Dir(projectRoot)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return list, nil // no worktrees yet
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		root := filepath.Join(dir, e.Name())
-		id, gitdir, err := f.projects.resolveWorktree(root, projects)
+	for _, layout := range []struct {
+		dir    string
+		legacy bool
+	}{{worktree.Dir(projectRoot), false}, {worktree.LegacyDir(projectRoot), true}} {
+		entries, err := os.ReadDir(layout.dir)
 		if err != nil {
-			continue
+			continue // no worktrees in this layout
 		}
-		if len(list.Worktrees) >= maxWorktrees {
-			list.Truncated = true
-			break
+		for _, e := range entries {
+			if !e.IsDir() { // a symlink is not a directory entry
+				continue
+			}
+			root := filepath.Join(layout.dir, e.Name())
+			wr, gitdir, err := verifyWorktree(root, projectRoot)
+			if err != nil {
+				continue
+			}
+			_ = wr.Close()
+			if len(list.Worktrees) >= maxWorktrees {
+				list.Truncated = true
+				return list, nil
+			}
+			list.Worktrees = append(list.Worktrees, TaskWorktree{
+				TaskID: e.Name(), Root: root, Branch: branchOf(gitdir), Legacy: layout.legacy,
+			})
 		}
-		list.Worktrees = append(list.Worktrees, TaskWorktree{TaskID: id, Root: root, Branch: branchOf(gitdir)})
 	}
 	return list, nil
 }
@@ -99,68 +106,172 @@ func branchOf(gitdir string) string {
 }
 
 // taskWorktree is root as an os.Root when root is the verified worktree of a
-// task of an orch project the person added; the coded files.not_added when
-// it is nothing of the kind, files.not_a_worktree when it sits where a
-// worktree does but is not one.
+// task of an orch project the person added (C1 of
+// docs/arch/001-ide-navigation-and-task-review.md). Otherwise no handle and a
+// coded error: files.not_added when root is nothing of the kind,
+// files.worktree_gone when it is where a worktree was but no longer exists,
+// files.not_a_worktree when it sits where a worktree does but is not one.
 func (p *Projects) taskWorktree(root string) (*os.Root, error) {
 	projects, _ := p.portfolioRoots()
-	if _, _, err := p.resolveWorktree(root, projects); err != nil {
+	proj, err := locateWorktree(root, projects)
+	if err != nil {
 		return nil, err
 	}
-	// F1.2: open the parent with os.OpenRoot and the worktree with (*os.Root).OpenRoot(id), so a swap after the check cannot redirect later reads.
-	return os.OpenRoot(root)
+	wr, _, err := verifyWorktree(root, proj)
+	return wr, err
 }
 
-// resolveWorktree runs the checks on root: the task id and the worktree's
-// gitdir.
-func (p *Projects) resolveWorktree(root string, projects []string) (id, gitdir string, err error) {
+// locateWorktree runs steps 1 and 2 on root: an absolute clean path whose
+// parent is worktree.Dir or worktree.LegacyDir of an added orch project, and
+// whose base name is a task id. It reads nothing from disk.
+func locateWorktree(root string, projects []string) (proj string, err error) {
 	// 1. An absolute, clean path.
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
-		return "", "", errNotAdded(root)
+		return "", errNotAdded(root)
 	}
-	// 2. Its parent is worktree.Dir of an added orch project.
-	// F1.2: the legacy layout, worktree.LegacyDir(P), counts too.
+	// 2. Its parent is either layout's dir of an added orch project.
 	parent := filepath.Dir(root)
-	var proj string
 	for _, pr := range projects {
-		if worktree.Dir(pr) == parent {
+		if worktree.Dir(pr) == parent || worktree.LegacyDir(pr) == parent {
 			proj = pr
 			break
 		}
 	}
 	if proj == "" {
-		return "", "", errNotAdded(root)
+		return "", errNotAdded(root)
 	}
-	id = filepath.Base(root)
-	if !validTaskID(id) {
-		return "", "", errNotAWorktree(root)
+	if !validTaskID(filepath.Base(root)) {
+		return "", errNotAWorktree(root)
 	}
-	// F1.2: Lstat the parent and the root: real directories, not symlinks; gone detection (files.worktree_gone).
-	// 5. Its .git is a file whose gitdir: target is under <P>/.git/worktrees/.
-	// F1.2: read .git through the handle and EvalSymlinks both sides; check <P>/.git is a directory.
-	fi, err := os.Lstat(filepath.Join(root, ".git"))
-	if err != nil || !fi.Mode().IsRegular() {
-		return "", "", errNotAWorktree(root)
+	return proj, nil
+}
+
+// verifyWorktree runs steps 3 to 6 on root, a candidate worktree of proj
+// that passed locateWorktree, and returns the verified directory as an
+// os.Root opened through its parent, and the resolved gitdir
+// <P>/.git/worktrees/<name>. On a refusal it returns no handle.
+func verifyWorktree(root, proj string) (*os.Root, string, error) {
+	parent, id := filepath.Dir(root), filepath.Base(root)
+
+	// 3. The parent and root are real directories, not symlinks.
+	if err := realDir(parent); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, "", errWorktreeGone(root)
+		}
+		return nil, "", errNotAWorktree(root)
 	}
-	rr, err := os.OpenRoot(root)
+	if err := realDir(root); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, "", errWorktreeGone(root)
+		}
+		return nil, "", errNotAWorktree(root)
+	}
+
+	// 4. Open the parent, then the worktree through it: the handle returned
+	// is the directory checked, whatever is swapped in after.
+	pr, err := os.OpenRoot(parent)
 	if err != nil {
-		return "", "", errNotAWorktree(root)
+		return nil, "", errNotAWorktree(root)
 	}
-	defer func() { _ = rr.Close() }()
-	body, ok := readSmall(rr, ".git")
-	target, found := strings.CutPrefix(strings.TrimSpace(body), "gitdir:")
-	if !ok || !found {
-		return "", "", errNotAWorktree(root)
+	wr, err := pr.OpenRoot(id)
+	_ = pr.Close()
+	if err != nil {
+		return nil, "", errNotAWorktree(root)
 	}
-	target = strings.TrimSpace(target)
-	if !filepath.IsAbs(target) {
+	gitdir, err := checkGitLinks(wr, root, proj)
+	if err != nil {
+		_ = wr.Close()
+		return nil, "", err
+	}
+	return wr, gitdir, nil
+}
+
+// realDir is nil when path is a directory and not a symlink to one.
+func realDir(path string) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return errors.New("not a directory")
+	}
+	return nil
+}
+
+// checkGitLinks runs steps 5 and 6 through wr: the worktree's .git names
+// <P>/.git/worktrees/<name>, and that entry's gitdir names <root>/.git back.
+func checkGitLinks(wr *os.Root, root, proj string) (string, error) {
+	refuse := errNotAWorktree(root)
+
+	// 5. .git is a regular file "gitdir: X", X under <P>/.git/worktrees.
+	fi, err := wr.Lstat(".git")
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", refuse
+	}
+	target, ok := gitdirLine(wr, ".git")
+	if !ok {
+		return "", refuse
+	}
+	if !filepath.IsAbs(target) { // worktree.useRelativePaths
 		target = filepath.Join(root, target)
 	}
-	target = filepath.Clean(target)
-	rel, err := filepath.Rel(filepath.Join(proj, ".git", "worktrees"), target)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.ContainsRune(rel, filepath.Separator) {
-		return "", "", errNotAWorktree(root)
+	if fi, err := os.Lstat(filepath.Join(proj, ".git")); err != nil || !fi.IsDir() {
+		return "", refuse
 	}
-	// F1.2: the back-pointer <P>/.git/worktrees/<name>/gitdir resolves to <root>/.git.
-	return id, target, nil
+	worktrees, err := filepath.EvalSymlinks(filepath.Join(proj, ".git", "worktrees"))
+	if err != nil {
+		return "", refuse
+	}
+	gitdir, err := filepath.EvalSymlinks(target)
+	if err != nil || filepath.Dir(gitdir) != worktrees {
+		return "", refuse
+	}
+	name := filepath.Base(gitdir)
+
+	// 6. The back-pointer <P>/.git/worktrees/<name>/gitdir names <root>/.git.
+	wtr, err := os.OpenRoot(worktrees)
+	if err != nil {
+		return "", refuse
+	}
+	back, ok := gitdirFile(wtr, filepath.Join(name, "gitdir"))
+	_ = wtr.Close()
+	if !ok {
+		return "", refuse
+	}
+	if !filepath.IsAbs(back) { // relative to <P>/.git/worktrees/<name>
+		back = filepath.Join(gitdir, back)
+	}
+	back, err = filepath.EvalSymlinks(back)
+	if err != nil {
+		return "", refuse
+	}
+	own, err := filepath.EvalSymlinks(filepath.Join(root, ".git"))
+	if err != nil || back != own {
+		return "", refuse
+	}
+	return gitdir, nil
+}
+
+// gitdirLine is X of a "gitdir: X" file confined to r.
+func gitdirLine(r *os.Root, name string) (string, bool) {
+	body, ok := readSmall(r, name)
+	if !ok {
+		return "", false
+	}
+	target, found := strings.CutPrefix(strings.TrimSpace(body), "gitdir:")
+	target = strings.TrimSpace(target)
+	if !found || target == "" || strings.ContainsAny(target, "\n\r") {
+		return "", false
+	}
+	return target, true
+}
+
+// gitdirFile is the one path a worktree's back-pointer file holds.
+func gitdirFile(r *os.Root, name string) (string, bool) {
+	body, ok := readSmall(r, name)
+	body = strings.TrimSpace(body)
+	if !ok || body == "" || strings.ContainsAny(body, "\n\r") {
+		return "", false
+	}
+	return body, true
 }

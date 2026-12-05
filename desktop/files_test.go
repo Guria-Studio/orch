@@ -710,3 +710,45 @@ func TestFilesRevealAndOpenWith(t *testing.T) {
 		t.Errorf("Capabilities = %+v; want reveal and only the installed apps", caps)
 	}
 }
+
+// NFR-1: inside an opened task worktree, a symlink that points outside it is
+// refused by Read, Write and List, and Git.Status does not follow it.
+func TestWorktreeSymlinkOutIsRefused(t *testing.T) {
+	p, _, wt := worktreeFixture(t)
+	f := &Files{projects: p}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(wt, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(wt, "leak.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, rel := range []string{"leak.txt", "out/secret.txt"} {
+		if c, err := f.Read(wt, rel); err == nil || strings.Contains(c.Text, "secret") {
+			t.Errorf("Read %s through a symlink out = %+v, %v", rel, c, err)
+		}
+	}
+	if _, err := f.Write(wt, "out/new.txt", "x\n", ""); err == nil {
+		t.Error("Write through a symlink out was allowed")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "new.txt")); err == nil {
+		t.Error("a file was written outside the worktree")
+	}
+	if entries, err := f.List(wt, "out"); err == nil {
+		t.Errorf("List through a symlink out = %+v", entries)
+	}
+
+	st := newGit(p).Status(wt)
+	if st.Error != "" || !st.IsRepo {
+		t.Fatalf("Status worktree = %+v", st)
+	}
+	for _, c := range slices.Concat(st.Staged, st.Changes, st.Untracked, st.Conflicted) {
+		if strings.Contains(c.Path, "secret") {
+			t.Errorf("Status followed the symlink out: %+v", c)
+		}
+	}
+}
