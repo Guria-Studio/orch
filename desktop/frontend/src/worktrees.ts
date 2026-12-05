@@ -46,7 +46,6 @@ export function onGone(fn: GoneListener): () => void {
   goneListeners.add(fn);
   return () => void goneListeners.delete(fn);
 }
-
 /** The worktree of a task in Files.Worktrees' list, if it has one. */
 export function taskWorktree(taskId: string, list: readonly TaskWorktree[] | null | undefined): TaskWorktree | undefined {
   return list?.find((w) => w.taskId === taskId);

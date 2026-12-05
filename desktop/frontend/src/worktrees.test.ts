@@ -69,7 +69,6 @@ describe("reportGone / onGone", () => {
     expect(fn).not.toHaveBeenCalled();
   });
 });
-
 describe("taskWorktree", () => {
   const list = [wt("T1", "/a/p.worktrees/T1"), wt("T2", "/a/p.worktrees/T2")];
   it("finds the task's worktree", () => {
