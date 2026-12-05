@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Activity, FileText, FolderTree, GitBranch, GitCompare, PanelRight, SlidersHorizontal } from "lucide-react";
+import { Activity, FileText, FolderTree, GitBranch, GitCompare, PanelRight, Search, SlidersHorizontal } from "lucide-react";
 import type { ProjectTasks, Task } from "../api";
 import { IconButton, ResizeHandle } from "./bits";
 import { useGitStatus } from "../gitStatus";
 import { totalChanges } from "../scm";
 import { FileTree } from "./Files";
+import { SearchPanel } from "./SearchPanel";
 import { ProjectSettings } from "./ProjectPanels";
 import { SourceControl } from "./SourceControl";
 import { TaskProperties } from "./TaskPage";
@@ -13,10 +14,11 @@ import { TaskChanges } from "./TaskChanges";
 import { TaskOverview } from "./TaskOverview";
 import { useT, type MessageKey } from "../i18n";
 
-type Tab = "files" | "scm" | "details" | "changes" | "activity" | "config";
+type Tab = "files" | "search" | "scm" | "details" | "changes" | "activity" | "config";
 
 const tabs: { id: Tab; label: MessageKey; icon: typeof FileText }[] = [
   { id: "files", label: "shell.panel.files", icon: FolderTree },
+  { id: "search", label: "nav.search.tab", icon: Search },
   { id: "scm", label: "shell.panel.scm", icon: GitBranch },
   { id: "details", label: "shell.panel.details", icon: FileText },
   { id: "changes", label: "shell.panel.changes", icon: GitCompare },
@@ -43,6 +45,7 @@ export function RightSidebar({
   onOpenBrowser,
   onOpenDiff,
   onToggle,
+  focusSearch = 0,
 }: {
   width: number;
   onResize: (e: React.PointerEvent<HTMLElement>) => void;
@@ -57,9 +60,14 @@ export function RightSidebar({
   onOpenBrowser?: (path: string) => void;
   onOpenDiff?: (path: string, staged: boolean) => void;
   onToggle: () => void;
+  /** A counter: each bump (⇧⌘F) switches to the Search tab and focuses its query box. */
+  focusSearch?: number;
 }) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("files");
+  useEffect(() => {
+    if (focusSearch > 0) setTab("search");
+  }, [focusSearch]);
   // Opening a task shows its details; leaving it goes back to the files.
   const taskId = task?.id ?? "";
   useEffect(() => setTab(taskId ? "details" : "files"), [taskId]);
@@ -104,6 +112,8 @@ export function RightSidebar({
           ) : (
             <Empty>{t("shell.panel.no_folder")}</Empty>
           )
+        ) : tab === "search" ? (
+          <SearchPanel root={root} focusSignal={focusSearch} onOpenFile={onOpenFile} />
         ) : tab === "scm" ? (
           <SourceControl root={root} status={git.status} error={git.error} refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
         ) : tab === "config" ? (

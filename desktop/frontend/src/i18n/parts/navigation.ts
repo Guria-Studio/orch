@@ -9,6 +9,17 @@ export const en = {
   "nav.quick_open.loading": "Listing files…",
   "nav.quick_open.empty": "No matching files.",
   "nav.quick_open.truncated": "Only part of the folder is listed.",
+  "nav.search.tab": "Search",
+  "nav.search.placeholder": "Search in files…",
+  "nav.search.match_case": "Match case",
+  "nav.search.no_scope": "Open a folder first.",
+  "nav.search.running": "Searching…",
+  "nav.search.empty": "No results.",
+  "nav.search.summary": "{count} results in {files} files",
+  "nav.search.truncated.results": "Too many results; only the first are shown.",
+  "nav.search.truncated.time": "The search took too long; the results are partial.",
+  "nav.search.truncated.output": "The output was too large; the results are partial.",
+  "code.search.bad_query": "That search is not valid: it must be one line, not empty, and not too long.",
 };
 
 export const es = {
@@ -19,6 +30,17 @@ export const es = {
   "nav.quick_open.loading": "Listando archivos…",
   "nav.quick_open.empty": "Ningún archivo coincide.",
   "nav.quick_open.truncated": "Solo se lista una parte de la carpeta.",
+  "nav.search.tab": "Buscar",
+  "nav.search.placeholder": "Buscar en los archivos…",
+  "nav.search.match_case": "Distinguir mayúsculas",
+  "nav.search.no_scope": "Abre una carpeta primero.",
+  "nav.search.running": "Buscando…",
+  "nav.search.empty": "Sin resultados.",
+  "nav.search.summary": "{count} resultados en {files} archivos",
+  "nav.search.truncated.results": "Demasiados resultados; solo se muestran los primeros.",
+  "nav.search.truncated.time": "La búsqueda tardó demasiado; los resultados son parciales.",
+  "nav.search.truncated.output": "La salida fue demasiado grande; los resultados son parciales.",
+  "code.search.bad_query": "Esa búsqueda no es válida: debe ser de una línea, no vacía y no demasiado larga.",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -29,4 +51,15 @@ export const pt = {
   "nav.quick_open.loading": "Listando arquivos…",
   "nav.quick_open.empty": "Nenhum arquivo corresponde.",
   "nav.quick_open.truncated": "Apenas parte da pasta está listada.",
+  "nav.search.tab": "Buscar",
+  "nav.search.placeholder": "Buscar nos arquivos…",
+  "nav.search.match_case": "Diferenciar maiúsculas",
+  "nav.search.no_scope": "Abra uma pasta primeiro.",
+  "nav.search.running": "Buscando…",
+  "nav.search.empty": "Sem resultados.",
+  "nav.search.summary": "{count} resultados em {files} arquivos",
+  "nav.search.truncated.results": "Resultados demais; só os primeiros são mostrados.",
+  "nav.search.truncated.time": "A busca demorou demais; os resultados são parciais.",
+  "nav.search.truncated.output": "A saída ficou grande demais; os resultados são parciais.",
+  "code.search.bad_query": "Essa busca não é válida: deve ter uma linha, não ser vazia nem longa demais.",
 } satisfies Shape<typeof en>;
