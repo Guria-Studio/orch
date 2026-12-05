@@ -18,7 +18,8 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
- * Cancel is bound: it will stop the search id (F3 fills it).
+ * Cancel is bound: it stops the search id when it is the one running, and
+ * does nothing for any other id.
  */
 export function Cancel(id: string): $CancellablePromise<void> {
     return $Call.ByID(2723879902, id);
@@ -34,8 +35,9 @@ export function Paths(root: string): $CancellablePromise<$models.PathList> {
 }
 
 /**
- * Start is bound: it will search root for query and stream "search" events
- * under id (F3 fills it). For now it does nothing.
+ * Start is bound: it searches root (an added folder or a task worktree) for
+ * query and streams "search" events under id, then one with Done. It returns
+ * at once; a search already running is cancelled first and emits nothing more.
  */
 export function Start(id: string, root: string, query: string, matchCase: boolean): $CancellablePromise<void> {
     return $Call.ByID(2093158736, id, root, query, matchCase);

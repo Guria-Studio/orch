@@ -15,6 +15,7 @@ import * as tests from "./parts/tests";
 import * as home from "./parts/home";
 import * as worktrees from "./parts/worktrees";
 import * as navigation from "./parts/navigation";
+import * as taskdiff from "./parts/taskdiff";
 
 // Português do Brasil, com você, como o dashboard (web/src/i18n/pt.ts) e
 // docs/MANUAL.pt.md. Nomes de marca, comandos, flags, caminhos e chaves de
@@ -52,4 +53,5 @@ export const pt = {
   ...home.pt,
   ...worktrees.pt,
   ...navigation.pt,
+  ...taskdiff.pt,
 } satisfies Dictionary;

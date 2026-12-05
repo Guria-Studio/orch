@@ -14,6 +14,7 @@ import * as tests from "./parts/tests";
 import * as home from "./parts/home";
 import * as worktrees from "./parts/worktrees";
 import * as navigation from "./parts/navigation";
+import * as taskdiff from "./parts/taskdiff";
 
 // English, the source dictionary. Each surface keeps its messages in
 // parts/<surface>.ts, English beside its translations; this file is the
@@ -35,4 +36,5 @@ export const en = {
   ...home.en,
   ...worktrees.en,
   ...navigation.en,
+  ...taskdiff.en,
 };
