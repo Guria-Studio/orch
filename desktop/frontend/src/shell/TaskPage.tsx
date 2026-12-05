@@ -9,6 +9,10 @@ import { TaskActivity } from "./TaskActivity";
 import { TaskEvidence } from "./TestsView";
 import { blockReason } from "../taskOverview";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
+import { errorText as codedErrorText } from "../coded";
+import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import type { TaskWorktree } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { taskWorktree } from "../worktrees";
 import { openVault } from "../vault";
 import { taskVaultLink, useVaultConfigured } from "../vaultStatus";
 import type { TaskLink } from "../vaultTask";
@@ -19,9 +23,31 @@ import type { TaskLink } from "../vaultTask";
 // in-process under /p/<project>/; the activity is its own module (TaskActivity),
 // the right panel's too.
 
-export function TaskPage({ project, task, onOpenTask, onChanged }: { project: ProjectTasks; task: Task; onOpenTask: (id: string) => void; onChanged: () => void }) {
+type Props = {
+  project: ProjectTasks;
+  task: Task;
+  onOpenTask: (id: string) => void;
+  onChanged: () => void;
+  onOpenWorktree: (projectRoot: string, wt: TaskWorktree) => void;
+  onOpenTerminal: (root: string) => void;
+};
+
+export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree, onOpenTerminal }: Props) {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  const [wtNote, setWtNote] = useState("");
+  // The task's worktree, when it has one, becomes the folder in use.
+  const openWorktree = async (terminal: boolean) => {
+    setWtNote("");
+    try {
+      const wt = taskWorktree(task.id, (await Files.Worktrees(project.root)).worktrees);
+      if (!wt) return setWtNote(t("worktrees.none"));
+      onOpenWorktree(project.root, wt);
+      if (terminal) onOpenTerminal(wt.root);
+    } catch (err) {
+      setWtNote(codedErrorText(err));
+    }
+  };
   const all = project.tasks;
   const index = all.findIndex((x) => x.id === task.id);
   const prev = index > 0 ? all[index - 1] : undefined;
@@ -46,6 +72,13 @@ export function TaskPage({ project, task, onOpenTask, onChanged }: { project: Pr
         <span className="text-xs text-muted-fg">›</span>
         <span className="font-mono text-xs text-muted-fg select-text">{task.id}</span>
         <div className="ml-auto flex items-center gap-1.5">
+          {wtNote && <span className="text-xs text-muted-fg">{wtNote}</span>}
+          <button type="button" onClick={() => void openWorktree(false)}>
+            {t("worktrees.open")}
+          </button>
+          <button type="button" onClick={() => void openWorktree(true)}>
+            {t("worktrees.open_terminal")}
+          </button>
           {index >= 0 && (
             <span className="text-xs tabular-nums text-muted-fg">
               {t("tasks.page.position", { index: index + 1, total: all.length })}

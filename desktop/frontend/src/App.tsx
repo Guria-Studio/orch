@@ -38,6 +38,8 @@ import { AgentLogo } from "./shell/AgentPicker";
 import { brandFor } from "./agentBrand";
 import { OPEN_AGENT_SETTINGS_EVENT, rememberOptions, splitSpec } from "./agentPicker";
 import { normalizeState } from "./sessionOptions";
+import { openedWith, worktreeLabel, type Opened } from "./worktrees";
+import type { TaskWorktree } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
 
 const icon = "size-3.5";
 
@@ -50,6 +52,7 @@ export default function App() {
   const { conversations, dispatch } = useConversations();
   const [state, setState] = useState<Tabs>({ tabs: [], active: "" });
   const [pickedRoot, setPickedRoot] = useState("");
+  const [opened, setOpened] = useState<Opened>(new Map()); // task worktrees opened this session; never saved (FR-5)
   const [initRoot, setInitRoot] = useState(""); // the folder the setup dialog is for
   const [treeVersion, setTreeVersion] = useState(0); // bumped to re-read the file tree
   const [notice, setNotice] = useState("");
@@ -94,7 +97,14 @@ export default function App() {
     pickedRoot ||
     workspaces[0]?.root ||
     "";
-  const nameOf = (root: string) => workspaces.find((w) => w.root === root)?.name ?? root.split("/").pop() ?? root;
+  const nameOf = (root: string) => worktreeLabel(root, opened, workspaces);
+  // A task's worktree becomes the folder in use: the right panel's Files and
+  // Source Control follow it.
+  const onOpenWorktree = (projectRoot: string, wt: TaskWorktree) => {
+    setOpened((o) => openedWith(o, projectRoot, wt));
+    setPickedRoot(wt.root);
+  };
+  const onOpenTerminal = (root: string) => open({ kind: "terminal", id: crypto.randomUUID(), root });
   // The right panel's project: the open task's, else the active folder's (its
   // task overview and latest events).
   const panelProject = taskProject ?? workspaces.find((w) => w.root === activeRoot)?.project ?? null;
@@ -463,7 +473,7 @@ export default function App() {
     main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} />;
   } else if (current.kind === "task") {
     main = taskProject && task ? (
-      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: taskProject.project_id, task: id })} onChanged={() => void refresh()} />
+      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: taskProject.project_id, task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} />
     ) : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
   } else if (current.kind === "tasks") {
     const w = workspaces.find((x) => x.root === current.root) ?? null;
@@ -513,6 +523,8 @@ export default function App() {
               if (current?.kind === "tasks") open({ kind: "tasks", root });
             }}
             onInitOrch={setInitRoot}
+            onOpenWorktree={onOpenWorktree}
+            onOpenTerminal={onOpenTerminal}
             onNewConversation={newConversation}
             onToggle={() => setLeftOpen(false)}
             onAdd={() => void add()}
