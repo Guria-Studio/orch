@@ -630,7 +630,7 @@ export default function App() {
           }}
         />
       )}
-      {quickOpen && <QuickOpen root={activeRoot} onOpen={open} onClose={() => setQuickOpen(false)} />}
+      {quickOpen && <QuickOpen root={activeRoot} label={activeRoot ? nameOf(activeRoot) : ""} onOpen={open} onClose={() => setQuickOpen(false)} />}
     </div>
   );
 }
