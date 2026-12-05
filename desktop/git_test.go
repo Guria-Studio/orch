@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -1277,5 +1280,220 @@ func TestCommitReasonCodes(t *testing.T) {
 		if code, _ := codeOf(commitReason(out)); code != want {
 			t.Errorf("commitReason(%q) code = %q, want %q", out, code, want)
 		}
+	}
+}
+
+// ---- hardened reads (C3 of docs/arch/001): grep, ls-files, show, merge-base ----
+
+var newReadSubcommands = []string{"grep", "ls-files", "show", "merge-base"}
+
+// NFR-2: the allow-list is today's plus exactly the four reads.
+func TestGitSubcommandsAllowList(t *testing.T) {
+	want := []string{
+		"status", "diff", "log", "rev-parse",
+		"add", "restore", "rm", "reset", "apply", "commit",
+		"grep", "ls-files", "show", "merge-base",
+	}
+	var have []string
+	for s, ok := range gitSubcommands {
+		if ok {
+			have = append(have, s)
+		}
+	}
+	slices.Sort(have)
+	slices.Sort(want)
+	if !slices.Equal(have, want) {
+		t.Errorf("gitSubcommands = %v, want %v", have, want)
+	}
+}
+
+func TestCheckGitArgsReadAllowLists(t *testing.T) {
+	ok := [][]string{
+		{"ls-files", "--cached", "--others", "--exclude-standard", "-z"},
+		{"ls-files", "-z", "--", "-weird-name"},
+		{"grep", "--fixed-strings", "--ignore-case", "--untracked", "-I", "--null", "--line-number", "--full-name", "--no-column", "--no-color", "--threads=4", "-f-"},
+		{"grep", "-f-", "--", "-p"},
+		{"grep", "--fixed-strings", "-f-", "HEAD"},
+		{"show", "--no-textconv", "--no-ext-diff", "--no-color", "0123abcd:src/a.go"},
+		{"show", "HEAD:-dash.txt"},
+		{"merge-base", "0123abcd", "4567ef01"},
+		{"merge-base", "HEAD", "main"},
+	}
+	for _, a := range ok {
+		if err := checkGitArgs(a); err != nil {
+			t.Errorf("%v refused: %v", a, err)
+		}
+	}
+	bad := [][]string{
+		{"ls-files", "--stage"}, {"ls-files", "--others", "--directory"},
+		{"grep", "-e", "x"}, {"grep", "-n"}, {"grep", "--threads="}, {"grep", "--threads=x"}, {"grep", "-In"}, {"grep", "--perl-regexp"},
+		{"show", "--stat"}, {"show", "-s"},
+		{"merge-base", "--all", "a", "b"}, {"merge-base", "--is-ancestor", "a", "b"}, {"merge-base", "--fork-point", "a"},
+	}
+	for _, a := range bad {
+		if err := checkGitArgs(a); err == nil {
+			t.Errorf("%v was allowed", a)
+		}
+	}
+}
+
+// recordingGit is a Git whose runner only records: a refused call never reaches it.
+func recordingGit() (*Git, *argvLog) {
+	g := newGit(newProjects(Settings{}))
+	log := &argvLog{}
+	g.run = func(_ context.Context, c gitCall) (gitOut, error) {
+		log.add(c.Args)
+		return gitOut{}, nil
+	}
+	return g, log
+}
+
+func TestGitCtxRefusesForReads(t *testing.T) {
+	g, log := recordingGit()
+	ctx := context.Background()
+	root := t.TempDir()
+	call := func(read bool, args ...string) error {
+		_, err := g.gitCtx(ctx, root, read, gitReadTimeout, 1<<20, nil, nil, args...)
+		return err
+	}
+	writes := []string{"add", "restore", "rm", "reset", "apply", "commit", "push", "clean", "checkout", "stash", "config"}
+	var denied []string
+	for f := range deniedGitFlags {
+		denied = append(denied, f)
+	}
+	slices.Sort(denied)
+	explicit := [][]string{
+		{"--output=x"}, {"--output", "x"}, {"-Oless"}, {"-O"}, {"--open-files-in-pager"}, {"--open-files-in-pager=less"},
+		{"--no-index"}, {"--no-exclude-standard"}, {"--textconv"}, {"--ext-diff"},
+		{"-f", "/etc/passwd"}, {"-f./q"}, {"-f/etc/passwd"},
+	}
+	for _, sub := range newReadSubcommands {
+		// A write never runs as a read, and a new read never runs without the read hardening.
+		for _, w := range writes {
+			if err := call(true, w, "--", "a"); err == nil {
+				t.Errorf("write %q ran as a read (next to %s)", w, sub)
+			}
+		}
+		if err := call(false, sub); err == nil {
+			t.Errorf("%s ran without the read hardening", sub)
+		}
+		for _, f := range denied {
+			if err := call(true, sub, f); err == nil {
+				t.Errorf("git %s %s was allowed", sub, f)
+			}
+		}
+		for _, e := range explicit {
+			if err := call(true, append([]string{sub}, e...)...); err == nil {
+				t.Errorf("git %s %v was allowed", sub, e)
+			}
+		}
+	}
+	if len(log.calls) != 0 {
+		t.Errorf("refused calls reached the runner: %v", log.calls)
+	}
+	// The explicit refusals say why, not only "not in the allow-list".
+	for _, e := range []string{"--output=x", "-Oless", "--no-index", "--textconv", "--ext-diff", "-f./q"} {
+		if err := checkGitArgs([]string{"grep", e}); err == nil || !strings.Contains(err.Error(), "never") {
+			t.Errorf("git grep %s: %v", e, err)
+		}
+	}
+}
+
+// The query goes in on stdin with -f-, so "-p" is text, never a flag.
+func TestGitGrepPatternOnStdin(t *testing.T) {
+	r := newRepo(t, true)
+	r.put("flags.txt", "use git add -p to stage hunks\n")
+	r.put("plain.txt", "nothing here\n")
+	r.sh("add", ".")
+	r.sh("commit", "-q", "-m", "files")
+	out, err := r.g.gitCtx(context.Background(), r.root, true, gitReadTimeout, 1<<20, []byte("-p\n"), nil,
+		"grep", "--fixed-strings", "-I", "--null", "--line-number", "--no-color", "-f-")
+	if err != nil || out.Code != 0 {
+		t.Fatalf("grep: code=%d err=%v stderr=%s", out.Code, err, out.Stderr)
+	}
+	got := string(out.Stdout)
+	if !strings.Contains(got, "flags.txt\x001\x00use git add -p") || strings.Contains(got, "plain.txt") {
+		t.Errorf("grep output = %q", got)
+	}
+	last := r.log.calls[len(r.log.calls)-1]
+	if !slices.Contains(last, "--no-optional-locks") || !slices.Contains(last, "diff.external=") {
+		t.Errorf("grep without the read hardening: %v", last)
+	}
+}
+
+func TestGitCtxStreamsStdout(t *testing.T) {
+	r := newRepo(t, true)
+	for i := range 200 {
+		r.put("dir/file-"+strconv.Itoa(i)+".txt", "x\n")
+	}
+	r.sh("add", ".")
+	r.put("untracked.txt", "u\n")
+	want := r.sh("ls-files", "--cached", "--others", "--exclude-standard", "-z")
+
+	var got []byte
+	chunks := 0
+	out, err := r.g.gitCtx(context.Background(), r.root, true, gitReadTimeout, 1<<20, nil, func(p []byte) {
+		chunks++
+		got = append(got, p...)
+	}, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+	if err != nil || out.Code != 0 || out.Capped {
+		t.Fatalf("ls-files: code=%d capped=%v err=%v", out.Code, out.Capped, err)
+	}
+	if string(got) != want || chunks == 0 {
+		t.Errorf("streamed %d bytes in %d chunks, want %d bytes", len(got), chunks, len(want))
+	}
+
+	got = nil
+	out, err = r.g.gitCtx(context.Background(), r.root, true, gitReadTimeout, 100, nil, func(p []byte) {
+		got = append(got, p...)
+	}, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+	if err != nil || !out.Capped || len(got) > 100 || string(got) != want[:len(got)] {
+		t.Errorf("capped=%v streamed=%d err=%v", out.Capped, len(got), err)
+	}
+}
+
+// Cancelling the context stops git at once and leaves no process behind.
+func TestGitCtxCancelKillsProcess(t *testing.T) {
+	isolateGit(t)
+	bin := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	script := "#!/bin/sh\necho $$ > \"$ORCH_TEST_PIDFILE\"\nexec sleep 30\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil { // #nosec G306 -- an executable test stub
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("ORCH_TEST_PIDFILE", pidFile)
+
+	g := newGit(newProjects(Settings{}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	dir := t.TempDir()
+	go func() {
+		_, err := g.gitCtx(ctx, dir, true, time.Minute, 1<<20, nil, nil, "ls-files", "-z")
+		done <- err
+	}()
+	var pid int
+	for deadline := time.Now().Add(5 * time.Second); pid == 0 && time.Now().Before(deadline); {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		if pid == 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if pid == 0 {
+		t.Fatal("the stub git never started")
+	}
+	start := time.Now()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("gitCtx did not return within 1s of the cancel")
+	}
+	t.Logf("returned %v after the cancel", time.Since(start))
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("process %d still exists after the cancel: %v", pid, err)
 	}
 }
