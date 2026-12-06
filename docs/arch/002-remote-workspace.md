@@ -21,7 +21,7 @@ code is `34f36d2`, as in discovery). Facts already established in
 `docs/arch/000-discovery.md` are cited by section (§3.7.x) instead of
 repeated. Decisions marked **(gate)** went to the user at the design gate;
 those marked **(gate: decided 2026-12-05)** record the answer (D1, D2, D3,
-D5, D7, D10, D19 accepted; D18 changed by the user). The rest follow from
+D5, D7, D9, D10, D19 accepted; D18 changed by the user). The rest follow from
 the PRD, the operator rules or the code.
 
 ## Context
@@ -580,7 +580,7 @@ changing them. Bindings are regenerated and committed in the skeleton (rule
 
 ```go
 type Host interface {
-    Info(ctx context.Context) (HostInfo, error) // os, arch, home, hostname, version
+    Info(ctx context.Context) (HostInfo, error) // os, arch, home, hostname, version, notices
     Files() Files
     Git() Git
     Search() Search
@@ -656,6 +656,9 @@ type ChatChunk struct { Seq int64; Event chat.Event; Gap int64 }
 type Session struct { // sessions.list, Servers.Sessions
     ID, Kind, Title, Dir, Started string // Kind "terminal" | "chat"
 }
+type Notice struct { // HostInfo.Notices, ServerInfo.Notices: remote.linger_needed (F5.3), remote.foreign_orch (F7.2)
+    Code string; Params map[string]string
+}
 
 // local.New(opts Options) Host; remote.New(conn *wire.Conn, server string) *Client (implements Host)
 type Options struct {
@@ -705,6 +708,7 @@ type ServerInfo struct {
     OS, Arch, Home string
     Error, ErrorCode string; Params map[string]string
     Upgrade *UpgradeAsk `json:"upgrade,omitempty"` // FR-14
+    Notices []workspace.Notice `json:"notices,omitempty"` // from host.info; shown on the server's entry
 }
 type UpgradeAsk struct { From string; Sessions []workspace.Session }
 func (s *Servers) List() []ServerInfo
@@ -721,6 +725,9 @@ func (s *Servers) EndSession(id, session string) error
 func (s *Servers) Browse(id, path string) (workspace.DirList, error)
 func (s *Servers) AddFolder(id, path string) (string, error)    // returns the qualified root
 func (s *Servers) RemoveFolder(root string) error
+func (s *Servers) Tabs() []RemoteTab // remoteTabs (D21), read by the page on launch; kept by the
+                                    // Go side as remote terminals and chats open, attach and close
+type RemoteTab struct { Server, Kind, Session, Title string }
 // event "server": ServerInfo
 
 // desktop/terminal.go (Open, OpenAgent, Write, Resize, Close keep theirs)
@@ -740,6 +747,10 @@ func (p *Projects) StartRun(root string) (workspace.RunState, error)
 func (p *Projects) StopRun(root string, now bool) (workspace.RunState, error)
 func (p *Projects) AttachRunOutput(root string, from int64) error // "run-output" events
 // ChatService gains Attach(id string, from int64) error and Detach(id string) error.
+
+// desktop/files.go (FR-28): Import keeps its signature; on a remote root it
+// emits "upload" events {root, rel, done, total} while it streams, and
+func (f *Files) CancelImport(root string) error // cancels that root's upload in flight
 ```
 
 ### Frontend contracts
@@ -881,8 +892,8 @@ unchanged (C3).
   (keys in the agent only) — breaks FR-8's passphrase and 2FA cases; (c) a
   Swift/AppKit helper — cgo or a second signed binary. Tradeoff: an
   AppleScript dialog's look; `osascript` is always present on macOS.
-- **D9 — Versions, migrations and upgrades (gate; answers PRD open
-  question 4).** *The question:* can a newer orch open a project's database
+- **D9 — Versions, migrations and upgrades (gate: decided 2026-12-05 —
+  accepted as proposed; answers PRD open question 4).** *The question:* can a newer orch open a project's database
   while an older `orch run` holds it? *The code says yes, in that
   direction.* `state.Open` always migrates up to the binary's last migration
   (`internal/state/open.go:68`), each file in its own `BEGIN IMMEDIATE`
@@ -1332,7 +1343,11 @@ skeleton depends on the previous phase's last packages.
   and destination validation, `ControlPath` choice, classifier with real
   stderr fixtures, Tailscale check-mode URL, askpass environment and the
   desktop's askpass mode (`osascript` argv, never a script string), the
-  injection table test. Files/dirs: `internal/workspace/sshx/argv.go`,
+  injection table test; the `ssh` dialer (runs the argv with that
+  environment and classifies its exit) and the `exec` dialer of the
+  *Testing strategy*. Files/dirs: `internal/workspace/sshx/ssh.go`,
+  `internal/workspace/sshx/ssh_test.go`, `internal/workspace/sshx/exec.go`,
+  `internal/workspace/sshx/argv.go`,
   `internal/workspace/sshx/argv_test.go`,
   `internal/workspace/sshx/classify.go`,
   `internal/workspace/sshx/classify_test.go`,
@@ -1363,7 +1378,9 @@ skeleton depends on the previous phase's last packages.
   `internal/workspace/remote/state.go`,
   `internal/workspace/remote/state_test.go`,
   `internal/workspace/remote/client.go`, `desktop/servers.go`,
-  `desktop/servers_test.go`. Depends on: F5.2, F5.3, F5.4, F5.5, F5.6.
+  `desktop/servers_test.go`, `internal/workspace/remote/ssh_e2e_test.go`
+  (the optional `ORCH_E2E_SSH` test of the *Testing strategy*). Depends on:
+  F5.2, F5.3, F5.4, F5.5, F5.6.
 - **F5.8 — servers in the shell** (FR-1..FR-5, FR-14, FR-17, FR-18, FR-20,
   FR-21, NFR-16): the *Servers* section complete (add with display name,
   rename, remove with confirmation, connect/disconnect, badge with step,
@@ -1410,6 +1427,9 @@ F5.2–F5.6.
   `internal/workspace/local/host.go`, `internal/workspace/remote/client.go`,
   `internal/workspace/local/admit.go`, `internal/workspace/local/worktrees.go`,
   `internal/workspace/local/worktrees_test.go`,
+  `internal/workspace/local/terminals.go`, `desktop/terminal.go` and
+  `internal/workspace/daemon/handlers_term.go` (a terminal's directory
+  through the same `admit`),
   `internal/workspace/daemon/folders.go`,
   `internal/workspace/daemon/folders_test.go`,
   `internal/workspace/daemon/handlers.go`,
@@ -1532,7 +1552,8 @@ F6.5 for F6.4, F6.6 for F6.2/F6.4/F6.5, F6.8 for F6.7.
 - **F7.1 — skeleton**: the `Orch` part and `types_orch.go`; `local/orch.go`
   with `HTTP` over the injected portfolio handler (the daemon reopens it on
   `folders.sync`); `handlers_orch.go` with `orch.http` real and
-  `run.*`/`orch.init` stubs in `handlers_runs.go`; `remote/orch.go`;
+  `run.*` stubs in `handlers_runs.go` and the `orch.init` stub in
+  `handlers_orch.go` (so F7.2 and F7.3 share no file); `remote/orch.go`;
   `desktop/bridge.go` (`/r/<sid>/…`, loopback stamping on the server side,
   ETag cache, offline GET) mounted in `assets`; `Projects.StartRun/StopRun/
   AttachRunOutput` declared; bindings; `api.ts` `projectBase` and `loadAll`
@@ -1563,14 +1584,19 @@ F6.5 for F6.4, F6.6 for F6.2/F6.4/F6.5, F6.8 for F6.7.
   with the login environment and `current` first on `PATH`, `run.json`, log
   rotation; refusal from the lock with pid and start; stop through the lock's
   pid with the start-time check and a second signal; `run.attach` by
-  `FileTail`; the forward-compatible migrations test and its knowledge rule.
+  `FileTail`; the forward-compatible migrations test and its knowledge rule;
+  the `remote.foreign_orch` notice of D9 (an `orch` on the login `PATH` that
+  is not `~/.orch/bin/current` and reports another version), in
+  `host.info`'s notices.
   Tests with the engine's fake provider (`internal/engine/fake.go`) so no
   agent runs. Files/dirs: `internal/workspace/local/runs.go`,
   `internal/workspace/local/runs_test.go`,
   `internal/workspace/daemon/handlers_runs.go`,
   `internal/workspace/remote/runs.go`, `desktop/runs.go`,
   `desktop/runs_test.go`, `internal/state/migrate_compat_test.go`,
-  `.orch/knowledge/` (one new rule file). Depends on: F7.1.
+  `.orch/knowledge/` (one new rule file), `internal/workspace/local/foreignorch.go`,
+  `internal/workspace/local/foreignorch_test.go`,
+  `internal/workspace/daemon/handlers.go` (`host.info`). Depends on: F7.1.
 - **F7.3 — worktrees, task diff and init on the server** (FR-39, FR-40,
   FR-42): `orch.init` with the daemon's binary; returned roots qualified;
   real-git tests through the loopback daemon: a task worktree of a remote
@@ -1580,7 +1606,8 @@ F6.5 for F6.4, F6.6 for F6.2/F6.4/F6.5, F6.8 for F6.7.
   `internal/workspace/local/init_test.go`,
   `internal/workspace/remote/qualify.go`,
   `internal/workspace/remote/qualify_test.go`,
-  `internal/workspace/daemon/remote_project_test.go`, `desktop/init.go`,
+  `internal/workspace/daemon/remote_project_test.go`,
+  `internal/workspace/daemon/handlers_orch.go` (`orch.init`), `desktop/init.go`,
   `desktop/init_test.go`, `desktop/frontend/src/worktrees.ts`,
   `desktop/frontend/src/worktrees.test.ts`,
   `desktop/frontend/src/shell/Worktrees.tsx`. Depends on: F7.1.
@@ -1618,6 +1645,8 @@ In F7, F7.2–F7.5 run in parallel after F7.1.
   remotely. Files/dirs: `internal/workspace/workspace.go`,
   `internal/workspace/types_chat.go`,
   `internal/workspace/local/host.go`, `internal/workspace/remote/client.go`,
+  `internal/workspace/local/chat.go` (a minimal local `Agents` the daemon
+  serves; F8.2 moves the desktop's body into it),
   `internal/workspace/daemon/handlers.go`,
   `internal/workspace/daemon/handlers_chat.go`,
   `internal/workspace/remote/chat.go`, `internal/workspace/wire/methods.go`,
@@ -1648,7 +1677,8 @@ In F7, F7.2–F7.5 run in parallel after F7.1.
   `internal/workspace/local/agents.go`,
   `internal/workspace/local/agents_test.go`, `internal/acp/client.go` (the
   auth error's code exposed), `internal/acp/client_test.go`,
-  `desktop/agents.go`, `desktop/agents_test.go`. Depends on: F8.2.
+  `desktop/agents.go`, `desktop/agents_test.go`, `desktop/terminal.go`,
+  `desktop/terminal_test.go` (`OpenAgent` on a remote root). Depends on: F8.2.
 - **F8.4 — mentions and orch tools on the server** (FR-48, FR-51):
   @-mentions resolved through `admit` on the server, `file://` URIs of server
   paths, `orch mcp` from `~/.orch/bin/current` with `ORCH_PROJECT_ROOT`;
