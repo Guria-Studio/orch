@@ -1,7 +1,7 @@
 ---
 type: arch
 project_id: orch
-version: 0.1
+version: 0.2
 depends_on:
   - docs/prd/002-remote-workspace.md
   - docs/arch/000-discovery.md
@@ -19,8 +19,10 @@ Scope: `desktop/` (Go module and `desktop/frontend/`), new packages under
 numbers are the tree at `52bf485` (branch `docs/remote-workspace-plan`; the
 code is `34f36d2`, as in discovery). Facts already established in
 `docs/arch/000-discovery.md` are cited by section (§3.7.x) instead of
-repeated. Decisions marked **(gate)** need the user's answer at the design
-gate; the rest follow from the PRD, the operator rules or the code.
+repeated. Decisions marked **(gate)** went to the user at the design gate;
+those marked **(gate: decided 2026-12-05)** record the answer (D1, D2, D3,
+D5, D7, D10, D19 accepted; D18 changed by the user). The rest follow from
+the PRD, the operator rules or the code.
 
 ## Context
 
@@ -130,10 +132,11 @@ What changes in the move is only what was implicit in `package main`:
   (`os.Root` on an admitted folder, or a verified task worktree,
   `desktop/worktrees.go:114-204`). The agent's directory is new (rule *no
   folder without Files.open, agents included*; it closes discovery §8.13).
-- **Machine facts are injected.** `local.Options{Home, TrashDir, Env, OrchBin,
-  Hostname}`: the Mac passes `~/.Trash` and today's environment; the daemon
-  passes `~/.orch/trash`, the login-shell environment (`envprobe.go`) and its
-  own binary.
+- **Machine facts are injected.** `local.Options{Home, TrashDir,
+  PerVolumeTrash, Env, OrchBin, Hostname}`: the Mac passes `~/.Trash` and
+  today's environment; the daemon passes `~/.orch/trash` with
+  `PerVolumeTrash` on (D18), the login-shell environment (`envprobe.go`) and
+  its own binary.
 - **Streams get rings** (C5) for terminals and agents. Locally a terminal
   still ends with the app (`ServiceShutdown`); only the daemon keeps them.
 
@@ -554,8 +557,13 @@ under the user cache dir). No SSH secret is stored anywhere.
   log/workspace.log            daemon log, 1 MiB × 2
   workspace/folders.json       {clients: {<clientId>: [abs paths]}}
   workspace/runs/<project-id>/<started>.log, run.json   orch run output and pid record
-  trash/<name>, trash/index.jsonl    FR-52: items and {name, from, at}
+  trash/<name>                 FR-52: items from the home folder's filesystem
+  trash/index.jsonl            FR-52: {from, to, volume, dev, at, done} for every volume
 ```
+
+Outside `~/.orch/`, only for FR-52 (D18): `<volume root>/.orch-trash/`
+(`01777`, shared by the volume's users) and its `<uid>/` (`0700`), created
+the first time something on that filesystem is deleted from the IDE.
 
 `~/.orch/` already holds the CLI's caches (`internal/update/update.go:254`
 `update-check.json`, `cli-versions.json`). The project's own state stays in
@@ -584,7 +592,9 @@ type Host interface {
 // Files, Git and Search: the bound methods of desktop's Files, Git and Search
 // (§3.3, §3.4, files_ops.go, gitinfo.go, worktrees.go, taskdiff*.go,
 // search.go) with ctx first and root a host path, same results and errors.
-// Additions: Trash keeps its signature (TrashDir is an option);
+// Additions: Trash keeps its signature (TrashDir and PerVolumeTrash are
+// options, D18); Trashed(ctx) ([]TrashItem, error) reads index.jsonl
+// (TrashItem{From, To, Volume, At}) for listing across volumes;
 // Upload(ctx, root, rel string, size int64) (Upload, error) for FR-28;
 // Browse(ctx, path string) (DirList, error) — directories only, outside the
 // confinement, for the folder picker (FR-22).
@@ -651,6 +661,7 @@ type Session struct { // sessions.list, Servers.Sessions
 type Options struct {
     Roots    func(ctx context.Context) (projects, others []string, err error)
     Home, TrashDir, OrchBin, Hostname string
+    PerVolumeTrash bool     // daemon only: <volume root>/.orch-trash/<uid> off the home filesystem
     Env      []string // nil inherits
     Clock    func() time.Time
 }
@@ -772,15 +783,16 @@ state, since}`, `remote.timeout`, `remote.busy`, `remote.protocol`,
 `remote.version_mismatch {from, to, sessions}`, `remote.session_ended
 {reason}`, `remote.bad_target {target}`, `remote.not_a_folder {path}`,
 `remote.too_large {cap}`, `remote.foreign_orch {path, version}`,
+`remote.linger_needed {user}`,
 `run.already_running {pid, started}`, `run.not_running`,
 `agent.not_logged_in {agent, command}`, `agent.not_installed {agent}`,
-`trash.cross_device`. The existing `files.*` and `git.*` codes travel
+`trash.volume_not_writable {volume}`. The existing `files.*` and `git.*` codes travel
 unchanged (C3).
 
 ## Decisions
 
 - **D1 — The shared code lives in the orch module, `internal/workspace/…`,
-  imported by the desktop (gate).** Chosen: move the services there (C1, C2)
+  imported by the desktop (gate: decided 2026-12-05 — accepted as proposed).** Chosen: move the services there (C1, C2)
   so the server binary is the `orch` the user already has and the desktop
   imports it as it imports `internal/cli` today (legal, `desktop/go.mod:1`,
   §3.1). Its tests then run in the root `make test` with `-race` on Linux
@@ -797,7 +809,8 @@ unchanged (C3).
   desktop uses (`ReadFile`, `Rename`, `Chmod`, `Readlink`;
   `desktop/files.go:103`, `:171-175`, `git.go:935`) exist since 1.25; a moved
   file needing a 1.26 feature means raising the root directive, a decision.
-- **D2 — Routing by qualified root strings (gate).** Chosen: a remote
+- **D2 — Routing by qualified root strings (gate: decided 2026-12-05 —
+  accepted as proposed).** Chosen: a remote
   folder's root is `remote://<server-id>/srv/app`; the desktop's router (C9)
   picks the Host from it; the page passes it where it passes a path today.
   Bound signatures stay (rule *regenerate bindings*: only skeletons change
@@ -812,7 +825,7 @@ unchanged (C3).
   the dashboard URLs (C12's nine call sites), the worktree path check
   (`src/worktrees.ts:13-15`, which keeps working on the suffix).
 - **D3 — Types move with the code; desktop aliases them; bindings
-  regenerate (gate).** Chosen: `type Entry = workspace.Entry` in
+  regenerate (gate: decided 2026-12-05 — accepted as proposed).** Chosen: `type Entry = workspace.Entry` in
   `package main`. Wails generates a moved type under its real package — the
   committed bindings already do it for `internal/chat` and `internal/acp`
   (`frontend/bindings/github.com/Guria-Studio/orch/internal/{chat,acp}/models.ts`)
@@ -829,7 +842,7 @@ unchanged (C3).
   would pay a socket hop. Tradeoff: the remote path has code the local path
   never exercises (wire, daemon); covered by the loopback daemon tests.
 - **D5 — A per-user daemon on demand, reached through a stateless `attach`
-  (gate).** Chosen: C4. Rejected: (a) tmux/dtach on the server — a
+  (gate: decided 2026-12-05 — accepted as proposed).** Chosen: C4. Rejected: (a) tmux/dtach on the server — a
   prerequisite NFR-13 does not allow, and no structured streams; (b) a
   systemd user service — writes under `~/.config/systemd` (NFR-12), needs
   lingering, Linux only; (c) the attach process owning the sessions — it dies
@@ -846,8 +859,8 @@ unchanged (C3).
   per terminal — a new authentication per tab, no reattach, no shared
   fairness. Tradeoff: our own framing to test (F5.2), with fuzzing of the
   frame reader.
-- **D7 — The system `ssh`, not `golang.org/x/crypto/ssh` (gate: the
-  alternative is a new dependency).** Chosen: C7. `~/.ssh/config` with
+- **D7 — The system `ssh`, not `golang.org/x/crypto/ssh` (gate: decided
+  2026-12-05 — accepted as proposed; no SSH library is added).** Chosen: C7. `~/.ssh/config` with
   `Include`, `Match`, `ProxyJump`, canonicalisation, FIDO/`sk-` keys, the
   ssh-agent, `known_hosts` with hashed names, keyboard-interactive 2FA and
   Tailscale SSH behave exactly as in the person's terminal (FR-7), and FR-7's
@@ -918,7 +931,8 @@ unchanged (C3).
   IDE-installed binary in place and break the install key, so `orch upgrade`
   refuses a binary under `~/.orch/bin/` as it refuses Homebrew's
   (`internal/update/install.go:152`).
-- **D10 — The app carries the four server binaries (gate: app size).**
+- **D10 — The app carries the four server binaries (gate: decided
+  2026-12-05 — accepted: the app bundles the four gzipped server binaries).**
   Chosen: C8, as the PRD assumes (install with no internet on the server).
   Rejected: (a) the server downloads the GitHub release and checks
   `checksums.txt` (`internal/update/install.go:34-99` already can) — fails
@@ -977,23 +991,56 @@ unchanged (C3).
   (daemon crash) that should not happen. Tradeoff: a daemon crash or upgrade
   ends agent sessions; their transcripts on the Mac resume with
   `session/load` (FR-50).
-- **D18 — The server trash is the local trash with another folder (gate:
-  FR-52's cross-filesystem refusal).** Chosen: `Files.Trash`
-  (`desktop/files_ops.go:402-458`) with `TrashDir = ~/.orch/trash` on the
-  server, the same naming (" (1)"), the same refusals, plus a line in
-  `index.jsonl` naming where the item came from. Rejected: copy-then-delete
-  across filesystems — a big folder copied over minutes before anything is
-  removed, and a half-copied trash if it fails. Tradeoff: a project on
-  another filesystem than the home folder (a separate `/srv` disk is common)
-  cannot delete from the tree — `trash.cross_device` says so — exactly as a
-  local project on another volume today (discovery §8.9).
-- **D19 — `github.com/creack/pty` joins the root module (gate: dependency).**
-  Chosen: the version the desktop already uses (`desktop/go.mod:7`, v1.1.24;
-  no cgo), now required by `internal/workspace/local`. Rejected: our own
-  `openpty` over `golang.org/x/sys/unix` — per-OS ioctl code to maintain for
-  four targets. Tradeoff: one more direct dependency in `go.mod`, stated in
-  the F5.1 PR as `CLAUDE.md` asks. `golang.org/x/sys` becomes direct (peer
-  credentials); it is already in the module graph.
+- **D18 — The server trash is per filesystem, always a rename (gate:
+  decided 2026-12-05 — changed by the user from the proposal).** Chosen: on
+  the server, `Files.Trash` (`desktop/files_ops.go:402-458`, moved to
+  `local/trash.go`) keeps its signature, gesture, confirmation and refusals
+  (the folder itself, `cleanRel`), with a per-volume destination
+  (`local.Options.PerVolumeTrash`, set only by the daemon; the Mac keeps
+  `~/.Trash` and today's behaviour, NFR-15):
+  - **Which trash.** `Lstat` the item and `Stat` `~/.orch/trash` (created
+    0700). Same `st_dev`: the item is renamed into `~/.orch/trash/`.
+    Otherwise into `<volume root>/.orch-trash/<uid>/`, after the XDG
+    trash's per-volume `.Trash-$uid` (`<uid>` is the numeric uid).
+  - **Finding the volume root** (`st_dev` walk-up): from the item's parent
+    directory, step to `..` while the parent's `st_dev` equals the item's;
+    the last directory with that `st_dev` is the mount point (`/` ends the
+    walk). No `/proc/mounts` parsing, the same on Linux and macOS.
+  - **Creating it safely.** `<root>/.orch-trash` is shared by every user of
+    the volume, so it is created `01777` (sticky, like `/tmp`) when missing;
+    `<uid>/` inside it is created `0700`. Before use, `Lstat` checks that
+    `.orch-trash` is a real directory (not a symlink) and either sticky
+    world-writable or owned by the uid, and that `<uid>/` is a real directory
+    owned by the uid with mode `0700`; anything else is refused.
+  - **Always a rename.** `rename(2)` within one filesystem, never a copy, so
+    the item is either still in place or whole in the trash. Names taken in
+    the destination get " (1)", " (2)"… as today.
+  - **Refusal.** When the volume root is not writable by the user (or the
+    checks above fail, or `rename` still answers `EXDEV`, as across two bind
+    mounts of one device), nothing moves and the coded
+    `trash.volume_not_writable {volume}` says to delete the item from a
+    terminal on the server.
+  - **Index.** Every move appends `{from, to, volume, dev, at}` (absolute
+    original path, absolute trash location) to `~/.orch/trash/index.jsonl`,
+    written before the rename and marked done after it, so listing and
+    restoring find items on every volume from one file; a restore is a
+    rename back from `to` to `from` (by hand with `mv` in this release; an
+    IDE restore is a later candidate). A line whose `to` no longer exists is
+    skipped when listing.
+  Rejected: (a) copy-then-delete across filesystems — a big folder copied for
+  minutes before anything is removed, a half-copied trash if it fails; (b)
+  refusing every other filesystem (the proposal) — projects on a separate
+  `/srv` disk, common on servers, could not delete from the tree. Tradeoff:
+  orch writes one directory outside `~/.orch` per volume it deletes on,
+  `<volume root>/.orch-trash/` — NFR-12 now names it.
+- **D19 — `github.com/creack/pty` joins the root module (gate: decided
+  2026-12-05 — accepted; this is the user-approved new dependency
+  `CLAUDE.md` *Stack* requires, to be cited in the F5.1 PR).** Chosen: the
+  version the desktop already uses (`desktop/go.mod:7`, v1.1.24; no cgo), now
+  required by `internal/workspace/local`. Rejected: our own `openpty` over
+  `golang.org/x/sys/unix` — per-OS ioctl code to maintain for four targets.
+  Tradeoff: one more direct dependency in `go.mod`. `golang.org/x/sys`
+  becomes direct (peer credentials); it is already in the module graph.
 - **D20 — The agent's directory goes through admission on both sides.**
   Chosen: `Agents.Open/IDs/List(dir)` call `admit(dir)` locally too (rule
   *agents included*). Rejected: checking only on the server — two rules for
@@ -1044,7 +1091,9 @@ unchanged (C3).
   distributions), so FR-3/FR-16 fail there. *Mitigation:* `Setsid` survives
   sshd's hang-up but not logind; the daemon reports
   `loginctl show-user $USER -p Linger`/`KillUserProcesses` in `host.info`
-  and the page tells the person to run `loginctl enable-linger` once. macOS
+  and the page tells the person to run `loginctl enable-linger` once
+  (`remote.linger_needed`, PRD *Assumptions*; detection in F5.3, the notice
+  in F5.8). macOS
   servers are checked in the NFR-13 platform matrix.
 - **Notarization of a bundle that contains Mach-O server binaries.**
   *Mitigation:* they ship gzipped (data, not executables); if the notary
@@ -1082,11 +1131,14 @@ unchanged (C3).
 ### PRD tension
 
 1. **NFR-12 "at most two installed versions"** vs D9: a version a running
-   `orch run` still uses is kept, so three can exist until it ends. Proposed
-   wording: "at most two, plus any version a running process still uses".
-2. **FR-52 refuses a delete across filesystems** (D18). If the user's
-   servers keep projects on a separate disk, they may prefer copy-then-delete
-   (rejected alternative) — a gate answer.
+   `orch run` still uses is kept, so three can exist until it ends.
+   *Resolved at the design gate (2026-12-05):* NFR-12 now reads "at most two
+   installed versions, plus any version a running process still uses".
+2. **FR-52 across filesystems** (D18). *Resolved at the design gate
+   (2026-12-05):* the user chose a per-volume trash (`<volume
+   root>/.orch-trash/<uid>/`, rename only) over the proposed refusal; FR-52
+   and NFR-12 (which now names that directory as the one footprint outside
+   `~/.orch/`) were updated to match.
 3. **NFR-15 vs the rule *agents included*** (D20): a local chat's folder is
    now checked; invisible in the page, but local behaviour does change in
    code.
@@ -1106,7 +1158,7 @@ Nothing in the PRD was found unbuildable.
 | --- | --- |
 | FR-1 | C9 `Servers.Add`, `desktop.json` `servers`; ssh reads `~/.ssh` (C7) |
 | FR-2 | C9 `Servers.Remove`, C12 confirmation; no server call (C4 registry untouched) |
-| FR-3 | C9 `Disconnect`, C4 daemon + sessions independent of `attach` |
+| FR-3 | C9 `Disconnect`, C4 daemon + sessions independent of `attach`; logind/linger detection in `host.info` (*Risks*) |
 | FR-4 | C6 states, C9 `server` events, C12 `HostBadge` everywhere |
 | FR-5 | C6 reconnect/backoff, `RetryNow`/`StopRetrying` |
 | FR-6 | C7 classifier + install errors, coded messages |
@@ -1155,7 +1207,7 @@ Nothing in the PRD was found unbuildable.
 | FR-49 | `Terminals.OpenAgent` on a remote root (C2 terminals) |
 | FR-50 | C11 transcript with server and session; resume or offline message |
 | FR-51 | C11 `orch mcp` from `current` with `ORCH_PROJECT_ROOT` |
-| FR-52 | D18 server trash (`TrashDir`, `index.jsonl`), C12 same gesture |
+| FR-52 | D18 per-volume server trash (`~/.orch/trash`, `<volume root>/.orch-trash/<uid>`, `index.jsonl`), C12 same gesture |
 | NFR-1 | C7: every byte through the ssh session; no other transport |
 | NFR-2 | C4 unix socket 0600 in a 0700 dir, peer-uid check, no TCP; bridge (C10) |
 | NFR-3 | C7 `-a -x ForwardAgent=no`, askpass outside the app, ControlPath outside `~/.ssh`, nothing stored |
@@ -1167,7 +1219,7 @@ Nothing in the PRD was found unbuildable.
 | NFR-9 | C8 gzip (~8 MB per platform), C7 progress every 500 ms |
 | NFR-10 | C3 credits, C5 ring/log/batcher with caps |
 | NFR-11 | C10 ETag/304, C3 ping only |
-| NFR-12 | Data model (everything under `~/.orch`), C4 idle exit, GC, no rc edits (D22) |
+| NFR-12 | Data model (everything under `~/.orch` but the per-volume trash of D18), C4 idle exit, GC keeping in-use versions (D9, D11), no rc edits (D22) |
 | NFR-13 | C8 static builds of the release matrix, no internet needed; platform matrix in CI (F5.6) |
 | NFR-14 | C6 per-server connections and deadlines, C12 `allSettled` |
 | NFR-15 | D4, moves with tests, local paths unchanged |
@@ -1252,7 +1304,11 @@ skeleton depends on the previous phase's last packages.
   uid, detached start from `attach` with the 5 s wait, log rotation, idle
   exit with an injected clock, the session registry (`sessions.list/end`),
   boot id and restart detection, `daemon.shutdown`, the version-mismatch
-  mode, version GC; testscript for `serve`/`attach` on a temp `HOME`.
+  mode, version GC, the logind check (Linux: `loginctl show-user` for
+  `Linger=no` with `KillUserProcesses=yes` in `logind.conf`, reported in
+  `host.info` so the page shows `remote.linger_needed` with `loginctl
+  enable-linger`; the parsing behind a seam, tested on captured outputs);
+  testscript for `serve`/`attach` on a temp `HOME`.
   Files/dirs: `internal/workspace/daemon/serve.go`,
   `internal/workspace/daemon/attach.go`, `internal/workspace/daemon/lock.go`,
   `internal/workspace/daemon/sessions.go`, `internal/workspace/daemon/gc.go`,
@@ -1313,7 +1369,8 @@ skeleton depends on the previous phase's last packages.
   rename, remove with confirmation, connect/disconnect, badge with step,
   progress and last contact, approve URL, *Retry now*/*Stop*), the upgrade
   dialog listing sessions, the session list with Attach/End, terminal tab
-  label, gap marker, exit reason, offline notice, restored tabs, copy in
+  label, gap marker, exit reason, offline notice, restored tabs, the
+  `loginctl enable-linger` notice on the server's entry, copy in
   en/es/pt, `desktop/README.md` section. Files/dirs:
   `desktop/frontend/src/servers.ts`, `desktop/frontend/src/servers.test.ts`,
   `desktop/frontend/src/remoteTabs.ts`,
@@ -1384,10 +1441,28 @@ F5.2–F5.6.
   `desktop/files_test.go`, `desktop/gitinfo_test.go`. Depends on: F6.1.
 - **F6.3 — upload and the server trash** (FR-28, FR-52): `upload.*` with
   credit, temp name, rename on commit, cancel cleanup, the 100 MiB refusal
-  before sending, progress events; the server trash with `index.jsonl` and
-  `trash.cross_device`; `Files.Import` remote branch. Files/dirs:
+  before sending, progress events; `Files.Import` remote branch; the
+  per-volume server trash of D18 — `~/.orch/trash` on the home filesystem,
+  `<volume root>/.orch-trash/<uid>/` elsewhere, the `st_dev` walk-up, the
+  `01777`/`0700` creation and ownership checks, rename only, the
+  index written before and marked after the rename, `Trashed` listing,
+  `trash.volume_not_writable`. The device lookup is a seam (`statDev func(path
+  string) (uint64, error)`), so tests build a second "volume" inside a temp
+  dir without mounting anything. Tests: same filesystem → `~/.orch/trash`;
+  other device → `<root>/.orch-trash/<uid>/` created with the right modes,
+  the walk-up stopping at the device boundary and at `/`; an existing
+  `.orch-trash` that is a symlink, or owned by another uid and not sticky →
+  refused; a read-only volume root → `trash.volume_not_writable` and the
+  item untouched; `EXDEV` from rename → the same refusal; name collisions;
+  the index lists items on both volumes with their original paths and a
+  `mv` back restores one; the project folder itself refused; on Linux CI an
+  optional real second filesystem (`/dev/shm` when its device differs from
+  the temp dir's), skipped otherwise. The Mac's trash unchanged (the moved
+  local tests pass as they were). Files/dirs:
   `internal/workspace/local/upload.go`, `internal/workspace/local/upload_test.go`,
   `internal/workspace/local/trash.go`, `internal/workspace/local/trash_test.go`,
+  `internal/workspace/local/trashvol.go`,
+  `internal/workspace/local/trashvol_test.go`,
   `internal/workspace/daemon/handlers_upload.go`,
   `internal/workspace/remote/upload.go`, `desktop/upload.go`,
   `desktop/upload_test.go`. Depends on: F6.2.

@@ -1,7 +1,7 @@
 ---
 type: prd
 project_id: orch
-version: 0.2
+version: 0.3
 generated_by: orch-prd
 generated_at: 2026-12-05
 title: Remote workspace over SSH
@@ -447,17 +447,29 @@ to keep the session alive by hand (tmux) for anything long-running.
 
 - **FR-52** — In a remote folder the person can delete a file or folder from
   the file tree with the same gesture and the same confirmation as in a local
-  folder. The item is moved, not erased, into a trash on the server,
-  `~/.orch/trash/`, which keeps it and the path it came from until the person
-  empties it by hand; nothing is ever deleted outright. Its limits are the
-  local trash's: the folder itself is refused, and an item on another
-  filesystem than the server's home folder is refused with a message rather
-  than copied (user decision 8). *Acceptance:* deleting `src/old.go` in
-  `devbox: /srv/app` after confirming leaves no `src/old.go` there and a file
-  with its content under `~/.orch/trash/` on the server, with
-  `/srv/app/src/old.go` recorded as its origin; moving it back with `mv` in a
-  remote terminal restores it; the same gesture on a local file still uses
-  the Mac's Trash; deleting the folder `/srv/app` itself is refused.
+  folder. The item is moved, never copied and never erased, into a trash on
+  the server's filesystem that holds it: `~/.orch/trash/` when it is on the
+  same filesystem as the home folder, else `<that filesystem's
+  root>/.orch-trash/<uid>/` (private to the user, like the XDG trash's
+  per-volume `.Trash-$uid`). An index under `~/.orch/trash/` records every
+  item's original path and where it went, whatever the filesystem, so every
+  deleted item can be found and put back until the person empties the trash
+  by hand. The folder itself is refused, as locally; when the filesystem's
+  root is not writable by the user, the delete is refused with a message
+  saying to delete the item from a terminal on the server, and nothing moves
+  (user decision 8, amended at the design gate 2026-12-05). *Acceptance:*
+  deleting `src/old.go` in `devbox: /srv/app`, with `/srv/app` on the same
+  disk as the home folder, after confirming leaves no `src/old.go` there and
+  a file with its content under `~/.orch/trash/`, with `/srv/app/src/old.go`
+  and that location recorded in the index; with the project on another disk
+  mounted at `/data` (`/data/app`), deleting `src/old.go` leaves it under
+  `/data/.orch-trash/<uid>/` (mode 0700, owned by the user), recorded in the
+  same index, and the disk's free space and the file's inode are unchanged (a
+  rename, not a copy); moving either back with `mv` to its recorded path in
+  a remote terminal restores it; with `/data` not writable by the user, the
+  delete shows the refusal and the file stays; the same gesture on a local
+  file still uses the Mac's Trash; deleting the folder `/srv/app` itself is
+  refused.
 
 ## Non-functional requirements
 
@@ -539,15 +551,20 @@ to keep the session alive by hand (tmux) for anything long-running.
 - **NFR-12 — Footprint on the server.** Everything orch installs or keeps on
   the server for the remote workspace, outside the project folders and the
   files its features write there (orch's project state, task worktrees),
-  lives under `~/.orch/`. It needs no root or `sudo`, adds no system service
-  and nothing that starts at boot, and edits no shell startup file. At most
-  two installed versions are kept, and they take at most 200 MB together. The
-  server side, idle (connected or not, no session running), uses under 1% of
-  one CPU averaged over a minute and under 150 MB of memory. *Acceptance:* a
-  listing of the SSH user's home before and after install and a session
-  differs only under `~/.orch/` and in the project folders; after three
-  upgrades two versions remain; idle CPU and memory measured on each
-  supported platform.
+  lives under `~/.orch/` — except the per-filesystem trash of FR-52,
+  `<filesystem root>/.orch-trash/<uid>/`, created only when something on
+  that filesystem is deleted from the IDE. It needs no root or `sudo`, adds no
+  system service and nothing that starts at boot, and edits no shell startup
+  file. At most two installed versions are kept, plus any version a running
+  process still uses; the two take at most 200 MB together. The server side,
+  idle (connected or not, no session running), uses under 1% of one CPU
+  averaged over a minute and under 150 MB of memory. *Acceptance:* a listing
+  of the SSH user's home before and after install and a session differs only
+  under `~/.orch/` and in the project folders; after three upgrades with no
+  `orch run` running two versions remain, and with an `orch run` started on
+  the first version still running, that version is kept as well until it
+  ends; idle CPU and memory measured on each supported platform. *(Reworded
+  at the design gate, 2026-12-05.)*
 - **NFR-13 — Compatibility.** The orch on the server is always the desktop
   app's version (user decision 4); a server side of another version is never
   used. Supported servers: Linux and macOS, x86_64 and arm64 (user decision
@@ -602,8 +619,11 @@ Taken at the scope gate (2026-12-05):
    credentials the moment the Mac went away. This departs from "exactly as in
    the terminal" (FR-7) on purpose.
 8. **Deleting in a remote folder moves the item to a trash on the server**,
-   `~/.orch/trash/`, recoverable, with the same gesture as a local delete
-   (FR-52). Nothing is deleted outright.
+   recoverable, with the same gesture as a local delete (FR-52). Nothing is
+   deleted outright. *Amended at the design gate (2026-12-05):* the trash is
+   per filesystem — `~/.orch/trash/` on the home folder's filesystem,
+   `<filesystem root>/.orch-trash/<uid>/` on any other — always a rename,
+   never a copy, with one index under `~/.orch/trash/`.
 9. **One operator per OS user.** Several people on one server are out of
    scope (*Non-goals*); each OS user has their own `~/.orch`.
 10. **The performance targets** (NFR-7, NFR-8, NFR-9, NFR-11) and the
@@ -669,6 +689,15 @@ Decisions taken without the user, each open to challenge.
   session lives until the person ends it, its process exits, or the server
   restarts; forgotten ones are found in the session list (FR-18). Whether an
   idle-expiry is needed is left to experience.
+- **Hosts that kill user processes at logout.** On a Linux server where
+  systemd-logind ends a user's processes when their last session closes
+  (`KillUserProcesses=yes` without lingering for that user), nothing orch
+  starts there can outlive the connection, so FR-3, FR-16, FR-37 and FR-46
+  cannot hold. The IDE does not change the server's configuration: it
+  detects the case on connect and says so on that server's entry, suggesting
+  `loginctl enable-linger` run once in a terminal on the server (recorded at
+  the design gate, 2026-12-05; `docs/arch/002-remote-workspace.md`,
+  *Risks*).
 - **One Mac at a time is the target.** A second Mac connecting to the same
   server account sees the same sessions (FR-18); typing into one terminal
   from two Macs at once is not designed for.
