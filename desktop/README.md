@@ -112,6 +112,21 @@ text now open in Monaco's diff editor, read-only and in two columns
 however narrow the pane. A binary or too-large file shows a notice instead.
 The diff editor is a lazy chunk; if it fails to load, *Retry* loads it again.
 
+The tab's header says what is compared: the live worktree, or the committed
+branch ("because the worktree is gone" once the worktree was removed), against
+the base ref (`origin/main`, or `main` when there is no remote) from the
+7-character merge-base (hover it for the full sha); in a narrow pane the
+header wraps rather than cutting any of them off. *Refresh* reads the changes
+again. The file list is a listbox: once it has focus, ↑/↓ move the marked file
+(a screen reader announces it, and it scrolls into view) and Enter opens it.
+*Open in editor* is offered only for a file that still exists in a live
+worktree: it opens that file from the worktree in the Files editor. A deleted
+file has nothing left to open, and a committed branch has no folder, so
+neither offers it. A list cut at the cap and a diff Monaco gave up on (it took
+longer than the editor's time limit) each say so. The task diff only reads:
+both sides are read-only and nothing here stages, commits or discards (that is
+Source Control's, which this does not touch).
+
 ## Package
 
 ```sh

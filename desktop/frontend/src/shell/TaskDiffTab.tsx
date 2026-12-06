@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { TaskDiffEntry, TaskDiffList, TaskDiffSides } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { onceLoader } from "../chunkLoad";
 import { causeOf, codedText, errorText } from "../coded";
 import { useT } from "../i18n";
-import { fileLabel, fileNotice, statusLabelKey, statusLetter } from "../taskDiffView";
+import { canOpenFile, entryNotice, fileLabel, headerOf, listNotice, moveSelection, noticeOf, statusLabelKey, statusLetter } from "../taskDiffView";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 // A task's changes against its base: the list of files, and the one chosen in
@@ -27,11 +27,16 @@ const failText = (err: unknown, fallback: string) => (causeOf(err) ? errorText(e
 
 type Picked = { entry: TaskDiffEntry; sides: TaskDiffSides | null; error: string };
 
-export function TaskDiffTab({ root, task }: { root: string; task: string }) {
+export function TaskDiffTab({ root, task, onOpenFile }: { root: string; task: string; onOpenFile?: (worktreeRoot: string, path: string) => void }) {
   const t = useT();
   const [list, setList] = useState<TaskDiffList | null>(null);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState<Picked | null>(null);
+  // The marked file: the listbox's active option, which the arrows move and
+  // Enter opens. -1 is none.
+  const [cursor, setCursor] = useState(-1);
+  // Bumped by Refresh (FR-27): Git.TaskDiff is asked again.
+  const [loads, setLoads] = useState(0);
   const seq = useRef(0);
   // Bumped by Retry so this owner renders again and picks up the fresh lazy editor.
   const [, setRetries] = useState(0);
@@ -40,6 +45,8 @@ export function TaskDiffTab({ root, task }: { root: string; task: string }) {
     setList(null);
     setError("");
     setPicked(null);
+    setCursor(-1);
+    seq.current++;
     let live = true;
     Git.TaskDiff(root, task).then(
       (l) => live && setList(l),
@@ -48,7 +55,18 @@ export function TaskDiffTab({ root, task }: { root: string; task: string }) {
     return () => {
       live = false;
     };
-  }, [root, task]);
+  }, [root, task, loads]);
+
+  // The marked option stays in view when the arrows move it past the pane's edge.
+  const marked = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    marked.current?.scrollIntoView?.({ block: "nearest" });
+  }, [cursor]);
+  const listbox = useRef<HTMLUListElement>(null);
+  const ids = useId();
+  const optionId = (i: number) => `${ids}-file-${i}`;
+
+  const refresh = () => setLoads((n) => n + 1);
 
   const choose = (entry: TaskDiffEntry) => {
     if (!list) return;
@@ -60,50 +78,123 @@ export function TaskDiffTab({ root, task }: { root: string; task: string }) {
     );
   };
 
-  if (error) return <Message tone="error">{error}</Message>;
-  if (!list) return <Message>{t("taskdiff.loading")}</Message>;
-  if (list.errorCode || list.error) return <Message tone="error">{codedText(list.errorCode, list.params, list.error ?? "")}</Message>;
-  const files = list.files ?? [];
-  if (files.length === 0) return <Message>{t("taskdiff.no_files")}</Message>;
+  // Refresh stays reachable on every outcome, so a failed or stale list can be asked for again.
+  const refreshButton = (
+    <button type="button" onClick={refresh} className="shrink-0 rounded-md border border-line-strong px-2 py-0.5 text-xs hover:bg-white/8">
+      {t("common.refresh")}
+    </button>
+  );
+  const frame = (content: React.ReactNode, header?: React.ReactNode) => (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3 py-1.5 text-xs">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-muted-fg" data-testid="taskdiff-header">
+          {header}
+        </div>
+        {refreshButton}
+      </div>
+      <div className="min-h-0 flex-1">{content}</div>
+    </div>
+  );
 
-  return (
+  if (error) return frame(<Message tone="error">{error}</Message>);
+  if (!list) return frame(<Message>{t("taskdiff.loading")}</Message>);
+  if (list.errorCode || list.error) return frame(<Message tone="error">{codedText(list.errorCode, list.params, list.error ?? "")}</Message>);
+  const head = headerOf(list);
+  // Three items in a wrapping row, so neither a narrow pane nor a long base ref
+  // clips the merge-base; the short sha carries the full one as its title.
+  const header = (
+    <>
+      <span className="text-fg">{t(`taskdiff.header.${head.mode}`)}</span>
+      <span className="break-all">{t("taskdiff.header.base", { base: head.baseRef })}</span>
+      <span title={list.mergeBase}>{t("taskdiff.header.merge_base", { sha: head.mergeBase })}</span>
+    </>
+  );
+  const files = list.files ?? [];
+  if (files.length === 0) return frame(<Message>{t("taskdiff.no_files")}</Message>, header);
+
+  // A listbox (NFR-12): focus stays on the list and aria-activedescendant names
+  // the marked option, so a screen reader announces the file Enter will open.
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setCursor((c) => moveSelection(c, e.key === "ArrowDown" ? 1 : -1, files.length));
+    } else if (e.key === "Enter" && cursor >= 0 && cursor < files.length) {
+      e.preventDefault();
+      choose(files[cursor]);
+    }
+  };
+  const cut = listNotice(list) && noticeOf("truncated");
+  const openable = onOpenFile && picked && canOpenFile(head, picked.entry);
+
+  return frame(
     <div className="flex h-full min-h-0">
-      <nav aria-label={t("taskdiff.files")} className="flex w-72 shrink-0 flex-col overflow-y-auto border-r border-line">
-        {list.truncated && <p className="border-b border-line px-3 py-1.5 text-2xs text-amber-300">{t("taskdiff.truncated")}</p>}
-        <ul>
-          {files.map((f) => {
+      <nav className="flex w-72 shrink-0 flex-col overflow-y-auto border-r border-line">
+        {cut && <p className="border-b border-line px-3 py-1.5 text-2xs text-amber-300">{codedText(cut.code, cut.params, cut.text)}</p>}
+        <ul
+          ref={listbox}
+          role="listbox"
+          tabIndex={0}
+          aria-label={t("taskdiff.files")}
+          aria-activedescendant={cursor >= 0 && cursor < files.length ? optionId(cursor) : undefined}
+          onKeyDown={onKeyDown}
+          onFocus={() => setCursor((c) => moveSelection(c, 0, files.length))}
+          className="outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-line-strong"
+        >
+          {files.map((f, i) => {
             const on = picked?.entry.path === f.path;
+            const at = i === cursor;
             return (
-              <li key={`${f.oldPath ?? ""}>${f.path}`}>
-                <button
-                  type="button"
-                  aria-current={on ? "true" : undefined}
-                  onClick={() => choose(f)}
-                  className={`flex w-full items-center gap-2 px-3 py-1 text-left font-mono text-xs hover:bg-muted ${on ? "bg-muted" : ""}`}
-                >
-                  <span className="w-4 shrink-0 text-center text-2xs" title={t(statusLabelKey(f.status))}>
-                    {statusLetter(f.status)}
-                  </span>
-                  <span className="min-w-0 truncate" title={fileLabel(f)}>
-                    {fileLabel(f)}
-                  </span>
-                </button>
+              <li
+                key={`${f.oldPath ?? ""}>${f.path}`}
+                id={optionId(i)}
+                role="option"
+                aria-selected={at}
+                // Its name says the status in words: the letter alone reads as a stray character.
+                aria-label={`${t(statusLabelKey(f.status))} ${fileLabel(f)}`}
+                aria-current={on ? "true" : undefined}
+                ref={at ? marked : undefined}
+                onClick={() => {
+                  setCursor(i);
+                  listbox.current?.focus();
+                  choose(f);
+                }}
+                className={`flex w-full cursor-default items-center gap-2 border-l-2 px-3 py-1 text-left font-mono text-xs hover:bg-muted ${on ? "bg-muted" : ""} ${at ? "border-l-accent bg-muted/60 text-fg" : "border-l-transparent"}`}
+              >
+                <span aria-hidden className="w-4 shrink-0 text-center text-2xs" title={t(statusLabelKey(f.status))}>
+                  {statusLetter(f.status)}
+                </span>
+                <span className="min-w-0 truncate" title={fileLabel(f)}>
+                  {fileLabel(f)}
+                </span>
               </li>
             );
           })}
         </ul>
       </nav>
-      <div className="min-h-0 min-w-0 flex-1">{body(picked, t, () => setRetries((n) => n + 1))}</div>
-    </div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {openable && (
+          <div className="flex shrink-0 justify-end border-b border-line px-3 py-1">
+            <button type="button" onClick={() => onOpenFile(head.root, picked.entry.path)} className="rounded-md border border-line-strong px-2 py-0.5 text-xs hover:bg-white/8">
+              {t("taskdiff.open_editor")}
+            </button>
+          </div>
+        )}
+        <div className="min-h-0 flex-1">{body(picked, t, () => setRetries((n) => n + 1))}</div>
+      </div>
+    </div>,
+    header,
   );
 }
 
 function body(picked: Picked | null, t: ReturnType<typeof useT>, rerender: () => void) {
   if (!picked) return <Message>{t("taskdiff.pick")}</Message>;
-  if (picked.error) return <Message tone="error">{picked.error}</Message>;
+  const notice = entryNotice(picked.sides, picked.error);
+  if (notice === "error") return <Message tone="error">{picked.error}</Message>;
   if (!picked.sides) return <Message>{t("taskdiff.loading")}</Message>;
-  const notice = fileNotice(picked.sides);
-  if (notice) return <Message>{t(`taskdiff.notice.${notice}`)}</Message>;
+  if (notice) {
+    const n = noticeOf(notice);
+    return <Message>{codedText(n.code, n.params, n.text)}</Message>;
+  }
   const { entry, sides } = picked;
   return (
     <ErrorBoundary fallback={(_err, reset) => (
