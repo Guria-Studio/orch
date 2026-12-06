@@ -1,0 +1,866 @@
+package wire
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"sync/atomic"
+)
+
+// Side says which end of the connection a Conn is. It only splits the
+// channel numbers: each side numbers the streams it opens with its own
+// parity, so the two never pick the same one.
+type Side uint8
+
+const (
+	Client Side = iota // opens odd channels: 1, 3, 5…
+	Daemon             // opens even channels: 2, 4, 6…
+)
+
+// Handler answers one incoming request. params is the request's raw params
+// (nil when it sent none). A *workspace.Coded error reaches the caller as
+// the same *workspace.Coded (errors.go). ctx ends when the caller cancels
+// the call ($/cancel) or the connection closes.
+type Handler func(ctx context.Context, params json.RawMessage) (any, error)
+
+// NotifyHandler takes one incoming notification. It runs on the reader
+// goroutine, in order with the DATA frames around it, so it must not block.
+type NotifyHandler func(params json.RawMessage)
+
+// message is one JSON-RPC 2.0 request, notification or response.
+type message struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      *uint64         `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+// incoming is how a received message is decoded: every member stays raw,
+// so that one sent as null ("error":null, "id":null) counts as present,
+// which a typed field cannot tell from an absent one.
+type incoming struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  json.RawMessage `json:"method"`
+	Params  json.RawMessage `json:"params"`
+	Result  json.RawMessage `json:"result"`
+	Error   json.RawMessage `json:"error"`
+}
+
+type response struct {
+	result json.RawMessage
+	err    error
+}
+
+type cancelParams struct {
+	ID uint64 `json:"id"`
+}
+
+// Conn is one protocol connection over a byte stream (the ssh session's
+// stdio, or net.Pipe in tests), after the HELLOs were exchanged on it. One
+// reader goroutine takes frames in; one writer goroutine sends them out in
+// the order they were handed over (FIFO; F5.2.T2 replaces it with priority
+// queues). Both end when the connection closes.
+type Conn struct {
+	rwc  io.ReadWriteCloser
+	r    *bufio.Reader
+	side Side
+
+	out       chan []byte   // encoded frames, to the writer
+	pongs     chan Frame    // PING replies waiting for the writer (MaxPendingPongs)
+	cancels   chan uint64   // ids of our cancelled calls, for $/cancel (MaxCallsInFlight)
+	done      chan struct{} // closed once, by shutdown
+	closeOnce sync.Once
+	closeErr  error         // what closing rwc returned; set once, by shutdown
+	msgSeq    atomic.Uint32 // RPC frame ids (message numbers, for F5.2's reassembly)
+	base      context.Context
+	cancel    context.CancelFunc
+
+	mu         sync.Mutex
+	closed     bool
+	cause      error // why the connection ended; set once, by shutdown
+	unaccepted int   // the peer's channels opened by DATA, not yet accepted
+	nextCall   uint64
+	pending    map[uint64]chan response      // our calls in flight: sent, not yet answered (MaxCallsInFlight)
+	inflight   map[uint64]context.CancelFunc // the peer's calls we serve, until the reply is handed over (MaxCallsInFlight)
+	handlers   map[string]Handler
+	notifies   map[string]NotifyHandler
+	nextChan   uint32
+	streams    map[uint32]*Stream
+	gone       map[uint32]bool // the peer's channels we closed (Stream.Close): late DATA is dropped
+}
+
+// MaxCallsInFlight bounds calls both ways (arch 002, *Named caps*). A call
+// is in flight on the calling side from the moment it is handed to the
+// writer until its response arrives, even when its caller gave up (the
+// handler may still run on the far side), and Call refuses the next one
+// with remote.busy without sending it. On the serving side a request holds
+// its place from the moment it is read until its reply is handed to the
+// writer, which is always inside the caller's span; so a request past the
+// bound means the peer does not count, and it is remote.protocol. A peer
+// that sends requests and reads no replies thus costs at most this many
+// handler goroutines.
+const MaxCallsInFlight = 64
+
+// NewConn starts a connection over rwc. The caller must not read or write
+// rwc afterwards; Close closes it.
+func NewConn(rwc io.ReadWriteCloser, side Side) *Conn {
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &Conn{
+		rwc:      rwc,
+		r:        bufio.NewReaderSize(rwc, HeaderLen+MaxPayload),
+		side:     side,
+		out:      make(chan []byte),
+		pongs:    make(chan Frame, MaxPendingPongs),
+		cancels:  make(chan uint64, MaxCallsInFlight),
+		done:     make(chan struct{}),
+		base:     ctx,
+		cancel:   cancel,
+		pending:  map[uint64]chan response{},
+		inflight: map[uint64]context.CancelFunc{},
+		handlers: map[string]Handler{},
+		notifies: map[string]NotifyHandler{},
+		streams:  map[uint32]*Stream{},
+		gone:     map[uint32]bool{},
+	}
+	if side == Client {
+		c.nextChan = 1
+	} else {
+		c.nextChan = 2
+	}
+	go c.writeLoop()
+	go c.controlLoop()
+	go c.readLoop()
+	return c
+}
+
+// Handle registers h for incoming requests named method, replacing any
+// earlier one. A request for a method with no handler gets -32601.
+func (c *Conn) Handle(method string, h Handler) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.handlers[method] = h
+}
+
+// HandleNotify registers h for incoming notifications named method.
+// Notifications with no handler are dropped.
+func (c *Conn) HandleNotify(method string, h NotifyHandler) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.notifies[method] = h
+}
+
+// Done is closed when the connection is gone.
+func (c *Conn) Done() <-chan struct{} { return c.done }
+
+// Err is why the connection ended: nil while it is open, remote.offline
+// after Close, a write failure or the peer hanging up, and remote.protocol
+// when the peer broke the protocol (a bad frame, a malformed message, too
+// many streams opened at once).
+func (c *Conn) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cause
+}
+
+// Close ends the connection: every pending call and every stream fails with
+// remote.offline, handlers' contexts are cancelled and rwc is closed. It
+// returns what closing rwc returned, whoever closed it (Close, or the
+// reader or writer giving up), so every Close says the same.
+func (c *Conn) Close() error {
+	c.shutdown(errOffline())
+	return c.closeErr // written inside closeOnce, which Do has waited for
+}
+
+// shutdown ends the connection once, failing pending calls and streams with
+// cause (the first cause wins; later ones are ignored).
+func (c *Conn) shutdown(cause error) {
+	c.closeOnce.Do(func() {
+		c.mu.Lock()
+		c.closed = true
+		c.cause = cause
+		for id, ch := range c.pending {
+			ch <- response{err: cause} // buffered: never blocks
+			delete(c.pending, id)
+		}
+		streams := c.streams
+		c.streams = map[uint32]*Stream{}
+		c.unaccepted = 0
+		c.mu.Unlock()
+		for _, s := range streams {
+			s.fail(cause)
+		}
+		c.cancel()
+		close(c.done)
+		c.closeErr = c.rwc.Close()
+	})
+}
+
+// Call sends a request and waits for its response, decoding the result into
+// result (unless result is nil). It returns the handler's *workspace.Coded
+// refusal as one, remote.offline when the connection is or goes away,
+// remote.busy without sending anything when MaxCallsInFlight calls are in
+// flight, and ctx's error when ctx ends first. A call that ctx ends after it
+// was sent asks the far side to cancel it and stays in flight until the far
+// side answers.
+func (c *Conn) Call(ctx context.Context, method string, params, result any) error {
+	p, err := marshalParams(params)
+	if err != nil {
+		return err
+	}
+	ch := make(chan response, 1)
+	c.mu.Lock()
+	if c.closed {
+		cause := c.cause
+		c.mu.Unlock()
+		return cause
+	}
+	if len(c.pending) >= MaxCallsInFlight {
+		c.mu.Unlock()
+		return errBusy()
+	}
+	c.nextCall++
+	id := c.nextCall
+	c.pending[id] = ch
+	c.mu.Unlock()
+
+	// The handoff to the writer waits on ctx too: a writer stuck on a peer
+	// that stopped reading must not hold a cancelled call. A request that
+	// was never handed over is not in flight.
+	if err := c.sendMessageCtx(ctx, message{JSONRPC: "2.0", ID: &id, Method: method, Params: p}); err != nil {
+		c.forget(id)
+		return err
+	}
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return r.err
+		}
+		if result == nil || len(r.result) == 0 {
+			return nil
+		}
+		if err := json.Unmarshal(r.result, result); err != nil {
+			return fmt.Errorf("wire: decode %s result: %w", method, err)
+		}
+		return nil
+	case <-ctx.Done():
+		// The $/cancel goes out from controlLoop: the writer may be stuck,
+		// and the caller returns now either way. The queue never blocks;
+		// when it is full the far side's handler just runs to its end. The
+		// call keeps its place in pending: its late response (into ch,
+		// buffered) frees it.
+		select {
+		case c.cancels <- id:
+		default:
+		}
+		return ctx.Err()
+	}
+}
+
+func (c *Conn) forget(id uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.pending, id)
+}
+
+// Notify sends a notification: a request with no id and no response.
+func (c *Conn) Notify(method string, params any) error {
+	p, err := marshalParams(params)
+	if err != nil {
+		return err
+	}
+	return c.sendMessage(message{JSONRPC: "2.0", Method: method, Params: p})
+}
+
+func marshalParams(params any) (json.RawMessage, error) {
+	if params == nil {
+		return nil, nil
+	}
+	b, err := json.Marshal(params)
+	if err != nil {
+		return nil, fmt.Errorf("wire: encode params: %w", err)
+	}
+	return b, nil
+}
+
+// sendMessage sends m in one RPC frame. A message over one frame is refused
+// here until F5.2 fragments it.
+func (c *Conn) sendMessage(m message) error {
+	return c.sendMessageCtx(context.Background(), m)
+}
+
+func (c *Conn) sendMessageCtx(ctx context.Context, m message) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return fmt.Errorf("wire: encode message: %w", err)
+	}
+	if len(b) > MaxPayload {
+		return fmt.Errorf("wire: a %d-byte message does not fit one frame (%d)", len(b), MaxPayload)
+	}
+	return c.sendCtx(ctx, Frame{Type: TypeRPC, ID: c.msgSeq.Add(1), Payload: b})
+}
+
+// send hands f to the writer and returns once the writer has taken it, so
+// frames handed over by one goroutine go out in that order.
+func (c *Conn) send(f Frame) error {
+	return c.sendCtx(context.Background(), f)
+}
+
+// sendCtx is send that gives up when ctx ends before the writer takes f.
+func (c *Conn) sendCtx(ctx context.Context, f Frame) error {
+	b, err := AppendFrame(make([]byte, 0, HeaderLen+len(f.Payload)), f)
+	if err != nil {
+		return err
+	}
+	select {
+	case <-c.done:
+		return c.Err()
+	default:
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case c.out <- b:
+		return nil
+	case <-c.done:
+		return c.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// MaxPendingPongs is how many PONGs may wait for the writer. The reader
+// queues each PING's reply without blocking and drops PINGs past it, so a
+// peer that sends PINGs but reads nothing costs a fixed amount of memory.
+const MaxPendingPongs = 4
+
+// controlLoop hands queued PONGs and $/cancel notifications to the writer,
+// one at a time: one goroutine for all of them, however many are owed.
+func (c *Conn) controlLoop() {
+	for {
+		var err error
+		select {
+		case f := <-c.pongs:
+			err = c.send(f)
+		case id := <-c.cancels:
+			err = c.Notify(MethodCancel, cancelParams{ID: id})
+		case <-c.done:
+			return
+		}
+		if err != nil { // only once the connection is gone
+			return
+		}
+	}
+}
+
+func (c *Conn) writeLoop() {
+	for {
+		select {
+		case b := <-c.out:
+			if _, err := c.rwc.Write(b); err != nil {
+				c.shutdown(errOffline())
+				return
+			}
+		case <-c.done:
+			return
+		}
+	}
+}
+
+// readLoop takes frames until the stream ends or the peer breaks the
+// protocol; either closes the connection, with the reason kept in Err. It
+// never waits on the writer (a reply it owes goes out from its own
+// goroutine): over a synchronous pipe, a reader blocked on its writer while
+// the far side does the same would deadlock.
+func (c *Conn) readLoop() {
+	c.shutdown(c.readFrames())
+}
+
+// readFrames returns why reading stopped: remote.protocol for a peer that
+// broke the protocol, remote.offline for one that hung up or said GOAWAY.
+func (c *Conn) readFrames() error {
+	for {
+		f, err := ReadFrame(c.r)
+		if err != nil {
+			if IsProtocol(err) {
+				return err
+			}
+			return errOffline()
+		}
+		switch f.Type {
+		case TypeRPC:
+			if err := c.takeMessage(f.Payload); err != nil {
+				return err
+			}
+		case TypeData:
+			off, p, err := ParseData(f.Payload)
+			if err != nil {
+				return err
+			}
+			if err := c.deliver(f.ID, off, p); err != nil {
+				return err
+			}
+		case TypePing:
+			// Never wait here: a full queue means the peer is not reading
+			// its PONGs, and the PING is dropped.
+			select {
+			case c.pongs <- Frame{Type: TypePong, ID: f.ID, Payload: f.Payload}:
+			default:
+			}
+		case TypeGoaway:
+			return errOffline()
+		case TypeHello:
+			return errProtocol() // a HELLO comes once, before NewConn
+		default: // CREDIT, PONG: F5.2's flow control and liveness
+		}
+	}
+}
+
+// msgKind is what a valid JSON-RPC 2.0 message is.
+type msgKind uint8
+
+const (
+	kindRequest msgKind = iota + 1
+	kindNotification
+	kindResponse
+)
+
+// decoded is a validated JSON-RPC 2.0 message.
+type decoded struct {
+	kind   msgKind
+	id     uint64
+	method string
+	params json.RawMessage
+	result json.RawMessage
+	err    *rpcError // a response's error; nil for a result
+}
+
+// decodeMessage validates one RPC payload as a JSON-RPC 2.0 object before
+// anything acts on it: jsonrpc "2.0"; a request or notification has a
+// non-empty string method and neither result nor error, and a request's id
+// is a number; a response has a number id, no method or params, and exactly
+// one of result and error (null counts as present), its error an object with
+// an integer code and a string message, and a refusal's (-32001) data
+// carrying its code. Anything else is remote.protocol.
+func decodeMessage(payload []byte) (decoded, error) {
+	var m incoming
+	if err := json.Unmarshal(payload, &m); err != nil || m.JSONRPC != "2.0" {
+		return decoded{}, errProtocol()
+	}
+	var d decoded
+	hasID := len(m.ID) > 0
+	if hasID {
+		var id *uint64
+		if err := json.Unmarshal(m.ID, &id); err != nil || id == nil {
+			return decoded{}, errProtocol()
+		}
+		d.id = *id
+	}
+	if len(m.Method) > 0 {
+		if err := json.Unmarshal(m.Method, &d.method); err != nil || d.method == "" ||
+			len(m.Result) > 0 || len(m.Error) > 0 {
+			return decoded{}, errProtocol()
+		}
+		d.params = m.Params
+		d.kind = kindNotification
+		if hasID {
+			d.kind = kindRequest
+		}
+		return d, nil
+	}
+	if !hasID || len(m.Params) > 0 || (len(m.Result) > 0) == (len(m.Error) > 0) {
+		return decoded{}, errProtocol()
+	}
+	d.kind = kindResponse
+	if len(m.Error) == 0 {
+		d.result = m.Result
+		return d, nil
+	}
+	rerr, ok := decodeError(m.Error)
+	if !ok {
+		return decoded{}, errProtocol()
+	}
+	d.err = rerr
+	return d, nil
+}
+
+// decodeError reads a response's error object; ok is false when it is not
+// one (null, not an object, code or message missing or of the wrong type,
+// or a refusal without its code).
+func decodeError(raw json.RawMessage) (*rpcError, bool) {
+	var e struct {
+		Code    *int            `json:"code"`
+		Message *string         `json:"message"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &e); err != nil || e.Code == nil || e.Message == nil {
+		return nil, false
+	}
+	r := &rpcError{Code: *e.Code, Message: *e.Message}
+	if r.Code != CodeRefused {
+		return r, true // data, if any, is free-form for other errors
+	}
+	if err := json.Unmarshal(e.Data, &r.Data); err != nil || r.Data == nil || r.Data.Code == "" {
+		return nil, false
+	}
+	return r, true
+}
+
+// takeMessage handles one RPC payload. A message that decodeMessage refuses,
+// or a request past MaxCallsInFlight or reusing an id in flight, is
+// remote.protocol: it never runs a handler nor completes a pending call.
+func (c *Conn) takeMessage(payload []byte) error {
+	d, err := decodeMessage(payload)
+	if err != nil {
+		return err
+	}
+	switch d.kind {
+	case kindRequest:
+		return c.serve(d.id, d.method, d.params)
+	case kindNotification:
+		if d.method == MethodCancel {
+			var p cancelParams
+			if json.Unmarshal(d.params, &p) == nil {
+				c.mu.Lock()
+				cancel := c.inflight[p.ID]
+				c.mu.Unlock()
+				if cancel != nil {
+					cancel()
+				}
+			}
+			return nil
+		}
+		c.mu.Lock()
+		h := c.notifies[d.method]
+		c.mu.Unlock()
+		if h != nil {
+			h(d.params)
+		}
+		return nil
+	default: // kindResponse
+		c.mu.Lock()
+		ch := c.pending[d.id]
+		delete(c.pending, d.id)
+		c.mu.Unlock()
+		if ch == nil {
+			return nil // a call that was never sent, or already answered
+		}
+		if d.err != nil {
+			ch <- response{err: fromRPCError(d.err)} // buffered: never blocks
+		} else {
+			ch <- response{result: d.result}
+		}
+		return nil
+	}
+}
+
+// serve runs the handler for one incoming request on its own goroutine and
+// sends its response. The request holds its place in inflight until the
+// response is handed to the writer, so a peer that reads no replies cannot
+// make it start more than MaxCallsInFlight goroutines: one request past that,
+// or one reusing an id still in flight, is remote.protocol.
+func (c *Conn) serve(id uint64, method string, params json.RawMessage) error {
+	c.mu.Lock()
+	if _, dup := c.inflight[id]; dup || len(c.inflight) >= MaxCallsInFlight {
+		c.mu.Unlock()
+		return errProtocol()
+	}
+	ctx, cancel := context.WithCancel(c.base)
+	h := c.handlers[method]
+	c.inflight[id] = cancel
+	c.mu.Unlock()
+	go func() {
+		defer func() {
+			c.mu.Lock()
+			delete(c.inflight, id)
+			c.mu.Unlock()
+			cancel()
+		}()
+		reply := message{JSONRPC: "2.0", ID: &id}
+		if h == nil {
+			reply.Error = &rpcError{Code: CodeMethodNotFound, Message: "no method " + method}
+		} else if result, err := runHandler(ctx, h, params); err != nil {
+			reply.Error = toRPCError(err)
+		} else if b, err := json.Marshal(result); err != nil {
+			reply.Error = &rpcError{Code: CodeInternal, Message: "encode result: " + err.Error()}
+		} else {
+			reply.Result = b
+		}
+		if err := c.sendMessage(reply); err != nil && !IsOffline(err) {
+			// The answer does not fit (fragmentation is F5.2): the caller
+			// still gets one, rather than waiting forever.
+			_ = c.sendMessage(message{JSONRPC: "2.0", ID: &id, Error: &rpcError{Code: CodeInternal, Message: err.Error()}})
+		}
+	}()
+	return nil
+}
+
+func runHandler(ctx context.Context, h Handler, params json.RawMessage) (result any, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = &Error{Code: CodeInternal, Message: fmt.Sprintf("handler panicked: %v", r)}
+		}
+	}()
+	return h(ctx, params)
+}
+
+// Chunk is a run of a stream's bytes and where it starts in the stream.
+type Chunk struct {
+	Offset uint64
+	Data   []byte
+}
+
+// ErrStreamClosed is what Recv and Send return after the stream's own Close.
+var ErrStreamClosed = errors.New("wire: stream closed")
+
+// Stream is one numbered channel of DATA frames, both ways. The side that
+// opens it (OpenStream) sends its number to the other in a call's result,
+// and the other takes it with AcceptStream. Chunks arrive in the order sent,
+// each with its offset.
+type Stream struct {
+	c  *Conn
+	id uint32
+
+	accepted bool // the peer's channel was taken with AcceptStream (guarded by c.mu)
+
+	mu     sync.Mutex
+	queue  []Chunk
+	queued int           // bytes in queue, at most MaxStreamBuffer
+	err    error         // set once: ErrStreamClosed, ErrStreamOverflow or the conn's cause
+	signal chan struct{} // cap 1: something was queued or err was set
+	next   uint64        // Write's next offset
+}
+
+// Receive budget. Until F5.2's credits let a reader slow its writer down,
+// the side that receives bounds what it holds for a reader that is not
+// reading: a stream holds at most MaxStreamBuffer bytes not yet taken by
+// Recv, in at most MaxStreamChunks chunks (so empty or tiny DATA frames
+// cannot pile up under the byte budget), and DATA may open at most
+// MaxUnaccepted of the peer's channels before AcceptStream takes them.
+//
+// Overflow policy: a stream whose buffer would pass either bound drops
+// what it held and fails with ErrStreamOverflow (its later DATA is ignored),
+// so one stuck reader costs its own stream, not the connection. The stream
+// stays registered, empty, until its own Close: an overflowed channel not
+// yet accepted keeps its MaxUnaccepted place (AcceptStream then hands it
+// over failed), so overflowing fresh channels one after another cannot grow
+// the connection's state. DATA opening one channel more than MaxUnaccepted
+// is a protocol break: it closes the connection with remote.protocol.
+const (
+	MaxStreamBuffer = 1 << 20
+	MaxStreamChunks = 4096
+	MaxUnaccepted   = 16
+)
+
+// ErrStreamOverflow is what Recv and Send return once a stream's receive
+// buffer overflowed (MaxStreamBuffer).
+var ErrStreamOverflow = errors.New("wire: stream receive buffer overflowed")
+
+func newStream(c *Conn, id uint32) *Stream {
+	return &Stream{c: c, id: id, signal: make(chan struct{}, 1)}
+}
+
+// ID is the stream's channel number.
+func (s *Stream) ID() uint32 { return s.id }
+
+func (c *Conn) own(ch uint32) bool {
+	return (ch%2 == 1) == (c.side == Client)
+}
+
+// OpenStream allocates a channel this side numbers and registers it.
+func (c *Conn) OpenStream() (*Stream, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, c.cause
+	}
+	id := c.nextChan
+	c.nextChan += 2
+	s := newStream(c, id)
+	c.streams[id] = s
+	return s, nil
+}
+
+// AcceptStream takes the peer's channel ch (a number the peer's OpenStream
+// gave and sent in a result). DATA that arrived for it before is kept.
+func (c *Conn) AcceptStream(ch uint32) (*Stream, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, c.cause
+	}
+	if ch == 0 || c.own(ch) || c.gone[ch] {
+		return nil, fmt.Errorf("wire: channel %d is not the peer's open stream", ch)
+	}
+	if s := c.streams[ch]; s != nil {
+		if !s.accepted {
+			s.accepted = true
+			c.unaccepted--
+		}
+		return s, nil
+	}
+	s := newStream(c, ch)
+	s.accepted = true
+	c.streams[ch] = s
+	return s, nil
+}
+
+// deliver queues DATA for channel ch. DATA for one of the peer's channels
+// not yet accepted opens it, so nothing sent before AcceptStream is lost;
+// DATA for a channel closed here, or one of ours never opened, is dropped.
+// It returns remote.protocol when the DATA would open a channel past
+// MaxUnaccepted; a stream past MaxStreamBuffer fails on its own.
+func (c *Conn) deliver(ch uint32, off uint64, p []byte) error {
+	c.mu.Lock()
+	s := c.streams[ch]
+	if s == nil {
+		if ch == 0 || c.own(ch) || c.gone[ch] || c.closed {
+			c.mu.Unlock()
+			return nil
+		}
+		if c.unaccepted >= MaxUnaccepted {
+			c.mu.Unlock()
+			return errProtocol()
+		}
+		s = newStream(c, ch)
+		c.streams[ch] = s
+		c.unaccepted++
+	}
+	c.mu.Unlock()
+	s.mu.Lock()
+	if s.err == nil {
+		if s.queued+len(p) > MaxStreamBuffer || len(s.queue) >= MaxStreamChunks {
+			s.queue, s.queued, s.err = nil, 0, ErrStreamOverflow
+		} else {
+			s.queue = append(s.queue, Chunk{Offset: off, Data: p})
+			s.queued += len(p)
+		}
+	}
+	s.mu.Unlock()
+	s.wake()
+	return nil
+}
+
+// drop unregisters s (its own Close): later DATA for its channel is ignored.
+// Only Close retires a peer's channel into gone, and only a channel this
+// side accepted or a stream it opened can be closed, so gone grows with this
+// side's own AcceptStream calls, never with what the peer sends.
+func (c *Conn) drop(s *Stream) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.streams[s.id] == s {
+		delete(c.streams, s.id)
+		if !c.own(s.id) && !s.accepted {
+			c.unaccepted--
+		}
+	}
+	if !c.own(s.id) {
+		c.gone[s.id] = true
+	}
+}
+
+func (s *Stream) wake() {
+	select {
+	case s.signal <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Stream) fail(err error) {
+	s.mu.Lock()
+	if s.err == nil {
+		s.err = err
+	}
+	s.mu.Unlock()
+	s.wake()
+}
+
+// Recv returns the stream's next chunk. After the connection closes it
+// still hands over what had arrived, then returns the connection's Err;
+// after the stream's own Close it returns ErrStreamClosed, and after an
+// overflow ErrStreamOverflow.
+func (s *Stream) Recv(ctx context.Context) (Chunk, error) {
+	for {
+		s.mu.Lock()
+		if errors.Is(s.err, ErrStreamClosed) {
+			s.mu.Unlock()
+			return Chunk{}, ErrStreamClosed
+		}
+		if len(s.queue) > 0 {
+			ch := s.queue[0]
+			s.queue[0] = Chunk{}
+			s.queue = s.queue[1:]
+			s.queued -= len(ch.Data)
+			s.mu.Unlock()
+			return ch, nil
+		}
+		err := s.err
+		s.mu.Unlock()
+		if err != nil {
+			return Chunk{}, err
+		}
+		select {
+		case <-s.signal:
+		case <-ctx.Done():
+			return Chunk{}, ctx.Err()
+		}
+	}
+}
+
+// Send sends p as stream bytes starting at offset, in frames of at most
+// MaxDataChunk bytes, and moves Write's next offset past them.
+func (s *Stream) Send(offset uint64, p []byte) error {
+	s.mu.Lock()
+	err := s.err
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	for {
+		n := min(len(p), MaxDataChunk)
+		if err := s.c.send(Frame{Type: TypeData, ID: s.id, Payload: DataPayload(offset, p[:n])}); err != nil {
+			return err
+		}
+		offset += uint64(n) // #nosec G115 -- n is at most MaxDataChunk
+		p = p[n:]
+		if len(p) == 0 {
+			break
+		}
+	}
+	s.mu.Lock()
+	s.next = offset
+	s.mu.Unlock()
+	return nil
+}
+
+// Write sends p at the stream's next offset (0 for a fresh stream, or
+// where the last Send ended).
+func (s *Stream) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	off := s.next
+	s.mu.Unlock()
+	if err := s.Send(off, p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// Close stops the stream on this side: queued chunks are dropped and DATA
+// that still arrives for it is ignored. The far side learns that a stream
+// ended from its method's own notification (term.exit), not from here.
+func (s *Stream) Close() error {
+	s.c.drop(s)
+	s.mu.Lock()
+	s.queue, s.queued = nil, 0
+	s.err = ErrStreamClosed
+	s.mu.Unlock()
+	s.wake()
+	return nil
+}
