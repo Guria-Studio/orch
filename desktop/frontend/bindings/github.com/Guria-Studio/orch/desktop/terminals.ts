@@ -4,7 +4,9 @@
 /**
  * Terminals are the window's shells (bound as a service): a login shell on a
  * pseudo-terminal in one of the added folders, one per terminal tab, ended
- * with its tab or with the app.
+ * with its tab or with the app. The shells run on the local workspace host
+ * (internal/workspace/local); this service admits the folder and turns the
+ * host's chunks into events.
  * @module
  */
 
