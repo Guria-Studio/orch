@@ -147,6 +147,7 @@ verify:
     - make web
     - cd desktop && CGO_ENABLED=0 go test -tags purego ./...
     - cd desktop && CGO_ENABLED=0 GOOS=darwin go vet -tags purego ./...
+    - cd desktop && CGO_ENABLED=0 GOOS=linux go vet -tags purego ./...
     - cd desktop/frontend && pnpm install --frozen-lockfile --prefer-offline && pnpm typecheck && pnpm test
   reviewer: codex
   review_model: gpt-6.2-sol
@@ -203,6 +204,15 @@ gate:
     - desktop/tunnels.go
     - desktop/terminal.go
     - desktop/worktrees.go
+    - desktop/chat.go
+    - desktop/agents.go
+    - desktop/prompt.go
+    - desktop/taskdiff*.go
+    - desktop/search.go
+    - desktop/paths.go
+    - desktop/grep*.go
+    - desktop/init.go
+    - desktop/projects.go
 guard:
   protected_paths:
     - .github/workflows/desktop.yml
