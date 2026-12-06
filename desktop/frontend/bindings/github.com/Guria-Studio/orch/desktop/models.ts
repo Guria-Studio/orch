@@ -1055,6 +1055,14 @@ export interface TerminalEvent {
     "id": string;
     "data"?: string;
     "exit"?: boolean;
+
+    /**
+     * Gap is how many bytes of the stream the host could not deliver before
+     * this event's Data (what it held while nobody listened passed its cap),
+     * so the page knows the stream is incomplete; an event may carry only a
+     * Gap.
+     */
+    "gap"?: number;
 }
 
 /**
