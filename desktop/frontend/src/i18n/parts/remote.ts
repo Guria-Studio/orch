@@ -3,8 +3,8 @@ import type { Shape } from "./shape";
 // The remote workspace (internal/workspace, docs/arch/002-remote-workspace.md
 // *Coded messages*): the codes the seam, the connection and the server side
 // give, under the code.<code> convention of src/coded.ts. Each text says what
-// happened and what to do next (FR-6). The English sentence of remote.bad_target
-// is the Go side's own text with its params in braces;
+// happened and what to do next (FR-6). The Go side keeps its own
+// plain sentence for remote.bad_target;
 // internal/workspace/codes_test.go checks that every code the seam emits has
 // a message here in en, es and pt.
 export const en = {
@@ -13,7 +13,7 @@ export const en = {
   "code.ssh.host_key_unknown":
     "{host} is not in your known_hosts yet. Run ssh {host} once in a terminal, check the fingerprint and accept it, then connect again.",
   "code.ssh.host_key_changed":
-    "The host key of {host} changed since you last connected, so orch will not connect. If you did not expect this, do not continue; if the server was reinstalled, remove its old line from known_hosts and run ssh {host} once.",
+    "The host key of {host} changed since you last connected, so orch will not connect. If you did not expect this, do not continue; if the server was reinstalled, first confirm the new fingerprint with its administrator or from a trusted console, then remove the old line from known_hosts and run ssh {host} once.",
   "code.ssh.dns":
     "The name {host} could not be resolved. Check the spelling and your network or VPN, or the HostName in ~/.ssh/config.",
   "code.ssh.unreachable":
@@ -23,7 +23,7 @@ export const en = {
   "code.ssh.failed":
     "The ssh connection failed: {detail}. Check that ssh works from a terminal with the same host, then try again.",
   "code.remote.unsupported_platform":
-    "The server runs {os}/{arch}, which orch does not support. The supported servers are linux/amd64, linux/arm64, darwin/amd64 and darwin/arm64.",
+    "The server runs {os}/{arch}, which orch does not support. The supported servers are linux/amd64, linux/arm64, darwin/amd64 and darwin/arm64. Choose or set up a server with one of those pairs.",
   "code.remote.install_failed":
     "orch could not install its server on the machine: {detail}. Fix the cause shown and connect again.",
   "code.remote.no_space":
@@ -48,7 +48,7 @@ export const en = {
     "The server runs orch {from} and this app needs {to}. Updating it will end {sessions} open terminals there: confirm the update, or finish what they are doing first.",
   "code.remote.session_ended":
     "The remote session ended: {reason}. Open a new terminal to continue.",
-  "code.remote.bad_target": "not a valid remote folder: {target}",
+  "code.remote.bad_target": "{target} is not a valid remote folder. Fix the path or pick an existing folder on the server.",
   "code.remote.linger_needed":
     "To keep your terminals alive after you disconnect, the server needs lingering for {user}. Run loginctl enable-linger {user} on it (as root) and connect again.",
 };
@@ -59,7 +59,7 @@ export const es = {
   "code.ssh.host_key_unknown":
     "{host} todavía no está en tu known_hosts. Ejecutá ssh {host} una vez en una terminal, verificá la huella y aceptala, y conectá de nuevo.",
   "code.ssh.host_key_changed":
-    "La clave de host de {host} cambió desde la última vez que te conectaste, así que orch no se conecta. Si no lo esperabas, no sigas; si reinstalaron el servidor, quitá su línea vieja de known_hosts y ejecutá ssh {host} una vez.",
+    "La clave de host de {host} cambió desde la última vez que te conectaste, así que orch no se conecta. Si no lo esperabas, no sigas; si reinstalaron el servidor, primero confirmá la huella nueva con su administrador o desde una consola de confianza, y recién después quitá la línea vieja de known_hosts y ejecutá ssh {host} una vez.",
   "code.ssh.dns":
     "No se pudo resolver el nombre {host}. Revisá que esté bien escrito, tu red o VPN, o el HostName de ~/.ssh/config.",
   "code.ssh.unreachable":
@@ -69,7 +69,7 @@ export const es = {
   "code.ssh.failed":
     "Falló la conexión ssh: {detail}. Comprobá que ssh funcione desde una terminal con el mismo host y probá de nuevo.",
   "code.remote.unsupported_platform":
-    "El servidor corre {os}/{arch}, que orch no soporta. Los servidores soportados son linux/amd64, linux/arm64, darwin/amd64 y darwin/arm64.",
+    "El servidor corre {os}/{arch}, que orch no soporta. Los servidores soportados son linux/amd64, linux/arm64, darwin/amd64 y darwin/arm64. Elegí o preparé un servidor con uno de esos pares.",
   "code.remote.install_failed":
     "orch no pudo instalar su servidor en la máquina: {detail}. Corregí la causa indicada y conectá de nuevo.",
   "code.remote.no_space":
@@ -94,7 +94,7 @@ export const es = {
     "El servidor corre orch {from} y esta app necesita {to}. Actualizarlo va a cerrar {sessions} terminales abiertas ahí: confirmá la actualización, o terminá antes lo que están haciendo.",
   "code.remote.session_ended":
     "La sesión remota terminó: {reason}. Abrí una terminal nueva para continuar.",
-  "code.remote.bad_target": "no es una carpeta remota válida: {target}",
+  "code.remote.bad_target": "{target} no es una carpeta remota válida. Corregí la ruta o elegí una carpeta que exista en el servidor.",
   "code.remote.linger_needed":
     "Para mantener tus terminales vivas al desconectarte, el servidor necesita lingering para {user}. Ejecutá loginctl enable-linger {user} en él (como root) y conectá de nuevo.",
 } satisfies Shape<typeof en>;
@@ -105,7 +105,7 @@ export const pt = {
   "code.ssh.host_key_unknown":
     "{host} ainda não está no seu known_hosts. Execute ssh {host} uma vez num terminal, confira a impressão digital e aceite, e conecte de novo.",
   "code.ssh.host_key_changed":
-    "A chave de host de {host} mudou desde a última conexão, então o orch não vai conectar. Se você não esperava isso, não continue; se o servidor foi reinstalado, remova a linha antiga do known_hosts e execute ssh {host} uma vez.",
+    "A chave de host de {host} mudou desde a última conexão, então o orch não vai conectar. Se você não esperava isso, não continue; se o servidor foi reinstalado, primeiro confirme a nova impressão digital com o administrador ou em um console confiável, depois remova a linha antiga do known_hosts e execute ssh {host} uma vez.",
   "code.ssh.dns":
     "Não foi possível resolver o nome {host}. Confira a grafia, sua rede ou VPN, ou o HostName do ~/.ssh/config.",
   "code.ssh.unreachable":
@@ -115,7 +115,7 @@ export const pt = {
   "code.ssh.failed":
     "A conexão ssh falhou: {detail}. Verifique se o ssh funciona num terminal com o mesmo host e tente de novo.",
   "code.remote.unsupported_platform":
-    "O servidor roda {os}/{arch}, que o orch não suporta. Os servidores suportados são linux/amd64, linux/arm64, darwin/amd64 e darwin/arm64.",
+    "O servidor roda {os}/{arch}, que o orch não suporta. Os servidores suportados são linux/amd64, linux/arm64, darwin/amd64 e darwin/arm64. Escolha ou prepare um servidor com um desses pares.",
   "code.remote.install_failed":
     "O orch não conseguiu instalar seu servidor na máquina: {detail}. Corrija a causa indicada e conecte de novo.",
   "code.remote.no_space":
@@ -140,7 +140,7 @@ export const pt = {
     "O servidor roda o orch {from} e este app precisa do {to}. Atualizá-lo vai encerrar {sessions} terminais abertos lá: confirme a atualização, ou termine antes o que eles estão fazendo.",
   "code.remote.session_ended":
     "A sessão remota terminou: {reason}. Abra um novo terminal para continuar.",
-  "code.remote.bad_target": "não é uma pasta remota válida: {target}",
+  "code.remote.bad_target": "{target} não é uma pasta remota válida. Corrija o caminho ou escolha uma pasta que exista no servidor.",
   "code.remote.linger_needed":
     "Para manter seus terminais vivos depois de desconectar, o servidor precisa de lingering para {user}. Execute loginctl enable-linger {user} nele (como root) e conecte de novo.",
 } satisfies Shape<typeof en>;
