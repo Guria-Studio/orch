@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { clampReveal, onReveal, peekReveal, previewScrollTop, requestReveal, takeReveal } from "./reveal";
+import { clampReveal, onReveal, peekReveal, pendingReveal, previewScrollTop, requestReveal, takeReveal, watchReveal } from "./reveal";
 
 const A = "file:/r/a.ts";
 const B = "file:/r/b.ts";
@@ -35,6 +35,47 @@ describe("one-shot reveal store", () => {
     requestReveal(A, { line: 9 });
     expect(seen).toEqual([]);
     expect(takeReveal(A)).toEqual({ line: 9 });
+  });
+
+  it("gives every request its own identity, even one for the same line, and keeps the last", () => {
+    requestReveal(A, { line: 5 });
+    const first = pendingReveal(A)!;
+    expect(pendingReveal(A)).toBe(first); // stable until the next request
+    requestReveal(A, { line: 5 });
+    const second = pendingReveal(A)!;
+    expect(second.reveal).toEqual({ line: 5 });
+    expect(second.seq).toBeGreaterThan(first.seq);
+    requestReveal(A, { line: 8 });
+    expect(peekReveal(A)).toEqual({ line: 8 });
+    expect(takeReveal(A)).toEqual({ line: 8 });
+    expect(pendingReveal(A)).toBeUndefined();
+  });
+
+  it("tells a watcher of each kept request and of the take, without consuming", () => {
+    const seen: (number | undefined)[] = [];
+    const off = watchReveal(A, () => seen.push(peekReveal(A)?.line));
+    requestReveal(A, { line: 3 });
+    requestReveal(A, { line: 3 });
+    requestReveal(B, { line: 1 });
+    expect(seen).toEqual([3, 3]);
+    expect(takeReveal(A)).toEqual({ line: 3 });
+    expect(seen).toEqual([3, 3, undefined]);
+    takeReveal(A); // nothing pending: no change to tell
+    expect(seen).toEqual([3, 3, undefined]);
+    off();
+    requestReveal(A, { line: 4 });
+    expect(seen).toEqual([3, 3, undefined]);
+  });
+
+  it("tells a watcher nothing of a request a subscriber consumed", () => {
+    let calls = 0;
+    const offWatch = watchReveal(A, () => calls++);
+    const offSub = onReveal(A, () => {});
+    requestReveal(A, { line: 2 });
+    expect(calls).toBe(0);
+    expect(pendingReveal(A)).toBeUndefined();
+    offSub();
+    offWatch();
   });
 
   it("does not mix the reveals of two keys", () => {

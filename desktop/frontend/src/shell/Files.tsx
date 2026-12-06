@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Clipboard, Events } from "@wailsio/runtime";
 import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, Search, X } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
@@ -7,7 +7,7 @@ import { isImage, isMarkdown, isPDF, langFor } from "../highlight";
 import { draftOf, editable, inTaskWorktree, openingText } from "../editor";
 import { onceLoader } from "../chunkLoad";
 import { tabKey } from "../tabs";
-import { clampReveal, onReveal, peekReveal, previewScrollTop, requestReveal } from "../reveal";
+import { clampReveal, onReveal, peekReveal, pendingReveal, previewScrollTop, requestReveal, watchReveal } from "../reveal";
 import { Code, Markdown } from "./Code";
 import { ContextMenu } from "./ContextMenu";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -621,12 +621,15 @@ function EditorPreview({ root, path, text, toolbar, failed, onRetry }: { root: s
   const scroller = useRef<HTMLDivElement>(null);
   // A pending reveal (a search result): scroll to its line and mark it, with
   // Monaco's metrics. It is only peeked: Monaco takes it when its chunk arrives.
+  // Each request is a new pending reveal, so a second result in the same file
+  // (even a line shown before) moves the preview again.
+  const watch = useCallback((fn: () => void) => watchReveal(key, fn), [key]);
+  const request = useSyncExternalStore(watch, () => pendingReveal(key));
   useLayoutEffect(() => {
     const box = scroller.current;
-    const r = peekReveal(key);
-    if (!box || !r) return;
+    if (!box || !request) return;
     const lines = text.split("\n");
-    const line = clampReveal(r, lines.length, (l) => lines[l - 1].length).line;
+    const line = clampReveal(request.reveal, lines.length, (l) => lines[l - 1].length).line;
     box.scrollTop = previewScrollTop(line, 20, box.clientHeight, 8);
     const el = box.querySelectorAll<HTMLElement>(".line")[line - 1];
     if (!el) return;
@@ -636,7 +639,7 @@ function EditorPreview({ root, path, text, toolbar, failed, onRetry }: { root: s
       el.removeAttribute("data-revealed");
       el.style.backgroundColor = "";
     };
-  }, [key, text]);
+  }, [text, request]);
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-3 text-2xs text-muted-fg">
