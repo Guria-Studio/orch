@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { peekReveal, requestReveal, takeReveal } from "../reveal";
 import { tabKey } from "../tabs";
@@ -58,6 +58,30 @@ describe("instant-open preview with a pending reveal", () => {
 
     await screen.findByText("line 400");
     await waitFor(() => expect(container.querySelector("[data-revealed]")?.textContent).toContain("line 400"));
+  });
+
+  it("moves to every later result in the same file, even a line it was on before", async () => {
+    const key = tabKey({ kind: "file", root: ROOT, path: "a.ts" });
+    const top = (line: number) => 8 + (line - 1) * 20 + 10 - 300;
+    const revealed = (container: HTMLElement) => [...container.querySelectorAll("[data-revealed]")].map((el) => el.textContent?.trim());
+    requestReveal(key, { line: 100 });
+
+    const { container } = render(<FileView root={ROOT} path="a.ts" onOpenFile={() => {}} />);
+    await screen.findByText("line 400");
+    await waitFor(() => expect(scroller(container).scrollTop).toBe(top(100)));
+
+    // A second result in the same file while Monaco is still loading.
+    act(() => requestReveal(key, { line: 300 }));
+    await waitFor(() => expect(scroller(container).scrollTop).toBe(top(300)));
+    expect(revealed(container)).toEqual(["line 300"]);
+
+    // Back to the first line: a new request counts even for a line seen before.
+    scroller(container).scrollTop = 0;
+    act(() => requestReveal(key, { line: 100 }));
+    await waitFor(() => expect(scroller(container).scrollTop).toBe(top(100)));
+    expect(revealed(container)).toEqual(["line 100"]);
+    // Still only peeked: Monaco takes the last one when it arrives.
+    expect(peekReveal(key)).toEqual({ line: 100 });
   });
 
   it("does not scroll or highlight anything when no reveal is pending", async () => {

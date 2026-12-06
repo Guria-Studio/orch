@@ -97,6 +97,17 @@ describe("FileEditor reveal", () => {
     expect(peekReveal(key)).toBeUndefined();
   });
 
+  it("moves back to a line it was on before: every request counts", () => {
+    requestReveal(key, { line: 10 });
+    mount();
+
+    requestReveal(key, { line: 20 });
+    requestReveal(key, { line: 10 });
+
+    expect(asked("revealLineInCenter")).toEqual([10, 20, 10]);
+    expect(peekReveal(key)).toBeUndefined();
+  });
+
   it("stops listening when unmounted: a later reveal waits for the next editor", () => {
     const view = mount();
     view.unmount();
