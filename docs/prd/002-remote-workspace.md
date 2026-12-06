@@ -1,7 +1,7 @@
 ---
 type: prd
 project_id: orch
-version: 0.1
+version: 0.2
 generated_by: orch-prd
 generated_at: 2026-12-05
 title: Remote workspace over SSH
@@ -79,12 +79,15 @@ to keep the session alive by hand (tmux) for anything long-running.
 - **Windows, BSD and 32-bit servers**, and a Windows or Linux build of the
   desktop app. Servers are Linux and macOS on x86_64 and arm64 (user decision
   3); the app stays macOS.
-- **Several people on one server account, or sharing a session with someone
-  else.** Single operator (see *Open questions* 1 for several people on one
-  machine).
+- **Several people on one server.** One operator per OS user: each OS user
+  has their own `~/.orch` (installed orch, daemon, sessions, trash), and
+  nothing is designed to hold against another OS user's processes beyond the
+  file permissions NFR-2 asks for. Several people on one server account, and
+  sharing a session with someone else, are out of scope too (user decision 9).
 - **The Usage panel, the vault and the Skills panel for the server.** They
   keep reading the Mac (*Assumptions*).
-- **Trash, Reveal in Finder and Open With on remote files** (FR-27).
+- **Reveal in Finder and Open With on remote files** (FR-27). Deleting does
+  exist for remote folders, through a trash on the server (FR-52).
 - **Running the IDE without a Mac** (a browser client, a mobile client).
 
 ## Functional requirements
@@ -274,11 +277,12 @@ to keep the session alive by hand (tmux) for anything long-running.
   *Acceptance:* staging a hunk and committing from the IDE produces a commit
   in `git log` on the server whose author is the server's `user.name`; the
   server's `git status` matches the panel after each action.
-- **FR-27** — Trash, Reveal in Finder and Open With are not offered on a
-  remote file or folder, and the menu says they are local-only rather than
-  failing. *Acceptance:* the context menu of a remote file shows none of the
-  three as an available action; the same menu on a local file still offers
-  them.
+- **FR-27** — Reveal in Finder and Open With are not offered on a remote
+  file or folder, and the menu says they are local-only rather than failing.
+  Moving to the trash is offered, with the server's trash (FR-52).
+  *Acceptance:* the context menu of a remote file shows neither of the two as
+  an available action; the same menu on a local file still offers them.
+  *(Amended at the scope gate, 2026-12-05: Trash moved to FR-52.)*
 - **FR-28** — Dropping files from Finder onto a remote folder uploads them,
   with progress and a way to cancel. A drop larger than the cap in
   *Assumptions* is refused before anything is sent; a name that already
@@ -439,6 +443,22 @@ to keep the session alive by hand (tmux) for anything long-running.
   *Acceptance:* a remote agent asked to list the project's tasks through orch
   lists the tasks of the server's project.
 
+### Added at the scope gate (2026-12-05)
+
+- **FR-52** — In a remote folder the person can delete a file or folder from
+  the file tree with the same gesture and the same confirmation as in a local
+  folder. The item is moved, not erased, into a trash on the server,
+  `~/.orch/trash/`, which keeps it and the path it came from until the person
+  empties it by hand; nothing is ever deleted outright. Its limits are the
+  local trash's: the folder itself is refused, and an item on another
+  filesystem than the server's home folder is refused with a message rather
+  than copied (user decision 8). *Acceptance:* deleting `src/old.go` in
+  `devbox: /srv/app` after confirming leaves no `src/old.go` there and a file
+  with its content under `~/.orch/trash/` on the server, with
+  `/srv/app/src/old.go` recorded as its origin; moving it back with `mv` in a
+  remote terminal restores it; the same gesture on a local file still uses
+  the Mac's Trash; deleting the folder `/srv/app` itself is refused.
+
 ## Non-functional requirements
 
 - **NFR-1 — SSH is the only transport (user constraint).** Every byte between
@@ -482,8 +502,8 @@ to keep the session alive by hand (tmux) for anything long-running.
   done by orch on the server. *Acceptance:* during a full session on a remote
   project (tasks, runs, operator actions), no orch database file of that
   project exists on the Mac and no network filesystem is mounted.
-- **NFR-7 — Responsiveness over a slow link (proposed defaults, see *Open
-  questions* 3).** On the reference link — 100 ms round-trip time, 10 Mbit/s
+- **NFR-7 — Responsiveness over a slow link (accepted at the scope gate,
+  2026-12-05).** On the reference link — 100 ms round-trip time, 10 Mbit/s
   each way — and the 50,000-file target repository of PRD 001:
   - typing in an editor shows each character within 100 ms, whatever the
     link (editing never waits for the server);
@@ -497,7 +517,7 @@ to keep the session alive by hand (tmux) for anything long-running.
   - a search shows its first results within 2 s and completes within 6 s;
   - a task diff's changed-file list appears within 3 s, and a file up to
     1 MiB shows side by side within 1.5 s.
-- **NFR-8 — Connect, detect, reattach (proposed defaults).** On the reference
+- **NFR-8 — Connect, detect, reattach (accepted at the scope gate).** On the reference
   link, with orch already installed and no prompt to answer, a server is
   connected within 5 s of *Connect*. A lost connection shows as reconnecting
   within 15 s. Once the network is back, terminals, chats and the run state
@@ -515,7 +535,7 @@ to keep the session alive by hand (tmux) for anything long-running.
   nor pushes another terminal's echo or the editor past NFR-7.
 - **NFR-11 — Idle traffic.** With one remote project of 100 tasks open,
   connected and idle (no typing, no run), the connection averages at most
-  5 KB/s over 5 minutes (proposed default).
+  5 KB/s over 5 minutes (accepted at the scope gate).
 - **NFR-12 — Footprint on the server.** Everything orch installs or keeps on
   the server for the remote workspace, outside the project folders and the
   files its features write there (orch's project state, task worktrees),
@@ -573,6 +593,24 @@ Recorded as decided; the requirements above follow from them.
    stores or forwards credentials, never writes under `~/.ssh` and stores no
    SSH secret.
 
+Taken at the scope gate (2026-12-05):
+
+7. **No ssh-agent forwarding**, even when `~/.ssh/config` asks for it for
+   that host (NFR-3). Git on the server pushes and pulls with the server's own
+   keys and `gh auth`, so an `orch run` started from the IDE can push while
+   the Mac is asleep or disconnected; with forwarding it would lose its
+   credentials the moment the Mac went away. This departs from "exactly as in
+   the terminal" (FR-7) on purpose.
+8. **Deleting in a remote folder moves the item to a trash on the server**,
+   `~/.orch/trash/`, recoverable, with the same gesture as a local delete
+   (FR-52). Nothing is deleted outright.
+9. **One operator per OS user.** Several people on one server are out of
+   scope (*Non-goals*); each OS user has their own `~/.orch`.
+10. **The performance targets** (NFR-7, NFR-8, NFR-9, NFR-11) and the
+    reference link (100 ms RTT, 10 Mbit/s) are accepted as proposed. A worse
+    link (300 ms, mobile tethering) is not a target in this release: the IDE
+    must work there, without a number to meet.
+
 ## Assumptions
 
 Decisions taken without the user, each open to challenge.
@@ -588,20 +626,16 @@ Decisions taken without the user, each open to challenge.
   in a system dialog, not in the web page, to keep the operator rule that no
   passphrase reaches the page. A host that needs a passphrase not held by the
   ssh-agent asks every time.
-- **No ssh-agent forwarding**, even when `~/.ssh/config` asks for it for that
-  host (NFR-3). Consequence: git on the server pushes and pulls with the
-  server's own keys or `gh` login, not the Mac's. This departs from "exactly
-  as in the terminal" on purpose (user decision 6).
 - **Unknown host keys** are refused, and the person is told to connect once
   from a terminal; the message is coded (FR-6, FR-9).
 - **Several servers** can be saved; each is one connection (FR-1).
 - **A host is given as an `ssh` target**: an alias, a host, `user@host`, with
   an optional port. Anything more (jump hosts, identities) lives in
   `~/.ssh/config`; the IDE has no fields for it.
-- **Not offered on remote folders in this release**: Trash, Reveal in Finder,
-  Open With (FR-27). There is no remote delete in the file tree either; a
-  file is deleted from a terminal. A "delete permanently, after confirmation"
-  action is a candidate for a later release.
+- **Not offered on remote folders in this release**: Reveal in Finder and
+  Open With (FR-27). Deleting goes to the server's trash (user decision 8,
+  FR-52); a "delete permanently" action, and emptying the trash from the IDE,
+  are candidates for a later release.
 - **Port forwarding and previews of remote ports** are a later milestone.
 - **Finder drops onto a remote folder** are capped at **100 MB per drop** and
   show progress (FR-28).
@@ -640,8 +674,8 @@ Decisions taken without the user, each open to challenge.
   from two Macs at once is not designed for.
 - **Upgrading does not end a running `orch run`** (FR-14): the run is its own
   process and finishes on the version it started with. Whether a newer orch
-  can safely open the project's database while an older run holds it is for
-  the architecture to confirm (*Open questions* 4).
+  can safely open the project's database while an older run holds it is the
+  one open question left (*Open questions* 4), answered by the architecture.
 - **The install needs no internet on the server** (NFR-13): the desktop app
   carries what it uploads for all four server platforms. The cost is a larger
   app download; the alternative (the server fetches the release itself) fails
@@ -649,8 +683,13 @@ Decisions taken without the user, each open to challenge.
 - **Starting and stopping `orch run` from the IDE** is required for remote
   projects (FR-36, FR-38). Offering the same control for local projects is
   not part of this PRD.
-- **Notifications and the tray** for remote projects: until *Open questions*
-  2 is answered, the requirements here neither require nor forbid them.
+- **Notifications and the tray for remote projects: the same as local**
+  (decided by the assistant under the user's delegation, scope gate
+  2026-12-05). A remote task that finishes, blocks or asks raises the same
+  system notification and counts in the tray label as a local one. They can
+  only reflect what the IDE has seen: while a server is offline nothing is
+  raised for it, and on reconnect the changes since the last contact are
+  notified as a local project's changes are after the app was closed.
 - **Reference link for the performance NFRs**: 100 ms round-trip time,
   10 Mbit/s each way, the server warm (repository in its file cache), the
   target repository of PRD 001 (50,000 tracked files).
@@ -659,24 +698,18 @@ Decisions taken without the user, each open to challenge.
 
 ## Open questions
 
-1. **Several people on one server.** Is a server shared by several people (one
-   Unix account each) in scope, and must the confinement then hold against the
-   other users' processes, beyond the file permissions NFR-2 asks for? Out of
-   scope, or required for this release? *Owner: the user.*
-2. **Notifications and the tray for remote projects.** Same as local (a
-   remote task finishing or blocking raises a system notification and counts
-   in the tray label), reduced (only while connected), or none in this
-   release? *Owner: the user.*
-3. **Performance targets.** NFR-7, NFR-8, NFR-9 and NFR-11 are proposed
-   defaults on a proposed reference link (100 ms RTT, 10 Mbit/s): a usable
-   editor at 100 ms, terminal echo within RTT + 150 ms. Are the link and the
-   numbers right, and is a worse link (mobile tethering, 300 ms) a target?
-   *Owner: the user.*
 4. **Upgrading under a running `orch run`.** Can a newer orch (the IDE's,
    after an upgrade) read a project while an older `orch run` holds it, given
    database migrations? If not, FR-14 must either wait for the run to end or
    say what the IDE can show until then. *Owner: the architecture
-   (`orch-arch`), confirmed by the user if it changes FR-14.*
+   (`orch-arch`), confirmed by the user if it changes FR-14.* **Answered in
+   `docs/arch/002-remote-workspace.md`, decision D9 (*Versions, migrations
+   and upgrades*), for the user to confirm at the design gate.**
+
+Closed at the scope gate (2026-12-05), numbers kept: **1** (several people on
+one server) — out of scope, *Non-goals* and user decision 9; **2**
+(notifications and the tray) — the same as local, *Assumptions*; **3**
+(performance targets) — accepted as proposed, user decision 10.
 
 ## Milestones
 
@@ -688,7 +721,7 @@ Decisions taken without the user, each open to challenge.
   persistence everything else depends on. The terminal opens in the SSH
   user's home (remote folders come with M2).
 - **M2 — Remote folders**: FR-22, FR-23, FR-24, FR-25, FR-26, FR-27, FR-28,
-  FR-29, FR-30, FR-31, FR-32, FR-33, FR-34. The file tree, editing, quick
+  FR-29, FR-30, FR-31, FR-32, FR-33, FR-34, FR-52. The file tree, editing, quick
   open, search, git and Source Control on the server, local and remote side
   by side, and what offline means for them.
 - **M3 — orch on the server**: FR-35, FR-36, FR-37, FR-38, FR-39, FR-40,
