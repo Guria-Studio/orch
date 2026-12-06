@@ -19,11 +19,13 @@ import (
 func TestSeamCodesAreTranslated(t *testing.T) {
 	emit := regexp.MustCompile(`NewCoded\(\s*"([a-z]+\.[a-z_.]+)"`)
 	codes := map[string]bool{}
-	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+	// Walked and read through one root-scoped fs.FS, not by pathname (gosec G122).
+	src := os.DirFS(".")
+	err := fs.WalkDir(src, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
 		}
-		b, err := os.ReadFile(path) // #nosec G304 -- this package tree's own sources
+		b, err := fs.ReadFile(src, path)
 		if err != nil {
 			return err
 		}
