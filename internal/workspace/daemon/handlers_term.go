@@ -1,0 +1,474 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
+	"github.com/Guria-Studio/orch/internal/workspace/wire"
+)
+
+// The terminal methods of arch 002's *Wire methods*. Ids on the wire are the
+// registry's 12-hex session ids, never the local host's own.
+//
+// A session leaves the registry only when its command is gone (the local
+// host's OnExit, or the exit chunk an attachment receives, whichever comes
+// first) or when the daemon closes. term.close hangs the terminal up; the
+// session goes with the exit that follows, so a command that ignores the
+// hang-up stays listed, and term.close can be tried again.
+//
+// An attachment ends by the client's term.detach, a later term.attach of the
+// same session on the same connection, the session's exit (term.exit), or
+// its connection ending. When the daemon ends one for a failure the client
+// could not otherwise see (its channel failed while the connection is up),
+// it closes the connection, which the client reports and reattaches after.
+
+type termOpenParams struct {
+	Dir  string   `json:"dir"`
+	Argv []string `json:"argv,omitempty"`
+	Cols int      `json:"cols"`
+	Rows int      `json:"rows"`
+}
+
+type termOpenResult struct {
+	ID string `json:"id"`
+}
+
+type termIDParams struct {
+	ID string `json:"id"`
+}
+
+type termAttachParams struct {
+	ID   string `json:"id"`
+	From int64  `json:"from"`
+}
+
+type termAttachResult struct {
+	Channel uint32 `json:"channel"`
+	Start   int64  `json:"start"`
+	Gap     int64  `json:"gap"`
+}
+
+type termResizeParams struct {
+	ID   string `json:"id"`
+	Cols int    `json:"cols"`
+	Rows int    `json:"rows"`
+}
+
+// TermExit is the term.exit notification's params.
+type TermExit struct {
+	ID     string `json:"id"`
+	Code   int    `json:"code"`
+	Reason string `json:"reason"`
+}
+
+// errNotAdded refuses a directory the server does not admit. Until F6.1's
+// folder registry the server admits nothing but home (dir "").
+func errNotAdded(dir string) error {
+	return workspace.NewCoded("files.not_added", dir+" is not one of the folders added to orch", "root", dir)
+}
+
+func errNoSession(id string) error {
+	return &wire.Error{Code: wire.CodeInvalidParams, Message: "no terminal session " + id}
+}
+
+var errShuttingDown = &wire.Error{Code: wire.CodeInternal, Message: "the daemon is shutting down"}
+
+func (c *conn) terms() workspace.Terminals { return c.d.host.Terminals() }
+
+// entry is the terminal session id names.
+func (c *conn) entry(id string) (Entry, error) {
+	e, ok := c.d.sessions.Get(id)
+	if !ok || e.Term == "" {
+		return Entry{}, errNoSession(id)
+	}
+	return e, nil
+}
+
+// noTerminal maps the local host's "no such terminal" for session e to the
+// wire's no-session error, and forgets e: its command is gone.
+func (c *conn) noTerminal(e Entry, err error) error {
+	if errors.Is(err, local.ErrNoTerminal) {
+		c.d.forgetTerm(e.Term)
+		return errNoSession(e.ID)
+	}
+	return err
+}
+
+func (c *conn) termOpen(ctx context.Context, params json.RawMessage) (any, error) {
+	var p termOpenParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	if p.Dir != "" {
+		return nil, errNotAdded(p.Dir)
+	}
+	title := "shell"
+	if len(p.Argv) > 0 {
+		title = filepath.Base(p.Argv[0])
+	}
+	d := c.d
+	// Held from Open until the terminal is indexed: a command that exits at
+	// once has its termExited wait here, so it always finds its session; and
+	// Close, which takes it first, never misses a session opened under it.
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closing {
+		return nil, errShuttingDown
+	}
+	term, err := c.terms().Open(ctx, "", p.Argv, workspace.Size{Cols: p.Cols, Rows: p.Rows})
+	if err != nil {
+		return nil, err
+	}
+	id, err := d.sessions.Register(Entry{
+		Session: workspace.Session{
+			Kind:    "terminal",
+			Title:   title,
+			Dir:     d.home,
+			Started: time.Now().UTC().Format(time.RFC3339),
+		},
+		Term: term,
+	})
+	if err != nil {
+		if cerr := c.terms().Close(ctx, term); cerr != nil && !errors.Is(cerr, local.ErrNoTerminal) {
+			err = errors.Join(err, fmt.Errorf("daemon: the unregistered terminal did not close: %w", cerr))
+		}
+		return nil, err
+	}
+	d.byTerm[term] = id
+	return termOpenResult{ID: id}, nil
+}
+
+// termAttach opens a DATA channel for session id: its output goes down the
+// channel from offset from (each frame carries its offset), the client's DATA
+// on it is the terminal's input, and the session's end comes as term.exit.
+// A second attach of the same session on this connection replaces the first.
+//
+// Start is from and Gap 0: the chunks themselves say where they are, and
+// F5.4.T2's ring answers both from what it holds.
+func (c *conn) termAttach(ctx context.Context, params json.RawMessage) (any, error) {
+	var p termAttachParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	e, err := c.entry(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	st, err := c.w.OpenStream()
+	if err != nil {
+		return nil, err
+	}
+	var ch channel = st
+	if c.d.wrapChannel != nil {
+		ch = c.d.wrapChannel(ch)
+	}
+	a := newAttachment(c, p.ID, e.Term, ch)
+	c.mu.Lock()
+	if c.ended { // the connection is gone: nothing would stop a so added
+		c.mu.Unlock()
+		_ = ch.Close() // Stream.Close never fails
+		return nil, errors.New("daemon: the connection ended")
+	}
+	old := c.attached[p.ID]
+	c.attached[p.ID] = a
+	c.mu.Unlock()
+	if old != nil {
+		old.stop()
+	}
+	detach, err := c.terms().Attach(ctx, e.Term, p.From, a.sink)
+	if err != nil {
+		a.stop()
+		return nil, c.noTerminal(e, err)
+	}
+	a.start(detach)
+	return termAttachResult{Channel: ch.ID(), Start: max(p.From, 0)}, nil
+}
+
+// termDetach ends this connection's attachment to session id; the session
+// keeps running and holds its output for the next attach. When it returns,
+// no more output for that attachment is handed to the connection; input the
+// client sent on the channel before the detach still reaches the terminal.
+func (c *conn) termDetach(_ context.Context, params json.RawMessage) (any, error) {
+	var p termIDParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	a := c.attached[p.ID]
+	c.mu.Unlock()
+	if a != nil {
+		a.stop()
+	}
+	return nil, nil
+}
+
+func (c *conn) termResize(ctx context.Context, params json.RawMessage) (any, error) {
+	var p termResizeParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	e, err := c.entry(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.terms().Resize(ctx, e.Term, workspace.Size{Cols: p.Cols, Rows: p.Rows}); err != nil {
+		return nil, c.noTerminal(e, err)
+	}
+	return nil, nil
+}
+
+// termClose hangs the session up (FR-19). An attached client gets its
+// term.exit, reason "closed", and the session leaves the registry with that
+// exit. A hang-up that fails keeps the session, so the client can retry and
+// Daemon.Close still finds it.
+func (c *conn) termClose(ctx context.Context, params json.RawMessage) (any, error) {
+	var p termIDParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	e, err := c.entry(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.terms().Close(ctx, e.Term); err != nil {
+		return nil, c.noTerminal(e, err)
+	}
+	return nil, nil
+}
+
+// stopAll ends every attachment of the connection (it is gone), and any
+// attach still in flight; the sessions stay, holding their output for the
+// next attach.
+func (c *conn) stopAll() {
+	c.mu.Lock()
+	c.ended = true
+	all := make([]*attachment, 0, len(c.attached))
+	for _, a := range c.attached {
+		all = append(all, a)
+	}
+	c.mu.Unlock()
+	for _, a := range all {
+		a.stop()
+	}
+}
+
+// channel is what an attachment uses of its *wire.Stream.
+type channel interface {
+	ID() uint32
+	Send(offset uint64, p []byte) error
+	Recv(ctx context.Context) (wire.Chunk, error)
+	Close() error
+}
+
+// attachment is one session's DATA channel on one connection. Output goes
+// down the channel from the session's pump (sink); input comes up it to the
+// input goroutine, which owns the channel's Close once it started.
+type attachment struct {
+	c    *conn
+	id   string // the session id
+	term string // the local Terminals id behind it
+	ch   channel
+
+	// sending is held across each Send of output, so stop can wait out the
+	// one in progress: once stop returns, nothing more is sent.
+	sending sync.Mutex
+	// inputCtx ends with stop: the input goroutine then writes what the
+	// client sent before, and closes the channel.
+	inputCtx  context.Context
+	stopInput context.CancelFunc
+
+	mu      sync.Mutex
+	detach  func()
+	started bool // the input goroutine runs (and will close ch)
+	stopped bool
+}
+
+func newAttachment(c *conn, id, term string, ch channel) *attachment {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &attachment{c: c, id: id, term: term, ch: ch, inputCtx: ctx, stopInput: cancel}
+}
+
+// sink takes the session's output; the local host calls it from the
+// session's pump, one chunk at a time, with no lock held. A Send blocked on
+// a slow client holds the pump: backpressure, as locally.
+func (a *attachment) sink(ch workspace.TermChunk) {
+	if len(ch.Data) > 0 {
+		if err := a.send(ch); err != nil {
+			a.fail(fmt.Errorf("output: %w", err))
+		}
+	}
+	if ch.Exit != nil {
+		a.exited(*ch.Exit)
+	}
+}
+
+// send hands one chunk of output to the connection, unless the attachment
+// has stopped (then the client asked to stop, or is gone).
+func (a *attachment) send(ch workspace.TermChunk) error {
+	a.sending.Lock()
+	defer a.sending.Unlock()
+	if a.isStopped() {
+		return nil
+	}
+	return a.ch.Send(uint64(ch.Offset), ch.Data) // #nosec G115 -- offsets are never negative
+}
+
+// exited tells the client the session ended and ends the attachment. The
+// session leaves the registry first, so a client that heard term.exit finds
+// no session behind the id.
+func (a *attachment) exited(e workspace.TermExit) {
+	a.c.d.forgetTerm(a.term)
+	err := a.c.w.Notify(wire.MethodTermExit, TermExit{ID: a.id, Code: e.Code, Reason: e.Reason})
+	a.stop()
+	if err != nil && a.c.w.Err() == nil {
+		a.c.d.logf("session %s: term.exit not sent: %v", a.id, err)
+	}
+}
+
+// fail ends the attachment because its channel failed. The session keeps
+// running and stays listed. When the connection is still up the daemon
+// closes it: otherwise the client's stream would just go quiet, while a
+// closed connection is something it reports, and it can attach again from
+// its last offset.
+func (a *attachment) fail(err error) {
+	if errors.Is(err, wire.ErrStreamClosed) { // stop closed it: nothing failed
+		return
+	}
+	a.stop()
+	if a.c.w.Err() != nil { // the connection is gone already: ServeConn sees why
+		return
+	}
+	a.c.d.logf("session %s: attachment ended, closing its connection: %v", a.id, err)
+	_ = a.c.w.Close() // the transport's close error tells nothing more
+}
+
+// input writes the client's DATA on the channel to the terminal until the
+// attachment stops or the channel fails, and closes the channel. On a stop
+// it takes what is already queued (the client sent it before the stop: the
+// wire delivers DATA in order, ahead of the request that stopped it), closes
+// the channel so nothing later is taken, and writes what it took.
+//
+// Input is never dropped in silence: when the terminal is gone its exit is
+// on its way to the client as term.exit; when it refuses input (a broken
+// pty) the daemon hangs it up, so the client gets term.exit too (reason
+// "closed"). Either way the input that still arrives is discarded until that
+// exit ends the attachment. When even the hang-up fails, the attachment
+// fails (see fail) and the session stays listed.
+func (a *attachment) input() {
+	defer func() { _ = a.ch.Close() }() // Stream.Close never fails, and twice is fine
+	w := inputWriter{a: a}
+	for a.inputCtx.Err() == nil {
+		ch, err := a.ch.Recv(a.inputCtx)
+		if err != nil {
+			if a.inputCtx.Err() != nil {
+				break // stopped: take what is queued below
+			}
+			a.fail(fmt.Errorf("input: %w", err))
+			return
+		}
+		if !w.write(ch.Data) {
+			return
+		}
+	}
+	var queued [][]byte
+	for { // inputCtx is done: Recv hands over what is queued, then fails
+		ch, err := a.ch.Recv(a.inputCtx)
+		if err != nil {
+			break
+		}
+		queued = append(queued, ch.Data)
+	}
+	_ = a.ch.Close()
+	for _, p := range queued {
+		if !w.write(p) {
+			return
+		}
+	}
+}
+
+// inputWriter writes one attachment's input to its terminal.
+type inputWriter struct {
+	a       *attachment
+	refused bool // the terminal is gone or hung up: its exit is coming
+}
+
+// write writes p unless the terminal already refused input; false means the
+// attachment failed and input must stop.
+func (w *inputWriter) write(p []byte) bool {
+	a := w.a
+	if len(p) == 0 || w.refused {
+		return true
+	}
+	err := a.c.terms().Write(context.Background(), a.term, p)
+	if err == nil {
+		return true
+	}
+	w.refused = true
+	if errors.Is(err, local.ErrNoTerminal) {
+		return true
+	}
+	a.c.d.logf("session %s: the terminal refused input, hanging it up: %v", a.id, err)
+	if cerr := a.c.terms().Close(context.Background(), a.term); cerr != nil && !errors.Is(cerr, local.ErrNoTerminal) {
+		a.fail(fmt.Errorf("input refused (%w), and the hang-up failed: %w", err, cerr))
+		return false
+	}
+	return true
+}
+
+func (a *attachment) isStopped() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.stopped
+}
+
+// start records the local host's detach and starts the input goroutine.
+// When the attachment already stopped (the session ended during Attach, or
+// the connection went), it runs detach at once and starts nothing.
+func (a *attachment) start(detach func()) {
+	a.mu.Lock()
+	if a.stopped {
+		a.mu.Unlock()
+		detach()
+		return
+	}
+	a.detach = detach
+	a.started = true
+	a.mu.Unlock()
+	go a.input()
+}
+
+// stop unplugs the attachment once: the session keeps its output for the
+// next attach, the Send in progress (if any) finishes and no other starts,
+// and the input goroutine is told to finish (it closes the channel; with no
+// input goroutine, stop closes it). It must not be called with sending held.
+func (a *attachment) stop() {
+	a.mu.Lock()
+	if a.stopped {
+		a.mu.Unlock()
+		return
+	}
+	a.stopped = true
+	detach, started := a.detach, a.started
+	a.mu.Unlock()
+	a.stopInput()
+	if detach != nil {
+		detach()
+	}
+	a.sending.Lock() // waits out a Send in progress; later ones see stopped
+	if !started {
+		_ = a.ch.Close() // Stream.Close never fails
+	}
+	a.sending.Unlock()
+	a.c.mu.Lock()
+	if a.c.attached[a.id] == a {
+		delete(a.c.attached, a.id)
+	}
+	a.c.mu.Unlock()
+}

@@ -282,6 +282,9 @@ func (t *terminals) finish(id string, s *session, exit *workspace.TermExit) {
 	for _, c := range out {
 		sink(c)
 	}
+	if t.opts.OnExit != nil {
+		t.opts.OnExit(id, *exit)
+	}
 }
 
 // keep holds c for the next Attach; past backlogCap the oldest chunks go (the

@@ -26,6 +26,10 @@ type Options struct {
 	PerVolumeTrash bool     // daemon only: <volume root>/.orch-trash/<uid> off the home filesystem
 	Env            []string // nil inherits
 	Clock          func() time.Time
+	// OnExit, when set, is called once for every terminal whose command ended,
+	// whether or not a sink is attached, after the exit was queued or
+	// delivered; it runs on the session's pump with no lock held.
+	OnExit func(id string, exit workspace.TermExit)
 }
 
 // StartFunc starts cmd on a pseudo-terminal of the given size; pty.StartWithSize

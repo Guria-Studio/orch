@@ -1,0 +1,183 @@
+// Package daemon is the remote workspace's server process (docs/arch/002-remote-workspace.md,
+// C4): one per OS user on a server, it serves the local Host to clients that
+// attach over a unix socket, and holds the sessions that must outlive them.
+//
+// This is the skeleton of F5.1.T4: the socket (private directory, lock,
+// stale-socket removal), the handler table, the session registry and the
+// terminal methods. F5.3 adds the peer-uid check, the path fallback, the
+// detached start, the idle exit, sessions.list/end, daemon.shutdown and GC;
+// F5.4 the replay ring.
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
+	"github.com/Guria-Studio/orch/internal/workspace/wire"
+)
+
+// Options configure a daemon.
+type Options struct {
+	Socket  string // the unix socket's path; Serve creates its directory 0700
+	Home    string // the OS user's home; "" is os.UserHomeDir
+	Version string // orch's version, for HELLO and host.info
+	Build   string // the install key, for HELLO
+	// Logf records what no client can be told (a connection that broke the
+	// protocol, an attachment the daemon ended). nil is the standard logger,
+	// on stderr, which the detached start (F5.3.T2) sends to workspace.log.
+	Logf func(format string, args ...any)
+}
+
+// Daemon serves one Host and its session registry to every connection.
+type Daemon struct {
+	opts     Options
+	home     string
+	host     workspace.Host
+	sessions Registry
+	started  time.Time
+	logf     func(format string, args ...any)
+
+	// helloTimeout and after are the handshake's bound and the accept
+	// backoff's timer; tests replace them so nothing waits on the clock.
+	helloTimeout time.Duration
+	after        func(time.Duration) <-chan time.Time
+	// wrapChannel, when set, wraps each attachment's channel (tests inject
+	// stream failures with it).
+	wrapChannel func(channel) channel
+
+	mu      sync.Mutex
+	closing bool              // Close ran: no new session opens
+	byTerm  map[string]string // local Terminals id -> session id, while it is registered
+	// onForget, when set before serving, sees every session that leaves the
+	// registry (tests wait on it instead of sleeping).
+	onForget func(id string)
+}
+
+// New is a daemon for opts; it listens on nothing until Serve or ServeConn.
+func New(opts Options) (*Daemon, error) {
+	home := opts.Home
+	if home == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("daemon: home: %w", err)
+		}
+		home = h
+	}
+	d := &Daemon{
+		opts:         opts,
+		home:         home,
+		sessions:     NewRegistry(),
+		started:      time.Now(),
+		logf:         opts.Logf,
+		helloTimeout: helloTimeout,
+		after:        time.After,
+		byTerm:       map[string]string{},
+	}
+	if d.logf == nil {
+		d.logf = log.Printf
+	}
+	d.host = local.New(hostOptions(home, d.termExited))
+	return d, nil
+}
+
+// termExited is the local host's word that terminal term's command is gone,
+// attached or not: its session leaves the registry, so a command that exits
+// before anyone attaches, or after the last client left, does not linger in
+// the list.
+func (d *Daemon) termExited(term string, _ workspace.TermExit) {
+	d.forgetTerm(term)
+}
+
+// forgetTerm takes the session of terminal term out of the registry. A
+// session leaves it only when its command is gone (termExited, or an
+// attachment's exit chunk, whichever comes first) or when Close hung it up.
+func (d *Daemon) forgetTerm(term string) {
+	d.mu.Lock()
+	id, ok := d.byTerm[term]
+	delete(d.byTerm, term)
+	onForget := d.onForget
+	d.mu.Unlock()
+	if !ok {
+		return
+	}
+	d.sessions.End(id)
+	if onForget != nil {
+		onForget(id)
+	}
+}
+
+// Close ends every session the daemon holds: a session lives until its
+// process exits, it is ended, or the daemon exits (arch 002, C4). After it,
+// no session opens. A session whose terminal refuses to hang up stays in the
+// registry, so a later Close tries it again, and the error names it.
+func (d *Daemon) Close() error {
+	d.mu.Lock()
+	d.closing = true
+	d.mu.Unlock()
+	var errs []error
+	for _, s := range d.sessions.List() {
+		e, ok := d.sessions.Get(s.ID)
+		if !ok { // its command exited meanwhile
+			continue
+		}
+		err := d.host.Terminals().Close(context.Background(), e.Term)
+		if err != nil && !errors.Is(err, local.ErrNoTerminal) {
+			errs = append(errs, fmt.Errorf("daemon: session %s did not close: %w", s.ID, err))
+			continue
+		}
+		d.forgetTerm(e.Term)
+	}
+	return errors.Join(errs...)
+}
+
+// conn is one client's connection: its wire.Conn and the terminal streams it
+// has attached.
+type conn struct {
+	d *Daemon
+	w *wire.Conn
+
+	mu       sync.Mutex
+	ended    bool                   // stopAll ran: no attachment is added
+	attached map[string]*attachment // by session id
+}
+
+// handlers is the method table a connection serves.
+func (c *conn) handlers() map[string]wire.Handler {
+	return map[string]wire.Handler{
+		wire.MethodHostInfo:   c.hostInfo,
+		wire.MethodTermOpen:   c.termOpen,
+		wire.MethodTermAttach: c.termAttach,
+		wire.MethodTermDetach: c.termDetach,
+		wire.MethodTermResize: c.termResize,
+		wire.MethodTermClose:  c.termClose,
+	}
+}
+
+func (c *conn) hostInfo(ctx context.Context, _ json.RawMessage) (any, error) {
+	info, err := c.d.host.Info(ctx)
+	if err != nil {
+		return nil, err
+	}
+	info.Version = c.d.opts.Version
+	return info, nil
+}
+
+// decode reads a request's params into v; missing or malformed params are
+// -32602.
+func decode(params json.RawMessage, v any) error {
+	if len(params) == 0 {
+		return &wire.Error{Code: wire.CodeInvalidParams, Message: "missing params"}
+	}
+	if err := json.Unmarshal(params, v); err != nil {
+		return &wire.Error{Code: wire.CodeInvalidParams, Message: "params: " + err.Error()}
+	}
+	return nil
+}
