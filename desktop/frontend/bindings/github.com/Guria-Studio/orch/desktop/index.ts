@@ -7,6 +7,7 @@ import * as Files from "./files.js";
 import * as Git from "./git.js";
 import * as Projects from "./projects.js";
 import * as Search from "./search.js";
+import * as Servers from "./servers.js";
 import * as Skills from "./skills.js";
 import * as Terminals from "./terminals.js";
 import * as Tunnels from "./tunnels.js";
@@ -18,6 +19,7 @@ export {
     Git,
     Projects,
     Search,
+    Servers,
     Skills,
     Terminals,
     Tunnels,
@@ -35,6 +37,7 @@ export type {
     Checkout,
     CopyResult,
     DiffSide,
+    DirList,
     DiscardFacts,
     Entry,
     FileContent,
@@ -55,10 +58,12 @@ export type {
     PathList,
     Prefs,
     PromptBlock,
+    RemoteTab,
     SavedConversation,
     SearchEvent,
     SearchFile,
     SearchMatch,
+    ServerInfo,
     Share,
     ShareCapability,
     ShareFacts,
@@ -77,6 +82,7 @@ export type {
     TaskSource,
     TaskWorktree,
     TerminalEvent,
+    UpgradeAsk,
     UsageWindow,
     VaultFacet,
     VaultFacets,

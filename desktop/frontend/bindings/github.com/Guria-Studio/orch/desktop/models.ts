@@ -10,6 +10,9 @@ import * as acp$0 from "../internal/acp/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as chat$0 from "../internal/chat/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as workspace$0 from "../internal/workspace/models.js";
 
 /**
  * About is what the Settings page says about this copy of the app.
@@ -242,6 +245,16 @@ export interface DiffSide {
     "missing": boolean;
     "binary": boolean;
     "tooLarge": boolean;
+}
+
+/**
+ * DirList is a server directory's subdirectories, for the folder picker
+ * (FR-22; F6.1 fills it and moves it to the seam).
+ */
+export interface DirList {
+    "path": string;
+    "dirs": string[] | null;
+    "truncated"?: boolean;
 }
 
 /**
@@ -670,6 +683,20 @@ export interface PromptBlock {
 }
 
 /**
+ * RemoteTab is a remote terminal or chat to reopen on launch (D21).
+ */
+export interface RemoteTab {
+    "server": string;
+
+    /**
+     * terminal | chat
+     */
+    "kind": string;
+    "session": string;
+    "title": string;
+}
+
+/**
  * SavedConversation is a conversation as it is kept between launches: one
  * JSON file each, <id>.json in conversations/ beside desktop.json.
  */
@@ -756,6 +783,73 @@ export interface SearchMatch {
      * [start, end) in Text, UTF-16 units
      */
     "ranges": number[][] | null;
+}
+
+/**
+ * ServerInfo is a saved server and the state of its connection, as List
+ * returns it and the "server" event carries it.
+ */
+export interface ServerInfo {
+    /**
+     * 8 hex
+     */
+    "id": string;
+
+    /**
+     * the ssh target as typed
+     */
+    "target": string;
+
+    /**
+     * the display name
+     */
+    "name": string;
+
+    /**
+     * State is connecting | connected | reconnecting | offline.
+     */
+    "state": string;
+
+    /**
+     * Step is dialing | authenticating | approving | probing | installing |
+     * starting | attaching while connecting.
+     */
+    "step": string;
+
+    /**
+     * installing, 0..1
+     */
+    "progress": number;
+
+    /**
+     * approving (Tailscale check mode)
+     */
+    "url"?: string;
+
+    /**
+     * RFC 3339 UTC; "" before any
+     */
+    "lastContact": string;
+    "os": string;
+    "arch": string;
+    "home": string;
+
+    /**
+     * Error, ErrorCode and Params say why it is offline, when it failed.
+     */
+    "error"?: string;
+    "errorCode"?: string;
+    "params"?: { [_ in string]?: string } | null;
+
+    /**
+     * FR-14
+     */
+    "upgrade"?: UpgradeAsk | null;
+
+    /**
+     * from host.info
+     */
+    "notices"?: workspace$0.Notice[] | null;
 }
 
 /**
@@ -1063,6 +1157,15 @@ export interface TerminalEvent {
      * Gap.
      */
     "gap"?: number;
+}
+
+/**
+ * UpgradeAsk is the question a server of another build asks before its
+ * daemon is replaced (FR-14): the build it runs and the sessions it would end.
+ */
+export interface UpgradeAsk {
+    "from": string;
+    "sessions": workspace$0.Session[] | null;
 }
 
 /**

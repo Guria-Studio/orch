@@ -3,8 +3,9 @@ import type { Shape } from "./shape";
 // The remote workspace (internal/workspace, docs/arch/002-remote-workspace.md
 // *Coded messages*): the codes the seam, the connection and the server side
 // give, under the code.<code> convention of src/coded.ts. Each text says what
-// happened and what to do next (FR-6). The Go side keeps its own
-// plain sentence for remote.bad_target;
+// happened and what to do next (FR-6). remote.bad_target covers both a server
+// target Servers.Add refuses and a root the router refuses; the Go side keeps
+// its own plain sentence for it;
 // internal/workspace/codes_test.go checks that every code the seam emits has
 // a message here in en, es and pt.
 export const en = {
@@ -48,7 +49,7 @@ export const en = {
     "The server runs orch {from} and this app needs {to}. Updating it will end {sessions} open terminals there: confirm the update, or finish what they are doing first.",
   "code.remote.session_ended":
     "The remote session ended: {reason}. Open a new terminal to continue.",
-  "code.remote.bad_target": "{target} is not a valid remote folder. Fix the path or pick an existing folder on the server.",
+  "code.remote.bad_target": "{target} is not a valid server or remote folder. For a server, give an ssh alias or host, optionally as user@host or with :port (1-65535), with no spaces or quotes; for a folder, fix the path or pick one that exists on a saved server.",
   "code.remote.linger_needed":
     "To keep your terminals alive after you disconnect, the server needs lingering for {user}. Run loginctl enable-linger {user} on it (as root) and connect again.",
   "remote.host.local": "This Mac",
@@ -95,7 +96,7 @@ export const es = {
     "El servidor corre orch {from} y esta app necesita {to}. Actualizarlo va a cerrar {sessions} terminales abiertas ahí: confirmá la actualización, o terminá antes lo que están haciendo.",
   "code.remote.session_ended":
     "La sesión remota terminó: {reason}. Abrí una terminal nueva para continuar.",
-  "code.remote.bad_target": "{target} no es una carpeta remota válida. Corregí la ruta o elegí una carpeta que exista en el servidor.",
+  "code.remote.bad_target": "{target} no es un servidor ni una carpeta remota válidos. Para un servidor, poné un alias o host de ssh, opcionalmente como usuario@host o con :puerto (1-65535), sin espacios ni comillas; para una carpeta, corregí la ruta o elegí una que exista en un servidor guardado.",
   "code.remote.linger_needed":
     "Para mantener tus terminales vivas al desconectarte, el servidor necesita lingering para {user}. Ejecutá loginctl enable-linger {user} en él (como root) y conectá de nuevo.",
   "remote.host.local": "Este Mac",
@@ -142,7 +143,7 @@ export const pt = {
     "O servidor roda o orch {from} e este app precisa do {to}. Atualizá-lo vai encerrar {sessions} terminais abertos lá: confirme a atualização, ou termine antes o que eles estão fazendo.",
   "code.remote.session_ended":
     "A sessão remota terminou: {reason}. Abra um novo terminal para continuar.",
-  "code.remote.bad_target": "{target} não é uma pasta remota válida. Corrija o caminho ou escolha uma pasta que exista no servidor.",
+  "code.remote.bad_target": "{target} não é um servidor nem uma pasta remota válidos. Para um servidor, informe um alias ou host do ssh, opcionalmente como usuário@host ou com :porta (1-65535), sem espaços nem aspas; para uma pasta, corrija o caminho ou escolha uma que exista em um servidor salvo.",
   "code.remote.linger_needed":
     "Para manter seus terminais vivos depois de desconectar, o servidor precisa de lingering para {user}. Execute loginctl enable-linger {user} nele (como root) e conecte de novo.",
   "remote.host.local": "Este Mac",

@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -145,3 +148,170 @@ func (p *Projects) About() About {
 
 // notificationsOff reports whether the person turned the notifications off.
 func (p *Projects) notificationsOff() bool { return p.Prefs().NotificationsOff }
+
+// Remote is what desktop.json keeps about servers (arch 002, *Data model*).
+// Absent means empty, so an older file loads unchanged, and a file with
+// none of it saves without these keys. Nothing secret is here: a target is
+// what the person typed for ssh, which reads ~/.ssh itself.
+type Remote struct {
+	// ClientID names this Mac in a server's folder registry: 16 hex, made
+	// the first time a connection needs it (clientID).
+	ClientID string `json:"clientId,omitempty"`
+	// Servers are the saved servers, in the order they were added.
+	Servers []SavedServer `json:"servers,omitempty"`
+	// RemoteFolders are the server folders this Mac added (F6.1.T5).
+	RemoteFolders []RemoteFolder `json:"remoteFolders,omitempty"`
+	// RemoteTabs are the remote terminals and chats to reopen on launch
+	// (D21; F5.7.T4 keeps them).
+	RemoteTabs []RemoteTab `json:"remoteTabs,omitempty"`
+}
+
+// SavedServer is one saved server: its 8-hex id, the ssh target as typed
+// (devbox, me@100.64.0.7:2222) and its display name.
+type SavedServer struct {
+	ID     string `json:"id"`
+	Target string `json:"target"`
+	Name   string `json:"name"`
+}
+
+// RemoteFolder is a folder of a server that this Mac added.
+type RemoteFolder struct {
+	Server string `json:"server"`
+	Path   string `json:"path"`
+}
+
+// randomHex is n random bytes as 2n lowercase hex digits.
+func randomHex(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("random id: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// idTries bounds the draws of a server id that collides with a saved one
+// (8 hex digits: a collision is already unlikely once).
+const idTries = 16
+
+// savedServers is a copy of the saved servers.
+func (p *Projects) savedServers() []SavedServer {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return slices.Clone(p.settings.Servers)
+}
+
+// savedServer is the saved server id, if there is one.
+func (p *Projects) savedServer(id string) (SavedServer, bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	i := slices.IndexFunc(p.settings.Servers, func(s SavedServer) bool { return s.ID == id })
+	if i < 0 {
+		return SavedServer{}, false
+	}
+	return p.settings.Servers[i], true
+}
+
+// remoteTabs is a copy of the saved remote tabs, never nil.
+func (p *Projects) remoteTabs() []RemoteTab {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return append([]RemoteTab{}, p.settings.RemoteTabs...)
+}
+
+// saveRemote writes desktop.json with r as its remote part and, once that
+// is on disk, keeps r in memory too: a failed write changes nothing. The
+// caller holds p.change, as every writer of the settings does, so nothing
+// else changes them in between.
+func (p *Projects) saveRemote(r Remote) error {
+	p.mu.RLock()
+	s := p.settings
+	p.mu.RUnlock()
+	s.Remote = r
+	if err := saveSettings(p.path, s); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.settings.Remote = r
+	p.mu.Unlock()
+	return nil
+}
+
+// remote is a copy of the remote part whose slices the caller may change.
+func (p *Projects) remote() Remote {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	r := p.settings.Remote
+	r.Servers = slices.Clone(r.Servers)
+	r.RemoteFolders = slices.Clone(r.RemoteFolders)
+	r.RemoteTabs = slices.Clone(r.RemoteTabs)
+	return r
+}
+
+// addServer saves target (already checked) as a server named name, with a
+// fresh id, and returns it; a target already saved is returned as it is,
+// with existed set, and nothing is written.
+func (p *Projects) addServer(target, name string) (srv SavedServer, existed bool, err error) {
+	p.change.Lock()
+	defer p.change.Unlock()
+	r := p.remote()
+	if i := slices.IndexFunc(r.Servers, func(s SavedServer) bool { return s.Target == target }); i >= 0 {
+		return r.Servers[i], true, nil
+	}
+	for range idTries {
+		id, err := randomHex(4)
+		if err != nil {
+			return SavedServer{}, false, err
+		}
+		if slices.ContainsFunc(r.Servers, func(s SavedServer) bool { return s.ID == id }) {
+			continue
+		}
+		srv = SavedServer{ID: id, Target: target, Name: name}
+		r.Servers = append(r.Servers, srv)
+		if err := p.saveRemote(r); err != nil {
+			return SavedServer{}, false, err
+		}
+		return srv, false, nil
+	}
+	return SavedServer{}, false, errors.New("no free server id after 16 tries")
+}
+
+// removeServer forgets server id with its folders and tabs, and reports
+// whether it was saved; nothing on the server is touched (FR-2).
+func (p *Projects) removeServer(id string) (bool, error) {
+	p.change.Lock()
+	defer p.change.Unlock()
+	r := p.remote()
+	n := len(r.Servers)
+	r.Servers = slices.DeleteFunc(r.Servers, func(s SavedServer) bool { return s.ID == id })
+	if len(r.Servers) == n {
+		return false, nil
+	}
+	r.RemoteFolders = slices.DeleteFunc(r.RemoteFolders, func(f RemoteFolder) bool { return f.Server == id })
+	r.RemoteTabs = slices.DeleteFunc(r.RemoteTabs, func(t RemoteTab) bool { return t.Server == id })
+	return true, p.saveRemote(r)
+}
+
+// clientID is this Mac's client id, made and saved the first time.
+func (p *Projects) clientID() (string, error) {
+	p.mu.RLock()
+	id := p.settings.ClientID
+	p.mu.RUnlock()
+	if id != "" {
+		return id, nil
+	}
+	p.change.Lock()
+	defer p.change.Unlock()
+	r := p.remote()
+	if r.ClientID != "" { // made by a call that held p.change first
+		return r.ClientID, nil
+	}
+	id, err := randomHex(8)
+	if err != nil {
+		return "", err
+	}
+	r.ClientID = id
+	if err := p.saveRemote(r); err != nil {
+		return "", err
+	}
+	return id, nil
+}

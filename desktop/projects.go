@@ -25,6 +25,9 @@ type Settings struct {
 	// added one at a time and served together.
 	Projects []string `json:"projects"`
 	Prefs
+	// Remote is this Mac's servers and what it opened on them (settings.go);
+	// absent from an older file, which loads with it empty.
+	Remote
 }
 
 // UnmarshalJSON also reads phase 1's file, whose projects was one pattern.
@@ -32,11 +35,13 @@ func (s *Settings) UnmarshalJSON(b []byte) error {
 	var raw struct {
 		Projects json.RawMessage `json:"projects"`
 		Prefs
+		Remote
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
 	s.Prefs = raw.Prefs
+	s.Remote = raw.Remote
 	var one string
 	if json.Unmarshal(raw.Projects, &one) == nil {
 		if one != "" {

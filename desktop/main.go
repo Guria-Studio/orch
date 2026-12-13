@@ -28,6 +28,9 @@ var dist embed.FS
 var version = "dev"
 
 func main() {
+	// Run by ssh as its askpass helper, the app answers the prompt and
+	// exits here, before any window, tray or settings (askpass.go).
+	runAskpassIfRequested()
 	useLoginShellPath()
 
 	settings, err := loadSettings(settingsPath())
@@ -41,6 +44,9 @@ func main() {
 	shares := newTunnels(browser)
 	notifier := notifications.New()
 	search := newSearch(&Files{projects: projects}, newGit(projects))
+	// No dialer yet: Connect is refused until F5.7.T4 wires the ssh dialer
+	// (F5.5.T4) and the server binaries.
+	servers := newServers(projects, nil, serversOptions{})
 
 	page, err := fs.Sub(dist, "frontend/dist/app")
 	if err != nil {
@@ -60,6 +66,7 @@ func main() {
 			application.NewService(newSkills()),
 			application.NewService(newGit(projects)),
 			application.NewService(search),
+			application.NewService(servers),
 			application.NewService(notifier),
 		},
 		Assets: application.AssetOptions{Handler: withLocalFiles(assets(application.AssetFileServerFS(page), projects), browser.fileHandler())},
@@ -71,6 +78,7 @@ func main() {
 	chat.emit = func(name string, data any) { app.Event.Emit(name, data) }
 	terminals.emit = chat.emit
 	search.emit = chat.emit
+	servers.setEmit(chat.emit)
 	browser.open = app.Browser.OpenURL
 	shares.emit = chat.emit
 	// Every shared port's tunnel ends with the app (Quit, ⌘Q): none outlives it.
