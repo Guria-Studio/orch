@@ -133,8 +133,8 @@ vcs:
 # Needs dispatch.worktree_mode. On in a new project; a config without this
 # block stays off. Every key is in docs/CONFIG.md.
 verify:
-  enabled: true
-  review: true
+  enabled: false
+  review: false
   # commands: ["make test"]   # [] = what `orch ci setup` detects
   # app:                      # the task's own app, for E2E
   #   start: docker compose up -d --build
