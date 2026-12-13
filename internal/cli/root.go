@@ -93,7 +93,8 @@ func newRootCmd(version string) (*cobra.Command, *projectFlags) {
 	// --help lists the commands by layer (#547), each group in the order an
 	// operator meets them, not alphabetical. Every command is in a group;
 	// task-status and sandbox-exec, which only the task scripts and the
-	// dispatch launcher call, are hidden (migrate, deprecated, already was).
+	// dispatch launcher call, are hidden (migrate, deprecated, already was),
+	// as are acp and workspace, which the dispatch and the desktop run.
 	cobra.EnableCommandSorting = false
 	root.AddGroup(
 		&cobra.Group{ID: "start", Title: "Start a project:"},
@@ -129,7 +130,8 @@ func newRootCmd(version string) (*cobra.Command, *projectFlags) {
 		newConfigCmd(flags), newRouterCmd(flags), newProviderCmd(flags),
 		newBudgetCmd(flags), newKnowledgeCmd(flags), newMigrateCmd(flags),
 		newUpgradeCmd(version), newBenchCmd(version),
-		newTaskStatusCmd(flags), newSandboxExecCmd(), newACPCmd(flags, version))
+		newTaskStatusCmd(flags), newSandboxExecCmd(), newACPCmd(flags, version),
+		newWorkspaceCmd(version))
 	root.SetHelpCommandGroupID("advanced")
 	root.SetCompletionCommandGroupID("advanced")
 
