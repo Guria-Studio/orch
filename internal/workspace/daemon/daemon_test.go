@@ -655,8 +655,10 @@ func TestOutputSendFailureEndsTheAttachmentNotTheSession(t *testing.T) {
 	// The terminal is still there: another connection attaches and uses it.
 	c2, _ := dial(t, f.sock)
 	st2 := attach(t, c2, id)
-	input(t, st2, "echo again\n")
-	readUntil(t, st2, regexp.MustCompile(`(?m)^again\r?$`))
+	// A marker only the output can carry, wherever the prompt lands (sh on
+	// Linux prints "$ again"): the echo of the line shows A:$((6*7)).
+	input(t, st2, "echo A:$((6*7))\n")
+	readUntil(t, st2, regexp.MustCompile(`A:42`))
 }
 
 // --- Finding: context cancellation interrupts HELLO ---
