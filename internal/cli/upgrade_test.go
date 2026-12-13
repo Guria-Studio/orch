@@ -191,9 +191,9 @@ func TestUpdateNoticeOnlyForAPersonAtATerminal(t *testing.T) {
 	if wantsUpdateNotice(status, "dev", true) {
 		t.Errorf("a notice on a dev build")
 	}
-	for _, quiet := range []string{"mcp", "upgrade", "task-status"} {
-		if wantsUpdateNotice(find(quiet), "v0.13.0", true) {
-			t.Errorf("a notice on `orch %s`, whose output a program reads", quiet)
+	for _, quiet := range [][]string{{"mcp"}, {"upgrade"}, {"task-status"}, {"workspace", "serve"}, {"workspace", "attach"}} {
+		if wantsUpdateNotice(find(quiet...), "v0.13.0", true) {
+			t.Errorf("a notice on `orch %s`, whose output a program reads", strings.Join(quiet, " "))
 		}
 	}
 	if err := status.Flags().Set("json", "true"); err != nil {
