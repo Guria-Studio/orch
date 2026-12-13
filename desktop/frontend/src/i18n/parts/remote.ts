@@ -51,6 +51,7 @@ export const en = {
   "code.remote.bad_target": "{target} is not a valid remote folder. Fix the path or pick an existing folder on the server.",
   "code.remote.linger_needed":
     "To keep your terminals alive after you disconnect, the server needs lingering for {user}. Run loginctl enable-linger {user} on it (as root) and connect again.",
+  "remote.host.local": "This Mac",
 };
 
 export const es = {
@@ -97,6 +98,7 @@ export const es = {
   "code.remote.bad_target": "{target} no es una carpeta remota válida. Corregí la ruta o elegí una carpeta que exista en el servidor.",
   "code.remote.linger_needed":
     "Para mantener tus terminales vivas al desconectarte, el servidor necesita lingering para {user}. Ejecutá loginctl enable-linger {user} en él (como root) y conectá de nuevo.",
+  "remote.host.local": "Este Mac",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -143,4 +145,5 @@ export const pt = {
   "code.remote.bad_target": "{target} não é uma pasta remota válida. Corrija o caminho ou escolha uma pasta que exista no servidor.",
   "code.remote.linger_needed":
     "Para manter seus terminais vivos depois de desconectar, o servidor precisa de lingering para {user}. Execute loginctl enable-linger {user} nele (como root) e conecte de novo.",
+  "remote.host.local": "Este Mac",
 } satisfies Shape<typeof en>;
