@@ -277,6 +277,34 @@ func TestCancelledCallReturnsWhileWriterIsStuck(t *testing.T) {
 	}
 }
 
+func TestStreamWriteCtxReturnsWhileWriterIsStuck(t *testing.T) {
+	rwc := newStuckRWC()
+	c := NewConn(rwc, Client)
+	t.Cleanup(func() { _ = c.Close() })
+	st, err := c.OpenStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The first frame reaches the writer, which then blocks on the peer; a
+	// write after it cannot be handed over, and its ctx ending returns it.
+	if _, err := st.Write([]byte("first")); err != nil { // the writer took it
+		t.Fatal(err)
+	}
+	<-rwc.writing
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	nc := make(chan int, 1)
+	go func() { n, err := st.WriteCtx(ctx, []byte("second")); nc <- n; errc <- err }()
+	cancel()
+	if err := waitErr(t, errc, "a cancelled stream write"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("WriteCtx = %v, want context.Canceled", err)
+	}
+	if n := <-nc; n != 0 {
+		t.Errorf("WriteCtx handed over %d bytes, want 0", n)
+	}
+}
+
 // rawPeer is a client Conn whose far side is a bare pipe the test drives.
 func rawPeer(t *testing.T) (*Conn, net.Conn) {
 	t.Helper()
