@@ -100,9 +100,10 @@ func criticalUpdateGate(cmd *cobra.Command, version string) error {
 }
 
 // quietCommands never print the notice: their output is read by a program
-// (the MCP client, the scripts agents shell into) or they are the upgrade.
+// (the MCP client, the scripts agents shell into, the desktop over ssh) or
+// they are the upgrade.
 var quietCommands = map[string]bool{
-	"mcp": true, "upgrade": true, "task-status": true,
+	"mcp": true, "upgrade": true, "task-status": true, "workspace": true,
 	"completion": true, "help": true, "__complete": true, "__completeNoDesc": true,
 }
 
