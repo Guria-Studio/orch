@@ -305,6 +305,43 @@ func TestStreamWriteCtxReturnsWhileWriterIsStuck(t *testing.T) {
 	}
 }
 
+func TestStreamWriteCtxCutShortCountsWhatWentOut(t *testing.T) {
+	rwc := newStuckRWC()
+	c := NewConn(rwc, Client)
+	t.Cleanup(func() { _ = c.Close() })
+	st, err := c.OpenStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two frames' worth: the writer takes the first and blocks on the peer,
+	// so the second is never handed over before ctx ends.
+	ctx, cancel := context.WithCancel(context.Background())
+	type result struct {
+		n   int
+		err error
+	}
+	res := make(chan result, 1)
+	go func() { n, err := st.WriteCtx(ctx, make([]byte, 2*MaxDataChunk)); res <- result{n, err} }()
+	<-rwc.writing
+	cancel()
+	var r result
+	select {
+	case r = <-res:
+	case <-testCtx(t).Done():
+		t.Fatal("WriteCtx still blocked")
+	}
+	if r.n != MaxDataChunk || !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("WriteCtx = %d, %v; want %d, context.Canceled", r.n, r.err, MaxDataChunk)
+	}
+	// The next write starts where the frames that went out ended.
+	st.mu.Lock()
+	next := st.next
+	st.mu.Unlock()
+	if next != MaxDataChunk {
+		t.Errorf("next offset = %d, want %d", next, MaxDataChunk)
+	}
+}
+
 // rawPeer is a client Conn whose far side is a bare pipe the test drives.
 func rawPeer(t *testing.T) (*Conn, net.Conn) {
 	t.Helper()
