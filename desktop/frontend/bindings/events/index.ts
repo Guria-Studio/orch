@@ -19,6 +19,11 @@ export const Chat = "chat";
 export const Search = "search";
 
 /**
+ * Name of the custom event "server".
+ */
+export const Server = "server";
+
+/**
  * Name of the custom event "terminal".
  */
 export const Terminal = "terminal";

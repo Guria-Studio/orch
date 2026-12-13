@@ -14,6 +14,7 @@ declare module "@wailsio/runtime" {
         interface CustomEvents {
             "chat": main$0.ChatEvent;
             "search": main$0.SearchEvent;
+            "server": main$0.ServerInfo;
             "terminal": main$0.TerminalEvent;
         }
     }
