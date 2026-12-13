@@ -52,6 +52,19 @@ export const en = {
   "code.remote.bad_target": "{target} is not a valid server or remote folder. For a server, give an ssh alias or host, optionally as user@host or with :port (1-65535), with no spaces or quotes; for a folder, fix the path or pick one that exists on a saved server.",
   "code.remote.linger_needed":
     "To keep your terminals alive after you disconnect, the server needs lingering for {user}. Run loginctl enable-linger {user} on it (as root) and connect again.",
+  "remote.servers.title": "Servers",
+  "remote.servers.target": "user@host or ssh alias",
+  "remote.servers.name": "Name (optional)",
+  "remote.servers.add": "Add server",
+  "remote.servers.connect": "Connect",
+  "remote.servers.disconnect": "Disconnect",
+  "remote.servers.open_terminal": "Open terminal",
+  "remote.servers.state.connecting": "Connecting",
+  "remote.servers.state.connected": "Connected",
+  "remote.servers.state.reconnecting": "Reconnecting",
+  "remote.servers.state.offline": "Offline",
+  "remote.servers.terminal": "{name} (home)",
+  "remote.host.local": "This Mac",
 };
 
 export const es = {
@@ -98,6 +111,19 @@ export const es = {
   "code.remote.bad_target": "{target} no es un servidor ni una carpeta remota válidos. Para un servidor, poné un alias o host de ssh, opcionalmente como usuario@host o con :puerto (1-65535), sin espacios ni comillas; para una carpeta, corregí la ruta o elegí una que exista en un servidor guardado.",
   "code.remote.linger_needed":
     "Para mantener tus terminales vivas al desconectarte, el servidor necesita lingering para {user}. Ejecutá loginctl enable-linger {user} en él (como root) y conectá de nuevo.",
+  "remote.servers.title": "Servidores",
+  "remote.servers.target": "usuario@host o alias de ssh",
+  "remote.servers.name": "Nombre (opcional)",
+  "remote.servers.add": "Añadir servidor",
+  "remote.servers.connect": "Conectar",
+  "remote.servers.disconnect": "Desconectar",
+  "remote.servers.open_terminal": "Abrir terminal",
+  "remote.servers.state.connecting": "Conectando",
+  "remote.servers.state.connected": "Conectado",
+  "remote.servers.state.reconnecting": "Reconectando",
+  "remote.servers.state.offline": "Sin conexión",
+  "remote.servers.terminal": "{name} (inicio)",
+  "remote.host.local": "Este Mac",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -144,4 +170,17 @@ export const pt = {
   "code.remote.bad_target": "{target} não é um servidor nem uma pasta remota válidos. Para um servidor, informe um alias ou host do ssh, opcionalmente como usuário@host ou com :porta (1-65535), sem espaços nem aspas; para uma pasta, corrija o caminho ou escolha uma que exista em um servidor salvo.",
   "code.remote.linger_needed":
     "Para manter seus terminais vivos depois de desconectar, o servidor precisa de lingering para {user}. Execute loginctl enable-linger {user} nele (como root) e conecte de novo.",
+  "remote.servers.title": "Servidores",
+  "remote.servers.target": "usuário@host ou alias do ssh",
+  "remote.servers.name": "Nome (opcional)",
+  "remote.servers.add": "Adicionar servidor",
+  "remote.servers.connect": "Conectar",
+  "remote.servers.disconnect": "Desconectar",
+  "remote.servers.open_terminal": "Abrir terminal",
+  "remote.servers.state.connecting": "Conectando",
+  "remote.servers.state.connected": "Conectado",
+  "remote.servers.state.reconnecting": "Reconectando",
+  "remote.servers.state.offline": "Offline",
+  "remote.servers.terminal": "{name} (início)",
+  "remote.host.local": "Este Mac",
 } satisfies Shape<typeof en>;

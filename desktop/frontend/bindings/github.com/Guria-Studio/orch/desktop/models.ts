@@ -1177,6 +1177,15 @@ export interface UpgradeAsk {
 }
 
 /**
+ * UpgradeAsk is the question a server of another build asks before its
+ * daemon is replaced (FR-14): the build it runs and the sessions it would end.
+ */
+export interface UpgradeAsk {
+    "from": string;
+    "sessions": workspace$0.Session[] | null;
+}
+
+/**
  * UsageWindow is one quota window: how full it is and when it resets.
  */
 export interface UsageWindow {
