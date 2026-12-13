@@ -1157,6 +1157,14 @@ export interface TerminalEvent {
      * Gap.
      */
     "gap"?: number;
+
+    /**
+     * Offset is where Data starts in the session's stream, Code how it
+     * ended (Exit) and Reason why: filled for remote terminals only.
+     */
+    "offset"?: number;
+    "code"?: number | null;
+    "reason"?: string;
 }
 
 /**

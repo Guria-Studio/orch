@@ -47,6 +47,7 @@ func main() {
 	// No dialer yet: Connect is refused until F5.7.T4 wires the ssh dialer
 	// (F5.5.T4) and the server binaries.
 	servers := newServers(projects, nil, serversOptions{})
+	terminals.servers = servers
 
 	page, err := fs.Sub(dist, "frontend/dist/app")
 	if err != nil {
