@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { initialServers, serversReducer, stateOf, type ServerInfo } from "./servers";
 
-const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({ id: "ab12cd34", name: "box", target: "u@h", state: "connecting", ...over });
+const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({
+  id: "ab12cd34", name: "box", target: "u@h", state: "connecting", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "", ...over,
+});
 
 describe("serversReducer", () => {
   it("adds a server on its first event and updates it by id after", () => {

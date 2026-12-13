@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { hostLabel, hostOf, modelUri, parseRoot, qualify } from "./hosts";
 import type { ServerInfo } from "./servers";
 
-const srv = (id: string, name: string): ServerInfo => ({ id, name, target: "u@h", state: "connected" });
+const srv = (id: string, name: string): ServerInfo => ({ id, name, target: "u@h", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" });
 
 describe("parseRoot / qualify", () => {
   it("splits a remote root into host and path and qualify gives it back", () => {

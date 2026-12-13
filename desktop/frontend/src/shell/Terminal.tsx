@@ -6,6 +6,7 @@ import "@xterm/xterm/css/xterm.css";
 import { Terminals } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { t as tr } from "../i18n";
 import { errorText } from "../coded";
+import { attach, detach } from "../remoteTerminals";
 
 type TerminalEvent = { id: string; data?: string; exit?: boolean };
 
@@ -15,7 +16,10 @@ const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)
 // drawn by xterm.js. It stays mounted while its tab is in the background, so
 // the shell keeps running; unmounting (closing the tab) ends it. With agent,
 // the pty runs that agent's CLI instead of a shell (Terminals.OpenAgent).
-export function TerminalView({ root, agent, active, fontSize }: { root: string; agent?: string; active: boolean; fontSize: number }) {
+// With remoteId, the shell lives on a server (opened already, Terminals.OpenHome):
+// the view attaches to it from the start and only detaches on unmount, leaving
+// the shell running there.
+export function TerminalView({ root, agent, remoteId, active, fontSize }: { root: string; agent?: string; remoteId?: string; active: boolean; fontSize: number }) {
   const el = useRef<HTMLDivElement>(null);
   const term = useRef<XTerm | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -53,9 +57,14 @@ export function TerminalView({ root, agent, active, fontSize }: { root: string; 
       if (!id) early.push(e);
       else if (e.id === id) show(e);
     });
-    (agent ? Terminals.OpenAgent(root, agent, t.cols, t.rows) : Terminals.Open(root, t.cols, t.rows)).then(
+    const opening = remoteId
+      ? attach(remoteId, 0).then(() => remoteId)
+      : agent
+        ? Terminals.OpenAgent(root, agent, t.cols, t.rows)
+        : Terminals.Open(root, t.cols, t.rows);
+    opening.then(
       (opened) => {
-        if (gone) return void Terminals.Close(opened);
+        if (gone) return void (remoteId ? detach(opened) : Terminals.Close(opened));
         id = opened;
         early.filter((e) => e.id === id).forEach(show);
         early = [];
@@ -76,10 +85,10 @@ export function TerminalView({ root, agent, active, fontSize }: { root: string; 
       ro.disconnect();
       input.dispose();
       resize.dispose();
-      if (id) void Terminals.Close(id);
+      if (id) void (remoteId ? detach(id) : Terminals.Close(id));
       t.dispose();
     };
-  }, [root, agent]);
+  }, [root, agent, remoteId]);
 
   useEffect(() => {
     if (!term.current || term.current.options.fontSize === fontSize) return;

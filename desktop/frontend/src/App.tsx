@@ -31,6 +31,7 @@ import { SkillsView } from "./shell/Skills";
 import { VaultView } from "./shell/Vault";
 import { OPEN_VAULT_EVENT, OPEN_VAULT_SETTINGS_EVENT, type VaultOpen } from "./vault";
 import { folderChats, Sidebar } from "./shell/Sidebar";
+import { homeTitle } from "./shell/Servers";
 import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabItem } from "./shell/TabBar";
 import { Tasks } from "./shell/Tasks";
@@ -400,6 +401,7 @@ export default function App() {
       case "vault":
         return { key, title: t("shell.tab.vault"), icon: <Network className={icon} /> };
       case "terminal":
+        if (tab.remote) return { key, title: tab.title ?? tab.remote, icon: <SquareTerminal className={icon} /> };
         return tab.agent
           ? { key, title: `${brandFor(tab.agent).name} · ${nameOf(tab.root)}`, icon: <AgentLogo id={tab.agent} className={icon} /> }
           : { key, title: t("shell.tab.terminal", { name: nameOf(tab.root) }), icon: <SquareTerminal className={icon} /> };
@@ -561,6 +563,7 @@ export default function App() {
             onInitOrch={setInitRoot}
             onOpenWorktree={onOpenWorktree}
             onOpenTerminal={onOpenTerminal}
+            onServerTerminal={(s, id) => open({ kind: "terminal", id: crypto.randomUUID(), root: "", remote: id, title: homeTitle(s) })}
             onNewConversation={newConversation}
             onToggle={() => setLeftOpen(false)}
             onAdd={() => void add()}
@@ -595,7 +598,7 @@ export default function App() {
                 </div>
               ) : tab.kind === "terminal" ? (
                 <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
-                  <TerminalView root={tab.root} agent={tab.agent} active={state.active === tabKey(tab)} fontSize={prefs.fontSize || 12} />
+                  <TerminalView root={tab.root} agent={tab.agent} remoteId={tab.remote} active={state.active === tabKey(tab)} fontSize={prefs.fontSize || 12} />
                 </div>
               ) : null,
             )}

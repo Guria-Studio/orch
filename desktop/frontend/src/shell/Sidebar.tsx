@@ -10,6 +10,8 @@ import { ShareBadge } from "./Shares";
 import { Usage } from "./Usage";
 import { t as tr, useT } from "../i18n";
 import { Worktrees } from "./Worktrees";
+import { Servers } from "./Servers";
+import type { ServerInfo } from "../servers";
 import type { TaskWorktree } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 
 export type View = "home" | "tasks" | "agents" | "skills" | "vault" | "task" | "chat" | "new" | "file" | "init";
@@ -35,6 +37,7 @@ type Props = {
   onInitOrch: (root: string) => void;
   onOpenWorktree: (projectRoot: string, wt: TaskWorktree) => void;
   onOpenTerminal: (root: string) => void;
+  onServerTerminal: (server: ServerInfo, id: string) => void;
   onNewConversation: (projectId: string) => void;
   onToggle: () => void;
   onAdd: () => void;
@@ -211,6 +214,8 @@ export function Sidebar(props: Props) {
             );
           })}
       </div>
+
+      <Servers onTerminal={props.onServerTerminal} />
 
       <Usage projectIds={props.workspaces.flatMap((w) => (w.project ? [w.project.project_id] : []))} />
 
