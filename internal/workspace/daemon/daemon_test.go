@@ -296,9 +296,11 @@ func TestTermOpenAttachEchoes(t *testing.T) {
 	f := startDaemon(t)
 	c, _ := dial(t, f.sock)
 	_, st := openShell(t, c)
-	input(t, st, "echo hi\n")
-	// The tty echoes the command line too; the output is "hi" on its own line.
-	readUntil(t, st, regexp.MustCompile(`(?m)^hi\r?$`))
+	// The tty echoes the command line, and where the prompt lands depends on
+	// the shell (sh on Linux prints "$ hi"). The shell computes R:42, so it
+	// shows up only in the output, never in the echo of the command.
+	input(t, st, "echo R:$((40+2))\n")
+	readUntil(t, st, regexp.MustCompile(`R:42`))
 }
 
 func TestTermOpenOutsideHomeIsRefused(t *testing.T) {
@@ -471,9 +473,10 @@ func TestTermResizeReachesThePTY(t *testing.T) {
 	if err := c.Call(ctxT(t), wire.MethodTermResize, termResizeParams{ID: id, Cols: 101, Rows: 37}, nil); err != nil {
 		t.Fatalf("term.resize: %v", err)
 	}
-	input(t, st, "stty size\n")
-	// stty prints "rows cols" on a line of its own.
-	readUntil(t, st, regexp.MustCompile(`(?m)^37 101\r?$`))
+	// Wrapped in a marker the command line itself cannot echo, so the
+	// prompt's position (sh on Linux prints "$ 37 101") does not matter.
+	input(t, st, "printf 'S:%s:\\n' \"$(stty size)\"\n")
+	readUntil(t, st, regexp.MustCompile(`S:37 101:`))
 
 	var we *wire.Error
 	err := c.Call(ctxT(t), wire.MethodTermResize, termResizeParams{ID: "000000000000", Cols: 80, Rows: 24}, nil)
