@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -132,5 +134,97 @@ func TestLanguagePref(t *testing.T) {
 	s, _ = loadSettings(path)
 	if got := (&Projects{path: path, settings: s}).Prefs().Language; got != "system" {
 		t.Errorf("hand-edited language = %q, want system", got)
+	}
+}
+
+// desktop.json's remote fields (clientId, servers, remoteFolders,
+// remoteTabs) are absent from an older file: it loads with them empty, and
+// a save through the new accessors keeps its projects and preferences as
+// they were. The new fields round-trip, and the client id is made once.
+func TestSettingsRemoteFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	old := `{"projects":["~/a","~/code/*"],"fontSize":13,"vaultURL":"https://vault.example"}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ClientID != "" || s.Servers != nil || s.RemoteFolders != nil || s.RemoteTabs != nil {
+		t.Errorf("an old file has remote fields %+v", s.Remote)
+	}
+	p := &Projects{path: path, settings: s}
+
+	// Saving an unchanged old file through Prefs leaves no remote key in it.
+	if err := p.SetLanguage("es"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path) // #nosec G304 -- the test's own temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"clientId", "servers", "remoteFolders", "remoteTabs"} {
+		if strings.Contains(string(b), `"`+key+`"`) {
+			t.Errorf("an old file saved with %s: %s", key, b)
+		}
+	}
+
+	saved, existed, err := p.addServer("devbox", "Dev")
+	if err != nil || existed {
+		t.Fatal(saved, existed, err)
+	}
+	id, err := p.clientID()
+	if err != nil || !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(id) {
+		t.Fatalf("clientID = %q, %v; want 16 hex", id, err)
+	}
+	if again, err := p.clientID(); err != nil || again != id {
+		t.Errorf("clientID again = %q, %v; want %q", again, err, id)
+	}
+
+	read, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(read.Projects, []string{"~/a", "~/code/*"}) || read.FontSize != 13 || read.VaultURL != "https://vault.example" || read.Language != "es" {
+		t.Errorf("read back %+v; want the old projects and preferences kept", read)
+	}
+	if read.ClientID != id || len(read.Servers) != 1 || read.Servers[0] != saved {
+		t.Errorf("read back remote %+v; want client id %s and %+v", read.Remote, id, saved)
+	}
+
+	// Every remote field round-trips; removing a server drops its folders
+	// and tabs, and only its own.
+	other, _, err := p.addServer("me@box:2222", "Box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	p.settings.RemoteFolders = []RemoteFolder{{Server: saved.ID, Path: "/srv/app"}, {Server: other.ID, Path: "/home/me"}}
+	p.settings.RemoteTabs = []RemoteTab{{Server: saved.ID, Kind: "terminal", Session: "0a1b2c3d4e5f", Title: "zsh"}, {Server: other.ID, Kind: "chat", Session: "c1", Title: "claude"}}
+	all := p.settings
+	p.mu.Unlock()
+	if err := saveSettings(path, all); err != nil {
+		t.Fatal(err)
+	}
+	read, err = loadSettings(path)
+	if err != nil || !reflect.DeepEqual(read.Remote, all.Remote) {
+		t.Fatalf("remote fields read back %+v, %v; want %+v", read.Remote, err, all.Remote)
+	}
+	if removed, err := p.removeServer(saved.ID); err != nil || !removed {
+		t.Fatal(removed, err)
+	}
+	read, err = loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read.Servers) != 1 || read.Servers[0] != other ||
+		!reflect.DeepEqual(read.RemoteFolders, []RemoteFolder{{Server: other.ID, Path: "/home/me"}}) ||
+		!reflect.DeepEqual(read.RemoteTabs, []RemoteTab{{Server: other.ID, Kind: "chat", Session: "c1", Title: "claude"}}) ||
+		read.ClientID != id || !reflect.DeepEqual(read.Projects, []string{"~/a", "~/code/*"}) {
+		t.Errorf("after removing %s: %+v", saved.ID, read)
+	}
+	if got := p.remoteTabs(); !reflect.DeepEqual(got, read.RemoteTabs) {
+		t.Errorf("remoteTabs = %+v, want %+v", got, read.RemoteTabs)
 	}
 }
