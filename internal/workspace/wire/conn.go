@@ -817,39 +817,62 @@ func (s *Stream) Recv(ctx context.Context) (Chunk, error) {
 // Send sends p as stream bytes starting at offset, in frames of at most
 // MaxDataChunk bytes, and moves Write's next offset past them.
 func (s *Stream) Send(offset uint64, p []byte) error {
+	return s.SendCtx(context.Background(), offset, p)
+}
+
+// SendCtx is Send that gives up when ctx ends before the writer takes the
+// next frame (a writer stuck on a peer that stopped reading must not hold
+// the caller). Frames already handed over stay sent: Write's next offset
+// moves past them, whatever SendCtx returns.
+func (s *Stream) SendCtx(ctx context.Context, offset uint64, p []byte) error {
+	_, err := s.sendFrames(ctx, offset, p)
+	return err
+}
+
+// sendFrames hands p to the writer in DATA frames from offset and returns
+// how many bytes it handed over.
+func (s *Stream) sendFrames(ctx context.Context, offset uint64, p []byte) (int, error) {
 	s.mu.Lock()
 	err := s.err
 	s.mu.Unlock()
 	if err != nil {
-		return err
+		return 0, err
 	}
+	sent := 0
+	defer func() {
+		s.mu.Lock()
+		s.next = offset
+		s.mu.Unlock()
+	}()
 	for {
 		n := min(len(p), MaxDataChunk)
-		if err := s.c.send(Frame{Type: TypeData, ID: s.id, Payload: DataPayload(offset, p[:n])}); err != nil {
-			return err
+		if err := s.c.sendCtx(ctx, Frame{Type: TypeData, ID: s.id, Payload: DataPayload(offset, p[:n])}); err != nil {
+			return sent, err
 		}
 		offset += uint64(n) // #nosec G115 -- n is at most MaxDataChunk
+		sent += n
 		p = p[n:]
 		if len(p) == 0 {
-			break
+			return sent, nil
 		}
 	}
-	s.mu.Lock()
-	s.next = offset
-	s.mu.Unlock()
-	return nil
 }
 
 // Write sends p at the stream's next offset (0 for a fresh stream, or
 // where the last Send ended).
 func (s *Stream) Write(p []byte) (int, error) {
+	return s.WriteCtx(context.Background(), p)
+}
+
+// WriteCtx is Write that gives up when ctx ends before the writer takes
+// the next frame (SendCtx). It returns how many bytes were handed over.
+// Concurrent writes on one stream may interleave their frames: a caller
+// that needs each write whole serialises them.
+func (s *Stream) WriteCtx(ctx context.Context, p []byte) (int, error) {
 	s.mu.Lock()
 	off := s.next
 	s.mu.Unlock()
-	if err := s.Send(off, p); err != nil {
-		return 0, err
-	}
-	return len(p), nil
+	return s.sendFrames(ctx, off, p)
 }
 
 // Close stops the stream on this side: queued chunks are dropped and DATA
