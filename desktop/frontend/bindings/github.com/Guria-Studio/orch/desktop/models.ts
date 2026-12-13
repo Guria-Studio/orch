@@ -1157,6 +1157,23 @@ export interface TerminalEvent {
      * Gap.
      */
     "gap"?: number;
+
+    /**
+     * Offset is where Data starts in the session's stream, Code how it
+     * ended (Exit) and Reason why: filled for remote terminals only.
+     */
+    "offset"?: number;
+    "code"?: number | null;
+    "reason"?: string;
+}
+
+/**
+ * UpgradeAsk is the question a server of another build asks before its
+ * daemon is replaced (FR-14): the build it runs and the sessions it would end.
+ */
+export interface UpgradeAsk {
+    "from": string;
+    "sessions": workspace$0.Session[] | null;
 }
 
 /**

@@ -15,10 +15,27 @@
 import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
 
 /**
+ * Attach is bound: sends terminal id's stream from offset from, the backlog
+ * then what it prints, as "terminal" events. Attaching again replaces the
+ * earlier attachment.
+ */
+export function Attach(id: string, $from: number): $CancellablePromise<void> {
+    return $Call.ByID(399153626, id, $from);
+}
+
+/**
  * Close is bound: ends terminal id's shell (its tab closed).
  */
 export function Close(id: string): $CancellablePromise<void> {
     return $Call.ByID(4217723637, id);
+}
+
+/**
+ * Detach is bound: stops the events of terminal id without ending it (a tab
+ * unmounting).
+ */
+export function Detach(id: string): $CancellablePromise<void> {
+    return $Call.ByID(2615464992, id);
 }
 
 /**
@@ -38,6 +55,15 @@ export function Open(dir: string, cols: number, rows: number): $CancellablePromi
  */
 export function OpenAgent(dir: string, agent: string, cols: number, rows: number): $CancellablePromise<string> {
     return $Call.ByID(64078784, dir, agent, cols, rows);
+}
+
+/**
+ * OpenHome is bound: a login shell in the home of server (a saved server id,
+ * connected), sized cols×rows. It returns the qualified id; Attach shows its
+ * output.
+ */
+export function OpenHome(server: string, cols: number, rows: number): $CancellablePromise<string> {
+    return $Call.ByID(2824755136, server, cols, rows);
 }
 
 /**

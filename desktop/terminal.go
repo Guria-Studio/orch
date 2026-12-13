@@ -29,8 +29,13 @@ type Terminals struct {
 	// term builds one on first use when a test did not).
 	host workspace.Host
 
-	mu   sync.Mutex
-	open map[string]struct{} // ids this window started and has not seen end
+	// servers is where remote ids go (<server>:<id>); nil routes everything
+	// to this Mac.
+	servers *Servers
+
+	mu       sync.Mutex
+	open     map[string]struct{} // ids this window started and has not seen end
+	attached map[string]func()   // remote ids with a live attachment, by detach
 }
 
 // TerminalEvent is what a shell printed (Data, base64: a read can split a
@@ -44,6 +49,11 @@ type TerminalEvent struct {
 	// so the page knows the stream is incomplete; an event may carry only a
 	// Gap.
 	Gap int64 `json:"gap,omitempty"`
+	// Offset is where Data starts in the session's stream, Code how it
+	// ended (Exit) and Reason why: filled for remote terminals only.
+	Offset int64  `json:"offset,omitempty"`
+	Code   *int   `json:"code,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 func init() { application.RegisterEvent[TerminalEvent]("terminal") }
@@ -61,14 +71,91 @@ func newLocalHost() workspace.Host {
 		func(cmd *exec.Cmd, ws *pty.Winsize) (*os.File, error) { return startPTY(cmd, ws) })
 }
 
-// term is the host's terminals.
-func (t *Terminals) term() workspace.Terminals {
+// localHost is this Mac's host.
+func (t *Terminals) localHost() workspace.Host {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.host == nil {
 		t.host = newLocalHost()
 	}
-	return t.host.Terminals()
+	return t.host
+}
+
+// term is the host's terminals.
+func (t *Terminals) term() workspace.Terminals { return t.localHost().Terminals() }
+
+// route is the terminals that own id and the id on them; remote is true for
+// a <server>:<id> id. With no servers every id is this Mac's.
+func (t *Terminals) route(id string) (terms workspace.Terminals, plain string, remote bool, err error) {
+	if t.servers == nil {
+		if id == "" {
+			return nil, "", false, badTarget(id)
+		}
+		return t.term(), id, false, nil
+	}
+	h, plain, err := newRouter(t.localHost(), t.servers).parseID(id)
+	if err != nil {
+		return nil, "", false, err
+	}
+	_, _, remote = splitID(id)
+	return h.Terminals(), plain, remote, nil
+}
+
+// OpenHome is bound: a login shell in the home of server (a saved server id,
+// connected), sized cols×rows. It returns the qualified id; Attach shows its
+// output.
+func (t *Terminals) OpenHome(server string, cols, rows int) (string, error) {
+	if t.servers == nil {
+		return "", badTarget(server)
+	}
+	h, err := newRouter(t.localHost(), t.servers).server(server, server)
+	if err != nil {
+		return "", err
+	}
+	id, err := h.Terminals().Open(context.Background(), "", nil, workspace.Size{Cols: cols, Rows: rows})
+	if err != nil {
+		return "", err
+	}
+	return qualifyID(server, id), nil
+}
+
+// Attach is bound: sends terminal id's stream from offset from, the backlog
+// then what it prints, as "terminal" events. Attaching again replaces the
+// earlier attachment.
+func (t *Terminals) Attach(id string, from int64) error {
+	terms, plain, remote, err := t.route(id)
+	if err != nil {
+		return err
+	}
+	detach, err := terms.Attach(context.Background(), plain, from, func(c workspace.TermChunk) { t.chunkOf(id, remote, c) })
+	if err != nil {
+		return err
+	}
+	if remote {
+		t.mu.Lock()
+		if t.attached == nil {
+			t.attached = map[string]func(){}
+		}
+		t.attached[id] = detach
+		t.mu.Unlock()
+	}
+	return nil
+}
+
+// Detach is bound: stops the events of terminal id without ending it (a tab
+// unmounting).
+func (t *Terminals) Detach(id string) error {
+	if _, _, _, err := t.route(id); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	detach := t.attached[id]
+	delete(t.attached, id)
+	t.mu.Unlock()
+	if detach != nil {
+		detach()
+	}
+	return nil
 }
 
 // Open is bound: starts the shell (Prefs, $SHELL, zsh) as a login shell in dir, sized
@@ -161,13 +248,29 @@ func (t *Terminals) shell() string {
 
 // chunk sends the page what terminal id printed (base64, see TerminalEvent),
 // or that it ended, after which the window forgets it.
-func (t *Terminals) chunk(id string, c workspace.TermChunk) {
+func (t *Terminals) chunk(id string, c workspace.TermChunk) { t.chunkOf(id, false, c) }
+
+// chunkOf is chunk for a local or, with remote, a remote terminal, whose
+// events also say the stream offset and how it ended.
+func (t *Terminals) chunkOf(id string, remote bool, c workspace.TermChunk) {
 	if len(c.Data) > 0 || c.Gap > 0 {
-		t.send(TerminalEvent{ID: id, Data: base64.StdEncoding.EncodeToString(c.Data), Gap: c.Gap})
+		e := TerminalEvent{ID: id, Data: base64.StdEncoding.EncodeToString(c.Data), Gap: c.Gap}
+		if remote {
+			e.Offset = c.Offset
+		}
+		t.send(e)
 	}
 	if c.Exit != nil {
 		t.forget(id)
-		t.send(TerminalEvent{ID: id, Exit: true})
+		e := TerminalEvent{ID: id, Exit: true}
+		if remote {
+			code := c.Exit.Code
+			e.Code, e.Reason = &code, c.Exit.Reason
+			t.mu.Lock()
+			delete(t.attached, id)
+			t.mu.Unlock()
+		}
+		t.send(e)
 	}
 }
 
@@ -179,17 +282,29 @@ func (t *Terminals) send(e TerminalEvent) {
 
 // Write is bound: what was typed into terminal id.
 func (t *Terminals) Write(id, data string) error {
-	return t.term().Write(context.Background(), id, []byte(data))
+	terms, plain, _, err := t.route(id)
+	if err != nil {
+		return err
+	}
+	return terms.Write(context.Background(), plain, []byte(data))
 }
 
 // Resize is bound: the terminal's new size in cells.
 func (t *Terminals) Resize(id string, cols, rows int) error {
-	return t.term().Resize(context.Background(), id, workspace.Size{Cols: cols, Rows: rows})
+	terms, plain, _, err := t.route(id)
+	if err != nil {
+		return err
+	}
+	return terms.Resize(context.Background(), plain, workspace.Size{Cols: cols, Rows: rows})
 }
 
 // Close is bound: ends terminal id's shell (its tab closed).
 func (t *Terminals) Close(id string) error {
-	if err := t.term().Close(context.Background(), id); err != nil && !errors.Is(err, local.ErrNoTerminal) {
+	terms, plain, _, err := t.route(id)
+	if err != nil {
+		return err
+	}
+	if err := terms.Close(context.Background(), plain); err != nil && !errors.Is(err, local.ErrNoTerminal) {
 		return err
 	}
 	return nil // or already gone
