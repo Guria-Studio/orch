@@ -193,9 +193,11 @@ func (t *terminals) Close(ctx context.Context, id string) error {
 // chunk carries the exit when the session ends. sink is called from the
 // attachment's own goroutine, one chunk at a time, with no lock held, so it
 // may call any method of the client; a slow sink holds only its own
-// session's output, which the connection buffers up to wire.MaxStreamBuffer
-// (past it the attachment fails and the client closes the connection, so
-// the loss is reported, not silent).
+// session's output: the client grants the daemon wire.StreamWindow bytes
+// past what the sink took, and the daemon's session drains into its ring
+// meanwhile (a reattach then shows a gap). A daemon that ignores the window
+// fails the attachment past wire.MaxStreamBuffer, and the client closes the
+// connection, so the loss is reported, not silent.
 //
 // A second Attach of the same id replaces the first: the first sink gets
 // nothing more, and its detach no longer does anything. The returned detach
@@ -488,6 +490,9 @@ func (a *attachment) pump(st *wire.Stream, start, gap int64) {
 		if !a.deliver(workspace.TermChunk{Offset: off, Data: ch.Data, Gap: max(off-next, 0)}) {
 			return
 		}
+		// The sink has handed the bytes on: grant them back to the daemon
+		// (wire credits). Recv's own count, so it never fails.
+		_ = st.Consumed(len(ch.Data))
 		next = max(next, off+int64(len(ch.Data)))
 		a.t.noteDelivered(a.id, next)
 	}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -599,21 +598,12 @@ func TestAMalformedExitEndsTheConnectionAsProtocol(t *testing.T) {
 	}
 }
 
-// barrier returns once the client's reader took every frame srv sent
-// before it: a call to a method the client does not serve is answered
-// -32601 by that reader, after the frames ahead of it.
-func barrier(srv *wire.Conn) error {
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-	defer cancel()
-	var we *wire.Error
-	if err := srv.Call(ctx, "test.barrier", nil, nil); !errors.As(err, &we) || we.Code != wire.CodeMethodNotFound {
-		return fmt.Errorf("barrier: %w", err)
-	}
-	return nil
-}
-
-func TestAnOverflowedStreamClosesTheConnection(t *testing.T) {
+// A sink that holds a chunk holds the daemon's flood at the stream window
+// (wire credits) instead of overflowing the client's buffer; once released,
+// the whole flood arrives, in order, and the connection stays up.
+func TestAHeldSinkHoldsTheFloodAtTheWindowAndLosesNothing(t *testing.T) {
 	var f fake
+	const flood = 1 + wire.MaxStreamBuffer + wire.MaxDataChunk // more than the client would buffer
 	sent := make(chan error, 1)
 	f = newFake(t, map[string]wire.Handler{
 		wire.MethodTermAttach: func(context.Context, json.RawMessage) (any, error) {
@@ -622,14 +612,10 @@ func TestAnOverflowedStreamClosesTheConnection(t *testing.T) {
 				return nil, err
 			}
 			go func() {
-				// A first chunk the sink holds, then more than the client
-				// buffers while it waits.
+				// A first chunk the sink holds, then the rest of the flood.
 				err := st.Send(0, []byte("a"))
-				for off := uint64(1); err == nil && off < 1+wire.MaxStreamBuffer+wire.MaxDataChunk; off += wire.MaxDataChunk {
-					err = st.Send(off, make([]byte, wire.MaxDataChunk))
-				}
 				if err == nil {
-					err = barrier(f.srv)
+					err = st.Send(1, bytes.Repeat([]byte("b"), flood-1))
 				}
 				sent <- err
 			}()
@@ -642,13 +628,26 @@ func TestAnOverflowedStreamClosesTheConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(t, rec.held, "the first chunk")
+	select {
+	case err := <-sent:
+		t.Fatalf("the flood went out whole (%v) while the sink held its first chunk", err)
+	default:
+	}
+	close(rec.hold)
 	if err := wait(t, sent, "the flood"); err != nil {
 		t.Fatalf("flood: %v", err)
 	}
-	close(rec.hold)
-	wait(t, f.c.Done(), "the client to close the connection")
-	if !errors.Is(f.c.Err(), wire.ErrStreamOverflow) {
-		t.Errorf("Err = %v, want it to name the overflow", f.c.Err())
+	got := rec.waitFor(t, "the whole flood", func(c []workspace.TermChunk) bool { return len(text(c)) >= flood })
+	if txt := text(got); len(txt) != flood || txt[0] != 'a' || strings.Count(txt, "b") != flood-1 {
+		t.Errorf("got %d bytes, want the %d of the flood in order", len(txt), flood)
+	}
+	for i, c := range got {
+		if c.Gap != 0 {
+			t.Errorf("chunk %d has a gap of %d, want none", i, c.Gap)
+		}
+	}
+	if err := f.c.Err(); err != nil {
+		t.Errorf("connection ended: %v", err)
 	}
 }
 

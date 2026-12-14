@@ -267,6 +267,7 @@ type channel interface {
 	ID() uint32
 	Send(offset uint64, p []byte) error
 	Recv(ctx context.Context) (wire.Chunk, error)
+	Consumed(n int) error
 	Close() error
 }
 
@@ -415,6 +416,9 @@ func (a *attachment) input() {
 		if !w.write(ch.Data) {
 			return
 		}
+		// Handed on (or discarded behind a coming exit): the client may send
+		// that much more (wire credits; Recv's count, so it never fails).
+		_ = a.ch.Consumed(len(ch.Data))
 	}
 	var queued [][]byte
 	for { // inputCtx is done: Recv hands over what is queued, then fails

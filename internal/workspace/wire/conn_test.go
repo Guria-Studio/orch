@@ -436,6 +436,7 @@ func TestStreamOverflowFailsOnlyThatStream(t *testing.T) {
 	ctx := testCtx(t)
 	full, _ := daemon.OpenStream()
 	fine, _ := daemon.OpenStream()
+	ignoreCredit(full) // a peer that floods past its window, as only a broken one can
 	cfull, err := client.AcceptStream(full.ID())
 	if err != nil {
 		t.Fatal(err)
@@ -823,6 +824,7 @@ func TestOverflowedUnacceptedChannelsStayCounted(t *testing.T) {
 		if first == nil {
 			first = s
 		}
+		ignoreCredit(s) // a peer that floods past its window
 		if _, err := s.Write(make([]byte, MaxStreamBuffer+1)); err != nil {
 			t.Fatal(err)
 		}

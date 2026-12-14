@@ -94,7 +94,9 @@ type Conn struct {
 	notifies   map[string]NotifyHandler
 	nextChan   uint32
 	streams    map[uint32]*Stream
-	gone       map[uint32]bool // the peer's channels we closed (Stream.Close): late DATA is dropped
+	gone       map[uint32]bool   // the peer's channels we closed (Stream.Close): late DATA is dropped
+	credits    map[uint32]uint32 // grants owed to the peer, per channel, until controlLoop sends them (credit.go)
+	creditKick chan struct{}     // cap 1: credits has something to send
 }
 
 // MaxCallsInFlight bounds calls both ways (arch 002, *Named caps*). A call
@@ -114,20 +116,22 @@ const MaxCallsInFlight = 64
 func NewConn(rwc io.ReadWriteCloser, side Side) *Conn {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Conn{
-		rwc:      rwc,
-		r:        bufio.NewReaderSize(rwc, HeaderLen+MaxPayload),
-		side:     side,
-		pongs:    make(chan Frame, MaxPendingPongs),
-		cancels:  make(chan uint64, MaxCallsInFlight),
-		done:     make(chan struct{}),
-		base:     ctx,
-		cancel:   cancel,
-		pending:  map[uint64]chan response{},
-		inflight: map[uint64]context.CancelFunc{},
-		handlers: map[string]Handler{},
-		notifies: map[string]NotifyHandler{},
-		streams:  map[uint32]*Stream{},
-		gone:     map[uint32]bool{},
+		rwc:        rwc,
+		r:          bufio.NewReaderSize(rwc, HeaderLen+MaxPayload),
+		side:       side,
+		pongs:      make(chan Frame, MaxPendingPongs),
+		cancels:    make(chan uint64, MaxCallsInFlight),
+		done:       make(chan struct{}),
+		base:       ctx,
+		cancel:     cancel,
+		pending:    map[uint64]chan response{},
+		inflight:   map[uint64]context.CancelFunc{},
+		handlers:   map[string]Handler{},
+		notifies:   map[string]NotifyHandler{},
+		streams:    map[uint32]*Stream{},
+		gone:       map[uint32]bool{},
+		credits:    map[uint32]uint32{},
+		creditKick: make(chan struct{}, 1),
 	}
 	if side == Client {
 		c.nextChan = 1
@@ -412,14 +416,17 @@ func (c *Conn) handOver(ctx context.Context, p Priority, lane uint64, frames [][
 // peer that sends PINGs but reads nothing costs a fixed amount of memory.
 const MaxPendingPongs = 4
 
-// controlLoop hands queued PONGs and $/cancel notifications to the writer,
-// one at a time: one goroutine for all of them, however many are owed.
+// controlLoop hands queued PONGs, CREDIT grants and $/cancel notifications
+// to the writer, one at a time: one goroutine for all of them, however many
+// are owed.
 func (c *Conn) controlLoop() {
 	for {
 		var err error
 		select {
 		case f := <-c.pongs:
 			err = c.send(f)
+		case <-c.creditKick:
+			err = c.sendCredits()
 		case id := <-c.cancels:
 			p, _ := marshalParams(cancelParams{ID: id}) // a struct of one uint64 always encodes
 			_, err = c.sendMessageAs(context.Background(),
@@ -480,11 +487,15 @@ func (c *Conn) readFrames() error {
 			case c.pongs <- Frame{Type: TypePong, ID: f.ID, Payload: f.Payload}:
 			default:
 			}
+		case TypeCredit:
+			if err := c.takeCredit(f.ID, f.Payload); err != nil {
+				return err
+			}
 		case TypeGoaway:
 			return errOffline()
 		case TypeHello:
 			return errProtocol() // a HELLO comes once, before NewConn
-		default: // CREDIT, PONG: F5.2's flow control and liveness
+		default: // PONG: F5.2's liveness
 		}
 	}
 }
@@ -703,11 +714,19 @@ type Stream struct {
 	signal chan struct{} // cap 1: something was queued or err was set
 	next   uint64        // Write's next offset
 	pri    Priority      // the writer queue its DATA waits in: Interactive unless SetPriority
+
+	// Flow control (credit.go).
+	credit     int64         // bytes this side may still send: StreamWindow, less what went out, plus grants
+	creditWake chan struct{} // closed and replaced when credit or err changes: wakes writers in reserve
+	taken      int           // bytes Recv handed out that the consumer has not marked Consumed
+	unacked    int           // bytes consumed and not yet granted (below CreditBatch)
 }
 
-// Receive budget. Until F5.2's credits let a reader slow its writer down,
-// the side that receives bounds what it holds for a reader that is not
-// reading: a stream holds at most MaxStreamBuffer bytes not yet taken by
+// Receive budget. Credits keep a conforming sender within StreamWindow of
+// what the consumer handed on; the receive budget is what the receiving side
+// still holds against a peer that ignores them. MaxStreamBuffer is four
+// windows, so a conforming peer never reaches it. A stream holds at most
+// MaxStreamBuffer bytes not yet taken by
 // Recv, in at most MaxStreamChunks chunks (so empty or tiny DATA frames
 // cannot pile up under the byte budget), and DATA may open at most
 // MaxUnaccepted of the peer's channels before AcceptStream takes them.
@@ -731,7 +750,8 @@ const (
 var ErrStreamOverflow = errors.New("wire: stream receive buffer overflowed")
 
 func newStream(c *Conn, id uint32) *Stream {
-	return &Stream{c: c, id: id, signal: make(chan struct{}, 1), pri: Interactive}
+	return &Stream{c: c, id: id, signal: make(chan struct{}, 1), pri: Interactive,
+		credit: StreamWindow, creditWake: make(chan struct{})}
 }
 
 // ID is the stream's channel number.
@@ -857,6 +877,7 @@ func (s *Stream) fail(err error) {
 	s.mu.Lock()
 	if s.err == nil {
 		s.err = err
+		s.wakeWriters()
 	}
 	s.mu.Unlock()
 	s.wake()
@@ -878,6 +899,7 @@ func (s *Stream) Recv(ctx context.Context) (Chunk, error) {
 			s.queue[0] = Chunk{}
 			s.queue = s.queue[1:]
 			s.queued -= len(ch.Data)
+			s.taken += len(ch.Data) // owed back to the sender once Consumed
 			s.mu.Unlock()
 			return ch, nil
 		}
@@ -910,7 +932,10 @@ func (s *Stream) SendCtx(ctx context.Context, offset uint64, p []byte) error {
 }
 
 // sendFrames hands p to the writer in DATA frames from offset and returns
-// how many bytes it handed over.
+// how many bytes it handed over. Each frame first waits for credit (reserve,
+// credit.go), outside the writer, so a channel at zero credit holds only
+// this goroutine; a frame then carries at most what credit allows. An empty
+// p still sends one offset-only frame, which costs no credit.
 func (s *Stream) sendFrames(ctx context.Context, offset uint64, p []byte) (int, error) {
 	s.mu.Lock()
 	err, pri := s.err, s.pri
@@ -926,7 +951,20 @@ func (s *Stream) sendFrames(ctx context.Context, offset uint64, p []byte) (int, 
 	}()
 	for {
 		n := min(len(p), MaxDataChunk)
-		if err := s.c.sendFrame(ctx, pri, uint64(s.id), Frame{Type: TypeData, ID: s.id, Payload: DataPayload(offset, p[:n])}); err != nil {
+		if n > 0 {
+			if n, err = s.reserve(ctx, n); err != nil {
+				return sent, err
+			}
+		}
+		b, err := AppendFrame(make([]byte, 0, HeaderLen+dataHeader+n), Frame{Type: TypeData, ID: s.id, Payload: DataPayload(offset, p[:n])})
+		if err != nil {
+			s.refund(n)
+			return sent, err
+		}
+		if started, err := s.c.handOver(ctx, pri, uint64(s.id), [][]byte{b}); err != nil {
+			if !started {
+				s.refund(n) // the frame never went out
+			}
 			return sent, err
 		}
 		offset += uint64(n) // #nosec G115 -- n is at most MaxDataChunk
@@ -963,6 +1001,7 @@ func (s *Stream) Close() error {
 	s.mu.Lock()
 	s.queue, s.queued = nil, 0
 	s.err = ErrStreamClosed
+	s.wakeWriters() // a writer waiting for credit returns ErrStreamClosed
 	s.mu.Unlock()
 	s.wake()
 	return nil
