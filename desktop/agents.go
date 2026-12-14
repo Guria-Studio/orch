@@ -3,39 +3,22 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
-	"sort"
-	"strings"
 
 	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
-// The new-chat picker's agents: only those really on this machine.
-//
-// An ACP agent counts as connected when the CLI it drives is detected the way
-// the usage panel detects it (detectVia: its binary on PATH or in an install
-// dir, or its config under HOME), or, for the project's own acp.agents, when
-// the command it names is found. Nothing is run to find out: every check is a
-// PATH lookup or a stat.
-
-// acpCLIs pairs an ACP registry id with the CLI (a knownCLIs id) it needs, in
-// the order the picker lists them.
-var acpCLIs = []struct{ acp, cli string }{
-	{"claude-acp", "claude"},
-	{"codex-acp", "codex"},
-	{"antigravity-acp", "agy"},
-	{"opencode", "opencode"},
-	{"gemini", "gemini"},
-	{"muse-code", "muse"},
-	{"pi-acp", "pi"},
-}
+// The new-chat picker's agents: only those really on the machine that serves
+// the folder. Discovery moved to internal/workspace/local/agents.go (F8.3.T2),
+// so a remote folder lists the server's CLIs and logins; this file keeps the
+// local route and the terminal's lookup (findCLI is the usage panel's).
 
 // AgentInfo is one agent the picker offers (moved to the workspace seam, F8.1).
 type AgentInfo = workspace.AgentInfo
 
 // ConnectedAgents is bound: the agents a conversation in projectDir can pick,
-// only those whose CLI (or configured command) is on this machine.
+// only those whose CLI (or configured command) is on the host that serves it.
 func (c *ChatService) ConnectedAgents(projectDir string) ([]AgentInfo, error) {
 	h, path, remote, err := c.folder(projectDir)
 	if err != nil {
@@ -59,113 +42,9 @@ func (c *ChatService) ConnectedAgents(projectDir string) ([]AgentInfo, error) {
 	return connectedAgents(home, configured, reg), nil
 }
 
+// connectedAgents is local.ConnectedAgents (desktop/agents_test.go drives it).
 func connectedAgents(home string, configured map[string][]string, reg *acp.Registry) []AgentInfo {
-	out := []AgentInfo{}
-	known := map[string]bool{}
-	for _, m := range acpCLIs {
-		known[m.acp] = true
-		spec, ok := cliByID(m.cli)
-		if !ok {
-			continue
-		}
-		via := detectVia(home, spec)
-		argv, isConfigured := configured[m.acp]
-		if isConfigured && len(argv) > 0 && commandFound(home, argv[0]) {
-			via = joinVia(via, "acp.agents")
-		}
-		if via == "" {
-			continue
-		}
-		path, _ := findCLI(home, spec.bin)
-		out = append(out, withLaunch(AgentInfo{ID: m.acp, Name: spec.name, CLI: m.cli, Via: via, Terminal: path != ""}, configured, reg))
-	}
-	var extra []string
-	for id := range configured {
-		if !known[id] {
-			extra = append(extra, id)
-		}
-	}
-	sort.Strings(extra)
-	for _, id := range extra {
-		argv := configured[id]
-		if len(argv) == 0 || !commandFound(home, argv[0]) {
-			continue
-		}
-		out = append(out, withLaunch(AgentInfo{ID: id, Name: id, Via: "acp.agents"}, configured, reg))
-	}
-	return out
-}
-
-// withLaunch fills how a chat starts a, or why it cannot, from acp.Command:
-// the same resolution ChatService.Open uses, PATH lookups only.
-func withLaunch(a AgentInfo, configured map[string][]string, reg *acp.Registry) AgentInfo {
-	if _, ok := configured[a.ID]; ok {
-		a.Launch = "acp.agents"
-	}
-	argv, err := acp.Command(a.ID, configured, reg, acp.LookPath)
-	if err != nil {
-		a.ChatError = err.Error()
-		if a.Launch == "" {
-			a.Launch = registryLaunch(a.ID, reg)
-		}
-		return a
-	}
-	if a.Launch == "" {
-		switch argv[0] {
-		case "npx", "uvx":
-			a.Launch = argv[0]
-		default:
-			a.Launch = "binary"
-		}
-	}
-	return a
-}
-
-// registryLaunch is how the registry distributes id when acp.Command could
-// not resolve it ("" when the registry does not list it).
-func registryLaunch(id string, reg *acp.Registry) string {
-	if reg == nil {
-		return ""
-	}
-	for _, a := range reg.Agents {
-		if a.ID != id {
-			continue
-		}
-		switch d := a.Distribution; {
-		case d.Npx != nil && d.Npx.Package != "":
-			return "npx"
-		case d.Uvx != nil && d.Uvx.Package != "":
-			return "uvx"
-		case len(d.Binary) > 0:
-			return "binary"
-		}
-	}
-	return ""
-}
-
-// commandFound reports whether a configured command's program exists: a path
-// that is an executable file, else a name on PATH or in an install dir.
-func commandFound(home, name string) bool {
-	if strings.ContainsRune(name, filepath.Separator) {
-		info, err := os.Stat(expandTilde(home, name))
-		return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
-	}
-	path, _ := findCLI(home, name)
-	return path != ""
-}
-
-func expandTilde(home, p string) string {
-	if rest, ok := strings.CutPrefix(p, "~/"); ok {
-		return filepath.Join(home, rest)
-	}
-	return p
-}
-
-func joinVia(a, b string) string {
-	if a == "" {
-		return b
-	}
-	return a + " + " + b
+	return local.ConnectedAgents(home, configured, reg)
 }
 
 func cliByID(id string) (cliSpec, bool) {
@@ -182,9 +61,9 @@ func cliByID(id string) (cliSpec, bool) {
 // arguments. An unknown agent, or one whose binary is not found, is an error.
 func agentTerminalArgv(home, agent string) ([]string, error) {
 	cli := agent
-	for _, m := range acpCLIs {
-		if m.acp == agent {
-			cli = m.cli
+	for _, m := range local.ACPCLIs {
+		if m.ACP == agent {
+			cli = m.CLI
 		}
 	}
 	spec, ok := cliByID(cli)
