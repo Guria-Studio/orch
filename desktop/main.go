@@ -44,9 +44,8 @@ func main() {
 	shares := newTunnels(browser)
 	notifier := notifications.New()
 	search := newSearch(&Files{projects: projects}, newGit(projects))
-	// No dialer yet: Connect is refused until F5.7.T4 wires the ssh dialer
-	// (F5.5.T4) and the server binaries.
-	servers := newServers(projects, nil, serversOptions{})
+	// The system ssh and the server binaries next to the app (servers.go).
+	servers := newServers(projects, nil, productionServers())
 	terminals.servers = servers
 
 	page, err := fs.Sub(dist, "frontend/dist/app")

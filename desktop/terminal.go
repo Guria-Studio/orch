@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"sync"
@@ -142,7 +143,45 @@ func (t *Terminals) OpenHome(server string, cols, rows int) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	t.rememberTab(server, id, "")
 	return qualifyID(server, id), nil
+}
+
+// rememberTab records remote terminal session of server in desktop.json, to
+// reopen on launch (D21); title "" keeps the one it has, or names the server.
+// A failed write is logged: the terminal runs, only its reopening is lost.
+func (t *Terminals) rememberTab(server, session, title string) {
+	if title == "" {
+		if tab, ok := t.tabOf(server, session); ok {
+			title = tab.Title
+		} else if srv, ok := t.projects.savedServer(server); ok {
+			title = srv.Name
+		}
+	}
+	if err := t.projects.addRemoteTab(RemoteTab{Server: server, Kind: "terminal", Session: session, Title: title}); err != nil {
+		log.Printf("orch-desktop: remembering the terminal %s:%s: %v", server, session, err)
+	}
+}
+
+// forgetTab drops the remote tab of the qualified terminal id, if it is one.
+func (t *Terminals) forgetTab(id string) {
+	server, session, remote := splitID(id)
+	if !remote {
+		return
+	}
+	if err := t.projects.removeRemoteTab(server, session); err != nil {
+		log.Printf("orch-desktop: forgetting the terminal %s: %v", id, err)
+	}
+}
+
+// tabOf is the saved remote tab of session on server.
+func (t *Terminals) tabOf(server, session string) (RemoteTab, bool) {
+	for _, tab := range t.projects.remoteTabs() {
+		if tab.Server == server && tab.Session == session {
+			return tab, true
+		}
+	}
+	return RemoteTab{}, false
 }
 
 // Attach is bound: sends terminal id's stream from offset from, the backlog
@@ -173,6 +212,8 @@ func (t *Terminals) Attach(id string, from int64) error {
 		}
 		t.attached[id] = detach
 		t.mu.Unlock()
+		server, session, _ := splitID(id)
+		t.rememberTab(server, session, "")
 	}
 	return nil
 }
@@ -323,6 +364,7 @@ func (t *Terminals) chunkOf(id string, remote bool, c workspace.TermChunk) {
 			t.mu.Lock()
 			delete(t.attached, id)
 			t.mu.Unlock()
+			t.forgetTab(id) // its session is over: nothing to reopen
 		}
 		t.send(e)
 	}
@@ -422,14 +464,22 @@ func (t *Terminals) Resize(id string, cols, rows int) error {
 
 // Close is bound: ends terminal id's shell (its tab closed).
 func (t *Terminals) Close(id string) error {
-	terms, plain, _, err := t.route(id)
+	terms, plain, remote, err := t.route(id)
 	if err != nil {
 		return err
 	}
-	if err := terms.Close(context.Background(), plain); err != nil && !errors.Is(err, local.ErrNoTerminal) {
-		return err
+	err = terms.Close(context.Background(), plain)
+	if err != nil && errors.Is(err, local.ErrNoTerminal) {
+		err = nil // already gone
 	}
-	return nil // or already gone
+	if remote {
+		// Only a server out of reach keeps the tab: the shell may still run
+		// there. Any other answer, "no such session" included, ends it.
+		if code, _ := codeOf(err); code != "remote.offline" {
+			t.forgetTab(id)
+		}
+	}
+	return err
 }
 
 // ServiceShutdown ends every shell the window started.

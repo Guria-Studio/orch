@@ -1,13 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"log"
-	"net"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,66 +26,69 @@ import (
 
 // Servers are the saved servers and their connections (bound as a service;
 // arch 002, C9). A server is saved by its ssh target, which is checked for
-// syntax only; Connect dials it through a sshx.Dialer and keeps one
-// remote.Client per server, whose state reaches the page as "server"
-// events. desktop.json keeps the list (settings.go); ~/.ssh is never read
-// or written here: ssh reads it.
-//
-// This is the skeleton of F5.1.T7: every bound signature of the plan is
-// fixed here. List, Add, Remove, Connect and Disconnect are real; the others
-// answer remote.protocol until F5.7.T4 (sessions, retry, upgrade, rename)
-// and F6.1.T5 (folders) fill them.
+// syntax only; Connect keeps one remote.Link per server (the connect
+// sequence of F5.7.T1, the reconnect of T2, the upgrade question of T3), and
+// every state the Link publishes reaches the page as a "server" event, in
+// order. desktop.json keeps the list and the remote tabs (settings.go);
+// ~/.ssh is never read or written here: ssh reads it.
 type Servers struct {
 	projects *Projects
-	// dialer reaches a server's daemon; nil in a build without one (the
-	// ssh dialer is F5.5.T4, wired by F5.7.T4), where Connect is refused.
-	dialer  sshx.Dialer
-	timeout time.Duration    // connect deadline: dial, HELLO and host.info
-	now     func() time.Time // the clock of states' times
-	started time.Time        // a server not dialed since is offline since then
+	// transport is the sessions of a connect to a target (the system ssh in
+	// production, a dialer in tests); nil in a build without one, where
+	// Connect is refused.
+	transport func(target string) remote.Transport
+	// binaries are the server builds the app carries; nil when the
+	// transport reaches daemons that are installed already (tests).
+	binaries remote.BinarySource
+	clock    remote.Clock // the connect and reconnect timers; nil is the wall clock
+	jitter   func() float64
+	timeout  time.Duration    // connect deadline: dial, HELLO and host.info
+	now      func() time.Time // the clock of states' times
+	started  time.Time        // a server not dialed since is offline since then
 
 	ctx      context.Context // ends with the service: every dial and connection
 	cancel   context.CancelFunc
-	wake     chan struct{} // cap 1: some server's state changed
+	wake     chan struct{} // cap 1: events are queued
 	notified chan struct{} // closed when the notifier has returned
 
-	mu     sync.Mutex
-	emit   func(name string, data any)
-	closed bool
-	links  map[string]*link // by server id: its latest connection
-	dirty  map[string]bool  // server ids whose state the page was not sent yet
+	mu        sync.Mutex
+	emit      func(name string, data any)
+	closed    bool
+	conns     map[string]*conn           // by server id: its latest connection
+	queue     []ServerInfo               // events not sent yet, in order
+	platforms map[string]remote.Platform // what each server runs, as it last said
 }
 
 // connectTimeout is the connect deadline (arch 002, *Named caps*): from
-// the dial to host.info. Prompts are excepted once F5.7.T1 sees them.
+// the dial to host.info. Prompts are excepted by the connect itself.
 const connectTimeout = 30 * time.Second
 
-// States and steps of a server, as ServerInfo carries them.
-const (
-	stateConnecting = "connecting"
-	stateConnected  = "connected"
-	stateOffline    = "offline"
-	stepDialing     = "dialing"
-)
+// probeOnlyKey is the key of a session that can only probe: no install is
+// ever called that (remote/connect.go has the same one).
+const probeOnlyKey = "probe-only"
 
-// link is one connection to a server, from Connect until it ends. Its
-// fields but cancel and done are guarded by Servers.mu.
-type link struct {
-	state, step string
-	since       time.Time // when it entered its state
-	contact     time.Time // the last answer from the server; zero if none
-	host        workspace.HostInfo
-	err         error // why it is offline, if it failed
-	client      *remote.Client
-	stopping    bool // Disconnect, Remove or the shutdown ended it on purpose
+// conn is one server's connection, from Connect until Disconnect or Remove.
+// Its fields but id, ctx, cancel and done are guarded by Servers.mu.
+type conn struct {
+	id      string
+	st      remote.State // the last state the connection published
+	entered time.Time    // when it entered st.State
+	host    workspace.HostInfo
+	lk      *remote.Link          // nil until the first connect succeeded
+	up      *remote.UpgradeNeeded // the question the first connect ended with
+	opts    remote.ConnectOptions // what Connect dialed with, for the answer
+	// stopping is set when Disconnect, Remove or the shutdown ends it on
+	// purpose: no error is recorded for that.
+	stopping bool
 
+	ctx    context.Context
 	cancel context.CancelFunc // ends the dial or the connection
-	done   chan struct{}      // closed when its goroutine has returned
+	done   chan struct{}      // closed when the first connect has returned
 }
 
-func (l *link) ended() bool {
+func (c *conn) ended() bool {
 	select {
-	case <-l.done:
+	case <-c.done:
 		return true
 	default:
 		return false
@@ -142,15 +145,25 @@ type DirList struct {
 
 func init() { application.RegisterEvent[ServerInfo]("server") }
 
-// serversOptions are what tests change; the zero value is production's.
+// serversOptions are what tests change; the zero value is production's
+// except for the transport, which main.go gives (productionServers).
 type serversOptions struct {
 	emit           func(name string, data any)
 	connectTimeout time.Duration
 	now            func() time.Time
+	// clock times the connect deadline and the reconnect backoff, jitter
+	// spreads the backoff: tests inject both so nothing waits for real.
+	clock  remote.Clock
+	jitter func() float64
+	// transport and binaries replace the dialer newServers wraps.
+	transport func(target string) remote.Transport
+	binaries  remote.BinarySource
 }
 
-// newServers is the service over the settings of projects, dialing with
-// dialer. Its notifier runs until ServiceShutdown.
+// newServers is the service over the settings of projects. It reaches the
+// servers through dialer (a daemon that is installed already: the pipe and
+// exec dialers of the tests) or, when dialer is nil, through opts.transport.
+// Its notifier runs until ServiceShutdown.
 func newServers(projects *Projects, dialer sshx.Dialer, opts serversOptions) *Servers {
 	if opts.connectTimeout <= 0 {
 		opts.connectTimeout = connectTimeout
@@ -158,11 +171,15 @@ func newServers(projects *Projects, dialer sshx.Dialer, opts serversOptions) *Se
 	if opts.now == nil {
 		opts.now = time.Now
 	}
+	if opts.transport == nil && dialer != nil {
+		opts.transport = func(target string) remote.Transport { return dialerTransport{dialer, target} }
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Servers{
-		projects: projects, dialer: dialer, timeout: opts.connectTimeout, now: opts.now, started: opts.now(),
+		projects: projects, transport: opts.transport, binaries: opts.binaries,
+		clock: opts.clock, jitter: opts.jitter, timeout: opts.connectTimeout, now: opts.now, started: opts.now(),
 		ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1), notified: make(chan struct{}),
-		emit: opts.emit, links: map[string]*link{}, dirty: map[string]bool{},
+		emit: opts.emit, conns: map[string]*conn{}, platforms: map[string]remote.Platform{},
 	}
 	go s.notify()
 	return s
@@ -175,10 +192,8 @@ func (s *Servers) setEmit(emit func(name string, data any)) {
 	s.mu.Unlock()
 }
 
-// notify sends the page the state of every server that changed, one event
-// per server with its state as it is when sent, so the last event of a
-// server is always its current state (intermediate ones may be merged). It
-// is the only caller of emit, which runs with no lock held.
+// notify sends the page the queued events, in the order the states were
+// published. It is the only caller of emit, which runs with no lock held.
 func (s *Servers) notify() {
 	defer close(s.notified)
 	for {
@@ -187,16 +202,9 @@ func (s *Servers) notify() {
 			return
 		case <-s.wake:
 		}
-		saved := s.projects.savedServers()
 		s.mu.Lock()
-		emit := s.emit
-		var out []ServerInfo
-		for _, srv := range saved {
-			if s.dirty[srv.ID] {
-				delete(s.dirty, srv.ID)
-				out = append(out, s.infoLocked(srv))
-			}
-		}
+		out, emit := s.queue, s.emit
+		s.queue = nil
 		s.mu.Unlock()
 		if emit == nil {
 			continue
@@ -207,37 +215,114 @@ func (s *Servers) notify() {
 	}
 }
 
-// markLocked records that l, the connection of server id, changed, unless
-// a newer connection replaced it or the server was removed. s.mu is held.
-func (s *Servers) markLocked(id string, l *link) {
-	if s.links[id] != l {
-		return
+// enqueueLocked queues the state of srv for the page. A connecting or
+// reconnecting step that follows one of the same kind replaces it (the
+// progress of an upload is not a history); every other state is kept, so
+// the page sees connecting, connected, reconnecting, connected in order.
+// s.mu is held.
+func (s *Servers) enqueueLocked(srv SavedServer) {
+	info := s.infoLocked(srv)
+	if n := len(s.queue); n > 0 && s.queue[n-1].ID == info.ID && s.queue[n-1].State == info.State && s.queue[n-1].Step == info.Step &&
+		(info.State == remote.StateConnecting || info.State == remote.StateReconnecting) {
+		s.queue[n-1] = info
+	} else {
+		s.queue = append(s.queue, info)
 	}
-	s.dirty[id] = true
 	select {
 	case s.wake <- struct{}{}:
 	default: // a wake-up is pending already: it sends this one too
 	}
 }
 
+// enqueue is enqueueLocked for server id, unless it is not saved.
+func (s *Servers) enqueue(id string) {
+	srv, ok := s.projects.savedServer(id)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	s.enqueueLocked(srv)
+	s.mu.Unlock()
+}
+
 // infoLocked is srv with the state of its connection. s.mu is held.
 func (s *Servers) infoLocked(srv SavedServer) ServerInfo {
-	info := ServerInfo{ID: srv.ID, Target: srv.Target, Name: srv.Name, State: stateOffline}
-	l := s.links[srv.ID]
-	if l == nil {
+	info := ServerInfo{ID: srv.ID, Target: srv.Target, Name: srv.Name, State: remote.StateOffline}
+	c := s.conns[srv.ID]
+	if c == nil {
 		return info
 	}
-	info.State, info.Step = l.state, l.step
-	if !l.contact.IsZero() {
-		info.LastContact = l.contact.UTC().Format(time.RFC3339)
+	st := c.st
+	if st.State != "" {
+		info.State = st.State
 	}
-	info.OS, info.Arch, info.Home = l.host.OS, l.host.Arch, l.host.Home
-	info.Notices = slices.Clone(l.host.Notices)
-	if l.err != nil {
-		info.Error = l.err.Error()
-		info.ErrorCode, info.Params = codeOf(l.err)
+	info.Step, info.Progress, info.URL = st.Step, st.Progress(), st.URL
+	if !st.LastContact.IsZero() {
+		info.LastContact = st.LastContact.UTC().Format(time.RFC3339)
+	}
+	info.OS, info.Arch, info.Home = c.host.OS, c.host.Arch, c.host.Home
+	info.Notices = slices.Clone(c.host.Notices)
+	if st.Err != nil {
+		info.Error = st.Err.Error()
+		info.ErrorCode, info.Params = codeOf(st.Err)
+	}
+	if st.Upgrade != nil {
+		info.Upgrade = &UpgradeAsk{From: st.Upgrade.From, Sessions: slices.Clone(st.Upgrade.Sessions)}
 	}
 	return info
+}
+
+// publish takes a state of c's connection: a step of the connect, connected,
+// reconnecting, or offline. The first connect's "connected" waits for the
+// host.info that follows it (run), so the page never sees a connected server
+// without its home; a later one reads it again, the notices may have changed.
+func (s *Servers) publish(c *conn, st remote.State) {
+	if st.Err != nil {
+		st.Err = connectErr(st.Err, s.timeout)
+	}
+	srv, ok := s.projects.savedServer(c.id)
+	s.mu.Lock()
+	if !ok || s.conns[c.id] != c {
+		s.mu.Unlock() // removed, or a newer connection replaced it
+		return
+	}
+	if c.stopping { // an end on purpose records no error and asks nothing
+		st.Err, st.Upgrade = nil, nil
+	}
+	if c.st.State != st.State {
+		c.entered = s.now()
+	}
+	c.st = st
+	lk := c.lk
+	if st.State == remote.StateConnected && lk == nil {
+		s.mu.Unlock() // the first connect: run announces it with the host
+		return
+	}
+	s.mu.Unlock()
+	if st.State == remote.StateConnected {
+		s.readHost(c, lk)
+	}
+	s.mu.Lock()
+	if s.conns[c.id] == c {
+		s.enqueueLocked(srv)
+	}
+	s.mu.Unlock()
+}
+
+// readHost reads host.info of lk into c, within the connect deadline.
+func (s *Servers) readHost(c *conn, lk *remote.Link) {
+	ctx, cancel := context.WithTimeout(c.ctx, s.timeout)
+	defer cancel()
+	info, err := lk.Info(ctx)
+	if err != nil {
+		return // the link says so itself if the connection went
+	}
+	s.mu.Lock()
+	c.host = info
+	if info.OS != "" && info.Arch != "" {
+		s.platforms[c.id] = remote.Platform{OS: info.OS, Arch: info.Arch}
+	}
+	s.mu.Unlock()
 }
 
 // List is bound: the saved servers and their states, by display name.
@@ -275,6 +360,27 @@ func (s *Servers) Add(target, name string) (ServerInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.infoLocked(srv), nil
+}
+
+// Rename is bound: server id's new display name (the target when blank). It
+// is kept in desktop.json and sent as a "server" event.
+func (s *Servers) Rename(id, name string) error {
+	srv, ok := s.projects.savedServer(id)
+	if !ok {
+		return badTarget(id)
+	}
+	if name = displayName(name); name == "" {
+		name = srv.Target
+	}
+	found, err := s.projects.renameServer(id, name)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return badTarget(id)
+	}
+	s.enqueue(id)
+	return nil
 }
 
 // Limits of what Add takes.
@@ -377,6 +483,10 @@ func connectErr(err error, timeout time.Duration) error {
 	if code, _ := codeOf(err); code != "" {
 		return err
 	}
+	var coded *Coded
+	if errors.As(err, &coded) { // coded, with text added around it
+		return err
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return codedErr("remote.timeout", "the server did not answer within "+timeout.String())
 	}
@@ -390,31 +500,23 @@ func connectErr(err error, timeout time.Duration) error {
 	return codedErr("ssh.failed", "the ssh connection failed: "+detail, "detail", detail)
 }
 
-// unclosed is err unless it only says the stream was closed already.
-func unclosed(err error) error {
-	if errors.Is(err, net.ErrClosed) || errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
-		return nil
-	}
-	return err
-}
-
 // Connect is bound: starts connecting to server id and returns at once;
-// "server" events follow until connected or offline. A server connecting
-// or connected already is left as it is.
+// "server" events follow until connected or offline. A server connecting,
+// connected or reconnecting already is left as it is, except that one
+// waiting for its next attempt (or stopped by StopRetrying or an upgrade
+// question) dials now.
 func (s *Servers) Connect(id string) error {
 	srv, ok := s.projects.savedServer(id)
 	if !ok {
 		return badTarget(id)
 	}
-	if s.dialer == nil {
+	if s.transport == nil {
 		return codedErr("remote.protocol", "this build of orch cannot connect to servers yet", "part", "servers.Connect")
 	}
 	client, err := s.projects.clientID()
 	if err != nil {
 		return err
 	}
-	hello := wire.ClientHello{Proto: wire.ProtoV1, Orch: version, Client: client}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -425,139 +527,183 @@ func (s *Servers) Connect(id string) error {
 	if _, ok := s.projects.savedServer(id); !ok {
 		return badTarget(id)
 	}
-	old := s.links[id]
-	if old != nil && !old.ended() {
-		return nil
+	if c := s.conns[id]; c != nil {
+		if c.lk != nil {
+			c.lk.RetryNow()
+			return nil
+		}
+		if !c.ended() {
+			return nil
+		}
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	l := &link{state: stateConnecting, step: stepDialing, since: s.now(), cancel: cancel, done: make(chan struct{})}
-	if old != nil {
-		l.contact, l.host = old.contact, old.host
-	}
-	s.links[id] = l
-	s.markLocked(id, l)
-	go s.run(ctx, l, srv, hello)
+	s.begin(srv, client, nil)
 	return nil
 }
 
-// run is l's goroutine: dial, then wait for the connection to end, and
-// record each state. ctx ends with Disconnect, Remove or the shutdown.
-func (s *Servers) run(ctx context.Context, l *link, srv SavedServer, hello wire.ClientHello) {
-	defer close(l.done)
-	defer l.cancel()
+// begin starts a connection to srv, which replaces the last one; ask is an
+// upgrade the person agreed to. s.mu is held.
+func (s *Servers) begin(srv SavedServer, client string, ask *remote.UpgradeAsk) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	c := &conn{
+		id: srv.ID, ctx: ctx, cancel: cancel, done: make(chan struct{}), entered: s.now(),
+		st: remote.State{State: remote.StateConnecting, Step: remote.StepDialing},
+	}
+	if old := s.conns[srv.ID]; old != nil {
+		c.host, c.st.LastContact = old.host, old.st.LastContact
+	}
+	s.conns[srv.ID] = c
+	s.enqueueLocked(srv)
+	go s.run(c, srv, client, ask)
+}
 
-	c, info, err := s.dial(ctx, srv, hello)
-	if err != nil {
-		s.offline(l, srv.ID, connectErr(err, s.timeout))
-		return
+// run is the goroutine of c's first connect: the connect sequence, then the
+// Link that keeps the connection. It returns once connected or failed; the
+// Link goes on by itself, its states coming through publish.
+func (s *Servers) run(c *conn, srv SavedServer, client string, ask *remote.UpgradeAsk) {
+	defer close(c.done)
+	binaries := s.binaries
+	if binaries == nil {
+		binaries = noBinaries{}
+	}
+	tr := s.transport(srv.Target)
+	opts := remote.ConnectOptions{
+		Server: srv.ID, Transport: tr, Binaries: binaries, Clock: s.clock, Deadline: s.timeout, Upgrade: ask,
+		Hello:   wire.ClientHello{Proto: wire.ProtoV1, Orch: version, Client: client},
+		Publish: func(st remote.State) { s.publish(c, st) },
 	}
 	s.mu.Lock()
-	if l.stopping {
-		s.mu.Unlock()
-		cerr := unclosed(c.Close())
-		s.offline(l, srv.ID, nil)
-		if cerr != nil {
-			s.setErr(l, srv.ID, connectErr(cerr, s.timeout))
+	opts.LastContact = c.st.LastContact
+	s.mu.Unlock()
+	if s.binaries != nil {
+		if err := s.identify(c, tr, &opts); err != nil {
+			s.publish(c, remote.State{State: remote.StateOffline, Since: s.now(), Err: err, LastContact: opts.LastContact})
+			return
 		}
-		return
 	}
-	now := s.now()
-	l.state, l.step, l.since, l.contact, l.host, l.err, l.client = stateConnected, "", now, now, info, nil, c
-	s.markLocked(srv.ID, l)
+	s.mu.Lock()
+	c.opts = opts
 	s.mu.Unlock()
 
-	select {
-	case <-c.Done():
-	case <-ctx.Done():
+	lk, err := remote.Keep(c.ctx, remote.LinkOptions{ConnectOptions: opts, Jitter: s.jitter})
+	if err != nil {
+		var up *remote.UpgradeNeeded
+		if errors.As(err, &up) { // its state, asking, was published
+			s.mu.Lock()
+			c.up = up
+			s.mu.Unlock()
+		}
+		return
 	}
-	cerr := unclosed(c.Close())
-	why := c.Err()
-	switch code, _ := codeOf(why); code {
-	case "":
-		why = offlineErr(srv.Name, stateOffline, s.now(), errors.Join(why, cerr))
-	case "remote.offline": // the coded sentence below says it, with the params the page needs
-		why = offlineErr(srv.Name, stateOffline, s.now(), cerr)
-	default: // a coded reason (remote.protocol…) is kept whole: added text would hide its code
-		if cerr != nil {
-			log.Printf("orch-desktop: closing the connection to %s: %v", srv.Name, cerr)
+	s.mu.Lock()
+	c.lk = lk
+	stopping := c.stopping
+	s.mu.Unlock()
+	if stopping {
+		_ = lk.Close() // Disconnect or Remove is waiting for this goroutine
+		return
+	}
+	s.readHost(c, lk)
+	if srv, ok := s.projects.savedServer(c.id); ok {
+		s.mu.Lock()
+		if s.conns[c.id] == c {
+			s.enqueueLocked(srv)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// identify gives opts what a real server needs: the platform it runs and the
+// install key of the build for it, which the client's HELLO carries (a daemon
+// of another build serves only the frozen control set). A server not seen
+// since the app started is probed first, which costs one session on the
+// connection ssh keeps (D12).
+func (s *Servers) identify(c *conn, tr remote.Transport, opts *remote.ConnectOptions) error {
+	s.mu.Lock()
+	p, known := s.platforms[c.id]
+	s.mu.Unlock()
+	if !known {
+		var err error
+		if p, err = s.probe(c, tr); err != nil {
+			return err
 		}
 	}
-	s.offline(l, srv.ID, why)
-	if cerr != nil { // ended on purpose: what closing failed with is still said
-		s.setErr(l, srv.ID, connectErr(cerr, s.timeout))
-	}
-}
-
-// offline records that l ended, failing with why; an end on purpose
-// (Disconnect, Remove, shutdown) records no error.
-func (s *Servers) offline(l *link, id string, why error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	l.state, l.step, l.since, l.client = stateOffline, "", s.now(), nil
-	l.err = nil
-	if !l.stopping {
-		l.err = why
-	}
-	s.markLocked(id, l)
-}
-
-// setErr records err on l, which ended, if nothing else is recorded: what
-// closing its stream failed with.
-func (s *Servers) setErr(l *link, id string, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if l.err == nil {
-		l.err = err
-		s.markLocked(id, l)
-	}
-}
-
-// dial reaches srv, exchanges HELLO and reads host.info, all within the
-// connect deadline. On failure nothing stays open.
-func (s *Servers) dial(ctx context.Context, srv SavedServer, hello wire.ClientHello) (*remote.Client, workspace.HostInfo, error) {
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
-	rwc, err := s.dialer.Dial(ctx, srv.Target)
+	bin, err := s.binaries.For(p.OS, p.Arch)
 	if err != nil {
-		return nil, workspace.HostInfo{}, err
+		return err
 	}
-	c, err := remote.Connect(ctx, rwc, srv.ID, hello) // closes rwc when it fails
-	if err != nil {
-		return nil, workspace.HostInfo{}, err
-	}
-	info, err := c.Info(ctx)
-	if err != nil {
-		if cerr := unclosed(c.Close()); cerr != nil {
-			err = errors.Join(err, cerr)
-		}
-		return nil, workspace.HostInfo{}, err
-	}
-	return c, info, nil
+	opts.Platform, opts.Hello.Build = p, bin.Key
+	return nil
 }
 
-// stop ends l on purpose and waits for its goroutine, which returns once
-// its context ends: the dial, HELLO, host.info and the wait all honour it.
-func stop(l *link) {
-	l.cancel()
-	<-l.done
+// probe is the platform tr's server runs, from a session that can only probe.
+func (s *Servers) probe(c *conn, tr remote.Transport) (remote.Platform, error) {
+	rwc, err := tr.ProbeAttach(c.ctx, probeOnlyKey, func(step remote.Step) {
+		s.publish(c, remote.State{State: remote.StateConnecting, Step: step.Step, URL: step.URL})
+	})
+	if err != nil {
+		return remote.Platform{}, err
+	}
+	defer func() { _ = rwc.Close() }() // a session that has ended: nothing to say
+	out, err := io.ReadAll(io.LimitReader(rwc, 64<<10))
+	if err != nil && len(out) == 0 {
+		return remote.Platform{}, err
+	}
+	probe, err := tr.ParseProbe(out)
+	if err != nil {
+		return remote.Platform{}, err
+	}
+	return probe.Platform, nil
+}
+
+// noBinaries is the source of a build with no server binaries.
+type noBinaries struct{}
+
+func (noBinaries) For(goos, goarch string) (remote.Binary, error) {
+	return remote.Binary{}, noServerBinary(goos, goarch)
 }
 
 // Disconnect is bound: ends server id's connection, or its dial, and
-// returns once it is offline. A server not connected is left as it is.
+// returns once it is offline. Its sessions keep running on the server.
 func (s *Servers) Disconnect(id string) error {
-	if _, ok := s.projects.savedServer(id); !ok {
+	srv, ok := s.projects.savedServer(id)
+	if !ok {
 		return badTarget(id)
 	}
 	s.mu.Lock()
-	l := s.links[id]
-	if l != nil {
-		l.stopping = true
+	c := s.conns[id]
+	if c != nil {
+		c.stopping = true
 	}
 	s.mu.Unlock()
-	if l != nil {
-		stop(l)
+	if c == nil {
+		return nil
 	}
+	cerr := s.hangUp(c)
+	s.mu.Lock()
+	if s.conns[id] == c {
+		c.st = remote.State{State: remote.StateOffline, Since: s.now(), LastContact: c.st.LastContact}
+		c.entered, c.up, c.lk = c.st.Since, nil, nil // a later Connect dials afresh
+		if cerr != nil {
+			c.st.Err = connectErr(cerr, s.timeout)
+		}
+		s.enqueueLocked(srv)
+	}
+	s.mu.Unlock()
 	return nil
+}
+
+// hangUp ends c's dial and its link, and waits for both: what closing the
+// connection failed with is returned.
+func (s *Servers) hangUp(c *conn) error {
+	c.cancel()
+	<-c.done
+	s.mu.Lock()
+	lk := c.lk
+	s.mu.Unlock()
+	if lk == nil {
+		return nil
+	}
+	return lk.Close()
 }
 
 // Remove is bound (the page confirms first): forgets server id, with its
@@ -570,60 +716,198 @@ func (s *Servers) Remove(id string) error {
 		return err
 	}
 	s.mu.Lock()
-	l := s.links[id]
-	delete(s.links, id)
-	delete(s.dirty, id)
-	if l != nil {
-		l.stopping = true
+	c := s.conns[id]
+	delete(s.conns, id)
+	s.queue = slices.DeleteFunc(s.queue, func(e ServerInfo) bool { return e.ID == id })
+	delete(s.platforms, id)
+	if c != nil {
+		c.stopping = true
 	}
 	s.mu.Unlock()
-	if l != nil {
-		stop(l)
+	if c != nil {
+		if cerr := s.hangUp(c); cerr != nil {
+			return cerr
+		}
 	}
 	return nil
 }
 
-// client is server id's live client, for the router: known is false when
-// no server id is saved; err is remote.offline when it is not connected.
-func (s *Servers) client(id string) (c *remote.Client, known bool, err error) {
+// RetryNow is bound: dial server id at once, whether it waits for its next
+// attempt, was stopped by StopRetrying, or is offline.
+func (s *Servers) RetryNow(id string) error { return s.Connect(id) }
+
+// StopRetrying is bound: a server reconnecting stops trying and stays
+// offline until Connect or RetryNow. A server in any other state is left as
+// it is.
+func (s *Servers) StopRetrying(id string) error {
+	if _, ok := s.projects.savedServer(id); !ok {
+		return badTarget(id)
+	}
+	s.mu.Lock()
+	var lk *remote.Link
+	if c := s.conns[id]; c != nil {
+		lk = c.lk
+	}
+	s.mu.Unlock()
+	if lk != nil {
+		lk.Stop()
+	}
+	return nil
+}
+
+// AnswerUpgrade is bound: the person's answer to the UpgradeAsk of a "server"
+// event (FR-14). Yes ends the sessions it listed, replaces the daemon and
+// connects; no leaves the server offline with remote.version_mismatch and
+// every session running.
+func (s *Servers) AnswerUpgrade(id string, endSessions bool) error {
 	srv, ok := s.projects.savedServer(id)
 	if !ok {
-		return nil, false, nil
+		return badTarget(id)
+	}
+	noQuestion := codedErr("remote.protocol", "no upgrade question is open for this server", "part", "servers.AnswerUpgrade")
+	s.mu.Lock()
+	c := s.conns[id]
+	if c == nil || s.closed {
+		s.mu.Unlock()
+		return noQuestion
+	}
+	if lk := c.lk; lk != nil { // a reconnect found another build
+		s.mu.Unlock()
+		if _, open := lk.Upgrade(); !open {
+			return noQuestion
+		}
+		return lk.AnswerUpgrade(endSessions)
+	}
+	up, opts := c.up, c.opts
+	if up == nil {
+		s.mu.Unlock()
+		return noQuestion
+	}
+	c.up = nil
+	if endSessions { // the first connect asked: connect again, this time agreeing
+		ask := up.Ask
+		s.begin(srv, opts.Hello.Client, &ask)
+		s.mu.Unlock()
+		return nil
+	}
+	s.mu.Unlock()
+	_ = remote.DeclineUpgrade(opts, up) // publishes offline with the mismatch and no question
+	return nil
+}
+
+// live is server id's link while it is connected, with the HELLO it connects
+// with and what host.info said; known is false when no server id is saved,
+// and err is remote.offline when it is not connected.
+func (s *Servers) live(id string) (lk *remote.Link, hello wire.ClientHello, host workspace.HostInfo, known bool, err error) {
+	srv, ok := s.projects.savedServer(id)
+	if !ok {
+		return nil, hello, host, false, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	l := s.links[id]
-	if l != nil && l.state == stateConnected && l.client != nil {
-		return l.client, true, nil
+	c := s.conns[id]
+	if c != nil && c.lk != nil && c.st.State == remote.StateConnected {
+		return c.lk, c.opts.Hello, c.host, true, nil
 	}
-	state, since := stateOffline, s.started
-	if l != nil {
-		state, since = l.state, l.since
+	state, since := remote.StateOffline, s.started
+	if c != nil && c.st.State != "" {
+		state, since = c.st.State, c.entered
 	}
-	return nil, true, offlineErr(srv.Name, state, since, nil)
+	return nil, hello, host, true, offlineErr(srv.Name, state, since, nil)
 }
 
-// Rename is bound: a server's new display name (F5.7.T4).
-func (s *Servers) Rename(id, name string) error { return notYet("Rename") }
-
-// RetryNow is bound: dial a reconnecting server at once (F5.7.T4).
-func (s *Servers) RetryNow(id string) error { return notYet("RetryNow") }
-
-// StopRetrying is bound: leave a reconnecting server offline (F5.7.T4).
-func (s *Servers) StopRetrying(id string) error { return notYet("StopRetrying") }
-
-// AnswerUpgrade is bound: the person's answer to an UpgradeAsk (F5.7.T4).
-func (s *Servers) AnswerUpgrade(id string, endSessions bool) error {
-	return notYet("AnswerUpgrade")
+// client is server id's live host, for the router: known is false when no
+// server id is saved; err is remote.offline when it is not connected. The
+// host is the Link, so what is attached to it survives a reconnect.
+func (s *Servers) client(id string) (h workspace.Host, known bool, err error) {
+	lk, _, _, known, err := s.live(id)
+	if lk == nil {
+		return nil, known, err
+	}
+	return lk, true, nil
 }
 
-// Sessions is bound: the server's live terminals and chats (F5.7.T4).
+// sessionsTimeout bounds a call that opens its own connection.
+const sessionsTimeout = 30 * time.Second
+
+// sessionJSON is one entry of sessions.list's result (frozen v1).
+type sessionJSON struct {
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Title   string `json:"title"`
+	Dir     string `json:"dir"`
+	Started string `json:"started"`
+}
+
+// aside runs call on a connection of its own to server id, which must be
+// connected, and hangs it up after: the sessions it touches keep running
+// there. Both sessions.* calls are in the frozen control set, so it answers
+// while the server's link is busy or of another build.
+func (s *Servers) aside(id string, call func(ctx context.Context, conn *wire.Conn) error) error {
+	_, hello, host, known, err := s.live(id)
+	if !known {
+		return badTarget(id)
+	}
+	if err != nil {
+		return err
+	}
+	srv, _ := s.projects.savedServer(id)
+	ctx, cancel := context.WithTimeout(s.ctx, sessionsTimeout)
+	defer cancel()
+	key := probeOnlyKey
+	if s.binaries != nil {
+		bin, err := s.binaries.For(host.OS, host.Arch)
+		if err != nil {
+			return err
+		}
+		key = bin.Key
+	}
+	rwc, err := s.transport(srv.Target).ProbeAttach(ctx, key, func(remote.Step) {})
+	if err != nil {
+		return connectErr(err, sessionsTimeout)
+	}
+	conn, _, err := remote.Handshake(ctx, rwc, hello) // closes rwc when it fails
+	if err != nil {
+		return connectErr(err, sessionsTimeout)
+	}
+	err = call(ctx, conn)
+	_ = conn.Close() // a hang-up of this connection only
+	return err
+}
+
+// Sessions is bound: the live terminals and chats of server id, the ones
+// opened before a relaunch included (FR-18).
 func (s *Servers) Sessions(id string) ([]workspace.Session, error) {
-	return nil, notYet("Sessions")
+	var got []sessionJSON
+	if err := s.aside(id, func(ctx context.Context, conn *wire.Conn) error {
+		return conn.Call(ctx, wire.MethodSessionsList, nil, &got)
+	}); err != nil {
+		return nil, err
+	}
+	out := make([]workspace.Session, 0, len(got))
+	for _, e := range got {
+		out = append(out, workspace.Session{ID: e.ID, Kind: e.Kind, Title: e.Title, Dir: e.Dir, Started: e.Started})
+	}
+	return out, nil
 }
 
-// EndSession is bound: ends one of the server's sessions (F5.7.T4).
-func (s *Servers) EndSession(id, session string) error { return notYet("EndSession") }
+// EndSession is bound: ends one session of server id, whichever window holds
+// it, and returns once it is gone (sessions.end waits for the command to
+// exit). Its tab is forgotten, and so is that of a session gone already.
+func (s *Servers) EndSession(id, session string) error {
+	err := s.aside(id, func(ctx context.Context, conn *wire.Conn) error {
+		return conn.Call(ctx, wire.MethodSessionsEnd, struct {
+			ID string `json:"id"`
+		}{session}, nil)
+	})
+	if code, _ := codeOf(err); code == "remote.bad_target" || code == "remote.offline" {
+		return err // no such server, or out of reach: the session may still run
+	}
+	if terr := s.projects.removeRemoteTab(id, session); terr != nil {
+		err = errors.Join(err, terr)
+	}
+	return err
+}
 
 // Browse is bound: a server directory's subdirectories (F6.1.T5).
 func (s *Servers) Browse(id, path string) (DirList, error) { return DirList{}, notYet("Browse") }
@@ -636,8 +920,9 @@ func (s *Servers) AddFolder(id, path string) (string, error) { return "", notYet
 func (s *Servers) RemoveFolder(root string) error { return notYet("RemoveFolder") }
 
 // Tabs is bound: the remote tabs to reopen on launch (D21), read by the
-// page once; F5.7.T4 keeps them as remote terminals and chats open, attach
-// and close.
+// page once. The Go side keeps them: a remote terminal is recorded when it
+// opens or is attached, and forgotten when it is closed, ended or exits, not
+// when it is only detached.
 func (s *Servers) Tabs() []RemoteTab { return s.projects.remoteTabs() }
 
 // ServiceShutdown ends every connection and dial (the servers' sessions
@@ -649,16 +934,208 @@ func (s *Servers) ServiceShutdown() error {
 		return nil
 	}
 	s.closed = true
-	links := make([]*link, 0, len(s.links))
-	for _, l := range s.links {
-		l.stopping = true
-		links = append(links, l)
+	conns := make([]*conn, 0, len(s.conns))
+	for _, c := range s.conns {
+		c.stopping = true
+		conns = append(conns, c)
 	}
 	s.mu.Unlock()
 	s.cancel()
-	for _, l := range links {
-		<-l.done
+	var errs []error
+	for _, c := range conns {
+		errs = append(errs, s.hangUp(c))
 	}
 	<-s.notified
+	return errors.Join(errs...)
+}
+
+// dialerTransport reaches a daemon that is installed already through a
+// dialer: the pipe and exec dialers of the tests. The key is ignored, and a
+// server that would need a probe or an install is a protocol error.
+type dialerTransport struct {
+	d      sshx.Dialer
+	target string
+}
+
+func (t dialerTransport) ProbeAttach(ctx context.Context, _ string, _ func(remote.Step)) (io.ReadWriteCloser, error) {
+	return t.d.Dial(ctx, t.target)
+}
+
+func (dialerTransport) ParseProbe([]byte) (remote.Probe, error) {
+	return remote.Probe{}, codedErr("remote.protocol", "this dialer reaches installed daemons only", "part", "probe")
+}
+
+func (dialerTransport) Install(context.Context, remote.Binary) (remote.InstallSession, error) {
+	return nil, codedErr("remote.protocol", "this dialer reaches installed daemons only", "part", "install")
+}
+
+// productionServers is what main.go gives newServers: the system ssh with the
+// app as its askpass helper (D8), and the server binaries next to the app.
+func productionServers() serversOptions {
+	askpass, _ := os.Executable() // "": a prompt goes where ssh sends it
+	var binaries remote.BinarySource = noBinaries{}
+	if b, err := findServerBinaries(version); err == nil {
+		binaries = serverBinarySource{b}
+	}
+	return serversOptions{
+		binaries:  binaries,
+		transport: func(target string) remote.Transport { return &sshTransport{target: target, askpass: askpass} },
+	}
+}
+
+// serverBinarySource gives the remote package the bundle's builds.
+type serverBinarySource struct{ b *ServerBinaries }
+
+func (s serverBinarySource) For(goos, goarch string) (remote.Binary, error) {
+	bin, err := s.b.For(goos, goarch)
+	if err != nil {
+		return remote.Binary{}, err
+	}
+	st, err := os.Stat(bin.Path)
+	if err != nil {
+		return remote.Binary{}, noServerBinary(goos, goarch)
+	}
+	return remote.Binary{
+		Key: bin.Key, Version: s.b.version, SHA256: s.b.sums[serverBinName(goos, goarch)],
+		Gzip: true, Size: st.Size(), Open: bin.Open,
+	}, nil
+}
+
+// sshTransport runs the sessions of a connect through the system ssh
+// (arch 002, C7): sshx's argv, ControlMaster and classifier. Nothing under
+// ~/.ssh is read or written here; ssh does that, and the person answers its
+// prompts through the askpass helper.
+type sshTransport struct {
+	target  string
+	askpass string
+}
+
+func (t *sshTransport) ProbeAttach(ctx context.Context, key string, onStep func(remote.Step)) (io.ReadWriteCloser, error) {
+	cmd, err := sshx.ProbeAttachCommand(key)
+	if err != nil {
+		return nil, err
+	}
+	d := sshx.NewSSHDialer(sshx.SSHOptions{Command: cmd, Askpass: t.askpass, OnStep: func(st sshx.Step) {
+		if onStep != nil {
+			onStep(remote.Step{Step: st.Step, URL: st.URL})
+		}
+	}})
+	return d.Dial(ctx, t.target)
+}
+
+func (t *sshTransport) ParseProbe(out []byte) (remote.Probe, error) {
+	p, err := sshx.ParseProbe(out)
+	if err != nil {
+		return remote.Probe{}, err
+	}
+	goos, goarch, err := p.Platform()
+	if err != nil {
+		return remote.Probe{}, err
+	}
+	return remote.Probe{Platform: remote.Platform{OS: goos, Arch: goarch}, Gzip: p.Gzip}, nil
+}
+
+// maxInstallOutput caps what an install session's stdout and stderr keep.
+const maxInstallOutput = 16 << 10
+
+// Install starts the install session: ssh running sshx's install script, its
+// stdin taking the binary. The session prints nothing until it has the whole
+// upload, so it is not an sshx dial, which waits for a first byte.
+func (t *sshTransport) Install(ctx context.Context, bin remote.Binary) (remote.InstallSession, error) {
+	cmd, err := sshx.InstallCommand(sshx.InstallSpec{Key: bin.Key, Version: bin.Version, SHA256: bin.SHA256, Gzip: bin.Gzip})
+	if err != nil {
+		return nil, err
+	}
+	cacheDir, _ := os.UserCacheDir() // "": ControlPath falls back to /tmp/orch-<uid>
+	args, err := sshx.Argv(t.target, cmd, sshx.ArgvOptions{CacheDir: cacheDir, UID: os.Getuid()})
+	if err != nil {
+		return nil, err
+	}
+	env := append(os.Environ(), "LC_ALL=C") // a later entry wins: ssh's messages are classifiable
+	if t.askpass != "" {
+		env = append(env, sshx.AskpassEnv(t.askpass)...)
+	}
+	host := t.target
+	if tg, err := sshx.ParseTarget(t.target); err == nil {
+		host = tg.Destination
+	}
+	if at := strings.LastIndexByte(host, '@'); at >= 0 {
+		host = host[at+1:]
+	}
+	c := exec.CommandContext(ctx, sshx.SSHPath())
+	c.Args = append([]string{"ssh"}, args...)
+	c.Env = env
+	c.WaitDelay = 2 * time.Second
+	sess := &sshInstall{cmd: c, host: host}
+	if sess.stdin, err = c.StdinPipe(); err != nil {
+		return nil, fmt.Errorf("ssh install: stdin: %w", err)
+	}
+	c.Stdout, c.Stderr = &sess.stdout, &sess.stderr
+	if err := c.Start(); err != nil {
+		return nil, fmt.Errorf("ssh install: %w", err)
+	}
+	return sess, nil
+}
+
+// tailBuffer keeps the last maxInstallOutput bytes written to it.
+type tailBuffer struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.b = append(t.b, p...)
+	if over := len(t.b) - maxInstallOutput; over > 0 {
+		t.b = t.b[over:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) bytes() []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return bytes.Clone(t.b)
+}
+
+// sshInstall is a running install session.
+type sshInstall struct {
+	cmd            *exec.Cmd
+	host           string
+	stdin          io.WriteCloser
+	stdout, stderr tailBuffer
+}
+
+func (s *sshInstall) Upload(src io.Reader, tick func(time.Duration) (<-chan time.Time, func()), report func(int64)) (int64, error) {
+	return sshx.Upload(s.stdin, src, tick, report)
+}
+
+// Finish ends the session's input and waits for ssh: nil when the script
+// printed ORCH-INSTALLED, else the classifier's coded error.
+func (s *sshInstall) Finish() error {
+	_ = s.stdin.Close() // ssh may have exited already
+	_ = s.cmd.Wait()    // its status, below, says how it went
+	status := -1
+	if ps := s.cmd.ProcessState; ps != nil {
+		status = ps.ExitCode()
+	}
+	if err := sshx.ClassifyInstall(status, s.stderr.bytes(), s.host); err != nil {
+		return err
+	}
+	if !bytes.Contains(s.stdout.bytes(), []byte("ORCH-INSTALLED")) {
+		const detail = "the install session ended without saying it installed"
+		return codedErr("remote.install_failed", detail, "detail", detail)
+	}
+	return nil
+}
+
+// Close abandons the session.
+func (s *sshInstall) Close() error {
+	_ = s.stdin.Close()
+	if s.cmd.Process != nil {
+		_ = s.cmd.Process.Kill()
+	}
+	_ = s.cmd.Wait()
 	return nil
 }
