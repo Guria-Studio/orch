@@ -45,12 +45,15 @@ func New(opts Options) workspace.Host { return NewWithStart(opts, pty.StartWithS
 
 // NewWithStart is New with the function that starts a terminal's command.
 func NewWithStart(opts Options, start StartFunc) workspace.Host {
-	return &host{opts: opts, terms: newTerminals(opts, start)}
+	h := &host{opts: opts, terms: newTerminals(opts, start)}
+	h.git = NewGit(GitOptions{Admit: h.Admit, Now: opts.Clock})
+	return h
 }
 
 type host struct {
 	opts  Options
 	terms *terminals
+	git   *GitService
 }
 
 func (h *host) Info(context.Context) (workspace.HostInfo, error) {
@@ -63,7 +66,7 @@ func (h *host) Info(context.Context) (workspace.HostInfo, error) {
 }
 
 func (h *host) Files() workspace.Files         { return NewFiles(h.opts) }
-func (h *host) Git() workspace.Git             { return nil }
+func (h *host) Git() workspace.Git             { return h.git }
 func (h *host) Search() workspace.Search       { return nil }
 func (h *host) Terminals() workspace.Terminals { return h.terms }
 func (h *host) Orch() workspace.Orch           { return nil }
