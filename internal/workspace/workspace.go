@@ -70,6 +70,26 @@ type Agents interface {
 	State(ctx context.Context, id string) (chat.State, error)
 }
 
+// Repos makes a new project folder on a host, for the "Add project" menu: a
+// `git clone` of a URL, or an empty folder with `git init`. Both act outside
+// any admitted folder (the new one is not admitted yet), so they are not part
+// of Files or Git: parent is an absolute directory the person picked (the
+// native dialog on the Mac, fs.browse on a server) and name one path element
+// in it. They return the new folder's host path, which the caller then admits
+// the way adding a folder does (the Mac's Projects.Add, a server's
+// folders.sync). Not part of Host: the local side is local.NewRepos, the
+// remote side (*remote.Client).Repos.
+type Repos interface {
+	// Clone runs `git clone` of url into parent/name and returns that path.
+	// name "" is derived from url. parent/name may be an empty directory;
+	// anything else there is refused. On a server, the server's own git
+	// credentials are used.
+	Clone(ctx context.Context, parent, name, url string) (string, error)
+	// Create makes parent/name (refused when it exists), runs `git init` in
+	// it and returns its path.
+	Create(ctx context.Context, parent, name string) (string, error)
+}
+
 // ChatChunk is one event of a conversation: Seq numbers the session's
 // events from 1, and Gap counts the events skipped before it (past the log).
 type ChatChunk struct {

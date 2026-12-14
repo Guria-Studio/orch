@@ -677,6 +677,7 @@ type Options struct {
 | `host.info` | → `HostInfo` | |
 | `folders.sync` | `{client, folders[]}` → `{admitted[], refused[{path, code}]}` | C4 registry |
 | `fs.browse` | `{path}` → `DirList` | directories only |
+| `repo.clone` / `repo.create` | `{parent, name, url}` / `{parent, name}` → `{path}` | "Add project" menu (`workspace.Repos`, `local/repos.go`): outside the registry; the Mac registers `path` with `folders.sync` next |
 | `files.<Method>`, `git.<Method>` | the bound method's params by name → its result | 1:1 with C1 |
 | `search.paths` | `{root}` → `PathList` | bulk, deflated |
 | `search.start` / `search.cancel` | `{id, root, query, matchCase}` / `{id}` | batches arrive as `search.batch` notifications (`SearchEvent`) |
@@ -725,6 +726,11 @@ func (s *Servers) EndSession(id, session string) error
 func (s *Servers) Browse(id, path string) (workspace.DirList, error)
 func (s *Servers) AddFolder(id, path string) (string, error)    // returns the qualified root
 func (s *Servers) RemoveFolder(root string) error
+// desktop/newproject.go ("Add project" menu; target "" is this Mac, else a server id;
+// ctx is the page's promise, so cancelling it kills git). Both admit the new
+// folder as Projects.Add / Servers.AddFolder do and return its root.
+func (p *Projects) Clone(ctx context.Context, target, parent, name, url string) (string, error)
+func (p *Projects) CreateNew(ctx context.Context, target, parent, name string) (string, error)
 func (s *Servers) Tabs() []RemoteTab // remoteTabs (D21), read by the page on launch; kept by the
                                     // Go side as remote terminals and chats open, attach and close
 type RemoteTab struct { Server, Kind, Session, Title string }

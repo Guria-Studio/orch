@@ -190,6 +190,9 @@ type gitCall struct {
 	// in gitOut.Stdout. MaxOut still counts every byte: OnOut never sees more
 	// than MaxOut in all. The slice is only valid during the call.
 	OnOut func([]byte)
+	// Env is added after gitEnv's variables; a key it repeats wins (exec
+	// keeps the last). Only Repos sets it (repos.go).
+	Env []string
 }
 
 type gitOut struct {
@@ -280,7 +283,7 @@ func runGit(ctx context.Context, c gitCall) (gitOut, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, c.Args...) // #nosec G204 -- fixed binary; every argument is one argv element; checkGitArgs vets the subcommand and flags
 	cmd.Dir = c.Dir
-	cmd.Env = gitEnv(os.Environ())
+	cmd.Env = append(gitEnv(os.Environ()), c.Env...)
 	if c.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}
