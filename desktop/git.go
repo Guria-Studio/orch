@@ -77,107 +77,8 @@ const (
 
 // ---- model ----
 
-// GitChange is one changed path. A file with both staged and unstaged edits is
-// listed once in Staged and once in Changes.
-type GitChange struct {
-	Path     string `json:"path"`
-	OrigPath string `json:"origPath,omitempty"` // renames and copies: where it came from
-	// added | modified | deleted | renamed | copied | typechange | untracked | conflicted
-	Status string `json:"status"`
-	Staged bool   `json:"staged"`
-}
-
-// GitStatus is the working tree's state. A folder that is not a repository has
-// IsRepo false and no Error.
-type GitStatus struct {
-	IsRepo     bool        `json:"isRepo"`
-	Branch     string      `json:"branch"`
-	Detached   bool        `json:"detached"`
-	Head       string      `json:"head"` // short hash of HEAD, "" before the first commit
-	Ahead      int         `json:"ahead"`
-	Behind     int         `json:"behind"`
-	HasCommits bool        `json:"hasCommits"`
-	Staged     []GitChange `json:"staged"`
-	Changes    []GitChange `json:"changes"`
-	Untracked  []GitChange `json:"untracked"`
-	Conflicted []GitChange `json:"conflicted"`
-	Truncated  bool        `json:"truncated"` // the untracked list was cut at 5000
-	GitMissing bool        `json:"gitMissing"`
-	Error      string      `json:"error"`
-	// ErrorCode says Error for the page to translate (coded.go); "" when the
-	// text is git's own or has no code.
-	ErrorCode string `json:"errorCode,omitempty"`
-}
-
 func emptyStatus() GitStatus {
 	return GitStatus{Staged: []GitChange{}, Changes: []GitChange{}, Untracked: []GitChange{}, Conflicted: []GitChange{}}
-}
-
-// GitLine is one line of a hunk. OldNo / NewNo are 0 where the line has none.
-type GitLine struct {
-	Kind  string `json:"kind"` // context | add | del | meta
-	OldNo int    `json:"oldNo"`
-	NewNo int    `json:"newNo"`
-	Text  string `json:"text"`
-}
-
-// GitHunk is one @@ block.
-type GitHunk struct {
-	Header   string    `json:"header"`
-	OldStart int       `json:"oldStart"`
-	OldLines int       `json:"oldLines"`
-	NewStart int       `json:"newStart"`
-	NewLines int       `json:"newLines"`
-	Lines    []GitLine `json:"lines"`
-	raw      string    // the hunk exactly as git printed it, for rebuilding a patch
-}
-
-// GitDiff is one file's diff. DiffHash must be echoed by StageHunk /
-// UnstageHunk: it changes when the file's diff does.
-type GitDiff struct {
-	Path        string    `json:"path"`
-	OrigPath    string    `json:"origPath,omitempty"`
-	Status      string    `json:"status"`
-	Staged      bool      `json:"staged"`
-	Binary      bool      `json:"binary"`
-	TooLarge    bool      `json:"tooLarge"`
-	Truncated   bool      `json:"truncated"`
-	Hunks       []GitHunk `json:"hunks"`
-	PatchHeader string    `json:"patchHeader"` // git's header lines before the first hunk (modes, renames...)
-	DiffHash    string    `json:"diffHash"`
-	Context     int       `json:"context"`
-	Added       int       `json:"added"`
-	Deleted     int       `json:"deleted"`
-}
-
-// GitCommitResult is what Commit reports; failures are values, not errors, so
-// the panel can show the hook's output beside the reason.
-type GitCommitResult struct {
-	OK      bool   `json:"ok"`
-	Hash    string `json:"hash"`
-	Summary string `json:"summary"`
-	Error   string `json:"error"`
-	// ErrorCode and ErrorParams say Error for the page to translate
-	// (coded.go); empty when Error has no code.
-	ErrorCode   string            `json:"errorCode,omitempty"`
-	ErrorParams map[string]string `json:"errorParams,omitempty"`
-	HookOutput  string            `json:"hookOutput"`
-}
-
-// DiscardFacts is what the confirmation dialog shows, and the token that
-// proves it was shown.
-type DiscardFacts struct {
-	Root    string `json:"root"`
-	Path    string `json:"path"`
-	Status  string `json:"status"`
-	Summary string `json:"summary"`
-	// SummaryCode says Summary for the page to translate (coded.go); the
-	// counts it embeds are Added and Deleted.
-	SummaryCode string    `json:"summaryCode"`
-	Added       int       `json:"added"`
-	Deleted     int       `json:"deleted"`
-	Token       string    `json:"token"`
-	ExpiresAt   time.Time `json:"expiresAt"`
 }
 
 type pendingDiscard struct {
@@ -771,7 +672,7 @@ func parseUnifiedDiff(text string, maxLines int) (header string, hunks []GitHunk
 	start, oldNo, newNo := 0, 0, 0
 	finish := func(end int) {
 		if cur != nil {
-			cur.raw = text[start:end]
+			cur.Raw = text[start:end]
 			hunks = append(hunks, *cur)
 			cur = nil
 		}
@@ -1109,7 +1010,7 @@ func (g *Git) hunk(root, rel string, idx int, hash string, ctx int, stage bool) 
 		case idx < 0 || idx >= len(d.Hunks):
 			return codedErr("git.no_hunk", fmt.Sprintf("there is no hunk %d", idx), "index", strconv.Itoa(idx))
 		}
-		patch := d.PatchHeader + d.Hunks[idx].raw
+		patch := d.PatchHeader + d.Hunks[idx].Raw
 		if !strings.HasSuffix(patch, "\n") {
 			patch += "\n"
 		}

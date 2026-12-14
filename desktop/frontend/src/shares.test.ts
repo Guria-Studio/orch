@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { Share, ShareFacts } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { Share, ShareFacts } from "./models";
 import { setLanguage } from "./i18n";
 import { activeShares, isQuickTunnelURL, openableURL, pollDelay, shareErrorText, sharedPort, shareWarnings, SHARE_POLL_FAST, SHARE_POLL_SLOW } from "./shares";
 

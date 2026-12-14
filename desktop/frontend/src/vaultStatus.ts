@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Vault } from "../bindings/github.com/Guria-Studio/orch/desktop";
-import type { VaultStatus } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { VaultStatus } from "./models";
 import { resolveTaskLink, taskLabels, type TaskLink } from "./vaultTask";
 
 // Whether a vault is set up, asked of the Go side without a request to the

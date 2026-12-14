@@ -1,4 +1,4 @@
-import type { DiffSide, TaskDiffEntry, TaskDiffList, TaskDiffSides, TaskSource } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { DiffSide, TaskDiffEntry, TaskDiffList, TaskDiffSides, TaskSource } from "./models";
 
 // What the task diff view needs of a Git.TaskSource or Git.TaskDiff answer,
 // pure: whether there is anything to compare, the status of a file, its label,

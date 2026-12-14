@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { DiscardFacts, GitChange, GitCommitResult, GitLine } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { DiscardFacts, GitChange, GitCommitResult, GitLine } from "./models";
 import { setLanguage, t } from "./i18n";
 import { commitErrorText, discardSummary, gitErrorText, statusName, statusErrorText, type ScmStatus as GitStatus, tidyDiff, tidyStatus, headerNotes, highlightPlan, changeStarts, commitBlock, foldRuns, groupChanges, nextStart, pairRows, splitPath, statusColor, statusLetter, totalChanges, readDiffMode } from "./scm";
 

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { TaskDiffEntry, TaskDiffList, TaskDiffSides } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { TaskDiffEntry, TaskDiffList, TaskDiffSides } from "../models";
 import { onceLoader } from "../chunkLoad";
 import { causeOf, codedText, errorText } from "../coded";
 import { useT } from "../i18n";

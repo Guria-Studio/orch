@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { CLIUsage } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { CLIUsage } from "../models";
 import { setLanguage } from "../i18n";
 import { ago, buildCards, cardNote, mergeQuotas, until, windowLabel, type Quota } from "./Usage";
 

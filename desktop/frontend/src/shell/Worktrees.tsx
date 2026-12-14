@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { TaskWorktree } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { TaskWorktree } from "../models";
 import { errorText } from "../coded";
 import { useT } from "../i18n";
 import { onGone } from "../worktrees";

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { KeyRound, ListTree, LoaderCircle, Network, PanelRightClose, PanelRightOpen, RefreshCw, Search, ServerOff, Settings as SettingsIcon, ShieldX, Timer, X } from "lucide-react";
 import { Vault as VaultService } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { VaultFacets, VaultGraph, VaultHit, VaultNote, VaultStatus } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { VaultFacets, VaultGraph, VaultHit, VaultNote, VaultStatus } from "../models";
 import type { Tab } from "../tabs";
 import { OPEN_VAULT_SETTINGS_EVENT, PULSE_EVENT, problemOf, projectCounts, projectLabel, projectOf, tipoMeta, type VaultProblem } from "../vault";
 import { fmt, t as say, useT } from "../i18n";

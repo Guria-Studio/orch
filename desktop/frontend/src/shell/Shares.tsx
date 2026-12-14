@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { Check, Copy, ExternalLink, LoaderCircle, Radio, X } from "lucide-react";
 import { Clipboard, Events } from "@wailsio/runtime";
 import { Browser, Tunnels } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { Share, ShareCapability, ShareFacts } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { Share, ShareCapability, ShareFacts } from "../models";
 import { activeShares, openableURL, pollDelay, shareErrorText, shareWarnings } from "../shares";
 import { codedText, errorText } from "../coded";
 import { useT, type MessageKey } from "../i18n";

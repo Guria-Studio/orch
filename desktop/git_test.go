@@ -114,15 +114,15 @@ func TestParseUnifiedDiff(t *testing.T) {
 	if h0.OldStart != 1 || h0.OldLines != 3 || h0.NewStart != 1 || h0.NewLines != 3 || h0.Header != "@@ -1,3 +1,3 @@ func x" {
 		t.Errorf("hunk 0 = %+v", h0)
 	}
-	got := []GitLine{{"context", 1, 1, "a"}, {"del", 2, 0, "b"}, {"add", 0, 2, "B"}, {"context", 3, 3, "c"}}
+	got := []GitLine{{Kind: "context", OldNo: 1, NewNo: 1, Text: "a"}, {Kind: "del", OldNo: 2, NewNo: 0, Text: "b"}, {Kind: "add", OldNo: 0, NewNo: 2, Text: "B"}, {Kind: "context", OldNo: 3, NewNo: 3, Text: "c"}}
 	if !slices.Equal(h0.Lines, got) {
 		t.Errorf("lines = %+v", h0.Lines)
 	}
-	if hunks[1].OldStart != 10 || hunks[1].Lines[1] != (GitLine{"add", 0, 11, "k"}) || hunks[1].Lines[2].OldNo != 11 || hunks[1].Lines[2].NewNo != 12 {
+	if hunks[1].OldStart != 10 || hunks[1].Lines[1] != (GitLine{Kind: "add", OldNo: 0, NewNo: 11, Text: "k"}) || hunks[1].Lines[2].OldNo != 11 || hunks[1].Lines[2].NewNo != 12 {
 		t.Errorf("hunk 1 = %+v", hunks[1])
 	}
-	if hunks[0].raw+hunks[1].raw != two[len(h):] {
-		t.Errorf("raw hunks do not add up to the diff body: %q", hunks[0].raw)
+	if hunks[0].Raw+hunks[1].Raw != two[len(h):] {
+		t.Errorf("raw hunks do not add up to the diff body: %q", hunks[0].Raw)
 	}
 
 	t.Run("no newline at end of file, and counts omitted mean 1", func(t *testing.T) {

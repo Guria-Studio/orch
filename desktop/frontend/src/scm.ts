@@ -2,7 +2,7 @@
 // commit button is off, how a diff's lines pair up side by side, which runs of
 // unchanged lines fold. The panel (shell/SourceControl.tsx) and the diff tab
 // (shell/GitDiff.tsx) only draw what these return.
-import type { DiscardFacts, GitChange, GitCommitResult, GitDiff, GitHunk, GitLine, GitStatus } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { DiscardFacts, GitChange, GitCommitResult, GitDiff, GitHunk, GitLine, GitStatus } from "./models";
 import { codedText, errorText, type CodeParams } from "./coded";
 import { hasKey, t } from "./i18n";
 

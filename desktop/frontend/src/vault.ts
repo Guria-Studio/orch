@@ -6,7 +6,7 @@
 // graph-events.ts and the constants and label rules of
 // src/components/graph-view.tsx. Pure, no DOM: the canvas lives in
 // shell/VaultGraph.tsx.
-import type { VaultGraph, VaultLink, VaultNode } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { VaultGraph, VaultLink, VaultNode } from "./models";
 import { causeOf, codedText, type CodeParams } from "./coded";
 import { t, type MessageKey } from "./i18n";
 

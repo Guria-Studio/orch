@@ -25,36 +25,8 @@ type Files struct {
 	projects *Projects
 }
 
-// Entry is one file or folder in a listing.
-type Entry struct {
-	Name string `json:"name"`
-	Path string `json:"path"` // relative to the folder, slash-separated
-	Dir  bool   `json:"dir"`
-}
-
-// FileContent is a file as the window shows it.
-type FileContent struct {
-	Text      string `json:"text"`
-	Binary    bool   `json:"binary"`
-	Truncated bool   `json:"truncated"`
-	Size      int64  `json:"size"`
-	// Version is what the file was when read (a hash of its bytes), for
-	// Write to tell whether it changed on disk since; "" when truncated.
-	Version string `json:"version"`
-}
-
 // maxRead is how much of a file the window is sent.
 const maxRead = 1 << 20
-
-// WriteResult is what a save did.
-type WriteResult struct {
-	// Version is the file's version now: the one written, or on a conflict
-	// the one on disk ("" when the file is gone).
-	Version string `json:"version"`
-	// Conflict: the file changed on disk since it was read, so nothing was
-	// written.
-	Conflict bool `json:"conflict"`
-}
 
 // fileVersion is a file's version for the conflict check: a hash of its bytes.
 // A hash, not mtime+size: an edit that keeps the size within the clock's
@@ -325,20 +297,6 @@ func (f *Files) Image(root, rel string) (string, error) {
 		return "", fmt.Errorf("%s is larger than 20 MB", rel)
 	}
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b), nil
-}
-
-// ImportItem is what became of one dropped file or folder.
-type ImportItem struct {
-	Source  string   `json:"source"`
-	Dest    string   `json:"dest"`              // where it landed, relative to the folder; "" on error
-	Renamed bool     `json:"renamed"`           // the name was taken, so the copy got another
-	Skipped []string `json:"skipped,omitempty"` // symlinks inside a copied folder, left out
-	Error   string   `json:"error,omitempty"`
-}
-
-// ImportResult has one item per source, in order, so a partial failure shows.
-type ImportResult struct {
-	Items []ImportItem `json:"items"`
 }
 
 // Import is bound: copies each of srcPaths (absolute paths of files or

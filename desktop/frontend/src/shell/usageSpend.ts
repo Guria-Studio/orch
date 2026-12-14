@@ -4,7 +4,7 @@
 // A spend CLI is one ring: the week's spend against its weekly budget, colored
 // like a quota ring, with a "$" in it so it never reads as a quota.
 
-import type { CLISpend, SpendBudget, SpendTotals } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { CLISpend, SpendBudget, SpendTotals } from "../models";
 import { codedText } from "../coded";
 import { fmt, getLocale, t } from "../i18n";
 import { arc, ringColor } from "./usageRings";

@@ -1,4 +1,4 @@
-import type { SavedConversation } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { SavedConversation } from "./models";
 import type { Conversation, Item } from "./chat";
 
 // What goes between a conversation in the window and its file on disk

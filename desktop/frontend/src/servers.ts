@@ -3,7 +3,7 @@ import { parseRoot } from "./hosts";
 // The servers the page knows, kept by reducing the Go side's "server" events
 // (docs/arch/002-remote-workspace.md C12). Pure.
 
-import type { ServerInfo } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { ServerInfo } from "./models";
 export type { ServerInfo };
 
 // The Go side types state and step as plain strings; these are the values it

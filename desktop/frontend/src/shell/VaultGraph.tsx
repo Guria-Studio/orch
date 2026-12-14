@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type Ref } from "react";
 import ForceGraph2D, { type ForceGraphMethods, type ForceGraphProps, type LinkObject, type NodeObject } from "react-force-graph-2d";
 import { ChevronDown, Maximize2, Minus, Plus } from "lucide-react";
-import type { VaultGraph as Graph } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { VaultGraph as Graph } from "../models";
 import {
   ACCENT,
   BIG_GRAPH,

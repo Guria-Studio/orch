@@ -2,7 +2,7 @@
 // tooltip, and whether a click goes to Settings instead of the graph tab.
 // Read from Vault.Status (no request to the site): `reachable` is what the
 // last check said, null until something asked.
-import type { VaultStatus } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { VaultStatus } from "./models";
 import { t } from "./i18n";
 import { vaultReason } from "./vault";
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { AlertTriangle, FolderSearch, Link2, RefreshCw, Search, TerminalSquare } from "lucide-react";
 import { Skills } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { InstallResult, Inspection, SkillList, SkillRow } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { InstallResult, Inspection, SkillList, SkillRow } from "../models";
 import { useT } from "../i18n";
 import { countBySource, filterSkills, formatSize, installMessage, SOURCES, stateLabel, type SourceFilter } from "./skillsFilter";
 

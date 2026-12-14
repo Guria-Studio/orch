@@ -1,7 +1,7 @@
 import { useEffect, useReducer } from "react";
 import { Events } from "@wailsio/runtime";
 import "../bindings/events";
-import type { ChatEvent } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { ChatEvent } from "./models";
 import type { AvailableCommand, PermissionOption } from "../bindings/github.com/Guria-Studio/orch/internal/acp/models";
 import type { Capabilities } from "../bindings/github.com/Guria-Studio/orch/internal/chat/models";
 import { emptyQueue, nextToSend, queueReducer, type QueueAction, type QueueState } from "./promptQueue";

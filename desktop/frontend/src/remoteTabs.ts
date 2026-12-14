@@ -1,5 +1,5 @@
 import type { ServersState } from "./servers";
-import type { RemoteTab } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { RemoteTab } from "./models";
 
 // Which remote terminal and chat tabs to reopen on launch (D21), from
 // Servers.Tabs() and the servers the page knows. Pure.

@@ -2,7 +2,7 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useL
 import { Clipboard, Events } from "@wailsio/runtime";
 import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, Search, X } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { Entry, FileContent } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { Entry, FileContent } from "../models";
 import { isImage, isMarkdown, isPDF, langFor } from "../highlight";
 import { draftOf, editable, inTaskWorktree, openingText } from "../editor";
 import { onceLoader } from "../chunkLoad";

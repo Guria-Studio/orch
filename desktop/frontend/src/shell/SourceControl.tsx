@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, FileDiff, FileText, GitBranch, Minus, Plus, RefreshCw, Undo2 } from "lucide-react";
 import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { DiscardFacts, GitChange } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { DiscardFacts, GitChange } from "../models";
 import { type ScmStatus, commitBlock, commitErrorText, discardSummary, gitErrorText, groupChanges, notifyGitChanged, splitPath, statusColor, statusErrorText, statusLetter, statusName, totalChanges, type Group } from "../scm";
 import { fmt, useT } from "../i18n";
 import { branchFor, confirm as confirmRoot, needsConfirm } from "../scmGuard";

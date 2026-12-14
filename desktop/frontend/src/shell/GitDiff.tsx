@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThemedToken } from "shiki";
 import { ChevronDown, ChevronUp, ChevronsDownUp, Copy, FileText, Minus, Plus, RefreshCw } from "lucide-react";
 import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { GitLine } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { GitLine } from "../models";
 import { tokenLines } from "../gitHighlight";
 import { langFor } from "../highlight";
 import {

@@ -48,7 +48,7 @@ import { openedWith, worktreeLabel, type Opened } from "./worktrees";
 import { globalShortcut } from "./shortcuts";
 import { markAllStale } from "./quickOpen";
 import { QuickOpen } from "./shell/QuickOpen";
-import type { RemoteTab, TaskWorktree } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { RemoteTab, TaskWorktree } from "./models";
 
 const icon = "size-3.5";
 

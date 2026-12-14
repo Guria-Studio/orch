@@ -16,21 +16,6 @@ import (
 // so a test can lower it.
 var maxWorktrees = 500
 
-// TaskWorktree is one task's git worktree, as orch lays it out next to its
-// project (internal/worktree): <project>.worktrees/<task id>.
-type TaskWorktree struct {
-	TaskID string `json:"taskId"`
-	Root   string `json:"root"`   // absolute, verified
-	Branch string `json:"branch"` // from its HEAD; "" when detached/unreadable
-	Legacy bool   `json:"legacy"` // <project>/.worktrees/<id>
-}
-
-// WorktreeList is a project's task worktrees.
-type WorktreeList struct {
-	Worktrees []TaskWorktree `json:"worktrees"`
-	Truncated bool           `json:"truncated"` // more than maxWorktrees
-}
-
 // taskID is what a task id may be; the same rule orch applies to the names
 // it gives a worktree and a branch.
 var taskID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)

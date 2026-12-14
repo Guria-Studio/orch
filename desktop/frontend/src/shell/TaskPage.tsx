@@ -12,7 +12,7 @@ import { blockReason } from "../taskOverview";
 import { sourceState } from "../taskDiffView";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
 import { causeOf, codedText, errorText as bindingErrorText } from "../coded";
-import type { TaskWorktree } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { TaskWorktree } from "../models";
 import { taskWorktree } from "../worktrees";
 import { useWorktrees } from "./Worktrees";
 import { openVault } from "../vault";
