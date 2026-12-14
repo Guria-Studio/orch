@@ -7,7 +7,8 @@ import { tabKey } from "../tabs";
 import { hostOf, modelUri } from "../hosts";
 import { clampReveal, onReveal, takeReveal, type Reveal } from "../reveal";
 import { useT } from "../i18n";
-import { errorText as codedErrorText } from "../coded";
+import { codedText, errorText as codedErrorText } from "../coded";
+import { remoteGuard, type ServersState } from "../servers";
 import { isGone, reportGone } from "../worktrees";
 import { monaco, THEME } from "./monacoSetup";
 
@@ -26,11 +27,20 @@ const errorText = (err: unknown, root: string) => {
 // Loaded lazily (Files.tsx), so Monaco is its own chunk.
 // ponytail: the model (and its undo history) is disposed when another tab is
 // shown; keeping models while their tab is open would keep undo across tabs.
-export default function FileEditor({ root, path, file, toolbar, onDisk }: { root: string; path: string; file: FileContent; toolbar?: ReactNode; onDisk: (text: string, version: string) => void }) {
+export default function FileEditor({ root, path, file, toolbar, onDisk, servers }: { root: string; path: string; file: FileContent; toolbar?: ReactNode; onDisk: (text: string, version: string) => void; servers?: ServersState }) {
   const t = useT();
   const key = tabKey({ kind: "file", root, path });
   const host = useRef<HTMLDivElement>(null);
   const model = useRef<monaco.editor.ITextModel | null>(null);
+  const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  // While the server is not connected the text and its draft stay, but typing and saving stop (D23, FR-34).
+  const offline = servers ? remoteGuard("save", root, servers) : null;
+  const locked = !!offline && !offline.ok;
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const offlineRef = useRef(offline);
+  offlineRef.current = offline;
+  useEffect(() => editor.current?.updateOptions({ readOnly: locked }), [locked]);
   const savedAlt = useRef(-1); // the model's alternative version id when it matched the disk
   const [dirty, setDirty] = useState(false);
   const [doc, dispatch] = useReducer(docReducer, undefined, () => ({ version: draftOf(key)?.base ?? file.version, save: { kind: "idle" as const } }));
@@ -58,6 +68,8 @@ export default function FileEditor({ root, path, file, toolbar, onDisk }: { root
   const save = async (expected?: string) => {
     const m = model.current;
     if (!m || docRef.current.save.kind === "saving") return;
+    const refused = offlineRef.current;
+    if (refused && !refused.ok) return dispatch({ type: "failed", message: codedText(refused.code, refused.params, `${refused.params.server} is offline`) });
     if (worktree && !allowed.current) return setGuard(true);
     const alt = m.getAlternativeVersionId();
     const text = m.getValue();
@@ -119,7 +131,9 @@ export default function FileEditor({ root, path, file, toolbar, onDisk }: { root
       renderLineHighlight: "line",
       padding: { top: 8 },
       fixedOverflowWidgets: true,
+      readOnly: lockedRef.current,
     });
+    editor.current = ed;
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void saveRef.current());
     const sub = m.onDidChangeContent(check);
     setDirty(!!draft);
@@ -139,6 +153,7 @@ export default function FileEditor({ root, path, file, toolbar, onDisk }: { root
       // The draft, if any, is already current; a discarded one stays gone.
       sub.dispose();
       ed.dispose();
+      editor.current = null;
       m.dispose();
       model.current = null;
     };
@@ -160,6 +175,9 @@ export default function FileEditor({ root, path, file, toolbar, onDisk }: { root
         {worktree && <span className="flex items-center gap-1 text-yellow-500/90" title={t("files.editor.worktree")}><AlertTriangle className="size-3" />{t("files.editor.worktree_short")}</span>}
         <div className="ml-auto">{toolbar}</div>
       </div>
+      {offline && !offline.ok && (
+        <Banner tone="warn" text={t("remote.offline.notice", { server: offline.params.server, since: offline.params.since || "—" })}>{null}</Banner>
+      )}
       {guard && (
         <Banner tone="warn" text={t("files.editor.worktree")}>
           <BannerButton onClick={() => { setGuard(false); allowed.current = true; void save(); }}>{t("files.editor.save_anyway")}</BannerButton>

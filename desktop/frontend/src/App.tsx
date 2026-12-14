@@ -544,7 +544,7 @@ export default function App() {
     );
   } else if (current.kind === "file") {
     const root = current.root;
-    main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} />;
+    main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} servers={servers} />;
   } else if (current.kind === "task") {
     main = taskProject && task ? (
       <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: taskProject.project_id, task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} />
