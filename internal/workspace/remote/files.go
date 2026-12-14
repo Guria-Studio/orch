@@ -13,11 +13,9 @@ import (
 // and sends $/cancel (NFR-5): the server's handler sees its context cancelled.
 const fileDeadline = 10 * time.Second
 
-// files is the Files of a remote server (C6). List and Read are served end to
-// end (F6.1); Write and Upload reach the daemon's stubs, which answer
-// remote.protocol {detail: "not implemented"} until F6.2 and F6.3; the other
-// methods answer remote.protocol from the embedded unfilled until their phases
-// fill them. unfilled also keeps Err for the "this part is not filled" check.
+// files is the Files of a remote server (C6). Everything but Trash, Trashed,
+// Upload and Capabilities is served end to end (F6.1, F6.2); those answer
+// remote.protocol from the embedded unfilled until F6.3 fills them. unfilled also keeps Err for the "this part is not filled" check.
 type files struct {
 	unfilled
 	c *Client
@@ -107,18 +105,89 @@ func (c *Client) SyncFolders(ctx context.Context, client string, folders []strin
 	return out.Admitted, out.Refused, nil
 }
 
-// Write asks the server to save text (files.Write); the daemon answers
-// remote.protocol until F6.2.
+// call is one file call: the method's params in, its result out.
+func call[R any](ctx context.Context, f files, method string, params any) (R, error) {
+	var out R
+	if err := f.c.fileCall(ctx, method, params, &out); err != nil {
+		var zero R
+		return zero, err
+	}
+	return out, nil
+}
+
+type rootParams struct {
+	Root string `json:"root"`
+}
+
+// Write asks the server to save text (files.Write); a stale expected is the
+// result's Conflict, as on the local side.
 func (f files) Write(ctx context.Context, root, rel, text, expected string) (workspace.WriteResult, error) {
-	var out workspace.WriteResult
-	params := struct {
+	return call[workspace.WriteResult](ctx, f, wire.MethodFilesWrite, struct {
 		Root     string `json:"root"`
 		Rel      string `json:"rel"`
 		Text     string `json:"text"`
 		Expected string `json:"expected"`
-	}{root, rel, text, expected}
-	if err := f.c.fileCall(ctx, wire.MethodFilesWrite, params, &out); err != nil {
-		return workspace.WriteResult{}, err
-	}
-	return out, nil
+	}{root, rel, text, expected})
+}
+
+// Branch is the server folder's branch (files.Branch).
+func (f files) Branch(ctx context.Context, root string) (string, error) {
+	return call[string](ctx, f, wire.MethodFilesBranch, rootParams{root})
+}
+
+// Checkout is what the server folder's checkout is (files.Checkout).
+func (f files) Checkout(ctx context.Context, root string) (workspace.Checkout, error) {
+	return call[workspace.Checkout](ctx, f, wire.MethodFilesCheckout, rootParams{root})
+}
+
+// Worktrees are the task worktrees of an orch project on the server
+// (files.Worktrees).
+func (f files) Worktrees(ctx context.Context, projectRoot string) (workspace.WorktreeList, error) {
+	return call[workspace.WorktreeList](ctx, f, wire.MethodFilesWorktrees, rootParams{projectRoot})
+}
+
+// Find is the server's entries of root whose path matches query (files.Find).
+func (f files) Find(ctx context.Context, root, query string) ([]workspace.Entry, error) {
+	return call[[]workspace.Entry](ctx, f, wire.MethodFilesFind, struct {
+		Root  string `json:"root"`
+		Query string `json:"query"`
+	}{root, query})
+}
+
+// Image is the server's image rel of root as a data URL (files.Image).
+func (f files) Image(ctx context.Context, root, rel string) (string, error) {
+	return call[string](ctx, f, wire.MethodFilesImage, relParams{root, rel})
+}
+
+// Create makes a file or folder on the server (files.Create).
+func (f files) Create(ctx context.Context, root, rel, name string, isDir bool) (string, error) {
+	return call[string](ctx, f, wire.MethodFilesCreate, struct {
+		Root  string `json:"root"`
+		Rel   string `json:"rel"`
+		Name  string `json:"name"`
+		IsDir bool   `json:"isDir"`
+	}{root, rel, name, isDir})
+}
+
+// Rename renames an entry on the server (files.Rename).
+func (f files) Rename(ctx context.Context, root, rel, newName string) (string, error) {
+	return call[string](ctx, f, wire.MethodFilesRename, struct {
+		Root    string `json:"root"`
+		Rel     string `json:"rel"`
+		NewName string `json:"newName"`
+	}{root, rel, newName})
+}
+
+// Duplicate copies an entry beside itself on the server (files.Duplicate).
+func (f files) Duplicate(ctx context.Context, root, rel string) (workspace.CopyResult, error) {
+	return call[workspace.CopyResult](ctx, f, wire.MethodFilesDuplicate, relParams{root, rel})
+}
+
+// Paste copies srcRel into the folder dirRel on the server (files.Paste).
+func (f files) Paste(ctx context.Context, root, srcRel, dirRel string) (workspace.CopyResult, error) {
+	return call[workspace.CopyResult](ctx, f, wire.MethodFilesPaste, struct {
+		Root   string `json:"root"`
+		SrcRel string `json:"srcRel"`
+		DirRel string `json:"dirRel"`
+	}{root, srcRel, dirRel})
 }
