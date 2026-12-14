@@ -33,7 +33,7 @@ func (c *Client) fileCall(ctx context.Context, method string, params, result any
 	if d <= 0 {
 		d = fileDeadline
 	}
-	cctx, cancel := context.WithTimeout(ctx, d)
+	cctx, cancel := c.bound(ctx, d)
 	defer cancel()
 	err := c.conn.Call(cctx, method, params, result)
 	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
