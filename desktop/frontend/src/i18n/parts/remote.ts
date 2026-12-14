@@ -166,6 +166,12 @@ export const en = {
   "remote.run.scope": "Run on {server}",
   "remote.offline.marker": "Last data from {since}",
   "remote.offline.page": "Offline: showing the last data from {server} ({since}). You can read it, but not change anything until it reconnects.",
+  "remote.chat.reattaching": "Reattaching to the chat on {server}…",
+  "remote.chat.permission_replayed": "This request was still waiting for you on {server}. Allow or deny it to let the agent go on.",
+  "remote.chat.composer_offline": "{server} is offline. You can read this chat, but you cannot send until it reconnects.",
+  "remote.chat.resume_offline": "{server} is offline, so this chat cannot be resumed yet. It will be offered again when the server reconnects.",
+  "remote.chat.open_terminal": "Open a terminal on {server}",
+  "remote.agents.heading": "Agents on {server}",
 };
 
 export const es = {
@@ -326,6 +332,12 @@ export const es = {
   "remote.run.scope": "Ejecución en {server}",
   "remote.offline.marker": "Últimos datos de {since}",
   "remote.offline.page": "Sin conexión: se muestran los últimos datos de {server} ({since}). Podés leerlos, pero no cambiar nada hasta que se reconecte.",
+  "remote.chat.reattaching": "Reconectando con el chat en {server}…",
+  "remote.chat.permission_replayed": "Este pedido seguía esperándote en {server}. Permitilo o denegalo para que el agente continúe.",
+  "remote.chat.composer_offline": "{server} está sin conexión. Podés leer este chat, pero no enviar hasta que reconecte.",
+  "remote.chat.resume_offline": "{server} está sin conexión, así que este chat todavía no se puede retomar. Se ofrecerá de nuevo cuando el servidor reconecte.",
+  "remote.chat.open_terminal": "Abrir una terminal en {server}",
+  "remote.agents.heading": "Agentes en {server}",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -486,4 +498,10 @@ export const pt = {
   "remote.run.scope": "Execução em {server}",
   "remote.offline.marker": "Últimos dados de {since}",
   "remote.offline.page": "Offline: mostrando os últimos dados de {server} ({since}). Você pode ler, mas não alterar nada até reconectar.",
+  "remote.chat.reattaching": "Reconectando ao chat em {server}…",
+  "remote.chat.permission_replayed": "Este pedido ainda estava esperando por você em {server}. Permita ou negue para o agente continuar.",
+  "remote.chat.composer_offline": "{server} está offline. Você pode ler este chat, mas não enviar até reconectar.",
+  "remote.chat.resume_offline": "{server} está offline, então este chat ainda não pode ser retomado. Ele será oferecido de novo quando o servidor reconectar.",
+  "remote.chat.open_terminal": "Abrir um terminal em {server}",
+  "remote.agents.heading": "Agentes em {server}",
 } satisfies Shape<typeof en>;
