@@ -39,7 +39,7 @@ func main() {
 	}
 	projects := newProjects(settings)
 	chat := newChatService()
-	terminals := &Terminals{projects: projects, host: newLocalHost()}
+	terminals := &Terminals{projects: projects, host: newLocalHost(projects)}
 	browser := newBrowser(projects)
 	shares := newTunnels(browser)
 	notifier := notifications.New()

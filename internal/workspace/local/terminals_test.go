@@ -5,14 +5,18 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
@@ -166,6 +170,53 @@ func TestOpenInHomeWhenDirIsEmpty(t *testing.T) {
 	}
 	if got := s.text(); !strings.Contains(got, home) && !strings.Contains(got, phys) {
 		t.Errorf("pwd printed %q; want %s", got, home)
+	}
+}
+
+// TestOpenAdmitsItsDir: a non-empty dir starts nothing unless Roots admits
+// it, and an admitted one is where the command runs.
+func TestOpenAdmitsItsDir(t *testing.T) {
+	home := t.TempDir()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, stranger := filepath.Join(base, "added"), filepath.Join(base, "stranger")
+	for _, d := range []string{added, stranger} {
+		if err := os.Mkdir(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var started []string
+	start := func(cmd *exec.Cmd, ws *pty.Winsize) (*os.File, error) {
+		started = append(started, cmd.Dir)
+		return pty.StartWithSize(cmd, ws)
+	}
+	terms := NewWithStart(Options{
+		Home:  home,
+		Env:   []string{"PATH=/usr/bin:/bin", "HOME=" + home, "SHELL=/bin/sh"},
+		Roots: fixedRoots(nil, []string{added}),
+	}, start).Terminals()
+	ctx := context.Background()
+	argv := []string{"/bin/sh", "-c", "pwd; exit 0"}
+	size := workspace.Size{Cols: 80, Rows: 24}
+
+	_, err = terms.Open(ctx, stranger, argv, size)
+	if code, params := workspace.CodeOf(err); code != "files.not_added" || params["root"] != stranger {
+		t.Errorf("Open(%s) = %v (%q %v); want files.not_added {root}", stranger, err, code, params)
+	}
+	if len(started) != 0 {
+		t.Fatalf("a refused Open started %v", started)
+	}
+
+	id, err := terms.Open(ctx, added, argv, size)
+	if err != nil {
+		t.Fatalf("Open(%s) = %v", added, err)
+	}
+	s := attach(t, terms, id)
+	<-s.exit
+	if !slices.Equal(started, []string{added}) || !strings.Contains(s.text(), added) {
+		t.Errorf("started in %v, pwd printed %q; want %s", started, s.text(), added)
 	}
 }
 

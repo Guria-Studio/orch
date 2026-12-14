@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -17,6 +18,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // Files lets the window browse the folders the person added (bound as a
@@ -455,13 +458,11 @@ func copyTree(r *os.Root, src, dest string, mode os.FileMode, skipped *[]string)
 }
 
 // open is root as an os.Root, which refuses any path that leaves it (.., an
-// absolute path, a symlink out), once root is known to be a folder the
-// person added.
+// absolute path, a symlink out), once the local host admits root: a folder
+// the person added, or the verified worktree of one of its tasks
+// (internal/workspace/local/admit.go, over Projects.portfolioRoots).
 func (f *Files) open(root string) (*os.Root, error) {
-	if slices.Contains(f.projects.folders(), root) {
-		return os.OpenRoot(root)
-	}
-	return f.projects.taskWorktree(root)
+	return local.Admit(context.Background(), f.projects.roots, root)
 }
 
 // openAdded is open with the strict rule: only a folder the person added,
@@ -484,6 +485,12 @@ func clean(rel string) string {
 func (p *Projects) folders() []string {
 	projects, others := p.portfolioRoots()
 	return append(projects, others...)
+}
+
+// roots is portfolioRoots as the local host's Options.Roots asks for it.
+func (p *Projects) roots(context.Context) (projects, others []string, err error) {
+	projects, others = p.portfolioRoots()
+	return projects, others, nil
 }
 
 // portfolioRoots is the folders the portfolio matched: the orch projects,
