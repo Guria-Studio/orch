@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	wevents "github.com/wailsapp/wails/v3/pkg/events"
@@ -45,6 +46,7 @@ func main() {
 	notifier := notifications.New()
 	// The system ssh and the server binaries next to the app (servers.go).
 	servers := newServers(projects, nil, productionServers())
+	bridge := newBridge(servers)
 	terminals.servers = servers
 	// A remote root's files, git and search calls go to its server (router.go).
 	rt := newRouter(terminals.host, servers)
@@ -75,7 +77,7 @@ func main() {
 			application.NewService(servers),
 			application.NewService(notifier),
 		},
-		Assets: application.AssetOptions{Handler: withLocalFiles(assets(application.AssetFileServerFS(page), projects, newBridge(servers)), browser.fileHandler())},
+		Assets: application.AssetOptions{Handler: withLocalFiles(assets(application.AssetFileServerFS(page), projects, bridge), browser.fileHandler())},
 		Mac: application.MacOptions{
 			// Closing the window keeps orch in the tray: runs go on.
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
@@ -147,7 +149,9 @@ func main() {
 	menu.Add("Quit orch").OnClick(func(*application.Context) { app.Quit() })
 	tray.SetMenu(menu)
 
-	go watch(projects, notifier, func(label string) { tray.SetLabel(label) }, projects.notificationsOff)
+	ticker := time.NewTicker(watchInterval)
+	defer ticker.Stop()
+	go watch(projects, bridge, servers.List, ticker.C, notifier, func(label string) { tray.SetLabel(label) }, projects.notificationsOff)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
