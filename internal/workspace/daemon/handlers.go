@@ -2,15 +2,16 @@
 // C4): one per OS user on a server, it serves the local Host to clients that
 // attach over a unix socket, and holds the sessions that must outlive them.
 //
-// This is the skeleton of F5.1.T4: the socket (private directory, lock,
-// stale-socket removal), the handler table, the session registry and the
-// terminal methods. F5.3 adds the peer-uid check, the path fallback, the
-// detached start, the idle exit, sessions.list/end, daemon.shutdown and GC;
-// F5.4 the replay ring.
+// F5.1.T4 laid the socket (private directory, lock, stale-socket removal),
+// the handler table, the session registry and the terminal methods; F5.3
+// added the peer-uid check, the path fallback, the detached start, the idle
+// exit (idle.go) and sessions.list/end (sessions.go), and adds
+// daemon.shutdown and GC; F5.4 the replay ring.
 package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,6 +53,11 @@ type Daemon struct {
 	// wrapChannel, when set, wraps each attachment's channel (tests inject
 	// stream failures with it).
 	wrapChannel func(channel) channel
+	// clock and idleAfter drive the idle exit; tests swap the clock for a
+	// fake before serving.
+	clock     Clock
+	idleAfter time.Duration
+	idle      *idleWatch
 
 	mu      sync.Mutex
 	closing bool              // Close ran: no new session opens
@@ -71,15 +77,22 @@ func New(opts Options) (*Daemon, error) {
 		}
 		home = h
 	}
+	started := time.Now()
+	reg := newRegistry(rand.Reader, registrySalt(started, os.Getpid()))
+	idle := &idleWatch{}
+	reg.onCount = idle.setSessions
 	d := &Daemon{
 		opts:         opts,
 		home:         home,
-		sessions:     NewRegistry(),
-		started:      time.Now(),
+		sessions:     reg,
+		started:      started,
 		logf:         opts.Logf,
 		helloTimeout: helloTimeout,
 		after:        time.After,
 		byTerm:       map[string]string{},
+		clock:        realClock{},
+		idleAfter:    idleTimeout,
+		idle:         idle,
 	}
 	if d.logf == nil {
 		d.logf = log.Printf
@@ -158,6 +171,9 @@ func (c *conn) handlers() map[string]wire.Handler {
 		wire.MethodTermDetach: c.termDetach,
 		wire.MethodTermResize: c.termResize,
 		wire.MethodTermClose:  c.termClose,
+
+		wire.MethodSessionsList: c.sessionsList,
+		wire.MethodSessionsEnd:  c.sessionsEnd,
 	}
 }
 
