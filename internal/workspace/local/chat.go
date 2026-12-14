@@ -260,10 +260,15 @@ func (c *Chats) open(ctx context.Context, dir, spec, resume string, sink func(wo
 	reg, _ := acp.EmbeddedRegistry()
 	argv, err := acp.Command(agent, configured, reg, c.lookPath)
 	if err != nil {
+		if _, own := configured[agent]; !own && registryHas(reg, agent) {
+			return workspace.Opened{}, notInstalled(agent) // its npx, uvx or binary is not on this host
+		}
 		return workspace.Opened{}, err
 	}
 	if p, err := c.lookPath(argv[0]); err == nil {
 		argv = append([]string{p}, argv[1:]...)
+	} else if errors.Is(err, exec.ErrNotFound) {
+		return workspace.Opened{}, notInstalled(agent)
 	}
 	key, err := newChatID()
 	if err != nil {
@@ -306,7 +311,7 @@ func (c *Chats) open(ctx context.Context, dir, spec, resume string, sink func(wo
 	if err != nil {
 		stop()
 		cs.end()
-		return workspace.Opened{}, err
+		return workspace.Opened{}, startError(agent, err)
 	}
 	c.mu.Lock()
 	if c.closed {
@@ -497,16 +502,7 @@ func (c *Chats) Shutdown() {
 	}
 }
 
-// List and Ack are the methods F8.4 and F8.3 fill. List admits dir first,
-// like Open and IDs (D20): a folder no one added is files.not_added, never
-// "not implemented", so the answer says nothing about a folder outside.
-
-func (c *Chats) List(ctx context.Context, dir string) ([]workspace.AgentInfo, error) {
-	if err := c.admitDir(ctx, dir); err != nil {
-		return nil, err
-	}
-	return nil, ErrNotImplemented()
-}
+// Ack is the method F8.3 fills; List is in agents.go.
 func (c *Chats) Ack(context.Context, string, int64) error { return ErrNotImplemented() }
 
 // lookPath finds name on the PATH of the agents' environment (the login
