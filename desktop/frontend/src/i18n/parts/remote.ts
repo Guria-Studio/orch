@@ -78,6 +78,10 @@ export const en = {
     "A run is already going on the server (pid {pid}, started {started}). Wait for it to finish or stop it first, then start a new one.",
   "code.run.not_running":
     "There is no run in progress on the server, so there is nothing to stop.",
+  "code.agent.not_logged_in":
+    "{agent} is installed on the server but is not logged in there. Run {command} in a terminal on that server to log in, then try again.",
+  "code.agent.not_installed":
+    "{agent} is not installed on the server. Install it there, then try again.",
   "remote.servers.add_title": "Add a server",
   "remote.servers.add_hint": "orch uses your ssh setup as it is (~/.ssh/config, ssh-agent, known_hosts). Nothing is contacted until you connect.",
   "remote.servers.target_examples": "Examples: devbox, me@100.64.0.7:2222",
@@ -234,6 +238,10 @@ export const es = {
     "Ya hay una ejecución en curso en el servidor (pid {pid}, iniciada {started}). Esperá a que termine o detenela antes de empezar otra.",
   "code.run.not_running":
     "No hay ninguna ejecución en curso en el servidor, así que no hay nada que detener.",
+  "code.agent.not_logged_in":
+    "{agent} está instalado en el servidor pero no tiene la sesión iniciada ahí. Ejecutá {command} en una terminal de ese servidor para iniciarla y probá de nuevo.",
+  "code.agent.not_installed":
+    "{agent} no está instalado en el servidor. Instalalo ahí y probá de nuevo.",
   "remote.servers.add_title": "Añadir un servidor",
   "remote.servers.add_hint": "orch usa tu configuración de ssh tal como está (~/.ssh/config, ssh-agent, known_hosts). No se contacta nada hasta que conectes.",
   "remote.servers.target_examples": "Ejemplos: devbox, me@100.64.0.7:2222",
@@ -390,6 +398,10 @@ export const pt = {
     "Já há uma execução em andamento no servidor (pid {pid}, iniciada {started}). Aguarde terminar ou pare-a antes de iniciar outra.",
   "code.run.not_running":
     "Não há nenhuma execução em andamento no servidor, então não há nada para parar.",
+  "code.agent.not_logged_in":
+    "{agent} está instalado no servidor, mas não está logado lá. Execute {command} num terminal desse servidor para fazer o login e tente de novo.",
+  "code.agent.not_installed":
+    "{agent} não está instalado no servidor. Instale-o lá e tente de novo.",
   "remote.servers.add_title": "Adicionar um servidor",
   "remote.servers.add_hint": "O orch usa sua configuração de ssh como está (~/.ssh/config, ssh-agent, known_hosts). Nada é contatado até você conectar.",
   "remote.servers.target_examples": "Exemplos: devbox, me@100.64.0.7:2222",
