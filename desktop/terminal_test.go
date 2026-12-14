@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"encoding/base64"
 	"os"
 	"os/exec"
@@ -13,6 +14,9 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/stream"
 )
 
 // A terminal is a login shell in one of the added folders: what it prints
@@ -201,5 +205,129 @@ func TestTerminalRefusesWhatFilesRefuses(t *testing.T) {
 				t.Errorf("folder list changed: %v -> %v", before, after)
 			}
 		})
+	}
+}
+
+// batchClock is a manual clock: timers fire only when the test advances it.
+type batchClock struct {
+	mu     sync.Mutex
+	now    time.Duration
+	timers []*batchTimer
+}
+
+type batchTimer struct {
+	at      time.Duration
+	f       func()
+	stopped bool
+}
+
+func (t *batchTimer) Stop() bool { t.stopped = true; return true }
+
+func (c *batchClock) AfterFunc(d time.Duration, f func()) stream.Timer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := &batchTimer{at: c.now + d, f: f}
+	c.timers = append(c.timers, t)
+	return t
+}
+
+func (c *batchClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now += d
+	var due []*batchTimer
+	for _, t := range c.timers {
+		if !t.stopped && t.at <= c.now {
+			t.stopped = true
+			due = append(due, t)
+		}
+	}
+	c.mu.Unlock()
+	for _, t := range due {
+		t.f()
+	}
+}
+
+func batchedTerminals() (*Terminals, *batchClock, *[]TerminalEvent) {
+	clk := &batchClock{}
+	var events []TerminalEvent
+	var mu sync.Mutex
+	terms := &Terminals{clock: clk, emit: func(_ string, data any) {
+		mu.Lock()
+		events = append(events, data.(TerminalEvent))
+		mu.Unlock()
+	}}
+	return terms, clk, &events
+}
+
+// NFR-10: a burst of small reads is a few events with the same bytes in order,
+// and the exit event follows the last data.
+func TestTerminalEventsAreBatched(t *testing.T) {
+	terms, clk, events := batchedTerminals()
+	var want strings.Builder
+	for i := 0; i < 100; i++ {
+		s := fmt.Sprintf("line %d\n", i)
+		want.WriteString(s)
+		terms.chunk("t1", workspace.TermChunk{Data: []byte(s)})
+	}
+	if len(*events) != 0 {
+		t.Fatalf("%d events before the deadline", len(*events))
+	}
+	clk.Advance(stream.TerminalBatchDelay)
+	terms.chunk("t1", workspace.TermChunk{Exit: &workspace.TermExit{Reason: "exited"}})
+
+	var got strings.Builder
+	for _, e := range (*events)[:len(*events)-1] {
+		b, _ := base64.StdEncoding.DecodeString(e.Data)
+		got.Write(b)
+	}
+	if got.String() != want.String() {
+		t.Errorf("bytes = %q; want %q", got.String(), want.String())
+	}
+	if n := len(*events) - 1; n >= 10 {
+		t.Errorf("%d data events for 100 writes", n)
+	}
+	if last := (*events)[len(*events)-1]; !last.Exit {
+		t.Errorf("last event = %+v; want the exit", last)
+	}
+}
+
+// An exit flushes what is pending before it, without waiting for the deadline.
+func TestTerminalExitFlushesPendingData(t *testing.T) {
+	terms, _, events := batchedTerminals()
+	terms.chunk("t1", workspace.TermChunk{Data: []byte("bye")})
+	terms.chunk("t1", workspace.TermChunk{Exit: &workspace.TermExit{}})
+	if len(*events) != 2 || (*events)[0].Data != base64.StdEncoding.EncodeToString([]byte("bye")) || !(*events)[1].Exit {
+		t.Errorf("events = %+v; want the data, then the exit", *events)
+	}
+}
+
+// A remote batch carries the offset of its first byte and a gap before it,
+// and is acknowledged (wire Consumed) after its event is emitted.
+func TestRemoteTerminalBatchAcknowledged(t *testing.T) {
+	terms, clk, events := batchedTerminals()
+	var acks []int64
+	terms.acks = map[string]func(int64){"s:1": func(u int64) {
+		if len(*events) == 0 {
+			t.Error("acknowledged before the event was emitted")
+		}
+		acks = append(acks, u)
+	}}
+	terms.chunkOf("s:1", true, workspace.TermChunk{Offset: 100, Data: []byte("ab")})
+	terms.chunkOf("s:1", true, workspace.TermChunk{Offset: 102, Data: []byte("cd")})
+	clk.Advance(stream.TerminalBatchDelay)
+	terms.chunkOf("s:1", true, workspace.TermChunk{Offset: 500, Gap: 394, Data: []byte("e")})
+	clk.Advance(stream.TerminalBatchDelay)
+
+	if len(*events) != 2 {
+		t.Fatalf("events = %+v; want 2", *events)
+	}
+	if e := (*events)[0]; e.Offset != 100 || e.Gap != 0 || e.Data != base64.StdEncoding.EncodeToString([]byte("abcd")) {
+		t.Errorf("first = %+v", e)
+	}
+	if e := (*events)[1]; e.Offset != 500 || e.Gap != 394 {
+		t.Errorf("second = %+v", e)
+	}
+	if !reflect.DeepEqual(acks, []int64{104, 501}) {
+		t.Errorf("acks = %v; want [104 501]", acks)
 	}
 }
