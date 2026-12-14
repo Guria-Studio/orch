@@ -13,6 +13,9 @@ import { ProjectActivity, TaskActivity } from "./TaskActivity";
 import { TaskChanges } from "./TaskChanges";
 import { TaskOverview } from "./TaskOverview";
 import { useT, type MessageKey } from "../i18n";
+import { hostOf } from "../hosts";
+import type { ServersState } from "../servers";
+import { HostBadge } from "./HostBadge";
 
 type Tab = "files" | "search" | "scm" | "details" | "changes" | "activity" | "config";
 
@@ -46,6 +49,7 @@ export function RightSidebar({
   onOpenDiff,
   onToggle,
   focusSearch = 0,
+  servers,
 }: {
   width: number;
   onResize: (e: React.PointerEvent<HTMLElement>) => void;
@@ -62,6 +66,8 @@ export function RightSidebar({
   onToggle: () => void;
   /** A counter: each bump (⇧⌘F) switches to the Search tab and focuses its query box. */
   focusSearch?: number;
+  /** What the "server" events say; names the folder's host in the Files header. */
+  servers?: ServersState;
 }) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("files");
@@ -107,6 +113,11 @@ export function RightSidebar({
               <div className="truncate px-3 pt-2 text-xs font-semibold text-muted-fg/80" title={root}>
                 {rootName}
               </div>
+              {servers && hostOf(root) !== "local" && (
+                <div className="px-3 pt-1">
+                  <HostBadge root={root} servers={servers} />
+                </div>
+              )}
               <FileTree root={root} selected={openFile} onOpen={onOpenFile} onOpenBrowser={onOpenBrowser} />
             </>
           ) : (

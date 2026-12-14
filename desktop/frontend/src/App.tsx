@@ -416,7 +416,7 @@ export default function App() {
     switch (tab.kind) {
       case "file": {
         const name = tab.path.split("/").pop() ?? tab.path;
-        return { key, title: name, icon: isImage(tab.path) ? <FileImage className={icon} /> : <FileText className={icon} />, dirty: dirty.has(key) };
+        return { key, title: name, icon: isImage(tab.path) ? <FileImage className={icon} /> : <FileText className={icon} />, dirty: dirty.has(key), root: tab.root };
       }
       case "diff": {
         const name = tab.path.split("/").pop() ?? tab.path;
@@ -619,7 +619,7 @@ export default function App() {
                 <PanelLeft className="size-4" strokeWidth={1.75} />
               </IconButton>
             )}
-            <TabBar items={state.tabs.map(item)} active={state.active} onActivate={(key) => setState((s) => ({ ...s, active: key }))} onClose={close} after={<NewTabMenu root={activeRoot} defaultAgent={prefs.defaultAgent ?? ""} onPick={newTab} />} />
+            <TabBar servers={servers} items={state.tabs.map(item)} active={state.active} onActivate={(key) => setState((s) => ({ ...s, active: key }))} onClose={close} after={<NewTabMenu root={activeRoot} defaultAgent={prefs.defaultAgent ?? ""} onPick={newTab} />} />
             {conversation && (
               <IconButton label={t("shell.end_conversation")} onClick={() => void endConversation(conversation.id)}>
                 <X className="size-4" strokeWidth={1.75} />
@@ -662,6 +662,7 @@ export default function App() {
             onOpenBrowser={(path) => void openInBrowser(activeRoot, path)}
             onOpenDiff={(path, staged) => open({ kind: "diff", root: activeRoot, path, staged })}
             focusSearch={focusSearch}
+            servers={servers}
             onToggle={() => setRightOpen(false)}
           />
         )}
