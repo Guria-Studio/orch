@@ -5,8 +5,9 @@
 // F5.1.T4 laid the socket (private directory, lock, stale-socket removal),
 // the handler table, the session registry and the terminal methods; F5.3
 // added the peer-uid check, the path fallback, the detached start, the idle
-// exit (idle.go) and sessions.list/end (sessions.go), and adds
-// daemon.shutdown and GC; F5.4 the replay ring.
+// exit (idle.go), sessions.list/end (sessions.go), the boot id in HELLO
+// (bootid.go), daemon.shutdown and the version-mismatch mode (control.go),
+// and adds GC; F5.4 the replay ring.
 package daemon
 
 import (
@@ -44,7 +45,13 @@ type Daemon struct {
 	host     workspace.Host
 	sessions Registry
 	started  time.Time
+	boot     string // the kernel's boot id, for HELLO ("" when unknown)
 	logf     func(format string, args ...any)
+
+	// shutdownCh is closed once daemon.shutdown ended the sessions: serve
+	// stops accepting and the daemon exits (control.go).
+	shutdownCh   chan struct{}
+	shutdownOnce sync.Once
 
 	// helloTimeout and after are the handshake's bound and the accept
 	// backoff's timer; tests replace them so nothing waits on the clock.
@@ -93,9 +100,15 @@ func New(opts Options) (*Daemon, error) {
 		clock:        realClock{},
 		idleAfter:    idleTimeout,
 		idle:         idle,
+		shutdownCh:   make(chan struct{}),
 	}
 	if d.logf == nil {
 		d.logf = log.Printf
+	}
+	if boot, err := systemBoot.read(); err != nil {
+		d.logf("%v (HELLO carries no boot id)", err)
+	} else {
+		d.boot = boot
 	}
 	d.host = local.New(hostOptions(home, d.termExited))
 	return d, nil
@@ -157,9 +170,10 @@ type conn struct {
 	d *Daemon
 	w *wire.Conn
 
-	mu       sync.Mutex
-	ended    bool                   // stopAll ran: no attachment is added
-	attached map[string]*attachment // by session id
+	mu            sync.Mutex
+	ended         bool                   // stopAll ran: no attachment is added
+	attached      map[string]*attachment // by session id
+	askedShutdown bool                   // this client called daemon.shutdown
 }
 
 // handlers is the method table a connection serves.
@@ -174,6 +188,8 @@ func (c *conn) handlers() map[string]wire.Handler {
 
 		wire.MethodSessionsList: c.sessionsList,
 		wire.MethodSessionsEnd:  c.sessionsEnd,
+
+		wire.MethodDaemonShutdown: c.daemonShutdown,
 	}
 }
 

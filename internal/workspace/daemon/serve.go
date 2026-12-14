@@ -351,7 +351,8 @@ func (a acceptOnly) Close() error { return a.stopAccepting() }
 // before it returns.
 //
 // It also ends, returning nil, once the daemon has been idle for
-// d.idleAfter: no connection and no live session (arch 002, C4 *Lifetime*).
+// d.idleAfter: no connection and no live session (arch 002, C4 *Lifetime*),
+// and once daemon.shutdown has ended the sessions (C4 *Upgrade*).
 func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -364,11 +365,27 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 		cancel()
 	})
 	defer d.idle.stop()
+	// daemon.shutdown stops the accepts here; each connection ends itself
+	// (ServeConn), so the one that asked still gets its answer.
+	go func() {
+		select {
+		case <-d.shutdownCh:
+			d.logf("daemon.shutdown: sessions ended, exiting")
+			_ = ln.Close() // its error is the caller's Close's
+		case <-ctx.Done():
+		}
+	}()
 	var delay time.Duration
 	for {
 		nc, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
+				return nil
+			}
+			if d.shuttingDown() {
+				// Each connection ends itself (ServeConn); ending ctx now
+				// would cut the answer to daemon.shutdown short.
+				wg.Wait()
 				return nil
 			}
 			if errors.Is(err, net.ErrClosed) {
@@ -401,17 +418,22 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 // RPC and DATA frames flow. It returns an error for a handshake that failed
 // and for a connection that ended because the client broke the protocol.
 func (d *Daemon) ServeConn(ctx context.Context, nc net.Conn) error {
-	if err := d.hello(ctx, nc); err != nil {
+	ch, err := d.hello(ctx, nc)
+	if err != nil {
 		_ = nc.Close() // the handshake failed; what closing says adds nothing
 		return err
 	}
-	// F5.3 refuses all but the frozen control set when the builds differ.
 
 	// The reader starts in NewConn; the gate holds it until the method table
 	// is in place, so the client's first request never finds it empty.
 	g := &gate{Conn: nc, open: make(chan struct{})}
 	c := &conn{d: d, w: wire.NewConn(g, wire.Daemon), attached: map[string]*attachment{}}
-	for method, h := range c.handlers() {
+	table := c.handlers()
+	if ch.Build != d.opts.Build {
+		// Another build: only the frozen control set (control.go).
+		table = c.mismatched(table, ch.Build)
+	}
+	for method, h := range table {
 		c.w.Handle(method, h)
 	}
 	close(g.open)
@@ -420,6 +442,15 @@ func (d *Daemon) ServeConn(ctx context.Context, nc net.Conn) error {
 	case <-c.w.Done():
 	case <-ctx.Done():
 		_ = c.w.Close() // shutting down: the transport's close error has no reader
+	case <-d.shutdownCh:
+		if c.asked() { // let its answer leave: the client hangs up on it
+			select {
+			case <-c.w.Done():
+			case <-ctx.Done():
+			case <-d.after(shutdownGrace):
+			}
+		}
+		_ = c.w.Close() // the daemon is exiting: the close error has no reader
 	}
 	c.stopAll()
 	if err := c.w.Err(); err != nil && !wire.IsOffline(err) {
@@ -429,28 +460,32 @@ func (d *Daemon) ServeConn(ctx context.Context, nc net.Conn) error {
 }
 
 // hello exchanges HELLO on nc within d.helloTimeout. ctx ending closes nc,
-// so a client that connects and says nothing never holds up a shutdown.
-func (d *Daemon) hello(ctx context.Context, nc net.Conn) error {
+// so a client that connects and says nothing never holds up a shutdown. It
+// returns the client's HELLO.
+func (d *Daemon) hello(ctx context.Context, nc net.Conn) (wire.ClientHello, error) {
+	var ch wire.ClientHello
 	if err := nc.SetDeadline(time.Now().Add(d.helloTimeout)); err != nil {
-		return fmt.Errorf("daemon: HELLO deadline: %w", err)
+		return ch, fmt.Errorf("daemon: HELLO deadline: %w", err)
 	}
 	stop := context.AfterFunc(ctx, func() { _ = nc.Close() })
 	err := wire.WriteHello(nc, d.serverHello())
 	if err != nil {
 		err = fmt.Errorf("daemon: HELLO: %w", err)
-	} else if _, rerr := wire.ReadClientHello(nc); rerr != nil {
+	} else if got, rerr := wire.ReadClientHello(nc); rerr != nil {
 		err = fmt.Errorf("daemon: client HELLO: %w", rerr)
+	} else {
+		ch = got
 	}
 	if !stop() { // ctx ended: nc is closed, whatever the exchange said
-		return fmt.Errorf("daemon: HELLO: %w", ctx.Err())
+		return ch, fmt.Errorf("daemon: HELLO: %w", ctx.Err())
 	}
 	if err != nil {
-		return err
+		return ch, err
 	}
 	if err := nc.SetDeadline(time.Time{}); err != nil {
-		return fmt.Errorf("daemon: HELLO deadline: %w", err)
+		return ch, fmt.Errorf("daemon: HELLO deadline: %w", err)
 	}
-	return nil
+	return ch, nil
 }
 
 func (d *Daemon) serverHello() wire.ServerHello {
@@ -460,6 +495,7 @@ func (d *Daemon) serverHello() wire.ServerHello {
 		Build:   d.opts.Build,
 		PID:     os.Getpid(),
 		Started: d.started.UTC().Format(time.RFC3339),
+		Boot:    d.boot,
 		OS:      runtime.GOOS,
 		Arch:    runtime.GOARCH,
 		Home:    d.home,
