@@ -74,7 +74,7 @@ func main() {
 			application.NewService(servers),
 			application.NewService(notifier),
 		},
-		Assets: application.AssetOptions{Handler: withLocalFiles(assets(application.AssetFileServerFS(page), projects), browser.fileHandler())},
+		Assets: application.AssetOptions{Handler: withLocalFiles(assets(application.AssetFileServerFS(page), projects, newBridge(servers)), browser.fileHandler())},
 		Mac: application.MacOptions{
 			// Closing the window keeps orch in the tray: runs go on.
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
@@ -155,8 +155,10 @@ func main() {
 // assets serves the projects' portfolio API (/api/…, and /p/<id>/… per
 // project) from this process, and the window's page everywhere else; in
 // `wails3 dev` that page is Vite's, through Wails' asset handler. There is no
-// listener: nothing is reachable from outside the window.
-func assets(page, projects http.Handler) http.Handler {
+// listener: nothing is reachable from outside the window. remote, when not
+// nil, serves the servers' dashboards at /r/<sid>/… (the HTTP bridge,
+// bridge.go), over each server's SSH connection: no port either.
+func assets(page, projects, remote http.Handler) http.Handler {
 	// Wails gives these requests RemoteAddr 192.0.2.1:1234; they come from
 	// this process's own webview, so the dashboard's loopback-only writes
 	// (notes, accept, stop, answer) must see them as local.
@@ -167,6 +169,9 @@ func assets(page, projects http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", local)
 	mux.Handle("/p/", local)
+	if remote != nil {
+		mux.Handle("/r/", remote)
+	}
 	mux.Handle("/", page)
 	return mux
 }
