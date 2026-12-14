@@ -45,7 +45,8 @@ type Daemon struct {
 	host     workspace.Host
 	sessions Registry
 	started  time.Time
-	boot     string // the kernel's boot id, for HELLO ("" when unknown)
+	boot     string       // the kernel's boot id, for HELLO ("" when unknown)
+	linger   lingerSource // what logind says, for host.info's notices (linger.go)
 	logf     func(format string, args ...any)
 
 	// shutdownCh is closed once daemon.shutdown ended the sessions: serve
@@ -101,6 +102,7 @@ func New(opts Options) (*Daemon, error) {
 		idleAfter:    idleTimeout,
 		idle:         idle,
 		shutdownCh:   make(chan struct{}),
+		linger:       systemLinger,
 	}
 	if d.logf == nil {
 		d.logf = log.Printf
@@ -199,6 +201,7 @@ func (c *conn) hostInfo(ctx context.Context, _ json.RawMessage) (any, error) {
 		return nil, err
 	}
 	info.Version = c.d.opts.Version
+	c.d.addLingerNotice(ctx, &info)
 	return info, nil
 }
 
