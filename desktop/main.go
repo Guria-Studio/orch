@@ -48,6 +48,7 @@ func main() {
 	terminals.servers = servers
 	// A remote root's files, git and search calls go to its server (router.go).
 	rt := newRouter(terminals.host, servers)
+	projects.router = rt
 	files := &Files{projects: projects, router: rt}
 	git := newGit(projects)
 	git.router = rt
@@ -83,6 +84,7 @@ func main() {
 	chat.emit = func(name string, data any) { app.Event.Emit(name, data) }
 	terminals.emit = chat.emit
 	search.emit = chat.emit
+	projects.emit = chat.emit
 	servers.setEmit(chat.emit)
 	files.emit = chat.emit
 	browser.open = app.Browser.OpenURL

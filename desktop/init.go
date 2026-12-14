@@ -20,6 +20,18 @@ var orchCommand = "orch"
 // window lists them before asking), then serves it as a project. It returns
 // what orch printed.
 func (p *Projects) InitOrch(root string) (string, error) {
+	// A remote root is initialized by its server's orch (C10; F7.3 fills it).
+	host, path, remote, err := p.router.folder(root)
+	if err != nil {
+		return "", err
+	}
+	if remote {
+		o := host.Orch()
+		if o == nil {
+			return "", badTarget(root)
+		}
+		return o.Init(callCtx(), path)
+	}
 	p.change.Lock()
 	defer p.change.Unlock()
 	projects, others := p.portfolioRoots()

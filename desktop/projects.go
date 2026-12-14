@@ -102,6 +102,12 @@ type Projects struct {
 	handler  http.Handler
 	closeAll func()
 	err      error
+
+	// router sends the run methods of a root to its host and emit sends the
+	// "run-output" events; main wires both after the services exist.
+	router   *router
+	emit     func(name string, data any)
+	attaches runAttaches
 }
 
 func newProjects(s Settings) *Projects {

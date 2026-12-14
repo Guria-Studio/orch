@@ -15,11 +15,24 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as workspace$0 from "../internal/workspace/models.js";
+
 /**
  * About is bound.
  */
 export function About(): $CancellablePromise<$models.About> {
     return $Call.ByID(895716643);
+}
+
+/**
+ * AttachRunOutput is bound: it follows root's run log from offset from, which
+ * the page keeps from the last event it got (0 the first time), and emits
+ * "run-output" events until the next attach for root replaces it (FR-37).
+ */
+export function AttachRunOutput(root: string, from: number): $CancellablePromise<void> {
+    return $Call.ByID(2189842873, root, from);
 }
 
 /**
@@ -100,10 +113,26 @@ export function SetSpendBudget(cli: string, weekly: number): $CancellablePromise
 }
 
 /**
+ * StartRun is bound: it starts `orch run` for the project at root on its host
+ * and answers the run's state (FR-36).
+ */
+export function StartRun(root: string): $CancellablePromise<workspace$0.RunState> {
+    return $Call.ByID(4222857651, root);
+}
+
+/**
  * Status is bound: the setup shows it.
  */
 export function Status(): $CancellablePromise<$models.Status> {
     return $Call.ByID(2389401812);
+}
+
+/**
+ * StopRun is bound: it asks the run of root to drain, or with now to stop at
+ * once, and answers its state (FR-38).
+ */
+export function StopRun(root: string, now: boolean): $CancellablePromise<workspace$0.RunState> {
+    return $Call.ByID(728298995, root, now);
 }
 
 /**

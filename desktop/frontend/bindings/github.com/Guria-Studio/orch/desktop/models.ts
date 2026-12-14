@@ -697,6 +697,19 @@ export interface RemoteTab {
 }
 
 /**
+ * RunOutputEvent is the "run-output" event of AttachRunOutput: a piece of the
+ * run's log for Root, Data base64, starting at Offset in the log. Gap is how
+ * many bytes before Offset the host could not deliver (the log's tail is
+ * served from at most 1 MiB back), so the page knows the view is incomplete.
+ */
+export interface RunOutputEvent {
+    "root": string;
+    "data"?: string;
+    "offset": number;
+    "gap"?: number;
+}
+
+/**
  * SavedConversation is a conversation as it is kept between launches: one
  * JSON file each, <id>.json in conversations/ beside desktop.json.
  */
