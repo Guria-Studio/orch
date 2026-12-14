@@ -410,6 +410,14 @@ export interface Prefs {
 export type PromptBlock = workspace$0.PromptBlock;
 
 /**
+ * RemoteFolder is a folder of a server that this Mac added.
+ */
+export interface RemoteFolder {
+    "server": string;
+    "path": string;
+}
+
+/**
  * RemoteTab is a remote terminal or chat to reopen on launch (D21).
  */
 export interface RemoteTab {

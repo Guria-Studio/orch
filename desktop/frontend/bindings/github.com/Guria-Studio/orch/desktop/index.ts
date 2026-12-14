@@ -52,6 +52,7 @@ export type {
     PathList,
     Prefs,
     PromptBlock,
+    RemoteFolder,
     RemoteTab,
     RunOutputEvent,
     SavedConversation,
