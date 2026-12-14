@@ -49,6 +49,15 @@ type agentsOpenParams struct {
 	Resume string `json:"resume,omitempty"`
 }
 
+type agentsDirParams struct {
+	Dir string `json:"dir"`
+}
+
+type chatSendBlocksParams struct {
+	ID     string                  `json:"id"`
+	Blocks []workspace.PromptBlock `json:"blocks"`
+}
+
 type chatIDParams struct {
 	ID string `json:"id"`
 }
@@ -80,12 +89,15 @@ type chatAnswerParams struct {
 
 func (c *conn) chatHandlers() map[string]wire.Handler {
 	return map[string]wire.Handler{
-		wire.MethodAgentsOpen: c.agentsOpen,
-		wire.MethodChatSend:   c.chatSend,
-		wire.MethodChatClose:  c.chatClose,
-		wire.MethodChatAttach: c.chatAttach,
-		wire.MethodChatAck:    c.chatAck,
-		wire.MethodChatAnswer: c.chatAnswer,
+		wire.MethodAgentsIDs:      c.agentsIDs,
+		wire.MethodAgentsList:     c.agentsList,
+		wire.MethodAgentsOpen:     c.agentsOpen,
+		wire.MethodChatSend:       c.chatSend,
+		wire.MethodChatSendBlocks: c.chatSendBlocks,
+		wire.MethodChatClose:      c.chatClose,
+		wire.MethodChatAttach:     c.chatAttach,
+		wire.MethodChatAck:        c.chatAck,
+		wire.MethodChatAnswer:     c.chatAnswer,
 	}
 }
 
@@ -192,6 +204,47 @@ func (c *conn) chatSend(ctx context.Context, params json.RawMessage) (any, error
 		return nil, err
 	}
 	if err := c.agents().Send(ctx, lid, p.Text); err != nil {
+		if errors.Is(err, local.ErrNoChat) {
+			return nil, errNoChat(p.ID)
+		}
+		return nil, err
+	}
+	return nil, nil
+}
+
+// agentsIDs is agents.ids {dir} → the agent ids dir can start, its
+// config.yaml's first. The local host admits dir before reading anything
+// (D20): files.not_added for a folder no client synced.
+func (c *conn) agentsIDs(ctx context.Context, params json.RawMessage) (any, error) {
+	var p agentsDirParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	return c.agents().IDs(ctx, p.Dir)
+}
+
+// agentsList is agents.list {dir} → AgentInfo[], admitted like agents.ids.
+func (c *conn) agentsList(ctx context.Context, params json.RawMessage) (any, error) {
+	var p agentsDirParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	return c.agents().List(ctx, p.Dir)
+}
+
+// chatSendBlocks is chat.sendBlocks {id, blocks}: chat.send with mentions
+// and images. Mentions resolve here, inside the conversation's folder; one
+// leaving it is refused and nothing reaches the agent.
+func (c *conn) chatSendBlocks(ctx context.Context, params json.RawMessage) (any, error) {
+	var p chatSendBlocksParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	lid, err := c.d.chatOf(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.agents().SendBlocks(ctx, lid, p.Blocks); err != nil {
 		if errors.Is(err, local.ErrNoChat) {
 			return nil, errNoChat(p.ID)
 		}

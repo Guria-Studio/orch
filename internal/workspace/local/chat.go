@@ -497,9 +497,14 @@ func (c *Chats) Shutdown() {
 	}
 }
 
-// List and Ack are the methods F8.4 and F8.3 fill.
+// List and Ack are the methods F8.4 and F8.3 fill. List admits dir first,
+// like Open and IDs (D20): a folder no one added is files.not_added, never
+// "not implemented", so the answer says nothing about a folder outside.
 
-func (c *Chats) List(context.Context, string) ([]workspace.AgentInfo, error) {
+func (c *Chats) List(ctx context.Context, dir string) ([]workspace.AgentInfo, error) {
+	if err := c.admitDir(ctx, dir); err != nil {
+		return nil, err
+	}
 	return nil, ErrNotImplemented()
 }
 func (c *Chats) Ack(context.Context, string, int64) error { return ErrNotImplemented() }
