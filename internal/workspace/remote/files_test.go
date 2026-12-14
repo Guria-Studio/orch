@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"path/filepath"
 	"testing"
 	"time"
@@ -116,11 +117,13 @@ func TestFilesWriteReachesLocalSide(t *testing.T) {
 	}
 }
 
-func TestSearchStubAnswersProtocol(t *testing.T) {
+// Search is the local side's since F6.5.T2: Paths lists the server's files.
+func TestSearchPathsListsTheServersFiles(t *testing.T) {
 	c, _, _ := pipeClient(t)
 	dir := syncedFolder(t, c)
-	if _, err := c.Search().Paths(ctxT(t), dir); !isCode(err, "remote.protocol") {
-		t.Errorf("Search.Paths = %v, want remote.protocol", err)
+	list, err := c.Search().Paths(ctxT(t), dir)
+	if err != nil || !slices.Contains(list.Paths, "a.txt") {
+		t.Errorf("Search.Paths = %+v, %v; want a.txt among the files", list, err)
 	}
 }
 

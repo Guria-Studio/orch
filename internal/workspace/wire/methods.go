@@ -35,7 +35,7 @@ const (
 	MethodFilesPaste     = "files.Paste"     // {root, srcRel, dirRel} → CopyResult
 
 	MethodGitStatus    = "git.Status"    // {root} → GitStatus
-	MethodSearchPaths  = "search.paths"  // {root} → PathList; stub
+	MethodSearchPaths  = "search.paths"  // {root} → PathList; one bulk, deflated message
 	MethodUploadBegin  = "upload.begin"  // {root, rel, size} → {channel, upload}; DATA up on channel
 	MethodUploadCommit = "upload.commit" // {upload, sha256} → {path, renamed}
 	MethodUploadCancel = "upload.cancel" // {upload}
@@ -57,7 +57,15 @@ const (
 	MethodGitTaskDiff       = "git.TaskDiff"       // {root, taskId} → TaskDiffList
 	MethodGitTaskDiffFile   = "git.TaskDiffFile"   // {root, taskId, entry, mergeBase, head} → TaskDiffSides
 
-	MethodSessionsList = "sessions.list" // → Session[]; frozen v1
+	// F6.5: project search. search.start answers at once and the daemon then
+	// notifies search.batch {id, seq, event} (event is a workspace.SearchEvent,
+	// the last one with done set; seq counts from 0 so the client delivers in
+	// order whatever queue each notification took); search.cancel stops it.
+	MethodSearchStart  = "search.start"  // {id, root, query, matchCase}
+	MethodSearchCancel = "search.cancel" // {id}
+	MethodSearchBatch  = "search.batch"  // notification {id, seq, event}
+
+	MethodSessionsList ="sessions.list" // → Session[]; frozen v1
 	MethodSessionsEnd  = "sessions.end"  // {id}
 
 	MethodDaemonShutdown = "daemon.shutdown" // {endSessions: true}; frozen v1
