@@ -1,11 +1,14 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { Browser, Events } from "@wailsio/runtime";
+import type { Session } from "../../bindings/github.com/Guria-Studio/orch/internal/workspace/models";
 import { Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { codedText, errorText } from "../coded";
 import { getLocale, t as tr, useT } from "../i18n";
 import { openHome } from "../remoteTerminals";
 import { initialServers, serversReducer, type ServerInfo, type ServersState } from "../servers";
+import { RemoteSessions } from "./RemoteSessions";
 import { ServerDialog } from "./ServerDialog";
+import { UpgradeConfirm } from "./UpgradeConfirm";
 
 // The Servers section of the sidebar (C12): saved servers with their state,
 // step, install progress and last contact; add (ServerDialog), rename, remove
@@ -21,7 +24,7 @@ export type OpenCounts = { terminals: number; folders: number };
 
 const nameOf = (s: Pick<ServerInfo, "name" | "target">) => s.name || s.target;
 
-export function Servers({ onTerminal, openCounts }: { onTerminal: (server: ServerInfo, id: string) => void; openCounts?: (server: ServerInfo) => OpenCounts }) {
+export function Servers({ onTerminal, openCounts, onAttach, hasTab }: { onTerminal: (server: ServerInfo, id: string) => void; openCounts?: (server: ServerInfo) => OpenCounts; onAttach?: (server: ServerInfo, session: Session) => void; hasTab?: (server: ServerInfo, session: Session) => boolean }) {
   const t = useT();
   const [state, dispatch] = useReducer(reduce, initialServers);
   const [adding, setAdding] = useState(false);
@@ -66,6 +69,8 @@ export function Servers({ onTerminal, openCounts }: { onTerminal: (server: Serve
             run={run}
             onRemove={() => setRemoving(s)}
             onTerminal={() => openTerminal(s)}
+            onAttach={(session) => onAttach?.(s, session)}
+            hasTab={(session) => hasTab?.(s, session) ?? false}
           />
         ))}
       </ul>
@@ -80,8 +85,9 @@ export function Servers({ onTerminal, openCounts }: { onTerminal: (server: Serve
   );
 }
 
-function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, onTerminal }: { s: ServerInfo; renaming: boolean; onRenameStart: () => void; onRenameDone: () => void; run: (p: Promise<unknown>) => Promise<void>; onRemove: () => void; onTerminal: () => void }) {
+function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, onTerminal, onAttach, hasTab }: { s: ServerInfo; renaming: boolean; onRenameStart: () => void; onRenameDone: () => void; run: (p: Promise<unknown>) => Promise<void>; onRemove: () => void; onTerminal: () => void; onAttach: (session: Session) => void; hasTab: (session: Session) => boolean }) {
   const t = useT();
+  const [listing, setListing] = useState(false);
   const btn = "rounded px-1 hover:bg-white/8";
   return (
     <li className="flex flex-wrap items-center gap-1 py-0.5 text-[13px]">
@@ -121,6 +127,11 @@ function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, on
             {t("remote.servers.open_terminal")}
           </button>
         )}
+        {s.state === "connected" && (
+          <button type="button" aria-expanded={listing} className={btn} onClick={() => setListing((v) => !v)}>
+            {t("remote.servers.sessions", { name: nameOf(s) })}
+          </button>
+        )}
         <button type="button" className={btn} onClick={onRenameStart}>
           {t("remote.servers.rename")}
         </button>
@@ -129,6 +140,15 @@ function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, on
         </button>
       </span>
       <Progress s={s} />
+      {s.upgrade && <UpgradeConfirm server={s} />}
+      {s.notices && s.notices.length > 0 && (
+        <ul aria-label={t("remote.notices.title", { name: nameOf(s) })} className="w-full text-xs text-amber-300">
+          {s.notices.map((n) => (
+            <li key={n.code}>{codedText(n.code, n.params, n.code)}</li>
+          ))}
+        </ul>
+      )}
+      {listing && s.state === "connected" && <RemoteSessions serverId={s.id} name={nameOf(s)} hasTab={hasTab} onAttach={onAttach} />}
       {s.errorCode && <p className="w-full text-xs text-red-400">{codedText(s.errorCode, s.params, s.error ?? "")}</p>}
     </li>
   );
