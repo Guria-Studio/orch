@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupByHost, hostLabel, hostOf, modelUri, parseRoot, qualify, remoteRoots } from "./hosts";
+import { groupByHost, hostLabel, hostOf, modelUri, parseRoot, qualify, remoteRoots, scopeLabel } from "./hosts";
 import type { ServerInfo } from "./servers";
 
 const srv = (id: string, name: string): ServerInfo => ({ id, name, target: "u@h", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" });
@@ -67,5 +67,17 @@ describe("modelUri", () => {
     const b = modelUri("remote://bbbb2222/srv/app", "src/a.ts");
     expect(a).toBe("orch-remote://aaaa1111/srv/app/src/a.ts");
     expect(a).not.toBe(b);
+  });
+});
+
+describe("scopeLabel", () => {
+  it("names a remote scope by its server and path", () => {
+    expect(scopeLabel("remote://ab12cd34/srv/app", [srv("ab12cd34", "devbox")])).toBe("devbox: /srv/app");
+  });
+  it("falls back to the id for an unknown server", () => {
+    expect(scopeLabel("remote://zz/srv/app", [])).toBe("zz: /srv/app");
+  });
+  it("reads a local root as its folder name, as before", () => {
+    expect(scopeLabel("/Users/me/app", [srv("ab12cd34", "devbox")])).toBe("app");
   });
 });

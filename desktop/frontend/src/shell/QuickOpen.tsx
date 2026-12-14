@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { errorText } from "../coded";
+import { hostOf, scopeLabel } from "../hosts";
 import { useT } from "../i18n";
+import type { ServerInfo } from "../servers";
 import { buildIndex, cachedIndex, markAllStale, rankPaths, storeIndex, type PathIndex } from "../quickOpen";
 import type { Tab } from "../tabs";
 
@@ -13,10 +15,13 @@ const baseName = (root: string) => root.split("/").filter(Boolean).pop() ?? root
 export function QuickOpen({
   root,
   label,
+  servers = [],
   onOpen,
   onClose,
 }: {
   root: string;
+  /** Known servers, to name a remote scope `devbox: /srv/app`. */
+  servers?: readonly ServerInfo[];
   /** The scope's name for people (worktree label); the folder's name when absent. */
   label?: string;
   onOpen: (t: Tab) => void;
@@ -93,7 +98,7 @@ export function QuickOpen({
     setSelected((current + by + hits.length) % hits.length);
   };
 
-  const scope = root ? label || baseName(root) : "";
+  const scope = !root ? "" : hostOf(root) !== "local" ? scopeLabel(root, servers) : label || baseName(root);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-center bg-black/30 pt-[12vh]" onMouseDown={onClose}>
