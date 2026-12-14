@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -38,17 +38,37 @@ var ErrRunning = errors.New("daemon: another daemon is running")
 // directory and the bind (tests swap the directory there).
 var testHookBeforeBind func()
 
-// Serve runs a daemon for opts on the unix socket opts.Socket until ctx ends,
-// then ends its sessions. There is no TCP listener (NFR-2).
+// Serve runs a daemon for opts on the unix socket opts.Socket (SocketPath of
+// the home when it is "") until ctx ends, then ends its sessions. There is no
+// TCP listener (NFR-2). When another daemon already holds the socket's lock,
+// Serve logs it and returns nil without listening: one daemon per OS user,
+// and a second `orch workspace serve` exits 0 (arch 002, C4). It logs
+// "serving on <socket>" once the socket accepts.
 func Serve(ctx context.Context, opts Options) error {
-	d, err := New(opts)
-	if err != nil {
-		return err
+	logf := opts.Logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	if opts.Socket == "" {
+		home, err := resolveHome(opts.Home)
+		if err != nil {
+			return err
+		}
+		opts.Home, opts.Socket = home, SocketPath(home)
 	}
 	ln, err := Listen(opts.Socket)
+	if errors.Is(err, ErrRunning) {
+		logf("not serving: %v", err)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
+	d, err := New(opts)
+	if err != nil {
+		return errors.Join(err, ln.Close())
+	}
+	logf("serving on %s", opts.Socket)
 	return d.ServeListener(ctx, ln)
 }
 
@@ -98,25 +118,13 @@ func Listen(path string) (*Listener, error) {
 	return l, nil
 }
 
-// lockName is the lock file's name beside socket name: ws.sock → ws.lock.
-func lockName(name string) string { return strings.TrimSuffix(name, ".sock") + ".lock" }
-
 func (l *Listener) listen() error {
 	lockPath := filepath.Join(filepath.Dir(l.path), lockName(l.name))
-	lock, err := l.root.OpenFile(lockName(l.name), os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := takeLock(l.root, lockName(l.name), lockPath)
 	if err != nil {
-		return fmt.Errorf("daemon: lock %s: %w", lockPath, err)
+		return err
 	}
 	l.lock = lock
-	// Go opens files and sockets close-on-exec, so the shells the daemon
-	// starts never hold the lock: it dies with the daemon, crash included.
-	// #nosec G115 -- a file descriptor fits an int
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return fmt.Errorf("%w: %s is held", ErrRunning, lockPath)
-		}
-		return fmt.Errorf("daemon: lock %s: %w", lockPath, err)
-	}
 	if err := l.clearStale(); err != nil {
 		return err
 	}
@@ -267,6 +275,14 @@ func openPrivateDir(dir string) (*os.Root, error) {
 		}
 		created = false
 	}
+	// A link there (a planted /tmp/orch-<uid>, say) is refused before it is
+	// opened, so it is never followed; checkPrivateDir's same-inode check
+	// catches one swapped in between this look and the open.
+	if fi, err := os.Lstat(dir); err != nil {
+		return nil, fmt.Errorf("daemon: socket directory: %w", err)
+	} else if !fi.IsDir() {
+		return nil, fmt.Errorf("daemon: socket directory %s is not a real directory", dir)
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("daemon: socket directory: %w", err)
@@ -315,8 +331,11 @@ func checkPrivateDir(root *os.Root, dir string, created bool) error {
 // daemon's sessions, and closes l (which removes the socket and releases the
 // lock last, so no second daemon starts while sessions are being ended). A
 // session that cannot be ended, and a close that fails, are in the error.
+//
+// Every connection is checked by its peer's uid before anything is written
+// to it: one from another OS user is closed (NFR-2).
 func (d *Daemon) ServeListener(ctx context.Context, l *Listener) error {
-	err := d.serve(ctx, acceptOnly{l})
+	err := d.serve(ctx, admitting{Listener: acceptOnly{l}, uid: os.Getuid(), peerUID: peerUID, logf: d.logf})
 	return errors.Join(err, d.Close(), l.Close())
 }
 
