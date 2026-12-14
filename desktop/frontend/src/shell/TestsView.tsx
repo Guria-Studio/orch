@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, FlaskConical, Play, ShieldCheck } from "lucide-react";
-import type { ProjectTasks } from "../api";
+import { projectBase, type ProjectTasks } from "../api";
 import { fmt, useT, type MessageKey } from "../i18n";
 import { errorText } from "../taskApi";
 import {
@@ -42,7 +42,7 @@ function useProjectJSON<T>(projectId: string, path: string, every: number): { da
     setState({ data: null, error: "" });
     const read = async () => {
       try {
-        const res = await fetch(`/p/${encodeURIComponent(projectId)}/api/${path}`);
+        const res = await fetch(`${projectBase({ project_id: projectId })}/api/${path}`);
         const text = await res.text();
         if (!live) return;
         if (res.ok) return setState({ data: JSON.parse(text) as T, error: "" });

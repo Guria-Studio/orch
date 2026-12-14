@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, LoaderCircle, MessageSquare, Play, Wrench } from "lucide-react";
-import { ago, type ProjectTasks, type Task, type TaskComment } from "../api";
+import { ago, projectBase, type ProjectTasks, type Task, type TaskComment } from "../api";
 import { fmt, hasKey, t as tr, useT } from "../i18n";
 import { NOTE_KINDS, taskComments } from "../taskOverview";
 import { taskBase } from "../taskApi";
@@ -24,7 +24,7 @@ export function useEvents(projectId: string, taskId: string, live: boolean, stam
     const read = async () => {
       try {
         const q = taskId ? `task_id=${encodeURIComponent(taskId)}&` : "";
-        const res = await fetch(`/p/${encodeURIComponent(projectId)}/api/events?${q}limit=${limit}`);
+        const res = await fetch(`${projectBase({ project_id: projectId })}/api/events?${q}limit=${limit}`);
         const body = res.ok ? ((await res.json()) as { events?: Event[] }) : null;
         if (!cancelled && body) setEvents([...(body.events ?? [])].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts)));
       } catch {

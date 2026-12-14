@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, CirclePause, Clock, Hourglass, Play, Sparkles } from "lucide-react";
-import { ago, canInitOrch, type Workspace } from "../api";
+import { ago, canInitOrch, projectBase, type Workspace } from "../api";
 import type { Conversation } from "../chat";
 import type { CiResponse } from "../delivery";
 import { engine, forge, homeConversations, needsAttention, quotaChips, workingNow, type Attention, type Engine, type Now, type ProjectNow } from "../home";
@@ -39,7 +39,7 @@ function usePerProject<T>(ids: string[], path: string, every: number): Record<st
           .filter(Boolean)
           .map(async (id): Promise<[string, T | null]> => {
             try {
-              const res = await fetch(`/p/${encodeURIComponent(id)}/api/${path}`);
+              const res = await fetch(`${projectBase({ project_id: id })}/api/${path}`);
               return [id, res.ok ? ((await res.json()) as T) : null];
             } catch {
               return [id, null];

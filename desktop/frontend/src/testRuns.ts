@@ -3,6 +3,8 @@
 // web/src/lib/tests.ts and web/src/lib/evidence.ts: the same payloads, read
 // defensively, since a Go nil slice arrives as null.
 
+import { projectBase } from "./api";
+
 /** One E2E run the local verify collected: a task attempt and its counts. */
 export interface E2ERun {
   run_id: string;
@@ -64,7 +66,7 @@ export const reportPath = (r: RunRef) => `tests/${runKey(r)}`;
 
 /** A file a test left, as a URL the window's <img> or <video> can load. */
 export const fileURL = (projectId: string, run: RunRef, path: string) =>
-  `/p/${encodeURIComponent(projectId)}/api/tests/${runKey(run)}/files/${path.split("/").map(encodeURIComponent).join("/")}`;
+  `${projectBase({ project_id: projectId })}/api/tests/${runKey(run)}/files/${path.split("/").map(encodeURIComponent).join("/")}`;
 
 /** Failed first, then flaky, passed and skipped; the report's order within each. */
 export function byAttention(tests: E2ETest[]): E2ETest[] {

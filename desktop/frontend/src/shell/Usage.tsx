@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import { projectBase } from "../api";
 import type { CLISpend, CLIUsage } from "../models";
 import { clusterLabel, clusterRings, concentric, ringsLegend, until, type Concentric, type Win } from "./usageRings";
 import { budgetPct, cliName, costText, formatBudget, formatUSD, mergeSpend, sharesNote, spendErrorText, spendRing, spendState, spendTitle, tokenLine, type Spend, type SpendRing } from "./usageSpend";
@@ -130,7 +131,7 @@ export function Usage({ projectIds }: { projectIds: string[] }) {
             .split("\n")
             .filter(Boolean)
             .map((id) =>
-              fetch(`/p/${encodeURIComponent(id)}/api/quota`)
+              fetch(`${projectBase({ project_id: id })}/api/quota`)
                 .then((r) => (r.ok ? (r.json() as Promise<{ providers?: Quota[] }>) : null))
                 .then((b) => b?.providers ?? [])
                 .catch(() => [] as Quota[]),

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, ExternalLink, FilePen, Radio, RotateCw, Square, X } from "lucide-react";
 import { Browser, Tunnels } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Listener } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { ProjectTasks } from "../api";
+import { projectBase, type ProjectTasks } from "../api";
 import { errorText } from "../coded";
 import { relInRoot } from "../composer";
 import { useT, type MessageKey } from "../i18n";
@@ -175,7 +175,7 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
 // config.yaml, in an editor tab.
 export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks; onOpenFile: (path: string) => void }) {
   const t = useT();
-  const url = `/p/${encodeURIComponent(project.project_id)}/api/config`;
+  const url = `${projectBase(project)}/api/config`;
   const [state, setState] = useState<{ data: Effective | null; error: string }>({ data: null, error: "" });
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
