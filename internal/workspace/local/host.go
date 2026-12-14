@@ -90,9 +90,6 @@ func (Files) Worktrees(context.Context, string) (workspace.WorktreeList, error) 
 func (Files) Capabilities(context.Context) (workspace.Caps, error) {
 	return workspace.Caps{}, ErrNotImplemented()
 }
-func (Files) Trashed(context.Context) ([]workspace.TrashItem, error) {
-	return nil, ErrNotImplemented()
-}
 func (Files) Upload(context.Context, string, string, int64) (workspace.Upload, error) {
 	return workspace.Upload{}, ErrNotImplemented()
 }
