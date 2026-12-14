@@ -13,8 +13,9 @@ import (
 // run.start, run.stop and run.attach (arch 002, C10). run.start starts the
 // project's `orch run` detached through the local host's Orch (local/runs.go,
 // D15): the run is not the daemon's child in any way that ends it. run.stop
-// and run.attach answer remote.protocol {detail: "not implemented"} until
-// F7.2.T2 and F7.2.T3.
+// signals whichever run holds the project's lock (local/runstop.go), started
+// here or not. run.attach answers remote.protocol {detail: "not
+// implemented"} until F7.2.T3.
 
 type runParams struct {
 	Root string `json:"root"`
@@ -32,7 +33,7 @@ func (c *conn) runHandlers() map[string]wire.Handler {
 	}
 	return map[string]wire.Handler{
 		wire.MethodRunStart:  c.runStart,
-		wire.MethodRunStop:   stub,
+		wire.MethodRunStop:   c.runStop,
 		wire.MethodRunAttach: stub,
 	}
 }
@@ -45,6 +46,16 @@ func (c *conn) runStart(ctx context.Context, params json.RawMessage) (any, error
 		return nil, err
 	}
 	return c.d.host.Orch().RunStart(ctx, p.Root)
+}
+
+// runStop is run.stop {root, now}: SIGTERM to the run holding the
+// project's lock, again with now; run.not_running when none holds it.
+func (c *conn) runStop(ctx context.Context, params json.RawMessage) (any, error) {
+	var p runParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	return c.d.host.Orch().RunStop(ctx, p.Root, p.Now)
 }
 
 // runBinary is the orch a run starts with (D9 (1)): the daemon's own

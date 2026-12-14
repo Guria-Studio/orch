@@ -186,9 +186,13 @@ func (o *Orch) RunStart(ctx context.Context, root string) (workspace.RunState, e
 	return o.runs.Start(ctx, root)
 }
 
-// RunStop signals a project's run: F7.2.
-func (o *Orch) RunStop(context.Context, string, bool) (workspace.RunState, error) {
-	return workspace.RunState{}, ErrNotImplemented()
+// RunStop signals the run holding a project's lock (runstop.go); a host
+// built without Runs answers "not implemented".
+func (o *Orch) RunStop(ctx context.Context, root string, now bool) (workspace.RunState, error) {
+	if o.runs == nil {
+		return workspace.RunState{}, ErrNotImplemented()
+	}
+	return o.runs.Stop(ctx, root, now)
 }
 
 // RunAttach tails a run's log: F7.2.

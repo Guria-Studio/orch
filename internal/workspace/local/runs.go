@@ -51,6 +51,9 @@ type Runs struct {
 	lockWait, tick time.Duration
 
 	mu sync.Mutex // one Start at a time, so two never both see the lock free
+	// signalled is the run Stop last sent SIGTERM, per project (runstop.go);
+	// guarded by mu.
+	signalled map[stopKey]bool
 }
 
 // KeptRunLogs is how many logs a project keeps under

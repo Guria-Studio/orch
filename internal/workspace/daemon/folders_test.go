@@ -303,16 +303,16 @@ func TestFoldersSyncOfANewProjectFolderShowsItInThePortfolio(t *testing.T) {
 func TestOrchInitAndRunsAnswerProtocolUntilF72(t *testing.T) {
 	f := startDaemon(t)
 	c, _ := dial(t, f.sock)
-	for _, m := range []string{wire.MethodRunStop, wire.MethodRunAttach} {
-		err := c.Call(ctxT(t), m, map[string]any{"root": f.home}, nil)
-		if code, _ := workspace.CodeOf(err); code != "remote.protocol" {
-			t.Errorf("%s = %v, want remote.protocol", m, err)
-		}
+	err := c.Call(ctxT(t), wire.MethodRunAttach, map[string]any{"root": f.home}, nil)
+	if code, _ := workspace.CodeOf(err); code != "remote.protocol" {
+		t.Errorf("%s = %v, want remote.protocol", wire.MethodRunAttach, err)
 	}
-	// run.start is filled (F7.2.T1): a folder no client added is refused
-	// before anything starts.
-	err := c.Call(ctxT(t), wire.MethodRunStart, map[string]any{"root": f.home}, nil)
-	if code, _ := workspace.CodeOf(err); code != "files.not_added" {
-		t.Errorf("run.start on a folder not added = %v, want files.not_added", err)
+	// run.start (F7.2.T1) and run.stop (F7.2.T2) are filled: a folder no
+	// client added is refused before anything starts or is signalled.
+	for _, m := range []string{wire.MethodRunStart, wire.MethodRunStop} {
+		err := c.Call(ctxT(t), m, map[string]any{"root": f.home}, nil)
+		if code, _ := workspace.CodeOf(err); code != "files.not_added" {
+			t.Errorf("%s on a folder not added = %v, want files.not_added", m, err)
+		}
 	}
 }
