@@ -33,11 +33,19 @@ type Notice struct {
 	Params map[string]string `json:"params,omitempty"`
 }
 
-// Orch and Agents are filled by F7.1 and F8.1, each in its own skeleton.
-type (
-	Orch   interface{}
-	Agents interface{}
-)
+// Orch is a host's orch: its projects' dashboard (served in process, with
+// orch.db opened on the host that holds it, NFR-6), `orch init`, and the runs
+// (C10). Init and the runs answer remote.protocol until F7.2 and F7.3.
+type Orch interface {
+	HTTP(ctx context.Context, r HTTPRequest) (HTTPResponse, error)
+	Init(ctx context.Context, root string) (string, error)
+	RunStart(ctx context.Context, root string) (RunState, error)
+	RunStop(ctx context.Context, root string, now bool) (RunState, error)
+	RunAttach(ctx context.Context, root string, from int64, sink func(OutChunk)) (func(), error)
+}
+
+// Agents is filled by F8.1, in its own skeleton.
+type Agents interface{}
 
 // Files, Git and Search are the bound methods of the desktop's Files, Git and
 // Search services with ctx first and root a host path: the same results and

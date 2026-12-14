@@ -66,6 +66,11 @@ func newWorkspaceServeCmd(version string) *cobra.Command {
 				// Build, the install key, comes with the install layout
 				// (F5.5) and the version check (F5.3.T4).
 				Logf: logger.Printf,
+				// orch.http's dashboard: the operator portfolio over the
+				// folder registry, reopened on folders.sync. Injected here
+				// so daemon does not import cli (arch 002, C4 Portfolio);
+				// orch.db is opened by it, on this machine only (NFR-6).
+				Portfolio: PortfolioHandler,
 			}); err != nil {
 				return fmt.Errorf("orch workspace serve: %w", err)
 			}

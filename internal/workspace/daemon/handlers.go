@@ -33,6 +33,10 @@ type Options struct {
 	Home    string // the OS user's home; "" is os.UserHomeDir
 	Version string // orch's version, for HELLO and host.info
 	Build   string // the install key, for HELLO
+	// Portfolio opens the dashboard orch.http serves over the registry's
+	// folders: the cli passes cli.PortfolioHandler (handlers_orch.go). nil
+	// serves no project.
+	Portfolio PortfolioFunc
 	// Logf records what no client can be told (a connection that broke the
 	// protocol, an attachment the daemon ended). nil is the standard logger,
 	// on stderr, which the detached start (F5.3.T2) sends to workspace.log.
@@ -46,10 +50,13 @@ type Daemon struct {
 	host     workspace.Host
 	sessions Registry
 	folders  *registry // the folder registry: what the daemon admits (folders.go)
-	started  time.Time
-	boot     string       // the kernel's boot id, for HELLO ("" when unknown)
-	linger   lingerSource // what logind says, for host.info's notices (linger.go)
-	logf     func(format string, args ...any)
+	// portfolio is what orch.http serves, reopened when folders.sync changes
+	// the registry (handlers_orch.go).
+	portfolio *portfolio
+	started   time.Time
+	boot      string       // the kernel's boot id, for HELLO ("" when unknown)
+	linger    lingerSource // what logind says, for host.info's notices (linger.go)
+	logf      func(format string, args ...any)
 
 	// shutdownCh is closed once daemon.shutdown ended the sessions: serve
 	// stops accepting and the daemon exits (control.go).
@@ -122,7 +129,11 @@ func New(opts Options) (*Daemon, error) {
 		d.logf("%v (the daemon admits no folder until a client syncs)", err)
 	}
 	d.folders = folders
-	d.host = local.New(hostOptions(home, folders.roots, d.termExited))
+	d.portfolio = &portfolio{open: opts.Portfolio, logf: d.logf}
+	hopts := hostOptions(home, folders.roots, d.termExited)
+	hopts.Portfolio = d.portfolio.get
+	d.host = local.New(hopts)
+	d.portfolio.reopen(folders.union())
 	return d, nil
 }
 
@@ -173,6 +184,7 @@ func (d *Daemon) Close() error {
 		}
 		d.forgetTerm(e.Term)
 	}
+	d.portfolio.close()
 	return errors.Join(errs...)
 }
 
@@ -206,7 +218,7 @@ func (c *conn) handlers() map[string]wire.Handler {
 
 		wire.MethodDaemonShutdown: c.daemonShutdown,
 	}
-	for _, part := range []map[string]wire.Handler{c.filesHandlers(), c.gitHandlers(), c.searchHandlers(), c.uploadHandlers()} {
+	for _, part := range []map[string]wire.Handler{c.filesHandlers(), c.gitHandlers(), c.searchHandlers(), c.uploadHandlers(), c.orchHandlers(), c.runHandlers()} {
 		for m, h := range part {
 			table[m] = h
 		}

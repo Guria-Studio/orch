@@ -1,11 +1,15 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
@@ -205,5 +209,104 @@ func TestTermOpenInASyncedFolderStartsThereAndElsewhereIsRefused(t *testing.T) {
 	err = c.Call(ctxT(t), wire.MethodTermOpen, termOpenParams{Dir: unsynced, Cols: 80, Rows: 24}, nil)
 	if code, params := workspace.CodeOf(err); code != "files.not_added" || params["root"] != unsynced {
 		t.Fatalf("term.open in an unsynced folder = %v (code %q, params %v), want files.not_added", err, code, params)
+	}
+}
+
+// fakePortfolio stands in for cli.PortfolioHandler (daemon does not import
+// cli): /api/portfolio lists the base name of every folder it was opened
+// over that holds .orchestrator/, and each open and close is counted.
+type fakePortfolio struct {
+	mu             sync.Mutex
+	opened, closed int
+}
+
+func (f *fakePortfolio) open(_ context.Context, folders []string, _ func(string, ...any)) (http.Handler, func(), error) {
+	var ids []string
+	for _, dir := range folders {
+		if fi, err := os.Stat(filepath.Join(dir, ".orchestrator")); err == nil && fi.IsDir() {
+			ids = append(ids, filepath.Base(dir))
+		}
+	}
+	f.mu.Lock()
+	f.opened++
+	f.mu.Unlock()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/portfolio", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string][]string{"projects": ids})
+	})
+	return mux, func() {
+		f.mu.Lock()
+		f.closed++
+		f.mu.Unlock()
+	}, nil
+}
+
+func (f *fakePortfolio) counts() (opened, closed int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.opened, f.closed
+}
+
+func portfolioOver(t *testing.T, c *wire.Conn) string {
+	t.Helper()
+	var resp workspace.HTTPResponse
+	if err := c.Call(ctxT(t), wire.MethodOrchHTTP, workspace.HTTPRequest{Method: http.MethodGet, Path: "/api/portfolio"}, &resp); err != nil {
+		t.Fatalf("orch.http /api/portfolio: %v", err)
+	}
+	if resp.Status != http.StatusOK {
+		t.Fatalf("orch.http /api/portfolio = %d %s", resp.Status, resp.Body)
+	}
+	return string(resp.Body)
+}
+
+// F7.1.T1: the portfolio follows the folder registry. Syncing a new project
+// folder reopens it, so the project shows in /api/portfolio through
+// orch.http; the portfolio served before is released; a sync that does not
+// change the admitted set does not reopen it.
+func TestFoldersSyncOfANewProjectFolderShowsItInThePortfolio(t *testing.T) {
+	fp := &fakePortfolio{}
+	f := startDaemon(t, func(d *Daemon) { d.portfolio.open = fp.open })
+	c, _ := dial(t, f.sock)
+
+	var none workspace.HTTPResponse
+	if err := c.Call(ctxT(t), wire.MethodOrchHTTP, workspace.HTTPRequest{Method: http.MethodGet, Path: "/api/portfolio"}, &none); err != nil {
+		t.Fatal(err)
+	}
+	if none.Status != http.StatusServiceUnavailable {
+		t.Errorf("before any sync, /api/portfolio = %d, want 503 (no project)", none.Status)
+	}
+
+	alpha := filepath.Join(t.TempDir(), "alpha")
+	beta := filepath.Join(t.TempDir(), "beta")
+	for _, p := range []string{alpha, beta} {
+		if err := os.MkdirAll(filepath.Join(p, ".orchestrator"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	syncFolders(t, c, "mac-a", alpha)
+	if body := portfolioOver(t, c); !strings.Contains(body, `"alpha"`) || strings.Contains(body, `"beta"`) {
+		t.Errorf("after syncing alpha, /api/portfolio = %s; want alpha only", body)
+	}
+	syncFolders(t, c, "mac-a", alpha, beta)
+	if body := portfolioOver(t, c); !strings.Contains(body, `"alpha"`) || !strings.Contains(body, `"beta"`) {
+		t.Errorf("after syncing beta, /api/portfolio = %s; want alpha and beta", body)
+	}
+	if opened, closed := fp.counts(); opened != 2 || closed != 1 {
+		t.Errorf("opened %d, closed %d; want 2 and 1 (the first released when the second opened)", opened, closed)
+	}
+	syncFolders(t, c, "mac-a", beta, alpha) // same set
+	if opened, _ := fp.counts(); opened != 2 {
+		t.Errorf("a sync that changed nothing reopened the portfolio (%d opens)", opened)
+	}
+}
+
+func TestOrchInitAndRunsAnswerProtocolUntilF72(t *testing.T) {
+	f := startDaemon(t)
+	c, _ := dial(t, f.sock)
+	for _, m := range []string{wire.MethodOrchInit, wire.MethodRunStart, wire.MethodRunStop, wire.MethodRunAttach} {
+		err := c.Call(ctxT(t), m, map[string]any{"root": f.home}, nil)
+		if code, _ := workspace.CodeOf(err); code != "remote.protocol" {
+			t.Errorf("%s = %v, want remote.protocol", m, err)
+		}
 	}
 }

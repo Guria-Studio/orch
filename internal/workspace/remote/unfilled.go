@@ -14,7 +14,24 @@ var (
 	_ workspace.Files  = unfilled{}
 	_ workspace.Git    = unfilled{}
 	_ workspace.Search = unfilled{}
+	_ workspace.Orch   = unfilled{}
 )
+
+// Orch (F7.1.T2 fills it with remote/orch.go).
+
+func (u unfilled) HTTP(context.Context, workspace.HTTPRequest) (workspace.HTTPResponse, error) {
+	return workspace.HTTPResponse{}, u.Err()
+}
+func (u unfilled) Init(context.Context, string) (string, error) { return "", u.Err() }
+func (u unfilled) RunStart(context.Context, string) (workspace.RunState, error) {
+	return workspace.RunState{}, u.Err()
+}
+func (u unfilled) RunStop(context.Context, string, bool) (workspace.RunState, error) {
+	return workspace.RunState{}, u.Err()
+}
+func (u unfilled) RunAttach(context.Context, string, int64, func(workspace.OutChunk)) (func(), error) {
+	return nil, u.Err()
+}
 
 func (u unfilled) coded() (string, map[string]string) {
 	code, params := workspace.CodeOf(u.Err())

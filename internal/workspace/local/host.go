@@ -5,6 +5,7 @@ package local
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
@@ -34,6 +35,11 @@ type Options struct {
 	// whether or not a sink is attached, after the exit was queued or
 	// delivered; it runs on the session's pump with no lock held.
 	OnExit func(id string, exit workspace.TermExit)
+	// Portfolio is the dashboard Orch.HTTP serves (orch.go): the daemon's
+	// is cli.PortfolioHandler over its folder registry, reopened when the
+	// registry changes, so it is asked for on every request. nil, or a nil
+	// handler, serves no project (503); the error says why none opened.
+	Portfolio func() (http.Handler, error)
 }
 
 // StartFunc starts cmd on a pseudo-terminal of the given size; pty.StartWithSize
@@ -45,7 +51,7 @@ func New(opts Options) workspace.Host { return NewWithStart(opts, pty.StartWithS
 
 // NewWithStart is New with the function that starts a terminal's command.
 func NewWithStart(opts Options, start StartFunc) workspace.Host {
-	h := &host{opts: opts, terms: newTerminals(opts, start)}
+	h := &host{opts: opts, terms: newTerminals(opts, start), orch: NewOrch(opts.Portfolio)}
 	h.git = NewGit(GitOptions{Admit: h.Admit, Roots: opts.Roots, Now: opts.Clock})
 	h.search = NewSearch(SearchOptions{Admit: h.Admit, Git: h.git})
 	return h
@@ -57,6 +63,7 @@ type host struct {
 	git   *GitService
 	// search is the local Search over Admit and git.
 	search *SearchService
+	orch   *Orch
 }
 
 func (h *host) Info(context.Context) (workspace.HostInfo, error) {
@@ -72,7 +79,7 @@ func (h *host) Files() workspace.Files         { return NewFiles(h.opts) }
 func (h *host) Git() workspace.Git             { return h.git }
 func (h *host) Search() workspace.Search       { return h.search }
 func (h *host) Terminals() workspace.Terminals { return h.terms }
-func (h *host) Orch() workspace.Orch           { return nil }
+func (h *host) Orch() workspace.Orch           { return h.orch }
 func (h *host) Agents() workspace.Agents       { return nil }
 
 // ErrNotImplemented is remote.protocol {detail: "not implemented"}: the

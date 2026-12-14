@@ -274,6 +274,10 @@ func (c *conn) foldersSync(_ context.Context, params json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	// The portfolio follows the registry: a project folder added here shows
+	// in /api/portfolio, one removed is released (a no-op when the union did
+	// not change).
+	c.d.portfolio.reopen(c.d.folders.union())
 	return foldersSyncResult{Admitted: admitted, Refused: refused}, nil
 }
 
