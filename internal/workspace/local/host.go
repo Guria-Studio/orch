@@ -18,7 +18,9 @@ import (
 // Options are the machine facts a local host is built with; the desktop and
 // the daemon each fill what they know (arch 002, C2).
 type Options struct {
-	Roots          func(ctx context.Context) (projects, others []string, err error)
+	// Roots is what Admit admits: every folder from the page (a file read, a
+	// terminal's dir) goes through it; nil admits nothing but Home's "".
+	Roots          Roots
 	Home           string
 	TrashDir       string
 	OrchBin        string

@@ -90,11 +90,16 @@ func init() { application.RegisterEvent[TerminalEvent]("terminal") }
 var startPTY = pty.StartWithSize
 
 // newLocalHost is this machine's workspace host, for the desktop's terminals:
-// every start goes through startPTY.
-func newLocalHost() workspace.Host {
+// it admits what projects added (Projects.portfolioRoots; nil admits
+// nothing), and every start goes through startPTY.
+func newLocalHost(projects *Projects) workspace.Host {
 	home, _ := os.UserHomeDir()
 	name, _ := os.Hostname()
-	return local.NewWithStart(local.Options{Home: home, Hostname: name},
+	var roots local.Roots
+	if projects != nil {
+		roots = projects.roots
+	}
+	return local.NewWithStart(local.Options{Home: home, Hostname: name, Roots: roots},
 		func(cmd *exec.Cmd, ws *pty.Winsize) (*os.File, error) { return startPTY(cmd, ws) })
 }
 
@@ -103,7 +108,7 @@ func (t *Terminals) localHost() workspace.Host {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.host == nil {
-		t.host = newLocalHost()
+		t.host = newLocalHost(t.projects)
 	}
 	return t.host
 }
@@ -262,11 +267,19 @@ func (t *Terminals) OpenAgent(dir, agent string, cols, rows int) (string, error)
 }
 
 // allowedDir admits dir only as Files.open does: an added folder, or a task
-// worktree that passes every check of taskWorktree. Anything else gets
-// Files.open's coded refusal (files.not_added, files.not_a_worktree,
-// files.worktree_gone). The root it opens is only proof, closed at once.
+// worktree that passes every check of taskWorktree. The local host admits it
+// (local.Admitter); a host that does not admit itself (a test's fake) gets
+// Files.open, the same admission over the same roots. Anything else gets the
+// coded refusal (files.not_added, files.not_a_worktree, files.worktree_gone).
+// The root it opens is only proof, closed at once.
 func (t *Terminals) allowedDir(dir string) error {
-	r, err := (&Files{projects: t.projects}).open(dir)
+	var r *os.Root
+	var err error
+	if a, ok := t.localHost().(local.Admitter); ok {
+		r, err = a.Admit(context.Background(), dir)
+	} else {
+		r, err = (&Files{projects: t.projects}).open(dir)
+	}
 	if err != nil {
 		return err
 	}

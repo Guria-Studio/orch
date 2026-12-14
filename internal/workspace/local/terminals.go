@@ -115,10 +115,20 @@ func (sub *subscriber) stopped() bool {
 }
 
 // Open starts argv (nil: the login shell) on a pty in dir ("" is Options.Home)
-// and returns its id. dir is taken as given: the caller admits it.
-func (t *terminals) Open(_ context.Context, dir string, argv []string, size workspace.Size) (string, error) {
+// and returns its id. A non-empty dir must pass Admit over Options.Roots
+// (files.not_added, files.not_a_worktree, files.worktree_gone otherwise).
+func (t *terminals) Open(ctx context.Context, dir string, argv []string, size workspace.Size) (string, error) {
 	if dir == "" {
 		dir = t.opts.Home
+	} else {
+		// A folder from the page starts a process only once admitted, as
+		// Files.open admits it (an added folder or a verified task worktree);
+		// the root is only proof, closed at once.
+		r, err := Admit(ctx, t.opts.Roots, dir)
+		if err != nil {
+			return "", err
+		}
+		_ = r.Close()
 	}
 	if len(argv) == 0 {
 		argv = []string{t.loginShell(), "-l"}
