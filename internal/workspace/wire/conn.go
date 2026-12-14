@@ -78,7 +78,9 @@ type Conn struct {
 	done      chan struct{} // closed once, by shutdown
 	closeOnce sync.Once
 	closeErr  error         // what closing rwc returned; set once, by shutdown
-	msgSeq    atomic.Uint32 // RPC frame ids (message numbers, for F5.2's reassembly)
+	msgSeq    atomic.Uint32 // RPC message numbers: every fragment of one message carries its number
+	bulk      chan struct{} // cap 1: held while one fragmented message goes out (fragment.go)
+	rs        reassembler   // the reader's messages in progress; touched by readFrames only
 	base      context.Context
 	cancel    context.CancelFunc
 
@@ -119,6 +121,7 @@ func NewConn(rwc io.ReadWriteCloser, side Side) *Conn {
 		out:      make(chan []byte),
 		pongs:    make(chan Frame, MaxPendingPongs),
 		cancels:  make(chan uint64, MaxCallsInFlight),
+		bulk:     make(chan struct{}, 1),
 		done:     make(chan struct{}),
 		base:     ctx,
 		cancel:   cancel,
@@ -206,9 +209,10 @@ func (c *Conn) shutdown(cause error) {
 // result (unless result is nil). It returns the handler's *workspace.Coded
 // refusal as one, remote.offline when the connection is or goes away,
 // remote.busy without sending anything when MaxCallsInFlight calls are in
-// flight, and ctx's error when ctx ends first. A call that ctx ends after it
-// was sent asks the far side to cancel it and stays in flight until the far
-// side answers.
+// flight, remote.protocol without sending anything when the request is over
+// MaxMessage, and ctx's error when ctx ends first. A call that ctx ends after
+// it was sent (or after its first fragment was) asks the far side to cancel
+// it and stays in flight until the far side answers.
 func (c *Conn) Call(ctx context.Context, method string, params, result any) error {
 	p, err := marshalParams(params)
 	if err != nil {
@@ -233,8 +237,19 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 	// The handoff to the writer waits on ctx too: a writer stuck on a peer
 	// that stopped reading must not hold a cancelled call. A request that
 	// was never handed over is not in flight.
-	if err := c.sendMessageCtx(ctx, message{JSONRPC: "2.0", ID: &id, Method: method, Params: p}); err != nil {
-		c.forget(id)
+	if started, err := c.sendMessageCtx(ctx, message{JSONRPC: "2.0", ID: &id, Method: method, Params: p}); err != nil {
+		if !started {
+			c.forget(id)
+			return err
+		}
+		// Part of it went out and the rest follows in the background, so the
+		// far side will run it: it stays in flight until answered, like a
+		// call cancelled after it was sent. The $/cancel may reach the far
+		// side before the request's last fragment, and then does nothing.
+		select {
+		case c.cancels <- id:
+		default:
+		}
 		return err
 	}
 	select {
@@ -289,21 +304,65 @@ func marshalParams(params any) (json.RawMessage, error) {
 	return b, nil
 }
 
-// sendMessage sends m in one RPC frame. A message over one frame is refused
-// here until F5.2 fragments it.
+// sendMessage sends m in as many RPC frames as it takes (fragments). A
+// message over MaxMessage is refused with remote.protocol, unsent.
 func (c *Conn) sendMessage(m message) error {
-	return c.sendMessageCtx(context.Background(), m)
+	_, err := c.sendMessageCtx(context.Background(), m)
+	return err
 }
 
-func (c *Conn) sendMessageCtx(ctx context.Context, m message) error {
+// sendMessageCtx is sendMessage that gives up when ctx ends before the
+// writer takes the message's first frame. started says whether any frame
+// was handed over: a message whose ctx ends after its first fragment is
+// finished in the background (finishMessage), because the far side holds
+// that fragment against its reassembly budget until the last one comes.
+//
+// The fragments of one message go out back to back: a sender holds bulk
+// while it hands them over, so a message in one frame may pass between
+// them but another fragmented message may not, and the far side never
+// holds more than one partial message from a conforming peer.
+func (c *Conn) sendMessageCtx(ctx context.Context, m message) (started bool, err error) {
 	b, err := json.Marshal(m)
 	if err != nil {
-		return fmt.Errorf("wire: encode message: %w", err)
+		return false, fmt.Errorf("wire: encode message: %w", err)
 	}
-	if len(b) > MaxPayload {
-		return fmt.Errorf("wire: a %d-byte message does not fit one frame (%d)", len(b), MaxPayload)
+	frames, err := fragments(c.msgSeq.Add(1), b)
+	if err != nil {
+		return false, err
 	}
-	return c.sendCtx(ctx, Frame{Type: TypeRPC, ID: c.msgSeq.Add(1), Payload: b})
+	if len(frames) == 1 {
+		return false, c.sendCtx(ctx, frames[0])
+	}
+	select {
+	case c.bulk <- struct{}{}:
+	case <-c.done:
+		return false, c.Err()
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	for i, f := range frames {
+		if err := c.sendCtx(ctx, f); err != nil {
+			if i == 0 {
+				<-c.bulk
+				return false, err
+			}
+			go c.finishMessage(frames[i:]) // holds bulk: one such goroutine at most
+			return true, err
+		}
+	}
+	<-c.bulk
+	return true, nil
+}
+
+// finishMessage hands over the rest of a message whose sender gave up, then
+// releases bulk. It stops when the connection closes.
+func (c *Conn) finishMessage(frames []Frame) {
+	defer func() { <-c.bulk }()
+	for _, f := range frames {
+		if c.send(f) != nil {
+			return
+		}
+	}
 }
 
 // send hands f to the writer and returns once the writer has taken it, so
@@ -396,7 +455,14 @@ func (c *Conn) readFrames() error {
 		}
 		switch f.Type {
 		case TypeRPC:
-			if err := c.takeMessage(f.Payload); err != nil {
+			msg, whole, err := c.rs.add(f)
+			if err != nil {
+				return err
+			}
+			if !whole {
+				continue // more fragments of this message to come
+			}
+			if err := c.takeMessage(msg); err != nil {
 				return err
 			}
 		case TypeData:
@@ -594,9 +660,9 @@ func (c *Conn) serve(id uint64, method string, params json.RawMessage) error {
 			reply.Result = b
 		}
 		if err := c.sendMessage(reply); err != nil && !IsOffline(err) {
-			// The answer does not fit (fragmentation is F5.2): the caller
-			// still gets one, rather than waiting forever.
-			_ = c.sendMessage(message{JSONRPC: "2.0", ID: &id, Error: &rpcError{Code: CodeInternal, Message: err.Error()}})
+			// The answer is over MaxMessage: the caller gets that refusal
+			// (remote.protocol) rather than waiting forever.
+			_ = c.sendMessage(message{JSONRPC: "2.0", ID: &id, Error: toRPCError(err)})
 		}
 	}()
 	return nil
