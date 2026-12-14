@@ -548,7 +548,7 @@ export default function App() {
     main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} servers={servers} />;
   } else if (current.kind === "task") {
     main = taskProject && task ? (
-      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: taskProject.project_id, task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} />
+      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: taskProject.project_id, task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} servers={servers} />
     ) : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
   } else if (current.kind === "taskdiff") {
     const d = current;

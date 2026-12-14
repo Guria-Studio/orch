@@ -12,6 +12,7 @@ import { blockReason } from "../taskOverview";
 import { sourceState } from "../taskDiffView";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
 import { causeOf, codedText, errorText as bindingErrorText } from "../coded";
+import { canAct, type CanAct, type ServersState } from "../servers";
 import type { TaskWorktree } from "../models";
 import { taskWorktree } from "../worktrees";
 import { useWorktrees } from "./Worktrees";
@@ -33,10 +34,17 @@ type Props = {
   onOpenWorktree: (projectRoot: string, wt: TaskWorktree) => void;
   onOpenTerminal: (root: string) => void;
   onOpenTaskDiff: (project: string, task: string) => void;
+  // The servers the page knows: a remote project's task page is read-only while its server is not connected (FR-33).
+  servers?: ServersState;
 };
 
-export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree, onOpenTerminal, onOpenTaskDiff }: Props) {
+// What an operator action on this project may do now: local projects and connected servers pass.
+const guardOf = (root: string, servers?: ServersState): CanAct => (servers ? canAct(root, servers) : { ok: true });
+const refusalText = (r: Extract<CanAct, { ok: false }>) => codedText(r.code, r.params, `${r.params.server} is offline`);
+
+export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree, onOpenTerminal, onOpenTaskDiff, servers }: Props) {
   const t = useT();
+  const guard = guardOf(project.root, servers);
   const [copied, setCopied] = useState(false);
   // Whether there is anything to compare (FR-21, sourceState): a source, none
   // yet (its reason kept as the hint), or a failed lookup, which shows its
@@ -124,6 +132,12 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
 
       <div className="min-h-0 flex-1 overflow-y-auto select-text">
         <div className="mx-auto flex max-w-[760px] flex-col gap-7 px-8 pt-8 pb-10">
+          {!guard.ok && (
+            <div role="status" data-testid="task-offline" className="flex gap-2 rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-3 py-2 text-xs text-yellow-200">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <span>{t("remote.offline.page", { server: guard.params.server, since: guard.params.since || "—" })}</span>
+            </div>
+          )}
           <div className="space-y-2.5">
             <h1 className="flex items-start gap-2 text-2xl leading-tight font-semibold tracking-[-0.02em]">
               <span className="mt-2.5">
@@ -166,7 +180,7 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
 
           <TaskEvidence projectId={project.project_id} taskId={task.id} />
           <TaskActivity key={task.id} projectId={project.project_id} task={task} />
-          <Steer projectId={project.project_id} task={task} onChanged={onChanged} />
+          <Steer projectId={project.project_id} task={task} onChanged={onChanged} guard={guard} />
         </div>
       </div>
     </div>
@@ -176,7 +190,7 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
 // The operator's controls (web's TaskSteer): a note for the next attempt;
 // while it runs, stop and hold or stop and retry; once held, unblock; a
 // question the agent asked, answered.
-function Steer({ projectId, task, onChanged }: { projectId: string; task: Task; onChanged: () => void }) {
+function Steer({ projectId, task, onChanged, guard }: { projectId: string; task: Task; onChanged: () => void; guard: CanAct }) {
   const t = useT();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -188,9 +202,11 @@ function Steer({ projectId, task, onChanged }: { projectId: string; task: Task; 
   const url = taskBase(projectId, task.id);
 
   const run = async (action: () => Promise<string>) => {
-    setBusy(true);
     setError("");
     setResult("");
+    // An offline server refuses before any request is made (FR-33); the action is dropped, never queued.
+    if (!guard.ok) return setError(refusalText(guard));
+    setBusy(true);
     try {
       setResult(await action());
       setNote("");
@@ -318,13 +334,15 @@ const ciStatus = (s: string) => {
 const MOVABLE = ["backlog", "todo", "blocked", "done"] as const;
 
 // The task's properties, for the right panel (web's Properties aside).
-export function TaskProperties({ project, task, onOpenTask, onChanged }: { project: ProjectTasks; task: Task; onOpenTask: (id: string) => void; onChanged: () => void }) {
+export function TaskProperties({ project, task, onOpenTask, onChanged, servers }: { project: ProjectTasks; task: Task; onOpenTask: (id: string) => void; onChanged: () => void; servers?: ServersState }) {
   const t = useT();
   const [error, setError] = useState("");
+  const guard = guardOf(project.root, servers);
   const byId = new Map(project.tasks.map((x) => [x.id, x]));
   const blocks = project.tasks.filter((x) => x.dependencies.includes(task.id));
   const running = task.status === "in-progress";
   const move = async (status: string) => {
+    if (!guard.ok) return setError(refusalText(guard));
     let note = "";
     if (status === "blocked") {
       note = window.prompt(t("tasks.props.block_prompt"))?.trim() ?? "";
