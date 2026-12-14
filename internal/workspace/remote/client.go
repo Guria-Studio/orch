@@ -6,8 +6,9 @@
 // This is the skeleton of F5.1.T5: Info and Terminals over the wire, and the
 // other parts answering remote.protocol until their phases fill them (F6.1
 // files, git and search; F7.1 orch; F8.1 agents). A Client is built on a
-// connection that is already up: the connection states, reconnect and the
-// re-attach after it are F5.7's.
+// connection that is already up and ends with it: the connect sequence is
+// Dial's (connect.go), and a Link (reconnect.go) keeps a server's Host
+// across connections, reconnecting and re-attaching after a dead link.
 package remote
 
 import (
@@ -154,6 +155,13 @@ func (c *Client) Close() error { return c.conn.Close() }
 
 // Done is closed when the connection is gone.
 func (c *Client) Done() <-chan struct{} { return c.conn.Done() }
+
+// wait returns once the goroutines of the client's attachments have ended.
+// Called after Done, it returns promptly: each attachment hands its sink
+// what had arrived, then stops, and its pending exchanges with the daemon
+// fail with the connection. A Link waits on it before re-attaching, so no
+// sink is handed chunks of two connections at once.
+func (c *Client) wait() { c.terms.wg.Wait() }
 
 // Err is why the connection ended, nil while it is up: the failure that
 // made the client close it (an attachment the daemon could not be told
