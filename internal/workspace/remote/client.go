@@ -34,6 +34,8 @@ type Client struct {
 	server string
 	hello  *wire.ServerHello // when built by Connect
 	terms  *terminals
+	// searches holds the sinks of the searches in flight (search.go).
+	searches searchSinks
 	// fileTimeout bounds a file call (fileDeadline when 0); tests inject theirs.
 	fileTimeout time.Duration
 	// gitDeadlines bounds the git calls (git.go's defaults when zero);
@@ -51,6 +53,7 @@ func New(conn *wire.Conn, server string) *Client {
 	c := &Client{conn: conn, server: server}
 	c.terms = newTerminals(c)
 	conn.HandleNotify(wire.MethodTermExit, c.terms.onExit)
+	conn.HandleNotify(wire.MethodSearchBatch, c.searches.onBatch)
 	return c
 }
 
