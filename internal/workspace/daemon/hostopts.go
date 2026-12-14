@@ -12,15 +12,18 @@ import (
 // Env is the login environment, probed once here (D22, FR-43): the daemon's
 // own environment with the login shell's PATH and ~/.orch/bin/current first,
 // plus ORCH_BIN; a shell that fails or hangs leaves the inherited PATH.
-// Roots stays nil until F6.1's folder registry, so the server admits nothing
-// but home (handlers_term.go). onExit hears of every terminal whose command
-// ended, attached or not, so the daemon's registry follows the processes.
-func hostOptions(home string, onExit func(term string, exit workspace.TermExit)) local.Options {
+// Roots is the folder registry (folders.go): the only source of what the
+// server admits, so files, git, search and terminals in a folder go through
+// local.Admit over the folders the clients synced. onExit hears of every
+// terminal whose command ended, attached or not, so the daemon's registry
+// follows the processes.
+func hostOptions(home string, roots local.Roots, onExit func(term string, exit workspace.TermExit)) local.Options {
 	hostname, _ := os.Hostname()
 	return local.Options{
 		Home:     home,
 		Hostname: hostname,
 		Env:      local.ProbeEnv(local.ProbeOptions{Home: home}),
+		Roots:    roots,
 		Clock:    time.Now,
 		OnExit:   onExit,
 	}
