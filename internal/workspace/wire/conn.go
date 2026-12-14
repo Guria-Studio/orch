@@ -9,6 +9,7 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Side says which end of the connection a Conn is. It only splits the
@@ -75,6 +76,10 @@ type Conn struct {
 	w         *writer       // the priority writer (writer.go)
 	pongs     chan Frame    // PING replies waiting for the writer (MaxPendingPongs)
 	cancels   chan uint64   // ids of our cancelled calls, for $/cancel (MaxCallsInFlight)
+	pings     chan uint64   // cap 1: the liveness PING's nonce, waiting for the writer (liveness.go)
+	clock     Clock         // what liveness reads (Options.Clock)
+	born      time.Time     // clock.Now() when the Conn was made
+	lastFrame atomic.Int64  // when the last frame came in, as a time.Duration since born
 	done      chan struct{} // closed once, by shutdown
 	closeOnce sync.Once
 	closeErr  error         // what closing rwc returned; set once, by shutdown
@@ -86,6 +91,7 @@ type Conn struct {
 	mu         sync.Mutex
 	closed     bool
 	cause      error // why the connection ended; set once, by shutdown
+	leaving    error // the reason GoAway gives; once set, it is the cause whatever ends the conn
 	unaccepted int   // the peer's channels opened by DATA, not yet accepted
 	nextCall   uint64
 	pending    map[uint64]chan response      // our calls in flight: sent, not yet answered (MaxCallsInFlight)
@@ -111,9 +117,19 @@ type Conn struct {
 // handler goroutines.
 const MaxCallsInFlight = 64
 
-// NewConn starts a connection over rwc. The caller must not read or write
-// rwc afterwards; Close closes it.
+// NewConn starts a connection over rwc with the default Options. The caller
+// must not read or write rwc afterwards; Close closes it.
 func NewConn(rwc io.ReadWriteCloser, side Side) *Conn {
+	return NewConnWith(rwc, side, Options{})
+}
+
+// NewConnWith is NewConn with opts. A Client side pings and watches for a
+// dead link (liveness.go); a Daemon side only answers PINGs.
+func NewConnWith(rwc io.ReadWriteCloser, side Side, opts Options) *Conn {
+	clock := opts.Clock
+	if clock == nil {
+		clock = realClock{}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Conn{
 		rwc:        rwc,
@@ -121,6 +137,9 @@ func NewConn(rwc io.ReadWriteCloser, side Side) *Conn {
 		side:       side,
 		pongs:      make(chan Frame, MaxPendingPongs),
 		cancels:    make(chan uint64, MaxCallsInFlight),
+		pings:      make(chan uint64, 1),
+		clock:      clock,
+		born:       clock.Now(),
 		done:       make(chan struct{}),
 		base:       ctx,
 		cancel:     cancel,
@@ -142,6 +161,11 @@ func NewConn(rwc io.ReadWriteCloser, side Side) *Conn {
 	go c.w.run()
 	go c.controlLoop()
 	go c.readLoop()
+	if side == Client {
+		// The ticker is made here, not in the goroutine, so a test that
+		// advances its clock right after NewConnWith returns moves it.
+		go c.livenessLoop(clock.NewTicker(PingInterval))
+	}
 	return c
 }
 
@@ -165,9 +189,10 @@ func (c *Conn) HandleNotify(method string, h NotifyHandler) {
 func (c *Conn) Done() <-chan struct{} { return c.done }
 
 // Err is why the connection ended: nil while it is open, remote.offline
-// after Close, a write failure or the peer hanging up, and remote.protocol
+// after Close, a write failure or the peer hanging up, remote.protocol
 // when the peer broke the protocol (a bad frame, a malformed message, too
-// many streams opened at once).
+// many streams opened at once), remote.timeout when the peer went silent
+// for DeadAfter, and a GOAWAY's reason code when either end said GOAWAY.
 func (c *Conn) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -189,6 +214,9 @@ func (c *Conn) shutdown(cause error) {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
 		c.closed = true
+		if c.leaving != nil {
+			cause = c.leaving // GoAway's reason wins over the hang-up it causes
+		}
 		c.cause = cause
 		for id, ch := range c.pending {
 			ch <- response{err: cause} // buffered: never blocks
@@ -416,13 +444,15 @@ func (c *Conn) handOver(ctx context.Context, p Priority, lane uint64, frames [][
 // peer that sends PINGs but reads nothing costs a fixed amount of memory.
 const MaxPendingPongs = 4
 
-// controlLoop hands queued PONGs, CREDIT grants and $/cancel notifications
-// to the writer, one at a time: one goroutine for all of them, however many
-// are owed.
+// controlLoop hands queued PINGs, PONGs, CREDIT grants and $/cancel
+// notifications to the writer, one at a time: one goroutine for all of them,
+// however many are owed.
 func (c *Conn) controlLoop() {
 	for {
 		var err error
 		select {
+		case n := <-c.pings:
+			err = c.send(Frame{Type: TypePing, Payload: Uint64Payload(n)})
 		case f := <-c.pongs:
 			err = c.send(f)
 		case <-c.creditKick:
@@ -450,7 +480,8 @@ func (c *Conn) readLoop() {
 }
 
 // readFrames returns why reading stopped: remote.protocol for a peer that
-// broke the protocol, remote.offline for one that hung up or said GOAWAY.
+// broke the protocol, remote.offline for one that hung up, and a GOAWAY's
+// reason (goawayCause) for one that said GOAWAY.
 func (c *Conn) readFrames() error {
 	for {
 		f, err := ReadFrame(c.r)
@@ -460,6 +491,7 @@ func (c *Conn) readFrames() error {
 			}
 			return errOffline()
 		}
+		c.noteFrame() // any frame at all keeps the link alive
 		switch f.Type {
 		case TypeRPC:
 			msg, whole, err := c.rs.add(f)
@@ -492,10 +524,10 @@ func (c *Conn) readFrames() error {
 				return err
 			}
 		case TypeGoaway:
-			return errOffline()
+			return goawayCause(f.Payload)
 		case TypeHello:
 			return errProtocol() // a HELLO comes once, before NewConn
-		default: // PONG: F5.2's liveness
+		default: // PONG: noteFrame above was all it is for
 		}
 	}
 }
