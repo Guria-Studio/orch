@@ -331,3 +331,67 @@ func TestRemoteTerminalBatchAcknowledged(t *testing.T) {
 		t.Errorf("acks = %v; want [104 501]", acks)
 	}
 }
+
+// fakeAgentCLI puts a script named bin on PATH (before the in-process daemon
+// is built, which captures its env) that prints where it runs, then echoes
+// what it is typed.
+func fakeAgentCLI(t *testing.T, bin string) {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho AGENT:$(pwd)\nexec cat\n"
+	if err := os.WriteFile(filepath.Join(dir, bin), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// FR-49: OpenAgent on a remote folder starts the agent's CLI on the server,
+// in that folder, found on the server's PATH; an unknown agent and a folder
+// the server does not hold are refused; the tab is remembered like any
+// remote terminal.
+func TestOpenAgentOnARemoteFolder(t *testing.T) {
+	fakeAgentCLI(t, "claude")
+	p, s, _, id := searchServers(t)
+	dir := t.TempDir()
+	root, err := s.AddFolder(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tev := newTermEvents()
+	terms := &Terminals{projects: p, servers: s, emit: tev.emit}
+	t.Cleanup(func() { _ = terms.ServiceShutdown() })
+
+	tid, err := terms.OpenAgent(root, "claude-acp", 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(tid, id+":") {
+		t.Fatalf("OpenAgent id = %q, want %s:<id>", tid, id)
+	}
+	if err := terms.Attach(tid, 0); err != nil {
+		t.Fatal(err)
+	}
+	want := dir
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		want = real
+	}
+	tev.until(t, tid, "agent cwd", func(out string) bool { return strings.Contains(out, "AGENT:"+want) })
+	if err := terms.Write(tid, "hello\n"); err != nil {
+		t.Fatal(err)
+	}
+	tev.until(t, tid, "echo", func(out string) bool { return strings.Contains(out, "hello") })
+	var found bool
+	for _, tab := range p.remoteTabs() {
+		found = found || tid == qualifyID(id, tab.Session)
+	}
+	if !found {
+		t.Errorf("remote tabs = %+v; want the agent terminal remembered", p.remoteTabs())
+	}
+
+	if _, err := terms.OpenAgent(root, "no-such-agent", 80, 24); err == nil {
+		t.Error("an unknown agent was accepted")
+	}
+	if _, err := terms.OpenAgent(workspace.QualifyRoot(id, t.TempDir()), "claude", 80, 24); err == nil {
+		t.Error("a folder outside the server's registry was accepted")
+	}
+}

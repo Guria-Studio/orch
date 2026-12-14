@@ -114,6 +114,23 @@ func (sub *subscriber) stopped() bool {
 	}
 }
 
+// AgentCLIBin is the bare name of the CLI that agent (an ACP id or a CLI id)
+// runs in a terminal; the host that starts it looks the name up on its own
+// PATH. ok is false for an agent the table does not know.
+func AgentCLIBin(agent string) (bin string, ok bool) {
+	cli := agent
+	for _, m := range ACPCLIs {
+		if m.ACP == agent {
+			cli = m.CLI
+		}
+	}
+	spec, ok := cliByID(cli)
+	if !ok {
+		return "", false
+	}
+	return spec.bin, true
+}
+
 // Open starts argv (nil: the login shell) on a pty in dir ("" is Options.Home)
 // and returns its id. A non-empty dir must pass Admit over Options.Roots
 // (files.not_added, files.not_a_worktree, files.worktree_gone otherwise).

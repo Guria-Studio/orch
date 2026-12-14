@@ -252,6 +252,12 @@ func (t *Terminals) Open(dir string, cols, rows int) (string, error) {
 // binary by full path, no arguments, never through a shell. The tab ends when
 // the CLI exits.
 func (t *Terminals) OpenAgent(dir, agent string, cols, rows int) (string, error) {
+	if h, path, remote, err := newRouter(t.localHost(), t.servers).folder(dir); remote {
+		if err != nil {
+			return "", err
+		}
+		return t.openRemoteAgent(h, dir, path, agent, cols, rows)
+	}
 	if err := t.allowedDir(dir); err != nil {
 		return "", err
 	}
@@ -264,6 +270,28 @@ func (t *Terminals) OpenAgent(dir, agent string, cols, rows int) (string, error)
 		return "", err
 	}
 	return t.start(dir, argv, cols, rows)
+}
+
+// openRemoteAgent starts agent's CLI on the server that serves root, in path:
+// the bare CLI name from the agent table, argv only, looked up on the
+// server's PATH and admitted by the server. An unknown agent is refused here,
+// before anything is sent. It behaves as Open of a home terminal: the tab is
+// remembered and the terminal survives a drop.
+func (t *Terminals) openRemoteAgent(h workspace.Host, root, path, agent string, cols, rows int) (string, error) {
+	bin, ok := local.AgentCLIBin(agent)
+	if !ok {
+		return "", fmt.Errorf("orch does not know a terminal CLI for agent %q", agent)
+	}
+	server, _, _, err := workspace.ParseRoot(root)
+	if err != nil {
+		return "", err
+	}
+	id, err := h.Terminals().Open(context.Background(), path, []string{bin}, workspace.Size{Cols: cols, Rows: rows})
+	if err != nil {
+		return "", err
+	}
+	t.rememberTab(server, id, "")
+	return qualifyID(server, id), nil
 }
 
 // allowedDir admits dir only as Files.open does: an added folder, or a task
