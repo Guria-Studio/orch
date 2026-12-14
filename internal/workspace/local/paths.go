@@ -1,4 +1,4 @@
-package main
+package local
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // pathsTimeout bounds one Paths call; maxPaths bounds what it returns and
@@ -33,16 +35,12 @@ func hasSkippedSegment(p string) bool {
 	return false
 }
 
-// listPaths is every file of root, for quick open: `git ls-files` when root has
+// listPaths is every file of root (r, which it closes), for quick open: `git ls-files` when root has
 // a .git entry (the rule Git.Status uses; a linked worktree's .git file counts),
 // else a walk of the folder confined by its os.Root. Both skip .git and
 // node_modules, list each path once, and stop at maxPaths or when ctx ends,
 // setting Truncated.
-func listPaths(ctx context.Context, files *Files, git *Git, root string) (PathList, error) {
-	r, err := files.open(root)
-	if err != nil {
-		return PathList{}, err
-	}
+func listPaths(ctx context.Context, r *os.Root, git *GitService, root string) (PathList, error) {
 	defer func() { _ = r.Close() }()
 	if _, err := r.Lstat(".git"); err == nil {
 		return gitPaths(ctx, git, root)
@@ -52,7 +50,7 @@ func listPaths(ctx context.Context, files *Files, git *Git, root string) (PathLi
 
 // gitPaths reads `git ls-files -z` as it streams, so hitting maxPaths stops git
 // instead of waiting for the rest.
-func gitPaths(parent context.Context, git *Git, root string) (PathList, error) {
+func gitPaths(parent context.Context, git *GitService, root string) (PathList, error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	out := PathList{Paths: []string{}, Source: "git"}
@@ -97,7 +95,7 @@ func gitPaths(parent context.Context, git *Git, root string) (PathList, error) {
 	}
 	o, err := git.gitCtx(ctx, root, true, pathsTimeout, pathsMaxOut, nil, onOut,
 		"ls-files", "--cached", "--others", "--exclude-standard", "-z")
-	switch code, _ := codeOf(err); {
+	switch code, _ := workspace.CodeOf(err); {
 	case full:
 		return out, nil // we stopped git on purpose
 	case errors.Is(err, errGitMissing):

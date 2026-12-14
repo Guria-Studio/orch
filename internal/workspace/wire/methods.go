@@ -34,11 +34,28 @@ const (
 	MethodFilesDuplicate = "files.Duplicate" // {root, rel} → CopyResult
 	MethodFilesPaste     = "files.Paste"     // {root, srcRel, dirRel} → CopyResult
 
-	MethodGitStatus   = "git.Status"   // {root} → GitStatus; stub
+	MethodGitStatus   = "git.Status"   // {root} → GitStatus
 	MethodSearchPaths = "search.paths" // {root} → PathList; stub
 	MethodUploadBegin = "upload.begin" // {root, rel, size} → {channel, upload}; stub
 
-	MethodSessionsList ="sessions.list" // → Session[]; frozen v1
+	// F6.4: the rest of Git, 1:1 with the bound methods (params by name). A
+	// failure the local side carries in its result (Status, Commit, TaskSource,
+	// TaskDiff) travels in the result; the others answer a coded error.
+	MethodGitDiff           = "git.Diff"           // {root, rel, staged, lines} → GitDiff
+	MethodGitStage          = "git.Stage"          // {root, paths[]}
+	MethodGitUnstage        = "git.Unstage"        // {root, paths[]}
+	MethodGitStageAll       = "git.StageAll"       // {root}
+	MethodGitUnstageAll     = "git.UnstageAll"     // {root}
+	MethodGitStageHunk      = "git.StageHunk"      // {root, rel, hunkIndex, diffHash, lines}
+	MethodGitUnstageHunk    = "git.UnstageHunk"    // {root, rel, hunkIndex, diffHash, lines}
+	MethodGitPrepareDiscard = "git.PrepareDiscard" // {root, rel} → DiscardFacts
+	MethodGitDiscard        = "git.Discard"        // {root, rel, token}
+	MethodGitCommit         = "git.Commit"         // {root, message} → GitCommitResult
+	MethodGitTaskSource     = "git.TaskSource"     // {root, taskId} → TaskSource
+	MethodGitTaskDiff       = "git.TaskDiff"       // {root, taskId} → TaskDiffList
+	MethodGitTaskDiffFile   = "git.TaskDiffFile"   // {root, taskId, entry, mergeBase, head} → TaskDiffSides
+
+	MethodSessionsList = "sessions.list" // → Session[]; frozen v1
 	MethodSessionsEnd  = "sessions.end"  // {id}
 
 	MethodDaemonShutdown = "daemon.shutdown" // {endSessions: true}; frozen v1

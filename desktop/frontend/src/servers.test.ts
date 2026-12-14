@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canAct, initialServers, serversReducer, stateOf, type ServerInfo } from "./servers";
+import { canAct, guardedActions, initialServers, remoteGuard, serversReducer, stateOf, type ServerInfo } from "./servers";
 
 const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({
   id: "ab12cd34", name: "box", target: "u@h", state: "connecting", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "", ...over,
@@ -51,6 +51,29 @@ describe("canAct", () => {
     expect(canAct("remote://zzzz/srv", initialServers)).toEqual({
       ok: false, code: "remote.offline", params: { server: "zzzz", state: "offline", since: "" },
     });
+  });
+});
+
+describe("remoteGuard", () => {
+  const at = (state: string) => serversReducer(initialServers, info({ state, lastContact: "2026-12-13T10:00:00Z" }));
+  const remote = "remote://ab12cd34/srv/app";
+  it("refuses every guarded action on an offline server's root, with its params", () => {
+    for (const state of ["connecting", "reconnecting", "offline"]) {
+      for (const action of guardedActions) {
+        expect(remoteGuard(action, remote, at(state))).toEqual({
+          ok: false, action, code: "remote.offline", params: { server: "box", state, since: "2026-12-13T10:00:00Z" },
+        });
+      }
+    }
+  });
+  it("allows every guarded action on local roots and connected servers", () => {
+    for (const action of guardedActions) {
+      expect(remoteGuard(action, "/Users/me/app", at("offline"))).toEqual({ ok: true });
+      expect(remoteGuard(action, remote, at("connected"))).toEqual({ ok: true });
+    }
+  });
+  it("covers save, git, search, quick open and new terminal", () => {
+    expect([...guardedActions]).toEqual(["save", "git", "search", "quickOpen", "newTerminal"]);
   });
 });
 

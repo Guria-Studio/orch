@@ -1,4 +1,4 @@
-package main
+package local
 
 import (
 	"bytes"
@@ -23,7 +23,7 @@ func walkReaders() int {
 // walkEngine searches a folder that is not a git repository by walking it
 // through the job's *os.Root. It never leaves the root (the root refuses a path
 // that escapes it, and a symlink is not followed at all), skips .git and
-// node_modules, and reads only regular text files of at most maxRead bytes.
+// node_modules, and reads only regular text files of at most MaxRead bytes.
 // Results arrive in any order; emit is called from this goroutine only.
 func walkEngine(ctx context.Context, job searchJob, emit func(SearchFile) bool) (string, error) {
 	if job.Query == "" || job.Root == nil {
@@ -117,12 +117,12 @@ func searchWalkFile(job searchJob, p string, q []rune) (SearchFile, bool) {
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxRead {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxRead {
 		return SearchFile{}, false
 	}
 	// One byte more than the cap catches a file that grew since the Stat.
-	data, err := io.ReadAll(io.LimitReader(f, maxRead+1))
-	if err != nil || len(data) > maxRead {
+	data, err := io.ReadAll(io.LimitReader(f, MaxRead+1))
+	if err != nil || len(data) > MaxRead {
 		return SearchFile{}, false
 	}
 	if bytes.IndexByte(data[:min(len(data), walkProbe)], 0) >= 0 {

@@ -48,3 +48,19 @@ export function canAct(root: string, s: ServersState): CanAct {
     params: { server: srv ? srv.name || srv.target : host, state: srv?.state ?? "offline", since: srv?.lastContact ?? "" },
   };
 }
+
+// Every action site that reaches a root (D23, FR-33) asks the guard before it
+// sends anything; a refused action is dropped, never queued.
+export type GuardedAction = "save" | "git" | "search" | "quickOpen" | "newTerminal";
+export const guardedActions: readonly GuardedAction[] = ["save", "git", "search", "quickOpen", "newTerminal"];
+
+export type Guard =
+  | { ok: true }
+  | { ok: false; action: GuardedAction; code: "remote.offline"; params: { server: string; state: string; since: string } };
+
+// canAct for a named action: the refusal also says which action it stopped, so
+// a notice can name it. Local roots and connected servers pass.
+export function remoteGuard(action: GuardedAction, root: string, s: ServersState): Guard {
+  const r = canAct(root, s);
+  return r.ok ? r : { ...r, action };
+}

@@ -1,4 +1,4 @@
-package main
+package local
 
 import (
 	"context"
@@ -9,20 +9,31 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // listOf runs listPaths on a repo made by newRepo.
-func listOf(t *testing.T, r *repo) PathList {
+func listOf(t *testing.T, r *gitRepo) PathList {
 	t.Helper()
-	list, err := listPaths(context.Background(), &Files{projects: r.g.projects}, r.g, r.root)
+	list, err := listRoot(context.Background(), r.g.GitService, r.root)
 	if err != nil {
 		t.Fatalf("listPaths: %v", err)
 	}
 	return list
 }
 
-// addedFolder is a plain folder (no git) the person added, with files made.
-func addedFolder(t *testing.T, files map[string]string) (*Projects, string) {
+// listRoot is listPaths on root, opened as Admit would hand it over.
+func listRoot(ctx context.Context, g *GitService, root string) (PathList, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return PathList{}, err
+	}
+	return listPaths(ctx, r, g, root)
+}
+
+// plainFolder is a folder with no git, with files made, and a GitService.
+func plainFolder(t *testing.T, files map[string]string) (*GitService, string) {
 	t.Helper()
 	isolateGit(t)
 	root := t.TempDir()
@@ -35,16 +46,11 @@ func addedFolder(t *testing.T, files map[string]string) (*Projects, string) {
 			t.Fatal(err)
 		}
 	}
-	p := newProjects(Settings{})
-	t.Cleanup(func() { _ = p.ServiceShutdown() })
-	if err := p.Add(root); err != nil {
-		t.Fatal(err)
-	}
-	return p, root
+	return newGitT(fixedRoots(nil, []string{root})).GitService, root
 }
 
 func TestListPathsGit(t *testing.T) {
-	r := newRepo(t, true)
+	r := newGitRepo(t, true)
 	r.put(".gitignore", "ignored.txt\nbuild/\n")
 	r.put("ignored.txt", "x")
 	r.put("build/out.js", "x")
@@ -68,7 +74,7 @@ func TestListPathsGit(t *testing.T) {
 }
 
 func TestListPathsGitDropsNodeModulesEvenWhenTracked(t *testing.T) {
-	r := newRepo(t, true)
+	r := newGitRepo(t, true)
 	r.put("node_modules/pkg/index.js", "x")
 	r.put("web/node_modules/pkg/index.js", "x")
 	r.put("keep.js", "x")
@@ -85,7 +91,7 @@ func TestListPathsGitDropsNodeModulesEvenWhenTracked(t *testing.T) {
 }
 
 func TestListPathsNothingUnderDotGit(t *testing.T) {
-	r := newRepo(t, true)
+	r := newGitRepo(t, true)
 	// git itself refuses to track a .git segment; a nested clone's folder is
 	// the closest a working tree gets. None of it may reach the list.
 	r.put("nested/.git/config", "x")
@@ -113,7 +119,7 @@ func TestHasSkippedSegment(t *testing.T) {
 }
 
 func TestListPathsUnmergedOnce(t *testing.T) {
-	r := newRepo(t, true)
+	r := newGitRepo(t, true)
 	r.put("both.txt", "base\n")
 	r.sh("add", ".")
 	r.sh("commit", "-q", "-m", "base")
@@ -136,13 +142,13 @@ func TestListPathsUnmergedOnce(t *testing.T) {
 }
 
 func TestListPathsWalkWithoutGit(t *testing.T) {
-	p, root := addedFolder(t, map[string]string{
+	g, root := plainFolder(t, map[string]string{
 		"a.txt":                     "x",
 		"sub/b.txt":                 "x",
 		"node_modules/pkg/i.js":     "x",
 		"sub/node_modules/pkg/i.js": "x",
 	})
-	list, err := listPaths(context.Background(), &Files{projects: p}, newGit(p), root)
+	list, err := listRoot(context.Background(), g, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,8 +160,8 @@ func TestListPathsWalkWithoutGit(t *testing.T) {
 }
 
 func TestListPathsTaskWorktreeThroughGit(t *testing.T) {
-	p, _, wt := worktreeFixture(t)
-	list, err := listPaths(context.Background(), &Files{projects: p}, newGit(p), wt)
+	roots, _, wt := worktreeFixture(t)
+	list, err := listRoot(context.Background(), newGitT(roots).GitService, wt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,16 +171,16 @@ func TestListPathsTaskWorktreeThroughGit(t *testing.T) {
 }
 
 func TestListPathsGitMissing(t *testing.T) {
-	r := newRepo(t, true)
+	r := newGitRepo(t, true)
 	r.g.run = func(context.Context, gitCall) (gitOut, error) { return gitOut{}, errGitMissing }
-	_, err := listPaths(context.Background(), &Files{projects: r.g.projects}, r.g, r.root)
-	if code, _ := codeOf(err); code != "git.missing" {
+	_, err := listRoot(context.Background(), r.g.GitService, r.root)
+	if code, _ := workspace.CodeOf(err); code != "git.missing" {
 		t.Errorf("err = %v; want git.missing", err)
 	}
 }
 
 func TestListPathsTruncatedAtCap(t *testing.T) {
-	r := newRepo(t, true)
+	r := newGitRepo(t, true)
 	for i := range 5 {
 		r.put(fmt.Sprintf("f%d.txt", i), "x")
 	}
@@ -187,8 +193,8 @@ func TestListPathsTruncatedAtCap(t *testing.T) {
 	}
 
 	// the walk obeys the same cap
-	p, root := addedFolder(t, map[string]string{"w0": "x", "w1": "x", "w2": "x", "w3": "x", "w4": "x"})
-	wl, err := listPaths(context.Background(), &Files{projects: p}, newGit(p), root)
+	g, root := plainFolder(t, map[string]string{"w0": "x", "w1": "x", "w2": "x", "w3": "x", "w4": "x"})
+	wl, err := listRoot(context.Background(), g, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +204,7 @@ func TestListPathsTruncatedAtCap(t *testing.T) {
 }
 
 func TestListPathsTruncatedAtOutputCap(t *testing.T) {
-	r := newRepo(t, true)
+	r := newGitRepo(t, true)
 	for i := range 20 {
 		r.put(fmt.Sprintf("file-with-a-long-name-%02d.txt", i), "x")
 	}
@@ -212,10 +218,10 @@ func TestListPathsTruncatedAtOutputCap(t *testing.T) {
 }
 
 func TestListPathsCancelledContextTruncates(t *testing.T) {
-	r := newRepo(t, true)
+	r := newGitRepo(t, true)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	list, err := listPaths(ctx, &Files{projects: r.g.projects}, r.g, r.root)
+	list, err := listRoot(ctx, r.g.GitService, r.root)
 	if err != nil {
 		t.Fatalf("listPaths: %v", err)
 	}
@@ -228,7 +234,7 @@ func TestListPaths50kFiles(t *testing.T) {
 	if testing.Short() {
 		t.Skip("50k files")
 	}
-	r := newRepo(t, false)
+	r := newGitRepo(t, false)
 	const n = 50_000
 	for d := range 50 {
 		dir := filepath.Join(r.root, fmt.Sprintf("d%02d", d))

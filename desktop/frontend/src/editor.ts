@@ -1,3 +1,5 @@
+import { remoteGuard, canAct, type Guard, type ServersState } from "./servers";
+
 // The file editor's logic, apart from Monaco (which only the editor view
 // loads): which language a file is, whether it can be edited, where a task's
 // agent may be writing, the save/conflict state, and the unsaved text of each
@@ -109,6 +111,31 @@ export const draftOf = (key: string): Draft | undefined => drafts.get(key);
 // view shown while it loads both start from it.
 export const openingText = (key: string, fileText: string): string => draftOf(key)?.text ?? fileText;
 export const dirtyKeys = (): ReadonlySet<string> => snapshot;
+
+// A remote buffer while its server is not connected (D23, FR-34): the text and
+// the dirty state stay in drafts (nothing here drops them), the view turns
+// read-only, and nothing is cached to disk.
+export function bufferLocked(root: string, s: ServersState): boolean {
+  return !canAct(root, s).ok;
+}
+
+// Whether the editor refuses typing: the file is not editable at all, or its
+// server is not connected.
+export function bufferReadOnly(file: { binary: boolean; truncated: boolean }, root: string, s: ServersState): boolean {
+  return !editable(file) || bufferLocked(root, s);
+}
+
+export type SaveRequest = { ok: true; text: string; base: string } | Extract<Guard, { ok: false }>;
+
+// What a save sends: the draft's text with the version it started from, so
+// Files.Write runs FR-23's conflict check against the server's file as it is
+// after a reconnect. While the server is not connected the save is refused.
+export function saveRequest(key: string, root: string, s: ServersState): SaveRequest | undefined {
+  const d = draftOf(key);
+  if (!d) return undefined;
+  const g = remoteGuard("save", root, s);
+  return g.ok ? { ok: true, text: d.text, base: d.base } : g;
+}
 
 export function subscribeDrafts(fn: () => void): () => void {
   listeners.add(fn);
