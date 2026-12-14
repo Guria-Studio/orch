@@ -31,3 +31,20 @@ export function stateOf(root: string, s: ServersState): ConnState | undefined {
   if (host === "local") return undefined;
   return s.servers.find((x) => x.id === host)?.state as ConnState | undefined;
 }
+
+export type CanAct = { ok: true } | { ok: false; code: "remote.offline"; params: { server: string; state: string; since: string } };
+
+// Whether an action on `root` can go ahead now (FR-33): local roots always,
+// remote ones only while their server is connected. Otherwise the coded
+// refusal names the server, its state and the last contact ("" if never).
+export function canAct(root: string, s: ServersState): CanAct {
+  const { host } = parseRoot(root);
+  if (host === "local") return { ok: true };
+  const srv = s.servers.find((x) => x.id === host);
+  if (srv?.state === "connected") return { ok: true };
+  return {
+    ok: false,
+    code: "remote.offline",
+    params: { server: srv ? srv.name || srv.target : host, state: srv?.state ?? "offline", since: srv?.lastContact ?? "" },
+  };
+}
