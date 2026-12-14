@@ -11,9 +11,23 @@ import { breadcrumbs, joinPath, parentPath, validateTypedPath } from "../remoteF
 // not absolute) is said under the path field, to correct it, and adds
 // nothing; a listing or an add that fails otherwise is a toast. onAdded gets
 // the qualified root once it went through.
+//
+// With onPick it chooses a folder instead of adding one (the clone and create
+// dialogs' "Create it in" on a server): the folder listed, a row or the typed
+// path goes to onPick, and nothing is added.
 const PATH_CODES = new Set(["remote.not_a_folder", "remote.bad_target", "files.not_added"]);
 
-export function RemoteFolderPicker({ server, onAdded, onClose }: { server: { id: string; name: string; target: string }; onAdded?: (root: string) => void; onClose: () => void }) {
+export function RemoteFolderPicker({
+  server,
+  onAdded,
+  onPick,
+  onClose,
+}: {
+  server: { id: string; name: string; target: string };
+  onAdded?: (root: string) => void;
+  onPick?: (path: string) => void;
+  onClose: () => void;
+}) {
   const t = useT();
   const name = server.name || server.target;
   const [at, setAt] = useState<string | null>(null); // the directory being listed; null = home, not yet known
@@ -45,6 +59,11 @@ export function RemoteFolderPicker({ server, onAdded, onClose }: { server: { id:
   }, [server.id, target]);
 
   const add = async (path: string) => {
+    if (onPick) {
+      onPick(path);
+      onClose();
+      return;
+    }
     if (working) return;
     setWorking(true);
     setError("");
@@ -59,17 +78,19 @@ export function RemoteFolderPicker({ server, onAdded, onClose }: { server: { id:
     }
   };
   const addTyped = () => {
+    if (onPick && !typed.trim() && at) return void add(at); // the folder listed
     const v = validateTypedPath(typed);
     if (!v.ok) return setError(v.reason === "relative" ? t("remote.folder.picker.path_invalid") : "");
     void add(v.path);
   };
 
   const link = "rounded px-1 hover:bg-white/8";
+  const rowAction = onPick ? "remote.folder.picker.choose" : "remote.folder.picker.add";
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-modal="true" aria-labelledby="remote-folder-title" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onClose())} className="w-[460px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl">
         <h2 id="remote-folder-title" className="text-sm font-semibold">
-          {t("remote.folder.picker.title", { server: name })}
+          {onPick ? t("addproject.parent_choose_on", { server: name }) : t("remote.folder.picker.title", { server: name })}
         </h2>
         <nav aria-label={t("remote.folder.picker.browse", { server: name })} className="mt-2 flex flex-wrap items-center gap-1 text-xs">
           <button type="button" className={link} onClick={() => setTarget("")}>
@@ -95,8 +116,8 @@ export function RemoteFolderPicker({ server, onAdded, onClose }: { server: { id:
                 <button type="button" className={`${link} flex-1 truncate text-left`} onClick={() => setTarget(joinPath(at ?? "", d))}>
                   {d}
                 </button>
-                <button type="button" aria-label={`${t("remote.folder.picker.add")}: ${d}`} className={`${link} text-xs`} onClick={() => void add(joinPath(at ?? "", d))}>
-                  {t("remote.folder.picker.add")}
+                <button type="button" aria-label={`${t(rowAction)}: ${d}`} className={`${link} text-xs`} onClick={() => void add(joinPath(at ?? "", d))}>
+                  {t(rowAction)}
                 </button>
               </li>
             ))}
@@ -124,8 +145,8 @@ export function RemoteFolderPicker({ server, onAdded, onClose }: { server: { id:
           <button type="button" onClick={onClose} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("remote.folder.picker.cancel")}
           </button>
-          <button type="button" disabled={!typed.trim() || working} onClick={addTyped} className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
-            {t("remote.folder.picker.add")}
+          <button type="button" disabled={(!typed.trim() && !(onPick && at)) || working} onClick={addTyped} className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
+            {onPick && !typed.trim() ? t("remote.folder.picker.choose_here") : t(rowAction)}
           </button>
         </div>
       </div>

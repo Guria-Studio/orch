@@ -41,7 +41,6 @@ function mount(onWorkspace: (root: string) => void, servers = [srv("ab12cd34", "
       onOpenTerminal={noop}
       onNewConversation={noop}
       onToggle={noop}
-      onAdd={noop}
       onSetup={noop}
     />,
   );

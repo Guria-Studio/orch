@@ -1,5 +1,5 @@
 import { useState, type RefObject } from "react";
-import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, Network, PanelLeft, Plus, Puzzle, Search, Settings, Sparkles } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, Network, PanelLeft, Puzzle, Search, Settings, Sparkles } from "lucide-react";
 import { canInitOrch, type Workspace } from "../api";
 import type { Conversation } from "../chat";
 import { OPEN_VAULT_SETTINGS_EVENT } from "../vault";
@@ -10,6 +10,7 @@ import { ShareBadge } from "./Shares";
 import { Usage } from "./Usage";
 import { t as tr, useT } from "../i18n";
 import { Worktrees } from "./Worktrees";
+import { AddProjectMenu } from "./AddProject";
 import { hostTone, type HostTone, type ServerInfo } from "../servers";
 import { groupByHost, parseRoot, remoteRoots, type RemoteFolder } from "../hosts";
 import type { TaskWorktree } from "../models";
@@ -46,7 +47,6 @@ type Props = {
   onConnectServer?: (id: string) => void;
   onNewConversation: (projectId: string) => void;
   onToggle: () => void;
-  onAdd: () => void;
   onSetup: () => void;
 };
 
@@ -129,9 +129,8 @@ export function Sidebar(props: Props) {
           {projectsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
           {t("shell.sidebar.projects")}
         </button>
-        <IconButton label={t("shell.sidebar.add_folder")} onClick={props.onAdd}>
-          <Plus className="size-4" strokeWidth={1.75} />
-        </IconButton>
+        {/* the "Add project" menu: a folder, a git URL or a new one, here or on a server; ⌘O opens it */}
+        <AddProjectMenu listen />
       </div>
 
       <div className="flex-1 overflow-y-auto px-2 pb-2">

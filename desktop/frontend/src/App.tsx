@@ -21,6 +21,9 @@ import { InitOrchDialog } from "./shell/InitOrch";
 import { Toaster } from "./shell/Toaster";
 import { toast, toastError } from "./toasts";
 import { addFolder, Landing, TaskList } from "./shell/Main";
+import { AddProjectContext, AddProjectFlow, type AddProjectCtx, type RepoDone } from "./shell/AddProject";
+import type { AddChoice } from "./addProject";
+import { parseRoot } from "./hosts";
 import { Home } from "./shell/Home";
 import { TaskPage } from "./shell/TaskPage";
 import { TaskDiffTab } from "./shell/TaskDiffTab";
@@ -71,6 +74,9 @@ export default function App() {
   const [pickedRoot, setPickedRoot] = useState("");
   const [opened, setOpened] = useState<Opened>(new Map()); // task worktrees opened this session; never saved (FR-5)
   const [initRoot, setInitRoot] = useState(""); // the folder the setup dialog is for
+  const [addChoice, setAddChoice] = useState<AddChoice | null>(null); // what the "Add project" menu opened
+  const [addRequest, setAddRequest] = useState(0); // > 0: ⌘O asked the sidebar's menu to open
+  const [addedCount, setAddedCount] = useState(0); // bumped per project added, for Settings > Folders
   const [treeVersion, setTreeVersion] = useState(0); // bumped to re-read the file tree
   const [section, setSection] = useState<Section>("folders");
   const { prefs, reload: reloadPrefs } = usePrefs();
@@ -127,16 +133,37 @@ export default function App() {
   // task overview and latest events).
   const panelProject = taskProject ?? workspaces.find((w) => w.root === activeRoot)?.project ?? null;
 
-  // The system's folder picker; a folder that is refused says why in a toast
-  // and opens the setup.
+  // A project the "Add project" menu added (shell/AddProject.tsx): the lists
+  // read again, the new folder picked in the sidebar, and for a new one the
+  // orch setup offered when asked.
+  const projectAdded = async (root: string, r?: RepoDone & { action: "clone" | "create" }) => {
+    setAddChoice(null);
+    if (parseRoot(root).host === "local") await refresh();
+    else await remoteFoldersStore.reload().catch(toastError);
+    setAddedCount((n) => n + 1);
+    setPickedRoot(root);
+    if (r) toast("success", t(r.action === "clone" ? "addproject.clone.done" : "addproject.create.done", { name: r.name }));
+    if (r?.init) setInitRoot(root);
+  };
+  // Browse on this Mac is the system's folder picker; a folder that is
+  // refused says why in a toast and opens the setup. The rest opens a dialog.
   const add = async () => {
     try {
-      if (await addFolder()) await refresh();
+      const path = await addFolder();
+      if (path) await projectAdded(path);
     } catch (err) {
       toastError(err);
       setSection("folders");
       open({ kind: "setup" });
     }
+  };
+  const pickAdd = (c: AddChoice) => (c.action === "browse" && !c.target ? void add() : setAddChoice(c));
+  const addProject: AddProjectCtx = {
+    servers: servers.servers,
+    onPick: pickAdd,
+    request: addRequest,
+    onOpened: () => setAddRequest(0),
+    added: addedCount,
   };
   const setup = () => open({ kind: "setup" });
   // Settings > Servers, with its add dialog open when asked (Home, Landing).
@@ -379,7 +406,11 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey) return;
       const k = e.key.toLowerCase();
-      if (k === "o") void add();
+      if (k === "o") {
+        // The "Add project" menu, from the sidebar (shown for it); ↵ then browses.
+        setLeftOpen(true);
+        setAddRequest((n) => n + 1);
+      }
       else if (k === "n") newConversation();
       else if (k === "w" && state.active) close(state.active);
       else if (k === "b" && e.altKey) setRightOpen((o) => !o);
@@ -604,130 +635,138 @@ export default function App() {
     main = <TaskList projects={list} running onSelect={(s) => s && open({ kind: "task", project: s.project, task: s.task })} />;
   }
 
+  // The folder the setup dialog is for: one of the window's, or a server
+  // folder just created (the server folders are not among the workspaces).
+  const initWorkspace =
+    workspaces.find((w) => w.root === initRoot) ??
+    (initRoot && parseRoot(initRoot).host !== "local" ? { root: initRoot, name: parseRoot(initRoot).path.split("/").filter(Boolean).pop() ?? initRoot, project: null } : null);
+
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex min-h-0 flex-1">
-        {leftOpen && (
-          <Sidebar
-            width={left.width}
-            onResize={left.onPointerDown}
-            workspaces={workspaces}
-            activeRoot={activeRoot}
-            remoteFolders={remoteFolders}
-            servers={servers.servers}
-            running={running}
-            conversations={Object.values(conversations)}
-            chatId={conversation?.id ?? ""}
-            view={
-              current?.kind === "tasks" || current?.kind === "agents" || current?.kind === "skills" || current?.kind === "vault" || current?.kind === "chat"
-                ? current.kind
-                : "home"
-            }
-            query={query}
-            searchRef={searchRef}
-            onQuery={setQuery}
-            onView={(v) =>
-              v === "agents"
-                ? open({ kind: "agents" })
-                : v === "skills" || v === "vault"
-                  ? newTab({ kind: v }) // as the new-tab menu: an open vault tab keeps its note and search
-                  : open({ kind: "tasks", root: activeRoot })
-            }
-            onConversation={(id) => open({ kind: "chat", id })}
-            onWorkspace={(root) => {
-              setPickedRoot(root);
-              // On a folder's tasks, picking another folder shows its tasks.
-              if (current?.kind === "tasks") open({ kind: "tasks", root });
+    <AddProjectContext.Provider value={addProject}>
+      <div className="flex h-full flex-col">
+        <div className="flex min-h-0 flex-1">
+          {leftOpen && (
+            <Sidebar
+              width={left.width}
+              onResize={left.onPointerDown}
+              workspaces={workspaces}
+              activeRoot={activeRoot}
+              remoteFolders={remoteFolders}
+              servers={servers.servers}
+              running={running}
+              conversations={Object.values(conversations)}
+              chatId={conversation?.id ?? ""}
+              view={
+                current?.kind === "tasks" || current?.kind === "agents" || current?.kind === "skills" || current?.kind === "vault" || current?.kind === "chat"
+                  ? current.kind
+                  : "home"
+              }
+              query={query}
+              searchRef={searchRef}
+              onQuery={setQuery}
+              onView={(v) =>
+                v === "agents"
+                  ? open({ kind: "agents" })
+                  : v === "skills" || v === "vault"
+                    ? newTab({ kind: v }) // as the new-tab menu: an open vault tab keeps its note and search
+                    : open({ kind: "tasks", root: activeRoot })
+              }
+              onConversation={(id) => open({ kind: "chat", id })}
+              onWorkspace={(root) => {
+                setPickedRoot(root);
+                // On a folder's tasks, picking another folder shows its tasks.
+                if (current?.kind === "tasks") open({ kind: "tasks", root });
+              }}
+              onInitOrch={setInitRoot}
+              onOpenWorktree={onOpenWorktree}
+              onOpenTerminal={onOpenTerminal}
+              onConnectServer={connectServer}
+              onNewConversation={newConversation}
+              onToggle={() => setLeftOpen(false)}
+              onSetup={setup}
+            />
+          )}
+          <main className="flex min-w-0 flex-1 flex-col border-l border-line bg-bg">
+            <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${leftOpen ? "pl-1" : "pl-[max(var(--traffic-lights-w),0.25rem)]"}`}>
+              {!leftOpen && (
+                <IconButton label={t("shell.show_sidebar")} onClick={() => setLeftOpen(true)}>
+                  <PanelLeft className="size-4" strokeWidth={1.75} />
+                </IconButton>
+              )}
+              <TabBar servers={servers} items={state.tabs.map(item)} active={state.active} onActivate={(key) => setState((s) => ({ ...s, active: key }))} onClose={close} after={<NewTabMenu root={activeRoot} defaultAgent={prefs.defaultAgent ?? ""} onPick={newTab} />} />
+              {conversation && (
+                <IconButton label={t("shell.end_conversation")} onClick={() => void endConversation(conversation.id)}>
+                  <X className="size-4" strokeWidth={1.75} />
+                </IconButton>
+              )}
+              {!rightOpen && (
+                <IconButton label={t("shell.show_panel")} onClick={() => setRightOpen(true)}>
+                  <PanelRight className="size-4" strokeWidth={1.75} />
+                </IconButton>
+              )}
+            </div>
+            <div className="relative min-h-0 flex-1">
+              {main}
+              {state.tabs.map((tab) =>
+                tab.kind === "vault" ? (
+                  <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
+                    <VaultView tab={tab} active={state.active === tabKey(tab)} onChat={chatAboutNote} />
+                  </div>
+                ) : tab.kind === "terminal" ? (
+                  <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
+                    <TerminalView root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={state.active === tabKey(tab)} fontSize={prefs.fontSize || 12} />
+                  </div>
+                ) : null,
+              )}
+            </div>
+          </main>
+          {rightOpen && (
+            <RightSidebar
+              key={treeVersion}
+              width={right.width}
+              onResize={right.onPointerDown}
+              task={task}
+              project={panelProject}
+              onOpenTask={(id) => panelProject && open({ kind: "task", project: panelProject.project_id, task: id })}
+              onChanged={() => void refresh()}
+              root={activeRoot}
+              rootName={nameOf(activeRoot)}
+              openFile={current?.kind === "file" && current.root === activeRoot ? current.path : ""}
+              onOpenFile={(path) => open({ kind: "file", root: activeRoot, path })}
+              onOpenBrowser={(path) => void openInBrowser(activeRoot, path)}
+              onOpenDiff={(path, staged) => open({ kind: "diff", root: activeRoot, path, staged })}
+              focusSearch={focusSearch}
+              servers={servers}
+              onToggle={() => setRightOpen(false)}
+            />
+          )}
+        </div>
+        <StatusBar projects={list} root={activeRoot} onOpenURL={(url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: activeRoot })} />
+        {closing && (
+          <ConfirmDiscard
+            name={(() => {
+              const tab = state.tabs.find((x) => tabKey(x) === closing);
+              return tab?.kind === "file" ? (tab.path.split("/").pop() ?? tab.path) : closing;
+            })()}
+            onConfirm={() => discard(closing)}
+            onCancel={() => setClosing("")}
+          />
+        )}
+        {initWorkspace && (
+          <InitOrchDialog
+            workspace={initWorkspace}
+            onClose={() => setInitRoot("")}
+            onDone={() => {
+              void refresh();
+              setPickedRoot(initRoot);
+              setTreeVersion((v) => v + 1);
             }}
-            onInitOrch={setInitRoot}
-            onOpenWorktree={onOpenWorktree}
-            onOpenTerminal={onOpenTerminal}
-            onConnectServer={connectServer}
-            onNewConversation={newConversation}
-            onToggle={() => setLeftOpen(false)}
-            onAdd={() => void add()}
-            onSetup={setup}
           />
         )}
-        <main className="flex min-w-0 flex-1 flex-col border-l border-line bg-bg">
-          <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${leftOpen ? "pl-1" : "pl-[max(var(--traffic-lights-w),0.25rem)]"}`}>
-            {!leftOpen && (
-              <IconButton label={t("shell.show_sidebar")} onClick={() => setLeftOpen(true)}>
-                <PanelLeft className="size-4" strokeWidth={1.75} />
-              </IconButton>
-            )}
-            <TabBar servers={servers} items={state.tabs.map(item)} active={state.active} onActivate={(key) => setState((s) => ({ ...s, active: key }))} onClose={close} after={<NewTabMenu root={activeRoot} defaultAgent={prefs.defaultAgent ?? ""} onPick={newTab} />} />
-            {conversation && (
-              <IconButton label={t("shell.end_conversation")} onClick={() => void endConversation(conversation.id)}>
-                <X className="size-4" strokeWidth={1.75} />
-              </IconButton>
-            )}
-            {!rightOpen && (
-              <IconButton label={t("shell.show_panel")} onClick={() => setRightOpen(true)}>
-                <PanelRight className="size-4" strokeWidth={1.75} />
-              </IconButton>
-            )}
-          </div>
-          <div className="relative min-h-0 flex-1">
-            {main}
-            {state.tabs.map((tab) =>
-              tab.kind === "vault" ? (
-                <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
-                  <VaultView tab={tab} active={state.active === tabKey(tab)} onChat={chatAboutNote} />
-                </div>
-              ) : tab.kind === "terminal" ? (
-                <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
-                  <TerminalView root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={state.active === tabKey(tab)} fontSize={prefs.fontSize || 12} />
-                </div>
-              ) : null,
-            )}
-          </div>
-        </main>
-        {rightOpen && (
-          <RightSidebar
-            key={treeVersion}
-            width={right.width}
-            onResize={right.onPointerDown}
-            task={task}
-            project={panelProject}
-            onOpenTask={(id) => panelProject && open({ kind: "task", project: panelProject.project_id, task: id })}
-            onChanged={() => void refresh()}
-            root={activeRoot}
-            rootName={nameOf(activeRoot)}
-            openFile={current?.kind === "file" && current.root === activeRoot ? current.path : ""}
-            onOpenFile={(path) => open({ kind: "file", root: activeRoot, path })}
-            onOpenBrowser={(path) => void openInBrowser(activeRoot, path)}
-            onOpenDiff={(path, staged) => open({ kind: "diff", root: activeRoot, path, staged })}
-            focusSearch={focusSearch}
-            servers={servers}
-            onToggle={() => setRightOpen(false)}
-          />
-        )}
+        {quickOpen && <QuickOpen root={activeRoot} servers={servers.servers} label={activeRoot ? nameOf(activeRoot) : ""} onOpen={open} onClose={() => setQuickOpen(false)} />}
+        {addChoice && <AddProjectFlow choice={addChoice} servers={servers.servers} onClose={() => setAddChoice(null)} onAdded={(root, r) => void projectAdded(root, r)} />}
+        <Toaster />
       </div>
-      <StatusBar projects={list} root={activeRoot} onOpenURL={(url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: activeRoot })} />
-      {closing && (
-        <ConfirmDiscard
-          name={(() => {
-            const tab = state.tabs.find((x) => tabKey(x) === closing);
-            return tab?.kind === "file" ? (tab.path.split("/").pop() ?? tab.path) : closing;
-          })()}
-          onConfirm={() => discard(closing)}
-          onCancel={() => setClosing("")}
-        />
-      )}
-      {initRoot && workspaces.some((w) => w.root === initRoot) && (
-        <InitOrchDialog
-          workspace={workspaces.find((w) => w.root === initRoot)!}
-          onClose={() => setInitRoot("")}
-          onDone={() => {
-            void refresh();
-            setPickedRoot(initRoot);
-            setTreeVersion((v) => v + 1);
-          }}
-        />
-      )}
-      {quickOpen && <QuickOpen root={activeRoot} servers={servers.servers} label={activeRoot ? nameOf(activeRoot) : ""} onOpen={open} onClose={() => setQuickOpen(false)} />}
-      <Toaster />
-    </div>
+    </AddProjectContext.Provider>
   );
 }
