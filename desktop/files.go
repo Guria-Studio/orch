@@ -22,6 +22,9 @@ type Files struct {
 	// router sends a remote root's calls to its server (arch 002, C9); nil
 	// serves local roots only.
 	router *router
+	// emit sends the page an event ("upload"); nil sends none (main.go sets it).
+	emit    func(name string, data any)
+	uploads uploads
 }
 
 // maxRead is how much of a file the window is sent.
@@ -101,25 +104,28 @@ func (f *Files) Image(root, rel string) (string, error) {
 	return f.localFiles("").Image(context.Background(), root, rel)
 }
 
-// CancelImport is bound: stops the upload of root's folder that Import or
-// Upload began. It is declared so the page can call it; the upload it
-// cancels arrives with F6.3.T2, so until then it answers remote.protocol.
+// CancelImport is bound: stops the upload of root's folder that Import began.
+// The file in flight is cancelled on the server, which removes its temporary.
+// It does nothing when no upload is running.
 func (f *Files) CancelImport(root string) error {
 	if _, _, _, err := f.router.folder(root); err != nil {
 		return err
 	}
-	return codedErr("remote.protocol", "Files.CancelImport is not available in this build of orch", "part", "files.CancelImport")
+	f.uploads.cancel(root)
+	return nil
 }
 
 // Import is bound: copies each of srcPaths (absolute paths of files or
 // folders, as dropped from the Finder) into rel of root, never overwriting
-// (local.Files.Import). Dropped paths are this Mac's, so a remote folder
-// waits for the upload of F6.3.
+// (local.Files.Import). For a remote root the files are read here and
+// uploaded (upload.go), up to 100 MiB a drop.
 func (f *Files) Import(root, rel string, srcPaths []string) (ImportResult, error) {
-	if _, _, remote, err := f.router.folder(root); err != nil {
+	h, p, remote, err := f.router.folder(root)
+	if err != nil {
 		return ImportResult{}, err
-	} else if remote {
-		return ImportResult{}, codedErr("remote.protocol", "Files.Import does not serve a remote folder yet", "part", "files.Import")
+	}
+	if remote {
+		return f.importRemote(root, h, p, rel, srcPaths)
 	}
 	return f.localFiles("").Import(context.Background(), root, rel, srcPaths)
 }

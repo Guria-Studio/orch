@@ -84,6 +84,7 @@ func main() {
 	terminals.emit = chat.emit
 	search.emit = chat.emit
 	servers.setEmit(chat.emit)
+	files.emit = chat.emit
 	browser.open = app.Browser.OpenURL
 	shares.emit = chat.emit
 	// Every shared port's tunnel ends with the app (Quit, ⌘Q): none outlives it.
