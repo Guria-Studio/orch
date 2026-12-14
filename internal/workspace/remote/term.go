@@ -206,9 +206,10 @@ func (t *terminals) Close(ctx context.Context, id string) error {
 // keeps running. When ctx ends first Attach returns its error, and an
 // attach the daemon makes after that is undone.
 //
-// Until F5.7 reconnects, an attachment ends quietly with the connection
-// (Done and Err say why); its sink gets what had arrived, then nothing.
-// Offset says where the delivered output ends, the from of a reattach.
+// An attachment ends quietly with the connection (Done and Err say why);
+// its sink gets what had arrived, then nothing. Offset says where the
+// delivered output ends, the from of a reattach; a Link's Terminals
+// re-attach from there on the next connection (reconnect.go).
 func (t *terminals) Attach(ctx context.Context, id string, from int64, sink func(workspace.TermChunk)) (func(), error) {
 	if err := t.acquire(ctx); err != nil {
 		return nil, err
