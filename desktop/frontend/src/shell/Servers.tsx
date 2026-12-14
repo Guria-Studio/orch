@@ -6,6 +6,7 @@ import { codedText, errorText } from "../coded";
 import { getLocale, t as tr, useT } from "../i18n";
 import { openHome } from "../remoteTerminals";
 import { initialServers, serversReducer, type ServerInfo, type ServersState } from "../servers";
+import { RemoteFolderPicker } from "./RemoteFolderPicker";
 import { RemoteSessions } from "./RemoteSessions";
 import { ServerDialog } from "./ServerDialog";
 import { UpgradeConfirm } from "./UpgradeConfirm";
@@ -29,6 +30,7 @@ export function Servers({ onTerminal, openCounts, onAttach, hasTab }: { onTermin
   const [state, dispatch] = useReducer(reduce, initialServers);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<ServerInfo | null>(null);
+  const [picking, setPicking] = useState<ServerInfo | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [error, setError] = useState("");
 
@@ -69,6 +71,7 @@ export function Servers({ onTerminal, openCounts, onAttach, hasTab }: { onTermin
             run={run}
             onRemove={() => setRemoving(s)}
             onTerminal={() => openTerminal(s)}
+            onAddFolder={() => setPicking(s)}
             onAttach={(session) => onAttach?.(s, session)}
             hasTab={(session) => hasTab?.(s, session) ?? false}
           />
@@ -79,13 +82,14 @@ export function Servers({ onTerminal, openCounts, onAttach, hasTab }: { onTermin
           {error}
         </p>
       )}
+      {picking && <RemoteFolderPicker server={picking} onClose={() => setPicking(null)} />}
       {adding && <ServerDialog onAdd={add} onClose={() => setAdding(false)} />}
       {removing && <RemoveConfirm server={removing} counts={openCounts?.(removing) ?? { terminals: 0, folders: 0 }} onConfirm={() => remove(removing)} onClose={() => setRemoving(null)} />}
     </section>
   );
 }
 
-function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, onTerminal, onAttach, hasTab }: { s: ServerInfo; renaming: boolean; onRenameStart: () => void; onRenameDone: () => void; run: (p: Promise<unknown>) => Promise<void>; onRemove: () => void; onTerminal: () => void; onAttach: (session: Session) => void; hasTab: (session: Session) => boolean }) {
+function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, onTerminal, onAddFolder, onAttach, hasTab }: { onAddFolder: () => void; s: ServerInfo; renaming: boolean; onRenameStart: () => void; onRenameDone: () => void; run: (p: Promise<unknown>) => Promise<void>; onRemove: () => void; onTerminal: () => void; onAttach: (session: Session) => void; hasTab: (session: Session) => boolean }) {
   const t = useT();
   const [listing, setListing] = useState(false);
   const btn = "rounded px-1 hover:bg-white/8";
@@ -125,6 +129,11 @@ function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, on
         {s.state === "connected" && (
           <button type="button" className={btn} onClick={onTerminal}>
             {t("remote.servers.open_terminal")}
+          </button>
+        )}
+        {s.state === "connected" && (
+          <button type="button" className={btn} onClick={onAddFolder}>
+            {t("remote.folder.add", { server: nameOf(s) })}
           </button>
         )}
         {s.state === "connected" && (
