@@ -15,6 +15,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/chat"
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // ChatService holds the window's conversations (bound as a service). Each
@@ -66,24 +67,8 @@ type ChatEvent struct {
 // Registered so `wails3 generate bindings` types the page's listener.
 func init() { application.RegisterEvent[ChatEvent]("chat") }
 
-// Opened describes a new conversation.
-type Opened struct {
-	ID      string             `json:"id"`
-	Agent   string             `json:"agent"`
-	Version string             `json:"version"`
-	Options []acp.ConfigOption `json:"options"`
-	// What the agent accepts in a message, and its slash commands so far
-	// (more may follow as "update" events, or Commands).
-	Capabilities chat.Capabilities      `json:"capabilities"`
-	Commands     []acp.AvailableCommand `json:"commands"`
-	// The modes the agent advertised (beside a mode option, or instead of
-	// one) and the model a _meta named; State has them as they change.
-	Modes *acp.Modes `json:"modes,omitempty"`
-	Model string     `json:"model,omitempty"`
-	// Resumed is true when Resume continued the agent's earlier session;
-	// false there means the agent starts without the earlier context.
-	Resumed bool `json:"resumed"`
-}
+// Opened describes a new conversation (moved to the workspace seam, F8.1).
+type Opened = workspace.Opened
 
 // Agents lists the agent ids a conversation in projectDir can use: the
 // project's acp.agents first, then orch's ACP registry snapshot.

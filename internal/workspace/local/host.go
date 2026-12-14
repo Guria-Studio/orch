@@ -61,6 +61,7 @@ func NewWithStart(opts Options, start StartFunc) workspace.Host {
 	h.orch.bin, h.orch.env = opts.OrchBin, opts.Env
 	h.git = NewGit(GitOptions{Admit: h.Admit, Roots: opts.Roots, Now: opts.Clock})
 	h.search = NewSearch(SearchOptions{Admit: h.Admit, Git: h.git})
+	h.chats = NewChats(ChatOptions{Admit: h.Admit, Env: opts.Env, Home: opts.Home})
 	return h
 }
 
@@ -71,6 +72,8 @@ type host struct {
 	// search is the local Search over Admit and git.
 	search *SearchService
 	orch   *Orch
+	// chats is the local Agents over Admit (chat.go).
+	chats *Chats
 }
 
 func (h *host) Info(context.Context) (workspace.HostInfo, error) {
@@ -87,7 +90,7 @@ func (h *host) Git() workspace.Git             { return h.git }
 func (h *host) Search() workspace.Search       { return h.search }
 func (h *host) Terminals() workspace.Terminals { return h.terms }
 func (h *host) Orch() workspace.Orch           { return h.orch }
-func (h *host) Agents() workspace.Agents       { return nil }
+func (h *host) Agents() workspace.Agents       { return h.chats }
 
 // ErrNotImplemented is remote.protocol {detail: "not implemented"}: the
 // method is in the contract and no phase has filled it yet.

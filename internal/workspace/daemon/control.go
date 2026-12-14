@@ -105,6 +105,12 @@ func (d *Daemon) endSessions(ctx context.Context) error {
 		if !ok || gone == nil { // its command exited meanwhile
 			continue
 		}
+		if e.Kind == "chat" { // endChat answers once the agent has ended
+			if err := d.endChat(ctx, s.ID); err != nil && !isNoChat(err) {
+				errs = append(errs, fmt.Errorf("daemon: chat %s did not close cleanly: %w", s.ID, err))
+			}
+			continue
+		}
 		err := d.host.Terminals().Close(ctx, e.Term)
 		switch {
 		case errors.Is(err, local.ErrNoTerminal):

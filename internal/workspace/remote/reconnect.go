@@ -500,11 +500,11 @@ func (l *Link) Info(ctx context.Context) (workspace.HostInfo, error) {
 // fails; the next one finds the new connection).
 func (l *Link) Client() (*Client, error) { return l.client() }
 
-func (l *Link) Files() workspace.Files   { return unfilled{"files"} }  // F6.1
-func (l *Link) Git() workspace.Git       { return unfilled{"git"} }    // F6.1
-func (l *Link) Search() workspace.Search { return unfilled{"search"} } // F6.1
-func (l *Link) Orch() workspace.Orch     { return linkOrch{unfilled{"orch"}, l} } // F7.1.T2 HTTP
-func (l *Link) Agents() workspace.Agents { return unfilled{"agents"} } // F8.1
+func (l *Link) Files() workspace.Files   { return unfilled{"files"} }                 // F6.1
+func (l *Link) Git() workspace.Git       { return unfilled{"git"} }                   // F6.1
+func (l *Link) Search() workspace.Search { return unfilled{"search"} }                // F6.1
+func (l *Link) Orch() workspace.Orch     { return linkOrch{unfilled{"orch"}, l} }     // F7.1.T2 HTTP
+func (l *Link) Agents() workspace.Agents { return linkAgents{unfilled{"agents"}, l} } // F8.1.T1
 
 // Terminals runs shells on the server; their attachments survive
 // reconnects.

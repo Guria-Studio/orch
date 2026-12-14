@@ -16,24 +16,17 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/chat"
+	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // maxMentions is how many matches FindMentions returns.
 const maxMentions = local.MaxMentions
 
-// PromptBlock is one part of a message the window sends: Kind "text" (Text),
-// "resource_link" (Path: a file or folder relative to the conversation's
-// folder, an @-mention) or "image" (MimeType, Data in base64). The window
-// never names an absolute path or a URI: the Go side makes the file:// link.
-type PromptBlock struct {
-	Kind     string `json:"kind"`
-	Text     string `json:"text,omitempty"`
-	Path     string `json:"path,omitempty"`
-	Name     string `json:"name,omitempty"`     // ignored: a mention is named by its path
-	MimeType string `json:"mimeType,omitempty"` // an image's; a mention's, optional
-	Data     string `json:"data,omitempty"`
-}
+// PromptBlock is one part of a message the window sends (moved to the
+// workspace seam, F8.1): Kind "text", "resource_link" (an @-mention, a path
+// relative to the conversation's folder) or "image".
+type PromptBlock = workspace.PromptBlock
 
 // The limits on one message's attachments.
 const (
@@ -179,4 +172,3 @@ func (c *ChatService) Capabilities(id string) (chat.Capabilities, error) {
 func (f *Files) FindMentions(root, query string) ([]Entry, error) {
 	return f.localFiles("").FindMentions(context.Background(), root, query)
 }
-
