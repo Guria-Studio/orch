@@ -156,6 +156,11 @@ type ConnectOptions struct {
 	// LastContact is when the server was last heard from before this
 	// connect; the states carry it until the server answers.
 	LastContact time.Time
+	// Upgrade is the upgrade question the person answered yes (FR-14,
+	// upgrade.go): a daemon of another build whose live sessions were all
+	// shown in it is shut down, ending them, and the connect reaches the
+	// new build. nil ends the connect with the question instead.
+	Upgrade *UpgradeAsk
 }
 
 // connector is one run of Dial.
@@ -175,7 +180,9 @@ type connector struct {
 // publishes StateOffline with the error and returns it: the classifier's
 // and the installer's coded errors unchanged, remote.unsupported_platform
 // before anything is uploaded, remote.timeout when the server stays silent
-// past the deadline.
+// past the deadline, and an *UpgradeNeeded (remote.version_mismatch, its
+// state carrying the question) when a daemon of another build holds
+// sessions the person has not agreed to end (upgrade.go).
 func Dial(ctx context.Context, opts ConnectOptions) (*Client, error) {
 	if opts.Transport == nil || opts.Binaries == nil {
 		return nil, errors.New("remote: Dial needs a Transport and a BinarySource")
@@ -191,14 +198,14 @@ func Dial(ctx context.Context, opts ConnectOptions) (*Client, error) {
 
 	connCtx, cancel := context.WithCancelCause(ctx)
 	c.dl = newDeadline(c.clock, opts.Deadline, func() { cancel(errTimeout) })
-	cl, err := c.run(connCtx)
+	cl, err := c.runChecked(connCtx)
 	c.dl.stop()
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(context.Cause(connCtx), errTimeout) {
 			err = timeoutErr(opts.Deadline)
 		}
 		cancel(err)
-		c.finish(State{State: StateOffline, Since: c.clock.Now(), Err: err})
+		c.finish(offlineState(err, c.clock.Now()))
 		return nil, err
 	}
 	go func() { <-cl.Done(); cancel(nil) }() // ends with the connection

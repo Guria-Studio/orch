@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
 // The reconnect backoff (arch C6 *Reconnect*).
@@ -82,6 +83,9 @@ type Link struct {
 	retry      bool               // RetryNow: dial at once
 	dialCancel context.CancelFunc // ends the dial in progress, for Stop
 	closed     bool
+	hello      *wire.ServerHello // the connection's daemon, to tell a restart (upgrade.go)
+	upgrade    *UpgradeNeeded    // the open upgrade question: the link stopped on it
+	accepted   *UpgradeAsk       // AnswerUpgrade's yes, for the dials until one connects
 }
 
 // Keep connects to a server and keeps it connected: Dial, then a Link that
@@ -110,6 +114,7 @@ func Keep(ctx context.Context, opts LinkOptions) (*Link, error) {
 	}
 	l.mu.Lock()
 	l.cl = cl
+	l.hello = cl.hello
 	l.mu.Unlock()
 	go l.loop(cl)
 	return l, nil
@@ -256,6 +261,7 @@ func (l *Link) dial(first bool) (*Client, error) {
 	opts := l.opts.ConnectOptions
 	opts.Platform = l.platform
 	opts.LastContact = l.st.LastContact
+	opts.Upgrade = l.accepted
 	l.mu.Unlock()
 	opts.Publish = func(s State) {
 		if first || s.State == StateConnecting {
@@ -267,6 +273,9 @@ func (l *Link) dial(first bool) (*Client, error) {
 	l.dialCancel = nil
 	if cl != nil && cl.hello != nil && cl.hello.OS != "" && cl.hello.Arch != "" {
 		l.platform = Platform{cl.hello.OS, cl.hello.Arch}
+	}
+	if cl != nil {
+		l.accepted = nil // answered: a later mismatch asks again
 	}
 	l.mu.Unlock()
 	if err != nil {
@@ -327,6 +336,7 @@ func (l *Link) reconnect() *Client {
 		}
 		cl, err := l.dial(false)
 		if err != nil {
+			l.noteUpgrade(err) // the upgrade question stops the link until answered
 			continue
 		}
 		if !l.reattach(cl) {
@@ -383,9 +393,12 @@ func (l *Link) flags() (wakeup, bool) {
 // Close; no timer runs meanwhile.
 func (l *Link) offline() wakeup {
 	l.mu.Lock()
-	err := l.offlineLockedAs(StateOffline)
+	st, asking := l.askStateLocked()
+	if !asking {
+		st = State{State: StateOffline, Since: l.clock.Now(), Err: l.offlineLockedAs(StateOffline)}
+	}
 	l.mu.Unlock()
-	l.publish(State{State: StateOffline, Since: l.clock.Now(), Err: err})
+	l.publish(st)
 	for {
 		if why, ok := l.flags(); ok && why != wakeStop {
 			return why
@@ -401,22 +414,34 @@ func (l *Link) offline() wakeup {
 // reattach re-attaches every stream the link had to cl, each from the
 // offset after the last byte its sink was handed (FR-16), then makes cl the
 // link's connection and publishes connected. A session that is gone from
-// the server ends its stream with an exit chunk. false when the connection
-// went meanwhile, or Stop or Close came.
+// the server ends its stream with an exit chunk; when the daemon is not the
+// one the link last had (a new boot id, pid or start time: FR-20) every
+// stream ends so, saying the server or the daemon restarted. false when the
+// connection went meanwhile, or Stop or Close came.
 func (l *Link) reattach(cl *Client) bool {
 	t := l.terms
 	var gone []goneStream
 	defer func() { // after t.mu is released: a sink may call the Link
 		for _, g := range gone {
-			g.a.gone(g.at)
+			g.a.ended(g.at, g.reason)
 		}
 	}()
+	l.mu.Lock()
+	restarted := restartReason(l.hello, cl.hello)
+	l.mu.Unlock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, a := range t.attached {
 		from, ok := a.resumeFrom()
 		if !ok {
 			continue // detached or ended meanwhile
+		}
+		if restarted != "" {
+			// Its session died with the daemon: session ids are never
+			// reused, so there is nothing to re-attach to.
+			delete(t.attached, a.id)
+			gone = append(gone, goneStream{a, from, restarted})
+			continue
 		}
 		ctx, cancel := context.WithTimeout(l.ctx, attachTimeout)
 		detach, err := cl.terms.Attach(ctx, a.id, from, a.deliver)
@@ -428,7 +453,7 @@ func (l *Link) reattach(cl *Client) bool {
 			// The server answered, without the session: it ended while the
 			// link was down. Its stream ends here.
 			delete(t.attached, a.id)
-			gone = append(gone, goneStream{a, from})
+			gone = append(gone, goneStream{a, from, "exited"})
 			continue
 		}
 		a.setDetach(detach)
@@ -439,17 +464,19 @@ func (l *Link) reattach(cl *Client) bool {
 		return false
 	}
 	l.cl = cl
+	l.hello = cl.hello
 	l.retry = false // a RetryNow during the re-attach is answered
 	l.mu.Unlock()
 	l.publish(State{State: StateConnected, LastContact: l.clock.Now()})
 	return true
 }
 
-// goneStream is a stream whose session the server no longer has, and the
-// offset it had reached.
+// goneStream is a stream whose session the server no longer has, the
+// offset it had reached, and why it ended (a TermExit Reason).
 type goneStream struct {
-	a  *linkAttachment
-	at int64
+	a      *linkAttachment
+	at     int64
+	reason string
 }
 
 // unanswered reports whether a failed attach says nothing about the
@@ -612,20 +639,6 @@ func (a *linkAttachment) deliver(c workspace.TermChunk) {
 	if c.Exit != nil {
 		a.t.forget(a)
 	}
-}
-
-// gone ends a stream whose session the server no longer has: its sink gets
-// an exit chunk (code -1) at the offset it had reached.
-func (a *linkAttachment) gone(at int64) {
-	a.mu.Lock()
-	if a.stopped {
-		a.mu.Unlock()
-		return
-	}
-	a.stopped = true
-	a.detach = nil
-	a.mu.Unlock()
-	a.sink(workspace.TermChunk{Offset: at, Exit: &workspace.TermExit{Code: -1, Reason: "exited"}})
 }
 
 // resumeFrom is where a re-attach resumes; false once a stopped.
