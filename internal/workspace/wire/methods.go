@@ -21,7 +21,19 @@ const (
 	// remote.protocol {detail: "not implemented"} until F6.2–F6.5.
 	MethodFilesList   = "files.List"   // {root, rel} → Entry[]
 	MethodFilesRead   = "files.Read"   // {root, rel} → FileContent
-	MethodFilesWrite  = "files.Write"  // {root, rel, text, expected} → WriteResult; stub
+	MethodFilesWrite  = "files.Write"  // {root, rel, text, expected} → WriteResult
+
+	// F6.2.T3: the rest of the Files methods the local side fills.
+	MethodFilesBranch    = "files.Branch"    // {root} → string
+	MethodFilesCheckout  = "files.Checkout"  // {root} → Checkout
+	MethodFilesWorktrees = "files.Worktrees" // {root} → WorktreeList
+	MethodFilesFind      = "files.Find"      // {root, query} → Entry[]
+	MethodFilesImage     = "files.Image"     // {root, rel} → data URL string
+	MethodFilesCreate    = "files.Create"    // {root, rel, name, isDir} → rel path
+	MethodFilesRename    = "files.Rename"    // {root, rel, newName} → rel path
+	MethodFilesDuplicate = "files.Duplicate" // {root, rel} → CopyResult
+	MethodFilesPaste     = "files.Paste"     // {root, srcRel, dirRel} → CopyResult
+
 	MethodGitStatus   = "git.Status"   // {root} → GitStatus
 	MethodSearchPaths = "search.paths" // {root} → PathList; stub
 	MethodUploadBegin = "upload.begin" // {root, rel, size} → {channel, upload}; stub
