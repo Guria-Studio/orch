@@ -197,6 +197,7 @@ func TestChatServiceSendBlocks(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "p")
 	copyProject(t, root)
 	c := newChatService()
+	admitChat(t, c, root)
 	ev := make(events, 64)
 	c.emit = func(name string, data any) {
 		if name == "chat" {

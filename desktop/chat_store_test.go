@@ -10,9 +10,10 @@ import (
 
 // storeService is a ChatService that keeps its conversations in dir and
 // whose events go to the returned channel.
-func storeService(t *testing.T, dir string) (*ChatService, events) {
+func storeService(t *testing.T, dir, root string) (*ChatService, events) {
 	t.Helper()
 	c := newChatService()
+	admitChat(t, c, root)
 	c.dir = dir
 	ev := make(events, 64)
 	c.emit = func(name string, data any) {
@@ -50,7 +51,7 @@ func TestConversationsSurviveARestart(t *testing.T) {
 	copyProject(t, root)
 	dir := filepath.Join(t.TempDir(), "conversations")
 
-	c, ev := storeService(t, dir)
+	c, ev := storeService(t, dir, root)
 	if got, err := c.Saved(); err != nil || len(got) != 0 {
 		t.Fatalf("Saved before any = %+v, %v", got, err)
 	}
@@ -73,7 +74,7 @@ func TestConversationsSurviveARestart(t *testing.T) {
 	}
 	_ = c.ServiceShutdown() // the app quits: the conversation stays
 
-	c, ev = storeService(t, dir)
+	c, ev = storeService(t, dir, root)
 	saved, err := c.Saved()
 	if err != nil || len(saved) != 1 {
 		t.Fatalf("Saved after a restart = %+v, %v", saved, err)
@@ -152,7 +153,7 @@ func TestResumeStartsAfreshWhenItCannotLoad(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "00000000000000dd.json"), []byte("{broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, _ := storeService(t, dir)
+	c, _ := storeService(t, dir, root)
 	if saved, err := c.Saved(); err != nil || len(saved) != 3 {
 		t.Fatalf("Saved = %+v, %v", saved, err)
 	}
@@ -180,5 +181,68 @@ func TestResumeStartsAfreshWhenItCannotLoad(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, idle+".json")); !os.IsNotExist(err) {
 		t.Errorf("a saved conversation closed without its agent is still there: %v", err)
+	}
+}
+
+// A conversation that runs on a server is saved with its server and session
+// and reads back the same; a file written before F8 has neither and loads
+// unchanged, as a local conversation.
+func TestSavedConversationKeepsServerAndSession(t *testing.T) {
+	dir := t.TempDir()
+	want := SavedConversation{
+		ID: "0badc0de:s-7", Folder: "remote://0badc0de/srv/app", Agent: "claude-acp", AgentName: "claude 1.0",
+		Server: "0badc0de", Session: "s-7", Title: "t", CreatedAt: "2026-01-02T03:04:05Z", UpdatedAt: "2026-01-02T03:04:05Z",
+		Items: json.RawMessage(`[{"kind":"user","text":"hi"}]`),
+	}
+	c := &ChatService{dir: dir}
+	path, err := c.savedPath(want.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Saved()
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Saved = %+v, %v", got, err)
+	}
+	if got[0].ID != want.ID || got[0].Server != want.Server || got[0].Session != want.Session || got[0].Folder != want.Folder {
+		t.Errorf("saved = %+v, want %+v", got[0], want)
+	}
+	if !strings.Contains(string(b), `"server":"0badc0de"`) || !strings.Contains(string(b), `"session":"s-7"`) {
+		t.Errorf("file = %s", b)
+	}
+	for _, bad := range []string{"0badc0de:", "0badc0de:../x", "0badc0de:a/b"} {
+		if _, err := c.savedPath(bad); err == nil {
+			t.Errorf("savedPath(%q) was taken", bad)
+		}
+	}
+
+	// A file from before F8: no server, no session, and neither is written
+	// back for it.
+	old := `{"id":"00000000000000aa","folder":"/p","agent":"fake","sessionId":"s1","title":"old","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","items":[]}`
+	if err := os.WriteFile(filepath.Join(dir, "00000000000000aa.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = c.Saved()
+	if err != nil || len(got) != 2 {
+		t.Fatalf("Saved with an old file = %+v, %v", got, err)
+	}
+	var sv SavedConversation
+	for _, g := range got {
+		if g.ID == "00000000000000aa" {
+			sv = g
+		}
+	}
+	if sv.Server != "" || sv.Session != "" || sv.SessionID != "s1" || sv.Title != "old" {
+		t.Errorf("old file = %+v", sv)
+	}
+	out, _ := json.Marshal(sv)
+	if strings.Contains(string(out), `"server"`) || strings.Contains(string(out), `"session":`) {
+		t.Errorf("an old conversation gained %s", out)
 	}
 }

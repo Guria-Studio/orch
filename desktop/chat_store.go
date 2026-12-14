@@ -28,6 +28,12 @@ type SavedConversation struct {
 	AgentName string `json:"agentName,omitempty"`
 	// SessionID is the agent's ACP session id, what session/load takes.
 	SessionID string `json:"sessionId"`
+	// Server and Session name a conversation that runs on a server: its
+	// saved id (8 hex) and the server's own session id, which the page
+	// attaches to again. Both are empty for a local one, and absent from a
+	// file written before F8; Folder is then the qualified root.
+	Server  string `json:"server,omitempty"`
+	Session string `json:"session,omitempty"`
 	Title     string `json:"title"`
 	CreatedAt string `json:"createdAt"` // RFC 3339, UTC
 	UpdatedAt string `json:"updatedAt"`
@@ -52,10 +58,40 @@ func newConversationID() string {
 // savedPath is id's file. The id comes from the window and names a file, so
 // only what newConversationID makes is taken.
 func (c *ChatService) savedPath(id string) (string, error) {
+	if server, plain, remote := splitID(id); remote {
+		if !safeSession(plain) {
+			return "", fmt.Errorf("no conversation %q", id)
+		}
+		return filepath.Join(c.dir, server+"-"+plain+".json"), nil
+	}
 	if b, err := hex.DecodeString(id); err != nil || len(b) != 8 || id != strings.ToLower(id) {
 		return "", fmt.Errorf("no conversation %q", id)
 	}
 	return filepath.Join(c.dir, id+".json"), nil
+}
+
+// safeSession: a server's session id as a file name part, whatever it looks
+// like: letters, digits, "_" and "-", up to 64.
+func safeSession(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// idOfFile is the conversation id a file name stands for: the file's name for
+// a local one, <server>:<session> for <server>-<session>.
+func idOfFile(name string) string {
+	if len(name) > 9 && name[8] == '-' && isServerID(name[:8]) {
+		return name[:8] + ":" + name[9:]
+	}
+	return name
 }
 
 func readSaved(path string) (SavedConversation, error) {
@@ -92,8 +128,19 @@ func (c *ChatService) Save(id, title string, items json.RawMessage) error {
 	}
 	c.mu.Lock()
 	live := c.sessions[id]
+	info, isRemote := c.remote[id]
 	c.mu.Unlock()
+	server, session, remote := splitID(id)
 	switch {
+	case remote:
+		// A conversation on a server: it is known by its tab (or its file).
+		if _, tab := c.tabOf(server, session); !known && !tab && !isRemote {
+			return fmt.Errorf("no conversation %q; open one first", id)
+		}
+		sv.Server, sv.Session = server, session
+		if isRemote {
+			sv.Folder, sv.Agent, sv.AgentName = info.dir, info.agent, info.name
+		}
 	case live != nil:
 		// The session may be a new one since the last save (a resume that
 		// fell back to session/new).
@@ -137,10 +184,11 @@ func (c *ChatService) Saved() ([]SavedConversation, error) {
 		return nil, err
 	}
 	for _, e := range entries {
-		id, ok := strings.CutSuffix(e.Name(), ".json")
+		name, ok := strings.CutSuffix(e.Name(), ".json")
 		if !ok {
 			continue
 		}
+		id := idOfFile(name)
 		path, err := c.savedPath(id)
 		if err != nil {
 			continue // not one of ours
@@ -175,6 +223,15 @@ func (c *ChatService) Resume(id string) (Opened, error) {
 			return Opened{}, fmt.Errorf("no saved conversation %q", id)
 		}
 		return Opened{}, err
+	}
+	if sv.Server != "" {
+		// On a server the agent starts anew in its folder (the qualified
+		// root): the session that ran there is Attach's, not session/load's.
+		o, err := c.open(sv.Folder, sv.Agent, "", "")
+		if err != nil {
+			return Opened{}, err
+		}
+		return o, nil
 	}
 	return c.open(sv.Folder, sv.Agent, id, sv.SessionID)
 }

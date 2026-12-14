@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // TestMain lets the test binary play an ACP agent (DESKTOP_FAKE_AGENT set):
@@ -233,6 +235,7 @@ func TestChatService(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "p")
 	copyProject(t, root)
 	c := newChatService()
+	admitChat(t, c, root)
 	ev := make(events, 64)
 	c.emit = func(name string, data any) {
 		if name == "chat" {
@@ -378,6 +381,7 @@ func TestSetOptionTimesOut(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "p")
 	copyProject(t, root)
 	c := newChatService()
+	admitChat(t, c, root)
 	t.Cleanup(func() { _ = c.ServiceShutdown() })
 	o, err := c.Open(root, "fake")
 	if err != nil {
@@ -410,6 +414,7 @@ func TestChatServiceStateAndMode(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "p")
 	copyProject(t, root)
 	c := newChatService()
+	admitChat(t, c, root)
 	t.Cleanup(func() { _ = c.ServiceShutdown() })
 	o, err := c.Open(root, "fake/b")
 	if err != nil {
@@ -469,6 +474,7 @@ func TestOpenTimesOut(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "p")
 	copyProject(t, root)
 	c := newChatService()
+	admitChat(t, c, root)
 	t.Cleanup(func() { _ = c.ServiceShutdown() })
 	if _, err := c.Open(root, "fake"); err == nil || !strings.Contains(err.Error(), "did not start within") {
 		t.Errorf("Open on a hung agent: %v", err)
@@ -487,6 +493,7 @@ func TestShutdownDuringOpen(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "p")
 	copyProject(t, root)
 	c := newChatService()
+	admitChat(t, c, root)
 
 	opened := make(chan error, 1)
 	go func() {
@@ -524,5 +531,148 @@ func TestShutdownDuringOpen(t *testing.T) {
 	}
 	if _, err := c.Open(root, "fake"); err == nil {
 		t.Error("Open after shutdown succeeded")
+	}
+}
+
+// admitChat makes c admit dirs as the folders the person added, on a temp
+// HOME (so desktop.json and the saved conversations are the test's own).
+func admitChat(t *testing.T, c *ChatService, dirs ...string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	p := newProjects(Settings{})
+	t.Cleanup(func() { _ = p.ServiceShutdown() })
+	for _, d := range dirs {
+		if err := p.Add(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.projects = p
+	c.dir = filepath.Join(home, "conversations")
+}
+
+// A local conversation is admitted as a terminal is: a folder that was not
+// added is refused with files.not_added by Open, Agents and ConnectedAgents,
+// and so is every folder of a service that has no projects.
+func TestChatRefusesAFolderNotAdded(t *testing.T) {
+	fakeOnPath(t)
+	added := filepath.Join(t.TempDir(), "p")
+	copyProject(t, added)
+	other := filepath.Join(t.TempDir(), "q")
+	copyProject(t, other)
+	c := newChatService()
+	admitChat(t, c, added)
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+
+	if _, err := c.Agents(added); err != nil {
+		t.Errorf("Agents of an added folder: %v", err)
+	}
+	if _, err := c.ConnectedAgents(added); err != nil {
+		t.Errorf("ConnectedAgents of an added folder: %v", err)
+	}
+	for _, call := range map[string]func(dir string) error{
+		"Open":            func(dir string) error { _, err := c.Open(dir, "fake"); return err },
+		"Agents":          func(dir string) error { _, err := c.Agents(dir); return err },
+		"ConnectedAgents": func(dir string) error { _, err := c.ConnectedAgents(dir); return err },
+	} {
+		wantRunCode(t, call(other), "files.not_added")
+		wantRunCode(t, call(""), "files.not_added")
+	}
+
+	bare := newChatService()
+	t.Cleanup(func() { _ = bare.ServiceShutdown() })
+	_, err := bare.Open(added, "fake")
+	wantRunCode(t, err, "files.not_added")
+}
+
+// A qualified folder goes to its server's daemon: the agent runs there (the
+// test binary playing it on the daemon's PATH), the id is <server>:<session>,
+// Attach brings its events as "chat" events and Send a turn, the chat is a
+// remote tab and a saved conversation until Close. A folder that server does
+// not hold is refused here, and by the server if asked directly.
+func TestChatRunsOnAServer(t *testing.T) {
+	fakeOnPath(t)
+	p, s, _, id := searchServers(t)
+	dir := filepath.Join(t.TempDir(), "p")
+	copyProject(t, dir)
+	root, err := s.AddFolder(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newChatService()
+	c.dir = filepath.Join(t.TempDir(), "conversations")
+	c.projects, c.servers = p, s
+	ev := make(events, 64)
+	c.emit = func(name string, data any) {
+		if name == "chat" {
+			ev <- data.(ChatEvent)
+		}
+	}
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+
+	o, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, session, remote := splitID(o.ID)
+	if !remote || server != id || session == "" || o.Agent != "fake" {
+		t.Fatalf("opened = %+v; want an id of the form %s:<session>", o, id)
+	}
+	if tabs := p.remoteTabs(); len(tabs) != 1 || tabs[0] != (RemoteTab{Server: id, Kind: "chat", Session: session, Title: "fake"}) {
+		t.Errorf("remoteTabs = %+v", tabs)
+	}
+
+	if err := c.Attach(o.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(o.ID, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	u := ev.next(t, "update")
+	if u.Session != o.ID || u.Seq < 1 || !strings.Contains(string(u.Event.Update), "echo: hi") {
+		t.Errorf("update = %+v", u)
+	}
+
+	items := json.RawMessage(`[{"kind":"user","text":"hi"}]`)
+	if err := c.Save(o.ID, "hi", items); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := c.Saved()
+	if err != nil || len(saved) != 1 {
+		t.Fatalf("Saved = %+v, %v", saved, err)
+	}
+	if sv := saved[0]; sv.ID != o.ID || sv.Server != id || sv.Session != session || sv.Folder != root || sv.Agent != "fake" {
+		t.Errorf("saved = %+v", sv)
+	}
+
+	// Outside the folders this server holds: refused here before anything is
+	// sent, and by the server when asked directly.
+	_, err = c.Open(workspace.QualifyRoot(id, "/srv/other"), "fake")
+	wantRunCode(t, err, "files.not_added")
+	_, err = c.Agents(workspace.QualifyRoot(id, "/srv/other"))
+	wantRunCode(t, err, "files.not_added")
+	_, err = c.Open(workspace.QualifyRoot("0badc0de", "/srv/other"), "fake")
+	wantRunCode(t, err, "files.not_added") // a server nobody saved holds no folder either
+	cl, _, _, err := newRouter(nil, s).folder(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = cl.Agents().Open(callCtx(), t.TempDir(), "fake", "")
+	wantRunCode(t, err, "files.not_added")
+
+	if err := c.Detach(o.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(o.ID); err != nil {
+		t.Fatal(err)
+	}
+	if tabs := p.remoteTabs(); len(tabs) != 0 {
+		t.Errorf("remoteTabs after Close = %+v", tabs)
+	}
+	if saved, _ := c.Saved(); len(saved) != 0 {
+		t.Errorf("Saved after Close = %+v", saved)
+	}
+	if err := c.Send(o.ID, "x"); err == nil {
+		t.Error("Send to a closed remote conversation was taken")
 	}
 }
