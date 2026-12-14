@@ -44,11 +44,11 @@ func TestRouterParseRoot(t *testing.T) {
 	if err != nil || path != "/srv/app" {
 		t.Fatalf("parseRoot(%s) = %v, %q, %v", root, h, path, err)
 	}
-	c, ok := h.(*remote.Client)
+	c, ok := h.(*remote.Link)
 	if !ok || c.Server() != info.ID {
-		t.Fatalf("parseRoot(%s) host = %T, want the client of %s", root, h, info.ID)
+		t.Fatalf("parseRoot(%s) host = %T, want the link of %s", root, h, info.ID)
 	}
-	// The client answers: it is the live connection to devbox's daemon.
+	// The link answers: it is the live connection to devbox's daemon.
 	hi, err := c.Info(context.Background())
 	if home, _ := d.Home("devbox"); err != nil || hi.Home != home {
 		t.Errorf("routed client Info = %+v, %v; want home %s", hi, err, home)
@@ -92,8 +92,8 @@ func TestRouterParseID(t *testing.T) {
 		t.Errorf("qualifyID = %q", id)
 	}
 	h, plain, err := r.parseID(id)
-	if c, ok := h.(*remote.Client); err != nil || !ok || c.Server() != info.ID || plain != "0a1b2c3d4e5f" {
-		t.Errorf("parseID(%q) = %T, %q, %v; want the client of %s and the server's id", id, h, plain, err, info.ID)
+	if c, ok := h.(*remote.Link); err != nil || !ok || c.Server() != info.ID || plain != "0a1b2c3d4e5f" {
+		t.Errorf("parseID(%q) = %T, %q, %v; want the link of %s and the server's id", id, h, plain, err, info.ID)
 	}
 
 	for _, bad := range []string{"ffffffff:t1", info.ID + ":", ""} {

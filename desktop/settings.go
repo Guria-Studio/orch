@@ -291,6 +291,63 @@ func (p *Projects) removeServer(id string) (bool, error) {
 	return true, p.saveRemote(r)
 }
 
+// renameServer sets server id's display name (already cleaned) and reports
+// whether it was saved; nothing is written when the name is the same.
+func (p *Projects) renameServer(id, name string) (bool, error) {
+	p.change.Lock()
+	defer p.change.Unlock()
+	r := p.remote()
+	i := slices.IndexFunc(r.Servers, func(s SavedServer) bool { return s.ID == id })
+	if i < 0 {
+		return false, nil
+	}
+	if r.Servers[i].Name == name {
+		return true, nil
+	}
+	r.Servers[i].Name = name
+	return true, p.saveRemote(r)
+}
+
+// addRemoteTab records a remote terminal or chat to reopen on launch (D21).
+// The tab of the same server and session is updated in place, and a tab with
+// no title keeps the one it had; a server that is no longer saved records
+// nothing, so a late attach cannot bring a removed server's tab back.
+func (p *Projects) addRemoteTab(tab RemoteTab) error {
+	p.change.Lock()
+	defer p.change.Unlock()
+	r := p.remote()
+	if !slices.ContainsFunc(r.Servers, func(s SavedServer) bool { return s.ID == tab.Server }) {
+		return nil
+	}
+	same := func(t RemoteTab) bool { return t.Server == tab.Server && t.Session == tab.Session }
+	if i := slices.IndexFunc(r.RemoteTabs, same); i >= 0 {
+		if tab.Title == "" {
+			tab.Title = r.RemoteTabs[i].Title
+		}
+		if r.RemoteTabs[i] == tab {
+			return nil
+		}
+		r.RemoteTabs[i] = tab
+	} else {
+		r.RemoteTabs = append(r.RemoteTabs, tab)
+	}
+	return p.saveRemote(r)
+}
+
+// removeRemoteTab forgets the remote tab of session on server; nothing is
+// written when there is none.
+func (p *Projects) removeRemoteTab(server, session string) error {
+	p.change.Lock()
+	defer p.change.Unlock()
+	r := p.remote()
+	n := len(r.RemoteTabs)
+	r.RemoteTabs = slices.DeleteFunc(r.RemoteTabs, func(t RemoteTab) bool { return t.Server == server && t.Session == session })
+	if len(r.RemoteTabs) == n {
+		return nil
+	}
+	return p.saveRemote(r)
+}
+
 // clientID is this Mac's client id, made and saved the first time.
 func (p *Projects) clientID() (string, error) {
 	p.mu.RLock()
