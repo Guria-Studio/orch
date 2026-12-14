@@ -19,6 +19,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/stream"
 )
 
 // Runs starts a project's `orch run` detached (arch 002, C10 *Start*, D9,
@@ -54,7 +55,14 @@ type Runs struct {
 	// signalled is the run Stop last sent SIGTERM, per project (runstop.go);
 	// guarded by mu.
 	signalled map[stopKey]bool
+	// wake gives an attach the notifier that says "the log may have grown"
+	// (stream.FileTail); production polls every attachPoll, tests inject
+	// their own so nothing sleeps.
+	wake func(ctx context.Context) <-chan struct{}
 }
+
+// attachPoll is how often an attached run log is looked at for appends.
+const attachPoll = 250 * time.Millisecond
 
 // KeptRunLogs is how many logs a project keeps under
 // ~/.orch/workspace/runs/<project-id>/: the newest, the run going on and
@@ -329,6 +337,91 @@ func ReadRunJSON(dir string) (RunJSON, error) {
 	}
 	err = json.Unmarshal(b, &rec)
 	return rec, err
+}
+
+// Attach tails the newest log of root's run (C10 *Output*, FR-37): the last
+// 1 MiB of it from `from` on (a gap marks what was skipped), then every
+// append, as sink calls in order from one goroutine, until the returned
+// detach runs. detach waits out a sink call in progress; after it returns
+// sink is never called again. The log is the one that is newest when Attach
+// runs; the run's events are not here, they come through the bridge.
+func (r *Runs) Attach(ctx context.Context, root string, from int64, sink func(workspace.OutChunk)) (func(), error) {
+	rt, err := Admit(ctx, r.opts.Roots, root)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := rt.Stat(".orchestrator")
+	_ = rt.Close()
+	if err != nil || !fi.IsDir() {
+		return nil, errNotAProject(root)
+	}
+	if r.opts.Home == "" {
+		return nil, workspace.NewCoded("remote.protocol", "run.attach: this host keeps no run logs", "detail", "no home")
+	}
+	paths, err := config.ResolvePaths(root, "", "")
+	if err != nil {
+		return nil, workspace.NewCoded("remote.protocol", "run.attach: "+err.Error(), "detail", "paths")
+	}
+	if !safeName(paths.ID) {
+		return nil, workspace.NewCoded("remote.protocol", "run.attach: project id "+strconv.Quote(paths.ID)+" cannot name a folder", "detail", "project id")
+	}
+	log, ok := newestRunLog(filepath.Join(RunsDir(r.opts.Home), paths.ID))
+	if !ok {
+		return nil, workspace.NewCoded("remote.protocol", "run.attach: no run has output here yet", "detail", "no run log")
+	}
+
+	tctx, cancel := context.WithCancel(context.Background()) // not the request's: the tail outlives it
+	wake := r.wakeFor(tctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = stream.FileTail(tctx, log, from, wake, func(c stream.TailChunk) {
+			sink(workspace.OutChunk{Offset: c.Offset, Data: c.Data, Gap: c.Gap})
+		})
+	}()
+	return func() { cancel(); <-done }, nil
+}
+
+func (r *Runs) wakeFor(ctx context.Context) <-chan struct{} {
+	if r.wake != nil {
+		return r.wake(ctx)
+	}
+	ch := make(chan struct{}, 1)
+	go func() {
+		t := time.NewTicker(attachPoll)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				select {
+				case ch <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	return ch
+}
+
+// newestRunLog is the path of the newest .log in dir; names are UTC
+// timestamps, so name order is start order.
+func newestRunLog(dir string) (string, bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", false
+	}
+	newest := ""
+	for _, e := range entries {
+		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".log") && e.Name() > newest {
+			newest = e.Name()
+		}
+	}
+	if newest == "" {
+		return "", false
+	}
+	return filepath.Join(dir, newest), true
 }
 
 // rotateRunLogs deletes all but the newest keep logs of dir. Their names
