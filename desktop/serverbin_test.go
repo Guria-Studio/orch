@@ -191,3 +191,63 @@ func TestServerDirs(t *testing.T) {
 		t.Errorf("serverDirs = %v", got)
 	}
 }
+
+// devLayout makes bin/<app>/Contents/MacOS and bin/server under a temp dir,
+// as `wails3 task build:server` and the darwin run task leave them, writes the
+// bundle into bin/server, and returns the MacOS directory and bin/server.
+func devLayout(t *testing.T, app string) (macos, server string) {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "bin")
+	macos = filepath.Join(bin, app, "Contents", "MacOS")
+	server = filepath.Join(bin, "server")
+	for _, d := range []string{macos, server} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeBundle(t, server, "dev binary of ")
+	return macos, server
+}
+
+// `wails3 dev` on macOS runs bin/orch.dev.app/Contents/MacOS/orch, a bundle
+// the run task rebuilds on every launch, while build:server writes bin/server.
+func TestServerDirsDevBundleFindsBinServer(t *testing.T) {
+	macos, server := devLayout(t, "orch.dev.app")
+	sb, err := openServerBinaries(serverDirs(macos), "v1.2.3-4-gabc")
+	if err != nil {
+		t.Fatalf("dev bundle: %v", err)
+	}
+	if filepath.Clean(sb.dir) != server {
+		t.Errorf("dir = %q, want %q", sb.dir, server)
+	}
+	if _, err := sb.For("linux", "amd64"); err != nil {
+		t.Errorf("For(linux, amd64): %v", err)
+	}
+}
+
+func TestServerDirsBundleResourcesComeFirst(t *testing.T) {
+	macos, _ := devLayout(t, "orch.dev.app")
+	res := filepath.Join(filepath.Dir(macos), "Resources", "server")
+	if err := os.MkdirAll(res, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeBundle(t, res, "bundled binary of ")
+	sb, err := openServerBinaries(serverDirs(macos), "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Clean(sb.dir) != res {
+		t.Errorf("dir = %q, want the bundle's own %q", sb.dir, res)
+	}
+}
+
+// Only the dev bundle looks beside itself: a release orch.app (installed in
+// /Applications, say) or a MacOS directory outside a .dev.app never reads a
+// server/ that happens to sit next to the bundle.
+func TestServerDirsOnlyDevBundleLooksBesideIt(t *testing.T) {
+	for _, app := range []string{"orch.app", "orch.dev", filepath.Join("orch.dev.app", "x")} {
+		macos, _ := devLayout(t, app)
+		_, err := openServerBinaries(serverDirs(macos), "v1")
+		wantCode(t, err, "remote.no_server_binary")
+	}
+}

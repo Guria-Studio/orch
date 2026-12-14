@@ -18,8 +18,18 @@ vars:
   VERSION:
     sh: git describe --tags --always --dirty 2>/dev/null || echo dev
   # Where `build:server` writes; the macOS bundle step points it at
-  # Contents/Resources/server, `wails3 dev` finds bin/server beside the exe.
+  # Contents/Resources/server. Under `wails3 dev` the app finds bin/server
+  # beside its exe (bin/orch on Linux and Windows) or, on macOS, beside the
+  # bin/orch.dev.app bundle the run task rebuilds on every launch
+  # (serverDirs in serverbin.go).
   SERVER_DIR: '{{.SERVER_DIR | default "bin/server"}}'
+  # The version `build:server` stamps, which the app's install script checks
+  # against its own main.version. A dev app is not stamped (it says "dev"),
+  # so neither are the dev server binaries: a `git describe --dirty` would
+  # drift between the two after the first edit or commit. The install key
+  # still tells two dev builds apart by their sha256. The macOS bundle step
+  # passes VERSION, the same value as the packaged app's -X main.version.
+  SERVER_VERSION: '{{.SERVER_VERSION | default "dev"}}'
 
 includes:
   common: ./build/Taskfile.yml
@@ -37,10 +47,11 @@ tasks:
     summary: Builds the four gzipped server binaries and SHA256SUMS into SERVER_DIR (default bin/server)
     desc: |
       Cross-compiles `orch` (CGO_ENABLED=0, the .goreleaser.yaml flags) for
-      linux|darwin x amd64|arm64, stamped with VERSION, and writes
+      linux|darwin x amd64|arm64, stamped with SERVER_VERSION ("dev" by
+      default, what a `wails3 dev` app reports), and writes
       orch_<os>_<arch>.gz plus SHA256SUMS (digests of the UNcompressed
       binaries) into SERVER_DIR. The packaging step reuses it with
-      SERVER_DIR=<app>/Contents/Resources/server.
+      SERVER_DIR=<app>/Contents/Resources/server and SERVER_VERSION=VERSION.
     vars:
       OUT:
         sh: mkdir -p '{{.SERVER_DIR}}' && cd '{{.SERVER_DIR}}' && pwd
@@ -51,6 +62,7 @@ tasks:
         vars:
           TARGET_OS: '{{.ITEM}}'
           OUT: '{{.OUT}}'
+          SERVER_VERSION: '{{.SERVER_VERSION}}'
       - cmd: |
           cd '{{.OUT}}' && : > SHA256SUMS
           for f in orch_*.gz; do
@@ -69,7 +81,7 @@ tasks:
           bin="$(mktemp)"
           trap 'rm -f "$bin"' EXIT
           (cd .. && CGO_ENABLED=0 GOOS={{.TARGET_OS}} GOARCH={{.ITEM}} \
-            go build -trimpath -ldflags "-s -w -X main.version={{.VERSION}}" -o "$bin" ./cmd/orch)
+            go build -trimpath -ldflags "-s -w -X main.version={{.SERVER_VERSION}}" -o "$bin" ./cmd/orch)
           gzip -n -9 -c "$bin" > '{{.OUT}}/orch_{{.TARGET_OS}}_{{.ITEM}}.gz'
 
   package:

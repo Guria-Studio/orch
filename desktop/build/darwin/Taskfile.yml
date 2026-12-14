@@ -170,9 +170,12 @@ tasks:
       - cp build/darwin/icons.icns "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
       # The four server binaries and SHA256SUMS, for installing a server with
       # no internet on it. Same VERSION as the app's -X main.version above.
-      - task: common:build:server
+      # The leading ':' is desktop/Taskfile.yml's build:server: `common:`
+      # here is build/Taskfile.yml, whose build:server is Wails' server mode.
+      - task: :build:server
         vars:
           SERVER_DIR: '{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources/server'
+          SERVER_VERSION: '{{.VERSION}}'
       - |
         if [ -f build/darwin/Assets.car ]; then
           cp build/darwin/Assets.car "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
