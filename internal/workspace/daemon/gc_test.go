@@ -88,6 +88,21 @@ func TestGCKeepsOwnPreviousAndCurrent(t *testing.T) {
 	}
 }
 
+// The daemon's build is the key it runs from (cli: sshx.InstalledKey of its
+// executable), which need not be current's target nor the newest install: an
+// older desktop connecting after a newer one flipped current. Its own key
+// survives even when no process is seen running from it.
+func TestGCKeepsOwnWhenItIsNeitherCurrentNorNewest(t *testing.T) {
+	bin := binFixture(t, t.TempDir())
+	if err := collectVersions(bin, keyB, noProcess, t.Logf); err != nil {
+		t.Fatalf("collectVersions: %v", err)
+	}
+	// B its own, D current's target and the newest other one.
+	if got, want := entries(t, bin), []string{keyB, keyD, currentLink}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("bin holds %v, want %v", got, want)
+	}
+}
+
 func TestGCKeepsAVersionInUse(t *testing.T) {
 	bin := binFixture(t, t.TempDir())
 	running := func() ([]string, error) {

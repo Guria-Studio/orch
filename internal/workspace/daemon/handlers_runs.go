@@ -93,9 +93,9 @@ func (c *conn) runStop(ctx context.Context, params json.RawMessage) (any, error)
 
 // runBinary is the orch a run starts with (D9 (1)): the daemon's own
 // versioned binary, ~/.orch/bin/<build>/orch, so the run keeps its version
-// across an upgrade. A daemon that does not know its install key (build "",
-// until the CLI passes it) runs its own executable, which is that same file
-// when it was installed by the IDE.
+// across an upgrade. A daemon that does not know its install key (build "":
+// `orch workspace serve` run from outside ~/.orch/bin/<key>/, see
+// sshx.InstalledKey) runs its own executable.
 func runBinary(home, build string) string {
 	if build != "" {
 		return filepath.Join(home, ".orch", "bin", build, "orch")
