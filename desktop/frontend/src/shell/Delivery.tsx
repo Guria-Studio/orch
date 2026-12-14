@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronRight, GitPullRequest } from "lucide-react";
 import { Browser } from "@wailsio/runtime";
-import type { ProjectTasks, Task } from "../api";
+import { projectBase, type ProjectTasks, type Task } from "../api";
 import { CARD_H, CARD_W } from "../board";
 import { fixedRate, jobGraph, maxRetries, pipelineStages, prLabel, prTasks, type CiResponse, type CiWorkflow, type Metrics, type MetricsRow, type Stage } from "../delivery";
 import { fmt, useT, type MessageKey } from "../i18n";
@@ -22,7 +22,7 @@ function useProjectJSON<T>(projectId: string, path: string, every: number): { da
     setState({ data: null, error: "" });
     const read = async () => {
       try {
-        const res = await fetch(`/p/${encodeURIComponent(projectId)}/api/${path}`);
+        const res = await fetch(`${projectBase({ project_id: projectId })}/api/${path}`);
         const text = await res.text();
         if (!live) return;
         if (res.ok) return setState({ data: JSON.parse(text) as T, error: "" });

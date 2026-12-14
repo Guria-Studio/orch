@@ -13,7 +13,16 @@ export type Project = {
   in_progress: number;
   blocked: number;
   done: number;
+  // The server the project lives on; absent for a local one.
+  server?: string;
 };
+
+// What projectBase needs of a project: its id and, when remote, its server.
+export type ProjectRef = { project_id: string; server?: string };
+
+// Where a project's dashboard lives: /p/<id> here, /r/<sid>/p/<id> on a
+// server (desktop/bridge.go turns the latter into orch.http calls).
+export const projectBase = (p: ProjectRef): string => `${p.server ? `/r/${encodeURIComponent(p.server)}` : ""}/p/${encodeURIComponent(p.project_id)}`;
 
 export type TaskStatus = "backlog" | "todo" | "in-progress" | "done" | "blocked";
 
@@ -46,9 +55,9 @@ export type TaskComment = { author?: string; body?: string; at?: string; kind?: 
 
 export type ProjectTasks = Project & { tasks: Task[] };
 
-async function getJSON<T>(url: string): Promise<T | null> {
+async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T | null> {
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal });
     return res.ok ? ((await res.json()) as T) : null;
   } catch {
     return null;
@@ -73,24 +82,60 @@ export function toWorkspaces(projects: ProjectTasks[], unavailable: Unavailable[
   ].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-type Loaded = { projects: ProjectTasks[]; unavailable: Unavailable[] };
+export type Loaded = { projects: ProjectTasks[]; unavailable: Unavailable[] };
 
-async function loadAll(): Promise<Loaded> {
-  const portfolio = await getJSON<{ projects: Project[]; unavailable: Unavailable[] | null }>("/api/portfolio");
+export type LoadDeps = {
+  get: <T>(url: string, signal?: AbortSignal) => Promise<T | null>;
+  // The signal that ends one server's load: once aborted, the server is skipped.
+  deadline: (serverId: string) => AbortSignal;
+};
+
+const SERVER_DEADLINE_MS = 8_000;
+const defaultDeps: LoadDeps = { get: getJSON, deadline: () => AbortSignal.timeout(SERVER_DEADLINE_MS) };
+
+// Rejects when the signal aborts, so a server that ignores it still lets go.
+const aborted = (signal: AbortSignal) =>
+  new Promise<never>((_, reject) => {
+    if (signal.aborted) return reject(new Error("deadline"));
+    signal.addEventListener("abort", () => reject(new Error("deadline")), { once: true });
+  });
+
+async function loadProjects(server: string | undefined, deps: LoadDeps, signal?: AbortSignal): Promise<Loaded> {
+  const prefix = server ? `/r/${encodeURIComponent(server)}` : "";
+  const portfolio = await deps.get<{ projects: Project[]; unavailable: Unavailable[] | null }>(`${prefix}/api/portfolio`, signal);
+  if (server && !portfolio) throw new Error("portfolio unavailable");
   const projects = await Promise.all(
-    (portfolio?.projects ?? []).map(async (p) => {
+    (portfolio?.projects ?? []).map(async (row) => {
+      const p = server ? { ...row, server } : row;
       if (!p.available) return { ...p, tasks: [] };
-      const body = await getJSON<{ tasks: Task[] }>(`/p/${encodeURIComponent(p.project_id)}/api/tasks`);
+      const body = await deps.get<{ tasks: Task[] }>(`${projectBase(p)}/api/tasks`, signal);
       return { ...p, tasks: body?.tasks ?? [] };
     }),
   );
   return { projects, unavailable: portfolio?.unavailable ?? [] };
 }
 
+// The local portfolio merged with each connected server's. A server that
+// rejects or passes its deadline contributes nothing and never holds the rest
+// (FR-32, NFR-14); only the local folders' unavailable list is kept.
+export async function loadAll(serverIds: string[] = [], deps: LoadDeps = defaultDeps): Promise<Loaded> {
+  const [local, ...remotes] = await Promise.allSettled([
+    loadProjects(undefined, deps),
+    ...serverIds.map((sid) => {
+      const signal = deps.deadline(sid);
+      return Promise.race([loadProjects(sid, deps, signal), aborted(signal)]);
+    }),
+  ]);
+  const base = local.status === "fulfilled" ? local.value : { projects: [], unavailable: [] };
+  const remote = remotes.flatMap((r) => (r.status === "fulfilled" ? r.value.projects : []));
+  return { projects: [...base.projects, ...remote], unavailable: base.unavailable };
+}
+
 // ponytail: polls every 10 s; F3 moves to /api/events/stream (SSE).
-export function useProjects() {
+export function useProjects(serverIds: string[] = []) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const refresh = useCallback(async () => setLoaded(await loadAll()), []);
+  const key = serverIds.join("\n");
+  const refresh = useCallback(async () => setLoaded(await loadAll(key ? key.split("\n") : [])), [key]);
   useEffect(() => {
     void refresh();
     const t = setInterval(refresh, 10_000);

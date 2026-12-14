@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ago, canInitOrch, toWorkspaces, type ProjectTasks } from "./api";
+import { ago, canInitOrch, loadAll, projectBase, toWorkspaces, type LoadDeps, type ProjectTasks } from "./api";
 import { setLanguage, type Lang } from "./i18n";
 
 afterEach(() => setLanguage("en"));
@@ -35,6 +35,58 @@ describe("canInitOrch", () => {
     const [broken] = toWorkspaces([{ ...project("x", "/c/x", false), reason: "config load failed" }], []);
     const [ok] = toWorkspaces([project("api", "/c/api")], []);
     expect([canInitOrch(plain), canInitOrch(broken), canInitOrch(ok)]).toEqual([true, false, false]);
+  });
+});
+
+describe("projectBase", () => {
+  it("is /p/<id> for a local project and /r/<sid>/p/<id> for a remote one", () => {
+    expect(projectBase({ project_id: "api" })).toBe("/p/api");
+    expect(projectBase({ project_id: "api", server: "s1" })).toBe("/r/s1/p/api");
+    expect(projectBase({ project_id: "a b", server: "s/1" })).toBe("/r/s%2F1/p/a%20b");
+  });
+});
+
+describe("loadAll", () => {
+  const row = (id: string) => ({ project_id: id, project_name: id, root: `/c/${id}`, available: true, in_progress: 0, blocked: 0, done: 0 });
+  const task = { id: "T1" };
+  // A fake dashboard: url -> body, or a function for the ones that misbehave.
+  const fake = (routes: Record<string, unknown>) =>
+    (async (url: string) => {
+      const r = routes[url];
+      if (r === undefined) return null;
+      return typeof r === "function" ? await (r as () => Promise<unknown>)() : r;
+    }) as LoadDeps["get"];
+  const never = new AbortController().signal;
+  const deps = (get: LoadDeps["get"], deadline: (sid: string) => AbortSignal = () => never): LoadDeps => ({ get, deadline });
+
+  it("lists the local and the answering server's projects, tagged by server, when another rejects", async () => {
+    const get = fake({
+      "/api/portfolio": { projects: [row("local")], unavailable: null },
+      "/p/local/api/tasks": { tasks: [task] },
+      "/r/ok/api/portfolio": { projects: [row("far")], unavailable: null },
+      "/r/ok/p/far/api/tasks": { tasks: [task] },
+      "/r/bad/api/portfolio": () => Promise.reject(new Error("link down")),
+    });
+    const out = await loadAll(["ok", "bad"], deps(get));
+    expect(out.projects.map((p) => [p.project_id, p.server ?? null, p.tasks.length])).toEqual([
+      ["local", null, 1],
+      ["far", "ok", 1],
+    ]);
+  });
+
+  it("skips a server past its deadline without holding the rest", async () => {
+    const slow = new AbortController();
+    const get = fake({
+      "/api/portfolio": { projects: [row("local")], unavailable: null },
+      "/p/local/api/tasks": { tasks: [] },
+      "/r/slow/api/portfolio": () => new Promise(() => {}), // never answers and ignores the signal
+      "/r/ok/api/portfolio": { projects: [row("far")], unavailable: null },
+      "/r/ok/p/far/api/tasks": { tasks: [] },
+    });
+    const pending = loadAll(["slow", "ok"], deps(get, (sid) => (sid === "slow" ? slow.signal : never)));
+    slow.abort(); // the injected deadline passes
+    const out = await pending;
+    expect(out.projects.map((p) => p.project_id)).toEqual(["local", "far"]);
   });
 });
 
