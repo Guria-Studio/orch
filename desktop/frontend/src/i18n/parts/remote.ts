@@ -73,7 +73,11 @@ export const en = {
   "remote.servers.state.offline": "Offline",
   "remote.servers.terminal": "{name} (home)",
   "code.remote.foreign_orch":
-    "An orch that this app did not install is already at {path} on the server (version {version}). orch left it alone; remove it or move it, then connect again.",
+    "Another orch (version {version}) runs from {path} on the server, outside ~/.orch/bin/current. In a terminal there, that copy can answer instead of the one this app installed, so commands may behave differently from the IDE. The app always starts its own copy and leaves yours alone; remove or move the other one if you want a single orch.",
+  "code.run.already_running":
+    "A run is already going on the server (pid {pid}, started {started}). Wait for it to finish or stop it first, then start a new one.",
+  "code.run.not_running":
+    "There is no run in progress on the server, so there is nothing to stop.",
   "remote.servers.add_title": "Add a server",
   "remote.servers.add_hint": "orch uses your ssh setup as it is (~/.ssh/config, ssh-agent, known_hosts). Nothing is contacted until you connect.",
   "remote.servers.target_examples": "Examples: devbox, me@100.64.0.7:2222",
@@ -209,7 +213,11 @@ export const es = {
   "remote.servers.state.offline": "Sin conexión",
   "remote.servers.terminal": "{name} (inicio)",
   "code.remote.foreign_orch":
-    "Ya hay en el servidor, en {path}, un orch que esta app no instaló (versión {version}). orch no lo tocó; quitalo o movelo y conectá de nuevo.",
+    "Otro orch (versión {version}) corre desde {path} en el servidor, fuera de ~/.orch/bin/current. En una terminal de ahí, esa copia puede responder en lugar de la que instaló esta app, así que los comandos pueden comportarse distinto que en el IDE. La app siempre arranca su propia copia y deja la tuya como está; quitá o movelo si querés un solo orch.",
+  "code.run.already_running":
+    "Ya hay una ejecución en curso en el servidor (pid {pid}, iniciada {started}). Esperá a que termine o detenela antes de empezar otra.",
+  "code.run.not_running":
+    "No hay ninguna ejecución en curso en el servidor, así que no hay nada que detener.",
   "remote.servers.add_title": "Añadir un servidor",
   "remote.servers.add_hint": "orch usa tu configuración de ssh tal como está (~/.ssh/config, ssh-agent, known_hosts). No se contacta nada hasta que conectes.",
   "remote.servers.target_examples": "Ejemplos: devbox, me@100.64.0.7:2222",
@@ -345,7 +353,11 @@ export const pt = {
   "remote.servers.state.offline": "Offline",
   "remote.servers.terminal": "{name} (início)",
   "code.remote.foreign_orch":
-    "Já existe no servidor, em {path}, um orch que este app não instalou (versão {version}). O orch não mexeu nele; remova-o ou mova-o e conecte de novo.",
+    "Outro orch (versão {version}) roda a partir de {path} no servidor, fora de ~/.orch/bin/current. Num terminal de lá, essa cópia pode responder no lugar da que este app instalou, então os comandos podem se comportar diferente do IDE. O app sempre inicia a própria cópia e deixa a sua como está; remova ou mova a outra se quiser um único orch.",
+  "code.run.already_running":
+    "Já há uma execução em andamento no servidor (pid {pid}, iniciada {started}). Aguarde terminar ou pare-a antes de iniciar outra.",
+  "code.run.not_running":
+    "Não há nenhuma execução em andamento no servidor, então não há nada para parar.",
   "remote.servers.add_title": "Adicionar um servidor",
   "remote.servers.add_hint": "O orch usa sua configuração de ssh como está (~/.ssh/config, ssh-agent, known_hosts). Nada é contatado até você conectar.",
   "remote.servers.target_examples": "Exemplos: devbox, me@100.64.0.7:2222",
