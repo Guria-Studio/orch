@@ -33,7 +33,7 @@ func TestWritingPast1MiBRotatesAndKeepsTwoFiles(t *testing.T) {
 	t.Cleanup(func() { _ = l.Close() })
 
 	line := append(bytes.Repeat([]byte("a"), 1023), '\n') // 1 KiB
-	for i := 0; i < 1024; i++ {                            // exactly 1 MiB: no rotation yet
+	for i := 0; i < 1024; i++ {                           // exactly 1 MiB: no rotation yet
 		if _, err := l.Write(line); err != nil {
 			t.Fatal(err)
 		}
