@@ -17,6 +17,7 @@ import * as worktrees from "./parts/worktrees";
 import * as navigation from "./parts/navigation";
 import * as taskdiff from "./parts/taskdiff";
 import * as remote from "./parts/remote";
+import * as toasts from "./parts/toasts";
 
 // Español neutro con tú, como el dashboard (web/src/i18n/es.ts) y
 // docs/MANUAL.es.md. Nombres de marca, comandos, flags, rutas y claves de
@@ -56,4 +57,5 @@ export const es = {
   ...navigation.es,
   ...taskdiff.es,
   ...remote.es,
+  ...toasts.es,
 } satisfies Dictionary;
