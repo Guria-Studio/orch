@@ -116,12 +116,9 @@ func TestFilesWriteReachesLocalSide(t *testing.T) {
 	}
 }
 
-func TestGitSearchUploadStubsAnswerProtocol(t *testing.T) {
+func TestSearchUploadStubsAnswerProtocol(t *testing.T) {
 	c, _, _ := pipeClient(t)
 	dir := syncedFolder(t, c)
-	if st := c.Git().Status(ctxT(t), dir); st.ErrorCode != "remote.protocol" {
-		t.Errorf("Git.Status = %+v, want remote.protocol", st)
-	}
 	if _, err := c.Search().Paths(ctxT(t), dir); !isCode(err, "remote.protocol") {
 		t.Errorf("Search.Paths = %v, want remote.protocol", err)
 	}

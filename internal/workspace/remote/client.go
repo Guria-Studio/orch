@@ -36,6 +36,9 @@ type Client struct {
 	terms  *terminals
 	// fileTimeout bounds a file call (fileDeadline when 0); tests inject theirs.
 	fileTimeout time.Duration
+	// gitDeadlines bounds the git calls (git.go's defaults when zero);
+	// SetGitDeadlines injects a test's.
+	gitDeadlines GitDeadlines
 
 	mu     sync.Mutex
 	failed error // why the client closed the connection itself (fail), if it did
@@ -142,9 +145,9 @@ func (u unfilled) Err() error {
 	return workspace.NewCoded("remote.protocol", "the server does not serve "+u.part+" in this build", "part", u.part)
 }
 
-func (c *Client) Files() workspace.Files   { return newFiles(c) }  // F6.1: List and Read; F6.2 the rest
-func (c *Client) Git() workspace.Git       { return newGit(c) }    // F6.1 skeleton; F6.4
-func (c *Client) Search() workspace.Search { return newSearch(c) } // F6.1 skeleton; F6.5
+func (c *Client) Files() workspace.Files   { return newFiles(c) }        // F6.1: List and Read; F6.2 the rest
+func (c *Client) Git() workspace.Git       { return newGit(c) }          // F6.1 skeleton; F6.4
+func (c *Client) Search() workspace.Search { return newSearch(c) }       // F6.1 skeleton; F6.5
 func (c *Client) Orch() workspace.Orch     { return unfilled{"orch"} }   // F7.1
 func (c *Client) Agents() workspace.Agents { return unfilled{"agents"} } // F8.1
 
