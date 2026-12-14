@@ -17,6 +17,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/stream"
 )
 
 // ErrNoTerminal is wrapped by every call that names a session this host does
@@ -24,31 +25,31 @@ import (
 var ErrNoTerminal = errors.New("no terminal")
 
 // The caps of a terminal's stream (rule "streamed output is batched, capped
-// and resumable"; arch 002, C5). The batch caps are C5's terminal Batcher
-// values; F5.4.T1 turns them into stream.Batcher and F5.4.T2 puts the 1 MiB
-// resumable ring in front of Attach in place of the backlog below.
+// and resumable"; arch 002, C5, D14).
 const (
-	// batchCap is the most bytes one chunk carries: a read that would pass it
-	// is split, and a full batch goes out at once.
-	batchCap = 32 << 10
-	// batchWindow is the longest the first byte of a batch waits for more.
-	batchWindow = 16 * time.Millisecond
+	// ringSize is what a session keeps of its output, attached or not: the
+	// pty is always drained into it, so a program never stalls because nobody
+	// reads, and an Attach from an offset that fell out is told the Gap.
+	ringSize = stream.TerminalRingSize
+	// batchCap is the most bytes one chunk carries: a read of the ring that
+	// would pass it is split.
+	batchCap = stream.TerminalBatchBytes
+	// batchWindow is the longest live output waits for more before it goes
+	// to the sink, once the sink has caught up with the ring.
+	batchWindow = stream.TerminalBatchDelay
 	// readSize is one read of the pty.
 	readSize = 32 << 10
-	// backlogCap bounds what a session holds while no sink is attached; past
-	// it the oldest bytes go and the next Attach is told how many (Gap).
-	backlogCap = 256 << 10
 	// maxEnded bounds the sessions kept after they ended with no sink
 	// attached, each for its first Attach (a command that prints and exits
-	// before anyone attaches); past it the oldest is dropped.
+	// before anyone attaches); past it the oldest is dropped with its ring.
 	maxEnded = 16
 )
 
 type terminals struct {
 	opts  Options
 	start StartFunc
-	// after starts a batch's flush deadline; tests replace it with a channel
-	// they fire, so nothing waits on the clock.
+	// after starts a batch's window; tests replace it with a channel they
+	// fire, so nothing waits on the clock.
 	after func(time.Duration) <-chan time.Time
 
 	mu    sync.Mutex
@@ -61,33 +62,56 @@ func newTerminals(opts Options, start StartFunc) *terminals {
 	return &terminals{opts: opts, start: start, after: time.After, open: map[string]*session{}}
 }
 
-// session is one command on a pty. Its pump goroutine is the only caller of a
-// live session's sink, and calls it with no lock held, so chunks arrive in
-// order and a sink may call any method of the host (Write, Resize, Close,
-// Attach, its own detach). A slow sink holds the pump, which stops reading the
-// pty, whose buffer then stops the program: backpressure, nothing dropped and
-// no unbounded queue. Bytes are dropped only while no sink is attached, past
-// backlogCap, and the next Attach reports them as Gap.
+// session is one command on a pty. Its pump goroutine reads the pty into the
+// ring and never waits on anyone (D14): a detached session, or one whose sink
+// is slow, keeps running, and what the ring overwrote is reported as Gap to
+// the sink that asks for it. Each Attach gets a subscriber, whose goroutine
+// is the only caller of its sink and reads the ring from the Attach's offset
+// on; a session has at most one subscriber.
 type session struct {
 	cmd  *exec.Cmd // nil for a session a test drives
 	pty  *os.File  // nil for a session a test drives
-	wake chan struct{} // an Attach left chunks in pending for the pump
-	done chan struct{} // closed once the command is gone and its exit is queued or delivered
+	ring *stream.Ring
+	done chan struct{} // closed once the command is gone and its exit recorded
 
-	mu      sync.Mutex
-	sink    func(workspace.TermChunk)
-	subs    int                   // counts Attach calls: a detach only clears its own sink
-	pending []workspace.TermChunk // owed to sink by its Attach, not delivered yet
-	backlog []workspace.TermChunk // held while no sink is attached (capped)
-	held    int                   // bytes in backlog
-	offset  int64                 // of the next byte the command prints
-	closed  bool                  // Close hung it up
-	ended   bool                  // the command is gone and its exit is queued
-	handed  bool                  // the exit reached a sink: nothing left to attach to
+	mu     sync.Mutex
+	sub    *subscriber         // the attached one, if any
+	exit   *workspace.TermExit // set once the command is gone and the pty drained
+	closed bool                // Close hung it up
+	handed bool                // the exit reached a sink: nothing left to attach to
 }
 
 func newSession(cmd *exec.Cmd, f *os.File) *session {
-	return &session{cmd: cmd, pty: f, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	return &session{cmd: cmd, pty: f, ring: stream.NewRing(ringSize), done: make(chan struct{})}
+}
+
+// subscriber is one Attach of a session.
+type subscriber struct {
+	wake chan struct{} // cap 1: the ring grew or the session ended
+	quit chan struct{} // closed by stop
+	once sync.Once
+}
+
+func newSubscriber() *subscriber {
+	return &subscriber{wake: make(chan struct{}, 1), quit: make(chan struct{})}
+}
+
+func (sub *subscriber) poke() {
+	select {
+	case sub.wake <- struct{}{}:
+	default: // a wake-up is queued already
+	}
+}
+
+func (sub *subscriber) stop() { sub.once.Do(func() { close(sub.quit) }) }
+
+func (sub *subscriber) stopped() bool {
+	select {
+	case <-sub.quit:
+		return true
+	default:
+		return false
+	}
 }
 
 // Open starts argv (nil: the login shell) on a pty in dir ("" is Options.Home)
@@ -157,145 +181,53 @@ func exitOf(st *os.ProcessState) *workspace.TermExit {
 	return exit
 }
 
-// pump reads what the command prints from r and hands it out in batches of
-// at most batchCap bytes, each sent once it is full or batchWindow after its
-// first byte, whichever comes first. When r ends it sends what is left, then
-// the exit wait reports. The reader goroutine hands each read over unbuffered,
-// so the pump holding (a slow sink) stops the reads.
+// pump drains r (the pty) into the session's ring until it ends, waking the
+// subscriber after each read, then records the exit wait reports. It never
+// blocks on a sink.
 func (t *terminals) pump(id string, s *session, r io.Reader, wait func() *workspace.TermExit) {
-	reads := make(chan []byte)
-	go func() {
-		defer close(reads)
-		buf := make([]byte, readSize)
-		for {
-			n, err := r.Read(buf)
-			if n > 0 {
-				reads <- append([]byte(nil), buf[:n]...)
-			}
-			if err != nil {
-				return // EOF, or EIO once the command exits
-			}
-		}
-	}()
-	var b batch
-	var due <-chan time.Time
+	buf := make([]byte, readSize)
 	for {
-		select {
-		case data, ok := <-reads:
-			if !ok {
-				s.emit(b.take())
-				t.finish(id, s, wait())
-				return
-			}
-			full := b.add(data)
-			for _, c := range full {
-				s.emit(c)
-			}
-			switch {
-			case len(b.held) == 0:
-				due = nil
-			case due == nil || len(full) > 0: // the held bytes start a new batch
-				due = t.after(batchWindow)
-			}
-		case <-due:
-			due = nil
-			s.emit(b.take())
-		case <-s.wake:
-			s.emit(nil) // the replay a new Attach is owed
+		n, err := r.Read(buf)
+		if n > 0 {
+			_, _ = s.ring.Write(buf[:n]) // never fails, never blocks
+			s.poke()
+		}
+		if err != nil {
+			break // EOF, or EIO once the command exits
 		}
 	}
+	t.finish(id, s, wait())
 }
 
-// batch coalesces a terminal's reads into chunks of at most batchCap bytes.
-type batch struct{ held []byte }
-
-// add appends data, split at the cap, and returns every chunk it filled; the
-// rest stays held.
-func (b *batch) add(data []byte) (full [][]byte) {
-	for len(data) > 0 {
-		n := min(batchCap-len(b.held), len(data))
-		b.held = append(b.held, data[:n]...)
-		data = data[n:]
-		if len(b.held) == batchCap {
-			full = append(full, b.held)
-			b.held = nil
-		}
-	}
-	return full
-}
-
-// take returns what is held and empties the batch.
-func (b *batch) take() []byte {
-	d := b.held
-	b.held = nil
-	return d
-}
-
-// emit hands the sink what its Attach is owed, then data as the next chunk;
-// with no sink attached, data is held (capped) for the next Attach. Only the
-// pump calls it.
-func (s *session) emit(data []byte) {
+// poke wakes the attached subscriber, if any.
+func (s *session) poke() {
 	s.mu.Lock()
-	out := s.pending
-	s.pending = nil
-	if len(data) > 0 {
-		c := workspace.TermChunk{Offset: s.offset, Data: data}
-		s.offset += int64(len(data))
-		if s.sink != nil {
-			out = append(out, c)
-		} else {
-			s.keep(c)
-		}
-	}
-	sink := s.sink
+	sub := s.sub
 	s.mu.Unlock()
-	for _, c := range out {
-		sink(c) // out is empty unless a sink is attached
+	if sub != nil {
+		sub.poke()
 	}
 }
 
-// finish queues the exit behind the output: to the attached sink, which ends
-// the session, or kept for the first Attach.
+// finish records the exit behind the output: the attached subscriber hands it
+// to its sink after the last byte, or the session is kept for the first
+// Attach.
 func (t *terminals) finish(id string, s *session, exit *workspace.TermExit) {
 	s.mu.Lock()
 	if s.closed {
 		exit.Reason = "closed"
 	}
-	s.ended = true
-	c := workspace.TermChunk{Offset: s.offset, Exit: exit}
-	sink := s.sink
-	var out []workspace.TermChunk
-	if sink != nil {
-		out = append(s.pending, c)
-		s.pending = nil
-		s.handed = true
-	} else {
-		s.keep(c) // keep never drops the newest chunk
-	}
+	s.exit = exit
+	sub := s.sub
 	s.mu.Unlock()
-	if sink == nil {
+	if sub == nil {
 		t.retire(id)
 	} else {
-		t.drop(id)
+		sub.poke()
 	}
 	close(s.done)
-	for _, c := range out {
-		sink(c)
-	}
 	if t.opts.OnExit != nil {
 		t.opts.OnExit(id, *exit)
-	}
-}
-
-// keep holds c for the next Attach; past backlogCap the oldest chunks go (the
-// offsets tell Attach what is missing). Called with mu held.
-func (s *session) keep(c workspace.TermChunk) {
-	s.backlog = append(s.backlog, c)
-	s.held += len(c.Data)
-	for s.held > backlogCap && len(s.backlog) > 1 {
-		s.held -= len(s.backlog[0].Data)
-		s.backlog[0] = workspace.TermChunk{} // let the dropped bytes go now
-		s.backlog = s.backlog[1:]
 	}
 }
 
@@ -304,7 +236,7 @@ func (s *session) keep(c workspace.TermChunk) {
 func (t *terminals) retire(id string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if _, ok := t.open[id]; !ok {
+	if _, ok := t.open[id]; !ok || slices.Contains(t.ended, id) {
 		return
 	}
 	t.ended = append(t.ended, id)
@@ -340,7 +272,7 @@ func (t *terminals) live(id string) (*session, error) {
 		return nil, err
 	}
 	s.mu.Lock()
-	ended := s.ended
+	ended := s.exit != nil
 	s.mu.Unlock()
 	if ended {
 		return nil, fmt.Errorf("%w %s", ErrNoTerminal, id)
@@ -366,14 +298,14 @@ func (t *terminals) Resize(_ context.Context, id string, size workspace.Size) er
 }
 
 // Close hangs up the pty, as closing a terminal window does; the pump reaps
-// the command and delivers the exit, whose reason is "closed".
+// the command and records the exit, whose reason is "closed".
 func (t *terminals) Close(_ context.Context, id string) error {
 	s, err := t.get(id)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	if s.ended { // only waiting for its first Attach: drop it
+	if s.exit != nil { // only waiting for its first Attach: drop it
 		s.mu.Unlock()
 		t.drop(id)
 		return fmt.Errorf("%w %s", ErrNoTerminal, id)
@@ -389,94 +321,159 @@ func (t *terminals) Close(_ context.Context, id string) error {
 	return nil
 }
 
-// Attach hands sink what the session still holds from offset from, then every
-// live chunk. Bytes it cannot serve (dropped past backlogCap, or delivered to
-// an earlier sink: the replay ring is F5.4.T2) are reported as Gap, never
-// skipped silently. A second Attach replaces the first sink. Attaching to a
-// session that ended hands over its output and exit, after which the id is
-// gone.
+// Attach hands sink the session's output from offset from, out of its ring,
+// then every live chunk, then the exit as the last chunk. When from fell out
+// of the ring the first chunk says how many bytes are missing (Gap), never
+// skipped silently; a from past the end starts at the live edge. A second
+// Attach replaces the first sink. Attaching to a session that ended hands
+// over what its ring holds and its exit, after which the id is gone.
 //
-// The returned detach clears sink only while it is still the attached one. A
-// chunk the pump is already delivering when detach is called may still reach
-// sink.
+// sink is called from the attachment's own goroutine, one chunk at a time,
+// with no lock held, so it may call any method of the host (Write, Resize,
+// Close, Attach, its own detach). A slow sink holds only itself: the command
+// keeps running into the ring, and the sink resumes where it was, with a Gap
+// if the ring moved past it.
+//
+// The returned detach stops delivery; a chunk being delivered when it is
+// called may still reach sink. The session keeps running.
 func (t *terminals) Attach(_ context.Context, id string, from int64, sink func(workspace.TermChunk)) (func(), error) {
 	s, err := t.get(id)
 	if err != nil {
 		return nil, err
 	}
+	sub := newSubscriber()
 	s.mu.Lock()
 	if s.handed {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w %s", ErrNoTerminal, id)
 	}
-	out := replay(append(s.pending, s.backlog...), from, s.offset)
-	s.pending, s.backlog, s.held = nil, nil, 0
-	if s.ended {
-		// The pump is gone: this caller delivers, with no lock held.
-		s.handed = true
-		s.mu.Unlock()
-		t.drop(id)
-		for _, c := range out {
-			sink(c)
-		}
-		return func() {}, nil
-	}
-	s.subs++
-	mine := s.subs
-	s.sink, s.pending = sink, out
+	old := s.sub
+	s.sub = sub
 	s.mu.Unlock()
-	select {
-	case s.wake <- struct{}{}:
-	default: // the pump has a wake-up queued already
+	if old != nil {
+		old.stop()
 	}
-	return func() { s.detach(mine) }, nil
+	// Where delivery starts is fixed here, not when its goroutine first runs:
+	// output the command prints after Attach returns is live output.
+	end := s.ring.End()
+	pos := min(max(from, 0), end)
+	go t.deliver(id, s, sub, pos, pos == end, sink)
+	return func() { t.detach(id, s, sub) }, nil
 }
 
-// detach unplugs subscription mine if it is still the attached one; what its
-// Attach was owed and the pump has not delivered goes back to the backlog.
-func (s *session) detach(mine int) {
+// detach unplugs sub if it is still the attached one. An ended session that
+// loses its sink before the exit reached it is kept for the next Attach.
+func (t *terminals) detach(id string, s *session, sub *subscriber) {
+	sub.stop()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.subs != mine || s.sink == nil {
+	if s.sub != sub {
+		s.mu.Unlock()
 		return
 	}
-	s.sink = nil
-	for _, c := range s.pending {
-		if len(c.Data) > 0 {
-			s.keep(c)
-		}
+	s.sub = nil
+	ended := s.exit != nil && !s.handed
+	s.mu.Unlock()
+	if ended {
+		t.retire(id)
 	}
-	s.pending = nil
 }
 
-// replay is what an Attach from offset from is owed out of held (oldest first,
-// at most one exit, last) with the stream at end: the held bytes at or past
-// from, each stretch that is not held reported as Gap on the chunk after it,
-// and a last chunk at end carrying the exit or the gap up to end.
-func replay(held []workspace.TermChunk, from, end int64) []workspace.TermChunk {
-	pos := min(max(from, 0), end)
-	var out []workspace.TermChunk
-	var exit *workspace.TermExit
-	for _, c := range held {
-		if c.Exit != nil {
-			exit = c.Exit
+// deliver is sub's goroutine: it hands sink the ring from pos on, in chunks
+// of at most batchCap bytes, until the session ends (then the exit is the
+// last chunk) or sub stops. Bytes already in the ring go out at once; once
+// the sink has caught up (caughtUp: pos was the end), live output is held up
+// to batchWindow, or until a full batch is there, so a chatty program does
+// not cost a chunk per read.
+func (t *terminals) deliver(id string, s *session, sub *subscriber, pos int64, caughtUp bool, sink func(workspace.TermChunk)) {
+	for {
+		if sub.stopped() {
+			return
+		}
+		// The exit is read first: once it is set, the ring holds everything.
+		s.mu.Lock()
+		exit := s.exit
+		s.mu.Unlock()
+		end := s.ring.End()
+		if pos < end {
+			if caughtUp && exit == nil && end-pos < batchCap && !t.window(s, sub, pos) {
+				return
+			}
+			caughtUp = false
+			next, ok := sendRing(s.ring, pos, sub, sink)
+			if !ok {
+				return
+			}
+			pos = next
 			continue
 		}
-		cend := c.Offset + int64(len(c.Data))
-		if len(c.Data) == 0 || cend <= pos {
-			continue // a marker, or bytes the caller has
+		if exit != nil {
+			if t.handExit(id, s, sub) {
+				sink(workspace.TermChunk{Offset: pos, Exit: exit})
+			}
+			return
 		}
-		if c.Offset < pos {
-			c.Data, c.Offset = c.Data[pos-c.Offset:], pos
+		caughtUp = true
+		select {
+		case <-sub.wake:
+		case <-sub.quit:
+			return
 		}
-		c.Gap = c.Offset - pos
-		pos = cend
-		out = append(out, c)
 	}
-	if pos < end || exit != nil {
-		out = append(out, workspace.TermChunk{Offset: end, Gap: end - pos, Exit: exit})
+}
+
+// window waits until the live output from pos fills a batch, the session
+// ends, or batchWindow passes; false when sub stopped meanwhile.
+func (t *terminals) window(s *session, sub *subscriber, pos int64) bool {
+	due := t.after(batchWindow)
+	for {
+		select {
+		case <-due:
+			return true
+		case <-sub.quit:
+			return false
+		case <-sub.wake:
+			s.mu.Lock()
+			ended := s.exit != nil
+			s.mu.Unlock()
+			if ended || s.ring.End()-pos >= batchCap {
+				return true
+			}
+		}
 	}
-	return out
+}
+
+// sendRing hands sink what ring holds from pos, split at batchCap, the first
+// chunk carrying the Gap when pos fell out. It returns where the next read
+// starts; false when sub stopped.
+func sendRing(ring *stream.Ring, pos int64, sub *subscriber, sink func(workspace.TermChunk)) (int64, bool) {
+	start, gap, data := ring.ReadFrom(pos)
+	for len(data) > 0 {
+		n := min(len(data), batchCap)
+		if sub.stopped() {
+			return start, false
+		}
+		sink(workspace.TermChunk{Offset: start, Data: data[:n:n], Gap: gap})
+		start += int64(n)
+		data, gap = data[n:], 0
+	}
+	return start, true
+}
+
+// handExit claims the session's exit for sub: false when sub is no longer
+// the attached one. The session is forgotten before the exit reaches the
+// sink, so an Attach after it says ErrNoTerminal.
+func (t *terminals) handExit(id string, s *session, sub *subscriber) bool {
+	s.mu.Lock()
+	if s.sub != sub || sub.stopped() {
+		s.mu.Unlock()
+		return false
+	}
+	s.handed = true
+	s.sub = nil
+	s.mu.Unlock()
+	sub.stop()
+	t.drop(id)
+	return true
 }
 
 func winsize(s workspace.Size) *pty.Winsize {

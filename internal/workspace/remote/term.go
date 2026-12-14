@@ -87,10 +87,42 @@ type terminals struct {
 
 	mu       sync.Mutex
 	attached map[string]*attachment // by session id: the latest Attach of each
+	// delivered is, by session id, the offset after the last byte a sink of
+	// this client was handed: where a reattach resumes (Offset). It outlives
+	// a detach and goes with the session's exit.
+	delivered map[string]int64
 }
 
 func newTerminals(c *Client) *terminals {
-	return &terminals{c: c, ops: make(chan struct{}, 1), attached: map[string]*attachment{}}
+	return &terminals{c: c, ops: make(chan struct{}, 1), attached: map[string]*attachment{}, delivered: map[string]int64{}}
+}
+
+// Offset is where the output this client handed to a sink of session id
+// ends: attaching from it resumes the stream with no byte repeated and none
+// skipped but what the server no longer holds (FR-16). ok is false when
+// nothing was delivered for id yet, or the session ended.
+func (t *terminals) Offset(id string) (off int64, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	off, ok = t.delivered[id]
+	return off, ok
+}
+
+// noteDelivered records that session id's sink was handed the stream up to
+// end; it never moves back.
+func (t *terminals) noteDelivered(id string, end int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if cur, ok := t.delivered[id]; !ok || end > cur {
+		t.delivered[id] = end
+	}
+}
+
+// forgetDelivered drops session id's offset: it ended.
+func (t *terminals) forgetDelivered(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.delivered, id)
 }
 
 func errProtocol(what string) error {
@@ -174,6 +206,7 @@ func (t *terminals) Close(ctx context.Context, id string) error {
 //
 // Until F5.7 reconnects, an attachment ends quietly with the connection
 // (Done and Err say why); its sink gets what had arrived, then nothing.
+// Offset says where the delivered output ends, the from of a reattach.
 func (t *terminals) Attach(ctx context.Context, id string, from int64, sink func(workspace.TermChunk)) (func(), error) {
 	if err := t.acquire(ctx); err != nil {
 		return nil, err
@@ -456,6 +489,7 @@ func (a *attachment) pump(st *wire.Stream, start, gap int64) {
 			return
 		}
 		next = max(next, off+int64(len(ch.Data)))
+		a.t.noteDelivered(a.id, next)
 	}
 	a.mu.Lock()
 	exit, stopped := a.exit, a.stopped
@@ -466,6 +500,7 @@ func (a *attachment) pump(st *wire.Stream, start, gap int64) {
 	defer a.stop() // a later detach has nothing to do
 	a.t.forget(a)
 	if exit != nil {
+		a.t.forgetDelivered(a.id)
 		off := max(next, start)
 		a.deliver(workspace.TermChunk{Offset: off, Gap: off - next, Exit: exit})
 		return

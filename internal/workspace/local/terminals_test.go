@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -16,9 +17,9 @@ import (
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
-// stream collects what a session printed and says when it ends; the tests
+// recorder collects what a session printed and says when it ends; the tests
 // wait on it, never on the clock.
-type stream struct {
+type recorder struct {
 	mu     sync.Mutex
 	out    bytes.Buffer
 	chunks []workspace.TermChunk
@@ -26,11 +27,11 @@ type stream struct {
 	exit   chan workspace.TermExit
 }
 
-func newStream() *stream {
-	return &stream{sig: make(chan struct{}, 1), exit: make(chan workspace.TermExit, 1)}
+func newStream() *recorder {
+	return &recorder{sig: make(chan struct{}, 1), exit: make(chan workspace.TermExit, 1)}
 }
 
-func (s *stream) sink(c workspace.TermChunk) {
+func (s *recorder) sink(c workspace.TermChunk) {
 	s.mu.Lock()
 	s.out.Write(c.Data)
 	s.chunks = append(s.chunks, c)
@@ -44,13 +45,13 @@ func (s *stream) sink(c workspace.TermChunk) {
 	}
 }
 
-func (s *stream) text() string {
+func (s *recorder) text() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.out.String()
 }
 
-func (s *stream) got() []workspace.TermChunk {
+func (s *recorder) got() []workspace.TermChunk {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]workspace.TermChunk(nil), s.chunks...)
@@ -58,7 +59,7 @@ func (s *stream) got() []workspace.TermChunk {
 
 // waitFor returns once the output contains want; each turn blocks on the
 // sink's signal (the test binary's own timeout ends a run that never prints it).
-func (s *stream) waitFor(t *testing.T, want string) string {
+func (s *recorder) waitFor(t *testing.T, want string) string {
 	t.Helper()
 	for {
 		if got := s.text(); strings.Contains(got, want) {
@@ -75,7 +76,7 @@ func newHost(t *testing.T) (workspace.Terminals, string) {
 	return h.Terminals(), home
 }
 
-func attach(t *testing.T, terms workspace.Terminals, id string) *stream {
+func attach(t *testing.T, terms workspace.Terminals, id string) *recorder {
 	t.Helper()
 	s := newStream()
 	if _, err := terms.Attach(context.Background(), id, 0, s.sink); err != nil {
@@ -84,8 +85,9 @@ func attach(t *testing.T, terms workspace.Terminals, id string) *stream {
 	return s
 }
 
-// piped is a session whose output a test writes and whose batch deadline it
-// fires: the pump runs as for a pty, with no clock involved.
+// piped is a session whose output a test writes and whose batch window it
+// fires: the pump drains it into the ring as it does a pty, with no clock
+// involved.
 type piped struct {
 	tm   *terminals
 	id   string
@@ -125,13 +127,26 @@ func (p *piped) write(t *testing.T, b []byte) {
 	}
 }
 
-// settle returns once the pump has taken every earlier write: an empty pipe
-// write returns only when the reader asks for more, and the reader hands each
-// read to the pump unbuffered before it asks again.
+// settle returns once the pump has put every earlier write in the ring: an
+// empty pipe write returns only when the pump reads again, which it does
+// after writing the previous read to the ring.
 func (p *piped) settle(t *testing.T) { p.write(t, nil) }
 
-// flush fires the batch deadline; it returns once the pump has taken it.
+// flush fires the batch window; it returns once the delivery took it.
 func (p *piped) flush() { p.fire <- time.Time{} }
+
+// waitBytes returns once the sink got at least n bytes of output.
+func (s *recorder) waitBytes(n int) []workspace.TermChunk {
+	for {
+		s.mu.Lock()
+		got := s.out.Len()
+		s.mu.Unlock()
+		if got >= n {
+			return s.got()
+		}
+		<-s.sig
+	}
+}
 
 func TestOpenInHomeWhenDirIsEmpty(t *testing.T) {
 	terms, home := newHost(t)
@@ -309,89 +324,183 @@ func TestEndedSessionsAreBounded(t *testing.T) {
 	}
 }
 
-// Output printed before anyone attached is kept for the first sink, and what
-// the cap dropped is reported as a gap.
-func TestAttachAfterOutputGetsTheBacklog(t *testing.T) {
-	tm := newTerminals(Options{}, nil)
-	sess := newSession(nil, nil)
-	id := tm.add(sess)
-	sess.emit([]byte("early"))
-	for range backlogCap / batchCap {
-		sess.emit(make([]byte, batchCap)) // pushes "early" past the cap
-	}
+// --- F5.4.T2: the ring, attach from an offset ---
 
+// An Attach from an offset the ring still holds starts there, with no gap.
+func TestAttachFromAnOffsetInsideTheRingHasNoGap(t *testing.T) {
+	p := newPiped(t)
+	p.write(t, []byte("hello world"))
+	p.settle(t) // nobody is attached: it is in the ring only
 	s := newStream()
-	if _, err := tm.Attach(context.Background(), id, 0, s.sink); err != nil {
+	if _, err := p.tm.Attach(context.Background(), p.id, 6, s.sink); err != nil {
 		t.Fatal(err)
 	}
-	sess.emit(nil) // the pump's turn on the Attach's wake-up
-	got := s.got()
-	if len(got) != backlogCap/batchCap || got[0].Gap != int64(len("early")) || got[0].Offset != int64(len("early")) {
-		t.Fatalf("first of %d chunks = offset %d gap %d; want %d chunks, the first at offset 5 after a gap of 5",
-			len(got), got[0].Offset, got[0].Gap, backlogCap/batchCap)
-	}
-	sess.emit([]byte("live"))
-	if got := s.got(); string(got[len(got)-1].Data) != "live" || got[len(got)-1].Gap != 0 {
-		t.Errorf("live chunk = %+v", got[len(got)-1])
+	got := s.waitBytes(len("world"))
+	if len(got) != 1 || got[0].Offset != 6 || got[0].Gap != 0 || string(got[0].Data) != "world" {
+		t.Errorf("chunks = %+v; want world at offset 6 with no gap", got)
 	}
 }
 
-// A reconnect from an offset the host no longer holds is told how much is
-// missing at once, and a reconnect from the live edge is not.
-func TestReattachReportsAGapForBytesAlreadyHandedOut(t *testing.T) {
-	tm := newTerminals(Options{}, nil)
-	sess := newSession(nil, nil)
-	id := tm.add(sess)
-
-	detach, err := tm.Attach(context.Background(), id, 0, func(workspace.TermChunk) {})
-	if err != nil {
-		t.Fatal(err)
+// Output printed while nobody was attached is kept up to the ring's size; an
+// Attach from before what it holds is told how much is missing on its first
+// chunk, and the rest comes in chunks of at most batchCap, back to back.
+func TestAttachFromAnOffsetThatFellOutReportsTheGap(t *testing.T) {
+	p := newPiped(t)
+	p.write(t, []byte("early"))
+	all := make([]byte, ringSize)
+	for i := range all {
+		all[i] = byte('a' + i%26)
 	}
-	sess.emit([]byte("seen"))
-	detach()
-
+	p.write(t, all) // pushes "early" out of the ring
+	p.settle(t)
 	s := newStream()
-	if _, err := tm.Attach(context.Background(), id, 0, s.sink); err != nil {
+	if _, err := p.tm.Attach(context.Background(), p.id, 0, s.sink); err != nil {
 		t.Fatal(err)
 	}
-	sess.emit([]byte("live"))
-	got := s.got()
-	if len(got) != 2 || got[0].Gap != 4 || got[0].Offset != 4 || len(got[0].Data) != 0 ||
-		string(got[1].Data) != "live" || got[1].Gap != 0 {
-		t.Errorf("chunks = %+v; want a gap of 4 at offset 4, then live with none", got)
+	got := s.waitBytes(ringSize)
+	if got[0].Offset != 5 || got[0].Gap != 5 {
+		t.Fatalf("first chunk at offset %d gap %d; want offset 5 after a gap of 5", got[0].Offset, got[0].Gap)
 	}
-
-	s = newStream()
-	if _, err := tm.Attach(context.Background(), id, 8, s.sink); err != nil {
-		t.Fatal(err)
+	next := got[0].Offset
+	for i, c := range got {
+		if len(c.Data) > batchCap {
+			t.Errorf("chunk %d has %d bytes; want at most %d", i, len(c.Data), batchCap)
+		}
+		if c.Offset != next || (i > 0 && c.Gap != 0) {
+			t.Errorf("chunk %d at offset %d gap %d; want %d and no gap", i, c.Offset, c.Gap, next)
+		}
+		next = c.Offset + int64(len(c.Data))
 	}
-	sess.emit([]byte("x"))
-	if got := s.got(); len(got) != 1 || got[0].Gap != 0 || string(got[0].Data) != "x" {
-		t.Errorf("from the live edge: %+v; want x with no gap", got)
+	if !bytes.Equal([]byte(s.text()), all) {
+		t.Error("the ring's bytes were not handed over whole and in order")
 	}
 }
 
-// A sink that detaches before the pump delivered its replay leaves it for the
-// next Attach.
-func TestDetachBeforeReplayKeepsTheBacklog(t *testing.T) {
-	tm := newTerminals(Options{}, nil)
-	sess := newSession(nil, nil)
-	id := tm.add(sess)
-	sess.emit([]byte("early"))
-
+// Detached and reattached from where it stopped, a sink gets what came
+// meanwhile and nothing twice; from 0 it gets everything again, still held.
+func TestReattachFromTheLastOffsetResumes(t *testing.T) {
+	p := newPiped(t)
+	ctx := context.Background()
 	a := newStream()
-	detach, err := tm.Attach(context.Background(), id, 0, a.sink)
+	detach, err := p.tm.Attach(ctx, p.id, 0, a.sink)
 	if err != nil {
 		t.Fatal(err)
 	}
-	detach() // before the pump's turn
+	p.write(t, []byte("one"))
+	<-p.arms // live output waits for its window
+	p.flush()
+	a.waitBytes(3)
+	detach()
+	p.write(t, []byte("two"))
+	p.settle(t)
+
 	b := newStream()
-	if _, err := tm.Attach(context.Background(), id, 0, b.sink); err != nil {
+	if _, err := p.tm.Attach(ctx, p.id, 3, b.sink); err != nil {
 		t.Fatal(err)
 	}
-	sess.emit(nil)
-	if a.text() != "" || b.text() != "early" {
-		t.Errorf("a got %q, b got %q; want b to get early", a.text(), b.text())
+	if got := b.waitBytes(3); len(got) != 1 || got[0].Offset != 3 || got[0].Gap != 0 || string(got[0].Data) != "two" {
+		t.Errorf("from 3: %+v; want two at offset 3 with no gap", got)
+	}
+	c := newStream()
+	if _, err := p.tm.Attach(ctx, p.id, 0, c.sink); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.waitBytes(6); got[0].Gap != 0 || c.text() != "onetwo" {
+		t.Errorf("from 0: %q (gap %d); want onetwo with no gap", c.text(), got[0].Gap)
+	}
+	if a.text() != "one" {
+		t.Errorf("the detached sink got %q; want one", a.text())
+	}
+}
+
+// seqCommand prints 1..n on the pty and exits: more than the ring holds.
+func seqCommand(t *testing.T, n int) []string {
+	t.Helper()
+	seq, err := exec.LookPath("seq")
+	if err != nil {
+		t.Skip("no seq on PATH")
+	}
+	return []string{seq, "-f", "%.0f", "1", strconv.Itoa(n)} // BSD seq prints large numbers as 5e+06 without -f
+}
+
+// lastLine is the last non-empty line of out.
+func lastLine(out string) string {
+	lines := strings.Fields(strings.ReplaceAll(out, "\r", ""))
+	if len(lines) == 0 {
+		return ""
+	}
+	return lines[len(lines)-1]
+}
+
+// A command nobody reads runs to its end (D14): the pty is drained into the
+// ring, and the first Attach gets its tail behind a gap, then the exit.
+func TestADetachedCommandNeverStalls(t *testing.T) {
+	terms, _ := newHost(t)
+	ctx := context.Background()
+	id, err := terms.Open(ctx, "", seqCommand(t, 200000), workspace.Size{Cols: 80, Rows: 24}) // ~1.3 MB
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := terms.(*terminals).get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-sess.done // ended with nobody attached: nothing held it
+	s := attach(t, terms, id)
+	if exit := <-s.exit; exit.Code != 0 || exit.Reason != "exited" {
+		t.Errorf("exit = %+v; want code 0, exited", exit)
+	}
+	got := s.got()
+	if got[0].Gap == 0 {
+		t.Errorf("first chunk %+v has no gap; the ring cannot hold all of seq's output", got[0])
+	}
+	if l := lastLine(s.text()); l != "200000" {
+		t.Errorf("last line %q; want 200000", l)
+	}
+}
+
+// A sink that does not return holds only itself: the command still ends,
+// and the sink, once it returns, resumes with a gap, the tail and the exit.
+func TestASlowSinkDoesNotStallTheCommand(t *testing.T) {
+	terms, _ := newHost(t)
+	ctx := context.Background()
+	id, err := terms.Open(ctx, "", seqCommand(t, 200000), workspace.Size{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := terms.(*terminals).get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newStream()
+	blocked, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	if _, err := terms.Attach(ctx, id, 0, func(c workspace.TermChunk) {
+		s.sink(c)
+		once.Do(func() {
+			close(blocked)
+			<-release
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-blocked
+	<-sess.done // seq ended while the sink was stuck in its first chunk
+	close(release)
+	if exit := <-s.exit; exit.Reason != "exited" {
+		t.Errorf("exit = %+v", exit)
+	}
+	gaps := 0
+	for _, c := range s.got()[1:] {
+		if c.Gap > 0 {
+			gaps++
+		}
+	}
+	if gaps != 1 {
+		t.Errorf("%d chunks with a gap after the first; want one", gaps)
+	}
+	if l := lastLine(s.text()); l != "200000" {
+		t.Errorf("last line %q; want 200000", l)
 	}
 }
 
@@ -418,8 +527,8 @@ func TestOldDetachKeepsTheNewSink(t *testing.T) {
 	}
 }
 
-// The pump calls the sink with no lock held: a sink may call back into the
-// host (Write, Resize, Attach, its own detach) without blocking the pump.
+// The sink is called with no lock held: a sink may call back into the host
+// (Write, Resize, Attach, its own detach) without blocking anything.
 func TestSinkMayCallTheHostWhileDelivering(t *testing.T) {
 	terms, _ := newHost(t)
 	ctx := context.Background()
@@ -459,37 +568,9 @@ func TestSinkMayCallTheHostWhileDelivering(t *testing.T) {
 	if err := <-called; err != nil {
 		t.Errorf("calls from the sink: %v", err)
 	}
-	again.waitFor(t, "r2r") // the pump kept going after the sink's calls
+	again.waitFor(t, "r2r") // delivery kept going after the sink's calls
 	_ = terms.Close(ctx, id)
 	<-again.exit
-}
-
-func TestBatchSplitsReadsAtTheCap(t *testing.T) {
-	var b batch
-	var all, out []byte
-	feed := func(n int) [][]byte {
-		d := bytes.Repeat([]byte{byte('a' + n%26)}, n)
-		all = append(all, d...)
-		return b.add(d)
-	}
-	if full := feed(batchCap - 1024); len(full) != 0 {
-		t.Fatalf("%d chunks below the cap", len(full))
-	}
-	for _, n := range []int{4096, 3*batchCap + 7} {
-		for _, c := range feed(n) {
-			if len(c) != batchCap {
-				t.Errorf("chunk of %d bytes; want exactly %d", len(c), batchCap)
-			}
-			out = append(out, c...)
-		}
-	}
-	out = append(out, b.take()...)
-	if !bytes.Equal(out, all) {
-		t.Error("bytes lost or reordered across chunks")
-	}
-	if b.take() != nil {
-		t.Error("take left bytes held")
-	}
 }
 
 // Many small writes inside one window go out as one chunk.
@@ -504,10 +585,10 @@ func TestSmallWritesInsideTheWindowFlushOnce(t *testing.T) {
 	}
 	p.settle(t)
 	if d := <-p.arms; d != batchWindow {
-		t.Errorf("deadline %v; want batchWindow (%v)", d, batchWindow)
+		t.Errorf("window %v; want batchWindow (%v)", d, batchWindow)
 	}
 	if n := len(s.got()); n != 0 {
-		t.Fatalf("%d chunks before the deadline; want none", n)
+		t.Fatalf("%d chunks before the window ended; want none", n)
 	}
 	p.flush()
 	_ = p.w.Close()
@@ -518,31 +599,25 @@ func TestSmallWritesInsideTheWindowFlushOnce(t *testing.T) {
 	}
 }
 
-// A read that fills the batch goes out at once, split at the cap; the rest
-// waits for the deadline.
-func TestFullBatchFlushesWithoutWaiting(t *testing.T) {
+// Live output that fills a batch goes out at once, without its window.
+func TestFullBatchGoesOutWithoutTheWindow(t *testing.T) {
 	p := newPiped(t)
 	s := newStream()
 	if _, err := p.tm.Attach(context.Background(), p.id, 0, s.sink); err != nil {
 		t.Fatal(err)
 	}
-	p.write(t, bytes.Repeat([]byte("x"), batchCap+8<<10)) // two reads: 32 KiB, then 8 KiB
-	p.settle(t)
-	got := s.got()
-	if len(got) != 1 || len(got[0].Data) != batchCap {
-		t.Fatalf("before the deadline: %d chunks; want one full batch of %d bytes", len(got), batchCap)
+	p.write(t, bytes.Repeat([]byte("x"), batchCap)) // one read of the pump
+	got := s.waitBytes(batchCap)
+	if len(got) != 1 || len(got[0].Data) != batchCap || got[0].Offset != 0 {
+		t.Fatalf("%d chunks; want one full batch of %d bytes at 0", len(got), batchCap)
 	}
-	p.flush()
-	_ = p.w.Close()
-	<-s.exit
-	got = s.got()
-	if len(got) != 3 || len(got[1].Data) != 8<<10 || got[1].Offset != batchCap {
-		t.Errorf("after the deadline: %d chunks; want the 8 KiB rest at offset %d, then the exit", len(got), batchCap)
+	if n := len(p.arms); n != 0 {
+		t.Errorf("%d windows armed for a full batch; want none", n)
 	}
 }
 
-// When the command ends, what is still batched goes out before the exit,
-// without waiting for the deadline.
+// When the command ends, live output still in its window goes out before
+// the exit, without waiting for the window.
 func TestEndFlushesTheBatchBeforeTheExit(t *testing.T) {
 	p := newPiped(t)
 	s := newStream()
