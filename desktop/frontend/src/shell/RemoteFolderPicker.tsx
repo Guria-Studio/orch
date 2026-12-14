@@ -1,13 +1,18 @@
 import { useEffect, useState } from "react";
 import { Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { errorText } from "../coded";
+import { causeOf, errorText } from "../coded";
+import { toastError } from "../toasts";
 import { useT } from "../i18n";
 import { breadcrumbs, joinPath, parentPath, validateTypedPath } from "../remoteFolderPicker";
 
 // The remote folder picker (C12, FR-22): browse a connected server's
 // directories from the SSH user's home, or type an absolute path, then add it
-// with Servers.AddFolder. A refusal (a missing path, say) shows as its coded
-// text and adds nothing; onAdded gets the qualified root once it went through.
+// with Servers.AddFolder. A path the server refuses (missing, not a folder,
+// not absolute) is said under the path field, to correct it, and adds
+// nothing; a listing or an add that fails otherwise is a toast. onAdded gets
+// the qualified root once it went through.
+const PATH_CODES = new Set(["remote.not_a_folder", "remote.bad_target", "files.not_added"]);
+
 export function RemoteFolderPicker({ server, onAdded, onClose }: { server: { id: string; name: string; target: string }; onAdded?: (root: string) => void; onClose: () => void }) {
   const t = useT();
   const name = server.name || server.target;
@@ -27,12 +32,11 @@ export function RemoteFolderPicker({ server, onAdded, onClose }: { server: { id:
         if (!live) return;
         setAt(list.path);
         setDirs(list.dirs ?? []);
-        setError("");
       },
       (e) => {
         if (!live) return;
         setDirs([]);
-        setError(errorText(e));
+        toastError(e);
       },
     );
     return () => {
@@ -49,7 +53,8 @@ export function RemoteFolderPicker({ server, onAdded, onClose }: { server: { id:
       onAdded?.(root);
       onClose();
     } catch (e) {
-      setError(errorText(e));
+      if (PATH_CODES.has(causeOf(e)?.code ?? "")) setError(errorText(e));
+      else toastError(e);
       setWorking(false);
     }
   };
@@ -102,17 +107,19 @@ export function RemoteFolderPicker({ server, onAdded, onClose }: { server: { id:
             aria-label={t("remote.folder.picker.path")}
             placeholder="/srv/app"
             value={typed}
-            onChange={(e) => setTyped(e.target.value)}
+            onChange={(e) => (setTyped(e.target.value), setError(""))}
             onKeyDown={(e) => e.key === "Enter" && addTyped()}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "remote-folder-path-error" : undefined}
             className="rounded-md bg-white/5 px-2 py-1 text-[13px]"
           />
           <p className="text-[11px] text-muted-fg">{t("remote.folder.picker.path_hint")}</p>
+          {error && (
+            <p id="remote-folder-path-error" role="alert" className="text-xs text-red-300">
+              {error}
+            </p>
+          )}
         </div>
-        {error && (
-          <p role="alert" className="mt-2 text-xs text-red-300">
-            {error}
-          </p>
-        )}
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("remote.folder.picker.cancel")}

@@ -4,14 +4,14 @@
 /**
  * Git is the service behind the Source Control panel and the diff tab: the
  * working tree's changes, a file's diff, stage / unstage (a file or a single
- * hunk), discard with a confirmation, and commit. It runs the system `git`,
- * always as an argv (never a shell string), through one injectable runner.
+ * hunk), discard with a confirmation, and commit.
  * 
- * What it does NOT do, on purpose: push, pull, fetch, switch or create
- * branches, stash, history, blame, conflict resolution, amend, rebase. And
- * nothing destructive that rewrites history or the working tree wholesale:
- * checkGitArgs refuses `reset --hard`, `--force`, `--no-verify`, `--amend`,
- * `commit -a`... before any command is run, whatever the caller asked for.
+ * The work itself is the local host's (internal/workspace/local/git.go: the
+ * allow-list, the read hardening, the timeouts, the caps and the confinement
+ * through Admit). A root on a server goes to that server's client; a local
+ * root goes to local.GitService, built over this process's folders. What stays
+ * here is the routing, the task diff (until F6.4.T2 moves it) and the
+ * runner the search and the task diff share.
  * @module
  */
 
@@ -24,13 +24,8 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
- * Commit is bound: commits what is staged, with message exactly as typed
- * (only the whitespace around the whole message is trimmed; no trailer, no
- * sign-off, no comment stripping: --cleanup=verbatim). The message goes in on
- * stdin. Hooks run as git runs them and --no-verify is never used; failures
- * come back as a reason plus the hook's output. Nothing is committed with
- * nothing staged or during unresolved conflicts, and never -a, --amend or
- * --allow-empty.
+ * Commit is bound: commits what is staged, with message as typed (no trailer,
+ * no sign-off). Hooks run as git runs them; --no-verify is never used.
  */
 export function Commit(root: string, message: string): $CancellablePromise<$models.GitCommitResult> {
     return $Call.ByID(1268617089, root, message);
@@ -39,8 +34,7 @@ export function Commit(root: string, message: string): $CancellablePromise<$mode
 /**
  * Diff is bound: one file's diff, staged (index against HEAD) or not (working
  * tree against index; an untracked file against nothing). context is the
- * number of unchanged lines around each change (1 to 100). A file with no
- * change comes back with no hunks.
+ * number of unchanged lines around each change (1 to 100).
  */
 export function Diff(root: string, rel: string, staged: boolean, context: number): $CancellablePromise<$models.GitDiff> {
     return $Call.ByID(1681865683, root, rel, staged, context);
@@ -48,10 +42,7 @@ export function Diff(root: string, rel: string, staged: boolean, context: number
 
 /**
  * Discard is bound: step two. It needs the token PrepareDiscard gave for this
- * very root and path, and refuses if the file changed since the person was
- * shown what would be lost. A tracked file goes back to its index version
- * (`git restore --worktree`, which never touches what is staged); an
- * untracked one moves to the Trash (never rm, never git clean).
+ * very root and path, and refuses if the file changed since.
  */
 export function Discard(root: string, rel: string, token: string): $CancellablePromise<void> {
     return $Call.ByID(631200022, root, rel, token);
@@ -61,8 +52,6 @@ export function Discard(root: string, rel: string, token: string): $CancellableP
  * PrepareDiscard is bound: step one of throwing a file's changes away. It
  * starts nothing: it says what would be lost and returns the single-use token
  * Discard needs, good for 60 seconds, for this root and path only.
- * Only unstaged edits and untracked files can be discarded: a staged change
- * is unstaged first, a conflict is resolved outside, a folder is refused.
  */
 export function PrepareDiscard(root: string, rel: string): $CancellablePromise<$models.DiscardFacts> {
     return $Call.ByID(3298546227, root, rel);
@@ -84,9 +73,8 @@ export function StageAll(root: string): $CancellablePromise<void> {
 
 /**
  * StageHunk is bound: stages one hunk of the working-tree diff of rel. The
- * patch is rebuilt here from a fresh diff of that file, never taken from the
- * page; diffHash (from Diff, same context) must still match, or the file
- * changed since it was shown.
+ * patch is rebuilt from a fresh diff of that file, never taken from the page;
+ * diffHash (from Diff, same context) must still match.
  */
 export function StageHunk(root: string, rel: string, hunkIndex: number, diffHash: string, context: number): $CancellablePromise<void> {
     return $Call.ByID(3270094674, root, rel, hunkIndex, diffHash, context);
@@ -94,9 +82,7 @@ export function StageHunk(root: string, rel: string, hunkIndex: number, diffHash
 
 /**
  * Status is bound: the working tree's changes in root, a folder the person
- * added. A folder with no .git is not a repository (isRepo false, no error);
- * only a repository's top folder counts, because porcelain paths are relative
- * to the top. Answers within 300 ms of each other share one git run.
+ * added. A folder with no .git is not a repository (isRepo false, no error).
  */
 export function Status(root: string): $CancellablePromise<$models.GitStatus> {
     return $Call.ByID(1072035710, root);
@@ -111,9 +97,9 @@ export function TaskDiff(projectRoot: string, taskID: string): $CancellablePromi
 }
 
 /**
- * TaskDiffFile is bound: the two sides of one file of TaskDiff's list. It
- * resolves the source itself, never trusting a root from the page, and takes
- * mergeBase and head (empty for a live source) only as full hex shas.
+ * TaskDiffFile is bound: the two sides of one file of TaskDiff's list. The
+ * source is resolved again by the local host, never trusting a root from the
+ * page; mergeBase and head (empty for a live source) are only full hex shas.
  */
 export function TaskDiffFile(projectRoot: string, taskID: string, e: $models.TaskDiffEntry, mergeBase: string, head: string): $CancellablePromise<$models.TaskDiffSides> {
     return $Call.ByID(3875310824, projectRoot, taskID, e, mergeBase, head);
@@ -129,23 +115,21 @@ export function TaskSource(projectRoot: string, taskID: string): $CancellablePro
 
 /**
  * Unstage is bound: takes paths out of the index, keeping the working tree.
- * Before the first commit there is no HEAD to restore from, so `rm --cached`.
  */
 export function Unstage(root: string, paths: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(965933219, root, paths);
 }
 
 /**
- * UnstageAll is bound: empties the index into HEAD's state (`reset --mixed`:
- * the working tree is not touched).
+ * UnstageAll is bound: empties the index into HEAD's state (the working tree
+ * is not touched).
  */
 export function UnstageAll(root: string): $CancellablePromise<void> {
     return $Call.ByID(618402038, root);
 }
 
 /**
- * UnstageHunk is bound: takes one hunk of the staged diff out of the index
- * (the patch applied in reverse to the index only).
+ * UnstageHunk is bound: takes one hunk of the staged diff out of the index.
  */
 export function UnstageHunk(root: string, rel: string, hunkIndex: number, diffHash: string, context: number): $CancellablePromise<void> {
     return $Call.ByID(2563150487, root, rel, hunkIndex, diffHash, context);

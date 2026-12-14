@@ -32,7 +32,7 @@ export function NewTabMenu({ root, defaultAgent = "", onPick }: { root: string; 
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   // Only the agents whose CLI is on this machine (ChatService.ConnectedAgents).
-  const { agents, error: agentsError } = useConnectedAgents(root, open);
+  const { agents } = useConnectedAgents(root, open);
   const picker = usePicker(agents, webURL(q) ? "" : q, defaultAgent);
   // The menu is fixed at the button: the tab strip scrolls sideways, and an
   // overflow box clips anything absolute inside it.
@@ -117,7 +117,6 @@ export function NewTabMenu({ root, defaultAgent = "", onPick }: { root: string; 
             p={picker}
             defaultSpec={defaultAgent}
             root={root}
-            error={agentsError}
             withPrompt
             side={side}
             onChat={chat}

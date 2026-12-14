@@ -5,7 +5,7 @@ import { appOrigin, isAllowedURL, parseBrowserInput } from "../browserUrl";
 import { back, canBack, canForward, forward, historyOf, navigate } from "../browserHistory";
 import type { Tab } from "../tabs";
 import { BrowserStart } from "./BrowserStart";
-import { errorText } from "../coded";
+import { toastError } from "../toasts";
 import { useT } from "../i18n";
 
 export type BrowserTab = Extract<Tab, { kind: "browser" }>;
@@ -60,7 +60,7 @@ export function BrowserView({ tab, root, onChange }: { tab: BrowserTab; root: st
     setHint("");
     onChange({ ...tab, url: h.stack[h.index] ?? "", history: h });
   };
-  const external = () => Browser.OpenExternal(url).catch((err) => setHint(errorText(err)));
+  const external = () => Browser.OpenExternal(url).catch((err) => toastError(err));
 
   const nav = "flex size-6 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-muted-fg";
   return (

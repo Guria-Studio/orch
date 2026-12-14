@@ -12,6 +12,8 @@ vi.mock("../remoteTerminals", () => ({ openHome: vi.fn() }));
 import { RemoteSessions } from "./RemoteSessions";
 import { Servers } from "./Servers";
 import { UpgradeConfirm } from "./UpgradeConfirm";
+import { Toaster } from "./Toaster";
+import { toasts } from "../toasts";
 
 const sess = (ID: string, Title: string, Kind = "terminal") => ({ ID, Kind, Title, Dir: "/home/me", Started: "2026-12-01T10:00:00Z" });
 const two = [sess("s1", "build shell"), sess("s2", "review chat", "chat")];
@@ -28,6 +30,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  toasts.clear();
 });
 
 describe("RemoteSessions", () => {
@@ -87,9 +90,18 @@ describe("UpgradeConfirm", () => {
 });
 
 describe("server notices", () => {
-  it("shows a remote.linger_needed notice as its text on the entry", async () => {
+  it("toasts a remote.linger_needed notice as its text, named by the server", async () => {
     h.api.List.mockResolvedValue([info({ notices: [{ code: "remote.linger_needed", params: { user: "me" } }] })]);
-    render(<Servers onTerminal={() => {}} />);
-    expect((await screen.findByText(/loginctl enable-linger me/)).textContent).toContain("lingering for me");
+    render(
+      <>
+        <Servers onTerminal={() => {}} />
+        <Toaster />
+      </>,
+    );
+    const shown = await screen.findByText(/loginctl enable-linger me/);
+    expect(shown.textContent).toContain("lingering for me");
+    expect(shown.textContent).toMatch(/^devbox: /);
+    expect(toasts.snapshot().visible).toMatchObject([{ kind: "warning", code: "remote.linger_needed" }]);
   });
+
 });

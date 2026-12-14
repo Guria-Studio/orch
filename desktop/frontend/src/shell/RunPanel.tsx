@@ -1,20 +1,20 @@
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer } from "react";
 import { Events } from "@wailsio/runtime";
 import { Projects, Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { codedText, errorText } from "../coded";
+import { codedToast, toastError, toasts } from "../toasts";
 import { useT } from "../i18n";
 import { buttons, guardRun, initRunPanel, runReducer, viewText, type RunOutputEvent } from "../runs";
 import { initialServers, serversReducer, type ServerInfo } from "../servers";
 
 // C12's run panel (FR-36..FR-38): start, stop and follow `orch run` of a remote
 // project. The state and the output rules live in runs.ts; this only wires the
-// bound calls and the "run-output" events to it.
+// bound calls and the "run-output" events to it. A refusal or a failure of
+// start and stop is a toast.
 
 export function RunPanel({ root, server, running }: { root: string; server: string; running: boolean }) {
   const t = useT();
   const [panel, dispatch] = useReducer(runReducer, undefined, () => initRunPanel(root, running));
   const [servers, onServer] = useReducer(serversReducer, initialServers);
-  const [error, setError] = useState("");
 
   useEffect(() => {
     const off = Events.On("server", (ev: { data: ServerInfo }) => onServer(ev.data));
@@ -27,20 +27,19 @@ export function RunPanel({ root, server, running }: { root: string; server: stri
 
   useEffect(() => {
     const off = Events.On("run-output", (ev: { data: RunOutputEvent }) => dispatch({ type: "output", event: ev.data }));
-    Projects.AttachRunOutput(root, 0).catch((e) => setError(errorText(e)));
+    Projects.AttachRunOutput(root, 0).catch((e) => toastError(e));
     return off;
   }, [root]);
 
   const act = async (call: () => Promise<{ running: boolean; error?: string; errorCode?: string; params?: { [k: string]: string | undefined } | null }>) => {
     const gate = guardRun(root, servers);
-    if (!gate.ok) return setError(codedText(gate.code, gate.params, ""));
-    setError("");
+    if (!gate.ok) return void toasts.push(codedToast("warning", gate.code, gate.params, ""));
     try {
       const st = await call();
-      if (st.errorCode || st.error) setError(codedText(st.errorCode, st.params, st.error ?? ""));
+      if (st.errorCode || st.error) toasts.push(codedToast("error", st.errorCode, st.params, st.error ?? ""));
       dispatch({ type: "dashboard", running: st.running });
     } catch (e) {
-      setError(errorText(e));
+      toastError(e);
     }
   };
 
@@ -68,11 +67,6 @@ export function RunPanel({ root, server, running }: { root: string; server: stri
           ))}
         </span>
       </div>
-      {error && (
-        <p role="alert" className="mt-1 text-red-400">
-          {error}
-        </p>
-      )}
       <pre role="log" className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-2xs">
         {text || t("remote.run.output.empty")}
       </pre>

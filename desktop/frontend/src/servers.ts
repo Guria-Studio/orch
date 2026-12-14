@@ -1,4 +1,5 @@
 import { parseRoot } from "./hosts";
+import { codedToast, type ToastInput } from "./toasts";
 
 // The servers the page knows, kept by reducing the Go side's "server" events
 // (docs/arch/002-remote-workspace.md C12). Pure.
@@ -63,4 +64,21 @@ export type Guard =
 export function remoteGuard(action: GuardedAction, root: string, s: ServersState): Guard {
   const r = canAct(root, s);
   return r.ok ? r : { ...r, action };
+}
+
+const paramsKey = (p: { [k: string]: string | undefined } | null | undefined) => JSON.stringify(Object.entries(p ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+
+// What a "server" event has new to say, as toasts: the error it carries (a
+// connect that failed, say) unless it is the one already said for this
+// server, and each notice (host.info's advice) the server did not have
+// before. A server heard of for the first time says all it carries.
+export function serverToasts(prev: ServerInfo | undefined, next: ServerInfo): ToastInput[] {
+  const out: ToastInput[] = [];
+  const name = next.name || next.target;
+  if (next.errorCode && (prev?.errorCode !== next.errorCode || paramsKey(prev?.params) !== paramsKey(next.params))) {
+    out.push(codedToast("error", next.errorCode, next.params, next.error ?? "", name));
+  }
+  const had = new Set((prev?.notices ?? []).map((n) => n.code));
+  for (const n of next.notices ?? []) if (!had.has(n.code)) out.push(codedToast("warning", n.code, n.params, n.code, name));
+  return out;
 }

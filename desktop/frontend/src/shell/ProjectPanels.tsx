@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ExternalLink, FilePen, Radio, RotateCw, Square, X } from "lucide-react";
 import { Browser, Tunnels } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Listener } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { projectBase, type ProjectTasks } from "../api";
 import { errorText } from "../coded";
 import { relInRoot } from "../composer";
-import { useT, type MessageKey } from "../i18n";
+import { t as tr, useT, type MessageKey } from "../i18n";
+import { toastError } from "../toasts";
 import { changedValues, configValues, editedSections, fieldKind, MASKED, type Effective } from "../projectConfig";
 import { postJSON } from "../taskApi";
 import { sharedPort } from "../shares";
@@ -18,11 +19,12 @@ import { ShareDialog, SharingStrip, useShares, type ShareDialogState } from "./S
 
 // The status bar's Ports button: how many servers started from the folder are
 // listening, re-read every 15 s (every 3 s while its dialog is open, so one
-// started or stopped shows at once), with a red dot while one is shared.
+// started or stopped shows at once), with a red dot while one is shared. What
+// fails is a toast; a read that keeps failing the same way says so once.
 export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url: string) => void }) {
   const t = useT();
   const [servers, setServers] = useState<Listener[]>([]);
-  const [error, setError] = useState("");
+  const lastFailure = useRef("");
   const [open, setOpen] = useState(false);
   const { shares, refresh: refreshShares } = useShares();
   const [dialog, setDialog] = useState<ShareDialogState | null>(null);
@@ -31,9 +33,11 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
   const load = useCallback(async () => {
     try {
       setServers(((await Browser.Listening(root)) ?? []).filter((s) => s.matched));
-      setError("");
+      lastFailure.current = "";
     } catch (err) {
-      setError(errorText(err));
+      const text = errorText(err);
+      if (text !== lastFailure.current) toastError(err);
+      lastFailure.current = text;
     }
   }, [root]);
   useEffect(() => {
@@ -54,31 +58,29 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
 
   const stopShare = (id: string) => {
     Tunnels.Stop(id)
-      .catch((err) => setError(errorText(err)))
+      .catch((err) => toastError(err))
       .finally(() => void refreshShares());
   };
   // Nothing is exposed here: the backend says what would happen and hands a
   // one-time token, and only the dialog's confirm button uses it.
   const share = async (port: number) => {
-    setError("");
     try {
       const cap = await Tunnels.Capability();
       if (!cap.available) return setDialog({ kind: "install", cap });
       setDialog({ kind: "confirm", facts: await Tunnels.PrepareShare(root, port) });
     } catch (err) {
-      setError(errorText(err));
+      toastError(err);
     }
   };
   // Stop is the process's own SIGTERM; the Go side refuses a port that is not
   // one of this folder's servers.
   const stop = async (port: number) => {
     setStopping(0);
-    setError("");
     try {
       await Browser.StopServer(root, port);
       window.setTimeout(() => void load(), 400);
     } catch (err) {
-      setError(errorText(err));
+      toastError(err);
     }
   };
 
@@ -104,12 +106,7 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
                 <X className="size-3.5" />
               </button>
             </div>
-            {error && (
-              <p role="alert" className="text-red-400">
-                {error}
-              </p>
-            )}
-            <SharingStrip shares={shares} onStop={stopShare} onError={setError} />
+            <SharingStrip shares={shares} onStop={stopShare} />
             {servers.length === 0 ? (
               <p className="leading-relaxed text-muted-fg">{t("shell.ports.none")}</p>
             ) : (
@@ -172,14 +169,14 @@ export function PortsButton({ root, onOpenURL }: { root: string; onOpenURL: (url
 // Settings page edits (web/src/lib/settingsSections.ts), saved through PATCH
 // /api/config, which is config.Set, the function behind `orch config set`:
 // all or nothing, typed, comments kept. Everything else is edited in
-// config.yaml, in an editor tab.
+// config.yaml, in an editor tab. A configuration that cannot be read says so
+// in the panel, which has nothing else to show; a save that fails is a toast.
 export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks; onOpenFile: (path: string) => void }) {
   const t = useT();
   const url = `${projectBase(project)}/api/config`;
   const [state, setState] = useState<{ data: Effective | null; error: string }>({ data: null, error: "" });
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState("");
   const load = useCallback(async () => {
     try {
       const res = await fetch(`${url}/effective`);
@@ -193,7 +190,6 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
   useEffect(() => {
     setState({ data: null, error: "" });
     setDraft({});
-    setSaveError("");
     void load();
   }, [load]);
 
@@ -204,12 +200,11 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
   const dirty = Object.keys(changed).length > 0;
   const save = async () => {
     setSaving(true);
-    setSaveError("");
     try {
       setState({ data: await postJSON<Effective>(url, { set: changed }, "PATCH"), error: "" });
       setDraft({});
     } catch (err) {
-      setSaveError(errorText(err));
+      toastError(err, (error) => tr("shell.config.not_saved", { error }));
     } finally {
       setSaving(false);
     }
@@ -256,14 +251,9 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
       ))}
       <p className="text-2xs leading-relaxed text-muted-fg">{t("shell.config.rest")}</p>
       <div className="sticky bottom-0 -mx-3 mt-auto flex items-center gap-2 border-t border-line bg-card px-3 py-2">
-        {saveError ? (
-          <p role="alert" className="min-w-0 flex-1 break-words text-red-300">
-            {t("shell.config.not_saved", { error: saveError })}
-          </p>
-        ) : (
-          <span className="min-w-0 flex-1 text-2xs text-muted-fg">{dirty ? t("shell.config.unsaved", { count: Object.keys(changed).length }) : ""}</span>
-        )}
-        <button type="button" disabled={!dirty || saving} onClick={() => (setDraft({}), setSaveError(""))} className={button}>
+        <span className="min-w-0 flex-1 text-2xs text-muted-fg">{dirty ? t("shell.config.unsaved", { count: Object.keys(changed).length }) : ""}</span>
+        <button type="button" disabled={!dirty || saving} onClick={() => setDraft({})} className={button}>
+
           {t("shell.config.discard")}
         </button>
         <button type="button" disabled={!dirty || saving} onClick={() => void save()} className="flex h-6 shrink-0 items-center rounded bg-accent px-2 text-2xs font-medium text-white hover:bg-accent/90 disabled:opacity-50">

@@ -7,6 +7,7 @@ import { Kbd } from "./bits";
 import { ProjectsSetup, SHORTCUTS } from "./Main";
 import { USAGE_PREFS_EVENT } from "./Usage";
 import { budgetInputValue, parseBudget } from "./usageSpend";
+import { toastError } from "../toasts";
 import {
   applyLanguagePref,
   getLanguage,
@@ -35,8 +36,6 @@ const SECTIONS: { id: Section; label: MessageKey; icon: typeof Folder }[] = [
   { id: "about", label: "settings.section.about", icon: Info },
 ];
 
-const errorText = (err: unknown) => String((err as Error)?.message ?? err);
-
 // The window's preferences (desktop.json, through the Go side), read once
 // and again after each save.
 export function usePrefs() {
@@ -61,7 +60,6 @@ export function usePrefs() {
 export function SettingsPage({
   section,
   onSection,
-  notice,
   prefs,
   onSaved,
   onChanged,
@@ -69,21 +67,17 @@ export function SettingsPage({
 }: {
   section: Section;
   onSection: (s: Section) => void;
-  notice: string;
   prefs: Prefs;
   onSaved: () => void;
   onChanged: () => void;
   workspaces: Workspace[];
 }) {
   const t = useT();
-  const [error, setError] = useState("");
-  useEffect(() => setError(""), [section]);
   const save = async (patch: Partial<Prefs>) => {
-    setError("");
     try {
       await Projects.SetPrefs({ ...prefs, ...patch });
     } catch (err) {
-      setError(errorText(err));
+      toastError(err);
     }
     onSaved();
     window.dispatchEvent(new Event(USAGE_PREFS_EVENT));
@@ -108,10 +102,10 @@ export function SettingsPage({
         <div className="max-w-2xl px-8 py-8">
           {section === "folders" && (
             <Page title={t("settings.section.folders")} hint={t("settings.folders.hint")}>
-              <ProjectsSetup notice={notice} onChanged={onChanged} />
+              <ProjectsSetup onChanged={onChanged} />
             </Page>
           )}
-          {section === "language" && <LanguageSettings onError={setError} />}
+          {section === "language" && <LanguageSettings />}
           {section === "agents" && <Agents prefs={prefs} workspaces={workspaces} save={save} />}
           {section === "usage" && <UsageSettings prefs={prefs} save={save} />}
           {section === "terminal" && (
@@ -155,7 +149,6 @@ export function SettingsPage({
             </Page>
           )}
           {section === "about" && <AboutSection />}
-          {error && <p className="mt-4 text-xs text-red-400 select-text">{error}</p>}
         </div>
       </div>
     </div>
@@ -255,15 +248,16 @@ function UsageSettings({ prefs, save }: { prefs: Prefs; save: (p: Partial<Prefs>
 }
 
 // A spend CLI's weekly budget in USD: saved on blur or Enter (SetSpendBudget),
-// Escape undoes; a refused value says why and keeps the saved one.
+// Escape undoes; a value that does not parse says why under the field and
+// keeps the saved one, a save that fails is a toast.
 function BudgetInput({ cli, name, value, onSaved }: { cli: string; name: string; value: string; onSaved: () => void }) {
   const t = useT();
   const [draft, setDraft] = useState(value);
-  const [status, setStatus] = useState<{ kind: "" | "saving" | "saved" | "error"; msg?: string }>({ kind: "" });
+  const [status, setStatus] = useState<{ kind: "" | "saving" | "saved" | "invalid"; msg?: string }>({ kind: "" });
   useEffect(() => setDraft(value), [value]);
   const commit = async () => {
     const parsed = parseBudget(draft);
-    if (!parsed.ok) return setStatus({ kind: "error", msg: parsed.error });
+    if (!parsed.ok) return setStatus({ kind: "invalid", msg: parsed.error });
     const next = budgetInputValue({ weekly: parsed.value, currency: "USD" });
     if (next === value) return setDraft(value);
     setStatus({ kind: "saving" });
@@ -273,7 +267,8 @@ function BudgetInput({ cli, name, value, onSaved }: { cli: string; name: string;
       setStatus({ kind: "saved" });
       onSaved();
     } catch (err) {
-      setStatus({ kind: "error", msg: errorText(err) });
+      setStatus({ kind: "" });
+      toastError(err);
     }
   };
   return (
@@ -285,18 +280,18 @@ function BudgetInput({ cli, name, value, onSaved }: { cli: string; name: string;
           inputMode="decimal"
           placeholder={t("settings.budget.placeholder")}
           aria-label={t("settings.budget.aria", { name })}
-          aria-invalid={status.kind === "error"}
+          aria-invalid={status.kind === "invalid"}
           onChange={(e) => (setDraft(e.target.value), setStatus({ kind: "" }))}
           onBlur={() => void commit()}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.currentTarget.blur();
             if (e.key === "Escape") (setDraft(value), setStatus({ kind: "" }));
           }}
-          className={`h-7 w-16 rounded-md border bg-bg px-1.5 text-right text-xs tabular-nums outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60 ${status.kind === "error" ? "border-red-400/70" : "border-line-strong"}`}
+          className={`h-7 w-16 rounded-md border bg-bg px-1.5 text-right text-xs tabular-nums outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60 ${status.kind === "invalid" ? "border-red-400/70" : "border-line-strong"}`}
         />
       </label>
-      <span role="status" className={`text-[10px] ${status.kind === "error" ? "text-red-400" : "text-muted-fg"}`}>
-        {status.kind === "saving" ? t("common.saving") : status.kind === "saved" ? t("common.saved") : status.kind === "error" ? status.msg : ""}
+      <span role="status" className={`text-[10px] ${status.kind === "invalid" ? "text-red-400" : "text-muted-fg"}`}>
+        {status.kind === "saving" ? t("common.saving") : status.kind === "saved" ? t("common.saved") : status.kind === "invalid" ? status.msg : ""}
       </span>
     </div>
   );
@@ -312,7 +307,6 @@ function VaultSettings() {
   const [token, setToken] = useState("");
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const refresh = useCallback(async () => {
     const [st, has] = await Promise.all([Vault.Status(), Vault.HasVaultToken()]);
     setStatus(st);
@@ -321,12 +315,11 @@ function VaultSettings() {
   }, []);
   useEffect(() => void refresh().catch(() => {}), [refresh]);
   const run = async (fn: () => Promise<unknown>) => {
-    setError("");
     setBusy(true);
     try {
       await fn();
     } catch (err) {
-      setError(errorText(err));
+      toastError(err);
     }
     await refresh().catch(() => {});
     setBusy(false);
@@ -403,7 +396,6 @@ function VaultSettings() {
           {status?.reachable == null && status && !status.configured && <span className="text-muted-fg">{status.error || t("settings.vault.not_configured")}</span>}
         </p>
       </div>
-      {error && <p className="text-xs text-red-400 select-text">{error}</p>}
       <p className="text-xs text-muted-fg">{t("settings.vault.storage")}</p>
       <p className="text-xs text-muted-fg">
         {withCode(t("settings.vault.advanced"), { url: "NSD_URL", token: "NSD_TOKEN" })}
@@ -428,19 +420,18 @@ function withCode(text: string, code: Record<string, string>): ReactNode[] {
 
 // The app's language: System (the OS's, when orch speaks it, else English)
 // or one chosen. It applies at once, no restart, and is saved with the prefs.
-function LanguageSettings({ onError }: { onError: (msg: string) => void }) {
+function LanguageSettings() {
   const t = useT();
   useLanguage();
   const [pref, setPref] = useState<LanguagePref>(getLanguagePref());
   const system = LANGUAGE_NAMES[resolveLanguage("system", systemLanguages())];
   const saveLanguage = async (v: LanguagePref) => {
-    onError("");
     setPref(v);
     applyLanguagePref(v);
     try {
       await Projects.SetLanguage(v);
     } catch (err) {
-      onError(errorText(err));
+      toastError(err);
     }
   };
   return (

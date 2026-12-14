@@ -5,6 +5,7 @@
 import type { DiscardFacts, GitChange, GitCommitResult, GitDiff, GitHunk, GitLine, GitStatus } from "./models";
 import { codedText, errorText, type CodeParams } from "./coded";
 import { hasKey, t } from "./i18n";
+import { codedToast, errorToast, type ToastInput } from "./toasts";
 
 // The bindings type every Go slice as `T[] | null` (a nil slice). The Go side
 // never sends one, but these are what the rest of the window works with, with
@@ -30,6 +31,10 @@ export const commitErrorText = (r: GitCommitResult): string => codedText(r.error
 export const statusErrorText = (s: Pick<GitStatus, "error" | "errorCode">): string => codedText(s.errorCode, null, s.error);
 const sayStatus = (p: CodeParams): CodeParams => (p?.status ? { ...p, status: statusName(p.status) } : p);
 export const gitErrorText = (err: unknown): string => errorText(err, sayStatus);
+/** A thrown git error as a toast, its status param in words as gitErrorText says it. */
+export const gitErrorToast = (err: unknown): ToastInput => errorToast(err, undefined, sayStatus);
+/** A commit that failed (GitCommitResult.error), as a toast. */
+export const commitErrorToast = (r: GitCommitResult): ToastInput => codedToast("error", r.errorCode, r.errorParams, r.error);
 
 // What discarding will lose, by its summary code with the counts it embeds.
 export const discardSummary = (f: DiscardFacts): string => codedText(f.summaryCode, { added: String(f.added), deleted: String(f.deleted) }, f.summary);

@@ -3,7 +3,10 @@
 
 /**
  * ChatService holds the window's conversations (bound as a service). Each
- * event goes to the window as a "chat" event: {session, event}.
+ * event goes to the window as a "chat" event: {session, event}. The agents
+ * of this Mac's folders run in local.Chats (F8.2): this service keys them by
+ * the id the page holds, saves their transcripts (chat_store.go) and routes
+ * a folder or id on a server to its client.
  * @module
  */
 
@@ -83,7 +86,7 @@ export function Commands(id: string): $CancellablePromise<acp$0.AvailableCommand
 
 /**
  * ConnectedAgents is bound: the agents a conversation in projectDir can pick,
- * only those whose CLI (or configured command) is on this machine.
+ * only those whose CLI (or configured command) is on the host that serves it.
  */
 export function ConnectedAgents(projectDir: string): $CancellablePromise<$models.AgentInfo[] | null> {
     return $Call.ByID(1983096368, projectDir);
@@ -143,7 +146,8 @@ export function Send(id: string, prompt: string): $CancellablePromise<void> {
 
 /**
  * SendBlocks starts a turn with blocks: text, @-mentions and images (see
- * PromptBlock). Send is the same with one text block.
+ * PromptBlock). Send is the same with one text block. The blocks are checked
+ * and the mentions made links by local.Chats (F8.2).
  */
 export function SendBlocks(id: string, blocks: $models.PromptBlock[] | null): $CancellablePromise<void> {
     return $Call.ByID(4176184243, id, blocks);

@@ -3,6 +3,7 @@ import { Check, LoaderCircle, Sparkles, X } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Workspace } from "../api";
 import { useT, type MessageKey } from "../i18n";
+import { errorToast, toasts } from "../toasts";
 
 // What `orch init` writes, shown before it runs: it changes the person's
 // repository, so nothing is written without their yes.
@@ -20,11 +21,11 @@ type Phase = "confirm" | "running" | "done" | "failed";
 
 // Setting orch up in a folder, as a dialog: what it writes, yes, then
 // progress while `orch init` runs; on success it closes by itself and the
-// window refreshes the folder's tasks and files (onDone).
+// window refreshes the folder's tasks and files (onDone). A run that fails is
+// a toast, its output behind Details, and the dialog offers to try again.
 export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Workspace; onClose: () => void; onDone: () => void }) {
   const t = useT();
   const [phase, setPhase] = useState<Phase>("confirm");
-  const [error, setError] = useState("");
   const [step, setStep] = useState(0);
 
   // While orch runs, the files it is writing, one after another: orch init
@@ -44,13 +45,12 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
   const run = async () => {
     setPhase("running");
     setStep(0);
-    setError("");
     try {
       await Projects.InitOrch(workspace.root);
       setPhase("done");
       onDone();
     } catch (err) {
-      setError(String((err as Error)?.message ?? err));
+      toasts.push({ ...errorToast(err), text: t("shell.init.failed") });
       setPhase("failed");
     }
   };
@@ -111,9 +111,6 @@ export function InitOrchDialog({ workspace, onClose, onDone }: { workspace: Work
           </ul>
         )}
 
-        {phase === "failed" && (
-          <pre className="mb-4 max-h-56 overflow-auto rounded-md border border-red-500/30 bg-red-500/10 p-3 text-2xs whitespace-pre-wrap text-red-300 select-text">{error}</pre>
-        )}
 
         <div className="flex justify-end gap-2">
           {(phase === "confirm" || phase === "failed") && (

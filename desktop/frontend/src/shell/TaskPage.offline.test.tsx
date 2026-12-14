@@ -22,6 +22,8 @@ vi.mock("../vaultStatus", () => ({ useVaultConfigured: () => false, useVaultStat
 
 import { Sidebar } from "./Sidebar";
 import { TaskPage } from "./TaskPage";
+import { Toaster } from "./Toaster";
+import { toasts } from "../toasts";
 
 const fetchMock = vi.fn();
 beforeEach(() => vi.stubGlobal("fetch", fetchMock));
@@ -29,6 +31,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  toasts.clear();
 });
 
 const ROOT = qualify("s1", "/srv/app");
@@ -38,18 +41,23 @@ const servers = (state: string) => ({ servers: [server(state)] }) as unknown as 
 const task = { id: "T1", title: "Build it", status: "in-progress", description: "", files: [], dependencies: [] } as unknown as Task;
 const project = (root: string) => ({ root, project_id: "p1", project_name: "app", tasks: [task] }) as unknown as ProjectTasks;
 
+// The refusal is a toast: the window's Toaster is mounted beside the page.
 const page = (root: string, state?: string) => (
-  <TaskPage
-    project={project(root)}
-    task={task}
-    onOpenTask={() => {}}
-    onChanged={() => {}}
-    onOpenWorktree={() => {}}
-    onOpenTerminal={() => {}}
-    onOpenTaskDiff={() => {}}
-    servers={state ? servers(state) : undefined}
-  />
+  <>
+    <TaskPage
+      project={project(root)}
+      task={task}
+      onOpenTask={() => {}}
+      onChanged={() => {}}
+      onOpenWorktree={() => {}}
+      onOpenTerminal={() => {}}
+      onOpenTaskDiff={() => {}}
+      servers={state ? servers(state) : undefined}
+    />
+    <Toaster />
+  </>
 );
+
 
 describe("task page of a remote project", () => {
   it("shows the offline marker and refuses Stop and hold with the coded message, without a fetch", async () => {

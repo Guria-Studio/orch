@@ -4,6 +4,9 @@
 /**
  * Files lets the window browse the folders the person added (bound as a
  * service): any folder, an orch project or not, and nothing outside them.
+ * The bodies of the file methods live on the local side of the workspace
+ * seam (internal/workspace/local, arch 002 C2); these bound methods send a
+ * remote root to its server and serve a local one through that side.
  * @module
  */
 
@@ -17,18 +20,18 @@ import * as $models from "./models.js";
 
 /**
  * Branch is bound: the branch checked out in root, read from .git/HEAD
- * without running git. A detached HEAD is its short hash; a folder that is
- * not a repository, or a HEAD that is neither, is "". root must be one of
- * the folders added to orch.
+ * without running git (local.Files.Branch). A detached HEAD is its short
+ * hash; a folder that is not a repository, or a HEAD that is neither, is "".
+ * root must be one of the folders added to orch.
  */
 export function Branch(root: string): $CancellablePromise<string> {
     return $Call.ByID(2090956281, root);
 }
 
 /**
- * CancelImport is bound: stops the upload of root's folder that Import or
- * Upload began. It is declared so the page can call it; the upload it
- * cancels arrives with F6.3.T2, so until then it answers remote.protocol.
+ * CancelImport is bound: stops the upload of root's folder that Import began.
+ * The file in flight is cancelled on the server, which removes its temporary.
+ * It does nothing when no upload is running.
  */
 export function CancelImport(root: string): $CancellablePromise<void> {
     return $Call.ByID(1532862238, root);
@@ -42,9 +45,9 @@ export function Capabilities(): $CancellablePromise<$models.Caps> {
 }
 
 /**
- * Checkout is bound: root's Checkout, read from .git without running git. A
- * linked worktree's .git is a file naming <repo>/.git/worktrees/<name>; a
- * submodule's names <repo>/.git/modules/<name> and is no worktree.
+ * Checkout is bound: root's Checkout, read from .git without running git
+ * (local.Files.Checkout). A linked worktree's .git is a file naming
+ * <repo>/.git/worktrees/<name>; a submodule's is no worktree.
  */
 export function Checkout(root: string): $CancellablePromise<$models.Checkout> {
     return $Call.ByID(974555301, root);
@@ -71,7 +74,6 @@ export function Duplicate(root: string, rel: string): $CancellablePromise<$model
 /**
  * Find is bound: the files below root whose name contains query, ignoring
  * case, in walk order, up to 200; .git and node_modules are skipped.
- * ponytail: walks the tree on every call; an index if large repos feel slow.
  */
 export function Find(root: string, query: string): $CancellablePromise<$models.Entry[] | null> {
     return $Call.ByID(2782586046, root, query);
@@ -79,9 +81,9 @@ export function Find(root: string, query: string): $CancellablePromise<$models.E
 
 /**
  * FindMentions is bound: the files and folders below root to @-mention for
- * query, in walk order, up to 50: those whose name contains it, ignoring case,
- * or, for a query with a slash, whose path does. .git and node_modules are
- * skipped, as Find skips them.
+ * query, in walk order, up to 50 (local.Files.FindMentions): those whose name
+ * contains it, ignoring case, or, for a query with a slash, whose path does.
+ * .git and node_modules are skipped, as Find skips them.
  */
 export function FindMentions(root: string, query: string): $CancellablePromise<$models.Entry[] | null> {
     return $Call.ByID(740584169, root, query);
@@ -89,8 +91,8 @@ export function FindMentions(root: string, query: string): $CancellablePromise<$
 
 /**
  * Image is bound: rel in root as a data URL for an <img> (where an SVG's
- * scripts never run), or for a PDF the window's viewer. Only the types above,
- * up to 20 MB.
+ * scripts never run), or for a PDF the window's viewer. Only the known image
+ * types, up to 20 MB.
  */
 export function Image(root: string, rel: string): $CancellablePromise<string> {
     return $Call.ByID(1472068870, root, rel);
@@ -98,12 +100,9 @@ export function Image(root: string, rel: string): $CancellablePromise<string> {
 
 /**
  * Import is bound: copies each of srcPaths (absolute paths of files or
- * folders, as dropped from the Finder) into rel of root. Nothing is
- * overwritten: a name already there gets " (1)", " (2)"... before its
- * extension, and the item says so. Symlinks are never followed or copied (one
- * inside a folder is listed in Skipped; one dropped itself is an error). A
- * folder cannot be copied into itself. One failing item does not stop the
- * others. An error is returned only when root or rel are not usable.
+ * folders, as dropped from the Finder) into rel of root, never overwriting
+ * (local.Files.Import). For a remote root the files are read here and
+ * uploaded (upload.go), up to 100 MiB a drop.
  */
 export function Import(root: string, rel: string, srcPaths: string[] | null): $CancellablePromise<$models.ImportResult> {
     return $Call.ByID(330917384, root, rel, srcPaths);
@@ -169,9 +168,6 @@ export function Reveal(root: string, rel: string): $CancellablePromise<void> {
 /**
  * Trash is bound: moves rel to the Trash (macOS: ~/.Trash, a taken name gets
  * " (1)"...), so it can be put back by hand. It refuses the project's folder.
- * ponytail: a plain rename, so no "Put Back" in the Finder and a project on
- * another volume than the home folder is refused; NSFileManager's trashItem
- * (cgo) would fix both.
  */
 export function Trash(root: string, rel: string): $CancellablePromise<void> {
     return $Call.ByID(2173642097, root, rel);
@@ -179,8 +175,9 @@ export function Trash(root: string, rel: string): $CancellablePromise<void> {
 
 /**
  * Worktrees is bound: the task worktrees of projectRoot, an orch project the
- * person added, read from disk (no git process): <P>.worktrees first, then
- * the legacy <P>/.worktrees. Capped at maxWorktrees.
+ * person added, read from disk (no git process) by the local host's resolver
+ * (internal/workspace/local/worktrees.go): <P>.worktrees first, then the
+ * legacy <P>/.worktrees. Capped at maxWorktrees.
  */
 export function Worktrees(projectRoot: string): $CancellablePromise<$models.WorktreeList> {
     return $Call.ByID(1121085757, projectRoot);
@@ -190,14 +187,7 @@ export function Worktrees(projectRoot: string): $CancellablePromise<$models.Work
  * Write is bound: saves text as rel in root, unless the file changed on disk
  * since the version expected ("" expects no file: a new one). A conflict is
  * not an error: nothing is written and the result carries the disk's version,
- * which a deliberate overwrite then passes. The text goes to a temp file in
- * the same folder, renamed over the file, so a crash never leaves it half
- * written; its mode is kept. A symlink inside the folder is written through
- * in place (renaming over it would replace the link with a file). Text over
- * maxRead, a file that is larger, the folder itself and any path out of it
- * are refused.
- * ponytail: the check and the rename are not one step; a write landing
- * between them is lost. flock does not bind other editors, so no fix here.
+ * which a deliberate overwrite then passes (local.Files.Write).
  */
 export function Write(root: string, rel: string, text: string, expected: string): $CancellablePromise<$models.WriteResult> {
     return $Call.ByID(26259960, root, rel, text, expected);

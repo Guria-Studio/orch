@@ -4,38 +4,37 @@ import { Browser, Tunnels } from "../../bindings/github.com/Guria-Studio/orch/de
 import type { Listener } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { sharedPort } from "../shares";
 import { ShareDialog, SharingStrip, useShares, type ShareDialogState } from "./Shares";
-import { errorText } from "../coded";
 import { useT } from "../i18n";
+import { toastError } from "../toasts";
 
 // The browser tab before an address: the running servers that belong to this
 // project, and the addresses visited. Both lists are read when this shows and
-// when the refresh button is pressed; nothing polls.
+// when the refresh button is pressed; nothing polls. A read or an action that
+// fails is a toast.
 export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: string) => void }) {
   const t = useT();
   const [servers, setServers] = useState<Listener[]>([]);
   const [recent, setRecent] = useState<string[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
-  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const { shares, refresh: refreshShares } = useShares();
   const [dialog, setDialog] = useState<ShareDialogState | null>(null);
 
   const load = useCallback(async () => {
     setBusy(true);
-    setError("");
     void refreshShares();
     try {
       const st = await Browser.State();
       setRecent(st.recent ?? []);
       setHidden(st.hidden ?? []);
     } catch (err) {
-      setError(errorText(err));
+      toastError(err);
     }
     try {
       setServers(root ? ((await Browser.Listening(root)) ?? []) : []);
     } catch (err) {
       setServers([]);
-      setError(errorText(err));
+      toastError(err);
     } finally {
       setBusy(false);
     }
@@ -45,7 +44,7 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
     void load();
   }, [load]);
 
-  const fail = (err: unknown) => setError(errorText(err));
+  const fail = (err: unknown) => void toastError(err);
   const mine = servers.filter((s) => s.matched);
   const shown = mine.filter((s) => !hidden.includes(s.url));
   const hiddenCount = mine.length - shown.length;
@@ -67,7 +66,6 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
   // Share: nothing is exposed here. The backend hands back what will
   // happen and a one-time token, and only the dialog's confirm button uses it.
   const share = async (port: number) => {
-    setError("");
     try {
       const cap = await Tunnels.Capability();
       if (!cap.available) return setDialog({ kind: "install", cap });
@@ -90,9 +88,8 @@ export function BrowserStart({ root, onOpen }: { root: string; onOpen: (url: str
             <RotateCw className={`size-3.5 ${busy ? "animate-spin" : ""}`} />
           </button>
         </div>
-        {error && <p className="text-xs text-red-400">{error}</p>}
+        <SharingStrip shares={shares} onStop={stopShare} />
 
-        <SharingStrip shares={shares} onStop={stopShare} onError={setError} />
 
         <section>
           <h3 className={title}>{t("browser.start.workspace")}</h3>

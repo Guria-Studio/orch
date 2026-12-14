@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canAct, guardedActions, initialServers, remoteGuard, serversReducer, stateOf, type ServerInfo } from "./servers";
+import { canAct, guardedActions, initialServers, remoteGuard, serversReducer, serverToasts, stateOf, type ServerInfo } from "./servers";
 
 const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({
   id: "ab12cd34", name: "box", target: "u@h", state: "connecting", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "", ...over,
@@ -93,5 +93,32 @@ describe("serversReducer detail", () => {
   it("keeps notices and the offline reason", () => {
     const s = serversReducer(initialServers, info({ state: "offline", errorCode: "ssh.dns", params: { host: "h" }, notices: [{ code: "n.x" }] }));
     expect(s.servers[0]).toMatchObject({ errorCode: "ssh.dns", params: { host: "h" }, notices: [{ code: "n.x" }] });
+  });
+});
+
+describe("serverToasts", () => {
+  it("says a new error once, with the server's name, its code and the Go text as detail", () => {
+    const failed = info({ state: "offline", errorCode: "test.no_key", error: "cannot resolve h", params: { host: "h" } }); // no code.* key: the Go text shows
+    expect(serverToasts(info(), failed)).toEqual([
+      { kind: "error", text: "box: cannot resolve h", detail: "cannot resolve h", code: "test.no_key", params: { host: "h" } },
+    ]);
+    // The same error again (another event of the same server) says nothing.
+    expect(serverToasts(failed, { ...failed, step: "x" })).toEqual([]);
+    // Another error, or the same code with other params, is new.
+    expect(serverToasts(failed, { ...failed, params: { host: "g" } })).toHaveLength(1);
+    expect(serverToasts(failed, { ...failed, errorCode: "ssh.auth" })).toHaveLength(1);
+  });
+
+  it("says each notice the server did not have before, as a warning", () => {
+    const one = info({ state: "connected", notices: [{ code: "n.a", params: null }] });
+    expect(serverToasts(info(), one)).toMatchObject([{ kind: "warning", code: "n.a", text: "box: n.a" }]);
+    expect(serverToasts(one, one)).toEqual([]);
+    const two = info({ state: "connected", notices: [{ code: "n.a" }, { code: "n.b" }] });
+    expect(serverToasts(one, two).map((t) => t.code)).toEqual(["n.b"]);
+  });
+
+  it("says what a server heard of for the first time carries, and nothing for a quiet one", () => {
+    expect(serverToasts(undefined, info({ errorCode: "ssh.dns", error: "x" }))).toHaveLength(1);
+    expect(serverToasts(undefined, info())).toEqual([]);
   });
 });

@@ -14,7 +14,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { absPath, baseOf, buildMenu, dirOf, importSummary, nameProblem, type Caps, type Target } from "./fileMenu";
 import { fmt, useT } from "../i18n";
 import { setPathDrag } from "../composer";
-import { codedText, errorText as codedErrorText } from "../coded";
+import { errorText as codedErrorText } from "../coded";
+import { codedToast, toast, toastError, toasts } from "../toasts";
 import { remoteGuard, type GuardedAction, type ServersState } from "../servers";
 import { isGone, reportGone } from "../worktrees";
 
@@ -29,6 +30,11 @@ const dragPath = (root: string, path: string, dir: boolean) => (ev: React.DragEv
 const errorText = (err: unknown, root: string) => {
   if (isGone(err)) reportGone(root);
   return codedErrorText(err);
+};
+// The same, as a toast: what an action on the tree reports.
+const failed = (err: unknown, root: string) => {
+  if (isGone(err)) reportGone(root);
+  toastError(err);
 };
 
 // What the right-click menu is doing to the tree: a name being typed (a new
@@ -117,38 +123,28 @@ type FilesDropped = { files?: string[]; details?: { attributes?: Record<string, 
 // Files dragged from the Finder onto the tree are copied into the folder under
 // the pointer (a file's own folder, or the project's root for the background).
 // Wails turns the OS drop into a "files-dropped" event; the dir comes from the
-// data-drop-dir of the nearest drop target.
+// data-drop-dir of the nearest drop target. How it went is a toast.
 function useFileDrop(root: string, onDone: (dir: string) => void, allowed: () => boolean) {
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const allowedRef = useRef(allowed);
   allowedRef.current = allowed;
   useEffect(() => {
-    let timer = 0;
     const off = Events.On("files-dropped", (ev: { data: FilesDropped }) => {
       const attrs = ev.data?.details?.attributes;
       const files = ev.data?.files ?? [];
       if (!attrs || attrs["data-drop-root"] !== root || !files.length) return; // not on this tree
       if (!allowedRef.current()) return; // the server is offline: nothing is sent
       const dir = attrs["data-drop-dir"] ?? "";
-      const show = (m: { text: string; error: boolean }) => {
-        setMessage(m);
-        window.clearTimeout(timer);
-        timer = window.setTimeout(() => setMessage(null), 8000);
-      };
       Files.Import(root, dir, files).then(
         (res) => {
-          show(importSummary(res));
+          const m = importSummary(res);
+          toast(m.error ? "warning" : "success", m.text);
           onDone(dir);
         },
-        (err) => show({ text: errorText(err, root), error: true }),
+        (err) => failed(err, root),
       );
     });
-    return () => {
-      off();
-      window.clearTimeout(timer);
-    };
+    return () => off();
   }, [root, onDone]);
-  return message;
 }
 
 // A folder's tree, each level read when it is opened, under a box that finds
@@ -166,7 +162,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
   // A server that is not connected pauses every action on its root (D23): the tree keeps its last listing and says so.
   const guard = (action: GuardedAction) => (servers ? remoteGuard(action, root, servers) : ({ ok: true } as const));
   const offline = guard("save");
-  const message = useFileDrop(root, onDone, () => guard("save").ok);
+  useFileDrop(root, onDone, () => guard("save").ok);
 
   // The right-click menu and what it starts.
   const [caps, setCaps] = useState<Caps>({ reveal: false, trash: false, apps: [] });
@@ -174,14 +170,8 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
   const [editing, setEditing] = useState<Editing | null>(null);
   const [clip, setClip] = useState<{ root: string; path: string } | null>(null); // "Copy", for "Paste"
   const [confirm, setConfirm] = useState<{ path: string; dir: boolean } | null>(null);
-  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
-  const noticeTimer = useRef(0);
-  const flash = useCallback((text: string, error = false) => {
-    setNotice({ text, error });
-    window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = window.setTimeout(() => setNotice(null), 6000);
-  }, []);
-  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+  // What an action reports is a toast: a refusal as a warning, a done as success.
+  const flash = (text: string, warn = false) => void toast(warn ? "warning" : "success", text);
   useEffect(() => {
     Files.Capabilities().then((c) => setCaps({ reveal: !!c.reveal, trash: !!c.trash, apps: c.apps ?? [] }), () => {});
   }, []);
@@ -196,7 +186,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
     const tg = menu?.target ?? null;
     setMenu(null);
     const refused = MUTATING.has(id) ? guard("save") : null;
-    if (refused && !refused.ok) return flash(codedText(refused.code, refused.params, `${refused.params.server} is offline`), true);
+    if (refused && !refused.ok) return void toasts.push(codedToast("warning", refused.code, refused.params, `${refused.params.server} is offline`));
     const into = tg ? (tg.dir ? tg.path : dirOf(tg.path)) : ""; // the folder a new item or a paste goes in
     const copied = (r: { path: string; skipped?: string[] | null }) => {
       const n = r.skipped?.length ?? 0;
@@ -231,7 +221,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
           return void (tg && setConfirm(tg));
       }
     } catch (err) {
-      flash(errorText(err, root), true);
+      failed(err, root);
     }
   };
 
@@ -262,7 +252,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
       flash(t("files.trashed", { name: baseOf(tg.path) }));
       onDone(dirOf(tg.path));
     } catch (err) {
-      flash(errorText(err, root), true);
+      failed(err, root);
     }
   };
   const actions: TreeActions = {
@@ -277,7 +267,6 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
     cancel: () => setEditing(null),
     online: offline.ok,
   };
-  const shown = notice ?? message;
   useEffect(() => {
     setFound(null);
     if (!q) return;
@@ -318,11 +307,6 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
             <AlertTriangle className="size-3" />
             {t(`remote.servers.state.${offline.params.state}` as never)}
           </span>
-        </div>
-      )}
-      {shown && (
-        <div className={`px-3 py-1.5 text-2xs select-text ${shown.error ? "text-red-400" : "text-accent-soft"}`} role="status">
-          {shown.text}
         </div>
       )}
       <div className="sticky top-0 z-10 bg-card px-2 pt-1 pb-1.5">

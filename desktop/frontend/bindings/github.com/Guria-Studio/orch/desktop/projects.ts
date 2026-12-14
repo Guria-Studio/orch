@@ -13,11 +13,11 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import * as $models from "./models.js";
+import * as workspace$0 from "../internal/workspace/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import * as workspace$0 from "../internal/workspace/models.js";
+import * as $models from "./models.js";
 
 /**
  * About is bound.
@@ -27,21 +27,21 @@ export function About(): $CancellablePromise<$models.About> {
 }
 
 /**
- * AttachRunOutput is bound: it follows root's run log from offset from, which
- * the page keeps from the last event it got (0 the first time), and emits
- * "run-output" events until the next attach for root replaces it (FR-37).
- */
-export function AttachRunOutput(root: string, from: number): $CancellablePromise<void> {
-    return $Call.ByID(2189842873, root, from);
-}
-
-/**
  * Add is bound: it serves the projects in path (a folder, or a glob of
  * folders) beside the others and saves the list. A path that opens nothing
  * is refused and nothing changes; one already listed is kept once.
  */
 export function Add(path: string): $CancellablePromise<void> {
     return $Call.ByID(3800321073, path);
+}
+
+/**
+ * AttachRunOutput is bound: it follows root's run log from offset from, which
+ * the page keeps from the last event it got (0 the first time), and emits
+ * "run-output" events until the next attach for root replaces it (FR-37).
+ */
+export function AttachRunOutput(root: string, $from: number): $CancellablePromise<void> {
+    return $Call.ByID(2189842873, root, $from);
 }
 
 /**

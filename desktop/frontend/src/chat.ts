@@ -7,6 +7,7 @@ import type { Capabilities } from "../bindings/github.com/Guria-Studio/orch/inte
 import { emptyQueue, nextToSend, queueReducer, type QueueAction, type QueueState } from "./promptQueue";
 import { draftExtra, type SendExtra } from "./composer";
 import { t } from "./i18n";
+import { toastError } from "./toasts";
 import { hostOf, type HostId } from "./hosts";
 import { canAct, type CanAct, type ServersState } from "./servers";
 import { applyStateUpdate, normalizeState, type Modes, type SessionOption, type SessionState, type Usage } from "./sessionOptions";
@@ -231,16 +232,17 @@ function reduce(state: State, a: Action): State {
 
 // Sends each conversation's queued follow-ups, one as each turn ends, whether
 // or not its tab is showing. A send that fails goes back first in the queue,
-// which pauses with the reason.
+// which pauses; the reason is a toast.
 export function useQueueRunner(conversations: State, dispatch: (a: Action) => void, send: (id: string, text: string, extra?: SendExtra) => Promise<void>) {
   useEffect(() => {
     for (const c of Object.values(conversations)) {
       const next = c.queue ? nextToSend(c.queue, c.busy) : null;
       if (!next) continue;
       dispatch({ type: "queue", id: c.id, action: { type: "dequeue" } });
-      send(c.id, next.text, draftExtra(next.text, next.mentions, next.images)).catch((err) =>
-        dispatch({ type: "queue", id: c.id, action: { type: "requeue", item: next, error: String((err as Error)?.message ?? err) } }),
-      );
+      send(c.id, next.text, draftExtra(next.text, next.mentions, next.images)).catch((err) => {
+        toastError(err);
+        dispatch({ type: "queue", id: c.id, action: { type: "requeue", item: next } });
+      });
     }
   }, [conversations]);
 }

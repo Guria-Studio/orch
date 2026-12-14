@@ -5,6 +5,7 @@ import type { VaultFacets, VaultGraph, VaultHit, VaultNote, VaultStatus } from "
 import type { Tab } from "../tabs";
 import { OPEN_VAULT_SETTINGS_EVENT, PULSE_EVENT, problemOf, projectCounts, projectLabel, projectOf, tipoMeta, type VaultProblem } from "../vault";
 import { fmt, t as say, useT } from "../i18n";
+import { errorToast, toasts } from "../toasts";
 import { normalizeText } from "../vaultMarkdown";
 import { notePrompt } from "../vaultTask";
 import { GraphSkeleton, Swatch, VaultCanvas, type GraphHandle } from "./VaultGraph";
@@ -336,7 +337,7 @@ function ConnectionState({ status, graph, problem, loading }: { status: VaultSta
 function SearchBox({ query, onQuery, open, onOpen, onPick, disabled, nodeTitle }: { query: string; onQuery: (q: string) => void; open: boolean; onOpen: (o: boolean) => void; onPick: (id: string) => void; disabled: boolean; nodeTitle: (id: string) => string }) {
   const t = useT();
   const [hits, setHits] = useState<VaultHit[]>([]);
-  const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false); // the last search failed: said in a toast
   const [busy, setBusy] = useState(false);
   const [at, setAt] = useState(-1);
   const box = useRef<HTMLDivElement>(null);
@@ -347,7 +348,7 @@ function SearchBox({ query, onQuery, open, onOpen, onPick, disabled, nodeTitle }
     setAt(-1);
     if (q.length < 2 || disabled) {
       setHits([]);
-      setError("");
+      setFailed(false);
       setBusy(false);
       return;
     }
@@ -358,13 +359,14 @@ function SearchBox({ query, onQuery, open, onOpen, onPick, disabled, nodeTitle }
         (r) => {
           if (mine !== seq.current) return;
           setHits(r ?? []);
-          setError("");
+          setFailed(false);
           setBusy(false);
         },
         (err) => {
           if (mine !== seq.current) return;
           setHits([]);
-          setError(problemOf(err).text);
+          setFailed(true);
+          toasts.push({ ...errorToast(err), text: problemOf(err).text });
           setBusy(false);
         },
       );
@@ -430,7 +432,8 @@ function SearchBox({ query, onQuery, open, onOpen, onPick, disabled, nodeTitle }
               </button>
             </li>
           ))}
-          {hits.length === 0 && <li className="px-2 py-1.5 text-xs text-muted-fg">{error ? error : busy ? t("vault.search.searching") : t("vault.search.no_match")}</li>}
+          {hits.length === 0 && <li className="px-2 py-1.5 text-xs text-muted-fg">{busy ? t("vault.search.searching") : failed ? "—" : t("vault.search.no_match")}
+</li>}
         </ul>
       )}
     </div>

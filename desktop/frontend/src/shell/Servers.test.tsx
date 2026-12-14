@@ -19,6 +19,7 @@ vi.mock("../remoteTerminals", () => ({ openHome: h.openHome }));
 import { initialServers } from "../servers";
 import { HostBadge } from "./HostBadge";
 import { Servers } from "./Servers";
+import { toasts } from "../toasts";
 
 const info = (over: Record<string, unknown> = {}) => ({
   id: "ab12cd34", name: "devbox", target: "me@devbox", state: "offline", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "", ...over,
@@ -32,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  toasts.clear();
 });
 
 describe("Servers", () => {
@@ -48,7 +50,7 @@ describe("Servers", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("keeps the add dialog open and shows a refusal as its coded text", async () => {
+  it("keeps the add dialog open and says a target it cannot use under the field, not in a toast", async () => {
     h.api.Add.mockRejectedValue({ message: "bad", cause: { code: "remote.bad_target", params: { target: "a b" } } });
     render(<Servers onTerminal={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "Add server" }));
@@ -56,7 +58,40 @@ describe("Servers", () => {
     fireEvent.change(within(dialog).getByLabelText("user@host or ssh alias"), { target: { value: "a b" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add server" }));
     expect((await within(dialog).findByRole("alert")).textContent).toContain("a b is not a valid server or remote folder");
+    expect(within(dialog).getByLabelText("user@host or ssh alias").getAttribute("aria-invalid")).toBe("true");
+    expect(toasts.snapshot().visible).toEqual([]);
   });
+
+  it("toasts an add that fails for another reason, and keeps the dialog open with no field error", async () => {
+    h.api.Add.mockRejectedValue({ message: "saving servers.json: disk full", cause: { code: "test.save_failed", params: null } });
+    render(<Servers onTerminal={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("user@host or ssh alias"), { target: { value: "me@devbox" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add server" }));
+    await vi.waitFor(() => expect(toasts.snapshot().visible).toMatchObject([{ kind: "error", code: "test.save_failed", detail: "saving servers.json: disk full" }]));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("toasts a connect that is refused, with no inline error in the list", async () => {
+    h.api.List.mockResolvedValue([info()]);
+    h.api.Connect.mockRejectedValue(new Error("ssh: connect refused"));
+    render(<Servers onTerminal={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+    await vi.waitFor(() => expect(toasts.snapshot().visible.map((x) => x.text)).toEqual(["ssh: connect refused"]));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("toasts the error a server event carries once, not on every event", async () => {
+    h.api.List.mockResolvedValue([]);
+    render(<Servers onTerminal={() => {}} />);
+    await act(async () => {});
+    send({ id: "ee55ff66", state: "offline", errorCode: "test.unreachable", error: "no route to host", params: { host: "h" } });
+    send({ id: "ee55ff66", state: "offline", errorCode: "test.unreachable", error: "no route to host", params: { host: "h" }, lastContact: "x" });
+    expect(toasts.snapshot().visible).toMatchObject([{ kind: "error", text: "devbox: no route to host", count: 1 }]);
+  });
+
 
   it("asks before removing, and Cancel keeps the server", async () => {
     h.api.List.mockResolvedValue([info()]);

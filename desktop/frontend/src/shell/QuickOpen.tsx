@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { errorText } from "../coded";
+import { toastError } from "../toasts";
 import { refusalText, scopeRefusal } from "../gitStatus";
 import { hostOf, scopeLabel } from "../hosts";
 import { useT } from "../i18n";
@@ -33,7 +33,7 @@ export function QuickOpen({
   const [selected, setSelected] = useState(0);
   // A cached index renders at once; the listing below re-validates it.
   const [index, setIndex] = useState<PathIndex | undefined>(() => (root ? cachedIndex(root) : undefined));
-  const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false); // the listing failed: said in a toast, nothing to wait for
   const listRef = useRef<HTMLUListElement>(null);
 
   // Whoever had focus (a Monaco editor, say) gets it back when the overlay closes.
@@ -59,10 +59,10 @@ export function QuickOpen({
         storeIndex(ix);
         if (live) {
           setIndex(ix);
-          setError("");
+          setFailed(false);
         }
       },
-      (err) => live && setError(errorText(err)),
+      (err) => live && (setFailed(true), toastError(err)),
     );
     return () => {
       live = false;
@@ -152,9 +152,9 @@ export function QuickOpen({
             </li>
           ) : (
             <>
-              {error &&<li className="px-3 py-2 text-destructive">{error}</li>}
               {!index ? (
-                !error && <li className="px-3 py-2 text-muted-foreground">{t("nav.quick_open.loading")}</li>
+                !failed && <li
+ className="px-3 py-2 text-muted-foreground">{t("nav.quick_open.loading")}</li>
               ) : hits.length === 0 ? (
                 <li className="px-3 py-2 text-muted-foreground">{t("nav.quick_open.empty")}</li>
               ) : (

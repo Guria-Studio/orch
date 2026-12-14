@@ -3,9 +3,16 @@
 
 /**
  * Search is the bound service behind quick open (Paths) and project search
- * (Start, Cancel). Both reach a folder only through Files.open, so they work
- * in an added folder and in a task worktree and refuse anything else with
- * Files.open's coded error.
+ * (Start, Cancel). It only routes: a remote root goes to its server's Search,
+ * anything else to local.SearchService (internal/workspace/local/search.go),
+ * which reaches a folder through the local host's admission, so it works in
+ * an added folder and in a task worktree and refuses anything else with that
+ * admission's coded error. The caps, the engines and the batching live there
+ * (and on the server, for a remote root: search.batch notifications that
+ * leave through the same "search" event).
+ * 
+ * One search runs at a time across every host: a Start on any host cancels
+ * the running one, wherever it runs, and the old search emits nothing more.
  * @module
  */
 
@@ -18,8 +25,8 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
- * Cancel is bound: it stops the search id when it is the one running, and
- * does nothing for any other id.
+ * Cancel is bound: it stops the search id when it is the one running, on
+ * whichever host, and does nothing for any other id.
  */
 export function Cancel(id: string): $CancellablePromise<void> {
     return $Call.ByID(2723879902, id);
@@ -27,7 +34,7 @@ export function Cancel(id: string): $CancellablePromise<void> {
 
 /**
  * Paths is bound: the files of root (an added folder or a task worktree),
- * relative and slash-separated. Any other folder gets Files.open's coded
+ * relative and slash-separated. Any other folder gets the admission's coded
  * refusal before anything is read.
  */
 export function Paths(root: string): $CancellablePromise<$models.PathList> {
@@ -37,7 +44,8 @@ export function Paths(root: string): $CancellablePromise<$models.PathList> {
 /**
  * Start is bound: it searches root (an added folder or a task worktree) for
  * query and streams "search" events under id, then one with Done. It returns
- * at once; a search already running is cancelled first and emits nothing more.
+ * at once; a search already running, on any host, is cancelled first and
+ * emits nothing more.
  */
 export function Start(id: string, root: string, query: string, matchCase: boolean): $CancellablePromise<void> {
     return $Call.ByID(2093158736, id, root, query, matchCase);

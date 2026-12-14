@@ -19,6 +19,8 @@ import { ConfirmDiscard, FileView, prefetchEditor } from "./shell/Files";
 import { whenIdle } from "./chunkLoad";
 import { dirtyKeys, dropDraft, subscribeDrafts } from "./editor";
 import { InitOrchDialog } from "./shell/InitOrch";
+import { Toaster } from "./shell/Toaster";
+import { toastError } from "./toasts";
 import { addFolder, Landing, TaskList } from "./shell/Main";
 import { Home } from "./shell/Home";
 import { TaskPage } from "./shell/TaskPage";
@@ -69,7 +71,6 @@ export default function App() {
   const [opened, setOpened] = useState<Opened>(new Map()); // task worktrees opened this session; never saved (FR-5)
   const [initRoot, setInitRoot] = useState(""); // the folder the setup dialog is for
   const [treeVersion, setTreeVersion] = useState(0); // bumped to re-read the file tree
-  const [notice, setNotice] = useState("");
   const [section, setSection] = useState<Section>("folders");
   const { prefs, reload: reloadPrefs } = usePrefs();
   const left = useResize("orch.sidebar", "left");
@@ -125,21 +126,18 @@ export default function App() {
   // task overview and latest events).
   const panelProject = taskProject ?? workspaces.find((w) => w.root === activeRoot)?.project ?? null;
 
-  // The system's folder picker; a folder that is refused opens the setup
-  // with the reason.
+  // The system's folder picker; a folder that is refused says why in a toast
+  // and opens the setup.
   const add = async () => {
     try {
       if (await addFolder()) await refresh();
     } catch (err) {
-      setNotice(String((err as Error)?.message ?? err));
+      toastError(err);
       setSection("folders");
       open({ kind: "setup" });
     }
   };
-  const setup = () => {
-    setNotice("");
-    open({ kind: "setup" });
-  };
+  const setup = () => open({ kind: "setup" });
   const newConversation = (root?: string, agent?: string, effort?: string, prompt?: string) =>
     open({ kind: "new", root: root || activeRoot || workspaces[0]?.root || "", agent, effort, prompt });
   const newTab = (c: NewTabChoice) =>
@@ -159,7 +157,7 @@ export default function App() {
       const url = fileRouteURL(appOrigin(), await BrowserService.FileURL(root, path));
       open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root });
     } catch (err) {
-      setNotice(String((err as Error)?.message ?? err));
+      toastError(err);
     }
   };
 
@@ -475,7 +473,6 @@ export default function App() {
       <SettingsPage
         section={section}
         onSection={setSection}
-        notice={notice}
         prefs={prefs}
         onSaved={() => void reloadPrefs()}
         onChanged={() => void refresh()}
@@ -483,7 +480,7 @@ export default function App() {
       />
     );
   } else if (noProjects || current?.kind === "setup") {
-    main = <Landing notice={notice} onChanged={() => void refresh()} />;
+    main = <Landing onChanged={() => void refresh()} />;
   } else if (!current) {
     main = (
       <Home
@@ -691,7 +688,8 @@ export default function App() {
           }}
         />
       )}
-      {quickOpen && <QuickOpen root={activeRoot} servers={servers.servers}label={activeRoot ? nameOf(activeRoot) : ""} onOpen={open} onClose={() => setQuickOpen(false)} />}
+      {quickOpen && <QuickOpen root={activeRoot} servers={servers.servers} label={activeRoot ? nameOf(activeRoot) : ""} onOpen={open} onClose={() => setQuickOpen(false)} />}
+      <Toaster />
     </div>
   );
 }

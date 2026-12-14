@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { Terminals } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { t as tr } from "../i18n";
-import { errorText } from "../coded";
+import { toastError } from "../toasts";
 import { attach, detach } from "../remoteTerminals";
 import type { ServersState } from "../servers";
 import { eventParts, inputGate, offlineNotice, type TermEvent } from "../terminalView";
@@ -79,7 +79,7 @@ export function TerminalView({ root, agent, remoteId, active, fontSize, servers 
         early.filter((e) => e.id === id).forEach(show);
         early = [];
       },
-      (err) => t.write(`\x1b[31m${errorText(err)}\x1b[0m\r\n`),
+      (err) => toastError(err), // a terminal that does not open says why in a toast
     );
     const input = t.onData((d) => {
       if (!id) return;

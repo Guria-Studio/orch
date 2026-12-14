@@ -4,14 +4,13 @@ import { ChatService } from "../../bindings/github.com/Guria-Studio/orch/desktop
 import { stateOf, type Conversation } from "../chat";
 import { fmt, useT } from "../i18n";
 import { contextRing, filterChoices, modeMenu, modelPill, SEARCH_AFTER, type ModeItem } from "../sessionOptions";
+import { toastError } from "../toasts";
 
 // The composer's controls for the agent's session, after Orca's composer:
 // the model + effort pill, the permission-mode shield and the context ring.
 // Each shows only what the agent reported (ChatService.State/Open and its
 // updates); a change goes to the agent, and the view follows its answer
-// (a "state" event), never the click.
-
-const errorText = (err: unknown) => String((err as Error)?.message ?? err);
+// (a "state" event), never the click. A change the agent refuses is a toast.
 
 // A popover above its button that closes on a click elsewhere or Escape.
 function usePopover() {
@@ -38,7 +37,7 @@ const pillButton = "flex max-w-56 items-center gap-1 rounded-full px-2 py-0.5 te
 // models (searchable past 8) and, when the agent has an effort option, its
 // levels — rebuilt from the agent's answer after each change, since the
 // levels depend on the model. A model only a _meta names shows read-only.
-export function ModelPill({ conversation, onError }: { conversation: Conversation; onError: (e: string) => void }) {
+export function ModelPill({ conversation }: { conversation: Conversation }) {
   const t = useT();
   const { open, setOpen, ref } = usePopover();
   const [query, setQuery] = useState("");
@@ -56,7 +55,7 @@ export function ModelPill({ conversation, onError }: { conversation: Conversatio
     setPending(`${category}:${value}`);
     ChatService.SetOption(conversation.id, category, value).then(
       () => setPending(""),
-      (err) => (setPending(""), onError(errorText(err))),
+      (err) => (setPending(""), toastError(err)),
     );
   };
   const models = pill.model?.options ?? [];
@@ -134,7 +133,7 @@ export function ModelPill({ conversation, onError }: { conversation: Conversatio
 // mode option's choices, grouped as it grouped them, else session/new's
 // modes). A mode that lifts the guards (bypass…, full-access) shows in a
 // warning colour and asks before switching to it.
-export function ModeShield({ conversation, onError }: { conversation: Conversation; onError: (e: string) => void }) {
+export function ModeShield({ conversation }: { conversation: Conversation }) {
   const t = useT();
   const { open, setOpen, ref } = usePopover();
   const [confirm, setConfirm] = useState<ModeItem | null>(null);
@@ -149,7 +148,8 @@ export function ModeShield({ conversation, onError }: { conversation: Conversati
     setPending(m.id);
     ChatService.SetMode(conversation.id, m.id).then(
       () => (setPending(""), setOpen(false)),
-      (err) => (setPending(""), onError(errorText(err))),
+      (err) => (setPending(""), toastError(err)),
+
     );
   };
   return (

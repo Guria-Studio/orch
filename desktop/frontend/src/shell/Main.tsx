@@ -3,7 +3,9 @@ import { Folder, FolderPlus, X } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { ago, type ProjectTasks } from "../api";
 import { IconButton, StatusDot } from "./bits";
-import { useT, type MessageKey } from "../i18n";
+import { t as tr, useT, type MessageKey } from "../i18n";
+import { errorText } from "../coded";
+import { toastError, toasts } from "../toasts";
 import type { Selection } from "./Sidebar";
 import logo from "../assets/orch.svg";
 
@@ -28,7 +30,7 @@ const button =
 // The setup, after Orca's landing: logo tile and the folders orch watches.
 // Shown with no projects yet, or when asked; otherwise the window opens on
 // the home screen (Home.tsx).
-export function Landing({ notice, onChanged }: { notice: string; onChanged: () => void }) {
+export function Landing({ onChanged }: { onChanged: () => void }) {
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto">
       <div className="flex max-w-lg flex-col items-center gap-4 px-6 py-8">
@@ -36,13 +38,11 @@ export function Landing({ notice, onChanged }: { notice: string; onChanged: () =
           <img src={logo} alt="" className="size-12" />
         </div>
         <h1 className="text-4xl font-bold tracking-tight">orch</h1>
-        <ProjectsSetup notice={notice} onChanged={onChanged} />
+        <ProjectsSetup onChanged={onChanged} />
       </div>
     </div>
   );
 }
-
-const errorText = (err: unknown) => String((err as Error)?.message ?? err);
 
 // Picks a folder with the system's dialog and adds it; "" when cancelled.
 export async function addFolder(): Promise<string> {
@@ -52,35 +52,40 @@ export async function addFolder(): Promise<string> {
 }
 
 // The folders orch watches: added with the system picker (or typed, for a
-// glob such as ~/code/*), removed one by one.
-export function ProjectsSetup({ notice, onChanged }: { notice: string; onChanged: () => void }) {
+// glob such as ~/code/*), removed one by one. What an action reports is a
+// toast; a typed folder or glob that is refused says so under its field.
+export function ProjectsSetup({ onChanged }: { onChanged: () => void }) {
   const t = useT();
   const [paths, setPaths] = useState<string[]>([]);
   const [glob, setGlob] = useState("");
-  const [message, setMessage] = useState("");
+  const [globError, setGlobError] = useState("");
   const reload = async () => {
     const st = await Projects.Status();
     setPaths(st.paths ?? []);
-    setMessage(st.error ? t("shell.folders.not_loaded", { error: st.error }) : "");
+    if (st.error) toasts.push({ kind: "error", text: tr("shell.folders.not_loaded", { error: st.error }), detail: st.error });
   };
   useEffect(() => {
-    void reload().then(() => notice && setMessage(notice));
-  }, [notice]);
+    reload().catch((err) => toastError(err));
+  }, []);
   const run = async (action: () => Promise<unknown>) => {
     try {
       await action();
       await reload();
       onChanged();
     } catch (err) {
-      setMessage(errorText(err));
+      toastError(err);
     }
   };
-  const addGlob = (e: FormEvent) => {
+  const addGlob = async (e: FormEvent) => {
     e.preventDefault();
-    void run(async () => {
+    setGlobError("");
+    try {
       await Projects.Add(glob);
-      setGlob("");
-    });
+    } catch (err) {
+      return setGlobError(errorText(err));
+    }
+    setGlob("");
+    await run(async () => {}); // reloads the list and tells the window
   };
 
   return (
@@ -104,19 +109,25 @@ export function ProjectsSetup({ notice, onChanged }: { notice: string; onChanged
       <button type="button" className={`${button} justify-center`} onClick={() => void run(addFolder)}>
         <FolderPlus className="size-3.5" /> {t("shell.folders.choose")}
       </button>
-      <form onSubmit={addGlob} className="flex gap-2 select-text">
+      <form onSubmit={(e) => void addGlob(e)} className="flex gap-2 select-text">
         <input
           value={glob}
-          onChange={(e) => setGlob(e.target.value)}
+          onChange={(e) => (setGlob(e.target.value), setGlobError(""))}
           placeholder={t("shell.folders.glob_placeholder")}
           aria-label={t("shell.folders.glob_label")}
+          aria-invalid={globError ? true : undefined}
+          aria-describedby={globError ? "folders-glob-error" : undefined}
           className="min-w-0 flex-1 rounded-md border border-line-strong bg-card px-3 py-2 font-mono text-[13px] outline-none focus:border-accent"
         />
         <button type="submit" disabled={!glob.trim()} className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-40">
           {t("shell.folders.add")}
         </button>
       </form>
-      {message && <p className="text-center text-xs text-red-400 select-text">{message}</p>}
+      {globError && (
+        <p id="folders-glob-error" role="alert" className="-mt-1 text-xs text-red-400 select-text">
+          {globError}
+        </p>
+      )}
     </div>
   );
 }

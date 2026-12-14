@@ -11,6 +11,7 @@ import { foldRuns, highlightPlan, splitPath, type Fold } from "../scm";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
 import { diffProblem, diffTotals, parsePatch, type DiffProblem, type TaskDiff, type TaskDiffFile } from "../taskDiff";
 import { IconButton } from "./bits";
+import { toast, toastError } from "../toasts";
 import { useEvents } from "./TaskActivity";
 
 // The right panel's Changes tab: what the selected task's branch changed
@@ -221,19 +222,16 @@ type Action = "accept" | "send_back" | "block";
 
 // Accept, Send back, Block: the dashboard's operator writes, which refuse a
 // window that is not the local operator. Each opens its confirmation first;
-// Send back and Block take the note the agent or the next person reads.
+// Send back and Block take the note the agent or the next person reads. How
+// it went is a toast.
 function Review({ project, task, canAccept, onChanged }: { project: ProjectTasks; task: Task; canAccept: boolean; onChanged: () => void }) {
   const t = useT();
   const [pending, setPending] = useState<Action | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState("");
-  const [error, setError] = useState("");
   useEffect(() => {
     setPending(null);
     setNote("");
-    setResult("");
-    setError("");
   }, [task.id]);
   if (task.status === "in-progress") return <p className="border-b border-line px-3 py-2 text-muted-fg">{t("shell.changes.running")}</p>;
 
@@ -242,8 +240,6 @@ function Review({ project, task, canAccept, onChanged }: { project: ProjectTasks
   const confirm = async () => {
     if (!pending || (needsNote && !note.trim())) return;
     setBusy(true);
-    setError("");
-    setResult("");
     try {
       const reply =
         pending === "accept"
@@ -251,20 +247,18 @@ function Review({ project, task, canAccept, onChanged }: { project: ProjectTasks
           : pending === "send_back"
             ? replyMessage(await postJSON(`${url}/note`, { note: note.trim(), retry: true }), t("shell.changes.sent_back"))
             : replyMessage(await postJSON(`${url}/status`, { status: "blocked", note: note.trim() }), t("shell.changes.blocked"));
-      setResult(reply);
+      toast("success", reply);
       setPending(null);
       setNote("");
       onChanged();
     } catch (err) {
-      setError(t("tasks.steer.send_failed", { error: errorText(err) }));
+      toastError(err, (error) => t("tasks.steer.send_failed", { error }));
     } finally {
       setBusy(false);
     }
   };
   const pick = (a: Action) => {
     setPending(pending === a ? null : a);
-    setError("");
-    setResult("");
   };
   const btn = (on: boolean) => `h-7 rounded-md border px-2.5 text-xs disabled:opacity-40 ${on ? "border-accent/60 bg-white/8 text-fg" : "border-line-strong hover:bg-white/8"}`;
 
@@ -316,17 +310,8 @@ function Review({ project, task, canAccept, onChanged }: { project: ProjectTasks
           </div>
         </div>
       )}
-      {result && (
-        <p role="status" className="text-fg/90">
-          {result}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-red-400">
-          {error}
-        </p>
-      )}
     </div>
+
   );
 }
 

@@ -6,23 +6,27 @@ import { docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, la
 import { tabKey } from "../tabs";
 import { hostOf, modelUri } from "../hosts";
 import { clampReveal, onReveal, takeReveal, type Reveal } from "../reveal";
-import { useT } from "../i18n";
-import { codedText, errorText as codedErrorText } from "../coded";
+import { t as tr, useT } from "../i18n";
+import { codedToast, errorToast, toasts, type ToastInput } from "../toasts";
 import { remoteGuard, type ServersState } from "../servers";
 import { isGone, reportGone } from "../worktrees";
 import { monaco, THEME } from "./monacoSetup";
 
-// A binding error as the person reads it, in their language; a worktree that is gone is also reported, so its list refreshes (FR-6).
-const errorText = (err: unknown, root: string) => {
+// A binding error as a toast, in the person's language; a worktree that is gone is also reported, so its list refreshes (FR-6).
+const failure = (err: unknown, root: string): ToastInput => {
   if (isGone(err)) reportGone(root);
-  return codedErrorText(err);
+  return errorToast(err);
 };
+// A save that did not go through, said in a toast; the editor is back to idle with its edits.
+const saveFailed = (t: ToastInput): ToastInput => ({ ...t, text: tr("files.editor.save_failed", { error: t.text }) });
 
 // A text file in Monaco: ⌘S saves through Files.Write, which refuses when the
 // file changed on disk since it was read (a banner offers Reload or
 // Overwrite). Unsaved text outlives this view (editor.ts drafts), so another
 // tab can be shown and this one comes back as it was left; the tab bar shows
 // the dot and closing asks. In a task's worktree, the first save asks first.
+// A save or reload that fails is a toast; the conflict and the worktree
+// question stay in the editor, with their buttons.
 // onDisk: the text and version now on disk, after a save or a reload.
 // Loaded lazily (Files.tsx), so Monaco is its own chunk.
 // ponytail: the model (and its undo history) is disposed when another tab is
@@ -65,11 +69,16 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
     else dropDraft(key);
   };
 
+  const fail = (t: ToastInput) => {
+    toasts.push(t);
+    dispatch({ type: "dismiss" });
+  };
+
   const save = async (expected?: string) => {
     const m = model.current;
     if (!m || docRef.current.save.kind === "saving") return;
     const refused = offlineRef.current;
-    if (refused && !refused.ok) return dispatch({ type: "failed", message: codedText(refused.code, refused.params, `${refused.params.server} is offline`) });
+    if (refused && !refused.ok) return fail(saveFailed(codedToast("warning", refused.code, refused.params, `${refused.params.server} is offline`)));
     if (worktree && !allowed.current) return setGuard(true);
     const alt = m.getAlternativeVersionId();
     const text = m.getValue();
@@ -85,7 +94,7 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
         onDiskRef.current(text, ev.version);
       }
     } catch (err) {
-      dispatch({ type: "failed", message: errorText(err, root) });
+      fail(saveFailed(failure(err, root)));
     }
   };
   const saveRef = useRef(save);
@@ -97,7 +106,7 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
       const c = await Files.Read(root, path);
       const m = model.current;
       if (!m) return;
-      if (!editable(c)) return dispatch({ type: "failed", message: t("files.editor.not_editable") });
+      if (!editable(c)) return fail({ kind: "error", text: t("files.editor.not_editable") });
       m.setValue(c.text);
       savedAlt.current = m.getAlternativeVersionId();
       dispatch({ type: "loaded", version: c.version });
@@ -106,7 +115,7 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
       check();
       onDiskRef.current(c.text, c.version);
     } catch (err) {
-      dispatch({ type: "failed", message: errorText(err, root) });
+      fail(failure(err, root));
     }
   };
 
@@ -188,11 +197,6 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
         <Banner tone="warn" text={s.disk ? t("files.editor.conflict") : t("files.editor.conflict_gone")}>
           <BannerButton onClick={() => void reload()} disabled={!s.disk}>{t("files.editor.reload")}</BannerButton>
           <BannerButton onClick={() => void save(s.disk)}>{s.disk ? t("files.editor.overwrite") : t("files.editor.recreate")}</BannerButton>
-        </Banner>
-      )}
-      {s.kind === "error" && (
-        <Banner tone="error" text={t("files.editor.save_failed", { error: s.message })}>
-          <BannerButton onClick={() => dispatch({ type: "dismiss" })}>{t("files.editor.dismiss")}</BannerButton>
         </Banner>
       )}
       <div ref={host} className="min-h-0 flex-1" />

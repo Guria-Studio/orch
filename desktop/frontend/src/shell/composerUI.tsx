@@ -164,7 +164,6 @@ export function QueuePanel({ queue, onAction }: { queue: QueueState; onAction: (
           </button>
         )}
       </div>
-      {queue.error && <div className="px-1 pb-1.5 text-2xs text-red-400 select-text">{queue.error}</div>}
       <ol className="space-y-1">
         {queue.items.map((q, i) => (
           <li key={q.id} className="rounded-lg border border-line bg-bg/60 px-2 py-1.5">

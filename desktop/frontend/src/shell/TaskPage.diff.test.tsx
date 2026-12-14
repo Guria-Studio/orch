@@ -14,21 +14,27 @@ vi.mock("../vaultStatus", () => ({ useVaultConfigured: () => false, taskVaultLin
 
 import type { ProjectTasks, Task } from "../api";
 import { TaskPage } from "./TaskPage";
+import { Toaster } from "./Toaster";
+import { toasts } from "../toasts";
 
 const task = { id: "T1", title: "A task", description: "", status: "done", files: [], dependencies: [] } as unknown as Task;
 const project = { root: "/r", project_id: "proj", project_name: "Proj", tasks: [task] } as unknown as ProjectTasks;
 
+// A lookup that fails says why in a toast, so the window's Toaster is mounted beside the page.
 const mount = (onOpenTaskDiff = vi.fn()) => {
   render(
-    <TaskPage
-      project={project}
-      task={task}
-      onOpenTask={() => {}}
-      onChanged={() => {}}
-      onOpenWorktree={() => {}}
-      onOpenTerminal={() => {}}
-      onOpenTaskDiff={onOpenTaskDiff}
-    />,
+    <>
+      <TaskPage
+        project={project}
+        task={task}
+        onOpenTask={() => {}}
+        onChanged={() => {}}
+        onOpenWorktree={() => {}}
+        onOpenTerminal={() => {}}
+        onOpenTaskDiff={onOpenTaskDiff}
+      />
+      <Toaster />
+    </>,
   );
   return onOpenTaskDiff;
 };
@@ -36,6 +42,7 @@ const mount = (onOpenTaskDiff = vi.fn()) => {
 afterEach(() => {
   cleanup();
   git.TaskSource.mockReset();
+  toasts.clear();
 });
 
 describe("TaskPage changes side by side", () => {
@@ -66,7 +73,7 @@ describe("TaskPage changes side by side", () => {
     expect(screen.queryByText("Changes side by side")).toBeNull();
   });
 
-  it("shows the coded reason, not the empty message, when the lookup answers with an error", async () => {
+  it("toasts the coded reason, not the empty message, when the lookup answers with an error", async () => {
     git.TaskSource.mockResolvedValue({ kind: "none", root: "", ref: "", worktreeGone: false, errorCode: "git.bad_task_id", error: "x", params: { task: "T1" } });
     mount();
 
@@ -74,7 +81,7 @@ describe("TaskPage changes side by side", () => {
     expect(screen.queryByText("Nothing to compare yet")).toBeNull();
   });
 
-  it("shows an uncoded reason as an error, not as nothing to compare", async () => {
+  it("toasts an uncoded reason as an error, not as nothing to compare", async () => {
     git.TaskSource.mockResolvedValue({ kind: "none", root: "", ref: "", worktreeGone: false, error: "open /r: permission denied" });
     mount();
 
@@ -82,16 +89,19 @@ describe("TaskPage changes side by side", () => {
     expect(screen.queryByText("Nothing to compare yet")).toBeNull();
   });
 
-  it("shows the reason when the lookup is rejected", async () => {
+  it("toasts the reason when the lookup is rejected, the Go text kept behind Details", async () => {
     git.TaskSource.mockRejectedValue(new Error("boom"));
     mount();
 
     await screen.findByText("The changes could not be loaded");
     expect(screen.queryByText("boom")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.getByText("boom")).toBeTruthy();
     expect(screen.queryByText("Nothing to compare yet")).toBeNull();
   });
 
-  it("shows a coded rejection of the lookup in the current language", async () => {
+  it("toasts a coded rejection of the lookup in the current language", async () => {
+
     git.TaskSource.mockRejectedValue(Object.assign(new Error("the Go side's own text"), { cause: { code: "git.bad_task_id", params: { task: "T1" } } }));
     mount();
 

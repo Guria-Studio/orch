@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { errorText } from "../coded";
+import { causeOf, errorText } from "../coded";
+import { toastError } from "../toasts";
 import { useT } from "../i18n";
 
 // The add-a-server dialog (C12): an ssh target and an optional display name.
-// onAdd rejects with a coded error, which shows as its translated text and
-// keeps the dialog open; it closes through onClose once the add went through.
+// onAdd rejects with a coded error and the dialog stays open: a target that is
+// not a valid ssh alias or user@host is said under the field, to correct it;
+// any other failure is a toast. It closes through onClose once the add went
+// through.
+const FIELD_CODES = new Set(["remote.bad_target"]);
+
 export function ServerDialog({ onAdd, onClose }: { onAdd: (target: string, name: string) => Promise<unknown>; onClose: () => void }) {
   const t = useT();
   const [target, setTarget] = useState("");
@@ -22,7 +27,8 @@ export function ServerDialog({ onAdd, onClose }: { onAdd: (target: string, name:
       await onAdd(target.trim(), name.trim());
       onClose();
     } catch (e) {
-      setError(errorText(e));
+      if (FIELD_CODES.has(causeOf(e)?.code ?? "")) setError(errorText(e));
+      else toastError(e);
       setWorking(false);
     }
   };
@@ -43,17 +49,27 @@ export function ServerDialog({ onAdd, onClose }: { onAdd: (target: string, name:
         </h2>
         <p className="mt-1 text-xs text-muted-fg">{t("remote.servers.add_hint")}</p>
         <div className="mt-3 flex flex-col gap-2">
-          <input ref={first} aria-label={t("remote.servers.target")} placeholder={t("remote.servers.target")} value={target} onChange={(e) => setTarget(e.target.value)} className={field} />
+          <input
+            ref={first}
+            aria-label={t("remote.servers.target")}
+            placeholder={t("remote.servers.target")}
+            value={target}
+            onChange={(e) => (setTarget(e.target.value), setError(""))}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "server-dialog-target-error" : undefined}
+            className={field}
+          />
+          {error && (
+            <p id="server-dialog-target-error" role="alert" className="text-xs text-red-300">
+              {error}
+            </p>
+          )}
           <p className="text-[11px] text-muted-fg">{t("remote.servers.target_examples")}</p>
           <input aria-label={t("remote.servers.name")} placeholder={t("remote.servers.name")} value={name} onChange={(e) => setName(e.target.value)} className={field} />
           <p className="text-[11px] text-muted-fg">{t("remote.servers.name_hint")}</p>
         </div>
-        {error && (
-          <p role="alert" className="mt-2 text-xs text-red-300">
-            {error}
-          </p>
-        )}
         <div className="mt-4 flex justify-end gap-2">
+
           <button type="button" onClick={onClose} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("remote.servers.cancel")}
           </button>

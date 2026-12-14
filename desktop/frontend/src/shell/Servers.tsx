@@ -2,10 +2,10 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { Browser, Events } from "@wailsio/runtime";
 import type { Session } from "../../bindings/github.com/Guria-Studio/orch/internal/workspace/models";
 import { Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { codedText, errorText } from "../coded";
+import { toastError, toasts } from "../toasts";
 import { getLocale, t as tr, useT } from "../i18n";
 import { openHome } from "../remoteTerminals";
-import { initialServers, serversReducer, type ServerInfo, type ServersState } from "../servers";
+import { initialServers, serversReducer, serverToasts, type ServerInfo, type ServersState } from "../servers";
 import { RemoteFolderPicker } from "./RemoteFolderPicker";
 import { RemoteSessions } from "./RemoteSessions";
 import { ServerDialog } from "./ServerDialog";
@@ -16,6 +16,9 @@ import { UpgradeConfirm } from "./UpgradeConfirm";
 // after a confirmation, connect / disconnect, the approval page, Retry now and
 // Stop, and a home terminal on a connected one. State comes from the Go side's
 // "server" events through serversReducer; the components only render it.
+// What an event has new to say (a connect that failed, host.info's notices)
+// and what an action reports is a toast; the add dialog keeps a target it
+// cannot use beside its field.
 
 type Action = { type: "server"; info: ServerInfo } | { type: "removed"; id: string };
 const reduce = (s: ServersState, a: Action): ServersState => (a.type === "server" ? serversReducer(s, a.info) : { servers: s.servers.filter((x) => x.id !== a.id) });
@@ -25,6 +28,14 @@ export type OpenCounts = { terminals: number; folders: number };
 
 const nameOf = (s: Pick<ServerInfo, "name" | "target">) => s.name || s.target;
 
+// Each server as last heard, for the window's life: a remount of the sidebar
+// does not say an error or a notice again.
+const heard = new Map<string, ServerInfo>();
+const hear = (info: ServerInfo) => {
+  serverToasts(heard.get(info.id), info).forEach(toasts.push);
+  heard.set(info.id, info);
+};
+
 export function Servers({ onTerminal, openCounts, onAttach, hasTab }: { onTerminal: (server: ServerInfo, id: string) => void; openCounts?: (server: ServerInfo) => OpenCounts; onAttach?: (server: ServerInfo, session: Session) => void; hasTab?: (server: ServerInfo, session: Session) => boolean }) {
   const t = useT();
   const [state, dispatch] = useReducer(reduce, initialServers);
@@ -32,23 +43,26 @@ export function Servers({ onTerminal, openCounts, onAttach, hasTab }: { onTermin
   const [removing, setRemoving] = useState<ServerInfo | null>(null);
   const [picking, setPicking] = useState<ServerInfo | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [error, setError] = useState("");
 
   useEffect(() => {
     // Subscribe before listing, so an event between the two is not lost.
-    const off = Events.On("server", (ev: { data: ServerInfo }) => dispatch({ type: "server", info: ev.data }));
-    ServersApi.List().then((list) => (list ?? []).forEach((info) => dispatch({ type: "server", info })), () => {});
+    const off = Events.On("server", (ev: { data: ServerInfo }) => (hear(ev.data), dispatch({ type: "server", info: ev.data })));
+    ServersApi.List().then((list) => (list ?? []).forEach((info) => (hear(info), dispatch({ type: "server", info }))), (e) => toastError(e));
     return off;
   }, []);
 
-  // Runs a bound call; a refusal shows as its coded text.
-  const run = (p: Promise<unknown>) => p.then(() => setError(""), (e) => setError(errorText(e)));
+  // Runs a bound call; a refusal is a toast in its coded text.
+  const run = (p: Promise<unknown>) => p.then(() => {}, (e) => void toastError(e));
   const add = (target: string, name: string) =>
     ServersApi.Add(target, name).then((info) => {
+      hear(info);
       dispatch({ type: "server", info });
-      setError("");
     });
-  const remove = (s: ServerInfo) => ServersApi.Remove(s.id).then(() => dispatch({ type: "removed", id: s.id }));
+  const remove = (s: ServerInfo) =>
+    ServersApi.Remove(s.id).then(() => {
+      heard.delete(s.id);
+      dispatch({ type: "removed", id: s.id });
+    });
   const openTerminal = (s: ServerInfo) => run(openHome(s.id, 80, 24).then((id) => onTerminal(s, id)));
 
   return (
@@ -77,11 +91,6 @@ export function Servers({ onTerminal, openCounts, onAttach, hasTab }: { onTermin
           />
         ))}
       </ul>
-      {error && (
-        <p role="alert" className="mt-1 text-xs text-red-400">
-          {error}
-        </p>
-      )}
       {picking && <RemoteFolderPicker server={picking} onClose={() => setPicking(null)} />}
       {adding && <ServerDialog onAdd={add} onClose={() => setAdding(false)} />}
       {removing && <RemoveConfirm server={removing} counts={openCounts?.(removing) ?? { terminals: 0, folders: 0 }} onConfirm={() => remove(removing)} onClose={() => setRemoving(null)} />}
@@ -150,15 +159,7 @@ function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, on
       </span>
       <Progress s={s} />
       {s.upgrade && <UpgradeConfirm server={s} />}
-      {s.notices && s.notices.length > 0 && (
-        <ul aria-label={t("remote.notices.title", { name: nameOf(s) })} className="w-full text-xs text-amber-300">
-          {s.notices.map((n) => (
-            <li key={n.code}>{codedText(n.code, n.params, n.code)}</li>
-          ))}
-        </ul>
-      )}
       {listing && s.state === "connected" && <RemoteSessions serverId={s.id} name={nameOf(s)} hasTab={hasTab} onAttach={onAttach} />}
-      {s.errorCode && <p className="w-full text-xs text-red-400">{codedText(s.errorCode, s.params, s.error ?? "")}</p>}
     </li>
   );
 }
@@ -225,9 +226,9 @@ function RenameField({ initial, onSave, onDone }: { initial: string; onSave: (na
 }
 
 // What closing this server takes with it, named before anything is removed.
+// A remove that fails is a toast and keeps the dialog open.
 function RemoveConfirm({ server, counts, onConfirm, onClose }: { server: ServerInfo; counts: OpenCounts; onConfirm: () => Promise<unknown>; onClose: () => void }) {
   const t = useT();
-  const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => cancel.current?.focus(), []);
@@ -238,7 +239,7 @@ function RemoveConfirm({ server, counts, onConfirm, onClose }: { server: ServerI
       await onConfirm();
       onClose();
     } catch (e) {
-      setError(errorText(e));
+      toastError(e);
       setWorking(false);
     }
   };
@@ -251,12 +252,8 @@ function RemoveConfirm({ server, counts, onConfirm, onClose }: { server: ServerI
         <p id="server-remove-body" className="mt-2 text-xs text-muted-fg">
           {t("remote.servers.remove_confirm.body", { name, terminals: counts.terminals, folders: counts.folders })}
         </p>
-        {error && (
-          <p role="alert" className="mt-2 text-xs text-red-300">
-            {error}
-          </p>
-        )}
         <div className="mt-4 flex justify-end gap-2">
+
           <button ref={cancel} type="button" onClick={onClose} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("remote.servers.cancel")}
           </button>
