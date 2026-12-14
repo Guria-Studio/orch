@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  projects: { StartRun: vi.fn(), StopRun: vi.fn(), AttachRunOutput: vi.fn() },
+  servers: { List: vi.fn() },
+  handlers: {} as Record<string, (ev: { data: unknown }) => void>,
+}));
+vi.mock("@wailsio/runtime", () => ({
+  Events: {
+    On: (name: string, cb: (ev: { data: unknown }) => void) => {
+      h.handlers[name] = cb;
+      return () => {};
+    },
+  },
+}));
+vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Projects: h.projects, Servers: h.servers }));
+
+import { RunPanel } from "./RunPanel";
+
+const root = "remote://ab12cd34/srv/app";
+const server = { id: "ab12cd34", name: "devbox", target: "me@devbox", state: "connected", lastContact: "" };
+
+// Mounts the panel and lets the server list land, so the offline guard sees it connected.
+async function mount(running = false) {
+  render(<RunPanel root={root} server="devbox" running={running} />);
+  await act(async () => {});
+}
+
+const output = (data: string, offset: number, gap?: number) => act(() => h.handlers["run-output"]({ data: { root, data: btoa(data), offset, gap } }));
+
+beforeEach(() => {
+  h.servers.List.mockResolvedValue([server]);
+  h.projects.AttachRunOutput.mockResolvedValue(undefined);
+  h.projects.StartRun.mockResolvedValue({ running: true, pid: 4242 });
+  h.projects.StopRun.mockResolvedValue({ running: true, pid: 4242 });
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("RunPanel", () => {
+  it("Start run calls StartRun and shows running", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    expect(await screen.findByRole("button", { name: "Stop run" })).toBeTruthy();
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(screen.getByText("Running")).toBeTruthy();
+  });
+
+  it("a run.already_running refusal shows its text naming the pid", async () => {
+    h.projects.StartRun.mockRejectedValue(
+      Object.assign(new Error("a run is already going"), { cause: { code: "run.already_running", params: { pid: "4242", started: "10:00" } } }),
+    );
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("pid 4242");
+  });
+
+  it("renders run-output events in order, with the gap marker", async () => {
+    await mount(true);
+    await output("one\n", 0);
+    await output("two\n", 4);
+    await output("three\n", 108, 100);
+    const log = screen.getByRole("log").textContent ?? "";
+    expect(log).toContain("100 bytes of earlier output were skipped");
+    expect(log.indexOf("one")).toBeLessThan(log.indexOf("two"));
+    expect(log.indexOf("two")).toBeLessThan(log.indexOf("earlier output"));
+    expect(log.indexOf("earlier output")).toBeLessThan(log.indexOf("three"));
+  });
+
+  it("Stop run then Stop now call StopRun with now false, then true", async () => {
+    await mount(true);
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop now" }));
+    expect(h.projects.StopRun).toHaveBeenNthCalledWith(1, root, false);
+    await screen.findByText("Stopping…");
+    expect(h.projects.StopRun).toHaveBeenNthCalledWith(2, root, true);
+  });
+});
