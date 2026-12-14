@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { Bot, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, Network, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { Events } from "@wailsio/runtime";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
+import type { RemoteFolder } from "./hosts";
 import { initialServers, serversReducer, type ServerInfo, type ServersState } from "./servers";
 import { restoreTabs } from "./remoteTabs";
 import { remoteLabel } from "./terminalView";
@@ -62,6 +63,7 @@ export default function App() {
   const [state, setState] = useState<Tabs>({ tabs: [], active: "" });
   const [servers, setServers] = useState<ServersState>(initialServers); // what the "server" events say; tabs read it for offline
   const [savedRemote, setSavedRemote] = useState<RemoteTab[]>([]); // the remote tabs to reopen (Servers.Tabs)
+  const [remoteFolders, setRemoteFolders] = useState<RemoteFolder[]>([]); // the server folders this Mac added (settings remoteFolders)
   const restored = useRef(new Set<string>()); // ids of those already reopened
   const [pickedRoot, setPickedRoot] = useState("");
   const [opened, setOpened] = useState<Opened>(new Map()); // task worktrees opened this session; never saved (FR-5)
@@ -319,6 +321,11 @@ export default function App() {
       (list) => !gone && setSavedRemote(list ?? []),
       () => {},
     );
+    // The cast keeps this compiling until the bindings carry Servers.Folders.
+    (ServersApi as { Folders?: () => Promise<RemoteFolder[] | null> }).Folders?.().then(
+      (list) => !gone && setRemoteFolders(list ?? []),
+      () => {},
+    );
     return () => {
       gone = true;
       off();
@@ -569,6 +576,8 @@ export default function App() {
             onResize={left.onPointerDown}
             workspaces={workspaces}
             activeRoot={activeRoot}
+            remoteFolders={remoteFolders}
+            servers={servers.servers}
             running={running}
             conversations={Object.values(conversations)}
             chatId={conversation?.id ?? ""}

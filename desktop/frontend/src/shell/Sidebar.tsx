@@ -12,6 +12,7 @@ import { t as tr, useT } from "../i18n";
 import { Worktrees } from "./Worktrees";
 import { Servers } from "./Servers";
 import type { ServerInfo } from "../servers";
+import { groupByHost, parseRoot, remoteRoots, type RemoteFolder } from "../hosts";
 import type { TaskWorktree } from "../models";
 
 export type View = "home" | "tasks" | "agents" | "skills" | "vault" | "task" | "chat" | "new" | "file" | "init";
@@ -24,6 +25,10 @@ type Props = {
   onResize: (e: React.PointerEvent<HTMLElement>) => void;
   workspaces: Workspace[];
   activeRoot: string;
+  // The server folders this Mac added, and the servers they live on (for the
+  // host labels). A server's folders stay listed while it is offline.
+  remoteFolders?: RemoteFolder[];
+  servers?: ServerInfo[];
   running: number;
   conversations: Conversation[];
   chatId: string;
@@ -213,9 +218,32 @@ export function Sidebar(props: Props) {
               </div>
             );
           })}
+        {projectsOpen &&
+          groupByHost(remoteRoots(props.remoteFolders ?? []), props.servers ?? [], t("remote.host.local")).map((g) => (
+            <div key={g.host} className="mb-1" role="group" aria-label={g.label}>
+              <div className="flex h-6 items-center px-2 text-2xs font-semibold uppercase tracking-wide text-muted-fg/70">{g.label}</div>
+              {g.roots.map((root) => {
+                const { path } = parseRoot(root);
+                const name = path.split("/").filter(Boolean).pop() ?? path;
+                if (q && !name.toLowerCase().includes(q)) return null;
+                return (
+                  <button
+                    key={root}
+                    type="button"
+                    title={path}
+                    onClick={() => props.onWorkspace(root)}
+                    className={`flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-3 text-left text-[13px] font-semibold ${props.activeRoot === root ? "bg-white/5" : "hover:bg-white/5"}`}
+                  >
+                    <Folder className="size-4 shrink-0 text-muted-fg" strokeWidth={1.75} />
+                    <span className="truncate">{name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
       </div>
 
-      <Servers onTerminal={props.onServerTerminal} />
+      <ServersonTerminal={props.onServerTerminal} />
 
       <Usage projectIds={props.workspaces.flatMap((w) => (w.project ? [w.project.project_id] : []))} />
 

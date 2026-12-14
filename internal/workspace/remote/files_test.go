@@ -92,17 +92,27 @@ func TestFilesReadStaysInsideTheFolder(t *testing.T) {
 	}
 }
 
-func TestFilesWriteAnswersProtocol(t *testing.T) {
+// Write is the local side's since F6.2.T1: the daemon's host saves, and a
+// stale expected version is a conflict that leaves the file alone.
+func TestFilesWriteReachesLocalSide(t *testing.T) {
 	c, _, _ := pipeClient(t)
 	dir := syncedFolder(t, c)
-	_, err := c.Files().Write(ctxT(t), dir, "a.txt", "changed", "")
-	code, params := workspace.CodeOf(err)
-	if code != "remote.protocol" || params["detail"] != "not implemented" {
-		t.Errorf("Write = %v (%q %v), want remote.protocol {detail: not implemented}", err, code, params)
+	res, err := c.Files().Write(ctxT(t), dir, "a.txt", "changed", "")
+	if err != nil || !res.Conflict {
+		t.Errorf("Write expecting no file over a.txt = %+v, %v; want a conflict", res, err)
 	}
-	// Nothing was written.
 	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "hello\n" {
-		t.Errorf("a.txt = %q after a stub Write", b)
+		t.Errorf("a.txt = %q after a conflicting Write", b)
+	}
+	read, err := c.Files().Read(ctxT(t), dir, "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := c.Files().Write(ctxT(t), dir, "a.txt", "changed", read.Version); err != nil || res.Conflict {
+		t.Fatalf("Write at the read version = %+v, %v", res, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "changed" {
+		t.Errorf("a.txt = %q after Write", b)
 	}
 }
 

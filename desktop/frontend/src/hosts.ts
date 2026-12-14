@@ -30,6 +30,32 @@ export function hostLabel(host: HostId, servers: readonly ServerInfo[], local = 
   return servers.find((s) => s.id === host)?.name || host;
 }
 
+// A server folder this Mac added (desktop.json remoteFolders).
+export type RemoteFolder = { server: string; path: string };
+
+export type HostGroup = { host: HostId; label: string; roots: string[] };
+
+// Folder roots grouped by the host they live on, under its label: "This Mac"
+// first, then each server in the order its first folder appears. The same
+// path on two servers is two entries, since the qualified roots differ. A
+// server's folders stay listed whatever its connection state (the offline
+// behaviour is F6.8's). Pure.
+export function groupByHost(roots: readonly string[], servers: readonly ServerInfo[], local = "This Mac"): HostGroup[] {
+  const groups = new Map<HostId, HostGroup>();
+  for (const root of roots) {
+    const host = hostOf(root);
+    const g = groups.get(host) ?? { host, label: hostLabel(host, servers, local), roots: [] };
+    if (!g.roots.includes(root)) g.roots.push(root);
+    groups.set(host, g);
+  }
+  return [...groups.values()].sort((a, b) => Number(b.host === "local") - Number(a.host === "local"));
+}
+
+// The qualified roots of the saved remote folders.
+export function remoteRoots(folders: readonly RemoteFolder[]): string[] {
+  return folders.map((f) => qualify(f.server, f.path));
+}
+
 // The editor model URI of a file: file:// locally, as FileEditor builds it
 // today; orch-remote://<id>/<path> remotely, so two servers never share a model.
 export function modelUri(root: string, path: string): string {

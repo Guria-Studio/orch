@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hostLabel, hostOf, modelUri, parseRoot, qualify } from "./hosts";
+import { groupByHost, hostLabel, hostOf, modelUri, parseRoot, qualify, remoteRoots } from "./hosts";
 import type { ServerInfo } from "./servers";
 
 const srv = (id: string, name: string): ServerInfo => ({ id, name, target: "u@h", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" });
@@ -29,6 +29,32 @@ describe("hostLabel", () => {
   });
   it("falls back to the id for a server not in the list", () => {
     expect(hostLabel("zz", [])).toBe("zz");
+  });
+});
+
+describe("groupByHost", () => {
+  const servers = [srv("ab12cd34", "build box"), srv("ef56ab78", "gpu box")];
+  it("groups local and remote roots under This Mac and the server's name", () => {
+    const g = groupByHost(["remote://ab12cd34/srv/app", "/Users/me/app"], servers);
+    expect(g.map((x) => [x.label, x.roots])).toEqual([
+      ["This Mac", ["/Users/me/app"]],
+      ["build box", ["remote://ab12cd34/srv/app"]],
+    ]);
+  });
+  it("keeps the same path on two servers as two entries", () => {
+    const g = groupByHost(["remote://ab12cd34/srv/app", "remote://ef56ab78/srv/app"], servers);
+    expect(g.map((x) => x.label)).toEqual(["build box", "gpu box"]);
+    expect(g.flatMap((x) => x.roots)).toHaveLength(2);
+  });
+  it("lists a folder of a server that is offline", () => {
+    const off = [{ ...srv("ab12cd34", "build box"), state: "offline" as const }];
+    expect(groupByHost(["remote://ab12cd34/srv/app"], off)[0].roots).toEqual(["remote://ab12cd34/srv/app"]);
+  });
+});
+
+describe("remoteRoots", () => {
+  it("qualifies each saved folder", () => {
+    expect(remoteRoots([{ server: "ab12cd34", path: "/srv/app" }])).toEqual(["remote://ab12cd34/srv/app"]);
   });
 });
 
