@@ -66,6 +66,9 @@ type Daemon struct {
 	clock     Clock
 	idleAfter time.Duration
 	idle      *idleWatch
+	// gc is the version GC of ~/.orch/bin, run once after the HELLO of a
+	// client of this build (gc.go).
+	gc versionGC
 
 	mu      sync.Mutex
 	closing bool              // Close ran: no new session opens
