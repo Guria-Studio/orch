@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,6 +26,7 @@ import (
 //	startbg NAME REGEXP PROGRAM [ARGS...]  start it; return when a stderr line matches
 //	stopbg NAME TERM|INT|KILL              signal it, wait for it; its stderr becomes the script's
 //	filemode PATH MODE                     Lstat's mode string, e.g. drwx------ or Srw-------
+//	stoppid TERM|KILL                      stop the daemon whose HELLO the last command printed
 
 // readyBound is how long startbg waits for the ready line before it kills
 // the program: a guard against a test that hangs, not a timing assertion.
@@ -85,6 +87,7 @@ var backgroundCmds = map[string]func(ts *testscript.TestScript, neg bool, args [
 	"startbg":  cmdStartBG,
 	"stopbg":   cmdStopBG,
 	"filemode": cmdFileMode,
+	"stoppid":  cmdStopPID,
 }
 
 func cmdStartBG(ts *testscript.TestScript, neg bool, args []string) {
@@ -180,6 +183,45 @@ func cmdStopBG(ts *testscript.TestScript, neg bool, args []string) {
 		ts.Fatalf("stopbg %s: %v", args[0], err)
 	case err == nil && neg:
 		ts.Fatalf("stopbg %s: exited 0, want a failure", args[0])
+	}
+}
+
+// helloPID is the daemon's pid in a HELLO frame on stdout.
+var helloPID = regexp.MustCompile(`"pid":([0-9]+)`)
+
+// cmdStopPID stops the daemon whose HELLO the last command printed (one
+// `orch workspace attach --stdio` started detached, so not the script's to
+// wait for): it sends the signal, then watches until the process is gone,
+// so the script's $WORK is not removed under it. The watch is bounded by
+// readyBound, a hang guard, not a timing assertion.
+func cmdStopPID(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 1 {
+		ts.Fatalf("usage: stoppid TERM|KILL")
+	}
+	sig, ok := map[string]syscall.Signal{"TERM": syscall.SIGTERM, "KILL": syscall.SIGKILL}[args[0]]
+	if !ok {
+		ts.Fatalf("stoppid: unknown signal %s", args[0])
+	}
+	m := helloPID.FindStringSubmatch(ts.ReadFile("stdout"))
+	if m == nil {
+		ts.Fatalf("stoppid: no HELLO with a pid on the last command's stdout")
+	}
+	pid, err := strconv.Atoi(m[1])
+	ts.Check(err)
+	if pid <= 1 || pid == os.Getpid() {
+		ts.Fatalf("stoppid: refusing pid %d", pid)
+	}
+	ts.Check(syscall.Kill(pid, sig))
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	bound := time.After(readyBound)
+	for syscall.Kill(pid, 0) == nil {
+		select {
+		case <-tick.C:
+		case <-bound:
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			ts.Fatalf("stoppid: %d still runs %s after %s", pid, readyBound, args[0])
+		}
 	}
 }
 

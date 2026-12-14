@@ -1,12 +1,11 @@
-# orch workspace serve / attach --stdio (F5.1.T6): the remote workspace's
-# daemon and the bridge the desktop runs over ssh. Internal: hidden from the
-# list, nobody types them.
+# orch workspace serve / attach --stdio (F5.1.T6, F5.3.T2): the remote
+# workspace's daemon and the bridge the desktop runs over ssh. Internal:
+# hidden from the list, nobody types them.
 #
 # serve runs until a signal stops it, so it is started with startbg, which
 # waits for its "serving on" line on a pipe, and stopped with stopbg, which
-# sends the signal and waits for the exit: nothing below sleeps or polls.
-# What comes after that is F5.3's: the second daemon exiting 0, the /tmp
-# fallback for long paths, attach starting the daemon detached.
+# sends the signal and waits for the exit. A daemon attach starts detached is
+# stopped with stoppid, from the pid in the HELLO attach printed.
 
 # ---- hidden, but there -------------------------------------------------------
 # The command and both subcommands are hidden (the spec's word): none is
@@ -23,16 +22,11 @@ stdout 'attach --stdio'
 
 env HOME=$WORK
 
-# ---- attach with no daemon fails, naming the socket ---------------------------
-! exec orch workspace attach --stdio
-stderr '^orch workspace attach: no orch workspace daemon on '${WORK@R}'/\.orch/run/ws\.sock: '
-! stdout .
-! exists $WORK/.orch
-
-# --stdio is the only mode: without it nothing is attached.
+# --stdio is the only mode: without it nothing is attached, nothing started.
 ! exec orch workspace attach
 stderr 'pass --stdio'
 ! stdout .
+! exists $WORK/.orch
 
 # ---- serve creates its private directory and the socket -----------------------
 startbg serve 'serving on '${WORK@R}'/\.orch/run/ws\.sock$' orch workspace serve
@@ -40,9 +34,11 @@ filemode $WORK/.orch/run drwx------
 filemode $WORK/.orch/run/ws.sock Srw-------
 
 # attach bridges stdio to it: with stdin already at its end, what comes back
-# is the daemon's HELLO, naming this HOME, and attach exits 0.
+# is the daemon's HELLO, naming this HOME, and attach exits 0. A running
+# daemon is used as it is: nothing is started, no log written.
 exec orch workspace attach --stdio
 stdout '"home":"'${WORK@R}'"'
+! exists $WORK/.orch/log/workspace.log
 
 # SIGTERM drains: the daemon exits 0 and removes its socket; the directory
 # and the lock stay.
@@ -52,12 +48,29 @@ stderr 'serving on'
 exists $WORK/.orch/run/ws.lock
 filemode $WORK/.orch/run drwx------
 
-! exec orch workspace attach --stdio
-stderr 'no orch workspace daemon on'
-
 # ---- it starts again in the same directory, and SIGINT drains too -------------
 startbg serve2 'serving on' orch workspace serve
 exec orch workspace attach --stdio
 stdout '"home":'
 stopbg serve2 INT
+! exists $WORK/.orch/run/ws.sock
+
+# ---- attach with no daemon starts one, detached, with its log -----------------
+# stdin closed, no daemon: attach starts `orch workspace serve` in a session
+# of its own, waits for its socket, bridges the HELLO and exits 0; the
+# daemon goes on, writing to ~/.orch/log/workspace.log.
+exec orch workspace attach --stdio
+stdout '"home":"'${WORK@R}'"'
+exists $WORK/.orch/log/workspace.log
+filemode $WORK/.orch/log/workspace.log -rw-------
+filemode $WORK/.orch/log drwx------
+exists $WORK/.orch/run/ws.sock
+grep 'serving on '${WORK@R}'/\.orch/run/ws\.sock' $WORK/.orch/log/workspace.log
+
+# The next attach finds that daemon still serving.
+exec orch workspace attach --stdio
+stdout '"home":"'${WORK@R}'"'
+
+# SIGTERM drains it as it does a serve started by hand.
+stoppid TERM
 ! exists $WORK/.orch/run/ws.sock

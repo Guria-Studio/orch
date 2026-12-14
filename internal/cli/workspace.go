@@ -21,8 +21,8 @@ import (
 // nobody types them.
 //
 // A second serve exits 0 and a socket path past 100 bytes falls back to
-// /tmp/orch-<uid>/ (F5.3.T1); attach starting serve detached when there is
-// no daemon is F5.3.T2.
+// /tmp/orch-<uid>/ (F5.3.T1); with no daemon, attach starts serve detached,
+// logging to ~/.orch/log/workspace.log (F5.3.T2).
 func newWorkspaceCmd(version string) *cobra.Command {
 	ws := &cobra.Command{
 		Use:    "workspace",
@@ -46,7 +46,19 @@ func newWorkspaceServeCmd(version string) *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, os.Interrupt)
 			defer stop()
-			logger := log.New(cmd.ErrOrStderr(), "orch workspace: ", log.LstdFlags)
+			logOut := cmd.ErrOrStderr()
+			// Started detached by attach, its stderr is the workspace log:
+			// it logs through a rotating writer on it, so a daemon that
+			// runs for weeks keeps the log at two files of 1 MiB. (A crash
+			// trace goes to the stderr file, which a rotation leaves as
+			// workspace.log.1.)
+			if f, ok := logOut.(*os.File); ok && daemon.IsLog(f, home) {
+				if rl, err := daemon.OpenLog(daemon.LogPath(home)); err == nil {
+					defer func() { _ = rl.Close() }() // the last line is written; nothing to flush
+					logOut = rl
+				}
+			}
+			logger := log.New(logOut, "orch workspace: ", log.LstdFlags)
 			if err := serveWorkspace(ctx, daemon.Options{
 				Socket:  socket,
 				Home:    home,
@@ -85,13 +97,13 @@ func newWorkspaceAttachCmd() *cobra.Command {
 			if !stdio {
 				return withExitCode(2, errors.New("orch workspace attach: pass --stdio, the only mode (stdin and stdout carry the connection)"))
 			}
-			_, socket, err := workspaceSocket()
+			home, socket, err := workspaceSocket()
 			if err != nil {
 				return fmt.Errorf("orch workspace attach: %w", err)
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGHUP, os.Interrupt)
 			defer stop()
-			return attachWorkspace(ctx, socket, cmd.InOrStdin(), cmd.OutOrStdout())
+			return attachOrStartWorkspace(ctx, socket, daemon.StartServe(home), cmd.InOrStdin(), cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().BoolVar(&stdio, "stdio", false, "carry the connection on stdin and stdout (the only mode)")
@@ -100,9 +112,22 @@ func newWorkspaceAttachCmd() *cobra.Command {
 
 // attachWorkspace bridges in and out to the daemon on socket until either
 // side closes. It holds no state, so a signal (the ssh session dropping)
-// only ends the bridge: the daemon and its sessions go on.
+// only ends the bridge: the daemon and its sessions go on. With no daemon it
+// fails naming the socket; the command uses attachOrStartWorkspace.
 func attachWorkspace(ctx context.Context, socket string, in io.Reader, out io.Writer) error {
-	err := daemon.Attach(ctx, socket, in, out)
+	return attachErr(ctx, daemon.Attach(ctx, socket, in, out))
+}
+
+// attachOrStartWorkspace is attachWorkspace that, with no daemon on socket,
+// runs start (`orch workspace serve` detached, logging to
+// ~/.orch/log/workspace.log) and waits up to 5 s for it to answer; one that
+// does not is remote.timeout (F5.3.T2).
+func attachOrStartWorkspace(ctx context.Context, socket string, start func() error, in io.Reader, out io.Writer) error {
+	return attachErr(ctx, daemon.AttachOrStart(ctx, socket, start, in, out))
+}
+
+// attachErr is the attach's error as the command reports it.
+func attachErr(ctx context.Context, err error) error {
 	if err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return errors.New("orch workspace attach: stopped by a signal; the daemon goes on")
 	}
