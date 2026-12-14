@@ -1,13 +1,10 @@
 package main
 
 import (
-	"context"
 	"fmt"
-	"os/exec"
-	"path/filepath"
 	"slices"
-	"strings"
-	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // orchCommand is the orch CLI the app runs; tests replace it.
@@ -42,17 +39,11 @@ func (p *Projects) InitOrch(root string) (string, error) {
 		return "", fmt.Errorf("%s is not one of the folders added to orch", root)
 	}
 
-	bin, err := exec.LookPath(orchCommand)
+	// The body lives in the workspace seam: this Mac's orch, run by argv in a
+	// folder the local host admits (internal/workspace/local/init.go).
+	out, err := local.New(local.Options{Roots: p.roots, OrchBin: orchCommand}).Orch().Init(callCtx(), root)
 	if err != nil {
-		return "", fmt.Errorf("orch is not installed (or not on your PATH): %w", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "init", root, "--project-name", filepath.Base(root)) // #nosec G204 -- the orch CLI on a folder the person added
-	cmd.Dir = root
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return string(out), fmt.Errorf("orch init failed: %w: %s", err, strings.TrimSpace(lastLines(string(out), 8)))
+		return out, err
 	}
 
 	// The same folders, opened again: root is a project now.
@@ -61,10 +52,5 @@ func (p *Projects) InitOrch(root string) (string, error) {
 	p.mu.RUnlock()
 	h, closeAll, err := open(paths)
 	p.install(h, closeAll, err)
-	return string(out), err
-}
-
-func lastLines(s string, n int) string {
-	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
-	return strings.Join(lines[max(0, len(lines)-n):], "\n")
+	return out, err
 }

@@ -52,6 +52,8 @@ func New(opts Options) workspace.Host { return NewWithStart(opts, pty.StartWithS
 // NewWithStart is New with the function that starts a terminal's command.
 func NewWithStart(opts Options, start StartFunc) workspace.Host {
 	h := &host{opts: opts, terms: newTerminals(opts, start), orch: NewOrch(opts.Portfolio)}
+	h.orch.init = initAdmit{admit: h.Admit}
+	h.orch.bin, h.orch.env = opts.OrchBin, opts.Env
 	h.git = NewGit(GitOptions{Admit: h.Admit, Roots: opts.Roots, Now: opts.Clock})
 	h.search = NewSearch(SearchOptions{Admit: h.Admit, Git: h.git})
 	return h
