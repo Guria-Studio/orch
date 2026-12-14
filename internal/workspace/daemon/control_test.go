@@ -1,0 +1,235 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/wire"
+)
+
+// F5.3.T4: daemon.shutdown and the version-mismatch mode.
+
+// dialBuild connects to sock as a client of build.
+func dialBuild(t *testing.T, sock, build string) *wire.Conn {
+	t.Helper()
+	nc, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = nc.Close() })
+	if err := nc.SetDeadline(time.Now().Add(testTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wire.ReadServerHello(nc); err != nil {
+		t.Fatalf("server HELLO: %v", err)
+	}
+	if err := wire.WriteHello(nc, wire.ClientHello{Proto: wire.ProtoV1, Build: build, Client: "test"}); err != nil {
+		t.Fatalf("client HELLO: %v", err)
+	}
+	if err := nc.SetDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	c := wire.NewConn(nc, wire.Client)
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func withBuild(build string) func(*Daemon) {
+	return func(d *Daemon) { d.opts.Build = build }
+}
+
+// shellPID is the pid of the shell attached on st.
+func shellPID(t *testing.T, st *wire.Stream) int {
+	t.Helper()
+	input(t, st, "echo pid:$$:\n")
+	m := regexp.MustCompile(`pid:(\d+):`).FindStringSubmatch(readUntil(t, st, regexp.MustCompile(`pid:\d+:`)))
+	pid, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+func TestAMismatchedClientGetsSessionsListAndIsRefusedTermOpen(t *testing.T) {
+	f := startDaemon(t, withBuild("build-new"))
+	same := dialBuild(t, f.sock, "build-new")
+	id := open(t, same) // one live session, which the refusal counts
+
+	old := dialBuild(t, f.sock, "build-old")
+	got := listSessions(t, old)
+	if len(got) != 1 || got[0].ID != id {
+		t.Fatalf("sessions.list for a mismatched client = %+v, want session %s", got, id)
+	}
+
+	err := old.Call(ctxT(t), wire.MethodTermOpen, termOpenParams{Cols: 80, Rows: 24}, nil)
+	code, params := workspace.CodeOf(err)
+	if code != "remote.version_mismatch" {
+		t.Fatalf("term.open from a mismatched client = %v, want remote.version_mismatch", err)
+	}
+	if params["from"] != "build-new" || params["to"] != "build-old" || params["sessions"] != "1" {
+		t.Errorf("params = %v, want from build-new, to build-old, sessions 1", params)
+	}
+	// Nothing outside the frozen set gets through: host.info neither, and the
+	// refused open left no session.
+	if err := old.Call(ctxT(t), wire.MethodHostInfo, nil, nil); !isCode(err, "remote.version_mismatch") {
+		t.Errorf("host.info from a mismatched client = %v", err)
+	}
+	if err := old.Call(ctxT(t), wire.MethodSessionsEnd, termIDParams{ID: id}, nil); !isCode(err, "remote.version_mismatch") {
+		t.Errorf("sessions.end from a mismatched client = %v", err)
+	}
+	if n := len(f.d.sessions.List()); n != 1 {
+		t.Errorf("%d sessions after the refusals, want 1", n)
+	}
+	// The matching client still has everything.
+	if err := same.Call(ctxT(t), wire.MethodHostInfo, nil, nil); err != nil {
+		t.Errorf("host.info from a matching client: %v", err)
+	}
+}
+
+func isCode(err error, want string) bool {
+	code, _ := workspace.CodeOf(err)
+	return code == want
+}
+
+func TestAMismatchedClientCanShutTheDaemonDown(t *testing.T) {
+	f := startDaemon(t, withBuild("build-new"))
+	old := dialBuild(t, f.sock, "build-old")
+	if err := old.Call(ctxT(t), wire.MethodDaemonShutdown, shutdownParams{EndSessions: true}, nil); err != nil {
+		t.Fatalf("daemon.shutdown from a mismatched client: %v", err)
+	}
+	_ = old.Close()
+	if err := f.shutdown(); err != nil {
+		t.Errorf("ServeListener: %v", err)
+	}
+}
+
+func TestDaemonShutdownWithoutEndSessionsIsRefused(t *testing.T) {
+	f := startDaemon(t)
+	c, _ := dial(t, f.sock)
+	var we *wire.Error
+	if err := c.Call(ctxT(t), wire.MethodDaemonShutdown, shutdownParams{}, nil); !errors.As(err, &we) || we.Code != wire.CodeInvalidParams {
+		t.Errorf("daemon.shutdown {endSessions: false} = %v, want invalid params", err)
+	}
+	if f.d.shuttingDown() {
+		t.Error("a refused shutdown stopped the daemon")
+	}
+}
+
+// daemon.shutdown ends two open terminals, frees the lock (a new Serve takes
+// it) and the daemon exits on its own; a process started with Setsid outside
+// the registry (a detached run) survives it.
+func TestDaemonShutdownEndsTerminalsFreesTheLockAndExits(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SHELL", "/bin/sh")
+	sock := filepath.Join(shortDir(t), "run", "ws.sock")
+	lg := &logs{}
+	d, err := New(Options{Socket: sock, Version: "v0.0.0-test", Build: "b1", Logf: lg.logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		served <- d.ServeListener(ctx, ln)
+	}()
+	// Never needed when the test passes (the daemon exits by itself); on a
+	// failure it stops the daemon before the next test starts.
+	t.Cleanup(func() { cancel(); <-stopped })
+
+	// A detached run: its own session, not the daemon's child, not listed.
+	run := exec.Command("cat")
+	run.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	runIn, err := run.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	runDone := make(chan error, 1)
+	go func() { runDone <- run.Wait() }()
+	t.Cleanup(func() { _ = run.Process.Kill() })
+
+	c := dialBuild(t, sock, "b1")
+	_, st1 := openShell(t, c)
+	_, st2 := openShell(t, c)
+	pids := []int{shellPID(t, st1), shellPID(t, st2)}
+
+	if err := c.Call(ctxT(t), wire.MethodDaemonShutdown, shutdownParams{EndSessions: true}, nil); err != nil {
+		t.Fatalf("daemon.shutdown: %v", err)
+	}
+	// It answers once both shells were reaped and unlisted.
+	for _, pid := range pids {
+		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("shell %d is still there after daemon.shutdown: %v", pid, err)
+		}
+	}
+	if l := d.sessions.List(); len(l) != 0 {
+		t.Errorf("sessions after daemon.shutdown: %+v", l)
+	}
+
+	// The client hangs up on the answer; the daemon exits without its
+	// context ending.
+	_ = c.Close()
+	if err := wait(t, served, "ServeListener to return after daemon.shutdown"); err != nil {
+		t.Errorf("ServeListener: %v", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the context ended: the daemon did not exit by itself")
+	}
+	if _, err := os.Lstat(sock); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("socket after exit: %v", err)
+	}
+
+	// The lock is free: a new Serve takes it and serves.
+	serving := make(chan string, 4)
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	again := make(chan error, 1)
+	go func() {
+		again <- Serve(ctx2, Options{Socket: sock, Version: "v0.0.0-test", Logf: func(format string, args ...any) {
+			if strings.HasPrefix(format, "serving on") || strings.HasPrefix(format, "not serving") {
+				serving <- format
+			}
+		}})
+	}()
+	if got := wait(t, serving, "the new Serve to start"); !strings.HasPrefix(got, "serving on") {
+		t.Fatalf("the new Serve said %q: the lock was not freed", got)
+	}
+	cancel2()
+	if err := wait(t, again, "the new Serve to return"); err != nil {
+		t.Errorf("new Serve: %v", err)
+	}
+
+	// The detached run is untouched.
+	select {
+	case err := <-runDone:
+		t.Fatalf("the detached run ended with the daemon: %v", err)
+	default:
+	}
+	if err := syscall.Kill(run.Process.Pid, 0); err != nil {
+		t.Fatalf("the detached run is gone: %v", err)
+	}
+	_ = runIn.Close() // cat ends on EOF
+	if err := wait(t, runDone, "the detached run to end"); err != nil {
+		t.Errorf("the detached run: %v", err)
+	}
+}
