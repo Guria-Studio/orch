@@ -63,3 +63,11 @@ export function modelUri(root: string, path: string): string {
   const abs = `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
   return host === "local" ? `file://${abs}` : `orch-remote://${host}${abs}`;
 }
+
+// The scope's name in quick open and the search panel (FR-25): a remote scope
+// reads `devbox: /srv/app`, a local one stays its folder's name as before.
+export function scopeLabel(root: string, servers: readonly ServerInfo[]): string {
+  const { host, path } = parseRoot(root);
+  if (host === "local") return root.split("/").filter(Boolean).pop() ?? root;
+  return `${hostLabel(host, servers)}: ${path}`;
+}

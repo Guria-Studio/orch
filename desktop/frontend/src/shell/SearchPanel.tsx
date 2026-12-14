@@ -2,7 +2,9 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import { Search } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { causeOf, codedText } from "../coded";
+import { hostOf, scopeLabel as remoteScopeLabel } from "../hosts";
 import { useT } from "../i18n";
+import type { ServerInfo } from "../servers";
 import { requestReveal } from "../reveal";
 import { highlightSegments, initialSearch, searchNotice, searchReducer, selectedMatch, shouldRun, summaryVars, type SearchEventData, type SearchMatchData } from "../search";
 import { tabKey } from "../tabs";
@@ -17,10 +19,13 @@ const DEBOUNCE_MS = 250;
 export function SearchPanel({
   root,
   scopeLabel,
+  servers = [],
   focusSignal,
   onOpenFile,
 }: {
   root: string;
+  /** Known servers, to name a remote scope `devbox: /srv/app`. */
+  servers?: readonly ServerInfo[];
   /** The folder's name (worktreeLabel for a task worktree). */
   scopeLabel?: string;
   focusSignal: number;
@@ -142,7 +147,7 @@ export function SearchPanel({
     <div className="flex h-full flex-col text-sm">
       {root && (
         <div className="shrink-0 truncate px-3 pt-2 text-xs font-semibold text-muted-fg/80" title={root}>
-          {scopeLabel || root.split("/").filter(Boolean).pop() || root}
+          {(hostOf(root) !== "local" ? remoteScopeLabel(root, servers) : scopeLabel) || root.split("/").filter(Boolean).pop() || root}
         </div>
       )}
       <div className="flex shrink-0 items-center gap-1 border-b px-2 py-2">
