@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Guria-Studio/orch/internal/workspace/local"
+	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
@@ -14,8 +14,8 @@ import (
 // project's `orch run` detached through the local host's Orch (local/runs.go,
 // D15): the run is not the daemon's child in any way that ends it. run.stop
 // signals whichever run holds the project's lock (local/runstop.go), started
-// here or not. run.attach answers remote.protocol {detail: "not
-// implemented"} until F7.2.T3.
+// here or not. run.attach tails the newest run log down a Bulk channel
+// (local/runs.go Attach, C5 FileTail).
 
 type runParams struct {
 	Root string `json:"root"`
@@ -24,18 +24,51 @@ type runParams struct {
 }
 
 func (c *conn) runHandlers() map[string]wire.Handler {
-	stub := func(_ context.Context, params json.RawMessage) (any, error) {
-		var p runParams
-		if err := decode(params, &p); err != nil {
-			return nil, err
-		}
-		return nil, local.ErrNotImplemented()
-	}
 	return map[string]wire.Handler{
 		wire.MethodRunStart:  c.runStart,
 		wire.MethodRunStop:   c.runStop,
-		wire.MethodRunAttach: stub,
+		wire.MethodRunAttach: c.runAttach,
 	}
+}
+
+type runAttachResult struct {
+	Channel uint32 `json:"channel"`
+	Start   int64  `json:"start"`
+	Gap     int64  `json:"gap"`
+}
+
+// runAttach is run.attach {root, from}: the newest log of the project's runs
+// goes down a Bulk DATA channel from from (at most 1 MiB before its end),
+// each frame at its offset in the log, a jump in offsets being the gap, and
+// every append after it. The client ends it by closing the channel (or its
+// connection); the log and the run are untouched by that.
+func (c *conn) runAttach(ctx context.Context, params json.RawMessage) (any, error) {
+	var p runParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	st, err := c.w.OpenStream()
+	if err != nil {
+		return nil, err
+	}
+	st.SetPriority(wire.Bulk)
+	detach, err := c.d.host.Orch().RunAttach(ctx, p.Root, p.From, func(o workspace.OutChunk) {
+		_ = st.Send(uint64(max(o.Offset, 0)), o.Data) // #nosec G115 -- clamped; a closed stream ends the tail below
+	})
+	if err != nil {
+		_ = st.Close() // Stream.Close never fails
+		return nil, err
+	}
+	go func() {
+		for { // the client sends nothing on it: Recv only fails when it is closed or the connection is gone
+			if _, err := st.Recv(context.Background()); err != nil {
+				break
+			}
+		}
+		_ = st.Close() // first, so a Send blocked on credit lets detach finish
+		detach()
+	}()
+	return runAttachResult{Channel: st.ID(), Start: max(p.From, 0)}, nil
 }
 
 // runStart is run.start {root}: admitted through the folder registry,

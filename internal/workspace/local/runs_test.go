@@ -189,6 +189,80 @@ func TestRunStartStartsTheRunDetachedWithCurrentFirstOnPath(t *testing.T) {
 	}
 }
 
+func TestRunAttachTailsTheNewestLogAndFollowsItsAppends(t *testing.T) {
+	f := newRunsFixture(t)
+	dir := f.runsDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	older := filepath.Join(dir, "20261214T100000.000000000Z.log")
+	newer := filepath.Join(dir, "20261214T110000.000000000Z.log")
+	if err := os.WriteFile(older, []byte("old run\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newer, []byte("new run\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o, ok := NewWithStart(f.opts, nil).Orch().(*Orch)
+	if !ok {
+		t.Fatal("the host's Orch is not the local one")
+	}
+	wake := make(chan struct{})
+	o.runs.wake = func(context.Context) <-chan struct{} { return wake }
+
+	chunks := make(chan workspace.OutChunk, 16)
+	detach, err := o.RunAttach(context.Background(), f.root, 0, func(c workspace.OutChunk) { chunks <- c })
+	if err != nil {
+		t.Fatalf("RunAttach: %v", err)
+	}
+	detached := false
+	defer func() {
+		if !detached {
+			detach()
+		}
+	}()
+	if c := <-chunks; c.Offset != 0 || c.Gap != 0 || string(c.Data) != "new run\n" {
+		t.Fatalf("first chunk = %+v, want the newest log from 0", c)
+	}
+	lf, err := os.OpenFile(newer, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lf.Close() }()
+	if _, err := lf.WriteString("more\n"); err != nil {
+		t.Fatal(err)
+	}
+	wake <- struct{}{}
+	if c := <-chunks; c.Offset != 8 || string(c.Data) != "more\n" {
+		t.Fatalf("appended chunk = %+v, want offset 8 %q", c, "more\n")
+	}
+	detach()
+	detached = true
+	if _, err := lf.WriteString("after\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case wake <- struct{}{}:
+		t.Error("the tail still listens after detach")
+	default:
+	}
+	select {
+	case c := <-chunks:
+		t.Errorf("chunk %+v after detach", c)
+	default:
+	}
+}
+
+func TestRunAttachWithoutALogIsRefused(t *testing.T) {
+	f := newRunsFixture(t)
+	o := NewWithStart(f.opts, nil).Orch()
+	if _, err := o.RunAttach(context.Background(), f.root, 0, func(workspace.OutChunk) {}); err == nil {
+		t.Fatal("RunAttach with no run log succeeded")
+	} else if code, _ := workspace.CodeOf(err); code != "remote.protocol" {
+		t.Errorf("RunAttach = %v, want remote.protocol", err)
+	}
+}
+
 func TestRunStartRecordsTheInstallKey(t *testing.T) {
 	home := t.TempDir()
 	if got := installKey(home, filepath.Join(home, ".orch", "bin", "v1.2.3-abcd", "orch")); got != "v1.2.3-abcd" {

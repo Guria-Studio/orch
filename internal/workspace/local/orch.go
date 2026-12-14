@@ -195,7 +195,11 @@ func (o *Orch) RunStop(ctx context.Context, root string, now bool) (workspace.Ru
 	return o.runs.Stop(ctx, root, now)
 }
 
-// RunAttach tails a run's log: F7.2.
-func (o *Orch) RunAttach(context.Context, string, int64, func(workspace.OutChunk)) (func(), error) {
-	return nil, ErrNotImplemented()
+// RunAttach tails the newest log of a project's runs (runs.go); a host built
+// without Runs answers "not implemented".
+func (o *Orch) RunAttach(ctx context.Context, root string, from int64, sink func(workspace.OutChunk)) (func(), error) {
+	if o.runs == nil {
+		return nil, ErrNotImplemented()
+	}
+	return o.runs.Attach(ctx, root, from, sink)
 }
