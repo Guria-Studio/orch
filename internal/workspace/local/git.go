@@ -40,23 +40,6 @@ func gitCleanRel(rel string) (string, error) {
 	return c, nil
 }
 
-// TaskSource, TaskDiff and TaskDiffFile are F6.4.T2's: the task diff reads
-// still run in the desktop, and answer "not implemented" here until they move.
-func (g *GitService) TaskSource(context.Context, string, string) workspace.TaskSource {
-	err := ErrNotImplemented()
-	code, params := workspace.CodeOf(err)
-	return workspace.TaskSource{Kind: "none", Error: err.Error(), ErrorCode: code, Params: params}
-}
-
-func (g *GitService) TaskDiff(ctx context.Context, projectRoot, taskID string) workspace.TaskDiffList {
-	src := g.TaskSource(ctx, projectRoot, taskID)
-	return workspace.TaskDiffList{Source: src, Files: []workspace.TaskDiffEntry{}, Error: src.Error, ErrorCode: src.ErrorCode, Params: src.Params}
-}
-
-func (g *GitService) TaskDiffFile(context.Context, string, string, workspace.TaskDiffEntry, string, string) (workspace.TaskDiffSides, error) {
-	return workspace.TaskDiffSides{}, ErrNotImplemented()
-}
-
 // GitService is the local host's Git: the working tree's changes, a file's
 // diff, stage / unstage (a file or a single hunk), discard with a
 // confirmation, and commit. It runs the system `git`, always as an argv (never
@@ -72,6 +55,8 @@ type GitService struct {
 	// admit is the confinement of every folder from the page: an os.Root on
 	// it, or why not (Admit over the host's Roots).
 	admit func(ctx context.Context, root string) (*os.Root, error)
+	// roots names the orch projects the task diff may read (nil: none).
+	roots Roots
 	// run runs git; tests replace it to count or record calls.
 	run func(ctx context.Context, c gitCall) (gitOut, error)
 	now func() time.Time
@@ -94,9 +79,11 @@ var _ workspace.Git = (*GitService)(nil)
 
 // GitOptions are what a GitService is built with. Admit is required. Run and
 // Now default to the real runner and clock; Trash and TrashReady are the
-// desktop's for now (Files.Trash is not here yet).
+// desktop's for now (Files.Trash is not here yet). Roots is what the task diff
+// asks for the project a task belongs to and its live worktree.
 type GitOptions struct {
 	Admit      func(ctx context.Context, root string) (*os.Root, error)
+	Roots      Roots
 	Run        func(ctx context.Context, c GitCall) (GitOut, error)
 	Now        func() time.Time
 	Trash      func(root, rel string) error
@@ -107,7 +94,8 @@ type GitOptions struct {
 func NewGit(opts GitOptions) *GitService {
 	g := &GitService{
 		admit:      opts.Admit,
-		run:        opts.Run,
+		roots:      opts.Roots,
+		run:       opts.Run,
 		now:        opts.Now,
 		trash:      opts.Trash,
 		trashReady: opts.TrashReady,
