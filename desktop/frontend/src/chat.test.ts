@@ -122,3 +122,49 @@ describe("chat host", () => {
     expect(chatHost({ root: "/p" })).toBe("local");
   });
 });
+
+describe("remote chat: reattach and offline", () => {
+  const remote: Conversation = { ...base, id: "devbox:s-1", root: "remote://devbox/srv/app", server: "devbox", session: "s-1" };
+  const ev = (seq: number, event: object) => ({ session: remote.id, event, seq }) as any;
+  const perm = { kind: "permission", permission: { id: "p1", options: [], toolCall: { title: "Run rm" } } };
+  const chunk = (text: string) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+
+  it("a replay after reconnect applies each event once and shows the pending permission", async () => {
+    const { applyEvent, pendingPermission } = await import("./chat");
+    let c = applyEvent(remote, ev(1, chunk("hello ")));
+    c = applyEvent(c, ev(2, chunk("world")));
+    // The link drops; the reattach replays from before the last delivered event.
+    c = applyEvent(c, ev(2, chunk("world")));
+    c = applyEvent(c, ev(3, perm));
+    c = applyEvent(c, ev(3, perm));
+    expect(c.seq).toBe(3);
+    expect(c.items.filter((it) => it.kind === "agent")).toEqual([expect.objectContaining({ text: "hello world" })]);
+    expect(c.items.filter((it) => it.kind === "permission")).toHaveLength(1);
+    expect(pendingPermission(c)).toMatchObject({ id: "p1", done: false });
+  });
+
+  it("an answered permission is no longer pending, and a local event has no sequence to drop", async () => {
+    const { applyEvent, pendingPermission } = await import("./chat");
+    let c = applyEvent(remote, ev(1, perm));
+    c = applyEvent(c, ev(2, { kind: "permission_done", permission: { id: "p1" }, choice: "allow" }));
+    expect(pendingPermission(c)).toBeUndefined();
+    const once = applyEvent(base, { session: "1", event: perm } as any);
+    expect(applyEvent(once, { session: "1", event: perm } as any).items).toHaveLength(2);
+  });
+
+  it("forReplay empties the thread and the sequence so a full replay is not doubled", async () => {
+    const { forReplay } = await import("./chat");
+    const c = forReplay({ ...remote, seq: 4, dormant: true, busy: true, items: [{ kind: "note", text: "x" }] });
+    expect(c).toMatchObject({ items: [], busy: false, dormant: false });
+    expect(c.seq).toBeUndefined();
+  });
+
+  it("sending while the server is offline is refused with remote.offline", async () => {
+    const { canSend } = await import("./chat");
+    const servers = (state: string) => ({ servers: [{ id: "devbox", name: "Devbox", target: "u@devbox", state, lastContact: "t" }] }) as any;
+    expect(canSend(remote, servers("connected"))).toEqual({ ok: true });
+    expect(canSend(remote, servers("reconnecting"))).toMatchObject({ ok: false, code: "remote.offline", params: { server: "Devbox", state: "reconnecting" } });
+    expect(canSend(remote, servers("offline"))).toMatchObject({ ok: false, code: "remote.offline" });
+    expect(canSend(base, { servers: [] })).toEqual({ ok: true });
+  });
+});

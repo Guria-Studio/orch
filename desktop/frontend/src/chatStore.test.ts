@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Conversation, Item } from "./chat";
-import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
+import { fromSaved, remoteIdentity, resumePlan, savedItems, saveMark } from "./chatStore";
 import { hostOf } from "./hosts";
 
 const base: Conversation = { id: "00000000000000aa", projectId: "/p", root: "/p", agent: "fake 1.0", agentId: "fake", version: "1.0", options: [], title: "hi", items: [], busy: false };
@@ -73,5 +73,25 @@ describe("remote conversation", () => {
   it("remoteIdentity splits <server>:<session> and leaves a local id alone", () => {
     expect(remoteIdentity("remote://devbox/a", "devbox:s-1")).toEqual({ server: "devbox", session: "s-1" });
     expect(remoteIdentity("/p", "00000000000000aa")).toEqual({});
+  });
+});
+
+describe("resumePlan", () => {
+  const conv: Conversation = { ...base, id: "devbox:s-1", root: "remote://devbox/srv/app", projectId: "remote://devbox/srv/app", server: "devbox", session: "s-1", dormant: true, items: [{ kind: "note", text: "x" }] };
+  const servers = (state: string) => ({ servers: [{ id: "devbox", name: "Devbox", target: "u@devbox", state, lastContact: "" }] }) as any;
+
+  it("attaches when the session is listed: from 0 into an empty thread for a saved one, after the last sequence for a live one", () => {
+    expect(resumePlan(conv, servers("connected"), ["s-1"])).toEqual({ action: "attach", id: "devbox:s-1", from: 0, reset: true });
+    expect(resumePlan({ ...conv, seq: 7, dormant: false }, servers("connected"), ["s-1", "s-2"])).toEqual({ action: "attach", id: "devbox:s-1", from: 7, reset: false });
+  });
+  it("opens a new session on the same server when the session is gone", () => {
+    expect(resumePlan(conv, servers("connected"), ["other"])).toEqual({ action: "open", server: "devbox", root: "remote://devbox/srv/app" });
+  });
+  it("says the server is offline when it is not connected, whatever the sessions", () => {
+    expect(resumePlan(conv, servers("offline"), ["s-1"])).toMatchObject({ action: "offline", code: "remote.offline", params: { server: "Devbox", state: "offline" } });
+    expect(resumePlan(conv, servers("reconnecting"), [])).toMatchObject({ action: "offline" });
+  });
+  it("a local conversation resumes as before", () => {
+    expect(resumePlan(base, { servers: [] }, [])).toEqual({ action: "local" });
   });
 });
