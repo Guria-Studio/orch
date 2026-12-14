@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Conversation, Item } from "./chat";
-import { fromSaved, savedItems, saveMark } from "./chatStore";
+import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
+import { hostOf } from "./hosts";
 
 const base: Conversation = { id: "00000000000000aa", projectId: "/p", root: "/p", agent: "fake 1.0", agentId: "fake", version: "1.0", options: [], title: "hi", items: [], busy: false };
 const saved = (items: unknown) => ({ id: base.id, folder: "/p", agent: "fake", agentName: "fake 1.0", sessionId: "s1", title: "hi", createdAt: "", updatedAt: "", items });
@@ -54,5 +55,23 @@ describe("fromSaved", () => {
     expect(c.items).toEqual([{ kind: "permission", id: "1", title: "Edit", options: [], done: true }, { kind: "note", text: "n" }]);
     expect(fromSaved(saved(null)).items).toEqual([]);
     expect(fromSaved(saved({ not: "a list" })).items).toEqual([]);
+  });
+});
+
+describe("remote conversation", () => {
+  it("keeps its server and session and its folder's host", () => {
+    const c = fromSaved({ ...saved([]), id: "0000000000000abc", folder: "remote://devbox/srv/app", server: "devbox", session: "s-9" });
+    expect(c).toMatchObject({ root: "remote://devbox/srv/app", server: "devbox", session: "s-9" });
+    expect(hostOf(c.root)).toBe("devbox");
+  });
+  it("an old file derives the server from the qualified folder; a local one has neither", () => {
+    expect(fromSaved({ ...saved([]), folder: "remote://devbox/srv/app" })).toMatchObject({ server: "devbox" });
+    const l = fromSaved(saved([]));
+    expect(l.server).toBeUndefined();
+    expect(l.session).toBeUndefined();
+  });
+  it("remoteIdentity splits <server>:<session> and leaves a local id alone", () => {
+    expect(remoteIdentity("remote://devbox/a", "devbox:s-1")).toEqual({ server: "devbox", session: "s-1" });
+    expect(remoteIdentity("/p", "00000000000000aa")).toEqual({});
   });
 });

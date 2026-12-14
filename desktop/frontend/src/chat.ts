@@ -7,6 +7,7 @@ import type { Capabilities } from "../bindings/github.com/Guria-Studio/orch/inte
 import { emptyQueue, nextToSend, queueReducer, type QueueAction, type QueueState } from "./promptQueue";
 import { draftExtra, type SendExtra } from "./composer";
 import { t } from "./i18n";
+import { hostOf, type HostId } from "./hosts";
 import { applyStateUpdate, normalizeState, type Modes, type SessionOption, type SessionState, type Usage } from "./sessionOptions";
 
 // What a conversation shows, built from the agent's ACP events.
@@ -30,7 +31,9 @@ export type Item =
 export type Conversation = {
   id: string; // the Go side's session key
   projectId: string;
-  root: string;
+  root: string; // the folder, qualified (remote://<server>/<path>) when it lives on a server
+  server?: string; // the server it runs on; absent for a local one
+  session?: string; // the server's own session id, what Attach takes again
   agent: string;
   agentId?: string; // the id it was started with (claude-acp…), for its logo
   version: string;
@@ -69,6 +72,9 @@ function toolBody(content: any[] | undefined): ToolBody[] {
   }
   return out;
 }
+
+// Where a conversation runs: "local" or the server of its folder's root.
+export const chatHost = (c: Pick<Conversation, "root">): HostId => hostOf(c.root);
 
 export const stateOf = (c: Conversation): SessionState => ({ options: c.options, ...(c.modes ? { modes: c.modes } : {}), ...(c.usage ? { usage: c.usage } : {}), ...(c.model ? { model: c.model } : {}) });
 
