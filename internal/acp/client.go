@@ -52,9 +52,26 @@ type RPCError struct {
 	Code    int             `json:"code"`
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data,omitempty"`
+
+	// local marks an error the client made up (the agent's output ended),
+	// not one the agent sent; it reuses -32000 but is not an auth request.
+	local bool
 }
 
 func (e *RPCError) Error() string { return fmt.Sprintf("acp error %d: %s", e.Code, e.Message) }
+
+// AuthRequiredCode is ACP's JSON-RPC code for "authentication required".
+const AuthRequiredCode = -32000
+
+// ErrAuthRequired is what errors.Is matches when the agent answered a call
+// (session/new, typically) with ACP's "authentication required" error.
+var ErrAuthRequired = errors.New("acp: authentication required")
+
+// Is makes an agent's -32000 answer match ErrAuthRequired; the code stays
+// readable on the error through errors.As.
+func (e *RPCError) Is(target error) bool {
+	return target == ErrAuthRequired && e.Code == AuthRequiredCode && !e.local
+}
 
 // message is any JSON-RPC message on the wire.
 type message struct {
@@ -256,7 +273,7 @@ func (c *Client) read(out io.Reader) {
 	c.mu.Lock()
 	c.closed = err
 	for id, ch := range c.pending {
-		ch <- response{Err: &RPCError{Code: -32000, Message: err.Error()}}
+		ch <- response{Err: &RPCError{Code: -32000, Message: err.Error(), local: true}}
 		delete(c.pending, id)
 	}
 	c.mu.Unlock()
