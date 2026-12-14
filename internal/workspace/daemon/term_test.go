@@ -1,0 +1,317 @@
+package daemon
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/remote"
+	"github.com/Guria-Studio/orch/internal/workspace/wire"
+)
+
+// F5.4.T2: terminals drain into the ring, attach from an offset, exit
+// reasons. Every test runs a loopback daemon and the remote client over a
+// unix socket, and waits on what the sink receives, never on the clock.
+
+// offsets is what remote's terminals add to workspace.Terminals: where the
+// output a client delivered ends.
+type offsets interface {
+	Offset(id string) (int64, bool)
+}
+
+// client is a remote.Client on a fresh connection to f's daemon.
+func client(t *testing.T, f fixture) (*remote.Client, workspace.Terminals) {
+	t.Helper()
+	c, _ := dial(t, f.sock)
+	rc := remote.New(c, "0123abcd")
+	return rc, rc.Terminals()
+}
+
+// sinkRec records the chunks a sink gets; tests wait on its signal.
+type sinkRec struct {
+	mu     sync.Mutex
+	chunks []workspace.TermChunk
+	out    strings.Builder
+	sig    chan struct{}
+	exit   chan workspace.TermExit
+}
+
+func newSinkRec() *sinkRec {
+	return &sinkRec{sig: make(chan struct{}, 1), exit: make(chan workspace.TermExit, 1)}
+}
+
+func (r *sinkRec) sink(c workspace.TermChunk) {
+	r.mu.Lock()
+	r.chunks = append(r.chunks, c)
+	r.out.Write(c.Data)
+	r.mu.Unlock()
+	if c.Exit != nil {
+		r.exit <- *c.Exit
+	}
+	select {
+	case r.sig <- struct{}{}:
+	default:
+	}
+}
+
+func (r *sinkRec) text() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.out.String()
+}
+
+func (r *sinkRec) got() []workspace.TermChunk {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]workspace.TermChunk(nil), r.chunks...)
+}
+
+// waitFor returns once the output matches re.
+func (r *sinkRec) waitFor(t *testing.T, re *regexp.Regexp) string {
+	t.Helper()
+	for {
+		if got := r.text(); re.MatchString(got) {
+			return got
+		}
+		wait(t, r.sig, "output matching "+re.String()+" (so far "+strconv.Quote(tail(r.text()))+")")
+	}
+}
+
+func tail(s string) string {
+	if len(s) > 200 {
+		return "…" + s[len(s)-200:]
+	}
+	return s
+}
+
+// numbers is every line of out that is only a number, in order.
+func numbers(out string) []string {
+	return regexp.MustCompile(`(?m)^(\d+)\r?$`).FindAllString(strings.ReplaceAll(out, "\r", ""), -1)
+}
+
+// fifo is a fresh named pipe; a script blocks reading it until the test
+// writes, which is how the tests pause a command without a sleep.
+func fifo(t *testing.T, name string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := syscall.Mkfifo(p, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// openFIFO opens p for writing; it returns once the script opened it to read.
+func openFIFO(t *testing.T, p string) *os.File {
+	t.Helper()
+	opened := make(chan *os.File, 1)
+	failed := make(chan error, 1)
+	go func() {
+		w, err := os.OpenFile(p, os.O_WRONLY, 0) // #nosec G304 -- the test's own FIFO
+		if err != nil {
+			failed <- err
+			return
+		}
+		opened <- w
+	}()
+	select {
+	case w := <-opened:
+		return w
+	case err := <-failed:
+		t.Fatal(err)
+	case <-ctxT(t).Done():
+		t.Fatalf("timed out waiting for the script to read %s", p)
+	}
+	return nil
+}
+
+// release lets the script blocked reading w go on.
+func release(t *testing.T, w *os.File) {
+	t.Helper()
+	if _, err := w.WriteString("go\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A loop printing 1..60, detached midway and reattached from the last offset
+// the client delivered, shows each number once and in order (FR-16): the
+// second half ran with nobody attached and waited in the ring.
+func TestDetachedMidwayAndReattachedFromTheLastOffsetShowsEachNumberOnce(t *testing.T) {
+	f := startDaemon(t)
+	_, terms := client(t, f)
+	ctx := ctxT(t)
+	mid, end := fifo(t, "mid"), fifo(t, "end")
+	script := `i=1; while [ $i -le 30 ]; do echo $i; i=$((i+1)); done; read l < "$1"; ` +
+		`while [ $i -le 60 ]; do echo $i; i=$((i+1)); done; read l < "$2"`
+	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", script, "sh", mid, end}, workspace.Size{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := newSinkRec()
+	detach, err := terms.Attach(ctx, id, 0, first.sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.waitFor(t, regexp.MustCompile(`(?m)^30\r?$`))
+	detach()
+	off, ok := terms.(offsets).Offset(id)
+	if !ok || off != int64(len(first.text())) {
+		t.Fatalf("Offset = %d, %v; want %d, the bytes delivered", off, ok, len(first.text()))
+	}
+
+	// 31..60 are printed with nobody attached; the script then waits on end.
+	release(t, openFIFO(t, mid))
+	w := openFIFO(t, end)
+
+	second := newSinkRec()
+	if _, err := terms.Attach(ctx, id, off, second.sink); err != nil {
+		t.Fatal(err)
+	}
+	second.waitFor(t, regexp.MustCompile(`(?m)^60\r?$`))
+	if c := second.got()[0]; c.Offset != off || c.Gap != 0 {
+		t.Errorf("first chunk after the reattach at %d gap %d; want %d, no gap", c.Offset, c.Gap, off)
+	}
+	release(t, w)
+	if e := wait(t, second.exit, "the exit"); e.Code != 0 || e.Reason != "exited" {
+		t.Errorf("exit = %+v; want code 0, exited", e)
+	}
+
+	got := numbers(first.text() + second.text())
+	want := make([]string, 60)
+	for i := range want {
+		want[i] = strconv.Itoa(i + 1)
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("numbers shown = %v; want 1..60 once each, in order", got)
+	}
+	if _, ok := terms.(offsets).Offset(id); ok {
+		t.Error("the offset of an ended session is still kept")
+	}
+}
+
+// seq 1 5000000 run with nobody attached runs to its end (D14), and an
+// attach from 0 gets a gap chunk first and 5000000 as the last line (FR-17).
+func TestDetachedSeqEndsWithAGapAndItsLastLine(t *testing.T) {
+	f := startDaemon(t)
+	_, terms := client(t, f)
+	ctx := ctxT(t)
+	done := fifo(t, "done")
+	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", `seq -f %.0f 1 5000000; read l < "$1"`, "sh", done}, workspace.Size{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := openFIFO(t, done) // seq has ended: the script reads the FIFO
+
+	r := newSinkRec()
+	if _, err := terms.Attach(ctx, id, 0, r.sink); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor(t, regexp.MustCompile(`(?m)^5000000\r?$`))
+	release(t, w)
+	if e := wait(t, r.exit, "the exit"); e.Code != 0 || e.Reason != "exited" {
+		t.Errorf("exit = %+v; want code 0, exited", e)
+	}
+	got := r.got()
+	if got[0].Gap == 0 || got[0].Offset != got[0].Gap {
+		t.Errorf("first chunk at %d gap %d; want a gap up to its offset", got[0].Offset, got[0].Gap)
+	}
+	for i, c := range got[1:] {
+		if c.Gap != 0 {
+			t.Errorf("chunk %d has a gap of %d; want only the first", i+1, c.Gap)
+		}
+	}
+	if n := numbers(r.text()); len(n) == 0 || n[len(n)-1] != "5000000" {
+		t.Errorf("last line = %q; want 5000000", tail(r.text()))
+	}
+	if held := int64(len(r.text())); held > 1<<20 {
+		t.Errorf("%d bytes replayed; want at most the 1 MiB ring", held)
+	}
+}
+
+// exit 3 typed in a shell ends the session with code 3, reason exited.
+func TestExit3GivesCode3Exited(t *testing.T) {
+	f := startDaemon(t)
+	_, terms := client(t, f)
+	ctx := ctxT(t)
+	id, err := terms.Open(ctx, "", nil, workspace.Size{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newSinkRec()
+	if _, err := terms.Attach(ctx, id, 0, r.sink); err != nil {
+		t.Fatal(err)
+	}
+	if err := terms.Write(ctx, id, []byte("exit 3\n")); err != nil {
+		t.Fatal(err)
+	}
+	if e := wait(t, r.exit, "the exit"); e.Code != 3 || e.Reason != "exited" {
+		t.Errorf("exit = %+v; want code 3, exited", e)
+	}
+}
+
+// A shell killed by a signal ends with reason signal.
+func TestKilledShellGivesSignal(t *testing.T) {
+	f := startDaemon(t)
+	_, terms := client(t, f)
+	ctx := ctxT(t)
+	id, err := terms.Open(ctx, "", nil, workspace.Size{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newSinkRec()
+	if _, err := terms.Attach(ctx, id, 0, r.sink); err != nil {
+		t.Fatal(err)
+	}
+	if err := terms.Write(ctx, id, []byte("kill -KILL $$\n")); err != nil {
+		t.Fatal(err)
+	}
+	if e := wait(t, r.exit, "the exit"); e.Reason != "signal" {
+		t.Errorf("exit = %+v; want reason signal", e)
+	}
+}
+
+// term.close ends the session with reason closed, and the shell is gone.
+func TestTermCloseGivesClosedAndTheShellIsGone(t *testing.T) {
+	f := startDaemon(t)
+	_, terms := client(t, f)
+	ctx := ctxT(t)
+	id, err := terms.Open(ctx, "", nil, workspace.Size{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newSinkRec()
+	if _, err := terms.Attach(ctx, id, 0, r.sink); err != nil {
+		t.Fatal(err)
+	}
+	if err := terms.Write(ctx, id, []byte("echo pid:$$:\n")); err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`pid:(\d+):`).FindStringSubmatch(r.waitFor(t, regexp.MustCompile(`pid:\d+:`)))
+	pid, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := terms.Close(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if e := wait(t, r.exit, "the exit"); e.Reason != "closed" {
+		t.Errorf("exit = %+v; want reason closed", e)
+	}
+	// The exit comes once the shell was reaped.
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("shell %d is still there after term.close: %v", pid, err)
+	}
+	var we *wire.Error
+	if err := terms.Close(ctx, id); !errors.As(err, &we) || we.Code != wire.CodeInvalidParams {
+		t.Errorf("second term.close = %v; want a no-session error", err)
+	}
+}

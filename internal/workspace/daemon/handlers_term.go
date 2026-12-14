@@ -11,6 +11,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
+	"github.com/Guria-Studio/orch/internal/workspace/stream"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
@@ -146,12 +147,14 @@ func (c *conn) termOpen(ctx context.Context, params json.RawMessage) (any, error
 }
 
 // termAttach opens a DATA channel for session id: its output goes down the
-// channel from offset from (each frame carries its offset), the client's DATA
-// on it is the terminal's input, and the session's end comes as term.exit.
-// A second attach of the same session on this connection replaces the first.
+// channel from offset from, replayed out of the session's ring and then live
+// (each frame carries its offset), the client's DATA on it is the terminal's
+// input, and the session's end comes as term.exit after the last frame. A
+// second attach of the same session on this connection replaces the first.
 //
-// Start is from and Gap 0: the chunks themselves say where they are, and
-// F5.4.T2's ring answers both from what it holds.
+// Start is from and Gap 0: the local host reads the ring after this answer,
+// so what it no longer holds shows as the first frame's offset jumping past
+// from, which the client reports as that chunk's Gap.
 func (c *conn) termAttach(ctx context.Context, params json.RawMessage) (any, error) {
 	var p termAttachParams
 	if err := decode(params, &p); err != nil {
@@ -268,7 +271,8 @@ type channel interface {
 }
 
 // attachment is one session's DATA channel on one connection. Output goes
-// down the channel from the session's pump (sink); input comes up it to the
+// down the channel from the local host's delivery goroutine for this attach
+// (sink), batched; input comes up it to the
 // input goroutine, which owns the channel's Close once it started.
 type attachment struct {
 	c    *conn
@@ -279,6 +283,15 @@ type attachment struct {
 	// sending is held across each Send of output, so stop can wait out the
 	// one in progress: once stop returns, nothing more is sent.
 	sending sync.Mutex
+	// batch coalesces the output into DATA frames (C5: 16 ms or 32 KiB).
+	// Only the sink writes to it; its flush sends each batch at base.
+	batch *stream.Batcher
+	next  int64 // the sink's own: the offset after the last byte it batched
+	// baseMu guards base, which the sink sets after a Flush (the offsets
+	// jumped) and the flush advances, in the sink's goroutine or the
+	// batcher's timer.
+	baseMu sync.Mutex
+	base   int64 // the offset of the pending batch's first byte
 	// inputCtx ends with stop: the input goroutine then writes what the
 	// client sent before, and closes the channel.
 	inputCtx  context.Context
@@ -292,32 +305,58 @@ type attachment struct {
 
 func newAttachment(c *conn, id, term string, ch channel) *attachment {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &attachment{c: c, id: id, term: term, ch: ch, inputCtx: ctx, stopInput: cancel}
+	a := &attachment{c: c, id: id, term: term, ch: ch, inputCtx: ctx, stopInput: cancel, next: -1}
+	a.batch = stream.NewBatcher(stream.TerminalBatch, nil, a.flush)
+	return a
 }
 
 // sink takes the session's output; the local host calls it from the
-// session's pump, one chunk at a time, with no lock held. A Send blocked on
-// a slow client holds the pump: backpressure, as locally.
+// attachment's own goroutine, one chunk at a time, with no lock held. The
+// bytes go through the batcher; a chunk whose offset does not follow the
+// last one (the first, or one after a Gap) flushes the batch first, so a
+// batch is always contiguous and its frame's offset says where it is. A
+// Send blocked on a slow client holds only this attachment: the session
+// keeps draining into its ring (D14), and the next chunk comes with a Gap
+// when the ring moved past it. The exit flushes what is batched, then goes
+// as term.exit.
 func (a *attachment) sink(ch workspace.TermChunk) {
 	if len(ch.Data) > 0 {
-		if err := a.send(ch); err != nil {
-			a.fail(fmt.Errorf("output: %w", err))
+		if ch.Offset != a.next {
+			a.batch.Flush()
+			a.baseMu.Lock()
+			a.base = ch.Offset
+			a.baseMu.Unlock()
 		}
+		a.next = ch.Offset + int64(len(ch.Data))
+		_, _ = a.batch.Write(ch.Data) // the batcher is never closed: ErrClosed cannot happen
 	}
 	if ch.Exit != nil {
+		a.batch.Flush()
 		a.exited(*ch.Exit)
 	}
 }
 
-// send hands one chunk of output to the connection, unless the attachment
+// flush is the batcher's: it sends one batch at its offset. It runs under the
+// batcher's lock, so it never calls the batcher.
+func (a *attachment) flush(p []byte) {
+	a.baseMu.Lock()
+	off := a.base
+	a.base += int64(len(p))
+	a.baseMu.Unlock()
+	if err := a.send(off, p); err != nil {
+		a.fail(fmt.Errorf("output: %w", err))
+	}
+}
+
+// send hands one batch of output to the connection, unless the attachment
 // has stopped (then the client asked to stop, or is gone).
-func (a *attachment) send(ch workspace.TermChunk) error {
+func (a *attachment) send(off int64, p []byte) error {
 	a.sending.Lock()
 	defer a.sending.Unlock()
 	if a.isStopped() {
 		return nil
 	}
-	return a.ch.Send(uint64(ch.Offset), ch.Data) // #nosec G115 -- offsets are never negative
+	return a.ch.Send(uint64(off), p) // #nosec G115 -- offsets are never negative
 }
 
 // exited tells the client the session ended and ends the attachment. The
