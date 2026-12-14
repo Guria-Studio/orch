@@ -1,0 +1,124 @@
+import { canAct, type CanAct, type ServersState } from "./servers";
+
+// The run panel's state (docs/arch/002-remote-workspace.md C12, FR-36..FR-38,
+// FR-33): whether a run is going (from the dashboard's run state, so also when
+// it was started elsewhere), the output the "run-output" events carry, and
+// which buttons to offer. Pure: no timers, no I/O; the component feeds events in.
+
+/** The most output kept in the view: the last 1 MiB (the host serves at most that far back). */
+export const maxViewBytes = 1 << 20;
+
+/** The subset of the Go side's "run-output" event this module reads. */
+export type RunOutputEvent = { root: string; data?: string; offset: number; gap?: number };
+
+export type RunPart = { kind: "gap"; bytes: number } | { kind: "data"; bytes: Uint8Array };
+
+export type RunButton = "start" | "stop" | "stopNow";
+
+export type RunPanel = {
+  root: string;
+  /** From the dashboard's run state; true however the run was started. */
+  running: boolean;
+  /** A first stop was asked for this run; the next step is *Stop now*. */
+  stopping: boolean;
+  /** The log offset the next byte is expected at. */
+  offset: number;
+  /** What to draw, oldest first; data parts hold at most maxViewBytes in all. */
+  view: RunPart[];
+  /** Data bytes currently in view. */
+  size: number;
+};
+
+export type RunAction =
+  | { type: "dashboard"; running: boolean }
+  | { type: "stop" }
+  | { type: "output"; event: RunOutputEvent };
+
+export function initRunPanel(root: string, running = false): RunPanel {
+  return { root, running, stopping: false, offset: 0, view: [], size: 0 };
+}
+
+/** The buttons to offer: Start when idle, Stop run, then Stop now after a first stop. */
+export function buttons(p: RunPanel): RunButton[] {
+  if (!p.running) return ["start"];
+  return p.stopping ? ["stopNow"] : ["stop"];
+}
+
+/** Whether a run action may go ahead now: refused with remote.offline while the server is not connected. */
+export function guardRun(root: string, s: ServersState): CanAct {
+  return canAct(root, s);
+}
+
+function decode(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** Drops the oldest bytes until at most `max` data bytes remain. */
+function trim(view: RunPart[], size: number, max: number): { view: RunPart[]; size: number } {
+  let over = size - max;
+  if (over <= 0) return { view, size };
+  const out = view.slice();
+  while (over > 0 && out.length > 0) {
+    const first = out[0];
+    if (first.kind === "gap") {
+      out.shift();
+      continue;
+    }
+    if (first.bytes.length <= over) {
+      over -= first.bytes.length;
+      out.shift();
+    } else {
+      out[0] = { kind: "data", bytes: first.bytes.subarray(over) };
+      over = 0;
+    }
+  }
+  return { view: out, size: max };
+}
+
+function output(p: RunPanel, e: RunOutputEvent): RunPanel {
+  if (e.root !== p.root) return p;
+  let view = p.view;
+  let size = p.size;
+  let offset = p.offset;
+  if (e.gap && e.gap > 0) {
+    view = [...view, { kind: "gap", bytes: e.gap }];
+    offset = e.offset;
+  }
+  if (e.data) {
+    const all = decode(e.data);
+    // A re-attach replays from an earlier offset: keep only what is new.
+    const skip = offset - e.offset;
+    const bytes = skip > 0 ? all.subarray(Math.min(skip, all.length)) : all;
+    if (bytes.length > 0) {
+      view = [...view, { kind: "data", bytes }];
+      size += bytes.length;
+    }
+    offset = Math.max(offset, e.offset + all.length);
+  } else if (offset < e.offset) {
+    offset = e.offset;
+  }
+  const t = trim(view, size, maxViewBytes);
+  return { ...p, offset, view: t.view, size: t.size };
+}
+
+export function runReducer(p: RunPanel, a: RunAction): RunPanel {
+  switch (a.type) {
+    case "dashboard":
+      if (a.running === p.running) return p;
+      // A new run starts a new log: its output replaces the last run's.
+      return a.running ? { ...p, running: true, stopping: false, offset: 0, view: [], size: 0 } : { ...p, running: false, stopping: false };
+    case "stop":
+      return p.running ? { ...p, stopping: true } : p;
+    case "output":
+      return output(p, a.event);
+  }
+}
+
+/** The view as text, a marker line where bytes were skipped; `gapText` is the copy for the marker. */
+export function viewText(p: RunPanel, gapText: (bytes: number) => string): string {
+  const dec = new TextDecoder();
+  return p.view.map((x) => (x.kind === "gap" ? `\n${gapText(x.bytes)}\n` : dec.decode(x.bytes, { stream: true }))).join("");
+}
