@@ -1,13 +1,15 @@
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { useT } from "../i18n";
+import { hostLabel, hostOf } from "../hosts";
+import type { ServersState } from "../servers";
 
-export type TabItem = { key: string; title: string; icon: ReactNode; busy?: boolean; dirty?: boolean }; // dirty: a file with unsaved changes
+export type TabItem = { key: string; title: string; icon: ReactNode; busy?: boolean; dirty?: boolean; root?: string }; // dirty: a file with unsaved changes
 
 // The middle's tabs, after Orca's: icon, title, a close button on hover (or
 // always on the active one); middle-click closes too. The strip between them
 // still drags the window.
-export function TabBar({ items, active, onActivate, onClose, after }: { items: TabItem[]; active: string; onActivate: (key: string) => void; onClose: (key: string) => void; after?: ReactNode }) {
+export function TabBar({ items, active, onActivate, onClose, after, servers }: { servers?: ServersState; items: TabItem[]; active: string; onActivate: (key: string) => void; onClose: (key: string) => void; after?: ReactNode }) {
   const tr = useT();
   return (
     <div className="flex h-full min-w-0 flex-1 items-end gap-px overflow-x-auto">
@@ -30,6 +32,11 @@ export function TabBar({ items, active, onActivate, onClose, after }: { items: T
           >
             <span className="shrink-0">{t.icon}</span>
             <span className="min-w-0 flex-1 truncate">{t.title}</span>
+            {servers && t.root && hostOf(t.root) !== "local" && (
+              <span data-testid="tab-host" className="max-w-20 shrink-0 truncate rounded bg-white/5 px-1 text-[10px] text-muted-fg">
+                {hostLabel(hostOf(t.root), servers.servers)}
+              </span>
+            )}
             {t.busy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
             {t.dirty && <span role="img" aria-label={tr("files.editor.unsaved")} title={tr("files.editor.unsaved")} className="size-1.5 shrink-0 rounded-full bg-fg/80" />}
             <button

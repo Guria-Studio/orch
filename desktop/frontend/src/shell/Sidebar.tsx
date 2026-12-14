@@ -243,7 +243,7 @@ export function Sidebar(props: Props) {
           ))}
       </div>
 
-      <ServersonTerminal={props.onServerTerminal} />
+      <Servers onTerminal={props.onServerTerminal} />
 
       <Usage projectIds={props.workspaces.flatMap((w) => (w.project ? [w.project.project_id] : []))} />
 
