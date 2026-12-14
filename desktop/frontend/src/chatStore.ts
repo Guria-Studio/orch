@@ -1,5 +1,6 @@
 import type { SavedConversation } from "./models";
 import type { Conversation, Item } from "./chat";
+import { canAct, type ServersState } from "./servers";
 import { hostOf } from "./hosts";
 
 // The server and session a conversation on `root` carries. A remote chat's id
@@ -9,6 +10,41 @@ export function remoteIdentity(root: string, id: string): { server?: string; ses
   if (server === "local") return {};
   const prefix = `${server}:`;
   return { server, session: id.startsWith(prefix) ? id.slice(prefix.length) : id };
+}
+
+// What resuming a saved conversation does (D21, FR-46, FR-47, FR-50):
+//  - local: open an agent as before;
+//  - attach: its server is connected and still lists its session, so reattach
+//    from the last sequence (a saved file has none: from 0, into an empty thread);
+//  - open: connected but the session is gone, so open a new one on the same
+//    server and folder;
+//  - offline: the server is not connected, so say so (the coded remote.offline).
+export type ResumePlan =
+  | { action: "local" }
+  | { action: "attach"; id: string; from: number; reset: boolean }
+  | { action: "open"; server: string; root: string }
+  | { action: "offline"; code: "remote.offline"; params: { server: string; state: string; since: string } };
+
+// Where a reattach of c starts. A conversation that has applied events resumes
+// after the last one; one read from disk (items but no sequence) takes the
+// whole backlog again and so starts from an empty thread (chat.ts forReplay),
+// or each message would show twice. One with nothing yet starts from 0.
+export function reattachPlan(c: Pick<Conversation, "seq" | "items">): { from: number; reset: boolean } {
+  if (c.seq !== undefined) return { from: c.seq, reset: false };
+  return { from: 0, reset: c.items.length > 0 };
+}
+
+// `live` is the session ids the server lists now (Servers.Sessions); it is
+// only consulted when the server is connected. Pure.
+export function resumePlan(c: Conversation, s: ServersState, live: readonly string[]): ResumePlan {
+  if (!c.server) return { action: "local" };
+  const can = canAct(c.root, s);
+  if (!can.ok) return { action: "offline", code: can.code, params: can.params };
+  if (c.session && live.includes(c.session)) {
+    const { from, reset } = reattachPlan(c);
+    return { action: "attach", id: c.id, from, reset };
+  }
+  return { action: "open", server: c.server, root: c.root };
 }
 
 // What goes between a conversation in the window and its file on disk

@@ -8,6 +8,7 @@ import { emptyQueue, nextToSend, queueReducer, type QueueAction, type QueueState
 import { draftExtra, type SendExtra } from "./composer";
 import { t } from "./i18n";
 import { hostOf, type HostId } from "./hosts";
+import { canAct, type CanAct, type ServersState } from "./servers";
 import { applyStateUpdate, normalizeState, type Modes, type SessionOption, type SessionState, type Usage } from "./sessionOptions";
 
 // What a conversation shows, built from the agent's ACP events.
@@ -34,6 +35,7 @@ export type Conversation = {
   root: string; // the folder, qualified (remote://<server>/<path>) when it lives on a server
   server?: string; // the server it runs on; absent for a local one
   session?: string; // the server's own session id, what Attach takes again
+  seq?: number; // the last server sequence applied to items; what a reattach resumes from
   agent: string;
   agentId?: string; // the id it was started with (claude-acp…), for its logo
   version: string;
@@ -162,6 +164,38 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
   return c;
 }
 
+// applyEvent folds one "chat" event into c, once. A remote conversation's
+// events carry the server's sequence: one at or below the last applied is a
+// replay of what c already shows (a reattach overlaps what was delivered), and
+// is dropped. A local event has no sequence. (ev.gap, the events the server
+// could not deliver, is not surfaced yet: it needs a message in en/es/pt.)
+export function applyEvent(c: Conversation, ev: ChatEvent, now = Date.now()): Conversation {
+  const seq = ev.seq ?? 0;
+  if (seq <= 0) return apply(c, ev.event, now);
+  if (seq <= (c.seq ?? 0)) return c;
+  return { ...apply(c, ev.event, now), seq };
+}
+
+// c ready for a full replay: an empty thread, no sequence, the turn state the
+// replay will rebuild.
+export function forReplay(c: Conversation): Conversation {
+  const { seq: _seq, ...rest } = c;
+  return { ...rest, items: [], busy: false, dormant: false };
+}
+
+// The permission request c is waiting on, if any: the replay of a request the
+// user never answered shows it again.
+export function pendingPermission(c: Pick<Conversation, "items">): Extract<Item, { kind: "permission" }> | undefined {
+  for (const it of c.items) if (it.kind === "permission" && !it.done) return it;
+  return undefined;
+}
+
+// Whether c can send a message now: a remote conversation only while its
+// server is connected (FR-47), otherwise the coded remote.offline refusal.
+export function canSend(c: Pick<Conversation, "root">, s: ServersState): CanAct {
+  return canAct(c.root, s);
+}
+
 function reduce(state: State, a: Action): State {
   switch (a.type) {
     case "add":
@@ -178,7 +212,7 @@ function reduce(state: State, a: Action): State {
     }
     case "event": {
       const c = state[a.ev.session];
-      return c ? { ...state, [c.id]: apply(c, a.ev.event) } : state;
+      return c ? { ...state, [c.id]: applyEvent(c, a.ev) } : state;
     }
     case "set": {
       const c = state[a.id];
