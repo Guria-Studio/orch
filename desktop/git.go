@@ -32,6 +32,9 @@ import (
 // `commit -a`... before any command is run, whatever the caller asked for.
 type Git struct {
 	projects *Projects
+	// router sends a remote root's calls to its server (arch 002, C9); nil
+	// serves local roots only.
+	router *router
 	// run runs git; tests replace it to count or record calls.
 	run func(ctx context.Context, c gitCall) (gitOut, error)
 	now func() time.Time
@@ -59,7 +62,7 @@ func newGit(p *Projects) *Git {
 	}
 }
 
-func (g *Git) files() *Files { return &Files{projects: g.projects} }
+func (g *Git) files() *Files { return &Files{projects: g.projects, router: g.router} }
 
 const (
 	gitReadTimeout   = 10 * time.Second
@@ -507,6 +510,14 @@ func (g *Git) write(root string, f func() error) error {
 // only a repository's top folder counts, because porcelain paths are relative
 // to the top. Answers within 300 ms of each other share one git run.
 func (g *Git) Status(root string) GitStatus {
+	if h, p, remote, err := g.router.folder(root); err != nil {
+		st := emptyStatus()
+		st.Error = err.Error()
+		st.ErrorCode, _ = codeOf(err)
+		return st
+	} else if remote {
+		return h.Git().Status(callCtx(), p)
+	}
 	st := emptyStatus()
 	r, err := g.files().open(root)
 	if err != nil {
@@ -765,6 +776,11 @@ func clampContext(n int) int {
 // number of unchanged lines around each change (1 to 100). A file with no
 // change comes back with no hunks.
 func (g *Git) Diff(root, rel string, staged bool, context int) (GitDiff, error) {
+	if h, p, remote, err := g.router.folder(root); err != nil {
+		return GitDiff{}, err
+	} else if remote {
+		return h.Git().Diff(callCtx(), p, rel, staged, context)
+	}
 	return g.diff(root, rel, staged, clampContext(context))
 }
 
@@ -902,6 +918,11 @@ func expandRenames(st GitStatus, rels []string) []string {
 
 // Stage is bound: `git add -- paths`; a deleted file's deletion is staged.
 func (g *Git) Stage(root string, paths []string) error {
+	if h, p, remote, err := g.router.folder(root); err != nil {
+		return err
+	} else if remote {
+		return h.Git().Stage(callCtx(), p, paths)
+	}
 	ps, err := g.cleanPaths(root, paths)
 	if err != nil {
 		return err
@@ -914,6 +935,11 @@ func (g *Git) Stage(root string, paths []string) error {
 // Unstage is bound: takes paths out of the index, keeping the working tree.
 // Before the first commit there is no HEAD to restore from, so `rm --cached`.
 func (g *Git) Unstage(root string, paths []string) error {
+	if h, p, remote, err := g.router.folder(root); err != nil {
+		return err
+	} else if remote {
+		return h.Git().Unstage(callCtx(), p, paths)
+	}
 	ps, err := g.cleanPaths(root, paths)
 	if err != nil {
 		return err
@@ -933,6 +959,11 @@ func (g *Git) Unstage(root string, paths []string) error {
 
 // StageAll is bound: `git add -A`.
 func (g *Git) StageAll(root string) error {
+	if h, p, remote, err := g.router.folder(root); err != nil {
+		return err
+	} else if remote {
+		return h.Git().StageAll(callCtx(), p)
+	}
 	if r, err := g.files().open(root); err != nil {
 		return err
 	} else {
@@ -946,6 +977,11 @@ func (g *Git) StageAll(root string) error {
 // UnstageAll is bound: empties the index into HEAD's state (`reset --mixed`:
 // the working tree is not touched).
 func (g *Git) UnstageAll(root string) error {
+	if h, p, remote, err := g.router.folder(root); err != nil {
+		return err
+	} else if remote {
+		return h.Git().UnstageAll(callCtx(), p)
+	}
 	if r, err := g.files().open(root); err != nil {
 		return err
 	} else {
@@ -978,12 +1014,22 @@ func (g *Git) must(o gitOut, err error) error {
 // page; diffHash (from Diff, same context) must still match, or the file
 // changed since it was shown.
 func (g *Git) StageHunk(root, rel string, hunkIndex int, diffHash string, context int) error {
+	if h, p, remote, err := g.router.folder(root); err != nil {
+		return err
+	} else if remote {
+		return h.Git().StageHunk(callCtx(), p, rel, hunkIndex, diffHash, context)
+	}
 	return g.hunk(root, rel, hunkIndex, diffHash, clampContext(context), true)
 }
 
 // UnstageHunk is bound: takes one hunk of the staged diff out of the index
 // (the patch applied in reverse to the index only).
 func (g *Git) UnstageHunk(root, rel string, hunkIndex int, diffHash string, context int) error {
+	if h, p, remote, err := g.router.folder(root); err != nil {
+		return err
+	} else if remote {
+		return h.Git().UnstageHunk(callCtx(), p, rel, hunkIndex, diffHash, context)
+	}
 	return g.hunk(root, rel, hunkIndex, diffHash, clampContext(context), false)
 }
 
@@ -1035,6 +1081,11 @@ func (g *Git) fingerprint(root, rel string) (string, GitDiff, error) {
 // Only unstaged edits and untracked files can be discarded: a staged change
 // is unstaged first, a conflict is resolved outside, a folder is refused.
 func (g *Git) PrepareDiscard(root, rel string) (DiscardFacts, error) {
+	if h, p, remote, err := g.router.folder(root); err != nil {
+		return DiscardFacts{}, err
+	} else if remote {
+		return h.Git().PrepareDiscard(callCtx(), p, rel)
+	}
 	r, rel, err := g.openPath(root, rel)
 	if err != nil {
 		return DiscardFacts{}, err
@@ -1139,6 +1190,11 @@ func (g *Git) consume(token, root, rel string) (pendingDiscard, bool) {
 // (`git restore --worktree`, which never touches what is staged); an
 // untracked one moves to the Trash (never rm, never git clean).
 func (g *Git) Discard(root, rel, token string) error {
+	if h, p, remote, err := g.router.folder(root); err != nil {
+		return err
+	} else if remote {
+		return h.Git().Discard(callCtx(), p, rel, token)
+	}
 	r, rel, err := g.openPath(root, rel)
 	if err != nil {
 		return err
@@ -1198,6 +1254,11 @@ func hookTail(b []byte) string {
 // nothing staged or during unresolved conflicts, and never -a, --amend or
 // --allow-empty.
 func (g *Git) Commit(root, message string) GitCommitResult {
+	if h, p, remote, err := g.router.folder(root); err != nil {
+		return commitFailed(err)
+	} else if remote {
+		return h.Git().Commit(callCtx(), p, message)
+	}
 	msg := strings.TrimSpace(message)
 	switch {
 	case msg == "":

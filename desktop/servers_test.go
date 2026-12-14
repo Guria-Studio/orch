@@ -398,14 +398,18 @@ func TestServersRefusalsAndStubs(t *testing.T) {
 	}
 	_, browseErr := s.Browse(info.ID, "/")
 	_, folderErr := s.AddFolder(info.ID, "/srv")
-	for name, err := range map[string]error{
-		"Browse":       browseErr,
-		"AddFolder":    folderErr,
-		"RemoveFolder": s.RemoveFolder("remote://" + info.ID + "/srv"),
-	} {
-		if code, _ := codeOf(err); code != "remote.protocol" {
-			t.Errorf("%s = %v, want remote.protocol", name, err)
+	// A server not connected answers remote.offline; a folder nothing saved is
+	// nothing to remove.
+	for name, err := range map[string]error{"Browse": browseErr, "AddFolder": folderErr} {
+		if code, _ := codeOf(err); code != "remote.offline" {
+			t.Errorf("%s of a server not connected = %v, want remote.offline", name, err)
 		}
+	}
+	if err := s.RemoveFolder("remote://" + info.ID + "/srv"); err != nil {
+		t.Errorf("RemoveFolder of a folder not saved = %v, want nothing to do", err)
+	}
+	if code, _ := codeOf(s.RemoveFolder("/srv")); code != "remote.bad_target" {
+		t.Errorf("RemoveFolder of a local root: code %q, want remote.bad_target", code)
 	}
 	if tabs := s.Tabs(); tabs == nil || len(tabs) != 0 {
 		t.Errorf("Tabs = %#v, want an empty list", tabs)

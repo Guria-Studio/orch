@@ -38,8 +38,10 @@ export function Add(target: string, name: string): $CancellablePromise<$models.S
 }
 
 /**
- * AddFolder is bound: adds a server folder and returns its qualified root
- * (F6.1.T5).
+ * AddFolder is bound: adds path of server id as a folder this Mac works in
+ * and returns its qualified root (remote://<id><path>). The server validates
+ * it through folders.sync: a path that is missing, not a directory or not
+ * absolute is refused with its coded error and nothing is saved.
  */
 export function AddFolder(id: string, path: string): $CancellablePromise<string> {
     return $Call.ByID(1744441803, id, path);
@@ -53,7 +55,9 @@ export function AnswerUpgrade(id: string, endSessions: boolean): $CancellablePro
 }
 
 /**
- * Browse is bound: a server directory's subdirectories (F6.1.T5).
+ * Browse is bound: the subdirectories of path on server id ("" is the SSH
+ * user's home), for the folder picker. Only directories are listed, and the
+ * list is capped by the server (Truncated).
  */
 export function Browse(id: string, path: string): $CancellablePromise<$models.DirList> {
     return $Call.ByID(3464755766, id, path);
@@ -101,7 +105,9 @@ export function Remove(id: string): $CancellablePromise<void> {
 }
 
 /**
- * RemoveFolder is bound: forgets a server folder by its root (F6.1.T5).
+ * RemoveFolder is bound: forgets a server folder by its root. From then on
+ * the root is refused here; the server hears of it at once when connected, or
+ * at the next connect. A root that is not saved is nothing to do.
  */
 export function RemoveFolder(root: string): $CancellablePromise<void> {
     return $Call.ByID(1419097536, root);

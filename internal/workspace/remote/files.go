@@ -67,6 +67,46 @@ func (f files) Read(ctx context.Context, root, rel string) (workspace.FileConten
 	return out, nil
 }
 
+// Browse is the server's directories of path (fs.browse); "" is the SSH
+// user's home. It reads outside any folder the Mac added, for the picker.
+func (f files) Browse(ctx context.Context, path string) (workspace.DirList, error) {
+	var out workspace.DirList
+	params := struct {
+		Path string `json:"path"`
+	}{path}
+	if err := f.c.fileCall(ctx, wire.MethodFsBrowse, params, &out); err != nil {
+		return workspace.DirList{}, err
+	}
+	return out, nil
+}
+
+// FolderRefusal is one folder folders.sync did not admit, with the code why.
+type FolderRefusal struct {
+	Path string `json:"path"`
+	Code string `json:"code"`
+}
+
+// SyncFolders replaces the folders this Mac (client) has on the server with
+// folders (folders.sync): the server admits the ones it can read and says why
+// it refused the others.
+func (c *Client) SyncFolders(ctx context.Context, client string, folders []string) (admitted []string, refused []FolderRefusal, err error) {
+	if folders == nil {
+		folders = []string{}
+	}
+	var out struct {
+		Admitted []string        `json:"admitted"`
+		Refused  []FolderRefusal `json:"refused"`
+	}
+	params := struct {
+		Client  string   `json:"client"`
+		Folders []string `json:"folders"`
+	}{client, folders}
+	if err := c.fileCall(ctx, wire.MethodFoldersSync, params, &out); err != nil {
+		return nil, nil, err
+	}
+	return out.Admitted, out.Refused, nil
+}
+
 // Write asks the server to save text (files.Write); the daemon answers
 // remote.protocol until F6.2.
 func (f files) Write(ctx context.Context, root, rel, text, expected string) (workspace.WriteResult, error) {

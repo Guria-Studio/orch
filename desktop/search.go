@@ -49,6 +49,11 @@ func init() { application.RegisterEvent[SearchEvent]("search") }
 // relative and slash-separated. Any other folder gets Files.open's coded
 // refusal before anything is read.
 func (s *Search) Paths(root string) (PathList, error) {
+	if h, p, remote, err := s.files.router.folder(root); err != nil {
+		return PathList{}, err
+	} else if remote {
+		return h.Search().Paths(callCtx(), p)
+	}
 	r, err := s.files.open(root)
 	if err != nil {
 		return PathList{}, err
@@ -122,6 +127,15 @@ func validSearchQuery(q string) bool {
 // query and streams "search" events under id, then one with Done. It returns
 // at once; a search already running is cancelled first and emits nothing more.
 func (s *Search) Start(id, root, query string, matchCase bool) error {
+	if h, p, remote, err := s.files.router.folder(root); err != nil {
+		return err
+	} else if remote {
+		return h.Search().Start(callCtx(), id, p, query, matchCase, func(ev SearchEvent) {
+			if s.emit != nil {
+				s.emit("search", ev)
+			}
+		})
+	}
 	if !validSearchID(id) || !validSearchQuery(query) {
 		return codedErr("search.bad_query", "The search text must be 1 to 1000 bytes on a single line.")
 	}

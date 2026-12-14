@@ -26,6 +26,9 @@ import (
 // service): any folder, an orch project or not, and nothing outside them.
 type Files struct {
 	projects *Projects
+	// router sends a remote root's calls to its server (arch 002, C9); nil
+	// serves local roots only.
+	router *router
 }
 
 // maxRead is how much of a file the window is sent.
@@ -52,6 +55,11 @@ func fileVersion(b []byte) string {
 // ponytail: the check and the rename are not one step; a write landing
 // between them is lost. flock does not bind other editors, so no fix here.
 func (f *Files) Write(root, rel, text, expected string) (WriteResult, error) {
+	if h, p, remote, err := f.router.folder(root); err != nil {
+		return WriteResult{}, err
+	} else if remote {
+		return h.Files().Write(context.Background(), p, rel, text, expected)
+	}
 	p, err := cleanRel(rel, false)
 	if err != nil {
 		return WriteResult{}, err
@@ -157,6 +165,11 @@ func writeAtomic(r *os.Root, p, text string, mode os.FileMode) error {
 // List is bound: the entries of rel ("" is the folder itself) in root,
 // folders first; .git is left out.
 func (f *Files) List(root, rel string) ([]Entry, error) {
+	if h, p, remote, err := f.router.folder(root); err != nil {
+		return nil, err
+	} else if remote {
+		return h.Files().List(context.Background(), p, rel)
+	}
 	r, err := f.open(root)
 	if err != nil {
 		return nil, err
@@ -200,6 +213,11 @@ const maxFind = 200
 // case, in walk order, up to 200; .git and node_modules are skipped.
 // ponytail: walks the tree on every call; an index if large repos feel slow.
 func (f *Files) Find(root, query string) ([]Entry, error) {
+	if h, p, remote, err := f.router.folder(root); err != nil {
+		return nil, err
+	} else if remote {
+		return h.Files().Find(context.Background(), p, query)
+	}
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return nil, nil
@@ -231,6 +249,11 @@ func (f *Files) Find(root, query string) ([]Entry, error) {
 // Read is bound: rel in root, its first megabyte; a file with a NUL byte in
 // its first 8 KiB is binary and sent without its text.
 func (f *Files) Read(root, rel string) (FileContent, error) {
+	if h, p, remote, err := f.router.folder(root); err != nil {
+		return FileContent{}, err
+	} else if remote {
+		return h.Files().Read(context.Background(), p, rel)
+	}
 	r, err := f.open(root)
 	if err != nil {
 		return FileContent{}, err
@@ -278,6 +301,11 @@ const maxImage = 20 << 20
 // scripts never run), or for a PDF the window's viewer. Only the types above,
 // up to 20 MB.
 func (f *Files) Image(root, rel string) (string, error) {
+	if h, p, remote, err := f.router.folder(root); err != nil {
+		return "", err
+	} else if remote {
+		return h.Files().Image(context.Background(), p, rel)
+	}
 	mime, ok := imageTypes[strings.ToLower(path.Ext(rel))]
 	if !ok {
 		return "", fmt.Errorf("%s is not an image", rel)
@@ -302,6 +330,16 @@ func (f *Files) Image(root, rel string) (string, error) {
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b), nil
 }
 
+// CancelImport is bound: stops the upload of root's folder that Import or
+// Upload began. It is declared so the page can call it; the upload it
+// cancels arrives with F6.3.T2, so until then it answers remote.protocol.
+func (f *Files) CancelImport(root string) error {
+	if _, _, _, err := f.router.folder(root); err != nil {
+		return err
+	}
+	return codedErr("remote.protocol", "Files.CancelImport is not available in this build of orch", "part", "files.CancelImport")
+}
+
 // Import is bound: copies each of srcPaths (absolute paths of files or
 // folders, as dropped from the Finder) into rel of root. Nothing is
 // overwritten: a name already there gets " (1)", " (2)"... before its
@@ -310,6 +348,11 @@ func (f *Files) Image(root, rel string) (string, error) {
 // folder cannot be copied into itself. One failing item does not stop the
 // others. An error is returned only when root or rel are not usable.
 func (f *Files) Import(root, rel string, srcPaths []string) (ImportResult, error) {
+	if _, _, remote, err := f.router.folder(root); err != nil {
+		return ImportResult{}, err
+	} else if remote {
+		return ImportResult{}, codedErr("remote.protocol", "Files.Import does not serve a remote folder yet", "part", "files.Import")
+	}
 	r, err := f.open(root)
 	if err != nil {
 		return ImportResult{}, err
