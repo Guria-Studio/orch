@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialServers, serversReducer, stateOf, type ServerInfo } from "./servers";
+import { canAct, initialServers, serversReducer, stateOf, type ServerInfo } from "./servers";
 
 const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({
   id: "ab12cd34", name: "box", target: "u@h", state: "connecting", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "", ...over,
@@ -29,5 +29,46 @@ describe("stateOf", () => {
   it("returns none for a local root and for an unknown server", () => {
     expect(stateOf("/Users/me/app", s)).toBeUndefined();
     expect(stateOf("remote://zzzz/srv", s)).toBeUndefined();
+  });
+});
+
+describe("canAct", () => {
+  const at = (state: string) => serversReducer(initialServers, info({ state, lastContact: "2026-12-13T10:00:00Z" }));
+  it("is ok for a local root and for a connected server", () => {
+    expect(canAct("/Users/me/app", initialServers)).toEqual({ ok: true });
+    expect(canAct("remote://ab12cd34/srv/app", at("connected"))).toEqual({ ok: true });
+  });
+  it("refuses a reconnecting or offline server's root with its params", () => {
+    for (const state of ["reconnecting", "offline"]) {
+      expect(canAct("remote://ab12cd34/srv/app", at(state))).toEqual({
+        ok: false,
+        code: "remote.offline",
+        params: { server: "box", state, since: "2026-12-13T10:00:00Z" },
+      });
+    }
+  });
+  it("refuses a server not heard of as offline", () => {
+    expect(canAct("remote://zzzz/srv", initialServers)).toEqual({
+      ok: false, code: "remote.offline", params: { server: "zzzz", state: "offline", since: "" },
+    });
+  });
+});
+
+describe("serversReducer detail", () => {
+  it("an installing event keeps its step, progress and url", () => {
+    const s = serversReducer(initialServers, info({ step: "installing", progress: 0.4, url: "https://x/y" }));
+    expect(s.servers[0]).toMatchObject({ step: "installing", progress: 0.4, url: "https://x/y" });
+  });
+  it("an upgrade ask is kept until an event without it answers it", () => {
+    const ask = { from: "v1", sessions: [] };
+    let s = serversReducer(initialServers, info({ upgrade: ask }));
+    s = serversReducer(s, info({ upgrade: ask, progress: 0.1 }));
+    expect(s.servers[0].upgrade).toEqual(ask);
+    s = serversReducer(s, info());
+    expect(s.servers[0].upgrade).toBeUndefined();
+  });
+  it("keeps notices and the offline reason", () => {
+    const s = serversReducer(initialServers, info({ state: "offline", errorCode: "ssh.dns", params: { host: "h" }, notices: [{ code: "n.x" }] }));
+    expect(s.servers[0]).toMatchObject({ errorCode: "ssh.dns", params: { host: "h" }, notices: [{ code: "n.x" }] });
   });
 });
