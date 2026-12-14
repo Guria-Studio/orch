@@ -19,6 +19,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
@@ -33,6 +34,8 @@ type Client struct {
 	server string
 	hello  *wire.ServerHello // when built by Connect
 	terms  *terminals
+	// fileTimeout bounds a file call (fileDeadline when 0); tests inject theirs.
+	fileTimeout time.Duration
 
 	mu     sync.Mutex
 	failed error // why the client closed the connection itself (fail), if it did
@@ -139,9 +142,9 @@ func (u unfilled) Err() error {
 	return workspace.NewCoded("remote.protocol", "the server does not serve "+u.part+" in this build", "part", u.part)
 }
 
-func (c *Client) Files() workspace.Files   { return unfilled{"files"} }  // F6.1
-func (c *Client) Git() workspace.Git       { return unfilled{"git"} }    // F6.1
-func (c *Client) Search() workspace.Search { return unfilled{"search"} } // F6.1
+func (c *Client) Files() workspace.Files   { return newFiles(c) }  // F6.1: List and Read; F6.2 the rest
+func (c *Client) Git() workspace.Git       { return newGit(c) }    // F6.1 skeleton; F6.4
+func (c *Client) Search() workspace.Search { return newSearch(c) } // F6.1 skeleton; F6.5
 func (c *Client) Orch() workspace.Orch     { return unfilled{"orch"} }   // F7.1
 func (c *Client) Agents() workspace.Agents { return unfilled{"agents"} } // F8.1
 
