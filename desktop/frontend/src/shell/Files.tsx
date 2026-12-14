@@ -14,7 +14,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { absPath, baseOf, buildMenu, dirOf, importSummary, nameProblem, type Caps, type Target } from "./fileMenu";
 import { fmt, useT } from "../i18n";
 import { setPathDrag } from "../composer";
-import { errorText as codedErrorText } from "../coded";
+import { codedText, errorText as codedErrorText } from "../coded";
+import { remoteGuard, type GuardedAction, type ServersState } from "../servers";
 import { isGone, reportGone } from "../worktrees";
 
 // A row dragged onto the chat composer becomes an @-mention there (a custom
@@ -39,8 +40,12 @@ type TreeActions = {
   openMenu: (e: ReactMouseEvent, target: Target) => void;
   commit: (name: string) => Promise<string>; // "" when it worked, else why not
   cancel: () => void;
+  online: boolean; // false while the root's server is not connected: levels keep their last listing and do not read (D23, FR-34)
 };
-const TreeCtx = createContext<TreeActions>({ editing: null, menuPath: null, openMenu: () => {}, commit: async () => "", cancel: () => {} });
+const TreeCtx = createContext<TreeActions>({ editing: null, menuPath: null, openMenu: () => {}, commit: async () => "", cancel: () => {}, online: true });
+
+// The mutating menu actions: each one is refused while the server is offline.
+const MUTATING = new Set(["new-file", "new-dir", "paste", "duplicate", "rename", "trash"]);
 
 // The system clipboard: Wails' own (NSPasteboard through Go), then the
 // webview's when that fails.
@@ -113,14 +118,17 @@ type FilesDropped = { files?: string[]; details?: { attributes?: Record<string, 
 // the pointer (a file's own folder, or the project's root for the background).
 // Wails turns the OS drop into a "files-dropped" event; the dir comes from the
 // data-drop-dir of the nearest drop target.
-function useFileDrop(root: string, onDone: (dir: string) => void) {
+function useFileDrop(root: string, onDone: (dir: string) => void, allowed: () => boolean) {
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const allowedRef = useRef(allowed);
+  allowedRef.current = allowed;
   useEffect(() => {
     let timer = 0;
     const off = Events.On("files-dropped", (ev: { data: FilesDropped }) => {
       const attrs = ev.data?.details?.attributes;
       const files = ev.data?.files ?? [];
       if (!attrs || attrs["data-drop-root"] !== root || !files.length) return; // not on this tree
+      if (!allowedRef.current()) return; // the server is offline: nothing is sent
       const dir = attrs["data-drop-dir"] ?? "";
       const show = (m: { text: string; error: boolean }) => {
         setMessage(m);
@@ -148,14 +156,17 @@ function useFileDrop(root: string, onDone: (dir: string) => void) {
 // The last drop: its folder and a counter, so the levels reload and that folder opens.
 type Dropped = { dir: string; n: number };
 
-export function FileTree({ root, selected, onOpen, onOpenBrowser }: { root: string; selected: string; onOpen: (path: string) => void; onOpenBrowser?: (path: string) => void }) {
+export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { root: string; selected: string; onOpen: (path: string) => void; onOpenBrowser?: (path: string) => void; servers?: ServersState }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Entry[] | null>(null);
   const q = query.trim();
   const [dropped, setDropped] = useState<Dropped>({ dir: "", n: 0 });
   const onDone = useCallback((dir: string) => setDropped((d) => ({ dir, n: d.n + 1 })), []);
-  const message = useFileDrop(root, onDone);
+  // A server that is not connected pauses every action on its root (D23): the tree keeps its last listing and says so.
+  const guard = (action: GuardedAction) => (servers ? remoteGuard(action, root, servers) : ({ ok: true } as const));
+  const offline = guard("save");
+  const message = useFileDrop(root, onDone, () => guard("save").ok);
 
   // The right-click menu and what it starts.
   const [caps, setCaps] = useState<Caps>({ reveal: false, trash: false, apps: [] });
@@ -184,6 +195,8 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser }: { root: stri
   const act = async (id: string) => {
     const tg = menu?.target ?? null;
     setMenu(null);
+    const refused = MUTATING.has(id) ? guard("save") : null;
+    if (refused && !refused.ok) return flash(codedText(refused.code, refused.params, `${refused.params.server} is offline`), true);
     const into = tg ? (tg.dir ? tg.path : dirOf(tg.path)) : ""; // the folder a new item or a paste goes in
     const copied = (r: { path: string; skipped?: string[] | null }) => {
       const n = r.skipped?.length ?? 0;
@@ -262,6 +275,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser }: { root: stri
     },
     commit,
     cancel: () => setEditing(null),
+    online: offline.ok,
   };
   const shown = notice ?? message;
   useEffect(() => {
@@ -293,6 +307,19 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser }: { root: stri
         actions.openMenu(e, null);
       }}
     >
+      {!offline.ok && (
+        <div className="px-3 pt-1.5">
+          <span
+            role="status"
+            data-testid="files-offline"
+            title={t("remote.offline.notice", { server: offline.params.server, since: offline.params.since || "—" })}
+            className="inline-flex items-center gap-1 rounded border border-yellow-500/30 bg-yellow-500/10 px-1.5 py-0.5 text-2xs text-yellow-200"
+          >
+            <AlertTriangle className="size-3" />
+            {t(`remote.servers.state.${offline.params.state}` as never)}
+          </span>
+        </div>
+      )}
       {shown && (
         <div className={`px-3 py-1.5 text-2xs select-text ${shown.error ? "text-red-400" : "text-accent-soft"}`} role="status">
           {shown.text}
@@ -425,11 +452,13 @@ function Highlight({ text, q }: { text: string; q: string }) {
 function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; rel: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState("");
-  const { editing, menuPath, openMenu } = useContext(TreeCtx);
+  const { editing, menuPath, openMenu, online } = useContext(TreeCtx);
   const t = useT();
   useEffect(() => setEntries(null), [root, rel]);
   // Reads again after a drop, without the spinner, so the tree does not blink.
+  // While the server is offline nothing is read: the last listing stays, and a read when it connects again refreshes it.
   useEffect(() => {
+    if (!online) return;
     let cancelled = false;
     Files.List(root, rel).then(
       (e) => !cancelled && (setError(""), setEntries(e ?? [])),
@@ -438,9 +467,10 @@ function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; 
     return () => {
       cancelled = true;
     };
-  }, [root, rel, dropped.n]);
+  }, [root, rel, dropped.n, online]);
   const pad = { paddingLeft: 8 + depth * 12 };
-  if (error) return <div className="truncate py-1 text-2xs text-red-400" style={pad} title={error}>{error}</div>;
+  if (!entries && !online) return null; // never listed before the server went away
+  if (error && online) return <div className="truncate py-1 text-2xs text-red-400" style={pad} title={error}>{error}</div>;
   if (!entries) return <div className="py-1" style={pad}><LoaderCircle className="size-3 animate-spin text-muted-fg" /></div>;
   const adding = editing?.kind === "new" && editing.dir === rel ? editing : null;
   if (!entries.length && depth === 0 && !adding) return <div className="px-3 py-2 text-xs text-muted-fg">{t("files.empty_folder")}</div>;
@@ -511,10 +541,10 @@ function Dir({ entry, root, depth, selected, onOpen, dropped, siblings }: { entr
 
 // A file, read-only: markdown as a reader (or its source), code highlighted
 // with line numbers.
-export function FileView({ root, path, onOpenFile }: { root: string; path: string; onOpenFile: (path: string) => void }) {
+export function FileView({ root, path, onOpenFile, servers }: { root: string; path: string; onOpenFile: (path: string) => void; servers?: ServersState }) {
   if (isImage(path)) return <ImageView root={root} path={path} />;
   if (isPDF(path)) return <PDFView root={root} path={path} />;
-  return <TextView root={root} path={path} onOpenFile={onOpenFile} />;
+  return <TextView root={root} path={path} onOpenFile={onOpenFile} servers={servers} />;
 }
 
 // A PDF in the webview's own viewer (WebKit's: pages, zoom, text selection).
@@ -673,7 +703,7 @@ function EditorPreview({ root, path, text, toolbar, failed, onRetry }: { root: s
 // A text file: in the editor when it was sent whole; markdown opens on its
 // reader with a toggle to the editor; a binary or truncated file is a
 // read-only view, highlighted by shiki.
-function TextView({ root, path, onOpenFile }: { root: string; path: string; onOpenFile: (path: string) => void }) {
+function TextView({ root, path, onOpenFile, servers }: { root: string; path: string; onOpenFile: (path: string) => void; servers?: ServersState }) {
   const [file, setFile] = useState<FileContent | null>(null);
   const [error, setError] = useState("");
   const [source, setSource] = useState(false);
@@ -721,7 +751,7 @@ function TextView({ root, path, onOpenFile }: { root: string; path: string; onOp
     return (
       <ErrorBoundary fallback={(err, reset) => <EditorPreview {...preview} failed={errorText(err, root)} onRetry={reset} />}>
         <Suspense fallback={<EditorPreview {...preview} />}>
-          <FileEditor root={root} path={path} file={file} toolbar={toggle || undefined} onDisk={onDisk} />
+          <FileEditor root={root} path={path} file={file} toolbar={toggle || undefined} onDisk={onDisk} servers={servers} />
         </Suspense>
       </ErrorBoundary>
     );

@@ -118,7 +118,7 @@ export function RightSidebar({
                   <HostBadge root={root} servers={servers} />
                 </div>
               )}
-              <FileTree root={root} selected={openFile} onOpen={onOpenFile} onOpenBrowser={onOpenBrowser} />
+              <FileTree root={root} selected={openFile} onOpen={onOpenFile} onOpenBrowser={onOpenBrowser} servers={servers} />
             </>
           ) : (
             <Empty>{t("shell.panel.no_folder")}</Empty>
