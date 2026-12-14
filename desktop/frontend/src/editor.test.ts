@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { docReducer, dirtyKeys, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, openingText, subscribeDrafts, writeOutcome, type Doc, type LanguageInfo } from "./editor";
+import { initialServers, serversReducer } from "./servers";
+import { bufferReadOnly, saveRequest, docReducer, dirtyKeys, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, openingText, subscribeDrafts, writeOutcome, type Doc, type LanguageInfo } from "./editor";
 
 // A slice of what monaco.languages.getLanguages() returns.
 const langs: LanguageInfo[] = [
@@ -122,5 +123,50 @@ describe("drafts", () => {
     expect(dirtyKeys().size).toBe(0);
     expect(draftOf("file:/r:a.ts")).toBeUndefined();
     off();
+  });
+});
+
+describe("remote buffers offline (D23)", () => {
+  const root = "remote://ab12cd34/srv/app";
+  const key = "file:remote://ab12cd34/srv/app:o.ts";
+  const at = (state: string) =>
+    serversReducer(initialServers, { id: "ab12cd34", name: "box", target: "u@h", state, step: "", progress: 0, lastContact: "t0", os: "", arch: "", home: "" });
+  const file = { binary: false, truncated: false };
+
+  it("stays dirty with its text through offline and back", () => {
+    keepDraft(key, { text: "edited", base: "v1" });
+    for (const state of ["reconnecting", "offline", "connected"]) {
+      expect(bufferReadOnly(file, root, at(state))).toBe(state !== "connected");
+      expect(dirtyKeys().has(key)).toBe(true);
+      expect(draftOf(key)).toEqual({ text: "edited", base: "v1" });
+    }
+    dropDraft(key);
+  });
+  it("is read-only while offline and editable again when connected", () => {
+    expect(bufferReadOnly(file, root, at("offline"))).toBe(true);
+    expect(bufferReadOnly(file, root, at("reconnecting"))).toBe(true);
+    expect(bufferReadOnly(file, root, at("connected"))).toBe(false);
+    expect(bufferReadOnly(file, "/Users/me/app", initialServers)).toBe(false);
+    expect(bufferReadOnly({ binary: true, truncated: false }, root, at("connected"))).toBe(true);
+  });
+  it("refuses a save while offline and keeps the draft", () => {
+    keepDraft(key, { text: "edited", base: "v1" });
+    expect(saveRequest(key, root, at("offline"))).toMatchObject({ ok: false, action: "save", code: "remote.offline" });
+    expect(draftOf(key)?.text).toBe("edited");
+    dropDraft(key);
+  });
+  it("saves after reconnect with the old base, so the conflict check runs", () => {
+    keepDraft(key, { text: "edited", base: "v1" });
+    expect(saveRequest(key, root, at("connected"))).toEqual({ ok: true, text: "edited", base: "v1" });
+    // The file changed on the server meanwhile: Files.Write answers a conflict.
+    let doc: Doc = { version: "v1", save: { kind: "idle" } };
+    doc = docReducer(doc, { type: "save" });
+    doc = docReducer(doc, writeOutcome({ conflict: true, version: "v2" }));
+    expect(doc.save).toEqual({ kind: "conflict", disk: "v2" });
+    expect(draftOf(key)?.text).toBe("edited");
+    dropDraft(key);
+  });
+  it("has no request without a draft", () => {
+    expect(saveRequest("file:none", root, at("connected"))).toBeUndefined();
   });
 });
