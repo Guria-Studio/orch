@@ -34,6 +34,16 @@ import type { Img, QueueAction, QueueState } from "../promptQueue";
 import { commandRows, ComposerMenu, ImageStrip, MentionBackdrop, pathRows, QueuePanel, useMentionSearch } from "./composerUI";
 import { AttachButton, ContextRing, ModelPill, ModeShield } from "./composerControls";
 import { checkoutKind, type CheckoutInfo } from "../sessionOptions";
+import { canSend, pendingPermission } from "../chat";
+import type { ServersState } from "../servers";
+import { parseRoot } from "../hosts";
+
+// The server a remote conversation's composer must not send to right now, or
+// null (local folder, or its server is connected).
+function offlineSend(root: string, servers: ServersState): { server: string } | null {
+  const g = canSend({ root }, servers);
+  return g.ok ? null : { server: g.params.server };
+}
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err);
 
@@ -389,11 +399,15 @@ function Diff({ path, oldText, newText }: { path: string; oldText: string; newTe
 function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "permission" }>; conversation: Conversation }) {
   const t = useT();
   const [error, setError] = useState("");
+  // A request still open on a server's chat is the one the replay brought back.
+  const host = parseRoot(conversation.root).host;
+  const replayedOn = host !== "local" && pendingPermission(conversation) === item ? host : "";
   const style = (kind: string) =>
     kind.startsWith("allow") ? "border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10" : "border-red-500/40 text-red-300 hover:bg-red-500/10";
   return (
     <div className={`rounded-lg border p-3 ${item.done ? "border-line opacity-60" : "border-accent/50 bg-accent/5"}`}>
       <div className="mb-2 text-[13px] font-medium">{item.title}</div>
+      {replayedOn && <div className="mb-2 text-2xs text-muted-fg">{t("remote.chat.permission_replayed", { server: replayedOn })}</div>}
       <div className="flex flex-wrap gap-2">
         {item.options.map((o) => (
           <button
@@ -438,8 +452,8 @@ export function Composer({
   onSend,
   onCancel,
   header,
-  disabled,
-  disabledReason,
+  disabled: disabledProp,
+  disabledReason: reasonProp,
   noAgent,
   initialText,
   root,
@@ -448,6 +462,7 @@ export function Composer({
   imagesReason,
   queue,
   onQueue,
+  servers,
 }: {
   conversation?: Conversation;
   busy: boolean;
@@ -464,8 +479,12 @@ export function Composer({
   imagesReason?: string; // why not, when it does not
   queue?: QueueState;
   onQueue?: (a: QueueAction) => void;
+  servers?: ServersState; // a remote folder's server offline: the box can be read, not sent (FR-47)
 }) {
   const t = useT();
+  const offline = servers ? offlineSend(conversation?.root ?? root ?? "", servers) : null;
+  const disabled = !!disabledProp || !!offline;
+  const disabledReason = offline ? t("remote.chat.composer_offline", { server: offline.server }) : reasonProp;
   const [text, setText] = useState(initialText ?? "");
   useEffect(() => void (initialText && setText(initialText)), [initialText]);
   const [mentions, setMentions] = useState<string[]>([]);
@@ -717,6 +736,11 @@ export function Composer({
     <div className="mx-auto w-full max-w-3xl px-6 pb-5">
       {error && <div className="mb-2 text-xs text-red-400 select-text">{error}</div>}
       {conversation && (busy || !!queue?.items.length) && <RunningPill conversation={conversation} busy={busy} queued={queue?.items.length ?? 0} stopping={stopping} />}
+      {offline && (
+        <div role="status" className="mb-1.5 px-2 text-2xs text-muted-fg">
+          {t("remote.chat.composer_offline", { server: offline.server })}
+        </div>
+      )}
       {queue && onQueue && <QueuePanel queue={queue} onAction={onQueue} />}
       <div className="relative">
       {menuOpen &&
