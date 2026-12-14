@@ -43,6 +43,10 @@ var droppedHeaders = map[string]bool{"Host": true, "Content-Length": true}
 // Orch is the local Orch over opts.Portfolio.
 type Orch struct {
 	portfolio func() (http.Handler, error)
+	// Init's: the admission, the binary and its environment (init.go).
+	init initAdmit
+	bin  string
+	env  []string
 }
 
 // NewOrch is the local Orch; portfolio nil serves no project.
@@ -171,9 +175,6 @@ func (b *bodyRecorder) Write(p []byte) (int, error) {
 	}
 	return b.body.Write(p)
 }
-
-// Init runs `orch init` in an added folder: F7.3.
-func (o *Orch) Init(context.Context, string) (string, error) { return "", ErrNotImplemented() }
 
 // RunStart starts a detached `orch run`: F7.2.
 func (o *Orch) RunStart(context.Context, string) (workspace.RunState, error) {

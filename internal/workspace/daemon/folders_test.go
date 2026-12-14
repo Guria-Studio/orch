@@ -303,7 +303,7 @@ func TestFoldersSyncOfANewProjectFolderShowsItInThePortfolio(t *testing.T) {
 func TestOrchInitAndRunsAnswerProtocolUntilF72(t *testing.T) {
 	f := startDaemon(t)
 	c, _ := dial(t, f.sock)
-	for _, m := range []string{wire.MethodOrchInit, wire.MethodRunStart, wire.MethodRunStop, wire.MethodRunAttach} {
+	for _, m := range []string{wire.MethodRunStart, wire.MethodRunStop, wire.MethodRunAttach} {
 		err := c.Call(ctxT(t), m, map[string]any{"root": f.home}, nil)
 		if code, _ := workspace.CodeOf(err); code != "remote.protocol" {
 			t.Errorf("%s = %v, want remote.protocol", m, err)
