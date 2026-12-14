@@ -16,7 +16,17 @@ const (
 	MethodFoldersSync = "folders.sync" // {client, folders[]} → {admitted[], refused[{path, code}]}
 	MethodFsBrowse    = "fs.browse"    // {path} → workspace.DirList; directories only
 
-	MethodSessionsList = "sessions.list" // → Session[]; frozen v1
+	// F6.1: files.<Method> and git.<Method> are 1:1 with the bound methods
+	// (params by name); only List and Read are served so far, the rest answer
+	// remote.protocol {detail: "not implemented"} until F6.2–F6.5.
+	MethodFilesList   = "files.List"   // {root, rel} → Entry[]
+	MethodFilesRead   = "files.Read"   // {root, rel} → FileContent
+	MethodFilesWrite  = "files.Write"  // {root, rel, text, expected} → WriteResult; stub
+	MethodGitStatus   = "git.Status"   // {root} → GitStatus; stub
+	MethodSearchPaths = "search.paths" // {root} → PathList; stub
+	MethodUploadBegin = "upload.begin" // {root, rel, size} → {channel, upload}; stub
+
+	MethodSessionsList ="sessions.list" // → Session[]; frozen v1
 	MethodSessionsEnd  = "sessions.end"  // {id}
 
 	MethodDaemonShutdown = "daemon.shutdown" // {endSessions: true}; frozen v1

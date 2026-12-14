@@ -190,7 +190,7 @@ type conn struct {
 
 // handlers is the method table a connection serves.
 func (c *conn) handlers() map[string]wire.Handler {
-	return map[string]wire.Handler{
+	table := map[string]wire.Handler{
 		wire.MethodHostInfo:   c.hostInfo,
 		wire.MethodTermOpen:   c.termOpen,
 		wire.MethodTermAttach: c.termAttach,
@@ -206,6 +206,12 @@ func (c *conn) handlers() map[string]wire.Handler {
 
 		wire.MethodDaemonShutdown: c.daemonShutdown,
 	}
+	for _, part := range []map[string]wire.Handler{c.filesHandlers(), c.gitHandlers(), c.searchHandlers(), c.uploadHandlers()} {
+		for m, h := range part {
+			table[m] = h
+		}
+	}
+	return table
 }
 
 func (c *conn) hostInfo(ctx context.Context, _ json.RawMessage) (any, error) {
