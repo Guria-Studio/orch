@@ -81,10 +81,6 @@ func ErrNotImplemented() error {
 // The Files methods of the seam that no phase has filled yet answer
 // remote.protocol "not implemented"; the rest are in files.go, files_ops.go
 // and trash.go.
-func (Files) Branch(context.Context, string) (string, error) { return "", ErrNotImplemented() }
-func (Files) Checkout(context.Context, string) (workspace.Checkout, error) {
-	return workspace.Checkout{}, ErrNotImplemented()
-}
 func (Files) Worktrees(context.Context, string) (workspace.WorktreeList, error) {
 	return workspace.WorktreeList{}, ErrNotImplemented()
 }
