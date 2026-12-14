@@ -74,12 +74,25 @@ func noServerBinary(goos, goarch string) error {
 
 // serverDirs is where the binaries are, given the executable's directory:
 // the macOS bundle's Resources/server (exe is Contents/MacOS/<app>), then
-// <exedir>/server, which is desktop/bin/server under `wails3 dev`.
+// <exedir>/server, which is desktop/bin/server under `wails3 dev` on Linux
+// and Windows (the exe is bin/orch).
+//
+// Under `wails3 dev` on macOS the exe is bin/orch.dev.app/Contents/MacOS/orch,
+// a bundle the darwin run task deletes and rebuilds on every launch, so
+// build:server's bin/server sits beside the bundle, not in it. Only a
+// <name>.dev.app looks there: a release bundle never reads a server/ that
+// happens to be next to it (in /Applications, say).
 func serverDirs(exeDir string) []string {
-	return []string{
+	dirs := []string{
 		filepath.Join(exeDir, "..", "Resources", "server"),
 		filepath.Join(exeDir, "server"),
 	}
+	contents := filepath.Dir(filepath.Clean(exeDir))
+	app := filepath.Dir(contents)
+	if filepath.Base(exeDir) == "MacOS" && filepath.Base(contents) == "Contents" && strings.HasSuffix(filepath.Base(app), ".dev.app") {
+		dirs = append(dirs, filepath.Join(filepath.Dir(app), "server"))
+	}
+	return dirs
 }
 
 // findServerBinaries opens the bundle next to the running executable.
