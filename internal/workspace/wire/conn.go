@@ -64,22 +64,21 @@ type cancelParams struct {
 
 // Conn is one protocol connection over a byte stream (the ssh session's
 // stdio, or net.Pipe in tests), after the HELLOs were exchanged on it. One
-// reader goroutine takes frames in; one writer goroutine sends them out in
-// the order they were handed over (FIFO; F5.2.T2 replaces it with priority
-// queues). Both end when the connection closes.
+// reader goroutine takes frames in; one writer goroutine sends them out of
+// three priority queues (writer.go: control, interactive, bulk; channels
+// round-robin inside one). Both end when the connection closes.
 type Conn struct {
 	rwc  io.ReadWriteCloser
 	r    *bufio.Reader
 	side Side
 
-	out       chan []byte   // encoded frames, to the writer
+	w         *writer       // the priority writer (writer.go)
 	pongs     chan Frame    // PING replies waiting for the writer (MaxPendingPongs)
 	cancels   chan uint64   // ids of our cancelled calls, for $/cancel (MaxCallsInFlight)
 	done      chan struct{} // closed once, by shutdown
 	closeOnce sync.Once
 	closeErr  error         // what closing rwc returned; set once, by shutdown
 	msgSeq    atomic.Uint32 // RPC message numbers: every fragment of one message carries its number
-	bulk      chan struct{} // cap 1: held while one fragmented message goes out (fragment.go)
 	rs        reassembler   // the reader's messages in progress; touched by readFrames only
 	base      context.Context
 	cancel    context.CancelFunc
@@ -118,10 +117,8 @@ func NewConn(rwc io.ReadWriteCloser, side Side) *Conn {
 		rwc:      rwc,
 		r:        bufio.NewReaderSize(rwc, HeaderLen+MaxPayload),
 		side:     side,
-		out:      make(chan []byte),
 		pongs:    make(chan Frame, MaxPendingPongs),
 		cancels:  make(chan uint64, MaxCallsInFlight),
-		bulk:     make(chan struct{}, 1),
 		done:     make(chan struct{}),
 		base:     ctx,
 		cancel:   cancel,
@@ -137,7 +134,8 @@ func NewConn(rwc io.ReadWriteCloser, side Side) *Conn {
 	} else {
 		c.nextChan = 2
 	}
-	go c.writeLoop()
+	c.w = newWriter(rwc, c.done, func() { c.shutdown(errOffline()) })
+	go c.w.run()
 	go c.controlLoop()
 	go c.readLoop()
 	return c
@@ -244,8 +242,9 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 		}
 		// Part of it went out and the rest follows in the background, so the
 		// far side will run it: it stays in flight until answered, like a
-		// call cancelled after it was sent. The $/cancel may reach the far
-		// side before the request's last fragment, and then does nothing.
+		// call cancelled after it was sent. The $/cancel is Control, so it
+		// reaches the far side before the request's last fragment and does
+		// nothing there: the handler runs to its end.
 		select {
 		case c.cancels <- id:
 		default:
@@ -313,15 +312,21 @@ func (c *Conn) sendMessage(m message) error {
 
 // sendMessageCtx is sendMessage that gives up when ctx ends before the
 // writer takes the message's first frame. started says whether any frame
-// was handed over: a message whose ctx ends after its first fragment is
-// finished in the background (finishMessage), because the far side holds
-// that fragment against its reassembly budget until the last one comes.
+// was taken: a message whose ctx ends after its first fragment stays queued
+// and the writer finishes it, because the far side holds that fragment
+// against its reassembly budget until the last one comes.
 //
-// The fragments of one message go out back to back: a sender holds bulk
-// while it hands them over, so a message in one frame may pass between
-// them but another fragmented message may not, and the far side never
-// holds more than one partial message from a conforming peer.
+// A message under InteractiveBelow bytes is Interactive, a larger one Bulk
+// (control says Control: $/cancel). Every fragmented message waits in one
+// lane, so the fragments of one go out back to back with respect to any
+// other fragmented message (a message in one frame may pass between them)
+// and the far side never holds more than one partial message from a
+// conforming peer.
 func (c *Conn) sendMessageCtx(ctx context.Context, m message) (started bool, err error) {
+	return c.sendMessageAs(ctx, m, false)
+}
+
+func (c *Conn) sendMessageAs(ctx context.Context, m message, control bool) (started bool, err error) {
 	b, err := json.Marshal(m)
 	if err != nil {
 		return false, fmt.Errorf("wire: encode message: %w", err)
@@ -330,68 +335,75 @@ func (c *Conn) sendMessageCtx(ctx context.Context, m message) (started bool, err
 	if err != nil {
 		return false, err
 	}
-	if len(frames) == 1 {
-		return false, c.sendCtx(ctx, frames[0])
-	}
-	select {
-	case c.bulk <- struct{}{}:
-	case <-c.done:
-		return false, c.Err()
-	case <-ctx.Done():
-		return false, ctx.Err()
-	}
+	encoded := make([][]byte, len(frames))
 	for i, f := range frames {
-		if err := c.sendCtx(ctx, f); err != nil {
-			if i == 0 {
-				<-c.bulk
-				return false, err
-			}
-			go c.finishMessage(frames[i:]) // holds bulk: one such goroutine at most
-			return true, err
+		if encoded[i], err = AppendFrame(make([]byte, 0, HeaderLen+len(f.Payload)), f); err != nil {
+			return false, err
 		}
 	}
-	<-c.bulk
-	return true, nil
-}
-
-// finishMessage hands over the rest of a message whose sender gave up, then
-// releases bulk. It stops when the connection closes.
-func (c *Conn) finishMessage(frames []Frame) {
-	defer func() { <-c.bulk }()
-	for _, f := range frames {
-		if c.send(f) != nil {
-			return
-		}
+	p, lane := Bulk, laneFor(len(frames))
+	switch {
+	case control:
+		p, lane = Control, laneControl
+	case len(b) < InteractiveBelow:
+		p = Interactive
 	}
+	return c.handOver(ctx, p, lane, encoded)
 }
 
-// send hands f to the writer and returns once the writer has taken it, so
-// frames handed over by one goroutine go out in that order.
-func (c *Conn) send(f Frame) error {
-	return c.sendCtx(context.Background(), f)
-}
-
-// sendCtx is send that gives up when ctx ends before the writer takes f.
-func (c *Conn) sendCtx(ctx context.Context, f Frame) error {
+// sendFrame queues one frame in lane of priority p and returns once the
+// writer has taken it, so frames handed over by one goroutine go out in that
+// order whatever their queues. It gives up when ctx ends first.
+func (c *Conn) sendFrame(ctx context.Context, p Priority, lane uint64, f Frame) error {
 	b, err := AppendFrame(make([]byte, 0, HeaderLen+len(f.Payload)), f)
 	if err != nil {
 		return err
 	}
+	_, err = c.handOver(ctx, p, lane, [][]byte{b})
+	return err
+}
+
+// send hands over one frame that is not a stream's DATA nor part of a
+// message: the control types go in the control queue, anything else in
+// the interactive one.
+func (c *Conn) send(f Frame) error {
+	p := Interactive
+	switch f.Type {
+	case TypePing, TypePong, TypeCredit, TypeGoaway:
+		p = Control
+	}
+	return c.sendFrame(context.Background(), p, laneControl, f)
+}
+
+// handOver queues frames as one item and waits until the writer has taken
+// the last of them. When ctx ends first the item is withdrawn if none of it
+// went out (started false); otherwise it stays queued and the writer sends
+// the rest, and started is true.
+func (c *Conn) handOver(ctx context.Context, p Priority, lane uint64, frames [][]byte) (started bool, err error) {
 	select {
 	case <-c.done:
-		return c.Err()
+		return false, c.Err()
 	default:
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
+	it := c.w.enqueue(p, lane, frames)
 	select {
-	case c.out <- b:
-		return nil
+	case <-it.done:
+		return true, nil
 	case <-c.done:
-		return c.Err()
+		return false, c.Err()
 	case <-ctx.Done():
-		return ctx.Err()
+		if !c.w.withdraw(p, it) {
+			return false, ctx.Err()
+		}
+		select {
+		case <-it.done:
+			return true, nil // taken whole while ctx ended
+		default:
+			return true, ctx.Err()
+		}
 	}
 }
 
@@ -409,25 +421,13 @@ func (c *Conn) controlLoop() {
 		case f := <-c.pongs:
 			err = c.send(f)
 		case id := <-c.cancels:
-			err = c.Notify(MethodCancel, cancelParams{ID: id})
+			p, _ := marshalParams(cancelParams{ID: id}) // a struct of one uint64 always encodes
+			_, err = c.sendMessageAs(context.Background(),
+				message{JSONRPC: "2.0", Method: MethodCancel, Params: p}, true)
 		case <-c.done:
 			return
 		}
 		if err != nil { // only once the connection is gone
-			return
-		}
-	}
-}
-
-func (c *Conn) writeLoop() {
-	for {
-		select {
-		case b := <-c.out:
-			if _, err := c.rwc.Write(b); err != nil {
-				c.shutdown(errOffline())
-				return
-			}
-		case <-c.done:
 			return
 		}
 	}
@@ -702,6 +702,7 @@ type Stream struct {
 	err    error         // set once: ErrStreamClosed, ErrStreamOverflow or the conn's cause
 	signal chan struct{} // cap 1: something was queued or err was set
 	next   uint64        // Write's next offset
+	pri    Priority      // the writer queue its DATA waits in: Interactive unless SetPriority
 }
 
 // Receive budget. Until F5.2's credits let a reader slow its writer down,
@@ -730,11 +731,24 @@ const (
 var ErrStreamOverflow = errors.New("wire: stream receive buffer overflowed")
 
 func newStream(c *Conn, id uint32) *Stream {
-	return &Stream{c: c, id: id, signal: make(chan struct{}, 1)}
+	return &Stream{c: c, id: id, signal: make(chan struct{}, 1), pri: Interactive}
 }
 
 // ID is the stream's channel number.
 func (s *Stream) ID() uint32 { return s.id }
+
+// SetPriority picks the writer queue the stream's DATA waits in: Interactive
+// (the default: a terminal, whose echo a person waits on) or Bulk (agent and
+// run output). Control is for the connection's own frames and is taken as
+// Interactive here.
+func (s *Stream) SetPriority(p Priority) {
+	if p != Bulk {
+		p = Interactive
+	}
+	s.mu.Lock()
+	s.pri = p
+	s.mu.Unlock()
+}
 
 func (c *Conn) own(ch uint32) bool {
 	return (ch%2 == 1) == (c.side == Client)
@@ -899,7 +913,7 @@ func (s *Stream) SendCtx(ctx context.Context, offset uint64, p []byte) error {
 // how many bytes it handed over.
 func (s *Stream) sendFrames(ctx context.Context, offset uint64, p []byte) (int, error) {
 	s.mu.Lock()
-	err := s.err
+	err, pri := s.err, s.pri
 	s.mu.Unlock()
 	if err != nil {
 		return 0, err
@@ -912,7 +926,7 @@ func (s *Stream) sendFrames(ctx context.Context, offset uint64, p []byte) (int, 
 	}()
 	for {
 		n := min(len(p), MaxDataChunk)
-		if err := s.c.sendCtx(ctx, Frame{Type: TypeData, ID: s.id, Payload: DataPayload(offset, p[:n])}); err != nil {
+		if err := s.c.sendFrame(ctx, pri, uint64(s.id), Frame{Type: TypeData, ID: s.id, Payload: DataPayload(offset, p[:n])}); err != nil {
 			return sent, err
 		}
 		offset += uint64(n) // #nosec G115 -- n is at most MaxDataChunk
