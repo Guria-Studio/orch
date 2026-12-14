@@ -1,94 +1,242 @@
-import { useEffect, useReducer, useState } from "react";
-import { Events } from "@wailsio/runtime";
+import { useEffect, useReducer, useRef, useState } from "react";
+import { Browser, Events } from "@wailsio/runtime";
 import { Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { errorText } from "../coded";
-import { t as tr, useT } from "../i18n";
+import { codedText, errorText } from "../coded";
+import { getLocale, t as tr, useT } from "../i18n";
 import { openHome } from "../remoteTerminals";
-import { initialServers, serversReducer, type ServerInfo } from "../servers";
+import { initialServers, serversReducer, type ServerInfo, type ServersState } from "../servers";
+import { ServerDialog } from "./ServerDialog";
 
-// The bare Servers section of the sidebar (F5.8 completes it): the saved
-// servers with their state, an add field, connect / disconnect, and a home
-// terminal on a connected one. The list and its "server" events go through
-// serversReducer.
-export function Servers({ onTerminal }: { onTerminal: (server: ServerInfo, id: string) => void }) {
+// The Servers section of the sidebar (C12): saved servers with their state,
+// step, install progress and last contact; add (ServerDialog), rename, remove
+// after a confirmation, connect / disconnect, the approval page, Retry now and
+// Stop, and a home terminal on a connected one. State comes from the Go side's
+// "server" events through serversReducer; the components only render it.
+
+type Action = { type: "server"; info: ServerInfo } | { type: "removed"; id: string };
+const reduce = (s: ServersState, a: Action): ServersState => (a.type === "server" ? serversReducer(s, a.info) : { servers: s.servers.filter((x) => x.id !== a.id) });
+
+/** What closing a server in this app takes with it, for the remove confirmation. */
+export type OpenCounts = { terminals: number; folders: number };
+
+const nameOf = (s: Pick<ServerInfo, "name" | "target">) => s.name || s.target;
+
+export function Servers({ onTerminal, openCounts }: { onTerminal: (server: ServerInfo, id: string) => void; openCounts?: (server: ServerInfo) => OpenCounts }) {
   const t = useT();
-  const [state, dispatch] = useReducer(serversReducer, initialServers);
-  const [target, setTarget] = useState("");
-  const [name, setName] = useState("");
+  const [state, dispatch] = useReducer(reduce, initialServers);
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<ServerInfo | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
     // Subscribe before listing, so an event between the two is not lost.
-    const off = Events.On("server", (ev: { data: ServerInfo }) => dispatch(ev.data));
-    ServersApi.List().then((list) => (list ?? []).forEach((s) => dispatch(s)), () => {});
+    const off = Events.On("server", (ev: { data: ServerInfo }) => dispatch({ type: "server", info: ev.data }));
+    ServersApi.List().then((list) => (list ?? []).forEach((info) => dispatch({ type: "server", info })), () => {});
     return off;
   }, []);
 
   // Runs a bound call; a refusal shows as its coded text.
   const run = (p: Promise<unknown>) => p.then(() => setError(""), (e) => setError(errorText(e)));
-  const add = () => {
-    if (!target.trim()) return;
-    run(
-      ServersApi.Add(target.trim(), name.trim()).then((s) => {
-        dispatch(s);
-        setTarget("");
-        setName("");
-      }),
-    );
-  };
+  const add = (target: string, name: string) =>
+    ServersApi.Add(target, name).then((info) => {
+      dispatch({ type: "server", info });
+      setError("");
+    });
+  const remove = (s: ServerInfo) => ServersApi.Remove(s.id).then(() => dispatch({ type: "removed", id: s.id }));
   const openTerminal = (s: ServerInfo) => run(openHome(s.id, 80, 24).then((id) => onTerminal(s, id)));
 
   return (
     <section aria-label={t("remote.servers.title")} className="px-2 pb-2">
-      <div className="flex h-8 items-center text-xs font-semibold text-muted-fg/80">{t("remote.servers.title")}</div>
-      <ul>
-        {state.servers.map((s) => (
-          <li key={s.id} className="flex flex-wrap items-center gap-1 py-0.5 text-[13px]">
-            <span className="truncate">{s.name || s.target}</span>
-            <span className="text-xs text-muted-fg">{t(`remote.servers.state.${s.state}` as never)}</span>
-            <span className="ml-auto flex gap-1 text-xs">
-              {s.state === "offline" ? (
-                <button type="button" onClick={() => run(ServersApi.Connect(s.id))}>
-                  {t("remote.servers.connect")}
-                </button>
-              ) : (
-                <button type="button" onClick={() => run(ServersApi.Disconnect(s.id))}>
-                  {t("remote.servers.disconnect")}
-                </button>
-              )}
-              {s.state === "connected" && (
-                <button type="button" onClick={() => openTerminal(s)}>
-                  {t("remote.servers.open_terminal")}
-                </button>
-              )}
-            </span>
-            {s.errorCode && <p className="w-full text-xs text-red-400">{errorText({ message: s.error ?? "", cause: { code: s.errorCode, params: s.params } })}</p>}
-          </li>
-        ))}
-      </ul>
-      <div className="flex flex-col gap-1">
-        <input
-          aria-label={t("remote.servers.target")}
-          placeholder={t("remote.servers.target")}
-          value={target}
-          onChange={(e) => setTarget(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && add()}
-          className="rounded-md bg-white/5 px-2 py-1 text-[13px]"
-        />
-        <input
-          aria-label={t("remote.servers.name")}
-          placeholder={t("remote.servers.name")}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && add()}
-          className="rounded-md bg-white/5 px-2 py-1 text-[13px]"
-        />
-        <button type="button" onClick={add} className="self-start text-xs">
-          {t("remote.servers.add")}
+      <div className="flex h-8 items-center text-xs font-semibold text-muted-fg/80">
+        {t("remote.servers.title")}
+        <button type="button" aria-label={t("remote.servers.add")} title={t("remote.servers.add")} onClick={() => setAdding(true)} className="ml-auto px-1 text-sm leading-none hover:text-fg">
+          +
         </button>
       </div>
-      {error && <p role="alert" className="mt-1 text-xs text-red-400">{error}</p>}
+      {state.servers.length === 0 && <p className="text-xs text-muted-fg">{t("remote.servers.empty")}</p>}
+      <ul>
+        {state.servers.map((s) => (
+          <ServerRow
+            key={s.id}
+            s={s}
+            renaming={renaming === s.id}
+            onRenameStart={() => setRenaming(s.id)}
+            onRenameDone={() => setRenaming(null)}
+            run={run}
+            onRemove={() => setRemoving(s)}
+            onTerminal={() => openTerminal(s)}
+          />
+        ))}
+      </ul>
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-red-400">
+          {error}
+        </p>
+      )}
+      {adding && <ServerDialog onAdd={add} onClose={() => setAdding(false)} />}
+      {removing && <RemoveConfirm server={removing} counts={openCounts?.(removing) ?? { terminals: 0, folders: 0 }} onConfirm={() => remove(removing)} onClose={() => setRemoving(null)} />}
     </section>
+  );
+}
+
+function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, onTerminal }: { s: ServerInfo; renaming: boolean; onRenameStart: () => void; onRenameDone: () => void; run: (p: Promise<unknown>) => Promise<void>; onRemove: () => void; onTerminal: () => void }) {
+  const t = useT();
+  const btn = "rounded px-1 hover:bg-white/8";
+  return (
+    <li className="flex flex-wrap items-center gap-1 py-0.5 text-[13px]">
+      {renaming ? (
+        <RenameField
+          initial={nameOf(s)}
+          onDone={onRenameDone}
+          onSave={(name) => run(ServersApi.Rename(s.id, name))}
+        />
+      ) : (
+        <span className="truncate">{nameOf(s)}</span>
+      )}
+      <span className="text-xs text-muted-fg">{t(`remote.servers.state.${s.state}` as never)}</span>
+      <span className="ml-auto flex flex-wrap gap-1 text-xs">
+        {s.state === "offline" && (
+          <button type="button" className={btn} onClick={() => run(ServersApi.Connect(s.id))}>
+            {t("remote.servers.connect")}
+          </button>
+        )}
+        {(s.state === "connecting" || s.state === "connected") && (
+          <button type="button" className={btn} onClick={() => run(ServersApi.Disconnect(s.id))}>
+            {t("remote.servers.disconnect")}
+          </button>
+        )}
+        {s.state === "reconnecting" && (
+          <>
+            <button type="button" className={btn} onClick={() => run(ServersApi.RetryNow(s.id))}>
+              {t("remote.servers.retry_now")}
+            </button>
+            <button type="button" className={btn} onClick={() => run(ServersApi.StopRetrying(s.id))}>
+              {t("remote.servers.stop")}
+            </button>
+          </>
+        )}
+        {s.state === "connected" && (
+          <button type="button" className={btn} onClick={onTerminal}>
+            {t("remote.servers.open_terminal")}
+          </button>
+        )}
+        <button type="button" className={btn} onClick={onRenameStart}>
+          {t("remote.servers.rename")}
+        </button>
+        <button type="button" className={btn} onClick={onRemove}>
+          {t("remote.servers.remove")}
+        </button>
+      </span>
+      <Progress s={s} />
+      {s.errorCode && <p className="w-full text-xs text-red-400">{codedText(s.errorCode, s.params, s.error ?? "")}</p>}
+    </li>
+  );
+}
+
+// The step a connecting server is at, install progress, the approval prompt,
+// and the last contact of one that is reconnecting.
+function Progress({ s }: { s: ServerInfo }) {
+  const t = useT();
+  const connecting = s.state === "connecting";
+  return (
+    <div className="flex w-full flex-col gap-0.5 text-xs text-muted-fg">
+      {connecting && s.step && <span>{t(`remote.servers.step.${s.step}` as never, { server: nameOf(s) })}</span>}
+      {connecting && s.step === "installing" && <span>{t("remote.servers.install_progress", { percent: Math.round(Math.max(0, Math.min(1, s.progress)) * 100) })}</span>}
+      {connecting && s.step === "approving" && s.url && <ApprovalPrompt server={nameOf(s)} url={s.url} />}
+      {s.state === "reconnecting" && <span>{t("remote.servers.last_contact", { since: contact(s.lastContact) })}</span>}
+    </div>
+  );
+}
+
+function contact(iso: string): string {
+  if (!iso) return tr("remote.servers.never_contacted");
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(getLocale());
+}
+
+// Only an https page is handed to the system browser.
+function ApprovalPrompt({ server, url }: { server: string; url: string }) {
+  const t = useT();
+  const safe = url.startsWith("https://");
+  return (
+    <div className="flex flex-col gap-1 rounded-md bg-amber-300/10 p-1.5">
+      <span className="font-medium text-amber-300">{t("remote.servers.approval.title")}</span>
+      <span>{t("remote.servers.approval.body", { server })}</span>
+      {safe && (
+        <button type="button" className="self-start rounded border border-line-strong px-2 py-0.5 text-fg hover:bg-white/8" onClick={() => void Browser.OpenURL(url)}>
+          {t("remote.servers.approval.open")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function RenameField({ initial, onSave, onDone }: { initial: string; onSave: (name: string) => Promise<void>; onDone: () => void }) {
+  const t = useT();
+  const [value, setValue] = useState(initial);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => ref.current?.select(), []);
+  const save = () => {
+    const v = value.trim();
+    if (v && v !== initial) void onSave(v);
+    onDone();
+  };
+  return (
+    <input
+      ref={ref}
+      aria-label={t("remote.servers.rename")}
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onKeyDown={(e) => (e.key === "Enter" ? save() : e.key === "Escape" && onDone())}
+      onBlur={onDone}
+      className="min-w-0 flex-1 rounded-md bg-white/5 px-1 text-[13px]"
+    />
+  );
+}
+
+// What closing this server takes with it, named before anything is removed.
+function RemoveConfirm({ server, counts, onConfirm, onClose }: { server: ServerInfo; counts: OpenCounts; onConfirm: () => Promise<unknown>; onClose: () => void }) {
+  const t = useT();
+  const [error, setError] = useState("");
+  const [working, setWorking] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current?.focus(), []);
+  const name = nameOf(server);
+  const go = async () => {
+    setWorking(true);
+    try {
+      await onConfirm();
+      onClose();
+    } catch (e) {
+      setError(errorText(e));
+      setWorking(false);
+    }
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && !working && onClose()}>
+      <div role="alertdialog" aria-modal="true" aria-labelledby="server-remove-title" aria-describedby="server-remove-body" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onClose())} className="w-[420px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl">
+        <h2 id="server-remove-title" className="text-sm font-semibold">
+          {t("remote.servers.remove_confirm.title", { name })}
+        </h2>
+        <p id="server-remove-body" className="mt-2 text-xs text-muted-fg">
+          {t("remote.servers.remove_confirm.body", { name, terminals: counts.terminals, folders: counts.folders })}
+        </p>
+        {error && (
+          <p role="alert" className="mt-2 text-xs text-red-300">
+            {error}
+          </p>
+        )}
+        <div className="mt-4 flex justify-end gap-2">
+          <button ref={cancel} type="button" onClick={onClose} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
+            {t("remote.servers.cancel")}
+          </button>
+          <button type="button" disabled={working} onClick={() => void go()} className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-50">
+            {t("remote.servers.remove_confirm.action")}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
