@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
@@ -26,5 +27,9 @@ func hostOptions(home string, roots local.Roots, onExit func(term string, exit w
 		Roots:    roots,
 		Clock:    time.Now,
 		OnExit:   onExit,
+		// D18: the server trash is per filesystem, always a rename, indexed
+		// in ~/.orch/trash/index.jsonl (local/trash.go).
+		TrashDir:       filepath.Join(home, ".orch", "trash"),
+		PerVolumeTrash: true,
 	}
 }
