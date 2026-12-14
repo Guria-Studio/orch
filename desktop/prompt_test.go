@@ -11,11 +11,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
-
-	"github.com/Guria-Studio/orch/internal/chat"
 )
 
 // pngData is a real 1×1 PNG, base64.
@@ -62,76 +59,8 @@ func promptProject(t *testing.T) (root, outside string) {
 	return root, outside
 }
 
-// A prompt's blocks become ACP content: a mention a file:// link inside the
-// conversation's folder, an image checked against what the agent takes.
-func TestPromptContent(t *testing.T) {
-	root, _ := promptProject(t)
-	img := pngData(t)
-	got, err := promptContent(root, chat.Capabilities{Image: true}, []PromptBlock{
-		{Kind: "text", Text: "look at "},
-		{Kind: "resource_link", Path: "docs/año nuevo.md"},
-		{Kind: "resource_link", Path: "src", Name: "ignored"},
-		{Kind: "resource_link", Path: "inner.go"}, // a symlink that stays inside
-		{Kind: "image", MimeType: "image/png", Data: img},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := json.Marshal(got)
-	wantURI := "file://" + filepath.ToSlash(root) + "/docs/a%C3%B1o%20nuevo.md"
-	want := `[{"type":"text","text":"look at "},` +
-		`{"type":"resource_link","uri":"` + wantURI + `","name":"año nuevo.md"},` +
-		`{"type":"resource_link","uri":"file://` + filepath.ToSlash(root) + `/src","name":"src"},` +
-		`{"type":"resource_link","uri":"file://` + filepath.ToSlash(root) + `/inner.go","name":"inner.go"},` +
-		`{"type":"image","mimeType":"image/png","data":"` + img + `"}]`
-	if string(b) != want {
-		t.Errorf("content =\n %s\nwant\n %s", b, want)
-	}
-
-	big := base64.StdEncoding.EncodeToString(append(mustDecode(t, img), make([]byte, maxPromptImage)...))
-	for name, c := range map[string]struct {
-		caps   chat.Capabilities
-		blocks []PromptBlock
-		want   string
-	}{
-		"empty":           {blocks: nil, want: "empty"},
-		"traversal":       {blocks: []PromptBlock{{Kind: "resource_link", Path: "../outside/secret.txt"}}, want: "inside the folder"},
-		"inner traversal": {blocks: []PromptBlock{{Kind: "resource_link", Path: "src/../../outside/secret.txt"}}, want: "inside the folder"},
-		"absolute":        {blocks: []PromptBlock{{Kind: "resource_link", Path: filepath.Join(root, "src/main.go")}}, want: "inside the folder"},
-		"no path":         {blocks: []PromptBlock{{Kind: "resource_link", Path: ""}}, want: "inside the folder"},
-		"symlink escape":  {blocks: []PromptBlock{{Kind: "resource_link", Path: "escape/secret.txt"}}, want: "escape"},
-		"symlink itself":  {blocks: []PromptBlock{{Kind: "resource_link", Path: "escape"}}, want: "escape"},
-		"missing":         {blocks: []PromptBlock{{Kind: "resource_link", Path: "nope.go"}}, want: "nope.go"},
-		"bad mime type":   {blocks: []PromptBlock{{Kind: "resource_link", Path: "src/main.go", MimeType: "not a type;;"}}, want: "media type"},
-		"no image cap":    {blocks: []PromptBlock{{Kind: "image", MimeType: "image/png", Data: img}}, want: "does not accept images"},
-		"svg":             {caps: chat.Capabilities{Image: true}, blocks: []PromptBlock{{Kind: "image", MimeType: "image/svg+xml", Data: img}}, want: "PNG, JPEG, GIF or WebP"},
-		"lying mime":      {caps: chat.Capabilities{Image: true}, blocks: []PromptBlock{{Kind: "image", MimeType: "image/jpeg", Data: img}}, want: "is not image/jpeg"},
-		"invalid base64":  {caps: chat.Capabilities{Image: true}, blocks: []PromptBlock{{Kind: "image", MimeType: "image/png", Data: "%%%not base64"}}, want: "base64"},
-		"oversized image": {caps: chat.Capabilities{Image: true}, blocks: []PromptBlock{{Kind: "image", MimeType: "image/png", Data: big}}, want: "5 MB"},
-		"too many images": {caps: chat.Capabilities{Image: true}, blocks: slices.Repeat([]PromptBlock{{Kind: "image", MimeType: "image/png", Data: img}}, maxPromptImages+1), want: "at most 4 images"},
-		"too many links":  {blocks: slices.Repeat([]PromptBlock{{Kind: "resource_link", Path: "src/main.go"}}, maxPromptLinks+1), want: "at most"},
-		"unknown kind":    {blocks: []PromptBlock{{Kind: "audio"}}, want: "audio"},
-		"only empty text": {blocks: []PromptBlock{{Kind: "text", Text: "  "}}, want: "empty"},
-	} {
-		_, err := promptContent(root, c.caps, c.blocks)
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v, want an error with %q", name, err, c.want)
-		}
-	}
-	// Four images are the most, and they pass.
-	if _, err := promptContent(root, chat.Capabilities{Image: true}, slices.Repeat([]PromptBlock{{Kind: "image", MimeType: "image/png", Data: img}}, maxPromptImages)); err != nil {
-		t.Errorf("four images: %v", err)
-	}
-}
-
-func mustDecode(t *testing.T, s string) []byte {
-	t.Helper()
-	b, err := base64.StdEncoding.DecodeString(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
+// TestPromptContent moved to internal/workspace/local/prompt_test.go with
+// promptContent (F8.2.T2); the conversation test below still goes through it.
 
 // The composer's @ picker: files and folders whose name holds the query (or
 // whose path does, for a query with a slash), folders marked, .git and

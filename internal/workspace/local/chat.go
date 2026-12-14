@@ -15,7 +15,6 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/chat"
-	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
@@ -25,14 +24,19 @@ import (
 // host has an installed orch under ~/.orch/bin/current, orch's MCP tools
 // from there with ORCH_PROJECT_ROOT (FR-51).
 //
-// F8.1 serves Open, Attach (live events: what happens while nobody is
-// attached is not kept until F8.3's log), Send and Close; the other methods
-// answer remote.protocol "not implemented" until F8.2 moves the desktop's
-// body here.
+// F8.1 served Open, Attach (live events: what happens while nobody is
+// attached is not kept until F8.3's log), Send and Close; F8.2 moved the
+// desktop's bodies here: Answer, SetOption, SetMode, Cancel, State, SendBlocks
+// (prompt.go), Commands, Capabilities and IDs (agents.go). List and Ack answer
+// remote.protocol "not implemented" until F8.4 and F8.3.
 
 // chatOpenTimeout bounds an agent's start: launch, initialize, session/new
 // and the model. npx may download the agent the first time.
 var chatOpenTimeout = 2 * time.Minute
+
+// chatOptionTimeout bounds a running agent's answer to an option or mode
+// change: an agent that never answers must not hang the caller.
+var chatOptionTimeout = 30 * time.Second
 
 // Chats is the local Agents.
 type Chats struct {
@@ -40,12 +44,18 @@ type Chats struct {
 	env     []string
 	home    string
 	version string
+	client  string
+	mcp     func(dir string) []acp.MCPServer
+
+	openTimeout, optionTimeout time.Duration
 
 	// ctx lives as long as the Chats: every agent runs under it.
 	ctx  context.Context
 	stop context.CancelFunc
 
 	mu       sync.Mutex
+	closed   bool // Shutdown ran: nothing opens
+	opening  sync.WaitGroup
 	sessions map[string]*chatSession
 }
 
@@ -58,12 +68,30 @@ type ChatOptions struct {
 	Env     []string // the agents' environment; nil inherits
 	Home    string   // where ~/.orch/bin/current is looked for
 	Version string   // clientInfo's version
+	// Client is clientInfo's name; "" is "orch".
+	Client string
+	// MCP, when set, gives the agent its orch tools in place of the installed
+	// orch under Home (the desktop's is the orch on its PATH).
+	MCP func(dir string) []acp.MCPServer
+	// OpenTimeout and OptionTimeout bound an agent's start and its answer to
+	// an option or mode change; 0 is the package's default.
+	OpenTimeout, OptionTimeout time.Duration
 }
 
 // NewChats is the local Agents over o.
 func NewChats(o ChatOptions) *Chats {
 	ctx, stop := context.WithCancel(context.Background())
-	return &Chats{admit: o.Admit, env: o.Env, home: o.Home, version: o.Version, ctx: ctx, stop: stop, sessions: map[string]*chatSession{}}
+	if o.Client == "" {
+		o.Client = "orch"
+	}
+	if o.OpenTimeout <= 0 {
+		o.OpenTimeout = chatOpenTimeout
+	}
+	if o.OptionTimeout <= 0 {
+		o.OptionTimeout = chatOptionTimeout
+	}
+	return &Chats{admit: o.Admit, env: o.Env, home: o.Home, version: o.Version, client: o.Client, mcp: o.MCP,
+		openTimeout: o.OpenTimeout, optionTimeout: o.OptionTimeout, ctx: ctx, stop: stop, sessions: map[string]*chatSession{}}
 }
 
 // chatSession is one conversation and the sinks attached to it.
@@ -162,6 +190,27 @@ func (cs *chatSession) emit(e chat.Event) {
 	}
 }
 
+// attach adds sink to cs; the returned detach stops it. ok is false when cs
+// is closed.
+func (cs *chatSession) attach(sink func(workspace.ChatChunk)) (detach func(), ok bool) {
+	cs.mu.Lock()
+	if cs.closed {
+		cs.mu.Unlock()
+		return nil, false
+	}
+	n := cs.nextID
+	cs.nextID++
+	k := newChatSink(sink)
+	cs.sinks[n] = k
+	cs.mu.Unlock()
+	return func() {
+		cs.mu.Lock()
+		delete(cs.sinks, n)
+		cs.mu.Unlock()
+		k.stop(true)
+	}, true
+}
+
 func newChatID() (string, error) {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -170,23 +219,41 @@ func newChatID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
+// admitDir lets dir in through Admit, files.not_added when there is none.
+func (c *Chats) admitDir(ctx context.Context, dir string) error {
+	if c.admit == nil {
+		return workspace.NewCoded("files.not_added", "this folder is not added", "path", dir)
+	}
+	r, err := c.admit(ctx, dir)
+	if err != nil {
+		return err
+	}
+	return r.Close() // admitted: the agent works in dir itself
+}
+
 // Open starts the agent named by spec, "<id>[/<model>]", in dir, which Admit
 // must let in (files.not_added otherwise, and nothing starts); resume is the
 // ACP session to continue, "" for a new one.
 func (c *Chats) Open(ctx context.Context, dir, spec, resume string) (workspace.Opened, error) {
-	if c.admit == nil {
-		return workspace.Opened{}, workspace.NewCoded("files.not_added", "this folder is not added", "path", dir)
-	}
-	r, err := c.admit(ctx, dir)
-	if err != nil {
+	return c.open(ctx, dir, spec, resume, nil)
+}
+
+// OpenAttached is Open with sink attached before the agent starts, so it
+// gets every event of the conversation, the ones of its start included, in
+// order and from a goroutine of its own. The sink ends with the conversation.
+func (c *Chats) OpenAttached(ctx context.Context, dir, spec, resume string, sink func(workspace.ChatChunk)) (workspace.Opened, error) {
+	return c.open(ctx, dir, spec, resume, sink)
+}
+
+func (c *Chats) open(ctx context.Context, dir, spec, resume string, sink func(workspace.ChatChunk)) (workspace.Opened, error) {
+	if err := c.admitDir(ctx, dir); err != nil {
 		return workspace.Opened{}, err
 	}
-	_ = r.Close() // admitted: the agent works in dir itself
 	agent, model := acp.SplitSpec(spec)
 	if agent == "" {
 		return workspace.Opened{}, errors.New("choose an agent")
 	}
-	configured, err := configuredAgents(dir)
+	configured, err := ConfiguredAgents(dir)
 	if err != nil {
 		return workspace.Opened{}, err
 	}
@@ -202,16 +269,24 @@ func (c *Chats) Open(ctx context.Context, dir, spec, resume string) (workspace.O
 	if err != nil {
 		return workspace.Opened{}, err
 	}
-	if c.ctx.Err() != nil {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
 		return workspace.Opened{}, errors.New("orch is closing")
 	}
+	c.opening.Add(1)
+	defer c.opening.Done()
+	c.mu.Unlock()
 
 	cs := &chatSession{dir: dir, sinks: map[int]*chatSink{}}
+	if sink != nil {
+		cs.attach(sink)
+	}
 	actx, stop := context.WithCancel(c.ctx)
-	timer := time.AfterFunc(chatOpenTimeout, stop)
+	timer := time.AfterFunc(c.openTimeout, stop)
 	s, err := chat.Open(actx, chat.Options{
-		Argv: argv, Dir: dir, Env: c.env, MCP: c.orchServer(dir),
-		Client: "orch", Version: c.version, Resume: resume,
+		Argv: argv, Dir: dir, Env: c.env, MCP: c.mcpServers(dir),
+		Client: c.client, Version: c.version, Resume: resume,
 		Emit: cs.emit,
 	})
 	if err == nil && model != "" {
@@ -220,24 +295,46 @@ func (c *Chats) Open(ctx context.Context, dir, spec, resume string) (workspace.O
 		}
 	}
 	if !timer.Stop() {
+		// The timeout fired, so the agent's context is cancelled even if
+		// the start just succeeded.
 		if err == nil {
 			_ = s.Close()
 			err = context.Canceled
 		}
-		err = fmt.Errorf("%s did not start within %s: %w", agent, chatOpenTimeout, err)
+		err = fmt.Errorf("%s did not start within %s: %w", agent, c.openTimeout, err)
 	}
 	if err != nil {
 		stop()
+		cs.end()
 		return workspace.Opened{}, err
 	}
-	cs.s, cs.stop = s, stop
 	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		_ = s.Close()
+		stop()
+		cs.end()
+		return workspace.Opened{}, errors.New("orch is closing")
+	}
+	cs.s, cs.stop = s, stop
 	c.sessions[key] = cs
 	c.mu.Unlock()
 	name, ver := s.Agent()
 	st := s.State()
 	return workspace.Opened{ID: key, Agent: name, Version: ver, Options: st.Options, Capabilities: s.Capabilities(),
 		Commands: s.Commands(), Modes: st.Modes, Model: st.Model, Resumed: s.Resumed()}, nil
+}
+
+// end marks cs closed and ends its sinks after what is queued.
+func (cs *chatSession) end() {
+	cs.mu.Lock()
+	cs.closed = true
+	sinks := cs.sinks
+	cs.sinks = map[int]*chatSink{}
+	cs.mu.Unlock()
+	for _, k := range sinks {
+		k.finish()
+	}
 }
 
 func (c *Chats) session(id string) (*chatSession, error) {
@@ -262,22 +359,11 @@ func (c *Chats) Attach(_ context.Context, id string, _ int64, sink func(workspac
 	if err != nil {
 		return nil, err
 	}
-	cs.mu.Lock()
-	if cs.closed {
-		cs.mu.Unlock()
+	detach, ok := cs.attach(sink)
+	if !ok {
 		return nil, ErrNoChat
 	}
-	n := cs.nextID
-	cs.nextID++
-	k := newChatSink(sink)
-	cs.sinks[n] = k
-	cs.mu.Unlock()
-	return func() {
-		cs.mu.Lock()
-		delete(cs.sinks, n)
-		cs.mu.Unlock()
-		k.stop(true)
-	}, nil
+	return detach, nil
 }
 
 // Send starts a turn.
@@ -287,6 +373,95 @@ func (c *Chats) Send(_ context.Context, id, text string) error {
 		return err
 	}
 	return cs.s.Send(text)
+}
+
+// Answer answers permission request permission with option.
+func (c *Chats) Answer(_ context.Context, id, permission, option string) error {
+	cs, err := c.session(id)
+	if err != nil {
+		return err
+	}
+	return cs.s.Answer(permission, option)
+}
+
+// SetOption sets a session option (model, thought_level…); an agent that
+// does not answer within the option timeout is an error.
+func (c *Chats) SetOption(ctx context.Context, id, category, value string) error {
+	cs, err := c.session(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := c.optionCtx(ctx)
+	defer cancel()
+	return cs.s.SetOption(ctx, category, value)
+}
+
+// SetMode switches the conversation's mode (its mode option, else
+// session/set_mode) to one the agent offers.
+func (c *Chats) SetMode(ctx context.Context, id, mode string) error {
+	cs, err := c.session(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := c.optionCtx(ctx)
+	defer cancel()
+	return cs.s.SetMode(ctx, mode)
+}
+
+// optionCtx is ctx bounded by the option timeout and by the Chats' own life.
+func (c *Chats) optionCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(ctx, c.optionTimeout)
+	stop := context.AfterFunc(c.ctx, cancel)
+	return ctx, func() { stop(); cancel() }
+}
+
+// Cancel stops the running turn.
+func (c *Chats) Cancel(_ context.Context, id string) error {
+	cs, err := c.session(id)
+	if err != nil {
+		return err
+	}
+	return cs.s.Cancel()
+}
+
+// State is the conversation's options, modes, usage and model as the agent
+// last reported them: what the composer shows after a change it asked for
+// (set_config_option's answer is no event).
+func (c *Chats) State(_ context.Context, id string) (chat.State, error) {
+	cs, err := c.session(id)
+	if err != nil {
+		return chat.State{}, err
+	}
+	return cs.s.State(), nil
+}
+
+// Commands is the agent's latest slash-command list: empty when it sent
+// none. A command runs as a message starting with "/name".
+func (c *Chats) Commands(_ context.Context, id string) ([]acp.AvailableCommand, error) {
+	cs, err := c.session(id)
+	if err != nil {
+		return nil, err
+	}
+	return cs.s.Commands(), nil
+}
+
+// Capabilities is what the agent accepts in a message (images…).
+func (c *Chats) Capabilities(_ context.Context, id string) (chat.Capabilities, error) {
+	cs, err := c.session(id)
+	if err != nil {
+		return chat.Capabilities{}, err
+	}
+	return cs.s.Capabilities(), nil
+}
+
+// SessionID is the ACP session of conversation id, which a later Open can
+// resume (the desktop keeps it with the saved transcript).
+func (c *Chats) SessionID(id string) (string, error) {
+	cs, err := c.session(id)
+	if err != nil {
+		return "", err
+	}
+	return cs.s.ID(), nil
 }
 
 // Close ends conversation id and its agent; its attachments end after the
@@ -301,50 +476,33 @@ func (c *Chats) Close(_ context.Context, id string) error {
 	}
 	err := cs.s.Close() // no event follows Close
 	cs.stop()
-	cs.mu.Lock()
-	cs.closed = true
-	sinks := cs.sinks
-	cs.sinks = map[int]*chatSink{}
-	cs.mu.Unlock()
-	for _, k := range sinks {
-		k.finish()
-	}
+	cs.end()
 	return err
 }
 
-// Shutdown closes every conversation (the process is ending).
+// Shutdown closes every conversation (the process is ending), stops the
+// agents still starting and waits for them.
 func (c *Chats) Shutdown() {
 	c.mu.Lock()
+	c.closed = true
 	ids := make([]string, 0, len(c.sessions))
 	for id := range c.sessions {
 		ids = append(ids, id)
 	}
 	c.mu.Unlock()
+	c.stop()
+	c.opening.Wait()
 	for _, id := range ids {
 		_ = c.Close(context.Background(), id)
 	}
-	c.stop()
 }
 
-// The methods F8.2 fills.
+// List and Ack are the methods F8.4 and F8.3 fill.
 
-func (c *Chats) IDs(context.Context, string) ([]string, error) { return nil, ErrNotImplemented() }
 func (c *Chats) List(context.Context, string) ([]workspace.AgentInfo, error) {
 	return nil, ErrNotImplemented()
 }
 func (c *Chats) Ack(context.Context, string, int64) error { return ErrNotImplemented() }
-func (c *Chats) SendBlocks(context.Context, string, []workspace.PromptBlock) error {
-	return ErrNotImplemented()
-}
-func (c *Chats) Answer(context.Context, string, string, string) error { return ErrNotImplemented() }
-func (c *Chats) SetOption(context.Context, string, string, string) error {
-	return ErrNotImplemented()
-}
-func (c *Chats) SetMode(context.Context, string, string) error { return ErrNotImplemented() }
-func (c *Chats) Cancel(context.Context, string) error          { return ErrNotImplemented() }
-func (c *Chats) State(context.Context, string) (chat.State, error) {
-	return chat.State{}, ErrNotImplemented()
-}
 
 // lookPath finds name on the PATH of the agents' environment (the login
 // one on a server), not this process's: exec resolves a bare name against
@@ -369,44 +527,4 @@ func (c *Chats) lookPath(name string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s: %w", name, exec.ErrNotFound)
-}
-
-// orchServer gives the agent orch's MCP tools from the installed orch,
-// ~/.orch/bin/current/orch, with ORCH_PROJECT_ROOT naming dir (FR-51);
-// without one the conversation runs without them.
-func (c *Chats) orchServer(dir string) []acp.MCPServer {
-	if c.home == "" {
-		return nil
-	}
-	orch := filepath.Join(CurrentDir(c.home), "orch")
-	if fi, err := os.Stat(orch); err != nil || fi.IsDir() {
-		return nil
-	}
-	return []acp.MCPServer{{Name: "orch", Command: orch, Args: []string{"mcp"},
-		Env: []acp.EnvVar{{Name: "ORCH_PROJECT_ROOT", Value: dir}}}}
-}
-
-// configuredAgents is dir's acp.agents. No config.yaml is none; one that
-// does not load is an error, never a quiet fall back to the registry.
-func configuredAgents(dir string) (map[string][]string, error) {
-	paths, err := config.ResolvePaths(dir, "", "")
-	if err != nil {
-		return nil, err
-	}
-	if _, err := os.Stat(paths.ConfigYAML); err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	f, err := os.Open(paths.ConfigYAML) // #nosec G304 -- the admitted project's own config path
-	if err != nil {
-		return nil, fmt.Errorf("reading acp.agents: %w", err)
-	}
-	_ = f.Close()
-	res, err := config.Load(paths.ConfigYAML, paths.Root)
-	if err != nil {
-		return nil, fmt.Errorf("reading acp.agents from %s: %w", paths.ConfigYAML, err)
-	}
-	return res.Config.ACP.Agents, nil
 }

@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"sort"
 	"sync"
 	"time"
 
@@ -15,19 +14,25 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/chat"
-	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // ChatService holds the window's conversations (bound as a service). Each
-// event goes to the window as a "chat" event: {session, event}.
+// event goes to the window as a "chat" event: {session, event}. The agents
+// of this Mac's folders run in local.Chats (F8.2): this service keys them by
+// the id the page holds, saves their transcripts (chat_store.go) and routes
+// a folder or id on a server to its client.
 type ChatService struct {
 	emit func(name string, data any)
-	// ctx lives as long as the service: every agent runs under it, so
-	// shutdown stops the ones still starting too.
+	// ctx lives as long as the service: the calls it makes to an agent that
+	// may never answer end with it.
 	ctx  context.Context
 	stop context.CancelFunc
+
+	// local runs this Mac's conversations; shutdown ends them, those still
+	// starting too.
+	local *local.Chats
 
 	mu       sync.Mutex
 	closed   bool
@@ -59,11 +64,24 @@ type remoteChat struct {
 	name  string // how the agent named itself
 }
 
+// conversation is a local conversation as the service knows it: the key it
+// has here maps to the id local.Chats gave it.
 type conversation struct {
-	*chat.Session
-	stop  context.CancelFunc
-	dir   string // the folder it runs in: @-mentions must stay inside
-	agent string // the agent id it was started with
+	chats   *local.Chats
+	id      string // the id on chats
+	dir     string // the folder it runs in
+	agent   string // the agent id it was started with
+	name    string // how the agent named itself
+	version string
+}
+
+// Agent is how the agent named itself and its version.
+func (s *conversation) Agent() (name, version string) { return s.name, s.version }
+
+// ID is the agent's ACP session, which a later start can resume.
+func (s *conversation) ID() string {
+	id, _ := s.chats.SessionID(s.id)
+	return id
 }
 
 // openTimeout bounds an agent's start: launch, initialize, session/new and
@@ -76,7 +94,12 @@ var optionTimeout = 30 * time.Second
 
 func newChatService() *ChatService {
 	ctx, stop := context.WithCancel(context.Background())
-	return &ChatService{ctx: ctx, stop: stop, sessions: map[string]*conversation{}, dir: conversationsDir()}
+	c := &ChatService{ctx: ctx, stop: stop, sessions: map[string]*conversation{}, dir: conversationsDir()}
+	c.local = local.NewChats(local.ChatOptions{
+		Admit: c.admitRoot, Version: version, Client: "orch-desktop", MCP: orchServer,
+		OpenTimeout: openTimeout, OptionTimeout: optionTimeout,
+	})
+	return c
 }
 
 // ChatEvent is what the window receives.
@@ -106,28 +129,7 @@ func (c *ChatService) Agents(projectDir string) ([]string, error) {
 	if remote {
 		return h.Agents().IDs(callCtx(), path)
 	}
-	if err := c.admit(projectDir); err != nil {
-		return nil, err
-	}
-	configured, err := configuredAgents(projectDir)
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for id := range configured {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	reg, err := acp.EmbeddedRegistry()
-	if err != nil {
-		return ids, nil
-	}
-	for _, a := range reg.Agents {
-		if _, dup := configured[a.ID]; !dup {
-			ids = append(ids, a.ID)
-		}
-	}
-	return ids, nil
+	return c.local.IDs(callCtx(), projectDir)
 }
 
 // Open starts the agent named by spec, "<id>[/<model>]", in projectDir.
@@ -145,23 +147,6 @@ func (c *ChatService) open(projectDir, spec, key, resume string) (Opened, error)
 	if remote {
 		return c.openRemote(h, projectDir, path, spec, resume)
 	}
-	if err := c.admit(projectDir); err != nil {
-		return Opened{}, err
-	}
-	id, model := acp.SplitSpec(spec)
-	if id == "" {
-		return Opened{}, errors.New("choose an agent")
-	}
-	configured, err := configuredAgents(projectDir)
-	if err != nil {
-		return Opened{}, err
-	}
-	reg, _ := acp.EmbeddedRegistry()
-	argv, err := acp.Command(id, configured, reg, acp.LookPath)
-	if err != nil {
-		return Opened{}, err
-	}
-
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -175,49 +160,27 @@ func (c *ChatService) open(projectDir, spec, key, resume string) (Opened, error)
 	defer c.opening.Done()
 	c.mu.Unlock()
 
-	// The agent lives under ctx; a start that takes longer than
-	// openTimeout cancels it, which stops the agent.
-	ctx, stop := context.WithCancel(c.ctx)
-	timer := time.AfterFunc(openTimeout, stop)
-	s, err := chat.Open(ctx, chat.Options{
-		Argv: argv, Dir: projectDir, MCP: orchServer(projectDir),
-		Client: "orch-desktop", Version: version, Resume: resume,
-		Emit: func(e chat.Event) {
-			if c.emit != nil {
-				c.emit("chat", ChatEvent{Session: key, Event: e})
-			}
-		},
+	// The agent runs in local.Chats, which bounds its start by openTimeout;
+	// its events reach the window as they come, from the first one.
+	agent, _ := acp.SplitSpec(spec)
+	o, err := c.local.OpenAttached(c.ctx, projectDir, spec, resume, func(ch workspace.ChatChunk) {
+		if c.emit != nil {
+			c.emit("chat", ChatEvent{Session: key, Event: ch.Event})
+		}
 	})
-	if err == nil && model != "" {
-		if err = s.SetOption(ctx, "model", model); err != nil {
-			_ = s.Close()
-		}
-	}
-	if !timer.Stop() {
-		// The timeout fired, so the agent's context is cancelled even if
-		// the start just succeeded.
-		if err == nil {
-			_ = s.Close()
-			err = context.Canceled
-		}
-		err = fmt.Errorf("%s did not start within %s: %w", id, openTimeout, err)
-	}
 	if err != nil {
-		stop()
 		return Opened{}, err
 	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		_ = s.Close()
-		stop()
+		_ = c.local.Close(c.ctx, o.ID)
 		return Opened{}, errors.New("orch is closing")
 	}
-	c.sessions[key] = &conversation{Session: s, stop: stop, dir: projectDir, agent: id}
+	c.sessions[key] = &conversation{chats: c.local, id: o.ID, dir: projectDir, agent: agent, name: o.Agent, version: o.Version}
 	c.mu.Unlock()
-	name, ver := s.Agent()
-	st := s.State()
-	return Opened{ID: key, Agent: name, Version: ver, Options: st.Options, Capabilities: s.Capabilities(), Commands: s.Commands(), Modes: st.Modes, Model: st.Model, Resumed: s.Resumed()}, nil
+	o.ID = key
+	return o, nil
 }
 
 func (c *ChatService) session(id string) (*conversation, error) {
@@ -242,7 +205,7 @@ func (c *ChatService) Send(id, prompt string) error {
 	if err != nil {
 		return err
 	}
-	return s.Send(prompt)
+	return s.chats.Send(callCtx(), s.id, prompt)
 }
 
 // Answer answers a permission request.
@@ -257,7 +220,7 @@ func (c *ChatService) Answer(id, request, option string) error {
 	if err != nil {
 		return err
 	}
-	return s.Answer(request, option)
+	return s.chats.Answer(callCtx(), s.id, request, option)
 }
 
 // SetOption sets a session option (model, thought_level…).
@@ -272,9 +235,7 @@ func (c *ChatService) SetOption(id, category, value string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(c.ctx, optionTimeout)
-	defer cancel()
-	return s.SetOption(ctx, category, value)
+	return s.chats.SetOption(c.ctx, s.id, category, value)
 }
 
 // SetMode switches the conversation's mode (its mode option, else
@@ -290,9 +251,7 @@ func (c *ChatService) SetMode(id, modeID string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(c.ctx, optionTimeout)
-	defer cancel()
-	return s.SetMode(ctx, modeID)
+	return s.chats.SetMode(c.ctx, s.id, modeID)
 }
 
 // State is the conversation's options, modes, usage and model as the agent
@@ -309,7 +268,7 @@ func (c *ChatService) State(id string) (chat.State, error) {
 	if err != nil {
 		return chat.State{}, err
 	}
-	return s.State(), nil
+	return s.chats.State(callCtx(), s.id)
 }
 
 // Cancel stops the running turn.
@@ -324,7 +283,7 @@ func (c *ChatService) Cancel(id string) error {
 	if err != nil {
 		return err
 	}
-	return s.Cancel()
+	return s.chats.Cancel(callCtx(), s.id)
 }
 
 // Close ends a conversation and its agent, and forgets its saved
@@ -345,9 +304,10 @@ func (c *ChatService) Close(id string) error {
 	if s == nil {
 		return nil
 	}
-	err := s.Close()
-	s.stop()
-	return err
+	if err := s.chats.Close(callCtx(), s.id); err != nil && !errors.Is(err, local.ErrNoChat) {
+		return err
+	}
+	return nil
 }
 
 // ServiceShutdown stops every agent the window started, those still
@@ -355,43 +315,20 @@ func (c *ChatService) Close(id string) error {
 func (c *ChatService) ServiceShutdown() error {
 	c.mu.Lock()
 	c.closed = true
-	all := c.sessions
 	c.sessions = map[string]*conversation{}
 	c.mu.Unlock()
 	c.stop()
+	if c.local != nil {
+		c.local.Shutdown()
+	}
 	c.opening.Wait()
 	c.detachAll()
-	for _, s := range all {
-		_ = s.Close()
-	}
 	return nil
 }
 
-// configuredAgents is projectDir's acp.agents. No config.yaml is none; one
-// that does not load is an error, never a quiet fall back to the registry.
+// configuredAgents is projectDir's acp.agents (local.ConfiguredAgents).
 func configuredAgents(projectDir string) (map[string][]string, error) {
-	paths, err := config.ResolvePaths(projectDir, "", "")
-	if err != nil {
-		return nil, err
-	}
-	if _, err := os.Stat(paths.ConfigYAML); err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	// config.Load reads a file it cannot open as empty, which would mean
-	// the registry's package: an unreadable file is an error first.
-	f, err := os.Open(paths.ConfigYAML) // #nosec G304 -- the project's own config path
-	if err != nil {
-		return nil, fmt.Errorf("reading acp.agents: %w", err)
-	}
-	_ = f.Close()
-	res, err := config.Load(paths.ConfigYAML, paths.Root)
-	if err != nil {
-		return nil, fmt.Errorf("reading acp.agents from %s: %w", paths.ConfigYAML, err)
-	}
-	return res.Config.ACP.Agents, nil
+	return local.ConfiguredAgents(projectDir)
 }
 
 // orchServer gives the agent orch's MCP tools when an orch binary is on
@@ -417,14 +354,20 @@ func (c *ChatService) folder(dir string) (h workspace.Host, path string, remote 
 // task worktree of one. Anything else, or a service with no projects, gets the
 // coded refusal (files.not_added, files.not_a_worktree, files.worktree_gone).
 func (c *ChatService) admit(dir string) error {
-	if c.projects == nil {
-		return local.ErrNotAdded(dir)
-	}
-	r, err := (&Files{projects: c.projects}).open(dir)
+	r, err := c.admitRoot(c.ctx, dir)
 	if err != nil {
 		return err
 	}
 	return r.Close()
+}
+
+// admitRoot is admit with the folder's os.Root, which local.Chats takes as
+// its Admit.
+func (c *ChatService) admitRoot(_ context.Context, dir string) (*os.Root, error) {
+	if c.projects == nil {
+		return nil, local.ErrNotAdded(dir)
+	}
+	return (&Files{projects: c.projects}).open(dir)
 }
 
 // remoteOf is the Agents that own a conversation id and the id on them;
