@@ -4,6 +4,7 @@ import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { FileContent } from "../models";
 import { docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, openingText, writeOutcome } from "../editor";
 import { tabKey } from "../tabs";
+import { hostOf, modelUri } from "../hosts";
 import { clampReveal, onReveal, takeReveal, type Reveal } from "../reveal";
 import { useT } from "../i18n";
 import { errorText as codedErrorText } from "../coded";
@@ -100,7 +101,8 @@ export default function FileEditor({ root, path, file, toolbar, onDisk }: { root
   useEffect(() => {
     if (!host.current) return;
     const draft = draftOf(key);
-    const uri = monaco.Uri.file(`${root}/${path}`); // a real path: the TS worker reads .tsx as TSX
+    // Locally a real path (the TS worker reads .tsx as TSX; Uri.file encodes odd names); on a server orch-remote://<id>/<path>, so two servers never share a model.
+    const uri = hostOf(root) === "local" ? monaco.Uri.file(`${root}/${path}`) : monaco.Uri.parse(modelUri(root, path));
     monaco.editor.getModel(uri)?.dispose();
     const m = monaco.editor.createModel(openingText(key, file.text), languageFor(path, monaco.languages.getLanguages()), uri);
     model.current = m;

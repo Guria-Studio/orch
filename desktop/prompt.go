@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -15,7 +16,11 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/chat"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
+
+// maxMentions is how many matches FindMentions returns.
+const maxMentions = local.MaxMentions
 
 // PromptBlock is one part of a message the window sends: Kind "text" (Text),
 // "resource_link" (Path: a file or folder relative to the conversation's
@@ -167,43 +172,11 @@ func (c *ChatService) Capabilities(id string) (chat.Capabilities, error) {
 	return s.Session.Capabilities(), nil
 }
 
-// maxMentions is how many matches FindMentions returns.
-const maxMentions = 50
-
 // FindMentions is bound: the files and folders below root to @-mention for
-// query, in walk order, up to 50: those whose name contains it, ignoring case,
-// or, for a query with a slash, whose path does. .git and node_modules are
-// skipped, as Find skips them.
+// query, in walk order, up to 50 (local.Files.FindMentions): those whose name
+// contains it, ignoring case, or, for a query with a slash, whose path does.
+// .git and node_modules are skipped, as Find skips them.
 func (f *Files) FindMentions(root, query string) ([]Entry, error) {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return nil, nil
-	}
-	r, err := f.open(root)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = r.Close() }()
-	byPath := strings.Contains(q, "/")
-	var out []Entry
-	err = fs.WalkDir(r.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == "." {
-			return nil
-		}
-		if d.IsDir() && skipFind[d.Name()] {
-			return fs.SkipDir
-		}
-		hay := strings.ToLower(d.Name())
-		if byPath {
-			hay = strings.ToLower(p)
-		}
-		if strings.Contains(hay, q) {
-			out = append(out, Entry{Name: d.Name(), Path: p, Dir: d.IsDir()})
-			if len(out) >= maxMentions {
-				return fs.SkipAll
-			}
-		}
-		return nil
-	})
-	return out, err
+	return f.localFiles("").FindMentions(context.Background(), root, query)
 }
+

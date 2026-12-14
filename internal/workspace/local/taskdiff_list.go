@@ -1,10 +1,12 @@
-package main
+package local
 
 import (
 	"bytes"
+	"context"
 	"slices"
 	"strings"
 
+	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
@@ -24,13 +26,13 @@ const taskDiffShaMaxOut = 4 << 10
 // never handed to git: it resolves refs/tags/<name> before refs/heads/<name>
 // (gitrevisions), so a tag named orch/<id> or origin/main would stand in for
 // the branch, or for one that is missing. The short names stay in what the
-// page sees (TaskSource.Ref, TaskDiffList.BaseRef).
+// page sees (workspace.TaskSource.Ref, workspace.TaskDiffList.BaseRef).
 func localRef(branch string) string  { return "refs/heads/" + branch }
 func originRef(branch string) string { return "refs/remotes/origin/" + branch }
 
 // headRef is the ref src's changes end at: the worktree's HEAD for a live
 // source, else the qualified ref of its branch.
-func headRef(src TaskSource) string {
+func headRef(src workspace.TaskSource) string {
 	switch src.Kind {
 	case "worktree":
 		return "HEAD"
@@ -44,8 +46,8 @@ func headRef(src TaskSource) string {
 // is no commit there (rev-parse --verify --quiet exits 1). Any other exit is
 // git failing, not a missing ref, and is an error. --end-of-options keeps ref
 // a revision whatever it is spelled like.
-func (g *Git) resolveCommit(dir, ref string) (string, error) {
-	out, err := g.git(dir, true, gitReadTimeout, taskDiffShaMaxOut, nil, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
+func (g *GitService) resolveCommit(ctx context.Context, dir, ref string) (string, error) {
+	out, err := g.git(ctx, dir, true, gitReadTimeout, taskDiffShaMaxOut, nil, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
 	if err != nil {
 		return "", err
 	}
@@ -66,18 +68,18 @@ func (g *Git) resolveCommit(dir, ref string) (string, error) {
 // its branch, local (orch/<id>) or else on origin (origin/orch/<id>). A
 // worktree that is gone is why a branch is the source, so WorktreeGone is
 // set. Neither ref is no source.
-func (g *Git) branchSource(projectRoot, taskID string) TaskSource {
-	local := worktree.NewManager(projectRoot, false).BranchName(taskID)
+func (g *GitService) branchSource(ctx context.Context, projectRoot, taskID string) workspace.TaskSource {
+	branch := worktree.NewManager(projectRoot, false).BranchName(taskID)
 	for _, c := range []struct{ kind, ref, full string }{
-		{"branch", local, localRef(local)},
-		{"remote", "origin/" + local, originRef(local)},
+		{"branch", branch, localRef(branch)},
+		{"remote", "origin/" + branch, originRef(branch)},
 	} {
-		sha, err := g.resolveCommit(projectRoot, c.full)
+		sha, err := g.resolveCommit(ctx, projectRoot, c.full)
 		if err != nil {
 			return noSourceErr(err)
 		}
 		if sha != "" {
-			return TaskSource{Kind: c.kind, Ref: c.ref, WorktreeGone: true}
+			return workspace.TaskSource{Kind: c.kind, Ref: c.ref, WorktreeGone: true}
 		}
 	}
 	return noSource("git.task_no_source", "task "+taskID+" has no worktree or branch to compare", "task", taskID)
@@ -109,9 +111,9 @@ func inNodeModules(p string) bool {
 }
 
 // failedList is a list that says why there is none.
-func failedList(src TaskSource, err error) TaskDiffList {
-	l := TaskDiffList{Source: src, Files: []TaskDiffEntry{}, Error: err.Error()}
-	l.ErrorCode, l.Params = codeOf(err)
+func failedList(src workspace.TaskSource, err error) workspace.TaskDiffList {
+	l := workspace.TaskDiffList{Source: src, Files: []workspace.TaskDiffEntry{}, Error: err.Error()}
+	l.ErrorCode, l.Params = workspace.CodeOf(err)
 	return l
 }
 
@@ -119,19 +121,19 @@ func failedList(src TaskSource, err error) TaskDiffList {
 // the task's head. A live worktree is read where it is (committed and
 // uncommitted tracked changes, plus the untracked files that are not
 // ignored); a branch is read from the project root, tip against merge-base.
-func (g *Git) taskDiffList(projectRoot string, src TaskSource, base string) TaskDiffList {
+func (g *GitService) taskDiffList(ctx context.Context, projectRoot string, src workspace.TaskSource, base string) workspace.TaskDiffList {
 	live := src.Kind == "worktree"
 	dir := projectRoot
 	if live {
 		dir = src.Root
 	}
-	list := TaskDiffList{Source: src, Files: []TaskDiffEntry{}}
-	fail := func(err error) TaskDiffList { return failedList(src, err) }
+	list := workspace.TaskDiffList{Source: src, Files: []workspace.TaskDiffEntry{}}
+	fail := func(err error) workspace.TaskDiffList { return failedList(src, err) }
 
 	// The base: what origin has, else the local branch.
 	var baseSha string
 	for _, c := range []struct{ name, full string }{{"origin/" + base, originRef(base)}, {base, localRef(base)}} {
-		sha, err := g.resolveCommit(dir, c.full)
+		sha, err := g.resolveCommit(ctx, dir, c.full)
 		if err != nil {
 			return fail(err)
 		}
@@ -144,7 +146,7 @@ func (g *Git) taskDiffList(projectRoot string, src TaskSource, base string) Task
 		return fail(codedErr("git.no_base", "the base branch "+base+" was not found, on origin or locally", "base", base))
 	}
 
-	headSha, err := g.resolveCommit(dir, headRef(src))
+	headSha, err := g.resolveCommit(ctx, dir, headRef(src))
 	if err != nil {
 		return fail(err)
 	}
@@ -158,7 +160,7 @@ func (g *Git) taskDiffList(projectRoot string, src TaskSource, base string) Task
 
 	// Both shas resolved: from here a failing git is a step that failed, not
 	// a folder that is no repository.
-	mb, err := g.git(dir, true, gitReadTimeout, taskDiffShaMaxOut, nil, "merge-base", baseSha, headSha)
+	mb, err := g.git(ctx, dir, true, gitReadTimeout, taskDiffShaMaxOut, nil, "merge-base", baseSha, headSha)
 	if err != nil {
 		return fail(err)
 	}
@@ -176,7 +178,7 @@ func (g *Git) taskDiffList(projectRoot string, src TaskSource, base string) Task
 		diffArgs = append(diffArgs, headSha)
 	}
 	diffArgs = append(diffArgs, "--")
-	out, err := g.git(dir, true, gitReadTimeout, taskDiffMaxOut, nil, diffArgs...)
+	out, err := g.git(ctx, dir, true, gitReadTimeout, taskDiffMaxOut, nil, diffArgs...)
 	if err != nil {
 		return fail(err)
 	}
@@ -189,7 +191,7 @@ func (g *Git) taskDiffList(projectRoot string, src TaskSource, base string) Task
 	if live {
 		// --exclude keeps node_modules out of the output, so an unignored one
 		// cannot fill the cap; the path check below is for a file so named.
-		un, err := g.git(dir, true, gitReadTimeout, taskDiffMaxOut, nil,
+		un, err := g.git(ctx, dir, true, gitReadTimeout, taskDiffMaxOut, nil,
 			"ls-files", "--others", "--exclude-standard", "--exclude=node_modules/", "-z")
 		if err != nil {
 			return fail(err)
@@ -201,7 +203,7 @@ func (g *Git) taskDiffList(projectRoot string, src TaskSource, base string) Task
 		truncated = truncated || un.Capped
 	}
 
-	slices.SortStableFunc(files, func(a, b TaskDiffEntry) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortStableFunc(files, func(a, b workspace.TaskDiffEntry) int { return strings.Compare(a.Path, b.Path) })
 	if len(files) > maxTaskDiffFiles {
 		files, truncated = files[:maxTaskDiffFiles], true
 	}
@@ -214,7 +216,7 @@ func (g *Git) taskDiffList(projectRoot string, src TaskSource, base string) Task
 // merge-base and exists now, so it is changed, not deleted: a deletion
 // becomes M, and a rename away from it becomes M of the old path plus A of
 // the new one.
-func addUntracked(files []TaskDiffEntry, untracked [][]byte) []TaskDiffEntry {
+func addUntracked(files []workspace.TaskDiffEntry, untracked [][]byte) []workspace.TaskDiffEntry {
 	byPath := make(map[string]int, len(files))
 	byOld := map[string]int{}
 	for i, f := range files {
@@ -230,16 +232,16 @@ func addUntracked(files []TaskDiffEntry, untracked [][]byte) []TaskDiffEntry {
 		}
 		if i, ok := byPath[p]; ok {
 			if files[i].Status == "D" {
-				files[i] = TaskDiffEntry{Status: "M", Path: p}
+				files[i] = workspace.TaskDiffEntry{Status: "M", Path: p}
 			}
 			continue
 		}
 		if i, ok := byOld[p]; ok {
-			files[i] = TaskDiffEntry{Status: "A", Path: files[i].Path}
-			files = append(files, TaskDiffEntry{Status: "M", Path: p})
+			files[i] = workspace.TaskDiffEntry{Status: "A", Path: files[i].Path}
+			files = append(files, workspace.TaskDiffEntry{Status: "M", Path: p})
 			continue
 		}
-		files = append(files, TaskDiffEntry{Status: "A", Path: p})
+		files = append(files, workspace.TaskDiffEntry{Status: "A", Path: p})
 	}
 	return files
 }
@@ -259,8 +261,8 @@ func nulFields(b []byte) [][]byte {
 // of an existing path (a type change) and shows as M; a copy is a new file,
 // A. node_modules is left out on both sides of a rename: one into it is the
 // source deleted, one out of it the destination added.
-func parseNameStatus(b []byte) (files []TaskDiffEntry, truncated bool) {
-	files = []TaskDiffEntry{}
+func parseNameStatus(b []byte) (files []workspace.TaskDiffEntry, truncated bool) {
+	files = []workspace.TaskDiffEntry{}
 	toks := nulFields(b)
 	for i := 0; i < len(toks); {
 		st := string(toks[i])
@@ -275,7 +277,7 @@ func parseNameStatus(b []byte) (files []TaskDiffEntry, truncated bool) {
 		if i+paths > len(toks) {
 			break
 		}
-		e := TaskDiffEntry{Status: st[:1], Path: string(toks[i+paths-1])}
+		e := workspace.TaskDiffEntry{Status: st[:1], Path: string(toks[i+paths-1])}
 		if paths == 2 {
 			e.OldPath = string(toks[i])
 		}
@@ -292,9 +294,9 @@ func parseNameStatus(b []byte) (files []TaskDiffEntry, truncated bool) {
 		case newOut && (e.OldPath == "" || oldOut):
 			continue
 		case newOut:
-			e = TaskDiffEntry{Status: "D", Path: e.OldPath}
+			e = workspace.TaskDiffEntry{Status: "D", Path: e.OldPath}
 		case oldOut:
-			e = TaskDiffEntry{Status: "A", Path: e.Path}
+			e = workspace.TaskDiffEntry{Status: "A", Path: e.Path}
 		}
 		if len(files) > maxTaskDiffFiles {
 			return files, true

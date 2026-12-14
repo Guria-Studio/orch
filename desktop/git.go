@@ -60,6 +60,7 @@ func newGit(p *Projects) *Git {
 	}
 	g.core = local.NewGit(local.GitOptions{
 		Admit: func(ctx context.Context, root string) (*os.Root, error) { return local.Admit(ctx, p.roots, root) },
+		Roots: p.roots,
 		// The closures read the fields at each call, so a test that swaps
 		// g.run, g.now or g.trash after newGit is heard.
 		Run:        func(ctx context.Context, c local.GitCall) (local.GitOut, error) { return g.run(ctx, c) },
