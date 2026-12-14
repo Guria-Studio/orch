@@ -8,7 +8,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -21,9 +20,9 @@ import (
 // --stdio`, the bridge the desktop runs over ssh. Hidden: the IDE runs them,
 // nobody types them.
 //
-// This is F5.1.T6's skeleton. F5.3 adds the rest of C4's rules: a second
-// serve exiting 0 (T1), the /tmp fallback for a socket path past 100 bytes
-// (T1), attach starting serve detached when there is no daemon (T2).
+// A second serve exits 0 and a socket path past 100 bytes falls back to
+// /tmp/orch-<uid>/ (F5.3.T1); attach starting serve detached when there is
+// no daemon is F5.3.T2.
 func newWorkspaceCmd(version string) *cobra.Command {
 	ws := &cobra.Command{
 		Use:    "workspace",
@@ -66,21 +65,13 @@ func newWorkspaceServeCmd(version string) *cobra.Command {
 // serveWorkspace runs a daemon for opts until ctx ends, then drains it:
 // stops accepting, ends its sessions, removes the socket. It logs "serving
 // on <socket>" once the socket accepts, which is what tells a script, or
-// the log a detached daemon writes (F5.3.T2), that it is up.
+// the log a detached daemon writes (F5.3.T2), that it is up. When another
+// daemon of this user already runs it returns nil: serve exits 0.
 func serveWorkspace(ctx context.Context, opts daemon.Options) error {
 	if opts.Logf == nil {
 		opts.Logf = log.Printf
 	}
-	d, err := daemon.New(opts)
-	if err != nil {
-		return err
-	}
-	ln, err := daemon.Listen(opts.Socket)
-	if err != nil {
-		return err
-	}
-	opts.Logf("serving on %s", opts.Socket)
-	return d.ServeListener(ctx, ln)
+	return daemon.Serve(ctx, opts)
 }
 
 func newWorkspaceAttachCmd() *cobra.Command {
@@ -121,12 +112,14 @@ func attachWorkspace(ctx context.Context, socket string, in io.Reader, out io.Wr
 	return nil
 }
 
-// workspaceSocket is this user's home and the daemon's socket in it,
-// $HOME/.orch/run/ws.sock: the one path serve listens on and attach dials.
+// workspaceSocket is this user's home and the daemon's socket for it,
+// $HOME/.orch/run/ws.sock, or /tmp/orch-<uid>/ws.sock when that path is
+// past 100 bytes (daemon.SocketPath): the one path serve listens on and
+// attach dials.
 func workspaceSocket() (home, socket string, err error) {
 	home, err = os.UserHomeDir()
 	if err != nil {
 		return "", "", fmt.Errorf("no home directory for the workspace socket: %w", err)
 	}
-	return home, filepath.Join(home, ".orch", "run", "ws.sock"), nil
+	return home, daemon.SocketPath(home), nil
 }
