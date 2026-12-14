@@ -14,6 +14,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
+	"github.com/Guria-Studio/orch/internal/workspace/stream"
 )
 
 // Terminals are the window's shells (bound as a service): a login shell on a
@@ -36,6 +37,31 @@ type Terminals struct {
 	mu       sync.Mutex
 	open     map[string]struct{} // ids this window started and has not seen end
 	attached map[string]func()   // remote ids with a live attachment, by detach
+
+	// clock times the output batches (nil: the wall clock); tests inject one.
+	clock stream.Clock
+	// streams batches each terminal's output, by id (NFR-10).
+	streams map[string]*termStream
+	// acks tells the remote side of id how far the page was sent, by id.
+	acks map[string]func(upTo int64)
+}
+
+// consumer is what a remote side's terminals add: telling the server how many
+// bytes of a stream the page has been sent (wire Consumed), so it can trim and
+// pace what it holds. The local side has nothing to acknowledge.
+type consumer interface {
+	Consumed(ctx context.Context, id string, upTo int64)
+}
+
+// termStream is one terminal's output batcher. Chunks are contiguous except
+// where a Gap says bytes were skipped; next is the stream offset of the first
+// byte of the next batch, gap what to report with it.
+type termStream struct {
+	b      *stream.Batcher
+	mu     sync.Mutex
+	inited bool
+	next   int64
+	gap    int64
 }
 
 // TerminalEvent is what a shell printed (Data, base64: a read can split a
@@ -127,6 +153,15 @@ func (t *Terminals) Attach(id string, from int64) error {
 	if err != nil {
 		return err
 	}
+	t.closeStream(id) // a new attachment replays from `from`: start its batches afresh
+	if c, ok := terms.(consumer); ok && remote {
+		t.mu.Lock()
+		if t.acks == nil {
+			t.acks = map[string]func(int64){}
+		}
+		t.acks[id] = func(upTo int64) { c.Consumed(context.Background(), plain, upTo) }
+		t.mu.Unlock()
+	}
 	detach, err := terms.Attach(context.Background(), plain, from, func(c workspace.TermChunk) { t.chunkOf(id, remote, c) })
 	if err != nil {
 		return err
@@ -155,6 +190,7 @@ func (t *Terminals) Detach(id string) error {
 	if detach != nil {
 		detach()
 	}
+	t.closeStream(id) // what was already read still reaches the page
 	return nil
 }
 
@@ -251,17 +287,35 @@ func (t *Terminals) shell() string {
 func (t *Terminals) chunk(id string, c workspace.TermChunk) { t.chunkOf(id, false, c) }
 
 // chunkOf is chunk for a local or, with remote, a remote terminal, whose
-// events also say the stream offset and how it ended.
+// events also say the stream offset and how it ended. Output goes through the
+// terminal's batcher (16 ms / 32 KiB, NFR-10), so a burst of small reads is
+// one event; a gap or the exit flushes what is pending first, which keeps the
+// events in stream order and the exit after the last data.
 func (t *Terminals) chunkOf(id string, remote bool, c workspace.TermChunk) {
-	if len(c.Data) > 0 || c.Gap > 0 {
-		e := TerminalEvent{ID: id, Data: base64.StdEncoding.EncodeToString(c.Data), Gap: c.Gap}
-		if remote {
-			e.Offset = c.Offset
-		}
-		t.send(e)
+	ts := t.streamOf(id, remote)
+	if c.Gap > 0 {
+		ts.b.Flush()
+	}
+	ts.mu.Lock()
+	if !ts.inited || c.Gap > 0 {
+		ts.inited = true
+		ts.next = c.Offset
+	}
+	ts.gap += c.Gap
+	onlyGap := len(c.Data) == 0 && ts.gap > 0
+	ts.mu.Unlock()
+	if len(c.Data) > 0 {
+		_, _ = ts.b.Write(c.Data)
+	} else if onlyGap {
+		ts.b.Flush() // a gap alone is still reported
+		ts.emitGap(t, id, remote)
 	}
 	if c.Exit != nil {
+		t.closeStream(id)
 		t.forget(id)
+		t.mu.Lock()
+		delete(t.acks, id)
+		t.mu.Unlock()
 		e := TerminalEvent{ID: id, Exit: true}
 		if remote {
 			code := c.Exit.Code
@@ -271,6 +325,74 @@ func (t *Terminals) chunkOf(id string, remote bool, c workspace.TermChunk) {
 			t.mu.Unlock()
 		}
 		t.send(e)
+	}
+}
+
+// emitGap sends a gap that no data followed.
+func (ts *termStream) emitGap(t *Terminals, id string, remote bool) {
+	ts.mu.Lock()
+	gap, off := ts.gap, ts.next
+	ts.gap = 0
+	ts.mu.Unlock()
+	if gap == 0 {
+		return
+	}
+	e := TerminalEvent{ID: id, Gap: gap}
+	if remote {
+		e.Offset = off
+	}
+	t.send(e)
+}
+
+// streamOf is terminal id's batcher, made on first use.
+func (t *Terminals) streamOf(id string, remote bool) *termStream {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if ts := t.streams[id]; ts != nil {
+		return ts
+	}
+	if t.streams == nil {
+		t.streams = map[string]*termStream{}
+	}
+	ts := &termStream{}
+	ts.b = stream.NewBatcher(stream.TerminalBatch, t.clock, func(data []byte) {
+		ts.mu.Lock()
+		off, gap := ts.next, ts.gap
+		ts.next += int64(len(data))
+		ts.gap = 0
+		ts.mu.Unlock()
+		e := TerminalEvent{ID: id, Data: base64.StdEncoding.EncodeToString(data), Gap: gap}
+		if remote {
+			e.Offset = off
+		}
+		t.send(e)
+		if remote {
+			t.acknowledge(id, off+int64(len(data)))
+		}
+	})
+	t.streams[id] = ts
+	return ts
+}
+
+// closeStream flushes and drops terminal id's batcher.
+func (t *Terminals) closeStream(id string) {
+	t.mu.Lock()
+	ts := t.streams[id]
+	delete(t.streams, id)
+	t.mu.Unlock()
+	if ts != nil {
+		_ = ts.b.Close()
+	}
+}
+
+// acknowledge tells a remote side the page has been sent the stream of id up
+// to upTo, after the event that carried those bytes was emitted.
+func (t *Terminals) acknowledge(id string, upTo int64) {
+	t.mu.Lock()
+	ack := t.acks[id]
+	t.mu.Unlock()
+	if ack != nil {
+		ack(upTo)
 	}
 }
 
