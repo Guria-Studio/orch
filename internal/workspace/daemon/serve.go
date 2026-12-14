@@ -423,6 +423,8 @@ func (d *Daemon) ServeConn(ctx context.Context, nc net.Conn) error {
 		_ = nc.Close() // the handshake failed; what closing says adds nothing
 		return err
 	}
+	// A client of this build: the versions it does not need can go (gc.go).
+	d.maybeCollectVersions(ch.Build)
 
 	// The reader starts in NewConn; the gate holds it until the method table
 	// is in place, so the client's first request never finds it empty.
