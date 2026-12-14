@@ -127,14 +127,6 @@ func TestSearchPathsListsTheServersFiles(t *testing.T) {
 	}
 }
 
-func TestUploadStubAnswersProtocol(t *testing.T) {
-	c, _, _ := pipeClient(t)
-	dir := syncedFolder(t, c)
-	if _, err := c.Files().Upload(ctxT(t), dir, "a.bin", 1); !isCode(err, "remote.protocol") {
-		t.Errorf("Files.Upload = %v, want remote.protocol", err)
-	}
-}
-
 func TestFilesReadPastTheDeadlineTimesOutAndCancelsTheHandler(t *testing.T) {
 	started := make(chan struct{})
 	cancelled := make(chan error, 1)
