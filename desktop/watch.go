@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/workspace/local"
+	"github.com/Guria-Studio/orch/internal/workspace/remote"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
@@ -23,16 +24,33 @@ type portfolioRow struct {
 	InProgress int    `json:"in_progress"`
 	Blocked    int    `json:"blocked"`
 	Done       int    `json:"done"`
+
+	// ServerID and Server say which server's portfolio the row came from
+	// (its id and display name); both are empty for this machine's. Rows
+	// are keyed by server, so one project id on two servers is two rows.
+	ServerID string `json:"-"`
+	Server   string `json:"-"`
 }
 
 // readPortfolio asks the in-process portfolio for its rows.
 func readPortfolio(h http.Handler) ([]portfolioRow, error) {
-	req := httptest.NewRequest(http.MethodGet, "/api/portfolio", nil)
+	return readPortfolioAt(h, "/api/portfolio")
+}
+
+// readPortfolioAt reads the portfolio at path of h: "/api/portfolio" of the
+// in-process one, "/r/<sid>/api/portfolio" of a server's through the bridge.
+// An answer the bridge served from what it keeps while the server is not
+// connected (X-Orch-Offline) is not a reading.
+func readPortfolioAt(h http.Handler, path string) ([]portfolioRow, error) {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.Host = "localhost"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		return nil, fmt.Errorf("/api/portfolio: %d", rec.Code)
+		return nil, fmt.Errorf("%s: %d", path, rec.Code)
+	}
+	if since := rec.Header().Get(offlineHeader); since != "" {
+		return nil, fmt.Errorf("%s: offline since %s", path, since)
 	}
 	var body struct {
 		Projects []portfolioRow `json:"projects"`
@@ -53,13 +71,14 @@ func changes(prev, cur []portfolioRow) []Notice {
 	if prev == nil {
 		return nil
 	}
+	key := func(r portfolioRow) string { return r.ServerID + "\x00" + r.ID }
 	before := map[string]portfolioRow{}
 	for _, r := range prev {
-		before[r.ID] = r
+		before[key(r)] = r
 	}
 	var out []Notice
 	for _, r := range cur {
-		b, seen := before[r.ID]
+		b, seen := before[key(r)]
 		if !seen {
 			continue
 		}
@@ -67,11 +86,15 @@ func changes(prev, cur []portfolioRow) []Notice {
 		if name == "" {
 			name = r.ID
 		}
+		on := ""
+		if r.Server != "" {
+			on = " (on " + r.Server + ")"
+		}
 		if r.Blocked > b.Blocked {
-			out = append(out, Notice{Title: name + " needs you", Body: fmt.Sprintf("%d blocked task(s)", r.Blocked)})
+			out = append(out, Notice{Title: name + " needs you", Body: fmt.Sprintf("%d blocked task(s)", r.Blocked) + on})
 		}
 		if b.InProgress > 0 && r.InProgress == 0 && r.Done > b.Done {
-			out = append(out, Notice{Title: name, Body: fmt.Sprintf("Run finished: %d task(s) done", r.Done)})
+			out = append(out, Notice{Title: name, Body: fmt.Sprintf("Run finished: %d task(s) done", r.Done) + on})
 		}
 	}
 	return out
@@ -89,30 +112,87 @@ func trayLabel(rows []portfolioRow) string {
 	return fmt.Sprintf("%d", n)
 }
 
-// watch polls the portfolio every 15 s, for the tray label and the
-// notifications.
-func watch(h http.Handler, notifier *notifications.NotificationService, setLabel func(string), quiet func() bool) {
-	asked := false
-	var prev []portfolioRow
-	for range time.Tick(15 * time.Second) {
-		rows, err := readPortfolio(h)
+// watchInterval is how often watch reads the portfolios.
+const watchInterval = 15 * time.Second
+
+// watcher reads this machine's portfolio and each connected server's
+// (/r/<sid>/api/portfolio through the bridge, a 304 when nothing changed)
+// and feeds the same changes and trayLabel. A server that is not connected
+// raises nothing and keeps its last reading, so what changed meanwhile is
+// raised when it is back.
+type watcher struct {
+	local   http.Handler
+	bridge  http.Handler
+	servers func() []ServerInfo
+	notice  func(Notice)
+	label   func(string)
+	// last is the previous reading of each source: "" for this machine,
+	// else a server id.
+	last map[string][]portfolioRow
+}
+
+// poll takes one reading of every source.
+func (w *watcher) poll() {
+	if w.last == nil {
+		w.last = map[string][]portfolioRow{}
+	}
+	var all []portfolioRow
+	got := false
+	read := func(src string, rows []portfolioRow, err error) {
 		if err != nil {
-			continue // no projects yet, or one being reopened
+			return // no projects yet, one being reopened, or offline
 		}
-		setLabel(trayLabel(rows))
-		for _, n := range changes(prev, rows) {
-			if quiet() {
-				break // turned off on the Settings page
-			}
-			if !asked {
-				asked = true
-				_, _ = notifier.RequestNotificationAuthorization()
-			}
-			_ = notifier.SendNotification(notifications.NotificationOptions{
-				ID: fmt.Sprintf("orch-%d", time.Now().UnixNano()), Title: n.Title, Body: n.Body,
-			})
+		got = true
+		all = append(all, rows...)
+		for _, n := range changes(w.last[src], rows) {
+			w.notice(n)
 		}
-		prev = rows
+		w.last[src] = rows
+	}
+	rows, err := readPortfolio(w.local)
+	read("", rows, err)
+	if w.bridge != nil && w.servers != nil {
+		for _, srv := range w.servers() {
+			if srv.State != remote.StateConnected {
+				continue
+			}
+			rows, err := readPortfolioAt(w.bridge, "/r/"+srv.ID+"/api/portfolio")
+			name := srv.Name
+			if name == "" {
+				name = srv.Target
+			}
+			for i := range rows {
+				rows[i].ServerID, rows[i].Server = srv.ID, name
+			}
+			read(srv.ID, rows, err)
+		}
+	}
+	if got {
+		w.label(trayLabel(all))
+	}
+}
+
+// watch reads the portfolios on every tick (watchInterval in production),
+// for the tray label and the notifications.
+func watch(local, bridge http.Handler, servers func() []ServerInfo, tick <-chan time.Time, notifier *notifications.NotificationService, setLabel func(string), quiet func() bool) {
+	asked := false
+	seq := 0
+	w := &watcher{local: local, bridge: bridge, servers: servers, label: setLabel}
+	w.notice = func(n Notice) {
+		if quiet() {
+			return // turned off on the Settings page
+		}
+		if !asked {
+			asked = true
+			_, _ = notifier.RequestNotificationAuthorization()
+		}
+		seq++
+		_ = notifier.SendNotification(notifications.NotificationOptions{
+			ID: fmt.Sprintf("orch-%d", seq), Title: n.Title, Body: n.Body,
+		})
+	}
+	for range tick {
+		w.poll()
 	}
 }
 
