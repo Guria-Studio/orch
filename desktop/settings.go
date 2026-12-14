@@ -348,6 +348,48 @@ func (p *Projects) removeRemoteTab(server, session string) error {
 	return p.saveRemote(r)
 }
 
+// remoteFolderPaths is the folders this Mac added on server, in the order
+// they were added.
+func (p *Projects) remoteFolderPaths(server string) []string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	var out []string
+	for _, f := range p.settings.RemoteFolders {
+		if f.Server == server {
+			out = append(out, f.Path)
+		}
+	}
+	return out
+}
+
+// addRemoteFolder saves path (absolute and clean, already admitted by the
+// server) as a folder of server; a server no longer saved or a folder saved
+// already writes nothing.
+func (p *Projects) addRemoteFolder(server, path string) error {
+	p.change.Lock()
+	defer p.change.Unlock()
+	r := p.remote()
+	f := RemoteFolder{Server: server, Path: path}
+	if !slices.ContainsFunc(r.Servers, func(s SavedServer) bool { return s.ID == server }) || slices.Contains(r.RemoteFolders, f) {
+		return nil
+	}
+	r.RemoteFolders = append(r.RemoteFolders, f)
+	return p.saveRemote(r)
+}
+
+// removeRemoteFolder forgets path of server and reports whether it was saved.
+func (p *Projects) removeRemoteFolder(server, path string) (bool, error) {
+	p.change.Lock()
+	defer p.change.Unlock()
+	r := p.remote()
+	n := len(r.RemoteFolders)
+	r.RemoteFolders = slices.DeleteFunc(r.RemoteFolders, func(f RemoteFolder) bool { return f.Server == server && f.Path == path })
+	if len(r.RemoteFolders) == n {
+		return false, nil
+	}
+	return true, p.saveRemote(r)
+}
+
 // clientID is this Mac's client id, made and saved the first time.
 func (p *Projects) clientID() (string, error) {
 	p.mu.RLock()

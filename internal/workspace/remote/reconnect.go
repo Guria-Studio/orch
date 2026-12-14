@@ -494,6 +494,12 @@ func (l *Link) Info(ctx context.Context) (workspace.HostInfo, error) {
 	return cl.Info(ctx)
 }
 
+// Client is the connection of the moment, or remote.offline while there is
+// none: what the desktop's router calls for files, git and search, which the
+// Link does not forward itself (a call in flight when the connection goes
+// fails; the next one finds the new connection).
+func (l *Link) Client() (*Client, error) { return l.client() }
+
 func (l *Link) Files() workspace.Files   { return unfilled{"files"} }  // F6.1
 func (l *Link) Git() workspace.Git       { return unfilled{"git"} }    // F6.1
 func (l *Link) Search() workspace.Search { return unfilled{"search"} } // F6.1

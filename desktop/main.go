@@ -43,10 +43,15 @@ func main() {
 	browser := newBrowser(projects)
 	shares := newTunnels(browser)
 	notifier := notifications.New()
-	search := newSearch(&Files{projects: projects}, newGit(projects))
 	// The system ssh and the server binaries next to the app (servers.go).
 	servers := newServers(projects, nil, productionServers())
 	terminals.servers = servers
+	// A remote root's files, git and search calls go to its server (router.go).
+	rt := newRouter(terminals.host, servers)
+	files := &Files{projects: projects, router: rt}
+	git := newGit(projects)
+	git.router = rt
+	search := newSearch(files, git)
 
 	page, err := fs.Sub(dist, "frontend/dist/app")
 	if err != nil {
@@ -58,13 +63,13 @@ func main() {
 		Services: []application.Service{
 			application.NewService(chat),
 			application.NewService(projects),
-			application.NewService(&Files{projects: projects}),
+			application.NewService(files),
 			application.NewService(terminals),
 			application.NewService(browser),
 			application.NewService(shares),
 			application.NewService(newVault(projects)),
 			application.NewService(newSkills()),
-			application.NewService(newGit(projects)),
+			application.NewService(git),
 			application.NewService(search),
 			application.NewService(servers),
 			application.NewService(notifier),

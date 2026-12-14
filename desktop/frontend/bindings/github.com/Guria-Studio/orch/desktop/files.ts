@@ -26,6 +26,15 @@ export function Branch(root: string): $CancellablePromise<string> {
 }
 
 /**
+ * CancelImport is bound: stops the upload of root's folder that Import or
+ * Upload began. It is declared so the page can call it; the upload it
+ * cancels arrives with F6.3.T2, so until then it answers remote.protocol.
+ */
+export function CancelImport(root: string): $CancellablePromise<void> {
+    return $Call.ByID(1532862238, root);
+}
+
+/**
  * Capabilities is bound: what the context menu can offer here.
  */
 export function Capabilities(): $CancellablePromise<$models.Caps> {

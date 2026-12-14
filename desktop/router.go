@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // router picks the host of a bound call (arch 002, C9 *Router*, D2): a
@@ -79,6 +81,44 @@ func (r *router) server(id, target string) (workspace.Host, error) {
 	}
 	return c, nil
 }
+
+// remotePrefix starts every remote root (workspace.QualifyRoot).
+const remotePrefix = "remote://"
+
+// folder is where a bound call on root goes (arch 002, C9): remote false for
+// a local root, which the caller serves as it always has (the local host's
+// admission is its own check, NFR-15); for a remote root, the server's client
+// and the path on it. A remote root that is no folder of that server in this
+// Mac's remoteFolders, nor a task worktree beside one, is refused here with
+// files.not_added, before anything is sent; the server checks again. A router
+// of no servers has no remote roots: they are remote.bad_target.
+func (r *router) folder(root string) (h workspace.Host, path string, remote bool, err error) {
+	if !strings.HasPrefix(root, remotePrefix) {
+		return nil, root, false, nil
+	}
+	server, path, _, err := workspace.ParseRoot(root)
+	if err != nil {
+		return nil, "", true, err
+	}
+	if r == nil || r.servers == nil {
+		return nil, "", true, badTarget(root)
+	}
+	if !r.servers.folderAllowed(server, path) {
+		return nil, "", true, local.ErrNotAdded(root)
+	}
+	cl, known, err := r.servers.remoteClient(server)
+	if !known {
+		return nil, "", true, badTarget(root)
+	}
+	if err != nil {
+		return nil, "", true, err
+	}
+	return cl, path, true, nil
+}
+
+// callCtx is the context of a call the bound methods send to a server; the
+// client puts its own deadline on it (remote.fileDeadline).
+func callCtx() context.Context { return context.Background() }
 
 // qualifyID is the id the page holds for session id on server: the inverse
 // of parseID.

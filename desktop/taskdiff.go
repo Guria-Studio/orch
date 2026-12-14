@@ -93,6 +93,11 @@ func taskSourceError(s TaskSource) error {
 // TaskSource is bound: where projectRoot's task taskID has its changes, the
 // live worktree first. A reason there is none is in the value, not a Go error.
 func (g *Git) TaskSource(projectRoot, taskID string) TaskSource {
+	if h, p, remote, err := g.router.folder(projectRoot); err != nil {
+		return noSourceErr(err)
+	} else if remote {
+		return h.Git().TaskSource(callCtx(), p, taskID)
+	}
 	src, _ := g.resolveTask(projectRoot, taskID)
 	return src
 }
@@ -100,6 +105,12 @@ func (g *Git) TaskSource(projectRoot, taskID string) TaskSource {
 // TaskDiff is bound: the files taskID changed against the merge-base with the
 // project's base branch.
 func (g *Git) TaskDiff(projectRoot, taskID string) TaskDiffList {
+	if h, p, remote, err := g.router.folder(projectRoot); err != nil {
+		src := noSourceErr(err)
+		return TaskDiffList{Source: src, Files: []TaskDiffEntry{}, Error: src.Error, ErrorCode: src.ErrorCode, Params: src.Params}
+	} else if remote {
+		return h.Git().TaskDiff(callCtx(), p, taskID)
+	}
 	src, base := g.resolveTask(projectRoot, taskID)
 	if src.Error != "" {
 		return TaskDiffList{Source: src, Files: []TaskDiffEntry{}, Error: src.Error, ErrorCode: src.ErrorCode, Params: src.Params}
@@ -111,6 +122,11 @@ func (g *Git) TaskDiff(projectRoot, taskID string) TaskDiffList {
 // resolves the source itself, never trusting a root from the page, and takes
 // mergeBase and head (empty for a live source) only as full hex shas.
 func (g *Git) TaskDiffFile(projectRoot, taskID string, e TaskDiffEntry, mergeBase, head string) (TaskDiffSides, error) {
+	if h, p, remote, err := g.router.folder(projectRoot); err != nil {
+		return TaskDiffSides{}, err
+	} else if remote {
+		return h.Git().TaskDiffFile(callCtx(), p, taskID, e, mergeBase, head)
+	}
 	src, _ := g.resolveTask(projectRoot, taskID)
 	if src.Error != "" {
 		return TaskDiffSides{}, taskSourceError(src)

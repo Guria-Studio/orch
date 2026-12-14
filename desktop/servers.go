@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/remote"
 	"github.com/Guria-Studio/orch/internal/workspace/sshx"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
@@ -315,6 +317,9 @@ func (s *Servers) readHost(c *conn, lk *remote.Link) {
 		s.platforms[c.id] = remote.Platform{OS: info.OS, Arch: info.Arch}
 	}
 	s.mu.Unlock()
+	if cl, err := lk.Client(); err == nil {
+		_, _, _ = s.syncFolders(ctx, c.id, cl) // after every connect (FR-31); a failure is retried by the next
+	}
 }
 
 // List is bound: the saved servers and their states, by display name.
@@ -458,11 +463,6 @@ func offlineErr(name, state string, since time.Time, cause error) error {
 		text += ": " + cause.Error()
 	}
 	return codedErr("remote.offline", text, "server", name, "state", state, "since", since.UTC().Format(time.RFC3339))
-}
-
-// notYet is what a method answers until its phase fills it.
-func notYet(method string) error {
-	return codedErr("remote.protocol", "Servers."+method+" is not available in this build of orch", "part", "servers."+method)
 }
 
 // maxDetail caps the detail of ssh.failed: the last line of what failed.
@@ -901,15 +901,131 @@ func (s *Servers) EndSession(id, session string) error {
 	return err
 }
 
-// Browse is bound: a server directory's subdirectories (F6.1.T5).
-func (s *Servers) Browse(id, path string) (DirList, error) { return DirList{}, notYet("Browse") }
+// remoteClient is server id's current connection, for the calls the Link does
+// not forward: known is false when no server id is saved; err is
+// remote.offline when it is not connected.
+func (s *Servers) remoteClient(id string) (cl *remote.Client, known bool, err error) {
+	lk, _, _, known, err := s.live(id)
+	if lk == nil {
+		return nil, known, err
+	}
+	cl, err = lk.Client()
+	return cl, true, err
+}
 
-// AddFolder is bound: adds a server folder and returns its qualified root
-// (F6.1.T5).
-func (s *Servers) AddFolder(id, path string) (string, error) { return "", notYet("AddFolder") }
+// folderAllowed is whether path on server is a folder this Mac added there,
+// or a task worktree beside one (<folder>.worktrees/<id> or
+// <folder>/.worktrees/<id>, where the server verifies it is one).
+func (s *Servers) folderAllowed(server, path string) bool {
+	for _, f := range s.projects.remoteFolderPaths(server) {
+		if path == f {
+			return true
+		}
+		if dir := pathpkg.Dir(path); dir == f+".worktrees" || dir == f+"/.worktrees" {
+			return true
+		}
+	}
+	return false
+}
 
-// RemoveFolder is bound: forgets a server folder by its root (F6.1.T5).
-func (s *Servers) RemoveFolder(root string) error { return notYet("RemoveFolder") }
+// syncFolders sends the server this Mac's folders on it (folders.sync), with
+// this Mac's client id. It runs after every connect, the first and each
+// reconnect, so a server that lost its registry admits them again; a failure
+// leaves the folders saved here, and the next connect sends them again.
+func (s *Servers) syncFolders(ctx context.Context, id string, cl *remote.Client) (admitted []string, refused []remote.FolderRefusal, err error) {
+	client, err := s.projects.clientID()
+	if err != nil {
+		return nil, nil, err
+	}
+	return cl.SyncFolders(ctx, client, s.projects.remoteFolderPaths(id))
+}
+
+// Browse is bound: the subdirectories of path on server id ("" is the SSH
+// user's home), for the folder picker. Only directories are listed, and the
+// list is capped by the server (Truncated).
+func (s *Servers) Browse(id, path string) (DirList, error) {
+	cl, known, err := s.remoteClient(id)
+	if !known {
+		return DirList{}, badTarget(id)
+	}
+	if err != nil {
+		return DirList{}, err
+	}
+	return cl.Files().Browse(s.ctx, path)
+}
+
+// AddFolder is bound: adds path of server id as a folder this Mac works in
+// and returns its qualified root (remote://<id><path>). The server validates
+// it through folders.sync: a path that is missing, not a directory or not
+// absolute is refused with its coded error and nothing is saved.
+func (s *Servers) AddFolder(id, path string) (string, error) {
+	root := workspace.QualifyRoot(id, path)
+	if _, _, _, err := workspace.ParseRoot(root); err != nil || !isServerID(id) {
+		return "", badTarget(root)
+	}
+	cl, known, err := s.remoteClient(id)
+	if !known {
+		return "", badTarget(root)
+	}
+	if err != nil {
+		return "", err
+	}
+	client, err := s.projects.clientID()
+	if err != nil {
+		return "", err
+	}
+	old := s.projects.remoteFolderPaths(id)
+	list := old
+	if !slices.Contains(old, path) {
+		list = append(slices.Clone(old), path)
+	}
+	admitted, refused, err := cl.SyncFolders(s.ctx, client, list)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range refused {
+		if r.Path == path {
+			return "", folderRefused(r)
+		}
+	}
+	if !slices.Contains(admitted, path) {
+		return "", folderRefused(remote.FolderRefusal{Path: path, Code: "files.not_added"})
+	}
+	if err := s.projects.addRemoteFolder(id, path); err != nil {
+		_, _, _ = cl.SyncFolders(s.ctx, client, old) // best effort: back to what is saved
+		return "", err
+	}
+	return root, nil
+}
+
+// folderRefused is the coded error of one folder folders.sync refused.
+func folderRefused(r remote.FolderRefusal) error {
+	if r.Code == "remote.not_a_folder" {
+		return codedErr(r.Code, "the folder "+r.Path+" does not exist on the server or cannot be read", "path", r.Path)
+	}
+	return local.ErrNotAdded(r.Path)
+}
+
+// RemoveFolder is bound: forgets a server folder by its root. From then on
+// the root is refused here; the server hears of it at once when connected, or
+// at the next connect. A root that is not saved is nothing to do.
+func (s *Servers) RemoveFolder(root string) error {
+	id, path, isRemote, err := workspace.ParseRoot(root)
+	if err != nil {
+		return err
+	}
+	if !isRemote {
+		return badTarget(root)
+	}
+	removed, err := s.projects.removeRemoteFolder(id, path)
+	if err != nil || !removed {
+		return err
+	}
+	if cl, known, cerr := s.remoteClient(id); known && cerr == nil {
+		_, _, _ = s.syncFolders(s.ctx, id, cl) // best effort: the next connect sends it again
+	}
+	return nil
+}
 
 // Tabs is bound: the remote tabs to reopen on launch (D21), read by the
 // page once. The Go side keeps them: a remote terminal is recorded when it
