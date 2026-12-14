@@ -25,11 +25,13 @@ import (
 // flock on the lock it held.
 const runsHelperEnv = "ORCH_RUNS_TEST_HELPER"
 
-func TestMain(m *testing.M) {
+// RunsTestHelper plays the run when this test binary was started as one, and
+// exits; otherwise it returns. The test binary has one TestMain, in
+// init_test.go (package local_test), and it calls this first.
+func RunsTestHelper() {
 	if os.Getenv(runsHelperEnv) == "1" && len(os.Args) == 4 && os.Args[1] == "run" && os.Args[2] == "--project-root" {
 		os.Exit(runsHelper(os.Args[3]))
 	}
-	os.Exit(m.Run())
 }
 
 func runsHelper(root string) int {

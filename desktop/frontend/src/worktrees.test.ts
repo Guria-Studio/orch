@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Workspace } from "./api";
-import { isGone, isTaskWorktreeRoot, onGone, openedWith, reportGone, taskWorktree, worktreeLabel, type Opened } from "./worktrees";
+import { isGone, isTaskWorktreeRoot, onGone, openedWith, reportGone, taskIdOfWorktree, taskWorktree, worktreeHostLabel, worktreeLabel, worktreeOpenRoot, type Opened } from "./worktrees";
 
 const wt = (taskId: string, root: string, legacy = false) => ({ taskId, root, branch: "", legacy });
 const ws = (root: string, name: string): Workspace => ({ root, name, project: null });
@@ -77,5 +77,36 @@ describe("taskWorktree", () => {
   it("returns undefined for a task with none, or no list", () => {
     expect(taskWorktree("T9", list)).toBeUndefined();
     expect(taskWorktree("T1", null)).toBeUndefined();
+  });
+});
+
+describe("remote worktrees (qualified roots)", () => {
+  const P = "remote://ab12cd34/srv/app";
+  it("recognises <P>.worktrees/T1 as task T1 of P", () => {
+    expect(taskIdOfWorktree("remote://ab12cd34/srv/app.worktrees/T1", P)).toBe("T1");
+    expect(taskIdOfWorktree("remote://ab12cd34/srv/app/.worktrees/T1", P)).toBe("T1");
+    expect(isTaskWorktreeRoot("remote://ab12cd34/srv/app.worktrees/T1")).toBe(true);
+  });
+  it("refuses the same path on another server", () => {
+    expect(taskIdOfWorktree("remote://ffff0000/srv/app.worktrees/T1", P)).toBeUndefined();
+    expect(taskIdOfWorktree("/srv/app.worktrees/T1", P)).toBeUndefined();
+    expect(taskIdOfWorktree("remote://ab12cd34/srv/app.worktrees/T1", "/srv/app")).toBeUndefined();
+  });
+  it("keeps the local cases", () => {
+    expect(taskIdOfWorktree("/a/p.worktrees/T1", "/a/p")).toBe("T1");
+    expect(taskIdOfWorktree("/a/p/.worktrees/T1", "/a/p")).toBe("T1");
+    expect(taskIdOfWorktree("/a/p.worktrees", "/a/p")).toBeUndefined();
+    expect(taskIdOfWorktree("/a/q.worktrees/T1", "/a/p")).toBeUndefined();
+  });
+  it("does not take a host name for the .worktrees folder", () => {
+    expect(isTaskWorktreeRoot("remote://x.worktrees/T1")).toBe(false);
+  });
+  it("opens with the qualified root and labels the host", () => {
+    expect(worktreeOpenRoot(P, { root: "remote://ab12cd34/srv/app.worktrees/T1" })).toBe("remote://ab12cd34/srv/app.worktrees/T1");
+    expect(worktreeOpenRoot(P, { root: "/srv/app.worktrees/T1" })).toBe("remote://ab12cd34/srv/app.worktrees/T1");
+    expect(worktreeOpenRoot("/a/p", { root: "/a/p.worktrees/T1" })).toBe("/a/p.worktrees/T1");
+    const servers = [{ id: "ab12cd34", name: "devbox" }] as never;
+    expect(worktreeHostLabel("remote://ab12cd34/srv/app.worktrees/T1", servers)).toBe("devbox");
+    expect(worktreeHostLabel("/a/p.worktrees/T1", servers)).toBe("");
   });
 });

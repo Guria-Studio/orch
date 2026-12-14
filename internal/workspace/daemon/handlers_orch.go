@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
-	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
@@ -52,14 +51,19 @@ func (p *portfolio) get() (http.Handler, error) {
 // them, and releases the one served before. A folder set that opens nothing
 // serves no project, and the error is what orch.http then answers (and the
 // log says).
-func (p *portfolio) reopen(folders []string) {
+func (p *portfolio) reopen(folders []string) { p.reload(folders, false) }
+
+// reload is reopen, and with force it opens even over the same folders: a
+// folder that became an orch project (orch.init) is the same path, a
+// different portfolio.
+func (p *portfolio) reload(folders []string, force bool) {
 	if p.open == nil {
 		return
 	}
 	p.change.Lock()
 	defer p.change.Unlock()
 	p.mu.RLock()
-	same := p.opened && slices.Equal(p.folders, folders)
+	same := !force && p.opened && slices.Equal(p.folders, folders)
 	p.mu.RUnlock()
 	if same {
 		return
@@ -120,11 +124,23 @@ type orchInitParams struct {
 	Root string `json:"root"`
 }
 
-// orchInit is `orch init` in an added folder (orch.init): F7.3 fills it.
-func (c *conn) orchInit(_ context.Context, params json.RawMessage) (any, error) {
+// orchInitResult is what orch.init answers: what `orch init` printed.
+type orchInitResult struct {
+	Output string `json:"output"`
+}
+
+// orchInit is `orch init` in an added folder (orch.init), run by the host's
+// Orch (which admits the folder), then the portfolio reopened over the same
+// folders so the new project shows in it.
+func (c *conn) orchInit(ctx context.Context, params json.RawMessage) (any, error) {
 	var p orchInitParams
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	return nil, local.ErrNotImplemented()
+	out, err := c.d.host.Orch().Init(ctx, p.Root)
+	if err != nil {
+		return nil, err
+	}
+	c.d.portfolio.reload(c.d.folders.union(), true)
+	return orchInitResult{Output: out}, nil
 }

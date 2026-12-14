@@ -57,6 +57,8 @@ func NewWithStart(opts Options, start StartFunc) workspace.Host {
 	if opts.OrchBin != "" { // the daemon's: the Mac starts its runs itself
 		h.orch.runs = NewRuns(opts)
 	}
+	h.orch.init = initAdmit{admit: h.Admit}
+	h.orch.bin, h.orch.env = opts.OrchBin, opts.Env
 	h.git = NewGit(GitOptions{Admit: h.Admit, Roots: opts.Roots, Now: opts.Clock})
 	h.search = NewSearch(SearchOptions{Admit: h.Admit, Git: h.git})
 	return h

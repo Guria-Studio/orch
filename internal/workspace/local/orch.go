@@ -44,6 +44,10 @@ var droppedHeaders = map[string]bool{"Host": true, "Content-Length": true}
 type Orch struct {
 	portfolio func() (http.Handler, error)
 	runs      *Runs // nil: run.start is not implemented here
+	// Init's: the admission, the binary and its environment (init.go).
+	init initAdmit
+	bin  string
+	env  []string
 }
 
 // NewOrch is the local Orch; portfolio nil serves no project.
@@ -172,9 +176,6 @@ func (b *bodyRecorder) Write(p []byte) (int, error) {
 	}
 	return b.body.Write(p)
 }
-
-// Init runs `orch init` in an added folder: F7.3.
-func (o *Orch) Init(context.Context, string) (string, error) { return "", ErrNotImplemented() }
 
 // RunStart starts a detached `orch run` (runs.go); a host built without
 // Runs answers "not implemented".

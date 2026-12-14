@@ -202,7 +202,7 @@ func (g gitPart) TaskSource(ctx context.Context, projectRoot, taskID string) wor
 		code, params := workspace.CodeOf(err)
 		return workspace.TaskSource{Kind: "none", Error: err.Error(), ErrorCode: code, Params: params}
 	}
-	return out
+	return qualifyTaskSource(g.c.server, out)
 }
 
 func (g gitPart) TaskDiff(ctx context.Context, projectRoot, taskID string) workspace.TaskDiffList {

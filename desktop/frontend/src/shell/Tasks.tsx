@@ -2,8 +2,10 @@ import { useState } from "react";
 import { Columns3, FlaskConical, GitFork, GitPullRequest, Layers, List, ListTodo, Search, ShieldCheck, Sparkles } from "lucide-react";
 import { ago, canInitOrch, type Task, type Workspace } from "../api";
 import { CARD_H, CARD_W, COLUMNS, drawing, filterTasks, kanban, phases, statusLabel } from "../board";
+import { parseRoot } from "../hosts";
 import { useT, type MessageKey } from "../i18n";
 import { StatusDot } from "./bits";
+import { RunPanel } from "./RunPanel";
 import { CIView, ReviewView } from "./Delivery";
 import { TestsView } from "./TestsView";
 
@@ -56,6 +58,7 @@ export function Tasks({ workspace, selected, onSelect, onInit }: { workspace: Wo
   }
 
   const done = p.tasks.filter((x) => x.status === "done").length;
+  const host = parseRoot(workspace.root).host;
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-2.5">
@@ -78,6 +81,7 @@ export function Tasks({ workspace, selected, onSelect, onInit }: { workspace: Wo
           ))}
         </div>
       </div>
+      {host !== "local" && <RunPanel root={workspace.root} server={p.server ?? host} running={p.in_progress > 0} />}
       <div className="min-h-0 flex-1">
         {tab === "ci" ? (
           // The pipeline is the project's, with or without tasks.

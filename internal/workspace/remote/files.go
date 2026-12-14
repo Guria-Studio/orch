@@ -143,7 +143,11 @@ func (f files) Checkout(ctx context.Context, root string) (workspace.Checkout, e
 // Worktrees are the task worktrees of an orch project on the server
 // (files.Worktrees).
 func (f files) Worktrees(ctx context.Context, projectRoot string) (workspace.WorktreeList, error) {
-	return call[workspace.WorktreeList](ctx, f, wire.MethodFilesWorktrees, rootParams{projectRoot})
+	l, err := call[workspace.WorktreeList](ctx, f, wire.MethodFilesWorktrees, rootParams{projectRoot})
+	if err != nil {
+		return l, err
+	}
+	return qualifyWorktrees(f.c.server, l), nil
 }
 
 // Find is the server's entries of root whose path matches query (files.Find).

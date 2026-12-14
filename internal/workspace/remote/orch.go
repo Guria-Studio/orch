@@ -70,5 +70,6 @@ func (o orch) HTTP(ctx context.Context, r workspace.HTTPRequest) (workspace.HTTP
 	if len(resp.Body) > workspace.MaxHTTPBody {
 		return workspace.HTTPResponse{}, errTooLarge("a response's body")
 	}
+	resp.Body = qualifyRootFields(o.c.server, resp.Body)
 	return resp, nil
 }
