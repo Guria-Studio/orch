@@ -94,7 +94,7 @@ func TestSettings(t *testing.T) {
 // portfolio, which sends a first launch to the setup page.
 func TestAssets(t *testing.T) {
 	page := http.FileServerFS(fstest.MapFS{"index.html": {Data: []byte("<title>orch</title>")}})
-	h := assets(page, newProjects(Settings{}))
+	h := assets(page, newProjects(Settings{}), nil)
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -198,7 +198,7 @@ func TestAgents(t *testing.T) {
 func TestAssetsRequestsAreLocal(t *testing.T) {
 	var seen string
 	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen = r.RemoteAddr })
-	h := assets(http.NotFoundHandler(), api)
+	h := assets(http.NotFoundHandler(), api, nil)
 	req := httptest.NewRequest(http.MethodPost, "/p/alpha/api/task/T1/note", nil)
 	req.RemoteAddr = "192.0.2.1:1234"
 	h.ServeHTTP(httptest.NewRecorder(), req)

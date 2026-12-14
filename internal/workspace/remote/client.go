@@ -125,6 +125,19 @@ func (c *Client) bound(ctx context.Context, d time.Duration) (context.Context, c
 	return context.WithTimeout(ctx, d)
 }
 
+// callWithin is conn.Call bounded by d (through bound, so a test's injected
+// deadline ends it). When d ends it, wire.Conn sends $/cancel and the call
+// fails with remote.timeout; a ctx the caller ended keeps its own error.
+func (c *Client) callWithin(ctx context.Context, d time.Duration, method string, params, result any) error {
+	cctx, cancel := c.bound(ctx, d)
+	defer cancel()
+	err := c.conn.Call(cctx, method, params, result)
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return timeoutErr(d)
+	}
+	return err
+}
+
 // Server is the server's id, as New was given it.
 func (c *Client) Server() string { return c.server }
 
@@ -166,7 +179,7 @@ func (u unfilled) Err() error {
 func (c *Client) Files() workspace.Files   { return newFiles(c) }        // F6.1: List and Read; F6.2 the rest
 func (c *Client) Git() workspace.Git       { return newGit(c) }          // F6.1 skeleton; F6.4
 func (c *Client) Search() workspace.Search { return newSearch(c) }       // F6.1 skeleton; F6.5
-func (c *Client) Orch() workspace.Orch     { return unfilled{"orch"} }   // F7.1
+func (c *Client) Orch() workspace.Orch     { return newOrch(c) }         // F7.1.T2 HTTP; F7.2, F7.3 the rest
 func (c *Client) Agents() workspace.Agents { return unfilled{"agents"} } // F8.1
 
 // Terminals runs shells on the server, over term.*.
