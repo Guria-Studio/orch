@@ -41,6 +41,12 @@ type Client struct {
 	// gitDeadlines bounds the git calls (git.go's defaults when zero);
 	// SetGitDeadlines injects a test's.
 	gitDeadlines GitDeadlines
+	// deadline bounds one call by d (context.WithTimeout when nil). It is
+	// per Client, like everything a call waits on: nothing here is shared
+	// across servers, so a stalled server's calls wait only on their own
+	// deadlines (NFR-14). Tests inject one they fire themselves, so a
+	// stalled call ends when the test says, not on the wall clock.
+	deadline func(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc)
 
 	mu     sync.Mutex
 	failed error // why the client closed the connection itself (fail), if it did
@@ -108,6 +114,15 @@ func Connect(ctx context.Context, rwc io.ReadWriteCloser, server string, hello w
 	c := New(conn, server)
 	c.hello = &sh
 	return c, nil
+}
+
+// bound is ctx bounded by the call deadline d: the injected deadline when
+// a test set one, else context.WithTimeout.
+func (c *Client) bound(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if c.deadline != nil {
+		return c.deadline(ctx, d)
+	}
+	return context.WithTimeout(ctx, d)
 }
 
 // Server is the server's id, as New was given it.
