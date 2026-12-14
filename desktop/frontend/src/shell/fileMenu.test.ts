@@ -55,6 +55,48 @@ describe("buildMenu", () => {
   });
 });
 
+describe("buildMenu on a remote root", () => {
+  const remote = { server: "dev-box" };
+  const find = (items: MenuItem[], id: string) => items.find((i) => i.kind === "item" && i.id === id);
+  it("shows Reveal and Open With disabled, with the local-only reason", () => {
+    const menu = buildMenu({ path: "a/b.txt", dir: false }, mac, false, remote);
+    for (const id of ["reveal", "open-in"]) {
+      const it = find(menu, id);
+      expect(it && it.kind === "item" && it.disabled, id).toBe(true);
+      expect(it && it.kind === "item" && it.submenu, id).toBeUndefined();
+    }
+    const reveal = find(menu, "reveal");
+    expect(reveal && reveal.kind === "item" && reveal.hint).toBe("Reveal in Finder is only for files on this Mac; this one is on dev-box.");
+    const open = find(menu, "open-in");
+    expect(open && open.kind === "item" && open.hint).toBe("Open With is only for files on this Mac; this one is on dev-box.");
+  });
+  it("does the same for a folder and the background", () => {
+    const dir = find(buildMenu({ path: "a", dir: true }, mac, false, remote), "reveal");
+    expect(dir && dir.kind === "item" && dir.disabled).toBe(true);
+    const bg = buildMenu(null, mac, false, remote);
+    expect(find(bg, "open-in")).toBeUndefined();
+    const reveal = find(bg, "reveal");
+    expect(reveal && reveal.kind === "item" && reveal.disabled).toBe(true);
+  });
+  it("keeps Move to Trash, confirming with the server's name", () => {
+    const trash = find(buildMenu({ path: "a/b.txt", dir: false }, mac, false, remote), "trash");
+    expect(trash && trash.kind === "item" && trash.confirm).toEqual({
+      title: "Move b.txt to the trash on dev-box?",
+      body: "It goes to the trash of dev-box, not to the trash of this Mac. You can restore it from there.",
+      action: "Move to trash on dev-box",
+    });
+  });
+  it("says it in Spanish", () => {
+    setLanguage("es");
+    const reveal = find(buildMenu({ path: "a", dir: false }, mac, false, remote), "reveal");
+    expect(reveal && reveal.kind === "item" && reveal.hint).toContain("dev-box");
+  });
+  it("leaves a local file's trash without a confirmation", () => {
+    const trash = find(buildMenu({ path: "a", dir: false }, mac, false, null), "trash");
+    expect(trash && trash.kind === "item" && trash.confirm).toBeUndefined();
+  });
+});
+
 describe("nameProblem", () => {
   it("accepts a plain name and refuses empty, dots, separators and taken names", () => {
     expect(nameProblem("main.go", ["a.go"])).toBe("");
