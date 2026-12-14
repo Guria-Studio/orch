@@ -90,6 +90,10 @@ type Daemon struct {
 	mu      sync.Mutex
 	closing bool              // Close ran: no new session opens
 	byTerm  map[string]string // local Terminals id -> session id, while it is registered
+	// chats is chat session id -> the local Agents id behind it, and
+	// chatStreams the channels attached to each (handlers_chat.go).
+	chats       map[string]string
+	chatStreams map[string]map[*wire.Stream]struct{}
 	// onForget, when set before serving, sees every session that leaves the
 	// registry (tests wait on it instead of sleeping).
 	onForget func(id string)
@@ -118,6 +122,8 @@ func New(opts Options) (*Daemon, error) {
 		helloTimeout: helloTimeout,
 		after:        time.After,
 		byTerm:       map[string]string{},
+		chats:        map[string]string{},
+		chatStreams:  map[string]map[*wire.Stream]struct{}{},
 		clock:        realClock{},
 		idleAfter:    idleTimeout,
 		idle:         idle,
@@ -186,6 +192,12 @@ func (d *Daemon) Close() error {
 		if !ok { // its command exited meanwhile
 			continue
 		}
+		if e.Kind == "chat" {
+			if err := d.endChat(context.Background(), s.ID); err != nil && !isNoChat(err) {
+				errs = append(errs, fmt.Errorf("daemon: chat %s did not close cleanly: %w", s.ID, err))
+			}
+			continue
+		}
 		err := d.host.Terminals().Close(context.Background(), e.Term)
 		if err != nil && !errors.Is(err, local.ErrNoTerminal) {
 			errs = append(errs, fmt.Errorf("daemon: session %s did not close: %w", s.ID, err))
@@ -227,7 +239,7 @@ func (c *conn) handlers() map[string]wire.Handler {
 
 		wire.MethodDaemonShutdown: c.daemonShutdown,
 	}
-	for _, part := range []map[string]wire.Handler{c.filesHandlers(), c.gitHandlers(), c.searchHandlers(), c.uploadHandlers(), c.orchHandlers(), c.runHandlers()} {
+	for _, part := range []map[string]wire.Handler{c.filesHandlers(), c.gitHandlers(), c.searchHandlers(), c.uploadHandlers(), c.orchHandlers(), c.runHandlers(), c.chatHandlers()} {
 		for m, h := range part {
 			table[m] = h
 		}

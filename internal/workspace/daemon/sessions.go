@@ -212,6 +212,9 @@ func (c *conn) sessionsEnd(ctx context.Context, params json.RawMessage) (any, er
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
+	if e, ok := c.d.sessions.Get(p.ID); ok && e.Kind == "chat" {
+		return nil, c.d.endChat(ctx, p.ID) // answers once the agent has ended
+	}
 	e, err := c.entry(p.ID)
 	if err != nil {
 		return nil, err

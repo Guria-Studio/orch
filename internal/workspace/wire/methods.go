@@ -74,6 +74,26 @@ const (
 	MethodRunStop   = "run.stop"   // {root, now} → workspace.RunState
 	MethodRunAttach = "run.attach" // {root, from} → {channel, start, gap}
 
+	// F8.1: agents on the server (C11). The daemon holds each conversation as
+	// a registry session of kind "chat"; ids on the wire are its session ids.
+	// chat.attach answers a Bulk DATA channel whose frames are JSON lines,
+	// one workspace.ChatChunk each, at offset Seq; live events only until
+	// F8.3's log. agents.ids, agents.list and the other chat.* methods are
+	// named here for the table and answer remote.protocol until F8.2.
+	MethodAgentsIDs      = "agents.ids"      // {dir} → string[]
+	MethodAgentsList     = "agents.list"     // {dir} → AgentInfo[]
+	MethodAgentsOpen     = "agents.open"     // {dir, spec, resume} → Opened
+	MethodChatAttach     = "chat.attach"     // {id, from} → {channel}
+	MethodChatAck        = "chat.ack"        // {id, upTo}
+	MethodChatSend       = "chat.send"       // {id, text}
+	MethodChatSendBlocks = "chat.sendBlocks" // {id, blocks}
+	MethodChatAnswer     = "chat.answer"     // {id, permission, option}
+	MethodChatSetOption  = "chat.setOption"  // {id, category, value}
+	MethodChatSetMode    = "chat.setMode"    // {id, mode}
+	MethodChatCancel     = "chat.cancel"     // {id}
+	MethodChatClose      = "chat.close"      // {id}
+	MethodChatState      = "chat.state"      // {id} → chat.State
+
 	MethodSessionsList = "sessions.list" // → Session[]; frozen v1
 	MethodSessionsEnd  = "sessions.end"  // {id}
 

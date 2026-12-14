@@ -4,7 +4,11 @@
 // can link it (arch_test.go).
 package workspace
 
-import "context"
+import (
+	"context"
+
+	"github.com/Guria-Studio/orch/internal/chat"
+)
 
 // Host is one machine's workspace.
 type Host interface {
@@ -44,8 +48,35 @@ type Orch interface {
 	RunAttach(ctx context.Context, root string, from int64, sink func(OutChunk)) (func(), error)
 }
 
-// Agents is filled by F8.1, in its own skeleton.
-type Agents interface{}
+// Agents runs agent conversations on a host (C11): an internal/chat session
+// per conversation, in a folder Open admits (D20). Ids are the host's own; on
+// a server they are the daemon's session ids. F8.1 serves Open, Attach (live
+// events), Send and Close; the rest answer remote.protocol until F8.2.
+type Agents interface {
+	IDs(ctx context.Context, dir string) ([]string, error)     // ChatService.Agents
+	List(ctx context.Context, dir string) ([]AgentInfo, error) // ConnectedAgents
+	Open(ctx context.Context, dir, spec, resume string) (Opened, error)
+	// Attach hands sink the session's events from sequence from, then live;
+	// detach stops it.
+	Attach(ctx context.Context, id string, from int64, sink func(ChatChunk)) (func(), error)
+	Ack(ctx context.Context, id string, upTo int64) error
+	Send(ctx context.Context, id, text string) error
+	SendBlocks(ctx context.Context, id string, blocks []PromptBlock) error
+	Answer(ctx context.Context, id, permission, option string) error
+	SetOption(ctx context.Context, id, category, value string) error
+	SetMode(ctx context.Context, id, mode string) error
+	Cancel(ctx context.Context, id string) error
+	Close(ctx context.Context, id string) error
+	State(ctx context.Context, id string) (chat.State, error)
+}
+
+// ChatChunk is one event of a conversation: Seq numbers the session's
+// events from 1, and Gap counts the events skipped before it (past the log).
+type ChatChunk struct {
+	Seq   int64      `json:"seq"`
+	Event chat.Event `json:"event"`
+	Gap   int64      `json:"gap,omitempty"`
+}
 
 // Files, Git and Search are the bound methods of the desktop's Files, Git and
 // Search services with ctx first and root a host path: the same results and

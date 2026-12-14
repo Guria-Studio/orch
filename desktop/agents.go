@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/acp"
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // The new-chat picker's agents: only those really on this machine.
@@ -30,24 +31,8 @@ var acpCLIs = []struct{ acp, cli string }{
 	{"pi-acp", "pi"},
 }
 
-// AgentInfo is one agent the picker offers.
-type AgentInfo struct {
-	// ID is what ChatService.Open takes (before any "/<model>").
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	// CLI is the knownCLIs id it drives ("claude", "agy"…), "" for an agent
-	// of the project's acp.agents that orch does not know.
-	CLI string `json:"cli"`
-	// Via says how it was found: "PATH", "install dir", "config" (or a "+" of
-	// two), or "acp.agents".
-	Via string `json:"via"`
-	// Launch is how a chat starts it: "npx", "uvx", "binary" or "acp.agents".
-	Launch string `json:"launch"`
-	// ChatError is why a chat cannot start it on this machine; "" when it can.
-	ChatError string `json:"chatError"`
-	// Terminal: its CLI's binary was found, so a terminal tab can run it.
-	Terminal bool `json:"terminal"`
-}
+// AgentInfo is one agent the picker offers (moved to the workspace seam, F8.1).
+type AgentInfo = workspace.AgentInfo
 
 // ConnectedAgents is bound: the agents a conversation in projectDir can pick,
 // only those whose CLI (or configured command) is on this machine.

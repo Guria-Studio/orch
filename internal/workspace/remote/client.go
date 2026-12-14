@@ -176,11 +176,11 @@ func (u unfilled) Err() error {
 	return workspace.NewCoded("remote.protocol", "the server does not serve "+u.part+" in this build", "part", u.part)
 }
 
-func (c *Client) Files() workspace.Files   { return newFiles(c) }        // F6.1: List and Read; F6.2 the rest
-func (c *Client) Git() workspace.Git       { return newGit(c) }          // F6.1 skeleton; F6.4
-func (c *Client) Search() workspace.Search { return newSearch(c) }       // F6.1 skeleton; F6.5
-func (c *Client) Orch() workspace.Orch     { return newOrch(c) }         // F7.1.T2 HTTP; F7.2, F7.3 the rest
-func (c *Client) Agents() workspace.Agents { return unfilled{"agents"} } // F8.1
+func (c *Client) Files() workspace.Files   { return newFiles(c) }  // F6.1: List and Read; F6.2 the rest
+func (c *Client) Git() workspace.Git       { return newGit(c) }    // F6.1 skeleton; F6.4
+func (c *Client) Search() workspace.Search { return newSearch(c) } // F6.1 skeleton; F6.5
+func (c *Client) Orch() workspace.Orch     { return newOrch(c) }   // F7.1.T2 HTTP; F7.2, F7.3 the rest
+func (c *Client) Agents() workspace.Agents { return newAgents(c) } // F8.1.T1 open/send/close/attach; F8.2 the rest
 
 // Terminals runs shells on the server, over term.*.
 func (c *Client) Terminals() workspace.Terminals { return c.terms }
