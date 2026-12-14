@@ -108,6 +108,47 @@ func TestServerBinariesMissing(t *testing.T) {
 	wantCode(t, err, "remote.no_server_binary")
 }
 
+// The app's source of server binaries looks for the bundle on each connect
+// until it finds one: built after the app started (`wails3 task
+// build:server` under `wails3 dev`), it is used without a restart. Once
+// found it is kept.
+func TestServerBinarySourceFindsABundleBuiltLater(t *testing.T) {
+	dir := t.TempDir()
+	finds := 0
+	src := newServerBinarySource(func() (*ServerBinaries, error) {
+		finds++
+		return openServerBinaries([]string{dir}, "dev")
+	})
+
+	_, err := src.For("linux", "amd64")
+	wantCode(t, err, "remote.no_server_binary")
+	if _, params := codeOf(err); params["os"] != "linux" || params["arch"] != "amd64" {
+		t.Errorf("no_server_binary params = %v, want os linux, arch amd64", params)
+	}
+
+	digests := writeBundle(t, dir, "built later ")
+	b, err := src.For("linux", "amd64")
+	if err != nil {
+		t.Fatalf("after the bundle was built: %v", err)
+	}
+	if want := "dev-" + digests["orch_linux_amd64"][:12]; b.Key != want {
+		t.Errorf("key = %q, want %q", b.Key, want)
+	}
+
+	// Found once, it is not looked up again: SHA256SUMS going away later
+	// does not lose the sums already read.
+	n := finds
+	if err := os.Remove(filepath.Join(dir, serverSumsName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.For("darwin", "arm64"); err != nil {
+		t.Errorf("after the bundle was found: %v", err)
+	}
+	if finds != n {
+		t.Errorf("the bundle was looked up %d more time(s) after it was found", finds-n)
+	}
+}
+
 func TestServerBinariesRefuseBadSums(t *testing.T) {
 	dir := t.TempDir()
 	digests := writeBundle(t, dir, "x ")

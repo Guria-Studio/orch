@@ -1086,14 +1086,43 @@ func (dialerTransport) Install(context.Context, remote.Binary) (remote.InstallSe
 // app as its askpass helper (D8), and the server binaries next to the app.
 func productionServers() serversOptions {
 	askpass, _ := os.Executable() // "": a prompt goes where ssh sends it
-	var binaries remote.BinarySource = noBinaries{}
-	if b, err := findServerBinaries(version); err == nil {
-		binaries = serverBinarySource{b}
-	}
 	return serversOptions{
-		binaries:  binaries,
+		binaries:  newServerBinarySource(func() (*ServerBinaries, error) { return findServerBinaries(version) }),
 		transport: func(target string) remote.Transport { return &sshTransport{target: target, askpass: askpass} },
 	}
+}
+
+// newServerBinarySource is the bundle find opens, as a BinarySource that
+// calls find on each For until it succeeds, then keeps what it found. A
+// bundle built after the app started (`wails3 task build:server` under
+// `wails3 dev`) is then used by the next connect, with no restart.
+func newServerBinarySource(find func() (*ServerBinaries, error)) remote.BinarySource {
+	return &lazyServerBinaries{find: find}
+}
+
+// lazyServerBinaries is newServerBinarySource's source.
+type lazyServerBinaries struct {
+	find func() (*ServerBinaries, error)
+	mu   sync.Mutex
+	b    *ServerBinaries // nil until find succeeds
+}
+
+func (l *lazyServerBinaries) For(goos, goarch string) (remote.Binary, error) {
+	l.mu.Lock()
+	if l.b == nil {
+		b, err := l.find()
+		if err != nil {
+			l.mu.Unlock()
+			if code, _ := codeOf(err); code == "remote.no_server_binary" {
+				return remote.Binary{}, noServerBinary(goos, goarch) // with the platform asked for
+			}
+			return remote.Binary{}, err
+		}
+		l.b = b
+	}
+	b := l.b
+	l.mu.Unlock()
+	return serverBinarySource{b}.For(goos, goarch)
 }
 
 // serverBinarySource gives the remote package the bundle's builds.
