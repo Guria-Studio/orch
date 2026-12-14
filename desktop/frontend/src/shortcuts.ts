@@ -1,16 +1,45 @@
-// Shortcuts the whole window answers to, even with the focus inside Monaco
-// (D4: Monaco binds neither key; App listens in the capture phase so a chord
-// or a later binding cannot eat them).
+// Shortcuts the whole window answers to, even with the focus inside Monaco or
+// a terminal (D4: App listens in the capture phase, so a Monaco chord, a
+// Monaco binding such as ⇧⌘L, or xterm's own key handling never sees them).
+import type { Tab } from "./tabs";
 
-export type GlobalShortcut = "quickOpen" | "search";
+/** The shortcuts that open a tab: a terminal, the agent picker, a browser, the tasks. */
+export type OpenShortcut = "newTerminal" | "newAgent" | "newBrowser" | "tasks";
 
-type Keys = Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey" | "altKey" | "ctrlKey">;
+export type GlobalShortcut = "quickOpen" | "search" | OpenShortcut;
 
-/** ⌘P is quick open, ⇧⌘F is project search; anything else (⌥ or ⌃ added included) is null. */
+type Keys = Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey" | "altKey" | "ctrlKey"> & { code?: string };
+
+// ⌘ (with or without ⇧) and a letter; ⌥ or ⌃ added makes it another chord.
+const COMMAND: Record<string, GlobalShortcut> = { p: "quickOpen", t: "newTerminal" };
+const SHIFT_COMMAND: Record<string, GlobalShortcut> = { f: "search", a: "newAgent", l: "newBrowser", t: "tasks" };
+
+/**
+ * ⌘P quick open, ⇧⌘F project search, ⌘T or ⌃` a terminal, ⇧⌘A a new agent,
+ * ⇧⌘L a browser, ⇧⌘T the tasks; anything else (⌥ or ⌃ added to a ⌘ chord, a
+ * plain or shifted backtick) is null.
+ */
 export function globalShortcut(e: Keys): GlobalShortcut | null {
-  if (!e.metaKey || e.altKey || e.ctrlKey) return null;
+  if (e.altKey) return null;
+  // ⌃` as in VS Code; code covers layouts where ` is a dead key (its key there is "Dead").
+  if (e.ctrlKey) return !e.metaKey && !e.shiftKey && (e.key === "`" || e.code === "Backquote") ? "newTerminal" : null;
+  if (!e.metaKey) return null;
   const k = e.key.toLowerCase();
-  if (k === "p" && !e.shiftKey) return "quickOpen";
-  if (k === "f" && e.shiftKey) return "search";
-  return null;
+  return (e.shiftKey ? SHIFT_COMMAND : COMMAND)[k] ?? null;
+}
+
+export const isOpenShortcut = (s: GlobalShortcut): s is OpenShortcut => s !== "quickOpen" && s !== "search";
+
+/**
+ * The tab an opening shortcut opens in root, the folder in use; null when it
+ * needs a folder and there is none (only the browser does not). id names a
+ * new terminal or browser tab. The tasks tab's key is its root, so opening it
+ * again brings the open one forward (openTab).
+ */
+export function shortcutTab(s: OpenShortcut, root: string, id: string): Tab | null {
+  if (s === "newBrowser") return { kind: "browser", id, url: "", ...(root ? { root } : {}) };
+  if (!root) return null;
+  if (s === "newTerminal") return { kind: "terminal", id, root };
+  if (s === "newAgent") return { kind: "new", root };
+  return { kind: "tasks", root };
 }

@@ -13,6 +13,10 @@ import logo from "../assets/orch.svg";
 // hints at four). Labels are keys, named at render time.
 export const SHORTCUTS: [MessageKey, string[]][] = [
   ["shell.shortcut.new_conversation", ["⌘", "N"]],
+  ["shell.shortcut.new_agent", ["⇧", "⌘", "A"]],
+  ["shell.shortcut.new_terminal", ["⌘", "T"]],
+  ["shell.shortcut.new_browser", ["⇧", "⌘", "L"]],
+  ["shell.shortcut.tasks", ["⇧", "⌘", "T"]],
   ["shell.shortcut.add_folder", ["⌘", "O"]],
   ["shell.shortcut.close_tab", ["⌘", "W"]],
   ["shell.shortcut.prev_next_tab", ["⇧", "⌘", "[ ]"]],
