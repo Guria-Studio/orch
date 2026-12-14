@@ -605,7 +605,10 @@ func (g *GitService) Status(ctx context.Context, root string) workspace.GitStatu
 	st := emptyStatus()
 	r, err := g.admit(ctx, root)
 	if err != nil {
+		// The refusal keeps its code (files.not_added, ...), so the page
+		// translates it and a raw caller can tell it from a git failure.
 		st.Error = err.Error()
+		st.ErrorCode, _ = workspace.CodeOf(err)
 		return st
 	}
 	_, err = r.Lstat(".git")
