@@ -105,6 +105,47 @@ func TestReplaceSwapsTheBinaryInPlace(t *testing.T) {
 	}
 }
 
+func TestIDEInstalled(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	bin := filepath.Join(home, ".orch", "bin")
+	key := filepath.Join(bin, "abc123")
+	if err := os.MkdirAll(key, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(key, "orch")
+	if err := os.WriteFile(real, []byte("x"), 0o755); err != nil { // #nosec G306 -- a test executable
+		t.Fatal(err)
+	}
+	if err := os.Symlink(key, filepath.Join(bin, "current")); err != nil {
+		t.Fatal(err)
+	}
+	if !IDEInstalled(real) {
+		t.Errorf("%s was not refused", real)
+	}
+	if !IDEInstalled(filepath.Join(bin, "current", "orch")) {
+		t.Errorf("a path through current was not refused")
+	}
+	local := filepath.Join(home, ".local", "bin", "orch")
+	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(local, []byte("x"), 0o755); err != nil { // #nosec G306 -- a test executable
+		t.Fatal(err)
+	}
+	if IDEInstalled(local) {
+		t.Errorf("~/.local/bin/orch was refused")
+	}
+	link := filepath.Join(home, ".local", "bin", "orch-link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if !IDEInstalled(link) {
+		t.Errorf("a symlink into ~/.orch/bin was not refused")
+	}
+}
+
 func TestManagedBy(t *testing.T) {
 	if ManagedBy("/opt/homebrew/Cellar/orch/0.13.0/bin/orch") == "" {
 		t.Errorf("a Homebrew binary was treated as self-managed")
