@@ -7,8 +7,10 @@ import { Terminals } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { t as tr } from "../i18n";
 import { errorText } from "../coded";
 import { attach, detach } from "../remoteTerminals";
+import type { ServersState } from "../servers";
+import { eventParts, inputGate, offlineNotice, type TermEvent } from "../terminalView";
 
-type TerminalEvent = { id: string; data?: string; exit?: boolean };
+type TerminalEvent = TermEvent;
 
 const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
@@ -19,8 +21,14 @@ const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)
 // With remoteId, the shell lives on a server (opened already, Terminals.OpenHome):
 // the view attaches to it from the start and only detaches on unmount, leaving
 // the shell running there.
-export function TerminalView({ root, agent, remoteId, active, fontSize }: { root: string; agent?: string; remoteId?: string; active: boolean; fontSize: number }) {
+// A remote view reads `servers` to know whether its server is connected: while
+// it is not, it shows the offline notice and sends no keystrokes (FR-20).
+export function TerminalView({ root, agent, remoteId, active, fontSize, servers }: { root: string; agent?: string; remoteId?: string; active: boolean; fontSize: number; servers?: ServersState }) {
   const el = useRef<HTMLDivElement>(null);
+  const serversRef = useRef(servers);
+  serversRef.current = servers;
+  const server = remoteId ? remoteId.split(":")[0] : "";
+  const notice = remoteId && servers ? offlineNotice(server, servers) : null;
   const term = useRef<XTerm | null>(null);
   const fit = useRef<FitAddon | null>(null);
 
@@ -49,8 +57,10 @@ export function TerminalView({ root, agent, remoteId, active, fontSize }: { root
     // prompt is not lost.
     let early: TerminalEvent[] = [];
     const show = (e: TerminalEvent) => {
-      if (e.exit) t.write(`\r\n\x1b[2m${tr("shell.terminal.exited")}\x1b[0m\r\n`);
-      else if (e.data) t.write(bytes(e.data));
+      for (const p of eventParts(e)) {
+        if (p.kind === "data") t.write(bytes(p.data));
+        else t.write(`\r\n\x1b[2m${tr(p.key as never, p.params as never)}\x1b[0m\r\n`);
+      }
     };
     const off = Events.On("terminal", (ev: { data: TerminalEvent }) => {
       const e = ev.data;
@@ -71,7 +81,11 @@ export function TerminalView({ root, agent, remoteId, active, fontSize }: { root
       },
       (err) => t.write(`\x1b[31m${errorText(err)}\x1b[0m\r\n`),
     );
-    const input = t.onData((d) => id && void Terminals.Write(id, d).catch(() => {}));
+    const input = t.onData((d) => {
+      if (!id) return;
+      if (remoteId && serversRef.current && !inputGate(server, serversRef.current).ok) return;
+      void Terminals.Write(id, d).catch(() => {});
+    });
     const resize = t.onResize(({ cols, rows }) => id && void Terminals.Resize(id, cols, rows).catch(() => {}));
     const ro = new ResizeObserver(() => {
       // A hidden tab has no size to fit to.
@@ -102,5 +116,14 @@ export function TerminalView({ root, agent, remoteId, active, fontSize }: { root
     term.current?.focus();
   }, [active]);
 
-  return <div ref={el} className="size-full bg-[#0a0a0a] py-1 pl-2" />;
+  return (
+    <div className="relative size-full">
+      {notice && (
+        <div role="status" className="absolute inset-x-0 top-0 z-10 bg-amber-950/90 px-3 py-1 text-xs text-amber-200">
+          {tr(notice.key as never, notice.params as never)}
+        </div>
+      )}
+      <div ref={el} className="size-full bg-[#0a0a0a] py-1 pl-2" />
+    </div>
+  );
 }
