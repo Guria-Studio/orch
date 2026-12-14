@@ -48,50 +48,6 @@ var loadBaseBranch = readBaseBranch
 // without starting another read.
 var configLoads = make(chan struct{}, 8)
 
-// TaskSource says where a task's changes are read from. Errors are
-// value-style, like GitStatus: Error is the English sentence, ErrorCode the
-// code the page translates and Params the values the sentence embeds.
-type TaskSource struct {
-	Kind         string            `json:"kind"` // "worktree" | "branch" | "remote" | "none"
-	Root         string            `json:"root"` // worktree root when Kind == "worktree"
-	Ref          string            `json:"ref"`  // orch/<id> | origin/orch/<id>
-	WorktreeGone bool              `json:"worktreeGone"`
-	Error        string            `json:"error,omitempty"`
-	ErrorCode    string            `json:"errorCode,omitempty"`
-	Params       map[string]string `json:"params,omitempty"`
-}
-
-// TaskDiffEntry is one changed file.
-type TaskDiffEntry struct {
-	Status  string `json:"status"` // "A" | "M" | "D" | "R"
-	Path    string `json:"path"`
-	OldPath string `json:"oldPath,omitempty"`
-}
-
-// TaskDiffList is a task's changed files.
-type TaskDiffList struct {
-	Source    TaskSource        `json:"source"`
-	BaseRef   string            `json:"baseRef"`   // origin/main | main
-	MergeBase string            `json:"mergeBase"` // full sha
-	Head      string            `json:"head"`      // tip sha (branch) or "" (live)
-	Files     []TaskDiffEntry   `json:"files"`
-	Truncated bool              `json:"truncated"` // more than maxTaskDiffFiles
-	Error     string            `json:"error,omitempty"`
-	ErrorCode string            `json:"errorCode,omitempty"`
-	Params    map[string]string `json:"params,omitempty"`
-}
-
-// DiffSide is one side of a file's diff.
-type DiffSide struct {
-	Text     string `json:"text"`
-	Missing  bool   `json:"missing"` // added (left) / deleted (right)
-	Binary   bool   `json:"binary"`
-	TooLarge bool   `json:"tooLarge"`
-}
-
-// TaskDiffSides is a file's two sides: the merge-base's and the task's.
-type TaskDiffSides struct{ Base, Head DiffSide }
-
 // baseRefPattern is what a base branch name may be. validBaseRef adds the
 // rules a character class cannot say. "/" is allowed: this repo's own base is
 // desktop/wails-ide.
@@ -122,8 +78,8 @@ func noSourceErr(err error) TaskSource {
 	return TaskSource{Kind: "none", Error: err.Error()}
 }
 
-// asError is a source's reason as an error, coded when the source has a code.
-func (s TaskSource) asError() error {
+// taskSourceError is a source's reason as an error, coded when the source has a code.
+func taskSourceError(s TaskSource) error {
 	kv := make([]string, 0, 2*len(s.Params))
 	for k, v := range s.Params {
 		kv = append(kv, k, v)
@@ -157,7 +113,7 @@ func (g *Git) TaskDiff(projectRoot, taskID string) TaskDiffList {
 func (g *Git) TaskDiffFile(projectRoot, taskID string, e TaskDiffEntry, mergeBase, head string) (TaskDiffSides, error) {
 	src, _ := g.resolveTask(projectRoot, taskID)
 	if src.Error != "" {
-		return TaskDiffSides{}, src.asError()
+		return TaskDiffSides{}, taskSourceError(src)
 	}
 	if err := checkDiffShas(src, mergeBase, head); err != nil {
 		return TaskDiffSides{}, err

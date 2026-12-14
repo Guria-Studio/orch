@@ -18,25 +18,6 @@ import (
 // os.Root as List/Read/Import, so nothing leaves the folder (.., an absolute
 // path, a symlink out); none of them overwrites anything.
 
-// CopyResult is where a duplicate or a paste landed.
-type CopyResult struct {
-	Path    string   `json:"path"`              // relative to the folder
-	Skipped []string `json:"skipped,omitempty"` // symlinks inside a copied folder, left out
-}
-
-// OpenApp is an app the tree's "Open in..." menu offers.
-type OpenApp struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-}
-
-// Caps is what this OS can do for the tree's menu.
-type Caps struct {
-	Reveal bool      `json:"reveal"` // show in the Finder
-	Trash  bool      `json:"trash"`  // move to the Trash
-	Apps   []OpenApp `json:"apps"`   // only the ones installed
-}
-
 // openers are the apps OpenWith knows, by id. "" for app is the system's
 // default handler; dir means the app is given the file's folder.
 var openers = []struct {

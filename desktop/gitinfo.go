@@ -17,15 +17,6 @@ func (f *Files) Branch(root string) (string, error) {
 	return c.Branch, err
 }
 
-// Checkout is what a conversation's footer says of its folder: the branch
-// (as Branch), whether the folder is a git checkout at all, and whether it is
-// a linked worktree rather than the repository's main checkout.
-type Checkout struct {
-	Branch   string `json:"branch"`
-	Repo     bool   `json:"repo"`
-	Worktree bool   `json:"worktree"`
-}
-
 // Checkout is bound: root's Checkout, read from .git without running git. A
 // linked worktree's .git is a file naming <repo>/.git/worktrees/<name>; a
 // submodule's names <repo>/.git/modules/<name> and is no worktree.

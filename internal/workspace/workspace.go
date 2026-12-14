@@ -33,15 +33,71 @@ type Notice struct {
 	Params map[string]string `json:"params,omitempty"`
 }
 
-// Files, Git, Search, Orch and Agents are filled by F6.1, F7.1 and F8.1, each
-// in its own skeleton.
+// Orch and Agents are filled by F7.1 and F8.1, each in its own skeleton.
 type (
-	Files  interface{}
-	Git    interface{}
-	Search interface{}
 	Orch   interface{}
 	Agents interface{}
 )
+
+// Files, Git and Search are the bound methods of the desktop's Files, Git and
+// Search services with ctx first and root a host path: the same results and
+// errors (arch 002, C1). What stays on the Mac (Reveal, OpenWith, Machine,
+// FindMentions, and Import, which Upload replaces for a remote root) is not
+// here.
+
+// Files browses and edits the folders a host serves.
+type Files interface {
+	Branch(ctx context.Context, root string) (string, error)
+	Checkout(ctx context.Context, root string) (Checkout, error)
+	Worktrees(ctx context.Context, projectRoot string) (WorktreeList, error)
+	List(ctx context.Context, root, rel string) ([]Entry, error)
+	Find(ctx context.Context, root, query string) ([]Entry, error)
+	Read(ctx context.Context, root, rel string) (FileContent, error)
+	Image(ctx context.Context, root, rel string) (string, error)
+	Write(ctx context.Context, root, rel, text, expected string) (WriteResult, error)
+	Capabilities(ctx context.Context) (Caps, error)
+	Create(ctx context.Context, root, rel, name string, isDir bool) (string, error)
+	Rename(ctx context.Context, root, rel, newName string) (string, error)
+	Duplicate(ctx context.Context, root, rel string) (CopyResult, error)
+	Paste(ctx context.Context, root, srcRel, dirRel string) (CopyResult, error)
+	// Trash keeps its signature; TrashDir and PerVolumeTrash are Options (D18).
+	Trash(ctx context.Context, root, rel string) error
+	// Trashed lists the trash index (index.jsonl) across volumes.
+	Trashed(ctx context.Context) ([]TrashItem, error)
+	// Upload begins an upload of size bytes to rel of root (FR-28).
+	Upload(ctx context.Context, root, rel string, size int64) (Upload, error)
+	// Browse lists the directories of path, outside the confinement, for the
+	// folder picker (FR-22).
+	Browse(ctx context.Context, path string) (DirList, error)
+}
+
+// Git reads and changes the working tree of a folder, and reads a task's
+// changes.
+type Git interface {
+	Status(ctx context.Context, root string) GitStatus
+	Diff(ctx context.Context, root, rel string, staged bool, lines int) (GitDiff, error)
+	Stage(ctx context.Context, root string, paths []string) error
+	Unstage(ctx context.Context, root string, paths []string) error
+	StageAll(ctx context.Context, root string) error
+	UnstageAll(ctx context.Context, root string) error
+	StageHunk(ctx context.Context, root, rel string, hunkIndex int, diffHash string, lines int) error
+	UnstageHunk(ctx context.Context, root, rel string, hunkIndex int, diffHash string, lines int) error
+	PrepareDiscard(ctx context.Context, root, rel string) (DiscardFacts, error)
+	Discard(ctx context.Context, root, rel, token string) error
+	Commit(ctx context.Context, root, message string) GitCommitResult
+	TaskSource(ctx context.Context, projectRoot, taskID string) TaskSource
+	TaskDiff(ctx context.Context, projectRoot, taskID string) TaskDiffList
+	TaskDiffFile(ctx context.Context, projectRoot, taskID string, e TaskDiffEntry, mergeBase, head string) (TaskDiffSides, error)
+}
+
+// Search finds files and text in a folder.
+type Search interface {
+	Paths(ctx context.Context, root string) (PathList, error)
+	// Start searches root for query and calls emit with each batch, the last
+	// with Done set; a new Start supersedes the running one.
+	Start(ctx context.Context, id, root, query string, matchCase bool, emit func(SearchEvent)) error
+	Cancel(ctx context.Context, id string)
+}
 
 // Terminals runs shells on a host. Paths are the host's own.
 type Terminals interface {

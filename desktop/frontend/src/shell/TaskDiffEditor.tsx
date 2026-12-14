@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { TaskDiffSides } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { TaskDiffSides } from "../models";
 import { languageFor } from "../editor";
 import { codedText } from "../coded";
 import { useLanguage } from "../i18n";

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { VaultGraph, VaultNode } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { VaultGraph, VaultNode } from "./models";
 import { setLanguage } from "./i18n";
 import {
   BIG_GRAPH,

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Bell, Bot, BookOpen, Folder, Gauge, Info, Keyboard, Languages, SquareTerminal } from "lucide-react";
 import { ChatService, Projects, Vault } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { About, CLISpend, CLIUsage, Prefs, VaultStatus } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { About, CLISpend, CLIUsage, Prefs, VaultStatus } from "../models";
 import type { Workspace } from "../api";
 import { Kbd } from "./bits";
 import { ProjectsSetup, SHORTCUTS } from "./Main";

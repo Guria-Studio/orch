@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import { Browser } from "@wailsio/runtime";
 import { AlertTriangle, ArchiveX, Bug, CalendarDays, CircleCheck, CircleQuestionMark, Flame, Info, Lightbulb, Link2Off, LoaderCircle, MessageSquareText, Pencil, Quote, RefreshCw, X, type LucideIcon } from "lucide-react";
 import { Vault } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { VaultNode, VaultNote } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { VaultNode, VaultNote } from "../models";
 import { problemOf, tipoMeta } from "../vault";
 import { causeOf, errorText } from "../coded";
 import { getLocale, t as say, useLanguage, useT } from "../i18n";

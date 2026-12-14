@@ -1,6 +1,6 @@
 // The file tree's context menu: what it offers for a row (or the background)
 // and the checks on a typed name. Pure, so it is tested without a window.
-import type { ImportResult } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { ImportResult } from "../models";
 import { t } from "../i18n";
 
 export type OpenApp = { id: string; label: string };

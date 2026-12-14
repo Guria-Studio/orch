@@ -1,6 +1,6 @@
 import type { Workspace } from "./api";
 import { causeOf } from "./coded";
-import type { TaskWorktree } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { TaskWorktree } from "./models";
 
 // Task worktrees in the shell: which folders are one, and what they are called.
 // Pure: no React, no bindings calls (the shell asks Files.Worktrees).

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { CLISpend, CLIUsage } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { CLISpend, CLIUsage } from "../models";
 import { clusterLabel, clusterRings, concentric, ringsLegend, until, type Concentric, type Win } from "./usageRings";
 import { budgetPct, cliName, costText, formatBudget, formatUSD, mergeSpend, sharesNote, spendErrorText, spendRing, spendState, spendTitle, tokenLine, type Spend, type SpendRing } from "./usageSpend";
 import { codedText } from "../coded";

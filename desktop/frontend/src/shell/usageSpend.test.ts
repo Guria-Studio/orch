@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { CLISpend, SpendTotals } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { CLISpend, SpendTotals } from "../models";
 import { setLanguage } from "../i18n";
 import {
   budgetInputValue,

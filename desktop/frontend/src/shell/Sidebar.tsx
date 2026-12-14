@@ -12,7 +12,7 @@ import { t as tr, useT } from "../i18n";
 import { Worktrees } from "./Worktrees";
 import { Servers } from "./Servers";
 import type { ServerInfo } from "../servers";
-import type { TaskWorktree } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { TaskWorktree } from "../models";
 
 export type View = "home" | "tasks" | "agents" | "skills" | "vault" | "task" | "chat" | "new" | "file" | "init";
 

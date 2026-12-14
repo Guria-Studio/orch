@@ -1,4 +1,4 @@
-import type { GitLine } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { GitLine } from "./models";
 import type { ScmHunk } from "./scm";
 
 // A task's change as the dashboard serves it (GET /p/<project>/api/task/{id}/diff,

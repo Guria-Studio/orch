@@ -135,14 +135,6 @@ type RemoteTab struct {
 	Title   string `json:"title"`
 }
 
-// DirList is a server directory's subdirectories, for the folder picker
-// (FR-22; F6.1 fills it and moves it to the seam).
-type DirList struct {
-	Path      string   `json:"path"`
-	Dirs      []string `json:"dirs"`
-	Truncated bool     `json:"truncated,omitempty"`
-}
-
 func init() { application.RegisterEvent[ServerInfo]("server") }
 
 // serversOptions are what tests change; the zero value is production's

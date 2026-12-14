@@ -1,6 +1,6 @@
 // The composer's pure parts: slash commands, @-mentions, images, and turning
 // a draft into the prompt blocks the Go side sends (ChatService.SendBlocks).
-import type { PromptBlock } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { PromptBlock } from "./models";
 import { t } from "./i18n";
 
 // ---- Fuzzy matching ---------------------------------------------------------

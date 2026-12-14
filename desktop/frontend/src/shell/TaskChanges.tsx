@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThemedToken } from "shiki";
 import { ChevronDown, ChevronRight, LoaderCircle, MessageSquareWarning, RefreshCw } from "lucide-react";
-import type { GitLine } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { GitLine } from "../models";
 import type { ProjectTasks, Task } from "../api";
 import { tokenLines } from "../gitHighlight";
 import { langFor } from "../highlight";

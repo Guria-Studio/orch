@@ -1,4 +1,4 @@
-import type { Share, ShareFacts } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { Share, ShareFacts } from "./models";
 import { codedText } from "./coded";
 
 // Shared ports: the browser tab's Share button puts a local server on the

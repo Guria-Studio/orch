@@ -1,4 +1,4 @@
-import type { PathList } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { PathList } from "./models";
 
 // Quick open's pure half: the index of a scope's paths, the path-aware ranker
 // and the per-root cache.

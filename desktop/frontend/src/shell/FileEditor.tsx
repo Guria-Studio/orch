@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, LoaderCircle } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { FileContent } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { FileContent } from "../models";
 import { docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, openingText, writeOutcome } from "../editor";
 import { tabKey } from "../tabs";
 import { clampReveal, onReveal, takeReveal, type Reveal } from "../reveal";
