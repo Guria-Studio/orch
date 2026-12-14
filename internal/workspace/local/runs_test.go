@@ -1,0 +1,303 @@
+package local
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Guria-Studio/orch/internal/config"
+	orchengine "github.com/Guria-Studio/orch/internal/engine"
+	"github.com/Guria-Studio/orch/internal/workspace"
+)
+
+// The run a test starts is this test binary again (runsHelperEnv set, argv
+// "orch run --project-root <root>"): it prints its PATH, takes the project's
+// real run lock (orchengine.AcquireRunLock) and blocks reading the project's
+// release FIFO until the test opens it for writing. Nothing sleeps: the test
+// releases a run by opening the FIFO, and waits for its end with a blocking
+// flock on the lock it held.
+const runsHelperEnv = "ORCH_RUNS_TEST_HELPER"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(runsHelperEnv) == "1" && len(os.Args) == 4 && os.Args[1] == "run" && os.Args[2] == "--project-root" {
+		os.Exit(runsHelper(os.Args[3]))
+	}
+	os.Exit(m.Run())
+}
+
+func runsHelper(root string) int {
+	fmt.Printf("helper PATH=%s\n", os.Getenv("PATH"))
+	paths, err := config.ResolvePaths(root, "", "")
+	if err != nil {
+		fmt.Println("helper:", err)
+		return 2
+	}
+	lock, err := orchengine.AcquireRunLock(paths.StateDir())
+	if err != nil {
+		fmt.Println("helper:", err)
+		return 3
+	}
+	_ = lock // held until the process exits
+	fmt.Println("helper locked")
+	f, err := os.Open(releaseFIFO(root)) // blocks until the test opens it for writing
+	if err != nil {
+		fmt.Println("helper:", err)
+		return 4
+	}
+	_, _ = f.Read(make([]byte, 1)) // EOF once the test closes it
+	_ = f.Close()
+	fmt.Println("helper released")
+	return 0
+}
+
+func releaseFIFO(root string) string { return filepath.Join(root, "release.fifo") }
+
+// runsFixture is an admitted orch project, a home and the Options of a host
+// whose orch is this test binary.
+type runsFixture struct {
+	home, root, stateDir string
+	opts                 Options
+}
+
+func newRunsFixture(t *testing.T) *runsFixture {
+	t.Helper()
+	home := t.TempDir()
+	root := filepath.Join(t.TempDir(), "proj")
+	if err := os.MkdirAll(filepath.Join(root, ".orchestrator"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(releaseFIFO(root), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := config.ResolvePaths(root, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "PATH=") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env, "PATH=/usr/bin:/bin", runsHelperEnv+"=1")
+	tick := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	return &runsFixture{
+		home: home, root: root, stateDir: paths.StateDir(),
+		opts: Options{
+			Home:    home,
+			OrchBin: exe,
+			Env:     env,
+			Roots: func(context.Context) ([]string, []string, error) {
+				return []string{root}, nil, nil
+			},
+			Clock: func() time.Time { tick = tick.Add(time.Second); return tick },
+		},
+	}
+}
+
+// start starts a run and arranges for it to be killed if the test ends
+// without releasing it.
+func (f *runsFixture) start(t *testing.T, o workspace.Orch) workspace.RunState {
+	t.Helper()
+	st, err := o.RunStart(context.Background(), f.root)
+	if err != nil {
+		t.Fatalf("RunStart: %v", err)
+	}
+	if !st.Running || st.PID <= 0 {
+		t.Fatalf("RunStart = %+v, want a running pid", st)
+	}
+	pid := st.PID
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	return st
+}
+
+// release lets the helper run end, and returns once it has: its lock is
+// free.
+func (f *runsFixture) release(t *testing.T) {
+	t.Helper()
+	w, err := os.OpenFile(releaseFIFO(f.root), os.O_WRONLY, 0) // blocks until the helper reads
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	lf, err := os.Open(filepath.Join(f.stateDir, orchengine.RunLockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lf.Close() }()
+	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err != nil { // blocks until the run is gone
+		t.Fatal(err)
+	}
+	_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+}
+
+func (f *runsFixture) runsDir() string {
+	return filepath.Join(RunsDir(f.home), filepath.Base(f.root))
+}
+
+func TestRunStartStartsTheRunDetachedWithCurrentFirstOnPath(t *testing.T) {
+	f := newRunsFixture(t)
+	o := NewWithStart(f.opts, nil).Orch()
+	st := f.start(t, o)
+
+	// Its own session: a session leader leads its process group, which is
+	// not the test's.
+	pgid, err := syscall.Getpgid(st.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pgid != st.PID || pgid == syscall.Getpgrp() {
+		t.Errorf("run's process group = %d, want its own (%d), not the test's (%d)", pgid, st.PID, syscall.Getpgrp())
+	}
+
+	rec, err := ReadRunJSON(f.runsDir())
+	if err != nil {
+		t.Fatalf("run.json: %v", err)
+	}
+	if rec.PID != st.PID || rec.Root != f.root || rec.Log != st.Log || rec.ProcStart == "" {
+		t.Errorf("run.json = %+v, want pid %d, root %s, log %s and a procStart", rec, st.PID, f.root, st.Log)
+	}
+	if filepath.Dir(st.Log) != f.runsDir() || !strings.HasSuffix(st.Log, ".log") {
+		t.Errorf("log %s, want a .log under %s", st.Log, f.runsDir())
+	}
+
+	f.release(t)
+	b, err := os.ReadFile(st.Log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(b)
+	wantPath := "helper PATH=" + CurrentDir(f.home) + ":/usr/bin:/bin\n"
+	if !strings.Contains(log, wantPath) {
+		t.Errorf("log = %q, want the run's PATH to start with ~/.orch/bin/current: %q", log, wantPath)
+	}
+	if !strings.Contains(log, "helper locked\n") || !strings.Contains(log, "helper released\n") {
+		t.Errorf("log = %q, want the run's whole output", log)
+	}
+}
+
+func TestRunStartRecordsTheInstallKey(t *testing.T) {
+	home := t.TempDir()
+	if got := installKey(home, filepath.Join(home, ".orch", "bin", "v1.2.3-abcd", "orch")); got != "v1.2.3-abcd" {
+		t.Errorf("installKey = %q, want v1.2.3-abcd", got)
+	}
+	for _, bin := range []string{
+		filepath.Join(home, ".orch", "bin", "current", "orch"),
+		filepath.Join(home, "elsewhere", "orch"),
+		filepath.Join(home, ".orch", "bin", "k", "sub", "orch"),
+	} {
+		if got := installKey(home, bin); got != "" {
+			t.Errorf("installKey(%s) = %q, want \"\"", bin, got)
+		}
+	}
+}
+
+func TestRunStartRefusesASecondRunWithTheFirstsPid(t *testing.T) {
+	f := newRunsFixture(t)
+	o := NewWithStart(f.opts, nil).Orch()
+	first := f.start(t, o)
+
+	logs, _ := filepath.Glob(filepath.Join(f.runsDir(), "*.log"))
+	_, err := o.RunStart(context.Background(), f.root)
+	code, params := workspace.CodeOf(err)
+	if code != "run.already_running" || params["pid"] != strconv.Itoa(first.PID) || params["started"] == "" {
+		t.Errorf("second RunStart = %v (%s %v), want run.already_running with pid %d and started", err, code, params, first.PID)
+	}
+	after, _ := filepath.Glob(filepath.Join(f.runsDir(), "*.log"))
+	if len(after) != len(logs) {
+		t.Errorf("the refused start made a log: %v -> %v", logs, after)
+	}
+	f.release(t)
+}
+
+func TestRunStartKeepsThreeLogs(t *testing.T) {
+	f := newRunsFixture(t)
+	o := NewWithStart(f.opts, nil).Orch()
+	var logs []string
+	for range 4 {
+		st := f.start(t, o)
+		logs = append(logs, st.Log)
+		f.release(t)
+	}
+	got, _ := filepath.Glob(filepath.Join(f.runsDir(), "*.log"))
+	if len(got) != KeptRunLogs {
+		t.Fatalf("logs = %v, want %d", got, KeptRunLogs)
+	}
+	if _, err := os.Stat(logs[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("oldest log %s still there (%v)", logs[0], err)
+	}
+	for _, l := range logs[1:] {
+		if _, err := os.Stat(l); err != nil {
+			t.Errorf("log %s: %v", l, err)
+		}
+	}
+}
+
+func TestRunOutlivesTheRequestAndTheHost(t *testing.T) {
+	f := newRunsFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	h := NewWithStart(f.opts, nil)
+	st, err := h.Orch().RunStart(ctx, f.root)
+	if err != nil || !st.Running {
+		t.Fatalf("RunStart = %+v, %v", st, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(st.PID, syscall.SIGKILL) })
+	// The request is over and the host is gone: nothing of the starter
+	// holds the run.
+	cancel()
+	if c, ok := h.(interface{ Close() error }); ok {
+		_ = c.Close()
+	}
+	h = nil
+	if err := syscall.Kill(st.PID, 0); err != nil {
+		t.Fatalf("run %d gone after its host closed: %v", st.PID, err)
+	}
+	if code, _ := workspace.CodeOf(func() error {
+		_, err := NewWithStart(f.opts, nil).Orch().RunStart(context.Background(), f.root)
+		return err
+	}()); code != "run.already_running" {
+		t.Errorf("a new host does not see the run holding its lock (code %q)", code)
+	}
+	f.release(t)
+}
+
+func TestRunStartRefusesWhatIsNotAnAdmittedProject(t *testing.T) {
+	f := newRunsFixture(t)
+	o := NewWithStart(f.opts, nil).Orch()
+
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.MkdirAll(filepath.Join(other, ".orchestrator"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.RunStart(context.Background(), other); err == nil {
+		t.Fatal("RunStart started a run in a folder that is not admitted")
+	} else if code, _ := workspace.CodeOf(err); code != "files.not_added" {
+		t.Errorf("RunStart(not admitted) = %v, want files.not_added", err)
+	}
+
+	plain := filepath.Join(t.TempDir(), "plain")
+	if err := os.MkdirAll(plain, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	f.opts.Roots = func(context.Context) ([]string, []string, error) { return nil, []string{plain}, nil }
+	o = NewWithStart(f.opts, nil).Orch()
+	if _, err := o.RunStart(context.Background(), plain); err == nil {
+		t.Fatal("RunStart started a run in a folder with no .orchestrator")
+	} else if code, _ := workspace.CodeOf(err); code != "remote.protocol" {
+		t.Errorf("RunStart(not a project) = %v, want remote.protocol", err)
+	}
+	if entries, _ := os.ReadDir(RunsDir(f.home)); len(entries) != 0 {
+		t.Errorf("a refused start left %v under the runs dir", entries)
+	}
+}

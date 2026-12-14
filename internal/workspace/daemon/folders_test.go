@@ -303,10 +303,16 @@ func TestFoldersSyncOfANewProjectFolderShowsItInThePortfolio(t *testing.T) {
 func TestOrchInitAndRunsAnswerProtocolUntilF72(t *testing.T) {
 	f := startDaemon(t)
 	c, _ := dial(t, f.sock)
-	for _, m := range []string{wire.MethodOrchInit, wire.MethodRunStart, wire.MethodRunStop, wire.MethodRunAttach} {
+	for _, m := range []string{wire.MethodOrchInit, wire.MethodRunStop, wire.MethodRunAttach} {
 		err := c.Call(ctxT(t), m, map[string]any{"root": f.home}, nil)
 		if code, _ := workspace.CodeOf(err); code != "remote.protocol" {
 			t.Errorf("%s = %v, want remote.protocol", m, err)
 		}
+	}
+	// run.start is filled (F7.2.T1): a folder no client added is refused
+	// before anything starts.
+	err := c.Call(ctxT(t), wire.MethodRunStart, map[string]any{"root": f.home}, nil)
+	if code, _ := workspace.CodeOf(err); code != "files.not_added" {
+		t.Errorf("run.start on a folder not added = %v, want files.not_added", err)
 	}
 }

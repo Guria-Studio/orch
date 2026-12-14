@@ -140,6 +140,7 @@ func New(opts Options) (*Daemon, error) {
 	d.portfolio = &portfolio{open: opts.Portfolio, logf: d.logf}
 	hopts := hostOptions(home, folders.roots, d.termExited)
 	hopts.Portfolio = d.portfolio.get
+	hopts.OrchBin = runBinary(home, opts.Build) // run.start (handlers_runs.go)
 	d.host = local.New(hopts)
 	d.portfolio.reopen(folders.union())
 	return d, nil
