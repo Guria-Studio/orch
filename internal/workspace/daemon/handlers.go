@@ -7,7 +7,8 @@
 // added the peer-uid check, the path fallback, the detached start, the idle
 // exit (idle.go), sessions.list/end (sessions.go), the boot id in HELLO
 // (bootid.go), daemon.shutdown and the version-mismatch mode (control.go),
-// and adds GC; F5.4 the replay ring.
+// and adds GC; F5.4 the replay ring; F6.1 the folder registry, folders.sync
+// and fs.browse (folders.go).
 package daemon
 
 import (
@@ -44,6 +45,7 @@ type Daemon struct {
 	home     string
 	host     workspace.Host
 	sessions Registry
+	folders  *registry // the folder registry: what the daemon admits (folders.go)
 	started  time.Time
 	boot     string       // the kernel's boot id, for HELLO ("" when unknown)
 	linger   lingerSource // what logind says, for host.info's notices (linger.go)
@@ -115,7 +117,12 @@ func New(opts Options) (*Daemon, error) {
 	} else {
 		d.boot = boot
 	}
-	d.host = local.New(hostOptions(home, d.termExited))
+	folders, err := openRegistry(home)
+	if err != nil {
+		d.logf("%v (the daemon admits no folder until a client syncs)", err)
+	}
+	d.folders = folders
+	d.host = local.New(hostOptions(home, folders.roots, d.termExited))
 	return d, nil
 }
 
@@ -190,6 +197,9 @@ func (c *conn) handlers() map[string]wire.Handler {
 		wire.MethodTermDetach: c.termDetach,
 		wire.MethodTermResize: c.termResize,
 		wire.MethodTermClose:  c.termClose,
+
+		wire.MethodFoldersSync: c.foldersSync,
+		wire.MethodFsBrowse:    c.fsBrowse,
 
 		wire.MethodSessionsList: c.sessionsList,
 		wire.MethodSessionsEnd:  c.sessionsEnd,

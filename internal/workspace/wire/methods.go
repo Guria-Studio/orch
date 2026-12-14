@@ -13,6 +13,9 @@ const (
 	MethodTermClose  = "term.close"  // {id}
 	MethodTermExit   = "term.exit"   // notification {id, code, reason}
 
+	MethodFoldersSync = "folders.sync" // {client, folders[]} → {admitted[], refused[{path, code}]}
+	MethodFsBrowse    = "fs.browse"    // {path} → workspace.DirList; directories only
+
 	MethodSessionsList = "sessions.list" // → Session[]; frozen v1
 	MethodSessionsEnd  = "sessions.end"  // {id}
 

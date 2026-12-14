@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,12 +70,6 @@ type TermExit struct {
 	Reason string `json:"reason"`
 }
 
-// errNotAdded refuses a directory the server does not admit. Until F6.1's
-// folder registry the server admits nothing but home (dir "").
-func errNotAdded(dir string) error {
-	return workspace.NewCoded("files.not_added", dir+" is not one of the folders added to orch", "root", dir)
-}
-
 func errNoSession(id string) error {
 	return &wire.Error{Code: wire.CodeInvalidParams, Message: "no terminal session " + id}
 }
@@ -107,9 +102,6 @@ func (c *conn) termOpen(ctx context.Context, params json.RawMessage) (any, error
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	if p.Dir != "" {
-		return nil, errNotAdded(p.Dir)
-	}
 	title := "shell"
 	if len(p.Argv) > 0 {
 		title = filepath.Base(p.Argv[0])
@@ -123,7 +115,10 @@ func (c *conn) termOpen(ctx context.Context, params json.RawMessage) (any, error
 	if d.closing {
 		return nil, errShuttingDown
 	}
-	term, err := c.terms().Open(ctx, "", p.Argv, workspace.Size{Cols: p.Cols, Rows: p.Rows})
+	// A non-empty dir is admitted by the local host over the folder registry
+	// (a synced folder or a verified task worktree of one; files.not_added,
+	// files.not_a_worktree or files.worktree_gone otherwise); "" is home.
+	term, err := c.terms().Open(ctx, p.Dir, p.Argv, workspace.Size{Cols: p.Cols, Rows: p.Rows})
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +126,7 @@ func (c *conn) termOpen(ctx context.Context, params json.RawMessage) (any, error
 		Session: workspace.Session{
 			Kind:    "terminal",
 			Title:   title,
-			Dir:     d.home,
+			Dir:     cmp.Or(p.Dir, d.home),
 			Started: time.Now().UTC().Format(time.RFC3339),
 		},
 		Term: term,
