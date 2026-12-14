@@ -1,4 +1,4 @@
-package main
+package local
 
 import (
 	"context"
@@ -113,9 +113,9 @@ func TestWalkSkipsBinaryAndLargeFiles(t *testing.T) {
 		"ok.txt":     "needle\n",
 		"nul.bin":    "needle\x00more\n",
 		"big.txt":    strings.Repeat("needle\n", 2<<20/7+1),
-		"exact.txt":  "needle\n" + strings.Repeat("x", maxRead-len("needle\n")),
+		"exact.txt":  "needle\n" + strings.Repeat("x", MaxRead-len("needle\n")),
 		"late.txt":   strings.Repeat("a", 9000) + "\x00needle\n",
-		"toobig.txt": "needle\n" + strings.Repeat("x", maxRead),
+		"toobig.txt": "needle\n" + strings.Repeat("x", MaxRead),
 	})
 	got, _, err := fx.search(t, context.Background(), "needle", true)
 	if err != nil {
