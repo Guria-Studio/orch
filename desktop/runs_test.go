@@ -3,8 +3,15 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/engine"
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
@@ -80,28 +87,126 @@ func TestRunMethodsRouteALocalRoot(t *testing.T) {
 	}
 }
 
-// A qualified root goes to its server's client, which answers remote.protocol
-// until F7.3; the local host is not asked.
-func TestRunMethodsRouteAQualifiedRootToItsServer(t *testing.T) {
+// The run the daemon starts is this test binary again, argv "orch run
+// --project-root <root>": it prints a line, takes the project's real run lock
+// and blocks until it is signalled. Nothing sleeps: the test waits on the
+// events of the log and, after a stop, on a blocking flock of the lock the
+// helper held.
+const runHelperLine = "helper output\n"
+
+func init() {
+	if len(os.Args) == 4 && os.Args[1] == "run" && os.Args[2] == "--project-root" {
+		os.Exit(runHelper(os.Args[3]))
+	}
+}
+
+func runHelper(root string) int {
+	fmt.Print(runHelperLine)
+	paths, err := config.ResolvePaths(root, "", "")
+	if err != nil {
+		fmt.Println("helper:", err)
+		return 2
+	}
+	lock, err := engine.AcquireRunLock(paths.StateDir())
+	if err != nil {
+		fmt.Println("helper:", err)
+		return 3
+	}
+	_ = lock // held until the process ends
+	select {}
+}
+
+// lockFree returns once the run holding root's lock is gone.
+func lockFree(t *testing.T, root string) {
+	t.Helper()
+	paths, err := config.ResolvePaths(root, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(paths.StateDir(), engine.RunLockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil { // blocks until the run is gone
+		t.Fatal(err)
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+}
+
+// A qualified root goes to its server over run.*: start answers running with
+// a pid, a second start run.already_running, the attach emits the log as
+// run-output events, and stop ends the run, after which a stop answers
+// run.not_running. The local host is not asked.
+func TestRunMethodsRunOnAServer(t *testing.T) {
 	p, s, _, id := searchServers(t)
 	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".orchestrator"), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	root, err := s.AddFolder(id, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	host := &orchHost{}
 	p.router = newRouter(host, s)
+	events := make(chan RunOutputEvent, 64)
+	p.emit = func(name string, data any) {
+		if ev, ok := data.(RunOutputEvent); ok && name == "run-output" {
+			events <- ev
+		}
+	}
+
+	st, err := p.StartRun(root)
+	if err != nil || !st.Running || st.PID <= 0 {
+		t.Fatalf("StartRun = %+v, %v", st, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(st.PID, syscall.SIGKILL) })
 
 	_, err = p.StartRun(root)
-	wantRunCode(t, err, "remote.protocol")
+	wantRunCode(t, err, "run.already_running")
+
+	if err := p.AttachRunOutput(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.attaches.swap(root, func() {}) })
+	var got []byte
+	for !strings.Contains(string(got), runHelperLine) {
+		ev := <-events
+		if ev.Root != root {
+			t.Fatalf("run-output for %q, want %q", ev.Root, root)
+		}
+		data, err := base64.StdEncoding.DecodeString(ev.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ev.Offset != int64(len(got)) || ev.Gap != 0 {
+			t.Fatalf("event at offset %d gap %d, want offset %d and no gap", ev.Offset, ev.Gap, len(got))
+		}
+		got = append(got, data...)
+	}
+
+	if st, err = p.StopRun(root, false); err != nil || st.PID <= 0 {
+		t.Fatalf("StopRun = %+v, %v", st, err)
+	}
+	lockFree(t, dir)
 	_, err = p.StopRun(root, false)
-	wantRunCode(t, err, "remote.protocol")
-	wantRunCode(t, p.AttachRunOutput(root, 0), "remote.protocol")
-	_, err = p.InitOrch(root)
-	wantRunCode(t, err, "remote.protocol")
+	wantRunCode(t, err, "run.not_running")
 	if len(host.calls) != 0 {
 		t.Fatalf("the local host got %v for a remote root", host.calls)
 	}
+}
+
+// InitOrch is not filled on a server yet: it answers remote.protocol.
+func TestInitOrchOnAServerStaysUnfilled(t *testing.T) {
+	p, s, _, id := searchServers(t)
+	root, err := s.AddFolder(id, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.router = newRouter(&orchHost{}, s)
+	_, err = p.InitOrch(root)
+	wantRunCode(t, err, "remote.protocol")
 }
 
 // A server id nobody saved is refused, and so is a folder that is not one
