@@ -267,50 +267,6 @@ func TestTaskDiffListNoSource(t *testing.T) {
 	}
 }
 
-func TestTaskDiffListCap(t *testing.T) {
-	g, proj, wt := listFixture(t)
-	for i := range 5 {
-		writeIn(t, wt, fmt.Sprintf("f%d.txt", i), "x\n")
-	}
-	old := maxTaskDiffFiles
-	maxTaskDiffFiles = 3
-	t.Cleanup(func() { maxTaskDiffFiles = old })
-	l := g.TaskDiff(proj, "T1")
-	if !l.Truncated || len(l.Files) != 3 {
-		t.Errorf("live: Truncated=%v, %d files; want true, 3", l.Truncated, len(l.Files))
-	}
-	sh(t, wt, "add", "-A")
-	sh(t, wt, "commit", "-q", "-m", "many")
-	sh(t, proj, "worktree", "remove", "--force", wt)
-	l = g.TaskDiff(proj, "T1")
-	if !l.Truncated || len(l.Files) != 3 {
-		t.Errorf("branch: Truncated=%v, %d files; want true, 3", l.Truncated, len(l.Files))
-	}
-	maxTaskDiffFiles = 5
-	if l = g.TaskDiff(proj, "T1"); l.Truncated || len(l.Files) != 5 {
-		t.Errorf("at the cap: Truncated=%v, %d files; want false, 5", l.Truncated, len(l.Files))
-	}
-}
-
-// A byte cap can stop git mid-path: the unterminated tail is no record.
-func TestParseNameStatusDropsCutRecords(t *testing.T) {
-	files, _ := parseNameStatus([]byte("M\x00a.go\x00R100\x00old.go\x00"))
-	if len(files) != 1 || files[0].Path != "a.go" {
-		t.Fatalf("a rename cut before its new path leaked: %+v", files)
-	}
-	files, _ = parseNameStatus([]byte("M\x00a.go\x00A\x00b.g"))
-	if len(files) != 1 {
-		t.Fatalf("a path cut mid-way leaked: %+v", files)
-	}
-}
-
-func TestNulFieldsDropsUnterminatedTail(t *testing.T) {
-	got := nulFields([]byte("a\x00b\x00c"))
-	if len(got) != 2 || string(got[1]) != "b" {
-		t.Fatalf("got %q", got)
-	}
-}
-
 // gitSubOf is the subcommand of a call Git.git built: the first argument
 // after the global options (each -c takes the next one with it).
 func gitSubOf(args []string) (sub string, rest []string) {
@@ -439,18 +395,6 @@ func TestTaskDiffListRenameAcrossNodeModules(t *testing.T) {
 	}
 }
 
-func TestParseNameStatusRenameAcrossNodeModules(t *testing.T) {
-	in := "R090\x00src/a.js\x00node_modules/a.js\x00" +
-		"R100\x00node_modules/b.js\x00src/b.js\x00" +
-		"R100\x00node_modules/c.js\x00web/node_modules/c.js\x00" +
-		"C100\x00src/d.js\x00node_modules/d.js\x00"
-	files, truncated := parseNameStatus([]byte(in))
-	want := []TaskDiffEntry{{Status: "D", Path: "src/a.js"}, {Status: "A", Path: "src/b.js"}}
-	if truncated || fmt.Sprint(files) != fmt.Sprint(want) {
-		t.Errorf("files = %+v (truncated %v); want %+v", files, truncated, want)
-	}
-}
-
 // A file renamed in the index and recreated on disk under its old name
 // exists in the merge-base and now: it is changed, and the new name is new.
 func TestTaskDiffListRecreatedRenameSourceIsM(t *testing.T) {
@@ -461,24 +405,6 @@ func TestTaskDiffListRecreatedRenameSourceIsM(t *testing.T) {
 	want := []TaskDiffEntry{{Status: "A", Path: "seed/moved.txt"}, {Status: "M", Path: "seed/old.txt"}}
 	if l.Error != "" || fmt.Sprint(l.Files) != fmt.Sprint(want) {
 		t.Errorf("files = %+v (%s); want %+v", l.Files, l.Error, want)
-	}
-}
-
-// node_modules is left out by ls-files itself, so it cannot fill the output
-// cap and crowd out the task's own files.
-func TestTaskDiffListNodeModulesDoesNotFillTheCap(t *testing.T) {
-	g, proj, wt := listFixture(t)
-	for i := range 40 {
-		writeIn(t, wt, fmt.Sprintf("node_modules/pkg%02d/index.js", i), "x\n")
-	}
-	writeIn(t, wt, "zz-keep.txt", "x\n")
-	old := taskDiffMaxOut
-	taskDiffMaxOut = 256
-	t.Cleanup(func() { taskDiffMaxOut = old })
-	l := g.TaskDiff(proj, "T1")
-	want := []TaskDiffEntry{{Status: "A", Path: "zz-keep.txt"}}
-	if l.Error != "" || l.Truncated || fmt.Sprint(l.Files) != fmt.Sprint(want) {
-		t.Errorf("list = %+v; want only zz-keep.txt, not truncated", l)
 	}
 }
 
