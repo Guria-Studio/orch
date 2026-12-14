@@ -11,7 +11,21 @@ export type Target = { path: string; dir: boolean } | null;
 
 export type MenuItem =
   | { kind: "sep" }
-  | { kind: "item"; id: string; label: string; danger?: boolean; submenu?: MenuItem[] };
+  | {
+      kind: "item";
+      id: string;
+      label: string;
+      danger?: boolean;
+      submenu?: MenuItem[];
+      // Shown but not usable; `hint` says why (a remote file's Reveal / Open With).
+      disabled?: boolean;
+      hint?: string;
+      // Asked before the action runs (a remote file's trash names the server's).
+      confirm?: { title: string; body: string; action: string };
+    };
+
+// The server a remote root lives on; null for a local root.
+export type RemoteScope = { server: string } | null;
 
 const sep: MenuItem = { kind: "sep" };
 const item = (id: string, label: string, extra: Partial<MenuItem> = {}): MenuItem => ({ kind: "item", id, label, ...extra }) as MenuItem;
@@ -24,7 +38,7 @@ export const isBrowsable = (path: string) => BROWSABLE.test(path);
 
 // Groups of entries, in order, with a separator between the groups that are
 // not empty. A first or last separator never shows.
-export function buildMenu(target: Target, caps: Caps, canPaste: boolean): MenuItem[] {
+export function buildMenu(target: Target, caps: Caps, canPaste: boolean, remote: RemoteScope = null): MenuItem[] {
   const groups: MenuItem[][] = [[item("new-file", t("files.menu.new_file")), item("new-dir", t("files.menu.new_folder"))]];
   if (target) {
     groups.push([
@@ -40,10 +54,30 @@ export function buildMenu(target: Target, caps: Caps, canPaste: boolean): MenuIt
     groups[0].push(item("paste", t("files.menu.paste")));
   }
   const where: MenuItem[] = [];
-  if (target && caps.apps.length) where.push(item("open-in", t("files.menu.open_in"), { submenu: caps.apps.map((a) => item(`open:${a.id}`, a.id === "default" ? t("files.menu.default_app") : a.label)) }));
-  if (caps.reveal) where.push(item("reveal", t("files.menu.reveal")));
+  if (remote) {
+    // Finder and the apps on this Mac cannot reach a file on a server: say so
+    // instead of leaving the entries out.
+    const server = remote.server;
+    if (target) where.push(item("open-in", t("files.menu.open_in"), { disabled: true, hint: t("remote.menu.open_with_local_only", { server }) }));
+    where.push(item("reveal", t("files.menu.reveal"), { disabled: true, hint: t("remote.menu.reveal_local_only", { server }) }));
+  } else {
+    if (target && caps.apps.length) where.push(item("open-in", t("files.menu.open_in"), { submenu: caps.apps.map((a) => item(`open:${a.id}`, a.id === "default" ? t("files.menu.default_app") : a.label)) }));
+    if (caps.reveal) where.push(item("reveal", t("files.menu.reveal")));
+  }
   groups.push(where);
-  if (target) groups.push([item("rename", t("files.menu.rename")), ...(caps.trash ? [item("trash", t("files.menu.trash"), { danger: true })] : [])]);
+  if (target) {
+    const trash = remote
+      ? item("trash", t("files.menu.trash"), {
+          danger: true,
+          confirm: {
+            title: t("remote.menu.trash_confirm.title", { name: baseOf(target.path), server: remote.server }),
+            body: t("remote.menu.trash_confirm.body", { server: remote.server }),
+            action: t("remote.menu.trash_confirm.action", { server: remote.server }),
+          },
+        })
+      : item("trash", t("files.menu.trash"), { danger: true });
+    groups.push([item("rename", t("files.menu.rename")), ...(caps.trash ? [trash] : [])]);
+  }
   return groups
     .filter((g) => g.length)
     .flatMap((g, i) => (i ? [sep, ...g] : g));
