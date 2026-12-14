@@ -23,6 +23,7 @@ import (
 // .orchestrator/), and records its arguments next to the project.
 
 func TestMain(m *testing.M) {
+	local.RunsTestHelper() // runs_test.go's `orch run` stand-in, when asked for
 	if len(os.Args) == 5 && os.Args[1] == "init" && os.Args[3] == "--project-name" {
 		dir := os.Args[2]
 		if err := os.MkdirAll(filepath.Join(dir, ".orchestrator"), 0o750); err != nil {

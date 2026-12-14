@@ -43,6 +43,7 @@ var droppedHeaders = map[string]bool{"Host": true, "Content-Length": true}
 // Orch is the local Orch over opts.Portfolio.
 type Orch struct {
 	portfolio func() (http.Handler, error)
+	runs      *Runs // nil: run.start is not implemented here
 	// Init's: the admission, the binary and its environment (init.go).
 	init initAdmit
 	bin  string
@@ -176,9 +177,13 @@ func (b *bodyRecorder) Write(p []byte) (int, error) {
 	return b.body.Write(p)
 }
 
-// RunStart starts a detached `orch run`: F7.2.
-func (o *Orch) RunStart(context.Context, string) (workspace.RunState, error) {
-	return workspace.RunState{}, ErrNotImplemented()
+// RunStart starts a detached `orch run` (runs.go); a host built without
+// Runs answers "not implemented".
+func (o *Orch) RunStart(ctx context.Context, root string) (workspace.RunState, error) {
+	if o.runs == nil {
+		return workspace.RunState{}, ErrNotImplemented()
+	}
+	return o.runs.Start(ctx, root)
 }
 
 // RunStop signals a project's run: F7.2.
