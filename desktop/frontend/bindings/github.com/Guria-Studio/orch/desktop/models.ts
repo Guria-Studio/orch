@@ -205,6 +205,14 @@ export interface Caps {
 export interface ChatEvent {
     "session": string;
     "event": chat$0.Event;
+
+    /**
+     * Seq numbers a remote conversation's events from 1 and Gap counts the
+     * events its server could not deliver before this one; both are 0 for a
+     * local conversation.
+     */
+    "seq"?: number;
+    "gap"?: number;
 }
 
 /**
@@ -729,6 +737,15 @@ export interface SavedConversation {
      * SessionID is the agent's ACP session id, what session/load takes.
      */
     "sessionId": string;
+
+    /**
+     * Server and Session name a conversation that runs on a server: its
+     * saved id (8 hex) and the server's own session id, which the page
+     * attaches to again. Both are empty for a local one, and absent from a
+     * file written before F8; Folder is then the qualified root.
+     */
+    "server"?: string;
+    "session"?: string;
     "title": string;
 
     /**

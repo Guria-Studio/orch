@@ -48,6 +48,7 @@ func main() {
 	servers := newServers(projects, nil, productionServers())
 	bridge := newBridge(servers)
 	terminals.servers = servers
+	chat.projects, chat.servers = projects, servers
 	// A remote root's files, git and search calls go to its server (router.go).
 	rt := newRouter(terminals.host, servers)
 	projects.router = rt

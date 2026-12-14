@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"sort"
@@ -16,6 +17,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/chat"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // ChatService holds the window's conversations (bound as a service). Each
@@ -36,6 +38,25 @@ type ChatService struct {
 	// saving guards its files.
 	dir    string
 	saving sync.Mutex
+
+	// projects admits a local folder (Files.open: an added folder or one of
+	// its task worktrees); nil admits nothing. servers routes a qualified
+	// folder or id to its server (nil: everything is this Mac's).
+	projects *Projects
+	servers  *Servers
+
+	// attached holds the detach of each remote conversation with a live
+	// attachment; remote is what the Go side knows of the remote ones it
+	// opened, for Save.
+	attached map[string]func()
+	remote   map[string]remoteChat
+}
+
+// remoteChat is what Save keeps of a conversation that runs on a server.
+type remoteChat struct {
+	dir   string // the qualified folder it runs in
+	agent string // the agent id it was started with
+	name  string // how the agent named itself
 }
 
 type conversation struct {
@@ -62,6 +83,11 @@ func newChatService() *ChatService {
 type ChatEvent struct {
 	Session string     `json:"session"`
 	Event   chat.Event `json:"event"`
+	// Seq numbers a remote conversation's events from 1 and Gap counts the
+	// events its server could not deliver before this one; both are 0 for a
+	// local conversation.
+	Seq int64 `json:"seq,omitempty"`
+	Gap int64 `json:"gap,omitempty"`
 }
 
 // Registered so `wails3 generate bindings` types the page's listener.
@@ -73,6 +99,16 @@ type Opened = workspace.Opened
 // Agents lists the agent ids a conversation in projectDir can use: the
 // project's acp.agents first, then orch's ACP registry snapshot.
 func (c *ChatService) Agents(projectDir string) ([]string, error) {
+	h, path, remote, err := c.folder(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	if remote {
+		return h.Agents().IDs(callCtx(), path)
+	}
+	if err := c.admit(projectDir); err != nil {
+		return nil, err
+	}
 	configured, err := configuredAgents(projectDir)
 	if err != nil {
 		return nil, err
@@ -102,6 +138,16 @@ func (c *ChatService) Open(projectDir, spec string) (Opened, error) {
 // open starts the agent as conversation key; resume is the ACP session to
 // continue, "" for a new one.
 func (c *ChatService) open(projectDir, spec, key, resume string) (Opened, error) {
+	h, path, remote, err := c.folder(projectDir)
+	if err != nil {
+		return Opened{}, err
+	}
+	if remote {
+		return c.openRemote(h, projectDir, path, spec, resume)
+	}
+	if err := c.admit(projectDir); err != nil {
+		return Opened{}, err
+	}
 	id, model := acp.SplitSpec(spec)
 	if id == "" {
 		return Opened{}, errors.New("choose an agent")
@@ -186,6 +232,12 @@ func (c *ChatService) session(id string) (*conversation, error) {
 
 // Send starts a turn.
 func (c *ChatService) Send(id, prompt string) error {
+	if a, plain, remote, err := c.remoteOf(id); remote {
+		if err != nil {
+			return err
+		}
+		return a.Send(callCtx(), plain, prompt)
+	}
 	s, err := c.session(id)
 	if err != nil {
 		return err
@@ -195,6 +247,12 @@ func (c *ChatService) Send(id, prompt string) error {
 
 // Answer answers a permission request.
 func (c *ChatService) Answer(id, request, option string) error {
+	if a, plain, remote, err := c.remoteOf(id); remote {
+		if err != nil {
+			return err
+		}
+		return a.Answer(callCtx(), plain, request, option)
+	}
 	s, err := c.session(id)
 	if err != nil {
 		return err
@@ -204,6 +262,12 @@ func (c *ChatService) Answer(id, request, option string) error {
 
 // SetOption sets a session option (model, thought_level…).
 func (c *ChatService) SetOption(id, category, value string) error {
+	if a, plain, remote, err := c.remoteOf(id); remote {
+		if err != nil {
+			return err
+		}
+		return a.SetOption(callCtx(), plain, category, value)
+	}
 	s, err := c.session(id)
 	if err != nil {
 		return err
@@ -216,6 +280,12 @@ func (c *ChatService) SetOption(id, category, value string) error {
 // SetMode switches the conversation's mode (its mode option, else
 // session/set_mode) to one the agent offers.
 func (c *ChatService) SetMode(id, modeID string) error {
+	if a, plain, remote, err := c.remoteOf(id); remote {
+		if err != nil {
+			return err
+		}
+		return a.SetMode(callCtx(), plain, modeID)
+	}
 	s, err := c.session(id)
 	if err != nil {
 		return err
@@ -229,6 +299,12 @@ func (c *ChatService) SetMode(id, modeID string) error {
 // last reported them: what the composer shows after a change it asked for
 // (set_config_option's answer is no event).
 func (c *ChatService) State(id string) (chat.State, error) {
+	if a, plain, remote, err := c.remoteOf(id); remote {
+		if err != nil {
+			return chat.State{}, err
+		}
+		return a.State(callCtx(), plain)
+	}
 	s, err := c.session(id)
 	if err != nil {
 		return chat.State{}, err
@@ -238,6 +314,12 @@ func (c *ChatService) State(id string) (chat.State, error) {
 
 // Cancel stops the running turn.
 func (c *ChatService) Cancel(id string) error {
+	if a, plain, remote, err := c.remoteOf(id); remote {
+		if err != nil {
+			return err
+		}
+		return a.Cancel(callCtx(), plain)
+	}
 	s, err := c.session(id)
 	if err != nil {
 		return err
@@ -249,6 +331,12 @@ func (c *ChatService) Cancel(id string) error {
 // transcript: the person closed it. (Quitting the app keeps it:
 // ServiceShutdown does not come through here.)
 func (c *ChatService) Close(id string) error {
+	if a, plain, remote, err := c.remoteOf(id); remote {
+		if err != nil {
+			return err
+		}
+		return c.closeRemote(a, id, plain)
+	}
 	c.mu.Lock()
 	s := c.sessions[id]
 	delete(c.sessions, id)
@@ -272,6 +360,7 @@ func (c *ChatService) ServiceShutdown() error {
 	c.mu.Unlock()
 	c.stop()
 	c.opening.Wait()
+	c.detachAll()
 	for _, s := range all {
 		_ = s.Close()
 	}
@@ -314,4 +403,183 @@ func orchServer(projectDir string) []acp.MCPServer {
 	}
 	return []acp.MCPServer{{Name: "orch", Command: orch, Args: []string{"mcp"},
 		Env: []acp.EnvVar{{Name: "ORCH_PROJECT_ROOT", Value: projectDir}}}}
+}
+
+// folder is where a conversation in dir goes: remote false for a local folder
+// (admit checks it); for a qualified one, the server's client and the path on
+// it, refused with files.not_added before anything is sent when it is no
+// folder added on that server (the server checks again).
+func (c *ChatService) folder(dir string) (h workspace.Host, path string, remote bool, err error) {
+	return newRouter(nil, c.servers).folder(dir)
+}
+
+// admit lets a local folder in as Files.open does: one the person added, or a
+// task worktree of one. Anything else, or a service with no projects, gets the
+// coded refusal (files.not_added, files.not_a_worktree, files.worktree_gone).
+func (c *ChatService) admit(dir string) error {
+	if c.projects == nil {
+		return local.ErrNotAdded(dir)
+	}
+	r, err := (&Files{projects: c.projects}).open(dir)
+	if err != nil {
+		return err
+	}
+	return r.Close()
+}
+
+// remoteOf is the Agents that own a conversation id and the id on them;
+// remote is true for a <server>:<id> id. Any other id is this Mac's.
+func (c *ChatService) remoteOf(id string) (a workspace.Agents, plain string, remote bool, err error) {
+	if _, _, ok := splitID(id); !ok {
+		return nil, "", false, nil
+	}
+	if c.servers == nil {
+		return nil, "", true, badTarget(id)
+	}
+	h, plain, err := newRouter(nil, c.servers).parseID(id)
+	if err != nil {
+		return nil, "", true, err
+	}
+	return h.Agents(), plain, true, nil
+}
+
+// openRemote starts the agent on the server that serves dir (path on it) and
+// records the conversation as a remote tab, to reopen on launch (D21). The id
+// the page holds is <server>:<session>.
+func (c *ChatService) openRemote(h workspace.Host, dir, path, spec, resume string) (Opened, error) {
+	server, _, _, err := workspace.ParseRoot(dir)
+	if err != nil {
+		return Opened{}, err
+	}
+	o, err := h.Agents().Open(callCtx(), path, spec, resume)
+	if err != nil {
+		return Opened{}, err
+	}
+	session := o.ID
+	o.ID = qualifyID(server, session)
+	agent, _ := acp.SplitSpec(spec)
+	c.mu.Lock()
+	if c.remote == nil {
+		c.remote = map[string]remoteChat{}
+	}
+	c.remote[o.ID] = remoteChat{dir: dir, agent: agent, name: o.Agent}
+	c.mu.Unlock()
+	c.rememberTab(server, session, o.Agent)
+	return o, nil
+}
+
+// closeRemote ends the conversation on its server and forgets it here.
+func (c *ChatService) closeRemote(a workspace.Agents, id, plain string) error {
+	_ = c.Detach(id)
+	err := a.Close(callCtx(), plain)
+	c.mu.Lock()
+	delete(c.remote, id)
+	c.mu.Unlock()
+	c.forgetTab(id)
+	c.forget(id)
+	return err
+}
+
+// rememberTab records remote conversation session of server in desktop.json,
+// to reopen on launch; a failed write is logged: the chat runs, only its
+// reopening is lost. title "" keeps the one the tab has.
+func (c *ChatService) rememberTab(server, session, title string) {
+	if c.projects == nil {
+		return
+	}
+	if title == "" {
+		if tab, ok := c.tabOf(server, session); ok {
+			title = tab.Title
+		}
+	}
+	if err := c.projects.addRemoteTab(RemoteTab{Server: server, Kind: "chat", Session: session, Title: title}); err != nil {
+		log.Printf("orch-desktop: remembering the chat %s:%s: %v", server, session, err)
+	}
+}
+
+// forgetTab drops the remote tab of the qualified conversation id.
+func (c *ChatService) forgetTab(id string) {
+	server, session, remote := splitID(id)
+	if !remote || c.projects == nil {
+		return
+	}
+	if err := c.projects.removeRemoteTab(server, session); err != nil {
+		log.Printf("orch-desktop: forgetting the chat %s: %v", id, err)
+	}
+}
+
+// tabOf is the saved remote chat tab of session on server.
+func (c *ChatService) tabOf(server, session string) (RemoteTab, bool) {
+	if c.projects == nil {
+		return RemoteTab{}, false
+	}
+	for _, tab := range c.projects.remoteTabs() {
+		if tab.Server == server && tab.Session == session && tab.Kind == "chat" {
+			return tab, true
+		}
+	}
+	return RemoteTab{}, false
+}
+
+// Attach is bound: sends conversation id's events from sequence from (the
+// backlog the server holds, then live) as "chat" events. Attaching again
+// replaces the earlier attachment. A local conversation already sends its
+// events as it runs: attaching it only checks it is open.
+func (c *ChatService) Attach(id string, from int64) error {
+	a, plain, remote, err := c.remoteOf(id)
+	if !remote {
+		_, err := c.session(id)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	detach, err := a.Attach(callCtx(), plain, from, func(ch workspace.ChatChunk) {
+		if c.emit != nil {
+			c.emit("chat", ChatEvent{Session: id, Event: ch.Event, Seq: ch.Seq, Gap: ch.Gap})
+		}
+	})
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if c.attached == nil {
+		c.attached = map[string]func(){}
+	}
+	prev := c.attached[id]
+	c.attached[id] = detach
+	c.mu.Unlock()
+	if prev != nil {
+		prev()
+	}
+	server, session, _ := splitID(id)
+	c.rememberTab(server, session, "")
+	return nil
+}
+
+// Detach is bound: stops the events of conversation id without ending it (a
+// tab unmounting).
+func (c *ChatService) Detach(id string) error {
+	if _, _, remote, err := c.remoteOf(id); remote && err != nil {
+		return err
+	}
+	c.mu.Lock()
+	detach := c.attached[id]
+	delete(c.attached, id)
+	c.mu.Unlock()
+	if detach != nil {
+		detach()
+	}
+	return nil
+}
+
+// detachAll stops every remote attachment.
+func (c *ChatService) detachAll() {
+	c.mu.Lock()
+	all := c.attached
+	c.attached = nil
+	c.mu.Unlock()
+	for _, detach := range all {
+		detach()
+	}
 }

@@ -178,14 +178,16 @@ func TestAgents(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "p")
 	copyProject(t, root)
 	cfg := filepath.Join(root, ".orchestrator", "config.yaml")
-	ids, err := newChatService().Agents(root)
+	c := newChatService()
+	admitChat(t, c, root)
+	ids, err := c.Agents(root)
 	if err != nil || len(ids) < 2 || ids[0] != "fake" || !slices.Contains(ids, "codex-acp") {
 		t.Errorf("agents = %v, %v; want fake first, then the registry", ids, err)
 	}
 	if err := os.WriteFile(cfg, []byte("acp: [not a map\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newChatService().Agents(root); err == nil {
+	if _, err := c.Agents(root); err == nil {
 		t.Error("a broken config.yaml must be an error")
 	}
 }

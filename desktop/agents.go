@@ -37,6 +37,16 @@ type AgentInfo = workspace.AgentInfo
 // ConnectedAgents is bound: the agents a conversation in projectDir can pick,
 // only those whose CLI (or configured command) is on this machine.
 func (c *ChatService) ConnectedAgents(projectDir string) ([]AgentInfo, error) {
+	h, path, remote, err := c.folder(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	if remote {
+		return h.Agents().List(callCtx(), path)
+	}
+	if err := c.admit(projectDir); err != nil {
+		return nil, err
+	}
 	configured, err := configuredAgents(projectDir)
 	if err != nil {
 		return nil, err

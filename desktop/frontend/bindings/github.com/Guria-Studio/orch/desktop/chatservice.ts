@@ -41,6 +41,16 @@ export function Answer(id: string, request: string, option: string): $Cancellabl
 }
 
 /**
+ * Attach is bound: sends conversation id's events from sequence from (the
+ * backlog the server holds, then live) as "chat" events. Attaching again
+ * replaces the earlier attachment. A local conversation already sends its
+ * events as it runs: attaching it only checks it is open.
+ */
+export function Attach(id: string, $from: number): $CancellablePromise<void> {
+    return $Call.ByID(540137326, id, $from);
+}
+
+/**
  * Cancel stops the running turn.
  */
 export function Cancel(id: string): $CancellablePromise<void> {
@@ -77,6 +87,14 @@ export function Commands(id: string): $CancellablePromise<acp$0.AvailableCommand
  */
 export function ConnectedAgents(projectDir: string): $CancellablePromise<$models.AgentInfo[] | null> {
     return $Call.ByID(1983096368, projectDir);
+}
+
+/**
+ * Detach is bound: stops the events of conversation id without ending it (a
+ * tab unmounting).
+ */
+export function Detach(id: string): $CancellablePromise<void> {
+    return $Call.ByID(3558025004, id);
 }
 
 /**
