@@ -62,6 +62,10 @@ type State struct {
 	// Err is why the server is offline; nil otherwise. A *workspace.Coded
 	// gives the page its code and params.
 	Err error
+	// Upgrade is StateOffline's open upgrade question (FR-14): the daemon
+	// runs another build and replacing it ends these sessions. Err is then
+	// remote.version_mismatch.
+	Upgrade *UpgradeAsk
 }
 
 // Progress is StepInstalling's fraction uploaded, 0..1; 0 when the total
@@ -94,6 +98,7 @@ type stateJSON struct {
 	Error       string            `json:"error,omitempty"`
 	ErrorCode   string            `json:"errorCode,omitempty"`
 	Params      map[string]string `json:"params,omitempty"`
+	Upgrade     *UpgradeAsk       `json:"upgrade,omitempty"`
 }
 
 // MarshalJSON writes the state for the page: Progress computed, times in
@@ -110,6 +115,7 @@ func (s State) MarshalJSON() ([]byte, error) {
 		Since:       stamp(s.Since),
 		Attempt:     s.Attempt,
 		Next:        stamp(s.Next),
+		Upgrade:     s.Upgrade,
 	}
 	if s.Err != nil {
 		j.Error = s.Err.Error()

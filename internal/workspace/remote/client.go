@@ -148,6 +148,49 @@ func (c *Client) Agents() workspace.Agents { return unfilled{"agents"} } // F8.1
 // Terminals runs shells on the server, over term.*.
 func (c *Client) Terminals() workspace.Terminals { return c.terms }
 
+// sessionJSON is one entry of sessions.list's result (frozen v1).
+type sessionJSON struct {
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Title   string `json:"title"`
+	Dir     string `json:"dir"`
+	Started string `json:"started"`
+}
+
+// Sessions is the daemon's live terminals and chats (sessions.list). It is
+// in the frozen v1 control set: a daemon of another build answers it too
+// (FR-14). Runs (orch run) are not sessions and are never listed (D9).
+func (c *Client) Sessions(ctx context.Context) ([]workspace.Session, error) {
+	var got []sessionJSON
+	if err := c.conn.Call(ctx, wire.MethodSessionsList, nil, &got); err != nil {
+		return nil, err
+	}
+	out := make([]workspace.Session, 0, len(got))
+	for _, s := range got {
+		out = append(out, workspace.Session{ID: s.ID, Kind: s.Kind, Title: s.Title, Dir: s.Dir, Started: s.Started})
+	}
+	return out, nil
+}
+
+// Shutdown asks the daemon to end every session and exit
+// (daemon.shutdown{endSessions:true}, frozen v1): it answers once the
+// sessions' commands have exited, and exits when the client hangs up.
+// Detached runs are not its children and keep running (C10, D9). Only an
+// upgrade the person agreed to calls it (FR-14).
+func (c *Client) Shutdown(ctx context.Context) error {
+	return c.conn.Call(ctx, wire.MethodDaemonShutdown, struct {
+		EndSessions bool `json:"endSessions"`
+	}{true}, nil)
+}
+
+// Hello is the daemon's HELLO, when Connect built the client.
+func (c *Client) Hello() (wire.ServerHello, bool) {
+	if c.hello == nil {
+		return wire.ServerHello{}, false
+	}
+	return *c.hello, true
+}
+
 // Close hangs the connection up: pending calls fail with remote.offline and
 // every attachment's goroutine ends after handing its sink what had
 // arrived. It returns what closing the stream returned.
