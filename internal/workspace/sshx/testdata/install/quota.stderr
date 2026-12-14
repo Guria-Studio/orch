@@ -1,0 +1,2 @@
+mkdir: cannot create directory '/home/u/.orch/bin': Disk quota exceeded
+ORCH-INSTALL home_not_writable
