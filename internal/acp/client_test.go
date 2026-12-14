@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +48,14 @@ func fakeAgent() {
 			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake-agent", "version": "0.0.1"},
 				"agentCapabilities": map[string]any{"mcpCapabilities": map[string]bool{"http": true}}})
 		case "session/new":
+			if cwd, _ := m.Params["cwd"].(string); strings.HasPrefix(filepath.Base(cwd), "auth-") {
+				code := -32000
+				if filepath.Base(cwd) == "auth-other" {
+					code = -32603
+				}
+				send(map[string]any{"id": m.ID, "error": map[string]any{"code": code, "message": "authentication required"}})
+				continue
+			}
 			servers, _ := m.Params["mcpServers"].([]any)
 			fmt.Fprintf(os.Stderr, "mcp servers: %d\n", len(servers))
 			if len(servers) > 0 {
@@ -459,5 +469,39 @@ func TestUnreadablePermissionRequestIsAnError(t *testing.T) {
 	}
 	if stop, err := c.Prompt(ctx, s.ID, "bad permission"); err != nil || stop != "end_turn" {
 		t.Errorf("Prompt = %q, %v; want end_turn (the agent got -32602)", stop, err)
+	}
+}
+
+func TestNewSessionAuthRequired(t *testing.T) {
+	for _, tc := range []struct {
+		dir  string
+		auth bool
+		code int
+	}{{"auth-required", true, -32000}, {"auth-other", false, -32603}} {
+		t.Run(tc.dir, func(t *testing.T) {
+			c, _ := startFake(t)
+			ctx := context.Background()
+			if _, err := c.Initialize(ctx, "orch-test", "0"); err != nil {
+				t.Fatal(err)
+			}
+			_, err := c.NewSession(ctx, filepath.Join(t.TempDir(), tc.dir), nil)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if got := errors.Is(err, ErrAuthRequired); got != tc.auth {
+				t.Fatalf("errors.Is(ErrAuthRequired) = %v, want %v (%v)", got, tc.auth, err)
+			}
+			var rpc *RPCError
+			if !errors.As(err, &rpc) || rpc.Code != tc.code {
+				t.Fatalf("code not exposed: %v", err)
+			}
+		})
+	}
+}
+
+// The client's own -32000 (the agent's output ended) is not an auth request.
+func TestAgentDeathIsNotAuthRequired(t *testing.T) {
+	if (&RPCError{Code: -32000, local: true}).Is(ErrAuthRequired) {
+		t.Fatal("a synthesized error matched ErrAuthRequired")
 	}
 }
