@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +38,10 @@ type Options struct {
 	// folders: the cli passes cli.PortfolioHandler (handlers_orch.go). nil
 	// serves no project.
 	Portfolio PortfolioFunc
+	// Foreign is the probe for an orch of another version on the server's
+	// PATH (local.ForeignOrch); nil runs the real one over Home and Version.
+	// Tests inject it.
+	Foreign func(ctx context.Context) *workspace.Notice
 	// Logf records what no client can be told (a connection that broke the
 	// protocol, an attachment the daemon ended). nil is the standard logger,
 	// on stderr, which the detached start (F5.3.T2) sends to workspace.log.
@@ -57,6 +62,9 @@ type Daemon struct {
 	boot      string       // the kernel's boot id, for HELLO ("" when unknown)
 	linger    lingerSource // what logind says, for host.info's notices (linger.go)
 	logf      func(format string, args ...any)
+	// foreign is the foreign-orch probe, run once, at the first host.info.
+	foreign     *workspace.Notice
+	foreignOnce sync.Once
 
 	// shutdownCh is closed once daemon.shutdown ended the sessions: serve
 	// stops accepting and the daemon exits (control.go).
@@ -233,6 +241,9 @@ func (c *conn) hostInfo(ctx context.Context, _ json.RawMessage) (any, error) {
 	}
 	info.Version = c.d.opts.Version
 	c.d.addLingerNotice(ctx, &info)
+	if n := c.d.foreignNotice(ctx); n != nil {
+		info.Notices = append(info.Notices, *n)
+	}
 	return info, nil
 }
 
@@ -246,4 +257,26 @@ func decode(params json.RawMessage, v any) error {
 		return &wire.Error{Code: wire.CodeInvalidParams, Message: "params: " + err.Error()}
 	}
 	return nil
+}
+
+// foreignNotice is remote.foreign_orch when the server's PATH has an orch of
+// another version outside ~/.orch/bin. The probe runs once per daemon: the
+// answer does not change while it lives, and it must not delay every info.
+func (d *Daemon) foreignNotice(ctx context.Context) *workspace.Notice {
+	d.foreignOnce.Do(func() {
+		if d.opts.Foreign != nil {
+			d.foreign = d.opts.Foreign(context.WithoutCancel(ctx))
+			return
+		}
+		// The inherited PATH is left out: what counts is what the user's login
+		// shell builds, not what this process was started with.
+		var env []string
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "PATH=") {
+				env = append(env, kv)
+			}
+		}
+		d.foreign = local.ForeignOrch(context.WithoutCancel(ctx), local.ForeignOrchOptions{Home: d.home, Version: d.opts.Version, Environ: env})
+	})
+	return d.foreign
 }
