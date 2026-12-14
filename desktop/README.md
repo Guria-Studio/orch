@@ -127,6 +127,44 @@ longer than the editor's time limit) each say so. The task diff only reads:
 both sides are read-only and nothing here stages, commits or discards (that is
 Source Control's, which this does not touch).
 
+## Remote servers
+
+The sidebar's *Servers* section runs terminals on another machine (Linux or
+macOS, x86_64 or arm64) over your own `ssh`. The app reads `~/.ssh/config`, the
+ssh-agent and `known_hosts` and never writes them or stores a key, passphrase
+or password: an unknown host is refused until you accept it once with `ssh
+<host>` in a terminal, and a passphrase is asked by ssh or the agent.
+
+**Adding a server.** Press **+**, type the target as ssh takes it (`user@host`
+or a `Host` alias from your config) and, if you like, a name. The app connects
+and shows each step; the first time it installs a small `orch` there (the
+server's `uname` picks the build). Then *Open terminal* starts a login shell in
+the server's home. A tab is labelled with the server's name.
+
+**What is installed.** Only under `~/.orch` on the server, nothing outside it:
+`~/.orch/bin/<key>/orch` (the binary, with `~/.orch/bin/current` pointing at
+the one in use), `~/.orch/run/` (the daemon's socket and lock),
+`~/.orch/log/workspace.log`, `~/.orch/workspace/` (the folders the app has
+open) and `~/.orch/trash`. Removing a server from the app closes its tabs here
+and leaves all of that, and the sessions, as they are.
+
+**Terminals outlive the connection.** A terminal runs under a daemon on the
+server, so closing the app or losing the network does not end it: the tab says
+the server is offline, sends no keystrokes while it is, and when the server
+reconnects the output you missed is replayed, with a note where a long stretch
+was skipped. Reopening the app reopens your remote terminals once their server
+connects. Some Linux distributions kill a user's processes at logout
+(`KillUserProcesses=yes`); then the sessions die when your last ssh login ends.
+The app warns, and the fix is to run `loginctl enable-linger <user>` once on
+the server, as root.
+
+**`PATH` caveat.** A login profile (`~/.profile`, `~/.bashrc`, a fish or zsh
+config) that resets `PATH` can hide `orch` inside a remote terminal. The
+terminal also sets `ORCH_BIN` to the installed binary, and the connect check
+warns when `command -v orch` in a login shell is not `~/.orch/bin/current`.
+Fix it by adding `~/.orch/bin/current` to `PATH` in your profile; the app never
+edits your shell files.
+
 ## Package
 
 ```sh

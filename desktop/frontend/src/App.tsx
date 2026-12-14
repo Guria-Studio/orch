@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Bot, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, Network, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
-import { ChatService } from "../bindings/github.com/Guria-Studio/orch/desktop";
+import { Events } from "@wailsio/runtime";
+import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
+import { initialServers, serversReducer, type ServerInfo, type ServersState } from "./servers";
+import { restoreTabs } from "./remoteTabs";
+import { remoteLabel } from "./terminalView";
 import { toWorkspaces, useProjects } from "./api";
 import { useConversations, useQueueRunner } from "./chat";
 import { fromSaved, savedItems, saveMark } from "./chatStore";
@@ -44,7 +48,7 @@ import { openedWith, worktreeLabel, type Opened } from "./worktrees";
 import { globalShortcut } from "./shortcuts";
 import { markAllStale } from "./quickOpen";
 import { QuickOpen } from "./shell/QuickOpen";
-import type { TaskWorktree } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { RemoteTab, TaskWorktree } from "../bindings/github.com/Guria-Studio/orch/desktop/models";
 
 const icon = "size-3.5";
 
@@ -56,6 +60,9 @@ export default function App() {
   const { projects, unavailable, refresh } = useProjects();
   const { conversations, dispatch } = useConversations();
   const [state, setState] = useState<Tabs>({ tabs: [], active: "" });
+  const [servers, setServers] = useState<ServersState>(initialServers); // what the "server" events say; tabs read it for offline
+  const [savedRemote, setSavedRemote] = useState<RemoteTab[]>([]); // the remote tabs to reopen (Servers.Tabs)
+  const restored = useRef(new Set<string>()); // ids of those already reopened
   const [pickedRoot, setPickedRoot] = useState("");
   const [opened, setOpened] = useState<Opened>(new Map()); // task worktrees opened this session; never saved (FR-5)
   const [initRoot, setInitRoot] = useState(""); // the folder the setup dialog is for
@@ -299,6 +306,32 @@ export default function App() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
+  // Servers: subscribe before listing so no event is lost, then read the saved
+  // remote tabs (D21); each reopens once its server is connected (below).
+  useEffect(() => {
+    const off = Events.On("server", (ev: { data: ServerInfo }) => setServers((s) => serversReducer(s, ev.data)));
+    let gone = false;
+    ServersApi.List().then(
+      (list) => !gone && setServers((s) => (list ?? []).reduce(serversReducer, s)),
+      () => {},
+    );
+    ServersApi.Tabs().then(
+      (list) => !gone && setSavedRemote(list ?? []),
+      () => {},
+    );
+    return () => {
+      gone = true;
+      off();
+    };
+  }, []);
+  // A saved remote terminal reopens once its server connects, one time each.
+  useEffect(() => {
+    for (const r of restoreTabs(savedRemote, servers)) {
+      if (!r.ready || r.kind !== "terminal" || restored.current.has(r.id)) continue;
+      restored.current.add(r.id);
+      setState((s) => openTab(s, { kind: "terminal", id: crypto.randomUUID(), root: "", remote: r.id, title: remoteLabel(r.server, servers) }));
+    }
+  }, [savedRemote, servers]);
   // A window focus may follow edits made elsewhere: every kept index is stale.
   useEffect(() => {
     window.addEventListener("focus", markAllStale);
@@ -598,7 +631,7 @@ export default function App() {
                 </div>
               ) : tab.kind === "terminal" ? (
                 <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
-                  <TerminalView root={tab.root} agent={tab.agent} remoteId={tab.remote} active={state.active === tabKey(tab)} fontSize={prefs.fontSize || 12} />
+                  <TerminalView root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={state.active === tabKey(tab)} fontSize={prefs.fontSize || 12} />
                 </div>
               ) : null,
             )}
