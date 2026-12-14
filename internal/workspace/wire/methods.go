@@ -94,6 +94,14 @@ const (
 	MethodChatClose      = "chat.close"      // {id}
 	MethodChatState      = "chat.state"      // {id} → chat.State
 
+	// The "Add project" menu on a server (workspace.Repos, local/repos.go):
+	// a clone or a new repository in a directory picked with fs.browse,
+	// outside any registered folder. They answer the server path; the Mac then
+	// registers it with folders.sync, as adding a folder does. repo.clone runs
+	// up to 10 minutes; a $/cancel kills git and removes what it wrote.
+	MethodRepoClone  = "repo.clone"  // {parent, name, url} → {path}
+	MethodRepoCreate = "repo.create" // {parent, name} → {path}
+
 	MethodSessionsList = "sessions.list" // → Session[]; frozen v1
 	MethodSessionsEnd  = "sessions.end"  // {id}
 

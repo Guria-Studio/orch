@@ -61,6 +61,33 @@ export function ChooseFolder(): $CancellablePromise<string> {
 }
 
 /**
+ * Clone is bound: `git clone` of url into parent/name on target ("" is this
+ * Mac, else a server id), then the new folder added as a project folder; it
+ * returns its root (a local path, or remote://<id><path>). name "" is taken
+ * from the URL (git@host:o/app.git is app). parent is an absolute folder: the
+ * native dialog's choice here, Servers.Browse's on a server. Refused before
+ * git runs: a URL that is not https://, ssh:// or user@host:path (file://,
+ * local paths, ext::, fd::, a password in it: git.bad_url), a bad name or
+ * parent, and a destination that exists and is not empty. A clone that needs
+ * credentials git may not ask for is git.clone_auth; on a server the server's
+ * own are used. When the clone worked but adding the folder failed, the error
+ * is the add's and the folder stays on disk.
+ */
+export function Clone(target: string, parent: string, name: string, url: string): $CancellablePromise<string> {
+    return $Call.ByID(2399967183, target, parent, name, url);
+}
+
+/**
+ * CreateNew is bound: makes parent/name on target ("" is this Mac, else a
+ * server id), refused when it exists, runs `git init` in it and adds it as a
+ * project folder; it returns its root. `orch init` is a separate step
+ * (InitOrch), which the page chains.
+ */
+export function CreateNew(target: string, parent: string, name: string): $CancellablePromise<string> {
+    return $Call.ByID(446494536, target, parent, name);
+}
+
+/**
  * InitOrch is bound: it makes root, a folder the person added that is not an
  * orch project yet, one with `orch init` (which writes tasks.json,
  * .orchestrator/, AGENTS.md, .mcp.json, scripts/task-*.sh, specs/ and a CI

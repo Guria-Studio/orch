@@ -16,6 +16,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/Guria-Studio/orch/internal/cli"
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // Settings is what the app keeps between launches.
@@ -108,6 +109,9 @@ type Projects struct {
 	router   *router
 	emit     func(name string, data any)
 	attaches runAttaches
+	// repos is what Clone and CreateNew run on this Mac (newproject.go);
+	// nil is defaultRepos. Tests swap it.
+	repos workspace.Repos
 }
 
 func newProjects(s Settings) *Projects {

@@ -120,6 +120,20 @@ export const en = {
   "code.git.commit.signing_failed": "Signing the commit failed (gpg). Check your signing key, or turn commit.gpgsign off for this repository.",
   "code.git.commit.index_locked": "Another git process is using this repository (index.lock). Wait for it, or remove the stale lock if none is running.",
   "code.git.commit.refused": "The commit was stopped (a git hook, or git itself, refused it). Its output is below.",
+  // The "Add project" menu: a clone or a new repository, on this Mac or on a
+  // server (internal/workspace/local/repos.go).
+  "code.git.bad_url":
+    "{url} is not a git URL orch can clone. Use https://host/owner/repo, ssh://user@host/path or user@host:path. Local paths, file://, http://, git:// and transport helpers (ext::, fd::) are refused, and so is a password in the URL.",
+  "code.git.clone_auth":
+    "Cloning {url} needs credentials git could not find without asking. On this Mac, load your key in ssh-agent (ssh-add) or set up a credential helper (gh auth login); on a server its own credentials are used, so set them up there in a terminal. An ssh host not yet in known_hosts must be accepted once with ssh first.",
+  "code.git.clone_failed": "git could not clone {url}: {detail}",
+  "code.git.clone_timeout": "The clone took over {minutes} minutes and was stopped. Check the network, or clone it from a terminal and add the folder.",
+  "code.git.init_failed": "git init failed: {detail}",
+  "code.project.bad_name": "“{name}” cannot be a folder name here: use one name without /, \\ or :, not starting with a dot or a dash.",
+  "code.project.name_needed": "No folder name can be taken from {url}. Type one.",
+  "code.project.bad_parent": "{path} is not an existing folder. Pick the folder to create the project in again.",
+  "code.project.exists": "{path} already exists. Choose another name or another folder.",
+  "code.project.cannot_create": "{path} could not be created: {detail}. Check that you can write to that folder.",
 };
 
 export const es = {
@@ -239,6 +253,18 @@ export const es = {
   "code.git.commit.signing_failed": "Falló la firma del commit (gpg). Revisa tu clave de firma o desactiva commit.gpgsign en este repositorio.",
   "code.git.commit.index_locked": "Otro proceso de git está usando este repositorio (index.lock). Espera a que termine o borra el bloqueo obsoleto si no hay ninguno en marcha.",
   "code.git.commit.refused": "El commit se detuvo (un hook de git, o el propio git, lo rechazó). Su salida está abajo.",
+  "code.git.bad_url":
+    "{url} no es una URL de git que orch pueda clonar. Usa https://host/dueño/repo, ssh://usuario@host/ruta o usuario@host:ruta. Se rechazan las rutas locales, file://, http://, git:// y los transportes auxiliares (ext::, fd::), y también una contraseña en la URL.",
+  "code.git.clone_auth":
+    "Clonar {url} necesita credenciales que git no pudo encontrar sin preguntar. En este Mac, carga tu clave en ssh-agent (ssh-add) o configura un gestor de credenciales (gh auth login); en un servidor se usan sus propias credenciales, así que configúralas allí en una terminal. Un host ssh que aún no está en known_hosts hay que aceptarlo una vez con ssh.",
+  "code.git.clone_failed": "git no pudo clonar {url}: {detail}",
+  "code.git.clone_timeout": "El clon tardó más de {minutes} minutos y se detuvo. Revisa la red, o clónalo desde una terminal y añade la carpeta.",
+  "code.git.init_failed": "git init falló: {detail}",
+  "code.project.bad_name": "“{name}” no puede ser un nombre de carpeta aquí: usa un solo nombre sin /, \\ ni :, que no empiece por punto ni guion.",
+  "code.project.name_needed": "No se puede sacar un nombre de carpeta de {url}. Escribe uno.",
+  "code.project.bad_parent": "{path} no es una carpeta existente. Vuelve a elegir la carpeta donde crear el proyecto.",
+  "code.project.exists": "{path} ya existe. Elige otro nombre u otra carpeta.",
+  "code.project.cannot_create": "No se pudo crear {path}: {detail}. Comprueba que puedes escribir en esa carpeta.",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -358,4 +384,16 @@ export const pt = {
   "code.git.commit.signing_failed": "A assinatura do commit falhou (gpg). Verifique sua chave de assinatura ou desative commit.gpgsign neste repositório.",
   "code.git.commit.index_locked": "Outro processo do git está usando este repositório (index.lock). Espere ele terminar ou remova o lock obsoleto se nenhum estiver rodando.",
   "code.git.commit.refused": "O commit foi interrompido (um hook do git, ou o próprio git, o recusou). A saída está abaixo.",
+  "code.git.bad_url":
+    "{url} não é uma URL de git que o orch possa clonar. Use https://host/dono/repo, ssh://usuario@host/caminho ou usuario@host:caminho. Caminhos locais, file://, http://, git:// e transportes auxiliares (ext::, fd::) são recusados, assim como uma senha na URL.",
+  "code.git.clone_auth":
+    "Clonar {url} precisa de credenciais que o git não encontrou sem perguntar. Neste Mac, carregue sua chave no ssh-agent (ssh-add) ou configure um gerenciador de credenciais (gh auth login); num servidor são usadas as credenciais dele, então configure-as lá num terminal. Um host ssh que ainda não está no known_hosts precisa ser aceito uma vez com ssh.",
+  "code.git.clone_failed": "o git não conseguiu clonar {url}: {detail}",
+  "code.git.clone_timeout": "O clone levou mais de {minutes} minutos e foi parado. Verifique a rede, ou clone-o num terminal e adicione a pasta.",
+  "code.git.init_failed": "git init falhou: {detail}",
+  "code.project.bad_name": "“{name}” não pode ser um nome de pasta aqui: use um só nome sem /, \\ ou :, que não comece com ponto nem hífen.",
+  "code.project.name_needed": "Não dá para tirar um nome de pasta de {url}. Digite um.",
+  "code.project.bad_parent": "{path} não é uma pasta existente. Escolha de novo a pasta onde criar o projeto.",
+  "code.project.exists": "{path} já existe. Escolha outro nome ou outra pasta.",
+  "code.project.cannot_create": "Não foi possível criar {path}: {detail}. Verifique se você pode escrever nessa pasta.",
 } satisfies Shape<typeof en>;

@@ -87,6 +87,9 @@ type Daemon struct {
 	// gc is the version GC of ~/.orch/bin, run once after the HELLO of a
 	// client of this build (gc.go).
 	gc versionGC
+	// repos serves repo.clone and repo.create (handlers_repo.go): the
+	// server's local.Repos; tests swap it.
+	repos workspace.Repos
 
 	mu      sync.Mutex
 	closing bool              // Close ran: no new session opens
@@ -137,6 +140,7 @@ func New(opts Options) (*Daemon, error) {
 		idle:         idle,
 		shutdownCh:   make(chan struct{}),
 		linger:       systemLinger,
+		repos:        local.NewRepos(),
 	}
 	if d.logf == nil {
 		d.logf = log.Printf
@@ -247,7 +251,7 @@ func (c *conn) handlers() map[string]wire.Handler {
 
 		wire.MethodDaemonShutdown: c.daemonShutdown,
 	}
-	for _, part := range []map[string]wire.Handler{c.filesHandlers(), c.gitHandlers(), c.searchHandlers(), c.uploadHandlers(), c.orchHandlers(), c.runHandlers(), c.chatHandlers()} {
+	for _, part := range []map[string]wire.Handler{c.filesHandlers(), c.gitHandlers(), c.searchHandlers(), c.uploadHandlers(), c.orchHandlers(), c.runHandlers(), c.chatHandlers(), c.repoHandlers()} {
 		for m, h := range part {
 			table[m] = h
 		}
