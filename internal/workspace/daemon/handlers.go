@@ -25,6 +25,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
+	"github.com/Guria-Studio/orch/internal/workspace/stream"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
@@ -94,6 +95,12 @@ type Daemon struct {
 	// chatStreams the channels attached to each (handlers_chat.go).
 	chats       map[string]string
 	chatStreams map[string]map[*wire.Stream]struct{}
+	// chatLogs is each chat session's event log, kept while nobody is
+	// attached (handlers_chat.go, D17).
+	chatLogs map[string]*chatLog
+	// chatClock times the 50 ms batches of chat attachments; nil is the
+	// wall clock. Tests set it before serving.
+	chatClock stream.Clock
 	// onForget, when set before serving, sees every session that leaves the
 	// registry (tests wait on it instead of sleeping).
 	onForget func(id string)
@@ -124,6 +131,7 @@ func New(opts Options) (*Daemon, error) {
 		byTerm:       map[string]string{},
 		chats:        map[string]string{},
 		chatStreams:  map[string]map[*wire.Stream]struct{}{},
+		chatLogs:     map[string]*chatLog{},
 		clock:        realClock{},
 		idleAfter:    idleTimeout,
 		idle:         idle,
