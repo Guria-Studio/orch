@@ -19,9 +19,9 @@ const (
 	// F6.1: files.<Method> and git.<Method> are 1:1 with the bound methods
 	// (params by name); only List and Read are served so far, the rest answer
 	// remote.protocol {detail: "not implemented"} until F6.2–F6.5.
-	MethodFilesList   = "files.List"   // {root, rel} → Entry[]
-	MethodFilesRead   = "files.Read"   // {root, rel} → FileContent
-	MethodFilesWrite  = "files.Write"  // {root, rel, text, expected} → WriteResult
+	MethodFilesList  = "files.List"  // {root, rel} → Entry[]
+	MethodFilesRead  = "files.Read"  // {root, rel} → FileContent
+	MethodFilesWrite = "files.Write" // {root, rel, text, expected} → WriteResult
 
 	// F6.2.T3: the rest of the Files methods the local side fills.
 	MethodFilesBranch    = "files.Branch"    // {root} → string
@@ -34,9 +34,11 @@ const (
 	MethodFilesDuplicate = "files.Duplicate" // {root, rel} → CopyResult
 	MethodFilesPaste     = "files.Paste"     // {root, srcRel, dirRel} → CopyResult
 
-	MethodGitStatus   = "git.Status"   // {root} → GitStatus
-	MethodSearchPaths = "search.paths" // {root} → PathList; stub
-	MethodUploadBegin = "upload.begin" // {root, rel, size} → {channel, upload}; stub
+	MethodGitStatus    = "git.Status"    // {root} → GitStatus
+	MethodSearchPaths  = "search.paths"  // {root} → PathList; stub
+	MethodUploadBegin  = "upload.begin"  // {root, rel, size} → {channel, upload}; DATA up on channel
+	MethodUploadCommit = "upload.commit" // {upload, sha256} → {path, renamed}
+	MethodUploadCancel = "upload.cancel" // {upload}
 
 	// F6.4: the rest of Git, 1:1 with the bound methods (params by name). A
 	// failure the local side carries in its result (Status, Commit, TaskSource,
