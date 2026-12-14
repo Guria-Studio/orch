@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Git } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { codedText } from "./coded";
+import { codedToast, type ToastInput } from "./toasts";
 import { GIT_CHANGED_EVENT, gitErrorText, tidyStatus, type ScmStatus } from "./scm";
 import { remoteGuard, type Guard, type ServersState } from "./servers";
 
@@ -32,6 +33,8 @@ export function scopeRefusal(action: "quickOpen" | "search", root: string, serve
 
 // The sentence for a refusal, in the language of the page.
 export const refusalText = (r: Refusal): string => codedText(r.code, r.params, "");
+// The same refusal as a toast: what an action that was stopped says.
+export const refusalToast = (r: Refusal): ToastInput => codedToast("warning", r.code, r.params, "");
 
 const NO_SERVERS: ServersState = { servers: [] };
 

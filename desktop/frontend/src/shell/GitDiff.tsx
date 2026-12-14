@@ -25,10 +25,12 @@ import {
   type Fold,
   type Row,
   gitErrorText,
+  gitErrorToast,
 } from "../scm";
 import { t as say, useT } from "../i18n";
 import { IconButton } from "./bits";
-import { gitRefusal, refusalText } from "../gitStatus";
+import { gitRefusal, refusalToast } from "../gitStatus";
+import { toasts } from "../toasts";
 import type { ServerInfo } from "../servers";
 import { useWorktreeGuard } from "./WorktreeWriteGuard";
 
@@ -45,7 +47,8 @@ const isChangeLine = (l: GitLine) => l.kind !== "context";
 const isChangeRow = (r: Row) => (!!r.left && r.left.kind !== "context") || (!!r.right && r.right.kind !== "context");
 
 // The diff tab: one file's changes, unified or side by side, with stage /
-// unstage for the file and for each hunk.
+// unstage for the file and for each hunk. A diff that cannot be read says so
+// in the tab; a stage or unstage that fails or is refused is a toast.
 export function GitDiffView({
   root,
   path,
@@ -65,7 +68,6 @@ export function GitDiffView({
   const t = useT();
   const [diff, setDiff] = useState<ScmDiff | null>(null);
   const [error, setError] = useState("");
-  const [actionError, setActionError] = useState("");
   const [acting, setActing] = useState(false);
   const [mode, setMode] = useState<DiffMode>(() => readDiffMode(window.localStorage));
   const [collapse, setCollapse] = useState(true);
@@ -78,7 +80,7 @@ export function GitDiffView({
   const { guard: worktreeGuard, banner } = useWorktreeGuard(root);
   const offline = gitRefusal(root, { servers: [...servers] });
   const guard = (action: () => void) => {
-    if (offline) setActionError(refusalText(offline));
+    if (offline) toasts.push(refusalToast(offline));
     else worktreeGuard(action);
   };
 
@@ -97,7 +99,6 @@ export function GitDiffView({
   useEffect(() => {
     setDiff(null);
     setError("");
-    setActionError("");
     setOpen(new Set());
     setLimit(PAGE);
     cursor.current = -1;
@@ -134,12 +135,11 @@ export function GitDiffView({
 
   const act = async (f: () => Promise<void>) => {
     setActing(true);
-    setActionError("");
     try {
       await f();
       notifyGitChanged();
     } catch (err) {
-      setActionError(msg(err));
+      toasts.push(gitErrorToast(err));
       void load(); // "diff changed, refresh" and the like: show what is there now
     } finally {
       setActing(false);
@@ -260,11 +260,6 @@ export function GitDiffView({
         </IconButton>
       </div>
       {banner}
-      {actionError && (
-        <div role="alert" className="shrink-0 border-b border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs text-red-300">
-          {actionError}
-        </div>
-      )}
       <div className="sr-only" aria-live="polite">
         {diff ? t("scm.diff.live", { name, added: diff.added, deleted: diff.deleted }) : ""}
       </div>

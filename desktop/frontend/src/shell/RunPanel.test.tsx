@@ -18,6 +18,7 @@ vi.mock("@wailsio/runtime", () => ({
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Projects: h.projects, Servers: h.servers }));
 
 import { RunPanel } from "./RunPanel";
+import { toasts } from "../toasts";
 
 const root = "remote://ab12cd34/srv/app";
 const server = { id: "ab12cd34", name: "devbox", target: "me@devbox", state: "connected", lastContact: "" };
@@ -39,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  toasts.clear();
 });
 
 describe("RunPanel", () => {
@@ -50,13 +52,16 @@ describe("RunPanel", () => {
     expect(screen.getByText("Running")).toBeTruthy();
   });
 
-  it("a run.already_running refusal shows its text naming the pid", async () => {
+  it("a run.already_running refusal is a toast whose text names the pid", async () => {
     h.projects.StartRun.mockRejectedValue(
       Object.assign(new Error("a run is already going"), { cause: { code: "run.already_running", params: { pid: "4242", started: "10:00" } } }),
     );
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "Start run" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("pid 4242");
+    await vi.waitFor(() => expect(toasts.snapshot().visible.map((x) => x.text).join()).toContain("pid 4242"));
+    expect(toasts.snapshot().visible[0]).toMatchObject({ kind: "error", code: "run.already_running", detail: "a run is already going" });
+    expect(screen.queryByRole("alert")).toBeNull();
+
   });
 
   it("renders run-output events in order, with the gap marker", async () => {

@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, FileDiff, FileText, GitBranch, Minus, Plus, RefreshCw, Undo2 } from "lucide-react";
 import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { DiscardFacts, GitChange } from "../models";
-import { type ScmStatus, commitBlock, commitErrorText, discardSummary, gitErrorText, groupChanges, notifyGitChanged, splitPath, statusColor, statusErrorText, statusLetter, statusName, totalChanges, type Group } from "../scm";
+import { type ScmStatus, commitBlock, commitErrorToast, discardSummary, gitErrorToast, groupChanges, notifyGitChanged, splitPath, statusColor, statusErrorText, statusLetter, statusName, totalChanges, type Group } from "../scm";
 import { fmt, useT } from "../i18n";
-import { refusalText, type Refusal } from "../gitStatus";
+import { refusalToast, type Refusal } from "../gitStatus";
+import { toast, toasts } from "../toasts";
 import { branchFor, confirm as confirmRoot, needsConfirm } from "../scmGuard";
 import { IconButton } from "./bits";
 import { useWorktreeGuard } from "./WorktreeWriteGuard";
@@ -14,7 +15,9 @@ const drafts = new Map<string, string>();
 
 // The sidebar's Source Control panel: the folder's branch, its changes in
 // groups, and a box to commit what is staged. A row opens that file's diff as
-// a tab; the actions on it stage, unstage or discard.
+// a tab; the actions on it stage, unstage or discard. How an action went
+// (a commit, a refusal, a failure with its hook's output behind Details) is
+// a toast; a status that cannot be read says so in the panel.
 export function SourceControl({
   root,
   status,
@@ -37,41 +40,31 @@ export function SourceControl({
   const [message, setMessage] = useState(() => drafts.get(root) ?? "");
   const [busy, setBusy] = useState(false);
   const [committing, setCommitting] = useState(false);
-  // A commit's failure is kept as Go sent it and said at render time, so a
-  // language switch rewords it too.
-  const [failure, setFailure] = useState<{ error: () => string; hook: string } | null>(null);
-  const [done, setDone] = useState("");
-  const [actionError, setActionError] = useState("");
   const [discard, setDiscard] = useState<DiscardFacts | null>(null);
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const list = useRef<HTMLDivElement>(null);
   const { guard: worktreeGuard, banner } = useWorktreeGuard(root);
   // An offline server refuses Stage, Commit and Discard with its message (FR-33).
   const guard = (action: () => void) => {
-    if (offline) setActionError(refusalText(offline));
+    if (offline) toasts.push(refusalToast(offline));
     else worktreeGuard(action);
   };
 
   useEffect(() => {
     setMessage(drafts.get(root) ?? "");
-    setFailure(null);
-    setDone("");
-    setActionError("");
     setDiscard(null);
   }, [root]);
   const edit = (v: string) => {
     setMessage(v);
     drafts.set(root, v);
-    setDone("");
   };
 
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true);
-    setActionError("");
     try {
       await f();
     } catch (err) {
-      setActionError(gitErrorText(err));
+      toasts.push(gitErrorToast(err));
     } finally {
       setBusy(false);
       notifyGitChanged();
@@ -79,14 +72,13 @@ export function SourceControl({
   };
   const askDiscard = async (path: string) => {
     if (offline) {
-      setActionError(refusalText(offline));
+      toasts.push(refusalToast(offline));
       return;
     }
-    setActionError("");
     try {
       setDiscard(await Git.PrepareDiscard(root, path));
     } catch (err) {
-      setActionError(gitErrorText(err));
+      toasts.push(gitErrorToast(err));
     }
   };
 
@@ -94,16 +86,18 @@ export function SourceControl({
   const commit = async () => {
     if (!status || commitBlock(status, message, committing)) return;
     setCommitting(true);
-    setFailure(null);
-    setDone("");
     try {
       const r = await Git.Commit(root, message);
       if (r.ok) {
         edit("");
-        setDone(r.summary ? t("scm.committed_summary", { hash: r.hash, summary: r.summary }) : t("scm.committed", { hash: r.hash }));
-      } else setFailure({ error: () => commitErrorText(r), hook: r.hookOutput });
+        toast("success", r.summary ? t("scm.committed_summary", { hash: r.hash, summary: r.summary }) : t("scm.committed", { hash: r.hash }));
+      } else {
+        // A hook's output goes behind Details, after the Go side's message.
+        const f = commitErrorToast(r);
+        toasts.push(r.hookOutput ? { ...f, detail: [f.detail, `${t("scm.hook_output")}:\n${r.hookOutput}`].filter(Boolean).join("\n\n") } : f);
+      }
     } catch (err) {
-      setFailure({ error: () => gitErrorText(err), hook: "" });
+      toasts.push(gitErrorToast(err));
     } finally {
       setCommitting(false);
       notifyGitChanged();
@@ -219,29 +213,8 @@ export function SourceControl({
           {reason ?? ""}
         </p>
         {!status.hasCommits && <p className="text-3xs text-muted-fg">{t("scm.no_commits")}</p>}
-        {done && (
-          <p role="status" className="text-3xs text-emerald-300">
-            {done}
-          </p>
-        )}
-        {failure && (
-          <div role="alert" className="space-y-1">
-            <p className="text-red-300">{failure.error()}</p>
-            {failure.hook && (
-              <details open>
-                <summary className="cursor-pointer text-3xs text-muted-fg">{t("scm.hook_output")}</summary>
-                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-muted/50 p-2 font-mono text-3xs">{failure.hook}</pre>
-              </details>
-            )}
-          </div>
-        )}
       </div>
 
-      {actionError && (
-        <div role="alert" className="border-b border-red-500/30 bg-red-500/10 px-3 py-1.5 text-red-300">
-          {actionError}
-        </div>
-      )}
       {status.truncated && <div className="border-b border-line px-3 py-1.5 text-3xs text-muted-fg">{t("scm.truncated", { count: fmt.number(5000) })}</div>}
 
       <div ref={list} className="flex-1 overflow-y-auto pb-4">
@@ -269,7 +242,7 @@ export function SourceControl({
           warning={needsConfirm(root) ? t("scm.worktree_guard", { branch: branchFor(root) }) : ""}
           onCancel={() => setDiscard(null)}
           onConfirm={async () => {
-            await Git.Discard(root, discard.path, discard.token); // a failure shows in the dialog
+            await Git.Discard(root, discard.path, discard.token); // a failure is a toast; the dialog stays open
             confirmRoot(root);
             setDiscard(null);
             notifyGitChanged();
@@ -381,7 +354,6 @@ function DiscardDialog({ facts, warning, onCancel, onConfirm }: { facts: Discard
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
 
   useEffect(() => {
@@ -405,11 +377,10 @@ function DiscardDialog({ facts, warning, onCancel, onConfirm }: { facts: Discard
   };
   const go = async () => {
     setWorking(true);
-    setError("");
     try {
       await onConfirm();
     } catch (err) {
-      setError(gitErrorText(err));
+      toasts.push(gitErrorToast(err));
       setWorking(false);
     }
   };
@@ -433,12 +404,8 @@ function DiscardDialog({ facts, warning, onCancel, onConfirm }: { facts: Discard
           )}
           {!untracked && <p className="text-amber-300">{t("scm.cannot_undo")}</p>}
           {warning && <p className="text-amber-300">{warning}</p>}
-          {error && (
-            <p role="alert" className="text-red-300">
-              {error}
-            </p>
-          )}
         </div>
+
         <div className="mt-4 flex justify-end gap-2">
           <button ref={cancel} type="button" onClick={onCancel} className="rounded-md border border-line-strong px-3 py-1.5 text-xs hover:bg-white/8">
             {t("common.cancel")}

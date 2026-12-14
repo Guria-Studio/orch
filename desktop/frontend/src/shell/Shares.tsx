@@ -4,16 +4,17 @@ import { Clipboard, Events } from "@wailsio/runtime";
 import { Browser, Tunnels } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Share, ShareCapability, ShareFacts } from "../models";
 import { activeShares, openableURL, pollDelay, shareErrorText, shareWarnings } from "../shares";
-import { codedText, errorText } from "../coded";
+import { codedText } from "../coded";
 import { useT, type MessageKey } from "../i18n";
+import { toastError } from "../toasts";
 
 // Sharing a local port on the internet (the browser tab's Share button): the
 // list kept in step with the backend, the confirmation dialog, the install
 // guide when cloudflared is missing, and the badge that keeps an open tunnel
 // visible everywhere. The rules (nothing is exposed without the confirmation
-// token) live in desktop/tunnels.go; this is only the page.
-
-const errText = errorText;
+// token) live in desktop/tunnels.go; this is only the page. What an action
+// reports (a stop or a share that failed) is a toast; a failed share's own
+// reason stays on its row, with the button that dismisses it.
 
 async function copyText(text: string) {
   try {
@@ -72,7 +73,7 @@ const STATE_LABEL: Record<string, MessageKey> = { starting: "share.state.startin
 
 // One share: its port, state and URL, with copy, open and the stop button. A
 // failed one says why and is dismissed with the same button.
-export function ShareRow({ share, onStop, onError }: { share: Share; onStop: (id: string) => void; onError: (msg: string) => void }) {
+export function ShareRow({ share, onStop }: { share: Share; onStop: (id: string) => void }) {
   const t = useT();
   const error = shareErrorText(share);
   const url = openableURL(share);
@@ -104,7 +105,7 @@ export function ShareRow({ share, onStop, onError }: { share: Share; onStop: (id
             type="button"
             aria-label={t("browser.open_external")}
             title={t("browser.open_external")}
-            onClick={() => Browser.OpenExternal(url).catch((e) => onError(errText(e)))}
+            onClick={() => Browser.OpenExternal(url).catch((e) => toastError(e))}
             className="flex size-6 shrink-0 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg"
           >
             <ExternalLink className="size-3.5" />
@@ -117,7 +118,7 @@ export function ShareRow({ share, onStop, onError }: { share: Share; onStop: (id
 }
 
 // "Sharing (N)": the always-visible list of what is open to the internet.
-export function SharingStrip({ shares, onStop, onError }: { shares: Share[]; onStop: (id: string) => void; onError: (msg: string) => void }) {
+export function SharingStrip({ shares, onStop }: { shares: Share[]; onStop: (id: string) => void }) {
   const t = useT();
   if (!shares.length) return null;
   const n = activeShares(shares).length;
@@ -128,7 +129,7 @@ export function SharingStrip({ shares, onStop, onError }: { shares: Share[]; onS
       </h3>
       <ul className="space-y-2">
         {shares.map((s) => (
-          <ShareRow key={s.id} share={s} onStop={onStop} onError={onError} />
+          <ShareRow key={s.id} share={s} onStop={onStop} />
         ))}
       </ul>
     </section>
@@ -141,7 +142,6 @@ export function ShareBadge() {
   const t = useT();
   const { shares, refresh } = useShares();
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState("");
   const n = activeShares(shares).length;
   useEffect(() => {
     if (!shares.length) setOpen(false);
@@ -149,7 +149,7 @@ export function ShareBadge() {
   if (!shares.length) return null;
   const stop = (id: string) => {
     Tunnels.Stop(id)
-      .catch((e) => setError(errText(e)))
+      .catch((e) => toastError(e))
       .finally(() => void refresh());
   };
   return (
@@ -166,10 +166,9 @@ export function ShareBadge() {
       </button>
       {open && (
         <div className="absolute bottom-full right-0 z-40 mb-1 w-72 rounded-lg border border-line-strong bg-sidebar p-2 shadow-xl shadow-black/50">
-          {error && <p className="mb-2 text-xs text-red-400">{error}</p>}
           <ul className="space-y-2">
             {shares.map((s) => (
-              <ShareRow key={s.id} share={s} onStop={stop} onError={setError} />
+              <ShareRow key={s.id} share={s} onStop={stop} />
             ))}
           </ul>
         </div>
@@ -220,7 +219,6 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
   const t = useT();
   const [phase, setPhase] = useState<"confirm" | "creating" | "result">("confirm");
   const [shareId, setShareId] = useState("");
-  const [error, setError] = useState("");
   const cancel = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => cancel.current?.focus(), []);
@@ -230,13 +228,12 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
 
   const create = async () => {
     setPhase("creating");
-    setError("");
     try {
       const s = await Tunnels.Share(facts.root, facts.port, facts.token);
       setShareId(s.id);
       setPhase("result");
     } catch (err) {
-      setError(errText(err));
+      toastError(err);
       setPhase("confirm");
     } finally {
       onChanged();
@@ -267,9 +264,8 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
           {t("share.sharing_port", { port: share.port })}
         </h2>
         <ul className="mb-4">
-          <ShareRow share={share} onStop={onStop} onError={setError} />
+          <ShareRow share={share} onStop={onStop} />
         </ul>
-        {error && <p className="mb-3 text-xs text-red-400">{error}</p>}
         <p className="mb-4 text-xs text-muted-fg">{t("share.result_note")}</p>
         <div className="flex justify-end">
           <button ref={close} type="button" onClick={onClose} className={ghost}>
@@ -304,8 +300,8 @@ function Confirm({ facts, shares, onClose, onChanged, onStop }: { facts: ShareFa
       </ul>
       <p className="mb-1 text-2xs text-muted-fg">{t("share.will_run")}</p>
       <pre className="mb-4 select-text overflow-x-auto rounded-lg border border-line bg-bg/60 px-2.5 py-2 font-mono text-2xs">{facts.command}</pre>
-      {error && <p role="alert" className="mb-3 break-words text-xs text-red-400">{error}</p>}
       <div className="flex justify-end gap-2">
+
         <button ref={cancel} type="button" onClick={onClose} className={ghost}>
           {t("common.cancel")}
         </button>

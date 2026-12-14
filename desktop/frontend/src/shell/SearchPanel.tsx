@@ -1,7 +1,8 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import { Search } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { causeOf, codedText } from "../coded";
+import { causeOf } from "../coded";
+import { codedToast, toasts } from "../toasts";
 import { refusalText, scopeRefusal } from "../gitStatus";
 import { hostOf, scopeLabel as remoteScopeLabel } from "../hosts";
 import { useT } from "../i18n";
@@ -146,6 +147,13 @@ export function SearchPanel({
   }, [state.selected]);
 
   const notice = searchNotice(state);
+  // A search that failed says so in a toast, once per search.
+  const told = useRef("");
+  useEffect(() => {
+    if (notice?.kind !== "error" || told.current === state.id) return;
+    told.current = state.id;
+    toasts.push(codedToast("error", notice.code, notice.params, notice.text));
+  }, [notice, state.id]);
   const sel = selectedMatch(state);
   const v = summaryVars(state);
 
@@ -187,7 +195,6 @@ export function SearchPanel({
                 {refusalText(refusal)}
               </div>
             )}
-            {notice?.kind === "error"&& <div className="px-3 py-2 text-xs text-destructive">{codedText(notice.code, notice.params, notice.text)}</div>}
             {state.running && <Note>{t("nav.search.running")}</Note>}
             {state.groups.map((g) => (
               <div key={g.path} className="py-1">

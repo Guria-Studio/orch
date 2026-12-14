@@ -17,6 +17,8 @@ vi.mock("@wailsio/runtime", () => ({ Clipboard: {}, Events: { On: () => () => {}
 vi.mock("./FileEditor", () => new Promise(() => {}));
 
 import { FileTree } from "./Files";
+import { Toaster } from "./Toaster";
+import { toasts } from "../toasts";
 
 const ROOT = qualify("s1", "/srv/app");
 const server = (state: string) => ({ id: "s1", name: "alpha", target: "me@alpha", state, step: "", progress: 0, lastContact: "10:42", os: "", arch: "", home: "" });
@@ -30,9 +32,16 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  toasts.clear();
 });
 
-const tree = (state: string) => <FileTree root={ROOT} selected="" onOpen={() => {}} servers={servers(state)} />;
+// A refusal is a toast: the window's Toaster is mounted beside the tree.
+const tree = (state: string) => (
+  <>
+    <FileTree root={ROOT} selected="" onOpen={() => {}} servers={servers(state)} />
+    <Toaster />
+  </>
+);
 
 describe("file tree while the server is offline", () => {
   it("keeps the last listing and shows the offline badge", async () => {

@@ -4,11 +4,11 @@ import { ChatService } from "../../bindings/github.com/Guria-Studio/orch/desktop
 import { brandFor } from "../agentBrand";
 import { fmt, useT } from "../i18n";
 import { causeOf, errorText as codedErrorText } from "../coded";
+import { toastError } from "../toasts";
 import { parseRoot } from "../hosts";
 import { openHome } from "../remoteTerminals";
 import { defaultIndex, filterAgents, lastKnownOptions, OPEN_AGENT_SETTINGS_EVENT, pickerKey, specFor, usable, type Choice, type PickerAgent } from "../agentPicker";
 
-const errorText = (err: unknown) => String((err as Error)?.message ?? err);
 
 // An agent's mark: its Simple Icons path in the text color (its brand color
 // on hover of a group/agent row, or when colored), else a neutral monogram.
@@ -31,10 +31,9 @@ export function AgentLogo({ id, className = "size-4", colored = false }: { id: s
 }
 
 // The agents on this machine a conversation in root can use; null while they
-// are looked up.
+// are looked up. A lookup that fails is a toast and leaves none.
 export function useConnectedAgents(root: string, enabled = true) {
   const [agents, setAgents] = useState<PickerAgent[] | null>(null);
-  const [error, setError] = useState("");
   useEffect(() => {
     if (!enabled) return;
     if (!root) {
@@ -44,30 +43,30 @@ export function useConnectedAgents(root: string, enabled = true) {
     let live = true;
     setAgents(null);
     ChatService.ConnectedAgents(root).then(
-      (list) => live && (setAgents(list ?? []), setError("")),
-      (err) => live && (setAgents([]), setError(errorText(err))),
+      (list) => live && setAgents(list ?? []),
+      (err) => live && (setAgents([]), toastError(err)),
     );
     return () => {
       live = false;
     };
   }, [root, enabled]);
-  return { agents, error };
+  return { agents };
 }
 
 // The refusal of a chat on a server whose agent is installed but not logged in
 // there (FR-45): its text names the login command, and one click opens a
 // terminal on that server to run it. The agents use the server's own logins.
+// It stays in the picker, beside its button; a terminal that does not open is
+// a toast.
 export function LoginOffer({ error, server, serverName, onOpened }: { error: unknown; server: string; serverName?: string; onOpened?: (id: string) => void }) {
   const t = useT();
-  const [failed, setFailed] = useState("");
-  const open = () => openHome(server, 80, 24).then((id) => (setFailed(""), onOpened?.(id)), (e) => setFailed(codedErrorText(e)));
+  const open = () => openHome(server, 80, 24).then((id) => onOpened?.(id), (e) => void toastError(e));
   return (
     <div role="alert" className="px-2 py-2 text-xs">
       <p className="text-fg">{codedErrorText(error)}</p>
       <button type="button" onClick={open} className="mt-1.5 flex items-center gap-1.5 rounded-md border border-line-strong px-2 py-1 hover:bg-white/[0.06]">
         <SquareTerminal className="size-3.5" /> {t("remote.chat.open_terminal", { server: serverName || server })}
       </button>
-      {failed && <p className="mt-1 text-2xs text-red-400">{failed}</p>}
     </div>
   );
 }
@@ -114,7 +113,6 @@ export function AgentMenu({
   p,
   defaultSpec,
   root,
-  error,
   heading,
   withPrompt,
   side = "right",
@@ -126,7 +124,6 @@ export function AgentMenu({
   p: Picker;
   defaultSpec: string;
   root: string;
-  error?: string;
   heading?: string; // "Agents on {server}" for a remote folder
   withPrompt?: boolean;
   side?: "left" | "right";
@@ -159,7 +156,7 @@ export function AgentMenu({
     return (
       <div className="px-2 py-2 text-xs">
         <div className="font-medium text-fg">{t("chat.picker.empty_title")}</div>
-        <p className="mt-1 text-muted-fg">{error || t("chat.picker.empty_body")}</p>
+        <p className="mt-1 text-muted-fg">{t("chat.picker.empty_body")}</p>
         <ManageLink onManage={onManage} />
       </div>
     );
@@ -385,12 +382,13 @@ export function AgentPicker({
   const t = useT();
   const host = parseRoot(root).host;
   const [refusal, setRefusal] = useState<unknown>(null);
+  // A refusal to log in on the server keeps its offer here; any other is a toast.
   const start = (s: ChatStart) => {
     setRefusal(null);
-    Promise.resolve(onChat(s)).catch(setRefusal);
+    Promise.resolve(onChat(s)).catch((err) => (host !== "local" && causeOf(err)?.code === "agent.not_logged_in" ? setRefusal(err) : toastError(err)));
   };
   const [q, setQ] = useState("");
-  const { agents, error } = useConnectedAgents(root);
+  const { agents } = useConnectedAgents(root);
   const p = usePicker(agents, q, defaultSpec);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -417,7 +415,6 @@ export function AgentPicker({
           p={p}
           defaultSpec={defaultSpec}
           root={root}
-          error={error}
           heading={host === "local" ? undefined : t("remote.agents.heading", { server: serverName || host })}
           withPrompt={withPrompt}
           side={side}
@@ -426,14 +423,8 @@ export function AgentPicker({
           onTerminal={onTerminal}
           onManage={() => (onClose(), window.dispatchEvent(new Event(OPEN_AGENT_SETTINGS_EVENT)))}
         />
-        {refusal !== null &&
-          (host !== "local" && causeOf(refusal)?.code === "agent.not_logged_in" ? (
-            <LoginOffer error={refusal} server={host} serverName={serverName} onOpened={(id) => (setRefusal(null), onTerminalOpened?.(id))} />
-          ) : (
-            <p role="alert" className="px-2 py-2 text-xs text-red-400">
-              {codedErrorText(refusal)}
-            </p>
-          ))}
+        {refusal !== null && <LoginOffer error={refusal} server={host} serverName={serverName} onOpened={(id) => (setRefusal(null), onTerminalOpened?.(id))} />}
+
       </div>
     </div>
   );

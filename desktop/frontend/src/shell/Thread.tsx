@@ -12,6 +12,7 @@ import { AgentLogo, AgentPicker, useConnectedAgents } from "./AgentPicker";
 import { brandFor } from "../agentBrand";
 import { splitSpec } from "../agentPicker";
 import { useT } from "../i18n";
+import { toast, toastError } from "../toasts";
 import {
   completeCommand,
   draftExtra,
@@ -45,7 +46,6 @@ function offlineSend(root: string, servers: ServersState): { server: string } | 
   return g.ok ? null : { server: g.params.server };
 }
 
-const errorText = (err: unknown) => String((err as Error)?.message ?? err);
 
 // A conversation with an agent, after T3 Code: the thread, then the composer.
 export function Thread({
@@ -398,7 +398,6 @@ function Diff({ path, oldText, newText }: { path: string; oldText: string; newTe
 
 function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "permission" }>; conversation: Conversation }) {
   const t = useT();
-  const [error, setError] = useState("");
   // A request still open on a server's chat is the one the replay brought back.
   const host = parseRoot(conversation.root).host;
   const replayedOn = host !== "local" && pendingPermission(conversation) === item ? host : "";
@@ -415,7 +414,7 @@ function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "p
             type="button"
             disabled={item.done}
             title={o.kind === "allow_always" ? t("chat.permission.always_hint") : undefined}
-            onClick={() => ChatService.Answer(conversation.id, item.id, o.optionId).catch((e) => setError(errorText(e)))}
+            onClick={() => ChatService.Answer(conversation.id, item.id, o.optionId).catch((e) => toastError(e))}
             className={`rounded-md border px-3 py-1 text-xs font-medium disabled:cursor-default ${style(o.kind)} ${item.choice === o.optionId ? "ring-1 ring-current" : ""}`}
           >
             {o.name}
@@ -423,7 +422,6 @@ function PermissionCard({ item, conversation }: { item: Extract<Item, { kind: "p
         ))}
         {item.done && !item.choice && <span className="self-center text-2xs text-muted-fg">{t("chat.permission.cancelled")}</span>}
       </div>
-      {error && <div className="mt-2 text-2xs text-red-400">{error}</div>}
     </div>
   );
 }
@@ -494,14 +492,8 @@ export function Composer({
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null); // the text the menu was closed on
   const [dragOver, setDragOver] = useState(false);
-  const [notice, setNotice] = useState("");
-  const noticeTimer = useRef(0);
-  const flash = (msg: string) => {
-    setNotice(msg);
-    window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = window.setTimeout(() => setNotice(""), 5000);
-  };
-  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+  // Why an image or a mention was not taken: a toast that goes by itself.
+  const flash = (msg: string) => void toast("warning", msg);
   const [stopping, setStopping] = useState(false);
   // A new turn starts clean: Stop works once per turn, so a second press cannot
   // cancel the next one.
@@ -514,7 +506,6 @@ export function Composer({
     onQueue?.({ type: "pause" }); // what is queued waits for "Send next"
     onCancel();
   };
-  const [error, setError] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.focus(), [conversation?.id]);
@@ -644,7 +635,7 @@ export function Composer({
             const parts = splitDataURL(url);
             if (parts) void addImages([{ blob: new Blob([Uint8Array.from(atob(parts.data), (c) => c.charCodeAt(0))], { type: parts.mimeType }), name: rel.split("/").pop() ?? rel, type: parts.mimeType, size: Math.floor((parts.data.length * 3) / 4) }]);
           },
-          (err) => flash(errorText(err)),
+          (err) => toastError(err),
         );
       } else mentionAtCaret(rel);
     }
@@ -677,7 +668,6 @@ export function Composer({
       return;
     }
     clear();
-    setError("");
     rememberPrompt(msg, m);
     try {
       await onSend(msg, draftExtra(msg, m, imgs));
@@ -685,7 +675,7 @@ export function Composer({
       setText(msg);
       setMentions(m);
       setImages(imgs);
-      setError(errorText(err));
+      toastError(err);
     }
   };
   const blocked = sendBlockedReason({ text: hasContent ? "x" : "", busy: false, disabledReason: disabled ? disabledReason ?? t("chat.composer.unavailable") : undefined });
@@ -734,7 +724,6 @@ export function Composer({
 
   return (
     <div className="mx-auto w-full max-w-3xl px-6 pb-5">
-      {error && <div className="mb-2 text-xs text-red-400 select-text">{error}</div>}
       {conversation && (busy || !!queue?.items.length) && <RunningPill conversation={conversation} busy={busy} queued={queue?.items.length ?? 0} stopping={stopping} />}
       {offline && (
         <div role="status" className="mb-1.5 px-2 text-2xs text-muted-fg">
@@ -804,11 +793,6 @@ export function Composer({
           />
         </div>
         {cmdHint && <div className="px-4 pb-1 font-mono text-2xs text-accent-soft">{t("chat.commands.input", { hint: cmdHint })}</div>}
-        {notice && (
-          <div role="status" className="px-4 pb-1 text-2xs text-yellow-400">
-            {notice}
-          </div>
-        )}
         <div className="flex items-center gap-2 px-3 pb-2.5">
           <AttachButton
             allowed={!!imagesAllowed && !disabled}
@@ -822,10 +806,10 @@ export function Composer({
               <span className="truncate">{conversation.agentId ? brandFor(conversation.agentId).name : conversation.agent}</span>
             </span>
           )}
-          {conversation && <ModelPill conversation={conversation} onError={setError} />}
+          {conversation && <ModelPill conversation={conversation} />}
           <span className="ml-auto" />
           {conversation && <ContextRing conversation={conversation} />}
-          {conversation && <ModeShield conversation={conversation} onError={setError} />}
+          {conversation && <ModeShield conversation={conversation} />}
           {busy && canQueue && hasContent && (
             <button
               type="button"
@@ -955,7 +939,6 @@ export function NewThread({
   useEffect(() => void (picked && (setAgent(picked), setEffort(pickedEffort ?? ""))), [picked, pickedEffort]);
   const [busy, setBusy] = useState(false);
   const [choosing, setChoosing] = useState(false);
-  const [startError, setStartError] = useState("");
   const [draft, setDraft] = useState("");
   const { agents } = useConnectedAgents(project?.root ?? "");
   const { id: agentId, model } = splitSpec(agent);
@@ -972,7 +955,6 @@ export function NewThread({
 
   const run = async (spec: string, text: string, eff: string, extra?: SendExtra) => {
     setBusy(true);
-    setStartError("");
     try {
       localStorageSet("orch.agent", spec);
       await onStart(spec, text, eff || undefined, extra);
@@ -986,7 +968,7 @@ export function NewThread({
     taken.current = prompt;
     onPromptTaken?.();
     const spec = picked || agent;
-    run(spec, prompt, pickedEffort ?? "").catch((err) => (setStartError(errorText(err)), setDraft(prompt)));
+    run(spec, prompt, pickedEffort ?? "").catch((err) => (toastError(err), setDraft(prompt)));
   }, [prompt, project?.root]);
 
   const header = (
@@ -1018,7 +1000,6 @@ export function NewThread({
           <LoaderCircle className="size-3 animate-spin" /> {t("chat.new.starting", { agent: agentId ? brandFor(agentId).name : agent })}
         </span>
       )}
-      {startError && <span className="w-full text-red-400 select-text">{startError}</span>}
       {choosing && project && (
         <AgentPicker
           className="absolute bottom-full left-2 mb-2"

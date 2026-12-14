@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { AlertTriangle, FolderSearch, Link2, RefreshCw, Search, TerminalSquare } from "lucide-react";
 import { Skills } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { InstallResult, Inspection, SkillList, SkillRow } from "../models";
-import { useT } from "../i18n";
+import { t as tr, useT } from "../i18n";
+import { toast, toastError, toasts } from "../toasts";
 import { countBySource, filterSkills, formatSize, installMessage, SOURCES, stateLabel, type SourceFilter } from "./skillsFilter";
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err);
@@ -17,17 +18,24 @@ const chip = "rounded-full border px-2 py-0.5 text-[11px] leading-none";
 
 // The skills the agents can use: orch's own, and what is installed for Claude,
 // Codex and the shared ~/.agents. A skill is added from a LOCAL folder, after
-// it has been inspected; nothing is fetched or run.
+// it has been inspected; nothing is fetched or run. A listing that fails, or
+// a source that could not be read, is a toast.
 export function SkillsView() {
   const t = useT();
   const [list, setList] = useState<SkillList | null>(null);
-  const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false);
   const [source, setSource] = useState<SourceFilter>("all");
   const [query, setQuery] = useState("");
 
   const load = useCallback(() => {
-    setError("");
-    return Skills.List().then(setList, (err) => setError(errorText(err)));
+    setFailed(false);
+    return Skills.List().then(
+      (l) => {
+        setList(l);
+        for (const w of l.warnings ?? []) toasts.push({ kind: "warning", text: tr("skills.read_failed", { source: w.source, message: w.message }) });
+      },
+      (err) => (setFailed(true), toastError(err)),
+    );
   }, []);
   useEffect(() => void load(), [load]);
 
@@ -75,13 +83,7 @@ export function SkillsView() {
             </label>
           </div>
 
-          {list?.warnings?.map((w) => (
-            <p key={w.source} className="flex items-center gap-2 rounded-md border border-yellow-500/30 px-3 py-2 text-xs text-yellow-400 select-text">
-              <AlertTriangle className="size-3.5 shrink-0" /> {t("skills.read_failed", { source: w.source, message: w.message })}
-            </p>
-          ))}
-          {error && <p className="text-xs text-red-400 select-text">{error}</p>}
-          {!list && !error && <p className="text-sm text-muted-fg">{t("common.loading")}</p>}
+          {!list && !failed && <p className="text-sm text-muted-fg">{t("common.loading")}</p>}
           {list && shown.length === 0 && <p className="text-sm text-muted-fg">{rows.length === 0 ? t("skills.none_yet") : t("skills.no_match")}</p>}
           {shown.length > 0 && (
             <ul className="divide-y divide-line rounded-lg border border-line">
@@ -122,7 +124,10 @@ function Row({ row }: { row: SkillRow }) {
 }
 
 // "Add skill": a local folder is inspected, never installed by that. Each
-// target has its own button, and only after the inspection is shown.
+// target has its own button, and only after the inspection is shown. A path
+// that cannot be inspected is said under its field, to correct it; an install
+// says how it went in a toast, unless it needs the overwrite question, which
+// stays here with its button.
 function AddSkill({ onInstalled }: { onInstalled: () => void }) {
   const t = useT();
   const [path, setPath] = useState("");
@@ -158,10 +163,15 @@ function AddSkill({ onInstalled }: { onInstalled: () => void }) {
     setError("");
     try {
       const res = await Skills.Install(inspection.token, inspection.src, target, force);
-      setResult(res);
+      const ok = res.state === "installed" || res.state === "updated" || res.state === "unchanged";
+      setResult(ok ? null : res);
+      if (ok) {
+        toast("success", installMessage(res));
+        if (res.skipped?.length) toast("info", tr("skills.result.skipped", { names: res.skipped.join(", ") }));
+      }
       if (res.state === "installed" || res.state === "updated") onInstalled();
     } catch (err) {
-      setError(errorText(err));
+      toastError(err);
     } finally {
       setBusy(false);
     }
@@ -179,6 +189,8 @@ function AddSkill({ onInstalled }: { onInstalled: () => void }) {
           onChange={(e) => edit(e.target.value)}
           placeholder={t("skills.add.placeholder")}
           aria-label={t("skills.add.path_label")}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "skills-add-path-error" : undefined}
           spellCheck={false}
           className="h-8 min-w-0 flex-1 rounded-md border border-line-strong bg-bg px-2.5 font-mono text-xs outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60"
         />
@@ -186,8 +198,13 @@ function AddSkill({ onInstalled }: { onInstalled: () => void }) {
           <FolderSearch className="size-3.5" /> {t("skills.add.inspect")}
         </button>
       </form>
-      {error && <p className="text-xs text-red-400 select-text">{error}</p>}
+      {error && (
+        <p id="skills-add-path-error" role="alert" className="text-xs text-red-400 select-text">
+          {error}
+        </p>
+      )}
       {inspection && (
+
         <InspectionPanel
           inspection={inspection}
           busy={busy}

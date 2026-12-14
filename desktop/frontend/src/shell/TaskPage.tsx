@@ -10,8 +10,9 @@ import { TaskActivity } from "./TaskActivity";
 import { TaskEvidence } from "./TestsView";
 import { blockReason } from "../taskOverview";
 import { sourceState } from "../taskDiffView";
-import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
-import { causeOf, codedText, errorText as bindingErrorText } from "../coded";
+import { postJSON, replyMessage, taskBase } from "../taskApi";
+import { causeOf } from "../coded";
+import { codedToast, errorToast, toast, toastError, toasts } from "../toasts";
 import { canAct, type CanAct, type ServersState } from "../servers";
 import type { TaskWorktree } from "../models";
 import { taskWorktree } from "../worktrees";
@@ -40,22 +41,32 @@ type Props = {
 
 // What an operator action on this project may do now: local projects and connected servers pass.
 const guardOf = (root: string, servers?: ServersState): CanAct => (servers ? canAct(root, servers) : { ok: true });
-const refusalText = (r: Extract<CanAct, { ok: false }>) => codedText(r.code, r.params, `${r.params.server} is offline`);
+// An action an offline server refuses (FR-33), as a toast.
+const refuse = (r: Extract<CanAct, { ok: false }>) => void toasts.push(codedToast("warning", r.code, r.params, `${r.params.server} is offline`));
 
 export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree, onOpenTerminal, onOpenTaskDiff, servers }: Props) {
   const t = useT();
   const guard = guardOf(project.root, servers);
   const [copied, setCopied] = useState(false);
   // Whether there is anything to compare (FR-21, sourceState): a source, none
-  // yet (its reason kept as the hint), or a failed lookup, which shows its
-  // reason, never "nothing yet".
+  // yet (its reason kept as the hint), or a failed lookup, whose reason is a
+  // toast, never "nothing yet".
   const [source, setSource] = useState<{ state: "some" | "none" | "error"; reason: string } | null>(null);
   useEffect(() => {
     setSource(null);
     let live = true;
     Git.TaskSource(project.root, task.id).then(
-      (s) => live && setSource({ state: sourceState(s), reason: codedText(s.errorCode, s.params, s.error ?? "") }),
-      (err) => live && setSource({ state: "error", reason: causeOf(err) ? bindingErrorText(err) : t("taskdiff.failed") }),
+      (s) => {
+        if (!live) return;
+        const state = sourceState(s);
+        setSource({ state, reason: s.error ?? "" });
+        if (state === "error") toasts.push(codedToast("error", s.errorCode, s.params, s.error ?? ""));
+      },
+      (err) => {
+        if (!live) return;
+        setSource({ state: "error", reason: "" });
+        toasts.push(causeOf(err) ? errorToast(err) : { ...errorToast(err), text: tr("taskdiff.failed") });
+      },
     );
     return () => {
       live = false;
@@ -106,11 +117,6 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
           {source?.state === "none" && (
             <span title={source.reason || undefined} className="text-xs text-muted-fg">
               {t("taskdiff.nothing")}
-            </span>
-          )}
-          {source?.state === "error" && (
-            <span role="alert" className="text-xs text-red-400">
-              {source.reason}
             </span>
           )}
           {index >= 0 && (
@@ -189,30 +195,26 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
 
 // The operator's controls (web's TaskSteer): a note for the next attempt;
 // while it runs, stop and hold or stop and retry; once held, unblock; a
-// question the agent asked, answered.
+// question the agent asked, answered. How each went is a toast.
 function Steer({ projectId, task, onChanged, guard }: { projectId: string; task: Task; onChanged: () => void; guard: CanAct }) {
   const t = useT();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState("");
-  const [error, setError] = useState("");
   const running = task.status === "in-progress";
   const held = task.status === "blocked";
   const question = held ? task.question : undefined;
   const url = taskBase(projectId, task.id);
 
   const run = async (action: () => Promise<string>) => {
-    setError("");
-    setResult("");
     // An offline server refuses before any request is made (FR-33); the action is dropped, never queued.
-    if (!guard.ok) return setError(refusalText(guard));
+    if (!guard.ok) return refuse(guard);
     setBusy(true);
     try {
-      setResult(await action());
+      toast("success", await action());
       setNote("");
       onChanged();
     } catch (err) {
-      setError(t("tasks.steer.send_failed", { error: errorText(err) }));
+      toastError(err, (error) => t("tasks.steer.send_failed", { error }));
     } finally {
       setBusy(false);
     }
@@ -284,8 +286,6 @@ function Steer({ projectId, task, onChanged, guard }: { projectId: string; task:
           </button>
         </div>
       </div>
-      {result && <p className="text-xs">{result}</p>}
-      {error && <p className="text-xs text-red-400">{error}</p>}
     </section>
   );
 }
@@ -336,24 +336,22 @@ const MOVABLE = ["backlog", "todo", "blocked", "done"] as const;
 // The task's properties, for the right panel (web's Properties aside).
 export function TaskProperties({ project, task, onOpenTask, onChanged, servers }: { project: ProjectTasks; task: Task; onOpenTask: (id: string) => void; onChanged: () => void; servers?: ServersState }) {
   const t = useT();
-  const [error, setError] = useState("");
   const guard = guardOf(project.root, servers);
   const byId = new Map(project.tasks.map((x) => [x.id, x]));
   const blocks = project.tasks.filter((x) => x.dependencies.includes(task.id));
   const running = task.status === "in-progress";
   const move = async (status: string) => {
-    if (!guard.ok) return setError(refusalText(guard));
+    if (!guard.ok) return refuse(guard);
     let note = "";
     if (status === "blocked") {
       note = window.prompt(t("tasks.props.block_prompt"))?.trim() ?? "";
       if (!note) return;
     }
-    setError("");
     try {
       await postJSON(`${taskBase(project.project_id, task.id)}/status`, { status, note });
       onChanged();
     } catch (err) {
-      setError(errorText(err));
+      toastError(err);
     }
   };
   const prop = (label: string, value: React.ReactNode) => (
@@ -401,7 +399,6 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
         {task.max_attempts ? prop(t("tasks.props.attempts"), <span className="tabular-nums">{t("tasks.props.attempts_max", { count: task.max_attempts })}</span>) : null}
         {prop(t("tasks.props.critical"), <span className={task.on_critical_path ? "text-accent-soft" : "text-muted-fg"}>{t(task.on_critical_path ? "tasks.props.yes" : "tasks.props.no")}</span>)}
       </dl>
-      {error && <p className="-mt-3 text-xs text-red-400">{error}</p>}
 
       <section className="flex flex-col gap-1.5 border-t border-line pt-4">
         <h3 className="text-xs font-medium text-muted-fg">{t("tasks.props.depends")}</h3>

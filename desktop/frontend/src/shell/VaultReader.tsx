@@ -6,7 +6,8 @@ import { AlertTriangle, ArchiveX, Bug, CalendarDays, CircleCheck, CircleQuestion
 import { Vault } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { VaultNode, VaultNote } from "../models";
 import { problemOf, tipoMeta } from "../vault";
-import { causeOf, errorText } from "../coded";
+import { causeOf } from "../coded";
+import { toastError } from "../toasts";
 import { getLocale, t as say, useLanguage, useT } from "../i18n";
 import { alvoDeLinkMarkdown, remarkCallouts, remarkWikilinks, removeLeadingH1, resolveTarget, titleOfId, WIKI_PREFIX } from "../vaultMarkdown";
 import { Code } from "./Code";
@@ -130,35 +131,26 @@ export function VaultReader({ id, byId, onOpen, onClose, onChat }: { id: string;
 }
 
 // "Chat about this": the window's own conversation, opened with the note. A
-// refusal (no folder, no agent) is said right here.
+// refusal (no folder, no agent) is a toast.
 function ChatButton({ note, onChat }: { note: VaultNote; onChat: (note: VaultNote) => Promise<void> }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  useEffect(() => setError(""), [note.id]);
   const go = async () => {
     setBusy(true);
-    setError("");
     try {
       await onChat(note);
     } catch (err) {
-      setError(errorText(err));
+      toastError(err);
     } finally {
       setBusy(false);
     }
   };
   return (
-    <>
-      <button type="button" onClick={() => void go()} disabled={busy} className="flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent/90 disabled:opacity-60">
-        {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <MessageSquareText className="size-3.5" />} {t("vault.reader.chat")}
-      </button>
-      {error && (
-        <div role="alert" className="absolute top-12 right-3 left-3 z-10 rounded-md border border-red-500/30 bg-red-950/90 px-3 py-2 text-xs text-red-200 shadow-lg" onClick={() => setError("")}>
-          {error}
-        </div>
-      )}
-    </>
+    <button type="button" onClick={() => void go()} disabled={busy} className="flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent/90 disabled:opacity-60">
+      {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <MessageSquareText className="size-3.5" />} {t("vault.reader.chat")}
+    </button>
   );
+
 }
 
 function Header({ note }: { note: VaultNote }) {

@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { errorText } from "../coded";
+import { toastError } from "../toasts";
 import { useT } from "../i18n";
 import type { ServerInfo } from "../servers";
 
 // The question a server of another build asks before its daemon is replaced
 // (FR-14): lists the sessions the update would end and answers
 // Servers.AnswerUpgrade. Cancel keeps the server on its build and its sessions.
+// An answer that fails is a toast.
 
 export function UpgradeConfirm({ server, to = "—" }: { server: ServerInfo; to?: string }) {
   const t = useT();
-  const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => cancel.current?.focus(), []);
@@ -21,8 +21,8 @@ export function UpgradeConfirm({ server, to = "—" }: { server: ServerInfo; to?
   const answer = (endSessions: boolean) => {
     setWorking(true);
     ServersApi.AnswerUpgrade(server.id, endSessions).then(
-      () => setError(""),
-      (e) => (setError(errorText(e)), setWorking(false)),
+      () => {},
+      (e) => (toastError(e), setWorking(false)),
     );
   };
   return (
@@ -36,11 +36,6 @@ export function UpgradeConfirm({ server, to = "—" }: { server: ServerInfo; to?
           <li key={s.ID}>{s.Title || s.Dir || s.ID}</li>
         ))}
       </ul>
-      {error && (
-        <p role="alert" className="text-red-400">
-          {error}
-        </p>
-      )}
       <span className="flex gap-2">
         <button ref={cancel} type="button" disabled={working} className="rounded border border-line-strong px-2 py-0.5 hover:bg-white/8 disabled:opacity-50" onClick={() => answer(false)}>
           {t("remote.servers.upgrade.later")}

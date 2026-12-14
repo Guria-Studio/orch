@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import type { Session } from "../../bindings/github.com/Guria-Studio/orch/internal/workspace/models";
 import { Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { errorText } from "../coded";
+import { toastError } from "../toasts";
 import { getLocale, useT } from "../i18n";
 
 // A server's live terminals and chats that have no tab in this app (C12,
 // FR-18): each can be attached to, or ended after a confirmation. The server
-// owns the list; this only renders it and calls the bound methods.
+// owns the list; this only renders it and calls the bound methods. A listing
+// or an end that fails is a toast.
 
 const when = (iso: string) => {
   const d = new Date(iso);
@@ -17,13 +18,12 @@ export function RemoteSessions({ serverId, name, hasTab, onAttach }: { serverId:
   const t = useT();
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [ending, setEnding] = useState<string | null>(null);
-  const [error, setError] = useState("");
 
   useEffect(() => {
     let live = true;
     ServersApi.Sessions(serverId).then(
       (list) => live && setSessions(list ?? []),
-      (e) => live && (setSessions([]), setError(errorText(e))),
+      (e) => live && (setSessions([]), toastError(e)),
     );
     return () => {
       live = false;
@@ -35,11 +35,10 @@ export function RemoteSessions({ serverId, name, hasTab, onAttach }: { serverId:
       () => {
         setSessions((l) => (l ?? []).filter((x) => x.ID !== s.ID));
         setEnding(null);
-        setError("");
       },
       (e) => {
         setEnding(null);
-        setError(errorText(e));
+        toastError(e);
       },
     );
 
@@ -80,11 +79,6 @@ export function RemoteSessions({ serverId, name, hasTab, onAttach }: { serverId:
           );
         })}
       </ul>
-      {error && (
-        <p role="alert" className="text-red-400">
-          {error}
-        </p>
-      )}
     </section>
   );
 }

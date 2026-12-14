@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({ api: { Browse: vi.fn(), AddFolder: vi.fn() } }));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Servers: h.api }));
 
 import { RemoteFolderPicker } from "./RemoteFolderPicker";
+import { toasts } from "../toasts";
 
 const server = { id: "ab12cd34", name: "devbox", target: "me@devbox" };
 
@@ -15,6 +16,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  toasts.clear();
 });
 
 describe("RemoteFolderPicker", () => {
@@ -48,7 +50,24 @@ describe("RemoteFolderPicker", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("toasts an add that fails for a reason other than the path, with no field error", async () => {
+    h.api.AddFolder.mockRejectedValue({ message: "the server went away", cause: { code: "test.gone", params: null } });
+    const onClose = vi.fn();
+    render(<RemoteFolderPicker server={server} onClose={onClose} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add folder: app" }));
+    await vi.waitFor(() => expect(toasts.snapshot().visible).toMatchObject([{ kind: "error", code: "test.gone" }]));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("toasts a listing that fails", async () => {
+    h.api.Browse.mockRejectedValue(new Error("permission denied"));
+    render(<RemoteFolderPicker server={server} onClose={() => {}} />);
+    await vi.waitFor(() => expect(toasts.snapshot().visible.map((x) => x.text)).toEqual(["permission denied"]));
+  });
+
   it("refuses a relative typed path without calling AddFolder", async () => {
+
     render(<RemoteFolderPicker server={server} onClose={() => {}} />);
     await screen.findByRole("button", { name: "app" });
     fireEvent.change(screen.getByLabelText("Path on the server"), { target: { value: "srv/app" } });
