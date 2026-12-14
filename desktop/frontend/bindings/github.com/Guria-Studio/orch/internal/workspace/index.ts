@@ -3,5 +3,6 @@
 
 export type {
     Notice,
+    RunState,
     Session
 } from "./models.js";

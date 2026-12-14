@@ -10,6 +10,19 @@ export interface Notice {
 }
 
 /**
+ * RunState is a project's `orch run`, as run.start and run.stop answer it.
+ */
+export interface RunState {
+    "running": boolean;
+    "pid"?: number;
+    "started"?: string;
+    "log"?: string;
+    "error"?: string;
+    "errorCode"?: string;
+    "params"?: { [_ in string]?: string } | null;
+}
+
+/**
  * Session is a live terminal or chat on a host (sessions.list, Servers.Sessions).
  */
 export interface Session {

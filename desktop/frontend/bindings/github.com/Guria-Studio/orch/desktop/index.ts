@@ -59,6 +59,7 @@ export type {
     Prefs,
     PromptBlock,
     RemoteTab,
+    RunOutputEvent,
     SavedConversation,
     SearchEvent,
     SearchFile,

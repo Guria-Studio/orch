@@ -14,6 +14,11 @@ import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 export const Chat = "chat";
 
 /**
+ * Name of the custom event "run-output".
+ */
+export const RunOutput = "run-output";
+
+/**
  * Name of the custom event "search".
  */
 export const Search = "search";
