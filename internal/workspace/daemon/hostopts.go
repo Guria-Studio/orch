@@ -9,7 +9,9 @@ import (
 )
 
 // hostOptions is the daemon's local.Options: the one place they are built.
-// Env stays nil (the daemon's own environment) until F5.4.T3 and F6 fill it;
+// Env is the login environment, probed once here (D22, FR-43): the daemon's
+// own environment with the login shell's PATH and ~/.orch/bin/current first,
+// plus ORCH_BIN; a shell that fails or hangs leaves the inherited PATH.
 // Roots stays nil until F6.1's folder registry, so the server admits nothing
 // but home (handlers_term.go). onExit hears of every terminal whose command
 // ended, attached or not, so the daemon's registry follows the processes.
@@ -18,7 +20,7 @@ func hostOptions(home string, onExit func(term string, exit workspace.TermExit))
 	return local.Options{
 		Home:     home,
 		Hostname: hostname,
-		Env:      nil,
+		Env:      local.ProbeEnv(local.ProbeOptions{Home: home}),
 		Clock:    time.Now,
 		OnExit:   onExit,
 	}

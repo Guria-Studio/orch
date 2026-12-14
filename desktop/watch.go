@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -11,10 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"strings"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
@@ -151,41 +149,12 @@ func useLoginShellPath() {
 	}
 }
 
-const pathMarker = "__ORCH_PATH__"
+// The probe itself lives in internal/workspace/local, where the server's
+// daemon uses it too (F5.4.T3); these keep the desktop's names.
+const pathMarker = local.PathMarker
 
-func loginShellPath(shell string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	// -i as well as -l: zsh reads .zshrc only when interactive, and that is
-	// where nvm, pnpm or ~/.local/bin usually join PATH (editors ask the same
-	// way). printenv prints the exported, colon-joined PATH, which fish's own
-	// $PATH (a list) is not.
-	out, err := exec.CommandContext(ctx, shell, "-i", "-l", "-c", "printf '"+pathMarker+"'; /usr/bin/printenv PATH").Output() // #nosec G204 G702 -- $SHELL, the user's own login shell, exec'd without another shell
-	if err != nil {
-		return ""
-	}
-	return parseShellPath(string(out))
-}
+func loginShellPath(shell string) string { return local.LoginShellPath(shell, local.ProbeTimeout) }
 
-// parseShellPath takes the PATH after the marker: a login shell's profile
-// may print anything before it.
-func parseShellPath(out string) string {
-	i := strings.LastIndex(out, pathMarker)
-	if i < 0 {
-		return ""
-	}
-	return strings.TrimSpace(out[i+len(pathMarker):])
-}
+func parseShellPath(out string) string { return local.ParseShellPath(out) }
 
-// mergePath is first's entries, then second's that first lacks.
-func mergePath(first, second string) string {
-	seen := map[string]bool{}
-	var out []string
-	for _, p := range append(strings.Split(first, ":"), strings.Split(second, ":")...) {
-		if p != "" && !seen[p] {
-			seen[p] = true
-			out = append(out, p)
-		}
-	}
-	return strings.Join(out, ":")
-}
+func mergePath(first, second string) string { return local.MergePath(first, second) }

@@ -315,3 +315,33 @@ func TestTermCloseGivesClosedAndTheShellIsGone(t *testing.T) {
 		t.Errorf("second term.close = %v; want a no-session error", err)
 	}
 }
+
+// F5.4.T3: a terminal on the server has ~/.orch/bin/current first on PATH,
+// ORCH_BIN, and the terminal variables. The command is explicit because a
+// login shell's /etc/profile (macOS path_helper) may reorder PATH after the
+// daemon's environment is right.
+func TestServerTerminalEnvironmentHasCurrentFirst(t *testing.T) {
+	f := startDaemon(t)
+	_, terms := client(t, f)
+	ctx := ctxT(t)
+	script := "echo P=$PATH; echo B=$ORCH_BIN; echo T=$TERM $COLORTERM"
+	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", script}, workspace.Size{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newSinkRec()
+	if _, err := terms.Attach(ctx, id, 0, r.sink); err != nil {
+		t.Fatal(err)
+	}
+	out := r.waitFor(t, regexp.MustCompile(`T=\S+ \S+`))
+	cur := filepath.Join(f.home, ".orch", "bin", "current")
+	if !strings.Contains(out, "P="+cur+":") {
+		t.Errorf("PATH does not start with %s: %q", cur, out)
+	}
+	if !strings.Contains(out, "B="+filepath.Join(cur, "orch")) {
+		t.Errorf("ORCH_BIN missing: %q", out)
+	}
+	if !strings.Contains(out, "T=xterm-256color truecolor") {
+		t.Errorf("TERM/COLORTERM missing: %q", out)
+	}
+}
