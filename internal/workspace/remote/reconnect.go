@@ -70,6 +70,7 @@ type Link struct {
 	ctx    context.Context // ends with Close; every connection's dial runs under it
 	cancel context.CancelFunc
 	terms  *linkTerminals
+	chats  *linkChats
 	ctl    chan struct{} // cap 1: Stop or RetryNow changed the flags below
 	done   chan struct{} // closed when the reconnect loop has ended
 
@@ -103,6 +104,7 @@ func Keep(ctx context.Context, opts LinkOptions) (*Link, error) {
 	l := &Link{opts: opts, clock: opts.Clock, ctl: make(chan struct{}, 1), done: make(chan struct{})}
 	l.ctx, l.cancel = context.WithCancel(ctx)
 	l.terms = &linkTerminals{l: l, attached: map[string]*linkAttachment{}}
+	l.chats = &linkChats{l: l, attached: map[*linkChat]struct{}{}}
 	l.st = State{State: StateConnecting, LastContact: opts.LastContact}
 	l.platform = opts.Platform
 
@@ -457,6 +459,9 @@ func (l *Link) reattach(cl *Client) bool {
 			continue
 		}
 		a.setDetach(detach)
+	}
+	if !l.chats.reattach(l.ctx, cl, restarted != "") { // chats resume after their last ack
+		return false
 	}
 	l.mu.Lock()
 	if l.closed || l.stopped || cl.conn.Err() != nil {
