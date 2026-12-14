@@ -538,6 +538,7 @@ export default function App() {
         root={d.root}
         path={d.path}
         staged={d.staged}
+        servers={servers.servers}
         onOpenFile={(path) => open({ kind: "file", root: d.root, path })}
         onOpenDiff={(path, staged) => open({ kind: "diff", root: d.root, path, staged })}
       />
@@ -689,7 +690,7 @@ export default function App() {
           }}
         />
       )}
-      {quickOpen && <QuickOpen root={activeRoot} label={activeRoot ? nameOf(activeRoot) : ""} onOpen={open} onClose={() => setQuickOpen(false)} />}
+      {quickOpen && <QuickOpen root={activeRoot} servers={servers.servers}label={activeRoot ? nameOf(activeRoot) : ""} onOpen={open} onClose={() => setQuickOpen(false)} />}
     </div>
   );
 }

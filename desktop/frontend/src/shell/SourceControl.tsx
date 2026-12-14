@@ -4,6 +4,7 @@ import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { DiscardFacts, GitChange } from "../models";
 import { type ScmStatus, commitBlock, commitErrorText, discardSummary, gitErrorText, groupChanges, notifyGitChanged, splitPath, statusColor, statusErrorText, statusLetter, statusName, totalChanges, type Group } from "../scm";
 import { fmt, useT } from "../i18n";
+import { refusalText, type Refusal } from "../gitStatus";
 import { branchFor, confirm as confirmRoot, needsConfirm } from "../scmGuard";
 import { IconButton } from "./bits";
 import { useWorktreeGuard } from "./WorktreeWriteGuard";
@@ -18,6 +19,7 @@ export function SourceControl({
   root,
   status,
   error,
+  offline = null,
   refresh,
   onOpenDiff,
   onOpenFile,
@@ -25,6 +27,8 @@ export function SourceControl({
   root: string;
   status: ScmStatus | null;
   error: string;
+  /** Set while the root's server is not connected: the last status is shown, actions refused. */
+  offline?: Refusal | null;
   refresh: () => Promise<void>;
   onOpenDiff: (path: string, staged: boolean) => void;
   onOpenFile: (path: string) => void;
@@ -41,7 +45,12 @@ export function SourceControl({
   const [discard, setDiscard] = useState<DiscardFacts | null>(null);
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const list = useRef<HTMLDivElement>(null);
-  const { guard, banner } = useWorktreeGuard(root);
+  const { guard: worktreeGuard, banner } = useWorktreeGuard(root);
+  // An offline server refuses Stage, Commit and Discard with its message (FR-33).
+  const guard = (action: () => void) => {
+    if (offline) setActionError(refusalText(offline));
+    else worktreeGuard(action);
+  };
 
   useEffect(() => {
     setMessage(drafts.get(root) ?? "");
@@ -69,6 +78,10 @@ export function SourceControl({
     }
   };
   const askDiscard = async (path: string) => {
+    if (offline) {
+      setActionError(refusalText(offline));
+      return;
+    }
     setActionError("");
     try {
       setDiscard(await Git.PrepareDiscard(root, path));
@@ -168,6 +181,13 @@ export function SourceControl({
           <RefreshCw className="size-3.5" strokeWidth={1.75} />
         </IconButton>
       </div>
+
+      {offline && (
+        <p role="status" className="border-b border-line px-3 py-1.5 text-3xs text-amber-300">
+          <span className="mr-1.5 rounded-full bg-amber-300/15 px-1.5">{t("remote.servers.state.offline")}</span>
+          {t("remote.offline.notice", { server: offline.params.server, since: offline.params.since })}
+        </p>
+      )}
 
       {banner}
 
