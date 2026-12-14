@@ -12,6 +12,14 @@ vars:
   PACKAGE_MANAGER: '{{.PACKAGE_MANAGER | default "pnpm"}}'
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
   GOOS: '{{.GOOS | default OS}}'
+  # One version for the app and the four server builds: the app installs a
+  # server only when the versions match (docs/arch/002-remote-workspace.md,
+  # C8). Same source as goreleaser's {{.Tag}}: `git describe --tags`.
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+  # Where `build:server` writes; the macOS bundle step points it at
+  # Contents/Resources/server, `wails3 dev` finds bin/server beside the exe.
+  SERVER_DIR: '{{.SERVER_DIR | default "bin/server"}}'
 
 includes:
   common: ./build/Taskfile.yml
@@ -24,6 +32,45 @@ tasks:
     summary: Builds the application
     cmds:
       - task: "{{.GOOS}}:build"
+
+  build:server:
+    summary: Builds the four gzipped server binaries and SHA256SUMS into SERVER_DIR (default bin/server)
+    desc: |
+      Cross-compiles `orch` (CGO_ENABLED=0, the .goreleaser.yaml flags) for
+      linux|darwin x amd64|arm64, stamped with VERSION, and writes
+      orch_<os>_<arch>.gz plus SHA256SUMS (digests of the UNcompressed
+      binaries) into SERVER_DIR. The packaging step reuses it with
+      SERVER_DIR=<app>/Contents/Resources/server.
+    vars:
+      OUT:
+        sh: mkdir -p '{{.SERVER_DIR}}' && cd '{{.SERVER_DIR}}' && pwd
+    cmds:
+      - rm -f '{{.OUT}}'/orch_*.gz '{{.OUT}}'/SHA256SUMS
+      - for: [linux, darwin]
+        task: build:server:os
+        vars:
+          TARGET_OS: '{{.ITEM}}'
+          OUT: '{{.OUT}}'
+      - cmd: |
+          cd '{{.OUT}}' && : > SHA256SUMS
+          for f in orch_*.gz; do
+            n="${f%.gz}"
+            d=$(gzip -dc "$f" | shasum -a 256 | cut -d' ' -f1)
+            echo "$d  $n" >> SHA256SUMS
+          done
+          test "$(wc -l < SHA256SUMS | tr -d ' ')" = 4
+
+  build:server:os:
+    internal: true
+    cmds:
+      - for: [amd64, arm64]
+        cmd: |
+          set -e
+          bin="$(mktemp)"
+          trap 'rm -f "$bin"' EXIT
+          (cd .. && CGO_ENABLED=0 GOOS={{.TARGET_OS}} GOARCH={{.ITEM}} \
+            go build -trimpath -ldflags "-s -w -X main.version={{.VERSION}}" -o "$bin" ./cmd/orch)
+          gzip -n -9 -c "$bin" > '{{.OUT}}/orch_{{.TARGET_OS}}_{{.ITEM}}.gz'
 
   package:
     summary: Packages a production build of the application
