@@ -39,6 +39,7 @@ jobs:
       - run: make web
       - run: cd desktop && CGO_ENABLED=0 go test -tags purego ./...
       - run: cd desktop && CGO_ENABLED=0 GOOS=darwin go vet -tags purego ./...
+      - run: cd desktop && CGO_ENABLED=0 GOOS=linux go vet -tags purego ./...
       # The bindings are committed (frontend/bindings): the typecheck catches
       # a page that no longer matches them.
       - run: cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test
@@ -62,6 +63,13 @@ jobs:
             desktop/frontend/pnpm-lock.yaml
       - run: make web
       - run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+      # The darwin server side of the workspace (pty, sockets, paths) only runs
+      # for real here; the Linux job covers the rest.
+      - run: go test ./internal/workspace/...
+      # The four gzipped server binaries and SHA256SUMS, built on their own so
+      # a cross-compile failure is named before packaging, which builds them
+      # again into the bundle.
+      - run: cd desktop && wails3 task build:server
       - run: cd desktop && wails3 task darwin:package:universal
       - name: Sign and notarize
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
