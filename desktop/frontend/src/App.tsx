@@ -8,7 +8,7 @@ import { restoreTabs } from "./remoteTabs";
 import { remoteLabel } from "./terminalView";
 import { toWorkspaces, useProjects } from "./api";
 import { useConversations, useQueueRunner } from "./chat";
-import { fromSaved, savedItems, saveMark } from "./chatStore";
+import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
 import { isImage } from "./highlight";
 import { closeTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./tabs";
@@ -257,7 +257,8 @@ export default function App() {
       conversation: {
         id: opened.id,
         projectId: root,
-        root,
+        root, // qualified when the folder is on a server
+        ...remoteIdentity(root, opened.id),
         agent: opened.agent ? `${opened.agent} ${opened.version}`.trim() : agent,
         agentId,
         version: opened.version,
@@ -424,7 +425,7 @@ export default function App() {
       }
       case "chat": {
         const c = conversations[tab.id];
-        return { key, title: c?.title || t("shell.tab.new_conversation"), icon: <MessageSquare className={`${icon} text-accent-soft`} />, busy: c?.busy };
+        return { key, title: c?.title || t("shell.tab.new_conversation"), icon: <MessageSquare className={`${icon} text-accent-soft`} />, busy: c?.busy, root: c?.root };
       }
       case "task": {
         const tk = projectOf(tab.project)?.tasks.find((x) => x.id === tab.task);

@@ -114,3 +114,11 @@ describe("apply: the session's state", () => {
     expect(c.model).toBe("x");
   });
 });
+
+describe("chat host", () => {
+  it("a chat opened on a remote root reports that server as its host", async () => {
+    const { chatHost } = await import("./chat");
+    expect(chatHost({ root: "remote://devbox/srv/app" })).toBe("devbox");
+    expect(chatHost({ root: "/p" })).toBe("local");
+  });
+});

@@ -1,5 +1,15 @@
 import type { SavedConversation } from "./models";
 import type { Conversation, Item } from "./chat";
+import { hostOf } from "./hosts";
+
+// The server and session a conversation on `root` carries. A remote chat's id
+// is "<server>:<session>" (ChatService); a local one has neither.
+export function remoteIdentity(root: string, id: string): { server?: string; session?: string } {
+  const server = hostOf(root);
+  if (server === "local") return {};
+  const prefix = `${server}:`;
+  return { server, session: id.startsWith(prefix) ? id.slice(prefix.length) : id };
+}
 
 // What goes between a conversation in the window and its file on disk
 // (ChatService.Save / Saved, desktop/chat_store.go).
@@ -37,6 +47,11 @@ export function fromSaved(sv: SavedConversation): Conversation {
     id: sv.id,
     projectId: sv.folder,
     root: sv.folder,
+    // A conversation on a server keeps it and its session; an old file has
+    // neither, so the qualified folder says which server.
+    ...(sv.server || hostOf(sv.folder) !== "local"
+      ? { server: sv.server || hostOf(sv.folder), session: sv.session || remoteIdentity(sv.folder, sv.id).session }
+      : {}),
     agent: sv.agentName || sv.agent,
     agentId: sv.agent,
     version: "",
