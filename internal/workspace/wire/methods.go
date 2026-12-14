@@ -65,7 +65,16 @@ const (
 	MethodSearchCancel = "search.cancel" // {id}
 	MethodSearchBatch  = "search.batch"  // notification {id, seq, event}
 
-	MethodSessionsList ="sessions.list" // → Session[]; frozen v1
+	// F7.1: orch on the server (C10). orch.http is served by the daemon's
+	// in-process portfolio; orch.init and run.* answer remote.protocol
+	// {detail: "not implemented"} until F7.2 and F7.3.
+	MethodOrchHTTP  = "orch.http"  // workspace.HTTPRequest → workspace.HTTPResponse
+	MethodOrchInit  = "orch.init"  // {root} → {output}
+	MethodRunStart  = "run.start"  // {root} → workspace.RunState
+	MethodRunStop   = "run.stop"   // {root, now} → workspace.RunState
+	MethodRunAttach = "run.attach" // {root, from} → {channel, start, gap}
+
+	MethodSessionsList = "sessions.list" // → Session[]; frozen v1
 	MethodSessionsEnd  = "sessions.end"  // {id}
 
 	MethodDaemonShutdown = "daemon.shutdown" // {endSessions: true}; frozen v1
