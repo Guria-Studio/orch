@@ -158,6 +158,16 @@ connects. Some Linux distributions kill a user's processes at logout
 The app warns, and the fix is to run `loginctl enable-linger <user>` once on
 the server, as root.
 
+**Remote agents.** In a server's folder the agent picker lists the agents
+installed on that server (headed "Agents on <server>"), not the ones on this Mac,
+and they run there with the server's own logins: orch never copies a key or a
+token from your Mac. If an agent is installed but not logged in on the server,
+the chat says so and names the command (for example `claude login`); choose
+*Open a terminal on <server>*, run it once there, and start the chat again.
+While the server is offline you can read the chat but the composer does not send;
+a permission request that was waiting when the connection dropped is shown again
+when it reconnects.
+
 **`PATH` caveat.** A login profile (`~/.profile`, `~/.bashrc`, a fish or zsh
 config) that resets `PATH` can hide `orch` inside a remote terminal. The
 terminal also sets `ORCH_BIN` to the installed binary, and the connect check

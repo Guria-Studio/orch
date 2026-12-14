@@ -3,6 +3,9 @@ import { Check, ChevronRight, LoaderCircle, MessageSquare, Search, Settings, Squ
 import { ChatService } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { brandFor } from "../agentBrand";
 import { fmt, useT } from "../i18n";
+import { causeOf, errorText as codedErrorText } from "../coded";
+import { parseRoot } from "../hosts";
+import { openHome } from "../remoteTerminals";
 import { defaultIndex, filterAgents, lastKnownOptions, OPEN_AGENT_SETTINGS_EVENT, pickerKey, specFor, usable, type Choice, type PickerAgent } from "../agentPicker";
 
 const errorText = (err: unknown) => String((err as Error)?.message ?? err);
@@ -51,6 +54,24 @@ export function useConnectedAgents(root: string, enabled = true) {
   return { agents, error };
 }
 
+// The refusal of a chat on a server whose agent is installed but not logged in
+// there (FR-45): its text names the login command, and one click opens a
+// terminal on that server to run it. The agents use the server's own logins.
+export function LoginOffer({ error, server, serverName, onOpened }: { error: unknown; server: string; serverName?: string; onOpened?: (id: string) => void }) {
+  const t = useT();
+  const [failed, setFailed] = useState("");
+  const open = () => openHome(server, 80, 24).then((id) => (setFailed(""), onOpened?.(id)), (e) => setFailed(codedErrorText(e)));
+  return (
+    <div role="alert" className="px-2 py-2 text-xs">
+      <p className="text-fg">{codedErrorText(error)}</p>
+      <button type="button" onClick={open} className="mt-1.5 flex items-center gap-1.5 rounded-md border border-line-strong px-2 py-1 hover:bg-white/[0.06]">
+        <SquareTerminal className="size-3.5" /> {t("remote.chat.open_terminal", { server: serverName || server })}
+      </button>
+      {failed && <p className="mt-1 text-2xs text-red-400">{failed}</p>}
+    </div>
+  );
+}
+
 export type ChatStart = { agent: PickerAgent; spec: string; effort: string; prompt: string };
 
 // The picker's state: the rows the query leaves, the selection, the submenu
@@ -94,6 +115,7 @@ export function AgentMenu({
   defaultSpec,
   root,
   error,
+  heading,
   withPrompt,
   side = "right",
   chatLabel,
@@ -105,6 +127,7 @@ export function AgentMenu({
   defaultSpec: string;
   root: string;
   error?: string;
+  heading?: string; // "Agents on {server}" for a remote folder
   withPrompt?: boolean;
   side?: "left" | "right";
   chatLabel?: string;
@@ -144,6 +167,7 @@ export function AgentMenu({
   const agent = p.agent;
   return (
     <div className="relative">
+      {heading && <div className="px-2 pb-1 text-2xs text-muted-fg">{heading}</div>}
       <ul ref={list} role="listbox" aria-label={t("chat.picker.choose")} className="max-h-72 overflow-y-auto">
         {p.rows.map((a, i) => {
           const selected = i === p.active;
@@ -343,18 +367,28 @@ export function AgentPicker({
   withPrompt,
   side,
   className = "",
+  serverName,
+  onTerminalOpened,
 }: {
   root: string;
   defaultSpec: string;
-  onChat: (s: ChatStart) => void;
+  onChat: (s: ChatStart) => void | Promise<void>; // a rejection is shown here; a not-logged-in one offers a terminal on the server
   onTerminal?: (agent: PickerAgent) => void;
   onClose: () => void;
   chatLabel?: string;
   withPrompt?: boolean;
   side?: "left" | "right";
   className?: string;
+  serverName?: string; // the display name of the folder's server
+  onTerminalOpened?: (id: string) => void; // a terminal the login offer opened on the server
 }) {
   const t = useT();
+  const host = parseRoot(root).host;
+  const [refusal, setRefusal] = useState<unknown>(null);
+  const start = (s: ChatStart) => {
+    setRefusal(null);
+    Promise.resolve(onChat(s)).catch(setRefusal);
+  };
   const [q, setQ] = useState("");
   const { agents, error } = useConnectedAgents(root);
   const p = usePicker(agents, q, defaultSpec);
@@ -369,7 +403,7 @@ export function AgentPicker({
     if (action === "close") onClose();
     else if (action === "chat") {
       const s = p.start();
-      if (s) onChat(s);
+      if (s) start(s);
     } else if (action === "terminal" && p.agent?.terminal) onTerminal?.(p.agent);
   };
   return (
@@ -384,13 +418,22 @@ export function AgentPicker({
           defaultSpec={defaultSpec}
           root={root}
           error={error}
+          heading={host === "local" ? undefined : t("remote.agents.heading", { server: serverName || host })}
           withPrompt={withPrompt}
           side={side}
           chatLabel={chatLabel}
-          onChat={onChat}
+          onChat={start}
           onTerminal={onTerminal}
           onManage={() => (onClose(), window.dispatchEvent(new Event(OPEN_AGENT_SETTINGS_EVENT)))}
         />
+        {refusal !== null &&
+          (host !== "local" && causeOf(refusal)?.code === "agent.not_logged_in" ? (
+            <LoginOffer error={refusal} server={host} serverName={serverName} onOpened={(id) => (setRefusal(null), onTerminalOpened?.(id))} />
+          ) : (
+            <p role="alert" className="px-2 py-2 text-xs text-red-400">
+              {codedErrorText(refusal)}
+            </p>
+          ))}
       </div>
     </div>
   );
