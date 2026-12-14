@@ -47,6 +47,7 @@ func New(opts Options) workspace.Host { return NewWithStart(opts, pty.StartWithS
 func NewWithStart(opts Options, start StartFunc) workspace.Host {
 	h := &host{opts: opts, terms: newTerminals(opts, start)}
 	h.git = NewGit(GitOptions{Admit: h.Admit, Roots: opts.Roots, Now: opts.Clock})
+	h.search = NewSearch(SearchOptions{Admit: h.Admit, Git: h.git})
 	return h
 }
 
@@ -54,6 +55,8 @@ type host struct {
 	opts  Options
 	terms *terminals
 	git   *GitService
+	// search is the local Search over Admit and git.
+	search *SearchService
 }
 
 func (h *host) Info(context.Context) (workspace.HostInfo, error) {
@@ -67,7 +70,7 @@ func (h *host) Info(context.Context) (workspace.HostInfo, error) {
 
 func (h *host) Files() workspace.Files         { return NewFiles(h.opts) }
 func (h *host) Git() workspace.Git             { return h.git }
-func (h *host) Search() workspace.Search       { return nil }
+func (h *host) Search() workspace.Search       { return h.search }
 func (h *host) Terminals() workspace.Terminals { return h.terms }
 func (h *host) Orch() workspace.Orch           { return nil }
 func (h *host) Agents() workspace.Agents       { return nil }

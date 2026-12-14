@@ -1,4 +1,4 @@
-package main
+package local
 
 import (
 	"bytes"
@@ -116,7 +116,7 @@ func (p *grepParser) allowed(path string) bool {
 		}
 	}
 	info, err := p.job.Root.Lstat(path)
-	return err == nil && info.Mode().IsRegular() && info.Size() <= maxRead
+	return err == nil && info.Mode().IsRegular() && info.Size() <= MaxRead
 }
 
 // flush emits the file being collected, if it has matches; a false from emit

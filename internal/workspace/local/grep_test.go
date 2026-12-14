@@ -1,4 +1,4 @@
-package main
+package local
 
 import (
 	"context"
@@ -7,20 +7,22 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // grepFixture is a throwaway repository and a job on it. started and finished
 // count the git processes the engine ran: equal once the engine has returned
 // means none is left behind (runGit returns only after the process is reaped).
 type grepFixture struct {
-	r                 *repo
+	r                 *gitRepo
 	job               searchJob
 	started, finished atomic.Int32
 }
 
 func newGrepFixture(t *testing.T) *grepFixture {
 	t.Helper()
-	r := newRepo(t, false)
+	r := newGitRepo(t, false)
 	fx := &grepFixture{r: r}
 	inner := r.g.run
 	r.g.run = func(ctx context.Context, c gitCall) (gitOut, error) {
@@ -33,7 +35,7 @@ func newGrepFixture(t *testing.T) *grepFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	fx.job = searchJob{Path: r.root, Root: root, Git: r.g}
+	fx.job = searchJob{Path: r.root, Root: root, Git: r.g.GitService}
 	return fx
 }
 
@@ -259,7 +261,7 @@ func TestGrepGitMissingIsCoded(t *testing.T) {
 	t.Setenv("PATH", "")
 
 	_, _, err := fx.search(t, context.Background(), "hello", true)
-	if code, _ := codeOf(err); code != "git.missing" {
+	if code, _ := workspace.CodeOf(err); code != "git.missing" {
 		t.Errorf("err = %v; want code git.missing", err)
 	}
 }
