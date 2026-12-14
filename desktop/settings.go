@@ -348,6 +348,14 @@ func (p *Projects) removeRemoteTab(server, session string) error {
 	return p.saveRemote(r)
 }
 
+// remoteFolders is a copy of the server folders this Mac added, on every
+// server, in the order they were added; never nil.
+func (p *Projects) remoteFolders() []RemoteFolder {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return append([]RemoteFolder{}, p.settings.RemoteFolders...)
+}
+
 // remoteFolderPaths is the folders this Mac added on server, in the order
 // they were added.
 func (p *Projects) remoteFolderPaths(server string) []string {

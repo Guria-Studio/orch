@@ -91,6 +91,15 @@ export function EndSession(id: string, session: string): $CancellablePromise<voi
 }
 
 /**
+ * Folders is bound: the server folders this Mac added (AddFolder), on every
+ * saved server, in the order they were added, whatever the connection state:
+ * the sidebar lists them under their server, offline ones too. Never nil.
+ */
+export function Folders(): $CancellablePromise<$models.RemoteFolder[] | null> {
+    return $Call.ByID(3688236377);
+}
+
+/**
  * List is bound: the saved servers and their states, by display name.
  */
 export function List(): $CancellablePromise<$models.ServerInfo[] | null> {

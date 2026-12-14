@@ -1027,6 +1027,11 @@ func (s *Servers) RemoveFolder(root string) error {
 	return nil
 }
 
+// Folders is bound: the server folders this Mac added (AddFolder), on every
+// saved server, in the order they were added, whatever the connection state:
+// the sidebar lists them under their server, offline ones too. Never nil.
+func (s *Servers) Folders() []RemoteFolder { return s.projects.remoteFolders() }
+
 // Tabs is bound: the remote tabs to reopen on launch (D21), read by the
 // page once. The Go side keeps them: a remote terminal is recorded when it
 // opens or is attached, and forgotten when it is closed, ended or exits, not

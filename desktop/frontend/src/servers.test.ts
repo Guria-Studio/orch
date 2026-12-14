@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canAct, guardedActions, initialServers, remoteGuard, serversReducer, serverToasts, stateOf, type ServerInfo } from "./servers";
+import { canAct, guardedActions, hostTone, initialServers, needsAnswer, remoteGuard, serversAction, serversReducer, serverToasts, stateOf, type ServerInfo } from "./servers";
 
 const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({
   id: "ab12cd34", name: "box", target: "u@h", state: "connecting", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "", ...over,
@@ -120,5 +120,37 @@ describe("serverToasts", () => {
   it("says what a server heard of for the first time carries, and nothing for a quiet one", () => {
     expect(serverToasts(undefined, info({ errorCode: "ssh.dns", error: "x" }))).toHaveLength(1);
     expect(serverToasts(undefined, info())).toEqual([]);
+  });
+});
+
+describe("serversAction", () => {
+  it("adds and updates on a server event, and drops a removed server", () => {
+    let s = serversAction(initialServers, { type: "server", info: info() });
+    s = serversAction(s, { type: "server", info: info({ id: "ee55ff66" }) });
+    s = serversAction(s, { type: "server", info: info({ state: "connected" }) });
+    expect(s.servers.map((x) => [x.id, x.state])).toEqual([["ab12cd34", "connected"], ["ee55ff66", "connecting"]]);
+    s = serversAction(s, { type: "removed", id: "ab12cd34" });
+    expect(s.servers.map((x) => x.id)).toEqual(["ee55ff66"]);
+    expect(serversAction(s, { type: "removed", id: "nope" }).servers).toHaveLength(1);
+  });
+});
+
+describe("hostTone", () => {
+  it("reads connected as online, connecting and reconnecting as connecting, the rest as offline", () => {
+    expect(hostTone("connected")).toBe("online");
+    expect(hostTone("connecting")).toBe("connecting");
+    expect(hostTone("reconnecting")).toBe("connecting");
+    expect(hostTone("offline")).toBe("offline");
+    expect(hostTone(undefined)).toBe("offline");
+    expect(hostTone("weird")).toBe("offline");
+  });
+});
+
+describe("needsAnswer", () => {
+  it("is true for an approval to open or an update to answer, false otherwise", () => {
+    expect(needsAnswer(info({ state: "connecting", step: "approving" }))).toBe(true);
+    expect(needsAnswer(info({ state: "connecting", step: "installing" }))).toBe(false);
+    expect(needsAnswer(info({ state: "offline", upgrade: { from: "v1", sessions: [] } }))).toBe(true);
+    expect(needsAnswer(info({ state: "connected" }))).toBe(false);
   });
 });

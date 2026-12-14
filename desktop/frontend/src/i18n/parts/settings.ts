@@ -4,6 +4,8 @@ import type { Shape } from "./shape";
 export const en = {
   "settings.title": "Settings",
   "settings.section.folders": "Folders",
+  "settings.section.servers": "Servers",
+  "settings.servers.hint": "The machines you work on over ssh. Connect one to add its folders, open a terminal there or attach to the sessions it keeps.",
   "settings.section.agents": "Agents",
   "settings.section.usage": "Usage",
   "settings.section.terminal": "Terminal",
@@ -69,6 +71,8 @@ export const en = {
 export const es = {
   "settings.title": "Ajustes",
   "settings.section.folders": "Carpetas",
+  "settings.section.servers": "Servidores",
+  "settings.servers.hint": "Las máquinas en las que trabajas por ssh. Conecta una para agregar sus carpetas, abrir una terminal allí o retomar las sesiones que mantiene.",
   "settings.section.agents": "Agentes",
   "settings.section.usage": "Uso",
   "settings.section.terminal": "Terminal",
@@ -134,6 +138,8 @@ export const es = {
 export const pt = {
   "settings.title": "Ajustes",
   "settings.section.folders": "Pastas",
+  "settings.section.servers": "Servidores",
+  "settings.servers.hint": "As máquinas em que você trabalha por ssh. Conecte uma para adicionar as pastas dela, abrir um terminal lá ou retomar as sessões que ela mantém.",
   "settings.section.agents": "Agentes",
   "settings.section.usage": "Uso",
   "settings.section.terminal": "Terminal",

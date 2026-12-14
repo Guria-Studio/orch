@@ -217,6 +217,44 @@ func TestFolderAllowedByRemoteFolders(t *testing.T) {
 	}
 }
 
+// Folders lists what AddFolder saved, on its server, and forgets what
+// RemoveFolder and Remove take away: the page reads it for the sidebar.
+func TestFoldersListsWhatAddFolderSaved(t *testing.T) {
+	_, s, _, id := folderServer(t)
+	if got := s.Folders(); got == nil || len(got) != 0 {
+		t.Fatalf("Folders before any add = %#v, want an empty, non-nil list", got)
+	}
+	a, b := seededDir(t), seededDir(t)
+	rootA, err := s.AddFolder(id, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddFolder(id, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddFolder(id, a); err != nil { // again: still one entry
+		t.Fatal(err)
+	}
+	want := []RemoteFolder{{Server: id, Path: a}, {Server: id, Path: b}}
+	if got := s.Folders(); !slices.Equal(got, want) {
+		t.Fatalf("Folders = %v, want %v", got, want)
+	}
+
+	if err := s.RemoveFolder(rootA); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := s.Folders(), []RemoteFolder{{Server: id, Path: b}}; !slices.Equal(got, want) {
+		t.Fatalf("Folders after RemoveFolder = %v, want %v", got, want)
+	}
+
+	if err := s.Remove(id); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Folders(); len(got) != 0 {
+		t.Fatalf("Folders after Remove = %v, want none", got)
+	}
+}
+
 // A local root is the router's no-op, and with no servers a remote root is
 // remote.bad_target.
 func TestRouterFolderLeavesLocalRoots(t *testing.T) {

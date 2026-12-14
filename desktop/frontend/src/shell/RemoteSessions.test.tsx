@@ -10,7 +10,13 @@ vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Servers:
 vi.mock("../remoteTerminals", () => ({ openHome: vi.fn() }));
 
 import { RemoteSessions } from "./RemoteSessions";
-import { Servers } from "./Servers";
+import { useServers } from "./Servers";
+
+// The window's subscription to the servers, as App mounts it.
+function Listen() {
+  useServers(() => {});
+  return null;
+}
 import { UpgradeConfirm } from "./UpgradeConfirm";
 import { Toaster } from "./Toaster";
 import { toasts } from "../toasts";
@@ -94,7 +100,7 @@ describe("server notices", () => {
     h.api.List.mockResolvedValue([info({ notices: [{ code: "remote.linger_needed", params: { user: "me" } }] })]);
     render(
       <>
-        <Servers onTerminal={() => {}} />
+        <Listen />
         <Toaster />
       </>,
     );

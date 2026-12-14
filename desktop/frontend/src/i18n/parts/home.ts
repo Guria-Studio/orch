@@ -37,6 +37,12 @@ export const en = {
   "home.hint.add": "add folder",
   "home.hint.search": "search",
   "home.hint.settings": "settings",
+
+  "home.servers.title": "Servers",
+  "home.servers.manage": "Manage",
+  "home.servers.connect_first": "Connect to a server",
+  "home.servers.review": "Review",
+  "home.servers.waiting": "waiting for you",
 };
 
 export const es = {
@@ -74,6 +80,12 @@ export const es = {
   "home.hint.add": "agregar carpeta",
   "home.hint.search": "buscar",
   "home.hint.settings": "ajustes",
+
+  "home.servers.title": "Servidores",
+  "home.servers.manage": "Administrar",
+  "home.servers.connect_first": "Conectarse a un servidor",
+  "home.servers.review": "Revisar",
+  "home.servers.waiting": "espera tu respuesta",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -111,4 +123,10 @@ export const pt = {
   "home.hint.add": "adicionar pasta",
   "home.hint.search": "buscar",
   "home.hint.settings": "ajustes",
+
+  "home.servers.title": "Servidores",
+  "home.servers.manage": "Gerenciar",
+  "home.servers.connect_first": "Conectar a um servidor",
+  "home.servers.review": "Revisar",
+  "home.servers.waiting": "aguarda sua resposta",
 } satisfies Shape<typeof en>;

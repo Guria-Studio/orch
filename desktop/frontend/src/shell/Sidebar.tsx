@@ -10,8 +10,7 @@ import { ShareBadge } from "./Shares";
 import { Usage } from "./Usage";
 import { t as tr, useT } from "../i18n";
 import { Worktrees } from "./Worktrees";
-import { Servers } from "./Servers";
-import type { ServerInfo } from "../servers";
+import { hostTone, type HostTone, type ServerInfo } from "../servers";
 import { groupByHost, parseRoot, remoteRoots, type RemoteFolder } from "../hosts";
 import type { TaskWorktree } from "../models";
 
@@ -27,7 +26,7 @@ type Props = {
   activeRoot: string;
   // The server folders this Mac added, and the servers they live on (for the
   // host labels). A server's folders stay listed while it is offline.
-  remoteFolders?: RemoteFolder[];
+  remoteFolders?: readonly RemoteFolder[];
   servers?: ServerInfo[];
   running: number;
   conversations: Conversation[];
@@ -42,7 +41,9 @@ type Props = {
   onInitOrch: (root: string) => void;
   onOpenWorktree: (projectRoot: string, wt: TaskWorktree) => void;
   onOpenTerminal: (root: string) => void;
-  onServerTerminal: (server: ServerInfo, id: string) => void;
+  // Connects an offline server, from its status dot over its folders. The
+  // servers themselves are managed in Settings > Servers.
+  onConnectServer?: (id: string) => void;
   onNewConversation: (projectId: string) => void;
   onToggle: () => void;
   onAdd: () => void;
@@ -221,7 +222,12 @@ export function Sidebar(props: Props) {
         {projectsOpen &&
           groupByHost(remoteRoots(props.remoteFolders ?? []), props.servers ?? [], t("remote.host.local")).map((g) => (
             <div key={g.host} className="mb-1" role="group" aria-label={g.label}>
-              <div className="flex h-6 items-center px-2 text-2xs font-semibold uppercase tracking-wide text-muted-fg/70">{g.label}</div>
+              <div className="flex h-6 items-center gap-1.5 px-2 text-2xs font-semibold uppercase tracking-wide text-muted-fg/70">
+                <span className="truncate">{g.label}</span>
+                {g.host !== "local" && (
+                  <HostStatus label={g.label} state={props.servers?.find((s) => s.id === g.host)?.state} onConnect={props.onConnectServer && (() => props.onConnectServer?.(g.host))} />
+                )}
+              </div>
               {g.roots.map((root) => {
                 const { path } = parseRoot(root);
                 const name = path.split("/").filter(Boolean).pop() ?? path;
@@ -243,8 +249,6 @@ export function Sidebar(props: Props) {
           ))}
       </div>
 
-      <Servers onTerminal={props.onServerTerminal} />
-
       <Usage projectIds={props.workspaces.flatMap((w) => (w.project ? [w.project.project_id] : []))} />
 
       <div className="flex h-9 shrink-0 items-center border-t border-line px-2">
@@ -256,6 +260,44 @@ export function Sidebar(props: Props) {
 
       <ResizeHandle side="left" onPointerDown={props.onResize} />
     </aside>
+  );
+}
+
+const HOST_DOT: Record<HostTone, string> = { online: "bg-emerald-500", connecting: "animate-pulse bg-amber-500", offline: "bg-neutral-500/60" };
+
+// A server's status dot beside its name over its folders. An offline one's
+// dot is a button that offers Connect; the other states only say themselves.
+function HostStatus({ label, state, onConnect }: { label: string; state: string | undefined; onConnect?: () => void }) {
+  const t = useT();
+  const [asking, setAsking] = useState(false);
+  const tone = hostTone(state);
+  const status = t("remote.host.status", { server: label, state: t(`remote.servers.state.${state ?? "offline"}` as never) });
+  const dot = <span className={`size-1.5 shrink-0 rounded-full ${HOST_DOT[tone]}`} aria-hidden />;
+  if (tone !== "offline" || !onConnect) {
+    return (
+      <span role="img" aria-label={status} title={status} className="flex items-center">
+        {dot}
+      </span>
+    );
+  }
+  return (
+    <>
+      <button type="button" aria-label={status} title={status} aria-expanded={asking} onClick={() => setAsking((v) => !v)} className="flex size-4 items-center justify-center rounded hover:bg-white/8">
+        {dot}
+      </button>
+      {asking && (
+        <button
+          type="button"
+          onClick={() => {
+            setAsking(false);
+            onConnect();
+          }}
+          className="ml-auto rounded px-1 text-2xs font-medium normal-case tracking-normal text-accent-soft hover:bg-white/8"
+        >
+          {t("remote.host.connect", { server: label })}
+        </button>
+      )}
+    </>
   );
 }
 

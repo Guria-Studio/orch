@@ -15,7 +15,6 @@ vi.mock("@wailsio/runtime", () => ({ Clipboard: {}, Events: { On: () => () => {}
 vi.mock("./TaskActivity", () => ({ TaskActivity: () => null }));
 vi.mock("./TestsView", () => ({ TaskEvidence: () => null }));
 vi.mock("./Worktrees", () => ({ useWorktrees: () => ({ list: [], truncated: false, error: "", refresh: () => {} }), Worktrees: () => null }));
-vi.mock("./Servers", () => ({ Servers: () => null }));
 vi.mock("./Usage", () => ({ Usage: () => null }));
 vi.mock("./Shares", () => ({ ShareBadge: () => null }));
 vi.mock("../vaultStatus", () => ({ useVaultConfigured: () => false, useVaultStatus: () => null, taskVaultLink: () => Promise.resolve(null) }));
@@ -105,7 +104,6 @@ describe("sidebar projects", () => {
       onInitOrch={noop}
       onOpenWorktree={noop}
       onOpenTerminal={noop}
-      onServerTerminal={noop}
       onNewConversation={noop}
       onToggle={noop}
       onAdd={noop}

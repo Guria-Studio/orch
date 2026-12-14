@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Folder, FolderPlus, X } from "lucide-react";
+import { Folder, FolderPlus, Server, X } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { ago, type ProjectTasks } from "../api";
 import { IconButton, StatusDot } from "./bits";
@@ -29,8 +29,10 @@ const button =
 
 // The setup, after Orca's landing: logo tile and the folders orch watches.
 // Shown with no projects yet, or when asked; otherwise the window opens on
-// the home screen (Home.tsx).
-export function Landing({ onChanged }: { onChanged: () => void }) {
+// the home screen (Home.tsx). onServers, when given, offers a server instead
+// (Settings > Servers with its add dialog open).
+export function Landing({ onChanged, onServers }: { onChanged: () => void; onServers?: () => void }) {
+  const t = useT();
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto">
       <div className="flex max-w-lg flex-col items-center gap-4 px-6 py-8">
@@ -39,6 +41,11 @@ export function Landing({ onChanged }: { onChanged: () => void }) {
         </div>
         <h1 className="text-4xl font-bold tracking-tight">orch</h1>
         <ProjectsSetup onChanged={onChanged} />
+        {onServers && (
+          <button type="button" onClick={onServers} className="flex items-center gap-1.5 text-xs text-muted-fg/80 hover:text-fg">
+            <Server className="size-3.5" strokeWidth={1.75} /> {t("home.servers.connect_first")}
+          </button>
+        )}
       </div>
     </div>
   );
