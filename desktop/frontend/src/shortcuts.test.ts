@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { globalShortcut } from "./shortcuts";
+import { globalShortcut, isOpenShortcut, shortcutTab, type GlobalShortcut } from "./shortcuts";
+import { openTab, tabKey, type Tabs } from "./tabs";
 
-const key = (k: string, mods: Partial<{ metaKey: boolean; shiftKey: boolean; altKey: boolean; ctrlKey: boolean }> = {}) => ({
+type Mods = Partial<{ metaKey: boolean; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; code: string }>;
+
+const key = (k: string, mods: Mods = {}) => ({
   key: k,
   metaKey: false,
   shiftKey: false,
@@ -9,6 +12,9 @@ const key = (k: string, mods: Partial<{ metaKey: boolean; shiftKey: boolean; alt
   ctrlKey: false,
   ...mods,
 });
+
+const cmd = { metaKey: true };
+const shiftCmd = { metaKey: true, shiftKey: true };
 
 describe("globalShortcut", () => {
   it("⌘P is quick open, whatever the case of the key", () => {
@@ -26,5 +32,78 @@ describe("globalShortcut", () => {
     expect(globalShortcut(key("P", { metaKey: true, shiftKey: true }))).toBeNull();
     expect(globalShortcut(key("F", { metaKey: true, shiftKey: true, altKey: true }))).toBeNull();
     expect(globalShortcut(key("p"))).toBeNull();
+  });
+
+  const table: [string, ReturnType<typeof key>, GlobalShortcut][] = [
+    ["⌘T", key("t", cmd), "newTerminal"],
+    ["⌃`", key("`", { ctrlKey: true, code: "Backquote" }), "newTerminal"],
+    ["⌃` on a layout where ` is a dead key", key("Dead", { ctrlKey: true, code: "Backquote" }), "newTerminal"],
+    ["⇧⌘A", key("A", shiftCmd), "newAgent"],
+    ["⇧⌘L", key("L", shiftCmd), "newBrowser"],
+    ["⇧⌘T", key("T", shiftCmd), "tasks"],
+  ];
+  it.each(table)("%s", (_, e, want) => {
+    expect(globalShortcut(e)).toBe(want);
+    // The key may arrive in either case.
+    expect(globalShortcut({ ...e, key: e.key.length === 1 ? e.key.toLowerCase() : e.key })).toBe(want);
+  });
+
+  const misses: [string, ReturnType<typeof key>][] = [
+    ["⌘A (select all)", key("a", cmd)],
+    ["⌘L", key("l", cmd)],
+    ["⇧⌘P", key("P", shiftCmd)],
+    ["⌥⌘T", key("t", { metaKey: true, altKey: true })],
+    ["⌃⌘T", key("t", { metaKey: true, ctrlKey: true })],
+    ["⌥⇧⌘A", key("A", { ...shiftCmd, altKey: true })],
+    ["⌃⇧⌘L", key("L", { ...shiftCmd, ctrlKey: true })],
+    ["a plain t", key("t")],
+    ["⇧T", key("T", { shiftKey: true })],
+    ["a backtick typed normally", key("`", { code: "Backquote" })],
+    ["a dead backtick typed normally", key("Dead", { code: "Backquote" })],
+    ["⇧` (a tilde)", key("~", { shiftKey: true, code: "Backquote" })],
+    ["⌘`", key("`", { metaKey: true, code: "Backquote" })],
+    ["⌃⇧`", key("~", { ctrlKey: true, shiftKey: true, code: "Backquote" })],
+    ["⌥⌃`", key("`", { ctrlKey: true, altKey: true, code: "Backquote" })],
+    ["⌃T", key("t", { ctrlKey: true, code: "KeyT" })],
+  ];
+  it.each(misses)("%s is null", (_, e) => {
+    expect(globalShortcut(e)).toBeNull();
+  });
+});
+
+describe("isOpenShortcut", () => {
+  it("is true for the four that open a tab, false for quick open and search", () => {
+    expect(["newTerminal", "newAgent", "newBrowser", "tasks"].every((s) => isOpenShortcut(s as GlobalShortcut))).toBe(true);
+    expect(isOpenShortcut("quickOpen")).toBe(false);
+    expect(isOpenShortcut("search")).toBe(false);
+  });
+});
+
+describe("shortcutTab", () => {
+  it("opens each kind in the folder in use", () => {
+    expect(shortcutTab("newTerminal", "/w/a", "id1")).toEqual({ kind: "terminal", id: "id1", root: "/w/a" });
+    expect(shortcutTab("newAgent", "/w/a", "id1")).toEqual({ kind: "new", root: "/w/a" });
+    expect(shortcutTab("newBrowser", "/w/a", "id1")).toEqual({ kind: "browser", id: "id1", url: "", root: "/w/a" });
+    expect(shortcutTab("tasks", "/w/a", "id1")).toEqual({ kind: "tasks", root: "/w/a" });
+  });
+  it("a browser opens with no folder; the others need one", () => {
+    expect(shortcutTab("newBrowser", "", "id1")).toEqual({ kind: "browser", id: "id1", url: "" });
+    expect(shortcutTab("newTerminal", "", "id1")).toBeNull();
+    expect(shortcutTab("newAgent", "", "id1")).toBeNull();
+    expect(shortcutTab("tasks", "", "id1")).toBeNull();
+  });
+  it("⇧⌘T again brings the open tasks tab forward instead of adding another", () => {
+    let s: Tabs = { tabs: [], active: "" };
+    s = openTab(s, shortcutTab("tasks", "/w/a", "x")!);
+    s = openTab(s, shortcutTab("newTerminal", "/w/a", "t1")!);
+    s = openTab(s, shortcutTab("tasks", "/w/a", "y")!);
+    expect(s.tabs.filter((t) => t.kind === "tasks")).toHaveLength(1);
+    expect(s.active).toBe("tasks:/w/a");
+  });
+  it("⌘T twice opens two terminals", () => {
+    let s: Tabs = { tabs: [], active: "" };
+    s = openTab(s, shortcutTab("newTerminal", "/w/a", "t1")!);
+    s = openTab(s, shortcutTab("newTerminal", "/w/a", "t2")!);
+    expect(s.tabs.map(tabKey)).toEqual(["terminal:t1", "terminal:t2"]);
   });
 });

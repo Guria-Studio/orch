@@ -19,7 +19,7 @@ import { whenIdle } from "./chunkLoad";
 import { dirtyKeys, dropDraft, subscribeDrafts } from "./editor";
 import { InitOrchDialog } from "./shell/InitOrch";
 import { Toaster } from "./shell/Toaster";
-import { toastError } from "./toasts";
+import { toast, toastError } from "./toasts";
 import { addFolder, Landing, TaskList } from "./shell/Main";
 import { Home } from "./shell/Home";
 import { TaskPage } from "./shell/TaskPage";
@@ -47,7 +47,7 @@ import { brandFor } from "./agentBrand";
 import { OPEN_AGENT_SETTINGS_EVENT, rememberOptions, splitSpec } from "./agentPicker";
 import { normalizeState } from "./sessionOptions";
 import { openedWith, worktreeLabel, type Opened } from "./worktrees";
-import { globalShortcut } from "./shortcuts";
+import { globalShortcut, isOpenShortcut, shortcutTab, type OpenShortcut } from "./shortcuts";
 import { markAllStale } from "./quickOpen";
 import { QuickOpen } from "./shell/QuickOpen";
 import type { RemoteTab, TaskWorktree } from "./models";
@@ -317,9 +317,20 @@ export default function App() {
     [workspaces, conversations],
   );
 
+  // ⌘T / ⌃`, ⇧⌘A, ⇧⌘L, ⇧⌘T: a tab in the folder in use (shortcutTab); the
+  // ref keeps the capture listener below on this render's folder.
+  const openShortcut = useRef<(s: OpenShortcut) => void>(() => {});
+  openShortcut.current = (s) => {
+    const tab = shortcutTab(s, activeRoot, crypto.randomUUID());
+    if (tab) open(tab);
+    else toast("info", t("shell.shortcut_needs_folder"));
+  };
+
   // ⌘P and ⇧⌘F in the capture phase (D4): Monaco binds neither, and capture
   // keeps a Monaco chord or a later binding from eating them. ⇧⌘F is
   // bumps focusSearch: the right panel shows the Search tab and focuses it.
+  // The tab shortcuts too: capture runs before xterm's and Monaco's own
+  // key handlers, which never see the event (no attachCustomKeyEventHandler).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const which = globalShortcut(e);
@@ -327,6 +338,7 @@ export default function App() {
       e.preventDefault();
       e.stopPropagation();
       if (which === "quickOpen") setQuickOpen(true);
+      else if (isOpenShortcut(which)) openShortcut.current(which);
       else {
         setRightOpen(true);
         setFocusSearch((n) => n + 1);

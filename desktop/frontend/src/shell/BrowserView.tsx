@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, RotateCw, X } from "lucide-react";
 import { Browser } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { appOrigin, isAllowedURL, parseBrowserInput } from "../browserUrl";
@@ -34,6 +34,13 @@ export function BrowserView({ tab, root, onChange }: { tab: BrowserTab; root: st
   const [slow, setSlow] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => setText(url), [url]);
+  // A tab with no address yet (the new-tab menu's, ⇧⌘L's) starts in its
+  // address bar. Keyed on the tab, not on mount: going from one browser tab to
+  // a new one keeps this view mounted.
+  const address = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!url) address.current?.focus();
+  }, [tab.id]);
 
   // Silent for SLOW_MS (no load event): a blocked frame often never says so.
   useEffect(() => {
@@ -76,7 +83,7 @@ export function BrowserView({ tab, root, onChange }: { tab: BrowserTab; root: st
           <RotateCw className="size-3.5" />
         </button>
         <input
-          autoFocus={!url}
+          ref={address}
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={t("browser.address_placeholder")}
