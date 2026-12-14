@@ -28,6 +28,8 @@ import {
 } from "../scm";
 import { t as say, useT } from "../i18n";
 import { IconButton } from "./bits";
+import { gitRefusal, refusalText } from "../gitStatus";
+import type { ServerInfo } from "../servers";
 import { useWorktreeGuard } from "./WorktreeWriteGuard";
 
 const CONTEXT = 10; // lines of context asked from git (hunk calls must repeat it)
@@ -48,10 +50,13 @@ export function GitDiffView({
   root,
   path,
   staged,
+  servers = [],
   onOpenFile,
   onOpenDiff,
 }: {
   root: string;
+  /** Known servers: stage and unstage on an offline server's root are refused (FR-33). */
+  servers?: readonly ServerInfo[];
   path: string;
   staged: boolean;
   onOpenFile: (path: string) => void;
@@ -70,7 +75,12 @@ export function GitDiffView({
   const seq = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const cursor = useRef(-1);
-  const { guard, banner } = useWorktreeGuard(root);
+  const { guard: worktreeGuard, banner } = useWorktreeGuard(root);
+  const offline = gitRefusal(root, { servers: [...servers] });
+  const guard = (action: () => void) => {
+    if (offline) setActionError(refusalText(offline));
+    else worktreeGuard(action);
+  };
 
   const load = useCallback(async () => {
     const n = ++seq.current;

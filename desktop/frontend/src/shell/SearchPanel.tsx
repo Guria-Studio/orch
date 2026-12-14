@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import { Search } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { causeOf, codedText } from "../coded";
+import { refusalText, scopeRefusal } from "../gitStatus";
 import { hostOf, scopeLabel as remoteScopeLabel } from "../hosts";
 import { useT } from "../i18n";
 import type { ServerInfo } from "../servers";
@@ -40,6 +41,11 @@ export function SearchPanel({
   const live = useRef("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
+  // An offline server's scope shows the message and sends nothing (FR-33).
+  const refusal = root ? scopeRefusal("search", root, { servers: [...servers] }) : null;
+  const refusalRef = useRef(refusal);
+  refusalRef.current = refusal;
+
   const cancel = () => {
     clearTimeout(timer.current);
     if (live.current) void Search.Cancel(live.current);
@@ -49,7 +55,7 @@ export function SearchPanel({
 
   const run = (q: string, mc: boolean) => {
     clearTimeout(timer.current);
-    if (!root || !shouldRun(q)) return;
+    if (!root || !shouldRun(q) || refusalRef.current) return;
     if (live.current) void Search.Cancel(live.current);
     // The id is set before Start, so the first batch always has a known id.
     const id = crypto.randomUUID();
@@ -176,7 +182,12 @@ export function SearchPanel({
           <Note>{t("nav.search.no_scope")}</Note>
         ) : (
           <>
-            {notice?.kind === "error" && <div className="px-3 py-2 text-xs text-destructive">{codedText(notice.code, notice.params, notice.text)}</div>}
+            {refusal && (
+              <div role="status" className="px-3 py-2 text-xs text-amber-300">
+                {refusalText(refusal)}
+              </div>
+            )}
+            {notice?.kind === "error"&& <div className="px-3 py-2 text-xs text-destructive">{codedText(notice.code, notice.params, notice.text)}</div>}
             {state.running && <Note>{t("nav.search.running")}</Note>}
             {state.groups.map((g) => (
               <div key={g.path} className="py-1">

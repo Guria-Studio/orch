@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { errorText } from "../coded";
+import { refusalText, scopeRefusal } from "../gitStatus";
 import { hostOf, scopeLabel } from "../hosts";
 import { useT } from "../i18n";
 import type { ServerInfo } from "../servers";
@@ -44,8 +45,13 @@ export function QuickOpen({
     [opener],
   );
 
+  // An offline server's scope shows the message and lists nothing (FR-33); the
+  // listing runs again when the server's state flips back.
+  const refusal = root ? scopeRefusal("quickOpen", root, { servers: [...servers] }) : null;
+  const refused = refusal !== null;
+
   const load = useCallback(() => {
-    if (!root) return () => {};
+    if (!root || refused) return () => {};
     let live = true;
     Search.Paths(root).then(
       (list) => {
@@ -61,7 +67,7 @@ export function QuickOpen({
     return () => {
       live = false;
     };
-  }, [root]);
+  }, [root, refused]);
 
   useEffect(() => load(), [load]);
 
@@ -81,7 +87,7 @@ export function QuickOpen({
     };
   }, [load]);
 
-  const hits = useMemo(() => (index ? rankPaths(index, query).hits : []), [index, query]);
+  const hits = useMemo(() => (index && !refused ? rankPaths(index, query).hits : []), [index, query, refused]);
   const current = Math.min(selected, Math.max(hits.length - 1, 0));
 
   useEffect(() => {
@@ -140,9 +146,13 @@ export function QuickOpen({
         <ul id="quick-open-list" role="listbox" ref={listRef} className="max-h-[50vh] overflow-auto py-1 text-sm">
           {!root ? (
             <li className="px-3 py-2 text-muted-foreground">{t("nav.quick_open.no_scope")}</li>
+          ) : refusal ? (
+            <li role="status" className="px-3 py-2 text-muted-foreground">
+              {refusalText(refusal)}
+            </li>
           ) : (
             <>
-              {error && <li className="px-3 py-2 text-destructive">{error}</li>}
+              {error &&<li className="px-3 py-2 text-destructive">{error}</li>}
               {!index ? (
                 !error && <li className="px-3 py-2 text-muted-foreground">{t("nav.quick_open.loading")}</li>
               ) : hits.length === 0 ? (

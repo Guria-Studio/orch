@@ -83,7 +83,7 @@ export function RightSidebar({
   useEffect(() => {
     if (!isOrch) setTab((x) => (x === "config" ? "files" : x));
   }, [isOrch]);
-  const git = useGitStatus(root, tab === "scm");
+  const git = useGitStatus(root, tab === "scm", servers);
   const changed = git.status?.isRepo ? totalChanges(git.status) : 0;
   return (
     <aside className="relative flex shrink-0 flex-col border-l border-line bg-card" style={{ width }}>
@@ -124,9 +124,9 @@ export function RightSidebar({
             <Empty>{t("shell.panel.no_folder")}</Empty>
           )
         ) : tab === "search" ? (
-          <SearchPanel root={root} scopeLabel={rootName} focusSignal={focusSearch} onOpenFile={onOpenFile} />
+          <SearchPanel root={root} servers={servers?.servers}scopeLabel={rootName} focusSignal={focusSearch} onOpenFile={onOpenFile} />
         ) : tab === "scm" ? (
-          <SourceControl root={root} status={git.status} error={git.error} refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
+          <SourceControl root={root} status={git.status} error={git.error} offline={git.offline}refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
         ) : tab === "config" ? (
           project && <ProjectSettings project={project} onOpenFile={onOpenFile} />
         ) : !task || !project ? (
