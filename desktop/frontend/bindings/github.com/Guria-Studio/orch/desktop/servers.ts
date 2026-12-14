@@ -4,15 +4,11 @@
 /**
  * Servers are the saved servers and their connections (bound as a service;
  * arch 002, C9). A server is saved by its ssh target, which is checked for
- * syntax only; Connect dials it through a sshx.Dialer and keeps one
- * remote.Client per server, whose state reaches the page as "server"
- * events. desktop.json keeps the list (settings.go); ~/.ssh is never read
- * or written here: ssh reads it.
- * 
- * This is the skeleton of F5.1.T7: every bound signature of the plan is
- * fixed here. List, Add, Remove, Connect and Disconnect are real; the others
- * answer remote.protocol until F5.7.T4 (sessions, retry, upgrade, rename)
- * and F6.1.T5 (folders) fill them.
+ * syntax only; Connect keeps one remote.Link per server (the connect
+ * sequence of F5.7.T1, the reconnect of T2, the upgrade question of T3), and
+ * every state the Link publishes reaches the page as a "server" event, in
+ * order. desktop.json keeps the list and the remote tabs (settings.go);
+ * ~/.ssh is never read or written here: ssh reads it.
  * @module
  */
 
@@ -48,7 +44,10 @@ export function AddFolder(id: string, path: string): $CancellablePromise<string>
 }
 
 /**
- * AnswerUpgrade is bound: the person's answer to an UpgradeAsk (F5.7.T4).
+ * AnswerUpgrade is bound: the person's answer to the UpgradeAsk of a "server"
+ * event (FR-14). Yes ends the sessions it listed, replaces the daemon and
+ * connects; no leaves the server offline with remote.version_mismatch and
+ * every session running.
  */
 export function AnswerUpgrade(id: string, endSessions: boolean): $CancellablePromise<void> {
     return $Call.ByID(2760552390, id, endSessions);
@@ -65,8 +64,10 @@ export function Browse(id: string, path: string): $CancellablePromise<$models.Di
 
 /**
  * Connect is bound: starts connecting to server id and returns at once;
- * "server" events follow until connected or offline. A server connecting
- * or connected already is left as it is.
+ * "server" events follow until connected or offline. A server connecting,
+ * connected or reconnecting already is left as it is, except that one
+ * waiting for its next attempt (or stopped by StopRetrying or an upgrade
+ * question) dials now.
  */
 export function Connect(id: string): $CancellablePromise<void> {
     return $Call.ByID(3696606714, id);
@@ -74,14 +75,16 @@ export function Connect(id: string): $CancellablePromise<void> {
 
 /**
  * Disconnect is bound: ends server id's connection, or its dial, and
- * returns once it is offline. A server not connected is left as it is.
+ * returns once it is offline. Its sessions keep running on the server.
  */
 export function Disconnect(id: string): $CancellablePromise<void> {
     return $Call.ByID(1971041438, id);
 }
 
 /**
- * EndSession is bound: ends one of the server's sessions (F5.7.T4).
+ * EndSession is bound: ends one session of server id, whichever window holds
+ * it, and returns once it is gone (sessions.end waits for the command to
+ * exit). Its tab is forgotten, and so is that of a session gone already.
  */
 export function EndSession(id: string, session: string): $CancellablePromise<void> {
     return $Call.ByID(2978102811, id, session);
@@ -114,28 +117,33 @@ export function RemoveFolder(root: string): $CancellablePromise<void> {
 }
 
 /**
- * Rename is bound: a server's new display name (F5.7.T4).
+ * Rename is bound: server id's new display name (the target when blank). It
+ * is kept in desktop.json and sent as a "server" event.
  */
 export function Rename(id: string, name: string): $CancellablePromise<void> {
     return $Call.ByID(3852721094, id, name);
 }
 
 /**
- * RetryNow is bound: dial a reconnecting server at once (F5.7.T4).
+ * RetryNow is bound: dial server id at once, whether it waits for its next
+ * attempt, was stopped by StopRetrying, or is offline.
  */
 export function RetryNow(id: string): $CancellablePromise<void> {
     return $Call.ByID(1189386334, id);
 }
 
 /**
- * Sessions is bound: the server's live terminals and chats (F5.7.T4).
+ * Sessions is bound: the live terminals and chats of server id, the ones
+ * opened before a relaunch included (FR-18).
  */
 export function Sessions(id: string): $CancellablePromise<workspace$0.Session[] | null> {
     return $Call.ByID(2564654249, id);
 }
 
 /**
- * StopRetrying is bound: leave a reconnecting server offline (F5.7.T4).
+ * StopRetrying is bound: a server reconnecting stops trying and stays
+ * offline until Connect or RetryNow. A server in any other state is left as
+ * it is.
  */
 export function StopRetrying(id: string): $CancellablePromise<void> {
     return $Call.ByID(2594751386, id);
@@ -143,8 +151,9 @@ export function StopRetrying(id: string): $CancellablePromise<void> {
 
 /**
  * Tabs is bound: the remote tabs to reopen on launch (D21), read by the
- * page once; F5.7.T4 keeps them as remote terminals and chats open, attach
- * and close.
+ * page once. The Go side keeps them: a remote terminal is recorded when it
+ * opens or is attached, and forgotten when it is closed, ended or exits, not
+ * when it is only detached.
  */
 export function Tabs(): $CancellablePromise<$models.RemoteTab[] | null> {
     return $Call.ByID(3372382752);

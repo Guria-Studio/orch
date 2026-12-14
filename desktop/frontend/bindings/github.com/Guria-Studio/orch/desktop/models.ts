@@ -6,9 +6,6 @@
 import * as json$0 from "../../../../encoding/json/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import * as acp$0 from "../internal/acp/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
 import * as chat$0 from "../internal/chat/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -34,42 +31,9 @@ export interface About {
 }
 
 /**
- * AgentInfo is one agent the picker offers.
+ * AgentInfo is one agent the picker offers (moved to the workspace seam, F8.1).
  */
-export interface AgentInfo {
-    /**
-     * ID is what ChatService.Open takes (before any "/<model>").
-     */
-    "id": string;
-    "name": string;
-
-    /**
-     * CLI is the knownCLIs id it drives ("claude", "agy"…), "" for an agent
-     * of the project's acp.agents that orch does not know.
-     */
-    "cli": string;
-
-    /**
-     * Via says how it was found: "PATH", "install dir", "config" (or a "+" of
-     * two), or "acp.agents".
-     */
-    "via": string;
-
-    /**
-     * Launch is how a chat starts it: "npx", "uvx", "binary" or "acp.agents".
-     */
-    "launch": string;
-
-    /**
-     * ChatError is why a chat cannot start it on this machine; "" when it can.
-     */
-    "chatError": string;
-
-    /**
-     * Terminal: its CLI's binary was found, so a terminal tab can run it.
-     */
-    "terminal": boolean;
-}
+export type AgentInfo = workspace$0.AgentInfo;
 
 /**
  * BrowserState is the start page's lists.
@@ -180,24 +144,12 @@ export interface CLIUsage {
 }
 
 /**
- * Caps is what this OS can do for the tree's menu.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface Caps {
-    /**
-     * show in the Finder
-     */
-    "reveal": boolean;
-
-    /**
-     * move to the Trash
-     */
-    "trash": boolean;
-
-    /**
-     * only the ones installed
-     */
-    "apps": OpenApp[] | null;
-}
+export type Caps = workspace$0.Caps;
 
 /**
  * ChatEvent is what the window receives.
@@ -216,256 +168,84 @@ export interface ChatEvent {
 }
 
 /**
- * Checkout is what a conversation's footer says of its folder: the branch
- * (as Branch), whether the folder is a git checkout at all, and whether it is
- * a linked worktree rather than the repository's main checkout.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface Checkout {
-    "branch": string;
-    "repo": boolean;
-    "worktree": boolean;
-}
+export type Checkout = workspace$0.Checkout;
 
 /**
- * CopyResult is where a duplicate or a paste landed.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface CopyResult {
-    /**
-     * relative to the folder
-     */
-    "path": string;
-
-    /**
-     * symlinks inside a copied folder, left out
-     */
-    "skipped"?: string[] | null;
-}
+export type CopyResult = workspace$0.CopyResult;
 
 /**
- * DiffSide is one side of a file's diff.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface DiffSide {
-    "text": string;
-
-    /**
-     * added (left) / deleted (right)
-     */
-    "missing": boolean;
-    "binary": boolean;
-    "tooLarge": boolean;
-}
+export type DirList = workspace$0.DirList;
 
 /**
- * DirList is a server directory's subdirectories, for the folder picker
- * (FR-22; F6.1 fills it and moves it to the seam).
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface DirList {
-    "path": string;
-    "dirs": string[] | null;
-    "truncated"?: boolean;
-}
+export type DiscardFacts = workspace$0.DiscardFacts;
 
 /**
- * DiscardFacts is what the confirmation dialog shows, and the token that
- * proves it was shown.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface DiscardFacts {
-    "root": string;
-    "path": string;
-    "status": string;
-    "summary": string;
-
-    /**
-     * SummaryCode says Summary for the page to translate (coded.go); the
-     * counts it embeds are Added and Deleted.
-     */
-    "summaryCode": string;
-    "added": number;
-    "deleted": number;
-    "token": string;
-    "expiresAt": string;
-}
+export type Entry = workspace$0.Entry;
 
 /**
- * Entry is one file or folder in a listing.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface Entry {
-    "name": string;
-
-    /**
-     * relative to the folder, slash-separated
-     */
-    "path": string;
-    "dir": boolean;
-}
+export type FileContent = workspace$0.FileContent;
 
 /**
- * FileContent is a file as the window shows it.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface FileContent {
-    "text": string;
-    "binary": boolean;
-    "truncated": boolean;
-    "size": number;
-
-    /**
-     * Version is what the file was when read (a hash of its bytes), for
-     * Write to tell whether it changed on disk since; "" when truncated.
-     */
-    "version": string;
-}
+export type GitCommitResult = workspace$0.GitCommitResult;
 
 /**
- * GitChange is one changed path. A file with both staged and unstaged edits is
- * listed once in Staged and once in Changes.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface GitChange {
-    "path": string;
-
-    /**
-     * renames and copies: where it came from
-     */
-    "origPath"?: string;
-
-    /**
-     * added | modified | deleted | renamed | copied | typechange | untracked | conflicted
-     */
-    "status": string;
-    "staged": boolean;
-}
+export type GitDiff = workspace$0.GitDiff;
 
 /**
- * GitCommitResult is what Commit reports; failures are values, not errors, so
- * the panel can show the hook's output beside the reason.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface GitCommitResult {
-    "ok": boolean;
-    "hash": string;
-    "summary": string;
-    "error": string;
-
-    /**
-     * ErrorCode and ErrorParams say Error for the page to translate
-     * (coded.go); empty when Error has no code.
-     */
-    "errorCode"?: string;
-    "errorParams"?: { [_ in string]?: string } | null;
-    "hookOutput": string;
-}
+export type GitStatus = workspace$0.GitStatus;
 
 /**
- * GitDiff is one file's diff. DiffHash must be echoed by StageHunk /
- * UnstageHunk: it changes when the file's diff does.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface GitDiff {
-    "path": string;
-    "origPath"?: string;
-    "status": string;
-    "staged": boolean;
-    "binary": boolean;
-    "tooLarge": boolean;
-    "truncated": boolean;
-    "hunks": GitHunk[] | null;
-
-    /**
-     * git's header lines before the first hunk (modes, renames...)
-     */
-    "patchHeader": string;
-    "diffHash": string;
-    "context": number;
-    "added": number;
-    "deleted": number;
-}
-
-/**
- * GitHunk is one @@ block.
- */
-export interface GitHunk {
-    "header": string;
-    "oldStart": number;
-    "oldLines": number;
-    "newStart": number;
-    "newLines": number;
-    "lines": GitLine[] | null;
-}
-
-/**
- * GitLine is one line of a hunk. OldNo / NewNo are 0 where the line has none.
- */
-export interface GitLine {
-    /**
-     * context | add | del | meta
-     */
-    "kind": string;
-    "oldNo": number;
-    "newNo": number;
-    "text": string;
-}
-
-/**
- * GitStatus is the working tree's state. A folder that is not a repository has
- * IsRepo false and no Error.
- */
-export interface GitStatus {
-    "isRepo": boolean;
-    "branch": string;
-    "detached": boolean;
-
-    /**
-     * short hash of HEAD, "" before the first commit
-     */
-    "head": string;
-    "ahead": number;
-    "behind": number;
-    "hasCommits": boolean;
-    "staged": GitChange[] | null;
-    "changes": GitChange[] | null;
-    "untracked": GitChange[] | null;
-    "conflicted": GitChange[] | null;
-
-    /**
-     * the untracked list was cut at 5000
-     */
-    "truncated": boolean;
-    "gitMissing": boolean;
-    "error": string;
-
-    /**
-     * ErrorCode says Error for the page to translate (coded.go); "" when the
-     * text is git's own or has no code.
-     */
-    "errorCode"?: string;
-}
-
-/**
- * ImportItem is what became of one dropped file or folder.
- */
-export interface ImportItem {
-    "source": string;
-
-    /**
-     * where it landed, relative to the folder; "" on error
-     */
-    "dest": string;
-
-    /**
-     * the name was taken, so the copy got another
-     */
-    "renamed": boolean;
-
-    /**
-     * symlinks inside a copied folder, left out
-     */
-    "skipped"?: string[] | null;
-    "error"?: string;
-}
-
-/**
- * ImportResult has one item per source, in order, so a partial failure shows.
- */
-export interface ImportResult {
-    "items": ImportItem[] | null;
-}
+export type ImportResult = workspace$0.ImportResult;
 
 /**
  * InspectFile is one thing in a folder offered as a skill.
@@ -543,62 +323,17 @@ export interface Listener {
 }
 
 /**
- * OpenApp is an app the tree's "Open in..." menu offers.
+ * Opened describes a new conversation (moved to the workspace seam, F8.1).
  */
-export interface OpenApp {
-    "id": string;
-    "label": string;
-}
+export type Opened = workspace$0.Opened;
 
 /**
- * Opened describes a new conversation.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface Opened {
-    "id": string;
-    "agent": string;
-    "version": string;
-    "options": acp$0.ConfigOption[] | null;
-
-    /**
-     * What the agent accepts in a message, and its slash commands so far
-     * (more may follow as "update" events, or Commands).
-     */
-    "capabilities": chat$0.Capabilities;
-    "commands": acp$0.AvailableCommand[] | null;
-
-    /**
-     * The modes the agent advertised (beside a mode option, or instead of
-     * one) and the model a _meta named; State has them as they change.
-     */
-    "modes"?: acp$0.Modes | null;
-    "model"?: string;
-
-    /**
-     * Resumed is true when Resume continued the agent's earlier session;
-     * false there means the agent starts without the earlier context.
-     */
-    "resumed": boolean;
-}
-
-/**
- * PathList is every file of a folder, for quick open.
- */
-export interface PathList {
-    /**
-     * slash, relative to root, files only
-     */
-    "paths": string[] | null;
-
-    /**
-     * stopped at maxPaths or pathsTimeout
-     */
-    "truncated": boolean;
-
-    /**
-     * "git" | "walk"
-     */
-    "source": string;
-}
+export type PathList = workspace$0.PathList;
 
 /**
  * Prefs are the window's own preferences, set on its Settings page and kept
@@ -668,27 +403,11 @@ export interface Prefs {
 }
 
 /**
- * PromptBlock is one part of a message the window sends: Kind "text" (Text),
- * "resource_link" (Path: a file or folder relative to the conversation's
- * folder, an @-mention) or "image" (MimeType, Data in base64). The window
- * never names an absolute path or a URI: the Go side makes the file:// link.
+ * PromptBlock is one part of a message the window sends (moved to the
+ * workspace seam, F8.1): Kind "text", "resource_link" (an @-mention, a path
+ * relative to the conversation's folder) or "image".
  */
-export interface PromptBlock {
-    "kind": string;
-    "text"?: string;
-    "path"?: string;
-
-    /**
-     * ignored: a mention is named by its path
-     */
-    "name"?: string;
-
-    /**
-     * an image's; a mention's, optional
-     */
-    "mimeType"?: string;
-    "data"?: string;
-}
+export type PromptBlock = workspace$0.PromptBlock;
 
 /**
  * RemoteTab is a remote terminal or chat to reopen on launch (D21).
@@ -762,58 +481,12 @@ export interface SavedConversation {
 }
 
 /**
- * SearchEvent is what the window receives, event "search".
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface SearchEvent {
-    "id": string;
-
-    /**
-     * this batch only
-     */
-    "files": SearchFile[] | null;
-    "done": boolean;
-
-    /**
-     * "" | "results" | "time" | "output"
-     */
-    "truncated": string;
-    "error"?: string;
-    "errorCode"?: string;
-    "params"?: { [_ in string]?: string } | null;
-}
-
-/**
- * SearchFile is a file with its matches.
- */
-export interface SearchFile {
-    "path": string;
-    "matches": SearchMatch[] | null;
-}
-
-/**
- * SearchMatch is one matching line of a file.
- */
-export interface SearchMatch {
-    /**
-     * 1-based
-     */
-    "line": number;
-
-    /**
-     * 1-based, UTF-16 units, first match
-     */
-    "column": number;
-
-    /**
-     * snippet, <= maxSnippet chars
-     */
-    "text": string;
-
-    /**
-     * [start, end) in Text, UTF-16 units
-     */
-    "ranges": number[][] | null;
-}
+export type SearchEvent = workspace$0.SearchEvent;
 
 /**
  * ServerInfo is a saved server and the state of its connection, as List
@@ -1072,104 +745,36 @@ export interface TargetState {
 }
 
 /**
- * TaskDiffEntry is one changed file.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface TaskDiffEntry {
-    /**
-     * "A" | "M" | "D" | "R"
-     */
-    "status": string;
-    "path": string;
-    "oldPath"?: string;
-}
+export type TaskDiffEntry = workspace$0.TaskDiffEntry;
 
 /**
- * TaskDiffList is a task's changed files.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface TaskDiffList {
-    "source": TaskSource;
-
-    /**
-     * origin/main | main
-     */
-    "baseRef": string;
-
-    /**
-     * full sha
-     */
-    "mergeBase": string;
-
-    /**
-     * tip sha (branch) or "" (live)
-     */
-    "head": string;
-    "files": TaskDiffEntry[] | null;
-
-    /**
-     * more than maxTaskDiffFiles
-     */
-    "truncated": boolean;
-    "error"?: string;
-    "errorCode"?: string;
-    "params"?: { [_ in string]?: string } | null;
-}
+export type TaskDiffList = workspace$0.TaskDiffList;
 
 /**
- * TaskDiffSides is a file's two sides: the merge-base's and the task's.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface TaskDiffSides {
-    "Base": DiffSide;
-    "Head": DiffSide;
-}
+export type TaskDiffSides = workspace$0.TaskDiffSides;
 
 /**
- * TaskSource says where a task's changes are read from. Errors are
- * value-style, like GitStatus: Error is the English sentence, ErrorCode the
- * code the page translates and Params the values the sentence embeds.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface TaskSource {
-    /**
-     * "worktree" | "branch" | "remote" | "none"
-     */
-    "kind": string;
-
-    /**
-     * worktree root when Kind == "worktree"
-     */
-    "root": string;
-
-    /**
-     * orch/<id> | origin/orch/<id>
-     */
-    "ref": string;
-    "worktreeGone": boolean;
-    "error"?: string;
-    "errorCode"?: string;
-    "params"?: { [_ in string]?: string } | null;
-}
-
-/**
- * TaskWorktree is one task's git worktree, as orch lays it out next to its
- * project (internal/worktree): <project>.worktrees/<task id>.
- */
-export interface TaskWorktree {
-    "taskId": string;
-
-    /**
-     * absolute, verified
-     */
-    "root": string;
-
-    /**
-     * from its HEAD; "" when detached/unreadable
-     */
-    "branch": string;
-
-    /**
-     * <project>/.worktrees/<id>
-     */
-    "legacy": boolean;
-}
+export type TaskSource = workspace$0.TaskSource;
 
 /**
  * TerminalEvent is what a shell printed (Data, base64: a read can split a
@@ -1195,15 +800,6 @@ export interface TerminalEvent {
     "offset"?: number;
     "code"?: number | null;
     "reason"?: string;
-}
-
-/**
- * UpgradeAsk is the question a server of another build asks before its
- * daemon is replaced (FR-14): the build it runs and the sessions it would end.
- */
-export interface UpgradeAsk {
-    "from": string;
-    "sessions": workspace$0.Session[] | null;
 }
 
 /**
@@ -1346,30 +942,17 @@ export interface VaultStatus {
 }
 
 /**
- * WorktreeList is a project's task worktrees.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface WorktreeList {
-    "worktrees": TaskWorktree[] | null;
-
-    /**
-     * more than maxWorktrees
-     */
-    "truncated": boolean;
-}
+export type WorktreeList = workspace$0.WorktreeList;
 
 /**
- * WriteResult is what a save did.
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
  */
-export interface WriteResult {
-    /**
-     * Version is the file's version now: the one written, or on a conflict
-     * the one on disk ("" when the file is gone).
-     */
-    "version": string;
-
-    /**
-     * Conflict: the file changed on disk since it was read, so nothing was
-     * written.
-     */
-    "conflict": boolean;
-}
+export type WriteResult = workspace$0.WriteResult;
