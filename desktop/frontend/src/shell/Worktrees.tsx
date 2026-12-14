@@ -4,7 +4,8 @@ import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { TaskWorktree } from "../models";
 import { errorText } from "../coded";
 import { useT } from "../i18n";
-import { onGone } from "../worktrees";
+import type { ServerInfo } from "../servers";
+import { onGone, worktreeHostLabel, worktreeOpenRoot } from "../worktrees";
 
 export type WorktreeList = { list: TaskWorktree[] | null; truncated: boolean; error: string; refresh: () => void };
 
@@ -39,7 +40,7 @@ export function useWorktrees(root: string, enabled = true): WorktreeList {
 
 // Under an orch project in the sidebar: its task worktrees, one row per task
 // id, each to open as the folder in use or to open a terminal in.
-export function Worktrees({ root, onOpenWorktree, onOpenTerminal }: { root: string; onOpenWorktree: (projectRoot: string, wt: TaskWorktree) => void; onOpenTerminal: (root: string) => void }) {
+export function Worktrees({ root, servers = [], onOpenWorktree, onOpenTerminal }: { root: string; servers?: readonly ServerInfo[]; onOpenWorktree: (projectRoot: string, wt: TaskWorktree) => void; onOpenTerminal: (root: string) => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const { list, truncated, error } = useWorktrees(root, open); // reads on every unfold
@@ -53,19 +54,24 @@ export function Worktrees({ root, onOpenWorktree, onOpenTerminal }: { root: stri
       {open && error && <p className="px-1 text-red-400">{error}</p>}
       {open && list && list.length === 0 && !error && <p className="px-1">{t("worktrees.none_project")}</p>}
       {open &&
-        (list ?? []).map((wt) => (
-          <div key={wt.taskId} className="flex h-6 items-center gap-1">
-            <span className="min-w-0 flex-1 truncate font-mono text-fg/80" title={wt.root}>
-              {wt.taskId}
-            </span>
-            <button type="button" className={link} onClick={() => onOpenWorktree(root, wt)}>
-              {t("worktrees.row_open")}
-            </button>
-            <button type="button" className={link} onClick={() => onOpenTerminal(wt.root)}>
-              {t("worktrees.open_terminal")}
-            </button>
-          </div>
-        ))}
+        (list ?? []).map((raw) => {
+          const wt = { ...raw, root: worktreeOpenRoot(root, raw) }; // always the qualified root (D2)
+          const host = worktreeHostLabel(wt.root, servers);
+          return (
+            <div key={wt.taskId} className="flex h-6 items-center gap-1">
+              <span className="min-w-0 flex-1 truncate font-mono text-fg/80" title={host ? `${host}: ${wt.root}` : wt.root}>
+                {wt.taskId}
+                {host && <span className="ml-1 font-sans text-muted-fg">· {host}</span>}
+              </span>
+              <button type="button" className={link} onClick={() => onOpenWorktree(root, wt)}>
+                {t("worktrees.row_open")}
+              </button>
+              <button type="button" className={link} onClick={() => onOpenTerminal(wt.root)}>
+                {t("worktrees.open_terminal")}
+              </button>
+            </div>
+          );
+        })}
       {open && truncated && <p className="px-1">{t("worktrees.truncated")}</p>}
     </div>
   );
