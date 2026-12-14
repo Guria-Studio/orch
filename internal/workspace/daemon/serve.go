@@ -349,6 +349,9 @@ func (a acceptOnly) Close() error { return a.stopAccepting() }
 // file table must not end every session); only a listener closed under it
 // ends the loop with an error. It closes ln and waits for every connection
 // before it returns.
+//
+// It also ends, returning nil, once the daemon has been idle for
+// d.idleAfter: no connection and no live session (arch 002, C4 *Lifetime*).
 func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -356,6 +359,11 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() }) // its error is the caller's Close's
 	defer stop()
+	d.idle.start(d.clock, d.idleAfter, func() {
+		d.logf("idle for %v with no client and no session: exiting", d.idleAfter)
+		cancel()
+	})
+	defer d.idle.stop()
 	var delay time.Duration
 	for {
 		nc, err := ln.Accept()
@@ -376,9 +384,11 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 			}
 		}
 		delay = 0
+		d.idle.addClients(1)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer d.idle.addClients(-1)
 			if err := d.ServeConn(ctx, nc); err != nil {
 				d.logf("%v", err)
 			}
