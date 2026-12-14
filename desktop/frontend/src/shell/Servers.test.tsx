@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { act } from "react";
+import { act, useReducer, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   on: null as null | ((ev: { data: unknown }) => void),
-  api: { List: vi.fn(), Add: vi.fn(), Remove: vi.fn(), Rename: vi.fn(), Connect: vi.fn(), Disconnect: vi.fn(), RetryNow: vi.fn(), StopRetrying: vi.fn() },
+  api: { List: vi.fn(), Add: vi.fn(), Remove: vi.fn(), Rename: vi.fn(), Connect: vi.fn(), Disconnect: vi.fn(), RetryNow: vi.fn(), StopRetrying: vi.fn(), Browse: vi.fn(), AddFolder: vi.fn() },
   openHome: vi.fn(),
   openURL: vi.fn(),
 }));
@@ -16,10 +16,20 @@ vi.mock("@wailsio/runtime", () => ({
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Servers: h.api }));
 vi.mock("../remoteTerminals", () => ({ openHome: h.openHome }));
 
-import { initialServers } from "../servers";
+import { initialServers, serversAction } from "../servers";
 import { HostBadge } from "./HostBadge";
-import { Servers } from "./Servers";
+import { ServersSection, useServers } from "./Servers";
 import { toasts } from "../toasts";
+
+type Rest = Omit<ComponentProps<typeof ServersSection>, "servers" | "onServer">;
+
+// Settings > Servers as App mounts it: the window keeps the list (useServers
+// over the "server" events) and hands it to the section.
+function Servers(props: Rest) {
+  const [state, dispatch] = useReducer(serversAction, initialServers);
+  useServers(dispatch);
+  return <ServersSection servers={state.servers} onServer={dispatch} {...props} />;
+}
 
 const info = (over: Record<string, unknown> = {}) => ({
   id: "ab12cd34", name: "devbox", target: "me@devbox", state: "offline", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "", ...over,
@@ -106,14 +116,35 @@ describe("Servers", () => {
     expect(h.api.Remove).not.toHaveBeenCalled();
   });
 
-  it("removes the server once the confirmation is accepted", async () => {
+  it("removes the server once the confirmation is accepted, and says its folders changed", async () => {
     h.api.List.mockResolvedValue([info()]);
-    render(<Servers onTerminal={() => {}} />);
+    const onFoldersChanged = vi.fn();
+    render(<Servers onTerminal={() => {}} onFoldersChanged={onFoldersChanged} />);
     await screen.findByText("devbox");
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove server" }));
     expect(await screen.findByText(/No servers yet/)).toBeTruthy();
     expect(h.api.Remove).toHaveBeenCalledWith("ab12cd34");
+    expect(onFoldersChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the add dialog when asked from elsewhere, and says it did once", async () => {
+    const onAddOpened = vi.fn();
+    render(<Servers onTerminal={() => {}} addRequest={1} onAddOpened={onAddOpened} />);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(onAddOpened).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds a folder on a connected server and says the folders changed", async () => {
+    h.api.List.mockResolvedValue([info({ state: "connected" })]);
+    h.api.Browse.mockResolvedValue({ path: "/srv", dirs: ["app"] });
+    h.api.AddFolder.mockResolvedValue("remote://ab12cd34/srv/app");
+    const onFoldersChanged = vi.fn();
+    render(<Servers onTerminal={() => {}} onFoldersChanged={onFoldersChanged} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add a folder on devbox" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add folder: app" }));
+    await vi.waitFor(() => expect(onFoldersChanged).toHaveBeenCalledTimes(1));
+    expect(h.api.AddFolder).toHaveBeenCalledWith("ab12cd34", "/srv/app");
   });
 
   it("renames a server through the bound call", async () => {

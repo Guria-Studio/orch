@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Bell, Bot, BookOpen, Folder, Gauge, Info, Keyboard, Languages, SquareTerminal } from "lucide-react";
+import { useCallback, useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { Bell, Bot, BookOpen, Folder, Gauge, Info, Keyboard, Languages, Server, SquareTerminal } from "lucide-react";
 import { ChatService, Projects, Vault } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { About, CLISpend, CLIUsage, Prefs, VaultStatus } from "../models";
 import type { Workspace } from "../api";
 import { Kbd } from "./bits";
 import { ProjectsSetup, SHORTCUTS } from "./Main";
+import { ServersSection } from "./Servers";
 import { USAGE_PREFS_EVENT } from "./Usage";
 import { budgetInputValue, parseBudget } from "./usageSpend";
 import { toastError } from "../toasts";
@@ -22,10 +23,11 @@ import {
   type MessageKey,
 } from "../i18n";
 
-export type Section = "folders" | "language" | "agents" | "usage" | "terminal" | "notifications" | "vault" | "about" | "shortcuts";
+export type Section = "folders" | "servers" | "language" | "agents" | "usage" | "terminal" | "notifications" | "vault" | "about" | "shortcuts";
 
 const SECTIONS: { id: Section; label: MessageKey; icon: typeof Folder }[] = [
   { id: "folders", label: "settings.section.folders", icon: Folder },
+  { id: "servers", label: "settings.section.servers", icon: Server },
   { id: "language", label: "settings.language.title", icon: Languages },
   { id: "agents", label: "settings.section.agents", icon: Bot },
   { id: "usage", label: "settings.section.usage", icon: Gauge },
@@ -64,6 +66,7 @@ export function SettingsPage({
   onSaved,
   onChanged,
   workspaces,
+  servers,
 }: {
   section: Section;
   onSection: (s: Section) => void;
@@ -71,6 +74,8 @@ export function SettingsPage({
   onSaved: () => void;
   onChanged: () => void;
   workspaces: Workspace[];
+  /** What the Servers section shows and reports to (the window's list of servers). */
+  servers: ComponentProps<typeof ServersSection>;
 }) {
   const t = useT();
   const save = async (patch: Partial<Prefs>) => {
@@ -103,6 +108,11 @@ export function SettingsPage({
           {section === "folders" && (
             <Page title={t("settings.section.folders")} hint={t("settings.folders.hint")}>
               <ProjectsSetup onChanged={onChanged} />
+            </Page>
+          )}
+          {section === "servers" && (
+            <Page title={t("settings.section.servers")} hint={t("settings.servers.hint")}>
+              <ServersSection {...servers} />
             </Page>
           )}
           {section === "language" && <LanguageSettings />}

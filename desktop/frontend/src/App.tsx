@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { Bot, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, Network, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
-import { Events } from "@wailsio/runtime";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
-import type { RemoteFolder } from "./hosts";
-import { initialServers, serversReducer, type ServerInfo, type ServersState } from "./servers";
+import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
+import { initialServers, serversAction, type ServerInfo } from "./servers";
 import { restoreTabs } from "./remoteTabs";
 import { remoteLabel } from "./terminalView";
 import { toWorkspaces, useProjects } from "./api";
@@ -38,7 +37,7 @@ import { SkillsView } from "./shell/Skills";
 import { VaultView } from "./shell/Vault";
 import { OPEN_VAULT_EVENT, OPEN_VAULT_SETTINGS_EVENT, type VaultOpen } from "./vault";
 import { folderChats, Sidebar } from "./shell/Sidebar";
-import { homeTitle } from "./shell/Servers";
+import { homeTitle, useServers } from "./shell/Servers";
 import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabItem } from "./shell/TabBar";
 import { Tasks } from "./shell/Tasks";
@@ -63,9 +62,11 @@ export default function App() {
   const { projects, unavailable, refresh } = useProjects();
   const { conversations, dispatch } = useConversations();
   const [state, setState] = useState<Tabs>({ tabs: [], active: "" });
-  const [servers, setServers] = useState<ServersState>(initialServers); // what the "server" events say; tabs read it for offline
+  const [servers, dispatchServers] = useReducer(serversAction, initialServers); // what the "server" events say; tabs, the sidebar, Home and Settings read it
+  useServers(dispatchServers);
   const [savedRemote, setSavedRemote] = useState<RemoteTab[]>([]); // the remote tabs to reopen (Servers.Tabs)
-  const [remoteFolders, setRemoteFolders] = useState<RemoteFolder[]>([]); // the server folders this Mac added (settings remoteFolders)
+  const remoteFolders = useRemoteFolders(); // the server folders this Mac added (Servers.Folders)
+  const [serverAdd, setServerAdd] = useState(0); // > 0: Settings > Servers opens its add dialog
   const restored = useRef(new Set<string>()); // ids of those already reopened
   const [pickedRoot, setPickedRoot] = useState("");
   const [opened, setOpened] = useState<Opened>(new Map()); // task worktrees opened this session; never saved (FR-5)
@@ -138,6 +139,33 @@ export default function App() {
     }
   };
   const setup = () => open({ kind: "setup" });
+  // Settings > Servers, with its add dialog open when asked (Home, Landing).
+  const manageServers = (add = false) => {
+    setSection("servers");
+    if (add) setServerAdd((n) => n + 1);
+    setup();
+  };
+  const connectServer = (id: string) => void ServersApi.Connect(id).catch(toastError);
+  const reloadRemoteFolders = () => void remoteFoldersStore.reload().catch(toastError);
+  // A server's home terminal, or one of its terminal sessions attached, as a tab.
+  const openRemoteTerminal = (s: ServerInfo, id: string, title: string) => open({ kind: "terminal", id: crypto.randomUUID(), root: "", remote: id, title: title || homeTitle(s) });
+  const hasRemoteTab = (remote: string) => state.tabs.some((x) => x.kind === "terminal" && x.remote === remote);
+  const serversSection = {
+    servers: servers.servers,
+    onServer: dispatchServers,
+    onTerminal: (s: ServerInfo, id: string) => openRemoteTerminal(s, id, homeTitle(s)),
+    onFoldersChanged: reloadRemoteFolders,
+    openCounts: (s: ServerInfo) => ({
+      terminals: state.tabs.filter((x) => x.kind === "terminal" && !!x.remote?.startsWith(`${s.id}:`)).length,
+      folders: remoteFolders.filter((f) => f.server === s.id).length,
+    }),
+    // Only a terminal session attaches as a tab; a chat keeps its own place.
+    onAttach: (s: ServerInfo, session: { ID: string; Kind: string; Title: string }) =>
+      session.Kind === "terminal" && !hasRemoteTab(`${s.id}:${session.ID}`) && openRemoteTerminal(s, `${s.id}:${session.ID}`, session.Title),
+    hasTab: (s: ServerInfo, session: { ID: string }) => hasRemoteTab(`${s.id}:${session.ID}`),
+    addRequest: serverAdd,
+    onAddOpened: () => setServerAdd(0),
+  };
   const newConversation = (root?: string, agent?: string, effort?: string, prompt?: string) =>
     open({ kind: "new", root: root || activeRoot || workspaces[0]?.root || "", agent, effort, prompt });
   const newTab = (c: NewTabChoice) =>
@@ -307,27 +335,18 @@ export default function App() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
-  // Servers: subscribe before listing so no event is lost, then read the saved
-  // remote tabs (D21); each reopens once its server is connected (below).
+  // The servers come through useServers (above). Read the saved remote tabs
+  // (D21), each reopened once its server is connected (below), and the
+  // server folders the sidebar lists.
   useEffect(() => {
-    const off = Events.On("server", (ev: { data: ServerInfo }) => setServers((s) => serversReducer(s, ev.data)));
     let gone = false;
-    ServersApi.List().then(
-      (list) => !gone && setServers((s) => (list ?? []).reduce(serversReducer, s)),
-      () => {},
-    );
     ServersApi.Tabs().then(
       (list) => !gone && setSavedRemote(list ?? []),
       () => {},
     );
-    // The cast keeps this compiling until the bindings carry Servers.Folders.
-    (ServersApi as { Folders?: () => Promise<RemoteFolder[] | null> }).Folders?.().then(
-      (list) => !gone && setRemoteFolders(list ?? []),
-      () => {},
-    );
+    remoteFoldersStore.reload().catch(toastError);
     return () => {
       gone = true;
-      off();
     };
   }, []);
   // A saved remote terminal reopens once its server connects, one time each.
@@ -468,7 +487,9 @@ export default function App() {
     main = <SkillsView />; // needs no folder
   } else if (current?.kind === "vault") {
     main = null; // drawn below, mounted once opened so its graph keeps its place
-  } else if (current?.kind === "setup" && !noProjects) {
+  } else if (current?.kind === "setup" && (!noProjects || section === "servers")) {
+    // With no folder yet Settings is the landing, except for Servers: a
+    // server is how someone with no local folder starts.
     main = (
       <SettingsPage
         section={section}
@@ -477,10 +498,11 @@ export default function App() {
         onSaved={() => void reloadPrefs()}
         onChanged={() => void refresh()}
         workspaces={workspaces}
+        servers={serversSection}
       />
     );
   } else if (noProjects || current?.kind === "setup") {
-    main = <Landing onChanged={() => void refresh()} />;
+    main = <Landing onChanged={() => void refresh()} onServers={() => manageServers(servers.servers.length === 0)} />;
   } else if (!current) {
     main = (
       <Home
@@ -494,6 +516,10 @@ export default function App() {
         }}
         onOpenTask={(project, task) => open({ kind: "task", project, task })}
         onOpenChat={(id) => open({ kind: "chat", id })}
+        servers={servers.servers}
+        onConnectServer={connectServer}
+        onManageServers={() => manageServers()}
+        onAddServer={() => manageServers(true)}
       />
     );
   } else if (current.kind === "new") {
@@ -604,7 +630,7 @@ export default function App() {
             onInitOrch={setInitRoot}
             onOpenWorktree={onOpenWorktree}
             onOpenTerminal={onOpenTerminal}
-            onServerTerminal={(s, id) => open({ kind: "terminal", id: crypto.randomUUID(), root: "", remote: id, title: homeTitle(s) })}
+            onConnectServer={connectServer}
             onNewConversation={newConversation}
             onToggle={() => setLeftOpen(false)}
             onAdd={() => void add()}

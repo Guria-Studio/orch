@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, CirclePause, Clock, Hourglass, Play, Sparkles } from "lucide-react";
+import { AlertTriangle, CirclePause, Clock, Hourglass, Play, Server, Sparkles } from "lucide-react";
 import { ago, canInitOrch, projectBase, type Workspace } from "../api";
 import type { Conversation } from "../chat";
 import type { CiResponse } from "../delivery";
 import { engine, forge, homeConversations, needsAttention, quotaChips, workingNow, type Attention, type Engine, type Now, type ProjectNow } from "../home";
 import { useT } from "../i18n";
+import { hostTone, needsAnswer, type HostTone, type ServerInfo } from "../servers";
 import { mergeQuotas, type Quota } from "./Usage";
 import { until } from "./usageRings";
 import { cliName } from "./usageSpend";
@@ -23,6 +24,13 @@ type Props = {
   onOpenFolder: (root: string) => void;
   onOpenTask: (project: string, task: string) => void;
   onOpenChat: (id: string) => void;
+  // The saved servers, with a Connect for an offline one; their management
+  // lives in Settings > Servers (onManageServers, onAddServer opens its add
+  // dialog).
+  servers?: ServerInfo[];
+  onConnectServer?: (id: string) => void;
+  onManageServers?: () => void;
+  onAddServer?: () => void;
 };
 
 // One read of /p/<id>/api/<path> per project, every `every` ms. A project
@@ -126,6 +134,15 @@ export function Home(props: Props) {
           )}
         </section>
 
+        {props.servers && (
+          <HomeServers
+            servers={props.servers}
+            onConnect={(id) => props.onConnectServer?.(id)}
+            onManage={() => props.onManageServers?.()}
+            onAdd={() => props.onAddServer?.()}
+          />
+        )}
+
         <section>
           <h2 className={h2}>{t("home.attention.title")}</h2>
           {attention.length === 0 ? (
@@ -211,6 +228,69 @@ export function Home(props: Props) {
         </p>
       </div>
     </div>
+  );
+}
+
+const SERVER_DOT: Record<HostTone, string> = { online: "bg-emerald-500", connecting: "animate-pulse bg-amber-500", offline: "bg-neutral-500/60" };
+
+// The servers, compact: each one's status and a Connect when it is offline,
+// a Review when it waits for an answer (an approval, an update) that only
+// Settings > Servers shows in full. With none saved, one quiet entry that
+// opens the add dialog there.
+export function HomeServers({ servers, onConnect, onManage, onAdd }: { servers: ServerInfo[]; onConnect: (id: string) => void; onManage: () => void; onAdd: () => void }) {
+  const t = useT();
+  const link = "rounded px-1.5 py-0.5 text-xs text-muted-fg hover:bg-white/5 hover:text-fg";
+  if (servers.length === 0) {
+    return (
+      <section aria-label={t("home.servers.title")}>
+        <button type="button" onClick={onAdd} className="flex items-center gap-1.5 px-2 text-xs text-muted-fg/80 hover:text-fg">
+          <Server className="size-3.5" strokeWidth={1.75} /> {t("home.servers.connect_first")}
+        </button>
+      </section>
+    );
+  }
+  return (
+    <section aria-label={t("home.servers.title")}>
+      <div className="mb-1.5 flex items-center gap-1">
+        <h2 className="mr-auto text-xs font-medium text-muted-fg">{t("home.servers.title")}</h2>
+        <button type="button" onClick={onAdd} className={link}>
+          {t("remote.servers.add")}
+        </button>
+        <button type="button" onClick={onManage} className={link}>
+          {t("home.servers.manage")}
+        </button>
+      </div>
+      <ul className="divide-y divide-line rounded-lg border border-line bg-card">
+        {servers.map((s) => {
+          const name = s.name || s.target;
+          const state = t(`remote.servers.state.${s.state}` as never);
+          return (
+            <li key={s.id} className="flex h-8 items-center gap-3 px-3">
+              <span className={`size-1.5 shrink-0 rounded-full ${SERVER_DOT[hostTone(s.state)]}`} aria-hidden />
+              <span className="w-40 shrink-0 truncate font-medium" title={s.target}>
+                {name}
+              </span>
+              <span className="min-w-0 truncate text-muted-fg">
+                {state}
+                {needsAnswer(s) && <span className="text-amber-300"> · {t("home.servers.waiting")}</span>}
+              </span>
+              <span className="ml-auto flex shrink-0 gap-1">
+                {needsAnswer(s) && (
+                  <button type="button" onClick={onManage} className={link}>
+                    {t("home.servers.review")}
+                  </button>
+                )}
+                {s.state === "offline" && (
+                  <button type="button" onClick={() => onConnect(s.id)} aria-label={t("remote.host.connect", { server: name })} className={link}>
+                    {t("remote.servers.connect")}
+                  </button>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

@@ -25,6 +25,32 @@ export function serversReducer(s: ServersState, e: ServerInfo): ServersState {
   return { servers };
 }
 
+// What the page does to its list of servers: a "server" event (or what Add
+// returns) adds or updates one; a Remove that went through drops it, since
+// the Go side sends no event for a server it forgot.
+export type ServersAction = { type: "server"; info: ServerInfo } | { type: "removed"; id: string };
+
+export function serversAction(s: ServersState, a: ServersAction): ServersState {
+  return a.type === "server" ? serversReducer(s, a.info) : { servers: s.servers.filter((x) => x.id !== a.id) };
+}
+
+// The status dot of a host in the sidebar and on the home screen: online
+// once connected, connecting while it connects or retries, offline otherwise
+// (an unknown state included).
+export type HostTone = "online" | "connecting" | "offline";
+
+export function hostTone(state: string | undefined): HostTone {
+  if (state === "connected") return "online";
+  if (state === "connecting" || state === "reconnecting") return "connecting";
+  return "offline";
+}
+
+// Whether a server waits for the person: an approval page to open or an
+// update to answer, which only the Settings section shows in full.
+export function needsAnswer(s: Pick<ServerInfo, "state" | "step" | "upgrade">): boolean {
+  return !!s.upgrade || (s.state === "connecting" && s.step === "approving");
+}
+
 // The connection state of the server a root lives on; undefined for a local
 // root (nothing to wait for) and for a server not yet heard of.
 export function stateOf(root: string, s: ServersState): ConnState | undefined {
