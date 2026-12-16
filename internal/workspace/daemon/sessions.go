@@ -68,7 +68,7 @@ func newRegistry(rnd io.Reader, salt []byte) *memRegistry {
 func registrySalt(started time.Time, pid int) []byte {
 	b := make([]byte, 16)
 	binary.BigEndian.PutUint64(b[:8], uint64(started.UnixNano()))
-	binary.BigEndian.PutUint64(b[8:], uint64(pid))
+	binary.BigEndian.PutUint64(b[8:], uint64(pid)) // #nosec G115 -- a pid is never negative
 	return b
 }
 

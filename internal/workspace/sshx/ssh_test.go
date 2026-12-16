@@ -299,7 +299,7 @@ func TestSSHCancelledContextKillsTheFake(t *testing.T) {
 	cancel()
 	done := make(chan error, 1)
 	go func() { _, err := io.ReadAll(rwc); done <- err }()
-	await(t, done, "the stream to end after the context")
+	_ = await(t, done, "the stream to end after the context") // whatever the read returns: it must end
 	assertGone(t, pid)
 }
 

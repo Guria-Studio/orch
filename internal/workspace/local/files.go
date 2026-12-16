@@ -423,7 +423,7 @@ func freeName(r *os.Root, dir, name string, isDir bool) (string, bool, error) {
 // copyFile writes src (outside r) to dest (inside r) with src's permissions,
 // failing rather than overwriting.
 func copyFile(r *os.Root, src, dest string, mode os.FileMode) error {
-	in, err := os.Open(src)
+	in, err := os.Open(src) // #nosec G304 -- src is the file the user chose to upload: absolute and not a symlink (importOne)
 	if err != nil {
 		return err
 	}

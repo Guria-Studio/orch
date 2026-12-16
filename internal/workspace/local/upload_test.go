@@ -50,7 +50,9 @@ func names(t *testing.T, dir string) []string {
 func TestUpload30MiBCommitsWithTheSameSha256(t *testing.T) {
 	dir := t.TempDir()
 	data := make([]byte, 30<<20)
-	rand.New(rand.NewSource(1)).Read(data)
+	if _, err := rand.New(rand.NewSource(1)).Read(data); err != nil {
+		t.Fatal(err)
+	}
 	u, err := BeginUpload(context.Background(), uploadRoots(dir), dir, "big.bin", int64(len(data)))
 	if err != nil {
 		t.Fatal(err)

@@ -838,7 +838,7 @@ func parseUnifiedDiff(text string, maxLines int) (header string, hunks []workspa
 
 func hashDiff(staged bool, ctx int, raw []byte) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%v|%d|", staged, ctx)
+	_, _ = fmt.Fprintf(h, "%v|%d|", staged, ctx) // a hash.Hash Write never returns an error
 	h.Write(raw)
 	return hex.EncodeToString(h.Sum(nil))
 }

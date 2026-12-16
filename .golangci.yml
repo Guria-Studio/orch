@@ -10,3 +10,9 @@ linters:
     - staticcheck
     - govet
     - gosec
+  exclusions:
+    rules:
+      # gosec targets code that ships; tests legitimately run git/sh, write executable fakes and use temp paths.
+      - path: _test\.go
+        linters:
+          - gosec

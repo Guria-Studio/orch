@@ -189,7 +189,7 @@ func appendTrashIndex(index string, rec trashRecord) error {
 	if err != nil {
 		return err
 	}
-	fh, err := os.OpenFile(index, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	fh, err := os.OpenFile(index, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- the trash index path, opened O_NOFOLLOW
 	if err != nil {
 		return err
 	}

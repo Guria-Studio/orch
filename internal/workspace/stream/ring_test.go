@@ -49,7 +49,7 @@ func TestRingThreeMiBIntoOneMiB(t *testing.T) {
 
 func TestRingOneWriteLargerThanTheRing(t *testing.T) {
 	r := NewRing(10)
-	r.Write(pattern(0, 25))
+	write(t, r, pattern(0, 25))
 	start, gap, data := r.ReadFrom(0)
 	if start != 15 || gap != 15 || !bytes.Equal(data, pattern(15, 10)) {
 		t.Fatalf("ReadFrom(0) = %d, %d, %v", start, gap, data)
@@ -61,7 +61,7 @@ func TestRingReadFromEndGivesNothing(t *testing.T) {
 	if start, gap, data := r.ReadFrom(0); start != 0 || gap != 0 || data != nil {
 		t.Fatalf("empty ring: ReadFrom(0) = %d, %d, %v", start, gap, data)
 	}
-	r.Write(pattern(0, 40))
+	write(t, r, pattern(0, 40))
 	end := r.End()
 	if start, gap, data := r.ReadFrom(end); start != end || gap != 0 || len(data) != 0 {
 		t.Fatalf("ReadFrom(End) = %d, %d, %v; want %d, 0, nothing", start, gap, data, end)
@@ -78,7 +78,7 @@ func TestRingOffsetsStayAbsoluteAcrossWraps(t *testing.T) {
 	var off int64
 	for i := 0; i < 50; i++ {
 		n := int64(1 + i%23) // uneven writes, many wraps
-		r.Write(pattern(off, n))
+		write(t, r, pattern(off, n))
 		off += n
 		if r.End() != off {
 			t.Fatalf("End = %d, want %d", r.End(), off)
@@ -109,7 +109,7 @@ func TestRingOffsetsStayAbsoluteAcrossWraps(t *testing.T) {
 
 func TestRingReadIsACopy(t *testing.T) {
 	r := NewRing(8)
-	r.Write([]byte("abcd"))
+	write(t, r, []byte("abcd"))
 	_, _, data := r.ReadFrom(0)
 	data[0] = 'X'
 	if _, _, again := r.ReadFrom(0); string(again) != "abcd" {
@@ -125,7 +125,7 @@ func TestRingConcurrentWritersAndReaders(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 1000; i++ {
-				r.Write([]byte("0123456789"))
+				write(t, r, []byte("0123456789"))
 			}
 		}()
 	}

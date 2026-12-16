@@ -328,7 +328,7 @@ func (c *conn) chatAttach(ctx context.Context, params json.RawMessage) (any, err
 	done := make(chan struct{})
 	agents := c.agents()
 	state := func() (chat.State, error) { return agents.State(context.Background(), lid) }
-	go func() {
+	go func() { // #nosec G118 -- the stream outlives the request that opened it
 		for { // the client sends nothing on it: Recv fails once it is closed or the connection is gone
 			if _, err := st.Recv(context.Background()); err != nil {
 				break
