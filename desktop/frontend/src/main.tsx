@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { Events, System, Window } from "@wailsio/runtime";
 import App from "./App";
+import { AgentTrustPrompt } from "./shell/AgentTrustPrompt";
 import { installWindowChrome } from "./windowChrome";
 import "./index.css";
 
@@ -26,5 +27,7 @@ installWindowChrome(document.documentElement, {
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <App />
+    {/* The question before a folder's own agent command first runs (agentTrust.ts). */}
+    <AgentTrustPrompt />
   </React.StrictMode>,
 );

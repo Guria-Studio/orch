@@ -145,6 +145,15 @@ export const en = {
   "chat.picker.choose": "Choose an agent",
   "chat.picker.use": "Use this agent",
   "chat.picker.no_terminal": "Its CLI was not found on this computer, so a terminal cannot run it.",
+
+  // A folder's own agent command (acp.agents), asked about before it first runs (agentTrust.ts).
+  "code.agent.untrusted_command": "This folder's settings run {command} as the agent {agent}. Allow it before it starts.",
+  "chat.trust.title": "Run this folder's agent command?",
+  "chat.trust.body": "{folder} sets its own command for the agent {agent} in .orchestrator/config.yaml. It runs on this Mac, in that folder, with your permissions. Allow it only if you trust where this folder came from.",
+  "chat.trust.command": "Command",
+  "chat.trust.remembered": "orch remembers your answer for this folder and asks again if the command changes.",
+  "chat.trust.allow": "Allow and start",
+  "chat.trust.cancel": "Cancel",
 };
 
 export const es = {
@@ -289,6 +298,14 @@ export const es = {
   "chat.picker.choose": "Elige un agente",
   "chat.picker.use": "Usar este agente",
   "chat.picker.no_terminal": "Su CLI no está en esta computadora, así que una terminal no puede ejecutarlo.",
+
+  "code.agent.untrusted_command": "La configuración de esta carpeta ejecuta {command} como el agente {agent}. Permítelo antes de que arranque.",
+  "chat.trust.title": "¿Ejecutar el comando de agente de esta carpeta?",
+  "chat.trust.body": "{folder} define su propio comando para el agente {agent} en .orchestrator/config.yaml. Se ejecuta en esta Mac, en esa carpeta, con tus permisos. Permítelo solo si confías en el origen de esta carpeta.",
+  "chat.trust.command": "Comando",
+  "chat.trust.remembered": "orch recuerda tu respuesta para esta carpeta y vuelve a preguntar si el comando cambia.",
+  "chat.trust.allow": "Permitir e iniciar",
+  "chat.trust.cancel": "Cancelar",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -433,4 +450,12 @@ export const pt = {
   "chat.picker.choose": "Escolha um agente",
   "chat.picker.use": "Usar este agente",
   "chat.picker.no_terminal": "O CLI dele não foi encontrado neste computador, então um terminal não pode executá-lo.",
+
+  "code.agent.untrusted_command": "As configurações desta pasta executam {command} como o agente {agent}. Permita antes que ele inicie.",
+  "chat.trust.title": "Executar o comando de agente desta pasta?",
+  "chat.trust.body": "{folder} define seu próprio comando para o agente {agent} em .orchestrator/config.yaml. Ele roda neste Mac, nessa pasta, com as suas permissões. Permita apenas se você confia na origem desta pasta.",
+  "chat.trust.command": "Comando",
+  "chat.trust.remembered": "O orch lembra sua resposta para esta pasta e pergunta de novo se o comando mudar.",
+  "chat.trust.allow": "Permitir e iniciar",
+  "chat.trust.cancel": "Cancelar",
 } satisfies Shape<typeof en>;
