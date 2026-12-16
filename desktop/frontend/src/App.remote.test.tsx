@@ -99,6 +99,8 @@ describe("App with a connected server", () => {
     // Home reads a remote project's figures through its server, never as a local one.
     await waitFor(() => expect(fetched).toContain(`/r/${SID}/p/far/api/now`));
     expect(fetched).not.toContain("/p/far/api/now");
+    // No panel reads a remote project as a local one (the usage panel's quota is this Mac's).
+    expect(fetched.filter((u) => u.startsWith("/p/far/"))).toEqual([]);
   });
 
   it("shows a folder added through the picker without a reload", async () => {

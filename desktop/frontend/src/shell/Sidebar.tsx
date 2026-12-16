@@ -240,7 +240,8 @@ export function Sidebar(props: Props) {
           ))}
       </div>
 
-      <Usage projectIds={props.workspaces.flatMap((w) => (w.project ? [w.project.project_id] : []))} />
+      {/* The quota is this Mac's CLIs': only local projects say it. */}
+      <Usage projectIds={props.workspaces.flatMap((w) => (w.project && !w.project.server ? [w.project.project_id] : []))} />
 
       <div className="flex h-9 shrink-0 items-center border-t border-line px-2">
         <IconButton label={t("shell.sidebar.settings")} onClick={props.onSetup}>
