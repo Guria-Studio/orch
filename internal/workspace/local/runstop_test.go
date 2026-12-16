@@ -307,9 +307,5 @@ func TestRunStopStopsARunStartedOutsideRunStart(t *testing.T) {
 // the release FIFO the helper is blocked reading.
 func (f *runsFixture) releaseOutside(t *testing.T) {
 	t.Helper()
-	w, err := os.OpenFile(releaseFIFO(f.root), os.O_WRONLY, 0) // blocks until the helper reads
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = w.Close()
+	writeRelease(t, f.root)
 }
