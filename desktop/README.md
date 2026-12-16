@@ -146,8 +146,9 @@ and shows each step; the first time it installs a small `orch` there (the
 server's `uname` picks the build). Then *Open terminal* starts a login shell in
 the server's home. A tab is labelled with the server's name.
 
-**Folders on a server.** On a connected server, *Add a folder on <server>*
-picks a folder there. It is listed in the sidebar under the server's name, with
+**Folders on a server.** The sidebar's *Add project* with the server as target
+(or *Add a folder on <server>* in *Settings > Servers*) picks, clones or creates
+a folder there. It is listed in the sidebar under the server's name, with
 a status dot that offers *Connect* while the server is offline, and it opens like
 a local folder: the file tree, the editor, quick open, search and Source Control
 read and write on the server. A terminal (⌘T, the **+** menu) opens a login shell
