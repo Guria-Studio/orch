@@ -154,6 +154,13 @@ func (g *GitService) worktreeSide(ctx context.Context, root, rel string) (worksp
 	}()
 	select {
 	case r := <-done:
+		// A read that stopped on its context's end is the timeout, however
+		// it worded it (admit's Roots may hand back the context's own
+		// error): when it returns as the deadline passes, both cases are
+		// ready and select may take this one.
+		if cerr := wctx.Err(); cerr != nil && errors.Is(r.err, cerr) {
+			return workspace.DiffSide{}, errReadTimeout(rel)
+		}
 		return r.side, r.err
 	case <-wctx.Done():
 		return workspace.DiffSide{}, errReadTimeout(rel)
