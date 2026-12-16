@@ -3,7 +3,6 @@ package main
 import (
 	"mime"
 	"net/http"
-	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -48,10 +47,6 @@ const runtimePath = "/wails/runtime"
 // screenshot or video, and nothing that should ever run as a page.
 const apiCSP = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'"
 
-// devMode reports whether the app runs under `wails3 dev`, which sets
-// FRONTEND_DEVSERVER_URL (Wails' own GetDevServerURL reads the same).
-func devMode() bool { return os.Getenv("FRONTEND_DEVSERVER_URL") != "" }
-
 // appCSP is the window's page's Content-Security-Policy. What the page loads,
 // all from the app (wails://localhost, 'self'; the wails: scheme-source is the
 // same server, named so a port Vite adds in dev is covered too): its scripts
@@ -64,8 +59,11 @@ func devMode() bool { return os.Getenv("FRONTEND_DEVSERVER_URL") != "" }
 // PDF's blob:. Nothing frames the page (frame-ancestors), so a page in that
 // frame cannot load the app inside itself.
 //
-// Under `wails3 dev` (dev true) the page is Vite's: React Refresh's inline
-// preamble needs 'unsafe-inline' scripts and HMR a socket to Vite.
+// In a development build (dev true: devBuild, no production tag, which is
+// what `wails3 dev` builds) the page may be Vite's: React Refresh's inline
+// preamble needs 'unsafe-inline' scripts and HMR a socket to Vite. The build
+// decides, not FRONTEND_DEVSERVER_URL, so nothing in a release's environment
+// relaxes it.
 func appCSP(dev bool) string {
 	self := "'self' wails:"
 	script := self + " 'wasm-unsafe-eval'"
@@ -267,9 +265,8 @@ func (p *policyWriter) Unwrap() http.ResponseWriter { return p.ResponseWriter }
 // appAssets is the window's asset options: h, with the guard as the asset
 // server's middleware, which Wails runs before its own /wails/ handlers.
 func appAssets(h http.Handler) application.AssetOptions {
-	dev := devMode()
 	return application.AssetOptions{
 		Handler:    h,
-		Middleware: func(next http.Handler) http.Handler { return guardApp(next, dev) },
+		Middleware: func(next http.Handler) http.Handler { return guardApp(next, devBuild) },
 	}
 }

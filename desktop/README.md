@@ -128,9 +128,14 @@ The window's page is `wails://localhost` (`wails://localhost:<vite port>` under
   `data:`/`blob:`, fetches to the app only, frames of http(s), the app's
   `/_file/` route and `blob:` (a PDF), no plugins, no `<base>`, no form posts,
   and `frame-ancestors 'none'`, so no page can load the app inside a frame.
-  Images from the web in a chat's or a note's Markdown do not load. Under
-  `wails3 dev` it also allows inline scripts (React Refresh's preamble) and
-  Vite's HMR socket.
+  Images from the web in a chat's or a note's Markdown do not load. A
+  development build (no `production` build tag: `wails3 dev`, `go run`) also
+  allows inline scripts (React Refresh's preamble) and Vite's HMR socket;
+  every release build passes `-tags production` and keeps the strict policy
+  whatever `FRONTEND_DEVSERVER_URL` says (`guard_dev.go`,
+  `guard_production.go`, the same tag Wails uses to decide whether it proxies
+  to Vite at all). `CGO_ENABLED=0 go test -tags purego,production ./...`
+  checks the release side.
 - Every answer of the projects' API carries a sandboxing policy and `nosniff`,
   so an HTML or SVG file a test left (served under `/p/<id>/api/tests/…`)
   never runs script at the app's origin.

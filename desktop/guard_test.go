@@ -297,6 +297,23 @@ func TestAppAssetsAreGuarded(t *testing.T) {
 	}
 }
 
+// The window's CSP is the build's, not the environment's: a release run with
+// FRONTEND_DEVSERVER_URL set (by a launcher, a shell profile, another app)
+// keeps the strict policy, and a dev build keeps the dev one without it.
+// Run with -tags production too to check the release side.
+func TestAppCSPFollowsTheBuild(t *testing.T) {
+	page := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html></html>")) })
+	for _, env := range []string{"", "http://localhost:9245"} {
+		t.Setenv("FRONTEND_DEVSERVER_URL", env)
+		opts := appAssets(page)
+		rec := httptest.NewRecorder()
+		opts.Middleware(page).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if got, want := rec.Header().Get("Content-Security-Policy"), appCSP(devBuild); got != want {
+			t.Errorf("FRONTEND_DEVSERVER_URL=%q, devBuild=%v: CSP\n got %s\nwant %s", env, devBuild, got, want)
+		}
+	}
+}
+
 // The same traversal through the real routing: the guard in front of a
 // ServeMux that strips /p/proj into a dashboard mux, as main wires it.
 func TestGuardEscapedTraversalThroughTheMuxes(t *testing.T) {
