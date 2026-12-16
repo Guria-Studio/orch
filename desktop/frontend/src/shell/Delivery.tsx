@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronRight, GitPullRequest } from "lucide-react";
 import { Browser } from "@wailsio/runtime";
-import { projectBase, type ProjectTasks, type Task } from "../api";
+import { projectBase, type ProjectRef, type ProjectTasks, type Task } from "../api";
 import { CARD_H, CARD_W } from "../board";
 import { fixedRate, jobGraph, maxRetries, pipelineStages, prLabel, prTasks, type CiResponse, type CiWorkflow, type Metrics, type MetricsRow, type Stage } from "../delivery";
 import { fmt, useT, type MessageKey } from "../i18n";
@@ -15,14 +15,15 @@ import { StatusDot } from "./bits";
 
 // One of the project's dashboard reads, re-read every `every` ms; a failed
 // read keeps what the view had and says why.
-function useProjectJSON<T>(projectId: string, path: string, every: number): { data: T | null; error: string } {
+function useProjectJSON<T>(project: ProjectRef, path: string, every: number): { data: T | null; error: string } {
+  const base = projectBase(project); // /r/<sid>/p/<id> for a project on a server
   const [state, setState] = useState<{ data: T | null; error: string }>({ data: null, error: "" });
   useEffect(() => {
     let live = true;
     setState({ data: null, error: "" });
     const read = async () => {
       try {
-        const res = await fetch(`${projectBase({ project_id: projectId })}/api/${path}`);
+        const res = await fetch(`${base}/api/${path}`);
         const text = await res.text();
         if (!live) return;
         if (res.ok) return setState({ data: JSON.parse(text) as T, error: "" });
@@ -43,7 +44,7 @@ function useProjectJSON<T>(projectId: string, path: string, every: number): { da
       live = false;
       window.clearInterval(timer);
     };
-  }, [projectId, path, every]);
+  }, [base, path, every]);
   return state;
 }
 
@@ -67,7 +68,7 @@ const CI_TEXT: Record<string, string> = { failure: "text-red-400", success: "tex
 export function CIView({ project, selected, onSelect }: { project: ProjectTasks; selected: string; onSelect: (id: string) => void }) {
   const t = useT();
   // The merge queue moves during a run.
-  const { data, error } = useProjectJSON<CiResponse>(project.project_id, "ci", 15_000);
+  const { data, error } = useProjectJSON<CiResponse>(project, "ci", 15_000);
   if (!data) return <Status loading="ci.loading" error={error} failed="ci.failed" />;
   const ci: CiResponse = { ...data, workflows: data.workflows ?? [], warnings: data.warnings ?? [] };
   const { active, finished } = prTasks(project.tasks);
@@ -243,7 +244,7 @@ const rate = (n: number, of: number) => (of > 0 ? fmt.percent(n / of) : "–");
 
 export function ReviewView({ project }: { project: ProjectTasks }) {
   const t = useT();
-  const { data, error } = useProjectJSON<Metrics>(project.project_id, "agent-metrics", 30_000);
+  const { data, error } = useProjectJSON<Metrics>(project, "agent-metrics", 30_000);
   if (!data) return <Status loading="review.loading" error={error} failed="review.failed" />;
   const m = data.total;
   if (!m.attempts) return <p className="p-6 text-center text-sm text-muted-fg">{t("review.empty")}</p>;

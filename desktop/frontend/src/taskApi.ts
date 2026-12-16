@@ -1,11 +1,11 @@
-import { projectBase } from "./api";
+import { projectBase, type ProjectRef } from "./api";
 import { t } from "./i18n";
 
 // A task's endpoints on the dashboard API, served in-process under
 // /p/<project>/ (internal/dashboard): the task page, its activity and the
 // right panel's Changes all read and write through these.
 
-export const taskBase = (projectId: string, taskId: string) => `${projectBase({ project_id: projectId })}/api/task/${encodeURIComponent(taskId)}`;
+export const taskBase = (project: ProjectRef, taskId: string) => `${projectBase(project)}/api/task/${encodeURIComponent(taskId)}`;
 
 // A write the dashboard takes from its local operator; a refusal throws the
 // server's detail.

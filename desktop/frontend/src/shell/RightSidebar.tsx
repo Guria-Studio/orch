@@ -143,7 +143,7 @@ export function RightSidebar({
           <TaskChanges key={task.id} project={project} task={task} onChanged={onChanged} />
         ) : (
           <div className="px-3 py-3">
-            <TaskActivity key={task.id} projectId={project.project_id} task={task} compact />
+            <TaskActivity key={task.id} project={project} task={task} compact />
           </div>
         )}
       </div>

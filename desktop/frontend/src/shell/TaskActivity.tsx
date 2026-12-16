@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, LoaderCircle, MessageSquare, Play, Wrench } from "lucide-react";
-import { ago, projectBase, type ProjectTasks, type Task, type TaskComment } from "../api";
+import { ago, projectBase, type ProjectRef, type ProjectTasks, type Task, type TaskComment } from "../api";
 import { fmt, hasKey, t as tr, useT } from "../i18n";
 import { NOTE_KINDS, taskComments } from "../taskOverview";
 import { taskBase } from "../taskApi";
@@ -16,7 +16,8 @@ type Step = { kind: "start" | "text" | "tool" | "error" | "end"; tool?: string; 
 // Events, oldest first: a task's (taskId) or the project's (""). Re-read every
 // `every` ms while live, and whenever stamp changes. The server takes its
 // window of `limit` events before the task filter.
-export function useEvents(projectId: string, taskId: string, live: boolean, stamp: string, limit = 200, every = 5_000): Event[] {
+export function useEvents(project: ProjectRef, taskId: string, live: boolean, stamp: string, limit = 200, every = 5_000): Event[] {
+  const base = projectBase(project); // /r/<sid>/p/<id> for a project on a server
   const [events, setEvents] = useState<Event[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -24,7 +25,7 @@ export function useEvents(projectId: string, taskId: string, live: boolean, stam
     const read = async () => {
       try {
         const q = taskId ? `task_id=${encodeURIComponent(taskId)}&` : "";
-        const res = await fetch(`${projectBase({ project_id: projectId })}/api/events?${q}limit=${limit}`);
+        const res = await fetch(`${base}/api/events?${q}limit=${limit}`);
         const body = res.ok ? ((await res.json()) as { events?: Event[] }) : null;
         if (!cancelled && body) setEvents([...(body.events ?? [])].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts)));
       } catch {
@@ -37,12 +38,13 @@ export function useEvents(projectId: string, taskId: string, live: boolean, stam
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [projectId, taskId, live, stamp, limit, every]);
+  }, [base, taskId, live, stamp, limit, every]);
   return events;
 }
 
 // The current attempt's steps off the agent's log, followed while live.
-function useAgentLog(projectId: string, taskId: string, live: boolean): { steps: Step[]; exists: boolean; loaded: boolean } {
+function useAgentLog(project: ProjectRef, taskId: string, live: boolean): { steps: Step[]; exists: boolean; loaded: boolean } {
+  const url = taskBase(project, taskId);
   const [state, setState] = useState({ steps: [] as Step[], exists: false, loaded: false });
   useEffect(() => {
     let offset: number | null = null;
@@ -50,7 +52,7 @@ function useAgentLog(projectId: string, taskId: string, live: boolean): { steps:
     let timer: number | undefined;
     const read = async () => {
       try {
-        const res = await fetch(`${taskBase(projectId, taskId)}/activity${offset === null ? "" : `?offset=${offset}`}`);
+        const res = await fetch(`${url}/activity${offset === null ? "" : `?offset=${offset}`}`);
         const data = (await res.json()) as { offset: number; steps: Step[]; exists: boolean };
         if (cancelled) return;
         const restarted = offset === null || data.offset < offset;
@@ -70,7 +72,7 @@ function useAgentLog(projectId: string, taskId: string, live: boolean): { steps:
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [projectId, taskId, live]);
+  }, [url, live]);
   return state;
 }
 
@@ -136,11 +138,11 @@ const pill = (on: boolean, compact: boolean) =>
 // The task's history as one timeline: orch's events interleaved with the
 // comments by time; the Agent tab is the latest attempt's own log. Compact is
 // the right panel's size: no heading (the panel's tab names it), smaller type.
-export function TaskActivity({ projectId, task, compact = false }: { projectId: string; task: Task; compact?: boolean }) {
+export function TaskActivity({ project, task, compact = false }: { project: ProjectRef; task: Task; compact?: boolean }) {
   const t = useT();
   const [tab, setTab] = useState<"all" | "comments" | "agent">("all"); // callers key it by task id
   const live = task.status === "in-progress";
-  const events = useEvents(projectId, task.id, live, task.last_updated);
+  const events = useEvents(project, task.id, live, task.last_updated);
   const cs = taskComments(task);
   // orch's own comments restate an event the timeline already shows.
   const timeline = [...events.map(eventItem), ...cs.filter((c) => events.length === 0 || c.author !== "orch").map(commentItem)].sort(
@@ -165,7 +167,7 @@ export function TaskActivity({ projectId, task, compact = false }: { projectId: 
         )}
       </div>
       {tab === "agent" ? (
-        <AgentLog projectId={projectId} task={task} live={live} compact={compact} />
+        <AgentLog project={project} task={task} live={live} compact={compact} />
       ) : shown.length > 0 ? (
         <Timeline items={shown} compact={compact} />
       ) : (
@@ -217,9 +219,9 @@ function Timeline({ items, compact }: { items: Item[]; compact: boolean }) {
 }
 
 // What the agent is doing, step by step, as its console shows it.
-function AgentLog({ projectId, task, live, compact }: { projectId: string; task: Task; live: boolean; compact: boolean }) {
+function AgentLog({ project, task, live, compact }: { project: ProjectRef; task: Task; live: boolean; compact: boolean }) {
   const t = useT();
-  const { steps, exists, loaded } = useAgentLog(projectId, task.id, live);
+  const { steps, exists, loaded } = useAgentLog(project, task.id, live);
   const box = `rounded-md border border-line bg-sidebar font-mono ${compact ? "p-2 text-2xs" : "p-2.5 text-xs"}`;
   if (!loaded) return <div className={`${box} text-muted-fg`}>{t("tasks.log.reading")}</div>;
   if (!exists || steps.length === 0) return <div className={`${box} text-muted-fg`}>{t(live ? "tasks.log.waiting" : "tasks.log.none")}</div>;
@@ -268,7 +270,7 @@ function AgentLog({ projectId, task, live, compact }: { projectId: string; task:
 // while shown (the task list's own pace); SSE replaces both later.
 export function ProjectActivity({ project, onOpenTask }: { project: ProjectTasks; onOpenTask: (id: string) => void }) {
   const t = useT();
-  const events = useEvents(project.project_id, "", true, "", 30, 10_000);
+  const events = useEvents(project, "", true, "", 30, 10_000);
   const titles = new Map(project.tasks.map((x) => [x.id, x.title]));
   const latest = [...events].reverse();
   return (
