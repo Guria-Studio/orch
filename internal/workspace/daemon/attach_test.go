@@ -56,7 +56,7 @@ func childAttach() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if err := AttachOrStart(context.Background(), SocketPath(home), StartServe(home), os.Stdin, os.Stdout); err != nil {
+	if err := AttachOrStart(context.Background(), SocketPath(home), TokenPath(home), StartServe(home), os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -109,7 +109,7 @@ func TestAttachWithNoDaemonStartsOneAndBridgesAHello(t *testing.T) {
 
 	client, bridged := net.Pipe()
 	attached := make(chan error, 1)
-	go func() { attached <- AttachOrStart(ctxT(t), sock, StartServe(home), bridged, bridged) }()
+	go func() { attached <- AttachOrStart(ctxT(t), sock, TokenPath(home), StartServe(home), bridged, bridged) }()
 
 	c, hello := handshake(t, client)
 	stopDaemonAt(t, hello.PID)
@@ -198,7 +198,7 @@ func TestKillingTheAttachLeavesTheDaemonServing(t *testing.T) {
 
 	// The daemon, in a session of its own, still serves: a new connection
 	// gets a HELLO from the same process.
-	_, again := dial(t, sock)
+	_, again := dialWith(t, sock, TokenPath(home))
 	if again.PID != r.h.PID {
 		t.Errorf("after the attach was killed the HELLO says pid %d, want the same daemon %d", again.PID, r.h.PID)
 	}

@@ -43,7 +43,8 @@ var testHookBeforeBind func()
 // TCP listener (NFR-2). When another daemon already holds the socket's lock,
 // Serve logs it and returns nil without listening: one daemon per OS user,
 // and a second `orch workspace serve` exits 0 (arch 002, C4). It logs
-// "serving on <socket>" once the socket accepts.
+// "serving on <socket>" once the socket accepts and the clients' token is
+// written (auth.go).
 func Serve(ctx context.Context, opts Options) error {
 	logf := opts.Logf
 	if logf == nil {
@@ -68,8 +69,7 @@ func Serve(ctx context.Context, opts Options) error {
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}
-	logf("serving on %s", opts.Socket)
-	return d.ServeListener(ctx, ln)
+	return d.serveListener(ctx, ln, func() { logf("serving on %s", opts.Socket) })
 }
 
 // Listener is the daemon's unix socket. While it is open it holds an
@@ -333,8 +333,22 @@ func checkPrivateDir(root *os.Root, dir string, created bool) error {
 // session that cannot be ended, and a close that fails, are in the error.
 //
 // Every connection is checked by its peer's uid before anything is written
-// to it: one from another OS user is closed (NFR-2).
+// to it: one from another OS user is closed (NFR-2). Before it accepts, the
+// daemon writes its token to TokenPath of its home (auth.go), and each
+// connection must present it before the HELLO: l holds the lock, so no
+// other daemon writes that file meanwhile, and any client the daemon asks
+// for the token reads this daemon's.
 func (d *Daemon) ServeListener(ctx context.Context, l *Listener) error {
+	return d.serveListener(ctx, l, func() {})
+}
+
+// serveListener is ServeListener that calls ready once the token is written,
+// right before the first accept.
+func (d *Daemon) serveListener(ctx context.Context, l *Listener, ready func()) error {
+	if err := writeToken(TokenPath(d.home), d.token); err != nil {
+		return errors.Join(fmt.Errorf("daemon: the clients' token: %w", err), d.Close(), l.Close())
+	}
+	ready()
 	err := d.serve(ctx, admitting{Listener: acceptOnly{l}, uid: os.Getuid(), peerUID: peerUID, logf: d.logf})
 	return errors.Join(err, d.Close(), l.Close())
 }
@@ -344,8 +358,8 @@ type acceptOnly struct{ *Listener }
 
 func (a acceptOnly) Close() error { return a.stopAccepting() }
 
-// serve accepts on ln until ctx ends, serving each connection with
-// ServeConn. An accept that fails is tried again after a backoff (a full
+// serve accepts on ln until ctx ends, serving each connection that
+// presents the token (authenticate) with ServeConn. An accept that fails is tried again after a backoff (a full
 // file table must not end every session); only a listener closed under it
 // ends the loop with an error. It closes ln and waits for every connection
 // before it returns.
@@ -406,6 +420,11 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 		go func() {
 			defer wg.Done()
 			defer d.idle.addClients(-1)
+			if err := d.authenticate(ctx, nc); err != nil {
+				d.logf("%v", err)
+				_ = nc.Close() // refused: the log says why
+				return
+			}
 			if err := d.ServeConn(ctx, nc); err != nil {
 				d.logf("%v", err)
 			}
@@ -415,7 +434,9 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 
 // ServeConn serves one client on nc until either side closes it or ctx ends.
 // The daemon sends its HELLO first, then reads the client's; only then do
-// RPC and DATA frames flow. It returns an error for a handshake that failed
+// RPC and DATA frames flow. nc is trusted: a socket connection reaches it
+// only after it presented the token (serve, authenticate); an in-process
+// pipe (tests, sshx.PipeDialer) has no other end to check. It returns an error for a handshake that failed
 // and for a connection that ended because the client broke the protocol.
 func (d *Daemon) ServeConn(ctx context.Context, nc net.Conn) error {
 	ch, err := d.hello(ctx, nc)

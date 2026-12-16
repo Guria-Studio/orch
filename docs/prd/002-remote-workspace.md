@@ -483,10 +483,13 @@ to keep the session alive by hand (tmux) for anything long-running.
 - **NFR-2 — No new open ports on the server.** Connecting, installing and
   using the remote workspace creates no listener reachable from another
   machine; anything the server side opens locally is reachable only by the
-  same Unix user. *Acceptance:* the server's listening sockets before
+  same Unix user, and of that user's processes only to the ones that can read
+  a token kept in `~/.orch/run/` (a task agent confined by `dispatch.sandbox`
+  cannot). *Acceptance:* the server's listening sockets before
   connecting and while connected with terminals, a chat and a run open differ
   by nothing reachable from another host; any local endpoint orch creates is
-  refused to another Unix user on the server.
+  refused to another Unix user on the server, and to a process of the same
+  user that does not present the token.
 - **NFR-3 — No credentials stored, forwarded or logged.** orch never writes
   under `~/.ssh` (on the Mac or the server), never stores a key, passphrase,
   password or second-factor code, never sends one to the page or to a log,

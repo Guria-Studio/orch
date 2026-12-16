@@ -2,7 +2,8 @@
 // task needs (dispatch.sandbox, #481): read-write its worktree, the project's
 // database directory, the git directory its commits land in, /tmp and its own
 // CLI's config; read-only the system and the toolchains on PATH; nothing else
-// in $HOME — not ~/.ssh, not another project, not another task's worktree.
+// in $HOME — not ~/.ssh, not another project, not another task's worktree,
+// never ~/.orch/run (the workspace daemon's token).
 //
 // The mechanism is Landlock, Linux only. A Landlock ruleset binds the process
 // that applies it and every child it forks, and cannot be lifted, so it is
@@ -135,6 +136,14 @@ func For(o Options) Policy {
 	return Policy{RW: clean(rw, home), RO: clean(ro, home)}
 }
 
+// privateHome are $HOME paths no policy may open, whatever asked for them
+// (a PATH entry, sandbox_allow): ~/.orch/run holds the token that lets a
+// process drive the remote workspace daemon, which runs unconfined
+// (internal/workspace/daemon, TokenPath). A rule on it, on anything inside
+// it or on a directory above it (~/.orch) is dropped; Landlock has no deny
+// rule, so it must never be covered at all.
+var privateHome = []string{".orch/run"}
+
 // clean drops empty, relative and too-wide paths and duplicates, keeping the
 // first occurrence's order so the argv is stable.
 func clean(paths []string, home string) []string {
@@ -145,13 +154,28 @@ func clean(paths []string, home string) []string {
 			continue
 		}
 		p = filepath.Clean(p)
-		if p == "/" || (home != "" && home != "/" && isWithin(home, p)) || seen[p] {
+		if p == "/" || (home != "" && home != "/" && isWithin(home, p)) || seen[p] || private(p, home) {
 			continue
 		}
 		seen[p] = true
 		out = append(out, p)
 	}
 	return out
+}
+
+// private reports whether a rule on p would reach one of privateHome: p is
+// one of them, inside one, or above one.
+func private(p, home string) bool {
+	if home == "" || home == "/" {
+		return false
+	}
+	for _, rel := range privateHome {
+		dir := filepath.Join(home, rel)
+		if isWithin(p, dir) || isWithin(dir, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // isWithin reports whether path is dir or below it.

@@ -183,13 +183,32 @@ func handshake(t *testing.T, nc net.Conn) (*wire.Conn, wire.ServerHello) {
 	return c, sh
 }
 
+// dial connects to sock, presenting the token of the daemon of $HOME (the
+// fixtures' daemons write it there), and exchanges HELLO.
 func dial(t *testing.T, sock string) (*wire.Conn, wire.ServerHello) {
 	t.Helper()
-	nc, err := net.Dial("unix", sock)
+	return dialWith(t, sock, homeToken(t))
+}
+
+// dialWith is dial presenting the token in tokenFile.
+func dialWith(t *testing.T, sock, tokenFile string) (*wire.Conn, wire.ServerHello) {
+	t.Helper()
+	nc, err := Dial(ctxT(t), sock, tokenFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return handshake(t, nc)
+}
+
+// homeToken is TokenPath of $HOME, where a daemon New made without a Home
+// writes its token.
+func homeToken(t *testing.T) string {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return TokenPath(home)
 }
 
 // exits collects the term.exit notifications c receives.
@@ -370,7 +389,7 @@ func TestAttachBridgesAPipeAndExitsWhenItCloses(t *testing.T) {
 	f := startDaemon(t)
 	client, bridged := net.Pipe()
 	attached := make(chan error, 1)
-	go func() { attached <- Attach(context.Background(), f.sock, bridged, bridged) }()
+	go func() { attached <- Attach(context.Background(), f.sock, TokenPath(f.home), bridged, bridged) }()
 
 	c, hello := handshake(t, client)
 	if hello.Home != f.home {
@@ -959,7 +978,15 @@ func TestServeKeepsAcceptingAfterAFailedAccept(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() { served <- d.serve(ctx, ln) }()
-	c, _ := handshake(t, a)
+	tokenFile := TokenPath(d.home)
+	if err := writeToken(tokenFile, d.token); err != nil {
+		t.Fatal(err)
+	}
+	authed, err := present(ctxT(t), a, "the pipe", tokenFile)
+	if err != nil {
+		t.Fatalf("token over the pipe: %v", err)
+	}
+	c, _ := handshake(t, authed)
 	if err := c.Call(ctxT(t), wire.MethodHostInfo, nil, nil); err != nil {
 		t.Fatalf("host.info after a failed accept: %v", err)
 	}
@@ -1039,7 +1066,7 @@ func TestAttachWithNoDaemonNamesTheSocket(t *testing.T) {
 	sock := filepath.Join(shortDir(t), "ws.sock")
 	a, b := net.Pipe()
 	defer func() { _ = a.Close(); _ = b.Close() }()
-	err := Attach(context.Background(), sock, b, b)
+	err := Attach(context.Background(), sock, filepath.Join(filepath.Dir(sock), "ws.token"), b, b)
 	if err == nil || !strings.Contains(err.Error(), sock) {
 		t.Errorf("Attach with no daemon = %v, want an error naming %s", err, sock)
 	}
@@ -1076,8 +1103,12 @@ func TestAttachDrainsTheReplyAfterInputEnds(t *testing.T) {
 	sock := server(t, func(c net.Conn) {
 		_, _ = c.Write(append([]byte("reply to "), readAll(c)...))
 	})
+	sc, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var out strings.Builder
-	if err := Attach(ctxT(t), sock, strings.NewReader("request"), &out); err != nil {
+	if err := bridge(ctxT(t), sc, strings.NewReader("request"), &out, time.After); err != nil {
 		t.Fatalf("Attach = %v", err)
 	}
 	if got := out.String(); got != "reply to request" {
@@ -1090,7 +1121,11 @@ func TestAttachReturnsWhenTheDaemonCloses(t *testing.T) {
 	in, w := io.Pipe()                   // input that never ends
 	t.Cleanup(func() { _ = w.Close() })
 	attached := make(chan error, 1)
-	go func() { attached <- Attach(context.Background(), sock, in, io.Discard) }()
+	sc, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { attached <- bridge(context.Background(), sc, in, io.Discard, time.After) }()
 	if err := wait(t, attached, "Attach to return after the daemon hung up"); err != nil {
 		t.Errorf("Attach = %v", err)
 	}

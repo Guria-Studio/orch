@@ -158,7 +158,7 @@ func (f idleFixture) stopped(t *testing.T) {
 // connect dials the daemon and returns the client and its raw connection.
 func (f idleFixture) connect(t *testing.T) (*wire.Conn, net.Conn) {
 	t.Helper()
-	nc, err := net.Dial("unix", f.sock)
+	nc, err := Dial(ctxT(t), f.sock, homeToken(t))
 	if err != nil {
 		t.Fatal(err)
 	}

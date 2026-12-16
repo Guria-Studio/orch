@@ -30,6 +30,11 @@ const (
 // state: what it carries is the daemon's to keep (arch 002, C4). With no
 // daemon on socket it fails naming the socket; AttachOrStart starts one.
 //
+// Before it copies anything it presents the token in tokenFile (TokenPath of
+// the home, auth.go) and waits for the daemon's HELLO, which is the first
+// thing out gets: a daemon that refuses the token ends Attach with an error
+// that says so, and out gets nothing.
+//
 // When in ends, Attach half-closes the socket and passes on what the daemon
 // still sends, for at most drainTimeout. When the socket side ends first, a
 // read of in that is still blocked (stdin) is left behind: it never touches
@@ -38,11 +43,10 @@ const (
 // out is used by one goroutine only, and never after Attach returns: every
 // way out waits for that copy to finish, so a Write to out in progress when
 // the end comes completes before Attach returns.
-func Attach(ctx context.Context, socket string, in io.Reader, out io.Writer) error {
-	var dialer net.Dialer
-	sc, err := dialer.DialContext(ctx, "unix", socket)
+func Attach(ctx context.Context, socket, tokenFile string, in io.Reader, out io.Writer) error {
+	sc, err := Dial(ctx, socket, tokenFile)
 	if err != nil {
-		return fmt.Errorf("no orch workspace daemon on %s: %w", socket, err)
+		return err
 	}
 	return bridge(ctx, sc, in, out, time.After)
 }
@@ -51,8 +55,8 @@ func Attach(ctx context.Context, socket string, in io.Reader, out io.Writer) err
 // socket (no socket there, or a dead daemon's): it runs start once
 // (StartServe in orch) and connects again every 50 ms for up to 5 s. A
 // daemon that has not answered by then is remote.timeout. Once connected it
-// bridges as Attach does, and holds no state either.
-func AttachOrStart(ctx context.Context, socket string, start func() error, in io.Reader, out io.Writer) error {
+// presents the token and bridges as Attach does, and holds no state either.
+func AttachOrStart(ctx context.Context, socket, tokenFile string, start func() error, in io.Reader, out io.Writer) error {
 	wctx, cancel := context.WithTimeout(ctx, startWait)
 	sc, err := connectStarting(wctx, socket, start, func() <-chan time.Time { return time.After(retryEvery) })
 	cancel()
@@ -60,6 +64,9 @@ func AttachOrStart(ctx context.Context, socket string, start func() error, in io
 		if ctx.Err() != nil { // a signal, not the wait: say so as Attach does
 			return fmt.Errorf("no orch workspace daemon on %s: %w", socket, ctx.Err())
 		}
+		return err
+	}
+	if sc, err = present(ctx, sc, socket, tokenFile); err != nil {
 		return err
 	}
 	return bridge(ctx, sc, in, out, time.After)

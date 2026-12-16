@@ -711,6 +711,13 @@ exceed 100 bytes uses the `/tmp/orch-<uid>/` fallback; a planted symlink or
 a directory with mode 0755 there is refused; a connection whose (faked)
 peer uid differs is closed before any `HELLO`; the socket is 0600.
 
+Later addition (C4 *Clients*): besides the peer uid, every socket
+connection presents the daemon's token (`~/.orch/run/ws.token`, 0600,
+fresh per daemon start) in an `AUTH` exchange before the `HELLO`; attach
+reads and presents it. Tests in `internal/workspace/daemon/auth_test.go`: a
+client without the token gets no `HELLO` and no method; the sandbox policy
+never covers the token.
+
 - **Model**: claude/opus
 - **Estimate**: 4h
 - **Reason**: The daemon's lock and local access control; premium tier.

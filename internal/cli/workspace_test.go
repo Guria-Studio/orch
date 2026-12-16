@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,10 +30,12 @@ func shortSocket(t *testing.T) string {
 }
 
 // startDaemon serves a daemon on socket until the test ends, and checks it
-// then drained without an error.
-func startDaemon(t *testing.T, socket string) {
+// then drained without an error. It returns the file its clients' token is
+// in.
+func startDaemon(t *testing.T, socket string) string {
 	t.Helper()
-	d, err := daemon.New(daemon.Options{Socket: socket, Home: t.TempDir(), Version: "test",
+	home := t.TempDir()
+	d, err := daemon.New(daemon.Options{Socket: socket, Home: home, Version: "test",
 		Logf: func(string, ...any) {}})
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +53,7 @@ func startDaemon(t *testing.T, socket string) {
 			t.Errorf("the daemon's drain: %v", err)
 		}
 	})
+	return daemon.TokenPath(home)
 }
 
 // firstWrite is an io.Writer that closes got on its first Write.
@@ -67,7 +69,7 @@ func (w *firstWrite) Write(p []byte) (int, error) {
 
 func TestWorkspaceAttachEndsOnASignalAndTheDaemonGoesOn(t *testing.T) {
 	socket := shortSocket(t)
-	startDaemon(t, socket)
+	tokenFile := startDaemon(t, socket)
 
 	// stdin stays open, as the ssh session's does: only the signal (ctx)
 	// ends the bridge.
@@ -77,7 +79,7 @@ func TestWorkspaceAttachEndsOnASignalAndTheDaemonGoesOn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ended := make(chan error, 1)
-	go func() { ended <- attachWorkspace(ctx, socket, in, out) }()
+	go func() { ended <- attachWorkspace(ctx, socket, tokenFile, in, out) }()
 
 	<-out.got // the daemon's HELLO came through: the bridge is up
 	cancel()
@@ -87,7 +89,7 @@ func TestWorkspaceAttachEndsOnASignalAndTheDaemonGoesOn(t *testing.T) {
 	}
 
 	// The daemon is still there for the next attach.
-	nc, err := net.Dial("unix", socket)
+	nc, err := daemon.Dial(context.Background(), socket, tokenFile)
 	if err != nil {
 		t.Fatalf("the daemon is gone after attach was stopped: %v", err)
 	}
@@ -140,9 +142,9 @@ func serveWith(t *testing.T, opts daemon.Options) {
 // hostInfoAs dials socket, exchanges HELLO as a client of build and calls
 // host.info, which a daemon of another build refuses. It returns the
 // daemon's HELLO and the call's error.
-func hostInfoAs(t *testing.T, socket, build string) (wire.ServerHello, error) {
+func hostInfoAs(t *testing.T, socket, tokenFile, build string) (wire.ServerHello, error) {
 	t.Helper()
-	nc, err := net.Dial("unix", socket)
+	nc, err := daemon.Dial(context.Background(), socket, tokenFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +175,7 @@ func TestWorkspaceServeFromAnInstallKnowsItsBuild(t *testing.T) {
 	}
 	serveWith(t, opts)
 
-	sh, err := hostInfoAs(t, socket, key)
+	sh, err := hostInfoAs(t, socket, daemon.TokenPath(home), key)
 	if sh.Build != key {
 		t.Errorf("the daemon's HELLO says build %q, want %q", sh.Build, key)
 	}
@@ -182,7 +184,7 @@ func TestWorkspaceServeFromAnInstallKnowsItsBuild(t *testing.T) {
 	}
 
 	// A client of another build still gets the frozen set only.
-	_, err = hostInfoAs(t, socket, "v9.9.9-0123456789ab")
+	_, err = hostInfoAs(t, socket, daemon.TokenPath(home), "v9.9.9-0123456789ab")
 	if code, _ := workspace.CodeOf(err); code != "remote.version_mismatch" {
 		t.Errorf("host.info from a client of another build: %v, want remote.version_mismatch", err)
 	}
@@ -207,7 +209,7 @@ func TestWorkspaceServeOutsideAnInstallHasNoBuild(t *testing.T) {
 
 func TestWorkspaceAttachWithNoDaemonNamesTheSocket(t *testing.T) {
 	socket := shortSocket(t)
-	err := attachWorkspace(context.Background(), socket, strings.NewReader(""), io.Discard)
+	err := attachWorkspace(context.Background(), socket, daemon.TokenPath(t.TempDir()), strings.NewReader(""), io.Discard)
 	if err == nil {
 		t.Fatal("attach with no daemon succeeded")
 	}

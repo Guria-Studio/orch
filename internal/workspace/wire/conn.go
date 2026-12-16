@@ -525,8 +525,8 @@ func (c *Conn) readFrames() error {
 			}
 		case TypeGoaway:
 			return goawayCause(f.Payload)
-		case TypeHello:
-			return errProtocol() // a HELLO comes once, before NewConn
+		case TypeHello, TypeAuth:
+			return errProtocol() // both come once, before NewConn
 		default: // PONG: noteFrame above was all it is for
 		}
 	}
