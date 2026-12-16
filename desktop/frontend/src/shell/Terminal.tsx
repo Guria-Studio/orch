@@ -70,15 +70,27 @@ export function TerminalView({ root, agent, remoteId, active, fontSize, servers 
       if (!id) early.push(e);
       else if (e.id === id) show(e);
     });
+    // Ends a shell this view opened; one on a server that went away is gone
+    // with it, so a failed Close has nothing to say.
+    const close = (opened: string) => void Terminals.Close(opened).catch(() => {});
     const opening = remoteId
       ? attach(remoteId, 0).then(() => remoteId)
       : (agent ? Terminals.OpenAgent(root, agent, t.cols, t.rows) : Terminals.Open(root, t.cols, t.rows)).then((opened) =>
-          // A folder on a server: its output comes once attached.
-          isRemoteId(opened) && !gone ? attach(opened, 0).then(() => opened) : opened,
+          // A folder on a server: its output comes once attached. A shell
+          // opened there that cannot be attached to is ended, not left running.
+          isRemoteId(opened) && !gone
+            ? attach(opened, 0).then(
+                () => opened,
+                (err) => {
+                  close(opened);
+                  throw err;
+                },
+              )
+            : opened,
         );
     opening.then(
       (opened) => {
-        if (gone) return void (remoteId ? detach(opened) : Terminals.Close(opened));
+        if (gone) return remoteId ? void detach(opened).catch(() => {}) : close(opened);
         id = opened;
         early.filter((e) => e.id === id).forEach(show);
         early = [];
@@ -103,7 +115,10 @@ export function TerminalView({ root, agent, remoteId, active, fontSize, servers 
       ro.disconnect();
       input.dispose();
       resize.dispose();
-      if (id) void (remoteId ? detach(id) : Terminals.Close(id));
+      if (id) {
+        if (remoteId) void detach(id).catch(() => {});
+        else close(id);
+      }
       t.dispose();
     };
   }, [root, agent, remoteId]);
