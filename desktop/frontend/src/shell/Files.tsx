@@ -36,6 +36,13 @@ const failed = (err: unknown, root: string) => {
   if (isGone(err)) reportGone(root);
   toastError(err);
 };
+// A file a tab could not read (a server that dropped, a file gone): said in a
+// toast too, so opening one never looks like nothing happened; the text is
+// what the tab shows.
+const unreadable = (err: unknown, root: string) => {
+  failed(err, root);
+  return codedErrorText(err);
+};
 
 // What the right-click menu is doing to the tree: a name being typed (a new
 // file or folder in `dir`, or a row's new name) and the row the menu is on.
@@ -550,7 +557,7 @@ function PDFView({ root, path }: { root: string; path: string }) {
         blobURL = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
         setURL(blobURL);
       })
-      .catch((err) => !cancelled && setError(errorText(err, root)));
+      .catch((err) => !cancelled && setError(unreadable(err, root)));
     return () => {
       cancelled = true;
       if (blobURL) URL.revokeObjectURL(blobURL);
@@ -573,7 +580,7 @@ function ImageView({ root, path }: { root: string; path: string }) {
     setSrc("");
     setError("");
     setSize(null);
-    Files.Image(root, path).then(setSrc, (err) => setError(errorText(err, root)));
+    Files.Image(root, path).then(setSrc, (err) => setError(unreadable(err, root)));
   }, [root, path]);
   if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
   if (!src) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
@@ -699,7 +706,7 @@ function TextView({ root, path, onOpenFile, servers }: { root: string; path: str
     setFile(null);
     setError("");
     setSource(peekReveal(key) !== undefined);
-    Files.Read(root, path).then(setFile, (err) => setError(errorText(err, root)));
+    Files.Read(root, path).then(setFile, (err) => setError(unreadable(err, root)));
   }, [root, path]);
   // A reveal for a markdown file open on its reader: switch to the source, which takes it.
   useEffect(() => {
