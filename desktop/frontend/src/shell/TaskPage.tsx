@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, FileText, GitMerge, GitPullRequest, LoaderCircle, Network, Search } from "lucide-react";
-import type { ProjectRef, ProjectTasks, Task } from "../api";
+import { projectBase, type ProjectRef, type ProjectTasks, type Task } from "../api";
 import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { StatusDot } from "./bits";
 import { statusLabel } from "../board";
@@ -110,7 +110,7 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
             </>
           )}
           {source?.state === "some" && (
-            <button type="button" onClick={() => onOpenTaskDiff(project.project_id, task.id)} className="h-7 rounded-md border border-line-strong bg-card px-2.5 text-xs hover:bg-hover">
+            <button type="button" onClick={() => onOpenTaskDiff(projectBase(project), task.id)} className="h-7 rounded-md border border-line-strong bg-card px-2.5 text-xs hover:bg-hover">
               {t("taskdiff.action")}
             </button>
           )}

@@ -6,9 +6,9 @@ export type Tab =
   | { kind: "file"; root: string; path: string }
   | { kind: "diff"; root: string; path: string; staged: boolean } // a changed file's diff (Source Control); staged: the index against HEAD, else the working tree against the index
   | { kind: "chat"; id: string }
-  | { kind: "task"; project: string; task: string }
+  | { kind: "task"; project: string; task: string } // project: projectBase of it ("/p/<id>" or "/r/<server>/p/<id>"), so a local and a server's project with one id stay apart
   | { kind: "tasks"; root: string }
-  | { kind: "taskdiff"; project: string; task: string } // a task's changes against its base, side by side
+  | { kind: "taskdiff"; project: string; task: string } // project as in "task"; a task's changes against its base, side by side
   | { kind: "agents" }
   | { kind: "skills" }
   | { kind: "vault"; focus?: string[]; note?: string; query?: string } // the NSD vault's document graph (not the task graph); one per window, re-opening it updates these

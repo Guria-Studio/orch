@@ -22,7 +22,7 @@ type Props = {
   chatOrder: string[];
   onInit: (root: string) => void;
   onOpenFolder: (root: string) => void;
-  onOpenTask: (project: string, task: string) => void;
+  onOpenTask: (project: string, task: string) => void; // project: its projectBase
   onOpenChat: (id: string) => void;
   // The saved servers, with a Connect for an offline one; their management
   // lives in Settings > Servers (onManageServers, onAddServer opens its add
@@ -156,8 +156,8 @@ export function Home(props: Props) {
           ) : (
             <ul>
               {attention.map((a) => (
-                <li key={`${a.projectId}/${a.taskId}`}>
-                  <button type="button" onClick={() => props.onOpenTask(a.projectId, a.taskId)} className={row} title={a.title}>
+                <li key={`${a.projectBase}/${a.taskId}`}>
+                  <button type="button" onClick={() => props.onOpenTask(a.projectBase, a.taskId)} className={row} title={a.title}>
                     <AttentionIcon kind={a.kind} />
                     <Where project={a.projectName} task={a.taskId} />
                     <AttentionText a={a} />
@@ -176,8 +176,8 @@ export function Home(props: Props) {
           ) : (
             <ul>
               {working.map((d) => (
-                <li key={`${d.projectId}/${d.taskId}`}>
-                  <button type="button" onClick={() => props.onOpenTask(d.projectId, d.taskId)} className={row}>
+                <li key={`${d.projectBase}/${d.taskId}`}>
+                  <button type="button" onClick={() => props.onOpenTask(d.projectBase, d.taskId)} className={row}>
                     <Play className="size-3.5 shrink-0 text-emerald-400" />
                     <Where project={d.projectName} task={d.taskId} />
                     <span className="min-w-0 flex-1 truncate">{d.title}</span>

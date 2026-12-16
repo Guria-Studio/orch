@@ -5,7 +5,7 @@ import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteF
 import { initialServers, serversAction, type ServerInfo } from "./servers";
 import { restoreTabs } from "./remoteTabs";
 import { remoteLabel } from "./terminalView";
-import { folderServers, forFolders, toWorkspaces, useProjects } from "./api";
+import { folderServers, forFolders, projectBase, toWorkspaces, useProjects } from "./api";
 import { hostOf } from "./hosts";
 import { useConversations, useQueueRunner } from "./chat";
 import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
@@ -119,7 +119,7 @@ export default function App() {
     setState((s) => closeTab(s, key));
   };
 
-  const projectOf = (id: string) => list.find((p) => p.project_id === id) ?? null;
+  const projectOf = (base: string) => list.find((p) => projectBase(p) === base) ?? null; // a task tab names its project by projectBase
   const taskTab = current?.kind === "task" ? current : null;
   const taskProject = taskTab ? projectOf(taskTab.project) : null;
   const task = taskProject?.tasks.find((t) => t.id === taskTab!.task) ?? null;
@@ -636,7 +636,7 @@ export default function App() {
     main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} servers={servers} />;
   } else if (current.kind === "task") {
     main = taskProject && task ? (
-      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: taskProject.project_id, task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} servers={servers} />
+      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: projectBase(taskProject), task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} servers={servers} />
     ) : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
   } else if (current.kind === "taskdiff") {
     const d = current;
@@ -649,7 +649,7 @@ export default function App() {
         workspace={w}
         servers={servers.servers}
         selected=""
-        onSelect={(id) => w?.project && open({ kind: "task", project: w.project.project_id, task: id })}
+        onSelect={(id) => w?.project && open({ kind: "task", project: projectBase(w.project), task: id })}
         onInit={setInitRoot}
       />
     );
@@ -749,7 +749,7 @@ export default function App() {
               onResize={right.onPointerDown}
               task={task}
               project={panelProject}
-              onOpenTask={(id) => panelProject && open({ kind: "task", project: panelProject.project_id, task: id })}
+              onOpenTask={(id) => panelProject && open({ kind: "task", project: projectBase(panelProject), task: id })}
               onChanged={() => void refresh()}
               root={activeRoot}
               rootName={nameOf(activeRoot)}

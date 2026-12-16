@@ -52,7 +52,7 @@ describe("TaskPage changes side by side", () => {
 
     fireEvent.click(await screen.findByText("Changes side by side"));
 
-    expect(open).toHaveBeenCalledWith("proj", "T1");
+    expect(open).toHaveBeenCalledWith("/p/proj", "T1"); // the project as a task tab names it: its projectBase
   });
 
   it("says there is nothing to compare when the lookup finds no source", async () => {

@@ -148,3 +148,57 @@ describe("App with a connected server", () => {
     expect(folder.selectedOptions[0].textContent).toBe("devbox: Far");
   });
 });
+
+// The same repo cloned on this Mac and on a server shares its project id
+// (orch defaults it to the folder's name): a task tab is keyed by the
+// project's root, so each opens its own task, both can be open at once, and
+// the remote one's steering goes to its server.
+describe("a local and a remote project sharing an id", () => {
+  const posts: string[] = [];
+  const task = (title: string) => ({ id: "T1", title, status: "in-progress", description: "", model: "", phase: 1, files: [], dependencies: [], last_updated: "" });
+  beforeEach(() => {
+    posts.length = 0;
+    h.answers["Files.Worktrees"] = () => ({ worktrees: [], truncated: false });
+    h.answers["Git.TaskSource"] = () => new Promise(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        fetched.push(url);
+        if (init?.method && init.method !== "GET") posts.push(`${init.method} ${url}`);
+        const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+        if (url === "/api/portfolio") return json({ projects: [{ ...farProject, in_progress: 1, root: "/Users/me/far" }], unavailable: [] });
+        if (url === "/p/far/api/tasks") return json({ tasks: [task("Local task")] });
+        if (url === `/r/${SID}/api/portfolio`) return json({ projects: [{ ...farProject, in_progress: 1, root: ROOT }], unavailable: [] });
+        if (url === `/r/${SID}/p/far/api/tasks`) return json({ tasks: [task("Remote task")] });
+        return new Response("{}", { status: 404 });
+      }),
+    );
+  });
+
+  // Tasks first: on a folder's tasks, picking a folder shows its tasks (on a
+  // task tab the folder in use stays the task's).
+  const openTask = async (folder: HTMLElement, title: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
+    fireEvent.click(folder);
+    fireEvent.click(await screen.findByText(title));
+  };
+
+  it("opens each one's task in its own tab, and steers the remote one through its server", async () => {
+    render(<App />);
+    const group = await screen.findByRole("group", { name: "devbox" });
+    const remote = await within(group).findByRole("button", { name: "Far" });
+    const sidebar = group.closest("aside")!;
+    await waitFor(() => expect(within(sidebar).getAllByRole("button", { name: "Far" })).toHaveLength(2));
+    const local = within(sidebar).getAllByRole("button", { name: "Far" }).find((b) => !group.contains(b))!;
+
+    await openTask(remote, "Remote task");
+    expect(await screen.findByText("T1 Remote task")).toBeTruthy(); // the tab's title
+    fireEvent.click(screen.getByRole("button", { name: "Stop and hold" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toBe(`POST /r/${SID}/p/far/api/task/T1/stop`);
+
+    await openTask(local, "Local task");
+    expect(await screen.findByText("T1 Local task")).toBeTruthy();
+    expect(screen.getByText("T1 Remote task")).toBeTruthy(); // both tabs are open
+  });
+});
