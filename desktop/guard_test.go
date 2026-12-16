@@ -76,6 +76,17 @@ func TestGuardRefusesOtherOrigins(t *testing.T) {
 		{"dotted API write", "POST", "/assets/../p/alpha/api/task/T1/note", with("Origin", "http://localhost:3000", "Content-Type", "application/json"), false},
 		{"API root without slash", "POST", "/api", with("Origin", "http://localhost:3000", "Content-Type", "application/json"), false},
 
+		// An escaped separator decodes and cleans to an unprivileged path, but
+		// ServeMux and the dashboard route on the escaped one: this reaches
+		// POST /p/proj/api/task/{id}/stop.
+		{"%2F traversal to a dashboard write", "POST", "/p/proj/api/task/T1%2F..%2F..%2F..%2F..%2F..%2F..%2Fx/stop", with("Origin", "http://localhost:3000", "Content-Type", "application/json"), false},
+		{"%2F traversal from the window", "POST", "/p/proj/api/task/T1%2F..%2F..%2F..%2F..%2F..%2F..%2Fx/stop", with("Origin", "wails://localhost", "Content-Type", "application/json"), false},
+		{"%2f lower case", "POST", "/p/proj/api/task/T1%2f..%2f..%2f..%2f..%2f..%2f..%2fx/stop", with("Origin", "http://localhost:3000", "Content-Type", "application/json"), false},
+		{"%2F traversal of the event payload prefix", "GET", "/wails/eventpayload/abc%2F..%2F..%2F..%2Fx", with("Origin", "http://localhost:3000"), false},
+		{"%5C under the API", "POST", "/p/proj/api/task/T1%5C..%5Cx/stop", with("Content-Type", "application/json", "Origin", "wails://localhost"), false},
+		{"encoded dots under the API", "POST", "/p/proj/api/task/%2E%2E/x", with("Content-Type", "application/json", "Origin", "wails://localhost"), false},
+		{"escaped API path from a page", "GET", "/%70/proj/api/tasks", with("Origin", "http://localhost:3000"), false},
+
 		// Static files are the page's own and public: anything may load them.
 		{"runtime.js", "GET", "/wails/runtime.js", with("Origin", "http://localhost:3000"), true},
 		{"the page", "GET", "/", nil, true},
@@ -100,8 +111,8 @@ func TestGuardRefusesOtherOrigins(t *testing.T) {
 			if reached != c.pass {
 				t.Fatalf("%s %s %v: reached the app = %v, want %v (status %d)", c.method, c.path, c.header, reached, c.pass, rec.Code)
 			}
-			if !c.pass && rec.Code != http.StatusForbidden && rec.Code != http.StatusMethodNotAllowed {
-				t.Errorf("refused with %d, want 403 or 405", rec.Code)
+			if !c.pass && rec.Code != http.StatusForbidden && rec.Code != http.StatusMethodNotAllowed && rec.Code != http.StatusBadRequest {
+				t.Errorf("refused with %d, want 400, 403 or 405", rec.Code)
 			}
 		})
 	}
@@ -283,5 +294,30 @@ func TestAppAssetsAreGuarded(t *testing.T) {
 	opts.Middleware(runtime).ServeHTTP(rec, httptest.NewRequest("GET", "/wails/runtime?object=0&method=0", nil))
 	if reached {
 		t.Errorf("a bodiless GET reached the runtime (status %d)", rec.Code)
+	}
+}
+
+// The same traversal through the real routing: the guard in front of a
+// ServeMux that strips /p/proj into a dashboard mux, as main wires it.
+func TestGuardEscapedTraversalThroughTheMuxes(t *testing.T) {
+	reached := ""
+	dash := http.NewServeMux()
+	dash.HandleFunc("POST /api/task/{id}/stop", func(w http.ResponseWriter, r *http.Request) { reached = r.PathValue("id") })
+	portfolio := http.NewServeMux()
+	portfolio.Handle("/p/proj/", http.StripPrefix("/p/proj", dash))
+	h := guardApp(assets(http.NotFoundHandler(), portfolio, nil), false)
+	for _, target := range []string{
+		"/p/proj/api/task/T1%2F..%2F..%2F..%2F..%2F..%2F..%2Fx/stop",
+		"/p/proj/api/task/T1%2f..%2f..%2f..%2f..%2f..%2f..%2fx/stop",
+	} {
+		reached = ""
+		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader("{}"))
+		r.Header.Set("Origin", "http://localhost:3000")
+		r.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if reached != "" {
+			t.Errorf("%s reached the dashboard's stop of %q (status %d)", target, reached, rec.Code)
+		}
 	}
 }
