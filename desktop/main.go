@@ -78,7 +78,9 @@ func main() {
 			application.NewService(servers),
 			application.NewService(notifier),
 		},
-		Assets: application.AssetOptions{Handler: withLocalFiles(assets(application.AssetFileServerFS(page), projects, bridge), browser.fileHandler())},
+		// guard.go: only the window's own page reaches the bindings and the
+		// API, and the page carries its Content-Security-Policy.
+		Assets: appAssets(withLocalFiles(assets(application.AssetFileServerFS(page), projects, bridge), browser.fileHandler())),
 		Mac: application.MacOptions{
 			// Closing the window keeps orch in the tray: runs go on.
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
