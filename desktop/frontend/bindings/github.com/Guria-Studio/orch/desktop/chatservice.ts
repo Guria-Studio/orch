@@ -182,7 +182,9 @@ export function State(id: string): $CancellablePromise<chat$0.State> {
  * acp.agents, given back as the window showed it (command, from
  * agent.untrusted_command). Refused when the folder was not added, when its
  * config does not set agent, or when the command there is no longer the one
- * shown: the person never allows a command they did not see.
+ * shown: the person never allows a command they did not see. For a folder on
+ * a server, the command is the one its server last refused to start
+ * (untrustedOnServer); the server checks it again at the next start.
  */
 export function TrustAgentCommand(projectDir: string, agent: string, command: string): $CancellablePromise<void> {
     return $Call.ByID(3423256885, projectDir, agent, command);

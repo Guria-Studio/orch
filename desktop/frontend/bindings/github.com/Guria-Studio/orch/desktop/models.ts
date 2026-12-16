@@ -382,12 +382,6 @@ export interface Prefs {
     "browserHidden"?: string[] | null;
 
     /**
-     * VaultURL is the base address of the NSD vault (vault.go); the token is
-     * never here. The Vault service owns it; SetPrefs keeps what is saved.
-     */
-    "vaultURL"?: string;
-
-    /**
      * SpendBudgets are the weekly spend budgets of the pay-per-token CLIs, by
      * CLI id (usage_spend.go); a CLI not named has none. SetSpendBudget owns
      * them; SetPrefs keeps what is saved.
@@ -841,119 +835,6 @@ export interface UsageWindow {
      * ResetsAt is Unix seconds; 0 when the CLI did not say.
      */
     "resets_at": number;
-}
-
-/**
- * VaultFacet is a value of a note field and how many notes have it.
- */
-export interface VaultFacet {
-    "name": string;
-    "count": number;
-}
-
-/**
- * VaultFacets are the filters the graph tab offers.
- */
-export interface VaultFacets {
-    "projetos": VaultFacet[] | null;
-    "tipos": VaultFacet[] | null;
-    "estados": VaultFacet[] | null;
-}
-
-/**
- * VaultGraph is the link graph. Stale is true when the site could not be
- * reached and this is the last good copy.
- */
-export interface VaultGraph {
-    "nodes": VaultNode[] | null;
-    "links": VaultLink[] | null;
-    "indexedAt": string;
-    "stale": boolean;
-    "fetchedAt": string;
-}
-
-/**
- * VaultHit is one search result.
- */
-export interface VaultHit {
-    "id": string;
-    "title": string;
-    "score": number;
-    "snippet": string;
-}
-
-/**
- * VaultLink is an edge. Estrutural ones are drawing only (a project's hub to
- * the Núcleo), not links of a note.
- */
-export interface VaultLink {
-    "source": string;
-    "target": string;
-    "estrutural": boolean;
-}
-
-/**
- * VaultNode is a note as a node of the graph.
- */
-export interface VaultNode {
-    "id": string;
-    "title": string;
-
-    /**
-     * "" for a loose note
-     */
-    "projeto": string;
-
-    /**
-     * "" when the note has none
-     */
-    "tipo": string;
-    "estado": string;
-
-    /**
-     * Degree is links + backlinks; it sizes the node.
-     */
-    "degree": number;
-}
-
-/**
- * VaultNote is one note with its markdown, cut at 24,000 characters.
- */
-export interface VaultNote {
-    "id": string;
-    "title": string;
-    "projeto": string;
-    "tipo": string;
-    "estado": string;
-    "atualizado": string;
-    "content": string;
-    "links": string[] | null;
-    "backlinks": string[] | null;
-    "truncated": boolean;
-}
-
-/**
- * VaultStatus is what the Settings page and the graph tab say about the
- * connection. It never carries the token.
- */
-export interface VaultStatus {
-    "configured": boolean;
-    "url": string;
-
-    /**
-     * Reachable is null until something has asked the site.
-     */
-    "reachable": boolean | null;
-    "error": string;
-
-    /**
-     * ErrorCode and ErrorParams say Error for the page to translate (coded.go);
-     * empty when Error has no code.
-     */
-    "errorCode"?: string;
-    "errorParams"?: { [_ in string]?: string } | null;
-    "notes": number;
-    "indexedAt": string;
 }
 
 /**

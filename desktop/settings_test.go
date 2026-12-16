@@ -140,7 +140,9 @@ func TestLanguagePref(t *testing.T) {
 // desktop.json's remote fields (clientId, servers, remoteFolders,
 // remoteTabs) are absent from an older file: it loads with them empty, and
 // a save through the new accessors keeps its projects and preferences as
-// they were. The new fields round-trip, and the client id is made once.
+// they were. The new fields round-trip, and the client id is made once. A
+// key the app no longer reads (vaultURL, from the removed notes reader) does
+// not stop the file from loading.
 func TestSettingsRemoteFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desktop.json")
 	old := `{"projects":["~/a","~/code/*"],"fontSize":13,"vaultURL":"https://vault.example"}`
@@ -186,7 +188,7 @@ func TestSettingsRemoteFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(read.Projects, []string{"~/a", "~/code/*"}) || read.FontSize != 13 || read.VaultURL != "https://vault.example" || read.Language != "es" {
+	if !reflect.DeepEqual(read.Projects, []string{"~/a", "~/code/*"}) || read.FontSize != 13 || read.Language != "es" {
 		t.Errorf("read back %+v; want the old projects and preferences kept", read)
 	}
 	if read.ClientID != id || len(read.Servers) != 1 || read.Servers[0] != saved {

@@ -11,7 +11,6 @@ export type Tab =
   | { kind: "taskdiff"; project: string; task: string } // project as in "task"; a task's changes against its base, side by side
   | { kind: "agents" }
   | { kind: "skills" }
-  | { kind: "vault"; focus?: string[]; note?: string; query?: string } // the NSD vault's document graph (not the task graph); one per window, re-opening it updates these
   | { kind: "new"; root: string; agent?: string; effort?: string; prompt?: string } // agent: "<id>[/<model>]"; prompt: a first message to send as the draft opens (the agent picker's)
   | { kind: "browser"; id: string; url: string; history?: BrowserHistory; root?: string } // history: missing means derive it from url; root: the folder whose servers its start page lists
   | { kind: "terminal"; id: string; root: string; agent?: string; remote?: string; title?: string } // agent: run that agent's CLI instead of a shell; remote: a terminal on a server ("<server>:<id>", already opened), title its tab's name

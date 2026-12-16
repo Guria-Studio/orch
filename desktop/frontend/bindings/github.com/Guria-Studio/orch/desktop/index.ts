@@ -11,7 +11,6 @@ import * as Servers from "./servers.js";
 import * as Skills from "./skills.js";
 import * as Terminals from "./terminals.js";
 import * as Tunnels from "./tunnels.js";
-import * as Vault from "./vault.js";
 export {
     Browser,
     ChatService,
@@ -22,8 +21,7 @@ export {
     Servers,
     Skills,
     Terminals,
-    Tunnels,
-    Vault
+    Tunnels
 };
 
 export type {
@@ -77,14 +75,6 @@ export type {
     TerminalEvent,
     UpgradeAsk,
     UsageWindow,
-    VaultFacet,
-    VaultFacets,
-    VaultGraph,
-    VaultHit,
-    VaultLink,
-    VaultNode,
-    VaultNote,
-    VaultStatus,
     WorktreeList,
     WriteResult
 } from "./models.js";

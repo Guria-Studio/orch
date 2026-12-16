@@ -7,7 +7,7 @@ import { tabKey } from "../tabs";
 // The instant-open preview is what a person sees while Monaco's chunk loads:
 // a pending reveal must already have it on the line.
 const read = vi.hoisted(() => vi.fn());
-vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Files: { Read: read }, Vault: { Status: () => Promise.resolve(null) } }));
+vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Files: { Read: read } }));
 vi.mock("@wailsio/runtime", () => ({ Clipboard: {}, Events: { On: () => () => {} } }));
 // Monaco's chunk never arrives, so the preview stays on screen.
 vi.mock("./FileEditor", () => new Promise(() => {}));

@@ -50,12 +50,12 @@ asset handler in-process (`desktop/main.go:65`, `desktop/main.go:141-158`).
 `ChatService` (`chat.go`, `chat_store.go`, `agents.go`, `prompt.go`), `Projects`
 (`projects.go`, `settings.go`, `init.go`, `usage*.go`), `Files` (`files.go`,
 `files_ops.go`, `gitinfo.go`, `prompt.go:177`), `Terminals` (`terminal.go`),
-`Browser` (`browser.go`), `Tunnels` (`tunnels.go`), `Vault` (`vault.go`,
-`vault_token.go`), `Skills` (`skills.go`), `Git` (`git.go`, `taskdiff*.go`),
+`Browser` (`browser.go`), `Tunnels` (`tunnels.go`), `Skills` (`skills.go`),
+`Git` (`git.go`, `taskdiff*.go`),
 `Search` (`search.go`, `paths.go`, `grep.go`, `grepwalk.go`, `snippet.go`;
 new, `main.go:43`, `main.go:62`), and Wails'
 `notifications.NotificationService`. `Files.Worktrees` lives in
-`worktrees.go:57`. 97 bound methods in all (the committed bindings under
+`worktrees.go:57`. 86 bound methods in all (the committed bindings under
 `frontend/bindings/github.com/Guria-Studio/orch/desktop/*.ts`; table in 3.7).
 `Files` and `Git` are separate instances per registration: `main.go:55` and
 `main.go:61` register fresh ones, and `Search` holds its own pair
@@ -330,7 +330,7 @@ call on absolute paths.
 - **Tabs** — a discriminated union `Tab` with `file{root,path}`,
   `diff{root,path,staged}`, `chat`, `task`, `tasks`,
   `taskdiff{project,task}` (new), `agents`, `skills`,
-  `vault`, `new`, `browser`, `terminal`, `init`, `setup`
+  `new`, `browser`, `terminal`, `init`, `setup`
   (`src/tabs.ts:5-19`); identity is `tabKey` (`src/tabs.ts:21-44`,
   `file:<root>:<path>`, `diff:<staged|work>:<root>:<path>`); `openTab` focuses
   an existing key (replacing its fields) or inserts after the active tab
@@ -390,7 +390,7 @@ Mac's disk, `PATH`, `HOME` and processes.
 
 #### 3.7.1 Every bound method
 
-97 methods on 10 services, plus Wails' `NotificationService` (`main.go:42`,
+86 methods on 9 services, plus Wails' `NotificationService` (`main.go:42`,
 `main.go:63`). Columns: **FS** reads or writes files of a project, a worktree
 or the agents' `HOME` (`~/.claude`, `~/.codex`…); **Proc** starts a process
 or talks to a child; **DB** opens orch's state databases directly
@@ -435,8 +435,6 @@ network from the Mac).
 | **Tunnels** · `Capability` | `tunnels.go:203` | x | | | | | `cloudflared` on `PATH`, its config files under `HOME` |
 | · `PrepareShare`, `Share` | `tunnels.go:282`, `:357` | | x | | x | | `lsof` via `Browser.Listening` (`tunnels.go:243-258`), then spawns `cloudflared` on `127.0.0.1:<port>` (`tunnels.go:415-436`) |
 | · `List`, `Stop` | `tunnels.go:486`, `:577` | | x | | | | `Stop` ends the child |
-| **Vault** · `SetVaultURL`, `SetVaultToken`, `ClearVaultToken`, `HasVaultToken`, `Status` | `vault.go:287`, `:312`, `:325`, `:334`, `:477` | | | | | x | `Prefs.VaultURL`, a 0600 token file beside `desktop.json` |
-| · `Check`, `Graph`, `Facets`, `MatchNote`, `Note`, `Search` | `vault.go:496`, `:520`, `:531`, `:565`, `:606`, `:645` | | | | | x | HTTPS from the Mac to the vault (`vault.go:364-401`) |
 | **Skills** · `List`, `Inspect`, `Install` | `skills.go:91`, `:252`, `:370` | x | | | | | `~/.claude/skills`, `~/.codex/skills` (`$CODEX_HOME`), `~/.agents/skills` of the Mac's `HOME` (`skills.go:25-37`); `Inspect` reads a local folder |
 | **Git** · `Status`, `Stage`, `Unstage`, `StageAll`, `UnstageAll`, `StageHunk`, `UnstageHunk`, `PrepareDiscard`, `Discard`, `Commit` | `git.go:608`, `:1003`, `:1015`, `:1034`, `:1047`, `:1079`, `:1085`, `:1136`, `:1240`, `:1299` | | x | | x | | `git` from `PATH` in `root` |
 | · `Diff` | `git.go:866` | x | x | | x | | untracked files read in Go (`git.go:925-986`) |
@@ -445,9 +443,9 @@ network from the Mac).
 | · `Cancel` | `search.go:321` | | | | | x | cancels the running search |
 
 **Counts** (a method can be in several columns): FS 38, Proc 40, DB 3
-(`Add`, `Remove`, `InitOrch`), Conf 41, Mac-only 32. So **65 of 97** touch
+(`Add`, `Remove`, `InitOrch`), Conf 41, Mac-only 21. So **65 of 86** touch
 the project's files, a process or orch's databases and would have to run on
-the server; the 32 Mac-only ones are settings, session memory, the vault, the
+the server; the 21 Mac-only ones are settings, session memory, the
 system browser and dialogs. Besides the methods, two **HTTP surfaces** cross
 the same boundary: the portfolio API under `/api/` and `/p/` (`main.go:141-158`)
 and the file route `/_file/<token>/…` (`browser.go:485-536`, `main.go:65`).
@@ -597,7 +595,7 @@ use it: it polls (`src/api.ts:90`). Nothing here is a network stream today.
 
 - No SSH client, config parsing or `known_hosts` handling anywhere in
   `desktop/` or `internal/` (search for `ssh`, `x/crypto/ssh`; the only hits
-  are comments: `internal/tunnel/providers.go:12`, `desktop/vault_token.go:17`,
+  are comments: `internal/tunnel/providers.go:12`,
   `internal/sandbox/sandbox.go:5`).
 - `desktop/tunnels.go` shares a **local** port publicly through a Cloudflare
   quick tunnel (`cloudflared`), one `tunnel.Manager` per share, state in
@@ -638,7 +636,6 @@ use it: it polls (`src/api.ts:90`). Nothing here is a network stream today.
 | orch dashboard (in-process) | portfolio, tasks, task diff, config, CI | `desktop/projects.go:112-121`; `internal/cli/portfolio.go:277-298` |
 | Anthropic `GET https://api.anthropic.com/api/oauth/usage` | opt-in live Claude usage; token from Keychain `Claude Code-credentials` or `~/.claude/.credentials.json` | `desktop/usage_claude.go:20-52`, `:184-217` |
 | Codex / Pi / OpenCode local logs and DB | usage and spend | `desktop/usage.go:206-283`, `desktop/usage_spend.go:508-701` |
-| NSD vault (`vaultURL` + bearer token) | notes graph and search | `desktop/vault.go:214-470`, `desktop/vault_token.go` |
 | Cloudflare quick tunnel (`cloudflared`) | share a local port publicly, after confirmation | `desktop/tunnels.go:282-449` |
 | `lsof` | local listeners for the browser start page | `desktop/browser.go:135-295` |
 | macOS `open`, `~/.Trash`, `security` | reveal/open-with/trash; Keychain read | `desktop/files_ops.go:402-523`, `desktop/usage_claude.go:188` |
@@ -708,12 +705,12 @@ fails without the embedded dashboard SPA (`internal/cli/portfolio.go:278-281`).
 
 | Topic | Doc says | Code does |
 | --- | --- | --- |
-| Services | `desktop/README.md:14`: "the app and its services (`ChatService`, `Projects`)" | eleven services registered, `Search` new (`desktop/main.go:52-64`) |
+| Services | `desktop/README.md:14`: "the app and its services (`ChatService`, `Projects`)" | ten services registered, `Search` new (`desktop/main.go:52-64`) |
 | Task worktrees, task diff | `desktop/README.md` "Task worktrees" and "Task diff" (added in #660–#683) | agree with `worktrees.go:54-91` and `taskdiff.go:137-166` (opened worktrees never saved; both sides read-only) |
 | Platform | `desktop/README.md` speaks only of the Mac (`bin/orch.app`, `desktop/README.md:132-134`; "follows the Mac's preferred languages", `desktop/README.md:82`) | agrees: no remote or Linux mode anywhere (3.7) |
 | Tests | `desktop/README.md:39-44`: `go test` and `pnpm typecheck` | CI also runs `go vet` for darwin and `pnpm test` (Vitest) (`.github/workflows/desktop.yml:41,44`) |
 | Toolchain | `CLAUDE.md` *Go toolchain*: "`go.mod`'s directive is the only source" (`go 1.25.0`) | `desktop/go.mod:3` declares `go 1.26.0`, and CI reads it with `go-version-file: desktop/go.mod` (`.github/workflows/desktop.yml:28`) |
-| Main entry doc | `desktop/main.go:1-3`: "conversations with ACP agents …, a tray icon, and system notifications" | accurate but now also files/editor, Git, terminals, browser, tunnels, vault, skills (`main.go:52-64`) |
+| Main entry doc | `desktop/main.go:1-3`: "conversations with ACP agents …, a tray icon, and system notifications" | accurate but now also files/editor, Git, terminals, browser, tunnels, skills (`main.go:52-64`) |
 | Find limit | `files.go:224-225` "up to 200" | `maxFind = 200` (`files.go:222`) — agrees |
 | Source Control | `desktop/README.md:80` "Only a repository's top folder is read" | agrees (`git.go:604-619`) |
 
@@ -723,10 +720,8 @@ generated from them).
 ## 8. Gaps
 
 1. **No tracked secrets** in `desktop/` (`git ls-files desktop` for `.env*`,
-   `*.pem`, `*.key`, `*.p12`, `*.p8`, `launch.json`, credentials: only
-   `desktop/vault_token.go`, which is code). The vault token is written at
-   runtime to a 0600 file beside `desktop.json` (`desktop/README.md:77`;
-   `vault_token.go:47`). CI signing secrets are only referenced by name
+   `*.pem`, `*.key`, `*.p12`, `*.p8`, `launch.json`, credentials: none).
+   CI signing secrets are only referenced by name
    (`.github/workflows/desktop.yml:68-74`).
 2. **Bindings drift is not checked.** Bindings are committed and called by a
    numeric ID (`frontend/bindings/…/files.ts:68`); CI only typechecks against
@@ -800,12 +795,11 @@ What starting `orch.app` (or `wails3 dev`) does besides drawing the window:
    `Prefs.ClaudeLiveUsage` is on** — run `security find-generic-password` and
    call `https://api.anthropic.com/api/oauth/usage` at most once a minute
    (`usage.go:101-105`, `usage_claude.go:46-48`, `usage_claude.go:184-193`).
-   `Vault.Status` makes no request (`vault.go:476-492`).
 7. **On shutdown**: stops every tunnel (`main.go:76-77`), agent
    (`chat.go:280-282`), shell (`terminal.go:186-199`), and closes the DBs
    (`projects.go:224-233`).
 
-Agents, terminals, `orch init`, tunnels, searches and the vault fetch start
+Agents, terminals, `orch init`, tunnels and searches start
 only on a person's action. The `Search` service added in #667–#683 starts
 nothing at boot (`main.go:43`, `search.go:43`).
 
@@ -939,9 +933,8 @@ Not applied. Each waits for the operator's yes.
    `checkGitArgs` `git.go:380-425`, file route `browser.go:485-536`,
    `RemoteAddr` rewrite `main.go:146-152`).
 2. **`gate.critical_paths`** (credentials and exposure):
-   `desktop/usage_claude.go, desktop/vault.go, desktop/vault_token.go,
-   desktop/tunnels.go` (section 4: Keychain read `usage_claude.go:184-217`,
-   bearer token `vault.go:246-286`, public tunnel `tunnels.go:282-449`).
+   `desktop/usage_claude.go, desktop/tunnels.go` (section 4: Keychain read
+   `usage_claude.go:184-217`, public tunnel `tunnels.go:282-449`).
 3. **`guard.protected_paths`** — no tracked secrets (section 8.1); protect the
    signing path instead: `.github/workflows/desktop.yml, desktop/scripts/sign-macos.sh`
    (section 6: the step that sees the `MACOS_*`/`APPLE_*` secrets,
@@ -987,7 +980,7 @@ the operator's yes.
     desktop/chat.go, desktop/agents.go, desktop/prompt.go,
     desktop/worktrees.go, desktop/taskdiff*.go, desktop/search.go,
     desktop/paths.go, desktop/grep*.go, desktop/init.go, desktop/projects.go`
-    (3.7.1: 65 of 97 methods touch files, processes or the DBs; PTY
+    (3.7.1: 65 of 86 methods touch files, processes or the DBs; PTY
     `terminal.go:86-109`, agent spawn `chat.go:119-159`, worktree checks
     `worktrees.go:141-270`, portfolio reopen `projects.go:111-121`), and the
     transport's own package once it exists.
@@ -1023,7 +1016,7 @@ the operator's yes.
 To apply, once confirmed (example for 1, 3, 4):
 
 ```bash
-orch config set gate.critical_paths "desktop/files.go, desktop/files_ops.go, desktop/git.go, desktop/browser.go, desktop/main.go, desktop/usage_claude.go, desktop/vault.go, desktop/vault_token.go, desktop/tunnels.go"
+orch config set gate.critical_paths "desktop/files.go, desktop/files_ops.go, desktop/git.go, desktop/browser.go, desktop/main.go, desktop/usage_claude.go, desktop/tunnels.go"
 orch config set guard.protected_paths ".github/workflows/desktop.yml, desktop/scripts/sign-macos.sh"
 orch config set verify.commands "make web, cd desktop && CGO_ENABLED=0 go test -tags purego ./..., cd desktop/frontend && pnpm typecheck && pnpm test"
 ```

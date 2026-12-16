@@ -37,9 +37,6 @@ type Prefs struct {
 	// person hid. The Browser service owns them; SetPrefs keeps what is saved.
 	BrowserRecent []string `json:"browserRecent,omitempty"`
 	BrowserHidden []string `json:"browserHidden,omitempty"`
-	// VaultURL is the base address of the NSD vault (vault.go); the token is
-	// never here. The Vault service owns it; SetPrefs keeps what is saved.
-	VaultURL string `json:"vaultURL,omitempty"`
 	// SpendBudgets are the weekly spend budgets of the pay-per-token CLIs, by
 	// CLI id (usage_spend.go); a CLI not named has none. SetSpendBudget owns
 	// them; SetPrefs keeps what is saved.
@@ -111,7 +108,6 @@ func (p *Projects) SetPrefs(pr Prefs) error {
 	defer p.change.Unlock()
 	p.mu.Lock()
 	pr.BrowserRecent, pr.BrowserHidden = p.settings.Prefs.BrowserRecent, p.settings.Prefs.BrowserHidden
-	pr.VaultURL = p.settings.Prefs.VaultURL
 	pr.SpendBudgets = p.settings.Prefs.SpendBudgets
 	pr.Language = p.settings.Prefs.Language
 	p.settings.Prefs = pr

@@ -13,7 +13,6 @@ vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
   Files: { Worktrees: () => new Promise(() => {}) },
 }));
 vi.mock("@wailsio/runtime", () => ({ Clipboard: {}, Events: { On: () => () => {} } }));
-vi.mock("../vaultStatus", () => ({ useVaultConfigured: () => false, useVaultStatus: () => null, taskVaultLink: () => Promise.resolve(null) }));
 
 import { TaskPage } from "./TaskPage";
 import { fileURL } from "../testRuns";

@@ -17,7 +17,6 @@ vi.mock("../remoteTerminals", () => ({ openHome: vi.fn() }));
 vi.mock("./Worktrees", () => ({ Worktrees: () => null }));
 vi.mock("./Usage", () => ({ Usage: () => null }));
 vi.mock("./Shares", () => ({ ShareBadge: () => null }));
-vi.mock("../vaultStatus", () => ({ useVaultStatus: () => null }));
 
 import { remoteFolders, useRemoteFolders } from "../remoteFolders";
 import { initialServers, serversAction } from "../servers";

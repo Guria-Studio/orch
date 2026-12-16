@@ -62,16 +62,6 @@ describe("tabs", () => {
     expect(s.active).toBe("chat:7");
   });
 
-  it("keeps one vault tab, and re-opening it updates what it focuses", () => {
-    expect(tabKey({ kind: "vault" })).toBe("vault");
-    let s = openTab(empty, { kind: "vault" });
-    s = openTab(s, { kind: "chat", id: "1" });
-    s = openTab(s, { kind: "vault", focus: ["a"], note: "a", query: "q" });
-    expect(keys(s)).toEqual(["vault", "chat:1"]);
-    expect(s.active).toBe("vault");
-    expect(s.tabs[0]).toEqual({ kind: "vault", focus: ["a"], note: "a", query: "q" });
-  });
-
   it("keeps one skills tab", () => {
     expect(tabKey({ kind: "skills" })).toBe("skills");
     let s = openTab(empty, { kind: "skills" });

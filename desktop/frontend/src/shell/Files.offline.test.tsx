@@ -12,7 +12,7 @@ const api = vi.hoisted(() => ({
   Create: vi.fn(),
   Find: vi.fn(),
 }));
-vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Files: api, Vault: { Status: () => Promise.resolve(null) } }));
+vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Files: api }));
 vi.mock("@wailsio/runtime", () => ({ Clipboard: {}, Events: { On: () => () => {} } }));
 vi.mock("./FileEditor", () => new Promise(() => {}));
 

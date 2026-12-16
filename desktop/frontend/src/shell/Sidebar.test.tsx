@@ -11,7 +11,6 @@ import { Sidebar } from "./Sidebar";
 vi.mock("./Worktrees", () => ({ Worktrees: () => null }));
 vi.mock("./Usage", () => ({ Usage: () => null }));
 vi.mock("./Shares", () => ({ ShareBadge: () => null }));
-vi.mock("../vaultStatus", () => ({ useVaultStatus: () => null }));
 
 afterEach(cleanup);
 

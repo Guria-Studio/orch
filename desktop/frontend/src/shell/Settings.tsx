@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ComponentProps, type ReactNode } from "react";
-import { Bell, Bot, BookOpen, Folder, Gauge, Info, Keyboard, Languages, Server, SquareTerminal } from "lucide-react";
-import { ChatService, Projects, Vault } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { About, CLISpend, CLIUsage, Prefs, VaultStatus } from "../models";
+import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, SquareTerminal } from "lucide-react";
+import { ChatService, Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import type { About, CLISpend, CLIUsage, Prefs } from "../models";
 import type { Workspace } from "../api";
 import { Kbd } from "./bits";
 import { ProjectsSetup, SHORTCUTS } from "./Main";
@@ -23,7 +23,7 @@ import {
   type MessageKey,
 } from "../i18n";
 
-export type Section = "folders" | "servers" | "language" | "agents" | "usage" | "terminal" | "notifications" | "vault" | "about" | "shortcuts";
+export type Section = "folders" | "servers" | "language" | "agents" | "usage" | "terminal" | "notifications" | "about" | "shortcuts";
 
 const SECTIONS: { id: Section; label: MessageKey; icon: typeof Folder }[] = [
   { id: "folders", label: "settings.section.folders", icon: Folder },
@@ -33,7 +33,6 @@ const SECTIONS: { id: Section; label: MessageKey; icon: typeof Folder }[] = [
   { id: "usage", label: "settings.section.usage", icon: Gauge },
   { id: "terminal", label: "settings.section.terminal", icon: SquareTerminal },
   { id: "notifications", label: "settings.section.notifications", icon: Bell },
-  { id: "vault", label: "settings.section.vault", icon: BookOpen },
   { id: "shortcuts", label: "settings.section.shortcuts", icon: Keyboard },
   { id: "about", label: "settings.section.about", icon: Info },
 ];
@@ -141,7 +140,6 @@ export function SettingsPage({
               </Field>
             </Page>
           )}
-          {section === "vault" && <VaultSettings />}
           {section === "shortcuts" && (
             <Page title={t("settings.section.shortcuts")}>
               <dl className="divide-y divide-line rounded-lg border border-line">
@@ -304,127 +302,6 @@ function BudgetInput({ cli, name, value, onSaved }: { cli: string; name: string;
         {status.kind === "saving" ? t("common.saving") : status.kind === "saved" ? t("common.saved") : status.kind === "invalid" ? status.msg : ""}
       </span>
     </div>
-  );
-}
-
-// The NSD vault (vault.go): its address, saved in desktop.json, and its token,
-// which goes to a file only the Go side reads and is never shown again.
-function VaultSettings() {
-  const t = useT();
-  const [url, setUrl] = useState("");
-  const [hasToken, setHasToken] = useState(false);
-  const [replacing, setReplacing] = useState(false);
-  const [token, setToken] = useState("");
-  const [status, setStatus] = useState<VaultStatus | null>(null);
-  const [busy, setBusy] = useState(false);
-  const refresh = useCallback(async () => {
-    const [st, has] = await Promise.all([Vault.Status(), Vault.HasVaultToken()]);
-    setStatus(st);
-    setUrl(st.url);
-    setHasToken(has);
-  }, []);
-  useEffect(() => void refresh().catch(() => {}), [refresh]);
-  const run = async (fn: () => Promise<unknown>) => {
-    setBusy(true);
-    try {
-      await fn();
-    } catch (err) {
-      toastError(err);
-    }
-    await refresh().catch(() => {});
-    setBusy(false);
-  };
-  const saveToken = () =>
-    run(async () => {
-      await Vault.SetVaultToken(token);
-      setToken("");
-      setReplacing(false);
-    });
-  const showInput = !hasToken || replacing;
-  return (
-    <Page title={t("settings.section.vault")} hint={t("settings.vault.hint")}>
-      <Field label={t("settings.vault.url")} hint={t("settings.vault.url_hint")}>
-        <TextInput value={status?.url ?? url} placeholder="https://…" label={t("settings.vault.url")} mono onSave={(v) => void run(() => Vault.SetVaultURL(v))} />
-      </Field>
-      <Field label={t("settings.vault.token")} hint={t(hasToken ? "settings.vault.token_saved" : "settings.vault.token_unsaved")}>
-        {showInput ? (
-          <form
-            className="flex w-full gap-1.5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void saveToken();
-            }}
-          >
-            <input
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder={t("settings.vault.paste")}
-              aria-label={t("settings.vault.token_aria")}
-              className="h-8 min-w-0 flex-1 rounded-md border border-line-strong bg-bg px-2.5 font-mono text-xs outline-none select-text focus:border-accent/60"
-            />
-            <button type="submit" disabled={busy || !token.trim()} className="h-8 rounded-md border border-line-strong px-2.5 text-xs hover:bg-muted disabled:opacity-50">
-              {t("common.save")}
-            </button>
-            {replacing && (
-              <button type="button" onClick={() => (setReplacing(false), setToken(""))} className="h-8 rounded-md px-2 text-xs text-muted-fg hover:text-fg">
-                {t("common.cancel")}
-              </button>
-            )}
-          </form>
-        ) : (
-          <div className="flex gap-1.5">
-            <button type="button" onClick={() => setReplacing(true)} className="h-8 rounded-md border border-line-strong px-2.5 text-xs hover:bg-muted">
-              {t("settings.vault.replace")}
-            </button>
-            <button type="button" disabled={busy} onClick={() => void run(() => Vault.ClearVaultToken())} className="h-8 rounded-md border border-line-strong px-2.5 text-xs text-red-400 hover:bg-muted disabled:opacity-50">
-              {t("common.remove")}
-            </button>
-          </div>
-        )}
-      </Field>
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          disabled={busy || !status?.configured}
-          onClick={() => void run(async () => setStatus(await Vault.Check()))}
-          className="h-8 rounded-md border border-line-strong px-3 text-[13px] hover:bg-muted disabled:opacity-50"
-        >
-          {t("settings.vault.test")}
-        </button>
-        <p className="min-w-0 text-xs select-text" role="status">
-          {status?.reachable === true && (
-            <span className="text-green-400">
-              {status.indexedAt
-                ? t("settings.vault.connected_indexed", { count: status.notes, when: status.indexedAt })
-                : t("settings.vault.connected", { count: status.notes })}
-            </span>
-          )}
-          {status?.reachable === false && <span className="text-red-400">{status.error}</span>}
-          {status?.reachable == null && status && !status.configured && <span className="text-muted-fg">{status.error || t("settings.vault.not_configured")}</span>}
-        </p>
-      </div>
-      <p className="text-xs text-muted-fg">{t("settings.vault.storage")}</p>
-      <p className="text-xs text-muted-fg">
-        {withCode(t("settings.vault.advanced"), { url: "NSD_URL", token: "NSD_TOKEN" })}
-      </p>
-    </Page>
-  );
-}
-
-// A message whose {placeholders} name environment variables or paths, each
-// shown in monospace.
-function withCode(text: string, code: Record<string, string>): ReactNode[] {
-  return text.split(/\{(\w+)\}/).map((part, i) =>
-    i % 2 ? (
-      <span key={i} className="font-mono">
-        {code[part] ?? part}
-      </span>
-    ) : (
-      part
-    ),
   );
 }
 
