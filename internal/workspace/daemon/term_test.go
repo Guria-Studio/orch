@@ -319,21 +319,30 @@ func TestTermCloseGivesClosedAndTheShellIsGone(t *testing.T) {
 // F5.4.T3: a terminal on the server has ~/.orch/bin/current first on PATH,
 // ORCH_BIN, and the terminal variables. The command is explicit because a
 // login shell's /etc/profile (macOS path_helper) may reorder PATH after the
-// daemon's environment is right.
+// daemon's environment is right. The script then waits on a FIFO until the
+// test attached: a session whose command exited before anyone attached has
+// left the registry (TestExitWithNoClientAttachedLeavesTheRegistry), so an
+// attach after a quick exit is "no terminal session".
 func TestServerTerminalEnvironmentHasCurrentFirst(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
 	ctx := ctxT(t)
-	script := "echo P=$PATH; echo B=$ORCH_BIN; echo T=$TERM $COLORTERM"
-	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", script}, workspace.Size{Cols: 80, Rows: 24})
+	hold := fifo(t, "hold")
+	script := `echo P=$PATH; echo B=$ORCH_BIN; echo T=$TERM $COLORTERM; read l < "$1"`
+	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", script, "sh", hold}, workspace.Size{Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatal(err)
 	}
+	w := openFIFO(t, hold) // the script has printed and waits
 	r := newSinkRec()
 	if _, err := terms.Attach(ctx, id, 0, r.sink); err != nil {
 		t.Fatal(err)
 	}
 	out := r.waitFor(t, regexp.MustCompile(`T=\S+ \S+`))
+	release(t, w)
+	if e := wait(t, r.exit, "the exit"); e.Code != 0 || e.Reason != "exited" {
+		t.Errorf("exit = %+v; want code 0, exited", e)
+	}
 	cur := filepath.Join(f.home, ".orch", "bin", "current")
 	if !strings.Contains(out, "P="+cur+":") {
 		t.Errorf("PATH does not start with %s: %q", cur, out)
