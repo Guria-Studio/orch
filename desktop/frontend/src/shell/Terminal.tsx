@@ -18,19 +18,22 @@ const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)
 // drawn by xterm.js. It stays mounted while its tab is in the background, so
 // the shell keeps running; unmounting (closing the tab) ends it. With agent,
 // the pty runs that agent's CLI instead of a shell (Terminals.OpenAgent).
-// With remoteId, the shell lives on a server (opened already, Terminals.OpenHome):
-// the view attaches to it from the start and only detaches on unmount, leaving
-// the shell running there.
+// With remoteId, the shell lives on a server, opened already: the view attaches
+// to it from the start. One in the server's home (Terminals.OpenHome, root "")
+// only detaches on unmount, leaving the shell running there.
 // In a folder on a server, Open and OpenAgent start it there and answer its
 // remote id, which the view attaches to; closing the tab ends it, as a local
-// one. A remote view (either kind) reads `servers` to know whether its server
-// is connected: while it is not, it shows the offline notice and sends no
-// keystrokes (FR-20).
+// one, and so does closing it once reopened on launch (remoteId with that
+// folder as root). A remote view (any kind) reads `servers` to know whether
+// its server is connected: while it is not, it shows the offline notice and
+// sends no keystrokes (FR-20).
 export function TerminalView({ root, agent, remoteId, active, fontSize, servers }: { root: string; agent?: string; remoteId?: string; active: boolean; fontSize: number; servers?: ServersState }) {
   const el = useRef<HTMLDivElement>(null);
   const serversRef = useRef(servers);
   serversRef.current = servers;
   const server = terminalServer(root, remoteId);
+  // Only a home terminal outlives its tab; a folder's ends with it.
+  const home = Boolean(remoteId) && !root;
   const notice = server && servers ? offlineNotice(server, servers) : null;
   const term = useRef<XTerm | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -90,7 +93,7 @@ export function TerminalView({ root, agent, remoteId, active, fontSize, servers 
         );
     opening.then(
       (opened) => {
-        if (gone) return remoteId ? void detach(opened).catch(() => {}) : close(opened);
+        if (gone) return home ? void detach(opened).catch(() => {}) : close(opened);
         id = opened;
         early.filter((e) => e.id === id).forEach(show);
         early = [];
@@ -116,12 +119,12 @@ export function TerminalView({ root, agent, remoteId, active, fontSize, servers 
       input.dispose();
       resize.dispose();
       if (id) {
-        if (remoteId) void detach(id).catch(() => {});
+        if (home) void detach(id).catch(() => {});
         else close(id);
       }
       t.dispose();
     };
-  }, [root, agent, remoteId]);
+  }, [root, agent, remoteId, home]);
 
   useEffect(() => {
     if (!term.current || term.current.options.fontSize === fontSize) return;

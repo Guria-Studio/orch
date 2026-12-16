@@ -148,22 +148,30 @@ func (t *Terminals) OpenHome(server string, cols, rows int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	t.rememberTab(server, id, "")
+	t.rememberTab(server, id, "", "")
 	return qualifyID(server, id), nil
 }
 
 // rememberTab records remote terminal session of server in desktop.json, to
 // reopen on launch (D21); title "" keeps the one it has, or names the server.
+// root is the server folder it runs in, "" for a home terminal or for one
+// re-remembered on attach, which keeps the root it has.
 // A failed write is logged: the terminal runs, only its reopening is lost.
-func (t *Terminals) rememberTab(server, session, title string) {
-	if title == "" {
-		if tab, ok := t.tabOf(server, session); ok {
+func (t *Terminals) rememberTab(server, session, title, root string) {
+	if tab, ok := t.tabOf(server, session); ok {
+		if title == "" {
 			title = tab.Title
-		} else if srv, ok := t.projects.savedServer(server); ok {
+		}
+		if root == "" {
+			root = tab.Root
+		}
+	}
+	if title == "" {
+		if srv, ok := t.projects.savedServer(server); ok {
 			title = srv.Name
 		}
 	}
-	if err := t.projects.addRemoteTab(RemoteTab{Server: server, Kind: "terminal", Session: session, Title: title}); err != nil {
+	if err := t.projects.addRemoteTab(RemoteTab{Server: server, Kind: "terminal", Session: session, Title: title, Root: root}); err != nil {
 		log.Printf("orch-desktop: remembering the terminal %s:%s: %v", server, session, err)
 	}
 }
@@ -218,7 +226,7 @@ func (t *Terminals) Attach(id string, from int64) error {
 		t.attached[id] = detach
 		t.mu.Unlock()
 		server, session, _ := splitID(id)
-		t.rememberTab(server, session, "")
+		t.rememberTab(server, session, "", "") // keeps the root it was remembered with
 	}
 	return nil
 }
@@ -295,7 +303,8 @@ func (t *Terminals) openRemoteAgent(h workspace.Host, root, path, agent string, 
 }
 
 // openRemote starts argv (nil: the server's login shell) on the server that
-// serves root, in path, remembers the tab and returns the qualified id.
+// serves root, in path, remembers the tab with root (closing it ends the
+// shell, as a local one) and returns the qualified id.
 func (t *Terminals) openRemote(h workspace.Host, root, path string, argv []string, cols, rows int) (string, error) {
 	server, _, _, err := workspace.ParseRoot(root)
 	if err != nil {
@@ -305,7 +314,7 @@ func (t *Terminals) openRemote(h workspace.Host, root, path string, argv []strin
 	if err != nil {
 		return "", err
 	}
-	t.rememberTab(server, id, "")
+	t.rememberTab(server, id, "", root)
 	return qualifyID(server, id), nil
 }
 

@@ -408,12 +408,15 @@ export default function App() {
       gone = true;
     };
   }, []);
-  // A saved remote terminal reopens once its server connects, one time each.
+  // A saved remote terminal reopens once its server connects, one time each:
+  // a folder's as that folder's (closing it ends the shell), a home one by
+  // its server (closing it only detaches).
   useEffect(() => {
     for (const r of restoreTabs(savedRemote, servers)) {
       if (!r.ready || r.kind !== "terminal" || restored.current.has(r.id)) continue;
       restored.current.add(r.id);
-      setState((s) => openTab(s, { kind: "terminal", id: crypto.randomUUID(), root: "", remote: r.id, title: remoteLabel(r.server, servers) }));
+      const title = r.root ? t("shell.tab.terminal", { name: nameOf(r.root) }) : remoteLabel(r.server, servers);
+      setState((s) => openTab(s, { kind: "terminal", id: crypto.randomUUID(), root: r.root, remote: r.id, title }));
     }
   }, [savedRemote, servers]);
   // A window focus may follow edits made elsewhere: every kept index is stale.

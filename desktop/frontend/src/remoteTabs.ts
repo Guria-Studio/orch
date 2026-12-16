@@ -11,6 +11,8 @@ export type RestoredTab = {
   /** The tab's id, "<server>:<session>", as Terminals.Attach takes it. */
   id: string;
   title: string;
+  /** The server folder a terminal was opened in (its qualified root), "" for a home terminal or a chat. */
+  root: string;
   /** Always 0: the backlog is replayed in full into a fresh view. */
   from: 0;
   /** Whether the server is connected now; if not, attach once it is. */
@@ -28,7 +30,7 @@ export function restoreTabs(saved: RemoteTab[], s: ServersState): RestoredTab[] 
     const key = `${t.kind}:${id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ kind: t.kind, server: t.server, session: t.session, id, title: t.title, from: 0, ready: srv.state === "connected" });
+    out.push({ kind: t.kind, server: t.server, session: t.session, id, title: t.title, root: t.root ?? "", from: 0, ready: srv.state === "connected" });
   }
   return out;
 }

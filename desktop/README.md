@@ -173,7 +173,11 @@ server, so closing the app or losing the network does not end it: the tab says
 the server is offline, sends no keystrokes while it is, and when the server
 reconnects the output you missed is replayed, with a note where a long stretch
 was skipped. Reopening the app reopens your remote terminals once their server
-connects. Some Linux distributions kill a user's processes at logout
+connects. Closing a terminal's tab is where the two kinds differ: one in a
+server's folder (⌘T, the **+** menu, a worktree's *Open terminal*, an agent's
+*Start terminal*) ends with its tab, as a local one does, also after it was
+reopened on launch; the one *Open terminal* starts in the server's home only
+detaches, and keeps running there until you exit it. Some Linux distributions kill a user's processes at logout
 (`KillUserProcesses=yes`); then the sessions die when your last ssh login ends.
 The app warns, and the fix is to run `loginctl enable-linger <user>` once on
 the server, as root.

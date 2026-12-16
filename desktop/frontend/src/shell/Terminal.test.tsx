@@ -75,6 +75,17 @@ afterEach(() => {
 
 const view = (servers = box("connected")) => <TerminalView root={ROOT} active={false} fontSize={13} servers={servers} />;
 
+describe("TerminalView of a server's home", () => {
+  it("closing the tab only detaches: the shell stays on the server", async () => {
+    h.attach.mockResolvedValue(undefined);
+    const { unmount } = render(<TerminalView root="" remoteId={RID} active={false} fontSize={13} servers={box("connected")} />);
+    await flush();
+    unmount();
+    expect(h.detach).toHaveBeenCalledWith(RID);
+    expect(h.api.Close).not.toHaveBeenCalled();
+  });
+});
+
 describe("TerminalView in a folder on a server", () => {
   it("opens the shell there and attaches to the id it answers", async () => {
     h.api.Open.mockResolvedValue(RID);
@@ -136,15 +147,31 @@ describe("TerminalView in a folder on a server", () => {
   it("a Close that fails (the server went away) is swallowed", async () => {
     h.api.Open.mockResolvedValue(RID);
     h.attach.mockResolvedValue(undefined);
-    const closing = Promise.reject(new Error("remote.offline"));
-    const handled = vi.spyOn(closing, "catch");
-    h.api.Close.mockReturnValue(closing);
+    // The refusal is made as Close is called, and records whether the view
+    // handles it (a .catch); left unhandled it would fail the run.
+    let handled = false;
+    h.api.Close.mockImplementation(() => {
+      const closing = Promise.reject(new Error("remote.offline"));
+      const own = closing.catch.bind(closing);
+      closing.catch = ((fn) => ((handled = true), own(fn))) as typeof closing.catch;
+      return closing;
+    });
     const { unmount } = render(view());
     await flush();
     unmount();
     expect(h.api.Close).toHaveBeenCalledWith(RID);
-    expect(handled).toHaveBeenCalled();
-    closing.catch(() => {}); // (the test's own, should the view have left it unhandled)
+    expect(handled).toBe(true);
+  });
+
+  it("reopened on launch (a remembered folder terminal), attaches to it and closing the tab ends it", async () => {
+    h.attach.mockResolvedValue(undefined);
+    const { unmount } = render(<TerminalView root={ROOT} remoteId={RID} active={false} fontSize={13} servers={box("connected")} />);
+    await flush();
+    expect(h.api.Open).not.toHaveBeenCalled();
+    expect(h.attach).toHaveBeenCalledWith(RID, 0);
+    unmount();
+    expect(h.api.Close).toHaveBeenCalledWith(RID);
+    expect(h.detach).not.toHaveBeenCalled();
   });
 
   it("drops keystrokes while its server is offline, with no remoteId to go by", async () => {
