@@ -1499,9 +1499,14 @@ offers, since an agent lists them only then.
 repository's `config.yaml` is its author's: the desktop app shows the exact
 command and asks before a chat first runs a folder's own command, per folder,
 and asks again when the command changes (see `desktop/README.md`, *Agent
-commands from a folder's config*). `orch run` and `orch acp run` do not ask:
+commands from a folder's config*; the question names the folder files the
+command runs, which it trusts by name, not by content, and a linked worktree
+shares its repository's answers). `orch run` and `orch acp run` do not ask:
 running them in a project is trusting its config, as running its `make`
-targets is.
+targets is. Neither does a server's daemon (`orch serve`) for a server
+folder's chats, and registry agents (`npx`, `uvx`) are never asked about
+although they run in the folder; that README section lists what is not
+covered.
 
 Each dispatch runs orch's own bridge, `orch acp run --config <the run's
 config.yaml> --agent <cli_model>`, in the task's worktree (with `orch run

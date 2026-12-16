@@ -121,11 +121,32 @@ the repository's `worktrees/<name>/gitdir` names that folder back, so a
 `.git` file copied into some other folder does not borrow a repository's
 trust. Paths are compared with their symlinks resolved. *Cancel*
 starts nothing (the refusal is the coded error `agent.untrusted_command`,
-translated). Agents from orch's ACP registry (an `npx`/`uvx` package or a CLI
-on PATH) are not the folder's command and are not asked about. A remote
-folder's agents run on the server from the server's copy of the config and
-are not covered. To forget an answer, delete its entry from `desktop.json`
-while the app is closed.
+translated). To forget an answer, delete its entry from `desktop.json` while
+the app is closed.
+
+What the question does not cover, today:
+
+- **Agents from orch's ACP registry are not asked about**, and they run with
+  the folder as their working directory: an `npx -y <package>` agent, a
+  `uvx <package>` agent or a registry CLI on PATH. A folder can still steer
+  them: `npx` prefers a matching binary in the folder's `node_modules/.bin`
+  and reads its `.npmrc` (registry, scripts), `uvx` reads the folder's
+  `uv.toml` / `pyproject.toml` (index, sources). Opening a cloned repository
+  and starting a registry agent in it is therefore not as safe as starting it
+  in a folder you wrote.
+- **A server folder's agents are not asked about**: the server's daemon
+  (`orch serve`) starts its chats with no approval step, so on a server the
+  folder's `acp.agents` runs as configured, from the server's copy of the
+  config, with the daemon's user.
+- **The terminal's local host** (`newLocalHost` in `terminal.go`) builds its
+  own chat service with no approval step; the window's chats do not go
+  through it, but nothing stops a later caller from doing so.
+- **The orch CLI trusts the repository's config, as it always has**: `orch
+  run` (a route with `backend: acp`) and `orch acp run` run `acp.agents` as
+  written, like every other command a project's config names (the verify
+  and E2E commands, for one). Run orch only in repositories you trust.
+- Files the command runs are trusted by name, not by content (no hashing):
+  see above.
 
 ### What the window lets in
 
