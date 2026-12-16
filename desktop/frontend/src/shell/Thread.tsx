@@ -36,8 +36,8 @@ import { commandRows, ComposerMenu, ImageStrip, MentionBackdrop, pathRows, Queue
 import { AttachButton, ContextRing, ModelPill, ModeShield } from "./composerControls";
 import { checkoutKind, type CheckoutInfo } from "../sessionOptions";
 import { canSend, pendingPermission } from "../chat";
-import type { ServersState } from "../servers";
-import { parseRoot } from "../hosts";
+import type { ServerInfo, ServersState } from "../servers";
+import { hostLabel, parseRoot } from "../hosts";
 
 // The server a remote conversation's composer must not send to right now, or
 // null (local folder, or its server is connected).
@@ -920,6 +920,7 @@ export function NewThread({
   onStart,
   onPromptTaken,
   onTerminal,
+  servers = [],
 }: {
   workspaces: Workspace[];
   root: string;
@@ -931,9 +932,12 @@ export function NewThread({
   onStart: (agent: string, text: string, effort?: string, extra?: SendExtra) => Promise<void>;
   onPromptTaken?: () => void;
   onTerminal?: (agentId: string) => void;
+  // The saved servers: a folder on one is named with its server.
+  servers?: readonly ServerInfo[];
 }) {
   const t = useT();
   const project = workspaces.find((w) => w.root === root);
+  const serverOf = (r: string) => (parseRoot(r).host === "local" ? "" : hostLabel(parseRoot(r).host, servers));
   const [agent, setAgent] = useState(() => picked || localStorageGet("orch.agent") || defaultAgent);
   const [effort, setEffort] = useState(pickedEffort ?? "");
   useEffect(() => void (picked && (setAgent(picked), setEffort(pickedEffort ?? ""))), [picked, pickedEffort]);
@@ -976,7 +980,7 @@ export function NewThread({
       <select aria-label={t("chat.new.folder")} value={root} onChange={(e) => onRoot(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none">
         {workspaces.map((w) => (
           <option key={w.root} value={w.root}>
-            {w.name}
+            {serverOf(w.root) ? `${serverOf(w.root)}: ${w.name}` : w.name}
           </option>
         ))}
       </select>
@@ -1004,6 +1008,7 @@ export function NewThread({
         <AgentPicker
           className="absolute bottom-full left-2 mb-2"
           root={project.root}
+          serverName={serverOf(project.root) || undefined}
           defaultSpec={agent || defaultAgent}
           chatLabel={t("chat.picker.use")}
           onClose={() => setChoosing(false)}

@@ -135,6 +135,9 @@ export default function App() {
     workspaces[0]?.root ||
     "";
   const nameOf = (root: string) => worktreeLabel(root, opened, workspaces);
+  // The browser tab's start page lists this Mac's listening servers: a folder
+  // on a server has none of its own there (the status bar says so).
+  const localRoot = hostOf(activeRoot) === "local" ? activeRoot : "";
   // A task's worktree becomes the folder in use: the right panel's Files and
   // Source Control follow it.
   const onOpenWorktree = (projectRoot: string, wt: TaskWorktree) => {
@@ -216,7 +219,7 @@ export default function App() {
       : c.kind === "vault"
       ? open(state.tabs.find((t) => t.kind === "vault") ?? { kind: "vault" }) // an open one keeps its note and search
       : c.kind === "browser"
-      ? open({ kind: "browser", id: crypto.randomUUID(), url: c.url ?? "", root: activeRoot })
+      ? open({ kind: "browser", id: crypto.randomUUID(), url: c.url ?? "", root: localRoot })
       : c.kind === "terminal"
         ? activeRoot && open({ kind: "terminal", id: crypto.randomUUID(), root: activeRoot, agent: c.agent })
         : newConversation(undefined, c.agent, c.effort, c.prompt);
@@ -593,6 +596,7 @@ export default function App() {
         onStart={(agent, text, effort, extra) => start(current.root, agent, text, effort, extra)}
         onPromptTaken={() => setState((s) => ({ ...s, tabs: s.tabs.map((x) => (x.kind === "new" ? { ...x, prompt: undefined } : x)) }))}
         onTerminal={(agentId) => open({ kind: "terminal", id: crypto.randomUUID(), root: current.root, agent: agentId })}
+        servers={servers.servers}
       />
     );
   } else if (current.kind === "chat") {
@@ -611,7 +615,7 @@ export default function App() {
     main = null; // drawn below, mounted while its tab is open
   } else if (current.kind === "browser") {
     const tab = current;
-    main = <BrowserView tab={tab} root={tab.root || activeRoot} onChange={(next) => open(next)} />;
+    main = <BrowserView tab={tab} root={tab.root || localRoot} onChange={(next) => open(next)} />;
   } else if (current.kind === "diff") {
     const d = current;
     main = (
@@ -641,6 +645,7 @@ export default function App() {
     main = (
       <Tasks
         workspace={w}
+        servers={servers.servers}
         selected=""
         onSelect={(id) => w?.project && open({ kind: "task", project: w.project.project_id, task: id })}
         onInit={setInitRoot}
@@ -651,7 +656,7 @@ export default function App() {
   }
 
   // The folder the setup dialog is for: one of the window's, or a server
-  // folder just created (the server folders are not among the workspaces).
+  // folder just created that the saved list does not name yet.
   const initWorkspace =
     workspaces.find((w) => w.root === initRoot) ??
     (initRoot && parseRoot(initRoot).host !== "local" ? { root: initRoot, name: parseRoot(initRoot).path.split("/").filter(Boolean).pop() ?? initRoot, project: null } : null);
@@ -756,7 +761,7 @@ export default function App() {
             />
           )}
         </div>
-        <StatusBar projects={list} root={activeRoot} onOpenURL={(url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: activeRoot })} />
+        <StatusBar projects={list} root={activeRoot} servers={servers.servers} onOpenURL={(url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: localRoot })} />
         {closing && (
           <ConfirmDiscard
             name={(() => {

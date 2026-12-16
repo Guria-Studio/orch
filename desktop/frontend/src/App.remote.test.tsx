@@ -122,5 +122,9 @@ describe("App with a connected server", () => {
 
     fireEvent.click(within(group).getAllByRole("button", { name: "New conversation here" })[0]);
     await waitFor(() => expect(callsOf("ChatService", "ConnectedAgents").some((c) => c.args[0] === ROOT)).toBe(true));
+    // The new conversation's folder is the server's, named with its server.
+    const folder = screen.getByRole("combobox", { name: "Folder" }) as HTMLSelectElement;
+    expect(folder.value).toBe(ROOT);
+    expect(folder.selectedOptions[0].textContent).toBe("devbox: Far");
   });
 });
