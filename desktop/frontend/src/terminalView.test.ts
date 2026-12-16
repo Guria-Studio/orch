@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialServers, serversReducer, type ServerInfo } from "./servers";
-import { eventParts, exitMsg, inputGate, offlineNotice, remoteLabel } from "./terminalView";
+import { eventParts, exitMsg, inputGate, isRemoteId, offlineNotice, remoteLabel, terminalServer } from "./terminalView";
 
 const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({
   id: "ab12cd34", name: "box", target: "u@h", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "", ...over,
@@ -68,5 +68,24 @@ describe("remoteLabel", () => {
     expect(remoteLabel("ab12cd34", with1())).toBe("box");
     expect(remoteLabel("ab12cd34", with1({ name: "" }))).toBe("u@h");
     expect(remoteLabel("zz", initialServers)).toBe("zz");
+  });
+});
+
+// A terminal in a server's folder lives on that server: the tab gates its
+// keystrokes and shows the offline notice as a home terminal does, and the id
+// Open answers (<server>:<id>) is attached to before anything shows.
+describe("terminalServer", () => {
+  it("is the server of a remote id, else of the folder's root, else none", () => {
+    expect(terminalServer("", "ab12cd34:7")).toBe("ab12cd34");
+    expect(terminalServer("remote://ab12cd34/srv/app")).toBe("ab12cd34");
+    expect(terminalServer("/Users/me/app")).toBe("");
+  });
+});
+
+describe("isRemoteId", () => {
+  it("is true for <server>:<id> only", () => {
+    expect(isRemoteId("ab12cd34:7")).toBe(true);
+    expect(isRemoteId("t1")).toBe(false);
+    expect(isRemoteId("x:7")).toBe(false);
   });
 });

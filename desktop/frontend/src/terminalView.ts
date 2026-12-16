@@ -1,4 +1,4 @@
-import { qualify } from "./hosts";
+import { hostOf, qualify } from "./hosts";
 import { canAct, type ServersState } from "./servers";
 
 // What a remote terminal tab shows (docs/arch/002-remote-workspace.md C12,
@@ -54,4 +54,20 @@ export function offlineNotice(server: string, s: ServersState): Msg | null {
   const g = inputGate(server, s);
   if (g.ok) return null;
   return { key: "remote.offline.notice", params: { server: g.params.server, since: g.params.since } };
+}
+
+/** True for a server's terminal id, <server-id>:<id> (8 lowercase hex, as desktop/router.go reads it). */
+export function isRemoteId(id: string): boolean {
+  return /^[0-9a-f]{8}:./.test(id);
+}
+
+/**
+ * The server a terminal tab runs on: its remote id's, else its folder's when
+ * the folder is on a server (Terminals.Open routes it there), else "" for
+ * this Mac.
+ */
+export function terminalServer(root: string, remoteId?: string): string {
+  if (remoteId) return remoteId.split(":")[0];
+  const host = hostOf(root);
+  return host === "local" ? "" : host;
 }
