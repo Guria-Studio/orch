@@ -72,10 +72,12 @@ func (a admitting) Accept() (net.Conn, error) {
 		if err == nil && uid == a.uid {
 			return nc, nil
 		}
-		_ = nc.Close() // refused: nothing was said on it, nothing to report
 		if err == nil {
 			err = errors.New("uid " + strconv.Itoa(uid) + " is not this user's (" + strconv.Itoa(a.uid) + ")")
 		}
+		// Logged before the close, so whoever sees the connection end can
+		// already find why in the log.
 		a.logf("refused a connection: %v", err)
+		_ = nc.Close() // refused: nothing was said on it, nothing to report
 	}
 }
