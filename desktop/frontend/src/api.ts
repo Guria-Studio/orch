@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { hostOf, parseRoot, remoteRoots, type RemoteFolder } from "./hosts";
 import { t } from "./i18n";
 
 // The parts of the portfolio API (served in-process by the Go side) that the
@@ -74,12 +75,37 @@ export type Workspace = { root: string; name: string; project: ProjectTasks | nu
 // A plain folder orch can be set up in (not a project that failed to open).
 export const canInitOrch = (w: Workspace) => !w.project && (w.reason ?? "").startsWith("no tasks.json");
 
-export function toWorkspaces(projects: ProjectTasks[], unavailable: Unavailable[]): Workspace[] {
+// folders are the server folders this Mac added (Servers.Folders): each is a
+// workspace too, as the server's portfolio describes it, else a plain folder
+// with no orch side yet (its server not connected, or not read so far).
+export function toWorkspaces(projects: ProjectTasks[], unavailable: Unavailable[], folders: readonly RemoteFolder[] = []): Workspace[] {
   const base = (root: string) => root.split("/").filter(Boolean).pop() ?? root;
-  return [
+  const listed: Workspace[] = [
     ...projects.map((p) => ({ root: p.root, name: p.project_name || p.project_id || base(p.root), project: p.available ? p : null, reason: p.available ? undefined : p.reason })),
     ...unavailable.map((u) => ({ root: u.root, name: base(u.root), project: null, reason: u.reason })),
-  ].sort((a, b) => a.name.localeCompare(b.name));
+  ];
+  const seen = new Set(listed.map((w) => w.root));
+  for (const root of remoteRoots(folders)) {
+    if (!seen.has(root)) listed.push({ root, name: base(parseRoot(root).path) || root, project: null });
+    seen.add(root);
+  }
+  return listed.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The servers whose portfolio the window reads: each holding a folder this Mac added, once, in order. */
+export function folderServers(folders: readonly RemoteFolder[]): string[] {
+  return [...new Set(folders.map((f) => f.server))];
+}
+
+/**
+ * What the window shows of a load: local rows as they came, a server's only
+ * for the folders this Mac added there. A server's portfolio covers every
+ * client's folders on it, and the router refuses a root this Mac did not add.
+ */
+export function forFolders(loaded: Loaded, folders: readonly RemoteFolder[]): Loaded {
+  const mine = new Set(remoteRoots(folders));
+  const keep = (root: string) => hostOf(root) === "local" || mine.has(root);
+  return { projects: loaded.projects.filter((p) => keep(p.root)), unavailable: loaded.unavailable.filter((u) => keep(u.root)) };
 }
 
 export type Loaded = { projects: ProjectTasks[]; unavailable: Unavailable[] };
@@ -117,7 +143,9 @@ async function loadProjects(server: string | undefined, deps: LoadDeps, signal?:
 
 // The local portfolio merged with each connected server's. A server that
 // rejects or passes its deadline contributes nothing and never holds the rest
-// (FR-32, NFR-14); only the local folders' unavailable list is kept.
+// (FR-32, NFR-14). A server's unavailable rows (its folders that are not orch
+// projects, their roots qualified by the bridge) are kept beside the local
+// ones; forFolders keeps only this Mac's.
 export async function loadAll(serverIds: string[] = [], deps: LoadDeps = defaultDeps): Promise<Loaded> {
   const [local, ...remotes] = await Promise.allSettled([
     loadProjects(undefined, deps),
@@ -127,8 +155,11 @@ export async function loadAll(serverIds: string[] = [], deps: LoadDeps = default
     }),
   ]);
   const base = local.status === "fulfilled" ? local.value : { projects: [], unavailable: [] };
-  const remote = remotes.flatMap((r) => (r.status === "fulfilled" ? r.value.projects : []));
-  return { projects: [...base.projects, ...remote], unavailable: base.unavailable };
+  const remote = remotes.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  return {
+    projects: [...base.projects, ...remote.flatMap((r) => r.projects)],
+    unavailable: [...base.unavailable, ...remote.flatMap((r) => r.unavailable)],
+  };
 }
 
 // ponytail: polls every 10 s; F3 moves to /api/events/stream (SSE).
