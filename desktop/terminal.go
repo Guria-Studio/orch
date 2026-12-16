@@ -242,8 +242,17 @@ func (t *Terminals) Detach(id string) error {
 
 // Open is bound: starts the shell (Prefs, $SHELL, zsh) as a login shell in dir, sized
 // cols×rows, and returns its id. dir must be an added folder or one of its
-// task worktrees (allowedDir).
+// task worktrees (allowedDir). A remote dir (a folder this Mac added on a
+// server, or a task worktree under one) gets the server's login shell there,
+// under the qualified id <server>:<id> the page attaches to; it is
+// remembered like a home terminal and survives a drop.
 func (t *Terminals) Open(dir string, cols, rows int) (string, error) {
+	if h, path, remote, err := newRouter(t.localHost(), t.servers).folder(dir); remote {
+		if err != nil {
+			return "", err
+		}
+		return t.openRemote(h, dir, path, nil, cols, rows)
+	}
 	return t.start(dir, []string{t.shell(), "-l"}, cols, rows)
 }
 
@@ -282,11 +291,17 @@ func (t *Terminals) openRemoteAgent(h workspace.Host, root, path, agent string, 
 	if !ok {
 		return "", fmt.Errorf("orch does not know a terminal CLI for agent %q", agent)
 	}
+	return t.openRemote(h, root, path, []string{bin}, cols, rows)
+}
+
+// openRemote starts argv (nil: the server's login shell) on the server that
+// serves root, in path, remembers the tab and returns the qualified id.
+func (t *Terminals) openRemote(h workspace.Host, root, path string, argv []string, cols, rows int) (string, error) {
 	server, _, _, err := workspace.ParseRoot(root)
 	if err != nil {
 		return "", err
 	}
-	id, err := h.Terminals().Open(context.Background(), path, []string{bin}, workspace.Size{Cols: cols, Rows: rows})
+	id, err := h.Terminals().Open(context.Background(), path, argv, workspace.Size{Cols: cols, Rows: rows})
 	if err != nil {
 		return "", err
 	}

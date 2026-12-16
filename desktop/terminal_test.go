@@ -395,3 +395,57 @@ func TestOpenAgentOnARemoteFolder(t *testing.T) {
 		t.Error("a folder outside the server's registry was accepted")
 	}
 }
+
+// A terminal opened in a server's folder (⌘T, the sidebar, a worktree's
+// "terminal") is a login shell on that server, in that folder, under the id
+// the page attaches to (<server>:<id>), remembered like any remote terminal.
+// A folder the Mac did not add on that server is refused before anything is
+// sent; a local folder behaves as before (TestTerminalRefusesWhatFilesRefuses).
+func TestOpenOnARemoteFolder(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	p, s, _, id := searchServers(t)
+	dir := t.TempDir()
+	root, err := s.AddFolder(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tev := newTermEvents()
+	terms := &Terminals{projects: p, servers: s, emit: tev.emit}
+	t.Cleanup(func() { _ = terms.ServiceShutdown() })
+
+	tid, err := terms.Open(root, 80, 24)
+	if err != nil {
+		t.Fatalf("Open(%s) = %v; want a shell on the server", root, err)
+	}
+	if !strings.HasPrefix(tid, id+":") {
+		t.Fatalf("Open id = %q, want %s:<id>", tid, id)
+	}
+	if err := terms.Attach(tid, 0); err != nil {
+		t.Fatal(err)
+	}
+	want := dir
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		want = real
+	}
+	if err := terms.Write(tid, "echo CWD:$(pwd -P)\n"); err != nil {
+		t.Fatal(err)
+	}
+	tev.until(t, tid, "shell cwd", func(out string) bool { return strings.Contains(out, "CWD:"+want) })
+	var found bool
+	for _, tab := range p.remoteTabs() {
+		found = found || tid == qualifyID(id, tab.Session)
+	}
+	if !found {
+		t.Errorf("remote tabs = %+v; want the folder's terminal remembered", p.remoteTabs())
+	}
+	if err := terms.Close(tid); err != nil {
+		t.Errorf("Close(%s) = %v", tid, err)
+	}
+
+	other := workspace.QualifyRoot(id, t.TempDir())
+	if got, err := terms.Open(other, 80, 24); err == nil || got != "" {
+		t.Errorf("Open(%s) = %q, %v; want the folder refused", other, got, err)
+	} else if code, _ := codeOf(err); code != "files.not_added" {
+		t.Errorf("Open(%s) refused with %v (code %q); want files.not_added", other, err, code)
+	}
+}
