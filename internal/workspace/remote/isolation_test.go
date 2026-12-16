@@ -99,7 +99,7 @@ func TestAStalledServerDelaysOnlyItsOwnCalls(t *testing.T) {
 	bDir := syncedFolder(t, b)
 
 	lDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(lDir, "a.txt"), []byte("local\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(lDir, "a.txt"), []byte("local\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	host := local.New(local.Options{

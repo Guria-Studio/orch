@@ -31,7 +31,7 @@ func newProbeEnv(t *testing.T, osName, arch string) *probeEnv {
 	}
 	// Copied with 0755 rather than run in place, so a checkout that lost the
 	// executable bit still works.
-	if err := os.WriteFile(filepath.Join(e.bin, "uname"), src, 0o755); err != nil { // #nosec G306 G703 -- a test executable, copied into t.TempDir()
+	if err := os.WriteFile(filepath.Join(e.bin, "uname"), src, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -56,11 +56,11 @@ func (e *probeEnv) link(t *testing.T, name string) string {
 func (e *probeEnv) installStub(t *testing.T, key string) {
 	t.Helper()
 	dir := filepath.Join(e.home, ".orch", "bin", key)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	stub := "#!/bin/sh\nprintf 'STUB %s %s\\n' \"$$\" \"$*\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "orch"), []byte(stub), 0o755); err != nil { // #nosec G306 -- a test executable
+	if err := os.WriteFile(filepath.Join(dir, "orch"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -79,7 +79,7 @@ func (e *probeEnv) run(t *testing.T, key string) runResult {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := exec.Command("/bin/sh", "-c", cmd.String()) // #nosec G204 -- the command under test, run by a local sh
+	c := exec.Command("/bin/sh", "-c", cmd.String())
 	c.Env = []string{
 		"HOME=" + e.home,
 		"PATH=" + e.bin,

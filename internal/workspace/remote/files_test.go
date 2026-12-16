@@ -19,11 +19,11 @@ func syncedFolder(t *testing.T, c *Client) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, body := range map[string]string{"b.txt": "bee\n", "a.txt": "hello\n"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o750); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var res struct {
@@ -74,7 +74,7 @@ func TestFilesRefuseWhatIsNotAdded(t *testing.T) {
 	c, _, _ := pipeClient(t)
 	syncedFolder(t, c)
 	other := t.TempDir() // never synced: the daemon admits nothing there
-	if err := os.WriteFile(filepath.Join(other, "secret"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(other, "secret"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Files().List(ctxT(t), other, ""); !isCode(err, "files.not_added") {
@@ -102,7 +102,7 @@ func TestFilesWriteReachesLocalSide(t *testing.T) {
 	if err != nil || !res.Conflict {
 		t.Errorf("Write expecting no file over a.txt = %+v, %v; want a conflict", res, err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "hello\n" { // #nosec G304 -- t.TempDir()
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "hello\n" {
 		t.Errorf("a.txt = %q after a conflicting Write", b)
 	}
 	read, err := c.Files().Read(ctxT(t), dir, "a.txt")
@@ -112,7 +112,7 @@ func TestFilesWriteReachesLocalSide(t *testing.T) {
 	if res, err := c.Files().Write(ctxT(t), dir, "a.txt", "changed", read.Version); err != nil || res.Conflict {
 		t.Fatalf("Write at the read version = %+v, %v", res, err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "changed" { // #nosec G304 -- t.TempDir()
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "changed" {
 		t.Errorf("a.txt = %q after Write", b)
 	}
 }

@@ -174,7 +174,7 @@ func cuts(rng *rand.Rand, n int) []int {
 func cutCount(rng *rand.Rand) int { return rng.IntN(5) }
 
 func makePlan(seed uint64) propertyPlan {
-	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)) // #nosec G404 -- a seeded PRNG, so a failing case replays
+	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 	var p propertyPlan
 	tok := 0
 	for s := range p.sides {
@@ -226,11 +226,8 @@ func runProperty(t *testing.T, seed uint64, plan propertyPlan) {
 	defer cancel()
 
 	a, b := net.Pipe()
-	// #nosec G404 -- seeded PRNGs, so a failing case replays
 	rng := rand.New(rand.NewPCG(seed, 1))
-	// #nosec G404 -- seeded from rng, so a failing case replays
 	ca := &chopper{Conn: a, rng: rand.New(rand.NewPCG(rng.Uint64(), 2)), cuts: plan.sides[0].cuts}
-	// #nosec G404 -- seeded from rng, so a failing case replays
 	cb := &chopper{Conn: b, rng: rand.New(rand.NewPCG(rng.Uint64(), 3)), cuts: plan.sides[1].cuts}
 	peers := [2]*propertyPeer{
 		{conn: NewConnWith(ca, Client, Options{Clock: newFakeClock()}), seen: map[int]int{}},

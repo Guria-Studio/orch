@@ -202,7 +202,7 @@ func TestACutLinkReconnectsAndReattachesWithEveryLineOnceInOrder(t *testing.T) {
 	}
 
 	released := done(func() {
-		f, err := os.OpenFile(gate, os.O_WRONLY, 0) // #nosec G304 -- a fifo under the test's temp dir
+		f, err := os.OpenFile(gate, os.O_WRONLY, 0)
 		if err != nil {
 			t.Errorf("open gate: %v", err)
 			return
@@ -213,7 +213,7 @@ func TestACutLinkReconnectsAndReattachesWithEveryLineOnceInOrder(t *testing.T) {
 	wait(t, released, "the loop to take the gate")
 	finished := make(chan string, 1)
 	go func() {
-		b, err := os.ReadFile(fin) // #nosec G304 -- t.TempDir(); blocks until the loop writes it
+		b, err := os.ReadFile(fin) // blocks until the loop writes it
 		if err != nil {
 			t.Errorf("read done: %v", err)
 		}

@@ -37,7 +37,7 @@ func binFixture(t *testing.T, home string) string {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "orch"), []byte("#!/bin/sh\n"), 0o755); err != nil { // #nosec G306 -- a test executable
+		if err := os.WriteFile(filepath.Join(dir, "orch"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		at := base.Add(time.Duration(i) * time.Hour)
@@ -142,7 +142,7 @@ func TestGCRemovesStrayInstallDirs(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(stray, "sub"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stray, "orch"), []byte("half"), 0o700); err != nil { // #nosec G306 -- a test executable
+	if err := os.WriteFile(filepath.Join(stray, "orch"), []byte("half"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	// The install's own temporary link is not ours to judge.
@@ -177,7 +177,7 @@ func TestGCRemovesKeyLinkWithoutTouchingTarget(t *testing.T) {
 	if _, err := os.Lstat(link); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the key-named link is still there (%v)", err)
 	}
-	if b, err := os.ReadFile(victim); err != nil || string(b) != "precious" { // #nosec G304 -- t.TempDir()
+	if b, err := os.ReadFile(victim); err != nil || string(b) != "precious" {
 		t.Fatalf("the link's target was touched: %q, %v", b, err)
 	}
 	if got, want := entries(t, bin), []string{keyC, keyD, currentLink}; !reflect.DeepEqual(got, want) {

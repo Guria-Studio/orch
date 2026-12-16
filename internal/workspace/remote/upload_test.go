@@ -48,12 +48,12 @@ func TestAnUploadOverThePipeCommitsAndNumbersATakenName(t *testing.T) {
 		if err != nil || res.Path != want || !res.Renamed {
 			t.Fatalf("CommitUpload = %+v, %v; want %q renamed", res, err, want)
 		}
-		got, err := os.ReadFile(filepath.Join(dir, want)) // #nosec G304 -- t.TempDir()
+		got, err := os.ReadFile(filepath.Join(dir, want))
 		if err != nil || sha256.Sum256(got) != sum {
 			t.Errorf("%s differs from what was sent (%v)", want, err)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "hello\n" { // #nosec G304 -- t.TempDir()
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "hello\n" {
 		t.Errorf("a.txt = %q, want it untouched", b)
 	}
 }

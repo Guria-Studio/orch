@@ -40,7 +40,7 @@ func TestRemoteFilesWriteThenReadRoundTrips(t *testing.T) {
 	if err != nil || got.Text != "one\n" || got.Version != res.Version {
 		t.Fatalf("Read = %+v, %v; want the text and version written", got, err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "n.txt")); string(b) != "one\n" { // #nosec G304 -- t.TempDir()
+	if b, _ := os.ReadFile(filepath.Join(dir, "n.txt")); string(b) != "one\n" {
 		t.Errorf("server file = %q", b)
 	}
 }
@@ -50,21 +50,21 @@ func TestRemoteFilesStaleWriteIsAConflictAndLeavesTheFile(t *testing.T) {
 	c, _ := client(t, f)
 	dir := syncedTemp(t, c)
 	files := c.Files()
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("disk\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("disk\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	read, err := files.Read(ctxT(t), dir, "a.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("edited elsewhere\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("edited elsewhere\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	res, err := files.Write(ctxT(t), dir, "a.txt", "mine", read.Version)
 	if err != nil || !res.Conflict || res.Version == read.Version {
 		t.Fatalf("Write with a stale expected = %+v, %v; want a conflict at the disk's version", res, err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "edited elsewhere\n" { // #nosec G304 -- t.TempDir()
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "edited elsewhere\n" {
 		t.Errorf("server file = %q after a conflict, want it unchanged", b)
 	}
 }
@@ -113,7 +113,7 @@ func TestRemoteFilesVanishedFolderIsNotAFolder(t *testing.T) {
 	f := startDaemon(t)
 	c, _ := client(t, f)
 	dir := syncedTemp(t, c)
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(dir, dir+".moved"); err != nil {
@@ -136,7 +136,7 @@ func TestRemoteFilesSymlinkOutOfTheFolderIsRefused(t *testing.T) {
 	c, _ := client(t, f)
 	dir := syncedTemp(t, c)
 	outside := t.TempDir()
-	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("s3cret"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("s3cret"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(dir, "link")); err != nil {
@@ -165,10 +165,10 @@ func TestRemoteFilesGitInfoAndWorktreesAreServed(t *testing.T) {
 	c, _ := client(t, f)
 	dir := syncedTemp(t, c)
 	files := c.Files()
-	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o750); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := files.Branch(ctxT(t), dir); err != nil || b != "main" {

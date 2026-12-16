@@ -47,11 +47,11 @@ func TestArgvGoldens(t *testing.T) {
 			got := strings.Join(args, "\n") + "\n"
 			golden := filepath.Join("testdata", "argv", c.name+".txt")
 			if *updateArgv {
-				if err := os.WriteFile(golden, []byte(got), 0o600); err != nil {
+				if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
-			want, err := os.ReadFile(golden) // #nosec G304 -- fixed testdata path
+			want, err := os.ReadFile(golden)
 			if err != nil {
 				t.Fatalf("%v (run with -update-argv to write it)", err)
 			}

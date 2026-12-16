@@ -40,7 +40,7 @@ func init() {
 // on SIGTERM.
 func fakeAgent() {
 	if p := os.Getenv(fakePIDEnv); p != "" {
-		_ = os.WriteFile(p, []byte(strconv.Itoa(os.Getpid())), 0o600) // #nosec G703 -- the path the test put in the env for this helper process
+		_ = os.WriteFile(p, []byte(strconv.Itoa(os.Getpid())), 0o600)
 	}
 	in := bufio.NewScanner(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
@@ -107,7 +107,7 @@ func agentFolder(t *testing.T) string {
 		t.Fatal(err)
 	}
 	argv, _ := json.Marshal([]string{exe, "-test.run=^$"})
-	if err := os.MkdirAll(filepath.Join(dir, ".orchestrator"), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, ".orchestrator"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cfg := "acp:\n  agents:\n    fake: " + string(argv) + "\n"
@@ -120,7 +120,7 @@ func agentFolder(t *testing.T) string {
 // agentPID is the pid the agent wrote.
 func agentPID(t *testing.T, pidFile string) int {
 	t.Helper()
-	b, err := os.ReadFile(pidFile) // #nosec G304 -- the pid file under the test's temp dir
+	b, err := os.ReadFile(pidFile)
 	if err != nil {
 		t.Fatalf("the agent wrote no pid: %v", err)
 	}

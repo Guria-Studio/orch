@@ -30,7 +30,7 @@ func fakeVolume(t *testing.T, home, vol string) trashVolume {
 
 func mustFile(t *testing.T, p string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
@@ -134,10 +134,10 @@ func TestTrashVolumeRefusesSymlinkedSharedDir(t *testing.T) {
 	item := filepath.Join(vol, "a.txt")
 	mustFile(t, item)
 	elsewhere := filepath.Join(base, "elsewhere")
-	if err := os.Mkdir(elsewhere, 0o777); err != nil { // #nosec G301 -- a world-writable dir like /tmp is the case under test
+	if err := os.Mkdir(elsewhere, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(elsewhere, 0o1777); err != nil { // #nosec G302 -- a world-writable sticky dir like /tmp is the case under test
+	if err := os.Chmod(elsewhere, 0o1777); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(elsewhere, filepath.Join(vol, ".orch-trash")); err != nil {
@@ -158,7 +158,7 @@ func TestTrashVolumeRefusesSharedDirOfAnotherUidNotSticky(t *testing.T) {
 	item := filepath.Join(vol, "a.txt")
 	mustFile(t, item)
 	shared := filepath.Join(vol, ".orch-trash")
-	if err := os.Mkdir(shared, 0o755); err != nil { // #nosec G301 -- a shared dir without the sticky bit is the case under test
+	if err := os.Mkdir(shared, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	v := fakeVolume(t, filepath.Join(base, "home", "trash"), vol)
@@ -178,10 +178,10 @@ func TestTrashVolumeRefusesUidDirWithMode0755(t *testing.T) {
 	item := filepath.Join(vol, "a.txt")
 	mustFile(t, item)
 	own := filepath.Join(vol, ".orch-trash", strconv.Itoa(os.Getuid()))
-	if err := os.MkdirAll(own, 0o755); err != nil { // #nosec G301 -- mode 0755 is the case under test
+	if err := os.MkdirAll(own, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(own, 0o755); err != nil { // #nosec G302 -- mode 0755 is the case under test
+	if err := os.Chmod(own, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	v := fakeVolume(t, filepath.Join(base, "home", "trash"), vol)
@@ -220,10 +220,10 @@ func TestTrashVolumeRefusesReadOnlyRoot(t *testing.T) {
 	vol := filepath.Join(base, "vol")
 	item := filepath.Join(vol, "a.txt")
 	mustFile(t, item)
-	if err := os.Chmod(vol, 0o555); err != nil { // #nosec G302 -- a read-only dir is the case under test
+	if err := os.Chmod(vol, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(vol, 0o755) }) // #nosec G302 -- a directory needs its x bit back for t.TempDir's cleanup
+	t.Cleanup(func() { _ = os.Chmod(vol, 0o755) })
 	v := fakeVolume(t, filepath.Join(base, "home", "trash"), vol)
 
 	_, err := v.dest(item)

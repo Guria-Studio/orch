@@ -73,7 +73,7 @@ func agentConfineFixture(t *testing.T) (fixture, *wire.Conn, *agentConfineWorld)
 	if err := os.Symlink(w.canary, filepath.Join(w.p, "link.png")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(w.p+".worktrees", 0o750); err != nil {
+	if err := os.MkdirAll(w.p+".worktrees", 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(w.outside, filepath.Join(w.p+".worktrees", "T9")); err != nil {

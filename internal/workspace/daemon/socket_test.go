@@ -135,7 +135,7 @@ func TestFallbackRefusesADirectoryWithMode0755(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o755); err != nil { // #nosec G302 -- the too-open mode is the case under test
+	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	ln, err := Listen(SocketPath(home))

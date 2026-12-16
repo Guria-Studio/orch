@@ -11,7 +11,7 @@ import (
 func pattern(from, n int64) []byte {
 	p := make([]byte, n)
 	for i := range p {
-		p[i] = byte((from + int64(i)) % 251) // #nosec G115 -- % 251 keeps a non-negative offset in byte range
+		p[i] = byte((from + int64(i)) % 251)
 	}
 	return p
 }

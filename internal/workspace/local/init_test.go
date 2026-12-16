@@ -26,15 +26,15 @@ func TestMain(m *testing.M) {
 	local.RunsTestHelper() // runs_test.go's `orch run` stand-in, when asked for
 	if len(os.Args) == 5 && os.Args[1] == "init" && os.Args[3] == "--project-name" {
 		dir := os.Args[2]
-		if err := os.MkdirAll(filepath.Join(dir, ".orchestrator"), 0o750); err != nil { // #nosec G703 -- the temp dir the test passed to this helper process
+		if err := os.MkdirAll(filepath.Join(dir, ".orchestrator"), 0o750); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n") // nowhere to report a failed stderr write; the exit status says it
 			os.Exit(1)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "tasks.json"), []byte("{}\n"), 0o600); err != nil { // #nosec G703 -- the temp dir the test passed to this helper process
+		if err := os.WriteFile(filepath.Join(dir, "tasks.json"), []byte("{}\n"), 0o600); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n") // nowhere to report a failed stderr write; the exit status says it
 			os.Exit(1)
 		}
-		_ = os.WriteFile(filepath.Join(dir, ".orchestrator", "argv"), []byte(strings.Join(os.Args[1:], " ")), 0o600) // #nosec G703 -- the temp dir the test passed to this helper process
+		_ = os.WriteFile(filepath.Join(dir, ".orchestrator", "argv"), []byte(strings.Join(os.Args[1:], " ")), 0o600)
 		if _, err := os.Stdout.WriteString("orch project initialized\n"); err != nil {
 			os.Exit(1)
 		}

@@ -66,7 +66,7 @@ func inode(t *testing.T, p string) uint64 {
 
 func readIndex(t *testing.T, trash string) []trashRecord {
 	t.Helper()
-	fh, err := os.Open(filepath.Join(trash, trashIndexName)) // #nosec G304 -- t.TempDir()
+	fh, err := os.Open(filepath.Join(trash, trashIndexName))
 	if os.IsNotExist(err) {
 		return nil
 	}

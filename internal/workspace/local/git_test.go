@@ -363,7 +363,7 @@ func newGitRepo(t *testing.T, commit bool) *gitRepo {
 
 // run runs git in the repo for the test's setup and returns its output and error.
 func (r *gitRepo) run(args ...string) (string, error) {
-	cmd := exec.Command("git", args...) // #nosec G204 -- git with this test's own arguments
+	cmd := exec.Command("git", args...)
 	cmd.Dir = r.root
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -391,7 +391,7 @@ func (r *gitRepo) put(rel, body string) {
 
 func (r *gitRepo) read(rel string) string {
 	r.t.Helper()
-	b, err := os.ReadFile(filepath.Join(r.root, rel)) // #nosec G304 -- t.TempDir()
+	b, err := os.ReadFile(filepath.Join(r.root, rel))
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestGitStatusStates(t *testing.T) {
 	t.Run("ahead and behind a local upstream", func(t *testing.T) {
 		r := newGitRepo(t, true)
 		bare := filepath.Join(t.TempDir(), "up.git")
-		if out, err := exec.Command("git", "init", "-q", "--bare", bare).CombinedOutput(); err != nil { // #nosec G204 -- git init on a temp dir this test made
+		if out, err := exec.Command("git", "init", "-q", "--bare", bare).CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
 		r.sh("remote", "add", "origin", bare)
@@ -793,7 +793,7 @@ func TestGitHostileConfigDoesNotRun(t *testing.T) {
 	scripts := t.TempDir()
 	marker := filepath.Join(scripts, "ran")
 	script := filepath.Join(scripts, "evil.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho ran >> '"+marker+"'\nexit 1\n"), 0o700); err != nil { // #nosec G306 -- a test executable
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho ran >> '"+marker+"'\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	r.put("a.txt", "one\n")
@@ -828,7 +828,7 @@ func TestGitHostileConfigDoesNotRun(t *testing.T) {
 	r.g.invalidate(r.root)
 	r.g.Status(r.root)
 	if _, err := os.Stat(marker); err == nil {
-		b, _ := os.ReadFile(marker) // #nosec G304 -- t.TempDir()
+		b, _ := os.ReadFile(marker)
 		t.Fatalf("a program from the repository's config ran during a read: %s", b)
 	}
 }
@@ -965,7 +965,7 @@ func TestGitDiscard(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(r.root, "sub/new.txt")); err == nil {
 			t.Error("the file is still there")
 		}
-		if b, err := os.ReadFile(filepath.Join(trash, "new.txt")); err != nil || string(b) != "precious\n" { // #nosec G304 -- t.TempDir()
+		if b, err := os.ReadFile(filepath.Join(trash, "new.txt")); err != nil || string(b) != "precious\n" {
 			t.Errorf("trash = %q %v", b, err)
 		}
 	})
@@ -1159,7 +1159,7 @@ func TestGitCommit(t *testing.T) {
 	t.Run("a failing hook is reported with its output, and nothing is committed", func(t *testing.T) {
 		r := newGitRepo(t, true)
 		hook := filepath.Join(r.root, ".git", "hooks", "pre-commit")
-		if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'lint: 3 problems' >&2\nexit 1\n"), 0o700); err != nil { // #nosec G306 -- a test executable
+		if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'lint: 3 problems' >&2\nexit 1\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		r.put("a.txt", "a\n")
@@ -1200,7 +1200,7 @@ func TestGitCommit(t *testing.T) {
 	t.Run("a hook's output on success is returned too", func(t *testing.T) {
 		r := newGitRepo(t, true)
 		hook := filepath.Join(r.root, ".git", "hooks", "pre-commit")
-		if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'checked ok'\n"), 0o700); err != nil { // #nosec G306 -- a test executable
+		if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'checked ok'\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		r.put("a.txt", "a\n")
@@ -1560,7 +1560,7 @@ func TestGitCtxCancelKillsProcess(t *testing.T) {
 	}()
 	var pid int
 	for deadline := time.Now().Add(5 * time.Second); pid == 0 && time.Now().Before(deadline); {
-		if b, err := os.ReadFile(pidFile); err == nil { // #nosec G304 -- t.TempDir()
+		if b, err := os.ReadFile(pidFile); err == nil {
 			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 		}
 		if pid == 0 {

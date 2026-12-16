@@ -224,7 +224,7 @@ func TestRunAttachTailsTheNewestLogAndFollowsItsAppends(t *testing.T) {
 	if c := <-chunks; c.Offset != 0 || c.Gap != 0 || string(c.Data) != "new run\n" {
 		t.Fatalf("first chunk = %+v, want the newest log from 0", c)
 	}
-	lf, err := os.OpenFile(newer, os.O_APPEND|os.O_WRONLY, 0) // #nosec G304 -- t.TempDir()
+	lf, err := os.OpenFile(newer, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
