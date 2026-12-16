@@ -124,6 +124,18 @@ starts nothing (the refusal is the coded error `agent.untrusted_command`,
 translated). To forget an answer, delete its entry from `desktop.json` while
 the app is closed.
 
+A folder on a server asks the same question. Its chat runs on the server,
+from the server's copy of the config, and the server's daemon starts a
+folder's own command only when the Mac's `agents.open` carries that exact
+command as allowed (`trusted`; `local.RequireTrusted`); otherwise it starts
+nothing and answers `agent.untrusted_command` with the command and the folder
+files it would run. The window shows that, and *Allow and start* keeps it in
+`desktop.json` under the folder's qualified name (`remote://<server>/…`),
+so the next start sends it. A command that changed on the server (a `git
+pull` there) is refused again and asked about again. On a server, a task
+worktree is asked about on its own: answers are kept per folder exactly as
+the router names it, not per repository.
+
 What the question does not cover, today:
 
 - **Agents from orch's ACP registry are not asked about**, and they run with
@@ -134,13 +146,6 @@ What the question does not cover, today:
   `uv.toml` / `pyproject.toml` (index, sources). Opening a cloned repository
   and starting a registry agent in it is therefore not as safe as starting it
   in a folder you wrote.
-- **A server folder's agents are not asked about**: the server's daemon
-  (`orch serve`) starts its chats with no approval step, so on a server the
-  folder's `acp.agents` runs as configured, from the server's copy of the
-  config, with the daemon's user.
-- **The terminal's local host** (`newLocalHost` in `terminal.go`) builds its
-  own chat service with no approval step; the window's chats do not go
-  through it, but nothing stops a later caller from doing so.
 - **The orch CLI trusts the repository's config, as it always has**: `orch
   run` (a route with `backend: acp`) and `orch acp run` run `acp.agents` as
   written, like every other command a project's config names (the verify

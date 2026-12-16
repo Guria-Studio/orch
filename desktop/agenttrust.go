@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Guria-Studio/orch/internal/acp"
+	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // Workspace trust for a folder's own agent commands. A project's config.yaml
@@ -21,8 +25,14 @@ import (
 // calls TrustAgentCommand, which keeps it in desktop.json (trustedAgents).
 // A different command (the config changed) is asked about again. An agent
 // from orch's registry (npx/uvx package or a CLI on PATH) is not the folder's
-// command and is never asked about. Remote folders are not covered: their
-// agents run on the server, from the server's copy of the config.
+// command and is never asked about.
+//
+// A folder on a server asks the same question: its agent runs there, from the
+// server's copy of the config, and the daemon starts the folder's command
+// only when agents.open carries it as trusted (local.RequireTrusted). The Mac
+// sends what desktop.json allowed for that qualified folder; the server's
+// refusal names the command it would run, which openRemote keeps as the one
+// TrustAgentCommand may allow and shows in the same agent.untrusted_command.
 //
 // Refusing, rather than falling back to the registry's command for the same
 // id, keeps a start from silently running something other than what the
@@ -105,40 +115,6 @@ func escapedWord(s string) string {
 	return b.String()
 }
 
-// folderFiles is the files in dir that argv runs or reads as a word of its
-// own: a program given by a path (./scripts/acp.sh, scripts/acp.sh: a bare
-// name is looked up on PATH, not in the folder) and any later word that names
-// a regular file there (node agent.js, bash x.sh, env node ./agent.js). The
-// agent runs with dir as its working directory, so a relative word is
-// relative to dir; an absolute one counts only inside dir. Words that start
-// with "-" are not read. Allowing the command trusts these files as they are
-// whenever it starts, and a git pull can change them without a new question.
-func folderFiles(dir string, argv []string) []string {
-	var files []string
-	for i, a := range argv {
-		if a == "" || strings.HasPrefix(a, "-") {
-			continue
-		}
-		if i == 0 && !filepath.IsAbs(a) && !strings.ContainsRune(a, '/') && !strings.ContainsRune(a, filepath.Separator) {
-			continue
-		}
-		p := filepath.Clean(a)
-		if filepath.IsAbs(p) {
-			rel, err := filepath.Rel(dir, p)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				continue
-			}
-		} else {
-			p = filepath.Join(dir, p)
-		}
-		if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() || slices.Contains(files, p) {
-			continue
-		}
-		files = append(files, p)
-	}
-	return files
-}
-
 // shadowedAgent is the name of orch's registry agent with id agent, which a
 // folder's acp.agents entry of that id replaces; "" when the registry has none.
 func shadowedAgent(agent string, reg *acp.Registry) string {
@@ -163,6 +139,9 @@ func shadowedAgent(agent string, reg *acp.Registry) string {
 // task worktrees, and one allowed in a worktree is the repository's. The
 // command must still be the same, word for word.
 func trustKey(dir string) string {
+	if _, _, remote, err := workspace.ParseRoot(dir); err == nil && remote {
+		return dir // a server's folder, as the router names it: nothing here to resolve
+	}
 	dir = canonical(dir)
 	if main, ok := mainWorktree(dir); ok {
 		return main
@@ -239,6 +218,13 @@ func (p *Projects) agentTrusted(dir, agent string, argv []string) bool {
 	return ok && slices.Equal(got, argv)
 }
 
+// trustedCommand is the command the person allowed for agent in dir, nil if none.
+func (p *Projects) trustedCommand(dir, agent string) []string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return slices.Clone(p.settings.TrustedAgents[trustKey(dir)][agent])
+}
+
 // trustAgent keeps argv as allowed for agent in dir, and saves.
 func (p *Projects) trustAgent(dir, agent string, argv []string) error {
 	p.change.Lock()
@@ -262,14 +248,20 @@ func (p *Projects) trustAgent(dir, agent string, argv []string) error {
 
 // approveAgent is local.ChatOptions.Approve: nil when the person allowed
 // exactly argv for agent in dir, else agent.untrusted_command.
-func (c *ChatService) approveAgent(dir, agent string, argv []string) error {
+func (c *ChatService) approveAgent(_ context.Context, dir, agent string, argv []string) error {
 	if c.projects != nil && c.projects.agentTrusted(dir, agent, argv) {
 		return nil
 	}
+	return untrusted(dir, agent, argv, local.FolderFiles(dir, argv))
+}
+
+// untrusted is agent.untrusted_command {agent, command, folder, files,
+// shadows} for argv, agent's command in dir, which runs files from it.
+func untrusted(dir, agent string, argv, files []string) error {
 	command := agentCommandText(argv)
 	kv := []string{"agent", agent, "command", command, "folder", dir}
 	text := fmt.Sprintf("this folder's config runs %s as the agent %s: allow it before it starts", command, agent)
-	if files := folderFiles(dir, argv); len(files) > 0 {
+	if len(files) > 0 {
 		shown := make([]string, len(files))
 		for i, f := range files {
 			shown[i] = agentCommandText([]string{f}) // escaped, so one per line
@@ -285,12 +277,42 @@ func (c *ChatService) approveAgent(dir, agent string, argv []string) error {
 	return codedErr("agent.untrusted_command", text, kv...)
 }
 
+// untrustedOnServer is the window's agent.untrusted_command for a server's
+// refusal err (local.RequireTrusted) of agent in dir, a qualified folder: the
+// command the server would run, which TrustAgentCommand may then allow for
+// dir. Any other error is err.
+func (c *ChatService) untrustedOnServer(dir, agent string, err error) error {
+	code, params := codeOf(err)
+	if code != "agent.untrusted_command" {
+		return err
+	}
+	var argv, files []string
+	if json.Unmarshal([]byte(params["argv"]), &argv) != nil || len(argv) == 0 {
+		return err
+	}
+	if f := params["files"]; f != "" && json.Unmarshal([]byte(f), &files) != nil {
+		files = nil
+	}
+	c.mu.Lock()
+	if c.asked == nil {
+		c.asked = map[[2]string][]string{}
+	}
+	c.asked[[2]string{dir, agent}] = argv
+	c.mu.Unlock()
+	return untrusted(dir, agent, argv, files)
+}
+
 // TrustAgentCommand is bound: allows agent's command from projectDir's
 // acp.agents, given back as the window showed it (command, from
 // agent.untrusted_command). Refused when the folder was not added, when its
 // config does not set agent, or when the command there is no longer the one
-// shown: the person never allows a command they did not see.
+// shown: the person never allows a command they did not see. For a folder on
+// a server, the command is the one its server last refused to start
+// (untrustedOnServer); the server checks it again at the next start.
 func (c *ChatService) TrustAgentCommand(projectDir, agent, command string) error {
+	if _, _, remote, err := workspace.ParseRoot(projectDir); err == nil && remote {
+		return c.trustOnServer(projectDir, agent, command)
+	}
 	if err := c.admit(projectDir); err != nil {
 		return err
 	}
@@ -303,7 +325,24 @@ func (c *ChatService) TrustAgentCommand(projectDir, agent, command string) error
 		return fmt.Errorf("this folder's config does not set a command for the agent %s", agent)
 	}
 	if agentCommandText(argv) != command {
-		return c.approveAgent(projectDir, agent, argv) // changed since it was shown: ask again
+		return c.approveAgent(c.ctx, projectDir, agent, argv) // changed since it was shown: ask again
 	}
 	return c.projects.trustAgent(projectDir, agent, argv)
+}
+
+// trustOnServer is TrustAgentCommand for dir, a server's folder.
+func (c *ChatService) trustOnServer(dir, agent, command string) error {
+	if _, _, _, err := c.folder(dir); err != nil {
+		return err
+	}
+	if c.projects == nil {
+		return local.ErrNotAdded(dir)
+	}
+	c.mu.Lock()
+	argv := c.asked[[2]string{dir, agent}]
+	c.mu.Unlock()
+	if len(argv) == 0 || agentCommandText(argv) != command {
+		return fmt.Errorf("start the agent %s again to see the command this folder's config runs", agent)
+	}
+	return c.projects.trustAgent(dir, agent, argv)
 }

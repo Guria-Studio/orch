@@ -55,6 +55,10 @@ type ChatService struct {
 	// opened, for Save.
 	attached map[string]func()
 	remote   map[string]remoteChat
+	// asked is, by qualified folder and agent id, the folder's own command
+	// its server last refused to start until allowed (untrustedOnServer):
+	// the one TrustAgentCommand may allow there.
+	asked map[[2]string][]string
 }
 
 // remoteChat is what Save keeps of a conversation that runs on a server.
@@ -396,13 +400,19 @@ func (c *ChatService) openRemote(h workspace.Host, dir, path, spec, resume strin
 	if err != nil {
 		return Opened{}, err
 	}
-	o, err := h.Agents().Open(callCtx(), path, spec, resume)
+	// The server starts the folder's own agent command only as allowed here
+	// (agenttrust.go): send what the person allowed, ask on its refusal.
+	agent, _ := acp.SplitSpec(spec)
+	ctx := callCtx()
+	if c.projects != nil {
+		ctx = workspace.WithTrustedCommand(ctx, c.projects.trustedCommand(dir, agent))
+	}
+	o, err := h.Agents().Open(ctx, path, spec, resume)
 	if err != nil {
-		return Opened{}, err
+		return Opened{}, c.untrustedOnServer(dir, agent, err)
 	}
 	session := o.ID
 	o.ID = qualifyID(server, session)
-	agent, _ := acp.SplitSpec(spec)
 	c.mu.Lock()
 	if c.remote == nil {
 		c.remote = map[string]remoteChat{}

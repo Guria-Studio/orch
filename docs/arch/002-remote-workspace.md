@@ -692,7 +692,7 @@ type Options struct {
 | `orch.http` | `HTTPRequest` → `HTTPResponse` | |
 | `orch.init` | `{root}` → `{output}` | |
 | `run.start` / `run.stop` / `run.attach` | `{root}` / `{root, now}` / `{root, from}` | |
-| `agents.ids` / `agents.list` / `agents.open` | `{dir}` / `{dir}` / `{dir, spec, resume}` | |
+| `agents.ids` / `agents.list` / `agents.open` | `{dir}` / `{dir}` / `{dir, spec, resume, trusted}` | `trusted` (additive): the folder's own `acp.agents` command the person allowed on the Mac; without that exact command the daemon starts none and answers `agent.untrusted_command {agent, folder, argv, files}` (`local.RequireTrusted`) |
 | `chat.attach` / `chat.ack` | `{id, from}` → `{channel}` / `{id, upTo}` | events as `DATA` (JSON lines) |
 | `chat.send`, `chat.sendBlocks`, `chat.answer`, `chat.setOption`, `chat.setMode`, `chat.cancel`, `chat.close`, `chat.state` | as `Agents` | |
 | `$/cancel` | `{id}` | notification |

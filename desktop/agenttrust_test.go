@@ -9,6 +9,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // A folder's config.yaml can name any program as an agent (acp.agents), and a
@@ -160,9 +161,9 @@ func TestAgentTrustDetail(t *testing.T) {
 		{[]string{"node", "--require=./agent.js"}, nil}, // flags are not read
 		{[]string{"bash", "scripts"}, nil},              // a directory is not a file it runs
 	} {
-		got := folderFiles(dir, tc.argv)
+		got := local.FolderFiles(dir, tc.argv)
 		if !slices.Equal(got, tc.want) {
-			t.Errorf("folderFiles(%q) = %q, want %q", tc.argv, got, tc.want)
+			t.Errorf("FolderFiles(%q) = %q, want %q", tc.argv, got, tc.want)
 		}
 	}
 	reg, err := acp.EmbeddedRegistry()

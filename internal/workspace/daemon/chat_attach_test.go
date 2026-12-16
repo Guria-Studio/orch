@@ -256,7 +256,7 @@ func updateText(c workspace.ChatChunk) string {
 func openAndExchange(t *testing.T, f fixture, c *remote.Client, dir string) (string, int64) {
 	t.Helper()
 	agents := c.Agents()
-	opened, err := agents.Open(ctxT(t), dir, "fake", "")
+	opened, err := agents.Open(trusted(t), dir, "fake", "")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -391,7 +391,7 @@ func TestAPermissionAskedWhileDetachedWaitsForChatAnswer(t *testing.T) {
 func TestAClientThatNeverAcksSeesAGapPastTenMiB(t *testing.T) {
 	f, c, dir := attachFixture(t, nowClock{})
 	agents := c.Agents()
-	opened, err := agents.Open(ctxT(t), dir, "fake", "")
+	opened, err := agents.Open(trusted(t), dir, "fake", "")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -437,7 +437,7 @@ func TestLiveChatEventsWaitForTheBatchClock(t *testing.T) {
 	clk := &manualClock{armed: make(chan *manualTimer, 16)}
 	_, c, dir := attachFixture(t, clk)
 	agents := c.Agents()
-	opened, err := agents.Open(ctxT(t), dir, "fake", "")
+	opened, err := agents.Open(trusted(t), dir, "fake", "")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

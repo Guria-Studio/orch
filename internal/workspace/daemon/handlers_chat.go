@@ -47,6 +47,10 @@ type agentsOpenParams struct {
 	Dir    string `json:"dir"`
 	Spec   string `json:"spec"`
 	Resume string `json:"resume,omitempty"`
+	// Trusted is the folder's own command the person allowed for this agent
+	// on the Mac; the folder's command starts only when it is exactly this
+	// (local.RequireTrusted), else agent.untrusted_command.
+	Trusted []string `json:"trusted,omitempty"`
 }
 
 type agentsDirParams struct {
@@ -118,7 +122,7 @@ func (d *Daemon) chatOf(id string) (string, error) {
 	return local, nil
 }
 
-// agentsOpen is agents.open {dir, spec, resume} → Opened, whose ID is the
+// agentsOpen is agents.open {dir, spec, resume, trusted} → Opened, whose ID is the
 // new session's. The agent starts outside d.mu (it may take minutes); a
 // Close that came meanwhile ends it again.
 func (c *conn) agentsOpen(ctx context.Context, params json.RawMessage) (any, error) {
@@ -134,6 +138,9 @@ func (c *conn) agentsOpen(ctx context.Context, params json.RawMessage) (any, err
 		return nil, errShuttingDown
 	}
 	cl := newChatLog()
+	// A folder's own agent command starts only as the Mac allowed it
+	// (local.RequireTrusted, the host's Approve).
+	ctx = workspace.WithTrustedCommand(ctx, p.Trusted)
 	opened, err := c.openLogged(ctx, p, cl)
 	if err != nil {
 		return nil, err

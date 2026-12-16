@@ -1503,10 +1503,10 @@ commands from a folder's config*; the question names the folder files the
 command runs, which it trusts by name, not by content, and a linked worktree
 shares its repository's answers). `orch run` and `orch acp run` do not ask:
 running them in a project is trusting its config, as running its `make`
-targets is. Neither does a server's daemon (`orch serve`) for a server
-folder's chats, and registry agents (`npx`, `uvx`) are never asked about
-although they run in the folder; that README section lists what is not
-covered.
+targets is. A folder on a server is asked about the same way: the server's
+daemon starts a folder's own command only once the desktop sends it as
+allowed. Registry agents (`npx`, `uvx`) are never asked about although they
+run in the folder; that README section lists what is not covered.
 
 Each dispatch runs orch's own bridge, `orch acp run --config <the run's
 config.yaml> --agent <cli_model>`, in the task's worktree (with `orch run

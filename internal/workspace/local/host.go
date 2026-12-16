@@ -61,7 +61,9 @@ func NewWithStart(opts Options, start StartFunc) workspace.Host {
 	h.orch.bin, h.orch.env = opts.OrchBin, opts.Env
 	h.git = NewGit(GitOptions{Admit: h.Admit, Roots: opts.Roots, Now: opts.Clock})
 	h.search = NewSearch(SearchOptions{Admit: h.Admit, Git: h.git})
-	h.chats = NewChats(ChatOptions{Admit: h.Admit, Env: opts.Env, Home: opts.Home})
+	// A folder's own agent command runs only as the Mac allowed it (the
+	// daemon has no one to ask): RequireTrusted.
+	h.chats = NewChats(ChatOptions{Admit: h.Admit, Env: opts.Env, Home: opts.Home, Approve: RequireTrusted})
 	return h
 }
 

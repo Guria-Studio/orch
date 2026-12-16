@@ -86,7 +86,8 @@ func newMentionWorld(t *testing.T) *mentionWorld {
 		t.Fatalf("folders.sync: %v", err)
 	}
 	w.agents = remote.New(conn, "loopback").Agents()
-	opened, err := w.agents.Open(ctx, w.dir, "fake", "")
+	// The folder's own command, as the person allowed it on the Mac.
+	opened, err := w.agents.Open(workspace.WithTrustedCommand(ctx, []string{exe}), w.dir, "fake", "")
 	if err != nil {
 		t.Fatalf("agents.open: %v", err)
 	}

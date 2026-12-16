@@ -47,7 +47,7 @@ type Chats struct {
 	version string
 	client  string
 	mcp     func(dir string) []acp.MCPServer
-	approve func(dir, agent string, argv []string) error
+	approve func(ctx context.Context, dir, agent string, argv []string) error
 
 	openTimeout, optionTimeout time.Duration
 
@@ -79,12 +79,13 @@ type ChatOptions struct {
 	// an option or mode change; 0 is the package's default.
 	OpenTimeout, OptionTimeout time.Duration
 	// Approve, when set, is asked before an agent whose command is the
-	// folder's own (its config.yaml's acp.agents) starts, with that command
-	// exactly as configured; an error refuses the start and nothing runs. A
-	// cloned repository's config names any program it likes, so the desktop
-	// asks the person once per folder and command (agenttrust.go). nil asks
-	// nothing.
-	Approve func(dir, agent string, argv []string) error
+	// folder's own (its config.yaml's acp.agents) starts, with the start's
+	// context and that command exactly as configured; an error refuses the
+	// start and nothing runs. A cloned repository's config names any program
+	// it likes, so the desktop asks the person once per folder and command
+	// (desktop/agenttrust.go), and a host (the daemon's) takes only the
+	// command the Mac sent as allowed (RequireTrusted). nil asks nothing.
+	Approve func(ctx context.Context, dir, agent string, argv []string) error
 }
 
 // NewChats is the local Agents over o.
@@ -275,7 +276,7 @@ func (c *Chats) open(ctx context.Context, dir, spec, resume string, sink func(wo
 		return workspace.Opened{}, err
 	}
 	if _, own := configured[agent]; own && c.approve != nil {
-		if err := c.approve(dir, agent, slices.Clone(argv)); err != nil {
+		if err := c.approve(ctx, dir, agent, slices.Clone(argv)); err != nil {
 			return workspace.Opened{}, err
 		}
 	}

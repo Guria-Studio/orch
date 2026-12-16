@@ -49,6 +49,10 @@ type agentsOpenParams struct {
 	Dir    string `json:"dir"`
 	Spec   string `json:"spec"`
 	Resume string `json:"resume,omitempty"`
+	// Trusted is the folder's own command the person allowed for this agent
+	// (workspace.WithTrustedCommand on ctx); without it the server refuses
+	// to start a folder's own command.
+	Trusted []string `json:"trusted,omitempty"`
 }
 
 type chatIDParams struct {
@@ -80,11 +84,12 @@ type chatAnswerParams struct {
 	Option     string `json:"option"`
 }
 
-// Open is agents.open {dir, spec, resume}: dir is a server path, admitted
-// there.
+// Open is agents.open {dir, spec, resume, trusted}: dir is a server path,
+// admitted there; trusted is the command ctx carries (WithTrustedCommand).
 func (a agents) Open(ctx context.Context, dir, spec, resume string) (workspace.Opened, error) {
 	var o workspace.Opened
-	if err := a.c.callWithin(ctx, agentOpenDeadline, wire.MethodAgentsOpen, agentsOpenParams{Dir: dir, Spec: spec, Resume: resume}, &o); err != nil {
+	p := agentsOpenParams{Dir: dir, Spec: spec, Resume: resume, Trusted: workspace.TrustedCommand(ctx)}
+	if err := a.c.callWithin(ctx, agentOpenDeadline, wire.MethodAgentsOpen, p, &o); err != nil {
 		return workspace.Opened{}, err
 	}
 	return o, nil

@@ -459,7 +459,7 @@ func TestChatsApproveTheFoldersOwnCommand(t *testing.T) {
 	var asked []ask
 	refuse := workspace.NewCoded("agent.untrusted_command", "not allowed", "agent", "fake")
 	allow := false
-	root, c := chatProject(t, ChatOptions{Approve: func(dir, agent string, argv []string) error {
+	root, c := chatProject(t, ChatOptions{Approve: func(_ context.Context, dir, agent string, argv []string) error {
 		asked = append(asked, ask{dir, agent, append([]string(nil), argv...)})
 		if allow {
 			return nil

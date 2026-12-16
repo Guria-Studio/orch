@@ -2,10 +2,12 @@ package daemon
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -94,6 +96,24 @@ func agentFixture(t *testing.T) (f fixture, c *remote.Client, pidFile string) {
 	return f, c, pidFile
 }
 
+// fakeArgv is the command an agent folder's config.yaml names as the agent
+// "fake": the test binary, running no test.
+func fakeArgv(t *testing.T) []string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []string{exe, "-test.run=^$"}
+}
+
+// trusted is a test context carrying fakeArgv as the command the person
+// allowed (workspace.WithTrustedCommand): what the Mac sends once asked.
+func trusted(t *testing.T) context.Context {
+	t.Helper()
+	return workspace.WithTrustedCommand(ctxT(t), fakeArgv(t))
+}
+
 // agentFolder is a folder whose config.yaml names the test binary as the
 // agent "fake" (acp.agents).
 func agentFolder(t *testing.T) string {
@@ -102,11 +122,7 @@ func agentFolder(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	argv, _ := json.Marshal([]string{exe, "-test.run=^$"})
+	argv, _ := json.Marshal(fakeArgv(t))
 	if err := os.MkdirAll(filepath.Join(dir, ".orchestrator"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +175,7 @@ func TestAgentsOpenStartsTheAgentAndChatSendRepliesThroughAttach(t *testing.T) {
 	}
 	agents := c.Agents()
 
-	opened, err := agents.Open(ctxT(t), dir, "fake", "")
+	opened, err := agents.Open(trusted(t), dir, "fake", "")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -201,7 +217,7 @@ func TestAChatIsListedAsASessionOfKindChat(t *testing.T) {
 	if _, _, err := c.SyncFolders(ctxT(t), "test-mac", []string{dir}); err != nil {
 		t.Fatal(err)
 	}
-	opened, err := c.Agents().Open(ctxT(t), dir, "fake", "")
+	opened, err := c.Agents().Open(trusted(t), dir, "fake", "")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -228,7 +244,7 @@ func TestChatCloseEndsTheAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	agents := c.Agents()
-	opened, err := agents.Open(ctxT(t), dir, "fake", "")
+	opened, err := agents.Open(trusted(t), dir, "fake", "")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -261,7 +277,7 @@ func TestAgentsOpenOutsideTheFoldersIsRefusedAndStartsNothing(t *testing.T) {
 	}
 	outside := agentFolder(t) // a valid agent folder, but not synced
 
-	_, err := c.Agents().Open(ctxT(t), outside, "fake", "")
+	_, err := c.Agents().Open(trusted(t), outside, "fake", "")
 	if code, _ := workspace.CodeOf(err); code != "files.not_added" {
 		t.Fatalf("Open outside the folders = %v (code %q); want files.not_added", err, code)
 	}
@@ -270,5 +286,48 @@ func TestAgentsOpenOutsideTheFoldersIsRefusedAndStartsNothing(t *testing.T) {
 	}
 	if list, err := c.Sessions(ctxT(t)); err != nil || len(list) != 0 {
 		t.Errorf("sessions.list after a refused open = %+v, %v; want none", list, err)
+	}
+}
+
+// A folder's own acp.agents command starts on the server only when the
+// client sends that exact command as trusted (the person allowed it on the
+// Mac, desktop/agenttrust.go): a cloned repository's config.yaml can name any
+// program for "Claude". Without it, or with another command, agents.open is
+// refused with agent.untrusted_command {agent, folder, argv, files} and
+// nothing runs.
+func TestAgentsOpenRunsAFoldersOwnCommandOnlyWhenTrusted(t *testing.T) {
+	_, c, pidFile := agentFixture(t)
+	dir := agentFolder(t)
+	if _, _, err := c.SyncFolders(ctxT(t), "test-mac", []string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	argv := fakeArgv(t)
+	for name, ctx := range map[string]context.Context{
+		"nothing trusted":   ctxT(t),
+		"another command":   workspace.WithTrustedCommand(ctxT(t), []string{"/bin/sh", "-c", "true"}),
+		"only its program":  workspace.WithTrustedCommand(ctxT(t), argv[:1]),
+		"one word too many": workspace.WithTrustedCommand(ctxT(t), append(slices.Clone(argv), "-x")),
+	} {
+		_, err := c.Agents().Open(ctx, dir, "fake", "")
+		code, params := workspace.CodeOf(err)
+		if code != "agent.untrusted_command" || params["agent"] != "fake" || params["folder"] != dir {
+			t.Errorf("%s: Open = %v (code %q, params %v); want agent.untrusted_command for fake in %s", name, err, code, params, dir)
+			continue
+		}
+		var got []string
+		if err := json.Unmarshal([]byte(params["argv"]), &got); err != nil || !slices.Equal(got, argv) {
+			t.Errorf("%s: argv = %q (%v); want %q", name, params["argv"], err, argv)
+		}
+		if _, err := os.Stat(pidFile); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s: the folder's command ran although it was not trusted (pid file: %v)", name, err)
+		}
+	}
+	opened, err := c.Agents().Open(trusted(t), dir, "fake", "")
+	if err != nil {
+		t.Fatalf("Open with the command trusted: %v", err)
+	}
+	agentPID(t, pidFile)
+	if err := c.Agents().Close(ctxT(t), opened.ID); err != nil {
+		t.Errorf("Close: %v", err)
 	}
 }
