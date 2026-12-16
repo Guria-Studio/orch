@@ -60,7 +60,9 @@ cd desktop/frontend && pnpm typecheck
    reachable from outside the window.
 3. A conversation runs the agent in the project's folder, with orch's MCP
    tools when `orch` is on your PATH. *Always allow* is kept by the agent, not
-   by orch.
+   by orch. An agent whose command comes from the folder's own
+   `.orchestrator/config.yaml` (`acp.agents`) is asked about first: see
+   [Agent commands from a folder's config](#agent-commands-from-a-folders-config).
 4. Drag files or folders from the Finder onto the Files tree to copy them
    into the project: onto a folder to put them there, onto a file to use its
    folder, onto the background for the project's root. Nothing is overwritten
@@ -86,6 +88,63 @@ cd desktop/frontend && pnpm typecheck
 
 14. *Settings > Language* switches the app between English, Español and Português (Brazil) at once, no restart; *System* (the default) follows the Mac's preferred languages (es… → Spanish, pt… → Portuguese, anything else → English). The choice is saved in `desktop.json` (`language`); the messages live in `frontend/src/i18n/` (English is the source, a missing translation fails `tsc`).
 15. Conversations survive a restart: each is a JSON file under `orch/conversations/` beside `desktop.json` (its transcript, title, folder, agent and ACP session id; image data is left out), written when a message is sent and when a turn ends (`chat_store.go`). They show in the sidebar at launch with no agent started; the next message starts the agent again and continues its session with ACP `session/load` when the agent advertises `loadSession`, else (or when the load fails) in a new session, and the thread says the earlier context is gone. The **×** beside the tabs deletes the conversation and its file.
+
+### Agent commands from a folder's config
+
+A project's `.orchestrator/config.yaml` can set `acp.agents.<id>` to any
+command, and a chat with that agent runs it in the folder with your
+permissions; a cloned repository's config is its author's. So the first
+time a chat (a new one, or one reopened from an earlier launch) would run a
+folder's own command, nothing starts: the window shows the folder, the agent
+and the exact command, word for word (each word that is not plain is
+single-quoted), with *Cancel* focused. *Allow and start* keeps the answer in
+`desktop.json` (`trustedAgents`: by folder, by agent id, the command as it was
+allowed) and starts the chat; the folder is asked again if its command
+changes, and another folder with the same config is asked on its own. *Cancel*
+starts nothing (the refusal is the coded error `agent.untrusted_command`,
+translated). Agents from orch's ACP registry (an `npx`/`uvx` package or a CLI
+on PATH) are not the folder's command and are not asked about. A remote
+folder's agents run on the server from the server's copy of the config and
+are not covered. To forget an answer, delete its entry from `desktop.json`
+while the app is closed.
+
+### What the window lets in
+
+The window's page is `wails://localhost` (`wails://localhost:<vite port>` under
+`wails3 dev`). Everything the app serves goes through one guard
+(`guard.go`, the asset server's middleware, which Wails runs before its own
+`/wails/` handlers):
+
+- The bound methods (`/wails/runtime` and Wails' other `/wails/` endpoints)
+  and the projects' API (`/api/`, `/p/`, `/r/`) answer only the window's own
+  page. A request whose `Origin` is anything else (a page in the browser tab's
+  frame is `http://localhost:<port>`; a sandboxed one is `null`), or whose
+  `Sec-Fetch-Site` is `cross-site` or `same-site`, is refused with 403;
+  `/wails/runtime` takes POST only (an `<img>` or a `<script>` sends GET), and
+  a write with no `Origin` must be `application/json`, which no form can send.
+- The page carries a Content-Security-Policy: scripts only from the app (no
+  inline script, no `eval`; WebAssembly for the code highlighter), styles
+  inline too (Monaco, xterm, shiki), images and fonts from the app and
+  `data:`/`blob:`, fetches to the app only, frames of http(s), the app's
+  `/_file/` route and `blob:` (a PDF), no plugins, no `<base>`, no form posts,
+  and `frame-ancestors 'none'`, so no page can load the app inside a frame.
+  Images from the web in a chat's or a note's Markdown do not load. Under
+  `wails3 dev` it also allows inline scripts (React Refresh's preamble) and
+  Vite's HMR socket.
+- Every answer of the projects' API carries a sandboxing policy and `nosniff`,
+  so an HTML or SVG file a test left (served under `/p/<id>/api/tests/…`)
+  never runs script at the app's origin.
+- The dashboard's operator writes, in process and through a server's bridge,
+  are stamped `Host: localhost:0` and also check the `Origin` themselves
+  (`internal/dashboard` `sameOriginLocal`): its host and port must be the
+  request's, or the window's `wails://localhost`.
+
+A previewed page (the browser tab) keeps its own origin
+(`allow-same-origin` on http(s) frames: a dev server's cookies, storage and
+API calls need it). That origin is never the app's, so it reaches none of the
+above. A project file shown with *Abrir en browser* is served at the app's
+origin but sandboxed by its own policy (`sandbox allow-scripts`, no
+`allow-same-origin`): it runs as an opaque origin.
 
 ### Task worktrees
 
