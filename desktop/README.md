@@ -112,7 +112,14 @@ other change to such a file takes effect at the next start without a new
 question. *Allow and start* keeps the answer in
 `desktop.json` (`trustedAgents`: by folder, by agent id, the command as it was
 allowed) and starts the chat; the folder is asked again if its command
-changes, and another folder with the same config is asked on its own. *Cancel*
+changes, and another folder with the same config is asked on its own. A
+linked worktree of a repository (a task's worktree, or any `git worktree
+add`) shares its repository's answers, kept under the main worktree's path,
+so the same command is not asked about again in each task's worktree; orch
+reads git's own files for this and believes a folder's `.git` file only when
+the repository's `worktrees/<name>/gitdir` names that folder back, so a
+`.git` file copied into some other folder does not borrow a repository's
+trust. Paths are compared with their symlinks resolved. *Cancel*
 starts nothing (the refusal is the coded error `agent.untrusted_command`,
 translated). Agents from orch's ACP registry (an `npx`/`uvx` package or a CLI
 on PATH) are not the folder's command and are not asked about. A remote

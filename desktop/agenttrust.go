@@ -156,7 +156,80 @@ func shadowedAgent(agent string, reg *acp.Registry) string {
 	return ""
 }
 
-func trustKey(dir string) string { return filepath.Clean(dir) }
+// trustKey is the folder an answer is kept under: dir with its symlinks
+// resolved, or, when dir is a linked worktree of a repository (git worktree
+// add, as a task's worktree is), that repository's main worktree. So the
+// command a project's folder allowed is not asked about again in each of its
+// task worktrees, and one allowed in a worktree is the repository's. The
+// command must still be the same, word for word.
+func trustKey(dir string) string {
+	dir = canonical(dir)
+	if main, ok := mainWorktree(dir); ok {
+		return main
+	}
+	return dir
+}
+
+// canonical is path cleaned, with its symlinks resolved when it exists.
+func canonical(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return filepath.Clean(path)
+}
+
+// mainWorktree is the main worktree of the repository dir is a linked
+// worktree of. It reads git's files rather than running git in a folder that
+// may not be trusted yet, and it believes dir's .git file only when the
+// repository agrees: dir/.git names <repo>/.git/worktrees/<name>, and that
+// entry's own gitdir names dir/.git back. A folder cannot write into another
+// repository's .git, so a .git file copied into a folder (a downloaded
+// archive can carry one) does not borrow that repository's trust. A bare
+// repository has no main worktree, and its worktrees keep their own trust.
+func mainWorktree(dir string) (string, bool) {
+	dotgit := filepath.Join(dir, ".git")
+	if fi, err := os.Lstat(dotgit); err != nil || !fi.Mode().IsRegular() || fi.Size() > 4096 {
+		return "", false
+	}
+	gitdir, ok := gitPointer(dotgit, dir, "gitdir: ")
+	if !ok {
+		return "", false
+	}
+	back, ok := gitPointer(filepath.Join(gitdir, "gitdir"), gitdir, "")
+	if !ok || back != dotgit {
+		return "", false
+	}
+	common, ok := gitPointer(filepath.Join(gitdir, "commondir"), gitdir, "")
+	if !ok || filepath.Base(common) != ".git" || filepath.Dir(gitdir) != filepath.Join(common, "worktrees") {
+		return "", false
+	}
+	main := filepath.Dir(common)
+	if fi, err := os.Lstat(common); err != nil || !fi.IsDir() || main == dir {
+		return "", false
+	}
+	return main, true
+}
+
+// gitPointer reads a one-line git pointer file (.git's "gitdir: …", a
+// worktree entry's gitdir or commondir): the path after prefix, relative to
+// base when it is not absolute, canonical.
+func gitPointer(file, base, prefix string) (string, bool) {
+	if fi, err := os.Lstat(file); err != nil || !fi.Mode().IsRegular() || fi.Size() > 4096 {
+		return "", false
+	}
+	b, err := os.ReadFile(file) // #nosec G304 -- a git pointer file, size-checked, only compared
+	if err != nil {
+		return "", false
+	}
+	line, ok := strings.CutPrefix(strings.TrimRight(string(b), "\r\n"), prefix)
+	if !ok || line == "" || strings.ContainsAny(line, "\r\n\x00") {
+		return "", false
+	}
+	if !filepath.IsAbs(line) {
+		line = filepath.Join(base, line)
+	}
+	return canonical(line), true
+}
 
 // agentTrusted reports whether the person allowed exactly argv for agent in dir.
 func (p *Projects) agentTrusted(dir, agent string, argv []string) bool {

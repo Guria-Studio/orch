@@ -56,7 +56,7 @@ func TestFolderAgentCommandNeedsTrust(t *testing.T) {
 
 	// Kept in desktop.json, for this folder only.
 	s, err := loadSettings(settingsPath())
-	if err != nil || !slices.Equal(s.TrustedAgents[root]["fake"], []string{"desktop-fake-agent"}) {
+	if err != nil || !slices.Equal(s.TrustedAgents[trustKey(root)]["fake"], []string{"desktop-fake-agent"}) {
 		t.Errorf("saved trust = %v, %v", s.TrustedAgents, err)
 	}
 	refused(other, "desktop-fake-agent")
@@ -224,4 +224,77 @@ func admitChatUntrusted(t *testing.T, c *ChatService, dirs ...string) {
 	c.projects.mu.Lock()
 	c.projects.settings.TrustedAgents = nil
 	c.projects.mu.Unlock()
+}
+
+// A linked worktree of a repository (a task's, from git worktree add) shares
+// the trust its repository's folder was given: the same command is not asked
+// about again in each task's worktree. A different command still is, and a
+// folder whose .git file merely names a trusted repository (a downloaded
+// archive can carry one) is not taken for its worktree: git's own back-link
+// in the repository must name that folder.
+func TestTrustIsTheRepositorysAcrossItsWorktrees(t *testing.T) {
+	base := t.TempDir()
+	main := filepath.Join(base, "main")
+	otherRepo(t, main)
+	wt := filepath.Join(base, "wt")
+	gitIn(t, main, "worktree", "add", "-q", "--detach", wt)
+
+	t.Setenv("HOME", t.TempDir())
+	p := newProjects(Settings{})
+	t.Cleanup(func() { _ = p.ServiceShutdown() })
+	argv := []string{"./scripts/acp.sh"}
+	if err := p.trustAgent(main, "a", argv); err != nil {
+		t.Fatal(err)
+	}
+	if !p.agentTrusted(wt, "a", argv) {
+		t.Error("a worktree of the trusted repository was asked again for the same command")
+	}
+	if p.agentTrusted(wt, "a", []string{"./other.sh"}) {
+		t.Error("a different command was trusted in the worktree")
+	}
+	if p.agentTrusted(wt, "b", argv) {
+		t.Error("another agent id was trusted in the worktree")
+	}
+
+	// Trust given in the worktree is the repository's too.
+	if err := p.trustAgent(wt, "c", argv); err != nil {
+		t.Fatal(err)
+	}
+	if !p.agentTrusted(main, "c", argv) {
+		t.Error("trust given in a worktree did not reach its repository's folder")
+	}
+
+	// A .git file naming the trusted repository's worktree entry, in a folder
+	// that is not that worktree.
+	entries, err := os.ReadDir(filepath.Join(main, ".git", "worktrees"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("worktrees: %v %v", entries, err)
+	}
+	name := entries[0].Name()
+	forged := filepath.Join(base, "forged")
+	if err := os.MkdirAll(forged, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	gitdir := "gitdir: " + filepath.Join(main, ".git", "worktrees", name) + "\n"
+	if err := os.WriteFile(filepath.Join(forged, ".git"), []byte(gitdir), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p.agentTrusted(forged, "a", argv) {
+		t.Error("a folder whose .git file names the trusted repository was trusted as its worktree")
+	}
+	// Nor one that points at the repository's .git itself.
+	if err := os.WriteFile(filepath.Join(forged, ".git"), []byte("gitdir: "+filepath.Join(main, ".git")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p.agentTrusted(forged, "a", argv) {
+		t.Error("a folder whose .git file names the repository's .git was trusted")
+	}
+	// A folder that is not a repository keeps its own trust.
+	plain := filepath.Join(base, "plain")
+	if err := os.MkdirAll(plain, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if p.agentTrusted(plain, "a", argv) {
+		t.Error("an unrelated folder was trusted")
+	}
 }
