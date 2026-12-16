@@ -1,11 +1,14 @@
 import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
-import { trustPrompt, type TrustStore } from "../agentTrust";
+import { trustPrompt, visible, type TrustStore } from "../agentTrust";
 import { useT } from "../i18n";
 
 // The question before a folder's own agent command first runs (agentTrust.ts):
-// the folder, the agent and the exact command, word for word as it will run.
-// Cancel has the focus, so Enter does not allow; Escape and a click outside
-// are Cancel too.
+// the folder, the agent and the exact command, word for word as it will run;
+// the files in the folder it runs, which allowing trusts too and a git pull
+// can change; and orch's own agent of that id, when the folder replaces one.
+// Nothing shown can hide or reorder characters: the Go side escapes the
+// command and files, visible() the folder and the agent id. Cancel has the
+// focus, so Enter does not allow; Escape and a click outside are Cancel too.
 export function AgentTrustPrompt({ store = trustPrompt }: { store?: TrustStore }) {
   const t = useT();
   const q = useSyncExternalStore(store.subscribe, store.snapshot);
@@ -27,9 +30,16 @@ export function AgentTrustPrompt({ store = trustPrompt }: { store?: TrustStore }
           {t("chat.trust.title")}
         </h2>
         <div id="agent-trust-body" className="mt-2 space-y-2 text-xs">
-          <p className="break-all text-muted-fg">{t("chat.trust.body", { folder: q.folder, agent: q.agent })}</p>
+          <p className="break-all text-muted-fg">{t("chat.trust.body", { folder: visible(q.folder), agent: visible(q.agent) })}</p>
+          {q.shadows ? <p className="rounded-md border border-amber-600/50 bg-amber-600/10 p-2 text-fg">{t("chat.trust.shadows", { agent: visible(q.agent), name: visible(q.shadows) })}</p> : null}
           <p className="text-muted-fg">{t("chat.trust.command")}</p>
-          <pre className="max-h-40 overflow-auto rounded-md border border-line bg-bg p-2 font-mono text-[11px] whitespace-pre-wrap break-all text-fg select-text">{q.command}</pre>
+          <pre className="max-h-40 overflow-auto rounded-md border border-line bg-bg p-2 font-mono text-[11px] whitespace-pre-wrap break-all text-fg select-text">{visible(q.command)}</pre>
+          {q.files?.length ? (
+            <>
+              <p className="text-muted-fg">{t("chat.trust.files")}</p>
+              <pre className="max-h-24 overflow-auto rounded-md border border-line bg-bg p-2 font-mono text-[11px] whitespace-pre-wrap break-all text-fg select-text">{q.files.map(visible).join("\n")}</pre>
+            </>
+          ) : null}
           <p className="text-muted-fg">{t("chat.trust.remembered")}</p>
         </div>
         <div className="mt-4 flex justify-end gap-2">

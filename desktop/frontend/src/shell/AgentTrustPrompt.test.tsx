@@ -26,6 +26,35 @@ describe("AgentTrustPrompt", () => {
     expect(document.activeElement?.textContent).toBe("Cancel");
   });
 
+  it("names the folder's files it runs and the agent it replaces, and that a pull can change them", () => {
+    const store = createTrustStore();
+    render(<AgentTrustPrompt store={store} />);
+    act(() => void store.ask({ ...q, agent: "gemini", files: ["/code/cloned/scripts/acp.sh"], shadows: "Gemini CLI" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("/code/cloned/scripts/acp.sh");
+    expect(dialog.textContent).toContain("git pull");
+    expect(dialog.textContent).toContain("Gemini CLI");
+  });
+
+  it("says nothing of files or a replaced agent when there are none", () => {
+    const store = createTrustStore();
+    render(<AgentTrustPrompt store={store} />);
+    act(() => void store.ask(q));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).not.toContain("git pull");
+    expect(dialog.textContent).not.toContain("replaces");
+  });
+
+  it("shows a folder or agent id's invisible characters as escapes", () => {
+    const store = createTrustStore();
+    render(<AgentTrustPrompt store={store} />);
+    act(() => void store.ask({ folder: "/code/safe\u202ehs.evil", agent: "a\u200bb", command: "c" }));
+    const text = screen.getByRole("alertdialog").textContent ?? "";
+    expect(text).not.toMatch(/[\u202e\u200b]/);
+    expect(text).toContain("/code/safe\\u202ehs.evil");
+    expect(text).toContain("a\\u200bb");
+  });
+
   it("answers yes on Allow and no on Cancel or Escape", async () => {
     const store = createTrustStore();
     render(<AgentTrustPrompt store={store} />);

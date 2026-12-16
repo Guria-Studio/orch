@@ -2,9 +2,14 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Guria-Studio/orch/internal/acp"
 )
 
 // Workspace trust for a folder's own agent commands. A project's config.yaml
@@ -32,20 +37,123 @@ type Trust struct {
 
 // agentCommandText is argv as the window shows it and TrustAgentCommand
 // takes it back: the words, each single-quoted for a POSIX shell when it is
-// not plain, so a space or a quote inside one word cannot pass for two.
+// not plain, so a space or a quote inside one word cannot pass for two. A word
+// with anything that does not print (a control character, a newline, a
+// zero-width or bidi formatting character such as U+202E, a space other than
+// U+0020, a byte that is not UTF-8) is written $'...' with each such character
+// as an escape (\n, \x1b, \u202e): what is shown is what runs, character
+// for character, and no two commands read the same.
 func agentCommandText(argv []string) string {
-	plain := func(r rune) bool {
-		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:,+@%~", r)
-	}
 	words := make([]string, len(argv))
 	for i, a := range argv {
-		if a != "" && strings.IndexFunc(a, func(r rune) bool { return !plain(r) }) < 0 {
+		switch {
+		case a != "" && strings.IndexFunc(a, func(r rune) bool { return !plainRune(r) }) < 0:
 			words[i] = a
-			continue
+		case printable(a):
+			words[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		default:
+			words[i] = escapedWord(a)
 		}
-		words[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 	}
 	return strings.Join(words, " ")
+}
+
+func plainRune(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:,+@%~", r)
+}
+
+// printable: valid UTF-8 whose every character prints, U+0020 the only space.
+func printable(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	return strings.IndexFunc(s, func(r rune) bool { return r != ' ' && !unicode.IsPrint(r) }) < 0
+}
+
+// escapedWord is s in ANSI-C quoting ($'...', bash, zsh and POSIX 2024),
+// every character that does not print as an escape.
+func escapedWord(s string) string {
+	var b strings.Builder
+	b.WriteString("$'")
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && n == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '\'':
+			b.WriteString(`\'`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == ' ' || unicode.IsPrint(r):
+			b.WriteRune(r)
+		case r < 0x80:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r <= 0xffff:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			fmt.Fprintf(&b, `\U%08x`, r)
+		}
+		i += n
+	}
+	b.WriteString("'")
+	return b.String()
+}
+
+// folderFiles is the files in dir that argv runs or reads as a word of its
+// own: a program given by a path (./scripts/acp.sh, scripts/acp.sh: a bare
+// name is looked up on PATH, not in the folder) and any later word that names
+// a regular file there (node agent.js, bash x.sh, env node ./agent.js). The
+// agent runs with dir as its working directory, so a relative word is
+// relative to dir; an absolute one counts only inside dir. Words that start
+// with "-" are not read. Allowing the command trusts these files as they are
+// whenever it starts, and a git pull can change them without a new question.
+func folderFiles(dir string, argv []string) []string {
+	var files []string
+	for i, a := range argv {
+		if a == "" || strings.HasPrefix(a, "-") {
+			continue
+		}
+		if i == 0 && !filepath.IsAbs(a) && !strings.ContainsRune(a, '/') && !strings.ContainsRune(a, filepath.Separator) {
+			continue
+		}
+		p := filepath.Clean(a)
+		if filepath.IsAbs(p) {
+			rel, err := filepath.Rel(dir, p)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				continue
+			}
+		} else {
+			p = filepath.Join(dir, p)
+		}
+		if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() || slices.Contains(files, p) {
+			continue
+		}
+		files = append(files, p)
+	}
+	return files
+}
+
+// shadowedAgent is the name of orch's registry agent with id agent, which a
+// folder's acp.agents entry of that id replaces; "" when the registry has none.
+func shadowedAgent(agent string, reg *acp.Registry) string {
+	if reg == nil {
+		return ""
+	}
+	for _, a := range reg.Agents {
+		if a.ID == agent {
+			if a.Name != "" {
+				return a.Name
+			}
+			return a.ID
+		}
+	}
+	return ""
 }
 
 func trustKey(dir string) string { return filepath.Clean(dir) }
@@ -86,9 +194,22 @@ func (c *ChatService) approveAgent(dir, agent string, argv []string) error {
 		return nil
 	}
 	command := agentCommandText(argv)
-	return codedErr("agent.untrusted_command",
-		fmt.Sprintf("this folder's config runs %s as the agent %s: allow it before it starts", command, agent),
-		"agent", agent, "command", command, "folder", dir)
+	kv := []string{"agent", agent, "command", command, "folder", dir}
+	text := fmt.Sprintf("this folder's config runs %s as the agent %s: allow it before it starts", command, agent)
+	if files := folderFiles(dir, argv); len(files) > 0 {
+		shown := make([]string, len(files))
+		for i, f := range files {
+			shown[i] = agentCommandText([]string{f}) // escaped, so one per line
+		}
+		kv = append(kv, "files", strings.Join(shown, "\n"))
+		text += "; it runs " + strings.Join(shown, ", ") + " from the folder"
+	}
+	reg, _ := acp.EmbeddedRegistry()
+	if name := shadowedAgent(agent, reg); name != "" {
+		kv = append(kv, "shadows", name)
+		text += "; it replaces orch's own " + name + " agent"
+	}
+	return codedErr("agent.untrusted_command", text, kv...)
 }
 
 // TrustAgentCommand is bound: allows agent's command from projectDir's

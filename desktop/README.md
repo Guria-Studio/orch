@@ -97,7 +97,19 @@ permissions; a cloned repository's config is its author's. So the first
 time a chat (a new one, or one reopened from an earlier launch) would run a
 folder's own command, nothing starts: the window shows the folder, the agent
 and the exact command, word for word (each word that is not plain is
-single-quoted), with *Cancel* focused. *Allow and start* keeps the answer in
+single-quoted), with *Cancel* focused. Nothing in the question can hide or
+reorder characters: a control character, a newline, a zero-width or bidi
+formatting character (U+202E, U+2066…), a space other than U+0020 or a byte
+that is not UTF-8 is shown as an escape (`$'evil\u202etxt.sh'`), in the
+command, the folder's path and the agent id alike. When the folder's id is
+also one of orch's own registry agents (say `gemini`), the question says the
+folder replaces it. When the command runs a file in the folder — a program
+given by a path (`./scripts/acp.sh`) or a later word naming a file there
+(`node agent.js`, `bash x.sh`) — the question lists those files and says
+plainly that allowing the command trusts them too: orch keeps the command,
+not the files' contents (it does not hash them), so a `git pull` or any
+other change to such a file takes effect at the next start without a new
+question. *Allow and start* keeps the answer in
 `desktop.json` (`trustedAgents`: by folder, by agent id, the command as it was
 allowed) and starts the chat; the folder is asked again if its command
 changes, and another folder with the same config is asked on its own. *Cancel*
