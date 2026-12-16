@@ -4,6 +4,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 
@@ -110,13 +111,26 @@ func isAppOrigin(origin string) bool {
 
 // privileged is a path only the window's page may call: the runtime (bound
 // methods), Wails' other endpoints, and the dashboard's API (/api, /p, and a
-// server's through the bridge, /r).
+// server's through the bridge, /r). It takes a cleaned path (cleanPath).
 func privileged(path string) bool {
 	if guardStatic[path] {
 		return false
 	}
-	return strings.HasPrefix(path, "/wails/") || path == runtimePath ||
-		strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/p/") || strings.HasPrefix(path, "/r/")
+	switch path {
+	case "/wails", "/api", "/p", "/r":
+		return true
+	}
+	return strings.HasPrefix(path, "/wails/") || isAPI(path)
+}
+
+// cleanPath is the path a request names once "." and ".." are resolved, as
+// ServeMux redirects to it, so /x/../api/… is judged as /api/….
+func cleanPath(p string) string {
+	c := path.Clean("/" + p)
+	if strings.HasSuffix(p, "/") && c != "/" {
+		c += "/"
+	}
+	return c
 }
 
 func isAPI(path string) bool {
@@ -125,7 +139,7 @@ func isAPI(path string) bool {
 
 // guardRefusal is why r may not reach a privileged path, with its status; 0
 // when it may.
-func guardRefusal(r *http.Request) (int, string) {
+func guardRefusal(r *http.Request, clean string) (int, string) {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "cross-site", "same-site":
 		return http.StatusForbidden, "cross-origin request refused"
@@ -134,7 +148,7 @@ func guardRefusal(r *http.Request) (int, string) {
 	if origin != "" && !isAppOrigin(origin) {
 		return http.StatusForbidden, "cross-origin request refused"
 	}
-	if r.URL.Path == runtimePath && r.Method != http.MethodPost {
+	if clean == runtimePath && r.Method != http.MethodPost {
 		return http.StatusMethodNotAllowed, "POST only"
 	}
 	if origin == "" && r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -153,9 +167,9 @@ func guardRefusal(r *http.Request) (int, string) {
 func guardApp(next http.Handler, dev bool) http.Handler {
 	page := appCSP(dev)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := r.URL.Path
+		path := cleanPath(r.URL.Path)
 		if privileged(path) {
-			if code, why := guardRefusal(r); code != 0 {
+			if code, why := guardRefusal(r, path); code != 0 {
 				if code == http.StatusMethodNotAllowed {
 					w.Header().Set("Allow", http.MethodPost)
 				}

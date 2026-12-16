@@ -71,6 +71,11 @@ func TestGuardRefusesOtherOrigins(t *testing.T) {
 		{"page writes the portfolio", "DELETE", "/api/anything", with("Origin", "null"), false},
 		{"page reads the API with fetch", "GET", "/api/portfolio", with("Origin", "http://localhost:3000"), false},
 
+		// A path that only cleans to a privileged one (ServeMux redirects it there).
+		{"dotted runtime path", "GET", "/x/../wails/runtime", nil, false},
+		{"dotted API write", "POST", "/assets/../p/alpha/api/task/T1/note", with("Origin", "http://localhost:3000", "Content-Type", "application/json"), false},
+		{"API root without slash", "POST", "/api", with("Origin", "http://localhost:3000", "Content-Type", "application/json"), false},
+
 		// Static files are the page's own and public: anything may load them.
 		{"runtime.js", "GET", "/wails/runtime.js", with("Origin", "http://localhost:3000"), true},
 		{"the page", "GET", "/", nil, true},
