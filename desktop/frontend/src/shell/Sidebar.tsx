@@ -12,7 +12,7 @@ import { t as tr, useT } from "../i18n";
 import { Worktrees } from "./Worktrees";
 import { AddProjectMenu } from "./AddProject";
 import { hostTone, type HostTone, type ServerInfo } from "../servers";
-import { groupByHost, parseRoot, remoteRoots, type RemoteFolder } from "../hosts";
+import { groupByHost, hostOf, parseRoot, remoteRoots, type RemoteFolder } from "../hosts";
 import type { TaskWorktree } from "../models";
 
 export type View = "home" | "tasks" | "agents" | "skills" | "vault" | "task" | "chat" | "new" | "file" | "init";
@@ -67,6 +67,94 @@ export function Sidebar(props: Props) {
     const next = new Set(set);
     if (!next.delete(id)) next.add(id);
     return next;
+  };
+
+  // One folder, local or on a server: its conversations, its task worktrees
+  // when it is an orch project, orch's setup when it is a plain folder.
+  const folderRow = (w: Workspace) => {
+    const p = w.project;
+    const remotePath = hostOf(w.root) === "local" ? "" : parseRoot(w.root).path;
+    const chats = folderChats(props.conversations, w.root, query);
+    const allChats = props.conversations.filter((c) => c.projectId === w.root);
+    // A search hides a folder whose name and chats all miss it.
+    if (q && !w.name.toLowerCase().includes(q) && chats.length === 0) return null;
+    const open = !closed.has(w.root) || (q !== "" && chats.length > 0);
+    const active = props.activeRoot === w.root;
+    const where = remotePath || w.root;
+    return (
+      <div key={w.root} className="mb-1">
+        <div className={`group flex h-7 items-center rounded-md pr-0.5 ${active ? "bg-white/5" : "hover:bg-white/5"}`}>
+          <button
+            type="button"
+            aria-label={t(open ? "shell.sidebar.fold" : "shell.sidebar.unfold", { name: w.name })}
+            onClick={() => setClosed(toggleIn(closed, w.root))}
+            className="flex h-full items-center pl-2 text-muted-fg hover:text-fg"
+          >
+            {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
+          </button>
+          <button
+            type="button"
+            title={w.reason && !w.reason.startsWith("no tasks.json") ? `${where}\n${w.reason}` : where}
+            onClick={() => {
+              // Picks the folder (its files show on the right) and
+              // unfolds it; only the chevron folds.
+              props.onWorkspace(w.root);
+              if (!open) setClosed(toggleIn(closed, w.root));
+            }}
+            className="flex h-full min-w-0 flex-1 items-center gap-2 pr-2 pl-1.5 text-left text-[13px] font-semibold"
+          >
+            <Folder className={`size-4 shrink-0 ${p ? "text-accent-soft" : "text-muted-fg"}`} strokeWidth={1.75} />
+            <span className="truncate">{w.name}</span>
+            {allChats.length > 0 && (
+              <span className="ml-auto flex shrink-0 items-center gap-1 text-[10px] font-normal tabular-nums text-muted-fg" title={t("shell.sidebar.open_conversations", { count: allChats.length })}>
+                {allChats.some((c) => c.busy) && <span className="size-1.5 animate-pulse rounded-full bg-yellow-500" />}
+                <MessageSquare className="size-3" strokeWidth={1.75} />
+                {allChats.length}
+              </span>
+            )}
+          </button>
+          <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+            <IconButton label={t("shell.sidebar.new_here")} onClick={() => props.onNewConversation(w.root)}>
+              <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
+            </IconButton>
+          </span>
+        </div>
+        {open &&
+          chats.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => props.onConversation(c.id)}
+              className={`flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-7 text-left ${
+                props.view === "chat" && props.chatId === c.id ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"
+              }`}
+            >
+              <MessageSquare className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} />
+              <span className="truncate text-[13px]">{c.title || t("shell.tab.new_conversation")}</span>
+              {c.busy && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
+            </button>
+          ))}
+        {open && p && <Worktrees root={w.root} servers={props.servers} onOpenWorktree={props.onOpenWorktree} onOpenTerminal={props.onOpenTerminal} />}
+        {open && canInitOrch(w) && (
+          <button
+            type="button"
+            onClick={() => props.onInitOrch(w.root)}
+            className="flex h-6 w-full items-center gap-1.5 rounded-sm pl-7 text-2xs text-accent-soft/80 hover:text-accent-soft"
+          >
+            <Sparkles className="size-3" /> {t("tasks.set_up_here")}
+          </button>
+        )}
+        {open && allChats.length === 0 && !q && (
+          <button
+            type="button"
+            onClick={() => props.onNewConversation(w.root)}
+            className="flex h-6 w-full items-center gap-1.5 rounded-sm pl-7 text-2xs text-muted-fg/70 hover:text-fg"
+          >
+            <MessageSquarePlus className="size-3" /> {t("shell.sidebar.start_conversation")}
+          </button>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -134,90 +222,7 @@ export function Sidebar(props: Props) {
       </div>
 
       <div className="flex-1 overflow-y-auto px-2 pb-2">
-        {projectsOpen &&
-          props.workspaces.map((w) => {
-            const p = w.project;
-            const chats = folderChats(props.conversations, w.root, query);
-            const allChats = props.conversations.filter((c) => c.projectId === w.root);
-            // A search hides a folder whose name and chats all miss it.
-            if (q && !w.name.toLowerCase().includes(q) && chats.length === 0) return null;
-            const open = !closed.has(w.root) || (q !== "" && chats.length > 0);
-            const active = props.activeRoot === w.root;
-            return (
-              <div key={w.root} className="mb-1">
-                <div className={`group flex h-7 items-center rounded-md pr-0.5 ${active ? "bg-white/5" : "hover:bg-white/5"}`}>
-                  <button
-                    type="button"
-                    aria-label={t(open ? "shell.sidebar.fold" : "shell.sidebar.unfold", { name: w.name })}
-                    onClick={() => setClosed(toggleIn(closed, w.root))}
-                    className="flex h-full items-center pl-2 text-muted-fg hover:text-fg"
-                  >
-                    {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
-                  </button>
-                  <button
-                    type="button"
-                    title={w.reason && !w.reason.startsWith("no tasks.json") ? `${w.root}\n${w.reason}` : w.root}
-                    onClick={() => {
-                      // Picks the folder (its files show on the right) and
-                      // unfolds it; only the chevron folds.
-                      props.onWorkspace(w.root);
-                      if (!open) setClosed(toggleIn(closed, w.root));
-                    }}
-                    className="flex h-full min-w-0 flex-1 items-center gap-2 pr-2 pl-1.5 text-left text-[13px] font-semibold"
-                  >
-                    <Folder className={`size-4 shrink-0 ${p ? "text-accent-soft" : "text-muted-fg"}`} strokeWidth={1.75} />
-                    <span className="truncate">{w.name}</span>
-                    {allChats.length > 0 && (
-                      <span className="ml-auto flex shrink-0 items-center gap-1 text-[10px] font-normal tabular-nums text-muted-fg" title={t("shell.sidebar.open_conversations", { count: allChats.length })}>
-                        {allChats.some((c) => c.busy) && <span className="size-1.5 animate-pulse rounded-full bg-yellow-500" />}
-                        <MessageSquare className="size-3" strokeWidth={1.75} />
-                        {allChats.length}
-                      </span>
-                    )}
-                  </button>
-                  <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
-                    <IconButton label={t("shell.sidebar.new_here")} onClick={() => props.onNewConversation(w.root)}>
-                      <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
-                    </IconButton>
-                  </span>
-                </div>
-                {open &&
-                  chats.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => props.onConversation(c.id)}
-                        className={`flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-7 text-left ${
-                          props.view === "chat" && props.chatId === c.id ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"
-                        }`}
-                      >
-                        <MessageSquare className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} />
-                        <span className="truncate text-[13px]">{c.title || t("shell.tab.new_conversation")}</span>
-                        {c.busy && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
-                      </button>
-                    ))}
-                {open && p && <Worktrees root={w.root} onOpenWorktree={props.onOpenWorktree} onOpenTerminal={props.onOpenTerminal} />}
-                {open && canInitOrch(w) && (
-                  <button
-                    type="button"
-                    onClick={() => props.onInitOrch(w.root)}
-                    className="flex h-6 w-full items-center gap-1.5 rounded-sm pl-7 text-2xs text-accent-soft/80 hover:text-accent-soft"
-                  >
-                    <Sparkles className="size-3" /> {t("tasks.set_up_here")}
-                  </button>
-                )}
-                {open && allChats.length === 0 && !q && (
-                  <button
-                    type="button"
-                    onClick={() => props.onNewConversation(w.root)}
-                    className="flex h-6 w-full items-center gap-1.5 rounded-sm pl-7 text-2xs text-muted-fg/70 hover:text-fg"
-                  >
-                    <MessageSquarePlus className="size-3" /> {t("shell.sidebar.start_conversation")}
-                  </button>
-                )}
-              </div>
-            );
-          })}
+        {projectsOpen && props.workspaces.filter((w) => hostOf(w.root) === "local").map(folderRow)}
         {projectsOpen &&
           groupByHost(remoteRoots(props.remoteFolders ?? []), props.servers ?? [], t("remote.host.local")).map((g) => (
             <div key={g.host} className="mb-1" role="group" aria-label={g.label}>
@@ -227,23 +232,10 @@ export function Sidebar(props: Props) {
                   <HostStatus label={g.label} state={props.servers?.find((s) => s.id === g.host)?.state} onConnect={props.onConnectServer && (() => props.onConnectServer?.(g.host))} />
                 )}
               </div>
-              {g.roots.map((root) => {
-                const { path } = parseRoot(root);
-                const name = path.split("/").filter(Boolean).pop() ?? path;
-                if (q && !name.toLowerCase().includes(q)) return null;
-                return (
-                  <button
-                    key={root}
-                    type="button"
-                    title={path}
-                    onClick={() => props.onWorkspace(root)}
-                    className={`flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-3 text-left text-[13px] font-semibold ${props.activeRoot === root ? "bg-white/5" : "hover:bg-white/5"}`}
-                  >
-                    <Folder className="size-4 shrink-0 text-muted-fg" strokeWidth={1.75} />
-                    <span className="truncate">{name}</span>
-                  </button>
-                );
-              })}
+              {/* A server folder opens as a local one does: the window has
+                  it among its workspaces (its project, when the server sent
+                  it), else it is a plain folder named by its last segment. */}
+              {g.roots.map((root) => folderRow(props.workspaces.find((w) => w.root === root) ?? { root, name: parseRoot(root).path.split("/").filter(Boolean).pop() ?? root, project: null }))}
             </div>
           ))}
       </div>

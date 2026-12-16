@@ -2,6 +2,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Workspace } from "../api";
+import type { Conversation } from "../chat";
 import type { ServerInfo } from "../servers";
 import { Sidebar } from "./Sidebar";
 
@@ -15,19 +17,21 @@ afterEach(cleanup);
 
 const srv = (id: string, name: string, state = "offline"): ServerInfo => ({ id, name, target: "u@h", state, step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" });
 
-function mount(onWorkspace: (root: string) => void, servers = [srv("ab12cd34", "build box"), srv("ef56ab78", "gpu box")], onConnectServer?: (id: string) => void) {
+type Extra = { workspaces?: Workspace[]; conversations?: Conversation[]; onNewConversation?: (root: string) => void; onInitOrch?: (root: string) => void };
+
+function mount(onWorkspace: (root: string) => void, servers = [srv("ab12cd34", "build box"), srv("ef56ab78", "gpu box")], onConnectServer?: (id: string) => void, extra: Extra = {}) {
   const noop = () => {};
   return render(
     <Sidebar
       width={240}
       onResize={noop}
-      workspaces={[{ root: "/Users/me/app", name: "app", project: null }]}
+      workspaces={extra.workspaces ?? [{ root: "/Users/me/app", name: "app", project: null }]}
       activeRoot=""
       remoteFolders={[{ server: "ab12cd34", path: "/srv/app" }, { server: "ef56ab78", path: "/srv/app" }]}
       servers={servers}
       onConnectServer={onConnectServer}
       running={0}
-      conversations={[]}
+      conversations={extra.conversations ?? []}
       chatId=""
       view="home"
       query=""
@@ -36,10 +40,10 @@ function mount(onWorkspace: (root: string) => void, servers = [srv("ab12cd34", "
       onView={noop}
       onConversation={noop}
       onWorkspace={onWorkspace}
-      onInitOrch={noop}
+      onInitOrch={extra.onInitOrch ?? noop}
       onOpenWorktree={noop}
       onOpenTerminal={noop}
-      onNewConversation={noop}
+      onNewConversation={extra.onNewConversation ?? noop}
       onToggle={noop}
       onSetup={noop}
     />,
@@ -51,15 +55,44 @@ describe("Sidebar remote folders", () => {
     const onWorkspace = vi.fn();
     mount(onWorkspace);
     const group = screen.getByRole("group", { name: "build box" });
-    fireEvent.click(within(group).getByRole("button", { name: /app/ }));
+    fireEvent.click(within(group).getByRole("button", { name: "app" }));
     expect(onWorkspace).toHaveBeenCalledWith("remote://ab12cd34/srv/app");
   });
 
   it("keeps the same path on two servers as two entries", () => {
     const onWorkspace = vi.fn();
     mount(onWorkspace);
-    fireEvent.click(within(screen.getByRole("group", { name: "gpu box" })).getByRole("button", { name: /app/ }));
+    fireEvent.click(within(screen.getByRole("group", { name: "gpu box" })).getByRole("button", { name: "app" }));
     expect(onWorkspace).toHaveBeenCalledWith("remote://ef56ab78/srv/app");
+  });
+
+  // A folder on a server works as a local one: its conversations are listed
+  // under it, a new one starts on its root, and an orch project there shows
+  // under its server by its project name, never in the local list.
+  it("lists a remote folder's conversations and starts one on its qualified root", () => {
+    const onNewConversation = vi.fn();
+    const chat = { id: "ab12cd34:c1", projectId: "remote://ab12cd34/srv/app", root: "remote://ab12cd34/srv/app", title: "Fix the build", busy: false } as unknown as Conversation;
+    mount(() => {}, undefined, undefined, { conversations: [chat], onNewConversation });
+    const group = screen.getByRole("group", { name: "build box" });
+    expect(within(group).getByText("Fix the build")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "gpu box" })).queryByText("Fix the build")).toBeNull();
+    fireEvent.click(within(group).getByRole("button", { name: "New conversation here" }));
+    expect(onNewConversation).toHaveBeenCalledWith("remote://ab12cd34/srv/app");
+  });
+
+  it("shows a remote orch project under its server, by its name, and offers orch init on a plain one", () => {
+    const onInitOrch = vi.fn();
+    const project = { project_id: "api", project_name: "API", root: "remote://ab12cd34/srv/app", server: "ab12cd34", available: true, in_progress: 0, blocked: 0, done: 0, tasks: [] };
+    const workspaces: Workspace[] = [
+      { root: "/Users/me/app", name: "app", project: null },
+      { root: "remote://ab12cd34/srv/app", name: "API", project },
+      { root: "remote://ef56ab78/srv/app", name: "app", project: null, reason: "no tasks.json — not an orch project" },
+    ];
+    mount(() => {}, undefined, undefined, { workspaces, onInitOrch });
+    expect(within(screen.getByRole("group", { name: "build box" })).getByRole("button", { name: "API" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "API" })).toHaveLength(1); // not in the local list too
+    fireEvent.click(within(screen.getByRole("group", { name: "gpu box" })).getByRole("button", { name: /Set up orch/ }));
+    expect(onInitOrch).toHaveBeenCalledWith("remote://ef56ab78/srv/app");
   });
 });
 
