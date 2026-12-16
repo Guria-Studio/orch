@@ -33,11 +33,12 @@ type Props = {
   onAddServer?: () => void;
 };
 
-// One read of /p/<id>/api/<path> per project, every `every` ms. A project
+// One read of <base>/api/<path> per project, every `every` ms, keyed by its
+// base (projectBase: /p/<id> here, /r/<sid>/p/<id> on a server). A project
 // absent from the map has not answered yet; null, its read failed.
-function usePerProject<T>(ids: string[], path: string, every: number): Record<string, T | null> {
+function usePerProject<T>(bases: string[], path: string, every: number): Record<string, T | null> {
   const [data, setData] = useState<Record<string, T | null>>({});
-  const key = ids.join("\n");
+  const key = bases.join("\n");
   useEffect(() => {
     let live = true;
     const read = async () => {
@@ -45,12 +46,12 @@ function usePerProject<T>(ids: string[], path: string, every: number): Record<st
         key
           .split("\n")
           .filter(Boolean)
-          .map(async (id): Promise<[string, T | null]> => {
+          .map(async (base): Promise<[string, T | null]> => {
             try {
-              const res = await fetch(`${projectBase({ project_id: id })}/api/${path}`);
-              return [id, res.ok ? ((await res.json()) as T) : null];
+              const res = await fetch(`${base}/api/${path}`);
+              return [base, res.ok ? ((await res.json()) as T) : null];
             } catch {
-              return [id, null];
+              return [base, null];
             }
           }),
       );
@@ -75,12 +76,17 @@ const pctColor = (pct: number) => (pct >= 90 ? "text-red-400" : pct >= 70 ? "tex
 export function Home(props: Props) {
   const t = useT();
   const { workspaces } = props;
-  const ids = workspaces.flatMap((w) => (w.project ? [w.project.project_id] : []));
-  const nows = usePerProject<Now>(ids, "now", 10_000);
-  const cis = usePerProject<CiResponse>(ids, "ci", 60_000);
-  const quotas = usePerProject<{ providers?: Quota[] }>(ids, "quota", 60_000);
+  const bases = workspaces.flatMap((w) => (w.project ? [projectBase(w.project)] : []));
+  const nows = usePerProject<Now>(bases, "now", 10_000);
+  const cis = usePerProject<CiResponse>(bases, "ci", 60_000);
+  // The quota is this Mac's CLIs': a server's projects say their server's.
+  const quotas = usePerProject<{ providers?: Quota[] }>(
+    workspaces.flatMap((w) => (w.project && !w.project.server ? [projectBase(w.project)] : [])),
+    "quota",
+    60_000,
+  );
 
-  const list: ProjectNow[] = workspaces.flatMap((w) => (w.project ? [{ project: w.project, now: nows[w.project.project_id] ?? null }] : []));
+  const list: ProjectNow[] = workspaces.flatMap((w) => (w.project ? [{ project: w.project, now: nows[projectBase(w.project)] ?? null }] : []));
   const attention = needsAttention(list);
   const working = workingNow(list);
   const chips = quotaChips(mergeQuotas(Object.values(quotas).map((q) => q?.providers ?? []), Date.now()));
@@ -97,7 +103,7 @@ export function Home(props: Props) {
                   {w.name}
                 </button>
                 {w.project ? (
-                  <FolderStatus loaded={w.project.project_id in nows} state={engine(nows[w.project.project_id] ?? null)} ci={cis[w.project.project_id]} />
+                  <FolderStatus loaded={projectBase(w.project) in nows} state={engine(nows[projectBase(w.project)] ?? null)} ci={cis[projectBase(w.project)]} />
                 ) : (
                   <>
                     <span className="shrink-0 text-muted-fg">○ {canInitOrch(w) ? t("home.no_orch") : t("home.unavailable")}</span>

@@ -5,7 +5,8 @@ import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteF
 import { initialServers, serversAction, type ServerInfo } from "./servers";
 import { restoreTabs } from "./remoteTabs";
 import { remoteLabel } from "./terminalView";
-import { toWorkspaces, useProjects } from "./api";
+import { folderServers, forFolders, toWorkspaces, useProjects } from "./api";
+import { hostOf } from "./hosts";
 import { useConversations, useQueueRunner } from "./chat";
 import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
@@ -62,13 +63,16 @@ const icon = "size-3.5";
 // panel (the folder's files, a task's agent side), a status bar below.
 export default function App() {
   const t = useT();
-  const { projects, unavailable, refresh } = useProjects();
+  const remoteFolders = useRemoteFolders(); // the server folders this Mac added (Servers.Folders)
+  // The portfolio is this Mac's merged with that of each server holding one
+  // of those folders (through the bridge, /r/<sid>/api/portfolio).
+  const folderServerIds = useMemo(() => folderServers(remoteFolders), [remoteFolders]);
+  const { projects, unavailable, refresh } = useProjects(folderServerIds);
   const { conversations, dispatch } = useConversations();
   const [state, setState] = useState<Tabs>({ tabs: [], active: "" });
   const [servers, dispatchServers] = useReducer(serversAction, initialServers); // what the "server" events say; tabs, the sidebar, Home and Settings read it
   useServers(dispatchServers);
   const [savedRemote, setSavedRemote] = useState<RemoteTab[]>([]); // the remote tabs to reopen (Servers.Tabs)
-  const remoteFolders = useRemoteFolders(); // the server folders this Mac added (Servers.Folders)
   const [serverAdd, setServerAdd] = useState(0); // > 0: Settings > Servers opens its add dialog
   const restored = useRef(new Set<string>()); // ids of those already reopened
   const [pickedRoot, setPickedRoot] = useState("");
@@ -89,8 +93,17 @@ export default function App() {
   const [focusSearch, setFocusSearch] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const list = projects ?? [];
-  const workspaces = useMemo(() => toWorkspaces(list, unavailable), [list, unavailable]);
+  // A server's rows only for this Mac's folders on it; every such folder is a
+  // workspace, as a local one is (its project once its server answered).
+  const shown = useMemo(() => forFolders({ projects: projects ?? [], unavailable }, remoteFolders), [projects, unavailable, remoteFolders]);
+  const list = shown.projects;
+  const workspaces = useMemo(() => toWorkspaces(shown.projects, shown.unavailable, remoteFolders), [shown, remoteFolders]);
+  const localWorkspaces = useMemo(() => workspaces.filter((w) => hostOf(w.root) === "local"), [workspaces]);
+  // A server that connects (or comes back) is read at once, not at the next poll.
+  const connectedKey = servers.servers.filter((s) => s.state === "connected").map((s) => s.id).join(",");
+  useEffect(() => {
+    if (connectedKey) void refresh();
+  }, [connectedKey]);
   const running = list.reduce((n, p) => n + (p.in_progress || 0), 0);
   const current = state.tabs.find((t) => tabKey(t) === state.active) ?? null;
   const open = (t: Tab) => setState((s) => openTab(s, t));
@@ -173,7 +186,9 @@ export default function App() {
     setup();
   };
   const connectServer = (id: string) => void ServersApi.Connect(id).catch(toastError);
-  const reloadRemoteFolders = () => void remoteFoldersStore.reload().catch(toastError);
+  // A folder added or removed on a server: the saved list, then the portfolio
+  // (a new server's is read once the list names it, through useProjects).
+  const reloadRemoteFolders = () => void remoteFoldersStore.reload().then(() => refresh(), toastError);
   // A server's home terminal, or one of its terminal sessions attached, as a tab.
   const openRemoteTerminal = (s: ServerInfo, id: string, title: string) => open({ kind: "terminal", id: crypto.randomUUID(), root: "", remote: id, title: title || homeTitle(s) });
   const hasRemoteTab = (remote: string) => state.tabs.some((x) => x.kind === "terminal" && x.remote === remote);
@@ -540,7 +555,7 @@ export default function App() {
         prefs={prefs}
         onSaved={() => void reloadPrefs()}
         onChanged={() => void refresh()}
-        workspaces={workspaces}
+        workspaces={localWorkspaces} // the default agent is one of this Mac's
         servers={serversSection}
       />
     );
