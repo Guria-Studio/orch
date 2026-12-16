@@ -156,7 +156,7 @@ func privateDir(dir string, uid int) error {
 		return fmt.Errorf("the ControlMaster directory %s is not a directory of this user", dir)
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
-		if err := os.Chmod(dir, 0o700); err != nil {
+		if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- a directory needs its x bit; 0700 is owner-only
 			return fmt.Errorf("the ControlMaster directory: %w", err)
 		}
 	}

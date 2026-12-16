@@ -262,7 +262,7 @@ type Proc struct {
 // still holds. A process that ends first is reaped and its error returned:
 // ctx's when ctx ended, else ended's, else silent's.
 func startProc(ctx context.Context, spec procSpec) (*Proc, error) {
-	cmd := exec.CommandContext(ctx, spec.path)
+	cmd := exec.CommandContext(ctx, spec.path) // #nosec G204 -- spec.path is ssh or this orch binary, chosen by this package
 	cmd.Args = spec.args
 	cmd.Env = spec.env
 	cmd.WaitDelay = procWaitDelay

@@ -129,7 +129,7 @@ func (d *Daemon) checkRegistered(root string) error {
 	if err != nil || !fi.IsDir() {
 		return errNotAFolder(root)
 	}
-	dir, err := os.Open(root)
+	dir, err := os.Open(root) // #nosec G304 -- root is a folder a client registered, checked above
 	if err != nil {
 		return errNotAFolder(root)
 	}
