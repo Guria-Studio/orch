@@ -98,6 +98,8 @@ func newChatService() *ChatService {
 	c.local = local.NewChats(local.ChatOptions{
 		Admit: c.admitRoot, Version: version, Client: "orch-desktop", MCP: orchServer,
 		OpenTimeout: openTimeout, OptionTimeout: optionTimeout,
+		// A folder's own acp.agents command runs only once allowed (agenttrust.go).
+		Approve: c.approveAgent,
 	})
 	return c
 }

@@ -549,6 +549,13 @@ func admitChat(t *testing.T, c *ChatService, dirs ...string) {
 	}
 	c.projects = p
 	c.dir = filepath.Join(home, "conversations")
+	// The fixture's own agent, fake, as if the person had allowed it in each
+	// folder (agenttrust_test.go covers the asking).
+	for _, d := range dirs {
+		if err := p.trustAgent(d, "fake", []string{"desktop-fake-agent"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // A local conversation is admitted as a terminal is: a folder that was not
