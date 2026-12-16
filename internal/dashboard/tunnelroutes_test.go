@@ -342,10 +342,15 @@ func TestSameOriginLocal(t *testing.T) {
 		{"localhost:7420", "http://localhost:7420", true},
 		{"LOCALHOST:7420", "http://localhost:7420", true},
 		{"[::1]:7420", "http://[::1]:7420", true},
-		{"localhost", "wails://localhost", true},
-		{"localhost", "wails://localhost:9245", true},
-		{"localhost:9245", "wails://localhost:9245", true},
-		{"127.0.0.1:7420", "wails://localhost", false}, // a Wails page only for Host localhost
+		// The desktop's requests, in process or through a server's bridge, are
+		// all stamped Host localhost:0; a real listener never has that Host, so
+		// another Wails app's page cannot post to an `orch dashboard` on TCP.
+		{"localhost:0", "wails://localhost", true},
+		{"localhost:0", "wails://localhost:9245", true},
+		{"localhost", "wails://localhost", false},
+		{"localhost:9245", "wails://localhost:9245", false},
+		{"localhost:7420", "wails://localhost", false},
+		{"127.0.0.1:7420", "wails://localhost", false},
 
 		{"127.0.0.1:7420", "http://localhost:3000", false},
 		{"127.0.0.1:7420", "http://127.0.0.1:5173", false},

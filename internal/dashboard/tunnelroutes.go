@@ -156,9 +156,12 @@ func isLocalRequest(r *http.Request) bool {
 //
 // The orch desktop app's window is the one other origin let in: its page is
 // wails://localhost (wails://localhost:<port> under `wails3 dev`) and it
-// calls the dashboard in process, or through a server's bridge, both with
-// Host localhost (desktop/main.go assets, internal/workspace/local/orch.go).
-// Only a Wails webview has that origin, and only for a Host of localhost.
+// calls the dashboard in process, or through a server's bridge, both stamped
+// with Host localhost:0 (desktopHost; desktop/main.go assets,
+// internal/workspace/local/orch.go). Port 0 is no listener's, so a request
+// that reached a real `orch dashboard` over TCP never has that Host, and a
+// page in any other Wails app (every one is wails://localhost) cannot post to
+// it.
 func sameOriginLocal(r *http.Request) bool {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "cross-site", "same-site":
@@ -176,10 +179,16 @@ func sameOriginLocal(r *http.Request) bool {
 	case "http", "https":
 		return strings.EqualFold(u.Host, r.Host)
 	case "wails":
-		return isDesktopOrigin(u) && strings.EqualFold(tunnel.ExtractHost(r.Host), "localhost")
+		return isDesktopOrigin(u) && r.Host == desktopHost
 	}
 	return false
 }
+
+// desktopHost is the Host the desktop stamps on every request it hands the
+// dashboard in process: desktop/main.go assets and
+// internal/workspace/local/orch.go stampedHost, which cannot import this
+// package's constant and must keep the same value.
+const desktopHost = "localhost:0"
 
 // isDesktopOrigin is the orch desktop app's window: wails://localhost with
 // at most a port.

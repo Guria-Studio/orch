@@ -435,7 +435,7 @@ with orch.db opened only on the server (NFR-6).
   serves it with its in-process portfolio handler, stamping `RemoteAddr =
   127.0.0.1:0`, `Host = localhost:0` (port 0: no page has that origin, so
   only the window's own `wails://localhost` Origin or none passes the
-  same-origin check), the window's `Origin` as sent and no relay headers, so the
+  same-origin check, and `wails://` passes only with that Host), the window's `Origin` as sent and no relay headers, so the
   operator gate (`internal/dashboard/steerroutes.go:51-70`,
   `tunnelroutes.go:125-154`) admits the window's writes exactly as it does
   locally (FR-41) — with no port opened (NFR-2). Responses carry an ETag (a

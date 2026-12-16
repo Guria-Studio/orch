@@ -446,7 +446,9 @@ three gates in a fixed order, each failure revealing less than the next:
 
 `/start` and `/stop` also refuse a browser `Origin` that is not the
 dashboard's own (the host and port the request was sent to; the orch desktop
-app's `wails://localhost` window too), so a page on another site, or another
+app's `wails://localhost` window too, but only on the requests the desktop
+hands the dashboard in process, which carry `Host: localhost:0` — a dashboard
+listening on TCP never sees that Host, so no other Wails app's page passes), so a page on another site, or another
 local server on another port, cannot press them through the operator's
 browser. The same check guards every operator write (task edits, stop, note,
 answer, config, budgets, knowledge, findings, the welcome flow). A loopback

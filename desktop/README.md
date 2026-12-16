@@ -137,7 +137,9 @@ The window's page is `wails://localhost` (`wails://localhost:<vite port>` under
 - The dashboard's operator writes, in process and through a server's bridge,
   are stamped `Host: localhost:0` and also check the `Origin` themselves
   (`internal/dashboard` `sameOriginLocal`): its host and port must be the
-  request's, or the window's `wails://localhost`.
+  request's, or the window's `wails://localhost` — accepted only with that
+  `Host: localhost:0`, so a real `orch dashboard` on TCP refuses it from any
+  other Wails app.
 
 A previewed page (the browser tab) keeps its own origin
 (`allow-same-origin` on http(s) frames: a dev server's cookies, storage and
