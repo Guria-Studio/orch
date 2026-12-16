@@ -343,10 +343,15 @@ func TestStreamWriteCtxCutShortCountsWhatWentOut(t *testing.T) {
 }
 
 // rawPeer is a client Conn whose far side is a bare pipe the test drives.
+// Its clock never moves: the test reads frames by hand and never answers a
+// PING, so on the real clock a test running past PingInterval (a 16 MiB
+// message under -race on a busy runner) would read a PING it did not expect,
+// and one past DeadAfter would lose the connection to remote.timeout.
+// Liveness has its own tests (liveness_test.go).
 func rawPeer(t *testing.T) (*Conn, net.Conn) {
 	t.Helper()
 	a, b := net.Pipe()
-	c := NewConn(a, Client)
+	c := NewConnWith(a, Client, Options{Clock: newFakeClock()})
 	t.Cleanup(func() {
 		_ = c.Close()
 		_ = b.Close()
