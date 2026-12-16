@@ -624,6 +624,18 @@ func TestNotifyAndProtocolBreak(t *testing.T) {
 // settle waits, without sleeping, until at most max goroutines run; it
 // fails the test at its deadline. Goroutines that already handed over their
 // result may still be on their way out, so a count is polled, not read once.
+// waitUntil yields until cond holds, failing the test past testCtx.
+func waitUntil(t *testing.T, cond func() bool, what string) {
+	t.Helper()
+	ctx := testCtx(t)
+	for !cond() {
+		if ctx.Err() != nil {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		runtime.Gosched()
+	}
+}
+
 func settle(t *testing.T, max int) {
 	t.Helper()
 	ctx := testCtx(t)
@@ -761,7 +773,10 @@ func itoa(v uint64) string { b, _ := json.Marshal(v); return string(b) }
 // request's place until its reply is handed to the writer; past
 // MaxCallsInFlight it is a protocol break, not one more goroutine. The
 // writer takes one reply before it blocks on the peer, so the request that
-// must break is the one after MaxCallsInFlight+1.
+// must break is the one after MaxCallsInFlight+1. The test waits for that
+// one hand-over before sending the rest: left to the scheduler, the reader
+// can take the 65th request before the first handler has run (GOMAXPROCS=1,
+// a busy runner), and then the 65th is rightly the one that breaks.
 func TestIncomingCallsPastTheCapCloseTheConn(t *testing.T) {
 	c, peer := rawPeer(t)
 	const sent = MaxCallsInFlight + 2
@@ -777,6 +792,10 @@ func TestIncomingCallsPastTheCapCloseTheConn(t *testing.T) {
 		req := `{"jsonrpc":"2.0","id":` + itoa(uint64(i)) + `,"method":"host.info"}` // #nosec G115 -- small i
 		if err := WriteFrame(peer, Frame{Type: TypeRPC, Payload: []byte(req)}); err != nil {
 			t.Fatalf("request %d: %v", i, err)
+		}
+		if i == 1 { // its handler ran, then the writer took its reply and now blocks on the peer
+			waitUntil(t, func() bool { return len(ran) == 1 }, "the first handler")
+			waitUntil(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.inflight) == 0 }, "the first reply handed over")
 		}
 	}
 	_ = WriteFrame(peer, Frame{Type: TypeRPC, Payload: []byte(`{"jsonrpc":"2.0","method":"test.after"}`)})
