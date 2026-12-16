@@ -154,8 +154,9 @@ export default function App() {
   // orch setup offered when asked.
   const projectAdded = async (root: string, r?: RepoDone & { action: "clone" | "create" }) => {
     setAddChoice(null);
+    // A server folder: the saved list, then the portfolio that describes it.
     if (parseRoot(root).host === "local") await refresh();
-    else await remoteFoldersStore.reload().catch(toastError);
+    else await remoteFoldersStore.reload().then(() => refresh(), toastError);
     setAddedCount((n) => n + 1);
     setPickedRoot(root);
     if (r) toast("success", t(r.action === "clone" ? "addproject.clone.done" : "addproject.create.done", { name: r.name }));

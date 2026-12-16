@@ -73,7 +73,12 @@ beforeEach(() => {
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
       if (url === "/api/portfolio") return json({ projects: [], unavailable: [] });
       // The bridge qualifies the roots a server sends (remote/qualify.go).
-      if (url === `/r/${SID}/api/portfolio`) return json({ projects: [{ ...farProject, root: ROOT }], unavailable: [] });
+      // A folder added on the server is in its portfolio from then on.
+      if (url === `/r/${SID}/api/portfolio`)
+        return json({
+          projects: saved.map((f) => (f.path === "/srv/far" ? { ...farProject, root: ROOT } : { ...farProject, project_id: "new", project_name: "New", root: `remote://${SID}${f.path}` })),
+          unavailable: [],
+        });
       if (url === `/r/${SID}/p/far/api/tasks`) return json({ tasks: [] });
       return new Response("{}", { status: 404 });
     }),
@@ -103,7 +108,7 @@ describe("App with a connected server", () => {
     expect(fetched.filter((u) => u.startsWith("/p/far/"))).toEqual([]);
   });
 
-  it("shows a folder added through the picker without a reload", async () => {
+  it("shows a folder added through Settings > Servers, with its project, without a reload", async () => {
     render(<App />);
     await screen.findByRole("group", { name: "devbox" });
     fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
@@ -112,7 +117,20 @@ describe("App with a connected server", () => {
     fireEvent.click(await screen.findByLabelText("Add folder: new"));
     expect(callsOf("Servers", "AddFolder")[0]?.args).toEqual([SID, "/srv/new"]);
     const group = screen.getByRole("group", { name: "devbox" });
-    expect(await within(group).findByRole("button", { name: "new" })).toBeTruthy();
+    expect(await within(group).findByRole("button", { name: "New" })).toBeTruthy(); // the server's portfolio, read again
+  });
+
+  it("shows a folder added through the sidebar's Add project on the server, with its project, without a reload", async () => {
+    render(<App />);
+    await screen.findByRole("group", { name: "devbox" });
+    fireEvent.click(screen.getByRole("button", { name: /^Add project/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Add to / }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /devbox/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Browse folder/ }));
+    fireEvent.click(await screen.findByLabelText("Add folder: new"));
+    expect(callsOf("Servers", "AddFolder")[0]?.args).toEqual([SID, "/srv/new"]);
+    const group = screen.getByRole("group", { name: "devbox" });
+    expect(await within(group).findByRole("button", { name: "New" })).toBeTruthy();
   });
 
   it("opens the folder on its remote root: the file tree and a new conversation go to the server", async () => {
