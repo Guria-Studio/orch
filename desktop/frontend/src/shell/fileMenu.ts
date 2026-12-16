@@ -48,7 +48,10 @@ export function buildMenu(target: Target, caps: Caps, canPaste: boolean, remote:
       item("copy-rel", t("files.menu.copy_rel_path")),
       item("duplicate", t("files.menu.duplicate")),
       ...(target.dir ? [] : [item("view", t("files.menu.view"))]),
-      ...(!target.dir && isBrowsable(target.path) ? [item("browser", t("files.menu.browser"))] : []),
+      // The browser tab serves files of this Mac's folders only (Browser.FileURL).
+      ...(!target.dir && isBrowsable(target.path)
+        ? [remote ? item("browser", t("files.menu.browser"), { disabled: true, hint: t("remote.menu.browser_local_only", { server: remote.server }) }) : item("browser", t("files.menu.browser"))]
+        : []),
     ]);
   } else if (canPaste) {
     groups[0].push(item("paste", t("files.menu.paste")));

@@ -70,6 +70,12 @@ describe("buildMenu on a remote root", () => {
     const open = find(menu, "open-in");
     expect(open && open.kind === "item" && open.hint).toBe("Open With is only for files on this Mac; this one is on dev-box.");
   });
+  // The browser tab serves files of this Mac's folders only (Browser.FileURL).
+  it("shows Open in browser disabled for a page on a server, saying why", () => {
+    const browser = find(buildMenu({ path: "index.html", dir: false }, mac, false, remote), "browser");
+    expect(browser && browser.kind === "item" && browser.disabled).toBe(true);
+    expect(browser && browser.kind === "item" && browser.hint).toBe("The browser tab previews files on this Mac only; this one is on dev-box.");
+  });
   it("does the same for a folder and the background", () => {
     const dir = find(buildMenu({ path: "a", dir: true }, mac, false, remote), "reveal");
     expect(dir && dir.kind === "item" && dir.disabled).toBe(true);
