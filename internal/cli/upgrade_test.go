@@ -134,7 +134,7 @@ func TestUpgradeRefusesAnIDEInstalledBinary(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	dir := filepath.Join(home, ".orch", "bin", "abc123")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	target := filepath.Join(dir, "orch")

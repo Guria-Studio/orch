@@ -38,7 +38,7 @@ func TestFindCLI(t *testing.T) {
 	touch(t, filepath.Join(bin, "claude"), "#!/bin/sh\n")
 	touch(t, filepath.Join(home, ".local", "bin", "muse"), "#!/bin/sh\n")
 	touch(t, filepath.Join(home, ".local", "bin", "pi"), "not executable")
-	if err := os.Chmod(filepath.Join(home, ".local", "bin", "pi"), 0o644); err != nil {
+	if err := os.Chmod(filepath.Join(home, ".local", "bin", "pi"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

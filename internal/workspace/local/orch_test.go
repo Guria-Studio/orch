@@ -33,11 +33,11 @@ func copyTree(t *testing.T, src, dst string) {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o750)
 		}
-		b, err := os.ReadFile(path) // #nosec G304 -- the repo's own fixture
+		b, err := os.ReadFile(path) // #nosec G304 G122 -- the repo's own fixture, walked into a temp dir
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, b, 0o600)
+		return os.WriteFile(target, b, 0o600) // #nosec G703 -- a temp dir this test made
 	})
 	if err != nil {
 		t.Fatal(err)

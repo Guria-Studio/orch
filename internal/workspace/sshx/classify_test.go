@@ -15,7 +15,7 @@ const fixtureHost = "build.example.invalid"
 // fixtureCodes is every file under testdata/stderr and the one code it must
 // give with exit status 255. A file missing from the map fails the test, so a
 // new capture cannot sit there unasserted.
-var fixtureCodes = map[string]string{
+var fixtureCodes = map[string]string{ // #nosec G101 -- fixture file names and error codes, not credentials
 	"auth_refused.OpenSSH_9.9p2.txt":          "ssh.auth_refused",
 	"auth_refused_password.OpenSSH_9.9p2.txt": "ssh.auth_refused",
 	"host_key_unknown.OpenSSH_9.9p2.txt":      "ssh.host_key_unknown",
@@ -33,7 +33,7 @@ const tailscaleFixture = "tailscale_check.OpenSSH_9.9p2.txt"
 
 func readFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "stderr", name))
+	b, err := os.ReadFile(filepath.Join("testdata", "stderr", name)) // #nosec G304 -- fixed testdata path
 	if err != nil {
 		t.Fatal(err)
 	}

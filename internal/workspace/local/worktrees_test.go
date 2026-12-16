@@ -30,7 +30,7 @@ func isolateGit(t *testing.T) {
 // gitIn runs git in dir, failing the test on an error.
 func gitIn(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", args...) // #nosec G204 -- git with this test's own arguments
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -154,7 +154,7 @@ func TestWorktreeRefusalTable(t *testing.T) {
 		}},
 		{"a copy (cp -R) of a real worktree", func(t *testing.T, _, wt string) string {
 			root := filepath.Join(filepath.Dir(wt), "T6")
-			if out, err := exec.Command("cp", "-R", wt, root).CombinedOutput(); err != nil {
+			if out, err := exec.Command("cp", "-R", wt, root).CombinedOutput(); err != nil { // #nosec G204 -- cp of temp dirs this test made
 				t.Fatalf("cp: %v\n%s", err, out)
 			}
 			return root
@@ -227,12 +227,12 @@ func TestWorktreeRefusalTable(t *testing.T) {
 func TestWorktreeRelativeLinks(t *testing.T) {
 	roots, proj, wt := worktreeFixture(t)
 	root := filepath.Join(filepath.Dir(wt), "T3")
-	cmd := exec.Command("git", "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", root, "-b", "orch/T3")
+	cmd := exec.Command("git", "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", root, "-b", "orch/T3") // #nosec G204 -- git worktree add on a temp dir this test made
 	cmd.Dir = proj
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Skipf("git cannot add a worktree with relative links: %v\n%s", err, out)
 	}
-	body, err := os.ReadFile(filepath.Join(root, ".git"))
+	body, err := os.ReadFile(filepath.Join(root, ".git")) // #nosec G304 -- t.TempDir()
 	if err != nil {
 		t.Fatal(err)
 	}

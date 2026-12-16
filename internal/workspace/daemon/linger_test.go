@@ -15,7 +15,7 @@ import (
 
 func fixtureLoginctl(t *testing.T, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "loginctl", name))
+	b, err := os.ReadFile(filepath.Join("testdata", "loginctl", name)) // #nosec G304 -- fixed testdata path
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -64,7 +64,7 @@ func (e *installEnv) bin() string { return filepath.Join(e.home, ".orch", "bin")
 // fakeTool puts a shell script named name first on PATH.
 func (e *installEnv) fakeTool(t *testing.T, name, body string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(e.fake, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(e.fake, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil { // #nosec G306 -- a test executable
 		t.Fatal(err)
 	}
 }
@@ -73,7 +73,7 @@ func (e *installEnv) fakeTool(t *testing.T, name, body string) {
 // with stdin on its standard input.
 func (e *installEnv) run(t *testing.T, cmd Command, stdin []byte) (status int, stdout, stderr string) {
 	t.Helper()
-	c := exec.Command("sh", "-c", cmd.String())
+	c := exec.Command("sh", "-c", cmd.String()) // #nosec G204 -- the command under test, run by a local sh
 	c.Env = []string{
 		"HOME=" + e.home,
 		"PATH=" + e.fake + string(os.PathListSeparator) + os.Getenv("PATH"),
@@ -113,7 +113,7 @@ func (e *installEnv) seed(t *testing.T, key string) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "orch"), fakeOrch("0.9.0"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "orch"), fakeOrch("0.9.0"), 0o755); err != nil { // #nosec G306 -- a test executable
 		t.Fatal(err)
 	}
 	if err := os.Symlink(key, filepath.Join(e.bin(), "current")); err != nil {
@@ -175,7 +175,7 @@ func TestInstallGoodUploadInstallsKeyAndFlipsCurrent(t *testing.T) {
 			if err != nil {
 				t.Fatalf("install: %v", err)
 			}
-			got, err := os.ReadFile(filepath.Join(e.bin(), key, "orch"))
+			got, err := os.ReadFile(filepath.Join(e.bin(), key, "orch")) // #nosec G304 -- t.TempDir()
 			if err != nil || !bytes.Equal(got, bin) {
 				t.Fatalf("installed binary differs (err %v)", err)
 			}
@@ -210,13 +210,13 @@ func TestInstallKeepsAnExistingKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := []byte("already here")
-	if err := os.WriteFile(filepath.Join(dir, "orch"), marker, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "orch"), marker, 0o755); err != nil { // #nosec G306 -- a test executable
 		t.Fatal(err)
 	}
 	if err := e.install(t, key, InstallSpec{Version: testVersion, SHA256: sha(bin)}, bin); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(dir, "orch")); !bytes.Equal(got, marker) {
+	if got, _ := os.ReadFile(filepath.Join(dir, "orch")); !bytes.Equal(got, marker) { // #nosec G304 -- t.TempDir()
 		t.Errorf("the existing key was replaced")
 	}
 	if c := e.current(t); c != key {
@@ -263,10 +263,10 @@ func TestInstallReadOnlyBinIsHomeNotWritable(t *testing.T) {
 	if err := os.MkdirAll(e.bin(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(e.bin(), 0o500); err != nil {
+	if err := os.Chmod(e.bin(), 0o500); err != nil { // #nosec G302 -- a read-only dir is the case under test
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(e.bin(), 0o700) })
+	t.Cleanup(func() { _ = os.Chmod(e.bin(), 0o700) }) // #nosec G302 -- a directory needs its x bit back for t.TempDir's cleanup
 	bin := fakeOrch(testVersion)
 	err := e.install(t, "k", InstallSpec{Version: testVersion, SHA256: sha(bin)}, bin)
 	if got := codeOf(t, err); got != "remote.home_not_writable" {
@@ -331,7 +331,7 @@ func TestClassifyInstallFixtures(t *testing.T) {
 		"no_space.stderr": "remote.no_space",
 		"quota.stderr":    "remote.home_not_writable",
 	} {
-		stderr, err := os.ReadFile(filepath.Join("testdata", "install", file))
+		stderr, err := os.ReadFile(filepath.Join("testdata", "install", file)) // #nosec G304 -- fixed testdata path
 		if err != nil {
 			t.Fatal(err)
 		}

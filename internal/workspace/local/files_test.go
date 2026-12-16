@@ -212,7 +212,7 @@ func TestFilesImport(t *testing.T) {
 	f := newTF("", root)
 	read := func(rel string) string {
 		t.Helper()
-		b, err := os.ReadFile(filepath.Join(root, rel))
+		b, err := os.ReadFile(filepath.Join(root, rel)) // #nosec G304 -- t.TempDir()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -351,7 +351,7 @@ func TestFilesWrite(t *testing.T) {
 	}
 	disk := func(rel string) string {
 		t.Helper()
-		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) // #nosec G304 -- t.TempDir()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -441,7 +441,7 @@ func TestFilesWrite(t *testing.T) {
 			t.Errorf("Write(%q) was accepted", rel)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(outside, "x.txt")); string(b) != "x" {
+	if b, _ := os.ReadFile(filepath.Join(outside, "x.txt")); string(b) != "x" { // #nosec G304 -- t.TempDir()
 		t.Error("a file outside the folder was written")
 	}
 	if _, err := f.Write(filepath.Dir(root), "proj/docs/a.txt", "x", ""); err == nil || !strings.Contains(err.Error(), "not one of") {
@@ -480,7 +480,7 @@ func TestFilesCreate(t *testing.T) {
 	if _, err := f.Create(root, "docs", "a.txt", false); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("collision = %v", err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(root, "docs", "a.txt")); string(b) != "a" {
+	if b, _ := os.ReadFile(filepath.Join(root, "docs", "a.txt")); string(b) != "a" { // #nosec G304 -- t.TempDir()
 		t.Error("an existing file was overwritten")
 	}
 	if _, err := f.Create(root, "docs", "sub", true); err == nil {
@@ -523,7 +523,7 @@ func TestFilesRename(t *testing.T) {
 	if _, err := f.Rename(root, "docs/z.txt", "Makefile"); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("collision = %v", err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(root, "docs", "Makefile")); string(b) != "m" {
+	if b, _ := os.ReadFile(filepath.Join(root, "docs", "Makefile")); string(b) != "m" { // #nosec G304 -- t.TempDir()
 		t.Error("the file with the taken name was overwritten")
 	}
 	for _, name := range []string{"", "..", "a/b", "../../outside/y"} {
@@ -552,7 +552,7 @@ func TestFilesRename(t *testing.T) {
 func TestFilesDuplicate(t *testing.T) {
 	f, root, outside, _ := filesFixture(t)
 	read := func(rel string) string {
-		b, err := os.ReadFile(filepath.Join(root, rel))
+		b, err := os.ReadFile(filepath.Join(root, rel)) // #nosec G304 -- t.TempDir()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -633,7 +633,7 @@ func TestFilesTrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustExist(t, filepath.Join(root, "docs", "a.txt"), false)
-	if b, err := os.ReadFile(filepath.Join(trash, "a.txt")); err != nil || string(b) != "a" {
+	if b, err := os.ReadFile(filepath.Join(trash, "a.txt")); err != nil || string(b) != "a" { // #nosec G304 -- t.TempDir()
 		t.Errorf("trashed file = %q, %v", b, err)
 	}
 	// The same name again does not replace what is in the Trash.
@@ -643,10 +643,10 @@ func TestFilesTrash(t *testing.T) {
 	if err := f.Trash(root, "docs/a.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(trash, "a.txt")); string(b) != "a" {
+	if b, _ := os.ReadFile(filepath.Join(trash, "a.txt")); string(b) != "a" { // #nosec G304 -- t.TempDir()
 		t.Error("the first trashed file was overwritten")
 	}
-	if b, err := os.ReadFile(filepath.Join(trash, "a (1).txt")); err != nil || string(b) != "again" {
+	if b, err := os.ReadFile(filepath.Join(trash, "a (1).txt")); err != nil || string(b) != "again" { // #nosec G304 -- t.TempDir()
 		t.Errorf("second trashed file = %q, %v", b, err)
 	}
 	// A folder goes whole.

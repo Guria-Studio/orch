@@ -3,6 +3,7 @@ package stream
 import (
 	"bytes"
 	"errors"
+	"io"
 	"runtime"
 	"sort"
 	"sync"
@@ -151,7 +152,7 @@ func TestBatcherLoneWriteFlushesAfterDelay(t *testing.T) {
 	rec := &recorder{}
 	b := NewBatcher(TerminalBatch, clk, rec.flush)
 
-	b.Write([]byte("hi"))
+	write(t, b, []byte("hi"))
 	clk.Advance(TerminalBatchDelay - time.Nanosecond)
 	if len(rec.got()) != 0 {
 		t.Fatalf("flushed before 16 ms")
@@ -162,7 +163,7 @@ func TestBatcherLoneWriteFlushesAfterDelay(t *testing.T) {
 	}
 	// A later write starts a fresh deadline of its own.
 	clk.Advance(time.Hour)
-	b.Write([]byte("again"))
+	write(t, b, []byte("again"))
 	clk.Advance(TerminalBatchDelay)
 	if got := rec.got(); len(got) != 2 || string(got[1]) != "again" {
 		t.Fatalf("second batch: %q", got)
@@ -174,12 +175,12 @@ func TestBatcherAgentLimits(t *testing.T) {
 	rec := &recorder{}
 	b := NewBatcher(AgentBatch, clk, rec.flush)
 
-	b.Write(pattern(0, 40<<10)) // under 64 KiB: no flush yet
+	write(t, b, pattern(0, 40<<10)) // under 64 KiB: no flush yet
 	clk.Advance(TerminalBatchDelay)
 	if len(rec.got()) != 0 {
 		t.Fatalf("agent batch flushed at the terminal deadline")
 	}
-	b.Write(pattern(40<<10, 30<<10)) // crosses 64 KiB
+	write(t, b, pattern(40<<10, 30<<10)) // crosses 64 KiB
 	if got := rec.got(); len(got) != 1 || len(got[0]) != AgentBatchBytes {
 		t.Fatalf("crossing 64 KiB: %d flushes", len(got))
 	}
@@ -194,10 +195,10 @@ func TestBatcherStaleTimerIsIgnored(t *testing.T) {
 	rec := &recorder{}
 	b := NewBatcher(BatchLimits{MaxDelay: 10 * time.Millisecond, MaxBytes: 4}, clk, rec.flush)
 
-	b.Write([]byte("ab"))             // arms t=10
+	write(t, b, []byte("ab"))         // arms t=10
 	clk.Advance(5 * time.Millisecond) // t=5
-	b.Write([]byte("cd"))             // fills: flushed now, timer retired
-	b.Write([]byte("e"))              // new batch, arms t=15
+	write(t, b, []byte("cd"))         // fills: flushed now, timer retired
+	write(t, b, []byte("e"))          // new batch, arms t=15
 	clk.Advance(5 * time.Millisecond) // t=10: the first timer must not take "e"
 	if got := rec.got(); len(got) != 1 {
 		t.Fatalf("at t=10: %q, want only \"abcd\"", got)
@@ -213,7 +214,7 @@ func TestBatcherCloseFlushesAndStops(t *testing.T) {
 	rec := &recorder{}
 	b := NewBatcher(TerminalBatch, clk, rec.flush)
 
-	b.Write([]byte("tail"))
+	write(t, b, []byte("tail"))
 	if clk.pending() != 1 {
 		t.Fatalf("pending timers = %d, want 1", clk.pending())
 	}
@@ -243,8 +244,10 @@ func TestBatcherRealClockLeavesNoGoroutines(t *testing.T) {
 	before := runtime.NumGoroutine()
 	for i := 0; i < 50; i++ {
 		b := NewBatcher(BatchLimits{MaxDelay: time.Hour, MaxBytes: 1 << 10}, nil, func([]byte) {})
-		b.Write([]byte("pending"))
-		b.Close()
+		write(t, b, []byte("pending"))
+		if err := b.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// A stopped time.AfterFunc never starts its goroutine; give the
 	// scheduler a chance to retire anything that did start.
@@ -267,7 +270,7 @@ func TestBatcherConcurrentWritesKeepEveryByte(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 500; i++ {
-				b.Write([]byte("abcdefg"))
+				write(t, b, []byte("abcdefg"))
 			}
 		}()
 	}
@@ -279,7 +282,9 @@ func TestBatcherConcurrentWritesKeepEveryByte(t *testing.T) {
 		}
 	}()
 	wg.Wait()
-	b.Close()
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
 	total := 0
 	for _, p := range rec.got() {
 		if len(p) > 100 {
@@ -289,5 +294,14 @@ func TestBatcherConcurrentWritesKeepEveryByte(t *testing.T) {
 	}
 	if total != 4*500*7 {
 		t.Fatalf("flushed %d bytes, want %d", total, 4*500*7)
+	}
+}
+
+// write is w.Write(p) failing the test on an error; t.Errorf, so it is safe
+// from the goroutines that call it.
+func write(t *testing.T, w io.Writer, p []byte) {
+	t.Helper()
+	if _, err := w.Write(p); err != nil {
+		t.Errorf("Write(%d bytes): %v", len(p), err)
 	}
 }

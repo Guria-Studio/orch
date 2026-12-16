@@ -111,7 +111,7 @@ func TestIDEInstalled(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	bin := filepath.Join(home, ".orch", "bin")
 	key := filepath.Join(bin, "abc123")
-	if err := os.MkdirAll(key, 0o755); err != nil {
+	if err := os.MkdirAll(key, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	real := filepath.Join(key, "orch")
@@ -128,7 +128,7 @@ func TestIDEInstalled(t *testing.T) {
 		t.Errorf("a path through current was not refused")
 	}
 	local := filepath.Join(home, ".local", "bin", "orch")
-	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(local), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(local, []byte("x"), 0o755); err != nil { // #nosec G306 -- a test executable

@@ -123,7 +123,7 @@ func (s *sshTransport) ssh(ctx context.Context, cmd sshx.Command) (*exec.Cmd, er
 	if err != nil {
 		return nil, err
 	}
-	c := exec.CommandContext(ctx, sshx.SSHPath(), args...)
+	c := exec.CommandContext(ctx, sshx.SSHPath(), args...) // #nosec G204 -- ssh with the argv sshx.Argv built for the test's target
 	c.Env = append(os.Environ(), "LC_ALL=C")
 	c.WaitDelay = 5 * time.Second // a ControlMaster that kept a pipe open
 	return c, nil
@@ -251,12 +251,12 @@ func buildOrch(t *testing.T) *e2eBinaries {
 	}
 	root := filepath.Join(filepath.Dir(file), "..", "..", "..") // internal/workspace/remote → root
 	out := filepath.Join(t.TempDir(), "orch")
-	build := exec.CommandContext(ctxT(t), "go", "build", "-ldflags", "-X main.version="+e2eVersion, "-o", out, "./cmd/orch")
+	build := exec.CommandContext(ctxT(t), "go", "build", "-ldflags", "-X main.version="+e2eVersion, "-o", out, "./cmd/orch") // #nosec G204 -- go build of this repo into t.TempDir()
 	build.Dir = root
 	if msg, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build ./cmd/orch: %v\n%s", err, msg)
 	}
-	raw, err := os.ReadFile(out)
+	raw, err := os.ReadFile(out) // #nosec G304 -- the binary just built into t.TempDir()
 	if err != nil {
 		t.Fatal(err)
 	}

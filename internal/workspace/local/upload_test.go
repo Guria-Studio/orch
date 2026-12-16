@@ -50,7 +50,9 @@ func names(t *testing.T, dir string) []string {
 func TestUpload30MiBCommitsWithTheSameSha256(t *testing.T) {
 	dir := t.TempDir()
 	data := make([]byte, 30<<20)
-	rand.New(rand.NewSource(1)).Read(data)
+	if _, err := rand.New(rand.NewSource(1)).Read(data); err != nil { // #nosec G404 -- seeded test data, the same bytes every run
+		t.Fatal(err)
+	}
 	u, err := BeginUpload(context.Background(), uploadRoots(dir), dir, "big.bin", int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +62,7 @@ func TestUpload30MiBCommitsWithTheSameSha256(t *testing.T) {
 	if err != nil || renamed || rel != "big.bin" {
 		t.Fatalf("Commit = %q, %v, %v", rel, renamed, err)
 	}
-	got, err := os.ReadFile(filepath.Join(dir, "big.bin"))
+	got, err := os.ReadFile(filepath.Join(dir, "big.bin")) // #nosec G304 -- t.TempDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +113,7 @@ func TestUploadCancelLeavesNoTemporary(t *testing.T) {
 
 func TestUploadOverAnExistingNameGetsTheNumberedForm(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("mine"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for i, want := range []string{"note (1).txt", "note (2).txt"} {
@@ -125,10 +127,10 @@ func TestUploadOverAnExistingNameGetsTheNumberedForm(t *testing.T) {
 			t.Fatalf("commit %d = %q, %v, %v; want %q", i, rel, renamed, err, want)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "note.txt")); string(b) != "mine" {
+	if b, _ := os.ReadFile(filepath.Join(dir, "note.txt")); string(b) != "mine" { // #nosec G304 -- t.TempDir()
 		t.Errorf("note.txt = %q, want it untouched", b)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "note (1).txt")); !bytes.Equal(b, []byte("hello")) {
+	if b, _ := os.ReadFile(filepath.Join(dir, "note (1).txt")); !bytes.Equal(b, []byte("hello")) { // #nosec G304 -- t.TempDir()
 		t.Errorf("note (1).txt = %q", b)
 	}
 }

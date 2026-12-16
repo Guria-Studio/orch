@@ -25,7 +25,7 @@ const serverUser = "Server Dev"
 // gitIn runs the real git in dir, for the test's own setup and checks.
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", args...) // #nosec G204 -- git with this test's own arguments
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -53,12 +53,12 @@ func gitRemote(t *testing.T, setup ...func(*Daemon)) (workspace.Git, string, *re
 	t.Helper()
 	f := startDaemon(t, setup...)
 	cfg := "[user]\n\tname = " + serverUser + "\n\temail = server@example.test\n[init]\n\tdefaultBranch = main\n"
-	if err := os.WriteFile(filepath.Join(f.home, ".gitconfig"), []byte(cfg), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, ".gitconfig"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	gitIn(t, dir, "init", "-q")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(numbered(30, nil)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(numbered(30, nil)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gitIn(t, dir, "add", "a.txt")
@@ -140,7 +140,7 @@ func sameAsGit(t *testing.T, g workspace.Git, dir, when string) {
 
 func TestGitStatusShowsAModifiedFile(t *testing.T) {
 	g, dir, _ := gitRemote(t)
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(numbered(30, map[int]string{2: "two"})), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(numbered(30, map[int]string{2: "two"})), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	st := g.Status(ctxT(t), dir)
@@ -154,7 +154,7 @@ func TestGitStageOneHunkAndCommitWithTheServersIdentity(t *testing.T) {
 	g, dir, _ := gitRemote(t)
 	// Two edits far apart: two hunks.
 	edited := numbered(30, map[int]string{2: "two", 28: "twenty-eight"})
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(edited), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(edited), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	d, err := g.Diff(ctxT(t), dir, "a.txt", false, 3)

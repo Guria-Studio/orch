@@ -69,7 +69,7 @@ func TestFileTailWithinTheWindowHasNoGapAndFollowsAppendsInOrder(t *testing.T) {
 	if c := <-ch; c.Offset != 2 || c.Gap != 0 || string(c.Data) != "llo " {
 		t.Fatalf("first = %+v, want offset 2, no gap, %q", c, "llo ")
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0) // #nosec G304 -- t.TempDir()
 	if err != nil {
 		t.Fatal(err)
 	}

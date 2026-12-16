@@ -25,13 +25,13 @@ func projectWithWorktree(t *testing.T) (proj, wt string) {
 		t.Fatal(err)
 	}
 	proj = filepath.Join(parent, "app")
-	if err := os.Mkdir(proj, 0o755); err != nil {
+	if err := os.Mkdir(proj, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	gitIn(t, proj, "init", "-q")
 	write := func(dir, name, body string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -58,7 +58,7 @@ func remoteProject(t *testing.T) (c *remote.Client, f fixture, proj, wt string) 
 	t.Helper()
 	f = startDaemon(t)
 	cfg := "[user]\n\tname = " + serverUser + "\n\temail = server@example.test\n[init]\n\tdefaultBranch = main\n"
-	if err := os.WriteFile(filepath.Join(f.home, ".gitconfig"), []byte(cfg), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(f.home, ".gitconfig"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	proj, wt = projectWithWorktree(t)
@@ -101,7 +101,7 @@ func TestRemoteProjectWorktreeIsListedOpenedReadAndItsStatusShown(t *testing.T) 
 
 	// Source Control: one edit in the worktree. (Status answers calls within
 	// 300 ms from one cache, so it is asked once, after the edit.)
-	if err := os.WriteFile(filepath.Join(wt, "b.txt"), []byte("edited\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(wt, "b.txt"), []byte("edited\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	st := git.Status(ctxT(t), wt)

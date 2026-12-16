@@ -57,10 +57,10 @@ func realTemp(t *testing.T) string {
 
 func mustWrite(t *testing.T, path string, b []byte) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, b, 0o644); err != nil {
+	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -165,7 +165,7 @@ func (w *confineWorld) watchedDirs() []string {
 
 func fileSnapshot(t *testing.T, path string) snapshot {
 	t.Helper()
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- a path under the test's temp dir
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ func fakeSSH(t *testing.T, body string) string {
 	bin := t.TempDir()
 	out := t.TempDir()
 	script := "#!/bin/sh\n" + body + "\n"
-	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o755); err != nil { // #nosec G306 -- a test executable
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -130,7 +130,7 @@ exec cat`)
 			if wantArgv == string(want) {
 				t.Fatal("the golden has no ControlPath to replace")
 			}
-			gotArgv, err := os.ReadFile(filepath.Join(out, "argv"))
+			gotArgv, err := os.ReadFile(filepath.Join(out, "argv")) // #nosec G304 -- t.TempDir()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +138,7 @@ exec cat`)
 				t.Errorf("ssh's argv:\n%s\nwant:\n%s", gotArgv, wantArgv)
 			}
 
-			env, err := os.ReadFile(filepath.Join(out, "env"))
+			env, err := os.ReadFile(filepath.Join(out, "env")) // #nosec G304 -- t.TempDir()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -175,7 +175,7 @@ func TestSSHDialWithoutAskpassAddsNoAskpassEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = rwc.Close()
-	env, err := os.ReadFile(filepath.Join(out, "env"))
+	env, err := os.ReadFile(filepath.Join(out, "env")) // #nosec G304 -- t.TempDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func pidOf(t *testing.T, out string) int {
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if b, err := os.ReadFile(filepath.Join(out, "pid")); err == nil && bytes.HasSuffix(b, []byte("\n")) {
+		if b, err := os.ReadFile(filepath.Join(out, "pid")); err == nil && bytes.HasSuffix(b, []byte("\n")) { // #nosec G304 -- t.TempDir()
 			pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
 			if err != nil {
 				t.Fatal(err)
@@ -299,7 +299,7 @@ func TestSSHCancelledContextKillsTheFake(t *testing.T) {
 	cancel()
 	done := make(chan error, 1)
 	go func() { _, err := io.ReadAll(rwc); done <- err }()
-	await(t, done, "the stream to end after the context")
+	_ = await(t, done, "the stream to end after the context") // whatever the read returns: it must end
 	assertGone(t, pid)
 }
 
@@ -327,7 +327,7 @@ func TestSSHCancelledContextDuringTheDialKillsTheFake(t *testing.T) {
 func TestSSHApprovalURLIsAStep(t *testing.T) {
 	fx := fixture(t, "tailscale_check")
 	fakeSSH(t, `cat "$FIXTURE" >&2; printf H; exec cat`)
-	src, err := os.ReadFile(fx)
+	src, err := os.ReadFile(fx) // #nosec G304 -- fixed testdata path
 	if err != nil {
 		t.Fatal(err)
 	}

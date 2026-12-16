@@ -335,7 +335,7 @@ func TestCloneALocalRepository(t *testing.T) {
 	if want := filepath.Join(parent, "src"); got != want {
 		t.Fatalf("Clone = %q, want %q", got, want)
 	}
-	if b, err := os.ReadFile(filepath.Join(got, "README.md")); err != nil || string(b) != "hello\n" {
+	if b, err := os.ReadFile(filepath.Join(got, "README.md")); err != nil || string(b) != "hello\n" { // #nosec G304 -- t.TempDir()
 		t.Errorf("README.md = %q, %v", b, err)
 	}
 	if fi, err := os.Stat(filepath.Join(got, ".git")); err != nil || !fi.IsDir() {
@@ -377,7 +377,7 @@ func TestCloneDestinationMustBeNewOrEmpty(t *testing.T) {
 	}
 	_, err := r.Clone(ctx, parent, "full", "file://"+src)
 	codeIs(t, err, "project.exists")
-	if b, _ := os.ReadFile(filepath.Join(full, "keep.txt")); string(b) != "mine" {
+	if b, _ := os.ReadFile(filepath.Join(full, "keep.txt")); string(b) != "mine" { // #nosec G304 -- t.TempDir()
 		t.Errorf("keep.txt = %q after a refused clone", b)
 	}
 
