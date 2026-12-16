@@ -34,11 +34,12 @@ type Trust struct {
 // takes it back: the words, each single-quoted for a POSIX shell when it is
 // not plain, so a space or a quote inside one word cannot pass for two.
 func agentCommandText(argv []string) string {
+	plain := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:,+@%~", r)
+	}
 	words := make([]string, len(argv))
 	for i, a := range argv {
-		if a != "" && strings.IndexFunc(a, func(r rune) bool {
-			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:,+@%~", r))
-		}) < 0 {
+		if a != "" && strings.IndexFunc(a, func(r rune) bool { return !plain(r) }) < 0 {
 			words[i] = a
 			continue
 		}
