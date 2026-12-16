@@ -444,8 +444,13 @@ three gates in a fixed order, each failure revealing less than the next:
 | 2     | Profile is `operator`                            | `403 Forbidden`  |
 | 3     | The request is local (the three conditions above) | `403 Forbidden`  |
 
-`/start` and `/stop` also refuse a browser `Origin` that is not loopback, so
-a page on another site cannot press them through the operator's browser.
+`/start` and `/stop` also refuse a browser `Origin` that is not the
+dashboard's own (the host and port the request was sent to; the orch desktop
+app's `wails://localhost` window too), so a page on another site, or another
+local server on another port, cannot press them through the operator's
+browser. The same check guards every operator write (task edits, stop, note,
+answer, config, budgets, knowledge, findings, the welcome flow). A loopback
+`Origin` alone is not enough: every dev server on the machine is loopback.
 Start answers **409** when cloudflared is missing or a config file blocks
 quick tunnels, and when a tunnel is already running.
 

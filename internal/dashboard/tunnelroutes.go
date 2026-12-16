@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -141,16 +142,57 @@ func isLocalRequest(r *http.Request) bool {
 	return true
 }
 
-// sameOriginLocal refuses a browser request sent from another site. A
-// browser always sends Origin on a POST; a missing one is curl or a test,
-// which isLocalRequest has already confined to this machine.
+// sameOriginLocal refuses a browser request sent from any page but the
+// dashboard's own. A browser always sends Origin on a POST; a missing one is
+// curl or a test, which isLocalRequest has already confined to this machine.
+//
+// Same origin means the Origin's host and port are the ones the request was
+// sent to (its Host): a loopback Origin alone is not enough, since every dev
+// server on this machine is loopback too, and a page it serves (or one in the
+// orch desktop app's preview frame) could otherwise stop tasks, answer
+// questions or start a tunnel through the operator's browser. A browser that
+// says the request is cross-site or same-site (another port of this host) is
+// believed.
+//
+// The orch desktop app's window is the one other origin let in: its page is
+// wails://localhost (wails://localhost:<port> under `wails3 dev`) and it
+// calls the dashboard in process, or through a server's bridge, both with
+// Host localhost (desktop/main.go assets, internal/workspace/local/orch.go).
+// Only a Wails webview has that origin, and only for a Host of localhost.
 func sameOriginLocal(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "cross-site", "same-site":
+		return false
+	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return true
 	}
 	u, err := url.Parse(origin)
-	return err == nil && tunnel.IsLoopbackHost(tunnel.ExtractHost(u.Host))
+	if err != nil || u.Host == "" || u.User != nil || u.Opaque != "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return strings.EqualFold(u.Host, r.Host)
+	case "wails":
+		return isDesktopOrigin(u) && strings.EqualFold(tunnel.ExtractHost(r.Host), "localhost")
+	}
+	return false
+}
+
+// isDesktopOrigin is the orch desktop app's window: wails://localhost with
+// at most a port.
+func isDesktopOrigin(u *url.URL) bool {
+	if !strings.EqualFold(u.Hostname(), "localhost") {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		return !strings.HasSuffix(u.Host, ":")
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n > 0 && n <= 65535
 }
 
 // tunnelUp reports whether a tunnel may be forwarding to this listener.

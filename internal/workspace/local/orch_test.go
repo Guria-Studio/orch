@@ -119,6 +119,18 @@ func TestOrchHTTPAdmitsAnOperatorWriteAndRefusesAForgedOrigin(t *testing.T) {
 		t.Errorf("a note with a forged Origin = %d %s, want 403", forged.Status, forged.Body)
 	}
 	// The stamping wins over what the caller says its Host is.
+	// Another page on this machine is loopback too, and is still refused; the
+	// desktop window (wails://localhost, Vite's port in dev) is let in.
+	for _, origin := range []string{"http://localhost:3000", "http://127.0.0.1:5173", "http://localhost", "null"} {
+		if got := note(map[string]string{"Content-Type": "application/json", "Origin": origin}); got.Status != http.StatusForbidden {
+			t.Errorf("a note from %s = %d %s, want 403", origin, got.Status, got.Body)
+		}
+	}
+	for _, origin := range []string{"wails://localhost", "wails://localhost:9245"} {
+		if got := note(map[string]string{"Content-Type": "application/json", "Origin": origin}); got.Status != http.StatusOK {
+			t.Errorf("a note from the desktop window (%s) = %d %s, want 200", origin, got.Status, got.Body)
+		}
+	}
 	host := note(map[string]string{"Content-Type": "application/json", "Host": "evil.example"})
 	if host.Status != http.StatusOK {
 		t.Errorf("a note naming another Host = %d %s, want 200 (Host is stamped)", host.Status, host.Body)

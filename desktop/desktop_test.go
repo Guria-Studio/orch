@@ -208,3 +208,45 @@ func TestAssetsRequestsAreLocal(t *testing.T) {
 		t.Errorf("the portfolio saw RemoteAddr %q, want loopback", seen)
 	}
 }
+
+// The dashboard's operator writes, served in this process, take the window's
+// own page (wails://localhost) and refuse any other: a page in the browser
+// tab's frame is loopback too (http://localhost:3000, or http://localhost on
+// port 80, whose host a bare "localhost" would match), and is refused by the
+// guard and again by the dashboard itself.
+func TestInProcessWritesAreTheWindowsOnly(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(os.Getenv("HOME"), ".config"))
+	root := filepath.Join(t.TempDir(), "alpha")
+	copyProject(t, root)
+	p := newProjects(Settings{})
+	defer func() { _ = p.ServiceShutdown() }()
+	if err := p.Add(root); err != nil {
+		t.Fatal(err)
+	}
+	inner := assets(http.NotFoundHandler(), p, nil)
+	note := func(h http.Handler, origin string) int {
+		req := httptest.NewRequest(http.MethodPost, "/p/alpha/api/task/F0.T1/note", strings.NewReader(`{"note":"x"}`))
+		req.Host = "localhost" // wails://localhost/…
+		req.RemoteAddr = "192.0.2.1:1234"
+		req.Header.Set("Content-Type", "application/json")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, h := range map[string]http.Handler{"dashboard": inner, "guard": guardApp(inner, false)} {
+		for _, origin := range []string{"http://localhost", "http://localhost:3000", "http://127.0.0.1:5173", "null"} {
+			if code := note(h, origin); code != http.StatusForbidden {
+				t.Errorf("a note from %s = %d, want 403", origin, code)
+			}
+		}
+	}
+	for _, origin := range []string{"wails://localhost", "wails://localhost:9245", ""} {
+		if code := note(guardApp(inner, false), origin); code != http.StatusOK {
+			t.Errorf("a note from the window (Origin %q) = %d, want 200", origin, code)
+		}
+	}
+}
