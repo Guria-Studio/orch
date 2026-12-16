@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Folder, FolderPlus, Server, X } from "lucide-react";
+import { useContext, useEffect, useState, type FormEvent } from "react";
+import { Folder, Server, X } from "lucide-react";
+import { AddProjectContext, AddProjectMenu } from "./AddProject";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { ago, type ProjectTasks } from "../api";
 import { IconButton, StatusDot } from "./bits";
@@ -17,7 +18,7 @@ export const SHORTCUTS: [MessageKey, string[]][] = [
   ["shell.shortcut.new_terminal", ["⌘", "T"]],
   ["shell.shortcut.new_browser", ["⇧", "⌘", "L"]],
   ["shell.shortcut.tasks", ["⇧", "⌘", "T"]],
-  ["shell.shortcut.add_folder", ["⌘", "O"]],
+  ["shell.shortcut.add_project", ["⌘", "O"]],
   ["shell.shortcut.close_tab", ["⌘", "W"]],
   ["shell.shortcut.prev_next_tab", ["⇧", "⌘", "[ ]"]],
   ["shell.shortcut.prev_next_conversation", ["⇧", "⌘", "↑ ↓"]],
@@ -27,9 +28,6 @@ export const SHORTCUTS: [MessageKey, string[]][] = [
   ["shell.shortcut.settings", ["⌘", ","]],
   ["shell.shortcut.note", ["⌘", "↵"]],
 ];
-
-const button =
-  "inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-muted/70 px-4 py-2 text-sm font-medium hover:bg-hover disabled:opacity-40 disabled:hover:bg-muted/70";
 
 // The setup, after Orca's landing: logo tile and the folders orch watches.
 // Shown with no projects yet, or when asked; otherwise the window opens on
@@ -62,8 +60,8 @@ export async function addFolder(): Promise<string> {
   return path;
 }
 
-// The folders orch watches: added with the system picker (or typed, for a
-// glob such as ~/code/*), removed one by one. What an action reports is a
+// The folders orch watches: added with the "Add project" menu (or typed, for
+// a glob such as ~/code/*), removed one by one. What an action reports is a
 // toast; a typed folder or glob that is refused says so under its field.
 export function ProjectsSetup({ onChanged }: { onChanged: () => void }) {
   const t = useT();
@@ -75,9 +73,11 @@ export function ProjectsSetup({ onChanged }: { onChanged: () => void }) {
     setPaths(st.paths ?? []);
     if (st.error) toasts.push({ kind: "error", text: tr("shell.folders.not_loaded", { error: st.error }), detail: st.error });
   };
+  // Read again after each project the "Add project" menu added.
+  const { added } = useContext(AddProjectContext);
   useEffect(() => {
     reload().catch((err) => toastError(err));
-  }, []);
+  }, [added]);
   const run = async (action: () => Promise<unknown>) => {
     try {
       await action();
@@ -117,9 +117,7 @@ export function ProjectsSetup({ onChanged }: { onChanged: () => void }) {
           ))}
         </ul>
       )}
-      <button type="button" className={`${button} justify-center`} onClick={() => void run(addFolder)}>
-        <FolderPlus className="size-3.5" /> {t("shell.folders.choose")}
-      </button>
+      <AddProjectMenu variant="button" />
       <form onSubmit={(e) => void addGlob(e)} className="flex gap-2 select-text">
         <input
           value={glob}

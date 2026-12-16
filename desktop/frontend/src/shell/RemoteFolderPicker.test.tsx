@@ -75,4 +75,19 @@ describe("RemoteFolderPicker", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("starts with /");
     expect(h.api.AddFolder).not.toHaveBeenCalled();
   });
+
+  it("with onPick, chooses the folder listed, a row or a typed path, and adds none", async () => {
+    const onPick = vi.fn();
+    const onClose = vi.fn();
+    render(<RemoteFolderPicker server={server} onPick={onPick} onClose={onClose} />);
+    expect(screen.getByRole("heading").textContent).toBe("Choose a folder on devbox");
+    await screen.findByRole("button", { name: "app" });
+    fireEvent.click(screen.getByRole("button", { name: "Choose this folder" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose: logs" }));
+    fireEvent.change(screen.getByLabelText("Path on the server"), { target: { value: "/opt/x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+    expect(onPick.mock.calls).toEqual([["/srv"], ["/srv/logs"], ["/opt/x"]]);
+    expect(onClose).toHaveBeenCalledTimes(3);
+    expect(h.api.AddFolder).not.toHaveBeenCalled();
+  });
 });

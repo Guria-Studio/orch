@@ -45,8 +45,13 @@ cd desktop/frontend && pnpm typecheck
 
 ## Use
 
-1. Add your projects: **+** in the sidebar (or ⌘O) opens the system's folder
-   picker; *Manage projects* lists them, removes one, or takes a glob such as
+1. Add your projects: **+** in the sidebar (or ⌘O) opens the *Add project*
+   menu. Its header picks where (this Mac or a saved server, remembered; an
+   offline server is connected when chosen and the actions wait for it), then
+   *Browse folder…* (↵: the system's folder picker, or the server's), *Clone
+   from URL…* (`git clone` into a folder you pick; Cancel stops it) or *Create
+   new project…* (an empty git repository, with `orch init` offered next).
+   *Manage projects* lists them, removes one, or takes a glob such as
    `~/code/*` (every project under `~/code`). A folder that is not an orch
    project shows dimmed with the reason. The list is saved in
    `orch/desktop.json` under your user config directory.

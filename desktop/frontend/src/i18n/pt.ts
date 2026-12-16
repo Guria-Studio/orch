@@ -18,6 +18,7 @@ import * as navigation from "./parts/navigation";
 import * as taskdiff from "./parts/taskdiff";
 import * as remote from "./parts/remote";
 import * as toasts from "./parts/toasts";
+import * as addproject from "./parts/addproject";
 
 // Português do Brasil, com você, como o dashboard (web/src/i18n/pt.ts) e
 // docs/MANUAL.pt.md. Nomes de marca, comandos, flags, caminhos e chaves de
@@ -58,4 +59,5 @@ export const pt = {
   ...taskdiff.pt,
   ...remote.pt,
   ...toasts.pt,
+  ...addproject.pt,
 } satisfies Dictionary;

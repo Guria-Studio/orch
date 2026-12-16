@@ -54,7 +54,6 @@ function Window({ onWorkspace }: { onWorkspace: (root: string) => void }) {
         onOpenTerminal={noop}
         onNewConversation={noop}
         onToggle={noop}
-        onAdd={noop}
         onSetup={noop}
       />
       <ServersSection servers={state.servers} onServer={dispatch} onTerminal={noop} onFoldersChanged={() => void remoteFolders.reload()} />

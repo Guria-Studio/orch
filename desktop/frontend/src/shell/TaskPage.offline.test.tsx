@@ -106,7 +106,6 @@ describe("sidebar projects", () => {
       onOpenTerminal={noop}
       onNewConversation={noop}
       onToggle={noop}
-      onAdd={noop}
       onSetup={noop}
     />
   );
