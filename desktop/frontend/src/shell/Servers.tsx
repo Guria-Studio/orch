@@ -6,6 +6,7 @@ import { toastError, toasts } from "../toasts";
 import { getLocale, t as tr, useT } from "../i18n";
 import { openHome } from "../remoteTerminals";
 import { serverToasts, type ServerInfo, type ServersAction } from "../servers";
+import { qualify, type RemoteFolder } from "../hosts";
 import { RemoteFolderPicker } from "./RemoteFolderPicker";
 import { RemoteSessions } from "./RemoteSessions";
 import { ServerDialog } from "./ServerDialog";
@@ -59,8 +60,10 @@ type SectionProps = {
   servers: ServerInfo[];
   onServer: (a: ServersAction) => void;
   onTerminal: (server: ServerInfo, id: string) => void;
-  /** A folder went in through the picker, or a removed server took its folders: the saved list changed. */
+  /** A folder went in through the picker or out of a server's list, or a removed server took its folders: the saved list changed. */
   onFoldersChanged?: () => void;
+  /** The folders this Mac added on the servers (Servers.Folders), listed under each with a remove. */
+  folders?: readonly RemoteFolder[];
   openCounts?: (server: ServerInfo) => OpenCounts;
   onAttach?: (server: ServerInfo, session: Session) => void;
   hasTab?: (server: ServerInfo, session: Session) => boolean;
@@ -69,7 +72,7 @@ type SectionProps = {
   onAddOpened?: () => void;
 };
 
-export function ServersSection({ servers, onServer, onTerminal, onFoldersChanged, openCounts, onAttach, hasTab, addRequest = 0, onAddOpened }: SectionProps) {
+export function ServersSection({ servers, onServer, onTerminal, onFoldersChanged, folders = [], openCounts, onAttach, hasTab, addRequest = 0, onAddOpened }: SectionProps) {
   const t = useT();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<ServerInfo | null>(null);
@@ -116,6 +119,8 @@ export function ServersSection({ servers, onServer, onTerminal, onFoldersChanged
             onRemove={() => setRemoving(s)}
             onTerminal={() => openTerminal(s)}
             onAddFolder={() => setPicking(s)}
+            folders={folders.filter((f) => f.server === s.id).map((f) => f.path)}
+            onRemoveFolder={(path) => void run(ServersApi.RemoveFolder(qualify(s.id, path)).then(() => onFoldersChanged?.()))}
             onAttach={(session) => onAttach?.(s, session)}
             hasTab={(session) => hasTab?.(s, session) ?? false}
           />
@@ -128,7 +133,7 @@ export function ServersSection({ servers, onServer, onTerminal, onFoldersChanged
   );
 }
 
-function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, onTerminal, onAddFolder, onAttach, hasTab }: { onAddFolder: () => void; s: ServerInfo; renaming: boolean; onRenameStart: () => void; onRenameDone: () => void; run: (p: Promise<unknown>) => Promise<void>; onRemove: () => void; onTerminal: () => void; onAttach: (session: Session) => void; hasTab: (session: Session) => boolean }) {
+function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, onTerminal, onAddFolder, folders, onRemoveFolder, onAttach, hasTab }: { onAddFolder: () => void; folders: string[]; onRemoveFolder: (path: string) => void; s: ServerInfo; renaming: boolean; onRenameStart: () => void; onRenameDone: () => void; run: (p: Promise<unknown>) => Promise<void>; onRemove: () => void; onTerminal: () => void; onAttach: (session: Session) => void; hasTab: (session: Session) => boolean }) {
   const t = useT();
   const [listing, setListing] = useState(false);
   const btn = "rounded px-1 hover:bg-white/8";
@@ -189,6 +194,21 @@ function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, on
         </button>
       </span>
       <Progress s={s} />
+      {/* The folder stays on the server: this Mac only stops listing it. */}
+      {folders.length > 0 && (
+        <ul className="w-full space-y-0.5 text-xs text-muted-fg">
+          {folders.map((path) => (
+            <li key={path} className="flex items-center gap-1.5">
+              <span className="min-w-0 flex-1 truncate font-mono select-text" title={path}>
+                {path}
+              </span>
+              <button type="button" className={btn} aria-label={t("remote.folder.remove", { path, server: nameOf(s) })} title={t("remote.folder.remove", { path, server: nameOf(s) })} onClick={() => onRemoveFolder(path)}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {s.upgrade && <UpgradeConfirm server={s} />}
       {listing && s.state === "connected" && <RemoteSessions serverId={s.id} name={nameOf(s)} hasTab={hasTab} onAttach={onAttach} />}
     </li>

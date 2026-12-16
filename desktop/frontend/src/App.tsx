@@ -200,6 +200,7 @@ export default function App() {
     onServer: dispatchServers,
     onTerminal: (s: ServerInfo, id: string) => openRemoteTerminal(s, id, homeTitle(s)),
     onFoldersChanged: reloadRemoteFolders,
+    folders: remoteFolders,
     openCounts: (s: ServerInfo) => ({
       terminals: state.tabs.filter((x) => x.kind === "terminal" && !!x.remote?.startsWith(`${s.id}:`)).length,
       folders: remoteFolders.filter((f) => f.server === s.id).length,
