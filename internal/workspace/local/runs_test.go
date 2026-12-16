@@ -20,8 +20,8 @@ import (
 // The run a test starts is this test binary again (runsHelperEnv set, argv
 // "orch run --project-root <root>"): it prints its PATH, takes the project's
 // real run lock (orchengine.AcquireRunLock) and blocks reading the project's
-// release FIFO until the test opens it for writing. Nothing sleeps: the test
-// releases a run by opening the FIFO, and waits for its end with a blocking
+// release FIFO until the test writes a byte into it. Nothing sleeps: the test
+// releases a run through the FIFO, and waits for its end with a blocking
 // flock on the lock it held.
 const runsHelperEnv = "ORCH_RUNS_TEST_HELPER"
 
@@ -46,14 +46,17 @@ func runsHelper(root string) int {
 		fmt.Println("helper:", err)
 		return 3
 	}
-	_ = lock // held until the process exits
+	// Held until the process exits. Not `_ = lock`: that keeps nothing
+	// alive, and once a GC finalized the lock's file the flock was gone while
+	// the run went on (the forced GC, every 2 minutes, of a run left blocked).
+	defer lock.Release()
 	fmt.Println("helper locked")
 	f, err := os.Open(releaseFIFO(root)) // blocks until the test opens it for writing
 	if err != nil {
 		fmt.Println("helper:", err)
 		return 4
 	}
-	_, _ = f.Read(make([]byte, 1)) // EOF once the test closes it
+	_, _ = f.Read(make([]byte, 1)) // the byte the test writes (writeRelease)
 	_ = f.Close()
 	fmt.Println("helper released")
 	return 0
@@ -128,11 +131,7 @@ func (f *runsFixture) start(t *testing.T, o workspace.Orch) workspace.RunState {
 // free.
 func (f *runsFixture) release(t *testing.T) {
 	t.Helper()
-	w, err := os.OpenFile(releaseFIFO(f.root), os.O_WRONLY, 0) // blocks until the helper reads
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = w.Close()
+	writeRelease(t, f.root)
 	lf, err := os.Open(filepath.Join(f.stateDir, orchengine.RunLockFile))
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +141,24 @@ func (f *runsFixture) release(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+}
+
+// writeRelease opens root's release FIFO for writing, which returns once a
+// helper has it open to read, and writes the byte that helper reads. A byte,
+// not the end of file that closing alone gives: on macOS a reader blocked in
+// read(2) on a FIFO can miss the end of file of a writer that opened and
+// closed it at once, and then waits for ever (TestRunStartKeepsThreeLogs
+// hung so, and its run outlived the test binary).
+func writeRelease(t *testing.T, root string) {
+	t.Helper()
+	w, err := os.OpenFile(releaseFIFO(root), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, werr := w.Write([]byte{'\n'})
+	if err := errors.Join(werr, w.Close()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f *runsFixture) runsDir() string {

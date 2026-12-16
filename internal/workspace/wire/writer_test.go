@@ -328,13 +328,24 @@ func TestBigMessageHoldsASmallOneBackAtMostOneFragment(t *testing.T) {
 
 	smallErr := make(chan error, 1)
 	go func() { smallErr <- c.Notify("x.small", "hi") }()
-	// Wait (by yielding, not sleeping) until the small message is queued.
-	for {
+	// Wait (by yielding, not sleeping) until the small message is queued, or
+	// already taken: when it is queued before the writer came back for the
+	// next fragment (the writer goroutine not yet scheduled after the read
+	// above, as with GOMAXPROCS=1 or a busy runner), the writer takes it
+	// first and it never shows in the queue. Notify returns once it is taken.
+	var small error
+	taken := false
+	for !taken {
 		c.w.mu.Lock()
 		queued := len(c.w.qs[Interactive].ring) > 0
 		c.w.mu.Unlock()
 		if queued {
 			break
+		}
+		select {
+		case small = <-smallErr:
+			taken = true
+		default:
 		}
 		if ctx.Err() != nil {
 			t.Fatal("the small message was never queued")
@@ -359,8 +370,11 @@ func TestBigMessageHoldsASmallOneBackAtMostOneFragment(t *testing.T) {
 	if fragments > 1 {
 		t.Errorf("the small message waited behind %d fragments, want at most 1", fragments)
 	}
-	if err := <-smallErr; err != nil {
-		t.Fatal(err)
+	if !taken {
+		small = <-smallErr
+	}
+	if small != nil {
+		t.Fatal(small)
 	}
 	for { // drain the rest so the big Notify returns
 		f, err := ReadFrame(r)

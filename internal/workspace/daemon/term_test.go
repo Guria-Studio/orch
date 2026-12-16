@@ -198,14 +198,21 @@ func TestDetachedMidwayAndReattachedFromTheLastOffsetShowsEachNumberOnce(t *test
 	}
 }
 
-// seq 1 5000000 run with nobody attached runs to its end (D14), and an
-// attach from 0 gets a gap chunk first and 5000000 as the last line (FR-17).
+// seq 1 500000 run with nobody attached runs to its end (D14), and an
+// attach from 0 gets a gap chunk first and 500000 as the last line (FR-17).
+//
+// FR-17's acceptance runs seq to 5000000 on a server; here 500000 lines
+// (about 3.9 MB with the pty's CRs, nearly four times the 1 MiB ring) are
+// what the gap needs. 5000000 is 44 MB through a pty, which macOS drains at
+// about 9 MB/s (4.5 s for `script -q /dev/null seq ...` on an idle M-series
+// Mac, as long as the daemon takes): on a shared CI runner that passed the
+// 15 s every wait here allows, and the test failed waiting for seq to end.
 func TestDetachedSeqEndsWithAGapAndItsLastLine(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
 	ctx := ctxT(t)
 	done := fifo(t, "done")
-	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", `seq -f %.0f 1 5000000; read l < "$1"`, "sh", done}, workspace.Size{Cols: 80, Rows: 24})
+	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", `seq -f %.0f 1 500000; read l < "$1"`, "sh", done}, workspace.Size{Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +222,7 @@ func TestDetachedSeqEndsWithAGapAndItsLastLine(t *testing.T) {
 	if _, err := terms.Attach(ctx, id, 0, r.sink); err != nil {
 		t.Fatal(err)
 	}
-	r.waitFor(t, regexp.MustCompile(`(?m)^5000000\r?$`))
+	r.waitFor(t, regexp.MustCompile(`(?m)^500000\r?$`))
 	release(t, w)
 	if e := wait(t, r.exit, "the exit"); e.Code != 0 || e.Reason != "exited" {
 		t.Errorf("exit = %+v; want code 0, exited", e)
@@ -229,8 +236,8 @@ func TestDetachedSeqEndsWithAGapAndItsLastLine(t *testing.T) {
 			t.Errorf("chunk %d has a gap of %d; want only the first", i+1, c.Gap)
 		}
 	}
-	if n := numbers(r.text()); len(n) == 0 || n[len(n)-1] != "5000000" {
-		t.Errorf("last line = %q; want 5000000", tail(r.text()))
+	if n := numbers(r.text()); len(n) == 0 || n[len(n)-1] != "500000" {
+		t.Errorf("last line = %q; want 500000", tail(r.text()))
 	}
 	if held := int64(len(r.text())); held > 1<<20 {
 		t.Errorf("%d bytes replayed; want at most the 1 MiB ring", held)
@@ -319,21 +326,30 @@ func TestTermCloseGivesClosedAndTheShellIsGone(t *testing.T) {
 // F5.4.T3: a terminal on the server has ~/.orch/bin/current first on PATH,
 // ORCH_BIN, and the terminal variables. The command is explicit because a
 // login shell's /etc/profile (macOS path_helper) may reorder PATH after the
-// daemon's environment is right.
+// daemon's environment is right. The script then waits on a FIFO until the
+// test attached: a session whose command exited before anyone attached has
+// left the registry (TestExitWithNoClientAttachedLeavesTheRegistry), so an
+// attach after a quick exit is "no terminal session".
 func TestServerTerminalEnvironmentHasCurrentFirst(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
 	ctx := ctxT(t)
-	script := "echo P=$PATH; echo B=$ORCH_BIN; echo T=$TERM $COLORTERM"
-	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", script}, workspace.Size{Cols: 80, Rows: 24})
+	hold := fifo(t, "hold")
+	script := `echo P=$PATH; echo B=$ORCH_BIN; echo T=$TERM $COLORTERM; read l < "$1"`
+	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", script, "sh", hold}, workspace.Size{Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatal(err)
 	}
+	w := openFIFO(t, hold) // the script has printed and waits
 	r := newSinkRec()
 	if _, err := terms.Attach(ctx, id, 0, r.sink); err != nil {
 		t.Fatal(err)
 	}
 	out := r.waitFor(t, regexp.MustCompile(`T=\S+ \S+`))
+	release(t, w)
+	if e := wait(t, r.exit, "the exit"); e.Code != 0 || e.Reason != "exited" {
+		t.Errorf("exit = %+v; want code 0, exited", e)
+	}
 	cur := filepath.Join(f.home, ".orch", "bin", "current")
 	if !strings.Contains(out, "P="+cur+":") {
 		t.Errorf("PATH does not start with %s: %q", cur, out)
