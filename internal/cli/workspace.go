@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Guria-Studio/orch/internal/workspace/daemon"
+	"github.com/Guria-Studio/orch/internal/workspace/sshx"
 )
 
 // newWorkspaceCmd is the remote workspace's server side (arch 002, C4):
@@ -59,23 +60,34 @@ func newWorkspaceServeCmd(version string) *cobra.Command {
 				}
 			}
 			logger := log.New(logOut, "orch workspace: ", log.LstdFlags)
-			if err := serveWorkspace(ctx, daemon.Options{
-				Socket:  socket,
-				Home:    home,
-				Version: version,
-				// Build, the install key, comes with the install layout
-				// (F5.5) and the version check (F5.3.T4).
-				Logf: logger.Printf,
-				// orch.http's dashboard: the operator portfolio over the
-				// folder registry, reopened on folders.sync. Injected here
-				// so daemon does not import cli (arch 002, C4 Portfolio);
-				// orch.db is opened by it, on this machine only (NFR-6).
-				Portfolio: PortfolioHandler,
-			}); err != nil {
+			exe, _ := os.Executable() // "": not an install, the build is unknown
+			if err := serveWorkspace(ctx, workspaceDaemonOptions(home, socket, version, exe, logger.Printf)); err != nil {
 				return fmt.Errorf("orch workspace serve: %w", err)
 			}
 			return nil
 		},
+	}
+}
+
+// workspaceDaemonOptions is what `orch workspace serve` runs the daemon
+// with. Build, the install key its HELLO carries, is the key of the
+// ~/.orch/bin/<key>/orch that exe is (sshx.InstalledKey): the desktop runs
+// that binary over ssh and the attach starts the daemon from it, so a daemon
+// the desktop installed matches the desktop's key. Any other executable (a
+// dev build, a release on PATH) has build "", which no desktop matches: the
+// desktop replaces it on connect with the installed one.
+func workspaceDaemonOptions(home, socket, version, exe string, logf func(string, ...any)) daemon.Options {
+	return daemon.Options{
+		Socket:  socket,
+		Home:    home,
+		Version: version,
+		Build:   sshx.InstalledKey(home, exe),
+		Logf:    logf,
+		// orch.http's dashboard: the operator portfolio over the folder
+		// registry, reopened on folders.sync. Injected here so daemon does
+		// not import cli (arch 002, C4 Portfolio); orch.db is opened by it,
+		// on this machine only (NFR-6).
+		Portfolio: PortfolioHandler,
 	}
 }
 

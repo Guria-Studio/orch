@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/daemon"
+	"github.com/Guria-Studio/orch/internal/workspace/remote"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
@@ -95,6 +97,111 @@ func TestWorkspaceAttachEndsOnASignalAndTheDaemonGoesOn(t *testing.T) {
 	}
 	if _, err := wire.ReadServerHello(nc); err != nil {
 		t.Fatalf("no HELLO from the daemon after attach was stopped: %v", err)
+	}
+}
+
+// installedOrch makes home/.orch/bin/<key>/orch, the layout the desktop's
+// install leaves (sshx.InstallScript), and returns the binary's path.
+func installedOrch(t *testing.T, home, key string) string {
+	t.Helper()
+	dir := filepath.Join(home, ".orch", "bin", key)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "orch")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return exe
+}
+
+// serveWith serves a daemon of opts on opts.Socket until the test ends.
+func serveWith(t *testing.T, opts daemon.Options) {
+	t.Helper()
+	d, err := daemon.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := daemon.Listen(opts.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.ServeListener(ctx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("the daemon's drain: %v", err)
+		}
+	})
+}
+
+// hostInfoAs dials socket, exchanges HELLO as a client of build and calls
+// host.info, which a daemon of another build refuses. It returns the
+// daemon's HELLO and the call's error.
+func hostInfoAs(t *testing.T, socket, build string) (wire.ServerHello, error) {
+	t.Helper()
+	nc, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute) // a hang guard, not a timing assertion
+	defer cancel()
+	conn, sh, err := remote.Handshake(ctx, nc, wire.ClientHello{Proto: wire.ProtoV1, Orch: "test", Build: build, Client: "c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }() // the test is done with it
+	return sh, conn.Call(ctx, wire.MethodHostInfo, nil, nil)
+}
+
+// The daemon `orch workspace serve` runs from the desktop's install,
+// ~/.orch/bin/<key>/orch, says <key> in its HELLO, so the desktop that
+// installed it (its HELLO carrying the same key) gets every method, not the
+// frozen control set and remote.version_mismatch. Before, its build was
+// always "": every connect asked to replace it, and the replacement, started
+// from the same binary, said "" again.
+func TestWorkspaceServeFromAnInstallKnowsItsBuild(t *testing.T) {
+	const key = "dev-f306ca9e35ff"
+	home := t.TempDir()
+	exe := installedOrch(t, home, key)
+	socket := shortSocket(t)
+	opts := workspaceDaemonOptions(home, socket, "test", exe, func(string, ...any) {})
+	if opts.Build != key {
+		t.Errorf("Build of a daemon run from %s = %q, want %q", exe, opts.Build, key)
+	}
+	serveWith(t, opts)
+
+	sh, err := hostInfoAs(t, socket, key)
+	if sh.Build != key {
+		t.Errorf("the daemon's HELLO says build %q, want %q", sh.Build, key)
+	}
+	if err != nil {
+		t.Errorf("host.info from a client of the daemon's own build: %v", err)
+	}
+
+	// A client of another build still gets the frozen set only.
+	_, err = hostInfoAs(t, socket, "v9.9.9-0123456789ab")
+	if code, _ := workspace.CodeOf(err); code != "remote.version_mismatch" {
+		t.Errorf("host.info from a client of another build: %v, want remote.version_mismatch", err)
+	}
+}
+
+// A serve that is not an install (a dev build, an orch on PATH) does not
+// know its build: "", which no desktop matches, so the desktop replaces it
+// with the one it installs.
+func TestWorkspaceServeOutsideAnInstallHasNoBuild(t *testing.T) {
+	home := t.TempDir()
+	installedOrch(t, home, "dev-f306ca9e35ff")
+	other := filepath.Join(t.TempDir(), "orch")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, exe := range []string{other, ""} {
+		if got := workspaceDaemonOptions(home, "ws.sock", "test", exe, nil).Build; got != "" {
+			t.Errorf("Build of a daemon run from %q = %q, want \"\"", exe, got)
+		}
 	}
 }
 

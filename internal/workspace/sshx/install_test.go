@@ -186,6 +186,13 @@ func TestInstallGoodUploadInstallsKeyAndFlipsCurrent(t *testing.T) {
 			if c := e.current(t); c != key {
 				t.Errorf("current -> %q, want %q", c, key)
 			}
+			// The daemon started from it knows its build (InstalledKey),
+			// also when reached through current.
+			for _, exe := range []string{filepath.Join(e.bin(), key, "orch"), filepath.Join(e.bin(), "current", "orch")} {
+				if got := InstalledKey(e.home, exe); got != key {
+					t.Errorf("InstalledKey(%s) = %q, want %q", exe, got, key)
+				}
+			}
 			if _, err := os.Stat(filepath.Join(e.bin(), key, "orch.in")); !os.IsNotExist(err) {
 				t.Errorf("orch.in left in the key directory")
 			}
