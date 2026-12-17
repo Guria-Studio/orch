@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Guria-Studio/orch/internal/config"
@@ -136,6 +137,37 @@ func TestOrchShowIsListedOnlyWithABridge(t *testing.T) {
 	for _, k := range []string{"oneOf", "anyOf", "allOf"} {
 		if _, ok := root[k]; ok {
 			t.Errorf("the advertised schema has %s at its root: %s", k, schema)
+		}
+	}
+}
+
+// The advertised schema takes all four components (F10): the SDK checks it
+// before the handler runs, so a component missing from it never resolves.
+func TestOrchShowSchemaTakesTheFourComponents(t *testing.T) {
+	cs, _ := newShowSession(t, newFakeChat(t))
+	_, tools := toolNames(t, cs)
+	raw, err := json.Marshal(tools["orch_show"].InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s jsonschema.Schema
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := s.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{
+		`{"component":"tasks"}`,
+		`{"component":"options","question":"Q","choices":["A","B"]}`,
+		`{"component":"estimate","only":"F2.*","max_tasks":3}`,
+		`{"component":"spend","days":7}`,
+	} {
+		var v any
+		_ = json.Unmarshal([]byte(in), &v)
+		if err := rs.Validate(v); err != nil {
+			t.Errorf("the advertised schema refused %s: %v", in, err)
 		}
 	}
 }

@@ -12,7 +12,8 @@
 // Open is the front ends' door to a project: its config, its database and
 // its tasks, hydrated (#550).
 //
-// Imports config, model, graph and state; imported by cli, dashboard and mcp. Nothing here
+// Imports config, model, graph, state and what an estimate reads (estimate,
+// router, pricing); imported by cli, dashboard and mcp. Nothing here
 // knows about HTTP or about a terminal.
 package project
 

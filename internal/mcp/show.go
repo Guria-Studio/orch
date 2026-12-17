@@ -22,7 +22,7 @@ import (
 // and the tool answers with the same data as text.
 
 // showComponents are the components this server draws.
-var showComponents = []string{show.Tasks, show.Options}
+var showComponents = []string{show.Tasks, show.Options, show.Estimate, show.Spend}
 
 const showDescription = "Draw a component in the operator's desktop chat, instead of writing " +
 	"it as text. component \"tasks\" shows the project's tasks as a table the operator can " +
@@ -31,6 +31,11 @@ const showDescription = "Draw a component in the operator's desktop chat, instea
 	"the tasks, their statuses and every number come from orch's own state. component " +
 	"\"options\" puts a decision to the operator as buttons — a question and 2 to 8 short " +
 	"choices — and waits (up to 10 minutes) for the click; the result names the choice. " +
+	"component \"estimate\" shows what the next run would dispatch, cost and take, with a Run " +
+	"button the operator confirms in the run panel — use it for \"what will the next run cost?\"; " +
+	"give only (a task-id glob, as orch run --only) and max_tasks if the question narrows the run, " +
+	"never figures: they are orch estimate's. component \"spend\" charts what the project spent " +
+	"per provider and UTC day — use it for \"what have we spent?\"; give days (1 to 90, default 14). " +
 	"The tool's result is the same data as text."
 
 func (s *server) registerShow(srv *mcpsdk.Server) {
@@ -62,6 +67,10 @@ func (s *server) show(ctx context.Context, req *mcpsdk.CallToolRequest, in json.
 		shown, err = s.resolveTasks(ctx, in)
 	case show.Options:
 		shown, err = s.resolveOptions(in)
+	case show.Estimate:
+		shown, err = s.resolveEstimate(ctx, in)
+	case show.Spend:
+		shown, err = s.resolveSpend(ctx, in)
 	default: // Validate refused it
 		return nil, nil, fmt.Errorf("component %q is not drawn here", head.Component)
 	}
