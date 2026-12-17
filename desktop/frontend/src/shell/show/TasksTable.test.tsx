@@ -12,7 +12,7 @@ const rows = [
   { id: "F2.1.T4", title: "<img src=x onerror=alert(1)>", status: "in-progress", phase: 2, deps: 0 },
   { id: "F2.1.T5", title: "[x](javascript:alert(1))", status: "done", phase: 2, deps: 3 },
 ];
-const actions = (over: Partial<ShowActions> = {}): ShowActions => ({ conversationId: "c1", project: "/p/demo", blocked: "", openTask: vi.fn(), runRequest: vi.fn(), draft: vi.fn(), ...over });
+const actions = (over: Partial<ShowActions> = {}): ShowActions => ({ conversationId: "c1", project: "/p/demo", root: "/r/demo", blocked: "", openTask: vi.fn(), runRequest: vi.fn(), draft: vi.fn(), ...over });
 const draw = (data: object, a = actions()) => {
   render(
     <ShowActionsContext.Provider value={a}>

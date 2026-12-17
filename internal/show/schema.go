@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -63,6 +64,21 @@ func properties(component string) map[string]*jsonschema.Schema {
 				Description: fmt.Sprintf("options: %d to %d answers, as the operator should read them", MinChoices, MaxChoices),
 			},
 		}
+	case Estimate:
+		return map[string]*jsonschema.Schema{
+			"only": str(1, MaxOnlyLen, "estimate: as `orch run --only`, only tasks whose id matches this glob (F2.*)"),
+			"max_tasks": {
+				Type: "integer", Minimum: jsonschema.Ptr(0.0),
+				Description: "estimate: as `orch run --max-tasks`, at most this many tasks; 0 means no limit",
+			},
+		}
+	case Spend:
+		return map[string]*jsonschema.Schema{
+			"days": {
+				Type: "integer", Minimum: jsonschema.Ptr(float64(MinSpendDays)), Maximum: jsonschema.Ptr(float64(MaxSpendDays)),
+				Description: fmt.Sprintf("spend: the last this many UTC days, today included (%d..%d, default %d)", MinSpendDays, MaxSpendDays, DefaultSpendDays),
+			},
+		}
 	}
 	return map[string]*jsonschema.Schema{}
 }
@@ -78,6 +94,14 @@ func Schema(components ...string) *jsonschema.Schema {
 	return s
 }
 
+// componentHelp says what each component is, in the advertised schema.
+var componentHelp = map[string]string{
+	Tasks:    "the project's tasks, figures from orch",
+	Options:  "a decision for the operator, who answers with a click",
+	Estimate: "what the next run would cost and take, figures from orch",
+	Spend:    "what the project spent per provider and day, figures from orch",
+}
+
 // ToolSchema is the schema orch_show advertises, which the go-sdk checks
 // before the handler runs: one plain object holding every named
 // component's fields, closed, with component an enum. It cannot be Schema
@@ -91,12 +115,14 @@ func ToolSchema(components ...string) *jsonschema.Schema {
 		maps.Copy(props, properties(c))
 	}
 	enum := make([]any, 0, len(components))
+	what := make([]string, 0, len(components))
 	for _, c := range components {
 		enum = append(enum, c)
+		what = append(what, c+" ("+componentHelp[c]+")")
 	}
 	props["component"] = &jsonschema.Schema{
 		Type: "string", Enum: enum,
-		Description: "which component to draw: tasks (the project's tasks, figures from orch) or options (a decision for the operator, who answers with a click)",
+		Description: "which component to draw: " + strings.Join(what, ", "),
 	}
 	return &jsonschema.Schema{
 		Type:                 "object",

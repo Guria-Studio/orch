@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -83,6 +83,47 @@ describe("RunPanel", () => {
     expect(h.projects.StopRun).toHaveBeenNthCalledWith(1, root, false);
     await screen.findByText("Stopping…");
     expect(h.projects.StopRun).toHaveBeenNthCalledWith(2, root, true);
+  });
+});
+
+// An Estimate's Run in the chat opens the tasks tab with confirmRun (arch
+// 004 D9): the panel asks once, and only its Start starts the run.
+describe("RunPanel asked to confirm a run", () => {
+  async function mountConfirm(onConfirmHandled = vi.fn()) {
+    render(<RunPanel root={root} server="devbox" running={false} confirmRun onConfirmHandled={onConfirmHandled} />);
+    await act(async () => {});
+    return onConfirmHandled;
+  }
+
+  it("shows the confirmation and starts nothing by itself", async () => {
+    await mountConfirm();
+    expect(screen.getByRole("alertdialog", { name: "Start the run?" })).toBeTruthy();
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+  });
+
+  it("Start in the confirmation calls StartRun once", async () => {
+    const handled = await mountConfirm();
+    const dialog = screen.getByRole("alertdialog", { name: "Start the run?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
+    await vi.waitFor(() => expect(h.projects.StartRun).toHaveBeenCalledTimes(1));
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(handled).toHaveBeenCalledTimes(1);
+  });
+
+  it("Cancel never calls StartRun", async () => {
+    const handled = await mountConfirm();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => {});
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    expect(handled).toHaveBeenCalledTimes(1);
+  });
+
+  it("without confirmRun there is no confirmation", async () => {
+    await mount();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
   });
 });
 

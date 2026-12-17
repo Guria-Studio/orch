@@ -10,6 +10,10 @@ func Text(s Shown) string {
 		return textTasks(s)
 	case Options:
 		return textOptions(s)
+	case Estimate:
+		return textEstimate(s)
+	case Spend:
+		return textSpend(s)
 	}
 	return fmt.Sprintf("Shown a %s component.", s.Component)
 }

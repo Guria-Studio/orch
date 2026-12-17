@@ -133,7 +133,7 @@ func curateKnowledge(ctx context.Context, flags *projectFlags, req curateRequest
 	}
 
 	p := project.New(paths, cfg, backend)
-	e, err := projectEstimate(ctx, p, []model.Task{task}, "", 0)
+	e, err := p.EstimateTasks(ctx, []model.Task{task}, "", 0)
 	if err != nil {
 		return withExitCode(1, err)
 	}

@@ -1,16 +1,20 @@
 import type { ComponentType } from "react";
 import type { ShowDone, Shown } from "../../show";
+import { EstimateCard } from "./EstimateCard";
 import { OptionsCard } from "./OptionsCard";
+import { SpendChart } from "./SpendChart";
 import { TasksTable } from "./TasksTable";
 
 // The lazy chunk's entry (ShowItem's React.lazy): one body per component.
-// Everything heavy a body needs (TanStack Table) is imported from here down,
+// Everything heavy a body needs (TanStack Table, Recharts) is imported from here down,
 // never from the main bundle.
 export type BodyProps = { shown: Shown; done?: ShowDone };
 
 const BODIES: Record<string, ComponentType<BodyProps>> = {
   tasks: TasksTable,
   options: OptionsCard,
+  estimate: EstimateCard,
+  spend: SpendChart,
 };
 
 export default function Body(props: BodyProps) {

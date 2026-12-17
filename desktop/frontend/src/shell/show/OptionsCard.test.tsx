@@ -25,7 +25,7 @@ const shown = { id: "s7", component: "options", v: 1, at: "2026-12-17T10:00:00Z"
 const none = () => {};
 const draw = (done?: { outcome: string; choice?: string }) =>
   render(
-    <ShowActionsContext.Provider value={{ conversationId: "c1", project: "", blocked: "", openTask: none, runRequest: none, draft: none }}>
+    <ShowActionsContext.Provider value={{ conversationId: "c1", project: "", root: "", blocked: "", openTask: none, runRequest: none, draft: none }}>
       <OptionsCard shown={shown} done={done} />
     </ShowActionsContext.Provider>,
   );

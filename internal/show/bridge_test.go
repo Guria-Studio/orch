@@ -114,6 +114,34 @@ func TestAnUnknownComponentIsRefused(t *testing.T) {
 	}
 }
 
+// Every component of the catalog crosses the bridge (F10: estimate, spend).
+func TestEveryCatalogComponentReachesTheChat(t *testing.T) {
+	b := listen(t)
+	for _, c := range Components {
+		go func() {
+			conn, err := net.Dial("unix", b.Socket())
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = conn.Write([]byte(`{"token":"` + b.Token() + `","show":{"component":"` + c + `","v":1,"data":{}}}` + "\n"))
+			_, _ = bufio.NewReader(conn).ReadString('\n')
+		}()
+		select {
+		case r := <-b.Requests():
+			if r.Shown.Component != c {
+				t.Errorf("got %q, want %q", r.Shown.Component, c)
+			}
+			_ = r.Reply(OutcomeShown, "")
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s never reached the chat", c)
+		}
+	}
+	if len(Components) != 4 {
+		t.Errorf("Components = %v, want tasks, options, estimate and spend", Components)
+	}
+}
+
 func TestAnAbandonedWaitIsSeenClosed(t *testing.T) {
 	b := listen(t)
 	c, err := Dial(b.Socket(), b.Token())

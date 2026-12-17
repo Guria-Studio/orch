@@ -28,6 +28,22 @@
   --text-3xs: 0.625rem;
 }
 
+/*
+ * Series colours of the chat's charts (shell/show/SpendChart.tsx), read as
+ * var(--color-chart-N) from SVG, so always emitted. The first is the accent;
+ * a series is never told by colour alone (legend and table write names).
+ */
+@theme static {
+  --color-chart-1: #8b5cf6;
+  --color-chart-2: #38bdf8;
+  --color-chart-3: #34d399;
+  --color-chart-4: #fbbf24;
+  --color-chart-5: #fb7185;
+  --color-chart-6: #2dd4bf;
+  --color-chart-7: #c4b5fd;
+  --color-chart-8: #94a3b8;
+}
+
 :root {
   /* The window's title strip. On macOS it matches the native title bar of
      main.go's TitleBar (hidden, transparent, unified-compact toolbar), so the

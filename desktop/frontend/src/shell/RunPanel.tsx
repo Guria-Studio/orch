@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import { Projects, Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { causeOf, type CodeParams } from "../coded";
@@ -14,8 +14,25 @@ import { initialServers, serversReducer, type ServerInfo } from "../servers";
 // it. A refusal or a failure of start and stop is a toast, worded for where
 // the run is (runCode); a project no run has written a log for yet just shows
 // no output.
+//
+// confirmRun (arch 004 D9): an Estimate's Run in the chat brought the
+// operator here; the panel asks once, "Start the run?", and only its Start
+// calls the panel's own start. Either answer calls onConfirmHandled, so the
+// tab drops the flag and a later Run asks again.
 
-export function RunPanel({ root, server, running }: { root: string; server: string; running: boolean }) {
+export function RunPanel({
+  root,
+  server,
+  running,
+  confirmRun = false,
+  onConfirmHandled,
+}: {
+  root: string;
+  server: string;
+  running: boolean;
+  confirmRun?: boolean;
+  onConfirmHandled?: () => void;
+}) {
   const t = useT();
   const [panel, dispatch] = useReducer(runReducer, undefined, () => initRunPanel(root, running));
   const [servers, onServer] = useReducer(serversReducer, initialServers);
@@ -62,6 +79,20 @@ export function RunPanel({ root, server, running }: { root: string; server: stri
   };
   const stopNow = () => act(() => Projects.StopRun(root, true));
 
+  const [asking, setAsking] = useState(confirmRun);
+  useEffect(() => {
+    if (confirmRun) setAsking(true);
+  }, [confirmRun]);
+  const startRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (asking) startRef.current?.focus();
+  }, [asking]);
+  const answer = (go: boolean) => {
+    setAsking(false);
+    onConfirmHandled?.();
+    if (go) void start();
+  };
+
   const text = viewText(panel, (bytes) => t("remote.run.output.skipped", { bytes: String(bytes) }));
   const on = { start, stop, stopNow };
   const label = { start: "remote.run.start", stop: "remote.run.stop", stopNow: "remote.run.stop_now" } as const;
@@ -79,6 +110,30 @@ export function RunPanel({ root, server, running }: { root: string; server: stri
           ))}
         </span>
       </div>
+      {asking && (
+        <div
+          role="alertdialog"
+          aria-labelledby="run-confirm-title"
+          aria-describedby="run-confirm-body"
+          onKeyDown={(e) => e.key === "Escape" && answer(false)}
+          className="mt-2 flex flex-wrap items-center gap-2 rounded border border-accent/60 bg-accent/10 px-3 py-2"
+        >
+          <span id="run-confirm-title" className="font-medium">
+            {t("show.run.confirm_title")}
+          </span>
+          <span id="run-confirm-body" className="text-muted-fg">
+            {t("show.run.confirm_body")}
+          </span>
+          <span className="ml-auto flex gap-1">
+            <button ref={startRef} type="button" className={`${btn} border-accent`} onClick={() => answer(true)}>
+              {t("show.run.confirm_start")}
+            </button>
+            <button type="button" className={btn} onClick={() => answer(false)}>
+              {t("show.run.confirm_cancel")}
+            </button>
+          </span>
+        </div>
+      )}
       <pre role="log" className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-2xs">
         {text || t("remote.run.output.empty")}
       </pre>

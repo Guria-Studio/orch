@@ -10,27 +10,39 @@ package show
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/estimate"
 )
 
 // Component names: the `component` field of the tool's input and of Shown.
 const (
-	Tasks   = "tasks"   // the project's tasks, resolved from orch's state
-	Options = "options" // a question for the operator, answered with a click
+	Tasks    = "tasks"    // the project's tasks, resolved from orch's state
+	Options  = "options"  // a question for the operator, answered with a click
+	Estimate = "estimate" // what the next run would cost and take, as `orch estimate` computes it
+	Spend    = "spend"    // what the project spent, per provider and UTC day
 )
+
+// Components is every component of the catalog, the ones the bridge lets
+// through to the chat.
+var Components = []string{Tasks, Options, Estimate, Spend}
 
 // Caps (PRD 004 NFR-2). The schema, the bridge and the resolves read these;
 // no other place spells a limit.
 const (
-	MaxInputBytes  = 64 << 10  // a tool call's arguments
-	MaxLineBytes   = 128 << 10 // one line on the bridge
-	MaxTaskRows    = 200       // rows of a Tasks component
-	MaxFilterItems = 200       // entries of a Tasks filter's status or ids
-	MaxFilterLen   = 100       // one status, id or milestone in a filter
-	MinChoices     = 2
-	MaxChoices     = 8
-	MaxChoiceLen   = 200
-	MaxQuestionLen = 500
-	WaitTimeout    = 10 * time.Minute // how long an Options waits for the operator
+	MaxInputBytes    = 64 << 10  // a tool call's arguments
+	MaxLineBytes     = 128 << 10 // one line on the bridge
+	MaxTaskRows      = 200       // rows of a Tasks component
+	MaxFilterItems   = 200       // entries of a Tasks filter's status or ids
+	MaxFilterLen     = 100       // one status, id or milestone in a filter
+	MinChoices       = 2
+	MaxChoices       = 8
+	MaxChoiceLen     = 200
+	MaxQuestionLen   = 500
+	MaxOnlyLen       = 200 // an Estimate's --only glob
+	MinSpendDays     = 1
+	MaxSpendDays     = 90
+	DefaultSpendDays = 14
+	WaitTimeout      = 10 * time.Minute // how long an Options waits for the operator
 )
 
 // Version is the payload version every Shown carries.
@@ -102,6 +114,32 @@ type Choice struct {
 	Label string `json:"label"`
 }
 
+// EstimateData is an Estimate component: the selector it was asked for,
+// `orch estimate`'s answer for it (point figures, confidence and past
+// attempts; no range, arch 004 D8), and whether a run holds the project now.
+type EstimateData struct {
+	Only     string            `json:"only,omitempty"`
+	MaxTasks int               `json:"max_tasks,omitempty"`
+	Estimate estimate.Estimate `json:"estimate"`
+	Running  bool              `json:"running"`
+}
+
+// SpendData is a Spend component: the project's recorded spend per UTC day
+// and backend over Days days ending today, From and To inclusive.
+type SpendData struct {
+	Days   int                `json:"days"`
+	From   string             `json:"from"`   // UTC date, 2006-01-02
+	To     string             `json:"to"`     // UTC date, 2006-01-02
+	Totals map[string]float64 `json:"totals"` // backend → USD over the period
+	Daily  []SpendDay         `json:"daily"`  // every day of the period, oldest first, empty ones included
+}
+
+// SpendDay is one UTC day of a Spend component.
+type SpendDay struct {
+	Day       string             `json:"day"`        // 2006-01-02
+	ByBackend map[string]float64 `json:"by_backend"` // backend → USD, only backends that spent
+}
+
 // TasksIn is the tool's input for a Tasks component.
 type TasksIn struct {
 	Component string      `json:"component"`
@@ -114,4 +152,19 @@ type OptionsIn struct {
 	Component string   `json:"component"`
 	Question  string   `json:"question"`
 	Choices   []string `json:"choices"`
+}
+
+// EstimateIn is the tool's input for an Estimate component: `orch run`'s
+// --only and --max-tasks.
+type EstimateIn struct {
+	Component string `json:"component"`
+	Only      string `json:"only,omitempty"`
+	MaxTasks  int    `json:"max_tasks,omitempty"`
+}
+
+// SpendIn is the tool's input for a Spend component. Days 0 means
+// DefaultSpendDays.
+type SpendIn struct {
+	Component string `json:"component"`
+	Days      int    `json:"days,omitempty"`
 }

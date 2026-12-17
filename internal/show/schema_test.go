@@ -6,6 +6,39 @@ import (
 	"testing"
 )
 
+func TestValidateAcceptsEstimateAndSpend(t *testing.T) {
+	for _, in := range []string{
+		`{"component":"estimate"}`,
+		`{"component":"estimate","only":"F2.*","max_tasks":3}`,
+		`{"component":"estimate","max_tasks":0}`,
+		`{"component":"spend"}`,
+		`{"component":"spend","days":7}`,
+		`{"component":"spend","days":90}`,
+	} {
+		if err := Validate(json.RawMessage(in), Tasks, Options, Estimate, Spend); err != nil {
+			t.Errorf("Validate(%s) = %v, want nil", in, err)
+		}
+	}
+}
+
+// NFR-8: an orch-native component takes a selector, never figures.
+func TestValidateRefusesEstimateAndSpendFigures(t *testing.T) {
+	for name, in := range map[string]string{
+		"zero days":                  `{"component":"spend","days":0}`,
+		"91 days":                    `{"component":"spend","days":91}`,
+		"days as a string":           `{"component":"spend","days":"x"}`,
+		"a cost from the agent":      `{"component":"estimate","cost_usd":1}`,
+		"daily rows from the agent":  `{"component":"spend","daily":[]}`,
+		"negative max_tasks":         `{"component":"estimate","max_tasks":-1}`,
+		"a spend field on estimate":  `{"component":"estimate","days":7}`,
+		"an estimate field on spend": `{"component":"spend","only":"F2*"}`,
+	} {
+		if err := Validate(json.RawMessage(in), Tasks, Options, Estimate, Spend); err == nil {
+			t.Errorf("%s: Validate accepted it", name)
+		}
+	}
+}
+
 func TestValidateAcceptsEachComponent(t *testing.T) {
 	for _, in := range []string{
 		`{"component":"tasks"}`,

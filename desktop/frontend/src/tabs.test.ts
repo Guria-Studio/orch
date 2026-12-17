@@ -20,6 +20,16 @@ describe("taskdiff tabs", () => {
   });
 });
 
+describe("tasks tabs", () => {
+  it("a tasks tab asked to confirm a run is the same tab as without (one per root)", () => {
+    expect(tabKey({ kind: "tasks", root: "/r", confirmRun: true })).toBe(tabKey({ kind: "tasks", root: "/r" }));
+    let s = openTab(empty, { kind: "tasks", root: "/r" });
+    s = openTab(s, { kind: "tasks", root: "/r", confirmRun: true });
+    expect(keys(s)).toEqual(["tasks:/r"]);
+    expect(s.tabs[0]).toEqual({ kind: "tasks", root: "/r", confirmRun: true });
+  });
+});
+
 describe("tabs", () => {
   it("opens beside the active tab, and brings an open one forward instead of a twin", () => {
     let s = openTab(empty, { kind: "file", root: "/r", path: "a.go" });

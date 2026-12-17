@@ -7,7 +7,7 @@ export type Tab =
   | { kind: "diff"; root: string; path: string; staged: boolean } // a changed file's diff (Source Control); staged: the index against HEAD, else the working tree against the index
   | { kind: "chat"; id: string }
   | { kind: "task"; project: string; task: string } // project: projectBase of it ("/p/<id>" or "/r/<server>/p/<id>"), so a local and a server's project with one id stay apart
-  | { kind: "tasks"; root: string }
+  | { kind: "tasks"; root: string; confirmRun?: boolean } // confirmRun: the run panel asks to start a run (an Estimate's Run in the chat, arch 004 D9); the key ignores it
   | { kind: "taskdiff"; project: string; task: string } // project as in "task"; a task's changes against its base, side by side
   | { kind: "agents" }
   | { kind: "skills" }

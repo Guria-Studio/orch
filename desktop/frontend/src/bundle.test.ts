@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 
 // NFR-5: Monaco lives in a lazy chunk. Nothing main.tsx imports statically
 // may reach monaco-editor or shell/monacoSetup; a dynamic import() is the only
-// way in. Likewise TanStack Table, which only the chat's components use, from
-// their lazy chunk (shell/show/bodies.tsx, PRD 004 D7). Sources are read with Vite's glob (no Node types in this project).
+// way in. Likewise TanStack Table and Recharts, which only the chat's
+// components use, from their lazy chunk (shell/show/bodies.tsx, PRD 004 D7). Sources are read with Vite's glob (no Node types in this project).
 
 const sources = import.meta.glob<string>("./**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true });
 
-const FORBIDDEN = /^monaco-editor(\/|$)|(^|\/)monacoSetup$|^@tanstack\/react-table(\/|$)/;
+const FORBIDDEN = /^monaco-editor(\/|$)|(^|\/)monacoSetup$|^@tanstack\/react-table(\/|$)|^recharts(\/|$)/;
 const SUFFIXES = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
 
 /** Static `import … from "x"`, `export … from "x"` and `import "x"` specifiers; `import("x")` is skipped. */
@@ -85,8 +85,19 @@ describe("reach and the chat's components", () => {
   });
 });
 
+describe("reach and the spend chart", () => {
+  it("finds a static path to recharts (D7, F10)", () => {
+    const files = {
+      "./main.tsx": `import "./shell/show/ShowItem";`,
+      "./shell/show/ShowItem.tsx": `import { SpendChart } from "./SpendChart";`,
+      "./shell/show/SpendChart.tsx": `import { BarChart } from "recharts";`,
+    };
+    expect(reach("./main.tsx", files).offenders).toEqual(["./shell/show/SpendChart.tsx imports recharts"]);
+  });
+});
+
 describe("the main bundle", () => {
-  it("reaches the app but never monaco-editor, monacoSetup or @tanstack/react-table (NFR-5, PRD 004 D7)", () => {
+  it("reaches the app but never monaco-editor, monacoSetup, @tanstack/react-table or recharts (NFR-5, PRD 004 D7)", () => {
     const { seen, offenders } = reach("./main.tsx");
     expect(seen.length).toBeGreaterThan(10);
     expect(offenders).toEqual([]);
