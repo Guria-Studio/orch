@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type ComponentProps } from "react";
 import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, SlidersHorizontal, SquareTerminal } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { CLISpend, CLIUsage, Prefs } from "../models";
@@ -7,7 +7,7 @@ import { Kbd } from "./bits";
 import { ProjectsSetup, SHORTCUTS } from "./Main";
 import { ServersSection } from "./Servers";
 import { AgentsSettings } from "./SettingsAgents";
-import { GeneralSettings, useAbout } from "./SettingsGeneral";
+import { useAbout } from "./useAbout";
 import { applyConfirmPrefs } from "../confirmPrefs";
 import { USAGE_PREFS_EVENT } from "./Usage";
 import { budgetInputValue, parseBudget } from "./usageSpend";
@@ -26,6 +26,10 @@ import {
   type LanguagePref,
   type MessageKey,
 } from "../i18n";
+
+// General is loaded when first shown: it keeps its rows out of the main bundle
+// (scripts/chunk-budget.mjs).
+const GeneralSettings = lazy(() => import("./SettingsGeneral").then((m) => ({ default: m.GeneralSettings })));
 
 export type Section = "general" | "folders" | "servers" | "language" | "agents" | "usage" | "terminal" | "notifications" | "about" | "shortcuts";
 
@@ -112,7 +116,11 @@ export function SettingsPage({
       </nav>
       <div className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl px-8 py-8">
-          {section === "general" && <GeneralSettings prefs={prefs} save={save} />}
+          {section === "general" && (
+            <Suspense fallback={null}>
+              <GeneralSettings prefs={prefs} save={save} />
+            </Suspense>
+          )}
           {section === "folders" && (
             <Page title={t("settings.section.folders")} hint={t("settings.folders.hint")}>
               <ProjectsSetup onChanged={onChanged} />

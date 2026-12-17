@@ -51,7 +51,7 @@ describe("Settings > General", () => {
 
   it("switches the confirmations that exist, asking by default", async () => {
     mount();
-    const code = screen.getByRole("switch", { name: "Run a chat code block of several lines" });
+    const code = await screen.findByRole("switch", { name: "Run a chat code block of several lines" });
     const worktree = screen.getByRole("switch", { name: "First Source Control change in a task's worktree" });
     expect(code.getAttribute("aria-checked")).toBe("true");
     expect(worktree.getAttribute("aria-checked")).toBe("true");

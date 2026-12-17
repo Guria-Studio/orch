@@ -5,21 +5,15 @@ import { ChatService, Projects, Skills } from "../../bindings/github.com/Guria-S
 import type { About, AgentSkills, DesktopUpdate, InstalledAgent, Prefs } from "../models";
 import { useT } from "../i18n";
 import { toastError } from "../toasts";
+import { useAbout } from "./useAbout";
 import { Segmented, SettingsGroup, SettingsPage, SettingsRow, StatusBadge, Switch } from "./settingsRows";
 
 // Settings → General, after Orca's: the confirmations the person may turn
 // off (confirmPrefs.ts says which and why only those), whether a terminal
 // finds orch and whether the agents have orch's skills, keeping the Mac
 // awake during a run (macOS), and updates. Nothing is installed or checked
-// on open: only a click installs the skills or asks GitHub.
-
-/** What Settings says about this copy of the app (Projects.About); null while it loads. */
-export function useAbout() {
-  const [about, setAbout] = useState<About | null>(null);
-  const reload = useCallback(() => void Projects.About().then(setAbout, () => {}), []);
-  useEffect(reload, [reload]);
-  return { about, reload };
-}
+// on open: only a click installs the skills or asks GitHub. Settings loads
+// this module lazily, so it stays out of the main bundle.
 
 type Save = (patch: Partial<Prefs>) => Promise<void>;
 
