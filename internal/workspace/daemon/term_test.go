@@ -85,6 +85,19 @@ func (r *sinkRec) waitFor(t *testing.T, re *regexp.Regexp) string {
 	}
 }
 
+// waitForText returns once the output contains sub. It is waitFor for a
+// megabyte of output: a regexp run over all of it after every chunk is
+// quadratic, and under -race took seconds of a test's budget.
+func (r *sinkRec) waitForText(t *testing.T, sub string) string {
+	t.Helper()
+	for {
+		if got := r.text(); strings.Contains(got, sub) {
+			return got
+		}
+		wait(t, r.sig, "output containing "+strconv.Quote(sub)+" (so far "+strconv.Quote(tail(r.text()))+")")
+	}
+}
+
 func tail(s string) string {
 	if len(s) > 200 {
 		return "…" + s[len(s)-200:]
@@ -217,8 +230,8 @@ func TestDetachedSeqEndsWithAGapAndItsLastLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := openFIFO(t, done) // seq has ended: the script reads the FIFO
-	last := regexp.MustCompile(`(?m)^500000\r?\n`) // the whole line: a chunk can end inside it
+	w := openFIFO(t, done)      // seq has ended: the script reads the FIFO
+	const last = "\n500000\r\n" // the whole line: a chunk can end inside it
 
 	// seq having ended does not mean the daemon read all of it: the tail of
 	// its output can still sit in the pty (up to the 4 KiB line discipline
@@ -231,7 +244,7 @@ func TestDetachedSeqEndsWithAGapAndItsLastLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	witness.waitFor(t, last)
+	witness.waitForText(t, last)
 	detach()
 
 	r := newSinkRec()
@@ -240,7 +253,7 @@ func TestDetachedSeqEndsWithAGapAndItsLastLine(t *testing.T) {
 	}
 	// The replay ends with the last line, and nothing else comes before the
 	// release: all the sink has now is the replay, exactly the full ring.
-	replayed := r.waitFor(t, last)
+	replayed := r.waitForText(t, last)
 	if n := len(replayed); n != stream.TerminalRingSize {
 		t.Errorf("%d bytes replayed; want the full ring, %d", n, stream.TerminalRingSize)
 	}
