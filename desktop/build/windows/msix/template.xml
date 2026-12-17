@@ -10,13 +10,13 @@
     <Installer
         Path="orch"
         Arguments=""
-        InstallLocation="C:\Program Files\Guria Studio\orch">
+        InstallLocation="C:\Program Files\The orch authors\orch">
     </Installer>
     <PackageInformation
         PackageName="orch"
         PackageDisplayName="orch"
         PublisherName="CN=Guria Studio"
-        PublisherDisplayName="Guria Studio"
+        PublisherDisplayName="The orch authors"
         Version="0.0.0.0"
         PackageDescription="Run AI coding agents as a team">
         <Capabilities>
@@ -42,7 +42,7 @@
         <Properties>
             <Framework>false</Framework>
             <DisplayName>orch</DisplayName>
-            <PublisherDisplayName>Guria Studio</PublisherDisplayName>
+            <PublisherDisplayName>The orch authors</PublisherDisplayName>
             <Description>Run AI coding agents as a team</Description>
             <Logo>Assets\AppIcon.png</Logo>
         </Properties>

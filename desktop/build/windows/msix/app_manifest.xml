@@ -15,7 +15,7 @@
   
   <Properties>
     <DisplayName>orch</DisplayName>
-    <PublisherDisplayName>Guria Studio</PublisherDisplayName>
+    <PublisherDisplayName>The orch authors</PublisherDisplayName>
     <Description>Run AI coding agents as a team</Description>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
