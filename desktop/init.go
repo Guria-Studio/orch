@@ -7,7 +7,9 @@ import (
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
-// orchCommand is the orch CLI the app runs; tests replace it.
+// orchCommand is the orch CLI the app runs; tests replace it with a path.
+// The default, plain "orch", means the app's own: orchBin resolves it to the
+// bundled build, else PATH's (localorch.go).
 var orchCommand = "orch"
 
 // InitOrch is bound: it makes root, a folder the person added that is not an
@@ -41,7 +43,7 @@ func (p *Projects) InitOrch(root string) (string, error) {
 
 	// The body lives in the workspace seam: this Mac's orch, run by argv in a
 	// folder the local host admits (internal/workspace/local/init.go).
-	out, err := local.New(local.Options{Roots: p.roots, OrchBin: orchCommand}).Orch().Init(callCtx(), root)
+	out, err := local.New(local.Options{Roots: p.roots, OrchBin: orchBin()}).Orch().Init(callCtx(), root)
 	if err != nil {
 		return out, err
 	}

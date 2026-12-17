@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"sync"
 	"time"
 
@@ -337,11 +336,12 @@ func configuredAgents(projectDir string) (map[string][]string, error) {
 	return local.ConfiguredAgents(projectDir)
 }
 
-// orchServer gives the agent orch's MCP tools when an orch binary is on
-// PATH; without one the conversation runs without them.
+// orchServer gives the agent orch's MCP tools from the app's orch (the
+// bundled build, else PATH's: localorch.go); without one the conversation
+// runs without them.
 func orchServer(projectDir string) []acp.MCPServer {
-	orch, err := exec.LookPath("orch")
-	if err != nil {
+	orch := appOrch().resolve().Path
+	if orch == "" {
 		return nil
 	}
 	return []acp.MCPServer{{Name: "orch", Command: orch, Args: []string{"mcp"},
