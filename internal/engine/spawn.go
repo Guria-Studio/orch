@@ -285,11 +285,14 @@ func withoutPWD(env []string) []string {
 // config.ResolvePaths reads these instead. An empty root is left unset, and
 // so is an id the root already implies: every child inherits these, test
 // suites included, and a project's own tests that derive ids from their temp
-// directories would all read one stray id.
+// directories would all read one stray id. Every ORCH_SHOW_* variable is
+// dropped: the show bridge is the desktop chat's, handed only to the `orch
+// mcp` it starts (arch 004, D2), and a dispatched agent must never get an
+// orch_show whose calls would reach a window.
 func childEnv(env []string, root, id string) []string {
 	out := make([]string, 0, len(env)+2)
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, "ORCH_PROJECT_ROOT=") && !strings.HasPrefix(kv, "ORCH_PROJECT_ID=") {
+		if !strings.HasPrefix(kv, "ORCH_PROJECT_ROOT=") && !strings.HasPrefix(kv, "ORCH_PROJECT_ID=") && !strings.HasPrefix(kv, "ORCH_SHOW_") {
 			out = append(out, kv)
 		}
 	}

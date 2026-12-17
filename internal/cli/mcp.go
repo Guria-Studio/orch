@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/mcp"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/show"
 	"github.com/Guria-Studio/orch/internal/vcs"
 )
 
@@ -76,6 +78,9 @@ func newMCPCmd(flags *projectFlags) *cobra.Command {
 			if cfg.ReportFindings.Enabled {
 				opts.Findings = vcs.NewGitHubProvider()
 			}
+			// Only the desktop chat sets these, on the server it hands its
+			// agent: orch_show is registered for that agent alone.
+			opts.Show = showFromEnv(os.Getenv, cmd.ErrOrStderr())
 
 			// SIGINT and SIGTERM end the session as cleanly as stdin
 			// closing does — an agent that is killed takes its server with
@@ -87,4 +92,22 @@ func newMCPCmd(flags *projectFlags) *cobra.Command {
 			return mcp.Serve(ctx, opts)
 		},
 	}
+}
+
+// showFromEnv is the desktop chat's show bridge, from the variables it puts
+// on the `orch` MCP server it hands its agent (internal/chat/show.go): nil
+// when they are not set — any other client of `orch mcp` — or when the
+// socket does not answer, which leaves orch_show unregistered. A failure
+// goes to stderr, never stdout, which is the protocol's.
+func showFromEnv(getenv func(string) string, stderr io.Writer) *show.Client {
+	socket, token := getenv(show.EnvSocket), getenv(show.EnvToken)
+	if socket == "" && token == "" {
+		return nil
+	}
+	c, err := show.Dial(socket, token)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "orch mcp: orch_show is off: %v\n", err)
+		return nil
+	}
+	return c
 }

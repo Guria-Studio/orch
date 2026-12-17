@@ -379,6 +379,21 @@ func TestChildEnvLeavesTheDerivedIDUnset(t *testing.T) {
 	}
 }
 
+// The show bridge belongs to the desktop chat's own `orch mcp` (arch 004,
+// D2/C6): a run started from a shell that carries its variables must not
+// hand them to a dispatched agent, whose `orch mcp` would then list orch_show.
+func TestChildEnvDropsTheShowBridge(t *testing.T) {
+	env := childEnv([]string{"ORCH_SHOW_SOCKET=/tmp/x/s", "ORCH_SHOW_TOKEN=abc", "ORCH_SHOW_ANY=1", "HOME=/h"}, "", "")
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "ORCH_SHOW_") {
+			t.Errorf("env = %v, want no ORCH_SHOW_* variable", env)
+		}
+	}
+	if !contains(env, "HOME=/h") {
+		t.Errorf("env = %v, want the rest kept", env)
+	}
+}
+
 func TestRefillRespectsMaxTasks(t *testing.T) {
 	routes := map[string]model.RouteEntry{"claude/opus": route(model.BackendClaude, "opus", false)}
 	var tasks []model.Task

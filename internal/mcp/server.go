@@ -50,6 +50,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/explain"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/show"
 )
 
 // ServerName is the name the server reports in `initialize`. It is what an
@@ -99,6 +100,10 @@ type Options struct {
 	// Knowledge is knowledge.enabled: off, orch_learn and orch_knowledge_search
 	// are still listed, and say so.
 	Knowledge bool
+	// Show is the bridge to the desktop chat that started this server
+	// (ORCH_SHOW_SOCKET/ORCH_SHOW_TOKEN, internal/show). Nil — the server
+	// was started by anything else — means orch_show is not registered.
+	Show *show.Client
 }
 
 // server holds the options every tool handler closes over.
@@ -232,6 +237,10 @@ func NewServer(opts Options) (*mcpsdk.Server, error) {
 			"their title, body, tags and area). Your prompt already carries the most relevant " +
 			"ones; search when you hit something they do not cover, and rephrase if nothing fits.",
 	}, s.knowledgeSearch)
+
+	if opts.Show != nil {
+		s.registerShow(srv)
+	}
 
 	return srv, nil
 }

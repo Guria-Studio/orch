@@ -43,6 +43,7 @@ func fakeAgent() {
 		send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1", "update": u}})
 	}
 	nextID := 100
+	var servers []acp.MCPServer // session/new's, for the show bridge (show_test.go)
 	// CHAT_FAKE_RICH plays claude-agent-acp's session state: a model
 	// option, a mode option with grouped choices (CHAT_FAKE_MODES=option)
 	// or only session/new's modes (=modes), an effort option that arrives
@@ -87,6 +88,7 @@ func fakeAgent() {
 				Value     string          `json:"value"`
 				ModeID    string          `json:"modeId"`
 				SessionID string          `json:"sessionId"`
+				MCP       []acp.MCPServer `json:"mcpServers"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(in.Bytes(), &m) != nil {
@@ -104,6 +106,7 @@ func fakeAgent() {
 			}
 			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}, "agentCapabilities": caps})
 		case "session/new":
+			servers = m.Params.MCP
 			res := map[string]any{"sessionId": "s1", "configOptions": options()}
 			if rich {
 				res["modes"] = modes
@@ -182,6 +185,10 @@ func fakeAgent() {
 			if id, ok := strings.CutPrefix(text, "mode:"); ok {
 				mode = id
 				update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": id})
+			}
+			if fakeShow(text, servers, update, in) {
+				reply(map[string]any{"stopReason": "end_turn"})
+				continue
 			}
 			if os.Getenv("CHAT_FAKE_ECHO_PROMPT") != "" {
 				text = string(m.Params.Prompt) // the prompt as it arrived
