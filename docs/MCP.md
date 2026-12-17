@@ -343,6 +343,52 @@ hold, from?, to?, message}` without waiting for the run. The same request as
 `orch task stop`. For the agent the operator is chatting with — Claude Code
 steering a run without leaving the chat — not for a dispatched agent.
 
+### `orch_show`
+
+Draws a component in the operator's desktop chat instead of writing it out
+as text. **Listed only to the agent of a desktop chat conversation** (on the
+Mac or on a server): the chat session opens a socket for its conversation
+and puts `ORCH_SHOW_SOCKET` and `ORCH_SHOW_TOKEN` on the `orch` MCP server it
+hands its agent, and `orch mcp` registers the tool only when both are set and
+the socket answers. `.mcp.json` never carries them and `orch run` strips them
+from every dispatched agent's environment, so a run's agents, and any other
+MCP client, have no `orch_show` — its calls would have no window to reach.
+
+The input is one object whose `component` picks what to draw; anything not
+listed below is refused before the tool runs, and a field of one component
+on another is refused too:
+
+| component | input | drawn as |
+|---|---|---|
+| `tasks` | `filter?: {status?: [..], ids?: [..], milestone?: "F2", ready?: bool}`, `limit?: 1..200` | a sortable table of the tasks, each row opening its task |
+| `options` | `question: string (1..500)`, `choices: [string (1..200)]` (2 to 8) | the question with one button per choice, plus *None of these* |
+
+- **Numbers come from orch.** `tasks` takes a filter, never rows: `orch mcp`
+  selects the tasks exactly as `orch_list_tasks` does (same filter, same
+  live statuses) and keeps at most 200 rows. The agent cannot supply a
+  task, a status or a count.
+- **The text result is the same data.** For `tasks`: one line per row,
+  `<id> — <title> (<status>)`, then `and N more` when the cap left some
+  out, or `No tasks match <filter>` when nothing matched.
+- **`options` waits for the click**, up to 10 minutes. The result's first
+  line is the outcome — `chosen: <label>`, `dismissed` (*None of these*:
+  ask the operator in words), `cancelled` (the turn or the conversation
+  ended first) or `timed_out` — and a sentence after it says what to do.
+  While it waits the server sends a progress notification every 15 s when
+  the call carries a progress token, so a client that times out idle calls
+  keeps waiting. If the agent abandons the call anyway, the component shows
+  it as cancelled and the tool answers `the operator was not asked: the
+  call was abandoned`. On a server, a waiting question survives the window
+  detaching and is shown again on the next attach.
+- **The agent's text is shown as text**: no Markdown, no HTML, no links.
+- **Input caps**: 64 KiB per call; the per-field limits are in the table.
+
+**Permission.** An agent may ask before calling `orch_show`, as before any
+MCP tool: the chat shows its usual permission card. *Allow always* covers the
+rest of the conversation, and [`orch claude-permissions`](#letting-claudes-agents-call-them)
+already allows `mcp__orch` — this tool included — for a claude project. ACP
+offers no way for a client to pre-allow a single tool, so orch adds none.
+
 ---
 
 ## What it does not do
@@ -352,7 +398,8 @@ steering a run without leaving the chat — not for a dispatched agent.
   agents is a different product.
 - **No writes outside the status**, except the operator's notes and stop
   requests (`orch_task_note`, `orch_task_stop`) and a lesson file in the
-  task's worktree (`orch_learn`). Titles, descriptions,
+  task's worktree (`orch_learn`). `orch_show` writes nothing: it draws in
+  the desktop chat. Titles, descriptions,
   dependencies and estimates live in `tasks.json`, which a human or `orch
   atomize` owns.
 - **No second view of the state.** The server shares one `state.Backend` with

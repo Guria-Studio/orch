@@ -1,0 +1,89 @@
+import { fmt } from "./i18n";
+
+// What `orch_show` puts in the chat (docs/arch/004-generative-ui.md C7): the
+// Go side's show.Shown, resolved by `orch mcp` and handed over as a "show"
+// chat event. Pure helpers: shape checks, the tool row to hide, the stamp.
+
+export type Shown = { id: string; component: string; v: number; at: string; source: "orch" | "agent"; wait?: boolean; data: unknown };
+
+export type TaskRow = { id: string; title: string; status: string; phase: number; deps: number };
+export type TaskFilter = { status?: string[]; ids?: string[]; milestone?: string; ready?: boolean };
+export type TasksData = { filter: TaskFilter; total: number; rows: TaskRow[] };
+export type Choice = { id: string; label: string };
+export type OptionsData = { question: string; choices: Choice[] };
+
+// How a waiting Options ended (internal/chat: Event.Outcome).
+export type ShowDone = { outcome: string; choice?: string };
+
+// The components this window draws, all in the lazy chunk (shell/show/bodies.tsx).
+export const ASYNC_COMPONENTS: readonly string[] = ["tasks", "options"];
+
+// The payload version this window reads.
+const VERSION = 1;
+
+const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const str = (x: unknown): string => (typeof x === "string" ? x : "");
+const num = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+
+// raw as a Shown this window can draw, or null: an unknown component, a later
+// payload version or a payload that is not an object is drawn as text
+// (PRD FR-7).
+export function readShown(raw: unknown): Shown | null {
+  if (!isObject(raw)) return null;
+  if (typeof raw.id !== "string" || typeof raw.component !== "string") return null;
+  if (!ASYNC_COMPONENTS.includes(raw.component)) return null;
+  if (raw.v !== VERSION) return null;
+  if (!isObject(raw.data)) return null;
+  return raw as unknown as Shown;
+}
+
+const strings = (x: unknown): string[] | undefined => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : undefined);
+
+export function readTasks(data: unknown): TasksData {
+  const d = isObject(data) ? data : {};
+  const f = isObject(d.filter) ? d.filter : {};
+  const filter: TaskFilter = {};
+  const status = strings(f.status);
+  const ids = strings(f.ids);
+  if (status?.length) filter.status = status;
+  if (ids?.length) filter.ids = ids;
+  if (typeof f.milestone === "string" && f.milestone) filter.milestone = f.milestone;
+  if (f.ready === true) filter.ready = true;
+  const rows = (Array.isArray(d.rows) ? d.rows : [])
+    .filter(isObject)
+    .map((r) => ({ id: str(r.id), title: str(r.title), status: str(r.status), phase: num(r.phase), deps: num(r.deps) }))
+    .filter((r) => r.id);
+  return { filter, total: Math.max(num(d.total), rows.length), rows };
+}
+
+export function readOptions(data: unknown): OptionsData {
+  const d = isObject(data) ? data : {};
+  const choices = (Array.isArray(d.choices) ? d.choices : [])
+    .filter(isObject)
+    .filter((c) => typeof c.id === "string" && typeof c.label === "string")
+    .map((c) => ({ id: c.id as string, label: c.label as string }));
+  return { question: str(d.question), choices };
+}
+
+// D6: the tool call whose title names orch_show is hidden behind its
+// component: mcp__orch__orch_show, orch.orch_show, orch_show.
+const TOOL = /(^|[^a-z])orch_show([^a-z]|$)/i;
+export function hidesTool(title: string): boolean {
+  return TOOL.test(title);
+}
+
+// The "as of" stamp's time, in the language's format; "" when unreadable.
+export function asOf(at: string): string {
+  const ms = Date.parse(at);
+  return Number.isFinite(ms) ? fmt.dateTime(ms) : "";
+}
+
+// The text a component falls back to (PRD FR-7): its payload, as written.
+export function summary(raw: unknown): string {
+  const data = isObject(raw) && "data" in raw ? raw.data : raw;
+  try {
+    return typeof data === "string" ? data : JSON.stringify(data, null, 2) ?? "";
+  } catch {
+    return "";
+  }
+}

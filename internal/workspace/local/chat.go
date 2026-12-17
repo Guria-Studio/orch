@@ -307,7 +307,7 @@ func (c *Chats) open(ctx context.Context, dir, spec, resume string, sink func(wo
 	s, err := chat.Open(actx, chat.Options{
 		Argv: argv, Dir: dir, Env: c.env, MCP: c.mcpServers(dir),
 		Client: c.client, Version: c.version, Resume: resume,
-		Emit: cs.emit,
+		Emit: cs.emit, Show: true, // the show bridge, for orch_show (arch 004, C5)
 	})
 	if err == nil && model != "" {
 		if err = s.SetOption(actx, "model", model); err != nil {

@@ -168,3 +168,32 @@ describe("remote chat: reattach and offline", () => {
     expect(canSend(base, { servers: [] })).toEqual({ ok: true });
   });
 });
+
+describe("show events", () => {
+  const shown = { id: "s1", component: "options", v: 1, at: "2026-12-17T10:00:00Z", source: "agent", wait: true, data: { question: "Q?", choices: [{ id: "1", label: "A" }, { id: "2", label: "B" }] } };
+  const call = (title: string) => update({ sessionUpdate: "tool_call", toolCallId: "t1", title, status: "pending" });
+
+  it("draws a show where it arrives and hides the orch_show tool row of the turn", () => {
+    let c = apply({ ...base, items: [{ kind: "user", text: "q" }] }, call("mcp__orch__orch_show"));
+    c = apply(c, { kind: "show", show: shown } as any);
+    expect(c.items[1]).toMatchObject({ kind: "tool", hidden: true });
+    expect(c.items[2]).toEqual({ kind: "show", id: "s1", shown });
+    // a later update of the call keeps it hidden
+    c = apply(c, update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" }));
+    expect(c.items[1]).toMatchObject({ hidden: true, status: "completed" });
+  });
+
+  it("leaves every tool visible when none names orch_show", () => {
+    let c = apply({ ...base, items: [{ kind: "user", text: "q" }] }, call("Read show.go"));
+    c = apply(c, { kind: "show", show: shown } as any);
+    expect(c.items[1]).not.toHaveProperty("hidden");
+  });
+
+  it("show_done sets the outcome and the choice", () => {
+    let c = apply(base, { kind: "show", show: shown } as any);
+    c = apply(c, { kind: "show_done", show: shown, choice: "2", outcome: "chosen" } as any);
+    expect(c.items[0]).toMatchObject({ kind: "show", done: { outcome: "chosen", choice: "2" } });
+    c = apply(c, { kind: "show_done", show: { ...shown, id: "zz" }, outcome: "cancelled" } as any);
+    expect(c.items).toHaveLength(1);
+  });
+});

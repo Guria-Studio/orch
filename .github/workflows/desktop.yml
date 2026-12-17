@@ -110,6 +110,10 @@ jobs:
       # a page that no longer matches them.
       - if: env.RUN == 'true'
         run: cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test
+      # The chat's components stay in their lazy chunk and the main entry
+      # within its budget (PRD 004 NFR-5, scripts/chunk-budget.mjs).
+      - if: env.RUN == 'true'
+        run: cd desktop/frontend && pnpm build && node scripts/chunk-budget.mjs
 
   # Not required: skipped whole when nothing relevant changed.
   desktop-macos:

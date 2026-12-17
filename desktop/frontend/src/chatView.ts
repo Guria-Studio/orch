@@ -100,7 +100,8 @@ export type Segment = { type: "item"; index: number } | { type: "run"; indexes: 
 // groupRuns splits the items into what is rendered one by one and the runs of
 // consecutive tool calls folded under one header. A permission card between
 // calls stays in the run (so the header can flag it); a run of fewer than two
-// tool calls is not a run.
+// tool calls is not a run. A hidden tool call (one an orch_show component
+// stands for, D6) is not drawn at all; a show is its own segment.
 export function groupRuns(items: Item[]): Segment[] {
   const out: Segment[] = [];
   let run: number[] = [];
@@ -111,6 +112,7 @@ export function groupRuns(items: Item[]): Segment[] {
     run = [];
   };
   items.forEach((it, index) => {
+    if (it.kind === "tool" && it.hidden) return;
     if (it.kind === "tool" || (it.kind === "permission" && run.length)) run.push(index);
     else {
       flush();

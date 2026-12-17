@@ -10,6 +10,7 @@ import { t } from "./i18n";
 import { toastError } from "./toasts";
 import { hostOf, type HostId } from "./hosts";
 import { canAct, type CanAct, type ServersState } from "./servers";
+import { hidesTool, type ShowDone, type Shown } from "./show";
 import { applyStateUpdate, normalizeState, type Modes, type SessionOption, type SessionState, type Usage } from "./sessionOptions";
 
 // What a conversation shows, built from the agent's ACP events.
@@ -25,7 +26,8 @@ export type Item =
   | { kind: "user"; text: string; at?: number; end?: TurnEnd; images?: string[]; imagesLeftOut?: number }
   | { kind: "agent"; text: string; at?: number } // at: when it began
   | { kind: "thought"; text: string }
-  | { kind: "tool"; id: string; title: string; status: string; body: ToolBody[]; toolKind?: string } // toolKind: the ACP kind (read, edit, search, ...)
+  | { kind: "tool"; id: string; title: string; status: string; body: ToolBody[]; toolKind?: string; hidden?: boolean } // toolKind: the ACP kind (read, edit, search, ...); hidden: an orch_show call its component stands for (D6)
+  | { kind: "show"; id: string; shown: Shown; done?: ShowDone } // an orch_show component; done: how a waiting one ended
   | { kind: "permission"; id: string; title: string; options: PermissionOption[]; choice?: string; done: boolean }
   | { kind: "plan"; entries: { content: string; status: string }[] }
   | { kind: "note" | "error"; text: string };
@@ -64,6 +66,11 @@ type Action =
   | { type: "remove"; id: string };
 
 type State = Record<string, Conversation>;
+
+// The fields a show and a show_done event carry (internal/chat Event.Show,
+// Event.Outcome), typed here so this file reads them whatever the generated
+// bindings say.
+type ShowFields = { show?: Shown; outcome?: string };
 
 const textOf = (c: any): string => (c?.type === "text" ? c.text ?? "" : "");
 
@@ -143,6 +150,30 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
     case "permission_done": {
       const i = items.findIndex((it) => it.kind === "permission" && it.id === ev.permission?.id);
       if (i >= 0) items[i] = { ...(items[i] as Extract<Item, { kind: "permission" }>), done: true, choice: ev.choice };
+      return { ...c, items };
+    }
+    case "show": {
+      // A component orch mcp resolved, drawn where it arrives (D6). The tool
+      // row of this turn that names orch_show stands for the same call, so
+      // it is hidden; an agent whose title does not match keeps its row.
+      const shown = (ev as ShowFields).show;
+      if (!shown || typeof shown.id !== "string") return c;
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        if (it.kind === "user") break;
+        if (it.kind === "tool" && !it.hidden && hidesTool(it.title)) {
+          items[i] = { ...it, hidden: true };
+          break;
+        }
+      }
+      items.push({ kind: "show", id: shown.id, shown });
+      return { ...c, items };
+    }
+    case "show_done": {
+      const e = ev as ShowFields & { choice?: string };
+      const i = items.findIndex((it) => it.kind === "show" && it.id === e.show?.id);
+      if (i < 0) return c;
+      items[i] = { ...(items[i] as Extract<Item, { kind: "show" }>), done: { outcome: e.outcome || "cancelled", ...(e.choice ? { choice: e.choice } : {}) } };
       return { ...c, items };
     }
     case "state":

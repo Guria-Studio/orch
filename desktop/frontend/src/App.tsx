@@ -142,6 +142,7 @@ export default function App() {
   const taskProject = taskTab ? projectOf(taskTab.project) : null;
   const task = taskProject?.tasks.find((t) => t.id === taskTab!.task) ?? null;
   const conversation = current?.kind === "chat" ? (conversations[current.id] ?? null) : null;
+  const chatProject = conversation ? (list.find((p) => p.root === conversation.root) ?? null) : null; // what an orch_show task row opens
 
   // The folder in use: the current tab's, else the one picked, else the first.
   const activeRoot =
@@ -626,6 +627,10 @@ export default function App() {
           onCancel={() => void ChatService.Cancel(conversation.id)}
           onOpenFile={(path) => open({ kind: "file", root: conversation.root, path })}
           onCode={(text, run) => codeToTerminal(conversation.root, text, run)}
+          project={chatProject ? projectBase(chatProject) : ""}
+          servers={servers}
+          onOpenTask={(project, task) => open({ kind: "task", project, task })}
+          onRunRequest={() => {}}
         />
       ) : (
         <div className="p-6 text-sm text-muted-fg">{t("shell.conversation_ended")}</div>

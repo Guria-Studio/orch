@@ -18,6 +18,7 @@ import * as taskdiff from "./parts/taskdiff";
 import * as remote from "./parts/remote";
 import * as toasts from "./parts/toasts";
 import * as addproject from "./parts/addproject";
+import * as show from "./parts/show";
 
 // Español neutro con tú, como el dashboard (web/src/i18n/es.ts) y
 // docs/MANUAL.es.md. Nombres de marca, comandos, flags, rutas y claves de
@@ -58,4 +59,5 @@ export const es = {
   ...remote.es,
   ...toasts.es,
   ...addproject.es,
+  ...show.es,
 } satisfies Dictionary;

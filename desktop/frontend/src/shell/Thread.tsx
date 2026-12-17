@@ -13,7 +13,7 @@ import { Diff, PlanList, ToolRow } from "./ToolRow";
 import { AgentLogo, AgentPicker, useConnectedAgents } from "./AgentPicker";
 import { brandFor } from "../agentBrand";
 import { splitSpec } from "../agentPicker";
-import { useT } from "../i18n";
+import { fromCode, useT } from "../i18n";
 import { toast, toastError } from "../toasts";
 import {
   completeCommand,
@@ -40,6 +40,9 @@ import { checkoutKind, type CheckoutInfo } from "../sessionOptions";
 import { canSend, pendingPermission } from "../chat";
 import type { ServerInfo, ServersState } from "../servers";
 import { hostLabel, parseRoot } from "../hosts";
+import { canAct } from "../servers";
+import { ShowItem } from "./show/ShowItem";
+import { ShowActionsContext, type ShowActions } from "./show/actions";
 
 // The server a remote conversation's composer must not send to right now, or
 // null (local folder, or its server is connected).
@@ -57,6 +60,10 @@ export function Thread({
   onOpenFile,
   onQueue,
   onCode,
+  project = "",
+  servers,
+  onOpenTask,
+  onRunRequest,
 }: {
   conversation: Conversation;
   onSend: (text: string, extra?: SendExtra) => Promise<void>;
@@ -64,8 +71,27 @@ export function Thread({
   onOpenFile: (path: string) => void;
   onQueue?: (a: QueueAction) => void; // follow-ups typed while a turn runs
   onCode?: (text: string, run: boolean) => void; // a shell code block's Send to terminal (run false) / Run, to the project's terminal
+  project?: string; // projectBase of the conversation's project, what a task row opens ("" when orch does not know it)
+  servers?: ServersState; // a component's actions wait while the conversation's server is offline
+  onOpenTask?: (project: string, task: string) => void; // a task row of an orch_show component
+  onRunRequest?: (root: string) => void; // an Estimate's Run (F10)
 }) {
   const t = useT();
+  // A component's Adjust puts a draft in the composer, focused, not sent.
+  const [draft, setDraft] = useState<string | undefined>();
+  const can = servers ? canAct(conversation.root, servers) : ({ ok: true } as const);
+  const blocked = can.ok ? "" : fromCode(can.code, can.code, can.params);
+  const actions = useMemo<ShowActions>(
+    () => ({
+      conversationId: conversation.id,
+      project,
+      blocked,
+      openTask: (p, task) => onOpenTask?.(p, task),
+      runRequest: (root) => onRunRequest?.(root),
+      draft: (text) => setDraft(text),
+    }),
+    [conversation.id, project, blocked, onOpenTask, onRunRequest],
+  );
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   // Following the end of the thread, until the person scrolls up. The ref is
@@ -136,6 +162,7 @@ export function Thread({
     <div className="flex h-full flex-col">
       <div className="relative min-h-0 flex-1">
         <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto">
+          <ShowActionsContext.Provider value={actions}>
           <div ref={content} className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-6 select-text">
             {segments.map((seg) =>
               seg.type === "item" ? (
@@ -156,6 +183,7 @@ export function Thread({
             )}
             {conversation.busy && !lastTurn && <StatusLine user={{}} running />}
           </div>
+          </ShowActionsContext.Provider>
         </div>
         {!pinned && (
           <button
@@ -176,6 +204,7 @@ export function Thread({
         commands={conversation.commands ?? []}
         imagesAllowed={!!conversation.capabilities?.image}
         imagesReason={t("chat.images.unsupported")}
+        initialText={draft}
         queue={conversation.queue}
         onQueue={onQueue}
         onSend={async (text, extra) => {
@@ -254,9 +283,11 @@ function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conv
         </details>
       );
     case "tool":
-      return <ToolRow item={item} />;
+      return item.hidden ? null : <ToolRow item={item} />;
     case "permission":
       return <PermissionCard item={item} conversation={conversation} />;
+    case "show":
+      return <ShowItem item={item} />;
     case "plan":
       return <PlanList entries={item.entries} />;
     case "note":

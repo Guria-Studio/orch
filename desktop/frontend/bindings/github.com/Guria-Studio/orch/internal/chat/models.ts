@@ -7,6 +7,9 @@ import * as json$0 from "../../../../../encoding/json/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as acp$0 from "../acp/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as show$0 from "../show/models.js";
 
 /**
  * Capabilities are what the agent said it accepts, at initialize: content
@@ -30,6 +33,12 @@ export interface Event {
     "stopReason"?: string;
     "error"?: string;
     "state"?: State | null;
+    "show"?: show$0.Shown | null;
+
+    /**
+     * show_done: chosen | dismissed | cancelled | timed_out
+     */
+    "outcome"?: string;
 }
 
 /**

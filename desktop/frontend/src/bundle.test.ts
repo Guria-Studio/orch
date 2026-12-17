@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 
 // NFR-5: Monaco lives in a lazy chunk. Nothing main.tsx imports statically
 // may reach monaco-editor or shell/monacoSetup; a dynamic import() is the only
-// way in. Sources are read with Vite's glob (no Node types in this project).
+// way in. Likewise TanStack Table, which only the chat's components use, from
+// their lazy chunk (shell/show/bodies.tsx, PRD 004 D7). Sources are read with Vite's glob (no Node types in this project).
 
 const sources = import.meta.glob<string>("./**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true });
 
-const FORBIDDEN = /^monaco-editor(\/|$)|(^|\/)monacoSetup$/;
+const FORBIDDEN = /^monaco-editor(\/|$)|(^|\/)monacoSetup$|^@tanstack\/react-table(\/|$)/;
 const SUFFIXES = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
 
 /** Static `import … from "x"`, `export … from "x"` and `import "x"` specifiers; `import("x")` is skipped. */
@@ -73,8 +74,19 @@ describe("reach", () => {
   });
 });
 
+describe("reach and the chat's components", () => {
+  it("finds a static path to @tanstack/react-table (D7)", () => {
+    const files = {
+      "./main.tsx": `import "./shell/show/ShowItem";`,
+      "./shell/show/ShowItem.tsx": `const Body = lazy(() => import("./bodies"));\nimport { x } from "./DataTable";`,
+      "./shell/show/DataTable.tsx": `import { useTable } from "@tanstack/react-table";`,
+    };
+    expect(reach("./main.tsx", files).offenders).toEqual(["./shell/show/DataTable.tsx imports @tanstack/react-table"]);
+  });
+});
+
 describe("the main bundle", () => {
-  it("reaches the app but never monaco-editor or monacoSetup (NFR-5)", () => {
+  it("reaches the app but never monaco-editor, monacoSetup or @tanstack/react-table (NFR-5, PRD 004 D7)", () => {
     const { seen, offenders } = reach("./main.tsx");
     expect(seen.length).toBeGreaterThan(10);
     expect(offenders).toEqual([]);

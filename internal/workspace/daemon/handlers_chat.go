@@ -13,6 +13,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/chat"
+	"github.com/Guria-Studio/orch/internal/show"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/stream"
@@ -409,13 +410,15 @@ func (c *conn) chatAnswer(ctx context.Context, params json.RawMessage) (any, err
 }
 
 // chatLog is one conversation's events, kept until acked (stream.Log, capped
-// at stream.AgentLogSize), the permission requests still waiting for an
-// answer, and the attachments to wake when either changes.
+// at stream.AgentLogSize), the permission requests and the shows (orch_show
+// Options) still waiting for an answer, and the attachments to wake when
+// any changes.
 type chatLog struct {
 	log *stream.Log
 
 	mu      sync.Mutex
 	pending []chat.Permission // in the order they were asked
+	shows   []show.Shown      // waiting shows, in the order they came
 	subs    map[chan struct{}]struct{}
 }
 
@@ -441,6 +444,10 @@ func (l *chatLog) add(e chat.Event, logf func(string, ...any)) {
 		l.pending = append(l.pending, *e.Permission)
 	case e.Kind == chat.KindPermissionDone && e.Permission != nil:
 		l.pending = slices.DeleteFunc(l.pending, func(p chat.Permission) bool { return p.ID == e.Permission.ID })
+	case e.Kind == chat.KindShow && e.Show != nil && e.Show.Wait:
+		l.shows = append(l.shows, *e.Show)
+	case e.Kind == chat.KindShowDone && e.Show != nil:
+		l.shows = slices.DeleteFunc(l.shows, func(s show.Shown) bool { return s.ID == e.Show.ID })
 	}
 	l.wakeLocked()
 }
@@ -456,12 +463,12 @@ func (l *chatLog) ack(upTo int64) error {
 	return nil
 }
 
-// snapshot is the last logged sequence and the permissions pending right
-// after it.
-func (l *chatLog) snapshot() (int64, []chat.Permission) {
+// snapshot is the last logged sequence and the permissions and waiting
+// shows pending right after it.
+func (l *chatLog) snapshot() (int64, []chat.Permission, []show.Shown) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.log.Last(), slices.Clone(l.pending)
+	return l.log.Last(), slices.Clone(l.pending), slices.Clone(l.shows)
 }
 
 // subscribe returns a channel poked after every change; cancel stops it.
@@ -558,14 +565,15 @@ func (w *chatFrames) events(evs []stream.Event, next, upTo int64) (int64, error)
 	return next, nil
 }
 
-// deliverChat writes one attachment: the log from from up to now, the state
-// and the pending permissions at that point, then the live events, held up
+// deliverChat writes one attachment: the log from from up to now, the state,
+// the pending permissions and the waiting shows at that point, then the live
+// events, held up
 // to stream.AgentBatchDelay on clock unless a frame fills first. It returns
 // when done is closed or a Send fails.
 func deliverChat(st *wire.Stream, cl *chatLog, from int64, state func() (chat.State, error), wake <-chan struct{}, done <-chan struct{}, clock stream.Clock) error {
 	w := &chatFrames{st: st, limit: stream.AgentBatchBytes}
 	next := max(from, 1)
-	last, pending := cl.snapshot()
+	last, pending, shows := cl.snapshot()
 	next, err := w.events(cl.log.ReadFrom(next), next, last)
 	if err != nil {
 		return err
@@ -578,6 +586,12 @@ func deliverChat(st *wire.Stream, cl *chatLog, from int64, state func() (chat.St
 	}
 	for i := range pending {
 		ev, _ := json.Marshal(chat.Event{Kind: chat.KindPermission, Permission: &pending[i]}) // plain data
+		if err := w.add(last, chatLine{Event: ev}); err != nil {
+			return err
+		}
+	}
+	for i := range shows {
+		ev, _ := json.Marshal(chat.Event{Kind: chat.KindShow, Show: &shows[i]}) // plain data
 		if err := w.add(last, chatLine{Event: ev}); err != nil {
 			return err
 		}

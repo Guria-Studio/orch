@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/acp"
+	"github.com/Guria-Studio/orch/internal/show"
 )
 
 // Event kinds.
@@ -27,6 +28,8 @@ const (
 	KindPermissionDone = "permission_done" // Permission, Choice ("" = cancelled)
 	KindTurnEnd        = "turn_end"        // StopReason, or Error
 	KindState          = "state"           // State: the session's state after a change the window asked for
+	KindShow           = "show"            // Show: a component to draw; Show.Wait: an Options waiting for Answer
+	KindShowDone       = "show_done"       // Show (its id), Choice, Outcome: a waiting Options ended
 )
 
 // Event is one thing the view shows.
@@ -38,6 +41,8 @@ type Event struct {
 	StopReason string          `json:"stopReason,omitempty"`
 	Error      string          `json:"error,omitempty"`
 	State      *State          `json:"state,omitempty"`
+	Show       *show.Shown     `json:"show,omitempty"`
+	Outcome    string          `json:"outcome,omitempty"` // show_done: chosen | dismissed | cancelled | timed_out
 }
 
 // Permission is a request the agent made, for a person to answer.
@@ -62,6 +67,10 @@ type Options struct {
 	// that fails to load this one, gets a new session instead: Resumed tells
 	// which happened.
 	Resume string
+	// Show opens the session's show bridge and hands it to the MCP server
+	// named "orch" in MCP, and to no other: that server then lists
+	// orch_show, whose components arrive as show events (show.go).
+	Show bool
 }
 
 // closeGrace is how long Close waits for the agent to stop on SIGTERM
@@ -103,6 +112,9 @@ type Session struct {
 
 	loading bool // session/load is replaying the history: its updates are not events
 	resumed bool // the session is the one Options.Resume named
+
+	bridge *show.Bridge   // Options.Show's, nil without it
+	shows  sync.WaitGroup // requests from the bridge not yet answered on it
 }
 
 // State is the session's settings and usage as the agent last reported
@@ -124,9 +136,18 @@ type Capabilities struct {
 	LoadSession     bool `json:"loadSession"`
 }
 
+// pending is a request waiting for the person: a permission request, or
+// a show waiting for a choice (shown set).
 type pending struct {
 	p      Permission
-	answer chan string
+	shown  *show.Shown
+	answer chan answer
+}
+
+// answer releases a pending request: the option (a permission's, or a
+// show's choice id), and for a show its outcome.
+type answer struct {
+	choice, outcome string
 }
 
 // Open starts the agent in o.Dir and opens a session there with o.MCP.
@@ -141,6 +162,13 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 		return nil, err
 	}
 	s := &Session{c: c, emit: o.Emit, ctx: ctx, stop: stop, pending: map[string]*pending{}}
+	if o.Show {
+		if o.MCP, err = s.openBridge(o.MCP); err != nil {
+			_ = c.Close()
+			stop()
+			return nil, err
+		}
+	}
 	c.OnUpdate(func(raw json.RawMessage) {
 		if cmds, ok := acp.CommandsUpdate(raw); ok {
 			s.mu.Lock()
@@ -169,6 +197,7 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 	fail := func(err error) (*Session, error) {
 		_ = c.Close()
 		stop()
+		s.closeBridge()
 		return nil, err
 	}
 	if s.info, err = c.Initialize(ctx, o.Client, o.Version); err != nil {
@@ -474,10 +503,13 @@ func (s *Session) Answer(id, optionID string) error {
 	if p == nil {
 		return fmt.Errorf("chat: no pending permission request %q", id)
 	}
+	if p.shown != nil {
+		return s.answerShow(p, optionID)
+	}
 	if !slices.ContainsFunc(p.p.Options, func(o acp.PermissionOption) bool { return o.OptionID == optionID }) {
 		return fmt.Errorf("chat: request %q offers no option %q", id, optionID)
 	}
-	s.release(id, optionID)
+	s.release(id, answer{choice: optionID})
 	return nil
 }
 
@@ -504,6 +536,9 @@ func (s *Session) Close() error {
 	s.closed = true
 	s.mu.Unlock()
 	s.releaseAll()
+	// The bridge answers what it released before it goes.
+	s.shows.Wait()
+	s.closeBridge()
 	// The client's Close sends SIGTERM and waits for the agent's output to
 	// end; an agent that ignores it is killed after closeGrace, by
 	// cancelling the context it was started under.
@@ -532,16 +567,16 @@ func (s *Session) ask(req acp.PermissionRequest) string {
 	s.nextID++
 	p := &pending{
 		p:      Permission{ID: strconv.Itoa(s.nextID), ToolCall: req.ToolCall, Options: req.Options},
-		answer: make(chan string, 1),
+		answer: make(chan answer, 1),
 	}
 	s.pending[p.p.ID] = p
 	s.mu.Unlock()
 	s.emit(Event{Kind: KindPermission, Permission: &p.p})
-	return <-p.answer
+	return (<-p.answer).choice
 }
 
-// release answers request id with choice ("" cancels) and tells the view.
-func (s *Session) release(id, choice string) {
+// release answers request id (a zero answer cancels) and tells the view.
+func (s *Session) release(id string, a answer) {
 	s.mu.Lock()
 	p := s.pending[id]
 	delete(s.pending, id)
@@ -549,8 +584,15 @@ func (s *Session) release(id, choice string) {
 	if p == nil {
 		return // answered meanwhile
 	}
-	s.emit(Event{Kind: KindPermissionDone, Permission: &p.p, Choice: choice})
-	p.answer <- choice
+	if p.shown != nil {
+		if a.outcome == "" {
+			a.outcome = show.OutcomeCancelled
+		}
+		s.emit(Event{Kind: KindShowDone, Show: p.shown, Choice: a.choice, Outcome: a.outcome})
+	} else {
+		s.emit(Event{Kind: KindPermissionDone, Permission: &p.p, Choice: a.choice})
+	}
+	p.answer <- a
 }
 
 func (s *Session) releaseAll() {
@@ -561,6 +603,6 @@ func (s *Session) releaseAll() {
 	}
 	s.mu.Unlock()
 	for _, id := range ids {
-		s.release(id, "")
+		s.release(id, answer{})
 	}
 }
