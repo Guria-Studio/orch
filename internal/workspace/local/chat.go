@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,7 @@ type Chats struct {
 	version string
 	client  string
 	mcp     func(dir string) []acp.MCPServer
+	approve func(ctx context.Context, dir, agent string, argv []string) error
 
 	openTimeout, optionTimeout time.Duration
 
@@ -76,6 +78,14 @@ type ChatOptions struct {
 	// OpenTimeout and OptionTimeout bound an agent's start and its answer to
 	// an option or mode change; 0 is the package's default.
 	OpenTimeout, OptionTimeout time.Duration
+	// Approve, when set, is asked before an agent whose command is the
+	// folder's own (its config.yaml's acp.agents) starts, with the start's
+	// context and that command exactly as configured; an error refuses the
+	// start and nothing runs. A cloned repository's config names any program
+	// it likes, so the desktop asks the person once per folder and command
+	// (desktop/agenttrust.go), and a host (the daemon's) takes only the
+	// command the Mac sent as allowed (RequireTrusted). nil asks nothing.
+	Approve func(ctx context.Context, dir, agent string, argv []string) error
 }
 
 // NewChats is the local Agents over o.
@@ -90,7 +100,7 @@ func NewChats(o ChatOptions) *Chats {
 	if o.OptionTimeout <= 0 {
 		o.OptionTimeout = chatOptionTimeout
 	}
-	return &Chats{admit: o.Admit, env: o.Env, home: o.Home, version: o.Version, client: o.Client, mcp: o.MCP,
+	return &Chats{admit: o.Admit, env: o.Env, home: o.Home, version: o.Version, client: o.Client, mcp: o.MCP, approve: o.Approve,
 		openTimeout: o.OpenTimeout, optionTimeout: o.OptionTimeout, ctx: ctx, stop: stop, sessions: map[string]*chatSession{}}
 }
 
@@ -264,6 +274,11 @@ func (c *Chats) open(ctx context.Context, dir, spec, resume string, sink func(wo
 			return workspace.Opened{}, notInstalled(agent) // its npx, uvx or binary is not on this host
 		}
 		return workspace.Opened{}, err
+	}
+	if _, own := configured[agent]; own && c.approve != nil {
+		if err := c.approve(ctx, dir, agent, slices.Clone(argv)); err != nil {
+			return workspace.Opened{}, err
+		}
 	}
 	if p, err := c.lookPath(argv[0]); err == nil {
 		argv = append([]string{p}, argv[1:]...)

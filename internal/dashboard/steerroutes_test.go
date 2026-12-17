@@ -77,6 +77,9 @@ func TestSteerEndpointsRefuseAnyoneButTheLocalOperator(t *testing.T) {
 		{"stakeholder", "127.0.0.1:50000", "", ProfileStakeholder},
 		{"not loopback", "192.168.1.20:50000", "", ProfileOperator},
 		{"cross-origin", "127.0.0.1:50000", "https://evil.example", ProfileOperator},
+		{"another local server", "127.0.0.1:50000", "http://localhost:3000", ProfileOperator},
+		{"another port of this host", "127.0.0.1:50000", "http://127.0.0.1:5173", ProfileOperator},
+		{"a sandboxed frame", "127.0.0.1:50000", "null", ProfileOperator},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			token := ""

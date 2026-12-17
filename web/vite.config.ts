@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
+import { dashboardProxy } from './devProxy'
 
 // https://vite.dev/config/
 //
@@ -35,30 +36,15 @@ export default defineConfig(() => ({
   },
   server: {
     port: 5173,
+    // Every route the SPA reads from the dashboard, through one proxy entry
+    // (devProxy.ts): it forwards the page's own Origin as the dashboard's, so
+    // the dashboard's same-origin check on operator writes passes for this
+    // page and still refuses any other.
     proxy: {
-      // Proxy /api requests to the FastAPI backend during dev
-      '/api': {
-        target: 'http://127.0.0.1:7420',
-        changeOrigin: true,
-        // Node holds a proxied response's headers until the first body byte,
-        // and the event stream sends none until something happens: flush
-        // them, or the page sits on "Connecting…" through the dev server.
-        configure: (proxy) => {
-          proxy.on('proxyRes', (proxyRes, _req, res) => {
-            if (String(proxyRes.headers['content-type'] ?? '').startsWith('text/event-stream')) res.flushHeaders()
-          })
-        },
-      },
+      '/api': dashboardProxy(),
       // The client portal's snapshot, which the Client view page reads
-      '/stakeholder/data.json': {
-        target: 'http://127.0.0.1:7420',
-        changeOrigin: true,
-      },
-      // Proxy /logs/stream (SSE) to the FastAPI backend
-      '/logs/stream': {
-        target: 'http://127.0.0.1:7420',
-        changeOrigin: true,
-      },
+      '/stakeholder/data.json': dashboardProxy(),
+      '/logs/stream': dashboardProxy(),
     },
   },
 }))

@@ -18,7 +18,10 @@ import (
 // there and only there, NFR-6) in process: no listener, no port (NFR-2).
 //
 // The request is stamped as the operator's own machine talking to the
-// dashboard directly: RemoteAddr 127.0.0.1:0 and Host localhost. Nothing else
+// dashboard directly: RemoteAddr 127.0.0.1:0 and Host localhost:0. Port 0 is
+// no listener's, so no browser page has the origin http://localhost:0 and only
+// the desktop window's own (wails://localhost) or none passes sameOriginLocal;
+// a page at http://localhost (port 80) would match a bare localhost. Nothing else
 // is added, so the operator gate (internal/dashboard steerroutes.go
 // operatorWrite, tunnelroutes.go isLocalRequest and sameOriginLocal) admits
 // the IDE's writes as it does locally (FR-41). The caller's headers pass as
@@ -33,7 +36,7 @@ import (
 // stampedRemoteAddr and stampedHost are what every orch.http request carries.
 const (
 	stampedRemoteAddr = "127.0.0.1:0"
-	stampedHost       = "localhost"
+	stampedHost       = "localhost:0"
 )
 
 // droppedHeaders are set by the stamping or by net/http itself, never taken

@@ -445,3 +445,51 @@ func TestChatsRefuseAFolderNotAdded(t *testing.T) {
 	_, err := bare.Open(bg, root, "fake", "")
 	wantCode(t, err, "files.not_added")
 }
+
+// A folder's own acp.agents command is asked about before it runs: the hook
+// sees the agent and the exact argv the config gives, and its error refuses
+// the start with nothing launched. An agent from orch's registry is not the
+// folder's command and is not asked about. With no hook (a server) nothing
+// is asked.
+func TestChatsApproveTheFoldersOwnCommand(t *testing.T) {
+	type ask struct {
+		dir, agent string
+		argv       []string
+	}
+	var asked []ask
+	refuse := workspace.NewCoded("agent.untrusted_command", "not allowed", "agent", "fake")
+	allow := false
+	root, c := chatProject(t, ChatOptions{Approve: func(_ context.Context, dir, agent string, argv []string) error {
+		asked = append(asked, ask{dir, agent, append([]string(nil), argv...)})
+		if allow {
+			return nil
+		}
+		return refuse
+	}})
+	exe, _ := os.Executable()
+
+	_, err := c.Open(bg, root, "fake", "")
+	if code, _ := workspace.CodeOf(err); code != "agent.untrusted_command" {
+		t.Fatalf("Open of an unapproved folder command = %v, want agent.untrusted_command", err)
+	}
+	if len(asked) != 1 || asked[0].dir != root || asked[0].agent != "fake" || len(asked[0].argv) != 1 || asked[0].argv[0] != exe {
+		t.Errorf("asked %+v, want fake's configured argv [%s] in %s", asked, exe, root)
+	}
+	if n := len(c.sessions); n != 0 {
+		t.Errorf("%d conversations after a refusal, want none", n)
+	}
+
+	allow = true
+	o, err := c.Open(bg, root, "fake", "")
+	if err != nil {
+		t.Fatalf("Open once approved: %v", err)
+	}
+	_ = c.Close(bg, o.ID)
+
+	// The registry's agents are not the folder's commands.
+	asked = nil
+	_, _ = c.Open(bg, root, "codex-acp", "")
+	if len(asked) != 0 {
+		t.Errorf("a registry agent was asked about: %+v", asked)
+	}
+}

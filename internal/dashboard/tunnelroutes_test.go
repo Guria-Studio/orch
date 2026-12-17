@@ -324,3 +324,63 @@ func decodeBody[T any](t *testing.T, rec *httptest.ResponseRecorder, into *T) {
 	t.Helper()
 	decode(t, rec.Result(), into)
 }
+
+// A write is the dashboard's own page's: its Origin names the host and port
+// the request was sent to. Any other page on this machine (a dev server on
+// another port, a file, a sandboxed frame) is another origin, loopback or not,
+// and would otherwise be able to stop tasks or start a tunnel through the
+// operator's browser. The orch desktop app's window (wails://localhost, with
+// Vite's port under `wails3 dev`) calls the dashboard in process, with Host
+// localhost, and through a server's bridge, where Host is stamped localhost.
+func TestSameOriginLocal(t *testing.T) {
+	for _, tc := range []struct {
+		host, origin string
+		want         bool
+	}{
+		{"127.0.0.1:7420", "", true}, // curl, a test: isLocalRequest confines it
+		{"127.0.0.1:7420", "http://127.0.0.1:7420", true},
+		{"localhost:7420", "http://localhost:7420", true},
+		{"LOCALHOST:7420", "http://localhost:7420", true},
+		{"[::1]:7420", "http://[::1]:7420", true},
+		// The desktop's requests, in process or through a server's bridge, are
+		// all stamped Host localhost:0; a real listener never has that Host, so
+		// another Wails app's page cannot post to an `orch dashboard` on TCP.
+		{"localhost:0", "wails://localhost", true},
+		{"localhost:0", "wails://localhost:9245", true},
+		{"localhost", "wails://localhost", false},
+		{"localhost:9245", "wails://localhost:9245", false},
+		{"localhost:7420", "wails://localhost", false},
+		{"127.0.0.1:7420", "wails://localhost", false},
+
+		{"127.0.0.1:7420", "http://localhost:3000", false},
+		{"127.0.0.1:7420", "http://127.0.0.1:5173", false},
+		{"127.0.0.1:7420", "http://localhost:7420", false}, // another name is another origin
+		{"127.0.0.1:7420", "http://127.0.0.1", false},
+		{"localhost", "http://localhost:3000", false},
+		{"127.0.0.1:7420", "null", false},
+		{"127.0.0.1:7420", "https://evil.example", false},
+		{"127.0.0.1:7420", "file://", false},
+		{"127.0.0.1:7420", "wails://evil", false},
+		{"127.0.0.1:7420", "wails://localhost.evil", false},
+		{"127.0.0.1:7420", "ftp://127.0.0.1:7420", false},
+		{"127.0.0.1:7420", "http://user@127.0.0.1:7420", false},
+		{"127.0.0.1:7420", "http://127.0.0.1:7420/path", false},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/api/task/T-1/note", nil)
+		r.Host = tc.host
+		if tc.origin != "" {
+			r.Header.Set("Origin", tc.origin)
+		}
+		if got := sameOriginLocal(r); got != tc.want {
+			t.Errorf("Host %s, Origin %q: sameOriginLocal = %v, want %v", tc.host, tc.origin, got, tc.want)
+		}
+	}
+	// A browser that says it is cross-site is believed, whatever Origin says.
+	r := httptest.NewRequest(http.MethodPost, "/api/task/T-1/note", nil)
+	r.Host = "127.0.0.1:7420"
+	r.Header.Set("Origin", "http://127.0.0.1:7420")
+	r.Header.Set("Sec-Fetch-Site", "same-site")
+	if sameOriginLocal(r) {
+		t.Error("Sec-Fetch-Site same-site (another port of this host) was admitted")
+	}
+}

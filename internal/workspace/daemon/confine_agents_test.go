@@ -148,16 +148,20 @@ func (w *agentConfineWorld) refusedCoded(t *testing.T, what string, out json.Raw
 	}
 }
 
-// agentMethods is every agents.* method that takes a folder, called on dir.
+// agentMethods is every agents.* method that takes a folder, called on dir;
+// agents.open sends the folder's command as trusted, so admission alone is
+// what can refuse it.
 func agentMethods(dir string) []struct {
 	method string
 	params any
 } {
+	exe, _ := os.Executable()
+	trustedArgv := []string{exe, "-test.run=^$"} // fakeArgv
 	return []struct {
 		method string
 		params any
 	}{
-		{wire.MethodAgentsOpen, agentsOpenParams{Dir: dir, Spec: "fake"}},
+		{wire.MethodAgentsOpen, agentsOpenParams{Dir: dir, Spec: "fake", Trusted: trustedArgv}},
 		{wire.MethodAgentsIDs, agentsDirParams{Dir: dir}},
 		{wire.MethodAgentsList, agentsDirParams{Dir: dir}},
 	}
@@ -208,7 +212,7 @@ func TestAgentConfinementAgainstRawRPC(t *testing.T) {
 		// The one agent the suite starts, in P itself: its marker is
 		// removed, so any other start would write it again.
 		var opened workspace.Opened
-		if err := c.Call(ctxT(t), wire.MethodAgentsOpen, agentsOpenParams{Dir: w.p, Spec: "fake"}, &opened); err != nil {
+		if err := c.Call(ctxT(t), wire.MethodAgentsOpen, agentsOpenParams{Dir: w.p, Spec: "fake", Trusted: fakeArgv(t)}, &opened); err != nil {
 			t.Fatalf("agents.open(P): %v", err)
 		}
 		if err := os.Remove(w.marker); err != nil {

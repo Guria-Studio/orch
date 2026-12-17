@@ -549,6 +549,13 @@ func admitChat(t *testing.T, c *ChatService, dirs ...string) {
 	}
 	c.projects = p
 	c.dir = filepath.Join(home, "conversations")
+	// The fixture's own agent, fake, as if the person had allowed it in each
+	// folder (agenttrust_test.go covers the asking).
+	for _, d := range dirs {
+		if err := p.trustAgent(d, "fake", []string{"desktop-fake-agent"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // A local conversation is admitted as a terminal is: a folder that was not
@@ -609,6 +616,11 @@ func TestChatRunsOnAServer(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { _ = c.ServiceShutdown() })
+	// The fixture's own agent, as if the person had allowed it for this
+	// folder (TestChatOnAServerAsksBeforeTheFoldersOwnCommand covers asking).
+	if err := p.trustAgent(root, "fake", []string{"desktop-fake-agent"}); err != nil {
+		t.Fatal(err)
+	}
 
 	o, err := c.Open(root, "fake")
 	if err != nil {
@@ -674,5 +686,60 @@ func TestChatRunsOnAServer(t *testing.T) {
 	}
 	if err := c.Send(o.ID, "x"); err == nil {
 		t.Error("Send to a closed remote conversation was taken")
+	}
+}
+
+// A folder on a server asks as a local one does before its own acp.agents
+// command runs there: Open is refused with agent.untrusted_command whose
+// folder is the qualified root and whose command is what the server's copy
+// of the config names, nothing starts, and only TrustAgentCommand with that
+// exact command lets the next Open start it. A command that changed on the
+// server since it was allowed is asked about again.
+func TestChatOnAServerAsksBeforeTheFoldersOwnCommand(t *testing.T) {
+	fakeOnPath(t)
+	p, s, _, id := searchServers(t)
+	dir := filepath.Join(t.TempDir(), "p")
+	copyProject(t, dir)
+	root, err := s.AddFolder(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newChatService()
+	c.dir = filepath.Join(t.TempDir(), "conversations")
+	c.projects, c.servers = p, s
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+
+	_, err = c.Open(root, "fake")
+	wantRunCode(t, err, "agent.untrusted_command")
+	_, params := codeOf(err)
+	if params["folder"] != root || params["agent"] != "fake" || params["command"] != "desktop-fake-agent" {
+		t.Fatalf("params = %v; want folder %s, agent fake, command desktop-fake-agent", params, root)
+	}
+	if tabs := p.remoteTabs(); len(tabs) != 0 {
+		t.Fatalf("remoteTabs after a refused Open = %+v; nothing should have started", tabs)
+	}
+	if err := c.TrustAgentCommand(root, "fake", "desktop-fake-agent --other"); err == nil {
+		t.Fatal("TrustAgentCommand allowed a command that was not shown")
+	}
+	if err := c.TrustAgentCommand(root, "fake", "desktop-fake-agent"); err != nil {
+		t.Fatalf("TrustAgentCommand: %v", err)
+	}
+	o, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatalf("Open after allowing: %v", err)
+	}
+	if err := c.Close(o.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The server's copy of the config changes (a git pull there).
+	cfg := "acp:\n  agents:\n    fake: [desktop-fake-agent, --changed]\n"
+	if err := os.WriteFile(filepath.Join(dir, ".orchestrator", "config.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Open(root, "fake")
+	wantRunCode(t, err, "agent.untrusted_command")
+	if _, params := codeOf(err); params["command"] != "desktop-fake-agent --changed" {
+		t.Errorf("command = %q; want the changed one", params["command"])
 	}
 }

@@ -1495,6 +1495,19 @@ the snapshot, or a pinned version of one, goes in `acp.agents`. `orch init --mod
 model is checked when the session opens, against the choices the agent
 offers, since an agent lists them only then.
 
+`acp.agents` names a program that runs with your permissions, and a cloned
+repository's `config.yaml` is its author's: the desktop app shows the exact
+command and asks before a chat first runs a folder's own command, per folder,
+and asks again when the command changes (see `desktop/README.md`, *Agent
+commands from a folder's config*; the question names the folder files the
+command runs, which it trusts by name, not by content, and a linked worktree
+shares its repository's answers). `orch run` and `orch acp run` do not ask:
+running them in a project is trusting its config, as running its `make`
+targets is. A folder on a server is asked about the same way: the server's
+daemon starts a folder's own command only once the desktop sends it as
+allowed. Registry agents (`npx`, `uvx`) are never asked about although they
+run in the folder; that README section lists what is not covered.
+
 Each dispatch runs orch's own bridge, `orch acp run --config <the run's
 config.yaml> --agent <cli_model>`, in the task's worktree (with `orch run
 --config <file>`, `acp.agents` is read from that file): it starts the agent, opens a session with orch's MCP

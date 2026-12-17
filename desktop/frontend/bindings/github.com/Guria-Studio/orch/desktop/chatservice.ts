@@ -176,3 +176,14 @@ export function SetOption(id: string, category: string, value: string): $Cancell
 export function State(id: string): $CancellablePromise<chat$0.State> {
     return $Call.ByID(1868886516, id);
 }
+
+/**
+ * TrustAgentCommand is bound: allows agent's command from projectDir's
+ * acp.agents, given back as the window showed it (command, from
+ * agent.untrusted_command). Refused when the folder was not added, when its
+ * config does not set agent, or when the command there is no longer the one
+ * shown: the person never allows a command they did not see.
+ */
+export function TrustAgentCommand(projectDir: string, agent: string, command: string): $CancellablePromise<void> {
+    return $Call.ByID(3423256885, projectDir, agent, command);
+}

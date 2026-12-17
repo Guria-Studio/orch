@@ -78,7 +78,9 @@ func main() {
 			application.NewService(servers),
 			application.NewService(notifier),
 		},
-		Assets: application.AssetOptions{Handler: withLocalFiles(assets(application.AssetFileServerFS(page), projects, bridge), browser.fileHandler())},
+		// guard.go: only the window's own page reaches the bindings and the
+		// API, and the page carries its Content-Security-Policy.
+		Assets: appAssets(withLocalFiles(assets(application.AssetFileServerFS(page), projects, bridge), browser.fileHandler())),
 		Mac: application.MacOptions{
 			// Closing the window keeps orch in the tray: runs go on.
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
@@ -168,9 +170,14 @@ func main() {
 func assets(page, projects, remote http.Handler) http.Handler {
 	// Wails gives these requests RemoteAddr 192.0.2.1:1234; they come from
 	// this process's own webview, so the dashboard's loopback-only writes
-	// (notes, accept, stop, answer) must see them as local.
+	// (notes, accept, stop, answer) must see them as local. Host localhost:0
+	// as orch.http stamps it on a server (internal/workspace/local/orch.go):
+	// no page has the origin http://localhost:0, so the dashboard's same-origin
+	// check takes the window's own (wails://localhost) and no other, where a
+	// bare localhost would match a page at http://localhost (port 80).
 	local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = "127.0.0.1:0"
+		r.Host = "localhost:0"
 		projects.ServeHTTP(w, r)
 	})
 	mux := http.NewServeMux()

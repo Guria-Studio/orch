@@ -53,6 +53,7 @@ import { openedWith, worktreeLabel, type Opened } from "./worktrees";
 import { globalShortcut, isOpenShortcut, shortcutTab, type OpenShortcut } from "./shortcuts";
 import { markAllStale } from "./quickOpen";
 import { QuickOpen } from "./shell/QuickOpen";
+import { withAgentTrust } from "./agentTrust";
 import type { RemoteTab, TaskWorktree } from "./models";
 
 const icon = "size-3.5";
@@ -257,7 +258,7 @@ export default function App() {
   const wake = async (id: string) => {
     dispatch({ type: "set", id, patch: { busy: true } }); // a second message meanwhile queues
     try {
-      const opened = await ChatService.Resume(id);
+      const opened = await withAgentTrust(() => ChatService.Resume(id)); // a folder's own agent command asks first
       const st = normalizeState(await ChatService.State(id).catch(() => opened));
       dispatch({
         type: "set",
@@ -294,7 +295,7 @@ export default function App() {
   // agent is "<id>[/<model>]"; effort, when given, is set once the session is
   // open (ACP offers it only then). A refused effort leaves the agent's own.
   const start = async (root: string, agent: string, text: string, effort?: string, extra?: SendExtra) => {
-    const opened = await ChatService.Open(root, agent);
+    const opened = await withAgentTrust(() => ChatService.Open(root, agent)); // a folder's own agent command asks first
     const { id: agentId } = splitSpec(agent);
     if (effort) {
       // A refused effort leaves the agent's own: the composer shows what the

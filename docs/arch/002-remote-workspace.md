@@ -433,7 +433,9 @@ with orch.db opened only on the server (NFR-6).
   (`desktop/main.go:145-158`), turns such a request into `orch.http
   {method, path, header, body, ifNoneMatch}` (bodies ≤ 8 MiB); the daemon
   serves it with its in-process portfolio handler, stamping `RemoteAddr =
-  127.0.0.1:0`, `Host = localhost`, no `Origin` and no relay headers, so the
+  127.0.0.1:0`, `Host = localhost:0` (port 0: no page has that origin, so
+  only the window's own `wails://localhost` Origin or none passes the
+  same-origin check, and `wails://` passes only with that Host), the window's `Origin` as sent and no relay headers, so the
   operator gate (`internal/dashboard/steerroutes.go:51-70`,
   `tunnelroutes.go:125-154`) admits the window's writes exactly as it does
   locally (FR-41) — with no port opened (NFR-2). Responses carry an ETag (a
@@ -690,7 +692,7 @@ type Options struct {
 | `orch.http` | `HTTPRequest` → `HTTPResponse` | |
 | `orch.init` | `{root}` → `{output}` | |
 | `run.start` / `run.stop` / `run.attach` | `{root}` / `{root, now}` / `{root, from}` | |
-| `agents.ids` / `agents.list` / `agents.open` | `{dir}` / `{dir}` / `{dir, spec, resume}` | |
+| `agents.ids` / `agents.list` / `agents.open` | `{dir}` / `{dir}` / `{dir, spec, resume, trusted}` | `trusted` (additive): the folder's own `acp.agents` command the person allowed on the Mac; without that exact command the daemon starts none and answers `agent.untrusted_command {agent, folder, argv, files}` (`local.RequireTrusted`) |
 | `chat.attach` / `chat.ack` | `{id, from}` → `{channel}` / `{id, upTo}` | events as `DATA` (JSON lines) |
 | `chat.send`, `chat.sendBlocks`, `chat.answer`, `chat.setOption`, `chat.setMode`, `chat.cancel`, `chat.close`, `chat.state` | as `Agents` | |
 | `$/cancel` | `{id}` | notification |

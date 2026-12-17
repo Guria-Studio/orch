@@ -29,6 +29,9 @@ type Settings struct {
 	// Remote is this Mac's servers and what it opened on them (settings.go);
 	// absent from an older file, which loads with it empty.
 	Remote
+	// Trust is the folders' own agent commands the person allowed
+	// (agenttrust.go); absent from an older file, which trusts none.
+	Trust
 }
 
 // UnmarshalJSON also reads phase 1's file, whose projects was one pattern.
@@ -37,12 +40,14 @@ func (s *Settings) UnmarshalJSON(b []byte) error {
 		Projects json.RawMessage `json:"projects"`
 		Prefs
 		Remote
+		Trust
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
 	s.Prefs = raw.Prefs
 	s.Remote = raw.Remote
+	s.Trust = raw.Trust
 	var one string
 	if json.Unmarshal(raw.Projects, &one) == nil {
 		if one != "" {
