@@ -362,14 +362,39 @@ on another is refused too:
 |---|---|---|
 | `tasks` | `filter?: {status?: [..], ids?: [..], milestone?: "F2", ready?: bool}`, `limit?: 1..200` | a sortable table of the tasks, each row opening its task |
 | `options` | `question: string (1..500)`, `choices: [string (1..200)]` (2 to 8) | the question with one button per choice, plus *None of these* |
+| `estimate` | `only?: glob (1..200)`, `max_tasks?: int ≥ 0` — as `orch run --only` / `--max-tasks` | the next run's tasks, cost and wall time, the cost per provider, the confidence and past attempts, the backlog it skips, with **Run** and **Adjust** |
+| `spend` | `days?: 1..90` (default 14) | a stacked bar chart of the cost per provider per UTC day, each provider's total written, with *Show as table* |
 
 - **Numbers come from orch.** `tasks` takes a filter, never rows: `orch mcp`
   selects the tasks exactly as `orch_list_tasks` does (same filter, same
   live statuses) and keeps at most 200 rows. The agent cannot supply a
-  task, a status or a count.
+  task, a status or a count. `estimate` and `spend` take a selector the
+  same way: a cost, a day or a provider in the input is refused.
+- **`estimate` is `orch estimate`.** Its figures are what `orch estimate
+  --json` prints for the same `--only` and `--max-tasks` at the same moment
+  (both call one function): point figures — cost and wall time — with the
+  confidence (`none` with no history, then `low`, `medium`, `high`) and the
+  number of past attempts they rest on. No low–high range.
+- **Run never starts a run by itself.** The component's **Run** opens the
+  project's tasks tab, whose run panel asks *Start the run?*; only its
+  **Start** starts it, the same run the panel's own Start starts, and
+  **Cancel** starts nothing. Run is off, and says why, while a run already
+  holds the project or the conversation's server is offline. **Adjust**
+  puts `Adjust the run: ` in the composer for the operator to finish and
+  send; it sends nothing.
+- **`spend` reads the project's spend records** (the database's `spend`
+  table, every provider): the cost per provider per UTC day over the last
+  `days` days, today included, every day listed even when nothing was
+  spent, rounded to cents, with each provider's total for the period.
 - **The text result is the same data.** For `tasks`: one line per row,
   `<id> — <title> (<status>)`, then `and N more` when the cap left some
-  out, or `No tasks match <filter>` when nothing matched.
+  out, or `No tasks match <filter>` when nothing matched. For `estimate`:
+  the task count, cost and wall time, `Cost by provider: claude $2.25,
+  codex $1.25`, the task ids, the confidence with the past attempts, the
+  backlog note and, when a run holds the project, `A run is already going`.
+  For `spend`: the period and its total, `By provider: …`, then one line
+  per day (`2026-12-17: claude $1.00, codex $0.20`, or `nothing`); with
+  nothing recorded, `No spend recorded in the last N days`.
 - **`options` waits for the click**, up to 10 minutes. The result's first
   line is the outcome — `chosen: <label>`, `dismissed` (*None of these*:
   ask the operator in words), `cancelled` (the turn or the conversation
