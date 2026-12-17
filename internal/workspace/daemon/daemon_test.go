@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -60,12 +61,17 @@ func shortDir(t *testing.T) string {
 type logs struct {
 	mu    sync.Mutex
 	lines []string
+	grew  chan struct{} // closed, and replaced, by each logf: await's wake-up
 }
 
 func (l *logs) logf(format string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+	if l.grew != nil {
+		close(l.grew)
+		l.grew = nil
+	}
 }
 
 func (l *logs) has(sub string) bool {
@@ -77,6 +83,46 @@ func (l *logs) has(sub string) bool {
 		}
 	}
 	return false
+}
+
+// all is a copy of the lines so far. The daemon logs from its own goroutines,
+// so a test reads lines only through here (or has), never the field: that read
+// raced with a late logf (#826).
+func (l *logs) all() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.lines...)
+}
+
+// await reports whether every sub reached the log within testTimeout. The
+// daemon logs after it acted: a refusal, say, is logged after the GOAWAY left,
+// so the client can see the effect before the line exists. Checking for a line
+// right after the effect was a race (#826); await waits for it instead.
+func (l *logs) await(subs ...string) bool {
+	timeout := time.After(testTimeout)
+	for {
+		l.mu.Lock()
+		missing := false
+		for _, sub := range subs {
+			if !slices.ContainsFunc(l.lines, func(s string) bool { return strings.Contains(s, sub) }) {
+				missing = true
+			}
+		}
+		if !missing {
+			l.mu.Unlock()
+			return true
+		}
+		if l.grew == nil {
+			l.grew = make(chan struct{})
+		}
+		grew := l.grew
+		l.mu.Unlock()
+		select {
+		case <-grew:
+		case <-timeout:
+			return false
+		}
+	}
 }
 
 // fixture is a daemon serving a temp socket with a temp HOME.
@@ -627,7 +673,7 @@ func TestRefusedInputHangsTheTerminalUp(t *testing.T) {
 		t.Error("the hung-up session is still registered")
 	}
 	if !f.logs.has("refused input") {
-		t.Errorf("the refusal is not in the log: %q", f.logs.lines)
+		t.Errorf("the refusal is not in the log: %q", f.logs.all())
 	}
 }
 
@@ -642,7 +688,7 @@ func TestRefusedInputThatCannotHangUpClosesTheConnection(t *testing.T) {
 		t.Error("a session that did not hang up left the registry")
 	}
 	if !f.logs.has("hang-up failed") {
-		t.Errorf("the failure is not in the log: %q", f.logs.lines)
+		t.Errorf("the failure is not in the log: %q", f.logs.all())
 	}
 }
 
@@ -669,7 +715,7 @@ func TestOutputSendFailureEndsTheAttachmentNotTheSession(t *testing.T) {
 	_, _ = st.Write([]byte("echo hi\n")) // output, whose send fails (the prompt may fail it first)
 	wait(t, c.Done(), "the connection whose output failed to close")
 	if !f.logs.has("boom") {
-		t.Errorf("the failure is not in the log: %q", f.logs.lines)
+		t.Errorf("the failure is not in the log: %q", f.logs.all())
 	}
 	// The terminal is still there: another connection attaches and uses it.
 	c2, _ := dial(t, f.sock)
@@ -995,7 +1041,7 @@ func TestServeKeepsAcceptingAfterAFailedAccept(t *testing.T) {
 		t.Errorf("serve = %v", err)
 	}
 	if !lg.has("accept") {
-		t.Errorf("the failed accept is not in the log: %q", lg.lines)
+		t.Errorf("the failed accept is not in the log: %q", lg.all())
 	}
 }
 

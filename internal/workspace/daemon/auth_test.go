@@ -2,11 +2,13 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,7 +81,7 @@ func TestASocketClientWithoutTheTokenIsRefusedBeforeTheHello(t *testing.T) {
 		t.Errorf("a command sent without the token ran: %v", err)
 	}
 	if !f.logs.has("refused a connection") {
-		t.Errorf("the refusals are not in the log: %q", f.logs.lines)
+		t.Errorf("the refusals are not in the log: %q", f.logs.all())
 	}
 	// The token from the file still gets in.
 	c, hello := dial(t, f.sock)
@@ -174,7 +176,21 @@ func TestReadTokenRefusesAFileOthersCanRead(t *testing.T) {
 // An attach whose token the daemon refuses says so and passes nothing on:
 // the desktop gets the attach's error, not a broken stream.
 func TestAttachWithAWrongTokenFailsSayingSo(t *testing.T) {
-	f := startDaemon(t)
+	// The daemon logs the refusal after the GOAWAY has left, so Attach can
+	// return before the line exists. Holding the line until Attach returned
+	// makes that order the one every run sees (#826).
+	held := make(chan struct{})
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(held) }) })
+	f := startDaemon(t, func(d *Daemon) {
+		logf := d.logf
+		d.logf = func(format string, args ...any) {
+			if strings.Contains(fmt.Sprintf(format, args...), "a wrong token") {
+				<-held
+			}
+			logf(format, args...)
+		}
+	})
 	wrong := TokenPath(shortDir(t))
 	if err := writeToken(wrong, strings.Repeat("0", 2*tokenBytes)); err != nil {
 		t.Fatal(err)
@@ -187,8 +203,9 @@ func TestAttachWithAWrongTokenFailsSayingSo(t *testing.T) {
 	if out.Len() != 0 {
 		t.Errorf("a refused attach passed on %q", out.String())
 	}
-	if !f.logs.has("a wrong token") {
-		t.Errorf("the refusal is not in the log: %q", f.logs.lines)
+	release.Do(func() { close(held) })
+	if !f.logs.await("a wrong token") {
+		t.Errorf("the refusal is not in the log: %q", f.logs.all())
 	}
 }
 
