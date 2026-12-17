@@ -350,8 +350,14 @@ apart, and install orch on a server.
   `-`, contain whitespace, control characters, or `'"\;$\``, and it comes
   after `--`. The remote command contains no user data: only fixed text and
   the install key (`[A-Za-z0-9._+-]{1,80}`, built by the desktop). ssh runs
-  with `LC_ALL=C` so its messages are classifiable, and with the askpass
-  environment below. `ControlPath` is under the user cache dir, never
+  with no locale variable (`sshx.SSHEnv` drops `LANG`, `LANGUAGE` and every
+  `LC_*`), and with the askpass environment below. Stock configurations
+  forward the locale (macOS `SendEnv LANG LC_*`, Debian `AcceptEnv LANG
+  LC_*`), so a locale set for ssh would reach the daemon and every terminal
+  and agent on the server (#817), and the Mac's own would break NFR-3's
+  "nothing of the Mac". The messages stay classifiable without it: OpenSSH's
+  are fixed English text, it sets only `LC_CTYPE` itself, and a process with
+  no locale variable runs in the C locale. `ControlPath` is under the user cache dir, never
   `~/.ssh` (falls back to `/tmp/orch-<uid>/` when longer than 100 bytes).
 - **Classifier** (FR-6, FR-9): ssh's exit status 255 plus its stderr map to
   `ssh.auth_refused` ("Permission denied"), `ssh.host_key_unknown` ("No … host
@@ -917,7 +923,7 @@ unchanged (C3).
   `Match exec`, partial `ProxyJump`), and our own host-key and prompt UI.
   Its advantages — typed errors, no subprocess, in-process channels — are
   bought back by the classifier and our own multiplexing. Tradeoff: errors
-  are classified from English stderr (`LC_ALL=C`, fixtures per message), and
+  are classified from English stderr (no locale, fixtures per message), and
   an exotic `ssh` on the Mac (a Homebrew build first on `PATH`) is used as
   is; we run `/usr/bin/ssh` unless the person's `PATH` puts another first.
 - **D8 — Login prompts through `SSH_ASKPASS` = the app itself showing an
@@ -1107,6 +1113,12 @@ unchanged (C3).
   `~/.orch/bin/current`. Rejected: writing to `~/.profile` or `~/.bashrc` —
   NFR-12 and FR-43 forbid it. Tradeoff: a login profile that assigns `PATH`
   outright (rather than appending) drops our entry inside terminals (*Risks*).
+  The locale (`LANG`, `LANGUAGE`, `LC_*`) comes from the same probe (#817):
+  the shell runs without the inherited `LC_ALL`, which no system sets for a
+  login, and the terminals get the locale its environment then holds; the
+  rest of the inherited locale reaches it, since PAM's `/etc/default/locale`
+  arrives that way. A probe that fails leaves the inherited locale without
+  `LC_ALL`.
 - **D23 — Offline: views read-only, editor buffers kept and locked.**
   Chosen: while a server is not connected its editor tabs keep their text
   and turn read-only, every action is refused with `remote.offline`, the
@@ -1159,7 +1171,8 @@ unchanged (C3).
   phase; moves are per service, so a regression is bisectable to one
   package.
 - **ssh output differs across OpenSSH versions or locales.** *Mitigation:*
-  `LC_ALL=C`; fixtures from the versions on the Mac matrix; an unclassified
+  ssh runs with no locale variable (C locale, nothing for `SendEnv` to
+  forward); fixtures from the versions on the Mac matrix; an unclassified
   failure shows its stderr (`ssh.failed {detail}`) rather than a wrong reason.
 - **Confinement gaps on the server.** *Mitigation:* NFR-5's raw-RPC suite
   (F6.6) bypasses the desktop entirely, replaying every PRD 001 FR-4 case,

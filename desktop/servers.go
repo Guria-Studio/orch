@@ -1197,10 +1197,7 @@ func (t *sshTransport) Install(ctx context.Context, bin remote.Binary) (remote.I
 	if err != nil {
 		return nil, err
 	}
-	env := append(os.Environ(), "LC_ALL=C") // a later entry wins: ssh's messages are classifiable
-	if t.askpass != "" {
-		env = append(env, sshx.AskpassEnv(t.askpass)...)
-	}
+	env := sshx.SSHEnv(os.Environ(), t.askpass) // no locale: SendEnv would forward it (#817)
 	host := t.target
 	if tg, err := sshx.ParseTarget(t.target); err == nil {
 		host = tg.Destination

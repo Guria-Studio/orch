@@ -95,7 +95,11 @@ func TestSSHDialPassesTheGoldenArgvAndEnvironment(t *testing.T) {
 env > "$FAKE_SSH_OUT/env"
 printf H
 exec cat`)
-			t.Setenv("LC_ALL", "fr_FR.UTF-8")     // overridden for ssh
+			// The Mac's locale: never in ssh's environment, which a stock
+			// SendEnv LANG LC_* would forward to the server (#817).
+			t.Setenv("LC_ALL", "fr_FR.UTF-8")
+			t.Setenv("LANG", "fr_FR.UTF-8")
+			t.Setenv("LC_CTYPE", "UTF-8")
 			t.Setenv("SSH_ASKPASS", "/inherited") // overridden for ssh
 			cache := shortCache(t)
 			d := newSSH(t, SSHOptions{CacheDir: cache, Askpass: "/Applications/Orch.app/Contents/MacOS/orch"})
@@ -148,8 +152,12 @@ exec cat`)
 					vars[k] = append(vars[k], v)
 				}
 			}
+			for k := range vars {
+				if isLocaleVar(k) {
+					t.Errorf("ssh's environment carries %s=%q: SendEnv would forward it", k, vars[k])
+				}
+			}
 			for k, v := range map[string]string{
-				"LC_ALL":              "C",
 				"SSH_ASKPASS":         "/Applications/Orch.app/Contents/MacOS/orch",
 				"SSH_ASKPASS_REQUIRE": "force",
 				"ORCH_ASKPASS":        "1",
@@ -182,8 +190,8 @@ func TestSSHDialWithoutAskpassAddsNoAskpassEnvironment(t *testing.T) {
 	if bytes.Contains(env, []byte("ORCH_ASKPASS=1")) || bytes.Contains(env, []byte("SSH_ASKPASS_REQUIRE")) {
 		t.Errorf("askpass variables without Askpass:\n%s", env)
 	}
-	if !bytes.Contains(env, []byte("\nLC_ALL=C\n")) && !bytes.HasPrefix(env, []byte("LC_ALL=C\n")) {
-		t.Errorf("no LC_ALL=C:\n%s", env)
+	if bytes.Contains(env, []byte("LC_ALL=")) {
+		t.Error("LC_ALL in ssh's environment: SendEnv would forward it")
 	}
 }
 
@@ -361,5 +369,18 @@ func TestStderrTailKeepsTheLast64KiB(t *testing.T) {
 	}
 	if len(lines) != 4 || lines[0] != "first" || len(lines[1]) != maxStderrLine || lines[2] != "middle" || lines[3] != "last" {
 		t.Errorf("lines: %d, first %q, want first, a capped line, middle, last", len(lines), lines[0])
+	}
+}
+
+// SSHEnv drops every locale variable, whatever its spelling, keeps the rest
+// and adds the askpass environment last (#817).
+func TestSSHEnvDropsTheLocaleAndAddsAskpass(t *testing.T) {
+	got := SSHEnv([]string{"HOME=/h", "LANG=fr_FR.UTF-8", "LC_ALL=C", "LC_CTYPE=UTF-8", "LC_MESSAGES=de_DE", "LANGUAGE=fr", "LCX=keep", "PATH=/bin"}, "/app/orch")
+	want := append([]string{"HOME=/h", "LCX=keep", "PATH=/bin"}, AskpassEnv("/app/orch")...)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("SSHEnv = %q, want %q", got, want)
+	}
+	if got := SSHEnv([]string{"LANG=C", "HOME=/h"}, ""); len(got) != 1 || got[0] != "HOME=/h" {
+		t.Errorf("SSHEnv without askpass = %q", got)
 	}
 }

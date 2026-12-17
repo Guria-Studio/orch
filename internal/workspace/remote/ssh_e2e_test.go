@@ -124,7 +124,7 @@ func (s *sshTransport) ssh(ctx context.Context, cmd sshx.Command) (*exec.Cmd, er
 		return nil, err
 	}
 	c := exec.CommandContext(ctx, sshx.SSHPath(), args...)
-	c.Env = append(os.Environ(), "LC_ALL=C")
+	c.Env = sshx.SSHEnv(os.Environ(), "") // as the desktop runs it: no locale (#817)
 	c.WaitDelay = 5 * time.Second // a ControlMaster that kept a pipe open
 	return c, nil
 }

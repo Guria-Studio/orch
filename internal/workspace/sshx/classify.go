@@ -20,7 +20,8 @@ const sshFailureStatus = 255
 // never more, and a line that long is not a message anyone reads to the end.
 const detailCap = 300
 
-// A rule maps one of ssh's own messages (run with LC_ALL=C, so in English) to
+// A rule maps one of ssh's own messages (fixed English text; ssh runs with no
+// locale variable, SSHEnv, so the strerror words in them are the C ones) to
 // its code. The patterns are OpenSSH's format strings, anchored on the words
 // ssh writes itself rather than on anything a host or a resolver can put in
 // the line, so a message that merely mentions the words does not match.
@@ -99,7 +100,7 @@ func ApprovalURL(line string) string {
 }
 
 // Classify reads how an ssh to host ended: status is ssh's exit status and
-// stderr what it wrote, run with LC_ALL=C (FR-6, FR-9).
+// stderr what it wrote, run with SSHEnv (FR-6, FR-9).
 //
 // url is the Tailscale check-mode approval URL when stderr carries one,
 // whatever the status. err is nil unless status is 255, ssh's own failure:

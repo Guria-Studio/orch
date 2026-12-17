@@ -18,33 +18,80 @@ const PathMarker = "__ORCH_PATH__"
 // environment stands (FR-43).
 const ProbeTimeout = 5 * time.Second
 
+// EnvMarker follows the PATH a probed login shell prints, and precedes its
+// whole environment (one KEY=VALUE a line), where ProbeEnv takes the locale.
+const EnvMarker = "__ORCH_ENV__"
+
+// probeCommand is what the login shell runs. printenv prints the exported,
+// colon-joined PATH, which fish's own $PATH (a list) is not, and then the
+// whole environment the profile left. The command is a constant: argv, never
+// a string with user data.
+const probeCommand = "printf '" + PathMarker + "'; /usr/bin/printenv PATH; printf '\\n" + EnvMarker + "\\n'; /usr/bin/printenv"
+
 // LoginShellPath asks shell, as a login shell, for its PATH; "" when it
 // fails or does not answer within timeout. Nothing is written to any shell
 // startup file (NFR-12): the shell only reads them.
 func LoginShellPath(shell string, timeout time.Duration) string {
+	out, ok := loginShell(shell, nil, timeout)
+	if !ok {
+		return ""
+	}
+	return ParseShellPath(out)
+}
+
+// loginShell runs probeCommand in shell, as a login shell, with env (nil is
+// os.Environ()); ok is false when it fails or does not answer within
+// timeout.
+func loginShell(shell string, env []string, timeout time.Duration) (out string, ok bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	// -i as well as -l: zsh reads .zshrc only when interactive, and that is
 	// where nvm, pnpm or ~/.local/bin usually join PATH (editors ask the same
-	// way). printenv prints the exported, colon-joined PATH, which fish's own
-	// $PATH (a list) is not. The command is a constant: argv, never a string
-	// with user data.
-	cmd := exec.CommandContext(ctx, shell, "-i", "-l", "-c", "printf '"+PathMarker+"'; /usr/bin/printenv PATH") // #nosec G204 G702 -- $SHELL, the user's own login shell, exec'd without another shell
-	cmd.WaitDelay = time.Second                                                                                  // a child that keeps the pipe open does not outlive the deadline
-	out, err := cmd.Output()
+	// way).
+	cmd := exec.CommandContext(ctx, shell, "-i", "-l", "-c", probeCommand) // #nosec G204 G702 -- $SHELL, the user's own login shell, exec'd without another shell
+	cmd.Env = env
+	cmd.WaitDelay = time.Second // a child that keeps the pipe open does not outlive the deadline
+	b, err := cmd.Output()
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return ParseShellPath(string(out))
+	return string(b), true
 }
 
-// ParseShellPath takes the PATH after the marker.
+// ParseShellPath takes the PATH after the marker (and before EnvMarker).
 func ParseShellPath(out string) string {
 	i := strings.LastIndex(out, PathMarker)
 	if i < 0 {
 		return ""
 	}
-	return strings.TrimSpace(out[i+len(PathMarker):])
+	path, _, _ := strings.Cut(out[i+len(PathMarker):], EnvMarker)
+	return strings.TrimSpace(path)
+}
+
+// parseShellLocale is the locale variables (isLocaleVar) of the environment
+// after the markers; ok is false when out has none (a profile that exits
+// early, a shell that printed only its PATH).
+func parseShellLocale(out string) (locale []string, ok bool) {
+	i := strings.LastIndex(out, PathMarker)
+	if i < 0 {
+		return nil, false
+	}
+	_, dump, ok := strings.Cut(out[i:], EnvMarker+"\n")
+	if !ok {
+		return nil, false
+	}
+	for _, line := range strings.Split(dump, "\n") {
+		if k, _, found := strings.Cut(line, "="); found && isLocaleVar(k) {
+			locale = append(locale, line)
+		}
+	}
+	return locale, true
+}
+
+// isLocaleVar reports whether key is a locale variable: LANG, LANGUAGE or
+// any LC_*.
+func isLocaleVar(key string) bool {
+	return key == "LANG" || key == "LANGUAGE" || strings.HasPrefix(key, "LC_")
 }
 
 // MergePath is first's entries, then second's that first lacks.
@@ -78,6 +125,17 @@ func CurrentDir(home string) string { return filepath.Join(home, ".orch", "bin",
 // take the binary away from a command that asks for $ORCH_BIN). When the
 // shell fails or times out, PATH is the inherited one, still with current
 // first.
+//
+// The locale (LANG, LANGUAGE, LC_*) is the login shell's, not the inherited
+// one (#817): the daemon inherits the environment of the ssh session that
+// started it, and stock configurations forward the client's locale there
+// (SendEnv/AcceptEnv LANG LC_*), an LC_ALL=C included. The shell is probed
+// without the inherited LC_ALL, which no system sets for a login and which
+// would hide whatever its profile chooses; the rest of the inherited locale
+// reaches it, since that is where PAM puts the system's LANG
+// (/etc/default/locale), and comes back unless the profile changes it. A
+// shell that fails or prints no environment leaves the inherited locale
+// without LC_ALL.
 func ProbeEnv(o ProbeOptions) []string {
 	env := o.Environ
 	if env == nil {
@@ -94,19 +152,32 @@ func ProbeEnv(o ProbeOptions) []string {
 	if shell == "" {
 		shell = "/bin/zsh"
 	}
+	probeEnv := make([]string, 0, len(env))
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "LC_ALL=") {
+			probeEnv = append(probeEnv, kv)
+		}
+	}
 	path := envValue(env, "PATH")
-	if p := LoginShellPath(shell, timeout); p != "" {
-		path = MergePath(p, path)
+	var locale []string
+	out, ok := loginShell(shell, probeEnv, timeout)
+	if ok {
+		if p := ParseShellPath(out); p != "" {
+			path = MergePath(p, path)
+		}
+		locale, ok = parseShellLocale(out)
 	}
 	cur := CurrentDir(o.Home)
-	out := make([]string, 0, len(env)+2)
-	for _, kv := range env {
-		if strings.HasPrefix(kv, "PATH=") || strings.HasPrefix(kv, "ORCH_BIN=") {
+	res := make([]string, 0, len(env)+len(locale)+2)
+	for _, kv := range probeEnv {
+		k, _, _ := strings.Cut(kv, "=")
+		if k == "PATH" || k == "ORCH_BIN" || (ok && isLocaleVar(k)) {
 			continue
 		}
-		out = append(out, kv)
+		res = append(res, kv)
 	}
-	return append(out, "PATH="+MergePath(cur, path), "ORCH_BIN="+filepath.Join(cur, "orch"))
+	res = append(res, locale...)
+	return append(res, "PATH="+MergePath(cur, path), "ORCH_BIN="+filepath.Join(cur, "orch"))
 }
 
 func envValue(env []string, key string) string {
