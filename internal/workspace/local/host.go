@@ -54,7 +54,7 @@ func New(opts Options) workspace.Host { return NewWithStart(opts, pty.StartWithS
 // NewWithStart is New with the function that starts a terminal's command.
 func NewWithStart(opts Options, start StartFunc) workspace.Host {
 	h := &host{opts: opts, terms: newTerminals(opts, start), orch: NewOrch(opts.Portfolio)}
-	if opts.OrchBin != "" { // the daemon's: the Mac starts its runs itself
+	if opts.OrchBin != "" { // the daemon's own binary, or the Mac's orch for a local run panel
 		h.orch.runs = NewRuns(opts)
 	}
 	h.orch.init = initAdmit{admit: h.Admit}

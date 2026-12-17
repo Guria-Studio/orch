@@ -624,6 +624,10 @@ export default function App() {
         selected=""
         onSelect={(id) => w?.project && open({ kind: "task", project: projectBase(w.project), task: id })}
         onInit={setInitRoot}
+        // Plan: a new conversation in the folder whose first message primes
+        // the agent for orch's planning pipeline; it starts as any other
+        // (start → withAgentTrust: a folder's own agent command asks first).
+        onPlan={(root) => newConversation(root, undefined, undefined, t("tasks.plan.prompt"))}
       />
     );
   } else {

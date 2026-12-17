@@ -1,20 +1,32 @@
 import { useEffect, useReducer } from "react";
 import { Events } from "@wailsio/runtime";
 import { Projects, Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { codedToast, toastError, toasts } from "../toasts";
+import { causeOf, type CodeParams } from "../coded";
+import { parseRoot } from "../hosts";
+import { codedToast, toasts } from "../toasts";
 import { useT } from "../i18n";
-import { buttons, guardRun, initRunPanel, runReducer, viewText, type RunOutputEvent } from "../runs";
+import { buttons, guardRun, initRunPanel, noRunYet, runCode, runReducer, viewText, type RunOutputEvent } from "../runs";
 import { initialServers, serversReducer, type ServerInfo } from "../servers";
 
-// C12's run panel (FR-36..FR-38): start, stop and follow `orch run` of a remote
-// project. The state and the output rules live in runs.ts; this only wires the
-// bound calls and the "run-output" events to it. A refusal or a failure of
-// start and stop is a toast.
+// C12's run panel (FR-36..FR-38): start, stop and follow `orch run` of a
+// project, on its server or on this Mac. The state and the output rules live
+// in runs.ts; this only wires the bound calls and the "run-output" events to
+// it. A refusal or a failure of start and stop is a toast, worded for where
+// the run is (runCode); a project no run has written a log for yet just shows
+// no output.
 
 export function RunPanel({ root, server, running }: { root: string; server: string; running: boolean }) {
   const t = useT();
   const [panel, dispatch] = useReducer(runReducer, undefined, () => initRunPanel(root, running));
   const [servers, onServer] = useReducer(serversReducer, initialServers);
+  const local = parseRoot(root).host === "local";
+  // The toast's code stays the Go side's, for Details; only its wording changes.
+  const fail = (code: string | null | undefined, params: CodeParams, fallback: string) =>
+    toasts.push({ ...codedToast("error", runCode(code, root), params, fallback), code: code || undefined });
+  const failed = (e: unknown) => {
+    const c = causeOf(e);
+    fail(c?.code, c?.params ?? null, String((e as Error | null)?.message ?? e));
+  };
 
   useEffect(() => {
     const off = Events.On("server", (ev: { data: ServerInfo }) => onServer(ev.data));
@@ -27,7 +39,7 @@ export function RunPanel({ root, server, running }: { root: string; server: stri
 
   useEffect(() => {
     const off = Events.On("run-output", (ev: { data: RunOutputEvent }) => dispatch({ type: "output", event: ev.data }));
-    Projects.AttachRunOutput(root, 0).catch((e) => toastError(e));
+    Projects.AttachRunOutput(root, 0).catch((e) => noRunYet(e) || failed(e));
     return off;
   }, [root]);
 
@@ -36,10 +48,10 @@ export function RunPanel({ root, server, running }: { root: string; server: stri
     if (!gate.ok) return void toasts.push(codedToast("warning", gate.code, gate.params, ""));
     try {
       const st = await call();
-      if (st.errorCode || st.error) toasts.push(codedToast("error", st.errorCode, st.params, st.error ?? ""));
+      if (st.errorCode || st.error) fail(st.errorCode, st.params, st.error ?? "");
       dispatch({ type: "dashboard", running: st.running });
     } catch (e) {
-      toastError(e);
+      failed(e);
     }
   };
 
@@ -57,7 +69,7 @@ export function RunPanel({ root, server, running }: { root: string; server: stri
   return (
     <section aria-label={t("remote.run.title")} className="shrink-0 border-b border-line px-5 py-2 text-xs">
       <div className="flex items-center gap-2">
-        <h3 className="font-medium">{t("remote.run.scope", { server })}</h3>
+        <h3 className="font-medium">{local ? t("remote.run.scope_local") : t("remote.run.scope", { server })}</h3>
         <span className="text-muted-fg">{t(panel.stopping ? "remote.run.stopping" : panel.running ? "remote.run.state.running" : "remote.run.state.stopped")}</span>
         <span className="ml-auto flex gap-1">
           {buttons(panel).map((b) => (

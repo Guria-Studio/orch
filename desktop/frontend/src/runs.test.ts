@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buttons, guardRun, initRunPanel, maxViewBytes, runReducer, viewText, type RunOutputEvent } from "./runs";
+import { buttons, guardRun, initRunPanel, maxViewBytes, noRunYet, runCode, runReducer, viewText, type RunOutputEvent } from "./runs";
 import { initialServers, serversReducer, type ServerInfo } from "./servers";
 
 const b64 = (s: string) => btoa(s);
@@ -91,5 +91,30 @@ describe("guardRun", () => {
     const s = serversReducer(initialServers, info({}));
     expect(guardRun("remote://ab12cd34/srv/app", s)).toEqual({ ok: true });
     expect(guardRun("/Users/me/app", s)).toEqual({ ok: true });
+  });
+});
+
+describe("runCode", () => {
+  it("keeps a server run's codes as they are", () => {
+    for (const code of ["run.already_running", "run.not_running", "remote.protocol", "remote.offline"]) expect(runCode(code, "remote://ab12cd34/srv/app")).toBe(code);
+  });
+  it("words a run on this Mac's refusals for this Mac, and lets remote.protocol show the Go side's own text", () => {
+    expect(runCode("run.already_running", "/Users/me/app")).toBe("run.already_running_local");
+    expect(runCode("run.not_running", "/Users/me/app")).toBe("run.not_running_local");
+    expect(runCode("remote.protocol", "/Users/me/app")).toBeUndefined();
+    expect(runCode("files.not_added", "/Users/me/app")).toBe("files.not_added");
+    expect(runCode(undefined, "/Users/me/app")).toBeUndefined();
+  });
+});
+
+describe("noRunYet", () => {
+  const coded = (code: string, params: Record<string, string>) => Object.assign(new Error("run.attach: no run has output here yet"), { cause: { code, params } });
+  it("is an attach to a project no run has written a log for", () => {
+    expect(noRunYet(coded("remote.protocol", { detail: "no run log" }))).toBe(true);
+  });
+  it("is nothing else", () => {
+    expect(noRunYet(coded("remote.protocol", { detail: "not an orch project" }))).toBe(false);
+    expect(noRunYet(coded("remote.offline", {}))).toBe(false);
+    expect(noRunYet(new Error("boom"))).toBe(false);
   });
 });

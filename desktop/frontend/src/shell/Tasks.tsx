@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Columns3, FlaskConical, GitFork, GitPullRequest, Layers, List, ListTodo, Search, ShieldCheck, Sparkles } from "lucide-react";
+import { Columns3, FlaskConical, GitFork, GitPullRequest, Layers, List, ListTodo, Map as PlanIcon, Search, ShieldCheck, Sparkles } from "lucide-react";
 import { ago, canInitOrch, type Task, type Workspace } from "../api";
 import { CARD_H, CARD_W, COLUMNS, drawing, filterTasks, kanban, phases, statusLabel } from "../board";
 import { hostLabel, parseRoot } from "../hosts";
@@ -31,9 +31,26 @@ const statusBorder: Record<string, string> = {
 };
 
 // One folder's tasks, as the dashboard shows them: a kanban, the phases, the
-// graph. A folder that is not an orch project offers to set orch up; one on a
-// server its portfolio has not described yet says where its tasks come from.
-export function Tasks({ workspace, servers = [], selected, onSelect, onInit }: { workspace: Workspace | null; servers?: readonly ServerInfo[]; selected: string; onSelect: (taskId: string) => void; onInit: (root: string) => void }) {
+// graph, with the run panel above (`orch run` of the project, on this Mac or
+// on its server) and Plan (onPlan: a chat with an agent primed for orch's
+// planning pipeline) in the header and in the empty state. A folder that is
+// not an orch project offers to set orch up; one on a server its portfolio
+// has not described yet says where its tasks come from.
+export function Tasks({
+  workspace,
+  servers = [],
+  selected,
+  onSelect,
+  onInit,
+  onPlan,
+}: {
+  workspace: Workspace | null;
+  servers?: readonly ServerInfo[];
+  selected: string;
+  onSelect: (taskId: string) => void;
+  onInit: (root: string) => void;
+  onPlan?: (root: string) => void;
+}) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("list");
   if (!workspace) return <Empty title={t("tasks.no_folder.title")}>{t("tasks.no_folder.body")}</Empty>;
@@ -63,6 +80,7 @@ export function Tasks({ workspace, servers = [], selected, onSelect, onInit }: {
 
   const done = p.tasks.filter((x) => x.status === "done").length;
   const host = parseRoot(workspace.root).host;
+  const root = workspace.root;
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-2.5">
@@ -72,6 +90,16 @@ export function Tasks({ workspace, servers = [], selected, onSelect, onInit }: {
           {p.in_progress ? ` · ${t("tasks.summary.running", { count: p.in_progress })}` : ""}
           {p.blocked ? ` · ${t("tasks.summary.blocked", { count: p.blocked })}` : ""}
         </span>
+        {onPlan && (
+          <button
+            type="button"
+            onClick={() => onPlan(root)}
+            title={t("tasks.plan.hint")}
+            className="flex items-center gap-1.5 rounded-md border border-line-strong px-2.5 py-1 text-xs text-muted-fg hover:bg-white/5 hover:text-fg"
+          >
+            <PlanIcon className="size-3.5" strokeWidth={1.75} /> {t("tasks.plan")}
+          </button>
+        )}
         <div className="ml-auto flex rounded-md border border-line-strong bg-card p-0.5 text-xs">
           {tabs.map(({ id, label, icon: Icon }) => (
             <button
@@ -85,7 +113,7 @@ export function Tasks({ workspace, servers = [], selected, onSelect, onInit }: {
           ))}
         </div>
       </div>
-      {host !== "local" && <RunPanel root={workspace.root} server={p.server ?? host} running={p.in_progress > 0} />}
+      <RunPanel root={root} server={p.server ?? host} running={p.in_progress > 0} />
       <div className="min-h-0 flex-1">
         {tab === "ci" ? (
           // The pipeline is the project's, with or without tasks.
@@ -95,7 +123,19 @@ export function Tasks({ workspace, servers = [], selected, onSelect, onInit }: {
         ) : tab === "tests" ? (
           <TestsView project={p} onSelect={onSelect} />
         ) : p.tasks.length === 0 ? (
-          <Empty title={t("tasks.empty.title")}>{t("tasks.empty.body")}</Empty>
+          <Empty title={t("tasks.empty.title")}>
+            <p>{t("tasks.empty.body")}</p>
+            {onPlan && (
+              <button
+                type="button"
+                onClick={() => onPlan(root)}
+                className="mt-4 inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90"
+              >
+                <PlanIcon className="size-3.5" /> {t("tasks.plan")}
+              </button>
+            )}
+            <p className="mt-4 text-2xs text-muted-fg/80">{t("tasks.empty.cli")}</p>
+          </Empty>
         ) : tab === "list" ? (
           <TaskTable tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : tab === "kanban" ? (
