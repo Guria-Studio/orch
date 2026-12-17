@@ -100,7 +100,7 @@ export default function App() {
   const [addRequest, setAddRequest] = useState(0); // > 0: ⌘O asked the sidebar's menu to open
   const [addedCount, setAddedCount] = useState(0); // bumped per project added, for Settings > Folders
   const [treeVersion, setTreeVersion] = useState(0); // bumped to re-read the file tree
-  const [section, setSection] = useState<Section>("folders");
+  const [section, setSection] = useState<Section>("general");
   const { prefs, reload: reloadPrefs } = usePrefs();
   const left = useResize("orch.sidebar", "left");
   const right = useResize("orch.panel", "right");

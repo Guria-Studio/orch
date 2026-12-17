@@ -1,0 +1,109 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  about: vi.fn(),
+  setPrefs: vi.fn(),
+  checkNow: vi.fn(),
+  installed: vi.fn(),
+  orchSkills: vi.fn(),
+  installSkills: vi.fn(),
+}));
+vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} }, Browser: { OpenURL: vi.fn() } }));
+vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
+  Projects: { About: h.about, SetPrefs: h.setPrefs, CheckForUpdateNow: h.checkNow },
+  Servers: {},
+  ChatService: { InstalledAgents: h.installed },
+  Skills: { OrchSkills: h.orchSkills, InstallOrchSkills: h.installSkills },
+}));
+vi.mock("../remoteTerminals", () => ({ openHome: vi.fn() }));
+
+import { SettingsPage } from "./Settings";
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+const about = { version: "v0.31.0", orch: "/Users/me/.orch/bin/k/orch", orchSource: "bundled", orchVersion: "orch version v0.31.0", orchMismatch: false, settings: "/x", onPath: "/usr/local/bin/orch", keepAwake: true };
+const agent = (id: string, name: string, cli: string) => ({ id, name, cli, via: "PATH", command: cli, terminal: true, chat: true, chatCommand: "", chatError: "" });
+const skills = (claude: string, codex: string) => [
+  { target: "claude", dir: "/h/.claude/skills", state: claude, current: claude === "installed" ? 9 : 0, different: 0, total: 9 },
+  { target: "codex", dir: "/h/.codex/skills", state: codex, current: codex === "installed" ? 9 : 0, different: 0, total: 9 },
+];
+
+function mount(over: Record<string, unknown> = {}, { a = about, agents = [agent("claude-acp", "Claude", "claude"), agent("codex-acp", "Codex", "codex"), agent("pi-acp", "Pi", "pi")], state = skills("missing", "installed") } = {}) {
+  h.about.mockResolvedValue(a);
+  h.setPrefs.mockResolvedValue(undefined);
+  h.installed.mockResolvedValue(agents);
+  h.orchSkills.mockResolvedValue(state);
+  const prefs = { defaultAgent: "", shell: "", fontSize: 0, notificationsOff: false, usageOff: [], ...over };
+  return render(<SettingsPage section="general" onSection={() => {}} prefs={prefs} onSaved={() => {}} onChanged={() => {}} workspaces={[]} servers={{ servers: [], onServer: () => {}, onTerminal: () => {} }} />);
+}
+
+describe("Settings > General", () => {
+  it("lists General first in the nav", () => {
+    mount();
+    const nav = screen.getByRole("navigation");
+    expect(within(nav).getAllByRole("button")[0].textContent).toContain("General");
+  });
+
+  it("switches the confirmations that exist, asking by default", async () => {
+    mount();
+    const code = screen.getByRole("switch", { name: "Run a chat code block of several lines" });
+    const worktree = screen.getByRole("switch", { name: "First Source Control change in a task's worktree" });
+    expect(code.getAttribute("aria-checked")).toBe("true");
+    expect(worktree.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(code);
+    await vi.waitFor(() => expect(h.setPrefs).toHaveBeenCalledWith(expect.objectContaining({ confirmCodeRunOff: true })));
+    fireEvent.click(worktree);
+    await vi.waitFor(() => expect(h.setPrefs).toHaveBeenCalledWith(expect.objectContaining({ confirmWorktreeWriteOff: true })));
+  });
+
+  it("says where a terminal finds orch, or that it does not", async () => {
+    mount();
+    expect(await screen.findByText("/usr/local/bin/orch")).toBeTruthy();
+    expect(screen.getByText("On PATH")).toBeTruthy();
+    cleanup();
+    mount({}, { a: { ...about, onPath: "" } });
+    expect(await screen.findByText("Not on PATH")).toBeTruthy();
+  });
+
+  it("shows the skills per detected agent and installs them only on a click", async () => {
+    h.installSkills.mockResolvedValue(skills("installed", "installed"));
+    mount();
+    expect(await screen.findByText("Claude: not installed")).toBeTruthy();
+    expect(screen.getByText("Codex: installed")).toBeTruthy();
+    expect(screen.queryByText(/^Pi:/)).toBeNull();
+    expect(h.installSkills).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Install for 1 more agent" }));
+    await vi.waitFor(() => expect(h.installSkills).toHaveBeenCalledWith(["claude"]));
+    expect(await screen.findByText("Claude: installed")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Install for/ })).toBeNull();
+  });
+
+  it("checks for updates on demand and sets the daily check Off or Check", async () => {
+    h.checkNow.mockResolvedValue({ current: "v0.31.0", latest: "v0.32.0", url: "https://example.invalid/v0.32.0" });
+    mount();
+    expect(await screen.findByText("orch desktop v0.31.0")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(await screen.findByRole("button", { name: "v0.32.0 is out" })).toBeTruthy();
+    const group = screen.getByRole("radiogroup", { name: "Update check" });
+    expect(within(group).getByRole("radio", { name: "Check" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(group).getByRole("radio", { name: "Off" }));
+    await vi.waitFor(() => expect(h.setPrefs).toHaveBeenCalledWith(expect.objectContaining({ updateCheckOff: true })));
+  });
+
+  it("keeps the computer awake during a run, on macOS only", async () => {
+    mount();
+    const group = await screen.findByRole("radiogroup", { name: "Keep the computer awake" });
+    expect(within(group).getByRole("radio", { name: "Off" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(group).getByRole("radio", { name: "While a run is going" }));
+    await vi.waitFor(() => expect(h.setPrefs).toHaveBeenCalledWith(expect.objectContaining({ keepAwake: "run" })));
+    cleanup();
+    mount({}, { a: { ...about, keepAwake: false } });
+    await screen.findByText("orch desktop v0.31.0");
+    expect(screen.queryByRole("radiogroup", { name: "Keep the computer awake" })).toBeNull();
+  });
+});
