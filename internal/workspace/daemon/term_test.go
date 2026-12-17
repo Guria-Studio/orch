@@ -212,6 +212,46 @@ func TestDetachedMidwayAndReattachedFromTheLastOffsetShowsEachNumberOnce(t *test
 	}
 }
 
+// Offset already covers a chunk while the sink is handed it, so whoever saw
+// the bytes in the sink finds the offset past them (#851: a test that saw
+// pwd in its sink asked Offset before the client had recorded the chunk,
+// and found none).
+func TestOffsetCoversTheChunkTheSinkIsHanded(t *testing.T) {
+	f := startDaemon(t)
+	_, terms := client(t, f)
+	ctx := ctxT(t)
+	hold := fifo(t, "hold")
+	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", `echo hi; read l < "$1"; echo bye`, "sh", hold}, workspace.Size{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := newSinkRec()
+	var mu sync.Mutex
+	var behind []string
+	sink := func(c workspace.TermChunk) {
+		if c.Exit == nil {
+			off, ok := terms.(offsets).Offset(id)
+			if want := c.Offset + int64(len(c.Data)); !ok || off < want {
+				mu.Lock()
+				behind = append(behind, "chunk ending at "+strconv.FormatInt(want, 10)+": Offset = "+strconv.FormatInt(off, 10)+", "+strconv.FormatBool(ok))
+				mu.Unlock()
+			}
+		}
+		rec.sink(c)
+	}
+	if _, err := terms.Attach(ctx, id, 0, sink); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitFor(t, regexp.MustCompile(`(?m)^hi\r?$`))
+	release(t, openFIFO(t, hold))
+	wait(t, rec.exit, "the exit")
+	mu.Lock()
+	defer mu.Unlock()
+	if len(behind) > 0 {
+		t.Errorf("Offset behind what the sink was handed: %s", strings.Join(behind, "; "))
+	}
+}
+
 // seq 1 500000 run with nobody attached runs to its end (D14), and an
 // attach from 0 gets a gap chunk first and 500000 as the last line (FR-17).
 //

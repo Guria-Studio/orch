@@ -103,6 +103,10 @@ type Conn struct {
 	gone       map[uint32]bool   // the peer's channels we closed (Stream.Close): late DATA is dropped
 	credits    map[uint32]uint32 // grants owed to the peer, per channel, until controlLoop sends them (credit.go)
 	creditKick chan struct{}     // cap 1: credits has something to send
+
+	// For tests: when set, handOver calls it between queueing an item and
+	// waiting for it, to stand for a sender the scheduler left behind.
+	afterEnqueue atomic.Pointer[func()]
 }
 
 // MaxCallsInFlight bounds calls both ways (arch 002, *Named caps*). A call
@@ -421,11 +425,26 @@ func (c *Conn) handOver(ctx context.Context, p Priority, lane uint64, frames [][
 		return false, err
 	}
 	it := c.w.enqueue(p, lane, frames)
+	if f := c.afterEnqueue.Load(); f != nil {
+		(*f)()
+	}
 	select {
 	case <-it.done:
 		return true, nil
 	case <-c.done:
-		return false, c.Err()
+		// The writer may have taken the item before the connection went (the
+		// peer read it and hung up): taken is handed over, as the select
+		// would have said had it seen it.done first. Both can be ready at
+		// once, and select picks at random.
+		if !c.w.withdraw(p, it) {
+			return false, c.Err()
+		}
+		select {
+		case <-it.done:
+			return true, nil
+		default:
+			return true, c.Err()
+		}
 	case <-ctx.Done():
 		if !c.w.withdraw(p, it) {
 			return false, ctx.Err()
