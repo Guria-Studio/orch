@@ -64,6 +64,7 @@ Baixa o tarball certo para `linux`/`darwin` × `amd64`/`arm64` a partir do
 último GitHub Release, verifica o checksum e instala em
 `~/.local/bin` (use `INSTALL_DIR=...` para mudar). Sem toolchain de Go,
 sem Python, sem dependências para resolver — `orch` é um único binário estático.
+Um download cujo checksum não pode ser conferido, ou não bate, não é instalado.
 
 Ou a partir do código, só a CLI (`go install github.com/Guria-Studio/orch/cmd/orch@latest`, Go ≥ 1.25): compila sem os bundles web, então `orch dashboard` e `orch publish` precisam do script ou de um tarball do release.
 
@@ -71,6 +72,18 @@ Ou baixe um tarball diretamente da
 [página de Releases](https://github.com/Guria-Studio/orch/releases) e
 coloque `orch` no seu `PATH` você mesmo. Veja [`RELEASING.md`](RELEASING.md)
 para o esquema completo de tags e como os releases são construídos.
+
+Os arquivos de cada release levam uma attestation assinada de build
+provenance: a prova de que o workflow de release deste repositório os
+construiu a partir daquele tag. Com a [CLI do GitHub](https://cli.github.com),
+confira um tarball que você baixou:
+
+```bash
+gh attestation verify orch_vX.Y.Z_linux_amd64.tar.gz --repo Guria-Studio/orch
+```
+
+ou deixe o script conferir:
+`curl -fsSL …/install.sh | ORCH_VERIFY_ATTESTATION=1 sh`.
 
 Verifique:
 
