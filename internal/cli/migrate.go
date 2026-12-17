@@ -28,7 +28,7 @@ import (
 // still has a way in.
 //
 // Deliberately narrower than migrate.py in two ways, both explained in
-// docs/brainstorm/go-migration-notes.md:
+// docs/history/brainstorm/go-migration-notes.md:
 //
 //   - state/run-*.json (runs + in-flight dispatches) is not imported.
 //     Backend has no method shaped for historical run data — StartRun/

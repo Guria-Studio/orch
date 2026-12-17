@@ -1,4 +1,4 @@
-# Proposal: Rupies v2 Task Orchestrator
+# Proposal: my-app v2 Task Orchestrator
 
 Evidence base: `sdd/orchestrator/explore.md` (do not re-derive). This proposal answers the 5 open questions and freezes scope.
 

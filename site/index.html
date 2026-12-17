@@ -42,7 +42,7 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="hero-title">
       <h1 id="hero-title">Run AI agents as a team. Show your client a live page, not a status thread.</h1>
-      <p class="lede">orch is a local orchestrator for freelancers and agencies building with AI. It splits the work into a graph of tasks and runs each one on the coding agent you route it to — Claude Code, Codex, Gemini, OpenCode, Antigravity, Muse or pi — in parallel, each in its own git worktree. It checks every change before it is pushed, pauses a provider when its budget window fills, and keeps a page your client can open to see where the work stands. No client? The same page is your own status board.</p>
+      <p class="lede">orch is a local orchestrator for freelancers and agencies building with AI. It splits the work into a graph of tasks and runs each one on the coding agent you route it to — Claude Code, Codex, Gemini, OpenCode, Antigravity, Muse, pi or any ACP agent — in parallel, each in its own git worktree. It checks every change before it is pushed, pauses a provider when its budget window fills, and keeps a page your client can open to see where the work stands. No client? The same page is your own status board.</p>
       <div class="hero-actions">
         <a class="button" href="#install">Install orch</a>
         <a class="button quiet" href="playground/">Try a spec in your browser</a>
@@ -86,7 +86,7 @@ F3.T1  todo    claude/sonnet  [F0.T1 F2.T1]</code></pre>
         <li class="step">
           <div class="step-text">
             <h3>Route each task to an agent</h3>
-            <p><code>model_router.yaml</code> maps every model name to the CLI that runs it — <code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>opencode</code>, <code>agy</code>, <code>muse</code> or <code>pi</code> — with your own logins and your own keys. <code>orch init</code> asks each installed CLI which models it really has, and when orch cannot tell what they cost, you pick one with <code>--model</code>: it never picks for you. Concurrency caps and a rolling token budget per provider decide how much runs at once; when a provider runs out of quota, its tasks fail over to another. <code>orch estimate</code> says what the next run will cost and take before it starts, and <code>orch router suggest</code> tells you which route has worked for which kind of task.</p>
+            <p><code>model_router.yaml</code> maps every model name to the CLI that runs it — <code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>opencode</code>, <code>agy</code>, <code>muse</code>, <code>pi</code> or <code>acp</code> (any ACP agent) — with your own logins and your own keys. <code>orch init</code> asks each installed CLI which models it really has, and when orch cannot tell what they cost, you pick one with <code>--model</code>: it never picks for you. Concurrency caps and a rolling token budget per provider decide how much runs at once; when a provider runs out of quota, its tasks fail over to another. <code>orch estimate</code> says what the next run will cost and take before it starts, and <code>orch router suggest</code> tells you which route has worked for which kind of task.</p>
           </div>
 <pre class="term" tabindex="0"><code><span class="c">$</span> orch doctor
 Ready to `orch run`.

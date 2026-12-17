@@ -1,6 +1,6 @@
 # Go migration notes — lane sonnet-2
 
-Append-only. One entry per finding, newest last. Format and numbering follow `docs/brainstorm/go-migration-notes.md`; that file is now history and is not edited after 2026-09-12.
+Append-only. One entry per finding, newest last. Format and numbering follow `docs/history/brainstorm/go-migration-notes.md`; that file is now history and is not edited after 2026-09-12.
 
 - **`internal/cli` `migrate` (G4.6) is a narrower port than "port
   migrate.py" suggests, on two axes — both explicit brief asks (reuse

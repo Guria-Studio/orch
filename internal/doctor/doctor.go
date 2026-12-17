@@ -10,7 +10,7 @@
 // installed-skill check, SQLite orphan-row/divergent-DB detection) either
 // already has a Go home (internal/graph's Validate ports
 // validate_schema/validate_dependencies/validate_cycles) or is out of scope
-// for this package; see docs/brainstorm/go-migration-notes.md for the full
+// for this package; see docs/history/brainstorm/go-migration-notes.md for the full
 // accounting.
 package doctor
 

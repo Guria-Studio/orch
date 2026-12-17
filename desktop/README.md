@@ -370,8 +370,13 @@ which also has the dry run.
 
 ## Signing and notarization (CI)
 
-`.github/workflows/desktop.yml` packages `orch.app` on macOS for every PR
-that touches the app and uploads `orch-macos.zip` as the run's artifact. PR
+`.github/workflows/desktop.yml` runs on every PR into `develop` or `main`.
+Its `desktop-test` job (a required check) always reports: a `changes` job
+decides whether anything the app is built from changed, and when nothing did,
+`desktop-test` passes in seconds without testing. When something did, the
+`desktop-macos` job packages `orch.app` on macOS and uploads `orch-macos.zip`
+as the run's artifact, and `release-desktop.yml` dry-runs the DMG (an
+unsigned 3-day artifact, nothing published). PR
 builds are only ad-hoc signed: the secrets never run next to code under
 review. A push to main signs the app with your Developer ID and notarizes it
 (`desktop/scripts/sign-macos.sh`), with these repository secrets visible to

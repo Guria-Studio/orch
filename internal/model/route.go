@@ -15,6 +15,16 @@ const (
 	BackendACP      Backend = "acp"
 )
 
+// Backends is every backend orch has an adapter for (internal/providers.Get),
+// in the order the help text and the manuals list them. ACP is last: it is
+// not one CLI but orch's bridge to any Agent Client Protocol agent. The
+// contract tests in internal/providers and internal/cli hold the adapters,
+// `orch --help` and the manuals to this list.
+var Backends = []Backend{
+	BackendClaude, BackendCodex, BackendOpencode, BackendGemini,
+	BackendAgy, BackendMuse, BackendPi, BackendACP,
+}
+
 // Tier is a route's cost/capability class — drives the semi-auto gate and
 // the budget guardrail's premium-spend accounting.
 type Tier string

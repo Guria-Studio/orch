@@ -387,7 +387,7 @@ export interface GraphResponse {
 // task-status counters) rather than invented ones, agreed with opus-2
 // (G8.5's server half) specifically so a portfolio row can reuse a
 // single-project panel's rendering with no adapter. See
-// docs/brainstorm/go-migration-notes/sonnet-2.md for the coordination note
+// docs/history/brainstorm/go-migration-notes/sonnet-2.md for the coordination note
 // — this file may be ahead of a server that doesn't exist on `main` yet;
 // `portfolio.example.ts` is the fixture this was written and eyeballed
 // against until then.

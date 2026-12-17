@@ -80,7 +80,7 @@ func TestGeminiParseRealSuccess(t *testing.T) {
 // 55 before contacting any model. orch dispatches every task into a fresh git
 // worktree, which is never a trusted directory, so every gemini dispatch ends
 // here — in Python too, since GeminiBackend.build_cmd passes no --skip-trust
-// and sets no GEMINI_CLI_TRUST_WORKSPACE (docs/brainstorm/go-migration-notes/
+// and sets no GEMINI_CLI_TRUST_WORKSPACE (docs/history/brainstorm/go-migration-notes/
 // sonnet-2.md). orch now sets that variable on every gemini dispatch
 // (HeadlessEnv, engine's TestSpawnTrustsTheWorktreeForGemini); this test still
 // pins what the output means when an operator sets it to false.
@@ -125,7 +125,7 @@ func TestGeminiParseRealAuthError(t *testing.T) {
 	// classified as FailureOther and retried like a transient blip. It cannot
 	// succeed on retry. Adding a marker is a behaviour change for every
 	// backend at once, so it is logged in
-	// docs/brainstorm/go-migration-notes/sonnet-2.md rather than slipped in
+	// docs/history/brainstorm/go-migration-notes/sonnet-2.md rather than slipped in
 	// here; if this assertion starts failing, that note is what to update.
 	if got := Classify(res); got != FailureOther {
 		t.Errorf("Classify = %q, want %q — if this now says permission, a "+

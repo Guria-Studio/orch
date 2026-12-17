@@ -199,7 +199,7 @@ class ProjectPaths:
     Fase 2:
         - `explicit_root`: True si el usuario indicó `--project-root` (flag)
           o `ORCH_PROJECT_ROOT` (env). False si el root vino del fallback a
-          `Path.cwd()` (modo rupies clásico).
+          `Path.cwd()` (modo my-app clásico).
         - `state_layout`: "legacy" | "namespaced" — derivado de `explicit_root`.
 
     Sprint F-2:

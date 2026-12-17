@@ -1,4 +1,4 @@
-# Design: Rupies v2 Task Orchestrator
+# Design: my-app v2 Task Orchestrator
 
 Evidence: `orchestrator/proposal.md`, `sdd/orchestrator/explore.md`. Scope: HOW.
 

@@ -1,3 +1,8 @@
+> **Historical, superseded.** This brainstorm weighed monetization and dual
+> licensing. The project decided otherwise: orch stays MIT-licensed with a
+> non-commercial stance — no company and no paid plan. Nothing below describes
+> current plans or behaviour; it is kept as a record of the discussion.
+
 # Brainstorm — orch vision & positioning
 
 **Fecha inicial**: 2026-08-22

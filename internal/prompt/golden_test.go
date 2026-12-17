@@ -217,7 +217,7 @@ func TestRenderMatchesTheGoGoldens(t *testing.T) {
 // Python goldens from a fixture shape that humours the reader again, which is
 // how it survived three passing tests in test_prompt_builder.py. If Python is
 // ever fixed, this test fails and the note in
-// docs/brainstorm/go-migration-notes/opus-2.md comes down with it.
+// docs/history/brainstorm/go-migration-notes/opus-2.md comes down with it.
 func TestPythonRendersEveryDependencyAsNoComment(t *testing.T) {
 	cases := loadCases(t)
 	checked, withNote := 0, 0

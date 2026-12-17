@@ -109,15 +109,12 @@ func loadRouterTolerant(paths config.Paths) router.Router {
 	return rtr
 }
 
-// knownBackends enumerates model.Backend's six values — Backend.SpendSince
+// knownBackends enumerates every model.Backend — Backend.SpendSince
 // takes one backend at a time (it's shaped for the budget gate's rolling
 // window, not a project-wide report), so computing a per-task cost map
 // across every provider means calling it once per known value. There is no
 // bulk "every backend" query to fall back to.
-var knownBackends = []model.Backend{
-	model.BackendClaude, model.BackendCodex, model.BackendOpencode,
-	model.BackendGemini, model.BackendAgy, model.BackendMuse, model.BackendPi, model.BackendACP,
-}
+var knownBackends = model.Backends
 
 // computeCostByTask sums each task's spend across every backend and all of
 // history (since = the zero Time), mirroring Python's

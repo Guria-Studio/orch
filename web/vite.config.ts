@@ -20,7 +20,7 @@ import { dashboardProxy } from './devProxy'
 // `dist/README.md`, one level up, is the file that keeps the parent
 // `internal/dashboard/dist/` non-empty (and go:embed-able) before this
 // has ever run; vite never touches it. See
-// docs/brainstorm/go-migration-notes/sonnet-2.md for the alternative
+// docs/history/brainstorm/go-migration-notes/sonnet-2.md for the alternative
 // (copying web/dist via go:generate) and why this was preferred.
 export default defineConfig(() => ({
   base: '/',

@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-// Rule kinds (docs/design/issue-522-merge-queue.md §3.3).
+// Rule kinds (docs/history/design/issue-522-merge-queue.md §3.3).
 const (
 	// KindSequence reads an identity from the NAME of each file a branch
 	// adds: migration numbers.

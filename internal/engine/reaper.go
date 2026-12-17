@@ -522,7 +522,7 @@ func (s *Scheduler) handleFailure(ctx context.Context, entry *InFlight, out Outc
 	// Python reads tasks.json for this, which no longer works: since v0.11
 	// made SQLite the default, task-finish.sh writes the database and leaves
 	// tasks.json alone. Reading the backend is the port of the intent; see
-	// docs/brainstorm/go-migration-notes.md.
+	// docs/history/brainstorm/go-migration-notes.md.
 	if s.taskStatusIs(ctx, entry.Task.ID, model.StatusDone) {
 		if s.Worktree != nil && s.Opts.WorktreeMode {
 			return s.blockTask(ctx, entry, "the agent reported done, but its work was not verified or published; "+

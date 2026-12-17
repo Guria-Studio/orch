@@ -1,7 +1,7 @@
 > **Historical.** This is the README of the Python implementation (≤ v0.11),
 > kept for the sprint history it records. orch is now a Go binary: install and
-> usage are in the top-level [`README.md`](../README.md) and the manuals, and
-> development is in [`CONTRIBUTING.md`](../CONTRIBUTING.md). The Python code
+> usage are in the top-level [`README.md`](../../README.md) and the manuals, and
+> development is in [`CONTRIBUTING.md`](../../CONTRIBUTING.md). The Python code
 > this page describes lives on the `python-legacy` branch.
 
 # orch
@@ -203,7 +203,7 @@ orch atomize --file specs/f0-foundation.md
 orch atomize --file specs/f0-foundation.md --apply
 ```
 
-Format documented in [`docs/SPEC-FORMAT.md`](docs/SPEC-FORMAT.md).
+Format documented in [`docs/SPEC-FORMAT.md`](../SPEC-FORMAT.md).
 
 **B) Use Spec-Driven Development with Claude Code:**
 
@@ -218,7 +218,7 @@ orch init ~/work/my-app --sdd    # also creates openspec/ layout
 
 ## Delivering to your client — step by step
 
-Full walkthrough: [**docs/DELIVERING-TO-STAKEHOLDERS.md**](docs/DELIVERING-TO-STAKEHOLDERS.md)
+Full walkthrough: [**docs/DELIVERING-TO-STAKEHOLDERS.md**](../DELIVERING-TO-STAKEHOLDERS.md)
 
 Short version:
 
@@ -246,7 +246,7 @@ orch dashboard --profile stakeholder --token "$(openssl rand -hex 32)"
 orch dashboard --profile both        # one process, both views
 ```
 
-Full guide: [docs/DASHBOARD-PROFILES.md](docs/DASHBOARD-PROFILES.md).
+Full guide: [docs/DASHBOARD-PROFILES.md](../DASHBOARD-PROFILES.md).
 
 ---
 
@@ -302,7 +302,7 @@ orch list                 Print this list
 
 ## Development
 
-On `main` this section is obsolete: see [`CONTRIBUTING.md`](../CONTRIBUTING.md)
+On `main` this section is obsolete: see [`CONTRIBUTING.md`](../../CONTRIBUTING.md)
 (`make web`, `make test`, `make lint` — which also runs `pnpm lint`, oxlint over
 `web/`, once `make web` has installed its dependencies). The Python workflow it described
 (`pip install -e '.[dev]'`, `pytest`) only applies to a `python-legacy` checkout.
@@ -330,17 +330,17 @@ To look at it locally: `make site-templates site-wasm`, then
 
 ## Docs
 
-- [Manual (English)](docs/MANUAL.en.md) · [Español](docs/MANUAL.es.md) · [Português](docs/MANUAL.pt.md)
-- [Delivering to stakeholders](docs/DELIVERING-TO-STAKEHOLDERS.md) ← **start here if you have a client**
-- [Dashboard profiles](docs/DASHBOARD-PROFILES.md)
-- [Preflight guide](docs/PREFLIGHT.md)
-- [Spec format](docs/SPEC-FORMAT.md)
-- [SQLite backend](docs/SQLITE-BACKEND.md)
-- [Dogfooding loop](docs/DOGFOODING.md)
-- [Observability](docs/OBSERVABILITY.md)
+- [Manual (English)](../MANUAL.en.md) · [Español](../MANUAL.es.md) · [Português](../MANUAL.pt.md)
+- [Delivering to stakeholders](../DELIVERING-TO-STAKEHOLDERS.md) ← **start here if you have a client**
+- [Dashboard profiles](../DASHBOARD-PROFILES.md)
+- [Preflight guide](../PREFLIGHT.md)
+- [Spec format](../SPEC-FORMAT.md)
+- [SQLite backend](SQLITE-BACKEND.md)
+- [Dogfooding loop](../DOGFOODING.md)
+- [Observability](../OBSERVABILITY.md)
 
 ---
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](../../LICENSE).

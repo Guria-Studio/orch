@@ -1,4 +1,4 @@
-# Spec: Rupies v2 Task Orchestrator
+# Spec: my-app v2 Task Orchestrator
 
 Behavioral requirements. RFC 2119. WHAT, not HOW — mechanism → `design.md`. Refs: `proposal.md §Decisions`; `explore.md §1,4,6,7`.
 

@@ -4,8 +4,8 @@ Draft, not published. The author posts it, on Tuesday 2026-11-03; nothing posts 
 
 **Every number below has a source.** The "Sources" section at the end gives the
 command that produced each one, re-measured on 2026-11-01 against the
-`v0.30.0` release artifacts and `main` at `efff69f` (= the `v0.30.0` tag; `docs/launch/measure.sh`
-reruns all of them; its output is `docs/launch/measurements.txt`). Anything
+`v0.30.0` release artifacts and `main` at `efff69f` (= the `v0.30.0` tag; `docs/history/launch/measure.sh`
+reruns all of them; its output is `docs/history/launch/measurements.txt`). Anything
 nobody has measured is absent rather than estimated: there is no performance
 comparison against the Python version, because nobody has measured one.
 
@@ -19,7 +19,7 @@ open — two of them make the first command in the post fail.
 | # | Item | State on 2026-11-01 | Who |
 |---|---|---|---|
 | 1 | **A Go release exists** | ✅ done — `v0.30.0` is the latest of 19 Go releases (`v0.12.0` onwards) | — |
-| 2 | **Run the install line on a clean machine** and paste what it prints into the first comment | **Linux: ✅** on 2026-11-01 the published one-liner (`Guria-Studio/orch`, `main`) installed `v0.30.0` on a fresh `ubuntu:24.04` (dash as `sh`), checksum OK; the old `hectorcanaimero/orch` URL still answers 200. Transcript: `docs/launch/clean-install-linux.txt` (the 2026-10-29 failure — `set: Illegal option -o pipefail` — was fixed in #502). **macOS: not run** — no Mac on the build host. | the author (macOS) |
+| 2 | **Run the install line on a clean machine** and paste what it prints into the first comment | **Linux: ✅** on 2026-11-01 the published one-liner (`Guria-Studio/orch`, `main`) installed `v0.30.0` on a fresh `ubuntu:24.04` (dash as `sh`), checksum OK; the old `hectorcanaimero/orch` URL still answers 200. Transcript: `docs/history/launch/clean-install-linux.txt` (the 2026-10-29 failure — `set: Illegal option -o pipefail` — was fixed in #502). **macOS: not run** — no Mac on the build host. | the author (macOS) |
 | 3 | **Homebrew tap** | ❌ **dropped for the launch (the author's decision)**. The `brew` lines are gone from the post, README, manuals, site and templates, and `.goreleaser.yaml` has no `brews:` block. Install paths: the script, a release tarball, `go install` (CLI only). | — |
 | 4 | **The GIF** — `docs/media/GIF-SCRIPT.md` with the Go binary (G7.3) | recorded on 2026-10-29 with the released `v0.29.0` binary and one real provider (`claude`) — not re-shot for `v0.30.0`: nothing the GIF shows changed between the two tags (v0.30's UI change is the welcome page `orch dashboard` shows *outside* a project); see `docs/media/GIF-NOTES.md` for what is real, what the script asked for that could not be shot, and why | the author (re-shoot with three CLIs if the 1.0 gate insists) |
 | 5 | **GitHub Pages** live for `site/` and `orch publish --to git` | ✅ done on 2026-10-31: Pages' source is *GitHub Actions* (`.github/workflows/pages.yml` deploys `site/`), custom domain `tryorch.us`, HTTPS enforced; `https://tryorch.us` answers 200 (re-checked 2026-11-01) | — |
@@ -282,8 +282,8 @@ Two caveats that belong next to the table, not in a footnote:
 
 Run on 2026-11-01: release `v0.30.0` (artifacts from GitHub, checksums
 verified) and `main` = `efff69f` (the `v0.30.0` tag) for everything counted in the tree; Go 1.27.1,
-linux/amd64, AMD Ryzen 7 5700G. `sh docs/launch/measure.sh v0.30.0` reruns the
-lot; `docs/launch/measurements.txt` is its output.
+linux/amd64, AMD Ryzen 7 5700G. `sh docs/history/launch/measure.sh v0.30.0` reruns the
+lot; `docs/history/launch/measurements.txt` is its output.
 
 | Number | Command |
 |---|---|
@@ -307,16 +307,16 @@ lot; `docs/launch/measurements.txt` is its output.
 | 30 checklist rules | `rg -c '^[0-9]+\. \*\*' .github/review/CHECKLIST.md` |
 | rules 23–30 and their origins | the rules themselves, in `.github/review/CHECKLIST.md` |
 | 32 numbered bugs | highest number in `rg -o -i 'bug ([0-9]+)' -r '$1' docs internal web/src .github \| sort -n -u` |
-| bug 20 found by a Go test | `docs/brainstorm/go-migration-notes/orch-98.md`: "a testscript hung until its 540 s timeout" |
+| bug 20 found by a Go test | `docs/history/brainstorm/go-migration-notes/orch-98.md`: "a testscript hung until its 540 s timeout" |
 | 6 backends with adapters | `internal/providers/{claude,codex,opencode,gemini,agy,muse}.go`; real captures in `internal/providers/testdata/` |
 | gemini trust fix | `HeadlessEnv` in `internal/providers/gemini.go` (`GEMINI_CLI_TRUST_WORKSPACE=true`) |
-| codex model refusal, 11 of 43 opencode ids | PR #215 and `docs/brainstorm/go-migration-notes/sonnet-2.md` — as of the cut-over, not re-checked |
+| codex model refusal, 11 of 43 opencode ids | PR #215 and `docs/history/brainstorm/go-migration-notes/sonnet-2.md` — as of the cut-over, not re-checked |
 | 307 PRs merged since #91 | `gh pr list -R Guria-Studio/orch --state merged --limit 1000 --json number --jq '[.[] \| select(.number >= 91)] \| length'` |
 | 45 packages under `internal/` | `rg --files -g '*.go' -g '!*_test.go' internal \| xargs -n1 dirname \| sort -u \| wc -l` |
 | 13 MCP tools | `rg -o 'Name:\s*"orch_[a-z_]+"' internal/mcp`, unique; matches `docs/MCP.md` |
 | 19 Go releases, latest `v0.30.0` | `gh release list -R Guria-Studio/orch` (tags ≥ `v0.12.0`) |
 | rivals' stars, licenses, agents | `gh api repos/<owner>/<repo>` (`stargazers_count`, `license`, `pushed_at`) and each README, 2026-10-29 |
-| clean Linux install | `docs/launch/clean-install-linux.txt` (fresh `ubuntu:24.04` container, 2026-11-01, `v0.30.0`) |
+| clean Linux install | `docs/history/launch/clean-install-linux.txt` (fresh `ubuntu:24.04` container, 2026-11-01, `v0.30.0`) |
 
 **Deliberately not in this post**, because nobody has measured them: memory
 use, throughput, and any "N× faster" claim against Python. If someone asks in

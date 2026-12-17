@@ -498,8 +498,8 @@ Two different guardrails:
   `orch status` shows `defer_reason: blocked-by-budget:<provider> until <reset>`);
   when every configured provider is capped the run sleeps until the earliest
   reset (`budget_pause`). A provider the preset does not name is never gated;
-  the packaged presets name all seven backends (gemini and muse since #543, pi
-  after #637), and `orch doctor`'s `budget.coverage` warns about a provider
+  the packaged presets name all eight backends (gemini and muse since #543, pi
+  after #637, acp), and `orch doctor`'s `budget.coverage` warns about a provider
   the project dispatches to that its own `budgets.yaml` leaves out — a project
   keeps the file `orch init` wrote, so a backend added later is missing from
   it until someone adds it. A
@@ -1717,7 +1717,7 @@ caches.
 
 ## Related
 
-- [`SQLITE-BACKEND.md`](SQLITE-BACKEND.md) — the state backend and `orch migrate`
+- [`history/SQLITE-BACKEND.md`](history/SQLITE-BACKEND.md) — historical: the SQLite backend as the Python line introduced it; `orch migrate` is in [`CLI.md`](CLI.md)
 - [`DASHBOARD-PROFILES.md`](DASHBOARD-PROFILES.md) — profiles, tokens, tunnels
 - [`PREFLIGHT.md`](PREFLIGHT.md) — what `orch doctor` checks
 - [`TELEMETRY.md`](TELEMETRY.md) — the exact field list for the opt-in usage ping

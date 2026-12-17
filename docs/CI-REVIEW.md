@@ -209,7 +209,7 @@ check is published. `parse-review.test.sh` fails if this table and that line
 disagree.
 
 Where the list comes from: the measurement of 50 PRs in
-[`analysis/code-review-measurement-2026-11.md`](analysis/code-review-measurement-2026-11.md)
+[`history/analysis/code-review-measurement-2026-11.md`](history/analysis/code-review-measurement-2026-11.md)
 (#521) proposed rules 0, 2–5, 8, 16–19 and 22. Rules 1, 6, 7 and 31 are added
 because they are the same kind of contract or safety rule and produced no
 noise in the sample; rules 5, 6, 19 and 22 were recalibrated in the same
@@ -403,8 +403,9 @@ can genuinely go green. Nothing to special-case.
 into it by pull request, and it reaches `main` by one of its own. The `policy`
 job does not look at the base branch, so an eligible PR into an unprotected
 `develop` would be merged the moment it is opened (`mergeStateStatus` is
-`CLEAN` when nothing is required), before any check ran. It carries the same
-required checks as `main`:
+`CLEAN` when nothing is required), before any check ran. Its required checks
+are `go-test`, `go-lint` and `desktop-test` (`main` requires `go-test`,
+`go-lint` and `gemini-review`):
 
 ```bash
 gh api -X PUT repos/Guria-Studio/orch/branches/develop/protection \
@@ -412,7 +413,7 @@ gh api -X PUT repos/Guria-Studio/orch/branches/develop/protection \
 {
   "required_status_checks": {
     "strict": false,
-    "contexts": ["go-test", "go-lint", "gemini-review"]
+    "contexts": ["go-test", "go-lint", "desktop-test"]
   },
   "enforce_admins": false,
   "required_pull_request_reviews": null,
@@ -421,15 +422,26 @@ gh api -X PUT repos/Guria-Studio/orch/branches/develop/protection \
 JSON
 ```
 
+`gemini-review` still runs and comments on every PR into `develop`; it is just
+not required there, so a red review on a task branch is read, not a wall. It is
+required on the PR from `develop` into `main`.
+
 `strict` is off here: several task branches are open against `develop` at
 once, and requiring each to be up to date would hold an armed PR until someone
 updated it by hand. What that gives up (two PRs green apart and broken
 together) is caught by the PR from `develop` into `main`, where it is on.
 
-The desktop's own jobs (`desktop-test`, `desktop-macos` in
-`.github/workflows/desktop.yml`) are **not** required: that workflow filters on
-`paths`, and a required check that never runs holds the PR forever. They still
-run and show on every PR that touches `desktop/`, `internal/` or `web/`.
+`desktop-test` (`.github/workflows/desktop.yml`) can be required because it
+always reports (#827): the workflow has no `paths:` filter, and a `changes` job
+decides whether anything the app is built from changed. When nothing did,
+`desktop-test` succeeds in seconds without testing; when `changes` itself
+fails, `desktop-test` fails rather than being skipped. `desktop-macos`
+(packaging) is not required: it is skipped whole when nothing relevant
+changed.
+
+`fork-review` (see [Pull requests from forks](#pull-requests-from-forks)) is
+not required on either branch yet. It will be once the gate has been seen
+working on a real PR.
 
 ### 2. Let PRs merge themselves
 
@@ -567,7 +579,8 @@ None of these are applied by the repository; a maintainer runs them once.
 gh label create maintainer-reviewed --repo Guria-Studio/orch \
   --color 0E8A16 --description "A maintainer read this fork PR's latest commit"
 
-# fork-review required on both branches, beside the existing checks.
+# fork-review required on both branches, beside the existing checks
+# (not applied yet: run these once the gate is verified).
 gh api -X POST repos/Guria-Studio/orch/branches/develop/protection/required_status_checks/contexts \
   -f 'contexts[]=fork-review'
 gh api -X POST repos/Guria-Studio/orch/branches/main/protection/required_status_checks/contexts \
@@ -578,8 +591,10 @@ gh api -X PUT repos/Guria-Studio/orch/actions/permissions/fork-pr-contributor-ap
   -f approval_policy=all_external_contributors
 ```
 
-Until `fork-review` is required, the gate is advisory: a red check on the PR
-that says it has not been reviewed.
+`fork-review` is **not required yet**: it will be, on both branches, once the
+gate has been verified on a real PR (the two `required_status_checks/contexts`
+calls above are that step). Until then the gate is advisory: a red check on the
+PR that says it has not been reviewed.
 
 ---
 
@@ -709,4 +724,4 @@ The flags, the provider-to-secret table and the exit codes are in
 
 - [`.github/review/CHECKLIST.md`](../.github/review/CHECKLIST.md) — the rules the reviewer applies
 - [`.github/review/policy.json`](../.github/review/policy.json) — the eligibility rules
-- [`docs/brainstorm/go-migration-notes.md`](brainstorm/go-migration-notes.md) — the rewrite this CI is being built for
+- [`docs/history/brainstorm/go-migration-notes.md`](history/brainstorm/go-migration-notes.md) — the rewrite this CI is being built for

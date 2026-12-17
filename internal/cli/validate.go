@@ -62,7 +62,7 @@ type validatePayload struct {
 // `preflight.validate_files_writable` (the `--files` flag). `--files` is
 // still registered, so passing it is a clear error rather than cobra's
 // opaque "unknown flag" — matching the project's own precedent (`task set
-// --model`). See docs/brainstorm/go-migration-notes.md.
+// --model`). See docs/history/brainstorm/go-migration-notes.md.
 func newValidateCmd(flags *projectFlags) *cobra.Command {
 	var asJSON, checkFiles bool
 	cmd := &cobra.Command{
@@ -72,7 +72,7 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 			if checkFiles {
 				return fmt.Errorf(
 					"--files is not implemented yet — preflight.validate_files_writable " +
-						"has no Go port (see docs/brainstorm/go-migration-notes.md)")
+						"has no Go port (see docs/history/brainstorm/go-migration-notes.md)")
 			}
 
 			paths, err := config.ResolvePaths(flags.root, flags.id, flags.configPath)
