@@ -1,0 +1,46 @@
+/* Spike only. The app ships one (dark) palette in src/index.css's @theme and
+   no light mode, so the light values below are a proposal scoped to this page
+   (:root[data-theme="light"]). Both columns read only these --color-* tokens. */
+@import "../src/index.css";
+
+@source "./";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  /* Series colours: the accent first, then hues that sit with it. */
+  --color-chart-1: #8b5cf6;
+  --color-chart-2: #38bdf8;
+  --color-chart-3: #34d399;
+  --color-chart-4: #fbbf24;
+}
+
+:root[data-theme="light"] {
+  --color-bg: #f7f7f8;
+  --color-fg: #171717;
+  --color-card: #ffffff;
+  --color-muted: #f0f0f1;
+  --color-muted-fg: #636363;
+  --color-hover: #e4e4e7;
+  --color-line: rgb(0 0 0 / 0.07);
+  --color-line-strong: rgb(0 0 0 / 0.14);
+  --color-sidebar: #efeff0;
+  --color-sidebar-accent: #e4e4e7;
+  --color-accent: #7c3aed;
+  --color-accent-soft: #8b5cf6;
+  --color-chart-1: #7c3aed;
+  --color-chart-2: #0284c7;
+  --color-chart-3: #059669;
+  --color-chart-4: #d97706;
+}
+
+body {
+  overflow: auto;
+  user-select: text;
+}
+
+/* @openuidev/react-lang auto-mounts its devtools widget in development, fetched
+   from cdn.jsdelivr.net; hidden here so it does not cover column B. */
+[data-openui-devtools-auto-mount],
+[data-openui-devtools-root] {
+  display: none;
+}
