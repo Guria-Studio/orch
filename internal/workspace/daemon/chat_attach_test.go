@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/chat"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/remote"
@@ -50,6 +51,7 @@ func attachAgent() {
 			"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": text}}}})
 	}
 	const permID = 9000
+	var servers []acp.MCPServer // session/new's, for the show bridge (chat_show_test.go)
 	for in.Scan() {
 		var m struct {
 			ID     *json.RawMessage `json:"id"`
@@ -58,6 +60,7 @@ func attachAgent() {
 				Prompt []struct {
 					Text string `json:"text"`
 				} `json:"prompt"`
+				MCP []acp.MCPServer `json:"mcpServers"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(in.Bytes(), &m) != nil || m.ID == nil {
@@ -68,6 +71,7 @@ func attachAgent() {
 		case "initialize":
 			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}, "agentCapabilities": map[string]any{}})
 		case "session/new":
+			servers = m.Params.MCP
 			reply(map[string]any{"sessionId": "s1"})
 		case "session/prompt":
 			text := ""
@@ -82,6 +86,7 @@ func attachAgent() {
 				for i := range n {
 					say(fmt.Sprintf("msg %d %s", i, pad))
 				}
+			case attachShow(text, servers, say):
 			case text == "perm":
 				send(map[string]any{"id": permID, "method": "session/request_permission", "params": map[string]any{
 					"sessionId": "s1", "toolCall": map[string]string{"toolCallId": "t1", "title": "Edit note.txt"},
@@ -211,7 +216,7 @@ func waitLog(t *testing.T, f fixture, id, what string, cond func(*chatLog) bool)
 }
 
 func pendingOf(cl *chatLog) []chat.Permission {
-	_, p := cl.snapshot()
+	_, p, _ := cl.snapshot()
 	return p
 }
 
