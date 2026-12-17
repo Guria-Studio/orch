@@ -171,8 +171,8 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// orchBin is the orch this Mac's host runs (`orch init`, and whatever else
-// takes local.Options.OrchBin): orchCommand when a test set it, else the
+// orchBin is the orch this Mac's host runs (`orch init`, a local project's
+// `orch run`: local.Options.OrchBinFunc): orchCommand when a test set it, else the
 // resolved orch, else plain "orch" so the error says it is missing (never
 // "", which the workspace's Init reads as "this executable").
 func orchBin() string {

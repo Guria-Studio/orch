@@ -125,7 +125,8 @@ func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, erro
 	if err != nil || !fi.IsDir() {
 		return workspace.RunState{}, errNotAProject(root)
 	}
-	if r.opts.OrchBin == "" || r.opts.Home == "" {
+	bin := r.opts.orchBin()
+	if bin == "" || r.opts.Home == "" {
 		return workspace.RunState{}, workspace.NewCoded("remote.protocol", "run.start: this host has no orch to run", "detail", "no orch binary")
 	}
 	// Where the run will put its state: the same resolution `orch run
@@ -159,7 +160,7 @@ func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, erro
 
 	// Argv, never a shell; no context: cancelling the request must not kill
 	// the run.
-	cmd := exec.Command(r.opts.OrchBin, "run", "--project-root", root) // #nosec G204 -- the host's own orch binary, by argv
+	cmd := exec.Command(bin, "run", "--project-root", root) // #nosec G204 -- the host's own orch binary, by argv
 	cmd.Args[0] = "orch"
 	cmd.Dir = root
 	cmd.Env = r.env()
@@ -170,7 +171,7 @@ func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, erro
 	err = cmd.Start()
 	_ = logf.Close() // the run has its own descriptor now
 	if err != nil {
-		return workspace.RunState{}, fmt.Errorf("run.start: start %s: %w", r.opts.OrchBin, err)
+		return workspace.RunState{}, fmt.Errorf("run.start: start %s: %w", bin, err)
 	}
 	pid := cmd.Process.Pid
 	exited := make(chan struct{})
@@ -182,7 +183,7 @@ func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, erro
 	rec := RunJSON{
 		PID:       pid,
 		ProcStart: project.ProcStart(pid),
-		Key:       installKey(r.opts.Home, r.opts.OrchBin),
+		Key:       installKey(r.opts.Home, bin),
 		Root:      root,
 		Started:   now.Format(time.RFC3339),
 		Log:       logPath,

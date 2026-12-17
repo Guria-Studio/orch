@@ -28,7 +28,12 @@ type Options struct {
 	TrashDir string
 	// OrchBin is the orch a run.start runs (runs.go): on a server the
 	// daemon's own ~/.orch/bin/<key>/orch; "" starts no run.
-	OrchBin        string
+	OrchBin string
+	// OrchBinFunc, when set, names the orch at each use instead (run.start,
+	// Init), OrchBin answering when it returns "": the Mac's orch is
+	// resolved (the bundled build unpacked and checked, else PATH's) when a
+	// run starts, not when the host is built.
+	OrchBinFunc    func() string
 	Hostname       string
 	PerVolumeTrash bool     // daemon only: <volume root>/.orch-trash/<uid> off the home filesystem
 	Env            []string // nil inherits
@@ -54,11 +59,11 @@ func New(opts Options) workspace.Host { return NewWithStart(opts, pty.StartWithS
 // NewWithStart is New with the function that starts a terminal's command.
 func NewWithStart(opts Options, start StartFunc) workspace.Host {
 	h := &host{opts: opts, terms: newTerminals(opts, start), orch: NewOrch(opts.Portfolio)}
-	if opts.OrchBin != "" { // the daemon's own binary, or the Mac's orch for a local run panel
+	if opts.OrchBin != "" || opts.OrchBinFunc != nil { // the daemon's own binary, or the Mac's orch for a local run panel
 		h.orch.runs = NewRuns(opts)
 	}
 	h.orch.init = initAdmit{admit: h.Admit}
-	h.orch.bin, h.orch.env = opts.OrchBin, opts.Env
+	h.orch.bin, h.orch.binFunc, h.orch.env = opts.OrchBin, opts.OrchBinFunc, opts.Env
 	h.git = NewGit(GitOptions{Admit: h.Admit, Roots: opts.Roots, Now: opts.Clock})
 	h.search = NewSearch(SearchOptions{Admit: h.Admit, Git: h.git})
 	// A folder's own agent command runs only as the Mac allowed it (the
@@ -114,4 +119,18 @@ func (Files) Upload(context.Context, string, string, int64) (workspace.Upload, e
 }
 func (Files) Browse(context.Context, string) (workspace.DirList, error) {
 	return workspace.DirList{}, ErrNotImplemented()
+}
+
+// orchBin is the orch a run.start runs: OrchBinFunc's answer when it gives
+// one, else OrchBin.
+func (o Options) orchBin() string { return pickBin(o.OrchBinFunc, o.OrchBin) }
+
+// pickBin is f's answer when f is set and answers, else bin.
+func pickBin(f func() string, bin string) string {
+	if f != nil {
+		if b := f(); b != "" {
+			return b
+		}
+	}
+	return bin
 }
