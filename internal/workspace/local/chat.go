@@ -523,17 +523,16 @@ func (c *Chats) Ack(context.Context, string, int64) error { return ErrNotImpleme
 // lookPath finds name on the PATH of the agents' environment (the login
 // one on a server), not this process's: exec resolves a bare name against
 // its own PATH otherwise.
-func (c *Chats) lookPath(name string) (string, error) {
-	if c.env == nil || strings.Contains(name, "/") {
+func (c *Chats) lookPath(name string) (string, error) { return lookPathIn(c.env, name) }
+
+// lookPathIn finds name on the PATH of env, a host's environment (the probed
+// login one on a server); a nil env is this process's own, and a name with a
+// slash is exec's to resolve. Chats and terminals both start agents with it.
+func lookPathIn(env []string, name string) (string, error) {
+	if env == nil || strings.Contains(name, "/") {
 		return exec.LookPath(name)
 	}
-	path := ""
-	for _, kv := range c.env {
-		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
-			path = v
-		}
-	}
-	for _, d := range filepath.SplitList(path) {
+	for _, d := range filepath.SplitList(envPATH(env)) {
 		if d == "" {
 			continue
 		}
@@ -543,4 +542,19 @@ func (c *Chats) lookPath(name string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s: %w", name, exec.ErrNotFound)
+}
+
+// envPATH is the PATH of env (its last PATH= entry); a nil env is this
+// process's own.
+func envPATH(env []string) string {
+	if env == nil {
+		return os.Getenv("PATH")
+	}
+	path := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = v
+		}
+	}
+	return path
 }

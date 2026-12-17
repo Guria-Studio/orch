@@ -150,7 +150,18 @@ func (t *terminals) Open(ctx context.Context, dir string, argv []string, size wo
 	if len(argv) == 0 {
 		argv = []string{t.loginShell(), "-l"}
 	}
-	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- the person's own shell, or a detected CLI by path
+	// exec.Command looks a bare name up on this process's PATH as it builds
+	// the command, so it is resolved first on the host's (the probed login
+	// PATH on a server, #816) and run by full path.
+	bin, err := lookPathIn(t.opts.Env, argv[0])
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", workspace.NewCoded("agent.not_installed",
+			argv[0]+" is not installed on this machine (searched PATH "+envPATH(t.opts.Env)+")",
+			"agent", argv[0], "path", envPATH(t.opts.Env))
+	} else if err != nil {
+		return "", fmt.Errorf("starting %s: %w", argv[0], err)
+	}
+	cmd := exec.Command(bin, argv[1:]...) // #nosec G204 -- the person's own shell, or a detected CLI by path
 	cmd.Dir = dir
 	env := t.opts.Env
 	if env == nil {
