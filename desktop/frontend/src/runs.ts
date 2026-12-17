@@ -1,3 +1,5 @@
+import { causeOf } from "./coded";
+import { parseRoot } from "./hosts";
 import { canAct, type CanAct, type ServersState } from "./servers";
 
 // The run panel's state (docs/arch/002-remote-workspace.md C12, FR-36..FR-38,
@@ -47,6 +49,26 @@ export function buttons(p: RunPanel): RunButton[] {
 /** Whether a run action may go ahead now: refused with remote.offline while the server is not connected. */
 export function guardRun(root: string, s: ServersState): CanAct {
   return canAct(root, s);
+}
+
+/**
+ * The code a run refusal is worded by. A server's run keeps its own; a run on
+ * this Mac has wordings of its own for the run codes (theirs speak of "the
+ * server") and none for remote.protocol, whose text blames the server: there
+ * the Go side's own sentence says what went wrong.
+ */
+export function runCode(code: string | null | undefined, root: string): string | undefined {
+  if (!code) return undefined;
+  if (parseRoot(root).host !== "local") return code;
+  if (code === "run.already_running" || code === "run.not_running") return `${code}_local`;
+  if (code === "remote.protocol") return undefined;
+  return code;
+}
+
+/** Whether an attach failed only because no run has written a log for the project yet: nothing to show, nothing to report. */
+export function noRunYet(err: unknown): boolean {
+  const c = causeOf(err);
+  return c?.code === "remote.protocol" && c.params?.detail === "no run log";
 }
 
 function decode(b64: string): Uint8Array {

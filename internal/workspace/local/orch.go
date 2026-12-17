@@ -48,9 +48,10 @@ type Orch struct {
 	portfolio func() (http.Handler, error)
 	runs      *Runs // nil: run.start is not implemented here
 	// Init's: the admission, the binary and its environment (init.go).
-	init initAdmit
-	bin  string
-	env  []string
+	init    initAdmit
+	bin     string
+	binFunc func() string // Options.OrchBinFunc
+	env     []string
 }
 
 // NewOrch is the local Orch; portfolio nil serves no project.

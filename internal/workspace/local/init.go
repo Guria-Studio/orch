@@ -28,9 +28,10 @@ type initAdmit struct {
 // Init runs `orch init <root> --project-name <base>` by argv, with root as
 // its working directory, and returns what orch printed. root must be a folder
 // the host admitted (files.not_added otherwise, through Admit) and holds no
-// tasks.json yet. The binary is Options.OrchBin: on the Mac the Mac's orch,
-// in the daemon the daemon's own binary (the running executable when OrchBin is
-// empty). The host's Env, when it has one, is the command's.
+// tasks.json yet. The binary is Options.OrchBin (OrchBinFunc's answer when
+// it has one): on the Mac the Mac's orch, in the daemon the daemon's own
+// binary (the running executable when OrchBin is empty). The host's Env, when
+// it has one, is the command's.
 func (o *Orch) Init(ctx context.Context, root string) (string, error) {
 	if o.init.admit == nil {
 		return "", ErrNotAdded(root)
@@ -45,7 +46,7 @@ func (o *Orch) Init(ctx context.Context, root string) (string, error) {
 		return "", fmt.Errorf("%s is already an orch project", root)
 	}
 
-	bin := o.bin
+	bin := pickBin(o.binFunc, o.bin)
 	switch {
 	case bin == "":
 		if bin, err = os.Executable(); err != nil {

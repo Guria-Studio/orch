@@ -85,3 +85,49 @@ describe("RunPanel", () => {
     expect(h.projects.StopRun).toHaveBeenNthCalledWith(2, root, true);
   });
 });
+
+describe("RunPanel of a project on this Mac", () => {
+  const local = "/Users/me/app";
+  const noLog = () => Object.assign(new Error("run.attach: no run has output here yet"), { cause: { code: "remote.protocol", params: { detail: "no run log" } } });
+
+  it("says it runs on this Mac and starts the run there", async () => {
+    render(<RunPanel root={local} server="local" running={false} />);
+    await act(async () => {});
+    expect(screen.getByRole("heading", { name: "Run on this Mac" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    expect(await screen.findByRole("button", { name: "Stop run" })).toBeTruthy();
+    expect(h.projects.StartRun).toHaveBeenCalledWith(local);
+  });
+
+  it("reports nothing when no run has written a log yet", async () => {
+    h.projects.AttachRunOutput.mockRejectedValue(noLog());
+    render(<RunPanel root={local} server="local" running={false} />);
+    await act(async () => {});
+    expect(h.projects.AttachRunOutput).toHaveBeenCalledWith(local, 0);
+    expect(toasts.snapshot().visible).toEqual([]);
+    expect(screen.getByText("No run output yet.")).toBeTruthy();
+  });
+
+  it("words a refusal for this project, not for a server", async () => {
+    h.projects.StartRun.mockRejectedValue(
+      Object.assign(new Error("an orch run is already running on this project (pid 4242)"), { cause: { code: "run.already_running", params: { pid: "4242", started: "10:00" } } }),
+    );
+    render(<RunPanel root={local} server="local" running={false} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    await vi.waitFor(() => expect(toasts.snapshot().visible.length).toBe(1));
+    expect(toasts.snapshot().visible[0]).toMatchObject({ kind: "error", code: "run.already_running", text: expect.stringContaining("in this project (pid 4242") });
+    expect(toasts.snapshot().visible[0].text).not.toContain("server");
+  });
+
+  it("shows the Go side's own text for a local remote.protocol error", async () => {
+    h.projects.StartRun.mockRejectedValue(
+      Object.assign(new Error("/Users/me/app is not an orch project (no .orchestrator/)"), { cause: { code: "remote.protocol", params: { detail: "not an orch project" } } }),
+    );
+    render(<RunPanel root={local} server="local" running={false} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    await vi.waitFor(() => expect(toasts.snapshot().visible.length).toBe(1));
+    expect(toasts.snapshot().visible[0]).toMatchObject({ code: "remote.protocol", text: "/Users/me/app is not an orch project (no .orchestrator/)" });
+  });
+});

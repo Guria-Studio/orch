@@ -87,10 +87,13 @@ cd desktop/frontend && pnpm typecheck
 12. *Settings > Language* switches the app between English, Español and Português (Brazil) at once, no restart; *System* (the default) follows the Mac's preferred languages (es… → Spanish, pt… → Portuguese, anything else → English). The choice is saved in `desktop.json` (`language`); the messages live in `frontend/src/i18n/` (English is the source, a missing translation fails `tsc`).
 13. Conversations survive a restart: each is a JSON file under `orch/conversations/` beside `desktop.json` (its transcript, title, folder, agent and ACP session id; image data is left out), written when a message is sent and when a turn ends (`chat_store.go`). They show in the sidebar at launch with no agent started; the next message starts the agent again and continues its session with ACP `session/load` when the agent advertises `loadSession`, else (or when the load fails) in a new session, and the thread says the earlier context is gone. The **×** beside the tabs deletes the conversation and its file.
 
+14. A project's *Tasks* view has the run panel on top, for a folder on this Mac as for one on a server: *Start run* runs `orch run --project-root <folder>` detached (on this Mac with the app's own orch, see [Which orch the app runs](#which-orch-the-app-runs); it keeps going if the app quits), its output follows below (logs under `~/.orch/workspace/runs/<project-id>/`), and *Stop run* / *Stop now* stop whichever run holds the project's lock, however it was started. *Plan* (the header, and the empty task list) opens a new conversation whose first message asks the agent to follow orch's planning pipeline, the `orch-plan` skill (PRD → architecture → specs → tasks, stopping for you at each gate; `orch install-skills --all` installs the skills). It starts like any other conversation, so a folder's own agent command is asked about first.
+
 ### Which orch the app runs
 
-`orch init` from the window, the MCP server a conversation gets (`orch mcp`)
-and *Settings > About* use one orch (`localorch.go`):
+`orch init` from the window, a local project's run (`orch run`), the MCP
+server a conversation gets (`orch mcp`) and *Settings > About* use one orch
+(`localorch.go`), looked up each time it is used:
 
 1. **The one bundled with the app.** The app carries an orch build per
    server platform in `Contents/Resources/server` (for installing servers,

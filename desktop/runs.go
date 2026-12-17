@@ -11,10 +11,9 @@ import (
 
 // The run methods of Projects (arch 002, *Bound methods*, C10; FR-36..FR-38):
 // start, stop and follow the `orch run` of a project on whichever host holds
-// it. A remote root goes to its server's Orch, a local root to this Mac's.
-// Both answer remote.protocol until F7.2 (the local and daemon bodies) and F7.3
-// (the wire); the signatures here are final, so only this skeleton task
-// changes them.
+// it. A remote root goes to its server's Orch, a local root to this Mac's
+// (newLocalHost: this Mac's orch, run detached as the daemon runs it), so the
+// run panel is the same for both.
 
 // RunOutputEvent is the "run-output" event of AttachRunOutput: a piece of the
 // run's log for Root, Data base64, starting at Offset in the log. Gap is how

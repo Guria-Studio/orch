@@ -78,6 +78,10 @@ export const en = {
     "A run is already going on the server (pid {pid}, started {started}). Wait for it to finish or stop it first, then start a new one.",
   "code.run.not_running":
     "There is no run in progress on the server, so there is nothing to stop.",
+  "code.run.already_running_local":
+    "A run is already going in this project (pid {pid}, started {started}). Wait for it to finish or stop it first, then start a new one.",
+  "code.run.not_running_local":
+    "There is no run in progress in this project, so there is nothing to stop.",
   "code.agent.not_logged_in":
     "{agent} is installed on the server but is not logged in there. Run {command} in a terminal on that server to log in, then try again.",
   "code.agent.not_installed":
@@ -173,6 +177,7 @@ export const en = {
   "remote.run.output.empty": "No run output yet.",
   "remote.run.output.skipped": "{bytes} bytes of earlier output were skipped",
   "remote.run.scope": "Run on {server}",
+  "remote.run.scope_local": "Run on this Mac",
   "remote.offline.marker": "Last data from {since}",
   "remote.offline.page": "Offline: showing the last data from {server} ({since}). You can read it, but not change anything until it reconnects.",
   "remote.chat.reattaching": "Reattaching to the chat on {server}…",
@@ -253,6 +258,10 @@ export const es = {
     "Ya hay una ejecución en curso en el servidor (pid {pid}, iniciada {started}). Esperá a que termine o detenela antes de empezar otra.",
   "code.run.not_running":
     "No hay ninguna ejecución en curso en el servidor, así que no hay nada que detener.",
+  "code.run.already_running_local":
+    "Ya hay una ejecución en curso en este proyecto (pid {pid}, iniciada {started}). Esperá a que termine o detenela antes de empezar otra.",
+  "code.run.not_running_local":
+    "No hay ninguna ejecución en curso en este proyecto, así que no hay nada que detener.",
   "code.agent.not_logged_in":
     "{agent} está instalado en el servidor pero no tiene la sesión iniciada ahí. Ejecutá {command} en una terminal de ese servidor para iniciarla y probá de nuevo.",
   "code.agent.not_installed":
@@ -348,6 +357,7 @@ export const es = {
   "remote.run.output.empty": "Todavía no hay salida de la ejecución.",
   "remote.run.output.skipped": "Se omitieron {bytes} bytes de salida anterior",
   "remote.run.scope": "Ejecución en {server}",
+  "remote.run.scope_local": "Ejecución en este Mac",
   "remote.offline.marker": "Últimos datos de {since}",
   "remote.offline.page": "Sin conexión: se muestran los últimos datos de {server} ({since}). Podés leerlos, pero no cambiar nada hasta que se reconecte.",
   "remote.chat.reattaching": "Reconectando con el chat en {server}…",
@@ -428,6 +438,10 @@ export const pt = {
     "Já há uma execução em andamento no servidor (pid {pid}, iniciada {started}). Aguarde terminar ou pare-a antes de iniciar outra.",
   "code.run.not_running":
     "Não há nenhuma execução em andamento no servidor, então não há nada para parar.",
+  "code.run.already_running_local":
+    "Já há uma execução em andamento neste projeto (pid {pid}, iniciada {started}). Aguarde terminar ou pare-a antes de iniciar outra.",
+  "code.run.not_running_local":
+    "Não há nenhuma execução em andamento neste projeto, então não há nada para parar.",
   "code.agent.not_logged_in":
     "{agent} está instalado no servidor, mas não está logado lá. Execute {command} num terminal desse servidor para fazer o login e tente de novo.",
   "code.agent.not_installed":
@@ -523,6 +537,7 @@ export const pt = {
   "remote.run.output.empty": "Ainda não há saída da execução.",
   "remote.run.output.skipped": "{bytes} bytes de saída anterior foram omitidos",
   "remote.run.scope": "Execução em {server}",
+  "remote.run.scope_local": "Execução neste Mac",
   "remote.offline.marker": "Últimos dados de {since}",
   "remote.offline.page": "Offline: mostrando os últimos dados de {server} ({since}). Você pode ler, mas não alterar nada até reconectar.",
   "remote.chat.reattaching": "Reconectando ao chat em {server}…",

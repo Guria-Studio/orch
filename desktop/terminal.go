@@ -89,9 +89,15 @@ func init() { application.RegisterEvent[TerminalEvent]("terminal") }
 // start and in which folder.
 var startPTY = pty.StartWithSize
 
-// newLocalHost is this machine's workspace host, for the desktop's terminals:
-// it admits what projects added (Projects.portfolioRoots; nil admits
-// nothing), and every start goes through startPTY.
+// newLocalHost is this machine's workspace host, for the desktop's terminals
+// and a local project's run panel: it admits what projects added
+// (Projects.portfolioRoots; nil admits nothing), every start goes through
+// startPTY, and a run.start runs this Mac's orch (orchBin: the bundled
+// build, else PATH's) as `orch run --project-root <root>`, detached, its log
+// under ~/.orch/workspace/runs (local/runs.go), as a server's daemon does.
+// The orch is resolved at each run.start, as init.go and chat.go do, not
+// here: main builds this host before the window, and the first resolve
+// unpacks the bundled build.
 func newLocalHost(projects *Projects) workspace.Host {
 	home, _ := os.UserHomeDir()
 	name, _ := os.Hostname()
@@ -99,7 +105,7 @@ func newLocalHost(projects *Projects) workspace.Host {
 	if projects != nil {
 		roots = projects.roots
 	}
-	return local.NewWithStart(local.Options{Home: home, Hostname: name, Roots: roots},
+	return local.NewWithStart(local.Options{Home: home, Hostname: name, Roots: roots, OrchBin: orchCommand, OrchBinFunc: orchBin},
 		func(cmd *exec.Cmd, ws *pty.Winsize) (*os.File, error) { return startPTY(cmd, ws) })
 }
 

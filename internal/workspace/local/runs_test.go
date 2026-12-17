@@ -296,6 +296,30 @@ func TestRunStartRecordsTheInstallKey(t *testing.T) {
 	}
 }
 
+// The Mac's host names its orch at each run.start (OrchBinFunc), not when it
+// is built: resolving it may unpack the app's bundled build. A func with no
+// answer falls back to OrchBin.
+func TestRunStartAsksOrchBinFuncWhenTheRunStarts(t *testing.T) {
+	f := newRunsFixture(t)
+	exe := f.opts.OrchBin
+	calls := 0
+	f.opts.OrchBin = ""
+	f.opts.OrchBinFunc = func() string { calls++; return exe }
+	o := NewWithStart(f.opts, nil).Orch()
+	if calls != 0 {
+		t.Fatalf("OrchBinFunc called %d times building the host, want none", calls)
+	}
+	f.start(t, o)
+	if calls != 1 {
+		t.Errorf("OrchBinFunc called %d times by a run.start, want 1", calls)
+	}
+	f.release(t)
+
+	f.opts.OrchBin, f.opts.OrchBinFunc = exe, func() string { return "" }
+	f.start(t, NewWithStart(f.opts, nil).Orch())
+	f.release(t)
+}
+
 func TestRunStartRefusesASecondRunWithTheFirstsPid(t *testing.T) {
 	f := newRunsFixture(t)
 	o := NewWithStart(f.opts, nil).Orch()

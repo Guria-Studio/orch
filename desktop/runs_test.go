@@ -240,3 +240,77 @@ func TestRunMethodsRefuseAnUnknownServer(t *testing.T) {
 		t.Fatalf("a host got %v for a refused root", host.calls)
 	}
 }
+
+// A folder on this Mac runs as a server's does: the window's local host
+// starts `orch run` detached, the attach emits its log as run-output events,
+// and stop ends it. This is what the run panel of a local project calls. The
+// orch is the app's (orchBin: the bundled build, else PATH's), resolved when
+// the run starts, not when main builds the host.
+func TestRunMethodsRunALocalProject(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No bundle; PATH's orch is this test binary, whose runHelper plays
+	// `orch run --project-root <root>`.
+	defer func(f func() *orchResolver, c string) { appOrch, orchCommand = f, c }(appOrch, orchCommand)
+	orchCommand = "orch"
+	resolver := testResolver(t, "", exe)
+	resolves := 0
+	lookPath := resolver.lookPath
+	resolver.lookPath = func(name string) (string, error) { resolves++; return lookPath(name) }
+	appOrch = func() *orchResolver { return resolver }
+
+	root := t.TempDir()
+	copyProject(t, root)
+	p := newProjects(Settings{Projects: []string{root}})
+	t.Cleanup(func() { _ = p.ServiceShutdown() })
+	p.router = newRouter(newLocalHost(p), nil)
+	if resolves != 0 {
+		t.Fatalf("building the local host resolved the orch %d times, want none", resolves)
+	}
+	events := make(chan RunOutputEvent, 64)
+	p.emit = func(name string, data any) {
+		if ev, ok := data.(RunOutputEvent); ok && name == "run-output" {
+			events <- ev
+		}
+	}
+
+	st, err := p.StartRun(root)
+	if err != nil || !st.Running || st.PID <= 0 {
+		t.Fatalf("StartRun = %+v, %v", st, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(st.PID, syscall.SIGKILL) })
+	if resolves == 0 {
+		t.Error("StartRun did not resolve the app's orch")
+	}
+	_, err = p.StartRun(root)
+	wantRunCode(t, err, "run.already_running")
+
+	if err := p.AttachRunOutput(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.attaches.swap(root, func() {}) })
+	var got []byte
+	for !strings.Contains(string(got), runHelperLine) {
+		ev := <-events
+		if ev.Root != root {
+			t.Fatalf("run-output for %q, want %q", ev.Root, root)
+		}
+		data, err := base64.StdEncoding.DecodeString(ev.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, data...)
+	}
+
+	if st, err = p.StopRun(root, false); err != nil || st.PID <= 0 {
+		t.Fatalf("StopRun = %+v, %v", st, err)
+	}
+	lockFree(t, root)
+	_, err = p.StopRun(root, false)
+	wantRunCode(t, err, "run.not_running")
+}
