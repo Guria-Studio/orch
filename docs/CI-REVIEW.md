@@ -440,8 +440,9 @@ fails, `desktop-test` fails rather than being skipped. `desktop-macos`
 changed.
 
 `fork-review` (see [Pull requests from forks](#pull-requests-from-forks)) is
-not required on either branch yet. It will be once the gate has been seen
-working on a real PR.
+not required on either branch yet, and does not run yet: GitHub runs
+`fork-gate.yml` only from `main`, so the check appears once the gate reaches
+`main`. It becomes required after it has been seen working on a real PR.
 
 ### 2. Let PRs merge themselves
 
@@ -527,6 +528,15 @@ its jobs. Two things follow, and the second is the one the gate is for.
 
 ### The gate
 
+> **Not running yet.** Since 2025-12-08 GitHub takes a `pull_request_target`
+> workflow only from the **default branch** (`main`), whatever the PR's base.
+> `fork-gate.yml` is on `develop` only, so no PR gets a `fork-review` check
+> until it reaches `main`, and a later edit to the gate only takes effect once
+> it reaches `main`. Meanwhile fork PRs are covered by the repository setting
+> that makes every external contributor's workflow run wait for approval (on),
+> by the `policy` job never arming auto-merge on a fork, and by a maintainer
+> reading and merging each one by hand.
+
 `.github/workflows/fork-gate.yml` publishes a **`fork-review`** check on every
 PR. Its rules are `.github/review/fork-gate.sh`, tested by
 `fork-gate.test.sh` (in the workflow and in `go-test`):
@@ -552,9 +562,9 @@ access, read from the API for whoever applied the label last.
 The gate has to publish a check on a fork PR, which a `pull_request` run
 cannot do (read-only token), and has to run a copy of its rules the fork
 cannot edit. `pull_request_target` gives both: it runs the workflow as it is on
-the **base branch**, with a token that can write checks. That trigger is
+the **default branch** (`main`), with a token that can write checks. That trigger is
 dangerous when the workflow checks out and runs the PR's code with that token.
-The gate does not: it checks out only its own two files from the base branch,
+The gate does not: it checks out only its own two files from the default branch,
 reads nothing of the PR but metadata through the API (labels, who labelled it,
 the head repository and SHA), and passes no PR text through `${{ }}` into a
 `run:` block.

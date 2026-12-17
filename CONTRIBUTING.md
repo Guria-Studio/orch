@@ -71,11 +71,10 @@ reference. If a test outside that list fails for you, that is worth an issue.
   maintainer, not a merge decision; protected paths always need a human. See
   [`docs/CI-REVIEW.md`](docs/CI-REVIEW.md).
 - **PRs from forks** do not get the Gemini review (GitHub gives fork PRs no
-  secrets). Instead, the `fork-review` check stays red until the maintainer
-  has read the PR and applied the `maintainer-reviewed` label. A new push
-  removes the label, and the maintainer reviews the new commits. Only
-  maintainers can apply labels. Workflows on a first fork PR may also wait
-  for the maintainer's approval before they run. Details in
+  secrets). Their workflows wait for the maintainer's approval before they
+  run, and the maintainer reads the PR and merges it by hand. A `fork-review`
+  check (red until the maintainer applies the `maintainer-reviewed` label) is
+  coming but does not run yet: GitHub runs it only from `main`. Details in
   [`docs/CI-REVIEW.md`](docs/CI-REVIEW.md#pull-requests-from-forks).
 - Fork PRs are never merged automatically.
 
