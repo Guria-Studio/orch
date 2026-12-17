@@ -938,6 +938,13 @@ estado del VCS (repo/remote/auth), si existe `.mcp.json` y la salud de SQLite.
 Misma convención de exit code que `validate`: `0` limpio, `1` solo warnings,
 `2` al menos un error.
 
+El login de cada CLI se comprueba donde la CLI puede decirlo gratis:
+`claude auth status`, `codex login status` y `opencode auth list` leen las
+credenciales locales (sin gastar tokens ni llamar a un modelo), y sin login es
+un error que nombra el comando para entrar. gemini, agy, muse y pi no tienen ese
+comando: su línea `backend.<cli>.auth` es un `skip` que dice que el login no se
+comprobó y cómo comprobarlo a mano — hacelo antes del primer `orch run`.
+
 También es un **informe de preparación**, en cinco secciones — Config (config,
 router, tasks.json, modelos), Backends, Tasks, Permissions, Environment — y
 termina con un veredicto: ``Ready to `orch run`.`` o lo primero que lo impide.

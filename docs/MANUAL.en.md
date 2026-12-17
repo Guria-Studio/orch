@@ -914,6 +914,13 @@ git worktrees, VCS readiness (repo/remote/auth), whether `.mcp.json`
 exists, and SQLite health. Same exit-code convention as `validate`: `0`
 clean, `1` warnings only, `2` at least one error.
 
+Each CLI's login is checked where the CLI can say so for free:
+`claude auth status`, `codex login status` and `opencode auth list` read the
+local credentials (no token spent, no model called), and not logged in is an
+error naming the login command. gemini, agy, muse and pi have no such
+command: their `backend.<cli>.auth` line is a `skip` that says the login was
+not checked and how to check it by hand — run that before the first `orch run`.
+
 It is also a **readiness report**, in five sections — Config (config,
 router, tasks.json, models), Backends, Tasks, Permissions, Environment — and
 it ends on a verdict: ``Ready to `orch run`.`` or the first thing in the way.
