@@ -4,7 +4,7 @@ import { setLanguage, t } from "./i18n";
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} } }));
 vi.mock("../bindings/events", () => ({}));
 
-const { turns, running, clock, splitPath, added, toolCategory, groupRuns, summarizeRun, runSentence, formatDuration, turnStatus, isNearBottom, composerPlaceholder, sendBlockedReason, shouldEscStop } = await import("./chatView");
+const { turns, running, clock, splitPath, added, toolCategory, groupRuns, summarizeRun, runSentence, toolState, runState, toolLabel, formatDuration, turnStatus, isNearBottom, composerPlaceholder, sendBlockedReason, shouldEscStop } = await import("./chatView");
 type Item = Parameters<typeof running>[0][number];
 
 afterEach(() => setLanguage("en"));
@@ -123,6 +123,40 @@ describe("summarizeRun / runSentence", () => {
   it("is stable when items are re-summarised", () => {
     const run = [tool("1", "read"), tool("2", "search")];
     expect(summarizeRun(run)).toEqual(summarizeRun([...run]));
+  });
+});
+
+describe("toolState / runState", () => {
+  it("reads an ACP status as running, completed or failed", () => {
+    expect(["pending", "in_progress", "completed", "failed", "weird"].map(toolState)).toEqual(["running", "running", "completed", "failed", "running"]);
+  });
+  it("is running while a call of a live run is unfinished, then failed if any failed, else completed", () => {
+    expect(runState(summarizeRun([tool("1", "read"), tool("2", "read", "in_progress"), tool("3", "edit", "failed")]), true)).toBe("running");
+    expect(runState(summarizeRun([tool("1", "read"), tool("2", "edit", "failed")]), false)).toBe("failed");
+    expect(runState(summarizeRun([tool("1", "read"), tool("2", "read")]), false)).toBe("completed");
+    // a call left unfinished by a turn that ended does not keep the run running
+    expect(runState(summarizeRun([tool("1", "read"), tool("2", "read", "pending")]), false)).toBe("completed");
+  });
+});
+
+describe("toolLabel", () => {
+  const label = (toolKind: string | undefined, title: string) => toolLabel({ kind: "tool", id: "1", title, status: "completed", body: [], toolKind });
+  it("leads with the kind's verb and shows the title's argument in monospace", () => {
+    expect(label("read", "Read /p/a.go")).toEqual({ verb: "Read", arg: "/p/a.go", mono: true });
+    expect(label("execute", "`ls -la`")).toEqual({ verb: "Run", arg: "ls -la", mono: true });
+    expect(label("execute", "wc -l note.txt")).toEqual({ verb: "Run", arg: "wc -l note.txt", mono: true });
+    expect(label("edit", "Write /p/b.go")).toEqual({ verb: "Edit", arg: "/p/b.go", mono: true });
+    expect(label("search", "grep foo")).toEqual({ verb: "Search", arg: "grep foo", mono: true });
+  });
+  it("shows the title alone, in the text font, for a call with no known kind", () => {
+    expect(label(undefined, "Do a thing")).toEqual({ verb: "", arg: "Do a thing", mono: false });
+    expect(label("think", "Plan next")).toEqual({ verb: "Think", arg: "Plan next", mono: false });
+  });
+  it("translates the verb", () => {
+    setLanguage("es");
+    expect(label("execute", "ls").verb).toBe("Ejecutar");
+    setLanguage("pt");
+    expect(label("read", "a.go").verb).toBe("Ler");
   });
 });
 
