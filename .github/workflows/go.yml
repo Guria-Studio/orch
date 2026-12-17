@@ -43,6 +43,10 @@ jobs:
       # runs them too, but that check is not required; this one is, so a
       # rename that unprotects a zone cannot merge green.
       - run: bash .github/review/policy.test.sh
+      # The fork gate's rules and the triage comment's sanitizer: their own
+      # workflows run them too, but neither of those checks is required.
+      - run: bash .github/review/fork-gate.test.sh
+      - run: bash .github/review/parse-triage.test.sh
 
   go-lint:
     runs-on: ubuntu-latest
