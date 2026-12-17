@@ -38,10 +38,27 @@ export function Install(token: string, src: string, target: string, force: boole
 }
 
 /**
+ * InstallOrchSkills is bound: installs every skill this orch ships into each
+ * target (claude, codex), as `orch install-skills --target <t>` does: a copy
+ * already there and different is kept (no --force). It answers OrchSkills
+ * looked at again. The page calls it only on the person's click.
+ */
+export function InstallOrchSkills(targets: string[] | null): $CancellablePromise<$models.AgentSkills[] | null> {
+    return $Call.ByID(469582297, targets);
+}
+
+/**
  * List is orch's embedded skills (with their install state in claude and
  * codex) followed by what is installed in ~/.claude/skills, ~/.codex/skills
  * and ~/.agents/skills.
  */
 export function List(): $CancellablePromise<$models.SkillList> {
     return $Call.ByID(3239433318);
+}
+
+/**
+ * OrchSkills is bound: AgentSkills for claude and codex. It only looks.
+ */
+export function OrchSkills(): $CancellablePromise<$models.AgentSkills[] | null> {
+    return $Call.ByID(2598443462);
 }

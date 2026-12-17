@@ -412,3 +412,87 @@ func (s *Skills) Install(token, src, target string, force bool) (InstallResult, 
 	}
 	return res, nil
 }
+
+// AgentSkills is whether the skills this orch ships are in one agent's skills
+// folder (Settings > Command line): what `orch install-skills --target
+// <agent>` would find there.
+type AgentSkills struct {
+	Target string `json:"target"` // "claude" | "codex"
+	Dir    string `json:"dir"`    // its skills folder
+	// State: "installed" (every skill as shipped), "missing" (one or more
+	// not there) or "different" (all there, one or more edited or of another
+	// release: install-skills keeps those unless --force).
+	State     string `json:"state"`
+	Current   int    `json:"current"`
+	Different int    `json:"different"`
+	Total     int    `json:"total"`
+}
+
+// skillTargets are the agents whose skills folder is in the home, so one
+// install serves every folder; opencode and cursor install per project.
+var skillTargets = []skills.Target{skills.TargetClaude, skills.TargetCodex}
+
+// OrchSkills is bound: AgentSkills for claude and codex. It only looks.
+func (s *Skills) OrchSkills() []AgentSkills {
+	embedded, _ := skills.List()
+	opts := skills.Options{ClaudeDir: s.claudeDir, CodexDir: s.codexDir}
+	out := make([]AgentSkills, 0, len(skillTargets))
+	for _, target := range skillTargets {
+		a := AgentSkills{Target: string(target), Total: len(embedded)}
+		if target == skills.TargetClaude {
+			a.Dir = s.claudeDir
+		} else {
+			a.Dir = s.codexDir
+		}
+		missing := 0
+		for _, sk := range embedded {
+			st, _, err := skills.StateOf(sk, target, opts)
+			switch {
+			case err != nil, st == skills.StateMissing:
+				missing++
+			case st == skills.StateCurrent:
+				a.Current++
+			default:
+				a.Different++
+			}
+		}
+		switch {
+		case missing > 0 || len(embedded) == 0:
+			a.State = "missing"
+		case a.Different > 0:
+			a.State = "different"
+		default:
+			a.State = "installed"
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// InstallOrchSkills is bound: installs every skill this orch ships into each
+// target (claude, codex), as `orch install-skills --target <t>` does: a copy
+// already there and different is kept (no --force). It answers OrchSkills
+// looked at again. The page calls it only on the person's click.
+func (s *Skills) InstallOrchSkills(targets []string) ([]AgentSkills, error) {
+	var tgs []skills.Target
+	for _, t := range targets {
+		i := slices.IndexFunc(skillTargets, func(st skills.Target) bool { return string(st) == t })
+		if i < 0 {
+			return nil, fmt.Errorf("%q has no skills folder in your home: give claude or codex (orch install-skills --target opencode|cursor installs into a project)", t)
+		}
+		tgs = append(tgs, skillTargets[i])
+	}
+	embedded, err := skills.List()
+	if err != nil {
+		return nil, err
+	}
+	opts := skills.Options{ClaudeDir: s.claudeDir, CodexDir: s.codexDir}
+	for _, target := range tgs {
+		for _, sk := range embedded {
+			if _, err := skills.Install(sk, target, opts); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return s.OrchSkills(), nil
+}

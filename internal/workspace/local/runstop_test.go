@@ -309,3 +309,16 @@ func (f *runsFixture) releaseOutside(t *testing.T) {
 	t.Helper()
 	writeRelease(t, f.root)
 }
+
+// RunLockPID is the pid of the run holding a project's lock (what the desktop
+// keeps the Mac awake for), and 0 when no run holds it.
+func TestRunLockPID(t *testing.T) {
+	f := newRunsFixture(t)
+	if got := RunLockPID(f.stateDir); got != 0 {
+		t.Errorf("no run: RunLockPID = %d, want 0", got)
+	}
+	run := startOutside(t, f, runStopHelperEnv, "locked")
+	if got := RunLockPID(f.stateDir); got != run.cmd.Process.Pid {
+		t.Errorf("RunLockPID = %d, want the run's %d", got, run.cmd.Process.Pid)
+	}
+}

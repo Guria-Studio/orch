@@ -102,3 +102,23 @@ func TestUpdateCheckOffPref(t *testing.T) {
 		t.Errorf("CheckForUpdate = %+v, want off by the setting", got)
 	}
 }
+
+// Settings > Updates' Check now asks even with the daily check off: the
+// person pressed it. ORCH_NO_UPDATE_CHECK and a dev build still ask nothing.
+func TestCheckForUpdateNowIgnoresTheSetting(t *testing.T) {
+	t.Setenv(update.DisableEnv, "")
+	u, hits := updateServer(t, http.StatusOK)
+	defer func(d *updateChecker, v string) { desktopUpdates, version = d, v }(desktopUpdates, version)
+	desktopUpdates, version = u, "v0.30.0"
+	p := &Projects{path: filepath.Join(t.TempDir(), "desktop.json")}
+	if err := p.SetPrefs(Prefs{UpdateCheckOff: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.CheckForUpdateNow(); got.Off != "" || got.Latest != "v0.31.0" || hits.Load() != 1 {
+		t.Errorf("CheckForUpdateNow = %+v (%d asks), want v0.31.0 offered", got, hits.Load())
+	}
+	t.Setenv(update.DisableEnv, "1")
+	if got := p.CheckForUpdateNow(); got.Off != "env" {
+		t.Errorf("with %s: %+v, want off", update.DisableEnv, got)
+	}
+}

@@ -14,7 +14,7 @@ import (
 // conventions (internal/update). Nothing about the person or their projects
 // is sent. A newer release that carries the app's DMG shows a notice with a
 // link to its page: nothing is downloaded or installed. ORCH_NO_UPDATE_CHECK
-// and Settings > About > Check for updates turn it off, and a dev build never
+// and Settings > General > Updates turn it off, and a dev build never
 // asks.
 
 // DesktopUpdate is what the window shows about a newer app.
@@ -70,4 +70,13 @@ func (p *Projects) CheckForUpdate() DesktopUpdate {
 	ctx, cancel := context.WithTimeout(callCtx(), 10*time.Second)
 	defer cancel()
 	return desktopUpdates.check(ctx, version, p.Prefs().UpdateCheckOff)
+}
+
+// CheckForUpdateNow is bound: Settings' Check now, which asks even when the
+// daily check is off (the person pressed it). The answer is cached as the
+// daily one is, so pressing it again within the day asks GitHub nothing.
+func (p *Projects) CheckForUpdateNow() DesktopUpdate {
+	ctx, cancel := context.WithTimeout(callCtx(), 10*time.Second)
+	defer cancel()
+	return desktopUpdates.check(ctx, version, false)
 }

@@ -154,6 +154,14 @@ func main() {
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
 	go watch(projects, bridge, servers.List, ticker.C, notifier, func(label string) { tray.SetLabel(label) }, projects.notificationsOff)
+	// Keep awake: a run started outside the app is held at the next tick.
+	awakeTicker := time.NewTicker(watchInterval)
+	defer awakeTicker.Stop()
+	go func() {
+		for range awakeTicker.C {
+			projects.watchLocalRuns()
+		}
+	}()
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

@@ -60,6 +60,15 @@ export function CheckForUpdate(): $CancellablePromise<$models.DesktopUpdate> {
 }
 
 /**
+ * CheckForUpdateNow is bound: Settings' Check now, which asks even when the
+ * daily check is off (the person pressed it). The answer is cached as the
+ * daily one is, so pressing it again within the day asks GitHub nothing.
+ */
+export function CheckForUpdateNow(): $CancellablePromise<$models.DesktopUpdate> {
+    return $Call.ByID(47523216);
+}
+
+/**
  * ChooseFolder is bound: the system's folder picker, for Add. An empty path
  * is a cancel.
  */
