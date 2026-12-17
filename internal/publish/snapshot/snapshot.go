@@ -63,7 +63,7 @@ type Input struct {
 	// even with the flag off. Closing that gap here, at the point the
 	// document is built, is not a new feature — it is the documented
 	// intent of a flag that already exists — see
-	// docs/brainstorm/go-migration-notes/sonnet.md.
+	// docs/history/brainstorm/go-migration-notes/sonnet.md.
 	ShowSpend bool
 	// Branding is the white-label block, already resolved: the logo is a
 	// data URI by the time it arrives, because reading a file is the

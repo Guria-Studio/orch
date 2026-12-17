@@ -23,7 +23,7 @@ import (
 // default (prints a diff); `--apply` writes.
 //
 // Flags, defaults, and exit codes match Python: `--specs-dir` defaults to
-// `<project-root>/<cfg.spec_root>` (bug 18 — see docs/brainstorm/go-
+// `<project-root>/<cfg.spec_root>` (bug 18 — see docs/history/brainstorm/go-
 // migration-notes/sonnet.md; `spec_root` defaults to "specs", the same
 // config key `prompt_builder` uses to compose a dispatched task's
 // read-first path, not the `docs` this command used to hardcode),
@@ -38,7 +38,7 @@ import (
 // `tasks_definition` table via `state_backend.upsert_task_definition`.
 // `state.Backend` has no method shaped for that write yet — the same gap
 // `task set --model/--backend/--milestone` already documents — so this
-// step is skipped rather than faked. See docs/brainstorm/go-migration-
+// step is skipped rather than faked. See docs/history/brainstorm/go-migration-
 // notes/sonnet.md.
 func newAtomizeCmd(flags *projectFlags) *cobra.Command {
 	var specsDir, file, tasksJSONPath string

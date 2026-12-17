@@ -81,7 +81,7 @@ report_findings:
 # `profile` / `token` gate the middleware (operator|stakeholder|both — see
 # orchestrator/dashboard/dashboard_config.py). A second top-level
 # `dashboard:` key used to follow further down (bug 4, see
-# docs/brainstorm/go-migration-notes.md): PyYAML silently keeps only the
+# docs/history/brainstorm/go-migration-notes.md): PyYAML silently keeps only the
 # LAST block on a duplicate top-level key, so that second definition had
 # been clobbering show_spend_to_stakeholder/summary_language below since
 # H-2 shipped. Never split `dashboard:` across two blocks again.

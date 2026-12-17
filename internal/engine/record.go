@@ -20,7 +20,7 @@ import (
 // `success` and `fail`, NOT `exit_ok`/`exit_err`: those two came from the
 // superseded FR-STATE-7 list in the plan and no version of orch has ever
 // emitted them (#122 aligned the Go set; see bug 9 and bug 11 in
-// docs/brainstorm/go-migration-notes.md).
+// docs/history/brainstorm/go-migration-notes.md).
 const (
 	EventDispatch = "dispatch"
 	EventSuccess  = "success"

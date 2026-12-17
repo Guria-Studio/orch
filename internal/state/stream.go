@@ -10,7 +10,7 @@ import (
 //
 // This is what a live tail polls. It is keyed on the row ID, not on the
 // timestamp, and that is a deliberate divergence from Python — see bug 25 in
-// docs/brainstorm/go-migration-notes/opus.md.
+// docs/history/brainstorm/go-migration-notes/opus.md.
 //
 // # Why not `ts > last_ts`
 //

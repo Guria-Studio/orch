@@ -652,7 +652,7 @@ func LastComment(dep model.Task) string {
 // the block has rendered empty on every dispatch since it was written. There
 // is no Python behaviour to be faithful to here, only a Python bug, which is
 // why this diverges rather than porting it. Recorded as bug 24 in
-// docs/brainstorm/go-migration-notes/opus-2.md.
+// docs/history/brainstorm/go-migration-notes/opus-2.md.
 //
 // # Divergence kept: a non-string body
 //

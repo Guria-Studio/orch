@@ -9,7 +9,7 @@ interface ProtectedRouteProps {
 
 /**
  * Bug 26 (Python line, shared by both dashboards — one compiled `web/`
- * bundle serves them, see docs/brainstorm/go-migration-notes/sonnet-2.md):
+ * bundle serves them, see docs/history/brainstorm/go-migration-notes/sonnet-2.md):
  * this used to gate on `useAuth().isAuthenticated`, which is
  * `Boolean(localStorage.orch_token)` and never asks the server anything.
  * An `operator` dashboard needs no token at all — every request succeeds

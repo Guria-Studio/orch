@@ -236,7 +236,7 @@ orch doctor --json | jq '.checks[] | select(.status=="error")'
 
 ## See also
 
-- Design doc: `docs/design/sprint-d-preflight-and-wizard.md`
-- Sprint A (budget guardrails): `docs/design/sprint-b-sqlite-backend.md` neighbors
-- Sprint B (sqlite backend): `docs/SQLITE-BACKEND.md`
+- Design doc: `docs/history/design/sprint-d-preflight-and-wizard.md`
+- Sprint A (budget guardrails): `docs/history/design/sprint-b-sqlite-backend.md` neighbors
+- Sprint B (sqlite backend): `docs/history/SQLITE-BACKEND.md`
 - Sprint C (observability): `docs/OBSERVABILITY.md`

@@ -99,7 +99,7 @@ func TestOpencodeParseRealUnknownModel(t *testing.T) {
 	// operator is shown the useless one. Preferring a later, more specific
 	// event would be a heuristic nobody asked for and would move what
 	// Classify reads, so the behaviour is ported as-is and the observation
-	// lives in docs/brainstorm/go-migration-notes/sonnet-2.md instead.
+	// lives in docs/history/brainstorm/go-migration-notes/sonnet-2.md instead.
 	if res.ErrorMessage != "Unexpected server error. Check server logs for details." {
 		t.Errorf("ErrorMessage = %q, want the first error event's sentence",
 			res.ErrorMessage)

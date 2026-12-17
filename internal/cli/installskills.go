@@ -19,7 +19,7 @@ import (
 // Code's own skills directory. codex has its own ($CODEX_HOME/skills),
 // opencode reads none — an AGENTS.md section is the closest equivalent it
 // does read — and cursor has no Python-side equivalent at all. See
-// docs/brainstorm/go-migration-notes/sonnet-2.md.
+// docs/history/brainstorm/go-migration-notes/sonnet-2.md.
 //
 // --all installs whatever internal/skills embeds — today orch and the five
 // planning-pipeline skills — so adding one needs no CLI change (see

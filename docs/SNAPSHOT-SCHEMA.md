@@ -205,7 +205,7 @@ flag, so a direct fetch of that endpoint leaks spend even with it off. This
 snapshot closes that gap at the point the document is built: with
 `ShowSpend: false`, `spend_usd` and `spend_by_day` are absent from the
 document entirely, not merely unrendered. See
-`docs/brainstorm/go-migration-notes/sonnet.md` for the full note — this is
+`docs/history/brainstorm/go-migration-notes/sonnet.md` for the full note — this is
 not a new feature, it is the flag's own documented intent, finally enforced
 where it can't be bypassed by reading the JSON directly.
 

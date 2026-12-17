@@ -96,7 +96,7 @@ orch --help
 ### AI CLIs you need
 
 At least **one** of these on your `PATH`, authenticated with a
-subscription or API key. orch dispatches to all six, and one project can
+subscription or API key. orch dispatches to all eight, and one project can
 mix them — each task goes to the CLI its model routes to
 ([§9](#9-the-model-router)):
 
@@ -108,6 +108,12 @@ mix them — each task goes to the CLI its model routes to
 - **`muse`** — Muse Code (Meta). orch runs it with approvals and its sandbox
   off (`--approval-mode never --disable-sandbox`), so the agent can report
   its task done
+- **`pi`** — pi coding agent (any provider it is configured for). It has no
+  permission prompts and no MCP: its agents report through
+  `scripts/task-finish.sh`
+- **`acp`** — any [Agent Client Protocol](https://agentclientprotocol.com)
+  agent, through orch's own bridge (`orch acp run`): the route's `cli_model`
+  names the agent ([§ `acp`](#acp--new))
 
 You only need the CLIs your tasks actually route to.
 
@@ -160,7 +166,7 @@ questions — project id (default: the directory's name), template (default:
 blank) and the confirm gate — so Enter through all of them gives a project
 that runs. It scaffolds into the **current directory**, picks the default
 models from the AI CLIs it finds on `PATH` (claude first, then codex, gemini,
-opencode, agy, muse) and writes your repository's own branch as
+opencode, agy, muse, pi) and writes your repository's own branch as
 `dispatch.base_branch`. `orch init --advanced` also asks the root, state
 backend, budget preset, spec root, tier models and openspec layout.
 

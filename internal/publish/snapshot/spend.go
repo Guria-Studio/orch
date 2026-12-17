@@ -19,7 +19,7 @@ import (
 // opencode-only project would otherwise show as $0 spent, not "unknown").
 // `internal/pricing` (opus, G5.2 b2, PR #175, not yet merged as this was
 // written) will be the shared place to do that estimation once it lands —
-// tracked in docs/brainstorm/go-migration-notes/sonnet.md rather than
+// tracked in docs/history/brainstorm/go-migration-notes/sonnet.md rather than
 // duplicated here ahead of time.
 func totalSpend(spends []state.Spend) float64 {
 	var total float64

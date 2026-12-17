@@ -1,6 +1,6 @@
 # Go migration notes — lane sonnet
 
-Append-only. One entry per finding, newest last. Format and numbering follow `docs/brainstorm/go-migration-notes.md`; that file is now history and is not edited after 2026-09-12.
+Append-only. One entry per finding, newest last. Format and numbering follow `docs/history/brainstorm/go-migration-notes.md`; that file is now history and is not edited after 2026-09-12.
 
 - **`orch router validate`/`orch router add-missing` land in G1.6.**
   `router validate` is new-in-Go: no `_run_router_subcommand` equivalent in
@@ -110,7 +110,7 @@ Append-only. One entry per finding, newest last. Format and numbering follow `do
   resulting tasks.json against Python's byte for byte) surfaced them
   before a single line of harness or CI code was written. These are bugs
   in the Go port itself, not in Python — there is no number for them in
-  the Python bug series `docs/brainstorm/go-migration-notes.md` tracks.
+  the Python bug series `docs/history/brainstorm/go-migration-notes.md` tracks.
 
   1. **`Task`/`Meta`/`Phase.MarshalJSON` alphabetized every key.** Each
      builds its fields in the right order, into a

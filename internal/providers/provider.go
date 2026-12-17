@@ -12,7 +12,7 @@
 //
 // Ported from orchestrator/dispatcher.py. Where this package and that file
 // disagree, the Python is the specification and the divergence is written down
-// both here and in docs/brainstorm/go-migration-notes.md.
+// both here and in docs/history/brainstorm/go-migration-notes.md.
 package providers
 
 import (

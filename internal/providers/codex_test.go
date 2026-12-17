@@ -202,7 +202,7 @@ func TestCodexSyntheticParseRateLimit(t *testing.T) {
 // Not fixed here for the same reason as opencode's twin problem: reporting a
 // different event, or adding a marker, changes retry behaviour for every
 // backend and belongs in its own change with its own argument. See
-// docs/brainstorm/go-migration-notes/sonnet-2.md.
+// docs/history/brainstorm/go-migration-notes/sonnet-2.md.
 func TestCodexParseRealUnknownModel(t *testing.T) {
 	out := readFixture(t, "codex", "0.154.0", "unknown-model.jsonl")
 	res := CodexProvider{}.Parse(1, out)

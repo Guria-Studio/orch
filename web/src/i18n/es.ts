@@ -175,7 +175,7 @@ export const es = {
   "onboarding.open_page": "Abrir la página",
   "onboarding.recheck": "Volver a verificar",
   "onboarding.providers": "Hay una CLI de proveedor instalada",
-  "onboarding.providers.hint": "orch despacha tareas a claude, codex, opencode, gemini, agy o muse.",
+  "onboarding.providers.hint": "orch despacha tareas a claude, codex, opencode, gemini, agy, muse, pi o cualquier agente ACP.",
   "onboarding.claude_permissions": "Los agentes de claude pueden usar las herramientas de orch",
   "onboarding.claude_permissions.hint": "Claude les niega a sus agentes las herramientas MCP y los scripts de orch hasta que .claude/settings.json los permita. El comando muestra las reglas y pregunta antes.",
   "onboarding.budget": "El límite de presupuesto está activo",

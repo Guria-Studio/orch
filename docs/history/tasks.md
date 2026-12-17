@@ -1,4 +1,4 @@
-# Tasks: Rupies v2 Task Orchestrator (Rollout)
+# Tasks: my-app v2 Task Orchestrator (Rollout)
 
 Traceability: task IDs `R-NNN`. Every acceptance line points back to a `FR-*` / `AS-*` / `NFR-*` / `C-*` in `orchestrator/spec.md`, or a design section (`§N`) in `orchestrator/design.md`.
 
@@ -75,7 +75,7 @@ Rollout order enforces the walking-skeleton locked in `proposal.md §Rollout`: *
   - `orchestrator/config.yaml` (concurrency caps, timeouts, `budget.per_dispatch_usd`, `strict_files_phases: [10]`)
 - **Estimate**: 3 h
 - **Acceptance**:
-  - Every unique `model` string in `/Volumes/PortableSSD/rupies/v2/tasks.json` has a `{backend, cli_model, tier}` entry (FR-D-1, FR-D-6).
+  - Every unique `model` string in `/path/to/my-app/v2/tasks.json` has a `{backend, cli_model, tier}` entry (FR-D-1, FR-D-6).
   - `tier` values restricted to `premium|standard|cheap`; opus / gpt-5.6 / gemini-3.0-pro / deepseek-v4-pro marked `premium` (FR-C-1a).
   - `config.yaml` has `concurrency.per_provider.{claude,codex,opencode}` and `concurrency.global_max` (FR-D-5).
 - **Notes**: Do NOT edit `tasks.json` (proposal Q1 decision).
@@ -285,7 +285,7 @@ Rollout order enforces the walking-skeleton locked in `proposal.md §Rollout`: *
 
 - **Depends on**: R-010
 - **Files touched**:
-  - `../dashboard/index.html` (i.e. `/Volumes/PortableSSD/rupies/v2/dashboard/index.html`)
+  - `../dashboard/index.html` (i.e. `/path/to/my-app/v2/dashboard/index.html`)
 - **Estimate**: 3 h
 - **Acceptance**:
   - New `<section id="budget-panel">` with two cards: today-by-provider bars + last-20-dispatches table (`design.md §11`).

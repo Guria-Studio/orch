@@ -3,7 +3,7 @@ import { addTask, apiClient, editTask, getPortfolio, moveTask, noteTask, Portfol
 import type { Portfolio } from "@/lib/types"
 
 // The agreed shape (coordination note in
-// docs/brainstorm/go-migration-notes/sonnet-2.md), covering the three
+// docs/history/brainstorm/go-migration-notes/sonnet-2.md), covering the three
 // cases orch-98 asked this test to exercise: a normal available row, a
 // row whose own spend is hidden (spend.available: false), and the
 // separate unavailable[] list with its reason.

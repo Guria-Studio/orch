@@ -15,7 +15,7 @@
 //     points.
 //
 // DOT has no counterpart: Python emits a self-contained HTML page with inline
-// SVG and no DOT anywhere. Go replaces that (see docs/brainstorm/
+// SVG and no DOT anywhere. Go replaces that (see docs/history/brainstorm/
 // go-migration-notes.md), so its tests are its own.
 package graph
 

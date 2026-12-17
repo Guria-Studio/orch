@@ -15,7 +15,7 @@ import (
 // in the Python tree. The visual DAG lives in the dashboard now
 // (GraphPage + /api/graph), so the CLI's job is the machine-readable form:
 // pipeable into `dot`, greppable, and diffable in review. The change is
-// recorded in docs/brainstorm/go-migration-notes.md as a visible contract
+// recorded in docs/history/brainstorm/go-migration-notes.md as a visible contract
 // change for anyone scripting `orch graph --out plan.html`.
 //
 // The output is deterministic — phases in ascending order, tasks by id within

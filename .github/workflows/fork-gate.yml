@@ -8,9 +8,14 @@ name: Fork gate
 #
 # `pull_request_target`, deliberately, and safe only because of what it does
 # NOT do: it never checks out, builds or runs the PR's code. It runs this
-# file and fork-gate.sh as they are on the base branch, and reads nothing of
-# the PR but its metadata (labels, who labelled it, the head repository and
-# SHA), through the API. A `pull_request` workflow would not do: on a fork it
+# file and fork-gate.sh as they are on the default branch (main), and reads
+# nothing of the PR but its metadata (labels, who labelled it, the head
+# repository and SHA), through the API.
+#
+# Since 2025-12-08 GitHub takes a pull_request_target workflow only from the
+# default branch, whatever the PR's base: until this file reaches main the
+# gate does not run at all, and a later edit to it (or to fork-gate.sh) only
+# takes effect once it reaches main. A `pull_request` workflow would not do: on a fork it
 # gets a read-only token that cannot publish a check, and it runs the fork's
 # own copy of the workflow, which the fork can rewrite.
 

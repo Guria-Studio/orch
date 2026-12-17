@@ -1,5 +1,5 @@
 #!/bin/sh
-# docs/launch/measure.sh — re-measure the numbers docs/HN-POST-DRAFT.md cites.
+# docs/history/launch/measure.sh — re-measure the numbers docs/history/launch/HN-POST-DRAFT.md cites.
 #
 # Run from the repo root on the commit you are about to cite. Needs go, rg,
 # gh (authenticated, for the release sizes) and python3 (startup timing).

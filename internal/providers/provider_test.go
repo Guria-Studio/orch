@@ -198,3 +198,22 @@ func TestEveryPortedBackendIsReachable(t *testing.T) {
 		}
 	}
 }
+
+// model.Backends is the list `orch --help` and the manuals are held to
+// (internal/cli's TestHelpAndManualsListEveryBackend): every name on it must
+// have an adapter, and the unknown-backend error must name the same set.
+func TestEveryBackendHasAnAdapter(t *testing.T) {
+	names := make([]string, 0, len(model.Backends))
+	for _, b := range model.Backends {
+		p, err := Get(b)
+		if err != nil || p.Name() != b {
+			t.Errorf("Get(%q) = %v, %v; every model.Backends entry needs an adapter", b, p, err)
+		}
+		names = append(names, string(b))
+	}
+	_, err := Get("no-such-cli")
+	want := "expected one of [" + strings.Join(names, " ") + "]"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("unknown backend error = %v; want it to say %q", err, want)
+	}
+}

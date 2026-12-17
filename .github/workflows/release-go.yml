@@ -128,7 +128,7 @@ jobs:
         # claude, so doctor rightly reports it missing (exit 2). v0.12.0's
         # smoke run failed on exactly that. Any other error, or a doctor
         # that cannot print its JSON report, fails the step. See
-        # docs/brainstorm/go-migration-notes/sonnet-2.md for why `orch
+        # docs/history/brainstorm/go-migration-notes/sonnet-2.md for why `orch
         # doctor` didn't exist as a command until #183.
         run: |
           set +e

@@ -22,7 +22,7 @@ func TestExtractFrontmatterNoneReturnsFullText(t *testing.T) {
 func TestExtractFrontmatterValid(t *testing.T) {
 	text := "---\n" +
 		"type: spec\n" +
-		"project_id: rupies\n" +
+		"project_id: my-app\n" +
 		"phase: 1\n" +
 		"package: authentication\n" +
 		"generated_by: orch-spec\n" +
@@ -33,7 +33,7 @@ func TestExtractFrontmatterValid(t *testing.T) {
 	if !fm.Present {
 		t.Fatalf("Present = false, want true")
 	}
-	if fm.Type != "spec" || fm.ProjectID != "rupies" || fm.Package != "authentication" || fm.GeneratedBy != "orch-spec" {
+	if fm.Type != "spec" || fm.ProjectID != "my-app" || fm.Package != "authentication" || fm.GeneratedBy != "orch-spec" {
 		t.Errorf("fm = %+v", fm)
 	}
 	if fm.Phase == nil || *fm.Phase != 1 {
@@ -116,7 +116,7 @@ func TestParseSpecFrontmatterParsedAndTasksExtracted(t *testing.T) {
 	writeSpec(t, dir, "f1-auth.md",
 		"---\n"+
 			"type: spec\n"+
-			"project_id: rupies\n"+
+			"project_id: my-app\n"+
 			"phase: 1\n"+
 			"package: authentication\n"+
 			"generated_by: orch-spec\n"+
@@ -128,7 +128,7 @@ func TestParseSpecFrontmatterParsedAndTasksExtracted(t *testing.T) {
 			"- **Modelo**: claude-sonnet-4-6\n"+
 			"- **Estimación**: 4h\n")
 
-	r, err := ParseFile(filepath.Join(dir, "f1-auth.md"), dir, "rupies")
+	r, err := ParseFile(filepath.Join(dir, "f1-auth.md"), dir, "my-app")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,11 +173,11 @@ func TestParseSpecProjectIDMismatchWarns(t *testing.T) {
 		"---\ntype: spec\nproject_id: other-project\n---\n"+
 			"# F1 — X\n### F1.1.T1 — Task\n- **Modelo**: opus\n")
 
-	r, err := ParseFile(filepath.Join(dir, "x.md"), dir, "rupies")
+	r, err := ParseFile(filepath.Join(dir, "x.md"), dir, "my-app")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !anyWarningContains(r.Warnings, "no matchea con project activo 'rupies'") {
+	if !anyWarningContains(r.Warnings, "no matchea con project activo 'my-app'") {
 		t.Errorf("warnings = %v", r.Warnings)
 	}
 	if len(r.Tasks) != 1 {

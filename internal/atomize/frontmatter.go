@@ -60,7 +60,7 @@ type Frontmatter struct {
 //     built and then discarded (the function returns a fresh
 //     Frontmatter{Present: false} rather than the one the warning was
 //     appended to). This is a preexisting Python quirk, not a Go bug —
-//     see docs/brainstorm/go-migration-notes.md.
+//     see docs/history/brainstorm/go-migration-notes.md.
 func extractFrontmatter(text string) (Frontmatter, string) {
 	loc := reFrontmatter.FindStringSubmatchIndex(text)
 	if loc == nil {

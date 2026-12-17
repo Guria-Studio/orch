@@ -99,7 +99,7 @@ orch --help
 ### CLIs de IA que necesitas
 
 Al menos **una** de estas en tu `PATH`, autenticada con una suscripción o una
-API key. orch despacha a las seis, y un mismo proyecto puede mezclarlas: cada
+API key. orch despacha a las ocho, y un mismo proyecto puede mezclarlas: cada
 tarea va a la CLI a la que rutea su modelo ([§9](#9-el-router-de-modelos)):
 
 - **`claude`** — Claude Code CLI (Anthropic)
@@ -110,6 +110,12 @@ tarea va a la CLI a la que rutea su modelo ([§9](#9-el-router-de-modelos)):
 - **`muse`** — Muse Code (Meta). orch lo corre sin aprobaciones y sin su
   sandbox (`--approval-mode never --disable-sandbox`), para que el agente
   pueda reportar su tarea terminada
+- **`pi`** — pi coding agent (cualquier proveedor que tenga configurado). No
+  tiene prompts de permisos ni MCP: sus agentes reportan con
+  `scripts/task-finish.sh`
+- **`acp`** — cualquier agente [Agent Client Protocol](https://agentclientprotocol.com),
+  a través del puente propio de orch (`orch acp run`): el `cli_model` de la
+  ruta nombra al agente
 
 Solo necesitas las CLIs a las que rutean tus tareas.
 
@@ -163,7 +169,7 @@ preguntas: project id (por defecto, el nombre del directorio), template (por
 defecto, blank) y la confirmación. Con Enter en todas te queda un proyecto que
 corre. Escribe en el **directorio actual**, elige los modelos por defecto entre
 las CLIs de IA que encuentra en el `PATH` (primero claude, después codex,
-gemini, opencode, agy, muse) y escribe la rama de tu repositorio como
+gemini, opencode, agy, muse, pi) y escribe la rama de tu repositorio como
 `dispatch.base_branch`. `orch init --advanced` pregunta además el root, el
 backend de estado, el preset de presupuesto, el spec root, los modelos por tier
 y el layout openspec.
