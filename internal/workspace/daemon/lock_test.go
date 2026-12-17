@@ -47,10 +47,10 @@ func TestSecondServeOnTheSameHomeReturnsNilWithoutListening(t *testing.T) {
 		t.Fatalf("second Serve = %v, want nil (exit 0)", err)
 	}
 	if lg.has("serving on") {
-		t.Errorf("the second Serve says it listened: %q", lg.lines)
+		t.Errorf("the second Serve says it listened: %q", lg.all())
 	}
 	if !lg.has("another daemon is running") {
-		t.Errorf("the second Serve does not say why it did not serve: %q", lg.lines)
+		t.Errorf("the second Serve does not say why it did not serve: %q", lg.all())
 	}
 
 	after, err := os.Lstat(sock)

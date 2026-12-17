@@ -13,6 +13,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/remote"
+	"github.com/Guria-Studio/orch/internal/workspace/stream"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
@@ -212,17 +213,37 @@ func TestDetachedSeqEndsWithAGapAndItsLastLine(t *testing.T) {
 	_, terms := client(t, f)
 	ctx := ctxT(t)
 	done := fifo(t, "done")
-	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", `seq -f %.0f 1 500000; read l < "$1"`, "sh", done}, workspace.Size{Cols: 80, Rows: 24})
+	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", `seq -f %.0f 1 500000; read l < "$1"; echo live after the release`, "sh", done}, workspace.Size{Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := openFIFO(t, done) // seq has ended: the script reads the FIFO
+	last := regexp.MustCompile(`(?m)^500000\r?\n`) // the whole line: a chunk can end inside it
+
+	// seq having ended does not mean the daemon read all of it: the tail of
+	// its output can still sit in the pty (up to the 4 KiB line discipline
+	// buffer on Linux) and reach the ring after an Attach, as live output.
+	// Counting it as replay failed CI with 1052402 bytes (#826). A first
+	// attach is the witness: once its sink has the last line, so has the
+	// ring, and nothing more is written until the release.
+	witness := newSinkRec()
+	detach, err := terms.Attach(ctx, id, 0, witness.sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	witness.waitFor(t, last)
+	detach()
 
 	r := newSinkRec()
 	if _, err := terms.Attach(ctx, id, 0, r.sink); err != nil {
 		t.Fatal(err)
 	}
-	r.waitFor(t, regexp.MustCompile(`(?m)^500000\r?$`))
+	// The replay ends with the last line, and nothing else comes before the
+	// release: all the sink has now is the replay, exactly the full ring.
+	replayed := r.waitFor(t, last)
+	if n := len(replayed); n != stream.TerminalRingSize {
+		t.Errorf("%d bytes replayed; want the full ring, %d", n, stream.TerminalRingSize)
+	}
 	release(t, w)
 	if e := wait(t, r.exit, "the exit"); e.Code != 0 || e.Reason != "exited" {
 		t.Errorf("exit = %+v; want code 0, exited", e)
@@ -239,8 +260,9 @@ func TestDetachedSeqEndsWithAGapAndItsLastLine(t *testing.T) {
 	if n := numbers(r.text()); len(n) == 0 || n[len(n)-1] != "500000" {
 		t.Errorf("last line = %q; want 500000", tail(r.text()))
 	}
-	if held := int64(len(r.text())); held > 1<<20 {
-		t.Errorf("%d bytes replayed; want at most the 1 MiB ring", held)
+	// What the script prints after the release comes live, after the replay.
+	if all := r.text(); !strings.HasPrefix(all, replayed) || !strings.Contains(all[len(replayed):], "live after the release") {
+		t.Errorf("output after the release = %q; want the live line after the replay", tail(r.text()))
 	}
 }
 

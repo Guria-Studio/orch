@@ -200,7 +200,7 @@ func TestAConnectionFromAnotherUIDIsClosedBeforeHello(t *testing.T) {
 	f := startDaemon(t)
 	closedBeforeHello(t, f.sock)
 	if !f.logs.has("refused a connection") || !f.logs.has("uid "+strconv.Itoa(os.Getuid()+1)) {
-		t.Errorf("the refusal is not in the log: %q", f.logs.lines)
+		t.Errorf("the refusal is not in the log: %q", f.logs.all())
 	}
 }
 
@@ -209,7 +209,7 @@ func TestAConnectionWhoseUIDCannotBeReadIsClosed(t *testing.T) {
 	f := startDaemon(t)
 	closedBeforeHello(t, f.sock)
 	if !f.logs.has("no credentials") {
-		t.Errorf("the refusal is not in the log: %q", f.logs.lines)
+		t.Errorf("the refusal is not in the log: %q", f.logs.all())
 	}
 }
 
