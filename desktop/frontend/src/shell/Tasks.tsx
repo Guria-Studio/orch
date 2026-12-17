@@ -43,6 +43,8 @@ export function Tasks({
   onSelect,
   onInit,
   onPlan,
+  confirmRun,
+  onConfirmHandled,
 }: {
   workspace: Workspace | null;
   servers?: readonly ServerInfo[];
@@ -50,6 +52,8 @@ export function Tasks({
   onSelect: (taskId: string) => void;
   onInit: (root: string) => void;
   onPlan?: (root: string) => void;
+  confirmRun?: boolean; // the run panel asks to start a run (an Estimate's Run, arch 004 D9)
+  onConfirmHandled?: () => void;
 }) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("list");
@@ -113,7 +117,7 @@ export function Tasks({
           ))}
         </div>
       </div>
-      <RunPanel root={root} server={p.server ?? host} running={p.in_progress > 0} />
+      <RunPanel root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} />
       <div className="min-h-0 flex-1">
         {tab === "ci" ? (
           // The pipeline is the project's, with or without tasks.

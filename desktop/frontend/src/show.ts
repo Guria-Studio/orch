@@ -12,11 +12,30 @@ export type TasksData = { filter: TaskFilter; total: number; rows: TaskRow[] };
 export type Choice = { id: string; label: string };
 export type OptionsData = { question: string; choices: Choice[] };
 
+// The Estimate component (orch estimate's figures, internal/estimate): cost in
+// USD, durations in seconds; confidence is "none" | "low" | "medium" | "high".
+export type Estimate = {
+  tasks: string[];
+  cost_usd: number;
+  cost_by_backend: Record<string, number>;
+  wall_s: number;
+  critical_path_s: number;
+  slots: number;
+  past_attempts: number;
+  attempts_per_task: number;
+  confidence: string;
+  backlog: string[];
+};
+export type EstimateData = { only?: string; max_tasks?: number; estimate: Estimate; running: boolean };
+// The Spend component: UTC days From..To, inclusive, every day present.
+export type SpendDay = { day: string; by_backend: Record<string, number> };
+export type SpendData = { days: number; from: string; to: string; totals: Record<string, number>; daily: SpendDay[] };
+
 // How a waiting Options ended (internal/chat: Event.Outcome).
 export type ShowDone = { outcome: string; choice?: string };
 
 // The components this window draws, all in the lazy chunk (shell/show/bodies.tsx).
-export const ASYNC_COMPONENTS: readonly string[] = ["tasks", "options"];
+export const ASYNC_COMPONENTS: readonly string[] = ["tasks", "options", "estimate", "spend"];
 
 // The payload version this window reads.
 const VERSION = 1;
@@ -63,6 +82,45 @@ export function readOptions(data: unknown): OptionsData {
     .filter((c) => typeof c.id === "string" && typeof c.label === "string")
     .map((c) => ({ id: c.id as string, label: c.label as string }));
   return { question: str(d.question), choices };
+}
+
+// A backend → USD map, finite numbers only.
+function costs(x: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (isObject(x)) for (const [k, v] of Object.entries(x)) if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+  return out;
+}
+
+export function readEstimate(data: unknown): EstimateData {
+  const d = isObject(data) ? data : {};
+  const e = isObject(d.estimate) ? d.estimate : {};
+  const out: EstimateData = {
+    estimate: {
+      tasks: strings(e.tasks) ?? [],
+      cost_usd: num(e.cost_usd),
+      cost_by_backend: costs(e.cost_by_backend),
+      wall_s: num(e.wall_s),
+      critical_path_s: num(e.critical_path_s),
+      slots: num(e.slots),
+      past_attempts: num(e.past_attempts),
+      attempts_per_task: num(e.attempts_per_task),
+      confidence: str(e.confidence) || "none",
+      backlog: strings(e.backlog) ?? [],
+    },
+    running: d.running === true,
+  };
+  if (typeof d.only === "string" && d.only) out.only = d.only;
+  if (num(d.max_tasks) > 0) out.max_tasks = num(d.max_tasks);
+  return out;
+}
+
+export function readSpend(data: unknown): SpendData {
+  const d = isObject(data) ? data : {};
+  const daily = (Array.isArray(d.daily) ? d.daily : [])
+    .filter(isObject)
+    .map((x) => ({ day: str(x.day), by_backend: costs(x.by_backend) }))
+    .filter((x) => x.day);
+  return { days: num(d.days) || daily.length, from: str(d.from), to: str(d.to), totals: costs(d.totals), daily };
 }
 
 // D6: the tool call whose title names orch_show is hidden behind its

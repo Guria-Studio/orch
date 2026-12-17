@@ -630,7 +630,7 @@ export default function App() {
           project={chatProject ? projectBase(chatProject) : ""}
           servers={servers}
           onOpenTask={(project, task) => open({ kind: "task", project, task })}
-          onRunRequest={() => {}}
+          onRunRequest={(root) => open({ kind: "tasks", root, confirmRun: true })}
         />
       ) : (
         <div className="p-6 text-sm text-muted-fg">{t("shell.conversation_ended")}</div>
@@ -677,6 +677,8 @@ export default function App() {
           // the agent for orch's planning pipeline; it starts as any other
           // (start → withAgentTrust: a folder's own agent command asks first).
           onPlan={(root) => newConversation(root, undefined, undefined, t("tasks.plan.prompt"))}
+          confirmRun={current.confirmRun}
+          onConfirmHandled={() => setLayout((l) => panes.mapTabs(l, (x) => (x.kind === "tasks" && x.root === current.root ? { ...x, confirmRun: undefined } : x)))}
         />
       );
     } else {

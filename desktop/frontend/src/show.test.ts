@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLanguage } from "./i18n";
-import { asOf, hidesTool, readShown, readTasks, readOptions, ASYNC_COMPONENTS } from "./show";
+import { asOf, hidesTool, readShown, readTasks, readOptions, readEstimate, readSpend, ASYNC_COMPONENTS } from "./show";
 
 afterEach(() => setLanguage("en"));
 
@@ -18,7 +18,29 @@ describe("readShown", () => {
     expect(readShown(null)).toBeNull();
   });
   it("names the components the lazy chunk draws", () => {
-    expect(ASYNC_COMPONENTS).toEqual(["tasks", "options"]);
+    expect(ASYNC_COMPONENTS).toEqual(["tasks", "options", "estimate", "spend"]);
+  });
+});
+
+describe("readEstimate / readSpend", () => {
+  it("reads orch's figures and drops what is not a number", () => {
+    const e = readEstimate({
+      only: "F2.*",
+      estimate: { tasks: ["F2.T1", 3], cost_usd: 1.5, cost_by_backend: { claude: 1, codex: "x" }, wall_s: 600, slots: 2, past_attempts: 4, confidence: "low", backlog: null },
+      running: true,
+    });
+    expect(e.only).toBe("F2.*");
+    expect(e.max_tasks).toBeUndefined();
+    expect(e.running).toBe(true);
+    expect(e.estimate).toMatchObject({ tasks: ["F2.T1"], cost_usd: 1.5, cost_by_backend: { claude: 1 }, wall_s: 600, past_attempts: 4, confidence: "low", backlog: [] });
+    expect(readEstimate(null).estimate.confidence).toBe("none");
+  });
+
+  it("reads every day and the totals", () => {
+    const s = readSpend({ days: 2, from: "2026-12-16", to: "2026-12-17", totals: { claude: 2 }, daily: [{ day: "2026-12-16", by_backend: {} }, { day: "2026-12-17", by_backend: { claude: 2 } }, { nope: 1 }] });
+    expect(s.daily.map((d) => d.day)).toEqual(["2026-12-16", "2026-12-17"]);
+    expect(s.totals).toEqual({ claude: 2 });
+    expect(s.days).toBe(2);
   });
 });
 

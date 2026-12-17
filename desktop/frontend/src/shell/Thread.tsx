@@ -85,12 +85,13 @@ export function Thread({
     () => ({
       conversationId: conversation.id,
       project,
+      root: conversation.root,
       blocked,
       openTask: (p, task) => onOpenTask?.(p, task),
       runRequest: (root) => onRunRequest?.(root),
       draft: (text) => setDraft(text),
     }),
-    [conversation.id, project, blocked, onOpenTask, onRunRequest],
+    [conversation.id, conversation.root, project, blocked, onOpenTask, onRunRequest],
   );
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
