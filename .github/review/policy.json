@@ -11,7 +11,10 @@
     "",
     "Patterns are shell globs matched against the repo-relative path. `**` and",
     "`*` both match across directory separators, so a pattern errs towards",
-    "protecting more rather than less."
+    "protecting more rather than less.",
+    "",
+    "Every pattern must name at least one tracked file: policy.test.sh fails",
+    "on one that matches nothing, so a rename cannot quietly unprotect a zone."
   ],
 
   "max_changed_lines": 400,
@@ -23,20 +26,43 @@
 
     "go.mod",
     "go.sum",
+    "desktop/go.mod",
+    "desktop/go.sum",
+    "web/pnpm-lock.yaml",
+    "desktop/frontend/pnpm-lock.yaml",
     ".goreleaser.yaml",
+    "scripts/install.sh",
+    "internal/update/install*",
 
     "internal/engine/**",
     "internal/state/**",
     "internal/providers/**",
-    "internal/dashboard/auth*"
+
+    "internal/dashboard/access*",
+    "internal/dashboard/bindgate*",
+    "internal/dashboard/tokenhash*",
+    "internal/mcp/**",
+    "internal/sandbox/**",
+    "internal/workspace/**",
+
+    "desktop/main.go",
+    "desktop/guard*",
+    "desktop/agenttrust*",
+    "desktop/askpass*",
+    "desktop/scripts/sign-macos.sh"
   ],
 
   "protected_paths_notes": {
-    ".github/**": "CI is the thing deciding what merges. It does not get to change itself unattended.",
-    "go.mod / go.sum / .goreleaser.yaml": "Supply chain and release plumbing.",
+    ".github/**": "CI is the thing deciding what merges, including .github/review/ (these rules) and every workflow. It does not get to change itself unattended.",
+    "go.mod / go.sum / desktop/go.* / pnpm-lock.yaml / .goreleaser.yaml": "Supply chain and release plumbing: the dependencies both Go modules and both frontends build from, and how a release is cut.",
+    "scripts/install.sh / internal/update/install*": "What puts an orch binary on a user's machine (curl | sh, orch upgrade), and the checksum check that guards it.",
     "internal/engine/**": "The dispatch loop. Concurrency and process lifecycle bugs here are expensive.",
     "internal/state/**": "SQLite schema and migrations — the compatibility contract.",
     "internal/providers/**": "Shells out to external CLIs; argument handling is security-relevant.",
-    "internal/dashboard/auth*": "The token gate. See docs/CI-REVIEW.md."
+    "internal/dashboard/access* / bindgate* / tokenhash*": "The dashboard's token gate: the access model, the bind gate (Host checks against DNS rebinding), and how stakeholder tokens are hashed. See docs/CI-REVIEW.md.",
+    "internal/mcp/**": "The MCP server agents call into; its tools change task state.",
+    "internal/sandbox/**": "The Landlock policy that confines a task's agent.",
+    "internal/workspace/**": "The remote workspace: the daemon a server runs, its auth token, the SSH bootstrap that installs it, and which agent commands it trusts.",
+    "desktop/main.go / guard* / agenttrust* / askpass* / scripts/sign-macos.sh": "The desktop app's origin guard and where it is wired, which agent commands run without asking, the SSH password prompt, and macOS signing."
   }
 }

@@ -1,0 +1,78 @@
+# Update PRs for what orch builds from. Every workflow pins its actions by
+# commit SHA with a `# vX.Y.Z` comment; Dependabot moves both together, so the
+# pins do not rot. PRs go to develop, like every other change.
+#
+# `cooldown` waits a few days after a release before proposing it: most
+# hijacked package versions are caught and pulled within that window.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: gomod
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      go:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: gomod
+    directory: /desktop
+    target-branch: develop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      desktop-go:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore
+      include: scope
+
+  # npm covers pnpm: Dependabot reads and rewrites pnpm-lock.yaml.
+  - package-ecosystem: npm
+    directory: /web
+    target-branch: develop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      web:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: npm
+    directory: /desktop/frontend
+    target-branch: develop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      desktop-frontend:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore
+      include: scope

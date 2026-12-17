@@ -76,11 +76,16 @@ curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/inst
 
 Downloads the matching tarball from the latest GitHub Release, verifies
 its checksum, and installs to `~/.local/bin` (`INSTALL_DIR=...` to
-override).
+override). It stops, installing nothing, when the checksum cannot be
+checked or does not match. With the GitHub CLI, `ORCH_VERIFY_ATTESTATION=1`
+also checks the release's build provenance.
 
 **Manual**: grab a tarball from the
 [Releases page](https://github.com/Guria-Studio/orch/releases) and put
-`orch` on your `PATH` yourself.
+`orch` on your `PATH` yourself. Each release's archives carry a signed
+build provenance attestation; check one with
+`gh attestation verify orch_vX.Y.Z_linux_amd64.tar.gz --repo Guria-Studio/orch`
+([RELEASING.md](docs/RELEASING.md#verifying-a-release)).
 
 **From source** (`go install`, Go ≥ 1.25): the CLI only.
 

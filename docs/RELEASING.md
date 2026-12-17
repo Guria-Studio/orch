@@ -61,6 +61,12 @@ Pushing the tag triggers `release-go.yml`, which:
    cgo — `modernc.org/sqlite` is pure Go) via `goreleaser`.
 3. Archives each as a `.tar.gz`, computes `checksums.txt`, and attaches
    both to a new GitHub Release under that tag.
+4. Attests the build provenance of every archive and of `checksums.txt`
+   (`actions/attest-build-provenance`): a Sigstore-signed statement, stored
+   with the repository's attestations, that this workflow built those exact
+   bytes from that tag. Only the `goreleaser` job holds `id-token: write`
+   and `attestations: write`; the workflow's default is `contents: read`.
+   See [Verifying a release](#verifying-a-release).
 There is no Homebrew tap: it was dropped for the launch (the author's
 decision, #442), and `.goreleaser.yaml` has no `brews:` block, so a release
 needs no secret beyond the workflow's own `GITHUB_TOKEN`. Users install with
@@ -120,6 +126,53 @@ release exists) detects OS/arch, downloads the matching tarball from the
 latest `v*` GitHub Release, and installs the binary to
 `~/.local/bin` (or `$INSTALL_DIR` if set). See its own header comment for
 the exact resolution order.
+
+It checks the tarball against the release's `checksums.txt` and **fails,
+installing nothing**, when `checksums.txt` cannot be downloaded, does not
+list the tarball, or lists a different hash. (Until this was tightened a
+missing `checksums.txt` only printed a warning.) It uses `sha256sum`, or
+`shasum -a 256` where that is all there is (older macOS).
+
+`ORCH_VERIFY_ATTESTATION=1` adds `gh attestation verify` on the tarball, and
+fails when `gh` is missing or the check does. It is off by default so the
+one-liner keeps working without the GitHub CLI, and because releases cut
+before provenance was added have no attestation to find. The
+`smoke-install` job runs the installer with it on, so every release proves
+its own attestation verifies.
+
+`scripts/install_test.go` runs the script under `sh` against a fake GitHub
+(a `curl` and a `uname` on `PATH` that serve fixture files), covering each
+way a download can go unverified; it is part of `make test`.
+
+## Verifying a release
+
+Two independent checks, both against what the release workflow published:
+
+```bash
+# 1. Integrity: the archive is the one checksums.txt names.
+sha256sum --ignore-missing -c checksums.txt
+#    (no sha256sum, older macOS: compare `shasum -a 256 <file>` with its line)
+
+# 2. Provenance: Guria-Studio/orch's release workflow built it, from a tag.
+gh attestation verify orch_vX.Y.Z_linux_amd64.tar.gz --repo Guria-Studio/orch
+```
+
+The second needs the [GitHub CLI](https://cli.github.com), logged in, and a
+release cut after provenance was added (the first `v*` tag after this
+section was written). It also works on `checksums.txt` itself. To pin it to
+the release workflow rather than any workflow in the repo, add
+`--signer-workflow Guria-Studio/orch/.github/workflows/release-go.yml`.
+
+## Pinned actions and Dependabot
+
+Every `uses:` in `.github/workflows/` names a full commit SHA, with the
+release it corresponds to as a `# vX.Y.Z` comment: a tag can be moved to
+other code, a commit cannot. `.github/dependabot.yml` opens weekly PRs
+against `develop` that move the SHA and the comment together (and for the
+Go modules and both `pnpm` lockfiles), each waiting a week after a release
+before proposing it. A new workflow pins its actions the same way: resolve
+the tag with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` (and, for an
+annotated tag, `gh api repos/<owner>/<repo>/git/tags/<sha>` for the commit).
 
 ## G7.2 — the clean-install smoke test
 

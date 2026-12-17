@@ -246,12 +246,20 @@ closing, not only at something literally true.
 `.github/review/policy.json` holds the rules. A PR is eligible when **all** of:
 
 - **≤ 400 changed lines** (additions + deletions)
-- **no protected paths touched** — `.github/**`, `go.mod`, `go.sum`,
-  `.goreleaser.yaml`, `internal/engine/**`, `internal/state/**`,
-  `internal/providers/**`, `internal/dashboard/auth*`
+- **no protected paths touched** — CI and these rules (`.github/**`); the
+  supply chain (`go.mod`/`go.sum` and `desktop/`'s, both `pnpm-lock.yaml`,
+  `.goreleaser.yaml`, `scripts/install.sh`, `internal/update/install*`); the
+  engine, state and providers (`internal/engine/**`, `internal/state/**`,
+  `internal/providers/**`); the security gates (the dashboard's
+  `access*`/`bindgate*`/`tokenhash*`, `internal/mcp/**`,
+  `internal/sandbox/**`, `internal/workspace/**`, and `desktop/`'s
+  `main.go`, `guard*`, `agenttrust*`, `askpass*` and `scripts/sign-macos.sh`)
 - **no `needs-human` label**
 
 The reasoning behind each protected path is in `policy.json` itself.
+`policy.test.sh` fails when a pattern matches no tracked file (the gate's old
+`internal/dashboard/auth*` matched none, so the token gate merged like any
+other file), and it runs in `go-test`, a required check, as well as here.
 
 This publishes the `automerge-eligible` check (`success` when eligible,
 `neutral` with the reason when not) and a line in the comment — and, when

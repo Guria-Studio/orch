@@ -101,9 +101,36 @@ run "internal/state/** is protected (globstar)" \
   '[{"path":"internal/state/migrations/003_pr.sql","additions":10,"deletions":0}]' \
   '[]' false "internal/state/migrations/003_pr.sql"
 
-run "internal/dashboard/auth* is protected (prefix)" \
-  '[{"path":"internal/dashboard/auth_middleware.go","additions":5,"deletions":2}]' \
-  '[]' false "auth_middleware.go"
+# The token gate is access.go, bindgate.go and tokenhash.go. The old
+# `internal/dashboard/auth*` pattern matched none of them, so the gate merged
+# like any other file until the ratchet at the bottom caught it.
+run "the dashboard's token gate is protected" \
+  '[{"path":"internal/dashboard/access.go","additions":5,"deletions":2}]' \
+  '[]' false "internal/dashboard/access.go"
+
+run "the dashboard's bind gate is protected" \
+  '[{"path":"internal/dashboard/bindgate.go","additions":5,"deletions":2}]' \
+  '[]' false "internal/dashboard/bindgate.go"
+
+run "the installer is protected" \
+  '[{"path":"scripts/install.sh","additions":5,"deletions":2}]' \
+  '[]' false "scripts/install.sh"
+
+run "the remote daemon is protected" \
+  '[{"path":"internal/workspace/daemon/auth.go","additions":5,"deletions":2}]' \
+  '[]' false "internal/workspace/daemon/auth.go"
+
+run "the desktop origin guard is protected" \
+  '[{"path":"desktop/guard.go","additions":5,"deletions":2}]' \
+  '[]' false "desktop/guard.go"
+
+run "the MCP server is protected" \
+  '[{"path":"internal/mcp/steer.go","additions":5,"deletions":2}]' \
+  '[]' false "internal/mcp/steer.go"
+
+run "the sandbox is protected" \
+  '[{"path":"internal/sandbox/sandbox_linux.go","additions":5,"deletions":2}]' \
+  '[]' false "internal/sandbox/sandbox_linux.go"
 
 # The Python tree left main in G7.5; its protected paths left the policy with
 # it, so a path under the old tree is an ordinary path again, not a zone.
@@ -127,6 +154,40 @@ run "an empty PR is eligible" '[]' '[]' true "0 changed lines"
 
 run "missing additions/deletions count as zero" \
   '[{"path":"README.md"}]' '[]' true "0 changed lines"
+
+# ---- every protected pattern still names a file ---------------------------
+#
+# A pattern that matches nothing protects nothing, and nothing else notices:
+# `internal/dashboard/auth*` named no file at all. Each pattern must match
+# at least one tracked file, matched the way policy.sh matches (`**` -> `*`,
+# and `*` crosses `/`). Rename a protected file and this fails until the
+# pattern follows it.
+
+REPO_ROOT="$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "$REPO_ROOT" ]; then
+  echo "FAIL protected patterns — not in a git checkout, cannot list tracked files"
+  FAIL=$((FAIL + 1))
+else
+  TRACKED=()
+  while IFS= read -r f; do TRACKED+=("$f"); done < <(git -C "$REPO_ROOT" ls-files)
+  while IFS= read -r pattern; do
+    [ -n "$pattern" ] || continue
+    glob="${pattern//\*\*/\*}"
+    hit=""
+    for f in "${TRACKED[@]}"; do
+      # $glob is a pattern on purpose.
+      # shellcheck disable=SC2053
+      if [[ "$f" == $glob ]]; then hit="$f"; break; fi
+    done
+    if [ -n "$hit" ]; then
+      echo "ok   protected pattern $pattern names a file ($hit)"
+      PASS=$((PASS + 1))
+    else
+      echo "FAIL protected pattern $pattern matches no tracked file — fix or drop it in policy.json"
+      FAIL=$((FAIL + 1))
+    fi
+  done < <(jq -r '.protected_paths[]' "$HERE/policy.json")
+fi
 
 # ---------------------------------------------------------------------------
 
