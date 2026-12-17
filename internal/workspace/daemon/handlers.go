@@ -189,9 +189,9 @@ func (d *Daemon) termExited(term string, _ workspace.TermExit) {
 
 // forgetTerm takes the session of terminal term out of the registry. A
 // session leaves it only when the local host no longer holds it (its
-// OnForget: the exit reached a client, or the host let an ended session go
-// past its cap, or it was closed once ended), when an attachment's exit
-// chunk came, or when Close hung it up. The local host owns the retention of
+// OnForget: it was closed once ended, which the daemon does after an
+// attachment sent its term.exit, or the host let an ended session go past
+// its cap), or when Close hung it up. The local host owns the retention of
 // ended sessions; the registry follows it.
 func (d *Daemon) forgetTerm(term string) {
 	d.mu.Lock()

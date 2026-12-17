@@ -724,3 +724,40 @@ func TestEndFlushesTheBatchBeforeTheExit(t *testing.T) {
 		t.Errorf("chunks = %+v; want the data, then the exit at offset 10", got)
 	}
 }
+
+// With KeepHanded an exit handed to a sink does not forget the session: a
+// later Attach replays it again, until Close lets it go (#814: the daemon
+// hands exits to connections that may already be dead).
+func TestKeepHandedKeepsTheSessionUntilClose(t *testing.T) {
+	forgot := make(chan string, 4)
+	tm := newTerminals(Options{KeepHanded: true, OnForget: func(id string) { forgot <- id }}, nil)
+	p := addPiped(t, tm)
+	_ = p.w.Close() // the command ends with nobody attached
+	<-p.s.done
+	first := newStream()
+	if _, err := tm.Attach(context.Background(), p.id, 0, first.sink); err != nil {
+		t.Fatal(err)
+	}
+	<-first.exit
+	again := newStream()
+	if _, err := tm.Attach(context.Background(), p.id, 0, again.sink); err != nil {
+		t.Fatalf("Attach after the handoff with KeepHanded = %v; want the exit again", err)
+	}
+	<-again.exit
+	select {
+	case id := <-forgot:
+		t.Fatalf("forgot %s before Close", id)
+	default:
+	}
+	if err := tm.Close(context.Background(), p.id); !errors.Is(err, ErrNoTerminal) {
+		t.Errorf("Close of the ended session = %v; want ErrNoTerminal", err)
+	}
+	select {
+	case id := <-forgot:
+		if id != p.id {
+			t.Errorf("forgot %s; want %s", id, p.id)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not forget the session")
+	}
+}

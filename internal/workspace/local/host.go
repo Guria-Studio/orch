@@ -43,11 +43,17 @@ type Options struct {
 	// delivered; it runs on the session's pump with no lock held.
 	OnExit func(id string, exit workspace.TermExit)
 	// OnForget, when set, is called once for every terminal the host no
-	// longer holds: its exit was handed to a sink, it was closed after it
-	// ended, or it was the oldest of more than maxEnded ended sessions nobody
-	// attached to. Until then an ended session can still be attached, for
+	// longer holds: its exit was handed to a sink (unless KeepHanded), it
+	// was closed after it ended, or it was the oldest of more than maxEnded
+	// ended sessions nobody attached to. Until then an ended session can still be attached, for
 	// its output and its exit. It runs with no lock of the host held.
 	OnForget func(id string)
+	// KeepHanded keeps a terminal whose exit was handed to a sink among the
+	// ended sessions (bounded by maxEnded), still attachable, instead of
+	// forgetting it at once: the daemon hands exits to connections that may
+	// already be dead, and lets the session go with Close once the exit was
+	// sent (#814).
+	KeepHanded bool
 	// Portfolio is the dashboard Orch.HTTP serves (orch.go): the daemon's
 	// is cli.PortfolioHandler over its folder registry, reopened when the
 	// registry changes, so it is asked for on every request. nil, or a nil

@@ -517,18 +517,27 @@ func sendRing(ring *stream.Ring, pos int64, sub *subscriber, sink func(workspace
 
 // handExit claims the session's exit for sub: false when sub is no longer
 // the attached one. The session is forgotten before the exit reaches the
-// sink, so an Attach after it says ErrNoTerminal.
+// sink, so an Attach after it says ErrNoTerminal; with KeepHanded it is kept
+// among the ended sessions instead, still attachable, until Close or
+// eviction lets it go.
 func (t *terminals) handExit(id string, s *session, sub *subscriber) bool {
 	s.mu.Lock()
 	if s.sub != sub || sub.stopped() {
 		s.mu.Unlock()
 		return false
 	}
-	s.handed = true
+	keep := t.opts.KeepHanded
+	if !keep {
+		s.handed = true
+	}
 	s.sub = nil
 	s.mu.Unlock()
 	sub.stop()
-	t.drop(id)
+	if keep {
+		t.retire(id) // the caller lets it go (Close) once the exit really reached someone
+	} else {
+		t.drop(id)
+	}
 	return true
 }
 

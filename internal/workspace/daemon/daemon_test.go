@@ -355,11 +355,9 @@ func TestTermCloseEndsTheShellAndSendsExit(t *testing.T) {
 	if e.ID != id || e.Reason != "closed" {
 		t.Errorf("term.exit = %+v, want id %s reason closed", e, id)
 	}
-	// The exit comes once the shell is reaped, and the session left the
-	// registry before it was sent: another close names no session.
-	if _, ok := f.d.sessions.Get(id); ok {
-		t.Error("the session is still registered after its term.exit")
-	}
+	// The exit comes once the shell is reaped, and the session leaves the
+	// registry once its term.exit was sent: another close names no session.
+	f.waitForgotten(t, id)
 	if err := c.Call(ctxT(t), wire.MethodTermClose, termIDParams{ID: id}, nil); !isSessionEnded(err) {
 		t.Errorf("second term.close = %v, want remote.session_ended", err)
 	}

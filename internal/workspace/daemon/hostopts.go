@@ -29,6 +29,9 @@ func hostOptions(home string, roots local.Roots, onExit func(term string, exit w
 		Clock:    time.Now,
 		OnExit:   onExit,
 		OnForget: onForget,
+		// An exit handed to an attachment is let go only once its term.exit
+		// was sent (attachment.exited); until then it stays attachable.
+		KeepHanded: true,
 		// D18: the server trash is per filesystem, always a rename, indexed
 		// in ~/.orch/trash/index.jsonl (local/trash.go).
 		TrashDir:       filepath.Join(home, ".orch", "trash"),

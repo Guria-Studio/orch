@@ -283,3 +283,10 @@ func (c *conn) discard(ctx context.Context, e Entry) {
 		c.d.forgetTerm(e.Term) // gone already, or never there: the registry follows
 	}
 }
+
+// discardTerm is discard for terminal term whose exit was sent to a client.
+func (d *Daemon) discardTerm(term string) {
+	if err := d.host.Terminals().Close(context.Background(), term); errors.Is(err, local.ErrNoTerminal) {
+		d.forgetTerm(term)
+	}
+}

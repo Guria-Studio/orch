@@ -23,9 +23,9 @@ import (
 // OnExit): it is no longer listed, but stays attachable while the local host
 // keeps its output and exit, so a term.attach after the end replays the ring
 // and sends term.exit with the real code (#814). It leaves the registry when
-// the host lets it go (OnForget: its exit reached a client, the host evicted
-// it past its cap of ended sessions, or it was closed once ended), when an
-// attachment's exit chunk comes, or when the daemon closes. term.close hangs
+// the host lets it go (OnForget: the host evicted it past its cap of ended
+// sessions, or it was closed once ended, which an attachment does once its
+// term.exit was sent), or when the daemon closes. term.close hangs
 // the terminal up; the session ends with the exit that follows, so a command
 // that ignores the hang-up stays listed, and term.close can be tried again.
 //
@@ -363,16 +363,25 @@ func (a *attachment) send(off int64, p []byte) error {
 	return a.ch.Send(uint64(off), p) // #nosec G115 -- offsets are never negative
 }
 
-// exited tells the client the session ended and ends the attachment. The
-// session leaves the registry first, so a client that heard term.exit finds
-// no session behind the id.
+// exited tells the client the session ended and ends the attachment. Only
+// once term.exit was sent does the daemon let the session go (the local host
+// keeps a handed exit, KeepHanded): when the attachment stopped meanwhile or
+// the connection is already dead (a client that went away before the daemon
+// noticed), the session stays attachable, and the next attach replays the
+// output from its offset and the exit (#814).
 func (a *attachment) exited(e workspace.TermExit) {
-	a.c.d.forgetTerm(a.term)
+	if a.isStopped() {
+		return
+	}
 	err := a.c.w.Notify(wire.MethodTermExit, TermExit{ID: a.id, Code: e.Code, Reason: e.Reason})
 	a.stop()
-	if err != nil && a.c.w.Err() == nil {
-		a.c.d.logf("session %s: term.exit not sent: %v", a.id, err)
+	if err != nil {
+		if a.c.w.Err() == nil {
+			a.c.d.logf("session %s: term.exit not sent: %v", a.id, err)
+		}
+		return
 	}
+	a.c.d.discardTerm(a.term)
 }
 
 // fail ends the attachment because its channel failed. The session keeps
