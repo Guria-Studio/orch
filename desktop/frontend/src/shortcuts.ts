@@ -6,7 +6,7 @@ import type { Tab } from "./tabs";
 /** The shortcuts that open a tab: a terminal, the agent picker, a browser, the tasks. */
 export type OpenShortcut = "newTerminal" | "newAgent" | "newBrowser" | "tasks";
 
-export type GlobalShortcut = "quickOpen" | "search" | OpenShortcut;
+export type GlobalShortcut = "quickOpen" | "search" | "splitEditor" | OpenShortcut;
 
 type Keys = Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey" | "altKey" | "ctrlKey"> & { code?: string };
 
@@ -17,10 +17,14 @@ const SHIFT_COMMAND: Record<string, GlobalShortcut> = { f: "search", a: "newAgen
 /**
  * ⌘P quick open, ⇧⌘F project search, ⌘T or ⌃` a terminal, ⇧⌘A a new agent,
  * ⇧⌘L a browser, ⇧⌘T the tasks; anything else (⌥ or ⌃ added to a ⌘ chord, a
- * plain or shifted backtick) is null.
+ * plain or shifted backtick) is null. ⌘\ splits the middle in two (VS Code's
+ * Split Editor); ⌃\ does too, but only off a Mac (mac false): there it is
+ * a terminal's SIGQUIT, which capture would take from the shell.
  */
-export function globalShortcut(e: Keys): GlobalShortcut | null {
+export function globalShortcut(e: Keys, mac = true): GlobalShortcut | null {
   if (e.altKey) return null;
+  if ((e.key === "\\" || e.code === "Backslash") && !e.shiftKey)
+    return (e.metaKey && !e.ctrlKey) || (e.ctrlKey && !e.metaKey && !mac) ? "splitEditor" : null;
   // ⌃` as in VS Code; code covers layouts where ` is a dead key (its key there is "Dead").
   if (e.ctrlKey) return !e.metaKey && !e.shiftKey && (e.key === "`" || e.code === "Backquote") ? "newTerminal" : null;
   if (!e.metaKey) return null;
@@ -28,7 +32,7 @@ export function globalShortcut(e: Keys): GlobalShortcut | null {
   return (e.shiftKey ? SHIFT_COMMAND : COMMAND)[k] ?? null;
 }
 
-export const isOpenShortcut = (s: GlobalShortcut): s is OpenShortcut => s !== "quickOpen" && s !== "search";
+export const isOpenShortcut = (s: GlobalShortcut): s is OpenShortcut => s !== "quickOpen" && s !== "search" && s !== "splitEditor";
 
 /**
  * The tab an opening shortcut opens in root, the folder in use; null when it
