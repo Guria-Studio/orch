@@ -4,317 +4,270 @@
 
 # orch
 
-**Run AI agents as a team. Show your client a live page, not a status thread.**
+**Plan the work as a graph of tasks, then let your local AI coding CLIs build it in parallel.**
 
-Site: **[tryorch.us](https://tryorch.us)** — [try a spec in your browser](https://tryorch.us/playground/).
+orch reads a `tasks.json` dependency graph and dispatches each ready task to
+the coding agent CLI you route it to (`claude`, `codex`, `opencode`, `gemini`,
+`agy`, `muse` or `pi`), on your machine, with your own logins and keys. It is
+one Go binary with no daemon and no hosted service, plus an optional macOS
+desktop app built on it.
 
-orch is a local orchestrator for freelancers and agencies building with AI. It
-splits the work into a graph of tasks and runs each one on the coding agent CLI
-you route it to — `claude`, `codex`, `opencode`, `gemini`, `agy`, `muse` or `pi` — in
-parallel, and keeps a page your client can open to see where the work stands.
-No client? The same page is your own status board.
+- **The task graph is the contract.** `tasks.json` is static input: tasks,
+  dependencies, the model each one runs on. Runtime state lives in a local
+  SQLite database, so the plan never gets rewritten under you.
+  `orch validate` and `orch graph` check and draw it before anything runs.
+- **Rule-based routing across providers.** A task names a model, and
+  `model_router.yaml` maps it to a CLI and model, with tiers and escalation.
+  A per-provider token window (`budgets.yaml`) holds a provider's tasks back
+  before you hit its limit.
+- **A cost estimate before the run.** `orch estimate` lists the tasks the next
+  `orch run` would dispatch, their cost per provider and the wall time, from
+  this project's own past spend.
+- **A second opinion from another provider.** With `verify.enabled`, each
+  finished task runs the repository's checks in its worktree and is then
+  reviewed, read-only, by a different CLI from the one that wrote it, before
+  anything is pushed.
+- **A page for whoever you build for.** `orch publish` writes a read-only
+  progress page (phases, blockers, ETA) as a static site, and `orch report pdf`
+  writes it as a one-page PDF. No log, prompt or diff ever reaches it.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/install.sh | sh
-cd my-project                        # a git repository
-orch start "what you want to build"
-```
+<!-- TODO: GIF of the full loop, recorded by the maintainer -->
 
-- **Your client stops asking how it is going.** One page — phases, blockers in
-  plain language, hours left — published as a static site or served live behind
-  a token. You write no status update.
-- **The agents run in parallel without burning your quota.** Each task gets its
-  own git worktree, branch and pull request; a rolling token window per provider
-  pauses that provider before it locks you out of your own terminal.
-- **It runs on your machine, with your CLIs and your keys.** One Go binary, no
-  daemon, no hosted service. orch never holds a model key.
-
-![orch in 29 seconds: orch init, the plan, orch run dispatching two claude tasks that each open a PR with green CI, then the client page moving from 0% to 50% to 100% on its own](docs/media/orch-demo.gif)
-
-<sub>A real run, sped up: `orch init --template python-api`, `orch run` with `claude`, two PRs with green CI, and the client page updating itself. What is real and what was set up off camera: [`docs/media/GIF-NOTES.md`](docs/media/GIF-NOTES.md).</sub>
-
----
-
-## How it works
-
-```
-1. orch start "idea"      # set up, plan the idea with claude, estimate, run the first tasks
-2. orch run               # dispatch every ready task to its agent, in parallel
-3. orch dashboard         # watch the agents, review their work, share a live link
-4. orch publish           # write the client page as a static site
-```
-
-`orch start` sets the project up with the CLIs it finds, lets claude plan the
-idea with you (`/orch-plan`), checks and estimates the plan, and runs the first
-two tasks with the dashboard open. From then on `orch run` carries on with the
-rest.
-
-Other ways in, once you know the first one:
-
-- `orch dashboard` run outside a project opens a welcome page that walks the
-  same path in the browser: it checks your AI CLIs, sets up a folder, lets
-  claude plan your idea, shows the tasks and their estimate, and runs the first
-  ones.
-- `orch dashboard --demo` opens a full synthetic project, so you can look
-  around before you run anything. It touches nothing of yours.
-- `orch init --template <name>` + `orch run` is the same path step by step,
-  from one of five project templates or your own specs.
-
-`orch` is a single Go binary — no Python, no venv, no `pip`. See
-[Install](#install) below for the manual download, and the
-[manual](docs/MANUAL.en.md) for the full walkthrough.
+Site: [tryorch.us](https://tryorch.us)
 
 ---
 
 ## Install
 
-**Script** (Linux/macOS, `amd64`/`arm64`):
+orch runs on **Linux and macOS** (`amd64` and `arm64`). See
+[Supported platforms](#supported-platforms).
+
+**Script:**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Guria-Studio/orch/main/scripts/install.sh | sh
 ```
 
-Downloads the matching tarball from the latest GitHub Release, verifies
-its checksum, and installs to `~/.local/bin` (`INSTALL_DIR=...` to
-override). It stops, installing nothing, when the checksum cannot be
-checked or does not match. With the GitHub CLI, `ORCH_VERIFY_ATTESTATION=1`
-also checks the release's build provenance.
+It downloads the tarball for your OS and architecture from the latest GitHub
+release, checks it against the release's `checksums.txt` and installs `orch` to
+`~/.local/bin` (`INSTALL_DIR=...` to change it). When the checksum is missing
+or does not match, it stops and installs nothing. With the GitHub CLI
+installed, `ORCH_VERIFY_ATTESTATION=1` also checks the release's build
+provenance with `gh attestation verify`.
 
-**Manual**: grab a tarball from the
-[Releases page](https://github.com/Guria-Studio/orch/releases) and put
-`orch` on your `PATH` yourself. Each release's archives carry a signed
-build provenance attestation; check one with
-`gh attestation verify orch_vX.Y.Z_linux_amd64.tar.gz --repo Guria-Studio/orch`
-([RELEASING.md](docs/RELEASING.md#verifying-a-release)).
+**Release tarball:** download one from the
+[Releases page](https://github.com/Guria-Studio/orch/releases) and put `orch`
+on your `PATH`. Every archive has a build provenance attestation:
 
-**From source** (`go install`, Go ≥ 1.25): the CLI only.
+```bash
+gh attestation verify orch_vX.Y.Z_linux_amd64.tar.gz --repo Guria-Studio/orch
+```
+
+See [docs/RELEASING.md](docs/RELEASING.md#verifying-a-release) for the full check.
+
+**Updating:** `orch upgrade` installs the latest release over the running
+binary, after checking it against `checksums.txt`.
+
+**From source** (`go install`, Go 1.25 or newer) builds the CLI without the web
+bundles. `orch dashboard` and `orch publish` need them, so use the script or a
+tarball unless you build with `make build` in a checkout.
 
 ```bash
 go install github.com/Guria-Studio/orch/cmd/orch@latest
 ```
 
-It builds without the web bundles, so `orch dashboard` answers "no index.html
-in the embedded SPA — run `make web`", `orch publish` has no client page, and
-`orch --version` reads `dev`. For those, use the script or a release tarball
-(or `make build` in a checkout).
+You also need at least one of the agent CLIs installed and logged in, and `git`.
 
-Verify either way with `orch --version`. See
-[`docs/RELEASING.md`](docs/RELEASING.md) for the tag scheme and how
-releases are built, and [`docs/MANUAL.en.md`](docs/MANUAL.en.md) for the
-full CLI walkthrough.
+## Quick start
+
+```bash
+cd my-project                        # a git repository
+orch start "what you want to build"
+```
+
+`orch start` sets up an orch project if there is none, installs the planning
+skills, and hands the terminal to `claude` (or `codex`) to plan the idea with
+you. When the planner exits, orch validates the plan, prints its estimate and
+offers to run the first tasks with the dashboard open. `--no-run` stops after
+the estimate.
+
+The same steps by hand:
+
+```bash
+orch init                 # scaffold .orchestrator/ (--template <name> for one of five templates)
+orch validate             # check tasks.json against the router
+orch estimate             # what the next run would dispatch, cost and take
+orch run                  # dispatch every ready task, in parallel
+orch dashboard            # watch the agents, review their work, share a live link
+orch publish              # write the progress page as a static site
+```
+
+The [manual](docs/MANUAL.en.md) walks through all of it
+([español](docs/MANUAL.es.md), [português](docs/MANUAL.pt.md)), and
+[docs/CLI.md](docs/CLI.md) has every command and flag.
 
 ---
 
-## What makes it different
+## Supported platforms
 
-orch isn't competing with LangChain or Devin — it's one of several small,
-open-source boards for running CLI coding agents (Claude Code, Codex,
-OpenCode…) in parallel. Here's an honest comparison against the projects
-builders in that space actually reach for today.
+| | Supported | Notes |
+|---|---|---|
+| CLI on Linux | Yes | `amd64`, `arm64` |
+| CLI on macOS | Yes | `amd64`, `arm64` |
+| CLI on Windows | **No** | The engine uses Unix process groups and signals, so it does not compile for Windows, and no Windows build is released. WSL is a Linux install. |
+| Desktop app | macOS 12 or newer | Universal (Apple silicon and Intel). No Linux or Windows build. |
 
-| | [Multica](https://github.com/multica-ai/multica) | [Vibe Kanban](https://github.com/BloopAI/vibe-kanban) | [Agetor](https://github.com/alamops/agetor) | [Claude Squad](https://github.com/smtg-ai/claude-squad) | **orch** |
-|---|:---:|:---:|:---:|:---:|:---:|
-| GitHub stars | 49.6k | 28.1k | 65 | 8.5k | **2** |
-| Stack | Go + Next.js + Postgres | Rust | TypeScript (Electrobun) | Go | Go |
-| License | Apache-2.0 + commercial | Apache-2.0 | MIT | AGPL-3.0 | MIT |
-| CLIs/agents supported | 26 | 10+ | 5 | ~6 | 7 (claude, codex, opencode, gemini, agy, muse, pi) |
-| Desktop app | ✅ Electron | ❌ | ✅ macOS | ❌ (TUI) | ❌ |
-| Mobile app | ✅ iOS | ❌ | ❌ | ❌ | ❌ |
-| Cloud-hosted option | ✅ multica.ai | ❌ (shut down w/ Bloop) | ❌ | ❌ | ❌ |
-| Single binary | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Read-only client page | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Per-provider budget guardrail (blocks dispatch) | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Spec → tasks pipeline | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Deterministic executive summary | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Static export | ❌ | ❌ | ❌ | ❌ | ✅ `orch publish` |
+---
 
-*Vibe Kanban: Bloop shut down in April 2026 and handed the project to the
-community as Apache-2.0; cloud features were switched off, local/self-host
-use continues. Star counts and feature notes are current as of this
-writing — verify before citing them elsewhere, these projects move fast.*
+## Desktop app (macOS)
+
+The desktop app is an IDE for orch projects: a project's tasks with a run
+panel (start and stop `orch run` on this Mac or on a server), a *Plan* entry
+that walks an agent through orch's planning pipeline, conversations with
+Agent Client Protocol agents (Claude, Codex, Gemini, OpenCode…) beside the
+code, a file tree and editor, source control, terminals, and folders on remote
+machines over your own `ssh`.
+
+**Install.** Releases attach a DMG named
+`orch-desktop_<tag>_macos_universal_UNSIGNED.dmg`. It is **not notarized yet**
+(the signing secrets do not exist yet), so macOS blocks the first launch:
+right-click the app and choose **Open** (on macOS 15 and newer, **System
+Settings → Privacy & Security → Open Anyway**), or run
+`xattr -d com.apple.quarantine /Applications/orch.app`. If the latest release
+has no DMG yet, build it as [desktop/README.md](desktop/README.md) explains.
+
+The app bundles its own `orch`, stamped with the app's version, and uses it
+for its runs and conversations; it does not need, or touch, an `orch` on your
+`PATH`. [desktop/README.md](desktop/README.md) covers everything else: what
+the window lets in, remote servers, and the app's own network calls.
+
+---
+
+## Security model
+
+**orch runs coding agents unattended, with your permissions.** Read this before
+your first `orch run`.
+
+Every agent runs as you, in the task's working directory (its own git worktree
+when `dispatch.worktree_mode` is on, as the project templates set it). It
+**inherits your full environment**: the engine starts each CLI with
+`os.Environ()`, so API keys, tokens and anything else exported in your shell
+are visible to the agent. Each CLI is started in a mode that does not stop to
+ask for approval, because nobody is there to answer:
+
+| CLI | How orch launches it | What that means |
+|---|---|---|
+| `claude` | `-p --permission-mode acceptEdits --add-dir .` | Edits files without asking; runs a shell command only when the project's Claude settings allow it. `orch claude-permissions` adds the rules orch's agents need to `.claude/settings.json`, after asking. |
+| `codex` | `exec --approve-for-me` (implies codex's workspace-write sandbox) | No approval prompts. Writes are limited by codex's own sandbox to the worktree, `/tmp` and the directory of orch's database. |
+| `opencode` | `run --auto` | Approves every permission its own config does not deny. |
+| `gemini` | `-p`, with `GEMINI_CLI_TRUST_WORKSPACE=true` in its environment | Accepts the fresh worktree as trusted; what it then lets the agent run is gemini's own default. |
+| `agy` | `--print` | Headless, it runs only the commands allowed in its own settings and refuses the rest. `orch agy-permissions` adds the rules orch's agents need, after asking; agy keeps them in your home directory, so they apply to every agy session. |
+| `muse` | `exec --approval-mode never --disable-sandbox` | No approvals and no sandbox of its own. |
+| `pi` | `--mode json --no-extensions`, with `PI_OFFLINE=1` | pi has no permission prompts and no sandbox: its tools run unasked. The project's `.pi/extensions` are not loaded. |
+| `acp` | `orch acp run --agent <id>` | Any Agent Client Protocol agent through orch's bridge, which answers each permission request with "allow once". |
+
+**Optional sandbox.** `dispatch.sandbox: true` confines every agent with
+Landlock: read-write only its worktree, the project's database, its CLI's
+config and `/tmp`; read-only the system and the toolchains on `PATH`; nothing
+else in your home directory. It is **opt-in, Linux 5.19 or newer only, and
+filesystem-only**: it does not restrict the network or the environment. On a
+machine that cannot enforce it, `orch run` refuses to start rather than run
+unconfined. See [docs/CONFIG.md](docs/CONFIG.md).
+
+Report a vulnerability as [SECURITY.md](SECURITY.md) explains; please do not
+open a public issue for it.
+
+---
+
+## Network calls
+
+orch itself (not the agents it starts, which talk to their own providers)
+makes these calls:
+
+| What | Where | When | Turn it off |
+|---|---|---|---|
+| New-release check | `api.github.com` (orch's releases) | At most once a day, cached in `~/.orch`; unauthenticated, nothing about you or the project is sent | `ORCH_NO_UPDATE_CHECK=1` |
+| Critical-release gate | the same cached check | `orch run` and `orch dashboard` refuse to start on a version older than a release marked critical; offline, they start anyway | `ORCH_NO_UPDATE_CHECK=1`, or `--skip-update-check` once |
+| Agent CLI version check | `registry.npmjs.org` | `orch doctor`, `orch run` and the dashboard compare each agent CLI with its latest release, once a day per package | `update.check_clis: false`, or `ORCH_NO_UPDATE_CHECK=1` |
+| Desktop app update check | `api.github.com` | Once a day; shows a link, downloads nothing | *Settings > About*, or `ORCH_NO_UPDATE_CHECK=1` |
+| Telemetry | none today | **Opt-in and off by default** (`telemetry.enabled`). No collector is configured in the release build, so even when enabled nothing is sent unless you set `telemetry.endpoint` yourself. `DO_NOT_TRACK` always wins. | Leave it off, or set `DO_NOT_TRACK=1` |
+| `orch publish --to cloud` | a Cloudflare Worker in **your own** Cloudflare account, deployed by `orch cloud setup` | Only when you run it | Do not use it; `orch publish` writes a folder or a `gh-pages` branch instead |
+
+Other traffic happens only when you configure it: `git push` and `gh`/`glab`
+for pull requests, Slack or Discord webhooks, and a Cloudflare quick tunnel or
+Tailscale when you share a live dashboard link. Details:
+[docs/TELEMETRY.md](docs/TELEMETRY.md).
 
 ---
 
 ## Configuration
 
-One file. `orch init` writes it for you:
-
-```yaml
-# .orchestrator/config.yaml
-concurrency:
-  global_max: 4
-  per_provider:
-    claude: 2
-    gemini: 2
-
-state:
-  backend: sqlite         # default; `file` is legacy JSONL
-
-dispatch:
-  worktree_mode: true     # default; each task runs in its own git worktree
-
-vcs:
-  auto_pr: true           # default; one PR per finished task
-
-dashboard:
-  kanban:
-    refresh_interval_s: 10
-
-tunnel:
-  enabled: false          # flip to share a live link with your client (Cloudflare quick tunnel or Tailscale)
-
-github:
-  test_command: pytest    # CI workflow orch generates for you
-  auto_merge: false       # opt-in; requires branch protection
-
-notifications:
-  slack_webhook: ""       # optional: get pinged on task blocks / CI failures
-```
-
-Optional overrides drop in as their own files at the project root: `budgets.yaml` (spend guardrails), `model_router.yaml` (routing table — `orch router add-missing` populates it on demand).
+`orch init` writes `.orchestrator/config.yaml`; every key is in
+[docs/CONFIG.md](docs/CONFIG.md). Routing lives in `model_router.yaml` and
+spend guardrails in `budgets.yaml`. orch also serves its tasks to MCP-capable
+agents with `orch mcp` ([docs/MCP.md](docs/MCP.md)).
 
 ---
 
-## What your client sees
+## How orch compares
 
-With `tunnel: enabled: true` in `config.yaml`, `orch dashboard --tunnel` (or
-the **Start** button on the dashboard's Share page) opens a Cloudflare quick
-tunnel — no Cloudflare account needed, just `cloudflared`, whose install steps
-the page shows — and gives you a client page link with a token in it. The
-Share page can share through Tailscale instead (`tailscale serve` inside your
-tailnet, or Funnel for the public internet). Or skip the live link: `orch
-publish` writes the same page as a static site, to a folder or a `gh-pages`
-branch. Send
-it; the numbers update themselves, and stopping the tunnel revokes the link.
-The client gets:
+orch is one of several open-source tools for running CLI coding agents in
+parallel. Each project's description below is its own, from its GitHub page.
 
-![The client page — executive summary, phase timeline, ETA and blockers](docs/media/stakeholder.png)
+| Project | What it says it is | License |
+|---|---|---|
+| [Multica](https://github.com/multica-ai/multica) | A team workspace for coding agents: one shared board, self-hostable | see its repository |
+| [Vibe Kanban](https://github.com/BloopAI/vibe-kanban) | A board for Claude Code, Codex or any coding agent | Apache-2.0 |
+| [Agetor](https://github.com/alamops/agetor) | A local-first kanban running CLI agents in parallel, each in its own git worktree | MIT |
+| [Claude Squad](https://github.com/smtg-ai/claude-squad) | Manage multiple AI terminal agents | AGPL-3.0 |
+| [Orca](https://github.com/stablyai/orca) | Run a fleet of agents with your own subscription, on desktop, mobile and a remote runtime | MIT |
+| **orch** | A task-graph orchestrator for local agent CLIs: a CLI, a web dashboard, and a macOS desktop app | MIT |
 
-- **Executive summary** in plain business language, recomputed on every page load — no LLM call, so it is free and always says the same thing twice.
-- **Phase timeline** — progress per phase, bar width proportional to estimated effort, with the blocked phase called out.
-- **Blockers with the reason attached**, quoted straight into the summary: _"Stripe sandbox key still pending from the client."_
-- **ETA** — hours remaining at the current measured pace, with how fresh the numbers are.
+What orch puts at the center: the static task graph, a cost estimate before a
+run, a per-provider budget that holds tasks back, review by a second provider
+before the push, and a read-only progress page or PDF for the person the work
+is for.
 
-Spend is **off by default**: flip `dashboard.show_spend_to_stakeholder` if you
-want your client to see what the run has cost. Either way they never see a log
-line, a prompt, a diff, or a per-model cost breakdown.
+### Why not Orca?
 
-> _The demo GIF at the top was shot from [`docs/media/GIF-SCRIPT.md`](docs/media/GIF-SCRIPT.md). Walk-through in [`docs/DELIVERING-TO-STAKEHOLDERS.md`](docs/DELIVERING-TO-STAKEHOLDERS.md)._
-
----
-
-## What's in it, by layer
-
-Nothing below is required to start. The core is the story; the other layers
-are there when you need them.
-
-**Core — agents as a team, a page for your client**
-
-| Command | What it is for |
-|---|---|
-| `orch start "idea"` | The first command: sets the project up, plans the idea with claude, estimates it and runs the first tasks. |
-| `orch run` | Dispatches every ready task to its agent in parallel, each in its own worktree and PR, checked before the push, with CI watched. |
-| `orch dashboard` | Your screen: the agents at work, what needs you, each task's diff to accept or send back, and the Share button for a live client link. |
-| `orch publish` | Writes the client page as a static site, to a folder or a `gh-pages` branch (`--watch` keeps it current). |
-| The client page | What your client opens: progress by phase, blockers in plain words, the estimated finish. Live behind a token, or published. |
-
-**Agencies — several clients at once**
-
-| Command | What it is for |
-|---|---|
-| `orch dashboard --portfolio "~/clients/*"` | Every client project in one dashboard, so you see which one needs you without switching folders. |
-| `orch cloud setup` + `orch publish --to cloud` | Hosts each client page on a Cloudflare Worker in your own account, with a stable link that works while your machine is off. |
-| `orch report pdf` | The client page as a one-page A4 PDF, to attach to an email or an invoice. |
-| `orch notify digest` | The executive summary and each phase's progress, printed or sent to Slack/Discord (`--send`); cron it for a weekly update. |
-| `presentation.branding` | Your agency's name, logo and colour on the client page and the PDF instead of orch's. |
-
-**Integrations — the tools your client already uses**
-
-| Command | What it is for |
-|---|---|
-| `orch sync issues` | Turns the client's labelled GitHub issues into tasks (`gh-<number>`), adding only what is new on each run. |
-| `orch atomize --from spec-kit` / `--from openspec` | Runs a [spec-kit](https://github.com/github/spec-kit) or [OpenSpec](https://github.com/Fission-AI/OpenSpec) plan: each feature's or change's `tasks.md` becomes tasks with dependencies, run in parallel with a PR each. See [`docs/SPEC-IMPORT.md`](docs/SPEC-IMPORT.md). |
-| `orch export clickup` | Mirrors the plan into a ClickUp Folder for a client who tracks work there; re-run it and statuses follow. |
-| `orch export multica` | Creates the plan as Multica issues, one parent per phase. |
-| `orch ci setup` / `ci review` / `ci usage` | Writes the CI pipeline the repository calls for, runs an AI review of each PR inside CI, and adds up the billed Actions minutes. |
-| `orch mcp` | Lets an MCP-capable agent read and move orch's tasks as tools. |
-
-**Advanced — tuning and repair**
-
-| Command | What it is for |
-|---|---|
-| `orch bench` | Runs the same project on each provider and compares done tasks, time and spend (real agents, capped by `--max-usd`). |
-| `orch router suggest` / `router refresh` | Which route has worked for which kind of task, with cheaper or stronger suggestions; routes for models your CLIs gained. |
-| `orch knowledge curate` / `knowledge stats` | Merges and prunes the lessons agents wrote, as a PR; measures first-try success before and since the first lesson. |
-| `orch provider disable` / `enable` | Pauses a provider while it misbehaves; its tasks wait instead of failing. |
-| `orch budget set` | Changes a provider's token budget, window or threshold without editing YAML. |
-| `orch task salvage` | Accepts work an earlier attempt committed but never published, without running the agent again. |
-| `orch reset` | Finds tasks stuck in progress after a crash, and requeues them with `--requeue`. |
-| `orch dashboard token` | Rotates or inspects the token a client link needs. |
-| `orch config show` / `set` / `unset` | The effective config and where each value came from; edit keys keeping the file's comments. |
-| `orch findings` | The queue of bug reports agents wrote about orch itself; read each, then send or dismiss it. |
-| `orch upgrade` | Installs the latest release over this binary, checksum-verified. |
-| `orch claude-permissions` / `agy-permissions` | Adds the rules those CLIs need before their agents can report a task done; claude's also adds those for the programs the project's checks run. |
-
-[`docs/CLI.md`](docs/CLI.md) has every flag; the [manual](docs/MANUAL.en.md#15-features-by-layer)
-has the same layers.
-
----
-
-## Roadmap
-
-**Shipped** — worktrees, a pull request and CI watch per task, the budget window
-per provider, the client page and its PDF, the guided `orch init` wizard with
-five templates, the operator dashboard (Now, ⌘K, run receipts) in English,
-Spanish and Portuguese, `orch dashboard --demo`, `orch dashboard --portfolio`
-for agencies running several clients at once, and a live client link over a
-Cloudflare quick tunnel or Tailscale that requires a token. The [releases](https://github.com/Guria-Studio/orch/releases)
-are the living list.
-
-**Next** — a DAG visual editor and a VS Code extension.
-
-Every pull request here is reviewed in CI by an AI against a written checklist
-before a human merges it — see [`docs/CI-REVIEW.md`](docs/CI-REVIEW.md).
-
----
-
-## Follow the build
-
-A release a week, in the open: every change, what broke and the numbers behind
-it. [Releases](https://github.com/Guria-Studio/orch/releases) ·
-[Atom feed](https://github.com/Guria-Studio/orch/releases.atom) ·
-[LinkedIn, in Portuguese](https://www.linkedin.com/in/knaimero/) ·
-[X, in Spanish](https://x.com/hectorcanaimero) ·
-[tryorch.us](https://tryorch.us)
+orch's desktop app takes its inspiration from [Orca](https://github.com/stablyai/orca)'s
+IDE, down to its dark palette and chrome sizes, and that credit is due. If an
+agent IDE is what you want, try Orca. orch's angle is the work around the
+agents rather than the IDE itself: a task graph you can review before anything
+runs, estimates, verification by a different provider, and a page for your
+client. Its desktop app is a Go and Wails app over the same `orch` binary, and
+nothing in orch asks for an account.
 
 ---
 
 ## Documentation
 
-- [English manual](docs/MANUAL.en.md)
-- [Manual en español](docs/MANUAL.es.md)
-- [Manual em português](docs/MANUAL.pt.md)
-- [CLI reference (every command and flag)](docs/CLI.md)
-- [Running spec-kit and OpenSpec plans](docs/SPEC-IMPORT.md)
-- [Sharing the client page](docs/DELIVERING-TO-STAKEHOLDERS.md)
-- [Release process / tag scheme](docs/RELEASING.md)
-- [Developer notes](docs/README-dev.md)
-- [Roadmap (living doc)](docs/brainstorm/next-sprints.md)
+- [Manual](docs/MANUAL.en.md) · [Manual en español](docs/MANUAL.es.md) · [Manual em português](docs/MANUAL.pt.md)
+- [CLI reference](docs/CLI.md): every command and flag
+- [Configuration](docs/CONFIG.md): every `config.yaml` key
+- [MCP server](docs/MCP.md): orch's tools for MCP-capable agents
+- [Network calls and telemetry](docs/TELEMETRY.md)
+- [Releases and verifying them](docs/RELEASING.md)
+- [Desktop app](desktop/README.md)
+- [How pull requests are reviewed in CI](docs/CI-REVIEW.md)
+- [Developer notes](CONTRIBUTING.md)
 
----
+## Contributing
 
-## Python legacy
+Development happens on the `develop` branch: open pull requests against it.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the setup, tests and conventions,
+and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) applies in all community spaces.
 
-`orch` was originally a Python CLI + FastAPI dashboard; it's being
-rewritten as a single Go binary (this README, and everything above,
-describes the Go version). The last Python release is frozen on the
-`python-legacy` branch, tagged **`v0.11.0-py`** — no new features land on
-that line, only the Go binary moves forward.
+## Credits
 
-```bash
-pipx install git+https://github.com/Guria-Studio/orch.git@v0.11.0-py
-```
+- The desktop app's look and IDE layout are inspired by
+  [Orca](https://github.com/stablyai/orca) (MIT).
+- Third-party code and its licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Its own manual is preserved at that tag. See
-[`docs/RELEASING.md`](docs/RELEASING.md) for why the two lines share one
-tag namespace, split by a `-py` suffix.
+## License
+
+[MIT](LICENSE).
+
+orch is a non-commercial project: there is no company behind it and no paid
+plan, and one person maintains it. The MIT license still allows anyone to use
+it commercially, and that is fine.
