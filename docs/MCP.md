@@ -364,6 +364,8 @@ on another is refused too:
 | `options` | `question: string (1..500)`, `choices: [string (1..200)]` (2 to 8) | the question with one button per choice, plus *None of these* |
 | `estimate` | `only?: glob (1..200)`, `max_tasks?: int ≥ 0` — as `orch run --only` / `--max-tasks` | the next run's tasks, cost and wall time, the cost per provider, the confidence and past attempts, the backlog it skips, with **Run** and **Adjust** |
 | `spend` | `days?: 1..90` (default 14) | a stacked bar chart of the cost per provider per UTC day, each provider's total written, with *Show as table* |
+| `chart` | `kind: "bar" \| "line"`, `title?: string (≤500)`, `labels: [string (≤500)]` (1 to 366), `series: [{name: string (1..500), values: [number]}]` (1 to 8, each with exactly one value per label) | the agent's figures as bars or lines, one colour per series from the app's palette, a legend naming each series, with *Show as table*; under the *Data from the agent* mark |
+| `table` | `title?: string (≤500)`, `columns: [string (≤500)]` (1 to 12), `rows: [[string (≤500)]]` (at most 200, each with exactly one cell per column) | the agent's rows as a table sortable by any column, every cell text, rows opening nothing; under the *Data from the agent* mark |
 
 - **Numbers come from orch.** `tasks` takes a filter, never rows: `orch mcp`
   selects the tasks exactly as `orch_list_tasks` does (same filter, same
@@ -386,6 +388,20 @@ on another is refused too:
   table, every provider): the cost per provider per UTC day over the last
   `days` days, today included, every day listed even when nothing was
   spent, rounded to cents, with each provider's total for the period.
+- **`chart` and `table` are the agent's own data**, for figures orch does
+  not hold: test results, benchmark timings, a comparison the agent
+  computed. For the project's tasks, estimate or spend use `tasks`,
+  `estimate` and `spend`, whose figures orch reads itself. Every chart or
+  table carries a visible *Data from the agent* mark (a word and an icon,
+  above it), so the operator never takes it for orch's own figures; its
+  `title` is the component's heading, else *Chart* or *Table*. The agent
+  chooses no colour, style, font or URL: the input has no field for one,
+  and any extra field is refused. Numbers must be JSON numbers (a string,
+  `null`, `NaN`, `Infinity` or a value beyond a float64 is refused), and a
+  series whose `values` count differs from `labels`, or a row whose cell
+  count differs from `columns`, fails the call naming the series or row;
+  nothing reaches the window. Saved conversations keep the component as
+  drawn, stamped with the time of the call.
 - **The text result is the same data.** For `tasks`: one line per row,
   `<id> — <title> (<status>)`, then `and N more` when the cap left some
   out, or `No tasks match <filter>` when nothing matched. For `estimate`:
@@ -394,7 +410,10 @@ on another is refused too:
   backlog note and, when a run holds the project, `A run is already going`.
   For `spend`: the period and its total, `By provider: …`, then one line
   per day (`2026-12-17: claude $1.00, codex $0.20`, or `nothing`); with
-  nothing recorded, `No spend recorded in the last N days`.
+  nothing recorded, `No spend recorded in the last N days`. For `chart`
+  and `table` it starts `Data from the agent:` and restates what was sent:
+  the kind, title and sizes, then `Labels: …` and one `<series>: v1, v2, …`
+  line per series, or the columns and one `cell | cell | …` line per row.
 - **`options` waits for the click**, up to 10 minutes. The result's first
   line is the outcome — `chosen: <label>`, `dismissed` (*None of these*:
   ask the operator in words), `cancelled` (the turn or the conversation

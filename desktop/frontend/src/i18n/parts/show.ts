@@ -62,6 +62,15 @@ export const en = {
   "show.spend.col.day": "Day",
   "show.spend.col.total": "Total",
   "show.spend.bar": "{day}, {provider}: {cost}",
+  "show.heading.chart": "Chart",
+  "show.heading.table": "Table",
+  "show.chart.show_table": "Show as table",
+  "show.chart.show_chart": "Show as chart",
+  "show.chart.col.label": "Label",
+  "show.chart.point": "{label}, {series}: {value}",
+  "show.chart.no_value": "no value",
+  "show.chart.table_caption": "{title}, as a table",
+  "show.table.empty": "No rows",
 };
 
 export const es = {
@@ -123,6 +132,15 @@ export const es = {
   "show.spend.col.day": "Día",
   "show.spend.col.total": "Total",
   "show.spend.bar": "{day}, {provider}: {cost}",
+  "show.heading.chart": "Gráfico",
+  "show.heading.table": "Tabla",
+  "show.chart.show_table": "Ver como tabla",
+  "show.chart.show_chart": "Ver como gráfico",
+  "show.chart.col.label": "Etiqueta",
+  "show.chart.point": "{label}, {series}: {value}",
+  "show.chart.no_value": "sin valor",
+  "show.chart.table_caption": "{title}, como tabla",
+  "show.table.empty": "Sin filas",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -184,4 +202,13 @@ export const pt = {
   "show.spend.col.day": "Dia",
   "show.spend.col.total": "Total",
   "show.spend.bar": "{day}, {provider}: {cost}",
+  "show.heading.chart": "Gráfico",
+  "show.heading.table": "Tabela",
+  "show.chart.show_table": "Ver como tabela",
+  "show.chart.show_chart": "Ver como gráfico",
+  "show.chart.col.label": "Rótulo",
+  "show.chart.point": "{label}, {series}: {value}",
+  "show.chart.no_value": "sem valor",
+  "show.chart.table_caption": "{title}, como tabela",
+  "show.table.empty": "Nenhuma linha",
 } satisfies Shape<typeof en>;

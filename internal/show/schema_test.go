@@ -120,3 +120,113 @@ func TestSchemaIsAOneOfOfClosedBranches(t *testing.T) {
 		}
 	}
 }
+
+// F11: the agent's own chart and table, inside their caps (PRD 004 NFR-2).
+func TestValidateAcceptsAChartAndATable(t *testing.T) {
+	for _, in := range []string{
+		`{"component":"chart","kind":"bar","title":"Coverage","labels":["a","b","c"],"series":[{"name":"x","values":[1,2,3]},{"name":"y","values":[0.5,-1,1e300]}]}`,
+		`{"component":"chart","kind":"line","labels":["mon"],"series":[{"name":"x","values":[1]}]}`,
+		`{"component":"table","title":"Flaky tests","columns":["test","runs","fails"],"rows":[["a","10","2"],["b","3","0"]]}`,
+		`{"component":"table","columns":["only"],"rows":[]}`,
+	} {
+		if err := Validate(json.RawMessage(in), Components...); err != nil {
+			t.Errorf("Validate(%s) = %v, want nil", in, err)
+		}
+	}
+}
+
+func TestValidateRefusesAChartOrTableOverItsCaps(t *testing.T) {
+	series := func(n, points int) string {
+		var b strings.Builder
+		b.WriteString(`[`)
+		for i := range n {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString(`{"name":"s","values":[`)
+			for j := range points {
+				if j > 0 {
+					b.WriteString(",")
+				}
+				b.WriteString("1")
+			}
+			b.WriteString(`]}`)
+		}
+		b.WriteString(`]`)
+		return b.String()
+	}
+	labels := func(n int) string {
+		return `[` + strings.TrimSuffix(strings.Repeat(`"l",`, n), ",") + `]`
+	}
+	columns := func(n int) string { return labels(n) }
+	rows := func(n int) string {
+		return `[` + strings.TrimSuffix(strings.Repeat(`["c"],`, n), ",") + `]`
+	}
+	long := strings.Repeat("x", MaxCellLen+1)
+	deep := strings.Repeat("[", 5000) + strings.Repeat("]", 5000)
+	for name, in := range map[string]string{
+		"nine series":                 `{"component":"chart","kind":"bar","labels":["a"],"series":` + series(9, 1) + `}`,
+		"367 points":                  `{"component":"chart","kind":"bar","labels":` + labels(367) + `,"series":` + series(1, 367) + `}`,
+		"thirteen columns":            `{"component":"table","columns":` + columns(13) + `,"rows":[]}`,
+		"201 rows":                    `{"component":"table","columns":["c"],"rows":` + rows(201) + `}`,
+		"a 501-character cell":        `{"component":"table","columns":["c"],"rows":[["` + long + `"]]}`,
+		"kind pie":                    `{"component":"chart","kind":"pie","labels":["a"],"series":[{"name":"x","values":[1]}]}`,
+		"no series":                   `{"component":"chart","kind":"bar","labels":["a"],"series":[]}`,
+		"no kind":                     `{"component":"chart","labels":["a"],"series":[{"name":"x","values":[1]}]}`,
+		"no columns":                  `{"component":"table","columns":[],"rows":[]}`,
+		"a value as a string":         `{"component":"chart","kind":"bar","labels":["a"],"series":[{"name":"x","values":["1"]}]}`,
+		"a NaN value":                 `{"component":"chart","kind":"bar","labels":["a"],"series":[{"name":"x","values":["NaN"]}]}`,
+		"a bare NaN":                  `{"component":"chart","kind":"bar","labels":["a"],"series":[{"name":"x","values":[NaN]}]}`,
+		"an Infinity value":           `{"component":"chart","kind":"bar","labels":["a"],"series":[{"name":"x","values":[Infinity]}]}`,
+		"a value over float64":        `{"component":"chart","kind":"bar","labels":["a"],"series":[{"name":"x","values":[1e400]}]}`,
+		"a null value":                `{"component":"chart","kind":"bar","labels":["a"],"series":[{"name":"x","values":[null]}]}`,
+		"a colour from the agent":     `{"component":"chart","kind":"bar","labels":["a"],"series":[{"name":"x","values":[1],"color":"red"}]}`,
+		"a style on the chart":        `{"component":"chart","kind":"bar","style":"x","labels":["a"],"series":[{"name":"x","values":[1]}]}`,
+		"a url on the table":          `{"component":"table","href":"javascript:alert(1)","columns":["c"],"rows":[]}`,
+		"a number cell":               `{"component":"table","columns":["c"],"rows":[[1]]}`,
+		"a nested cell":               `{"component":"table","columns":["c"],"rows":[[["x"]]]}`,
+		"an object cell":              `{"component":"table","columns":["c"],"rows":[[{"html":"<b>x</b>"}]]}`,
+		"deep nesting":                `{"component":"table","columns":["c"],"rows":` + deep + `}`,
+		"a 501-character title":       `{"component":"table","title":"` + long + `","columns":["c"],"rows":[]}`,
+		"a 501-character label":       `{"component":"chart","kind":"bar","labels":["` + long + `"],"series":[{"name":"x","values":[1]}]}`,
+		"a 501-character series name": `{"component":"chart","kind":"bar","labels":["a"],"series":[{"name":"` + long + `","values":[1]}]}`,
+		"a 501-character column":      `{"component":"table","columns":["` + long + `"],"rows":[]}`,
+		"rows on a chart":             `{"component":"chart","kind":"bar","labels":["a"],"series":[{"name":"x","values":[1]}],"rows":[]}`,
+		"series on a table":           `{"component":"table","columns":["c"],"rows":[],"series":[]}`,
+		"a tasks field on chart":      `{"component":"chart","kind":"bar","labels":["a"],"series":[{"name":"x","values":[1]}],"limit":3}`,
+	} {
+		if err := Validate(json.RawMessage(in), Components...); err == nil {
+			t.Errorf("%s: Validate accepted it", name)
+		}
+	}
+}
+
+// The advertised schema stays a plain object with the agent's components in
+// it (anthropics/claude-code#45106), and takes a chart and a table.
+func TestToolSchemaTakesAChartAndATable(t *testing.T) {
+	s := ToolSchema(Components...)
+	if s.OneOf != nil || s.AnyOf != nil || s.AllOf != nil {
+		t.Fatal("the tool schema has a combinator at its root")
+	}
+	rs, err := s.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{
+		`{"component":"chart","kind":"bar","labels":["a"],"series":[{"name":"x","values":[1]}]}`,
+		`{"component":"table","columns":["c"],"rows":[["v"]]}`,
+	} {
+		var v any
+		_ = json.Unmarshal([]byte(in), &v)
+		if err := rs.Validate(v); err != nil {
+			t.Errorf("the tool schema refused %s: %v", in, err)
+		}
+	}
+}
+
+// Every branch resolves together: the strict oneOf of the whole catalog.
+func TestSchemaOfTheWholeCatalogResolves(t *testing.T) {
+	if _, err := Schema(Components...).Resolve(nil); err != nil {
+		t.Fatal(err)
+	}
+}

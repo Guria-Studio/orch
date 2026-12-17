@@ -22,7 +22,7 @@ import (
 // and the tool answers with the same data as text.
 
 // showComponents are the components this server draws.
-var showComponents = []string{show.Tasks, show.Options, show.Estimate, show.Spend}
+var showComponents = []string{show.Tasks, show.Options, show.Estimate, show.Spend, show.Chart, show.Table}
 
 const showDescription = "Draw a component in the operator's desktop chat, instead of writing " +
 	"it as text. component \"tasks\" shows the project's tasks as a table the operator can " +
@@ -36,6 +36,12 @@ const showDescription = "Draw a component in the operator's desktop chat, instea
 	"give only (a task-id glob, as orch run --only) and max_tasks if the question narrows the run, " +
 	"never figures: they are orch estimate's. component \"spend\" charts what the project spent " +
 	"per provider and UTC day — use it for \"what have we spent?\"; give days (1 to 90, default 14). " +
+	"component \"chart\" (kind bar or line, labels, 1 to 8 series of {name, values} with one number per " +
+	"label, at most 366 labels) and component \"table\" (1 to 12 columns, at most 200 rows of text cells, " +
+	"one per column, each at most 500 characters) draw figures YOU supply, under a visible \"Data from " +
+	"the agent\" mark — use them only for data orch does not hold (test results, benchmark numbers, a " +
+	"comparison you computed), never for the project's tasks, estimate or spend, which tasks, estimate and " +
+	"spend read from orch. Every string is shown as plain text. " +
 	"The tool's result is the same data as text."
 
 func (s *server) registerShow(srv *mcpsdk.Server) {
@@ -71,6 +77,8 @@ func (s *server) show(ctx context.Context, req *mcpsdk.CallToolRequest, in json.
 		shown, err = s.resolveEstimate(ctx, in)
 	case show.Spend:
 		shown, err = s.resolveSpend(ctx, in)
+	case show.Chart, show.Table:
+		shown, err = s.resolveAgent(in)
 	default: // Validate refused it
 		return nil, nil, fmt.Errorf("component %q is not drawn here", head.Component)
 	}

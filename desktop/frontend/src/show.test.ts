@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLanguage } from "./i18n";
-import { asOf, hidesTool, readShown, readTasks, readOptions, readEstimate, readSpend, ASYNC_COMPONENTS } from "./show";
+import { asOf, hidesTool, readShown, readTasks, readOptions, readEstimate, readSpend, readChart, readTable, agentTitle, ASYNC_COMPONENTS } from "./show";
 
 afterEach(() => setLanguage("en"));
 
@@ -18,7 +18,7 @@ describe("readShown", () => {
     expect(readShown(null)).toBeNull();
   });
   it("names the components the lazy chunk draws", () => {
-    expect(ASYNC_COMPONENTS).toEqual(["tasks", "options", "estimate", "spend"]);
+    expect(ASYNC_COMPONENTS).toEqual(["tasks", "options", "estimate", "spend", "chart", "table"]);
   });
 });
 
@@ -60,5 +60,41 @@ describe("asOf", () => {
   it("formats the stamp through fmt, empty when unreadable", () => {
     expect(asOf("2026-12-17T10:05:00Z")).toMatch(/\d{2}:\d{2}/);
     expect(asOf("nope")).toBe("");
+  });
+});
+
+describe("readChart / readTable", () => {
+  it("keeps the agent's strings as written, one value per label, non-numbers as gaps", () => {
+    const c = readChart({
+      kind: "line",
+      title: "<b>t</b>",
+      labels: ["a", 2, "c"],
+      series: [{ name: "[x](javascript:alert(1))", values: [1, "2", Infinity] }, { name: 5, values: [1] }, "junk", { name: "long", values: [1, 2, 3, 4] }],
+    });
+    expect(c.kind).toBe("line");
+    expect(c.title).toBe("<b>t</b>");
+    expect(c.labels).toEqual(["a", "", "c"]);
+    expect(c.series).toEqual([
+      { name: "[x](javascript:alert(1))", values: [1, null, null] },
+      { name: "", values: [1, null, null] },
+      { name: "long", values: [1, 2, 3] },
+    ]);
+  });
+  it("reads any other kind as bars and caps what it draws", () => {
+    const c = readChart({ kind: "pie", labels: Array.from({ length: 400 }, (_, i) => String(i)), series: Array.from({ length: 9 }, () => ({ name: "s", values: [] })) });
+    expect(c.kind).toBe("bar");
+    expect(c.labels).toHaveLength(366);
+    expect(c.series).toHaveLength(8);
+    expect(readChart(null)).toEqual({ kind: "bar", title: "", labels: [], series: [] });
+  });
+  it("reads a table's cells as strings, a cell per column", () => {
+    const t = readTable({ title: 7, columns: ["a", "b"], rows: [["1", 2], ["x", "y", "z"], "junk", [{ __html: "<b>x</b>" }]] });
+    expect(t).toEqual({ title: "", columns: ["a", "b"], rows: [["1", ""], ["x", "y"], ["", ""]] });
+    expect(readTable(undefined)).toEqual({ title: "", columns: [], rows: [] });
+  });
+  it("names the agent's title of a chart or table only", () => {
+    expect(agentTitle({ id: "1", component: "chart", v: 1, at: "", source: "agent", data: { title: "T" } })).toBe("T");
+    expect(agentTitle({ id: "1", component: "table", v: 1, at: "", source: "agent", data: { title: 3 } })).toBe("");
+    expect(agentTitle({ id: "1", component: "tasks", v: 1, at: "", source: "orch", data: { title: "T" } })).toBe("");
   });
 });
