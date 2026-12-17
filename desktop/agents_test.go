@@ -192,3 +192,44 @@ func TestOpenAgentTerminal(t *testing.T) {
 		t.Errorf("output %q, want %q", got, want)
 	}
 }
+
+// Settings → Agents lists the agents on this machine, with no folder: each
+// with the CLI a terminal runs and what a chat runs, or why it cannot.
+func TestInstalledAgents(t *testing.T) {
+	home, bin := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin)
+	touch(t, filepath.Join(bin, "claude"), "#!/bin/sh\n")
+	touch(t, filepath.Join(bin, "npx"), "#!/bin/sh\n")
+	touch(t, filepath.Join(home, ".local", "bin", "muse"), "#!/bin/sh\n")
+	touch(t, filepath.Join(home, ".pi", "agent", "auth.json"), "{}")
+	reg, err := acp.EmbeddedRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// (Only the seeded agents are checked: the absolute install dirs,
+	// /opt/homebrew/bin and /usr/local/bin, can hold others on a dev Mac.)
+	byID := map[string]InstalledAgent{}
+	for _, a := range installedAgents(home, reg) {
+		byID[a.ID] = a
+	}
+	for _, id := range []string{"claude-acp", "pi-acp", "muse-code"} {
+		if _, ok := byID[id]; !ok {
+			t.Fatalf("%s missing from %+v", id, byID)
+		}
+	}
+	if _, ok := byID["antigravity-acp"]; ok {
+		t.Errorf("antigravity-acp listed with nothing installed: %+v", byID["antigravity-acp"])
+	}
+	if a := byID["claude-acp"]; a.Name != "Claude" || a.CLI != "claude" || a.Command != "claude" || !a.Terminal || !a.Chat || !strings.HasPrefix(a.ChatCommand, "npx -y ") {
+		t.Errorf("claude-acp = %+v", a)
+	}
+	// Set up but no binary: a chat, no terminal; the command is still named.
+	if a := byID["pi-acp"]; a.Command != "pi" || a.Terminal || !a.Chat || a.ChatCommand == "" {
+		t.Errorf("pi-acp = %+v", a)
+	}
+	// Its binary off PATH: a terminal, and the reason a chat cannot start.
+	if a := byID["muse-code"]; a.Command != "muse" || !a.Terminal || a.Chat || a.ChatError == "" || a.ChatCommand != "" {
+		t.Errorf("muse-code = %+v", a)
+	}
+}
