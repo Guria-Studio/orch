@@ -7,9 +7,9 @@
 		"0409": {
 			"FileVersion": "0.0.0",
 			"ProductVersion": "0.0.0",
-			"CompanyName": "Guria Studio",
+			"CompanyName": "The orch authors",
 			"FileDescription": "Run AI coding agents as a team",
-			"LegalCopyright": "(c) 2026, Guria Studio",
+			"LegalCopyright": "(c) 2026 The orch authors",
 			"ProductName": "orch",
 			"Comments": "orch desktop"
 		}

@@ -8,7 +8,7 @@
     !define INFO_PROJECTNAME "orch"
 !endif
 !ifndef INFO_COMPANYNAME
-    !define INFO_COMPANYNAME "Guria Studio"
+    !define INFO_COMPANYNAME "The orch authors"
 !endif
 !ifndef INFO_PRODUCTNAME
     !define INFO_PRODUCTNAME "orch"
@@ -17,7 +17,7 @@
     !define INFO_PRODUCTVERSION "0.0.0"
 !endif
 !ifndef INFO_COPYRIGHT
-    !define INFO_COPYRIGHT "(c) 2026, Guria Studio"
+    !define INFO_COPYRIGHT "(c) 2026 The orch authors"
 !endif
 !ifndef PRODUCT_EXECUTABLE
     !define PRODUCT_EXECUTABLE "${INFO_PROJECTNAME}.exe"

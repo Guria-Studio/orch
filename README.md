@@ -8,7 +8,7 @@
 
 orch reads a `tasks.json` dependency graph and dispatches each ready task to
 the coding agent CLI you route it to (`claude`, `codex`, `opencode`, `gemini`,
-`agy`, `muse` or `pi`), on your machine, with your own logins and keys. It is
+`agy`, `muse`, `pi` or any ACP agent), on your machine, with your own logins and keys. It is
 one Go binary with no daemon and no hosted service, plus an optional macOS
 desktop app built on it.
 

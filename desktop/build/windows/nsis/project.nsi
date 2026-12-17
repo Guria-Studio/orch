@@ -20,10 +20,10 @@ Unicode true
 ## The following information is taken from the wails_tools.nsh file, but they can be overwritten here.
 ####
 ## !define INFO_PROJECTNAME    "my-project" # Default "orch"
-## !define INFO_COMPANYNAME    "My Company" # Default "Guria Studio"
+## !define INFO_COMPANYNAME    "My Company" # Default "The orch authors"
 ## !define INFO_PRODUCTNAME    "My Product Name" # Default "orch"
 ## !define INFO_PRODUCTVERSION "1.0.0"     # Default "0.0.0"
-## !define INFO_COPYRIGHT      "(c) Now, My Company" # Default "(c) 2026, Guria Studio"
+## !define INFO_COPYRIGHT      "(c) Now, My Company" # Default "(c) 2026 The orch authors"
 ###
 ## !define PRODUCT_EXECUTABLE  "Application.exe"      # Default "${INFO_PROJECTNAME}.exe"
 ## !define UNINST_KEY_NAME     "UninstKeyInRegistry"  # Default "${INFO_COMPANYNAME}${INFO_PRODUCTNAME}"

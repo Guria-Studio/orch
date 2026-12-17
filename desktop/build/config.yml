@@ -5,11 +5,11 @@ version: '3'
 
 # This information is used to generate the build assets.
 info:
-  companyName: "Guria Studio" # The name of the company
+  companyName: "The orch authors" # The name of the company
   productName: "orch" # The name of the application
   productIdentifier: "us.tryorch.desktop" # The unique product identifier
   description: "Run AI coding agents as a team" # The application description
-  copyright: "(c) 2026, Guria Studio" # Copyright text
+  copyright: "(c) 2026 The orch authors" # Copyright text
   comments: "orch desktop" # Comments
   version: "0.0.0" # A placeholder: packaging stamps the tag into the bundle's Info.plist (scripts/stamp-version.sh)
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
