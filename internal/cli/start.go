@@ -108,7 +108,7 @@ func runStart(cmd *cobra.Command, flags *projectFlags, idea string, yes, noRun, 
 		if _, err := pickPlanner("", router.OnPath); err != nil {
 			return withExitCode(1, err)
 		}
-		consent := term.ConfirmOrYes
+		consent := term.ConfirmOrNo
 		if yes {
 			consent = nil
 		}
@@ -450,22 +450,22 @@ func installedCLIs() []string {
 }
 
 // scaffoldForStart creates a project at root with every default and one
-// question, report_findings (#536; consent nil under --yes keeps the
-// default): models from the CLIs on PATH, no sample task, and agents in the
-// checkout when there is nowhere to open a pull request.
+// question, report_findings (#536; no by default, and consent nil under
+// --yes keeps the no): models from the CLIs on PATH, no sample task, and
+// agents in the checkout when there is nowhere to open a pull request.
 func scaffoldForStart(ctx context.Context, root string, consent func(string) (bool, error), say func(string, ...any)) error {
 	lists, failed := scaffold.DiscoverModels(ctx, router.OnPath)
 	tiers, err := scaffold.InstalledTierDefaults(router.OnPath, lists)
 	if err != nil {
 		return err
 	}
-	send := true
+	send := false
 	if consent != nil {
 		if send, err = consent(reportFindingsQuestion); err != nil {
 			return err
 		}
 	}
-	res, err := scaffold.Run(scaffold.Options{Root: root, TierDefaults: tiers, NoSampleTask: true, NoReportFindings: !send})
+	res, err := scaffold.Run(scaffold.Options{Root: root, TierDefaults: tiers, NoSampleTask: true, ReportFindings: send})
 	if err != nil {
 		return fmt.Errorf("scaffolding %s: %w", root, err)
 	}
@@ -479,9 +479,7 @@ func scaffoldForStart(ctx context.Context, root string, consent func(string) (bo
 	if line := discoveryLine(root, lists, failed); line != "" {
 		say("· models: %s", line)
 	}
-	if send {
-		say("%s", reportFindingsNotice)
-	}
+	say("%s", reportFindingsLine(send))
 	return runLocallyWhenNoForge(root, true, say)
 }
 

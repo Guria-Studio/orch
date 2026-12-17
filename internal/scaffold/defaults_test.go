@@ -37,7 +37,6 @@ var scaffoldOptIns = map[string]string{
 	// so an upgrade never turns a feature on behind the operator's back.
 	"dispatch.min_free_disk_mb":   "#497: 2048 in a new project; absent = 0, never holds a dispatch",
 	"retry.conflict.max_attempts": "#438: 1 in a new project; absent = off",
-	"report_findings.enabled":     "#399: on in a new project; absent = off",
 	"verify.enabled":              "#398: on in a new project; absent = off",
 	"evidence.pr_comment":         "#520: on in a new project; absent = off",
 	"knowledge.enabled":           "#451: on in a new project; absent = off",

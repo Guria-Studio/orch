@@ -259,7 +259,7 @@ func smokeProject(root string, routes map[model.Backend]smokeRoute, nonce string
 	if err := smokeGit(root, "init", "-q", "-b", "main"); err != nil {
 		return err
 	}
-	if _, err := scaffold.Run(scaffold.Options{Root: root, Name: "orch-smoke", BaseBranch: "main", NoSampleTask: true, NoReportFindings: true}); err != nil {
+	if _, err := scaffold.Run(scaffold.Options{Root: root, Name: "orch-smoke", BaseBranch: "main", NoSampleTask: true}); err != nil {
 		return err
 	}
 	config := fmt.Sprintf(`concurrency:

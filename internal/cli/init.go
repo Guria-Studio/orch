@@ -42,6 +42,7 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 		force       bool
 		sdd         bool
 		noFindings  bool
+		findings    bool
 		advanced    bool
 		models      []string
 		noPerms     bool
@@ -64,7 +65,7 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 				Force:    force,
 				SDD:      sdd,
 
-				NoReportFindings: noFindings,
+				ReportFindings: findings && !noFindings,
 			}
 			if len(args) == 1 {
 				opts.Root = args[0]
@@ -72,7 +73,7 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 
 			// Python's `_is_scaffolder_flag_provided`: a path or any of the
 			// flags means batch.
-			batch := opts.Root != "" || template != "" || projectName != "" || force || sdd || noFindings || len(models) > 0
+			batch := opts.Root != "" || template != "" || projectName != "" || force || sdd || noFindings || findings || len(models) > 0
 			// Each installed CLI's current models, before the wizard shows a
 			// tier default: a packaged route its CLI no longer lists is not
 			// one (#397). Bounded per CLI; a failure keeps the packaged routes.
@@ -98,12 +99,12 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 					// "Aborted. Nothing written."
 					return nil
 				}
-				// Asked once, yes by default (#536); batch keeps the default.
-				send, err := term.ConfirmOrYes(reportFindingsQuestion)
+				// Asked once, no by default; batch keeps the default.
+				send, err := term.ConfirmOrNo(reportFindingsQuestion)
 				if err != nil {
 					return err
 				}
-				opts.NoReportFindings = !send
+				opts.ReportFindings = send
 			}
 			if opts.Root == "" {
 				cwd, err := os.Getwd()
@@ -170,8 +171,10 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 		"Overwrite an existing project's files")
 	cmd.Flags().BoolVar(&sdd, "sdd", false,
 		"Also scaffold the openspec/ layout")
+	cmd.Flags().BoolVar(&findings, "report-findings", false,
+		"Write report_findings.enabled: true: agents queue the bugs they find in orch, and you review each before it is sent (off by default)")
 	cmd.Flags().BoolVar(&noFindings, "no-report-findings", false,
-		"Write report_findings.enabled: false (it is on by default: agents queue the bugs they find in orch, and you review each before it is sent)")
+		"Write report_findings.enabled: false, the default (kept for scripts that pass it)")
 	cmd.Flags().BoolVar(&noPerms, "no-permissions", false,
 		"Do not allow orch's agent rules in the settings of the CLIs the project uses; orch claude-permissions / orch agy-permissions add them later")
 	cmd.Flags().StringArrayVar(&models, "model", nil,
@@ -240,10 +243,8 @@ func printInitResult(cmd *cobra.Command, res scaffold.Result, opts scaffold.Opti
 	say("Config: %s/.orchestrator/config.yaml", res.Root)
 	say("  One file. `budgets.yaml` and `dashboard.yaml` are optional overrides")
 	say("  that deep-merge on top if you drop them in the project root.")
-	if !opts.NoReportFindings {
-		say("")
-		say(reportFindingsNotice)
-	}
+	say("")
+	say("%s", reportFindingsLine(opts.ReportFindings))
 }
 
 // discoveryLine is init's and start's one line about the models (#547),
@@ -257,11 +258,25 @@ func discoveryLine(root string, lists scaffold.ModelLists, failed []model.Backen
 // reportFindingsQuestion is init's and start's consent question (#536).
 const reportFindingsQuestion = "Send orch the bugs your agents find in it? You review each one before it is sent."
 
-// reportFindingsNotice is what init and start say about report_findings,
-// which a new project has on (#399): agents queue, the operator sends (#536).
+// reportFindingsNotice is what init and start say when the operator turned
+// report_findings on: agents queue, the operator sends (#536).
 const reportFindingsNotice = "report_findings is on: your agents queue the bugs they find in orch, and nothing is sent until you " +
 	"review it with `orch findings`.\n" +
 	"  Turn it off with report_findings.enabled: false in .orchestrator/config.yaml."
+
+// reportFindingsOff is what init and start say when report_findings stays
+// off, a new project's default: what it would do, and how to turn it on.
+const reportFindingsOff = "report_findings is off: with it on, your agents queue the bugs they find in orch for you to review; " +
+	"nothing leaves this machine until you send one with `orch findings`, as a public issue under your gh login.\n" +
+	"  Turn it on with `orch init --report-findings` in a new project, or report_findings.enabled: true in .orchestrator/config.yaml."
+
+// reportFindingsLine is init's and start's one notice about report_findings.
+func reportFindingsLine(on bool) string {
+	if on {
+		return reportFindingsNotice
+	}
+	return reportFindingsOff
+}
 
 // planSteps is how init and an empty `orch run` say to plan the work:
 // `orch start` (#377) installs the planning skills and has claude plan it.

@@ -810,7 +810,7 @@ turn orch's own bug reports into tasks for orch, and every run would add more.
 
 ```yaml
 report_findings:
-  enabled: true    # what `orch init` writes; absent = false
+  enabled: false   # what `orch init` writes unless you say yes; absent = false
 ```
 
 Turns on the MCP tool `orch_report_finding` (see [`MCP.md`](MCP.md)): an agent
@@ -821,10 +821,14 @@ filed, secrets already redacted, and `orch findings send ID` files it as an
 `auto-reported` issue on Guria-Studio/orch with your `gh` login; `dismiss`
 drops it. `orch run` ends by saying how many wait. It also adds a closing,
 optional "Feedback about orch itself" block to every dispatch prompt, so
-agents are asked for those ideas rather than only reporting what blocked them. **On in new projects,
-off when the key is absent** (#399): `orch init` (its wizard) and `orch start` ask once — "Send orch
-the bugs your agents find in it? You review each one before it is sent." — yes by default, and write
-the answer; `--yes`, a batch `init` and input that runs out keep the yes; `--no-report-findings` writes `false`. A config without the block — any project from before, or written
+agents are asked for those ideas rather than only reporting what blocked them. **Off in new projects,
+and off when the key is absent**: `orch init` (its wizard) and `orch start` ask once — "Send orch
+the bugs your agents find in it? You review each one before it is sent." — **no** by default, write the
+answer and say how to turn it on; `--yes`, a batch `init` and input that runs out keep the no;
+`orch init --report-findings` writes `true` (`--no-report-findings`, the default, is still accepted).
+Turned on, nothing leaves the machine by itself: reports wait, redacted, in the project's `orch.db` until
+you send one. (#399 had made it on by default; it is off again so a first project opts its operator into
+nothing.) A config without the block — any project from before, or written
 by hand — stays off, so upgrading orch never starts publishing under your account. Not the Python line's `findings:` block, which
 was removed and still warns.
 

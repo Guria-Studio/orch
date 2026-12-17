@@ -138,8 +138,9 @@ Flags:
       --force                 Overwrite an existing project's files
   -h, --help                  help for init
       --no-permissions        Do not allow orch's agent rules in the settings of the CLIs the project uses; orch claude-permissions / orch agy-permissions add them later
-      --no-report-findings    Write report_findings.enabled: false (it is on by default: agents queue the bugs they find in orch, and you review each before it is sent)
+      --no-report-findings    Write report_findings.enabled: false, the default (kept for scripts that pass it)
       --project-name string   Name used in generated files; default = the directory name
+      --report-findings       Write report_findings.enabled: true: agents queue the bugs they find in orch, and you review each before it is sent (off by default)
       --sdd                   Also scaffold the openspec/ layout
       --template string       Project template (chatbot-whatsapp, data-pipeline, expo-mobile, nextjs-saas, python-api); omit for a blank project
 ```
@@ -192,10 +193,12 @@ con las reglas deny, ask y allow, en ese orden como claude; nombran la regla
 las que faltan después de preguntar; una regla deny o ask la quitas tú. `init`
 y `start` nunca las escriben por su cuenta.
 
-Un proyecto nuevo trae `report_findings.enabled: true`: el wizard y
-`orch start` lo preguntan una vez, con sí por defecto. Los agentes que
-encuentran un bug en el propio orch **encolan** un reporte; nada se publica
-por su cuenta. Lees cada uno, con el título y el cuerpo tal como se publicarían
+Un proyecto nuevo trae `report_findings.enabled: false`: el wizard y
+`orch start` lo preguntan una vez, con **no** por defecto, y dicen cómo
+encenderlo (`orch init --report-findings`, o `report_findings.enabled: true` en
+`.orchestrator/config.yaml`). Encendido, los agentes que encuentran un bug en el
+propio orch **encolan** un reporte en la base de datos del proyecto: nada sale
+de la máquina y nada se publica por su cuenta. Lees cada uno, con el título y el cuerpo tal como se publicarían
 en Guria-Studio/orch con tu login de `gh`, con `orch findings` o en la página
 System › Findings del dashboard, y lo envías (`orch findings send ID`) o lo
 descartas. Enviar abre un issue público con tu login de `gh`, así que los
@@ -203,7 +206,7 @@ botones Enviar/Descartar del dashboard solo funcionan desde esta máquina;
 abierto por un túnel o desde otro dispositivo en la red quedan deshabilitados
 con ese comando como pista (`orch findings send ID`, o abre el dashboard en
 `http://127.0.0.1:<port>`, por ejemplo con `ssh -L`). `orch run` y Now dicen
-cuántos esperan. `--no-report-findings` lo apaga. Mira
+cuántos esperan. Mira
 [`DOGFOODING.md`](DOGFOODING.md).
 
 Un proyecto en blanco empieza con **una tarea de ejemplo**, `F0.T1` ("Add a

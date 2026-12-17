@@ -135,8 +135,9 @@ Flags:
       --force                 Overwrite an existing project's files
   -h, --help                  help for init
       --no-permissions        Do not allow orch's agent rules in the settings of the CLIs the project uses; orch claude-permissions / orch agy-permissions add them later
-      --no-report-findings    Write report_findings.enabled: false (it is on by default: agents queue the bugs they find in orch, and you review each before it is sent)
+      --no-report-findings    Write report_findings.enabled: false, the default (kept for scripts that pass it)
       --project-name string   Name used in generated files; default = the directory name
+      --report-findings       Write report_findings.enabled: true: agents queue the bugs they find in orch, and you review each before it is sent (off by default)
       --sdd                   Also scaffold the openspec/ layout
       --template string       Project template (chatbot-whatsapp, data-pipeline, expo-mobile, nextjs-saas, python-api); omit for a blank project
 ```
@@ -186,9 +187,12 @@ agent cannot answer an ask). `orch claude-permissions` adds the missing ones
 after asking; a deny or ask rule is yours to remove. `init` and `start`
 never write them on their own.
 
-A new project has `report_findings.enabled: true`: the wizard and `orch start`
-ask once, yes by default. Agents that hit a bug in orch itself **queue** a
-report; nothing is filed on their own. You read each one, title and body as
+A new project has `report_findings.enabled: false`: the wizard and `orch start`
+ask once, **no** by default, and say how to turn it on
+(`orch init --report-findings`, or `report_findings.enabled: true` in
+`.orchestrator/config.yaml`). Turned on, agents that hit a bug in orch itself
+**queue** a report in the project's database — nothing leaves the machine and
+nothing is filed on their own. You read each one, title and body as
 they would be posted on Guria-Studio/orch under your `gh` login, with
 `orch findings` or the dashboard's System › Findings page, and send it
 (`orch findings send ID`) or dismiss it. Sending files a public issue with
@@ -196,7 +200,7 @@ your `gh` login, so the dashboard's Send/Dismiss buttons work only from this
 machine; opened over a tunnel or from another device on the network they are
 disabled with that command as the hint (`orch findings send ID`, or open the
 dashboard at `http://127.0.0.1:<port>`, e.g. via `ssh -L`). `orch run` and Now
-say how many wait. `--no-report-findings` turns it off. See
+say how many wait. See
 [`DOGFOODING.md`](DOGFOODING.md).
 
 A blank project starts with **one sample task**, `F0.T1` ("Add a Getting
