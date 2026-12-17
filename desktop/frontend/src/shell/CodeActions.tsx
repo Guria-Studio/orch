@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Play, SquareTerminal } from "lucide-react";
 import { copyText } from "../clipboard";
 import { commandOf, isShell, needsConfirm, sanitize } from "../codeToTerminal";
+import { asks } from "../confirmPrefs";
 import { useT } from "../i18n";
 import { Code } from "./Code";
 
@@ -9,8 +10,8 @@ import { Code } from "./Code";
 // every block; on a shell's (bash, sh, zsh, shell, console or no language)
 // Send to terminal and Run too. The buttons show on hover and on focus, as a
 // message's Actions do. Run asks first, inline, showing exactly what it will
-// write, when the command has several lines or control characters
-// (codeToTerminal.ts says what is written and why).
+// write, when the command has several lines (unless Settings turned that
+// off) or control characters (codeToTerminal.ts says what is written and why).
 export function ChatCodeBlock({ code, lang, onTerminal }: { code: string; lang: string | null; onTerminal?: (text: string, run: boolean) => void }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -23,7 +24,7 @@ export function ChatCodeBlock({ code, lang, onTerminal }: { code: string; lang: 
   const command = commandOf(code, lang);
   const clean = sanitize(command);
   const copy = () => void copyText(code).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)), () => {});
-  const run = () => (needsConfirm(command) ? setAsking(true) : onTerminal?.(command, true));
+  const run = () => (needsConfirm(command, { lines: asks("codeRun") }) ? setAsking(true) : onTerminal?.(command, true));
   const btn = "rounded p-1 hover:bg-white/8 hover:text-fg";
   return (
     <div className="group/code not-prose relative my-3">
