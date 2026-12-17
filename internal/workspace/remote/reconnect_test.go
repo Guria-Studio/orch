@@ -512,7 +512,7 @@ func waitUnlisted(t *testing.T, c *Client, id string) {
 func TestAnExitWhileOfflineIsReplayedWithItsOutputAndCode(t *testing.T) {
 	h := newLinkHarness(t, fixed(0.5))
 	terms := h.link.Terminals()
-	id, err := terms.Open(ctxT(t), "", nil, size)
+	id, err := terms.Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size) // a terminal in home, asked for by name (#815)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -558,7 +558,7 @@ func TestAnExitWhileOfflineIsReplayedWithItsOutputAndCode(t *testing.T) {
 func TestATransientReattachErrorIsNotAnExit(t *testing.T) {
 	h := newLinkHarness(t, fixed(0.5))
 	terms := h.link.Terminals()
-	id, err := terms.Open(ctxT(t), "", nil, size)
+	id, err := terms.Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size) // a terminal in home, asked for by name (#815)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
