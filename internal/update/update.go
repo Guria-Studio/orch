@@ -78,6 +78,15 @@ type apiRelease struct {
 // newest first. Drafts, pre-releases and the Python line's tags are left
 // out: none of them has a binary `orch upgrade` could install.
 func (c Client) Releases(ctx context.Context) ([]Release, error) {
+	body, err := c.fetch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return parseReleases(body, runtime.GOOS, runtime.GOARCH)
+}
+
+// fetch is the releases API's answer, the 20 newest releases.
+func (c Client) fetch(ctx context.Context) ([]byte, error) {
 	api := c.API
 	if api == "" {
 		api = defaultAPI
@@ -103,10 +112,16 @@ func (c Client) Releases(ctx context.Context) ([]Release, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading orch's releases: %w", err)
 	}
-	return parseReleases(body, runtime.GOOS, runtime.GOARCH)
+	return body, nil
 }
 
 func parseReleases(body []byte, goos, goarch string) ([]Release, error) {
+	return parseReleasesWith(body, func(tag, asset string) bool { return asset == AssetName(tag, goos, goarch) })
+}
+
+// parseReleasesWith keeps the published releases with a version tag and at
+// least one asset has accepts, newest first.
+func parseReleasesWith(body []byte, has func(tag, asset string) bool) ([]Release, error) {
 	var raw []apiRelease
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("reading orch's releases: %w", err)
@@ -119,12 +134,11 @@ func parseReleases(body []byte, goos, goarch string) ([]Release, error) {
 		if _, ok := parseVersion(r.TagName); !ok {
 			continue
 		}
-		asset := AssetName(r.TagName, goos, goarch)
-		has := false
+		found := false
 		for _, a := range r.Assets {
-			has = has || a.Name == asset
+			found = found || has(r.TagName, a.Name)
 		}
-		if !has {
+		if !found {
 			continue
 		}
 		out = append(out, Release{
@@ -265,13 +279,19 @@ func CachePath() (string, error) {
 // last known releases are returned with the error, and the attempt is still
 // recorded: offline, every command would otherwise wait out the timeout.
 func Check(ctx context.Context, c Client, path string, now time.Time) ([]Release, error) {
+	return check(ctx, c.Releases, path, now)
+}
+
+// check is Check over any list of releases: the CLI's (Releases) or the
+// desktop app's (DesktopReleases), each with its own cache file.
+func check(ctx context.Context, fetch func(context.Context) ([]Release, error), path string, now time.Time) ([]Release, error) {
 	var old cache
 	if data, err := os.ReadFile(path); err == nil { // #nosec G304 -- orch's own cache file
 		if json.Unmarshal(data, &old) == nil && now.Sub(old.CheckedAt) < MaxAge && !now.Before(old.CheckedAt) && old.Format == cacheFormat {
 			return old.Releases, nil
 		}
 	}
-	releases, fetchErr := c.Releases(ctx)
+	releases, fetchErr := fetch(ctx)
 	if fetchErr != nil {
 		releases = old.Releases
 	}

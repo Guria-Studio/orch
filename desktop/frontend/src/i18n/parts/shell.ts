@@ -46,6 +46,8 @@ export const en = {
   "shell.status.blocked": "{count} blocked",
   "shell.status.done": "{count} done",
   "shell.status.projects": { one: "{count} project", other: "{count} projects" },
+  "shell.update.available": "orch {version} is available",
+  "shell.update.dismiss": "Dismiss",
 
   "shell.panel.files": "Files",
   "shell.panel.scm": "Source Control",
@@ -245,6 +247,8 @@ export const es = {
   "shell.status.blocked": "{count} bloqueadas",
   "shell.status.done": "{count} hechas",
   "shell.status.projects": { one: "{count} proyecto", other: "{count} proyectos" },
+  "shell.update.available": "orch {version} está disponible",
+  "shell.update.dismiss": "Descartar",
 
   "shell.panel.files": "Archivos",
   "shell.panel.scm": "Control de código",
@@ -444,6 +448,8 @@ export const pt = {
   "shell.status.blocked": "{count} bloqueadas",
   "shell.status.done": "{count} concluídas",
   "shell.status.projects": { one: "{count} projeto", other: "{count} projetos" },
+  "shell.update.available": "orch {version} está disponível",
+  "shell.update.dismiss": "Dispensar",
 
   "shell.panel.files": "Arquivos",
   "shell.panel.scm": "Controle de código",

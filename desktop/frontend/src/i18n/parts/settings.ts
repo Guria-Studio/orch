@@ -47,7 +47,12 @@ export const en = {
   "settings.notifications.system_hint": "When a project has blocked tasks that need you, and when a run finishes.",
 
   "settings.about.file": "Settings file",
-  "settings.about.not_on_path": "Not on PATH: conversations run without orch's tools.",
+  "settings.about.not_on_path": "No orch found (none bundled with the app, none on PATH): conversations run without orch's tools.",
+  "settings.about.bundled": "bundled with the app",
+  "settings.about.from_path": "from PATH",
+  "settings.about.mismatch": "This orch is {orch}, the app is {app}: the orch bundled with the app was not found, so the one on your PATH is used.",
+  "settings.about.updates": "Check for updates",
+  "settings.about.updates_hint": "Once a day the app asks GitHub (api.github.com) for orch's releases and, when a newer app is out, shows a link to it in the status bar. Nothing about you or your projects is sent, and nothing is downloaded. ORCH_NO_UPDATE_CHECK=1 also turns it off.",
 };
 
 export const es = {
@@ -96,7 +101,12 @@ export const es = {
   "settings.notifications.system_hint": "Cuando un proyecto tiene tareas bloqueadas que te necesitan, y cuando termina un run.",
 
   "settings.about.file": "Archivo de ajustes",
-  "settings.about.not_on_path": "No está en el PATH: las conversaciones corren sin las herramientas de orch.",
+  "settings.about.not_on_path": "No se encontró orch (ni incluido con la app ni en el PATH): las conversaciones corren sin las herramientas de orch.",
+  "settings.about.bundled": "incluido con la app",
+  "settings.about.from_path": "del PATH",
+  "settings.about.mismatch": "Este orch es {orch} y la app es {app}: no se encontró el orch incluido con la app, así que se usa el de tu PATH.",
+  "settings.about.updates": "Buscar actualizaciones",
+  "settings.about.updates_hint": "Una vez al día la app le pide a GitHub (api.github.com) las versiones de orch y, cuando hay una app más nueva, muestra un enlace en la barra de estado. No se envía nada sobre ti ni tus proyectos, y no se descarga nada. ORCH_NO_UPDATE_CHECK=1 también lo apaga.",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -145,5 +155,10 @@ export const pt = {
   "settings.notifications.system_hint": "Quando um projeto tem tarefas bloqueadas que precisam de você, e quando um run termina.",
 
   "settings.about.file": "Arquivo de ajustes",
-  "settings.about.not_on_path": "Não está no PATH: as conversas rodam sem as ferramentas do orch.",
+  "settings.about.not_on_path": "Nenhum orch encontrado (nem incluído no app, nem no PATH): as conversas rodam sem as ferramentas do orch.",
+  "settings.about.bundled": "incluído no app",
+  "settings.about.from_path": "do PATH",
+  "settings.about.mismatch": "Este orch é {orch} e o app é {app}: o orch incluído no app não foi encontrado, então é usado o do seu PATH.",
+  "settings.about.updates": "Procurar atualizações",
+  "settings.about.updates_hint": "Uma vez por dia o app pede ao GitHub (api.github.com) as versões do orch e, quando há um app mais novo, mostra um link na barra de status. Nada sobre você ou seus projetos é enviado, e nada é baixado. ORCH_NO_UPDATE_CHECK=1 também desliga.",
 } satisfies Shape<typeof en>;

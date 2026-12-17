@@ -34,6 +34,7 @@ export type {
     ChatEvent,
     Checkout,
     CopyResult,
+    DesktopUpdate,
     DirList,
     DiscardFacts,
     Entry,

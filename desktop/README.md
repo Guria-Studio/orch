@@ -59,7 +59,7 @@ cd desktop/frontend && pnpm typecheck
    `/p/<id>/…`) is served inside the app: there is no listener, nothing is
    reachable from outside the window.
 3. A conversation runs the agent in the project's folder, with orch's MCP
-   tools when `orch` is on your PATH. *Always allow* is kept by the agent, not
+   tools from the app's orch (see [Which orch the app runs](#which-orch-the-app-runs)). *Always allow* is kept by the agent, not
    by orch. An agent whose command comes from the folder's own
    `.orchestrator/config.yaml` (`acp.agents`) is asked about first: see
    [Agent commands from a folder's config](#agent-commands-from-a-folders-config).
@@ -86,6 +86,26 @@ cd desktop/frontend && pnpm typecheck
 
 12. *Settings > Language* switches the app between English, Español and Português (Brazil) at once, no restart; *System* (the default) follows the Mac's preferred languages (es… → Spanish, pt… → Portuguese, anything else → English). The choice is saved in `desktop.json` (`language`); the messages live in `frontend/src/i18n/` (English is the source, a missing translation fails `tsc`).
 13. Conversations survive a restart: each is a JSON file under `orch/conversations/` beside `desktop.json` (its transcript, title, folder, agent and ACP session id; image data is left out), written when a message is sent and when a turn ends (`chat_store.go`). They show in the sidebar at launch with no agent started; the next message starts the agent again and continues its session with ACP `session/load` when the agent advertises `loadSession`, else (or when the load fails) in a new session, and the thread says the earlier context is gone. The **×** beside the tabs deletes the conversation and its file.
+
+### Which orch the app runs
+
+`orch init` from the window, the MCP server a conversation gets (`orch mcp`)
+and *Settings > About* use one orch (`localorch.go`):
+
+1. **The one bundled with the app.** The app carries an orch build per
+   server platform in `Contents/Resources/server` (for installing servers,
+   below), stamped with the app's own version. The build for this Mac's
+   architecture is unpacked once to `~/.orch/bin/<version>-<sha12>/orch`
+   (the layout a server gets; `orch upgrade` leaves it to the app) and checked
+   against the bundle's `SHA256SUMS` whenever the app starts using it: a copy
+   changed on disk is unpacked again, a bundle that fails its checksum is not
+   used. It is not put on your PATH and nothing else is written.
+2. **Else the `orch` on your PATH** (a `go run`, or a dev build before
+   `wails3 task build:server`).
+3. Else none: conversations run without orch's tools.
+
+*Settings > About* names the orch in use and where it came from, and warns
+when it is a PATH orch whose `orch --version` is not the app's version.
 
 ### Agent commands from a folder's config
 
@@ -309,11 +329,41 @@ warns when `command -v orch` in a login shell is not `~/.orch/bin/current`.
 Fix it by adding `~/.orch/bin/current` to `PATH` in your profile; the app never
 edits your shell files.
 
+## Network calls
+
+What the app itself sends over the network, besides what you start (an
+agent, a terminal, `ssh` to a server, a page in the browser tab):
+
+- **New-release check** (`updates.go`). At most once a day, one
+  unauthenticated `GET https://api.github.com/repos/Guria-Studio/orch/releases`,
+  cached in `~/.orch/desktop-update-check.json`. Nothing about you, this Mac
+  or your projects is sent (GitHub sees the request's IP address, as for any
+  request). When a release newer than the app carries its DMG, the status bar
+  shows *orch vX is available*: the link opens the release page in your
+  browser, × hides that version. Nothing is downloaded or installed. Off with
+  *Settings > About > Check for updates*, or `ORCH_NO_UPDATE_CHECK=1` in the
+  app's environment (the CLI's switch); a dev build never checks.
+- **Live Claude usage**, only if you turn it on (*Use*, item 9).
+- **Public links** for a local server, only when you create one (*Use*,
+  item 8).
+
 ## Package
 
 ```sh
 cd desktop && wails3 task darwin:package:universal   # bin/orch.app, arm64 + amd64, ad-hoc signed
 ```
+
+The bundle's version is the Taskfile's `VERSION` (`git describe --tags`, or
+`ORCH_DESKTOP_VERSION` when set): the app's `-X main.version`, the bundled
+server builds and `Info.plist`, where `scripts/stamp-version.sh` writes it in
+the numeric form macOS reads (`v0.31.0` → `0.31.0`; `build/darwin/Info.plist`
+and `build/config.yml` keep `0.0.0`).
+
+Releases: on every `v*` tag, `.github/workflows/release-desktop.yml` packages
+the app universal, makes a DMG and attaches it to that tag's GitHub release
+(`orch-desktop_<tag>_macos_universal.dmg`, or `..._UNSIGNED.dmg` until the
+signing secrets exist). See [docs/RELEASING.md](../docs/RELEASING.md#desktop-app-macos),
+which also has the dry run.
 
 ## Signing and notarization (CI)
 
@@ -323,7 +373,9 @@ builds are only ad-hoc signed: the secrets never run next to code under
 review. A push to main signs the app with your Developer ID and notarizes it
 (`desktop/scripts/sign-macos.sh`), with these repository secrets visible to
 that one step only; without them macOS asks for right-click → Open the first
-time.
+time. The release workflow (`release-desktop.yml`) uses the same secrets,
+signs the DMG too (`sign-macos.sh --dmg`), and only for a tag's build;
+docs/RELEASING.md says how to get each one.
 
 | Secret | What |
 | --- | --- |

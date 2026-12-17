@@ -45,6 +45,9 @@ type Prefs struct {
 	// old file) follows the system's. Prefs reads it as "system" then.
 	// SetLanguage owns it; SetPrefs keeps what is saved.
 	Language string `json:"language,omitempty"`
+	// UpdateCheckOff stops the daily look at GitHub's releases for a newer
+	// app (updates.go); a file without the key checks.
+	UpdateCheckOff bool `json:"updateCheckOff,omitempty"`
 }
 
 // languages are the values SetLanguage takes; "system" is saved as "".
@@ -119,25 +122,31 @@ func (p *Projects) SetPrefs(pr Prefs) error {
 // About is what the Settings page says about this copy of the app.
 type About struct {
 	Version string `json:"version"`
-	// Orch is the orch on PATH that conversations get as their MCP server;
-	// "" when there is none. OrchVersion is what it says it is.
-	Orch        string `json:"orch"`
-	OrchVersion string `json:"orchVersion"`
-	Settings    string `json:"settings"` // the settings file
+	// Orch is the orch the app runs (conversations' MCP server, `orch init`):
+	// the build bundled with the app, else the one on PATH; "" when there is
+	// none. OrchSource says which ("bundled" or "path"), OrchVersion is what
+	// it says it is, and OrchMismatch is true when that is not the app's
+	// version (a PATH orch of another release).
+	Orch         string `json:"orch"`
+	OrchSource   string `json:"orchSource"`
+	OrchVersion  string `json:"orchVersion"`
+	OrchMismatch bool   `json:"orchMismatch"`
+	Settings     string `json:"settings"` // the settings file
 }
 
 // About is bound.
 func (p *Projects) About() About {
 	a := About{Version: version, Settings: p.path}
-	if orch, err := exec.LookPath("orch"); err == nil {
-		a.Orch = orch
+	if o := appOrch().resolve(); o.Path != "" {
+		a.Orch, a.OrchSource = o.Path, o.Source
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if out, err := exec.CommandContext(ctx, orch, "--version").Output(); err == nil { // #nosec G204 -- orch from PATH, no input
+		if out, err := exec.CommandContext(ctx, o.Path, "--version").Output(); err == nil { // #nosec G204 -- the app's own orch, no input
 			a.OrchVersion = strings.TrimSpace(string(out))
 		} else if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			a.OrchVersion = "unknown"
 		}
+		a.OrchMismatch = orchVersionMismatch(version, a.OrchVersion)
 	}
 	return a
 }
