@@ -48,6 +48,16 @@ docs/design/
 /*.png
 /tasks.json
 
+# Local scratch: `orch atomize --apply` backups, whiteboard sketches and
+# per-machine copies of scripts (e.g. scripts/desktop-dev.sh.local).
+tasks.json.bak-*
+*.excalidraw
+scripts/*.local
+.env
+.env.local
+*.local.json
+!**/*.example
+
 # Node / web (frontend/ moved to web/ in G5.1)
 # A worktree that built the SPA before the move still has an untracked
 # frontend/dist/ that no rule covers; the next `git add -A` drags the

@@ -64,13 +64,13 @@ orch doctor --project-root /path/to/other-project
 
 ```
 $ orch doctor
-                             orch doctor · project=rupies · backend=file
+                             orch doctor · project=my-app · backend=file
 ┌──┬───────────────────────────────┬────────┬─────────────────────────────────────────────────────┐
 │  │ CHECK                         │ STATUS │ DETAIL                                              │
 ├──┼───────────────────────────────┼────────┼─────────────────────────────────────────────────────┤
 │ ✓│ backend.claude                │ ok     │ claude 1.4.2 at /usr/local/bin/claude               │
 │ ✓│ backend.claude.auth           │ ok     │ claude auth status: logged in (claude.ai)           │
-│ ✓│ backend.opencode              │ ok     │ opencode 1.18.19 at /Users/al3jandro/.local/bin/... │
+│ ✓│ backend.opencode              │ ok     │ opencode 1.18.19 at /Users/me/.local/bin/...        │
 │ ✓│ backend.opencode.auth         │ ok     │ opencode auth list ok                               │
 │ ✓│ budgets.parse                 │ ok     │ budgets.yaml parses ok                              │
 │ ✓│ budgets.preset                │ ok     │ preset 'conservative' present                       │
