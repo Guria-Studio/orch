@@ -429,7 +429,7 @@ func TestAcceptingEndsThemAndConnectsToTheNewBuild(t *testing.T) {
 		t.Errorf("the last state = %+v, want connected", st)
 	}
 	// The new build serves everything, not only the control set.
-	if _, err := cl.Terminals().Open(ctxT(t), "", nil, size); err != nil {
+	if _, err := cl.Terminals().Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size); err != nil {
 		t.Errorf("Open on the new daemon: %v", err)
 	}
 }
@@ -456,7 +456,7 @@ func restartedExit(t *testing.T, reboot bool) *workspace.TermExit {
 	t.Helper()
 	b, l, rec, clock := linkOnBox(t)
 	terms := l.Terminals()
-	id, err := terms.Open(ctxT(t), "", nil, size)
+	id, err := terms.Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -483,7 +483,7 @@ func restartedExit(t *testing.T, reboot bool) *workspace.TermExit {
 		t.Errorf("the exit chunk is at %d, want %d (after the last byte handed on)", last.Offset, want)
 	}
 	// A new session on the new daemon works: the link is connected.
-	if _, err := terms.Open(ctxT(t), "", nil, size); err != nil {
+	if _, err := terms.Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size); err != nil {
 		t.Errorf("Open after the restart: %v", err)
 	}
 	return last.Exit
@@ -514,7 +514,7 @@ func TestASessionNotShownInTheAskIsNotEndedButAskedAbout(t *testing.T) {
 	up := askFor(t, opts)
 
 	// Opened after the person saw the question: their yes does not cover it.
-	third, err := prev.Terminals().Open(ctxT(t), "", nil, size)
+	third, err := prev.Terminals().Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -547,7 +547,7 @@ func TestAMismatchedDaemonWithNoSessionIsReplacedWithoutAsking(t *testing.T) {
 func TestALinkThatMeetsAnotherBuildStopsOnTheQuestionUntilAnswered(t *testing.T) {
 	b, l, rec, clock := linkOnBox(t)
 	terms := l.Terminals()
-	id, err := terms.Open(ctxT(t), "", nil, size)
+	id, err := terms.Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

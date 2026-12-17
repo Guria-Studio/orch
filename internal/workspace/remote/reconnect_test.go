@@ -172,7 +172,7 @@ func mkfifo(t *testing.T, dir, name string) string {
 func TestACutLinkReconnectsAndReattachesWithEveryLineOnceInOrder(t *testing.T) {
 	h := newLinkHarness(t, fixed(0.5))
 	terms := h.link.Terminals()
-	id, err := terms.Open(ctxT(t), "", nil, size)
+	id, err := terms.Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -353,7 +353,7 @@ func TestStopGoesOfflineAndMakesNoMoreAttempts(t *testing.T) {
 	if s := h.link.State(); s.State != StateOffline {
 		t.Errorf("state after Stop and an hour: %s, want offline", s.State)
 	}
-	if _, err := h.link.Terminals().Open(ctxT(t), "", nil, size); !isCode(err, "remote.offline") {
+	if _, err := h.link.Terminals().Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size); !isCode(err, "remote.offline") {
 		t.Errorf("Open while offline: %v, want remote.offline", err)
 	}
 
@@ -365,7 +365,7 @@ func TestStopGoesOfflineAndMakesNoMoreAttempts(t *testing.T) {
 func TestAWriteWhileReconnectingIsOfflineAndNeverReachesTheShell(t *testing.T) {
 	h := newLinkHarness(t, fixed(0.5))
 	terms := h.link.Terminals()
-	id, err := terms.Open(ctxT(t), "", nil, size)
+	id, err := terms.Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -406,7 +406,7 @@ func TestAWriteWhileReconnectingIsOfflineAndNeverReachesTheShell(t *testing.T) {
 func TestADetachedStreamIsNotReattached(t *testing.T) {
 	h := newLinkHarness(t, fixed(0.5))
 	terms := h.link.Terminals()
-	id, err := terms.Open(ctxT(t), "", nil, size)
+	id, err := terms.Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -432,7 +432,7 @@ func TestADetachedStreamIsNotReattached(t *testing.T) {
 func TestASessionGoneWhileOfflineEndsItsStreamWithAnExit(t *testing.T) {
 	h := newLinkHarness(t, fixed(0.5))
 	terms := h.link.Terminals()
-	id, err := terms.Open(ctxT(t), "", nil, size)
+	id, err := terms.Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

@@ -961,7 +961,8 @@ func (s *Servers) Browse(id, path string) (DirList, error) {
 // AddFolder is bound: adds path of server id as a folder this Mac works in
 // and returns its qualified root (remote://<id><path>). The server validates
 // it through folders.sync: a path that is missing, not a directory or not
-// absolute is refused with its coded error and nothing is saved.
+// absolute, or too broad ("/", home, a system root: remote.folder_too_broad),
+// is refused with its coded error and nothing is saved.
 func (s *Servers) AddFolder(id, path string) (string, error) {
 	root := workspace.QualifyRoot(id, path)
 	if _, _, _, err := workspace.ParseRoot(root); err != nil || !isServerID(id) {
@@ -1004,8 +1005,11 @@ func (s *Servers) AddFolder(id, path string) (string, error) {
 
 // folderRefused is the coded error of one folder folders.sync refused.
 func folderRefused(r remote.FolderRefusal) error {
-	if r.Code == "remote.not_a_folder" {
+	switch r.Code {
+	case "remote.not_a_folder":
 		return codedErr(r.Code, "the folder "+r.Path+" does not exist on the server or cannot be read", "path", r.Path)
+	case "remote.folder_too_broad": // #815: "/", home, what holds home, a system root
+		return codedErr(r.Code, "the folder "+r.Path+" covers too much of the server to add; add a project folder inside it", "path", r.Path)
 	}
 	return local.ErrNotAdded(r.Path)
 }

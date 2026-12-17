@@ -295,6 +295,13 @@ preview and public links, *Reveal in Finder* and *Open With* stay with this Mac'
 folders: on a server they are left out or shown disabled with the reason.
 *Settings > Servers* lists each server's folders; × removes one from this Mac's
 list and leaves it on the server.
+The server keeps its own boundary: everything the app does on it stays inside
+the folders added there, and it refuses a folder that would cover too much of
+it — `/`, your home folder or a folder that holds it (`/home`, `/Users`), a
+system folder such as `/etc`, `/usr` or `/var`, or a link to any of them — with
+a message to add a project folder inside it instead. A folder inside your home
+(`~/code/app`) or under `/srv` or `/opt` is fine. *Open terminal* is the one
+thing that starts in the server's home, and only when you choose it.
 
 **What is installed.** Only under `~/.orch` on the server, nothing outside it:
 `~/.orch/bin/<key>/orch` (the binary, with `~/.orch/bin/current` pointing at

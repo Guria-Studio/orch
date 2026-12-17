@@ -155,7 +155,7 @@ func (r *recorder) waitExit(t *testing.T) []workspace.TermChunk {
 func openAttached(t *testing.T, c *Client, rec *recorder) (string, func()) {
 	t.Helper()
 	terms := c.Terminals()
-	id, err := terms.Open(ctxT(t), "", nil, size)
+	id, err := terms.Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -242,7 +242,7 @@ func TestACallAfterThePipeClosedIsOffline(t *testing.T) {
 	if _, err := c.Info(ctxT(t)); !isCode(err, "remote.offline") {
 		t.Errorf("Info = %v, want remote.offline", err)
 	}
-	if _, err := c.Terminals().Open(ctxT(t), "", nil, size); !isCode(err, "remote.offline") {
+	if _, err := c.Terminals().Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size); !isCode(err, "remote.offline") {
 		t.Errorf("Open = %v, want remote.offline", err)
 	}
 	if err := c.Terminals().Write(ctxT(t), "000000000000", []byte("x")); !isCode(err, "remote.offline") {
@@ -324,7 +324,7 @@ func TestASecondAttachReplacesTheFirst(t *testing.T) {
 
 func TestWriteNeedsAnAttachment(t *testing.T) {
 	c, _, _ := pipeClient(t)
-	id, err := c.Terminals().Open(ctxT(t), "", nil, size)
+	id, err := c.Terminals().Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size)
 	if err != nil {
 		t.Fatal(err)
 	}

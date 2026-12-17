@@ -232,10 +232,11 @@ func exits(c *wire.Conn) <-chan TermExit {
 	return ch
 }
 
+// open starts argv (nil: the login shell) in home, asked for by name (#815).
 func open(t *testing.T, c *wire.Conn, argv ...string) string {
 	t.Helper()
 	var opened termOpenResult
-	if err := c.Call(ctxT(t), wire.MethodTermOpen, termOpenParams{Argv: argv, Cols: 80, Rows: 24}, &opened); err != nil {
+	if err := c.Call(ctxT(t), wire.MethodTermOpen, termOpenParams{Home: true, Argv: argv, Cols: 80, Rows: 24}, &opened); err != nil {
 		t.Fatalf("term.open: %v", err)
 	}
 	if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(opened.ID) {
@@ -613,7 +614,7 @@ func TestShutdownNamesASessionThatDidNotCloseAndKeepsIt(t *testing.T) {
 	if l := f.d.sessions.List(); len(l) != 0 {
 		t.Errorf("after Close: %+v, want no sessions", l)
 	}
-	if _, err := (&conn{d: f.d}).termOpen(ctxT(t), json.RawMessage(`{"cols":80,"rows":24}`)); !errors.Is(err, errShuttingDown) {
+	if _, err := (&conn{d: f.d}).termOpen(ctxT(t), json.RawMessage(`{"home":true,"cols":80,"rows":24}`)); !errors.Is(err, errShuttingDown) {
 		t.Errorf("term.open after Close = %v, want it refused", err)
 	}
 }

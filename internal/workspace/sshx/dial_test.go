@@ -78,7 +78,7 @@ func openTerm(t *testing.T, c *wire.Conn) string {
 	var opened struct {
 		ID string `json:"id"`
 	}
-	if err := c.Call(ctxT(t), wire.MethodTermOpen, map[string]any{"dir": "", "cols": 80, "rows": 24}, &opened); err != nil {
+	if err := c.Call(ctxT(t), wire.MethodTermOpen, map[string]any{"dir": "", "home": true, "cols": 80, "rows": 24}, &opened); err != nil {
 		t.Fatalf("term.open: %v", err)
 	}
 	return opened.ID

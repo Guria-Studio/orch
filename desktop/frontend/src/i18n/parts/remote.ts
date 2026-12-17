@@ -54,6 +54,8 @@ export const en = {
     "To keep your terminals alive after you disconnect, the server needs lingering for {user}. Run loginctl enable-linger {user} on it (as root) and connect again.",
   "code.remote.not_a_folder":
     "The folder {path} no longer exists on the server or cannot be read. Check that it is still there and that you can open it, or remove it from the list and add it again.",
+  "code.remote.folder_too_broad":
+    "{path} covers too much of the server to add as a folder: the root, your home, a folder that holds it, or a system folder. Add a project folder inside it instead.",
   "code.remote.too_large":
     "What you dropped is over the {cap} limit for uploads to a server. Drop less at a time, or copy it with scp or rsync from a terminal.",
   "code.trash.volume_not_writable":
@@ -234,6 +236,8 @@ export const es = {
     "Para mantener tus terminales vivas al desconectarte, el servidor necesita lingering para {user}. Ejecutá loginctl enable-linger {user} en él (como root) y conectá de nuevo.",
   "code.remote.not_a_folder":
     "La carpeta {path} ya no existe en el servidor o no se puede leer. Revisá que siga ahí y que puedas abrirla, o quitala de la lista y agregala de nuevo.",
+  "code.remote.folder_too_broad":
+    "{path} abarca demasiado del servidor para agregarla como carpeta: la raíz, tu carpeta personal, una carpeta que la contiene o una carpeta del sistema. Agregá en su lugar una carpeta de proyecto dentro de ella.",
   "code.remote.too_large":
     "Lo que soltaste supera el límite de {cap} para subir a un servidor. Soltá menos cosas por vez, o copialo con scp o rsync desde una terminal.",
   "code.trash.volume_not_writable":
@@ -414,6 +418,8 @@ export const pt = {
     "Para manter seus terminais vivos depois de desconectar, o servidor precisa de lingering para {user}. Execute loginctl enable-linger {user} nele (como root) e conecte de novo.",
   "code.remote.not_a_folder":
     "A pasta {path} não existe mais no servidor ou não pode ser lida. Verifique se ela ainda está lá e se você consegue abri-la, ou remova-a da lista e adicione de novo.",
+  "code.remote.folder_too_broad":
+    "{path} abrange demais do servidor para ser adicionada como pasta: a raiz, a sua pasta pessoal, uma pasta que a contém ou uma pasta do sistema. Adicione em vez disso uma pasta de projeto dentro dela.",
   "code.remote.too_large":
     "O que você soltou passa do limite de {cap} para envio a um servidor. Solte menos coisas por vez, ou copie com scp ou rsync a partir de um terminal.",
   "code.trash.volume_not_writable":

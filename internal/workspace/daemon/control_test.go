@@ -71,7 +71,7 @@ func TestAMismatchedClientGetsSessionsListAndIsRefusedTermOpen(t *testing.T) {
 		t.Fatalf("sessions.list for a mismatched client = %+v, want session %s", got, id)
 	}
 
-	err := old.Call(ctxT(t), wire.MethodTermOpen, termOpenParams{Cols: 80, Rows: 24}, nil)
+	err := old.Call(ctxT(t), wire.MethodTermOpen, termOpenParams{Home: true, Cols: 80, Rows: 24}, nil)
 	code, params := workspace.CodeOf(err)
 	if code != "remote.version_mismatch" {
 		t.Fatalf("term.open from a mismatched client = %v, want remote.version_mismatch", err)

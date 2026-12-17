@@ -330,7 +330,7 @@ func TestE2ESSHInstallsConnectsAndSurvivesACutLink(t *testing.T) {
 
 	// A home terminal, with some output.
 	terms := link.Terminals()
-	id, err := terms.Open(ctx, "", nil, size)
+	id, err := terms.Open(workspace.WithHomeTerminal(ctx), "", nil, size)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

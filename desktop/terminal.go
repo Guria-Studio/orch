@@ -150,7 +150,11 @@ func (t *Terminals) OpenHome(server string, cols, rows int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	id, err := h.Terminals().Open(context.Background(), "", nil, workspace.Size{Cols: cols, Rows: rows})
+	// The server starts a terminal in home only when asked for home by name
+	// (#815): this is the one place the Mac asks; a folder's terminal and an
+	// agent's (openRemote) never do.
+	ctx := workspace.WithHomeTerminal(context.Background())
+	id, err := h.Terminals().Open(ctx, "", nil, workspace.Size{Cols: cols, Rows: rows})
 	if err != nil {
 		return "", err
 	}

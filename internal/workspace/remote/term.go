@@ -46,6 +46,9 @@ type termOpenParams struct {
 	Argv []string `json:"argv,omitempty"`
 	Cols int      `json:"cols"`
 	Rows int      `json:"rows"`
+	// Home asks the daemon for a terminal in home (dir ""), which it refuses
+	// without it (#815). Set from the context (workspace.WithHomeTerminal).
+	Home bool `json:"home,omitempty"`
 }
 
 type termOpenResult struct {
@@ -129,11 +132,13 @@ func errProtocol(what string) error {
 	return workspace.NewCoded("remote.protocol", "the server sent "+what)
 }
 
-// Open starts a session on the server: dir "" is the server's home (the
-// only one the daemon admits until F6.1), argv nil its login shell.
+// Open starts a session on the server, argv nil its login shell. dir is a
+// folder the server admits; "" is the server's home, which the server starts
+// only when ctx asks for home (workspace.WithHomeTerminal) and refuses with
+// files.not_added otherwise.
 func (t *terminals) Open(ctx context.Context, dir string, argv []string, size workspace.Size) (string, error) {
 	var r termOpenResult
-	p := termOpenParams{Dir: dir, Argv: argv, Cols: size.Cols, Rows: size.Rows}
+	p := termOpenParams{Dir: dir, Argv: argv, Cols: size.Cols, Rows: size.Rows, Home: workspace.HomeTerminal(ctx)}
 	if err := t.c.conn.Call(ctx, wire.MethodTermOpen, p, &r); err != nil {
 		return "", err
 	}

@@ -47,7 +47,8 @@ type foldersDoc struct {
 // registry is the daemon's folder registry: the file's content in memory,
 // written back on every sync.
 type registry struct {
-	dir string // ~/.orch/workspace
+	dir  string // ~/.orch/workspace
+	home string // the SSH user's home: it, and what holds it, is never a folder (broad.go)
 
 	mu      sync.Mutex
 	clients map[string][]string
@@ -56,9 +57,11 @@ type registry struct {
 // openRegistry loads home/.orch/workspace/folders.json. A missing file is an
 // empty registry; one that cannot be read or parsed is too, and the error
 // says why (the daemon logs it): the server then admits nothing until a
-// client syncs again, rather than admitting what it cannot vouch for.
+// client syncs again, rather than admitting what it cannot vouch for. A
+// folder too broad to register (tooBroad), which a registry written before
+// #815 may hold, is dropped.
 func openRegistry(home string) (*registry, error) {
-	r := &registry{dir: filepath.Join(home, ".orch", "workspace"), clients: map[string][]string{}}
+	r := &registry{dir: filepath.Join(home, ".orch", "workspace"), home: home, clients: map[string][]string{}}
 	b, err := os.ReadFile(filepath.Join(r.dir, foldersFile)) // #nosec G304 -- the user's own registry under ~/.orch
 	if errors.Is(err, fs.ErrNotExist) {
 		return r, nil
@@ -73,7 +76,7 @@ func openRegistry(home string) (*registry, error) {
 	for client, folders := range doc.Clients {
 		var keep []string
 		for _, f := range folders {
-			if validFolderPath(f) {
+			if validFolderPath(f) && !tooBroad(f, home) {
 				keep = append(keep, f)
 			}
 		}
@@ -87,20 +90,26 @@ func openRegistry(home string) (*registry, error) {
 // roots is the registry as local.Roots: the union of every client's folders.
 // They go as projects, so a task worktree under a registered orch project is
 // admitted too (local.TaskWorktree); a plain folder matches exactly either way.
+// Every admission of every method asks for it, so the breadth check of union
+// is made again at each one, after symlinks.
 func (r *registry) roots(context.Context) (projects, others []string, err error) {
 	return r.union(), nil, nil
 }
 
-// union is every client's folders, sorted, once each.
+// union is every client's folders, sorted, once each, less any that is too
+// broad now: a folder registered when it was a plain directory and since
+// replaced by a link to "/" or to home stops being admitted (tooBroad
+// resolves it at every call, not only at folders.sync).
 func (r *registry) union() []string {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	var all []string
 	for _, folders := range r.clients {
 		all = append(all, folders...)
 	}
+	r.mu.Unlock()
 	sort.Strings(all)
-	return slices.Compact(all)
+	all = slices.Compact(all)
+	return slices.DeleteFunc(all, func(f string) bool { return tooBroad(f, r.home) })
 }
 
 // refusal is one folder folders.sync did not admit.
@@ -116,7 +125,7 @@ func (r *registry) sync(client string, folders []string) (admitted []string, ref
 	admitted = []string{}
 	refused = []refusal{}
 	for _, f := range folders {
-		if code := checkFolder(f); code != "" {
+		if code := checkFolder(f, r.home); code != "" {
 			refused = append(refused, refusal{Path: f, Code: code})
 			continue
 		}
@@ -223,11 +232,16 @@ func validClientID(id string) bool {
 
 // checkFolder is "" when p can be registered, else the refusal's code:
 // files.not_added for a path that is not absolute and clean (as
-// local.TaskWorktree's step 1 refuses it), remote.not_a_folder for one that
-// is missing, unreadable or not a directory.
-func checkFolder(p string) string {
+// local.TaskWorktree's step 1 refuses it), remote.folder_too_broad for one
+// that is, or resolves to, "/", home, an ancestor of home or a system root
+// (tooBroad), remote.not_a_folder for one that is missing, unreadable or not
+// a directory.
+func checkFolder(p, home string) string {
 	if !validFolderPath(p) {
 		return codeNotAdded
+	}
+	if tooBroad(p, home) {
+		return codeTooBroad
 	}
 	fi, err := os.Stat(p)
 	if err != nil || !fi.IsDir() {
@@ -239,6 +253,7 @@ func checkFolder(p string) string {
 const (
 	codeNotAdded   = "files.not_added"
 	codeNotAFolder = "remote.not_a_folder"
+	codeTooBroad   = "remote.folder_too_broad"
 )
 
 func errNotAFolder(path string) error {
