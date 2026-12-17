@@ -632,6 +632,10 @@ func TestRefusedInputHangsTheTerminalUp(t *testing.T) {
 	if e.ID != id || e.Reason != "closed" {
 		t.Errorf("term.exit = %+v, want session %s hung up", e, id)
 	}
+	// The daemon lets the session go only once its term.exit was sent (#856),
+	// so the client can read that exit before the registry is updated: wait
+	// for the forget itself, then check it took.
+	f.waitForgotten(t, id)
 	if _, ok := f.d.sessions.Get(id); ok {
 		t.Error("the hung-up session is still registered")
 	}
