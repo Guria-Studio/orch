@@ -35,6 +35,13 @@ func DescribeRepo(dir string) Repo {
 	return r
 }
 
+// RemoteHost is the host and owner/name slug of a git remote URL, in any of
+// the spellings git takes (https, ssh, scp-like); both "" for a local path.
+func RemoteHost(remote string) (host, slug string) {
+	_, host, slug = parseRemote(remote)
+	return host, slug
+}
+
 // parseRemote splits a git remote into a printable URL, host and slug. The
 // printable URL never carries credentials: an https remote may embed a
 // token (https://x-access-token:…@github.com/…), and this one is shown on a

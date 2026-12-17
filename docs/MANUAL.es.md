@@ -466,10 +466,15 @@ intentos que corrieron otra cosa y cada uno escribe un evento `model_mismatch`
 
 ### Empezar sin GitHub
 
-Un repositorio que todavía no tiene remote, o una máquina sin `gh`, no necesita
-pull requests para llevar el trabajo a la rama base. Pon `vcs.provider: local`
-(`orch init` lo escribe por ti en ese caso; `orch start` también, una vez que
-el repositorio tiene un commit):
+Un repositorio que todavía no tiene remote —o cuyo remote no está en GitHub, o
+una máquina donde `gh` falta o no tiene sesión iniciada— no necesita pull
+requests para llevar el trabajo a la rama base. Pon `vcs.provider: local`
+(`orch init` lo escribe por ti en esos casos; `orch start` también, una vez que
+el repositorio tiene un commit). En todo caso init dice qué modo eligió: con un
+remote en GitHub y `gh` con sesión iniciada en él, cada tarea terminada se sube
+a su propia rama y abre un pull request; si no, se mergea aquí, e init dice por
+qué y cómo cambiarlo (`gh auth login`; para GitLab, `vcs.provider: gitlab` con
+glab con sesión iniciada):
 
 ```yaml
 dispatch:

@@ -467,10 +467,15 @@ rodaram outra coisa e cada uma grava um evento `model_mismatch`
 
 ### Começar sem GitHub
 
-Um repositório ainda sem remote — ou uma máquina sem `gh` — não precisa de pull
-requests para levar o trabalho à branch base. Defina `vcs.provider: local`
-(`orch init` escreve isso por você nesse caso; `orch start` também, quando o
-repositório já tem um commit):
+Um repositório ainda sem remote — ou com um remote fora do GitHub, ou uma
+máquina onde o `gh` falta ou não tem login — não precisa de pull requests para
+levar o trabalho à branch base. Defina `vcs.provider: local` (`orch init`
+escreve isso por você nesses casos; `orch start` também, quando o repositório já
+tem um commit). Em todo caso o init diz qual modo escolheu: com um remote no
+GitHub e o `gh` com login nele, cada tarefa terminada é enviada à sua própria
+branch e abre um pull request; senão, é mergeada aqui, e o init diz o motivo e
+como mudar (`gh auth login`; para GitLab, `vcs.provider: gitlab` com o glab com
+login):
 
 ```yaml
 dispatch:

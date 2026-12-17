@@ -452,10 +452,14 @@ Nothing reported stays unknown.
 
 ### Starting without GitHub
 
-A repository with no remote yet — or a machine without `gh` — does not need
-pull requests to get work onto the base branch. Set `vcs.provider: local`
-(`orch init` writes it for you in that case; `orch start` too once the
-repository has a commit):
+A repository with no remote yet — or a remote that is not on GitHub, or a
+machine where `gh` is missing or not signed in — does not need pull requests to
+get work onto the base branch. Set `vcs.provider: local` (`orch init` writes it
+for you in those cases; `orch start` too once the repository has a commit).
+Either way init says which mode it chose: with a GitHub remote and `gh` signed
+in to it, each finished task is pushed to its own branch and opens a pull
+request; otherwise it is merged here, and init names the reason and the switch
+(`gh auth login`; for GitLab, `vcs.provider: gitlab` with glab signed in):
 
 ```yaml
 dispatch:

@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/scaffold"
 	"github.com/Guria-Studio/orch/internal/templates"
+	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
@@ -265,24 +269,44 @@ func planSteps() []string {
 	return []string{`orch start "<what you want to build>"`}
 }
 
-// runLocallyWhenNoForge sets vcs.provider: local in a project just scaffolded
-// in a repository with no remote, or on a machine without gh (#455), and says
-// so: finished tasks are then merged into the base here instead of waiting on
-// a pull request that cannot be opened. A directory that is not a repository
-// yet is left alone; worktree.BaseProblem already says what to run there. inPlace is
-// `orch start`, which runs at once: with no commit to branch from yet, its
-// agents work in the checkout instead (#377).
+// runLocallyWhenNoForge decides, for a project just scaffolded in a
+// repository, whether finished tasks open pull requests or merge here, and
+// says which either way (#455). Pull requests need a remote on GitHub and gh
+// signed in to it; without one of them vcs.provider becomes local and each
+// finished task is merged into the base here, since no pull request could be
+// opened. A GitLab remote also falls back here: glab is used only when the
+// config names gitlab, which init says how to do. A directory that is not a
+// repository yet is left alone; worktree.BaseProblem already says what to run
+// there. inPlace is `orch start`, which runs at once: with no commit to
+// branch from yet, its agents work in the checkout instead (#377).
 func runLocallyWhenNoForge(root string, inPlace bool, say func(string, ...any)) error {
 	remotes, err := exec.Command("git", "-C", root, "remote").Output() // #nosec G204 -- fixed git subcommand on the project root
 	if err != nil {
 		return nil
 	}
 	why := "no git remote"
-	if strings.TrimSpace(string(remotes)) != "" {
-		if _, err := exec.LookPath("gh"); err == nil {
+	later := "On GitHub later: push the base branch, then set vcs.provider: github in .orchestrator/config.yaml."
+	if names := strings.Fields(string(remotes)); len(names) > 0 {
+		host, slug := remoteHost(root, names)
+		switch {
+		case !onPath("gh"):
+			why = "gh is not installed"
+			later = "To open pull requests instead: install gh, `gh auth login`, then set vcs.provider: github in .orchestrator/config.yaml."
+		case host != "" && ghSignedIn(host):
+			say("✓ GitHub remote (%s) and gh signed in: each finished task is pushed to its own branch and opens a pull request "+
+				"there, instead of being merged here (vcs.provider: github).", strings.TrimSuffix(host+"/"+slug, "/"))
 			return nil
+		case host == "github.com":
+			why = "gh is not signed in to github.com"
+			later = "To open pull requests instead: `gh auth login`, then set vcs.provider: github in .orchestrator/config.yaml."
+		default:
+			why = "the remote is not on GitHub"
+			if host != "" {
+				why = "the remote is on " + host + ", not GitHub"
+			}
+			later = "On GitLab: sign glab in, then set vcs.provider: gitlab and vcs.host: <host> in .orchestrator/config.yaml " +
+				"to open merge requests instead."
 		}
-		why = "gh is not installed"
 	}
 	inPlace = inPlace && worktree.BaseProblem(root, repoBranch(root)) != ""
 	if err := scaffold.RunLocally(root, inPlace); err != nil {
@@ -294,8 +318,36 @@ func runLocallyWhenNoForge(root string, inPlace bool, say func(string, ...any)) 
 		return nil
 	}
 	say("✓ %s: each task is merged into the base branch here once it passes — no push, no pull request (vcs.provider: local).\n"+
-		"  On GitHub later: push the base branch, then set vcs.provider: github in .orchestrator/config.yaml.", why)
+		"  %s", why, later)
 	return nil
+}
+
+// remoteHost is the host and slug of origin, or of the first remote when
+// there is no origin.
+func remoteHost(root string, names []string) (host, slug string) {
+	name := names[0]
+	if slices.Contains(names, "origin") {
+		name = "origin"
+	}
+	url, err := exec.Command("git", "-C", root, "remote", "get-url", name).Output() // #nosec G204 -- fixed git subcommand; name is one of the repository's own remotes
+	if err != nil {
+		return "", ""
+	}
+	return vcs.RemoteHost(strings.TrimSpace(string(url)))
+}
+
+func onPath(bin string) bool {
+	_, err := exec.LookPath(bin)
+	return err == nil
+}
+
+// ghSignedIn reports whether gh is signed in to host (`gh auth status
+// --hostname`), bounded so an unreachable network cannot hold init. A host
+// gh is signed in to is a GitHub, github.com or an Enterprise one.
+func ghSignedIn(host string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "gh", "auth", "status", "--hostname", host).Run() == nil // #nosec G204 -- fixed gh subcommand; host comes from the repository's remote
 }
 
 // repoBranch is the branch HEAD names in dir's repository — known even before

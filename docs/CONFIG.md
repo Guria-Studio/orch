@@ -351,7 +351,10 @@ When no log can be captured (a cancelled, timed-out or infra-failed job, or
 `gh` refusing) the file says so and asks the agent to note in its status if the
 failure is unrelated to its change, rather than showing an empty block (#598).
 
-`provider: local` (#455) is for a repository with no remote or no `gh`: with
+`provider: local` (#455) is for a repository with no remote, a remote not on
+GitHub, or no `gh` signed in to it (`orch init` writes it in each of those cases
+and says why; with a GitHub remote and `gh auth status --hostname <host>` passing
+it keeps `github` and says tasks open pull requests): with
 `dispatch.worktree_mode` on, each task that finishes and passes the local
 verify is squash-merged into `dispatch.base_branch` in the repository itself,
 one at a time, and its branch deleted — nothing is pushed, no PR is opened,
