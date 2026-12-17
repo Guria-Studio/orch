@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 
 	"github.com/Guria-Studio/orch/internal/acp"
 	"github.com/Guria-Studio/orch/internal/workspace"
@@ -45,6 +47,54 @@ func (c *ChatService) ConnectedAgents(projectDir string) ([]AgentInfo, error) {
 // connectedAgents is local.ConnectedAgents (desktop/agents_test.go drives it).
 func connectedAgents(home string, configured map[string][]string, reg *acp.Registry) []AgentInfo {
 	return local.ConnectedAgents(home, configured, reg)
+}
+
+// InstalledAgent is one row of Settings → Agents: an agent on this machine
+// and the two ways orch can use it.
+type InstalledAgent struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	CLI  string `json:"cli"`
+	// Via says how it was found ("PATH", "install dir", "config", a "+" of two).
+	Via string `json:"via"`
+	// Command is the CLI a terminal tab runs, by name (e.g. "claude").
+	Command string `json:"command"`
+	// Terminal: that binary was found, so a terminal tab can run it.
+	Terminal bool `json:"terminal"`
+	// Chat: a conversation (ACP) can start it; ChatCommand is what it runs,
+	// ChatError why it cannot.
+	Chat        bool   `json:"chat"`
+	ChatCommand string `json:"chatCommand"`
+	ChatError   string `json:"chatError"`
+}
+
+// InstalledAgents is bound: the agents on this machine, whatever the folder
+// (a folder's own acp.agents are listed by Agents). Nothing is run: PATH
+// lookups and stats only.
+func (c *ChatService) InstalledAgents() ([]InstalledAgent, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	reg, _ := acp.EmbeddedRegistry()
+	return installedAgents(home, reg), nil
+}
+
+func installedAgents(home string, reg *acp.Registry) []InstalledAgent {
+	out := []InstalledAgent{}
+	for _, a := range connectedAgents(home, nil, reg) {
+		bin, _ := local.AgentCLIBin(a.ID)
+		row := InstalledAgent{ID: a.ID, Name: a.Name, CLI: a.CLI, Via: a.Via, Command: bin, Terminal: a.Terminal, ChatError: a.ChatError}
+		if a.ChatError == "" {
+			if argv, err := acp.Command(a.ID, nil, reg, exec.LookPath); err == nil {
+				row.Chat, row.ChatCommand = true, strings.Join(argv, " ")
+			} else {
+				row.ChatError = err.Error()
+			}
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 func cliByID(id string) (cliSpec, bool) {

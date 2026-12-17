@@ -337,6 +337,39 @@ export interface InstallResult {
 }
 
 /**
+ * InstalledAgent is one row of Settings → Agents: an agent on this machine
+ * and the two ways orch can use it.
+ */
+export interface InstalledAgent {
+    "id": string;
+    "name": string;
+    "cli": string;
+
+    /**
+     * Via says how it was found ("PATH", "install dir", "config", a "+" of two).
+     */
+    "via": string;
+
+    /**
+     * Command is the CLI a terminal tab runs, by name (e.g. "claude").
+     */
+    "command": string;
+
+    /**
+     * Terminal: that binary was found, so a terminal tab can run it.
+     */
+    "terminal": boolean;
+
+    /**
+     * Chat: a conversation (ACP) can start it; ChatCommand is what it runs,
+     * ChatError why it cannot.
+     */
+    "chat": boolean;
+    "chatCommand": string;
+    "chatError": string;
+}
+
+/**
  * Listener is a TCP port some process listens on, on this machine only.
  */
 export interface Listener {

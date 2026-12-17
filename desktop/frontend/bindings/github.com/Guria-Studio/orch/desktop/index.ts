@@ -46,6 +46,7 @@ export type {
     InspectFile,
     Inspection,
     InstallResult,
+    InstalledAgent,
     Listener,
     Opened,
     PathList,
