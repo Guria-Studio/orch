@@ -459,13 +459,19 @@ func (a *attachment) ended() bool {
 }
 
 // deliver hands c to sink unless the attachment stopped; false when it did.
-// No lock is held while sink runs.
-func (a *attachment) deliver(c workspace.TermChunk) bool {
+// No lock is held while sink runs. Output (not the exit) is recorded as
+// delivered up to end before sink runs, so whoever saw its bytes in the
+// sink finds Offset past them: once deliver got here the chunk reaches the
+// sink, whatever stops the attachment meanwhile.
+func (a *attachment) deliver(c workspace.TermChunk, end int64) bool {
 	a.mu.Lock()
 	stopped := a.stopped
 	a.mu.Unlock()
 	if stopped {
 		return false
+	}
+	if c.Exit == nil {
+		a.t.noteDelivered(a.id, end)
 	}
 	a.sink(c)
 	return true
@@ -488,14 +494,14 @@ func (a *attachment) pump(st *wire.Stream, start, gap int64) {
 			break
 		}
 		off := int64(ch.Offset) // #nosec G115 -- the daemon's offsets come from an int64 stream position
-		if !a.deliver(workspace.TermChunk{Offset: off, Data: ch.Data, Gap: max(off-next, 0)}) {
+		end := max(next, off+int64(len(ch.Data)))
+		if !a.deliver(workspace.TermChunk{Offset: off, Data: ch.Data, Gap: max(off-next, 0)}, end) {
 			return
 		}
 		// The sink has handed the bytes on: grant them back to the daemon
 		// (wire credits). Recv's own count, so it never fails.
 		_ = st.Consumed(len(ch.Data))
-		next = max(next, off+int64(len(ch.Data)))
-		a.t.noteDelivered(a.id, next)
+		next = end
 	}
 	a.mu.Lock()
 	exit, stopped := a.exit, a.stopped
@@ -508,7 +514,7 @@ func (a *attachment) pump(st *wire.Stream, start, gap int64) {
 	if exit != nil {
 		a.t.forgetDelivered(a.id)
 		off := max(next, start)
-		a.deliver(workspace.TermChunk{Offset: off, Gap: off - next, Exit: exit})
+		a.deliver(workspace.TermChunk{Offset: off, Gap: off - next, Exit: exit}, off)
 		return
 	}
 	if a.t.c.conn.Err() == nil { // the channel failed, not the connection (an overflow)

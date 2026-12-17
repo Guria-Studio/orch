@@ -967,3 +967,27 @@ func TestPlainErrorWithTheRefusalNumberStaysAPlainError(t *testing.T) {
 		t.Errorf("connection: %v", client.Err())
 	}
 }
+
+// A frame the writer took counts as sent even when the peer read it and
+// hung up before the sender looked: both the item's done and the
+// connection's are then ready, and the answer must not hang on which one
+// select picks (#851: a daemon that closes the connection on input it
+// refused made the client's Write of that very input fail). Each round
+// holds the sender back until the connection is gone, so a random pick
+// would fail about half of them.
+func TestAFrameTakenBeforeThePeerHungUpIsSent(t *testing.T) {
+	for i := range 32 {
+		client, daemon := pair(t)
+		client.HandleNotify("bye", func(json.RawMessage) { _ = client.Close() })
+		hold := func() {
+			select {
+			case <-daemon.Done():
+			case <-testCtx(t).Done():
+			}
+		}
+		daemon.afterEnqueue.Store(&hold)
+		if err := daemon.Notify("bye", nil); err != nil {
+			t.Fatalf("round %d: Notify = %v; the peer read it, so it was sent", i, err)
+		}
+	}
+}
