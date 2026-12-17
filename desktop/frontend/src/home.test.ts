@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectTasks, Task } from "./api";
 import type { CiConfig } from "./delivery";
-import { engine, forge, homeConversations, needsAttention, quotaChips, workingNow, type Now, type NowDispatch } from "./home";
+import { engine, forge, homeConversations, middleView, needsAttention, quotaChips, workingNow, type Now, type NowDispatch } from "./home";
 
 const task = (id: string, extra: Partial<Task> = {}): Task => ({
   id,
@@ -170,5 +170,25 @@ describe("quotaChips", () => {
       { backend: "claude", disabled: false, windows: [{ window: "five_hour", pct: 62 }, { window: "seven_day", pct: 30 }] },
       { backend: "codex", disabled: true, windows: [] },
     ]);
+  });
+});
+
+describe("middleView", () => {
+  const view = (o: Partial<Parameters<typeof middleView>[0]>) => middleView({ loaded: true, folders: 0, tab: null, section: "folders", ...o });
+  it("is the landing while the window has no folder, here or on a server", () => {
+    expect(view({})).toBe("landing");
+    expect(view({ tab: "setup" })).toBe("landing");
+    expect(view({ folders: 1 })).toBe("home");
+    expect(view({ loaded: false })).toBe("home"); // not read yet is not "none"
+  });
+  it("shows Settings on its Servers section, and once there is a folder", () => {
+    expect(view({ tab: "setup", section: "servers" })).toBe("settings");
+    expect(view({ tab: "setup", folders: 1 })).toBe("settings");
+  });
+  it("never covers an open tab, folder or not", () => {
+    for (const tab of ["file", "browser", "chat", "tasks"]) {
+      expect(view({ tab })).toBe("tab");
+      expect(view({ tab, folders: 2 })).toBe("tab");
+    }
   });
 });

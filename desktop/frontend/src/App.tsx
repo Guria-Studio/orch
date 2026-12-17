@@ -26,6 +26,7 @@ import { AddProjectContext, AddProjectFlow, type AddProjectCtx, type RepoDone } 
 import type { AddChoice } from "./addProject";
 import { parseRoot } from "./hosts";
 import { Home } from "./shell/Home";
+import { middleView } from "./home";
 import { TaskPage } from "./shell/TaskPage";
 import { TaskDiffTab } from "./shell/TaskDiffTab";
 import { TerminalView } from "./shell/Terminal";
@@ -548,13 +549,15 @@ export default function App() {
     }
   };
 
-  const noProjects = projects !== null && workspaces.length === 0;
+  // The landing only for the empty middle and Settings while the window has
+  // no folder, here or on a server; never over an open tab (home.ts).
+  const middle = middleView({ loaded: projects !== null, folders: workspaces.length + remoteFolders.length, tab: current?.kind ?? null, section });
   let main;
   if (current?.kind === "skills") {
     main = <SkillsView />; // needs no folder
   } else if (current?.kind === "vault") {
     main = null; // drawn below, mounted once opened so its graph keeps its place
-  } else if (current?.kind === "setup" && (!noProjects || section === "servers")) {
+  } else if (middle === "settings") {
     // With no folder yet Settings is the landing, except for Servers: a
     // server is how someone with no local folder starts.
     main = (
@@ -568,7 +571,7 @@ export default function App() {
         servers={serversSection}
       />
     );
-  } else if (noProjects || current?.kind === "setup") {
+  } else if (middle === "landing") {
     main = <Landing onChanged={() => void refresh()} onServers={() => manageServers(servers.servers.length === 0)} />;
   } else if (!current) {
     main = (

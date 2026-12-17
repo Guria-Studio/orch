@@ -142,3 +142,17 @@ export function quotaChips(quotas: Quota[]): QuotaChip[] {
     }))
     .filter((c) => c.windows.length > 0 || c.disabled);
 }
+
+// What the middle of the window shows. The first-run landing stands in only
+// for the empty middle and for Settings (but its Servers section, how someone
+// with no folder starts), and only while the window has no folder at all once
+// the projects are read: a server folder counts, so someone who works only on
+// a server is past the first run. An open tab always shows what it holds: a
+// file of a server folder opened with no folder on this Mac is that file.
+export type Middle = "landing" | "settings" | "home" | "tab";
+export function middleView(o: { loaded: boolean; folders: number; tab: string | null; section: string }): Middle {
+  const none = o.loaded && o.folders === 0;
+  if (o.tab === "setup") return none && o.section !== "servers" ? "landing" : "settings";
+  if (o.tab === null) return none ? "landing" : "home";
+  return "tab";
+}
