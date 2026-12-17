@@ -14,6 +14,13 @@ export const en = {
   "settings.section.about": "About",
 
   "settings.folders.hint": "Any folder: a code repository, or an orch project (its tasks show too).",
+  "settings.agents.group": "New conversations",
+  "settings.agents.configured": "Configured in your folders",
+  "settings.usage.group.clis": "AI CLIs",
+  "settings.usage.group.live": "Live usage",
+  "settings.terminal.group": "New terminals",
+  "settings.about.group.versions": "Versions",
+  "settings.about.group.updates": "Updates",
 
   "settings.agents.hint": "The agent a new conversation starts with. You can still change it in the conversation.",
   "settings.agents.default": "Default agent",
@@ -68,6 +75,13 @@ export const es = {
   "settings.section.about": "Acerca de",
 
   "settings.folders.hint": "Cualquier carpeta: un repositorio de código, o un proyecto de orch (también muestra sus tareas).",
+  "settings.agents.group": "Conversaciones nuevas",
+  "settings.agents.configured": "Configurados en tus carpetas",
+  "settings.usage.group.clis": "CLIs de IA",
+  "settings.usage.group.live": "Uso en vivo",
+  "settings.terminal.group": "Terminales nuevas",
+  "settings.about.group.versions": "Versiones",
+  "settings.about.group.updates": "Actualizaciones",
 
   "settings.agents.hint": "El agente con el que empieza una conversación nueva. Puedes cambiarlo en la conversación.",
   "settings.agents.default": "Agente predeterminado",
@@ -122,6 +136,13 @@ export const pt = {
   "settings.section.about": "Sobre",
 
   "settings.folders.hint": "Qualquer pasta: um repositório de código, ou um projeto do orch (as tarefas dele também aparecem).",
+  "settings.agents.group": "Novas conversas",
+  "settings.agents.configured": "Configurados nas suas pastas",
+  "settings.usage.group.clis": "CLIs de IA",
+  "settings.usage.group.live": "Uso ao vivo",
+  "settings.terminal.group": "Novos terminais",
+  "settings.about.group.versions": "Versões",
+  "settings.about.group.updates": "Atualizações",
 
   "settings.agents.hint": "O agente com que uma conversa nova começa. Você ainda pode trocá-lo na conversa.",
   "settings.agents.default": "Agente padrão",
