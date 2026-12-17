@@ -6,7 +6,7 @@ package wire
 const (
 	MethodHostInfo = "host.info" // → workspace.HostInfo
 
-	MethodTermOpen   = "term.open"   // {dir, argv?, cols, rows} → {id}
+	MethodTermOpen   = "term.open"   // {dir, argv?, cols, rows, home?} → {id}; dir "" needs home (#815)
 	MethodTermAttach = "term.attach" // {id, from} → {channel, start, gap}; DATA both ways
 	MethodTermDetach = "term.detach" // {id}
 	MethodTermResize = "term.resize" // {id, cols, rows}

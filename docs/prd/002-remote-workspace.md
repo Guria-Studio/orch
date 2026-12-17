@@ -59,6 +59,10 @@ to keep the session alive by hand (tmux) for anything long-running.
 - **G5** — Going remote widens nothing: SSH is the only way in, no credential
   leaves the Mac or is stored by orch, no host key is accepted silently, and
   the server side enforces the same boundaries as the local side.
+  *(Amended 2026-12-17, #815: on a server that boundary is the server's own,
+  not only the folder list the Mac sends: the server refuses to register a
+  folder too broad to confine anything, and starts a terminal in home only
+  when asked for home by name. See FR-29 and NFR-5.)*
 
 ## Non-goals
 
@@ -297,6 +301,24 @@ to keep the session alive by hand (tmux) for anything long-running.
   001's FR-4 cases, reproduced on the server, are all refused with a message
   and nothing is read; a symlink inside a remote folder pointing outside it
   is refused.
+  *(Amended 2026-12-17, #815: what the server enforces itself. (1)
+  `folders.sync` refuses, with `remote.folder_too_broad {path}`, a folder
+  that is or resolves (symlinks followed) to `/`, the SSH user's home, an
+  ancestor of home (`/home`, `/Users`), a system root (`/etc`, `/usr`,
+  `/bin`, `/sbin`, `/var`, `/opt`, `/tmp`, `/srv`, `/root`, `/System`,
+  `/Library`, `/private`, … — the root itself only: `/srv/app` or
+  `/opt/tool` is a project folder) or anything under `/proc`, `/sys` or
+  `/dev`. A refused folder in a batch is refused alone; the others are
+  admitted. A registry written before this check drops such folders when it
+  is loaded, and a folder later replaced by a link to one of them stops being
+  admitted at the next request. (2) A terminal starts outside the added
+  folders in one case only: in the SSH user's home, when the request asks
+  for home explicitly (`term.open {home: true}`), which the Mac does for a
+  server's "Open terminal" alone; a folder's terminal and an agent's never
+  ask for it, and `term.open` with no folder and no such request is refused
+  with `files.not_added`. *Acceptance:* adding `/`, the home folder or a link
+  to `/` on a server is refused with that message and nothing is saved; the
+  raw-RPC suite syncs them first and every escape stays refused.)*
 - **FR-30** — A remote folder that disappears or becomes unreadable on the
   server (deleted, moved, permissions changed) says so instead of failing
   silently; an open tab with unsaved edits keeps its text. *Acceptance:*
@@ -511,6 +533,11 @@ to keep the session alive by hand (tmux) for anything long-running.
   requests directly, bypassing the IDE's interface, for each PRD 001 FR-4
   case and for a terminal and an agent started outside the added folders,
   is refused for every one.
+  *(Amended 2026-12-17, #815: the boundary the server checks is the
+  registered folders after FR-29's breadth check, not whatever list a client
+  synced; the suite now also syncs `/`, home, an ancestor of home, system
+  roots and links to `/` and home before it tries to escape, and checks that
+  a terminal in home needs the explicit request and an agent never gets one.)*
 - **NFR-6 — A project's orch database is opened only on its own machine
   (operator rule).** The Mac never opens, copies or mounts a server's
   project database; every read and write of a remote project's orch state is

@@ -36,6 +36,9 @@ type termOpenParams struct {
 	Argv []string `json:"argv,omitempty"`
 	Cols int      `json:"cols"`
 	Rows int      `json:"rows"`
+	// Home asks for a terminal in the SSH user's home: dir must then be ""
+	// or home itself. Without it, dir must be an admitted folder (#815).
+	Home bool `json:"home,omitempty"`
 }
 
 type termOpenResult struct {
@@ -102,11 +105,26 @@ func (c *conn) termOpen(ctx context.Context, params json.RawMessage) (any, error
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
+	d := c.d
+	// Home is outside every folder the registry admits (it is too broad to
+	// add, broad.go): a terminal starts there only when the request asks for
+	// it by name, which the Mac does for a server's "Open terminal" alone
+	// (desktop Terminals.OpenHome), never for an agent or a folder (#815).
+	// Without the flag, "" is refused like any folder not added; home spelled
+	// out goes to Admit below, which refuses it the same way.
+	dir := p.Dir
+	if p.Home {
+		if dir != "" && dir != d.home {
+			return nil, &wire.Error{Code: wire.CodeInvalidParams, Message: "term.open: home asks for a terminal in home; dir must then be empty or home"}
+		}
+		dir = ""
+	} else if dir == "" {
+		return nil, local.ErrNotAdded(d.home)
+	}
 	title := "shell"
 	if len(p.Argv) > 0 {
 		title = filepath.Base(p.Argv[0])
 	}
-	d := c.d
 	// Held from Open until the terminal is indexed: a command that exits at
 	// once has its termExited wait here, so it always finds its session; and
 	// Close, which takes it first, never misses a session opened under it.
@@ -117,8 +135,9 @@ func (c *conn) termOpen(ctx context.Context, params json.RawMessage) (any, error
 	}
 	// A non-empty dir is admitted by the local host over the folder registry
 	// (a synced folder or a verified task worktree of one; files.not_added,
-	// files.not_a_worktree or files.worktree_gone otherwise); "" is home.
-	term, err := c.terms().Open(ctx, p.Dir, p.Argv, workspace.Size{Cols: p.Cols, Rows: p.Rows})
+	// files.not_a_worktree or files.worktree_gone otherwise); "" is home,
+	// reached only with the Home flag above.
+	term, err := c.terms().Open(ctx, dir, p.Argv, workspace.Size{Cols: p.Cols, Rows: p.Rows})
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +145,7 @@ func (c *conn) termOpen(ctx context.Context, params json.RawMessage) (any, error
 		Session: workspace.Session{
 			Kind:    "terminal",
 			Title:   title,
-			Dir:     cmp.Or(p.Dir, d.home),
+			Dir:     cmp.Or(dir, d.home),
 			Started: time.Now().UTC().Format(time.RFC3339),
 		},
 		Term: term,

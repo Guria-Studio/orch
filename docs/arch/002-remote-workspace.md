@@ -254,6 +254,19 @@ confinement there (NFR-5).
   the admitted set is the union. It is `local.Options.Roots`: what the server
   side admits for files, git, search, terminals and agents. Removing a server
   on the Mac does not call it (FR-2: nothing changes on the server).
+  *(2026-12-17, #815: a folder too broad to confine anything is refused by
+  `folders.sync` with `remote.folder_too_broad {path}`, alone in its batch:
+  `/`, the SSH user's home, any ancestor of home, a system root (exactly; the
+  list is `daemon/broad.go`'s `systemRoots`) or anything under `/proc`,
+  `/sys`, `/dev`, judged on the path as sent and again after
+  `filepath.EvalSymlinks` (case-insensitively on macOS). The registry drops
+  such folders when it loads, and `roots()` re-checks every folder at each
+  admission, so one replaced by a link to `/` after its sync is no longer
+  admitted. `term.open` with `dir ""` starts in home only with
+  `home: true`, which `remote` sets from `workspace.WithHomeTerminal` and
+  the desktop sets in `Terminals.OpenHome` alone; without it the daemon
+  answers `files.not_added`, and `home: true` with any other folder is
+  invalid params.)*
 - **Portfolio.** `cli.PortfolioHandler(ctx, folders, warn)` (operator
   actions on, `internal/cli/portfolio.go:277-298`), reopened when the
   registry changes, as `Projects.Add` does (`desktop/projects.go:170-189`).
@@ -704,14 +717,14 @@ type Options struct {
 | Method | Params → result | Notes |
 | --- | --- | --- |
 | `host.info` | → `HostInfo` | |
-| `folders.sync` | `{client, folders[]}` → `{admitted[], refused[{path, code}]}` | C4 registry |
+| `folders.sync` | `{client, folders[]}` → `{admitted[], refused[{path, code}]}` | C4 registry; a too-broad folder is refused alone with `remote.folder_too_broad` (#815) |
 | `fs.browse` | `{path}` → `DirList` | directories only |
 | `repo.clone` / `repo.create` | `{parent, name, url}` / `{parent, name}` → `{path}` | "Add project" menu (`workspace.Repos`, `local/repos.go`): outside the registry; the Mac registers `path` with `folders.sync` next |
 | `files.<Method>`, `git.<Method>` | the bound method's params by name → its result | 1:1 with C1 |
 | `search.paths` | `{root}` → `PathList` | bulk, deflated |
 | `search.start` / `search.cancel` | `{id, root, query, matchCase}` / `{id}` | batches arrive as `search.batch` notifications (`SearchEvent`) |
 | `upload.begin` / `upload.commit` / `upload.cancel` | `{root, rel, size}` → `{channel, upload}` / `{upload, sha256}` → `{rel}` | bytes as upstream `DATA` |
-| `term.open` | `{dir, argv?, cols, rows}` → `{id}` | |
+| `term.open` | `{dir, argv?, cols, rows, home?}` → `{id}` | `dir` admitted like any root; `dir ""` (home) only with `home: true` (#815) |
 | `term.attach` | `{id, from}` → `{channel, start, gap}` | `DATA` both ways; `term.exit{id, code, reason}` notification |
 | `term.detach` / `term.resize` / `term.close` | `{id}` / `{id, cols, rows}` / `{id}` | |
 | `sessions.list` / `sessions.end` | → `Session[]` / `{id}` | **frozen v1** (list) |
@@ -1165,7 +1178,10 @@ unchanged (C3).
   (F6.6) bypasses the desktop entirely, replaying every PRD 001 FR-4 case,
   a symlink out, `fs.browse` returning no files, and a terminal and an agent
   started outside the folders; run on Linux in root CI and on macOS in the
-  desktop job.
+  desktop job. Since #815 (2026-12-17) it first syncs `/`, home, an
+  ancestor of home, system roots and links to `/` and home
+  (`daemon/confine_broad_test.go`), so the suite no longer passes only
+  because no client asked for a broad folder.
 - **Command injection through the destination.** *Mitigation:* C7's
   validation and argv; table tests with `-oProxyCommand=…`, spaces, `;`,
   newlines, `$(…)`; the remote command is a constant whose only variable is

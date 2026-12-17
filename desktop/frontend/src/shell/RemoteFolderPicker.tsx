@@ -8,14 +8,14 @@ import { breadcrumbs, joinPath, parentPath, validateTypedPath } from "../remoteF
 // The remote folder picker (C12, FR-22): browse a connected server's
 // directories from the SSH user's home, or type an absolute path, then add it
 // with Servers.AddFolder. A path the server refuses (missing, not a folder,
-// not absolute) is said under the path field, to correct it, and adds
-// nothing; a listing or an add that fails otherwise is a toast. onAdded gets
+// not absolute, or too broad to add: "/", home, a system root) is said under
+// the path field, to correct it, and adds nothing; a listing or an add that fails otherwise is a toast. onAdded gets
 // the qualified root once it went through.
 //
 // With onPick it chooses a folder instead of adding one (the clone and create
 // dialogs' "Create it in" on a server): the folder listed, a row or the typed
 // path goes to onPick, and nothing is added.
-const PATH_CODES = new Set(["remote.not_a_folder", "remote.bad_target", "files.not_added"]);
+const PATH_CODES = new Set(["remote.not_a_folder", "remote.folder_too_broad", "remote.bad_target", "files.not_added"]);
 
 export function RemoteFolderPicker({
   server,

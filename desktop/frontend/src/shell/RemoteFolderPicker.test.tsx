@@ -50,6 +50,20 @@ describe("RemoteFolderPicker", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("says a folder too broad to add (/, home) under the path, with the hint to add one inside it", async () => {
+    h.api.AddFolder.mockRejectedValue({ message: "too broad", cause: { code: "remote.folder_too_broad", params: { path: "/" } } });
+    const onClose = vi.fn();
+    render(<RemoteFolderPicker server={server} onClose={onClose} />);
+    await screen.findByRole("button", { name: "app" });
+    fireEvent.change(screen.getByLabelText("Path on the server"), { target: { value: "/" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add folder" }));
+    const alert = (await screen.findByRole("alert")).textContent ?? "";
+    expect(alert).toContain("/ covers too much of the server");
+    expect(alert).toContain("project folder inside it");
+    expect(toasts.snapshot().visible).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("toasts an add that fails for a reason other than the path, with no field error", async () => {
     h.api.AddFolder.mockRejectedValue({ message: "the server went away", cause: { code: "test.gone", params: null } });
     const onClose = vi.fn();

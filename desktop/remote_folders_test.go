@@ -103,6 +103,44 @@ func TestAddFolderRefusesAMissingPath(t *testing.T) {
 	}
 }
 
+// #815: the server refuses a folder that covers too much of it ("/", the SSH
+// user's home) with remote.folder_too_broad, its path in the params for the
+// message; nothing is saved, and a project folder inside home is fine.
+func TestAddFolderRefusesTheRootAndHomeAsTooBroad(t *testing.T) {
+	p, _ := serversEnv(t)
+	d := pipeDialer(t)
+	s, ev := startServers(t, p, d, serversOptions{})
+	info, err := s.Add("devbox", "Dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Connect(info.ID); err != nil {
+		t.Fatal(err)
+	}
+	ev.until(t, info.ID, "connected", stateIs("connected"))
+	home, ok := d.Home("devbox")
+	if !ok {
+		t.Fatal("the pipe dialer has no home for devbox")
+	}
+	for _, path := range []string{"/", home} {
+		_, err := s.AddFolder(info.ID, path)
+		wantFolderCode(t, err, "remote.folder_too_broad")
+		if _, params := codeOf(err); params["path"] != path {
+			t.Errorf("AddFolder(%s) params = %v, want path %s", path, params, path)
+		}
+	}
+	if got := p.remoteFolderPaths(info.ID); len(got) != 0 {
+		t.Errorf("a refused AddFolder saved %v", got)
+	}
+	inside := filepath.Join(home, "app")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddFolder(info.ID, inside); err != nil {
+		t.Errorf("AddFolder of a folder inside home: %v", err)
+	}
+}
+
 // A qualified root that is no remote folder of its server is refused before
 // anything is sent: even for a server that is not connected, whose client
 // would answer remote.offline if it were asked.

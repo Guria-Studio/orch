@@ -162,7 +162,7 @@ func release(t *testing.T, w *os.File) {
 func TestDetachedMidwayAndReattachedFromTheLastOffsetShowsEachNumberOnce(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
-	ctx := ctxT(t)
+	ctx := workspace.WithHomeTerminal(ctxT(t)) // a terminal in home, asked for by name (#815)
 	mid, end := fifo(t, "mid"), fifo(t, "end")
 	script := `i=1; while [ $i -le 30 ]; do echo $i; i=$((i+1)); done; read l < "$1"; ` +
 		`while [ $i -le 60 ]; do echo $i; i=$((i+1)); done; read l < "$2"`
@@ -219,7 +219,7 @@ func TestDetachedMidwayAndReattachedFromTheLastOffsetShowsEachNumberOnce(t *test
 func TestOffsetCoversTheChunkTheSinkIsHanded(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
-	ctx := ctxT(t)
+	ctx := workspace.WithHomeTerminal(ctxT(t)) // a terminal in home, asked for by name (#815)
 	hold := fifo(t, "hold")
 	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", `echo hi; read l < "$1"; echo bye`, "sh", hold}, workspace.Size{Cols: 80, Rows: 24})
 	if err != nil {
@@ -264,7 +264,7 @@ func TestOffsetCoversTheChunkTheSinkIsHanded(t *testing.T) {
 func TestDetachedSeqEndsWithAGapAndItsLastLine(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
-	ctx := ctxT(t)
+	ctx := workspace.WithHomeTerminal(ctxT(t)) // a terminal in home, asked for by name (#815)
 	done := fifo(t, "done")
 	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", `seq -f %.0f 1 500000; read l < "$1"; echo live after the release`, "sh", done}, workspace.Size{Cols: 80, Rows: 24})
 	if err != nil {
@@ -323,7 +323,7 @@ func TestDetachedSeqEndsWithAGapAndItsLastLine(t *testing.T) {
 func TestExit3GivesCode3Exited(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
-	ctx := ctxT(t)
+	ctx := workspace.WithHomeTerminal(ctxT(t)) // a terminal in home, asked for by name (#815)
 	id, err := terms.Open(ctx, "", nil, workspace.Size{Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatal(err)
@@ -344,7 +344,7 @@ func TestExit3GivesCode3Exited(t *testing.T) {
 func TestKilledShellGivesSignal(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
-	ctx := ctxT(t)
+	ctx := workspace.WithHomeTerminal(ctxT(t)) // a terminal in home, asked for by name (#815)
 	id, err := terms.Open(ctx, "", nil, workspace.Size{Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatal(err)
@@ -365,7 +365,7 @@ func TestKilledShellGivesSignal(t *testing.T) {
 func TestTermCloseGivesClosedAndTheShellIsGone(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
-	ctx := ctxT(t)
+	ctx := workspace.WithHomeTerminal(ctxT(t)) // a terminal in home, asked for by name (#815)
 	id, err := terms.Open(ctx, "", nil, workspace.Size{Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatal(err)
@@ -408,7 +408,7 @@ func TestTermCloseGivesClosedAndTheShellIsGone(t *testing.T) {
 func TestServerTerminalEnvironmentHasCurrentFirst(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
-	ctx := ctxT(t)
+	ctx := workspace.WithHomeTerminal(ctxT(t)) // a terminal in home, asked for by name (#815)
 	hold := fifo(t, "hold")
 	script := `echo P=$PATH; echo B=$ORCH_BIN; echo T=$TERM $COLORTERM; read l < "$1"`
 	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", script, "sh", hold}, workspace.Size{Cols: 80, Rows: 24})
