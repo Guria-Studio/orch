@@ -11,6 +11,13 @@ name: PR review
 # and `pull_request_target` would run it with a writable token in the context
 # of the base repo. Fork PRs get no secrets from GitHub anyway, so the jobs
 # below also skip them explicitly rather than failing halfway through.
+#
+# Skipping is not approving. A fork PR never gets a `gemini-review` check from
+# here; what stands in for it is the `fork-review` check that fork-gate.yml
+# publishes, red until a maintainer applies `maintainer-reviewed`. And the
+# `policy` job never runs on a fork, so a fork PR is never armed for
+# auto-merge: a human merges it. See docs/CI-REVIEW.md ("Pull requests from
+# forks").
 
 on:
   pull_request:
@@ -121,8 +128,10 @@ jobs:
       # reads as off. It gates arming only — turning it off is handled by the
       # disarm step below, because a PR armed while it was on would otherwise
       # merge itself long after the switch was flipped.
+      # The job-level `if` already keeps forks out; repeated here so that
+      # loosening it can never arm a fork PR by accident.
       - name: Arm auto-merge
-        if: vars.ORCH_AUTOMERGE == 'on' && steps.evaluate.outputs.eligible == 'true'
+        if: vars.ORCH_AUTOMERGE == 'on' && steps.evaluate.outputs.eligible == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -203,7 +212,8 @@ jobs:
     # Every PR, whatever `policy` did. `needs` is only for its eligibility
     # outputs; when `policy` fails, they are empty and read as "not eligible".
     # Without `always()` a failed `policy` skipped this job and the required
-    # `gemini-review` check never arrived (#521).
+    # `gemini-review` check never arrived (#521). Forks are skipped: they get
+    # no GEMINI_API_KEY, and fork-gate.yml's `fork-review` check gates them.
     if: always() && needs.policy.result != 'cancelled' && github.event.pull_request.head.repo.full_name == github.repository
     needs: policy
     runs-on: ubuntu-latest
