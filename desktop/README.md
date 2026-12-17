@@ -245,8 +245,8 @@ Source Control's, which this does not touch).
 
 ## Remote servers
 
-The sidebar's *Servers* section runs terminals on another machine (Linux or
-macOS, x86_64 or arm64) over your own `ssh`. The app reads `~/.ssh/config`, the
+*Settings > Servers* (Home has a shortcut to it) opens terminals and folders on
+another machine (Linux or macOS, x86_64 or arm64) over your own `ssh`. The app reads `~/.ssh/config`, the
 ssh-agent and `known_hosts` and never writes them or stores a key, passphrase
 or password: an unknown host is refused until you accept it once with `ssh
 <host>` in a terminal, and a passphrase is asked by ssh or the agent.
@@ -256,6 +256,21 @@ or a `Host` alias from your config) and, if you like, a name. The app connects
 and shows each step; the first time it installs a small `orch` there (the
 server's `uname` picks the build). Then *Open terminal* starts a login shell in
 the server's home. A tab is labelled with the server's name.
+
+**Folders on a server.** The sidebar's *Add project* with the server as target
+(or *Add a folder on <server>* in *Settings > Servers*) picks, clones or creates
+a folder there. It is listed in the sidebar under the server's name, with
+a status dot that offers *Connect* while the server is offline, and it opens like
+a local folder: the file tree, the editor, quick open, search and Source Control
+read and write on the server. A terminal (⌘T, the **+** menu) opens a login shell
+there, conversations start with the server's agents (below), and an orch project
+there shows its tasks, task pages and the *Start run* panel, read through the
+server's own orch. A plain folder offers *Set up orch here*, which runs `orch
+init` on the server. The status bar names the server. Ports, the browser tab's
+preview and public links, *Reveal in Finder* and *Open With* stay with this Mac's
+folders: on a server they are left out or shown disabled with the reason.
+*Settings > Servers* lists each server's folders; × removes one from this Mac's
+list and leaves it on the server.
 
 **What is installed.** Only under `~/.orch` on the server, nothing outside it:
 `~/.orch/bin/<key>/orch` (the binary, with `~/.orch/bin/current` pointing at
@@ -269,13 +284,18 @@ server, so closing the app or losing the network does not end it: the tab says
 the server is offline, sends no keystrokes while it is, and when the server
 reconnects the output you missed is replayed, with a note where a long stretch
 was skipped. Reopening the app reopens your remote terminals once their server
-connects. Some Linux distributions kill a user's processes at logout
+connects. Closing a terminal's tab is where the two kinds differ: one in a
+server's folder (⌘T, the **+** menu, a worktree's *Open terminal*, an agent's
+*Start terminal*) ends with its tab, as a local one does, also after it was
+reopened on launch; the one *Open terminal* starts in the server's home only
+detaches, and keeps running there until you exit it. Some Linux distributions kill a user's processes at logout
 (`KillUserProcesses=yes`); then the sessions die when your last ssh login ends.
 The app warns, and the fix is to run `loginctl enable-linger <user>` once on
 the server, as root.
 
-**Remote agents.** In a server's folder the agent picker lists the agents
-installed on that server (headed "Agents on <server>"), not the ones on this Mac,
+**Remote agents.** In a server's folder the agent picker of a new conversation
+lists the agents installed on that server (headed "Agents on <server>"; the
+**+** menu lists the same ones), not the ones on this Mac,
 and they run there with the server's own logins: orch never copies a key or a
 token from your Mac. If an agent is installed but not logged in on the server,
 the chat says so and names the command (for example `claude login`); choose

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ago, canInitOrch, loadAll, projectBase, toWorkspaces, type LoadDeps, type ProjectTasks } from "./api";
+import { ago, canInitOrch, folderServers, forFolders, loadAll, projectBase, toWorkspaces, type LoadDeps, type ProjectTasks } from "./api";
 import { setLanguage, type Lang } from "./i18n";
 
 afterEach(() => setLanguage("en"));
@@ -24,6 +24,47 @@ describe("toWorkspaces", () => {
     const [w] = toWorkspaces([{ ...project("x", "/c/x", false), reason: "config load failed" }], []);
     expect(w.project).toBeNull();
     expect(w.reason).toBe("config load failed");
+  });
+
+  // A folder this Mac added on a server is a workspace like a local one: its
+  // orch project when the server's portfolio has it, else a plain folder
+  // (its server not connected yet, or not read), named by its last segment.
+  it("lists this Mac's server folders, with their project when the server sent it", () => {
+    const far = { ...project("far", "remote://ab12cd34/srv/far"), server: "ab12cd34" };
+    const ws = toWorkspaces([project("api", "/c/api"), far], [{ root: "remote://ab12cd34/srv/site", reason: "no tasks.json — not an orch project" }], [
+      { server: "ab12cd34", path: "/srv/far" },
+      { server: "ab12cd34", path: "/srv/site" },
+      { server: "ef56ab78", path: "/srv/app" },
+    ]);
+    expect(ws.map((w) => [w.name, w.root, w.project?.project_id ?? null])).toEqual([
+      ["api", "/c/api", "api"],
+      ["app", "remote://ef56ab78/srv/app", null],
+      ["far", "remote://ab12cd34/srv/far", "far"],
+      ["site", "remote://ab12cd34/srv/site", null],
+    ]);
+    expect(canInitOrch(ws.find((w) => w.name === "site")!)).toBe(true); // orch init runs on the server
+    expect(canInitOrch(ws.find((w) => w.name === "app")!)).toBe(false); // nothing known about it yet
+  });
+});
+
+describe("folderServers", () => {
+  it("is each server holding one of this Mac's folders, once, in order", () => {
+    expect(folderServers([{ server: "b", path: "/x" }, { server: "a", path: "/y" }, { server: "b", path: "/z" }])).toEqual(["b", "a"]);
+    expect(folderServers([])).toEqual([]);
+  });
+});
+
+describe("forFolders", () => {
+  // A server's portfolio covers every client's folders on it; the window keeps
+  // only this Mac's (the router refuses the others). Local rows stay as they are.
+  it("keeps a server's rows only for the folders this Mac added there", () => {
+    const loaded = {
+      projects: [project("api", "/c/api"), { ...project("mine", "remote://s1/srv/mine"), server: "s1" }, { ...project("theirs", "remote://s1/srv/theirs"), server: "s1" }],
+      unavailable: [{ root: "/c/site", reason: "r" }, { root: "remote://s1/srv/plain", reason: "r" }, { root: "remote://s1/srv/other", reason: "r" }],
+    };
+    const out = forFolders(loaded, [{ server: "s1", path: "/srv/mine" }, { server: "s1", path: "/srv/plain" }]);
+    expect(out.projects.map((p) => p.project_id)).toEqual(["api", "mine"]);
+    expect(out.unavailable.map((u) => u.root)).toEqual(["/c/site", "remote://s1/srv/plain"]);
   });
 });
 
@@ -87,6 +128,17 @@ describe("loadAll", () => {
     slow.abort(); // the injected deadline passes
     const out = await pending;
     expect(out.projects.map((p) => p.project_id)).toEqual(["local", "far"]);
+  });
+
+  // A server folder that is not an orch project comes back as unavailable,
+  // its root qualified by the bridge: kept, so the window can offer orch init.
+  it("keeps a server's plain folders beside the local ones", async () => {
+    const get = fake({
+      "/api/portfolio": { projects: [], unavailable: [{ root: "/c/site", reason: "no tasks.json" }] },
+      "/r/ok/api/portfolio": { projects: [], unavailable: [{ root: "remote://ok/srv/plain", reason: "no tasks.json" }] },
+    });
+    const out = await loadAll(["ok"], deps(get));
+    expect(out.unavailable.map((u) => u.root)).toEqual(["/c/site", "remote://ok/srv/plain"]);
   });
 });
 

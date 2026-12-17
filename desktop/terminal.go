@@ -148,22 +148,30 @@ func (t *Terminals) OpenHome(server string, cols, rows int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	t.rememberTab(server, id, "")
+	t.rememberTab(server, id, "", "")
 	return qualifyID(server, id), nil
 }
 
 // rememberTab records remote terminal session of server in desktop.json, to
 // reopen on launch (D21); title "" keeps the one it has, or names the server.
+// root is the server folder it runs in, "" for a home terminal or for one
+// re-remembered on attach, which keeps the root it has.
 // A failed write is logged: the terminal runs, only its reopening is lost.
-func (t *Terminals) rememberTab(server, session, title string) {
-	if title == "" {
-		if tab, ok := t.tabOf(server, session); ok {
+func (t *Terminals) rememberTab(server, session, title, root string) {
+	if tab, ok := t.tabOf(server, session); ok {
+		if title == "" {
 			title = tab.Title
-		} else if srv, ok := t.projects.savedServer(server); ok {
+		}
+		if root == "" {
+			root = tab.Root
+		}
+	}
+	if title == "" {
+		if srv, ok := t.projects.savedServer(server); ok {
 			title = srv.Name
 		}
 	}
-	if err := t.projects.addRemoteTab(RemoteTab{Server: server, Kind: "terminal", Session: session, Title: title}); err != nil {
+	if err := t.projects.addRemoteTab(RemoteTab{Server: server, Kind: "terminal", Session: session, Title: title, Root: root}); err != nil {
 		log.Printf("orch-desktop: remembering the terminal %s:%s: %v", server, session, err)
 	}
 }
@@ -218,7 +226,7 @@ func (t *Terminals) Attach(id string, from int64) error {
 		t.attached[id] = detach
 		t.mu.Unlock()
 		server, session, _ := splitID(id)
-		t.rememberTab(server, session, "")
+		t.rememberTab(server, session, "", "") // keeps the root it was remembered with
 	}
 	return nil
 }
@@ -242,8 +250,17 @@ func (t *Terminals) Detach(id string) error {
 
 // Open is bound: starts the shell (Prefs, $SHELL, zsh) as a login shell in dir, sized
 // cols×rows, and returns its id. dir must be an added folder or one of its
-// task worktrees (allowedDir).
+// task worktrees (allowedDir). A remote dir (a folder this Mac added on a
+// server, or a task worktree under one) gets the server's login shell there,
+// under the qualified id <server>:<id> the page attaches to; it is
+// remembered like a home terminal and survives a drop.
 func (t *Terminals) Open(dir string, cols, rows int) (string, error) {
+	if h, path, remote, err := newRouter(t.localHost(), t.servers).folder(dir); remote {
+		if err != nil {
+			return "", err
+		}
+		return t.openRemote(h, dir, path, nil, cols, rows)
+	}
 	return t.start(dir, []string{t.shell(), "-l"}, cols, rows)
 }
 
@@ -282,15 +299,22 @@ func (t *Terminals) openRemoteAgent(h workspace.Host, root, path, agent string, 
 	if !ok {
 		return "", fmt.Errorf("orch does not know a terminal CLI for agent %q", agent)
 	}
+	return t.openRemote(h, root, path, []string{bin}, cols, rows)
+}
+
+// openRemote starts argv (nil: the server's login shell) on the server that
+// serves root, in path, remembers the tab with root (closing it ends the
+// shell, as a local one) and returns the qualified id.
+func (t *Terminals) openRemote(h workspace.Host, root, path string, argv []string, cols, rows int) (string, error) {
 	server, _, _, err := workspace.ParseRoot(root)
 	if err != nil {
 		return "", err
 	}
-	id, err := h.Terminals().Open(context.Background(), path, []string{bin}, workspace.Size{Cols: cols, Rows: rows})
+	id, err := h.Terminals().Open(context.Background(), path, argv, workspace.Size{Cols: cols, Rows: rows})
 	if err != nil {
 		return "", err
 	}
-	t.rememberTab(server, id, "")
+	t.rememberTab(server, id, "", root)
 	return qualifyID(server, id), nil
 }
 

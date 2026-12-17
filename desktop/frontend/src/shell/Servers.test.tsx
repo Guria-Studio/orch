@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   on: null as null | ((ev: { data: unknown }) => void),
-  api: { List: vi.fn(), Add: vi.fn(), Remove: vi.fn(), Rename: vi.fn(), Connect: vi.fn(), Disconnect: vi.fn(), RetryNow: vi.fn(), StopRetrying: vi.fn(), Browse: vi.fn(), AddFolder: vi.fn() },
+  api: { List: vi.fn(), Add: vi.fn(), Remove: vi.fn(), Rename: vi.fn(), Connect: vi.fn(), Disconnect: vi.fn(), RetryNow: vi.fn(), StopRetrying: vi.fn(), Browse: vi.fn(), AddFolder: vi.fn(), RemoveFolder: vi.fn() },
   openHome: vi.fn(),
   openURL: vi.fn(),
 }));
@@ -213,5 +213,21 @@ describe("HostBadge", () => {
     render(<HostBadge root="remote://ab12cd34/home/me" servers={{ servers: [info({ state: "connected" })] }} />);
     expect(screen.getByText("devbox")).toBeTruthy();
     expect(screen.getByText("Connected")).toBeTruthy();
+  });
+});
+
+// The folders this Mac added on a server are listed under it, each with a
+// remove: the folder stays on the server, only this Mac stops listing it.
+describe("a server's folders", () => {
+  it("lists them under the server, offline too, and removes one through Servers.RemoveFolder", async () => {
+    h.api.List.mockResolvedValue([info()]);
+    h.api.RemoveFolder.mockResolvedValue(undefined);
+    const onFoldersChanged = vi.fn();
+    render(<Servers onTerminal={() => {}} onFoldersChanged={onFoldersChanged} folders={[{ server: "ab12cd34", path: "/srv/app" }, { server: "ee55ff66", path: "/srv/other" }]} />);
+    expect(await screen.findByText("/srv/app")).toBeTruthy();
+    expect(screen.queryByText("/srv/other")).toBeNull(); // another server's
+    fireEvent.click(screen.getByRole("button", { name: "Remove /srv/app from this Mac's list for devbox" }));
+    await vi.waitFor(() => expect(onFoldersChanged).toHaveBeenCalledTimes(1));
+    expect(h.api.RemoveFolder).toHaveBeenCalledWith("remote://ab12cd34/srv/app");
   });
 });

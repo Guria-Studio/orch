@@ -7,7 +7,7 @@ const run = { run_id: "run 1", task_id: "F1-001", attempt: 2 };
 describe("run URLs", () => {
   it("spells a run's report and files under the project's API", () => {
     expect(reportPath(run)).toBe("tests/run%201/F1-001/2");
-    expect(fileURL("my proj", run, "login flow/shot #1.png")).toBe("/p/my%20proj/api/tests/run%201/F1-001/2/files/login%20flow/shot%20%231.png");
+    expect(fileURL({ project_id: "my proj" }, run, "login flow/shot #1.png")).toBe("/p/my%20proj/api/tests/run%201/F1-001/2/files/login%20flow/shot%20%231.png");
   });
 });
 

@@ -135,6 +135,10 @@ type RemoteTab struct {
 	Kind    string `json:"kind"` // terminal | chat
 	Session string `json:"session"`
 	Title   string `json:"title"`
+	// Root is the server folder (its qualified root) a terminal was opened
+	// in, "" for a home terminal. A folder's terminal reopens as that
+	// folder's, and closing its tab ends it; a home terminal's only detaches.
+	Root string `json:"root,omitempty"`
 }
 
 func init() { application.RegisterEvent[ServerInfo]("server") }

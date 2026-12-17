@@ -2,8 +2,9 @@ import { useState } from "react";
 import { Columns3, FlaskConical, GitFork, GitPullRequest, Layers, List, ListTodo, Search, ShieldCheck, Sparkles } from "lucide-react";
 import { ago, canInitOrch, type Task, type Workspace } from "../api";
 import { CARD_H, CARD_W, COLUMNS, drawing, filterTasks, kanban, phases, statusLabel } from "../board";
-import { parseRoot } from "../hosts";
+import { hostLabel, parseRoot } from "../hosts";
 import { useT, type MessageKey } from "../i18n";
+import type { ServerInfo } from "../servers";
 import { StatusDot } from "./bits";
 import { RunPanel } from "./RunPanel";
 import { CIView, ReviewView } from "./Delivery";
@@ -30,8 +31,9 @@ const statusBorder: Record<string, string> = {
 };
 
 // One folder's tasks, as the dashboard shows them: a kanban, the phases, the
-// graph. A folder that is not an orch project offers to set orch up.
-export function Tasks({ workspace, selected, onSelect, onInit }: { workspace: Workspace | null; selected: string; onSelect: (taskId: string) => void; onInit: (root: string) => void }) {
+// graph. A folder that is not an orch project offers to set orch up; one on a
+// server its portfolio has not described yet says where its tasks come from.
+export function Tasks({ workspace, servers = [], selected, onSelect, onInit }: { workspace: Workspace | null; servers?: readonly ServerInfo[]; selected: string; onSelect: (taskId: string) => void; onInit: (root: string) => void }) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("list");
   if (!workspace) return <Empty title={t("tasks.no_folder.title")}>{t("tasks.no_folder.body")}</Empty>;
@@ -50,6 +52,8 @@ export function Tasks({ workspace, selected, onSelect, onInit }: { workspace: Wo
               <Sparkles className="size-3.5" /> {t("tasks.set_up_here")}
             </button>
           </>
+        ) : !workspace.reason && parseRoot(workspace.root).host !== "local" ? (
+          <p>{t("remote.tasks.waiting", { name: workspace.name, server: hostLabel(parseRoot(workspace.root).host, servers) })}</p>
         ) : (
           <p className="font-mono text-2xs">{workspace.reason}</p>
         )}

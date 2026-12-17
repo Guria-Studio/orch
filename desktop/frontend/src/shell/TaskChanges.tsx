@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThemedToken } from "shiki";
 import { ChevronDown, ChevronRight, LoaderCircle, MessageSquareWarning, RefreshCw } from "lucide-react";
 import type { GitLine } from "../models";
-import type { ProjectTasks, Task } from "../api";
+import type { ProjectRef, ProjectTasks, Task } from "../api";
 import { tokenLines } from "../gitHighlight";
 import { langFor } from "../highlight";
 import { useT } from "../i18n";
@@ -23,14 +23,15 @@ import { useEvents } from "./TaskActivity";
 
 type Load = { diff: TaskDiff | null; problem: { kind: DiffProblem; detail: string } | null; loading: boolean };
 
-function useTaskDiff(projectId: string, taskId: string, stamp: string) {
+function useTaskDiff(project: ProjectRef, taskId: string, stamp: string) {
+  const url = taskBase(project, taskId);
   const [state, setState] = useState<Load>({ diff: null, problem: null, loading: true });
   const seq = useRef(0);
   const load = useCallback(async () => {
     const n = ++seq.current;
     setState((s) => ({ ...s, loading: true }));
     try {
-      const res = await fetch(`${taskBase(projectId, taskId)}/diff`);
+      const res = await fetch(`${url}/diff`);
       const text = await res.text();
       let data: unknown = null;
       try {
@@ -47,24 +48,24 @@ function useTaskDiff(projectId: string, taskId: string, stamp: string) {
     } catch (err) {
       if (n === seq.current) setState({ diff: null, problem: { kind: "other", detail: errorText(err) }, loading: false });
     }
-  }, [projectId, taskId]);
+  }, [url]);
   useEffect(() => {
     setState({ diff: null, problem: null, loading: true });
-  }, [projectId, taskId]);
+  }, [url]);
   useEffect(() => void load(), [load, stamp]);
   return { ...state, reload: load };
 }
 
 export function TaskChanges({ project, task, onChanged }: { project: ProjectTasks; task: Task; onChanged: () => void }) {
   const t = useT();
-  const { diff, problem, loading, reload } = useTaskDiff(project.project_id, task.id, task.last_updated);
+  const { diff, problem, loading, reload } = useTaskDiff(project, task.id, task.last_updated);
   const [openPath, setOpenPath] = useState("");
   useEffect(() => setOpenPath(""), [task.id]);
   const totals = diffTotals(diff?.files ?? []);
   // ponytail: the events read windows the project's last 1000 events before
   // its task filter, so an older verdict is not shown; a per-task read on the
   // Go side lifts that if a busy project hits it.
-  const events = useEvents(project.project_id, task.id, task.status === "in-progress", task.last_updated, 1000);
+  const events = useEvents(project, task.id, task.status === "in-progress", task.last_updated, 1000);
   const verify = useMemo(() => verdicts(events), [events]);
   const placed = useMemo(() => placeFindings(verify, (diff?.files ?? []).map((f) => f.path)), [verify, diff]);
 
@@ -235,7 +236,7 @@ function Review({ project, task, canAccept, onChanged }: { project: ProjectTasks
   }, [task.id]);
   if (task.status === "in-progress") return <p className="border-b border-line px-3 py-2 text-muted-fg">{t("shell.changes.running")}</p>;
 
-  const url = taskBase(project.project_id, task.id);
+  const url = taskBase(project, task.id);
   const needsNote = pending === "send_back" || pending === "block";
   const confirm = async () => {
     if (!pending || (needsNote && !note.trim())) return;

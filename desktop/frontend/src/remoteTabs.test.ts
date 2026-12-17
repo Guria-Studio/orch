@@ -21,6 +21,10 @@ describe("restoreTabs", () => {
     const off = serversReducer(initialServers, info({ state: "offline" }));
     expect(restoreTabs([tab("s1")], off)[0].ready).toBe(false);
   });
+  it("keeps the folder a terminal was opened in, and \"\" for a home one", () => {
+    const r = restoreTabs([tab("s1", { root: "remote://ab12cd34/srv/app" }), tab("s2")], s);
+    expect(r.map((x) => x.root)).toEqual(["remote://ab12cd34/srv/app", ""]);
+  });
   it("skips duplicates and unknown kinds", () => {
     expect(restoreTabs([tab("s1"), tab("s1"), tab("s2", { kind: "x" }), tab("s1", { kind: "chat" })], s)).toHaveLength(2);
   });

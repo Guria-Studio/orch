@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, FileText, GitMerge, GitPullRequest, LoaderCircle, Network, Search } from "lucide-react";
-import type { ProjectTasks, Task } from "../api";
+import { projectBase, type ProjectRef, type ProjectTasks, type Task } from "../api";
 import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { StatusDot } from "./bits";
 import { statusLabel } from "../board";
@@ -110,7 +110,7 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
             </>
           )}
           {source?.state === "some" && (
-            <button type="button" onClick={() => onOpenTaskDiff(project.project_id, task.id)} className="h-7 rounded-md border border-line-strong bg-card px-2.5 text-xs hover:bg-hover">
+            <button type="button" onClick={() => onOpenTaskDiff(projectBase(project), task.id)} className="h-7 rounded-md border border-line-strong bg-card px-2.5 text-xs hover:bg-hover">
               {t("taskdiff.action")}
             </button>
           )}
@@ -184,9 +184,9 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
             </section>
           )}
 
-          <TaskEvidence projectId={project.project_id} taskId={task.id} />
-          <TaskActivity key={task.id} projectId={project.project_id} task={task} />
-          <Steer projectId={project.project_id} task={task} onChanged={onChanged} guard={guard} />
+          <TaskEvidence project={project} taskId={task.id} />
+          <TaskActivity key={task.id} project={project} task={task} />
+          <Steer project={project} task={task} onChanged={onChanged} guard={guard} />
         </div>
       </div>
     </div>
@@ -196,14 +196,14 @@ export function TaskPage({ project, task, onOpenTask, onChanged, onOpenWorktree,
 // The operator's controls (web's TaskSteer): a note for the next attempt;
 // while it runs, stop and hold or stop and retry; once held, unblock; a
 // question the agent asked, answered. How each went is a toast.
-function Steer({ projectId, task, onChanged, guard }: { projectId: string; task: Task; onChanged: () => void; guard: CanAct }) {
+function Steer({ project, task, onChanged, guard }: { project: ProjectRef; task: Task; onChanged: () => void; guard: CanAct }) {
   const t = useT();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const running = task.status === "in-progress";
   const held = task.status === "blocked";
   const question = held ? task.question : undefined;
-  const url = taskBase(projectId, task.id);
+  const url = taskBase(project, task.id);
 
   const run = async (action: () => Promise<string>) => {
     // An offline server refuses before any request is made (FR-33); the action is dropped, never queued.
@@ -348,7 +348,7 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
       if (!note) return;
     }
     try {
-      await postJSON(`${taskBase(project.project_id, task.id)}/status`, { status, note });
+      await postJSON(`${taskBase(project, task.id)}/status`, { status, note });
       onChanged();
     } catch (err) {
       toastError(err);

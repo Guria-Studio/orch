@@ -5,7 +5,8 @@ import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteF
 import { initialServers, serversAction, type ServerInfo } from "./servers";
 import { restoreTabs } from "./remoteTabs";
 import { remoteLabel } from "./terminalView";
-import { toWorkspaces, useProjects } from "./api";
+import { folderServers, forFolders, projectBase, toWorkspaces, useProjects } from "./api";
+import { hostOf } from "./hosts";
 import { useConversations, useQueueRunner } from "./chat";
 import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
@@ -63,13 +64,16 @@ const icon = "size-3.5";
 // panel (the folder's files, a task's agent side), a status bar below.
 export default function App() {
   const t = useT();
-  const { projects, unavailable, refresh } = useProjects();
+  const remoteFolders = useRemoteFolders(); // the server folders this Mac added (Servers.Folders)
+  // The portfolio is this Mac's merged with that of each server holding one
+  // of those folders (through the bridge, /r/<sid>/api/portfolio).
+  const folderServerIds = useMemo(() => folderServers(remoteFolders), [remoteFolders]);
+  const { projects, unavailable, refresh } = useProjects(folderServerIds);
   const { conversations, dispatch } = useConversations();
   const [state, setState] = useState<Tabs>({ tabs: [], active: "" });
   const [servers, dispatchServers] = useReducer(serversAction, initialServers); // what the "server" events say; tabs, the sidebar, Home and Settings read it
   useServers(dispatchServers);
   const [savedRemote, setSavedRemote] = useState<RemoteTab[]>([]); // the remote tabs to reopen (Servers.Tabs)
-  const remoteFolders = useRemoteFolders(); // the server folders this Mac added (Servers.Folders)
   const [serverAdd, setServerAdd] = useState(0); // > 0: Settings > Servers opens its add dialog
   const restored = useRef(new Set<string>()); // ids of those already reopened
   const [pickedRoot, setPickedRoot] = useState("");
@@ -90,8 +94,17 @@ export default function App() {
   const [focusSearch, setFocusSearch] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const list = projects ?? [];
-  const workspaces = useMemo(() => toWorkspaces(list, unavailable), [list, unavailable]);
+  // A server's rows only for this Mac's folders on it; every such folder is a
+  // workspace, as a local one is (its project once its server answered).
+  const shown = useMemo(() => forFolders({ projects: projects ?? [], unavailable }, remoteFolders), [projects, unavailable, remoteFolders]);
+  const list = shown.projects;
+  const workspaces = useMemo(() => toWorkspaces(shown.projects, shown.unavailable, remoteFolders), [shown, remoteFolders]);
+  const localWorkspaces = useMemo(() => workspaces.filter((w) => hostOf(w.root) === "local"), [workspaces]);
+  // A server that connects (or comes back) is read at once, not at the next poll.
+  const connectedKey = servers.servers.filter((s) => s.state === "connected").map((s) => s.id).join(",");
+  useEffect(() => {
+    if (connectedKey) void refresh();
+  }, [connectedKey]);
   const running = list.reduce((n, p) => n + (p.in_progress || 0), 0);
   const current = state.tabs.find((t) => tabKey(t) === state.active) ?? null;
   const open = (t: Tab) => setState((s) => openTab(s, t));
@@ -107,7 +120,7 @@ export default function App() {
     setState((s) => closeTab(s, key));
   };
 
-  const projectOf = (id: string) => list.find((p) => p.project_id === id) ?? null;
+  const projectOf = (base: string) => list.find((p) => projectBase(p) === base) ?? null; // a task tab names its project by projectBase
   const taskTab = current?.kind === "task" ? current : null;
   const taskProject = taskTab ? projectOf(taskTab.project) : null;
   const task = taskProject?.tasks.find((t) => t.id === taskTab!.task) ?? null;
@@ -123,6 +136,9 @@ export default function App() {
     workspaces[0]?.root ||
     "";
   const nameOf = (root: string) => worktreeLabel(root, opened, workspaces);
+  // The browser tab's start page lists this Mac's listening servers: a folder
+  // on a server has none of its own there (the status bar says so).
+  const localRoot = hostOf(activeRoot) === "local" ? activeRoot : "";
   // A task's worktree becomes the folder in use: the right panel's Files and
   // Source Control follow it.
   const onOpenWorktree = (projectRoot: string, wt: TaskWorktree) => {
@@ -139,8 +155,9 @@ export default function App() {
   // orch setup offered when asked.
   const projectAdded = async (root: string, r?: RepoDone & { action: "clone" | "create" }) => {
     setAddChoice(null);
+    // A server folder: the saved list, then the portfolio that describes it.
     if (parseRoot(root).host === "local") await refresh();
-    else await remoteFoldersStore.reload().catch(toastError);
+    else await remoteFoldersStore.reload().then(() => refresh(), toastError);
     setAddedCount((n) => n + 1);
     setPickedRoot(root);
     if (r) toast("success", t(r.action === "clone" ? "addproject.clone.done" : "addproject.create.done", { name: r.name }));
@@ -174,7 +191,9 @@ export default function App() {
     setup();
   };
   const connectServer = (id: string) => void ServersApi.Connect(id).catch(toastError);
-  const reloadRemoteFolders = () => void remoteFoldersStore.reload().catch(toastError);
+  // A folder added or removed on a server: the saved list, then the portfolio
+  // (a new server's is read once the list names it, through useProjects).
+  const reloadRemoteFolders = () => void remoteFoldersStore.reload().then(() => refresh(), toastError);
   // A server's home terminal, or one of its terminal sessions attached, as a tab.
   const openRemoteTerminal = (s: ServerInfo, id: string, title: string) => open({ kind: "terminal", id: crypto.randomUUID(), root: "", remote: id, title: title || homeTitle(s) });
   const hasRemoteTab = (remote: string) => state.tabs.some((x) => x.kind === "terminal" && x.remote === remote);
@@ -183,6 +202,7 @@ export default function App() {
     onServer: dispatchServers,
     onTerminal: (s: ServerInfo, id: string) => openRemoteTerminal(s, id, homeTitle(s)),
     onFoldersChanged: reloadRemoteFolders,
+    folders: remoteFolders,
     openCounts: (s: ServerInfo) => ({
       terminals: state.tabs.filter((x) => x.kind === "terminal" && !!x.remote?.startsWith(`${s.id}:`)).length,
       folders: remoteFolders.filter((f) => f.server === s.id).length,
@@ -202,7 +222,7 @@ export default function App() {
       : c.kind === "vault"
       ? open(state.tabs.find((t) => t.kind === "vault") ?? { kind: "vault" }) // an open one keeps its note and search
       : c.kind === "browser"
-      ? open({ kind: "browser", id: crypto.randomUUID(), url: c.url ?? "", root: activeRoot })
+      ? open({ kind: "browser", id: crypto.randomUUID(), url: c.url ?? "", root: localRoot })
       : c.kind === "terminal"
         ? activeRoot && open({ kind: "terminal", id: crypto.randomUUID(), root: activeRoot, agent: c.agent })
         : newConversation(undefined, c.agent, c.effort, c.prompt);
@@ -389,12 +409,15 @@ export default function App() {
       gone = true;
     };
   }, []);
-  // A saved remote terminal reopens once its server connects, one time each.
+  // A saved remote terminal reopens once its server connects, one time each:
+  // a folder's as that folder's (closing it ends the shell), a home one by
+  // its server (closing it only detaches).
   useEffect(() => {
     for (const r of restoreTabs(savedRemote, servers)) {
       if (!r.ready || r.kind !== "terminal" || restored.current.has(r.id)) continue;
       restored.current.add(r.id);
-      setState((s) => openTab(s, { kind: "terminal", id: crypto.randomUUID(), root: "", remote: r.id, title: remoteLabel(r.server, servers) }));
+      const title = r.root ? t("shell.tab.terminal", { name: nameOf(r.root) }) : remoteLabel(r.server, servers);
+      setState((s) => openTab(s, { kind: "terminal", id: crypto.randomUUID(), root: r.root, remote: r.id, title }));
     }
   }, [savedRemote, servers]);
   // A window focus may follow edits made elsewhere: every kept index is stale.
@@ -541,7 +564,7 @@ export default function App() {
         prefs={prefs}
         onSaved={() => void reloadPrefs()}
         onChanged={() => void refresh()}
-        workspaces={workspaces}
+        workspaces={localWorkspaces} // the default agent is one of this Mac's
         servers={serversSection}
       />
     );
@@ -579,6 +602,7 @@ export default function App() {
         onStart={(agent, text, effort, extra) => start(current.root, agent, text, effort, extra)}
         onPromptTaken={() => setState((s) => ({ ...s, tabs: s.tabs.map((x) => (x.kind === "new" ? { ...x, prompt: undefined } : x)) }))}
         onTerminal={(agentId) => open({ kind: "terminal", id: crypto.randomUUID(), root: current.root, agent: agentId })}
+        servers={servers.servers}
       />
     );
   } else if (current.kind === "chat") {
@@ -597,7 +621,7 @@ export default function App() {
     main = null; // drawn below, mounted while its tab is open
   } else if (current.kind === "browser") {
     const tab = current;
-    main = <BrowserView tab={tab} root={tab.root || activeRoot} onChange={(next) => open(next)} />;
+    main = <BrowserView tab={tab} root={tab.root || localRoot} onChange={(next) => open(next)} />;
   } else if (current.kind === "diff") {
     const d = current;
     main = (
@@ -616,7 +640,7 @@ export default function App() {
     main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} servers={servers} />;
   } else if (current.kind === "task") {
     main = taskProject && task ? (
-      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: taskProject.project_id, task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} servers={servers} />
+      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: projectBase(taskProject), task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} servers={servers} />
     ) : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
   } else if (current.kind === "taskdiff") {
     const d = current;
@@ -627,8 +651,9 @@ export default function App() {
     main = (
       <Tasks
         workspace={w}
+        servers={servers.servers}
         selected=""
-        onSelect={(id) => w?.project && open({ kind: "task", project: w.project.project_id, task: id })}
+        onSelect={(id) => w?.project && open({ kind: "task", project: projectBase(w.project), task: id })}
         onInit={setInitRoot}
       />
     );
@@ -637,7 +662,7 @@ export default function App() {
   }
 
   // The folder the setup dialog is for: one of the window's, or a server
-  // folder just created (the server folders are not among the workspaces).
+  // folder just created that the saved list does not name yet.
   const initWorkspace =
     workspaces.find((w) => w.root === initRoot) ??
     (initRoot && parseRoot(initRoot).host !== "local" ? { root: initRoot, name: parseRoot(initRoot).path.split("/").filter(Boolean).pop() ?? initRoot, project: null } : null);
@@ -728,7 +753,7 @@ export default function App() {
               onResize={right.onPointerDown}
               task={task}
               project={panelProject}
-              onOpenTask={(id) => panelProject && open({ kind: "task", project: panelProject.project_id, task: id })}
+              onOpenTask={(id) => panelProject && open({ kind: "task", project: projectBase(panelProject), task: id })}
               onChanged={() => void refresh()}
               root={activeRoot}
               rootName={nameOf(activeRoot)}
@@ -742,7 +767,7 @@ export default function App() {
             />
           )}
         </div>
-        <StatusBar projects={list} root={activeRoot} onOpenURL={(url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: activeRoot })} />
+        <StatusBar projects={list} root={activeRoot} servers={servers.servers} onOpenURL={(url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: localRoot })} />
         {closing && (
           <ConfirmDiscard
             name={(() => {

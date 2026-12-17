@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, FlaskConical, Play, ShieldCheck } from "lucide-react";
-import { projectBase, type ProjectTasks } from "../api";
+import { projectBase, type ProjectRef, type ProjectTasks } from "../api";
 import { fmt, useT, type MessageKey } from "../i18n";
 import { errorText } from "../taskApi";
 import {
@@ -35,14 +35,15 @@ import {
 
 // One of the project's dashboard reads, re-read every `every` ms (0: read
 // once); a failed read keeps what the view had and says why. As Delivery.tsx's.
-function useProjectJSON<T>(projectId: string, path: string, every: number): { data: T | null; error: string } {
+function useProjectJSON<T>(project: ProjectRef, path: string, every: number): { data: T | null; error: string } {
+  const base = projectBase(project); // /r/<sid>/p/<id> for a project on a server
   const [state, setState] = useState<{ data: T | null; error: string }>({ data: null, error: "" });
   useEffect(() => {
     let live = true;
     setState({ data: null, error: "" });
     const read = async () => {
       try {
-        const res = await fetch(`${projectBase({ project_id: projectId })}/api/${path}`);
+        const res = await fetch(`${base}/api/${path}`);
         const text = await res.text();
         if (!live) return;
         if (res.ok) return setState({ data: JSON.parse(text) as T, error: "" });
@@ -63,7 +64,7 @@ function useProjectJSON<T>(projectId: string, path: string, every: number): { da
       live = false;
       window.clearInterval(timer);
     };
-  }, [projectId, path, every]);
+  }, [base, path, every]);
   return state;
 }
 
@@ -82,7 +83,7 @@ function Status({ loading, error, failed }: { loading: MessageKey; error: string
 export function TestsView({ project, onSelect }: { project: ProjectTasks; onSelect: (id: string) => void }) {
   const t = useT();
   // A new run arrives while the project runs.
-  const { data, error } = useProjectJSON<TestsResponse>(project.project_id, "tests", 15_000);
+  const { data, error } = useProjectJSON<TestsResponse>(project, "tests", 15_000);
   const [picked, setPicked] = useState("");
   if (!data) return <Status loading="tests.loading" error={error} failed="tests.failed" />;
   const runs = data.runs ?? [];
@@ -131,7 +132,7 @@ export function TestsView({ project, onSelect }: { project: ProjectTasks; onSele
           );
         })}
       </nav>
-      <RunReport key={runKey(run)} projectId={project.project_id} run={run} title={title.get(run.task_id) ?? ""} onSelect={onSelect} />
+      <RunReport key={runKey(run)} project={project} run={run} title={title.get(run.task_id) ?? ""} onSelect={onSelect} />
     </div>
   );
 }
@@ -145,9 +146,9 @@ const TONE: Record<E2EStatus, { text: string; dot: string }> = {
 
 // One run: its counts, what broke the run itself, and each test, the ones that
 // need attention first. A report never changes once written: read once.
-function RunReport({ projectId, run, title, onSelect }: { projectId: string; run: E2ERun; title: string; onSelect: (id: string) => void }) {
+function RunReport({ project, run, title, onSelect }: { project: ProjectRef; run: E2ERun; title: string; onSelect: (id: string) => void }) {
   const t = useT();
-  const { data, error } = useProjectJSON<E2EReport>(projectId, reportPath(run), 0);
+  const { data, error } = useProjectJSON<E2EReport>(project, reportPath(run), 0);
   if (!data) {
     return (
       <div className="min-w-0 flex-1">
@@ -189,7 +190,7 @@ function RunReport({ projectId, run, title, onSelect }: { projectId: string; run
       ) : (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {byAttention(tests).map((x, i) => (
-            <TestRow key={`${x.file}:${x.line}:${x.project ?? ""}:${i}`} projectId={projectId} run={run} test={x} />
+            <TestRow key={`${x.file}:${x.line}:${x.project ?? ""}:${i}`} project={project} run={run} test={x} />
           ))}
         </ul>
       )}
@@ -199,7 +200,7 @@ function RunReport({ projectId, run, title, onSelect }: { projectId: string; run
 
 // A test is a row (status, name, retries or time). A failing or flaky one
 // opens on what it left behind: the error, its steps and its artifacts.
-function TestRow({ projectId, run, test }: { projectId: string; run: E2ERun; test: E2ETest }) {
+function TestRow({ project, run, test }: { project: ProjectRef; run: E2ERun; test: E2ETest }) {
   const t = useT();
   const tone = TONE[test.status] ?? TONE.skipped;
   const open = test.status === "failed" || test.status === "flaky";
@@ -244,7 +245,7 @@ function TestRow({ projectId, run, test }: { projectId: string; run: E2ERun; tes
               )}
             </div>
           )}
-          <Artifacts projectId={projectId} run={run} items={left} title={test.title} />
+          <Artifacts project={project} run={run} items={left} title={test.title} />
         </div>
       </details>
     </li>
@@ -253,12 +254,12 @@ function TestRow({ projectId, run, test }: { projectId: string; run: E2ERun; tes
 
 // What a test left: each image a thumbnail and each video a link, both opening
 // in the viewer; each trace the command that opens it.
-function Artifacts({ projectId, run, items, title }: { projectId: string; run: Pick<E2ERun, "run_id" | "task_id" | "attempt">; items: Artifact[]; title: string }) {
+function Artifacts({ project, run, items, title }: { project: ProjectRef; run: Pick<E2ERun, "run_id" | "task_id" | "attempt">; items: Artifact[]; title: string }) {
   const t = useT();
   const [viewing, setViewing] = useState<Artifact | null>(null);
   const [copied, setCopied] = useState("");
   if (items.length === 0) return null;
-  const url = (a: Artifact) => fileURL(projectId, run, a.path);
+  const url = (a: Artifact) => fileURL(project, run, a.path);
   const images = items.filter((a) => a.kind === "image");
   const copy = async (a: Artifact) => {
     try {
@@ -332,10 +333,10 @@ const VERDICT: Record<Evidence["verdict"], MessageKey> = {
 // checks it ran, what the app served, the review, the change in numbers and the
 // E2E run with the walk-throughs of the tests tagged @evidence. Nothing when
 // the task has no evidence (a 404), or while it cannot be read.
-export function TaskEvidence({ projectId, taskId }: { projectId: string; taskId: string }) {
+export function TaskEvidence({ project, taskId }: { project: ProjectRef; taskId: string }) {
   const t = useT();
   // A new attempt's verify rewrites it.
-  const read = useProjectJSON<unknown>(projectId, `tests/evidence/${encodeURIComponent(taskId)}`, 30_000);
+  const read = useProjectJSON<unknown>(project, `tests/evidence/${encodeURIComponent(taskId)}`, 30_000);
   const data = readEvidence(read.data);
   if (!data) return null;
   const probes = data.probes ?? [];
@@ -407,7 +408,7 @@ export function TaskEvidence({ projectId, taskId }: { projectId: string; taskId:
                     ))}
                   </ol>
                 )}
-                <Artifacts projectId={projectId} run={data} items={media} title={w.title} />
+                <Artifacts project={project} run={data} items={media} title={w.title} />
               </div>
             );
           })}

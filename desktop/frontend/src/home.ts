@@ -1,4 +1,4 @@
-import type { ProjectTasks } from "./api";
+import { projectBase, type ProjectTasks } from "./api";
 import type { CiConfig } from "./delivery";
 import type { Quota } from "./shell/Usage";
 
@@ -53,7 +53,7 @@ export function forge(c: CiConfig | null | undefined): Forge | null {
 }
 
 export type ProjectNow = { project: ProjectTasks; now: Now | null };
-type Where = { projectId: string; projectName: string; taskId: string; title: string };
+type Where = { projectId: string; projectBase: string; projectName: string; taskId: string; title: string }; // projectBase: what a task tab names its project by
 
 const time = (iso: string) => Date.parse(iso) || 0;
 
@@ -75,6 +75,7 @@ export function needsAttention(list: ProjectNow[]): Attention[] {
       out.push({
         kind,
         projectId: p.project_id,
+        projectBase: projectBase(p),
         projectName: p.project_name || p.project_id,
         taskId,
         title: title || tk?.title || taskId,
@@ -101,6 +102,7 @@ export function workingNow(list: ProjectNow[]): Working[] {
         .filter((d) => !d.stalled)
         .map((d) => ({
           projectId: p.project_id,
+          projectBase: projectBase(p),
           projectName: p.project_name || p.project_id,
           taskId: d.task_id,
           title: d.title || d.task_id,

@@ -1,8 +1,11 @@
 package main
 
 import (
-	"fmt"
+	"bytes"
+	"context"
 	"encoding/base64"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/sshx"
 	"github.com/Guria-Studio/orch/internal/workspace/stream"
 )
 
@@ -394,4 +398,108 @@ func TestOpenAgentOnARemoteFolder(t *testing.T) {
 	if _, err := terms.OpenAgent(workspace.QualifyRoot(id, t.TempDir()), "claude", 80, 24); err == nil {
 		t.Error("a folder outside the server's registry was accepted")
 	}
+}
+
+// A terminal opened in a server's folder (⌘T, the sidebar, a worktree's
+// "terminal") is a login shell on that server, in that folder, under the id
+// the page attaches to (<server>:<id>), remembered with its folder, so the
+// tab reopened on launch is that folder's (closing it ends the shell). A
+// folder the Mac did not add on that server is refused before anything is
+// sent; a local folder behaves as before (TestTerminalRefusesWhatFilesRefuses).
+func TestOpenOnARemoteFolder(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	p, _ := serversEnv(t)
+	wire := &wireRecorder{d: pipeDialer(t)}
+	s, ev := startServers(t, p, wire, serversOptions{})
+	info, err := s.Add("devbox", "Dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := info.ID
+	if err := s.Connect(id); err != nil {
+		t.Fatal(err)
+	}
+	ev.until(t, id, "connected", stateIs("connected"))
+	dir := t.TempDir()
+	root, err := s.AddFolder(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tev := newTermEvents()
+	terms := &Terminals{projects: p, servers: s, emit: tev.emit}
+	t.Cleanup(func() { _ = terms.ServiceShutdown() })
+
+	tid, err := terms.Open(root, 80, 24)
+	if err != nil {
+		t.Fatalf("Open(%s) = %v; want a shell on the server", root, err)
+	}
+	if !strings.HasPrefix(tid, id+":") {
+		t.Fatalf("Open id = %q, want %s:<id>", tid, id)
+	}
+	if n := wire.count(`"term.open"`); n != 1 {
+		t.Fatalf("term.open sent %d times for one Open; the recorder does not see the wire", n)
+	}
+	if err := terms.Attach(tid, 0); err != nil {
+		t.Fatal(err)
+	}
+	want := dir
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		want = real
+	}
+	if err := terms.Write(tid, "echo CWD:$(pwd -P)\n"); err != nil {
+		t.Fatal(err)
+	}
+	tev.until(t, tid, "shell cwd", func(out string) bool { return strings.Contains(out, "CWD:"+want) })
+	wantTab := RemoteTab{Server: id, Kind: "terminal", Session: strings.TrimPrefix(tid, id+":"), Title: "Dev", Root: root}
+	if tabs := p.remoteTabs(); !slices.Contains(tabs, wantTab) {
+		t.Errorf("remote tabs = %+v; want %+v, the folder's terminal remembered with its folder", tabs, wantTab)
+	}
+	if err := terms.Close(tid); err != nil {
+		t.Errorf("Close(%s) = %v", tid, err)
+	}
+
+	other := workspace.QualifyRoot(id, t.TempDir())
+	if got, err := terms.Open(other, 80, 24); err == nil || got != "" {
+		t.Errorf("Open(%s) = %q, %v; want the folder refused", other, got, err)
+	} else if code, _ := codeOf(err); code != "files.not_added" {
+		t.Errorf("Open(%s) refused with %v (code %q); want files.not_added", other, err, code)
+	}
+	if n := wire.count(`"term.open"`); n != 1 {
+		t.Errorf("term.open sent %d times; want none for the folder this Mac did not add", n-1)
+	}
+}
+
+// wireRecorder is a dialer that keeps what the client writes to the daemon,
+// so a test can tell whether a request was sent at all.
+type wireRecorder struct {
+	d   sshx.Dialer
+	mu  sync.Mutex
+	out bytes.Buffer
+}
+
+func (w *wireRecorder) Dial(ctx context.Context, target string) (io.ReadWriteCloser, error) {
+	c, err := w.d.Dial(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	return recordedConn{c, w}, nil
+}
+
+// count is how many times s was written so far.
+func (w *wireRecorder) count(s string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return strings.Count(w.out.String(), s)
+}
+
+type recordedConn struct {
+	io.ReadWriteCloser
+	w *wireRecorder
+}
+
+func (c recordedConn) Write(b []byte) (int, error) {
+	c.w.mu.Lock()
+	c.w.out.Write(b)
+	c.w.mu.Unlock()
+	return c.ReadWriteCloser.Write(b)
 }

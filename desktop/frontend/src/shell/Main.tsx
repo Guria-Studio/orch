@@ -2,7 +2,7 @@ import { useContext, useEffect, useState, type FormEvent } from "react";
 import { Folder, Server, X } from "lucide-react";
 import { AddProjectContext, AddProjectMenu } from "./AddProject";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { ago, type ProjectTasks } from "../api";
+import { ago, projectBase, type ProjectTasks } from "../api";
 import { IconButton, StatusDot } from "./bits";
 import { t as tr, useT, type MessageKey } from "../i18n";
 import { errorText } from "../coded";
@@ -156,10 +156,10 @@ export function TaskList({ projects, running, onSelect }: { projects: ProjectTas
       ) : (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {rows.map(({ p, t }) => (
-            <li key={`${p.project_id}/${t.id}`}>
+            <li key={`${projectBase(p)}/${t.id}`}>
               <button
                 type="button"
-                onClick={() => onSelect({ project: p.project_id, task: t.id })}
+                onClick={() => onSelect({ project: projectBase(p), task: t.id })}
                 className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-white/5"
               >
                 <StatusDot status={t.status} />
