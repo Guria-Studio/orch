@@ -82,15 +82,6 @@ func (s *server) show(ctx context.Context, req *mcpsdk.CallToolRequest, in json.
 	return textResult(show.Text(shown)), nil, nil
 }
 
-// waitShow sends a waiting component and returns once it has an outcome.
-func (s *server) waitShow(ctx context.Context, _ *mcpsdk.CallToolRequest, shown show.Shown) (*mcpsdk.CallToolResult, any, error) {
-	res, err := s.opts.Show.Show(ctx, shown)
-	if err != nil {
-		return nil, nil, err
-	}
-	return textResult(res.Outcome), nil, nil
-}
-
 func textResult(text string) *mcpsdk.CallToolResult {
 	return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: text}}}
 }
