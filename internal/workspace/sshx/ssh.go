@@ -1,10 +1,10 @@
 package sshx
 
 // The ssh dialer (docs/arch/002-remote-workspace.md, C7, D7): the system ssh
-// run with Argv's arguments, LC_ALL=C and the askpass environment; its stdin
-// and stdout are the stream, its stderr is kept (the last MaxStderr bytes),
-// watched for a Tailscale check-mode approval URL while it runs, and
-// classified when it exits. Nothing here reads or writes ~/.ssh: ssh reads
+// run with Argv's arguments and SSHEnv (no locale variable, the askpass
+// environment); its stdin and stdout are the stream, its stderr is kept (the
+// last MaxStderr bytes), watched for a Tailscale check-mode approval URL while
+// it runs, and classified when it exits. Nothing here reads or writes ~/.ssh: ssh reads
 // the user's config, agent and known_hosts itself, and the argv keeps it
 // from writing them (NFR-3, NFR-4).
 
@@ -101,10 +101,7 @@ func (d *SSHDialer) Dial(ctx context.Context, target string) (io.ReadWriteCloser
 		host = host[at+1:]
 	}
 
-	env := append(os.Environ(), "LC_ALL=C") // a later entry wins: ssh's messages are classifiable
-	if d.opts.Askpass != "" {
-		env = append(env, AskpassEnv(d.opts.Askpass)...)
-	}
+	env := SSHEnv(os.Environ(), d.opts.Askpass)
 	var onLine func(string)
 	if d.opts.OnStep != nil {
 		seen := ""
@@ -136,6 +133,36 @@ func (d *SSHDialer) Dial(ctx context.Context, target string) (io.ReadWriteCloser
 		return nil, err
 	}
 	return p, nil
+}
+
+// SSHEnv is the environment of an ssh orch runs: environ without LANG,
+// LANGUAGE or any LC_*, then AskpassEnv(askpass) when askpass is set (#817).
+//
+// Nothing about the locale is set either: stock configurations forward it
+// (macOS's ssh_config has SendEnv LANG LC_*, Debian's sshd_config AcceptEnv
+// LANG LC_*), so whatever ssh holds reaches the server, its daemon and every
+// terminal and agent the daemon starts, and the Mac's environment stays on
+// the Mac (NFR-3). Classify does not need it: OpenSSH's messages are fixed
+// English text, it sets only LC_CTYPE itself (msetlocale), and a process with
+// no locale variable runs in the C locale, so the strerror and resolver words
+// the rules match are the C ones.
+func SSHEnv(environ []string, askpass string) []string {
+	env := make([]string, 0, len(environ)+3)
+	for _, kv := range environ {
+		if k, _, _ := strings.Cut(kv, "="); !isLocaleVar(k) {
+			env = append(env, kv)
+		}
+	}
+	if askpass != "" {
+		env = append(env, AskpassEnv(askpass)...)
+	}
+	return env
+}
+
+// isLocaleVar reports whether key is a locale variable: LANG, LANGUAGE or
+// any LC_*.
+func isLocaleVar(key string) bool {
+	return key == "LANG" || key == "LANGUAGE" || strings.HasPrefix(key, "LC_")
 }
 
 // privateDir makes dir (0700) when it is missing and refuses one that is
