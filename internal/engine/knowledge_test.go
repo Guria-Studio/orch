@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/knowledge"
+	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/prompt"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
@@ -298,5 +300,44 @@ func TestFirstLinesSkipsBlanksAndHeadings(t *testing.T) {
 	}
 	if got := firstLines("# only a heading\n\n", 3); got != "" {
 		t.Errorf("firstLines of headings and blanks = %q, want empty", got)
+	}
+}
+
+// A draft lesson keeps the operator's machine out of the PR it ships in
+// (#668): a rejection that is command output carries the task worktree's
+// absolute path, which names the operator's login. The worktree sits next to
+// the project, outside its root but under home; both are rewritten, and a
+// credential the output carried is redacted the way findings are.
+func TestDraftLessonsCarryNoPathOfTheOperatorsMachine(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := filepath.Join(home, "code", "app")
+	wt := filepath.Join(home, "code", "app.worktrees", "C-1")
+	if err := os.MkdirAll(wt, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	s := NewScheduler(nil, nil, SchedulerOptions{Cwd: root})
+	entry := &InFlight{Task: model.Task{ID: "C-1"}, Dispatch: Dispatch{Cwd: wt}}
+	rejected := "> app@0.0.0 typecheck " + wt + "/desktop/frontend\n" +
+		"error in " + root + "/go.mod and " + home + "/.cache/x\n" +
+		"GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	s.writeLesson(entry, verifyLesson("C-1", rejected, nil, nil))
+
+	files, err := filepath.Glob(filepath.Join(wt, knowledge.Dir, "*.md"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("lessons = %v (%v), want one", files, err)
+	}
+	raw, err := os.ReadFile(files[0]) // #nosec G304 -- the lesson this test wrote
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	if strings.Contains(body, home) {
+		t.Errorf("the draft lesson names the home directory %s:\n%s", home, body)
+	}
+	for _, want := range []string{"typecheck <project>/desktop/frontend", "<project>/go.mod", "~/.cache/x", "GITHUB_TOKEN=[redacted]"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the draft lesson is missing %q:\n%s", want, body)
+		}
 	}
 }

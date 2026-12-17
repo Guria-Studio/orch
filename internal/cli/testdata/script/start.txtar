@@ -4,6 +4,7 @@
 chmod 0755 bin/claude
 chmod 0755 bin/codex
 chmod 0755 codexonly/codex
+chmod 0755 geminionly/gemini
 env FAKE_PLAN=$WORK/plan.json
 
 # No AI CLI at all: nothing to plan or run with.
@@ -34,7 +35,7 @@ stdout 'orch project created in .*fresh \(premium claude/opus · standard claude
 # says so (#397).
 stdout '^· models: claude \d+ routes? · codex \d+ packaged routes? \(could not list its models\) — see `orch router refresh`$'
 stdout 'Claude agents are refused orch''s own tools'
-stdout '^✓ installed claude skills: .*orch-plan'
+stdout '^✓ installed claude skills in .*/home/\.claude/skills: .*orch-plan'
 stdout '^→ claude plans it with /orch-plan'
 grep -count=1 '^/orch-plan a todo app$' $HOME/claude-args
 stdout '^↪ T2: opencode/glm-5.2 → claude/sonnet \(opencode is not on PATH\)$'
@@ -45,10 +46,11 @@ stdout '^≈ 3 tasks · '
 stdout '^Next: orch run --max-tasks 2$'
 grep '"model": "claude/sonnet"' tasks.json
 ! grep 'opencode/glm-5.2' tasks.json
-# report_findings is on in a project start scaffolds (#399): start asks once,
-# no answer keeps the yes (#536), and it says so.
-stdout 'Send orch the bugs your agents find in it\? You review each one before it is sent\. \[Y/n\]'
-stdout '^report_findings is on: your agents queue the bugs they find in orch'
+# report_findings is off in a project start scaffolds: start asks once, no
+# answer keeps the no, and it says how to turn it on.
+stdout 'Send orch the bugs your agents find in it\? You review each one before it is sent\. \[y/N\]'
+stdout '^report_findings is off: with it on, your agents queue the bugs they find in orch'
+grep 'report_findings:\n  enabled: false' .orchestrator/config.yaml
 stdout '^✓ no git remote: agents work in this directory'
 grep '^  worktree_mode: false' .orchestrator/config.yaml
 grep '^  auto_pr: false' .orchestrator/config.yaml
@@ -128,12 +130,28 @@ stdout '"id":"T1"[^}]*"status":"done"'
 stdout '"id":"T2"[^}]*"status":"done"'
 cd $WORK
 
-# codex alone can run tasks but cannot plan: planning needs claude.
+# codex alone plans too: the skills go into codex's own directory and codex
+# is handed the idea with $orch-plan; the plan's claude tasks move to codex.
 env PATH=$WORK/codexonly:$ORCH_BIN_DIR:/usr/bin:/bin
 exec git init -q nocl
 cd nocl
+exec orch start --no-run 'a todo app'
+stdout '^✓ installed codex skills in .*/home/\.codex/skills: .*orch-plan'
+stdout '^→ codex plans it with \$orch-plan'
+grep -count=1 '^\$orch-plan a todo app$' $HOME/codex-args
+exists $HOME/.codex/skills/orch-plan/SKILL.md
+stdout '^✓ tasks.json: 2 tasks, DAG valid'
+cd $WORK
+
+# Neither claude nor codex: orch says so before it writes anything, naming
+# what planning needs.
+env PATH=$WORK/geminionly:$ORCH_BIN_DIR:/usr/bin:/bin
+exec git init -q gemonly
+cd gemonly
 ! exec orch start --no-run 'a todo app'
-stderr 'planning needs claude'
+stderr 'planning needs claude \(Claude Code\) or codex on PATH; gemini cannot run orch''s planning skills'
+! exists .orchestrator
+! exists tasks.json
 cd $WORK
 
 # --no-permissions (#400): the plan routes to claude, yet nothing is written,
@@ -153,6 +171,12 @@ cp "$FAKE_PLAN" tasks.json
 #!/bin/sh
 exit 0
 -- codexonly/codex --
+#!/bin/sh
+case "$1" in
+  '$orch-plan'*) echo "$*" >> "$HOME/codex-args"; cp "$FAKE_PLAN" tasks.json ;;
+esac
+exit 0
+-- geminionly/gemini --
 #!/bin/sh
 exit 0
 -- empty-plan.json --

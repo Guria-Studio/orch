@@ -23,7 +23,7 @@ orch start "what you want to build"
 ```
 
 `orch start` configura el proyecto con las CLIs de IA que encuentra, deja que
-claude planifique la idea contigo, estima el plan y corre las primeras tareas
+claude (o codex) planifique la idea contigo, estima el plan y corre las primeras tareas
 con el dashboard abierto. El resto de este manual es ese mismo camino paso a
 paso, y lo que viene después: `orch run` para las tareas que quedan,
 `orch dashboard` para seguir y revisar el trabajo, y `orch publish` para la
@@ -123,7 +123,9 @@ mira [§13](#13-cuando-algo-falla).
 **El camino corto**: en un repositorio git, `orch start "lo que quieres construir"`
 hace toda esta sección y la §3 por ti: crea el proyecto con las CLIs de tu
 PATH, instala los skills de planificación, deja que claude planifique la idea
-contigo (`/orch-plan`), valida y estima el plan, y ofrece correr las dos
+contigo (`/orch-plan`; planifica codex cuando el modelo premium del proyecto es
+de codex o claude no está instalado, y sin ninguno de los dos start se detiene
+antes de escribir nada), valida y estima el plan, y ofrece correr las dos
 primeras tareas con el dashboard abierto. El resto de esta sección es el mismo
 camino paso a paso.
 
@@ -149,8 +151,9 @@ Flags:
       --force                 Overwrite an existing project's files
   -h, --help                  help for init
       --no-permissions        Do not allow orch's agent rules in the settings of the CLIs the project uses; orch claude-permissions / orch agy-permissions add them later
-      --no-report-findings    Write report_findings.enabled: false (it is on by default: agents queue the bugs they find in orch, and you review each before it is sent)
+      --no-report-findings    Write report_findings.enabled: false, the default (kept for scripts that pass it)
       --project-name string   Name used in generated files; default = the directory name
+      --report-findings       Write report_findings.enabled: true: agents queue the bugs they find in orch, and you review each before it is sent (off by default)
       --sdd                   Also scaffold the openspec/ layout
       --template string       Project template (chatbot-whatsapp, data-pipeline, expo-mobile, nextjs-saas, python-api); omit for a blank project
 ```
@@ -203,10 +206,12 @@ con las reglas deny, ask y allow, en ese orden como claude; nombran la regla
 las que faltan después de preguntar; una regla deny o ask la quitas tú. `init`
 y `start` nunca las escriben por su cuenta.
 
-Un proyecto nuevo trae `report_findings.enabled: true`: el wizard y
-`orch start` lo preguntan una vez, con sí por defecto. Los agentes que
-encuentran un bug en el propio orch **encolan** un reporte; nada se publica
-por su cuenta. Lees cada uno, con el título y el cuerpo tal como se publicarían
+Un proyecto nuevo trae `report_findings.enabled: false`: el wizard y
+`orch start` lo preguntan una vez, con **no** por defecto, y dicen cómo
+encenderlo (`orch init --report-findings`, o `report_findings.enabled: true` en
+`.orchestrator/config.yaml`). Encendido, los agentes que encuentran un bug en el
+propio orch **encolan** un reporte en la base de datos del proyecto: nada sale
+de la máquina y nada se publica por su cuenta. Lees cada uno, con el título y el cuerpo tal como se publicarían
 en Guria-Studio/orch con tu login de `gh`, con `orch findings` o en la página
 System › Findings del dashboard, y lo envías (`orch findings send ID`) o lo
 descartas. Enviar abre un issue público con tu login de `gh`, así que los
@@ -214,7 +219,7 @@ botones Enviar/Descartar del dashboard solo funcionan desde esta máquina;
 abierto por un túnel o desde otro dispositivo en la red quedan deshabilitados
 con ese comando como pista (`orch findings send ID`, o abre el dashboard en
 `http://127.0.0.1:<port>`, por ejemplo con `ssh -L`). `orch run` y Now dicen
-cuántos esperan. `--no-report-findings` lo apaga. Mira
+cuántos esperan. Mira
 [`DOGFOODING.md`](DOGFOODING.md).
 
 Un proyecto en blanco empieza con **una tarea de ejemplo**, `F0.T1` ("Add a
@@ -477,10 +482,15 @@ intentos que corrieron otra cosa y cada uno escribe un evento `model_mismatch`
 
 ### Empezar sin GitHub
 
-Un repositorio que todavía no tiene remote, o una máquina sin `gh`, no necesita
-pull requests para llevar el trabajo a la rama base. Pon `vcs.provider: local`
-(`orch init` lo escribe por ti en ese caso; `orch start` también, una vez que
-el repositorio tiene un commit):
+Un repositorio que todavía no tiene remote —o cuyo remote no está en GitHub, o
+una máquina donde `gh` falta o no tiene sesión iniciada— no necesita pull
+requests para llevar el trabajo a la rama base. Pon `vcs.provider: local`
+(`orch init` lo escribe por ti en esos casos; `orch start` también, una vez que
+el repositorio tiene un commit). En todo caso init dice qué modo eligió: con un
+remote en GitHub y `gh` con sesión iniciada en él, cada tarea terminada se sube
+a su propia rama y abre un pull request; si no, se mergea aquí, e init dice por
+qué y cómo cambiarlo (`gh auth login`; para GitLab, `vcs.provider: gitlab` con
+glab con sesión iniciada):
 
 ```yaml
 dispatch:
@@ -951,6 +961,13 @@ estado del VCS (repo/remote/auth), si existe `.mcp.json` y la salud de SQLite.
 Misma convención de exit code que `validate`: `0` limpio, `1` solo warnings,
 `2` al menos un error.
 
+El login de cada CLI se comprueba donde la CLI puede decirlo gratis:
+`claude auth status`, `codex login status` y `opencode auth list` leen las
+credenciales locales (sin gastar tokens ni llamar a un modelo), y sin login es
+un error que nombra el comando para entrar. gemini, agy, muse y pi no tienen ese
+comando: su línea `backend.<cli>.auth` es un `skip` que dice que el login no se
+comprobó y cómo comprobarlo a mano — hazlo antes del primer `orch run`.
+
 También es un **informe de preparación**, en cinco secciones — Config (config,
 router, tasks.json, modelos), Backends, Tasks, Permissions, Environment — y
 termina con un veredicto: ``Ready to `orch run`.`` o lo primero que lo impide.
@@ -1023,7 +1040,7 @@ los flags.
 
 | Comando | Para qué sirve |
 |---|---|
-| `orch start "idea"` | El primer comando: configura el proyecto, planifica la idea con claude, la estima y corre las primeras tareas ([§2](#2-crear-un-proyecto-nuevo)). |
+| `orch start "idea"` | El primer comando: configura el proyecto, planifica la idea con claude o codex, la estima y corre las primeras tareas ([§2](#2-crear-un-proyecto-nuevo)). |
 | `orch run` | Despacha cada tarea lista a su agente en paralelo, cada una en su worktree y su PR, revisada antes del push y con el CI vigilado ([§5](#5-run--despachar-tareas-a-los-agentes-de-ia)). |
 | `orch dashboard` | Tu pantalla: los agentes trabajando, lo que te necesita, el diff de cada tarea para aceptarlo o devolverlo, y el botón Share para un enlace en vivo para el cliente ([§6](#6-abrir-el-dashboard)). |
 | `orch publish` | Escribe la página del cliente como sitio estático, en una carpeta o una rama `gh-pages` (`--watch` la mantiene al día). |

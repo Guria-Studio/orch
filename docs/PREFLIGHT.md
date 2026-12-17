@@ -20,7 +20,7 @@ Read-only preflight. Never mutates anything on disk. Verifies:
 
 - **Config files** parse cleanly — `config.yaml`, `budgets.yaml` (+ active preset present), `model_router.yaml`, `tasks.json`.
 - **Scripts** — `scripts/task-*.sh` present + executable, and `jq` on `PATH` (required by the scripts).
-- **Backends** — for every backend referenced by `tasks.json`: `shutil.which(cli)` present + `<cli> --version` succeeds. Plus a cheap read-only auth probe (only `opencode auth list` is fully cheap; `claude` + `codex` flagged as `skip` with an explanation).
+- **Backends** — for every backend referenced by `tasks.json`: `shutil.which(cli)` present + `<cli> --version` succeeds. Plus a cheap read-only login probe: `opencode auth list`, `claude auth status` and `codex login status` read the local credentials (no token spent, no model called) and report `error` when not logged in; gemini, agy, muse and pi have no such command and report `skip` with how to check the login by hand.
 - **Model resolution** — every `task.model` resolves to a `model_router.yaml` entry.
 - **State backend** — state dir writable; when `backend: sqlite`, DB opens + `PRAGMA user_version` matches. For `backend: file`, the DB check is skipped with an explanatory row.
 - **VCS readiness** (`vcs.git_repo`, `vcs.remote`, `vcs.cli`) — only when `dispatch.worktree_mode` or `vcs.auto_pr` is on (both ship enabled). A missing git repo, remote or `gh`/`glab` is a **warn**, never an error: `orch run` degrades to the working subset (no worktrees and/or no PRs) and logs one line saying so, instead of blocking every task.
@@ -69,7 +69,7 @@ $ orch doctor
 │  │ CHECK                         │ STATUS │ DETAIL                                              │
 ├──┼───────────────────────────────┼────────┼─────────────────────────────────────────────────────┤
 │ ✓│ backend.claude                │ ok     │ claude 1.4.2 at /usr/local/bin/claude               │
-│ ○│ backend.claude.auth           │ skip   │ no cheap auth probe for claude CLI — assumed ok     │
+│ ✓│ backend.claude.auth           │ ok     │ claude auth status: logged in (claude.ai)           │
 │ ✓│ backend.opencode              │ ok     │ opencode 1.18.19 at /Users/al3jandro/.local/bin/... │
 │ ✓│ backend.opencode.auth         │ ok     │ opencode auth list ok                               │
 │ ✓│ budgets.parse                 │ ok     │ budgets.yaml parses ok                              │

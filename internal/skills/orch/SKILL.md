@@ -162,8 +162,8 @@ Guria-Studio/orch, so keep it about orch: no secrets, no project code or
 names. It searches first and returns an existing or queued report instead of
 queueing a duplicate; if it lists similar issues, read them
 and call again with `confirm_new: true` only if yours is different. It works
-only when the project sets `report_findings.enabled: true` (what `orch init`
-writes; a config without the key is off); when off, tell the operator instead. Then carry on with your task.
+only when the project sets `report_findings.enabled: true` (off in a new
+project unless the operator said yes; a config without the key is off); when off, tell the operator instead. Then carry on with your task.
 
 ## How to transition a task
 

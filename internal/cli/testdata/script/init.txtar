@@ -24,10 +24,12 @@ exists batchproj/.github/workflows/orch-ci.yml
 # config.yaml, where `orch run` and `orch doctor` look for it.
 exists batchproj/.orchestrator/budgets.yaml
 
-# report_findings is on in a new project (#399), init says so and how to turn
-# it off, and there is nothing left to offer later. The value itself is
+# report_findings is off in a new project, and init says what it does and how
+# to turn it on; there is nothing left to offer later. The value itself is
 # checked through config.Load in internal/scaffold's TestInitWritesReportFindings.
-stdout 'report_findings is on: your agents queue the bugs they find in orch, and nothing is sent until you review it with `orch findings`'
+stdout '^report_findings is off: with it on, your agents queue the bugs they find in orch for you to review'
+stdout 'orch init --report-findings'
+grep 'report_findings:\n  enabled: false' batchproj/.orchestrator/config.yaml
 ! exists batchproj/.orchestrator/report-findings.offer
 
 # The scaffolded project passes its own validator. This is the assertion the
@@ -112,9 +114,15 @@ stdout '"name":"models.available","status":"ok"'
 stdout '"name":"models.available","status":"warn","detail":"1 route\(s\) name a model their CLI does not list: opencode-go/deepseek-v4-flash \(deepseek/deepseek-v4-flash\)'
 env PATH=$FULLPATH
 
-# ---- batch: saying no to report_findings outright -------------------------
+# ---- batch: saying yes to report_findings outright ------------------------
+exec orch init loudproj --report-findings
+grep 'report_findings:\n  enabled: true' loudproj/.orchestrator/config.yaml
+stdout '^report_findings is on: your agents queue the bugs they find in orch'
+! exists loudproj/.orchestrator/report-findings.offer
+
+# --no-report-findings, the default now, is still taken.
 exec orch init quietproj --no-report-findings
-grep '^  enabled: false' quietproj/.orchestrator/config.yaml
+grep 'report_findings:\n  enabled: false' quietproj/.orchestrator/config.yaml
 ! exists quietproj/.orchestrator/report-findings.offer
 
 # ---- the conflict gate -----------------------------------------------------
@@ -150,10 +158,10 @@ stdout 'premium   model  claude/opus'
 ! stdout 'agy/'
 ! stdout PUBLIC
 stdout '✓ orch project initialized at .*fresh-repo$'
-# The wizard asks for report_findings once; the input ran out, so its yes
-# stands (#536).
-stdout 'Send orch the bugs your agents find in it\? You review each one before it is sent\. \[Y/n\]'
-grep '^  enabled: true' .orchestrator/config.yaml
+# The wizard asks for report_findings once, no by default; the input ran out,
+# so it stays off.
+stdout 'Send orch the bugs your agents find in it\? You review each one before it is sent\. \[y/N\]'
+grep 'report_findings:\n  enabled: false' .orchestrator/config.yaml
 # The project is the current directory, not a fresh-repo/fresh-repo inside it.
 exists tasks.json
 ! exists fresh-repo
@@ -168,15 +176,15 @@ stdout 'First: each task branches from trunk, which has no commit yet: git add -
 stderr 'cannot start: each task branches from trunk, which has no commit yet'
 cd $WORK
 
-# ---- the wizard: no to report_findings ------------------------------------
-exec git init -q -b main quiet-repo
+# ---- the wizard: yes to report_findings -----------------------------------
+exec git init -q -b main loud-repo
 env PATH=$WORK/bin:$ORCH_BIN_DIR
-cd quiet-repo
-stdin $WORK/enter3-no.txt
+cd loud-repo
+stdin $WORK/enter3-yes.txt
 exec orch init
-stdout '✓ orch project initialized at .*quiet-repo$'
-grep '^  enabled: false' .orchestrator/config.yaml
-! stdout 'report_findings is on'
+stdout '✓ orch project initialized at .*loud-repo$'
+grep 'report_findings:\n  enabled: true' .orchestrator/config.yaml
+stdout 'report_findings is on'
 env PATH=$FULLPATH
 cd $WORK
 
@@ -219,11 +227,11 @@ PATH=$FULLPATH exec git "$@"
  
  
  
--- enter3-no.txt --
+-- enter3-yes.txt --
  
  
  
-n
+y
 -- decline.txt --
 wizardproj
 blank

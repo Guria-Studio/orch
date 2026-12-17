@@ -351,7 +351,10 @@ When no log can be captured (a cancelled, timed-out or infra-failed job, or
 `gh` refusing) the file says so and asks the agent to note in its status if the
 failure is unrelated to its change, rather than showing an empty block (#598).
 
-`provider: local` (#455) is for a repository with no remote or no `gh`: with
+`provider: local` (#455) is for a repository with no remote, a remote not on
+GitHub, or no `gh` signed in to it (`orch init` writes it in each of those cases
+and says why; with a GitHub remote and `gh auth status --hostname <host>` passing
+it keeps `github` and says tasks open pull requests): with
 `dispatch.worktree_mode` on, each task that finishes and passes the local
 verify is squash-merged into `dispatch.base_branch` in the repository itself,
 one at a time, and its branch deleted — nothing is pushed, no PR is opened,
@@ -807,7 +810,7 @@ turn orch's own bug reports into tasks for orch, and every run would add more.
 
 ```yaml
 report_findings:
-  enabled: true    # what `orch init` writes; absent = false
+  enabled: false   # what `orch init` writes unless you say yes; absent = false
 ```
 
 Turns on the MCP tool `orch_report_finding` (see [`MCP.md`](MCP.md)): an agent
@@ -818,10 +821,14 @@ filed, secrets already redacted, and `orch findings send ID` files it as an
 `auto-reported` issue on Guria-Studio/orch with your `gh` login; `dismiss`
 drops it. `orch run` ends by saying how many wait. It also adds a closing,
 optional "Feedback about orch itself" block to every dispatch prompt, so
-agents are asked for those ideas rather than only reporting what blocked them. **On in new projects,
-off when the key is absent** (#399): `orch init` (its wizard) and `orch start` ask once — "Send orch
-the bugs your agents find in it? You review each one before it is sent." — yes by default, and write
-the answer; `--yes`, a batch `init` and input that runs out keep the yes; `--no-report-findings` writes `false`. A config without the block — any project from before, or written
+agents are asked for those ideas rather than only reporting what blocked them. **Off in new projects,
+and off when the key is absent**: `orch init` (its wizard) and `orch start` ask once — "Send orch
+the bugs your agents find in it? You review each one before it is sent." — **no** by default, write the
+answer and say how to turn it on; `--yes`, a batch `init` and input that runs out keep the no;
+`orch init --report-findings` writes `true` (`--no-report-findings`, the default, is still accepted).
+Turned on, nothing leaves the machine by itself: reports wait, redacted, in the project's `orch.db` until
+you send one. (#399 had made it on by default; it is off again so a first project opts its operator into
+nothing.) A config without the block — any project from before, or written
 by hand — stays off, so upgrading orch never starts publishing under your account. Not the Python line's `findings:` block, which
 was removed and still warns.
 
@@ -1681,6 +1688,30 @@ the real SIGTERM → 10s → SIGKILL escalation against a real process.
 A task with no matching `.out` file and no `_default.out` is an error, not an
 empty response. A fake run that silently dispatched nothing would look green
 while testing nothing.
+
+---
+
+## Files orch writes outside the project
+
+Everything a project needs lives in it (`tasks.json`, `.orchestrator/`,
+`.orch/`, `.claude/settings.json`, `.mcp.json`) and in its worktrees next to it
+(`<project>.worktrees/`). A few commands write into **other tools' own
+directories** in your home, because that is the only place those tools read.
+Each says so with a line naming the path, at the moment it writes:
+
+| Path | Written by | What |
+|---|---|---|
+| `~/.claude/skills/<name>/SKILL.md` (or `--path`) | `orch install-skills` (default target), `orch start` before claude plans | orch's embedded skills, for Claude Code. `✓ installed claude skills in <dir>: …`; `install-skills` lists each file, `--dry-run` too, before writing. A copy you edited is kept unless `--force`. |
+| `$CODEX_HOME/skills/<name>/SKILL.md` (`~/.codex/skills` when unset) | `orch install-skills --target codex`, `orch start` before codex plans | The same skills, for codex. |
+| `~/.gemini/antigravity-cli/settings.json` | `orch agy-permissions`; `orch init` / `orch start` when the project routes to agy (unless `--no-permissions`) | agy's allow rules for orch's report scripts (`permissions.allow`). Shown and asked first (written without asking under `--yes` or batch `init`), then `Added <rules> to <path>.` agy reads permissions only from this file, so they apply to every agy session. |
+
+orch's own state outside the project is under `~/.orch/`: the update check's
+cache (`update-check.json`) and the agent CLIs' latest versions
+(`cli-versions.json`), `install_id` only when telemetry is on
+([`TELEMETRY.md`](TELEMETRY.md)), `credentials` after `orch cloud login` /
+`orch cloud setup`, and the desktop app's `bin/`, `workspace/` and `run/`.
+Those are not announced on each write; `ORCH_NO_UPDATE_CHECK=1` stops the two
+caches.
 
 ---
 

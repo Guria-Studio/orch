@@ -478,6 +478,8 @@ var defaultsDivergedFromPython = map[string]string{
 		"#376: back to `enabled: false` — asking a new user to file public issues before anything has worked is " +
 		"the wrong first question; the first `orch run` that finishes a task offers it. " +
 		"#399: `enabled: true` again — off by default meant almost nobody turned it on; init and start say so. " +
+		"fix/cli-first-use: `enabled: false` again, its comment saying how to turn it on — a newcomer's first " +
+		"project should not opt them into anything; init and start ask (no by default) and say how. " +
 		"feat/verify-default: a new project gets a `verify:` block with the local verify on (#398); " +
 		"a config without the block stays off. " +
 		"#438: a new project gets `retry.conflict.max_attempts: 1`; a config without it stays off. " +
@@ -972,10 +974,11 @@ func TestAgentsMDInstallsTheGoBinary(t *testing.T) {
 	}
 }
 
-// A new project has report_findings on (#399, which undoes #376's off) —
-// blank or from a template, whose config.yaml.tmpl carries no such block —
-// and needs no offer marker. `--no-report-findings` writes it off and is
-// never offered.
+// A new project has report_findings off, blank or from a template, whose
+// config.yaml.tmpl carries no such block, and the block is written either
+// way so the operator finds the switch and what it does. The operator saying
+// yes (`--report-findings`, or yes to init's and start's question) writes it
+// on. No offer marker either way: init and start say how to turn it on.
 // The value is read back through config.Load, the way `orch run` reads it, so
 // a block the loader would not see does not pass.
 func TestInitWritesReportFindings(t *testing.T) {
@@ -986,10 +989,10 @@ func TestInitWritesReportFindings(t *testing.T) {
 		want      bool
 		wantOffer bool
 	}{
-		{"blank project", "", Options{}, true, false},
-		{"template project", "python-api", Options{}, true, false},
-		{"blank, said no", "", Options{NoReportFindings: true}, false, false},
-		{"template, said no", "python-api", Options{NoReportFindings: true}, false, false},
+		{"blank project", "", Options{}, false, false},
+		{"template project", "python-api", Options{}, false, false},
+		{"blank, said yes", "", Options{ReportFindings: true}, true, false},
+		{"template, said yes", "python-api", Options{ReportFindings: true}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := tc.opts
