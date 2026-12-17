@@ -14,9 +14,12 @@ vars:
   GOOS: '{{.GOOS | default OS}}'
   # One version for the app and the four server builds: the app installs a
   # server only when the versions match (docs/arch/002-remote-workspace.md,
-  # C8). Same source as goreleaser's {{.Tag}}: `git describe --tags`.
+  # C8). Same source as goreleaser's {{.Tag}}: `git describe --tags`. The
+  # release workflow sets ORCH_DESKTOP_VERSION to the tag, so a tree the
+  # build touched (a go mod tidy) cannot stamp "-dirty" on a release. The
+  # bundle's Info.plist gets it too (scripts/stamp-version.sh).
   VERSION:
-    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+    sh: echo "${ORCH_DESKTOP_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
   # Where `build:server` writes; the macOS bundle step points it at
   # Contents/Resources/server. Under `wails3 dev` the app finds bin/server
   # beside its exe (bin/orch on Linux and Windows) or, on macOS, beside the

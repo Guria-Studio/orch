@@ -182,6 +182,9 @@ tasks:
         fi
       - cp "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS"
       - cp build/darwin/Info.plist "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents"
+      # The template says 0.0.0; the bundle says the release it was built
+      # from, before it is signed.
+      - sh scripts/stamp-version.sh "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Info.plist" "{{.VERSION}}"
       - task: '{{if eq OS "darwin"}}codesign:adhoc{{else}}codesign:skip{{end}}'
 
   codesign:adhoc:
