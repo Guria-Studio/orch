@@ -16,9 +16,10 @@ import (
 // Roots is the folder registry (folders.go): the only source of what the
 // server admits, so files, git, search and terminals in a folder go through
 // local.Admit over the folders the clients synced. onExit hears of every
-// terminal whose command ended, attached or not, so the daemon's registry
-// follows the processes.
-func hostOptions(home string, roots local.Roots, onExit func(term string, exit workspace.TermExit)) local.Options {
+// terminal whose command ended, attached or not, and onForget of every one
+// the host no longer holds, so the daemon's registry follows the processes
+// and the host's retention of ended sessions.
+func hostOptions(home string, roots local.Roots, onExit func(term string, exit workspace.TermExit), onForget func(term string)) local.Options {
 	hostname, _ := os.Hostname()
 	return local.Options{
 		Home:     home,
@@ -27,6 +28,10 @@ func hostOptions(home string, roots local.Roots, onExit func(term string, exit w
 		Roots:    roots,
 		Clock:    time.Now,
 		OnExit:   onExit,
+		OnForget: onForget,
+		// An exit handed to an attachment is let go only once its term.exit
+		// was sent (attachment.exited); until then it stays attachable.
+		KeepHanded: true,
 		// D18: the server trash is per filesystem, always a rename, indexed
 		// in ~/.orch/trash/index.jsonl (local/trash.go).
 		TrashDir:       filepath.Join(home, ".orch", "trash"),

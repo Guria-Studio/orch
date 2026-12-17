@@ -94,9 +94,12 @@ func TestSessionsEndEndsTheShellAndUnlistsIt(t *testing.T) {
 	if got := listSessions(t, c); len(got) != 0 {
 		t.Errorf("sessions.list after sessions.end = %+v", got)
 	}
-	var we *wire.Error
-	if err := c.Call(ctxT(t), wire.MethodSessionsEnd, termIDParams{ID: id}, nil); !errors.As(err, &we) || we.Code != wire.CodeInvalidParams {
-		t.Errorf("second sessions.end = %v, want a no-session error", err)
+	// Ended by the person, it is not kept for a late attach either.
+	if _, ok := f.d.sessions.Get(id); ok {
+		t.Error("a session ended by sessions.end is still registered")
+	}
+	if err := c.Call(ctxT(t), wire.MethodSessionsEnd, termIDParams{ID: id}, nil); !isSessionEnded(err) {
+		t.Errorf("second sessions.end = %v, want remote.session_ended", err)
 	}
 }
 

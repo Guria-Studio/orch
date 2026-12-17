@@ -35,11 +35,16 @@ type Registry interface {
 	// Register adds e under a fresh id, which it returns; e.ID is ignored.
 	Register(e Entry) (string, error)
 	Get(id string) (Entry, bool)
-	// List is every session, oldest first.
+	// List is every live session, oldest first: an ended one is not listed.
 	List() []workspace.Session
+	// Ended marks id as ended: its command is gone, but Get still finds it
+	// until End, so a client can still attach for its output and exit. It is
+	// no longer listed nor counted as live, and its Gone is closed.
+	Ended(id string)
 	// End removes id and returns what it held; false when it was not there.
 	End(id string) (Entry, bool)
-	// Gone is closed when id leaves the registry; nil when it is not there.
+	// Gone is closed when id ends or leaves the registry; nil when it is not
+	// there or has ended.
 	Gone(id string) <-chan struct{}
 }
 
@@ -59,6 +64,7 @@ func newRegistry(rnd io.Reader, salt []byte) *memRegistry {
 		order:   map[string]int{},
 		used:    map[string]bool{},
 		gone:    map[string]chan struct{}{},
+		ended:   map[string]bool{},
 	}
 }
 
@@ -81,8 +87,10 @@ type memRegistry struct {
 	order   map[string]int
 	used    map[string]bool // every id handed out, so an ended one is never reused
 	gone    map[string]chan struct{}
+	ended   map[string]bool // registered sessions whose command is gone (Ended)
 	// onCount, when set, is told how many sessions are live after each
-	// Register and End, with r.mu held (the idle watch; it never calls back).
+	// Register, Ended and End, with r.mu held (the idle watch; it never
+	// calls back).
 	onCount func(n int)
 }
 
@@ -136,7 +144,9 @@ func (r *memRegistry) List() []workspace.Session {
 	defer r.mu.Unlock()
 	ids := make([]string, 0, len(r.entries))
 	for id := range r.entries {
-		ids = append(ids, id)
+		if !r.ended[id] {
+			ids = append(ids, id)
+		}
 	}
 	sort.Slice(ids, func(i, j int) bool { return r.order[ids[i]] < r.order[ids[j]] })
 	out := make([]workspace.Session, 0, len(ids))
@@ -146,6 +156,17 @@ func (r *memRegistry) List() []workspace.Session {
 	return out
 }
 
+func (r *memRegistry) Ended(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.entries[id]; !ok || r.ended[id] {
+		return
+	}
+	r.ended[id] = true
+	r.closeGone(id)
+	r.counted()
+}
+
 func (r *memRegistry) End(id string) (Entry, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -153,11 +174,19 @@ func (r *memRegistry) End(id string) (Entry, bool) {
 	if ok {
 		delete(r.entries, id)
 		delete(r.order, id)
-		close(r.gone[id])
-		delete(r.gone, id)
+		delete(r.ended, id)
+		r.closeGone(id)
 		r.counted()
 	}
 	return e, ok
+}
+
+// closeGone closes id's Gone, once. Called with r.mu held.
+func (r *memRegistry) closeGone(id string) {
+	if ch, ok := r.gone[id]; ok {
+		close(ch)
+		delete(r.gone, id)
+	}
 }
 
 func (r *memRegistry) Gone(id string) <-chan struct{} {
@@ -171,7 +200,7 @@ func (r *memRegistry) Gone(id string) <-chan struct{} {
 
 func (r *memRegistry) counted() {
 	if r.onCount != nil {
-		r.onCount(len(r.entries))
+		r.onCount(len(r.entries) - len(r.ended))
 	}
 }
 
@@ -193,7 +222,9 @@ type SessionInfo struct {
 // session's command to exit.
 const sessionEndTimeout = 5 * time.Second
 
-// sessionsList answers every live session, oldest first; never null.
+// sessionsList answers every live session, oldest first; never null. A
+// terminal whose command ended is not live, even while it is kept for a late
+// attach (termExited).
 func (c *conn) sessionsList(context.Context, json.RawMessage) (any, error) {
 	all := c.d.sessions.List()
 	out := make([]SessionInfo, 0, len(all))
@@ -206,7 +237,9 @@ func (c *conn) sessionsList(context.Context, json.RawMessage) (any, error) {
 // sessionsEnd ends session id: its terminal is hung up and the call answers
 // once the command has exited and the session left the registry. A command
 // that outlives the hang-up past sessionEndTimeout stays listed, and the
-// call fails, so it can be tried again.
+// call fails, so it can be tried again. A session that ended (before or by
+// this call) is not kept for a late attach: the person ended it, so the
+// output and exit the local host held for one are let go.
 func (c *conn) sessionsEnd(ctx context.Context, params json.RawMessage) (any, error) {
 	var p termIDParams
 	if err := decode(params, &p); err != nil {
@@ -220,7 +253,8 @@ func (c *conn) sessionsEnd(ctx context.Context, params json.RawMessage) (any, er
 		return nil, err
 	}
 	gone := c.d.sessions.Gone(e.ID)
-	if gone == nil { // its command exited meanwhile
+	if gone == nil { // its command exited already
+		c.discard(ctx, e)
 		return nil, nil
 	}
 	if err := c.terms().Close(ctx, e.Term); err != nil {
@@ -232,10 +266,27 @@ func (c *conn) sessionsEnd(ctx context.Context, params json.RawMessage) (any, er
 	}
 	select {
 	case <-gone:
+		c.discard(ctx, e)
 		return nil, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-c.d.after(sessionEndTimeout):
 		return nil, &wire.Error{Code: wire.CodeInternal, Message: "session " + e.ID + " was hung up but its command has not exited"}
+	}
+}
+
+// discard lets go of the ended session e: closing an ended terminal drops
+// what the local host kept of it, whose OnForget takes e out of the
+// registry. An attachment still delivering e's exit gets it all the same.
+func (c *conn) discard(ctx context.Context, e Entry) {
+	if err := c.terms().Close(ctx, e.Term); errors.Is(err, local.ErrNoTerminal) {
+		c.d.forgetTerm(e.Term) // gone already, or never there: the registry follows
+	}
+}
+
+// discardTerm is discard for terminal term whose exit was sent to a client.
+func (d *Daemon) discardTerm(term string) {
+	if err := d.host.Terminals().Close(context.Background(), term); errors.Is(err, local.ErrNoTerminal) {
+		d.forgetTerm(term)
 	}
 }

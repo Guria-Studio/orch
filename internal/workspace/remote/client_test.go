@@ -343,13 +343,12 @@ func TestResizeAndUnknownSessions(t *testing.T) {
 	write(t, c, id, "stty size | sed 's/^/S:/'\n")
 	rec.waitText(t, "S:37 101")
 
-	var we *wire.Error
 	terms := c.Terminals()
-	if err := terms.Resize(ctxT(t), "000000000000", size); !errors.As(err, &we) {
-		t.Errorf("Resize of an unknown session = %v, want the daemon's no-session error", err)
+	if err := terms.Resize(ctxT(t), "000000000000", size); !isCode(err, "remote.session_ended") {
+		t.Errorf("Resize of an unknown session = %v, want the daemon's remote.session_ended", err)
 	}
-	if _, err := terms.Attach(ctxT(t), "000000000000", 0, rec.sink); !errors.As(err, &we) {
-		t.Errorf("Attach of an unknown session = %v, want the daemon's no-session error", err)
+	if _, err := terms.Attach(ctxT(t), "000000000000", 0, rec.sink); !isCode(err, "remote.session_ended") {
+		t.Errorf("Attach of an unknown session = %v, want the daemon's remote.session_ended", err)
 	}
 }
 

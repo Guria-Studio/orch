@@ -270,26 +270,44 @@ func (t *terminals) finish(id string, s *session, exit *workspace.TermExit) {
 }
 
 // retire keeps an ended session nobody is attached to for its first Attach;
-// past maxEnded the oldest such session is dropped with what it held.
+// past maxEnded the oldest such session is dropped with what it held, and
+// OnForget told.
 func (t *terminals) retire(id string) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if _, ok := t.open[id]; !ok || slices.Contains(t.ended, id) {
+		t.mu.Unlock()
 		return
 	}
 	t.ended = append(t.ended, id)
+	var evicted []string
 	for len(t.ended) > maxEnded {
 		delete(t.open, t.ended[0])
+		evicted = append(evicted, t.ended[0])
 		t.ended = t.ended[1:]
+	}
+	t.mu.Unlock()
+	for _, e := range evicted {
+		t.forgotten(e)
 	}
 }
 
-// drop forgets session id.
+// drop forgets session id, and tells OnForget when it was held.
 func (t *terminals) drop(id string) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	_, held := t.open[id]
 	delete(t.open, id)
 	t.ended = slices.DeleteFunc(t.ended, func(e string) bool { return e == id })
+	t.mu.Unlock()
+	if held {
+		t.forgotten(id)
+	}
+}
+
+// forgotten tells OnForget that session id is gone; t.mu must not be held.
+func (t *terminals) forgotten(id string) {
+	if t.opts.OnForget != nil {
+		t.opts.OnForget(id)
+	}
 }
 
 func (t *terminals) get(id string) (*session, error) {
@@ -499,18 +517,27 @@ func sendRing(ring *stream.Ring, pos int64, sub *subscriber, sink func(workspace
 
 // handExit claims the session's exit for sub: false when sub is no longer
 // the attached one. The session is forgotten before the exit reaches the
-// sink, so an Attach after it says ErrNoTerminal.
+// sink, so an Attach after it says ErrNoTerminal; with KeepHanded it is kept
+// among the ended sessions instead, still attachable, until Close or
+// eviction lets it go.
 func (t *terminals) handExit(id string, s *session, sub *subscriber) bool {
 	s.mu.Lock()
 	if s.sub != sub || sub.stopped() {
 		s.mu.Unlock()
 		return false
 	}
-	s.handed = true
+	keep := t.opts.KeepHanded
+	if !keep {
+		s.handed = true
+	}
 	s.sub = nil
 	s.mu.Unlock()
 	sub.stop()
-	t.drop(id)
+	if keep {
+		t.retire(id) // the caller lets it go (Close) once the exit really reached someone
+	} else {
+		t.drop(id)
+	}
 	return true
 }
 

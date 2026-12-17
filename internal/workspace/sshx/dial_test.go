@@ -115,9 +115,8 @@ func TestTwoPipeDialsReachTwoIndependentDaemons(t *testing.T) {
 
 	// A session opened on alpha's daemon is unknown to beta's.
 	id := openTerm(t, a)
-	var we *wire.Error
-	if err := attachErr(t, b, id); !errors.As(err, &we) || we.Code != wire.CodeInvalidParams {
-		t.Errorf("beta attaching alpha's session %s = %v, want a no-session error", id, err)
+	if code, _ := workspace.CodeOf(attachErr(t, b, id)); code != "remote.session_ended" {
+		t.Errorf("beta attaching alpha's session %s = %s, want remote.session_ended", id, code)
 	}
 	if err := attachErr(t, a, id); err != nil {
 		t.Errorf("alpha attaching its own session: %v", err)

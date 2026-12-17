@@ -375,6 +375,47 @@ func TestEndedSessionsAreBounded(t *testing.T) {
 	}
 }
 
+// OnForget hears of every session the host lets go: the oldest ended one
+// past maxEnded, and one whose exit was handed to a sink; never of one it
+// still keeps for its first Attach.
+func TestOnForgetHearsOfEvictionAndHandoff(t *testing.T) {
+	forgot := make(chan string, maxEnded+2)
+	tm := newTerminals(Options{OnForget: func(id string) { forgot <- id }}, nil)
+	var ps []*piped
+	for range maxEnded + 1 {
+		p := addPiped(t, tm)
+		_ = p.w.Close() // the command ends with nobody attached
+		<-p.s.done
+		ps = append(ps, p)
+	}
+	next := func() string {
+		t.Helper()
+		select {
+		case id := <-forgot:
+			return id
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for OnForget")
+			return ""
+		}
+	}
+	if got := next(); got != ps[0].id {
+		t.Errorf("forgot %s; want the oldest, %s", got, ps[0].id)
+	}
+	select {
+	case got := <-forgot:
+		t.Errorf("forgot %s too, which is still kept", got)
+	default:
+	}
+	last := newStream()
+	if _, err := tm.Attach(context.Background(), ps[maxEnded].id, 0, last.sink); err != nil {
+		t.Fatal(err)
+	}
+	<-last.exit
+	if got := next(); got != ps[maxEnded].id {
+		t.Errorf("forgot %s after the handoff; want %s", got, ps[maxEnded].id)
+	}
+}
+
 // --- F5.4.T2: the ring, attach from an offset ---
 
 // An Attach from an offset the ring still holds starts there, with no gap.
@@ -681,5 +722,42 @@ func TestEndFlushesTheBatchBeforeTheExit(t *testing.T) {
 	got := s.got()
 	if len(got) != 2 || string(got[0].Data) != "last words" || got[1].Exit == nil || got[1].Offset != 10 {
 		t.Errorf("chunks = %+v; want the data, then the exit at offset 10", got)
+	}
+}
+
+// With KeepHanded an exit handed to a sink does not forget the session: a
+// later Attach replays it again, until Close lets it go (#814: the daemon
+// hands exits to connections that may already be dead).
+func TestKeepHandedKeepsTheSessionUntilClose(t *testing.T) {
+	forgot := make(chan string, 4)
+	tm := newTerminals(Options{KeepHanded: true, OnForget: func(id string) { forgot <- id }}, nil)
+	p := addPiped(t, tm)
+	_ = p.w.Close() // the command ends with nobody attached
+	<-p.s.done
+	first := newStream()
+	if _, err := tm.Attach(context.Background(), p.id, 0, first.sink); err != nil {
+		t.Fatal(err)
+	}
+	<-first.exit
+	again := newStream()
+	if _, err := tm.Attach(context.Background(), p.id, 0, again.sink); err != nil {
+		t.Fatalf("Attach after the handoff with KeepHanded = %v; want the exit again", err)
+	}
+	<-again.exit
+	select {
+	case id := <-forgot:
+		t.Fatalf("forgot %s before Close", id)
+	default:
+	}
+	if err := tm.Close(context.Background(), p.id); !errors.Is(err, ErrNoTerminal) {
+		t.Errorf("Close of the ended session = %v; want ErrNoTerminal", err)
+	}
+	select {
+	case id := <-forgot:
+		if id != p.id {
+			t.Errorf("forgot %s; want %s", id, p.id)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not forget the session")
 	}
 }
