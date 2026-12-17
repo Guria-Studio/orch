@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { Bot, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
+import { Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
 import { initialServers, serversAction, type ServerInfo } from "./servers";
@@ -13,8 +13,9 @@ import { useConversations, useQueueRunner } from "./chat";
 import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
 import { isImage } from "./highlight";
-import { closeTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./tabs";
-import { useResize } from "./useResize";
+import { tabKey, type Tab } from "./tabs";
+import * as panes from "./panes";
+import { useResize, useSplitRatio } from "./useResize";
 import { useT } from "./i18n";
 import { IconButton, StatusDot } from "./shell/bits";
 import { ConfirmDiscard, FileView, prefetchEditor } from "./shell/Files";
@@ -71,7 +72,22 @@ export default function App() {
   const folderServerIds = useMemo(() => folderServers(remoteFolders), [remoteFolders]);
   const { projects, unavailable, refresh } = useProjects(folderServerIds);
   const { conversations, dispatch } = useConversations();
-  const [state, setState] = useState<Tabs>({ tabs: [], active: "" });
+  // The middle: one pane of tabs, or two side by side (panes.ts). state is
+  // the focused pane's, where new tabs open and the folder in use comes from.
+  const [layout, setLayout] = useState<panes.Layout>(panes.EMPTY);
+  const state = panes.focusedPane(layout);
+  const everyTab = panes.allTabs(layout);
+  const split = panes.isSplit(layout);
+  const focusSide = (side: panes.Side) => setLayout((l) => panes.focusPane(l, side));
+  const splitBox = useRef<HTMLDivElement>(null);
+  const splitRatio = useSplitRatio("orch.split", splitBox);
+  const ratio = splitRatio.ratio;
+  // The terminals in the order first opened, whichever pane holds them: their
+  // boxes keep their place among siblings when one moves between panes.
+  const terminalOrder = useRef<string[]>([]);
+  const openTerminals = everyTab.filter((x) => x.kind === "terminal").map(tabKey);
+  terminalOrder.current = [...terminalOrder.current.filter((k) => openTerminals.includes(k)), ...openTerminals.filter((k) => !terminalOrder.current.includes(k))];
+  const terminalKeys = terminalOrder.current;
   const [servers, dispatchServers] = useReducer(serversAction, initialServers); // what the "server" events say; tabs, the sidebar, Home and Settings read it
   useServers(dispatchServers);
   const [savedRemote, setSavedRemote] = useState<RemoteTab[]>([]); // the remote tabs to reopen (Servers.Tabs)
@@ -108,17 +124,17 @@ export default function App() {
   }, [connectedKey]);
   const running = list.reduce((n, p) => n + (p.in_progress || 0), 0);
   const current = state.tabs.find((t) => tabKey(t) === state.active) ?? null;
-  const open = (t: Tab) => setState((s) => openTab(s, t));
+  const open = (t: Tab) => setLayout((l) => panes.open(l, t));
   // A file tab with unsaved changes asks first (the tab's ×, middle-click, ⌘W).
   // ponytail: quitting the window does not ask yet; that needs Wails'
   // ShouldQuit hook on the Go side asking the window.
   const dirty = useSyncExternalStore(subscribeDrafts, dirtyKeys);
   const [closing, setClosing] = useState("");
-  const close = (key: string) => (dirty.has(key) ? setClosing(key) : setState((s) => closeTab(s, key)));
+  const close = (key: string) => (dirty.has(key) ? setClosing(key) : setLayout((l) => panes.close(l, key)));
   const discard = (key: string) => {
     dropDraft(key); // before the editor unmounts, so nothing keeps the text
     setClosing("");
-    setState((s) => closeTab(s, key));
+    setLayout((l) => panes.close(l, key));
   };
 
   const projectOf = (base: string) => list.find((p) => projectBase(p) === base) ?? null; // a task tab names its project by projectBase
@@ -155,11 +171,16 @@ export default function App() {
     if (current?.kind === "terminal" && !current.agent) lastTerminal.current[current.root] = tabKey(current);
   }, [current]);
   const codeToTerminal = (root: string, text: string, run: boolean) => {
-    const r = routeToTerminal(state, root, servers, { newId: () => crypto.randomUUID(), recent: lastTerminal.current[root] });
+    const r = routeToTerminal(everyTab, root, servers, { newId: () => crypto.randomUUID(), recent: lastTerminal.current[root] });
     if (!r.ok) return void refuseOffline(r);
     postToTerminal(r.tabId, { text, run });
-    setState(r.state);
+    open(r.tab); // in whichever pane holds it
   };
+  // Split (⌘\, the strip's button): the active tab moves to a right pane;
+  // a lone tab stays and the right opens a New Tab page (an empty browser).
+  const blankTab = (): Tab => ({ kind: "browser", id: crypto.randomUUID(), url: "", ...(localRoot ? { root: localRoot } : {}) });
+  const splitMiddle = () => setLayout((l) => (panes.isSplit(l) ? panes.unsplit(l) : panes.split(l, blankTab())));
+  const moveTab = (key: string) => setLayout((l) => panes.moveTab(l, key, blankTab()));
   // The right panel's project: the open task's, else the active folder's (its
   // task overview and latest events).
   const panelProject = taskProject ?? workspaces.find((w) => w.root === activeRoot)?.project ?? null;
@@ -210,7 +231,7 @@ export default function App() {
   const reloadRemoteFolders = () => void remoteFoldersStore.reload().then(() => refresh(), toastError);
   // A server's home terminal, or one of its terminal sessions attached, as a tab.
   const openRemoteTerminal = (s: ServerInfo, id: string, title: string) => open({ kind: "terminal", id: crypto.randomUUID(), root: "", remote: id, title: title || homeTitle(s) });
-  const hasRemoteTab = (remote: string) => state.tabs.some((x) => x.kind === "terminal" && x.remote === remote);
+  const hasRemoteTab = (remote: string) => everyTab.some((x) => x.kind === "terminal" && x.remote === remote);
   const serversSection = {
     servers: servers.servers,
     onServer: dispatchServers,
@@ -218,7 +239,7 @@ export default function App() {
     onFoldersChanged: reloadRemoteFolders,
     folders: remoteFolders,
     openCounts: (s: ServerInfo) => ({
-      terminals: state.tabs.filter((x) => x.kind === "terminal" && !!x.remote?.startsWith(`${s.id}:`)).length,
+      terminals: everyTab.filter((x) => x.kind === "terminal" && !!x.remote?.startsWith(`${s.id}:`)).length,
       folders: remoteFolders.filter((f) => f.server === s.id).length,
     }),
     // Only a terminal session attaches as a tab; a chat keeps its own place.
@@ -350,7 +371,7 @@ export default function App() {
     // its state (an effort option may arrive just after session/new).
     void ChatService.Commands(opened.id).then((commands) => dispatch({ type: "set", id: opened.id, patch: { commands: commands ?? [] } }), () => {});
     void ChatService.State(opened.id).then((st) => dispatch({ type: "set", id: opened.id, patch: normalizeState(st) }), () => {});
-    setState((s) => replaceTab(s, "new", { kind: "chat", id: opened.id }));
+    setLayout((l) => panes.replace(l, "new", { kind: "chat", id: opened.id }));
     await send(opened.id, text, extra);
   };
   // Ends a conversation: stops its agent, closes its tab and deletes its
@@ -376,6 +397,9 @@ export default function App() {
     else toast("info", t("shell.shortcut_needs_folder"));
   };
 
+  const splitShortcut = useRef<() => void>(() => {});
+  splitShortcut.current = splitMiddle;
+
   // ⌘P and ⇧⌘F in the capture phase (D4): Monaco binds neither, and capture
   // keeps a Monaco chord or a later binding from eating them. ⇧⌘F is
   // bumps focusSearch: the right panel shows the Search tab and focuses it.
@@ -383,11 +407,12 @@ export default function App() {
   // key handlers, which never see the event (no attachCustomKeyEventHandler).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const which = globalShortcut(e);
+      const which = globalShortcut(e, "mac" in document.documentElement.dataset);
       if (!which) return;
       e.preventDefault();
       e.stopPropagation();
       if (which === "quickOpen") setQuickOpen(true);
+      else if (which === "splitEditor") splitShortcut.current();
       else if (isOpenShortcut(which)) openShortcut.current(which);
       else {
         setRightOpen(true);
@@ -419,7 +444,7 @@ export default function App() {
       if (!r.ready || r.kind !== "terminal" || restored.current.has(r.id)) continue;
       restored.current.add(r.id);
       const title = r.root ? t("shell.tab.terminal", { name: nameOf(r.root) }) : remoteLabel(r.server, servers);
-      setState((s) => openTab(s, { kind: "terminal", id: crypto.randomUUID(), root: r.root, remote: r.id, title }));
+      setLayout((l) => panes.open(l, { kind: "terminal", id: crypto.randomUUID(), root: r.root, remote: r.id, title }));
     }
   }, [savedRemote, servers]);
   // A window focus may follow edits made elsewhere: every kept index is stale.
@@ -446,10 +471,7 @@ export default function App() {
         setLeftOpen(true);
         setTimeout(() => searchRef.current?.focus());
       } else if (e.shiftKey && (e.key === "[" || e.key === "]" || e.key === "{" || e.key === "}") && state.tabs.length) {
-        const i = state.tabs.findIndex((t) => tabKey(t) === state.active);
-        const n = state.tabs.length;
-        const next = e.key === "]" || e.key === "}" ? (i + 1) % n : (i - 1 + n) % n;
-        setState((s) => ({ ...s, active: tabKey(s.tabs[next]) }));
+        setLayout((l) => panes.cycle(l, e.key === "]" || e.key === "}" ? 1 : -1));
       } else if (e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && chatOrder.length) {
         const i = conversation ? chatOrder.indexOf(conversation.id) : -1;
         const next = e.key === "ArrowDown" ? (i + 1) % chatOrder.length : (i <= 0 ? chatOrder.length : i) - 1;
@@ -532,123 +554,131 @@ export default function App() {
     }
   };
 
-  // The landing only for the empty middle and Settings while the window has
-  // no folder, here or on a server; never over an open tab (home.ts).
-  const middle = middleView({ loaded: projects !== null, folders: workspaces.length + remoteFolders.length, tab: current?.kind ?? null, section });
-  let main;
-  if (current?.kind === "skills") {
-    main = <SkillsView />; // needs no folder
-  } else if (middle === "settings") {
-    // With no folder yet Settings is the landing, except for Servers: a
-    // server is how someone with no local folder starts.
-    main = (
-      <SettingsPage
-        section={section}
-        onSection={setSection}
-        prefs={prefs}
-        onSaved={() => void reloadPrefs()}
-        onChanged={() => void refresh()}
-        workspaces={localWorkspaces} // the default agent is one of this Mac's
-        servers={serversSection}
-      />
-    );
-  } else if (middle === "landing") {
-    main = <Landing onChanged={() => void refresh()} onServers={() => manageServers(servers.servers.length === 0)} />;
-  } else if (!current) {
-    main = (
-      <Home
-        workspaces={workspaces}
-        conversations={Object.values(conversations)}
-        chatOrder={chatOrder}
-        onInit={setInitRoot}
-        onOpenFolder={(root) => {
-          setPickedRoot(root);
-          open({ kind: "tasks", root });
-        }}
-        onOpenTask={(project, task) => open({ kind: "task", project, task })}
-        onOpenChat={(id) => open({ kind: "chat", id })}
-        servers={servers.servers}
-        onConnectServer={connectServer}
-        onManageServers={() => manageServers()}
-        onAddServer={() => manageServers(true)}
-      />
-    );
-  } else if (current.kind === "new") {
-    main = (
-      <NewThread
-        workspaces={workspaces}
-        root={current.root}
-        agent={current.agent || prefs.defaultAgent || undefined}
-        effort={current.effort}
-        prompt={current.prompt}
-        defaultAgent={prefs.defaultAgent ?? ""}
-        onRoot={(root) => open({ kind: "new", root, agent: current.agent, effort: current.effort })}
-        onStart={(agent, text, effort, extra) => start(current.root, agent, text, effort, extra)}
-        onPromptTaken={() => setState((s) => ({ ...s, tabs: s.tabs.map((x) => (x.kind === "new" ? { ...x, prompt: undefined } : x)) }))}
-        onTerminal={(agentId) => open({ kind: "terminal", id: crypto.randomUUID(), root: current.root, agent: agentId })}
-        servers={servers.servers}
-      />
-    );
-  } else if (current.kind === "chat") {
-    main = conversation ? (
-      <Thread
-        conversation={conversation}
-        onSend={(text, extra) => send(conversation.id, text, extra)}
-        onQueue={(action) => dispatch({ type: "queue", id: conversation.id, action })}
-        onCancel={() => void ChatService.Cancel(conversation.id)}
-        onOpenFile={(path) => open({ kind: "file", root: conversation.root, path })}
-        onCode={(text, run) => codeToTerminal(conversation.root, text, run)}
-      />
-    ) : (
-      <div className="p-6 text-sm text-muted-fg">{t("shell.conversation_ended")}</div>
-    );
-  } else if (current.kind === "terminal") {
-    main = null; // drawn below, mounted while its tab is open
-  } else if (current.kind === "browser") {
-    const tab = current;
-    main = <BrowserView tab={tab} root={tab.root || localRoot} onChange={(next) => open(next)} />;
-  } else if (current.kind === "diff") {
-    const d = current;
-    main = (
-      <GitDiffView
-        key={tabKey(d)}
-        root={d.root}
-        path={d.path}
-        staged={d.staged}
-        servers={servers.servers}
-        onOpenFile={(path) => open({ kind: "file", root: d.root, path })}
-        onOpenDiff={(path, staged) => open({ kind: "diff", root: d.root, path, staged })}
-      />
-    );
-  } else if (current.kind === "file") {
-    const root = current.root;
-    main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} servers={servers} />;
-  } else if (current.kind === "task") {
-    main = taskProject && task ? (
-      <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: projectBase(taskProject), task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} servers={servers} />
-    ) : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
-  } else if (current.kind === "taskdiff") {
-    const d = current;
-    const p = projectOf(d.project);
-    main = p ? <TaskDiffTab key={tabKey(d)} root={p.root} task={d.task} onOpenFile={(worktree, path) => open({ kind: "file", root: worktree, path })} /> : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
-  } else if (current.kind === "tasks") {
-    const w = workspaces.find((x) => x.root === current.root) ?? null;
-    main = (
-      <Tasks
-        workspace={w}
-        servers={servers.servers}
-        selected=""
-        onSelect={(id) => w?.project && open({ kind: "task", project: projectBase(w.project), task: id })}
-        onInit={setInitRoot}
-        // Plan: a new conversation in the folder whose first message primes
-        // the agent for orch's planning pipeline; it starts as any other
-        // (start → withAgentTrust: a folder's own agent command asks first).
-        onPlan={(root) => newConversation(root, undefined, undefined, t("tasks.plan.prompt"))}
-      />
-    );
-  } else {
-    main = <TaskList projects={list} running onSelect={(s) => s && open({ kind: "task", project: s.project, task: s.task })} />;
-  }
+  // What a pane shows for its active tab (current; null: none open). The
+  // landing only for the empty middle and Settings while the window has no
+  // folder, here or on a server; never over an open tab (home.ts).
+  const viewFor = (current: Tab | null) => {
+    const taskTab = current?.kind === "task" ? current : null;
+    const taskProject = taskTab ? projectOf(taskTab.project) : null;
+    const task = taskProject?.tasks.find((t) => t.id === taskTab!.task) ?? null;
+    const conversation = current?.kind === "chat" ? (conversations[current.id] ?? null) : null;
+    const middle = middleView({ loaded: projects !== null, folders: workspaces.length + remoteFolders.length, tab: current?.kind ?? null, section });
+    let main;
+    if (current?.kind === "skills") {
+      main = <SkillsView />; // needs no folder
+    } else if (middle === "settings") {
+      // With no folder yet Settings is the landing, except for Servers: a
+      // server is how someone with no local folder starts.
+      main = (
+        <SettingsPage
+          section={section}
+          onSection={setSection}
+          prefs={prefs}
+          onSaved={() => void reloadPrefs()}
+          onChanged={() => void refresh()}
+          workspaces={localWorkspaces} // the default agent is one of this Mac's
+          servers={serversSection}
+        />
+      );
+    } else if (middle === "landing") {
+      main = <Landing onChanged={() => void refresh()} onServers={() => manageServers(servers.servers.length === 0)} />;
+    } else if (!current) {
+      main = (
+        <Home
+          workspaces={workspaces}
+          conversations={Object.values(conversations)}
+          chatOrder={chatOrder}
+          onInit={setInitRoot}
+          onOpenFolder={(root) => {
+            setPickedRoot(root);
+            open({ kind: "tasks", root });
+          }}
+          onOpenTask={(project, task) => open({ kind: "task", project, task })}
+          onOpenChat={(id) => open({ kind: "chat", id })}
+          servers={servers.servers}
+          onConnectServer={connectServer}
+          onManageServers={() => manageServers()}
+          onAddServer={() => manageServers(true)}
+        />
+      );
+    } else if (current.kind === "new") {
+      main = (
+        <NewThread
+          workspaces={workspaces}
+          root={current.root}
+          agent={current.agent || prefs.defaultAgent || undefined}
+          effort={current.effort}
+          prompt={current.prompt}
+          defaultAgent={prefs.defaultAgent ?? ""}
+          onRoot={(root) => open({ kind: "new", root, agent: current.agent, effort: current.effort })}
+          onStart={(agent, text, effort, extra) => start(current.root, agent, text, effort, extra)}
+          onPromptTaken={() => setLayout((l) => panes.mapTabs(l, (x) => (x.kind === "new" ? { ...x, prompt: undefined } : x)))}
+          onTerminal={(agentId) => open({ kind: "terminal", id: crypto.randomUUID(), root: current.root, agent: agentId })}
+          servers={servers.servers}
+        />
+      );
+    } else if (current.kind === "chat") {
+      main = conversation ? (
+        <Thread
+          conversation={conversation}
+          onSend={(text, extra) => send(conversation.id, text, extra)}
+          onQueue={(action) => dispatch({ type: "queue", id: conversation.id, action })}
+          onCancel={() => void ChatService.Cancel(conversation.id)}
+          onOpenFile={(path) => open({ kind: "file", root: conversation.root, path })}
+          onCode={(text, run) => codeToTerminal(conversation.root, text, run)}
+        />
+      ) : (
+        <div className="p-6 text-sm text-muted-fg">{t("shell.conversation_ended")}</div>
+      );
+    } else if (current.kind === "terminal") {
+      main = null; // drawn below, mounted while its tab is open
+    } else if (current.kind === "browser") {
+      const tab = current;
+      main = <BrowserView tab={tab} root={tab.root || localRoot} onChange={(next) => open(next)} />;
+    } else if (current.kind === "diff") {
+      const d = current;
+      main = (
+        <GitDiffView
+          key={tabKey(d)}
+          root={d.root}
+          path={d.path}
+          staged={d.staged}
+          servers={servers.servers}
+          onOpenFile={(path) => open({ kind: "file", root: d.root, path })}
+          onOpenDiff={(path, staged) => open({ kind: "diff", root: d.root, path, staged })}
+        />
+      );
+    } else if (current.kind === "file") {
+      const root = current.root;
+      main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} servers={servers} />;
+    } else if (current.kind === "task") {
+      main = taskProject && task ? (
+        <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: projectBase(taskProject), task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} servers={servers} />
+      ) : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
+    } else if (current.kind === "taskdiff") {
+      const d = current;
+      const p = projectOf(d.project);
+      main = p ? <TaskDiffTab key={tabKey(d)} root={p.root} task={d.task} onOpenFile={(worktree, path) => open({ kind: "file", root: worktree, path })} /> : <div className="p-6 text-sm text-muted-fg">{t("shell.task_gone")}</div>;
+    } else if (current.kind === "tasks") {
+      const w = workspaces.find((x) => x.root === current.root) ?? null;
+      main = (
+        <Tasks
+          workspace={w}
+          servers={servers.servers}
+          selected=""
+          onSelect={(id) => w?.project && open({ kind: "task", project: projectBase(w.project), task: id })}
+          onInit={setInitRoot}
+          // Plan: a new conversation in the folder whose first message primes
+          // the agent for orch's planning pipeline; it starts as any other
+          // (start → withAgentTrust: a folder's own agent command asks first).
+          onPlan={(root) => newConversation(root, undefined, undefined, t("tasks.plan.prompt"))}
+        />
+      );
+    } else {
+      main = <TaskList projects={list} running onSelect={(s) => s && open({ kind: "task", project: s.project, task: s.task })} />;
+    }
+    return main;
+  };
 
   // The folder the setup dialog is for: one of the window's, or a server
   // folder just created that the saved list does not name yet.
@@ -702,33 +732,99 @@ export default function App() {
             />
           )}
           <main className="flex min-w-0 flex-1 flex-col border-l border-line bg-bg">
-            <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${leftOpen ? "pl-1" : "pl-[max(var(--traffic-lights-w),0.25rem)]"}`}>
-              {!leftOpen && (
-                <IconButton label={t("shell.show_sidebar")} onClick={() => setLeftOpen(true)}>
-                  <PanelLeft className="size-4" strokeWidth={1.75} />
-                </IconButton>
+            <div ref={splitBox} className="relative flex min-h-0 flex-1">
+              {layout.panes.map((pane, i) => {
+                const side = i as panes.Side;
+                const cur = pane.tabs.find((x) => tabKey(x) === pane.active) ?? null;
+                const chat = cur?.kind === "chat" ? (conversations[cur.id] ?? null) : null;
+                const last = i === layout.panes.length - 1;
+                const focused = split && layout.focus === side;
+                return (
+                  <section
+                    key={i}
+                    aria-label={split ? t(i === 0 ? "shell.split.left" : "shell.split.right") : undefined}
+                    data-focused={split ? focused : undefined}
+                    className={`flex min-w-0 flex-col ${i > 0 ? "border-l border-line" : ""}`}
+                    style={{ width: split ? `${(i === 0 ? ratio : 1 - ratio) * 100}%` : "100%" }}
+                    onPointerDownCapture={() => focusSide(side)}
+                    onFocusCapture={() => focusSide(side)}
+                  >
+                    {/* The focused pane's strip carries a thin accent line on top. */}
+                    <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${i === 0 && !leftOpen ? "pl-[max(var(--traffic-lights-w),0.25rem)]" : "pl-1"} ${focused ? "shadow-[inset_0_1px_0_var(--color-accent)]" : ""}`}>
+                      {i === 0 && !leftOpen && (
+                        <IconButton label={t("shell.show_sidebar")} onClick={() => setLeftOpen(true)}>
+                          <PanelLeft className="size-4" strokeWidth={1.75} />
+                        </IconButton>
+                      )}
+                      <TabBar
+                        label={split ? t(i === 0 ? "shell.split.left" : "shell.split.right") : t("shell.split.tabs")}
+                        servers={servers}
+                        items={pane.tabs.map(item)}
+                        active={pane.active}
+                        onActivate={(key) => setLayout((l) => panes.activate(l, side, key))}
+                        onClose={close}
+                        onMove={moveTab}
+                        onDrop={split ? (key) => setLayout((l) => (panes.paneOf(l, key) === side ? l : panes.moveTab(l, key, blankTab()))) : undefined}
+                        after={<NewTabMenu root={activeRoot} defaultAgent={prefs.defaultAgent ?? ""} onPick={newTab} />}
+                      />
+                      {chat && (
+                        <IconButton label={t("shell.end_conversation")} onClick={() => void endConversation(chat.id)}>
+                          <X className="size-4" strokeWidth={1.75} />
+                        </IconButton>
+                      )}
+                      {last && (split || state.tabs.length > 0) && (
+                        <IconButton label={t(split ? "shell.split.unsplit" : "shell.split.split")} onClick={splitMiddle}>
+                          {split ? <PanelRightClose className="size-4" strokeWidth={1.75} /> : <Columns2 className="size-4" strokeWidth={1.75} />}
+                        </IconButton>
+                      )}
+                      {last && !rightOpen && (
+                        <IconButton label={t("shell.show_panel")} onClick={() => setRightOpen(true)}>
+                          <PanelRight className="size-4" strokeWidth={1.75} />
+                        </IconButton>
+                      )}
+                    </div>
+                    <div className="relative min-h-0 flex-1">{viewFor(cur)}</div>
+                  </section>
+                );
+              })}
+              {split && (
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={t("shell.split.divider")}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(ratio * 100)}
+                  tabIndex={0}
+                  onPointerDown={splitRatio.onPointerDown}
+                  onKeyDown={splitRatio.onKeyDown}
+                  className="absolute inset-y-0 z-20 w-1.5 -translate-x-1/2 cursor-col-resize outline-none hover:bg-accent/40 focus-visible:bg-accent/60"
+                  style={{ left: `${ratio * 100}%` }}
+                />
               )}
-              <TabBar servers={servers} items={state.tabs.map(item)} active={state.active} onActivate={(key) => setState((s) => ({ ...s, active: key }))} onClose={close} after={<NewTabMenu root={activeRoot} defaultAgent={prefs.defaultAgent ?? ""} onPick={newTab} />} />
-              {conversation && (
-                <IconButton label={t("shell.end_conversation")} onClick={() => void endConversation(conversation.id)}>
-                  <X className="size-4" strokeWidth={1.75} />
-                </IconButton>
-              )}
-              {!rightOpen && (
-                <IconButton label={t("shell.show_panel")} onClick={() => setRightOpen(true)}>
-                  <PanelRight className="size-4" strokeWidth={1.75} />
-                </IconButton>
-              )}
-            </div>
-            <div className="relative min-h-0 flex-1">
-              {main}
-              {state.tabs.map((tab) =>
-                tab.kind === "terminal" ? (
-                  <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
-                    <TerminalView tabId={tab.id} root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={state.active === tabKey(tab)} fontSize={prefs.fontSize || 12} />
+              {/* Every terminal is drawn here, once, in a stable order, over the
+                  pane that holds it: moving it to the other pane only moves
+                  this box, so its view never unmounts and its shell lives on. */}
+              {terminalKeys.map((key) => {
+                const tab = everyTab.find((x) => tabKey(x) === key);
+                const side = panes.paneOf(layout, key);
+                if (tab?.kind !== "terminal" || side === -1) return null;
+                const shown = layout.panes[side].active === key;
+                const at = !split ? { left: 0, right: 0 } : side === 0 ? { left: 0, width: `${ratio * 100}%` } : { left: `calc(${ratio * 100}% + 1px)`, right: 0 };
+                return (
+                  <div
+                    key={key}
+                    data-testid={`terminal-box-${tab.id}`}
+                    data-side={side}
+                    className={`absolute bottom-0 ${shown ? "" : "invisible"}`}
+                    style={{ top: "var(--titlebar-h)", ...at }}
+                    onPointerDownCapture={() => focusSide(side)}
+                    onFocusCapture={() => focusSide(side)}
+                  >
+                    <TerminalView tabId={tab.id} root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={shown && layout.focus === side} fontSize={prefs.fontSize || 12} />
                   </div>
-                ) : null,
-              )}
+                );
+              })}
             </div>
           </main>
           {rightOpen && (
@@ -756,7 +852,7 @@ export default function App() {
         {closing && (
           <ConfirmDiscard
             name={(() => {
-              const tab = state.tabs.find((x) => tabKey(x) === closing);
+              const tab = everyTab.find((x) => tabKey(x) === closing);
               return tab?.kind === "file" ? (tab.path.split("/").pop() ?? tab.path) : closing;
             })()}
             onConfirm={() => discard(closing)}

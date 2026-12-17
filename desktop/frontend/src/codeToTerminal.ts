@@ -1,4 +1,4 @@
-import { openTab, tabKey, type Tab, type Tabs } from "./tabs";
+import { tabKey, type Tab } from "./tabs";
 import { inputGate, terminalServer } from "./terminalView";
 import type { ServersState } from "./servers";
 
@@ -72,18 +72,19 @@ export function pasteData(text: string, { run, bracketed }: { run: boolean; brac
 type TerminalTab = Extract<Tab, { kind: "terminal" }>;
 
 export type Route =
-  | { ok: true; state: Tabs; tabId: string }
+  | { ok: true; tab: TerminalTab; tabId: string }
   | { ok: false; code: "remote.offline"; params: { server: string; state: string; since: string } };
 
 /**
- * The terminal tab a chat's code goes to, made active: the project's (root)
+ * The terminal tab a chat's code goes to, for the caller to open (and so
+ * activate, in whichever pane holds it: panes.ts): the project's (root)
  * terminal used last (recent, a tab key), else its last one opened, else a new
  * one in the project folder. An agent's terminal runs its CLI, not a shell, and
  * is skipped. A project on a server that is not connected is refused before any
  * tab opens, as its terminal's input would be (inputGate).
  */
-export function routeToTerminal(s: Tabs, root: string, servers: ServersState, { newId, recent }: { newId: () => string; recent?: string }): Route {
-  const shells = s.tabs.filter((x): x is TerminalTab => x.kind === "terminal" && !x.agent && x.root === root);
+export function routeToTerminal(tabs: Tab[], root: string, servers: ServersState, { newId, recent }: { newId: () => string; recent?: string }): Route {
+  const shells = tabs.filter((x): x is TerminalTab => x.kind === "terminal" && !x.agent && x.root === root);
   const tab = shells.find((x) => tabKey(x) === recent) ?? shells[shells.length - 1];
   const server = terminalServer(root, tab?.remote);
   if (server) {
@@ -91,5 +92,5 @@ export function routeToTerminal(s: Tabs, root: string, servers: ServersState, { 
     if (!g.ok) return g;
   }
   const target: TerminalTab = tab ?? { kind: "terminal", id: newId(), root };
-  return { ok: true, state: openTab(s, target), tabId: target.id };
+  return { ok: true, tab: target, tabId: target.id };
 }

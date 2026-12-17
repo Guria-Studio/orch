@@ -91,33 +91,32 @@ describe("routeToTerminal", () => {
   const chat: Tab = { kind: "chat", id: "c1" };
   it("targets the project's terminal and activates it", () => {
     const s: Tabs = { tabs: [term("t1", "/p"), chat], active: "chat:c1" };
-    const r = routeToTerminal(s, "/p", initialServers, { newId: () => "new" });
-    expect(r).toEqual({ ok: true, tabId: "t1", state: { tabs: s.tabs, active: "terminal:t1" } });
+    const r = routeToTerminal(s.tabs, "/p", initialServers, { newId: () => "new" });
+    expect(r).toEqual({ ok: true, tabId: "t1", tab: term("t1", "/p") });
   });
   it("prefers the terminal last used in that project, else the last one opened", () => {
     const s: Tabs = { tabs: [term("t1", "/p"), term("t2", "/p"), chat], active: "chat:c1" };
-    expect(routeToTerminal(s, "/p", initialServers, { newId: () => "n" })).toMatchObject({ tabId: "t2" });
-    expect(routeToTerminal(s, "/p", initialServers, { newId: () => "n", recent: "terminal:t1" })).toMatchObject({ tabId: "t1" });
+    expect(routeToTerminal(s.tabs, "/p", initialServers, { newId: () => "n" })).toMatchObject({ tabId: "t2" });
+    expect(routeToTerminal(s.tabs, "/p", initialServers, { newId: () => "n", recent: "terminal:t1" })).toMatchObject({ tabId: "t1" });
   });
   it("skips another folder's terminal and an agent's", () => {
     const s: Tabs = { tabs: [term("t1", "/other"), term("t2", "/p", { agent: "claude" }), chat], active: "chat:c1" };
-    const r = routeToTerminal(s, "/p", initialServers, { newId: () => "new" });
+    const r = routeToTerminal(s.tabs, "/p", initialServers, { newId: () => "new" });
     expect(r).toMatchObject({ ok: true, tabId: "new" });
-    if (r.ok) expect(r.state.tabs).toContainEqual({ kind: "terminal", id: "new", root: "/p" });
-    if (r.ok) expect(r.state.active).toBe("terminal:new");
+    if (r.ok) expect(r.tab).toEqual({ kind: "terminal", id: "new", root: "/p" });
   });
   it("with no terminal there, opens one in the project folder", () => {
     const s: Tabs = { tabs: [chat], active: "chat:c1" };
-    const r = routeToTerminal(s, "/p", initialServers, { newId: () => "new" });
-    expect(r).toEqual({ ok: true, tabId: "new", state: { tabs: [chat, { kind: "terminal", id: "new", root: "/p" }], active: "terminal:new" } });
+    const r = routeToTerminal(s.tabs, "/p", initialServers, { newId: () => "new" });
+    expect(r).toEqual({ ok: true, tabId: "new", tab: { kind: "terminal", id: "new", root: "/p" } });
   });
   it("targets a server's terminal for a project there while it is connected", () => {
     const s: Tabs = { tabs: [term("t1", RROOT, { remote: `${SID}:7` }), chat], active: "chat:c1" };
-    expect(routeToTerminal(s, RROOT, box("connected"), { newId: () => "n" })).toMatchObject({ ok: true, tabId: "t1" });
+    expect(routeToTerminal(s.tabs, RROOT, box("connected"), { newId: () => "n" })).toMatchObject({ ok: true, tabId: "t1" });
   });
   it("refuses while the project's server is offline, opening nothing", () => {
     const s: Tabs = { tabs: [chat], active: "chat:c1" };
-    const r = routeToTerminal(s, RROOT, box("offline"), { newId: () => "n" });
+    const r = routeToTerminal(s.tabs, RROOT, box("offline"), { newId: () => "n" });
     expect(r).toMatchObject({ ok: false, code: "remote.offline", params: { server: "box" } });
   });
 });

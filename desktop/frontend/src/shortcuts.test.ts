@@ -71,6 +71,26 @@ describe("globalShortcut", () => {
   });
 });
 
+describe("split editor", () => {
+  it("⌘\\ splits on a Mac, ⌃\\ does not (a terminal's SIGQUIT)", () => {
+    expect(globalShortcut(key("\\", { metaKey: true, code: "Backslash" }), true)).toBe("splitEditor");
+    expect(globalShortcut(key("\\", { ctrlKey: true, code: "Backslash" }), true)).toBeNull();
+  });
+  it("⌃\\ splits elsewhere, and so does ⌘\\", () => {
+    expect(globalShortcut(key("\\", { ctrlKey: true, code: "Backslash" }), false)).toBe("splitEditor");
+    expect(globalShortcut(key("\\", { metaKey: true, code: "Backslash" }), false)).toBe("splitEditor");
+  });
+  it("needs the backslash alone: ⇧, ⌥ or both ⌘ and ⌃ make another chord", () => {
+    expect(globalShortcut(key("|", { metaKey: true, shiftKey: true, code: "Backslash" }), true)).toBeNull();
+    expect(globalShortcut(key("\\", { metaKey: true, altKey: true, code: "Backslash" }), true)).toBeNull();
+    expect(globalShortcut(key("\\", { metaKey: true, ctrlKey: true, code: "Backslash" }), false)).toBeNull();
+    expect(globalShortcut(key("\\", { code: "Backslash" }), false)).toBeNull();
+  });
+  it("is not a shortcut that opens a tab", () => {
+    expect(isOpenShortcut("splitEditor")).toBe(false);
+  });
+});
+
 describe("isOpenShortcut", () => {
   it("is true for the four that open a tab, false for quick open and search", () => {
     expect(["newTerminal", "newAgent", "newBrowser", "tasks"].every((s) => isOpenShortcut(s as GlobalShortcut))).toBe(true);
