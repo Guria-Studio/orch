@@ -17,6 +17,7 @@ import * as taskdiff from "./parts/taskdiff";
 import * as remote from "./parts/remote";
 import * as toasts from "./parts/toasts";
 import * as addproject from "./parts/addproject";
+import * as show from "./parts/show";
 
 // English, the source dictionary. Each surface keeps its messages in
 // parts/<surface>.ts, English beside its translations; this file is the
@@ -41,4 +42,5 @@ export const en = {
   ...remote.en,
   ...toasts.en,
   ...addproject.en,
+  ...show.en,
 };

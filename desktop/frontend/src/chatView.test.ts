@@ -272,3 +272,19 @@ describe("in Spanish and Portuguese", () => {
     expect([0, 1, 2].map((count) => t("chat.queue.title", { count }))).toEqual(["0 mensagens na fila", "1 mensagem na fila", "2 mensagens na fila"]);
   });
 });
+
+describe("groupRuns and shows", () => {
+  it("keeps a show between two tool calls as its own segment, splitting them", () => {
+    const tool = (id: string): Item => ({ kind: "tool", id, title: "Read", status: "completed", body: [] });
+    const show = { kind: "show", id: "s1", shown: { id: "s1", component: "tasks", v: 1, at: "", source: "orch", data: {} } } as Item;
+    expect(groupRuns([tool("a"), show, tool("b")])).toEqual([
+      { type: "item", index: 0 },
+      { type: "item", index: 1 },
+      { type: "item", index: 2 },
+    ]);
+  });
+  it("draws no hidden tool call", () => {
+    const tool = (id: string, hidden?: boolean): Item => ({ kind: "tool", id, title: "Read", status: "completed", body: [], ...(hidden ? { hidden } : {}) }) as Item;
+    expect(groupRuns([tool("a"), tool("b", true), tool("c")])).toEqual([{ type: "run", indexes: [0, 2] }]);
+  });
+});

@@ -70,7 +70,7 @@ export function saveMark(c: Conversation): string | null {
   return said ? `${said}:${c.busy ? "running" : "idle"}` : null;
 }
 
-const KINDS = ["user", "agent", "thought", "tool", "permission", "plan", "note", "error"];
+const KINDS = ["user", "agent", "thought", "tool", "permission", "plan", "note", "error", "show"];
 
 // A saved conversation as the window shows it before its agent runs again:
 // the transcript, readable, and nothing of a session (no options, no
@@ -95,7 +95,10 @@ export function fromSaved(sv: SavedConversation): Conversation {
     title: sv.title,
     // A permission card nobody answered before the app closed can no longer
     // be answered: its request went with the agent.
-    items: items.map((it) => (it.kind === "permission" && !it.done ? { ...it, done: true } : it)),
+    // Likewise an Options nobody answered: its call ended with the agent.
+    items: items.map((it) =>
+      it.kind === "permission" && !it.done ? { ...it, done: true } : it.kind === "show" && it.shown?.wait && !it.done ? { ...it, done: { outcome: "cancelled" } } : it,
+    ),
     busy: false,
     dormant: true,
   };

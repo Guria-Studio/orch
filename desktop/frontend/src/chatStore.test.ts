@@ -95,3 +95,16 @@ describe("resumePlan", () => {
     expect(resumePlan(base, { servers: [] }, [])).toEqual({ action: "local" });
   });
 });
+
+describe("fromSaved and shows", () => {
+  const shown = (wait: boolean) => ({ id: "s1", component: "options", v: 1, at: "2026-12-17T10:00:00Z", source: "agent", ...(wait ? { wait } : {}), data: { question: "Q?", choices: [] } });
+  it("keeps a show item with its payload and at", () => {
+    const item = { kind: "show", id: "s1", shown: shown(false) };
+    expect(fromSaved(saved([item])).items).toEqual([item]);
+  });
+  it("brings a waiting show back ended", () => {
+    expect(fromSaved(saved([{ kind: "show", id: "s1", shown: shown(true) }])).items[0]).toMatchObject({ done: { outcome: "cancelled" } });
+    const answered = { kind: "show", id: "s1", shown: shown(true), done: { outcome: "chosen", choice: "1" } };
+    expect(fromSaved(saved([answered])).items[0]).toEqual(answered);
+  });
+});
