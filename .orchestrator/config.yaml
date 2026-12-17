@@ -201,8 +201,6 @@ gate:
     - desktop/browser.go
     - desktop/main.go
     - desktop/usage_claude.go
-    - desktop/vault.go
-    - desktop/vault_token.go
     - desktop/tunnels.go
     - desktop/terminal.go
     - desktop/worktrees.go

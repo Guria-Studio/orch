@@ -14,11 +14,11 @@ import "errors"
 //     that is {"code": "...", "params": {...}}. The page reads
 //     err.cause?.code and err.cause?.params. A Coded wrapped in more text
 //     marshals as {} and is shown as text: the code no longer says it all.
-//   - A struct field that carries a reason as text (VaultStatus.Error,
-//     GitCommitResult.Error, Share.Error, CLIUsage.Note…) has sibling code and
-//     params fields, filled by CodeOf.
+//   - A struct field that carries a reason as text (GitCommitResult.Error,
+//     Share.Error, CLIUsage.Note…) has sibling code and params fields, filled
+//     by CodeOf.
 //
-// Codes are namespaced snake_case ("vault.not_configured") and never change
+// Codes are namespaced snake_case ("share.not_confirmed") and never change
 // meaning; a new sentence gets a new code.
 type Coded struct {
 	Code   string            `json:"code"`

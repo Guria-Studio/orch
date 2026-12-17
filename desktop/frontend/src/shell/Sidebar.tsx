@@ -1,10 +1,7 @@
 import { useState, type RefObject } from "react";
-import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, Network, PanelLeft, Puzzle, Search, Settings, Sparkles } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, Puzzle, Search, Settings, Sparkles } from "lucide-react";
 import { canInitOrch, type Workspace } from "../api";
 import type { Conversation } from "../chat";
-import { OPEN_VAULT_SETTINGS_EVENT } from "../vault";
-import { vaultDot, type VaultDotState } from "../vaultDot";
-import { useVaultStatus } from "../vaultStatus";
 import { IconButton, ResizeHandle } from "./bits";
 import { ShareBadge } from "./Shares";
 import { Usage } from "./Usage";
@@ -15,9 +12,8 @@ import { hostTone, type HostTone, type ServerInfo } from "../servers";
 import { groupByHost, hostOf, parseRoot, remoteRoots, type RemoteFolder } from "../hosts";
 import type { TaskWorktree } from "../models";
 
-export type View = "home" | "tasks" | "agents" | "skills" | "vault" | "task" | "chat" | "new" | "file" | "init";
+export type View = "home" | "tasks" | "agents" | "skills" | "task" | "chat" | "new" | "file" | "init";
 
-const VAULT_DOT: Record<VaultDotState, string> = { ok: "bg-emerald-500", failing: "bg-amber-500", off: "bg-neutral-500/50" };
 export type Selection = { project: string; task: string } | null;
 
 type Props = {
@@ -62,7 +58,6 @@ export function Sidebar(props: Props) {
   const q = query.trim().toLowerCase();
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [closed, setClosed] = useState<Set<string>>(new Set());
-  const vault = vaultDot(useVaultStatus());
   const toggleIn = (set: Set<string>, id: string) => {
     const next = new Set(set);
     if (!next.delete(id)) next.add(id);
@@ -195,15 +190,6 @@ export function Sidebar(props: Props) {
           badge={props.running}
         />
         <NavItem icon={<Puzzle className="size-4" strokeWidth={1.75} />} label={t("shell.sidebar.skills")} active={props.view === "skills"} onClick={() => props.onView("skills")} />
-        <NavItem
-          icon={<Network className="size-4" strokeWidth={1.75} />}
-          label={t("shell.sidebar.vault")}
-          active={props.view === "vault"}
-          // Not set up: Settings > NSD vault, not an empty graph tab.
-          onClick={() => (vault.opensSettings ? window.dispatchEvent(new Event(OPEN_VAULT_SETTINGS_EVENT)) : props.onView("vault"))}
-          title={vault.title}
-          dot={VAULT_DOT[vault.state]}
-        />
       </nav>
 
       <div className="mx-2 mt-1 border-t border-line" />
@@ -299,22 +285,17 @@ function NavItem({
   active,
   onClick,
   badge,
-  title,
-  dot,
 }: {
   icon: React.ReactNode;
   label: string;
   active: boolean;
   onClick: () => void;
   badge?: number;
-  title?: string;
-  dot?: string; // a status dot's colour class, at the row's end
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      title={title}
       aria-current={active ? "page" : undefined}
       className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] font-medium tracking-tight ${
         active ? "bg-sidebar-accent text-fg" : "text-fg/60 hover:bg-white/8 hover:text-fg"
@@ -328,7 +309,6 @@ function NavItem({
           {badge}
         </span>
       ) : null}
-      {dot ? <span className={`ml-auto size-1.5 shrink-0 rounded-full ${dot}`} aria-hidden /> : null}
     </button>
   );
 }

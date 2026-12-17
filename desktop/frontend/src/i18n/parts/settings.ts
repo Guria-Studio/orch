@@ -10,7 +10,6 @@ export const en = {
   "settings.section.usage": "Usage",
   "settings.section.terminal": "Terminal",
   "settings.section.notifications": "Notifications",
-  "settings.section.vault": "NSD vault",
   "settings.section.shortcuts": "Shortcuts",
   "settings.section.about": "About",
 
@@ -47,23 +46,6 @@ export const en = {
   "settings.notifications.system": "System notifications",
   "settings.notifications.system_hint": "When a project has blocked tasks that need you, and when a run finishes.",
 
-  "settings.vault.hint": "The Onboard NSD notes, read-only, as a graph in the app.",
-  "settings.vault.url": "Base URL",
-  "settings.vault.url_hint": "https, or http for localhost. Example: https://onboard.cndr.me",
-  "settings.vault.token": "Token",
-  "settings.vault.token_saved": "Token saved",
-  "settings.vault.token_unsaved": "Not saved yet",
-  "settings.vault.paste": "Paste the token",
-  "settings.vault.token_aria": "Vault token",
-  "settings.vault.replace": "Replace",
-  "settings.vault.test": "Test connection",
-  "settings.vault.connected": { one: "Connected: {count} note.", other: "Connected: {count} notes." },
-  "settings.vault.connected_indexed": { one: "Connected: {count} note, indexed {when}.", other: "Connected: {count} notes, indexed {when}." },
-  "settings.vault.not_configured": "Not configured: add the address and the token.",
-  "settings.vault.storage":
-    "The token is stored locally on this machine, in a file only your user can read (it is not encrypted), and is used read-only to read notes. It is sent only to the address above, never shown again, and never written to desktop.json.",
-  "settings.vault.advanced": "Advanced: when nothing is saved here, the app reads the {url} and {token} environment variables.",
-
   "settings.about.file": "Settings file",
   "settings.about.not_on_path": "Not on PATH: conversations run without orch's tools.",
 };
@@ -77,7 +59,6 @@ export const es = {
   "settings.section.usage": "Uso",
   "settings.section.terminal": "Terminal",
   "settings.section.notifications": "Notificaciones",
-  "settings.section.vault": "Vault NSD",
   "settings.section.shortcuts": "Atajos",
   "settings.section.about": "Acerca de",
 
@@ -114,23 +95,6 @@ export const es = {
   "settings.notifications.system": "Notificaciones del sistema",
   "settings.notifications.system_hint": "Cuando un proyecto tiene tareas bloqueadas que te necesitan, y cuando termina un run.",
 
-  "settings.vault.hint": "Las notas de Onboard NSD, de solo lectura, como un grafo en la app.",
-  "settings.vault.url": "URL base",
-  "settings.vault.url_hint": "https, o http para localhost. Ejemplo: https://onboard.cndr.me",
-  "settings.vault.token": "Token",
-  "settings.vault.token_saved": "Token guardado",
-  "settings.vault.token_unsaved": "Todavía no se guardó",
-  "settings.vault.paste": "Pega el token",
-  "settings.vault.token_aria": "Token del vault",
-  "settings.vault.replace": "Reemplazar",
-  "settings.vault.test": "Probar conexión",
-  "settings.vault.connected": { one: "Conectado: {count} nota.", other: "Conectado: {count} notas." },
-  "settings.vault.connected_indexed": { one: "Conectado: {count} nota, indexada {when}.", other: "Conectado: {count} notas, indexadas {when}." },
-  "settings.vault.not_configured": "Sin configurar: agrega la dirección y el token.",
-  "settings.vault.storage":
-    "El token se guarda localmente en esta máquina, en un archivo que solo tu usuario puede leer (no está cifrado), y se usa en solo lectura para leer notas. Se envía solo a la dirección de arriba, no se vuelve a mostrar y nunca se escribe en desktop.json.",
-  "settings.vault.advanced": "Avanzado: si aquí no hay nada guardado, la app lee las variables de entorno {url} y {token}.",
-
   "settings.about.file": "Archivo de ajustes",
   "settings.about.not_on_path": "No está en el PATH: las conversaciones corren sin las herramientas de orch.",
 } satisfies Shape<typeof en>;
@@ -144,7 +108,6 @@ export const pt = {
   "settings.section.usage": "Uso",
   "settings.section.terminal": "Terminal",
   "settings.section.notifications": "Notificações",
-  "settings.section.vault": "Vault NSD",
   "settings.section.shortcuts": "Atalhos",
   "settings.section.about": "Sobre",
 
@@ -180,23 +143,6 @@ export const pt = {
   "settings.notifications.hint": "O orch verifica as pastas a cada 15 segundos.",
   "settings.notifications.system": "Notificações do sistema",
   "settings.notifications.system_hint": "Quando um projeto tem tarefas bloqueadas que precisam de você, e quando um run termina.",
-
-  "settings.vault.hint": "As notas do Onboard NSD, somente leitura, como um grafo no app.",
-  "settings.vault.url": "URL base",
-  "settings.vault.url_hint": "https, ou http para localhost. Exemplo: https://onboard.cndr.me",
-  "settings.vault.token": "Token",
-  "settings.vault.token_saved": "Token salvo",
-  "settings.vault.token_unsaved": "Ainda não salvo",
-  "settings.vault.paste": "Cole o token",
-  "settings.vault.token_aria": "Token do vault",
-  "settings.vault.replace": "Substituir",
-  "settings.vault.test": "Testar conexão",
-  "settings.vault.connected": { one: "Conectado: {count} nota.", other: "Conectado: {count} notas." },
-  "settings.vault.connected_indexed": { one: "Conectado: {count} nota, indexada {when}.", other: "Conectado: {count} notas, indexadas {when}." },
-  "settings.vault.not_configured": "Não configurado: adicione o endereço e o token.",
-  "settings.vault.storage":
-    "O token fica guardado localmente nesta máquina, em um arquivo que só o seu usuário pode ler (não é criptografado), e é usado somente para ler notas. Ele é enviado só para o endereço acima, nunca é mostrado de novo e nunca é escrito no desktop.json.",
-  "settings.vault.advanced": "Avançado: quando nada está salvo aqui, o app lê as variáveis de ambiente {url} e {token}.",
 
   "settings.about.file": "Arquivo de ajustes",
   "settings.about.not_on_path": "Não está no PATH: as conversas rodam sem as ferramentas do orch.",

@@ -121,10 +121,6 @@ export const en = {
   "tasks.steer.unblocked": "Unblocked.",
   "tasks.steer.note_added": "Note added.",
 
-  "tasks.vault.title": "Vault",
-  "tasks.vault.open": "Open in graph",
-  "tasks.vault.search": "Search in graph",
-
   "tasks.props.title": "Properties",
   "tasks.props.status": "Status",
   "tasks.props.model": "Model",
@@ -269,10 +265,6 @@ export const es = {
   "tasks.steer.unblocked": "Desbloqueada.",
   "tasks.steer.note_added": "Nota agregada.",
 
-  "tasks.vault.title": "Vault",
-  "tasks.vault.open": "Abrir en el grafo",
-  "tasks.vault.search": "Buscar en el grafo",
-
   "tasks.props.title": "Propiedades",
   "tasks.props.status": "Estado",
   "tasks.props.model": "Modelo",
@@ -416,10 +408,6 @@ export const pt = {
   "tasks.steer.answered": "Respondida.",
   "tasks.steer.unblocked": "Desbloqueada.",
   "tasks.steer.note_added": "Nota adicionada.",
-
-  "tasks.vault.title": "Vault",
-  "tasks.vault.open": "Abrir no grafo",
-  "tasks.vault.search": "Buscar no grafo",
 
   "tasks.props.title": "Propriedades",
   "tasks.props.status": "Status",

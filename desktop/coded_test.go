@@ -29,8 +29,8 @@ func TestCodedError(t *testing.T) {
 	}
 
 	// Without params the field is left out.
-	plain := codedErr("vault.not_found", "note not found")
-	if b, _ := json.Marshal(&plain); string(b) != `{"code":"vault.not_found"}` {
+	plain := codedErr("share.shutting_down", "orch is shutting down")
+	if b, _ := json.Marshal(&plain); string(b) != `{"code":"share.shutting_down"}` {
 		t.Errorf("cause = %s", b)
 	}
 

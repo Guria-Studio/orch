@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Globe, MessageSquarePlus, Network, Plus, Puzzle, SquareTerminal } from "lucide-react";
+import { Globe, MessageSquarePlus, Plus, Puzzle, SquareTerminal } from "lucide-react";
 import { parseBrowserInput } from "../browserUrl";
 import { OPEN_AGENT_SETTINGS_EVENT } from "../agentPicker";
 import { AgentMenu, useConnectedAgents, usePicker, type ChatStart } from "./AgentPicker";
@@ -12,8 +12,7 @@ export type NewTabChoice =
   | { kind: "chat"; agent?: string; effort?: string; prompt?: string }
   | { kind: "browser"; url?: string }
   | { kind: "terminal"; agent?: string }
-  | { kind: "skills" }
-  | { kind: "vault" };
+  | { kind: "skills" };
 
 // The web address the menu's text stands for, or "" when it is not one (then
 // it is an agent's name). Only http(s): see browserUrl.ts.
@@ -108,9 +107,6 @@ export function NewTabMenu({ root, defaultAgent = "", onPick }: { root: string; 
             </button>
             <button type="button" title={t("shell.tab.skills")} aria-label={t("shell.tab.skills")} onClick={() => pick({ kind: "skills" })} className="flex size-7 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg">
               <Puzzle className="size-4" />
-            </button>
-            <button type="button" title={t("shell.newtab.vault")} aria-label={t("shell.newtab.vault")} onClick={() => pick({ kind: "vault" })} className="flex size-7 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg">
-              <Network className="size-4" />
             </button>
           </div>
           <AgentMenu

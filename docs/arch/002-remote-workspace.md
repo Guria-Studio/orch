@@ -142,7 +142,7 @@ What changes in the move is only what was implicit in `package main`:
 
 Stays desktop-only, in `package main`: Wails and its events, the window,
 tray and notifications (`main.go`, `watch.go` minus the probe), `Projects`
-settings and `ChooseFolder`, `Vault`, `Skills`, `Usage*`, `Tunnels`,
+settings and `ChooseFolder`, `Skills`, `Usage*`, `Tunnels`,
 `Browser` (and its `/_file/` route), the Keychain read, `Reveal` and
 `OpenWith` (macOS `open`), the chat transcripts on disk (`chat_store.go`),
 the `Servers` service (C9), the HTTP bridge (C10) and the askpass mode (C7).

@@ -1,11 +1,8 @@
 import { useEffect, useState } from "react";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Browser } from "@wailsio/runtime";
 import { highlight, MAX_HIGHLIGHT, resolveLink } from "../highlight";
-import { remarkWikilinks, WIKI_PREFIX } from "../vaultMarkdown";
-import { useVaultConfigured } from "../vaultStatus";
-import { CitationChip } from "./CitationChip";
 import { useT } from "../i18n";
 
 // Code, highlighted by shiki once it has loaded (plain until then, and for
@@ -47,17 +44,12 @@ export function Code({ code, lang, numbered }: { code: string; lang: string | nu
 // Markdown, as a reader: GitHub's flavour (tables, task lists), no raw HTML
 // (an agent's text is untrusted), code blocks highlighted. A web link opens
 // in the browser; a relative one opens that file (onOpenFile) when given.
-// cites: [[Title]] becomes a chip that opens that note in the vault tab, only
-// when a vault is set up (an agent's message, not a file).
-export function Markdown({ text, file = "", onOpenFile, cites }: { text: string; file?: string; onOpenFile?: (path: string) => void; cites?: boolean }) {
+export function Markdown({ text, file = "", onOpenFile }: { text: string; file?: string; onOpenFile?: (path: string) => void }) {
   const t = useT();
-  const vault = useVaultConfigured();
-  const cite = !!cites && vault;
   return (
     <div className="prose prose-sm prose-invert max-w-none prose-pre:bg-transparent prose-pre:p-0 prose-code:before:content-none prose-code:after:content-none prose-a:text-accent-soft">
       <ReactMarkdown
-        remarkPlugins={cite ? [remarkGfm, remarkWikilinks] : [remarkGfm]}
-        urlTransform={cite ? (url) => (url.startsWith(WIKI_PREFIX) ? url : defaultUrlTransform(url)) : undefined}
+        remarkPlugins={[remarkGfm]}
         components={{
           pre: ({ children }) => <>{children}</>,
           code: ({ className, children }) => {
@@ -72,10 +64,7 @@ export function Markdown({ text, file = "", onOpenFile, cites }: { text: string;
               </div>
             );
           },
-          a: ({ href, children }) =>
-            cite && href?.startsWith(WIKI_PREFIX) ? (
-              <CitationChip title={decodeURIComponent(href.slice(WIKI_PREFIX.length))}>{children}</CitationChip>
-            ) : (
+          a: ({ href, children }) => (
             <a
               href={href}
               onClick={(e) => {
@@ -88,7 +77,7 @@ export function Markdown({ text, file = "", onOpenFile, cites }: { text: string;
             >
               {children}
             </a>
-            ),
+          ),
           img: ({ alt }) => <span className="text-muted-fg">{alt ? t("shell.md.image_alt", { alt }) : t("shell.md.image")}</span>,
         }}
       >

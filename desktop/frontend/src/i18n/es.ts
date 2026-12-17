@@ -1,7 +1,6 @@
 import type { Dictionary } from ".";
 import * as common from "./parts/common";
 import * as chat from "./parts/chat";
-import * as vault from "./parts/vault";
 import * as scm from "./parts/scm";
 import * as files from "./parts/files";
 import * as browser from "./parts/browser";
@@ -33,7 +32,7 @@ import * as addproject from "./parts/addproject";
 //   queue → cola · send → enviar · stop → detener · mention → mención
 //   Trash → Papelera · Finder → Finder · browser → navegador
 //   start page → página de inicio · share → compartir · tunnel → túnel
-//   vault → vault (NSD) · note → nota · graph → grafo · skill → skill
+//   note → nota · graph → grafo · skill → skill
 //   token, URL, commit, diff, hunk, push, pull → igual
 //   branch → rama · staged → preparados · stage → preparar
 //   unstage → quitar de preparados · discard → descartar
@@ -42,7 +41,6 @@ import * as addproject from "./parts/addproject";
 export const es = {
   ...common.es,
   ...chat.es,
-  ...vault.es,
   ...scm.es,
   ...files.es,
   ...browser.es,

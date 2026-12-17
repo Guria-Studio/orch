@@ -71,7 +71,6 @@ func main() {
 			application.NewService(terminals),
 			application.NewService(browser),
 			application.NewService(shares),
-			application.NewService(newVault(projects)),
 			application.NewService(newSkills()),
 			application.NewService(git),
 			application.NewService(search),

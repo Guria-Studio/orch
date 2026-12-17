@@ -10,7 +10,6 @@ vi.mock("./Worktrees", () => ({ useWorktrees: () => ({ list: [] }) }));
 vi.mock("./TaskActivity", () => ({ TaskActivity: () => null }));
 vi.mock("./TestsView", () => ({ TaskEvidence: () => null }));
 vi.mock("./Code", () => ({ Markdown: ({ text }: { text: string }) => <p>{text}</p> }));
-vi.mock("../vaultStatus", () => ({ useVaultConfigured: () => false, taskVaultLink: () => Promise.resolve(null) }));
 
 import type { ProjectTasks, Task } from "../api";
 import { TaskPage } from "./TaskPage";

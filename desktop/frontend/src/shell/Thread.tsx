@@ -235,7 +235,7 @@ function ItemView({ item, conversation, onOpenFile }: { item: Item; conversation
     case "agent":
       return (
         <div className="group flex flex-col gap-1.5">
-          <Markdown text={item.text} onOpenFile={onOpenFile} cites />
+          <Markdown text={item.text} onOpenFile={onOpenFile} />
           <Actions text={item.text} at={item.at} />
         </div>
       );

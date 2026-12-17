@@ -48,7 +48,6 @@ export const en = {
   "chat.thread.asks_permission": "The agent asks for permission",
   "chat.permission.always_hint": "The agent remembers this; orch does not keep it",
   "chat.permission.cancelled": "cancelled",
-  "chat.citation.open": "Open \"{title}\" in the vault",
 
   "chat.composer.follow_up": "Ask for follow-up changes",
   "chat.composer.first": "Ask the agent to do something in this project",
@@ -203,7 +202,6 @@ export const es = {
   "chat.thread.asks_permission": "El agente pide permiso",
   "chat.permission.always_hint": "Lo recuerda el agente; orch no lo guarda",
   "chat.permission.cancelled": "cancelado",
-  "chat.citation.open": "Abrir «{title}» en el vault",
 
   "chat.composer.follow_up": "Pide más cambios",
   "chat.composer.first": "Pídele al agente que haga algo en este proyecto",
@@ -357,7 +355,6 @@ export const pt = {
   "chat.thread.asks_permission": "O agente pede permissão",
   "chat.permission.always_hint": "Quem lembra disso é o agente; o orch não guarda",
   "chat.permission.cancelled": "cancelado",
-  "chat.citation.open": "Abrir “{title}” no vault",
 
   "chat.composer.follow_up": "Peça mais alterações",
   "chat.composer.first": "Peça ao agente que faça algo neste projeto",

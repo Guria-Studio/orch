@@ -84,7 +84,7 @@ to keep the session alive by hand (tmux) for anything long-running.
   nothing is designed to hold against another OS user's processes beyond the
   file permissions NFR-2 asks for. Several people on one server account, and
   sharing a session with someone else, are out of scope too (user decision 9).
-- **The Usage panel, the vault and the Skills panel for the server.** They
+- **The Usage panel and the Skills panel for the server.** They
   keep reading the Mac (*Assumptions*).
 - **Reveal in Finder and Open With on remote files** (FR-27). Deleting does
   exist for remote folders, through a trash on the server (FR-52).
@@ -663,7 +663,7 @@ Decisions taken without the user, each open to challenge.
 - **Finder drops onto a remote folder** are capped at **100 MB per drop** and
   show progress (FR-28).
 - **What stays per Mac**: the server list, the folder list, conversation
-  transcripts, skills, the vault, the Usage panel and app settings. A
+  transcripts, skills, the Usage panel and app settings. A
   project's orch configuration lives with the project on the server.
   Consequences: the Skills panel manages the Mac's skills, while agents on a
   server use that server's skills; the Usage panel shows the Mac's usage

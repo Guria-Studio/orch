@@ -6,7 +6,7 @@ const h = vi.hoisted(() => ({
   api: { Connect: vi.fn(), Disconnect: vi.fn(), Add: vi.fn(), Remove: vi.fn(), Rename: vi.fn(), List: vi.fn() },
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} }, Browser: { OpenURL: vi.fn() } }));
-vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Servers: h.api, Projects: {}, ChatService: {}, Vault: {} }));
+vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Servers: h.api, Projects: {}, ChatService: {} }));
 vi.mock("../remoteTerminals", () => ({ openHome: vi.fn() }));
 
 import type { ServerInfo } from "../servers";

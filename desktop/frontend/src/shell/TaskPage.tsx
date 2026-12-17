@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronUp, FileText, GitMerge, GitPullRequest, LoaderCircle, Network, Search } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, FileText, GitMerge, GitPullRequest, LoaderCircle } from "lucide-react";
 import { projectBase, type ProjectRef, type ProjectTasks, type Task } from "../api";
 import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { StatusDot } from "./bits";
@@ -17,9 +17,6 @@ import { canAct, type CanAct, type ServersState } from "../servers";
 import type { TaskWorktree } from "../models";
 import { taskWorktree } from "../worktrees";
 import { useWorktrees } from "./Worktrees";
-import { openVault } from "../vault";
-import { taskVaultLink, useVaultConfigured } from "../vaultStatus";
-import type { TaskLink } from "../vaultTask";
 
 // A task as the dashboard's task page draws it (web/src/pages/TaskPage.tsx):
 // the brief in the middle with its activity and the operator's controls; the
@@ -290,40 +287,6 @@ function Steer({ project, task, onChanged, guard }: { project: ProjectRef; task:
   );
 }
 
-// A task's note in the vault, when a vault is set up: found lazily by the name
-// of its spec file and its title (vaultTask.ts), cached, and never shown as a
-// failure. One match opens that note in the graph; otherwise the graph opens
-// with the title searched.
-function VaultLink({ task }: { task: Task }) {
-  const t = useT();
-  const on = useVaultConfigured();
-  const [link, setLink] = useState<TaskLink | null>(null);
-  useEffect(() => {
-    setLink(null);
-    if (!on) return;
-    let live = true;
-    void taskVaultLink(task.spec_ref, task.title).then((l) => live && setLink(l));
-    return () => {
-      live = false;
-    };
-  }, [on, task.id, task.spec_ref, task.title]);
-  if (!on || !link) return null;
-  const note = link.kind === "note";
-  return (
-    <section className="flex flex-col gap-1.5 border-t border-line pt-4">
-      <h3 className="text-xs font-medium text-muted-fg">{t("tasks.vault.title")}</h3>
-      <button
-        type="button"
-        onClick={() => openVault(note ? { focus: [link.id], note: link.id } : { query: link.query })}
-        className="flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-muted"
-      >
-        {note ? <Network className="size-3.5 shrink-0 text-accent-soft" /> : <Search className="size-3.5 shrink-0 text-muted-fg" />}
-        {t(note ? "tasks.vault.open" : "tasks.vault.search")}
-      </button>
-    </section>
-  );
-}
-
 // A CI status in words when it is one orch names; else as it came.
 const ciStatus = (s: string) => {
   const key = `tasks.props.ci.${s}`;
@@ -437,8 +400,6 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
           )}
         </section>
       )}
-
-      <VaultLink task={task} />
 
       {running && (
         <section className="space-y-1 rounded-lg border border-line-strong bg-bg p-3">

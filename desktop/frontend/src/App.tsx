@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { Bot, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, Network, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
+import { Bot, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
 import { initialServers, serversAction, type ServerInfo } from "./servers";
@@ -39,8 +39,6 @@ import { start as startHistory } from "./browserHistory";
 import { RightSidebar } from "./shell/RightSidebar";
 import { GitDiffView } from "./shell/GitDiff";
 import { SkillsView } from "./shell/Skills";
-import { VaultView } from "./shell/Vault";
-import { OPEN_VAULT_EVENT, OPEN_VAULT_SETTINGS_EVENT, type VaultOpen } from "./vault";
 import { folderChats, Sidebar } from "./shell/Sidebar";
 import { homeTitle, useServers } from "./shell/Servers";
 import { StatusBar } from "./shell/StatusBar";
@@ -220,8 +218,6 @@ export default function App() {
   const newTab = (c: NewTabChoice) =>
     c.kind === "skills"
       ? open({ kind: "skills" })
-      : c.kind === "vault"
-      ? open(state.tabs.find((t) => t.kind === "vault") ?? { kind: "vault" }) // an open one keeps its note and search
       : c.kind === "browser"
       ? open({ kind: "browser", id: crypto.randomUUID(), url: c.url ?? "", root: localRoot })
       : c.kind === "terminal"
@@ -236,16 +232,6 @@ export default function App() {
     } catch (err) {
       toastError(err);
     }
-  };
-
-  // "Chat about this note": the vault's note goes to a new conversation in the
-  // folder in use, with the default agent (else the folder's first one).
-  const chatAboutNote = async (prompt: string) => {
-    if (!activeRoot) throw new Error(t("shell.chat_needs_folder"));
-    const agents = (await ChatService.Agents(activeRoot).catch(() => null)) ?? [];
-    const agent = prefs.defaultAgent && agents.includes(prefs.defaultAgent) ? prefs.defaultAgent : agents[0];
-    if (!agent) throw new Error(t("shell.no_agent", { name: nameOf(activeRoot) }));
-    await start(activeRoot, agent, prompt);
   };
 
   // Monaco (the file editor's chunk) loads once startup has settled, so the
@@ -480,22 +466,6 @@ export default function App() {
     return () => window.removeEventListener(OPEN_AGENT_SETTINGS_EVENT, onOpen);
   });
 
-  // The vault tab opens from elsewhere (a task, a citation in a message) and
-  // its "Connect" button opens Settings on its section.
-  useEffect(() => {
-    const onVault = (e: Event) => open({ kind: "vault", ...((e as CustomEvent<VaultOpen>).detail ?? {}) });
-    const onSettings = () => {
-      setSection("vault");
-      setup();
-    };
-    window.addEventListener(OPEN_VAULT_EVENT, onVault);
-    window.addEventListener(OPEN_VAULT_SETTINGS_EVENT, onSettings);
-    return () => {
-      window.removeEventListener(OPEN_VAULT_EVENT, onVault);
-      window.removeEventListener(OPEN_VAULT_SETTINGS_EVENT, onSettings);
-    };
-  });
-
   // Each tab's title and icon.
   const item = (tab: Tab): TabItem => {
     const key = tabKey(tab);
@@ -524,8 +494,6 @@ export default function App() {
         return { key, title: t("shell.tab.agents"), icon: <Bot className={icon} /> };
       case "skills":
         return { key, title: t("shell.tab.skills"), icon: <Puzzle className={icon} /> };
-      case "vault":
-        return { key, title: t("shell.tab.vault"), icon: <Network className={icon} /> };
       case "terminal":
         if (tab.remote) return { key, title: tab.title ?? tab.remote, icon: <SquareTerminal className={icon} /> };
         return tab.agent
@@ -555,8 +523,6 @@ export default function App() {
   let main;
   if (current?.kind === "skills") {
     main = <SkillsView />; // needs no folder
-  } else if (current?.kind === "vault") {
-    main = null; // drawn below, mounted once opened so its graph keeps its place
   } else if (middle === "settings") {
     // With no folder yet Settings is the landing, except for Servers: a
     // server is how someone with no local folder starts.
@@ -686,7 +652,7 @@ export default function App() {
               conversations={Object.values(conversations)}
               chatId={conversation?.id ?? ""}
               view={
-                current?.kind === "tasks" || current?.kind === "agents" || current?.kind === "skills" || current?.kind === "vault" || current?.kind === "chat"
+                current?.kind === "tasks" || current?.kind === "agents" || current?.kind === "skills" || current?.kind === "chat"
                   ? current.kind
                   : "home"
               }
@@ -696,8 +662,8 @@ export default function App() {
               onView={(v) =>
                 v === "agents"
                   ? open({ kind: "agents" })
-                  : v === "skills" || v === "vault"
-                    ? newTab({ kind: v }) // as the new-tab menu: an open vault tab keeps its note and search
+                  : v === "skills"
+                    ? newTab({ kind: v })
                     : open({ kind: "tasks", root: activeRoot })
               }
               onConversation={(id) => open({ kind: "chat", id })}
@@ -737,11 +703,7 @@ export default function App() {
             <div className="relative min-h-0 flex-1">
               {main}
               {state.tabs.map((tab) =>
-                tab.kind === "vault" ? (
-                  <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
-                    <VaultView tab={tab} active={state.active === tabKey(tab)} onChat={chatAboutNote} />
-                  </div>
-                ) : tab.kind === "terminal" ? (
+                tab.kind === "terminal" ? (
                   <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
                     <TerminalView root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={state.active === tabKey(tab)} fontSize={prefs.fontSize || 12} />
                   </div>

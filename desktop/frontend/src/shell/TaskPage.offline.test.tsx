@@ -17,7 +17,6 @@ vi.mock("./TestsView", () => ({ TaskEvidence: () => null }));
 vi.mock("./Worktrees", () => ({ useWorktrees: () => ({ list: [], truncated: false, error: "", refresh: () => {} }), Worktrees: () => null }));
 vi.mock("./Usage", () => ({ Usage: () => null }));
 vi.mock("./Shares", () => ({ ShareBadge: () => null }));
-vi.mock("../vaultStatus", () => ({ useVaultConfigured: () => false, useVaultStatus: () => null, taskVaultLink: () => Promise.resolve(null) }));
 
 import { Sidebar } from "./Sidebar";
 import { TaskPage } from "./TaskPage";

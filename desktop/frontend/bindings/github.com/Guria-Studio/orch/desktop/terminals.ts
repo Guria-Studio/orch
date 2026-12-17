@@ -41,7 +41,10 @@ export function Detach(id: string): $CancellablePromise<void> {
 /**
  * Open is bound: starts the shell (Prefs, $SHELL, zsh) as a login shell in dir, sized
  * cols×rows, and returns its id. dir must be an added folder or one of its
- * task worktrees (allowedDir).
+ * task worktrees (allowedDir). A remote dir (a folder this Mac added on a
+ * server, or a task worktree under one) gets the server's login shell there,
+ * under the qualified id <server>:<id> the page attaches to; it is
+ * remembered like a home terminal and survives a drop.
  */
 export function Open(dir: string, cols: number, rows: number): $CancellablePromise<string> {
     return $Call.ByID(1714386419, dir, cols, rows);
