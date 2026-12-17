@@ -1691,6 +1691,30 @@ while testing nothing.
 
 ---
 
+## Files orch writes outside the project
+
+Everything a project needs lives in it (`tasks.json`, `.orchestrator/`,
+`.orch/`, `.claude/settings.json`, `.mcp.json`) and in its worktrees next to it
+(`<project>.worktrees/`). A few commands write into **other tools' own
+directories** in your home, because that is the only place those tools read.
+Each says so with a line naming the path, at the moment it writes:
+
+| Path | Written by | What |
+|---|---|---|
+| `~/.claude/skills/<name>/SKILL.md` (or `--path`) | `orch install-skills` (default target), `orch start` before claude plans | orch's embedded skills, for Claude Code. `✓ installed claude skills in <dir>: …`; `install-skills` lists each file, `--dry-run` too, before writing. A copy you edited is kept unless `--force`. |
+| `$CODEX_HOME/skills/<name>/SKILL.md` (`~/.codex/skills` when unset) | `orch install-skills --target codex`, `orch start` before codex plans | The same skills, for codex. |
+| `~/.gemini/antigravity-cli/settings.json` | `orch agy-permissions`; `orch init` / `orch start` when the project routes to agy (unless `--no-permissions`) | agy's allow rules for orch's report scripts (`permissions.allow`). Shown and asked first (written without asking under `--yes` or batch `init`), then `Added <rules> to <path>.` agy reads permissions only from this file, so they apply to every agy session. |
+
+orch's own state outside the project is under `~/.orch/`: the update check's
+cache (`update-check.json`) and the agent CLIs' latest versions
+(`cli-versions.json`), `install_id` only when telemetry is on
+([`TELEMETRY.md`](TELEMETRY.md)), `credentials` after `orch cloud login` /
+`orch cloud setup`, and the desktop app's `bin/`, `workspace/` and `run/`.
+Those are not announced on each write; `ORCH_NO_UPDATE_CHECK=1` stops the two
+caches.
+
+---
+
 ## Related
 
 - [`SQLITE-BACKEND.md`](SQLITE-BACKEND.md) — the state backend and `orch migrate`
