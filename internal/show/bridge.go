@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -192,7 +193,7 @@ func (b *Bridge) serve(conn net.Conn) {
 		refuse("wrong token")
 		return
 	}
-	if h.Show.Component != Tasks && h.Show.Component != Options {
+	if !slices.Contains(Components, h.Show.Component) {
 		refuse(fmt.Sprintf("unknown component %q", h.Show.Component))
 		return
 	}

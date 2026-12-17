@@ -22,6 +22,10 @@ const (
 	Spend    = "spend"    // what the project spent, per provider and UTC day
 )
 
+// Components is every component of the catalog, the ones the bridge lets
+// through to the chat.
+var Components = []string{Tasks, Options, Estimate, Spend}
+
 // Caps (PRD 004 NFR-2). The schema, the bridge and the resolves read these;
 // no other place spells a limit.
 const (
