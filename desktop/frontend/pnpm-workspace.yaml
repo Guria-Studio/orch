@@ -3,3 +3,8 @@
 # pnpm 9 refuses a workspace file without `packages`; this one package is it.
 packages:
   - "."
+
+# monaco-editor pins dompurify 3.4.17 (vulnerable, < 3.5.0). Its ESM build
+# imports a vendored copy instead, so this only fixes the declared dependency.
+overrides:
+  dompurify: ^3.5.0
