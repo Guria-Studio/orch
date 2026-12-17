@@ -103,7 +103,7 @@ export function SettingsPage({
         ))}
       </nav>
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <div className="max-w-2xl px-8 py-8">
+        <div className="mx-auto max-w-3xl px-8 py-8">
           {section === "folders" && (
             <Page title={t("settings.section.folders")} hint={t("settings.folders.hint")}>
               <ProjectsSetup onChanged={onChanged} />

@@ -164,9 +164,10 @@ export function Usage({ projectIds }: { projectIds: string[] }) {
   };
   return (
     <section aria-label={t("usage.panel_label")} className="mx-2 mb-2 flex max-h-[45%] min-h-0 shrink-0 flex-col rounded-lg border border-line bg-white/[0.03]">
-      <button type="button" onClick={toggle} aria-expanded={!collapsed} className="flex h-7 shrink-0 items-center gap-1 px-2 text-xs font-semibold text-muted-fg/80 hover:text-fg">
+      <button type="button" onClick={toggle} aria-expanded={!collapsed} className="flex min-h-7 shrink-0 items-center gap-1 px-2 py-[3px] text-xs font-semibold text-muted-fg/80 hover:text-fg">
         {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-        {t("usage.title")}
+        {/* Folded, the rings carry it: the label stays only as the button's name. */}
+        <span className={collapsed ? "sr-only" : undefined}>{t("usage.title")}</span>
         {collapsed && <MiniRings cards={cards} now={now} />}
       </button>
       {!collapsed && (
@@ -185,7 +186,7 @@ export function Usage({ projectIds }: { projectIds: string[] }) {
 // the tooltip and the accessible name, with a line saying which ring is which.
 function MiniRings({ cards, now }: { cards: Card[]; now: number }) {
   return (
-    <span className="ml-auto flex items-center gap-2">
+    <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
       {cards.map((c) => {
         const label = c.spend ? spendTitle(c.name, c.spend) : clusterLabel(c.name, true, c.windows, now);
         return (
