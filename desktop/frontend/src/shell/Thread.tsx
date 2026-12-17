@@ -1,15 +1,15 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Events } from "@wailsio/runtime";
 import { copyText } from "../clipboard";
-import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Circle, Copy, FolderOpen, GitBranch, LoaderCircle, Monitor, Square, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Copy, FolderOpen, GitBranch, LoaderCircle, Monitor, Square, X } from "lucide-react";
 import { ChatService, Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Workspace } from "../api";
-import type { Conversation, Item, ToolBody } from "../chat";
-import { hunks, lineDiff } from "../diff";
+import type { Conversation, Item } from "../chat";
 import { added, clock, composerPlaceholder, groupRuns, isNearBottom, running, sendBlockedReason, shouldEscStop, splitPath, turnStatus, turns, type FileChange } from "../chatView";
 import { Markdown } from "./Code";
 import { ChatCodeBlock } from "./CodeActions";
 import { ToolRun } from "./ToolRun";
+import { Diff, PlanList, ToolRow } from "./ToolRow";
 import { AgentLogo, AgentPicker, useConnectedAgents } from "./AgentPicker";
 import { brandFor } from "../agentBrand";
 import { splitSpec } from "../agentPicker";
@@ -254,26 +254,11 @@ function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conv
         </details>
       );
     case "tool":
-      return <Tool title={item.title} status={item.status} body={item.body} />;
+      return <ToolRow item={item} />;
     case "permission":
       return <PermissionCard item={item} conversation={conversation} />;
     case "plan":
-      return (
-        <ol className="space-y-1 rounded-lg border border-line p-3 text-[13px]">
-          {item.entries.map((e, i) => (
-            <li key={i} className={`flex items-start gap-2 ${e.status === "completed" ? "text-muted-fg line-through" : ""}`}>
-              {e.status === "completed" ? (
-                <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-500" />
-              ) : e.status === "in_progress" ? (
-                <LoaderCircle className="mt-0.5 size-3.5 shrink-0 animate-spin text-yellow-500" />
-              ) : (
-                <Circle className="mt-0.5 size-3.5 shrink-0 text-muted-fg" />
-              )}
-              {e.content}
-            </li>
-          ))}
-        </ol>
-      );
+      return <PlanList entries={item.entries} />;
     case "note":
       return <div className="text-xs text-muted-fg">{item.text}</div>;
     case "error":
@@ -341,53 +326,6 @@ function Changes({ changes, root, onOpenFile }: { changes: FileChange[]; root: s
           </details>
         );
       })}
-    </div>
-  );
-}
-
-function Tool({ title, status, body }: { title: string; status: string; body: ToolBody[] }) {
-  const icon =
-    status === "completed" ? (
-      <Check className="size-3.5 text-emerald-500" />
-    ) : status === "failed" ? (
-      <X className="size-3.5 text-red-400" />
-    ) : (
-      <LoaderCircle className="size-3.5 animate-spin text-muted-fg" />
-    );
-  return (
-    <details className="group rounded-lg border border-line bg-card/60" open={body.some((b) => b.type === "diff")}>
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[13px]">
-        {icon}
-        <span className="truncate font-medium">{title}</span>
-        {body.length > 0 && <ChevronRight className="ml-auto size-3.5 text-muted-fg transition-transform group-open:rotate-90" />}
-      </summary>
-      {body.length > 0 && (
-        <div className="space-y-2 border-t border-line p-2">
-          {body.map((b, i) =>
-            b.type === "diff" ? <Diff key={i} {...b} /> : <pre key={i} className="max-h-64 overflow-auto font-mono text-2xs whitespace-pre-wrap text-fg/80">{b.text}</pre>,
-          )}
-        </div>
-      )}
-    </details>
-  );
-}
-
-function Diff({ path, oldText, newText }: { path: string; oldText: string; newText: string }) {
-  const lines = hunks(lineDiff(oldText, newText));
-  return (
-    <div className="overflow-hidden rounded-md border border-line">
-      <div className="truncate bg-muted/60 px-2 py-1 font-mono text-2xs text-muted-fg">{path}</div>
-      <pre className="max-h-80 overflow-auto font-mono text-2xs leading-5">
-        {lines.map((l, i) =>
-          l === null ? (
-            <div key={i} className="px-2 text-muted-fg/60">⋯</div>
-          ) : (
-            <div key={i} className={`px-2 ${l.op === "+" ? "bg-emerald-500/10 text-emerald-300" : l.op === "-" ? "bg-red-500/10 text-red-300" : "text-fg/60"}`}>
-              {l.op} {l.text}
-            </div>
-          ),
-        )}
-      </pre>
     </div>
   );
 }

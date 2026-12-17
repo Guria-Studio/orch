@@ -161,6 +161,45 @@ export function runSentence(s: RunSummary, live: boolean): string {
   return text.charAt(0).toUpperCase() + text.slice(1) + (live ? "…" : "");
 }
 
+// ---- Tool rows ----------------------------------------------------------------
+
+export type ToolState = "running" | "completed" | "failed";
+
+// An ACP tool call status as a row's dot: pending and in_progress (or anything
+// unknown) are still running.
+export function toolState(status: string): ToolState {
+  return status === "completed" || status === "failed" ? status : "running";
+}
+
+// A folded run's dot: running while a call of a live run is unfinished, else
+// failed when any call failed, else completed. A call a finished turn left
+// unfinished does not keep the run running.
+export function runState(s: RunSummary, live: boolean): ToolState {
+  return live && s.active ? "running" : s.failed ? "failed" : "completed";
+}
+
+// The verbs agents start their titles with ("Read /a.go", "Write /b.go"); the
+// row's own verb replaces them, and the full title stays the row's tooltip.
+const TITLE_VERBS = new Set(["read", "edit", "write", "search", "fetch", "run", "execute", "delete", "move", "think"]);
+// Kinds whose title is a path, a command or a pattern, shown in monospace.
+const MONO: ReadonlySet<Category> = new Set(["read", "edit", "execute", "search", "fetch"]);
+
+// A tool row's text: the ACP kind as a verb ("Read", "Run"; none for an
+// unknown kind) and the title's argument, without a leading verb or the
+// backticks some agents wrap a command in.
+export function toolLabel(item: Extract<Item, { kind: "tool" }>): { verb: string; arg: string; mono: boolean } {
+  const category = toolCategory(item.toolKind);
+  const verb = category === "other" ? "" : t(`chat.tool.verb.${category}` as MessageKey);
+  let arg = item.title.trim();
+  const sp = arg.indexOf(" ");
+  if (verb && sp > 0) {
+    const first = arg.slice(0, sp).toLowerCase();
+    if (TITLE_VERBS.has(first) || first === verb.toLowerCase()) arg = arg.slice(sp + 1).trim();
+  }
+  arg = arg.replace(/^`+([^`]*)`+$/, "$1");
+  return { verb, arg, mono: MONO.has(category) };
+}
+
 // ---- Turn status line -------------------------------------------------------
 
 // "12s", "2m 5s", "1h 2m" (in the language's units); nothing for a span that cannot be right.
