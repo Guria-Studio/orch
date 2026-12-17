@@ -53,6 +53,13 @@ export function CLIUsage(): $CancellablePromise<$models.CLIUsage[] | null> {
 }
 
 /**
+ * CheckForUpdate is bound: whether a newer app is out (DesktopUpdate).
+ */
+export function CheckForUpdate(): $CancellablePromise<$models.DesktopUpdate> {
+    return $Call.ByID(998510632);
+}
+
+/**
  * ChooseFolder is bound: the system's folder picker, for Add. An empty path
  * is a cancel.
  */

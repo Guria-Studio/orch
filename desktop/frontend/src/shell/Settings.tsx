@@ -156,7 +156,7 @@ export function SettingsPage({
               </dl>
             </Page>
           )}
-          {section === "about" && <AboutSection />}
+          {section === "about" && <AboutSection prefs={prefs} save={save} />}
         </div>
       </div>
     </div>
@@ -342,7 +342,7 @@ function LanguageSettings() {
   );
 }
 
-function AboutSection() {
+function AboutSection({ prefs, save }: { prefs: Prefs; save: (patch: Partial<Prefs>) => Promise<void> }) {
   const t = useT();
   const [about, setAbout] = useState<About | null>(null);
   useEffect(() => void Projects.About().then(setAbout, () => {}), []);
@@ -352,6 +352,7 @@ function AboutSection() {
       <dd className="min-w-0 break-all select-text">{value}</dd>
     </div>
   );
+  const source = about?.orchSource === "bundled" ? t("settings.about.bundled") : about?.orchSource === "path" ? t("settings.about.from_path") : "";
   return (
     <Page title={t("settings.section.about")}>
       <dl className="divide-y divide-line rounded-lg border border-line">
@@ -363,6 +364,12 @@ function AboutSection() {
               <>
                 <span className="font-mono text-xs">{about.orch}</span>
                 {about.orchVersion && <span className="ml-2 text-muted-fg">{about.orchVersion}</span>}
+                {source && <span className="ml-2 text-muted-fg">({source})</span>}
+                {about.orchMismatch && (
+                  <span role="status" className="mt-1 block text-yellow-400">
+                    {t("settings.about.mismatch", { orch: about.orchVersion.replace(/^orch version\s*/, ""), app: about.version })}
+                  </span>
+                )}
               </>
             ) : (
               <span className="text-yellow-400">{t("settings.about.not_on_path")}</span>
@@ -373,6 +380,9 @@ function AboutSection() {
         )}
         {row(t("settings.about.file"), <span className="font-mono text-xs">{about?.settings ?? "…"}</span>)}
       </dl>
+      <Field label={t("settings.about.updates")} hint={t("settings.about.updates_hint")}>
+        <Switch on={!prefs.updateCheckOff} label={t("settings.about.updates")} onChange={(on) => void save({ updateCheckOff: !on })} />
+      </Field>
     </Page>
   );
 }

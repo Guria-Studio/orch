@@ -18,11 +18,16 @@ export interface About {
     "version": string;
 
     /**
-     * Orch is the orch on PATH that conversations get as their MCP server;
-     * "" when there is none. OrchVersion is what it says it is.
+     * Orch is the orch the app runs (conversations' MCP server, `orch init`):
+     * the build bundled with the app, else the one on PATH; "" when there is
+     * none. OrchSource says which ("bundled" or "path"), OrchVersion is what
+     * it says it is, and OrchMismatch is true when that is not the app's
+     * version (a PATH orch of another release).
      */
     "orch": string;
+    "orchSource": string;
     "orchVersion": string;
+    "orchMismatch": boolean;
 
     /**
      * the settings file
@@ -182,6 +187,29 @@ export type Checkout = workspace$0.Checkout;
  * were: `wails3 generate bindings` follows an alias to the type it names.
  */
 export type CopyResult = workspace$0.CopyResult;
+
+/**
+ * DesktopUpdate is what the window shows about a newer app.
+ */
+export interface DesktopUpdate {
+    /**
+     * Current is the app's version.
+     */
+    "current": string;
+
+    /**
+     * Latest and URL are the newest release that carries the app and its
+     * page; "" when the app is up to date, offline, or the check is off.
+     */
+    "latest"?: string;
+    "url"?: string;
+
+    /**
+     * Off says why no check ran: "env" (ORCH_NO_UPDATE_CHECK), "setting" or
+     * "dev" (a build that is not a release has nothing to compare).
+     */
+    "off"?: string;
+}
 
 /**
  * The result types of Files, Git and Search live in internal/workspace (arch
@@ -394,6 +422,12 @@ export interface Prefs {
      * SetLanguage owns it; SetPrefs keeps what is saved.
      */
     "language"?: string;
+
+    /**
+     * UpdateCheckOff stops the daily look at GitHub's releases for a newer
+     * app (updates.go); a file without the key checks.
+     */
+    "updateCheckOff"?: boolean;
 }
 
 /**
