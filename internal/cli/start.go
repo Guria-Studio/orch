@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,21 +29,25 @@ import (
 // agents work side by side, few enough to spend little.
 const startFirstRun = 2
 
-// planFromRepo is what claude is asked to plan when `orch start` gets no idea.
+// planFromRepo is what the planner is asked to plan when `orch start` gets no idea.
 const planFromRepo = "plan the next work for this repository from its README and its open GitHub issues (gh issue list)"
 
 // newStartCmd is `orch start` (#377): from one sentence to agents working.
-// claude plans (the embedded orch-plan skills, in the user's own claude
-// session); orch checks what it wrote, estimates it and runs the first tasks.
+// claude or codex plans (the embedded orch-plan skills, in the user's own
+// session of it); orch checks what it wrote, estimates it and runs the first
+// tasks.
 func newStartCmd(flags *projectFlags) *cobra.Command {
 	var yes, noRun, replan, noPerms bool
 	cmd := &cobra.Command{
 		Use:   `start ["what you want to build"]`,
-		Short: "From an idea to agents working: scaffold, plan with claude, check, estimate, run",
+		Short: "From an idea to agents working: scaffold, plan with claude or codex, check, estimate, run",
 		Long: "Scaffold an orch project here if there is none (no questions; models from the\n" +
-			"CLIs on PATH), install the planning skills, and hand the terminal to claude with\n" +
-			"/orch-plan <idea> — with no idea, it plans from the README and open issues. When\n" +
-			"claude exits, orch re-routes tasks whose CLI is not installed, validates the\n" +
+			"CLIs on PATH), install the planning skills, and hand the terminal to the planner\n" +
+			"with orch-plan <idea> — with no idea, it plans from the README and open issues.\n" +
+			"The planner is the CLI of the project's premium default model when that is claude\n" +
+			"or codex, else claude, else codex; with neither on PATH, start stops before\n" +
+			"writing anything. When the planner exits, orch re-routes tasks whose CLI is not\n" +
+			"installed, validates the\n" +
 			"plan, prints its estimate and offers to run the first " + strconv.Itoa(startFirstRun) + " tasks with the\n" +
 			"dashboard open. A project that already has tasks skips planning unless --replan.",
 		Args: cobra.MaximumNArgs(1),
@@ -58,7 +63,7 @@ func newStartCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().BoolVar(&noPerms, "no-permissions", false,
 		"Do not allow orch's agent rules in the settings of the CLIs the plan uses; orch claude-permissions / orch agy-permissions add them later")
 	cmd.Flags().BoolVar(&noRun, "no-run", false, "Stop after the estimate; run nothing")
-	cmd.Flags().BoolVar(&replan, "replan", false, "Plan with claude even though tasks.json has tasks")
+	cmd.Flags().BoolVar(&replan, "replan", false, "Plan again even though tasks.json has tasks")
 	return cmd
 }
 
@@ -98,6 +103,11 @@ func runStart(cmd *cobra.Command, flags *projectFlags, idea string, yes, noRun, 
 	_, tasksErr := os.Stat(filepath.Join(root, "tasks.json"))
 	_, orchErr := os.Stat(filepath.Join(root, ".orchestrator"))
 	if tasksErr != nil && orchErr != nil {
+		// A new project is planned right away: with no CLI that can plan,
+		// say so before anything is written.
+		if _, err := pickPlanner("", router.OnPath); err != nil {
+			return withExitCode(1, err)
+		}
 		consent := term.ConfirmOrYes
 		if yes {
 			consent = nil
@@ -121,30 +131,32 @@ func runStart(cmd *cobra.Command, flags *projectFlags, idea string, yes, noRun, 
 	switch {
 	// A project holding only init's sample task has nothing planned yet (#376).
 	case len(tf.Tasks) == 0 || scaffold.OnlySampleTask(tf.Tasks) || replan:
-		if !router.OnPath(model.BackendClaude) {
-			return withExitCode(1, errors.New("planning needs claude (Claude Code) on PATH: "+
-				"https://docs.anthropic.com/en/docs/claude-code — or write specs/ by hand and `orch atomize --apply`"))
+		pl, err := pickPlanner(premiumBackend(tf.Meta), router.OnPath)
+		if err != nil {
+			return withExitCode(1, err)
 		}
-		if err := installPlanningSkills(out); err != nil {
+		if err := installPlanningSkills(out, pl); err != nil {
 			return withExitCode(1, err)
 		}
 		if idea == "" {
 			idea = planFromRepo
 		}
-		say("→ claude plans it with /orch-plan. Answer and correct it there; exit claude (/exit) once tasks.json is written.")
+		name := string(pl.backend)
+		say("→ %s plans it with %sorch-plan. Answer and correct it there; exit %s (%s) once tasks.json is written.",
+			name, pl.mention, name, pl.exit)
 		say("")
-		plan := exec.CommandContext(cmd.Context(), "claude", "/orch-plan "+idea) // #nosec G204 -- the user's own idea, passed as one argument
+		plan := exec.CommandContext(cmd.Context(), name, pl.mention+"orch-plan "+idea) // #nosec G204 -- a fixed planner CLI; the user's own idea, passed as one argument
 		plan.Dir = root
 		plan.Stdin, plan.Stdout, plan.Stderr = cmd.InOrStdin(), out, cmd.ErrOrStderr()
 		if err := plan.Run(); err != nil {
-			say("! claude exited with %v", err)
+			say("! %s exited with %v", name, err)
 		}
 		say("")
 		if tf, err = project.Definitions(paths.TasksJSON()); err != nil {
 			return withExitCode(1, err)
 		}
 		if len(tf.Tasks) == 0 || scaffold.OnlySampleTask(tf.Tasks) {
-			return withExitCode(1, errors.New("claude finished without writing tasks to tasks.json; run `orch start` again to keep planning"))
+			return withExitCode(1, fmt.Errorf("%s finished without writing tasks to tasks.json; run `orch start` again to keep planning", name))
 		}
 	case idea != "":
 		say("tasks.json already has %d tasks: planning skipped (--replan plans again).", len(tf.Tasks))
@@ -189,19 +201,80 @@ func orBlankTier(s string) string {
 	return s
 }
 
-// installPlanningSkills puts the embedded skills in ~/.claude/skills, saying
-// so only when something was written; a copy the user edited is kept.
-func installPlanningSkills(out io.Writer) error {
+// planner is a CLI `orch start` can hand planning to: it reads the embedded
+// skills from its own skills directory, and the orch-plan skill is named in
+// its first prompt with mention.
+type planner struct {
+	backend model.Backend
+	target  skills.Target
+	mention string // how the CLI's prompt invokes a skill by name
+	exit    string // how the operator leaves the CLI when the plan is written
+}
+
+// planners are the CLIs that run orch's planning skills, in the order start
+// prefers them when the project names none: claude, whose skills orch was
+// written against, then codex, which discovers skills the same way.
+var planners = []planner{
+	{backend: model.BackendClaude, target: skills.TargetClaude, mention: "/", exit: "/exit"},
+	{backend: model.BackendCodex, target: skills.TargetCodex, mention: "$", exit: "/quit"},
+}
+
+// pickPlanner is the planner `orch start` uses: preferred (the CLI of the
+// project's premium default model) when it can plan and is on PATH, else the
+// first of planners on PATH. None is an error that says what is needed,
+// before anything is written or launched.
+func pickPlanner(preferred model.Backend, onPath func(model.Backend) bool) (planner, error) {
+	for _, p := range planners {
+		if p.backend == preferred && onPath(p.backend) {
+			return p, nil
+		}
+	}
+	for _, p := range planners {
+		if onPath(p.backend) {
+			return p, nil
+		}
+	}
+	have := "no AI CLI"
+	if installed := installedCLIs(); len(installed) > 0 {
+		have = strings.Join(installed, ", ")
+	}
+	return planner{}, fmt.Errorf("planning needs claude (Claude Code) or codex on PATH; %s cannot run orch's planning skills. "+
+		"Install one (https://docs.anthropic.com/en/docs/claude-code or https://github.com/openai/codex), "+
+		"or write specs/ by hand and `orch atomize --apply`", have)
+}
+
+// premiumBackend is the CLI of tasks.json's meta.default_premium_model, the
+// model init and start chose for the project's hardest work ("claude/opus"),
+// or "" when the project names none.
+func premiumBackend(meta model.Meta) model.Backend {
+	raw, ok := meta.Extra["default_premium_model"]
+	if !ok {
+		return ""
+	}
+	var key string
+	if err := json.Unmarshal(raw, &key); err != nil {
+		return ""
+	}
+	backend, _, _ := strings.Cut(key, "/")
+	return model.Backend(backend)
+}
+
+// installPlanningSkills puts the embedded skills in the planner's skills
+// directory (~/.claude/skills, or codex's), naming the directory when
+// something was written there; a copy the user edited is kept.
+func installPlanningSkills(out io.Writer, pl planner) error {
 	all, err := skills.List()
 	if err != nil {
 		return err
 	}
 	var installed, kept []string
+	dir := ""
 	for _, s := range all {
-		res, err := skills.Install(s, skills.TargetClaude, skills.Options{})
+		res, err := skills.Install(s, pl.target, skills.Options{})
 		if err != nil {
 			return fmt.Errorf("installing the %s skill: %w", s.Name, err)
 		}
+		dir = filepath.Dir(filepath.Dir(res.Path)) // <dir>/<skill>/SKILL.md
 		switch res.Action {
 		case skills.ActionInstalled, skills.ActionUpdated:
 			installed = append(installed, s.Name)
@@ -210,7 +283,7 @@ func installPlanningSkills(out io.Writer) error {
 		}
 	}
 	if len(installed) > 0 {
-		_, _ = fmt.Fprintf(out, "✓ installed claude skills: %s\n", strings.Join(installed, ", "))
+		_, _ = fmt.Fprintf(out, "✓ installed %s skills in %s: %s\n", pl.backend, dir, strings.Join(installed, ", "))
 	}
 	if len(kept) > 0 {
 		_, _ = fmt.Fprintf(out, "  kept your edited copy of: %s (`orch install-skills --force` replaces it)\n", strings.Join(kept, ", "))
@@ -358,9 +431,9 @@ func dashboardURL(r io.Reader, wait time.Duration) string {
 }
 
 // errNoCLI is what `orch start` and the welcome page say when no AI CLI is
-// installed: claude first, since it is the one that plans.
+// installed: claude first, since it is the one orch knows best at planning.
 var errNoCLI = errors.New("no AI CLI on PATH (claude, codex, gemini, opencode, agy, muse or pi); " +
-	"install one — claude plans the work: https://docs.anthropic.com/en/docs/claude-code")
+	"install one — claude or codex plans the work: https://docs.anthropic.com/en/docs/claude-code")
 
 // startBackends are the CLIs orch dispatches to, in the order it names them.
 var startBackends = []model.Backend{model.BackendClaude, model.BackendCodex, model.BackendGemini, model.BackendOpencode, model.BackendAgy, model.BackendMuse, model.BackendPi}

@@ -20,8 +20,8 @@ cd my-project                        # a git repository
 orch start "what you want to build"
 ```
 
-`orch start` sets the project up with the AI CLIs it finds, lets claude plan the
-idea with you, estimates the plan and runs the first tasks with the dashboard
+`orch start` sets the project up with the AI CLIs it finds, lets claude (or codex)
+plan the idea with you, estimates the plan and runs the first tasks with the dashboard
 open. The rest of this manual is that same path step by step, and what comes
 after it: `orch run` for the remaining tasks, `orch dashboard` to watch and
 review the work, and `orch publish` for the client page.
@@ -107,7 +107,9 @@ Run `orch doctor` any time to check what's actually reachable — see
 
 **The short way**: in a git repository, `orch start "what you want to build"` does
 this whole section and §3 for you — it scaffolds with the CLIs on your PATH,
-installs the planning skills, lets claude plan the idea with you (`/orch-plan`),
+installs the planning skills, lets claude plan the idea with you (`/orch-plan`;
+codex plans instead when the project's premium model is codex's or claude is not
+installed, and with neither, start stops before writing anything),
 checks and estimates the plan, and offers to run the first two tasks with the
 dashboard open. The rest of this section is the same path step by step.
 
@@ -991,7 +993,7 @@ none of them is required to start. [`CLI.md`](CLI.md) has every flag.
 
 | Command | What it is for |
 |---|---|
-| `orch start "idea"` | The first command: sets the project up, plans the idea with claude, estimates it and runs the first tasks ([§2](#2-create-a-new-project)). |
+| `orch start "idea"` | The first command: sets the project up, plans the idea with claude or codex, estimates it and runs the first tasks ([§2](#2-create-a-new-project)). |
 | `orch run` | Dispatches every ready task to its agent in parallel, each in its own worktree and PR, checked before the push, with CI watched ([§5](#5-run--dispatch-tasks-to-ai-agents)). |
 | `orch dashboard` | Your screen: the agents at work, what needs you, each task's diff to accept or send back, and the Share button for a live client link ([§6](#6-open-the-dashboard)). |
 | `orch publish` | Writes the client page as a static site, to a folder or a `gh-pages` branch (`--watch` keeps it current). |

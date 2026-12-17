@@ -23,7 +23,7 @@ orch start "what you want to build"
 ```
 
 `orch start` configura o projeto com as CLIs de IA que encontra, deixa o claude
-planejar a ideia com você, estima o plano e roda as primeiras tarefas com o
+(ou o codex) planejar a ideia com você, estima o plano e roda as primeiras tarefas com o
 dashboard aberto. O resto deste manual é esse mesmo caminho passo a passo, e o
 que vem depois: `orch run` para as tarefas restantes, `orch dashboard` para
 acompanhar e revisar o trabalho, e `orch publish` para a página do cliente.
@@ -110,7 +110,9 @@ acessível — veja [§13](#13-quando-algo-falha).
 **O caminho curto**: num repositório git, `orch start "o que você quer construir"`
 faz esta seção inteira e a §3 por você — cria o projeto com as CLIs do seu
 PATH, instala as skills de planejamento, deixa o claude planejar a ideia com
-você (`/orch-plan`), valida e estima o plano, e oferece rodar as duas primeiras
+você (`/orch-plan`; o codex planeja quando o modelo premium do projeto é do
+codex ou o claude não está instalado, e sem nenhum dos dois o start para antes
+de escrever qualquer coisa), valida e estima o plano, e oferece rodar as duas primeiras
 tarefas com o dashboard aberto. O resto desta seção é o mesmo caminho passo a
 passo.
 
@@ -1016,7 +1018,7 @@ as flags.
 
 | Comando | Para que serve |
 |---|---|
-| `orch start "ideia"` | O primeiro comando: configura o projeto, planeja a ideia com o claude, estima e roda as primeiras tarefas ([§2](#2-criar-um-projeto-novo)). |
+| `orch start "ideia"` | O primeiro comando: configura o projeto, planeja a ideia com o claude ou o codex, estima e roda as primeiras tarefas ([§2](#2-criar-um-projeto-novo)). |
 | `orch run` | Despacha cada tarefa pronta para o seu agente em paralelo, cada uma no seu worktree e no seu PR, verificada antes do push e com o CI acompanhado ([§5](#5-run--despachar-tarefas-para-os-agentes-de-ia)). |
 | `orch dashboard` | A sua tela: os agentes trabalhando, o que precisa de você, o diff de cada tarefa para aceitar ou devolver, e o botão Share para um link ao vivo para o cliente ([§6](#6-abrir-o-dashboard)). |
 | `orch publish` | Escreve a página do cliente como site estático, numa pasta ou num branch `gh-pages` (`--watch` a mantém atualizada). |

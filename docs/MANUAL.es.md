@@ -23,7 +23,7 @@ orch start "what you want to build"
 ```
 
 `orch start` configura el proyecto con las CLIs de IA que encuentra, deja que
-claude planifique la idea contigo, estima el plan y corre las primeras tareas
+claude (o codex) planifique la idea contigo, estima el plan y corre las primeras tareas
 con el dashboard abierto. El resto de este manual es ese mismo camino paso a
 paso, y lo que viene después: `orch run` para las tareas que quedan,
 `orch dashboard` para seguir y revisar el trabajo, y `orch publish` para la
@@ -110,7 +110,9 @@ mira [§13](#13-cuando-algo-falla).
 **El camino corto**: en un repositorio git, `orch start "lo que quieres construir"`
 hace toda esta sección y la §3 por ti: crea el proyecto con las CLIs de tu
 PATH, instala los skills de planificación, deja que claude planifique la idea
-contigo (`/orch-plan`), valida y estima el plan, y ofrece correr las dos
+contigo (`/orch-plan`; planifica codex cuando el modelo premium del proyecto es
+de codex o claude no está instalado, y sin ninguno de los dos start se detiene
+antes de escribir nada), valida y estima el plan, y ofrece correr las dos
 primeras tareas con el dashboard abierto. El resto de esta sección es el mismo
 camino paso a paso.
 
@@ -943,7 +945,7 @@ El login de cada CLI se comprueba donde la CLI puede decirlo gratis:
 credenciales locales (sin gastar tokens ni llamar a un modelo), y sin login es
 un error que nombra el comando para entrar. gemini, agy, muse y pi no tienen ese
 comando: su línea `backend.<cli>.auth` es un `skip` que dice que el login no se
-comprobó y cómo comprobarlo a mano — hacelo antes del primer `orch run`.
+comprobó y cómo comprobarlo a mano — hazlo antes del primer `orch run`.
 
 También es un **informe de preparación**, en cinco secciones — Config (config,
 router, tasks.json, modelos), Backends, Tasks, Permissions, Environment — y
@@ -1017,7 +1019,7 @@ los flags.
 
 | Comando | Para qué sirve |
 |---|---|
-| `orch start "idea"` | El primer comando: configura el proyecto, planifica la idea con claude, la estima y corre las primeras tareas ([§2](#2-crear-un-proyecto-nuevo)). |
+| `orch start "idea"` | El primer comando: configura el proyecto, planifica la idea con claude o codex, la estima y corre las primeras tareas ([§2](#2-crear-un-proyecto-nuevo)). |
 | `orch run` | Despacha cada tarea lista a su agente en paralelo, cada una en su worktree y su PR, revisada antes del push y con el CI vigilado ([§5](#5-run--despachar-tareas-a-los-agentes-de-ia)). |
 | `orch dashboard` | Tu pantalla: los agentes trabajando, lo que te necesita, el diff de cada tarea para aceptarlo o devolverlo, y el botón Share para un enlace en vivo para el cliente ([§6](#6-abrir-el-dashboard)). |
 | `orch publish` | Escribe la página del cliente como sitio estático, en una carpeta o una rama `gh-pages` (`--watch` la mantiene al día). |

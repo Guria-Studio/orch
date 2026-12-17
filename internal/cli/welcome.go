@@ -282,7 +282,7 @@ func (f *welcomeFlow) Plan(idea string) error {
 		idea = planFromRepo
 	}
 	var skillsOut bytes.Buffer
-	if err := installPlanningSkills(&skillsOut); err != nil {
+	if err := installPlanningSkills(&skillsOut, planners[0]); err != nil {
 		return err
 	}
 	for _, l := range strings.Split(strings.TrimSpace(skillsOut.String()), "\n") {
