@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ComponentProps } from "react";
 import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, SquareTerminal } from "lucide-react";
 import { ChatService, Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { About, CLISpend, CLIUsage, Prefs } from "../models";
@@ -9,6 +9,7 @@ import { ServersSection } from "./Servers";
 import { USAGE_PREFS_EVENT } from "./Usage";
 import { budgetInputValue, parseBudget } from "./usageSpend";
 import { toastError } from "../toasts";
+import { SettingsGroup, SettingsPage as Page, SettingsRow, Select, StatusBadge, Switch, TextInput } from "./settingsRows";
 import {
   applyLanguagePref,
   getLanguage,
@@ -87,6 +88,7 @@ export function SettingsPage({
     window.dispatchEvent(new Event(USAGE_PREFS_EVENT));
   };
 
+
   return (
     <div className="flex h-full">
       <nav className="w-48 shrink-0 border-r border-line p-2">
@@ -96,6 +98,7 @@ export function SettingsPage({
             key={id}
             type="button"
             onClick={() => onSection(id)}
+            aria-current={section === id ? "page" : undefined}
             className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${section === id ? "bg-sidebar-accent text-fg" : "text-fg/60 hover:bg-white/5 hover:text-fg"}`}
           >
             <Icon className="size-4" strokeWidth={1.75} /> {t(label)}
@@ -119,41 +122,38 @@ export function SettingsPage({
           {section === "usage" && <UsageSettings prefs={prefs} save={save} />}
           {section === "terminal" && (
             <Page title={t("settings.section.terminal")} hint={t("settings.terminal.hint")}>
-              <Field label={t("settings.terminal.shell")} hint={t("settings.terminal.shell_hint")}>
-                <TextInput value={prefs.shell ?? ""} placeholder="$SHELL" label={t("settings.terminal.shell")} mono onSave={(shell) => void save({ shell })} />
-              </Field>
-              <Field label={t("settings.terminal.font")} hint={t("settings.terminal.font_hint")}>
-                <TextInput
-                  value={prefs.fontSize ? String(prefs.fontSize) : ""}
-                  placeholder="12"
-                  label={t("settings.terminal.font")}
-                  type="number"
-                  onSave={(v) => void save({ fontSize: v ? Number(v) : 0 })}
-                />
-              </Field>
+              <SettingsGroup title={t("settings.terminal.group")}>
+                <SettingsRow title={t("settings.terminal.shell")} hint={t("settings.terminal.shell_hint")}>
+                  <TextInput value={prefs.shell ?? ""} placeholder="$SHELL" mono onSave={(shell) => void save({ shell })} />
+                </SettingsRow>
+                <SettingsRow title={t("settings.terminal.font")} hint={t("settings.terminal.font_hint")}>
+                  <TextInput value={prefs.fontSize ? String(prefs.fontSize) : ""} placeholder="12" type="number" onSave={(v) => void save({ fontSize: v ? Number(v) : 0 })} />
+                </SettingsRow>
+              </SettingsGroup>
             </Page>
           )}
           {section === "notifications" && (
             <Page title={t("settings.section.notifications")} hint={t("settings.notifications.hint")}>
-              <Field label={t("settings.notifications.system")} hint={t("settings.notifications.system_hint")}>
-                <Switch on={!prefs.notificationsOff} label={t("settings.notifications.system")} onChange={(on) => void save({ notificationsOff: !on })} />
-              </Field>
+              <SettingsGroup>
+                <SettingsRow title={t("settings.notifications.system")} hint={t("settings.notifications.system_hint")}>
+                  <Switch on={!prefs.notificationsOff} onChange={(on) => void save({ notificationsOff: !on })} />
+                </SettingsRow>
+              </SettingsGroup>
             </Page>
           )}
           {section === "shortcuts" && (
             <Page title={t("settings.section.shortcuts")}>
-              <dl className="divide-y divide-line rounded-lg border border-line">
+              <SettingsGroup>
                 {SHORTCUTS.map(([label, keys]) => (
-                  <div key={label} className="flex items-center gap-3 px-3 py-2">
-                    <dt className="flex-1 text-[13px]">{t(label)}</dt>
-                    <dd className="flex gap-1">
+                  <SettingsRow key={label} title={t(label)}>
+                    <span className="flex gap-1">
                       {keys.map((k) => (
                         <Kbd key={k}>{k}</Kbd>
                       ))}
-                    </dd>
-                  </div>
+                    </span>
+                  </SettingsRow>
                 ))}
-              </dl>
+              </SettingsGroup>
             </Page>
           )}
           {section === "about" && <AboutSection prefs={prefs} save={save} />}
@@ -179,28 +179,32 @@ function Agents({ prefs, workspaces, save }: { prefs: Prefs; workspaces: Workspa
   }, [roots]);
   return (
     <Page title={t("settings.section.agents")} hint={t("settings.agents.hint")}>
-      <Field label={t("settings.agents.default")} hint={t("settings.agents.default_hint")}>
-        <TextInput value={prefs.defaultAgent ?? ""} placeholder="claude-acp" label={t("settings.agents.default")} mono list="settings-agents" onSave={(defaultAgent) => void save({ defaultAgent })} />
-        <datalist id="settings-agents">
-          {agents.map((a) => (
-            <option key={a} value={a} />
-          ))}
-        </datalist>
-      </Field>
-      {agents.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {agents.map((a) => (
-            <button
-              key={a}
-              type="button"
-              onClick={() => void save({ defaultAgent: a })}
-              className={`rounded-md border px-2 py-0.5 font-mono text-xs ${a === prefs.defaultAgent ? "border-accent/60 text-accent-soft" : "border-line-strong text-fg/80 hover:bg-muted"}`}
-            >
-              {a}
-            </button>
-          ))}
-        </div>
-      )}
+      <SettingsGroup title={t("settings.agents.group")}>
+        <SettingsRow title={t("settings.agents.default")} hint={t("settings.agents.default_hint")}>
+          <TextInput value={prefs.defaultAgent ?? ""} placeholder="claude-acp" mono list="settings-agents" onSave={(defaultAgent) => void save({ defaultAgent })} />
+          <datalist id="settings-agents">
+            {agents.map((a) => (
+              <option key={a} value={a} />
+            ))}
+          </datalist>
+        </SettingsRow>
+        {agents.length > 0 && (
+          <SettingsRow title={t("settings.agents.configured")}>
+            <div className="flex max-w-80 flex-wrap justify-end gap-1.5">
+              {agents.map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  onClick={() => void save({ defaultAgent: a })}
+                  className={`rounded-md border px-2 py-0.5 font-mono text-xs ${a === prefs.defaultAgent ? "border-accent/60 text-accent-soft" : "border-line-strong text-fg/80 hover:bg-muted"}`}
+                >
+                  {a}
+                </button>
+              ))}
+            </div>
+          </SettingsRow>
+        )}
+      </SettingsGroup>
     </Page>
   );
 }
@@ -224,33 +228,33 @@ function UsageSettings({ prefs, save }: { prefs: Prefs; save: (p: Partial<Prefs>
   };
   return (
     <Page title={t("settings.section.usage")} hint={t("settings.usage.hint")}>
-      {clis === null ? (
-        <p className="text-sm text-muted-fg">{t("settings.usage.looking")}</p>
-      ) : clis.length === 0 ? (
-        <p className="text-sm text-muted-fg">{t("settings.usage.none")}</p>
-      ) : (
-        <div className="divide-y divide-line rounded-lg border border-line">
-          {clis.map((c) => (
-            <div key={c.id} className="flex items-center gap-3 px-3 py-2.5">
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-medium">{c.name}</div>
-                <div className="text-xs text-muted-fg">{c.detected ? t("settings.usage.connected_via", { via: c.via }) : t("settings.usage.not_found")}</div>
-              </div>
+      <SettingsGroup title={t("settings.usage.group.clis")}>
+        {clis === null ? (
+          <SettingsRow title={<span className="font-normal text-muted-fg">{t("settings.usage.looking")}</span>} />
+        ) : clis.length === 0 ? (
+          <SettingsRow title={<span className="font-normal text-muted-fg">{t("settings.usage.none")}</span>} />
+        ) : (
+          clis.map((c) => (
+            <SettingsRow
+              key={c.id}
+              title={c.name}
+              badge={c.detected ? <StatusBadge tone="ok">{t("settings.usage.connected_via", { via: c.via })}</StatusBadge> : <StatusBadge>{t("settings.usage.not_found")}</StatusBadge>}
+            >
               {spend.has(c.id) && <BudgetInput cli={c.id} name={c.name} value={budgetInputValue(spend.get(c.id)?.budget)} onSaved={budgetSaved} />}
               <Switch on={!c.off} label={t("settings.usage.switch", { name: c.name })} onChange={(on) => toggle(c.id, on)} />
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="flex items-start gap-3 rounded-lg border border-line px-3 py-2.5">
-        <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-medium">{t("settings.usage.live")}</div>
-          <div className="text-xs text-muted-fg">{t("settings.usage.live_hint")}</div>
-        </div>
-        <Switch on={!!prefs.claudeLiveUsage} label={t("settings.usage.live")} onChange={(on) => void save({ claudeLiveUsage: on })} />
+            </SettingsRow>
+          ))
+        )}
+      </SettingsGroup>
+      <SettingsGroup title={t("settings.usage.group.live")}>
+        <SettingsRow title={t("settings.usage.live")} hint={t("settings.usage.live_hint")}>
+          <Switch on={!!prefs.claudeLiveUsage} onChange={(on) => void save({ claudeLiveUsage: on })} />
+        </SettingsRow>
+      </SettingsGroup>
+      <div className="space-y-2 px-0.5">
+        <p className="text-xs text-muted-fg">{t("settings.usage.percentages")}</p>
+        <p className="text-xs text-muted-fg">{t("settings.usage.spend")}</p>
       </div>
-      <p className="text-xs text-muted-fg">{t("settings.usage.percentages")}</p>
-      <p className="text-xs text-muted-fg">{t("settings.usage.spend")}</p>
     </Page>
   );
 }
@@ -323,21 +327,20 @@ function LanguageSettings() {
   };
   return (
     <Page title={t("settings.language.title")} hint={t("settings.language.hint")}>
-      <Field label={t("settings.language.label")}>
-        <select
-          value={pref}
-          aria-label={t("settings.language.label")}
-          lang={getLanguage()}
-          onChange={(e) => void saveLanguage(e.target.value as LanguagePref)}
-          className="h-8 w-full cursor-pointer rounded-md border border-line-strong bg-bg px-2 text-[13px] outline-none focus:border-accent/60"
-        >
-          {LANGUAGE_PREFS.map((v) => (
-            <option key={v} value={v} lang={v === "system" ? undefined : v}>
-              {v === "system" ? t("settings.language.system_is", { language: system }) : LANGUAGE_NAMES[v]}
-            </option>
-          ))}
-        </select>
-      </Field>
+      <SettingsGroup>
+        <SettingsRow title={t("settings.language.label")}>
+          <Select
+            value={pref}
+            lang={getLanguage()}
+            options={LANGUAGE_PREFS.map((v) => ({
+              value: v,
+              label: v === "system" ? t("settings.language.system_is", { language: system }) : LANGUAGE_NAMES[v],
+              lang: v === "system" ? undefined : v,
+            }))}
+            onChange={(v) => void saveLanguage(v)}
+          />
+        </SettingsRow>
+      </SettingsGroup>
     </Page>
   );
 }
@@ -346,106 +349,48 @@ function AboutSection({ prefs, save }: { prefs: Prefs; save: (patch: Partial<Pre
   const t = useT();
   const [about, setAbout] = useState<About | null>(null);
   useEffect(() => void Projects.About().then(setAbout, () => {}), []);
-  const row = (label: string, value: ReactNode) => (
-    <div className="flex gap-3 px-3 py-2 text-[13px]">
-      <dt className="w-32 shrink-0 text-muted-fg">{label}</dt>
-      <dd className="min-w-0 break-all select-text">{value}</dd>
-    </div>
-  );
   const source = about?.orchSource === "bundled" ? t("settings.about.bundled") : about?.orchSource === "path" ? t("settings.about.from_path") : "";
   return (
     <Page title={t("settings.section.about")}>
-      <dl className="divide-y divide-line rounded-lg border border-line">
-        {row("orch desktop", about?.version ?? "…")}
-        {row(
-          "orch CLI",
-          about ? (
-            about.orch ? (
-              <>
-                <span className="font-mono text-xs">{about.orch}</span>
-                {about.orchVersion && <span className="ml-2 text-muted-fg">{about.orchVersion}</span>}
-                {source && <span className="ml-2 text-muted-fg">({source})</span>}
-                {about.orchMismatch && (
-                  <span role="status" className="mt-1 block text-yellow-400">
-                    {t("settings.about.mismatch", { orch: about.orchVersion.replace(/^orch version\s*/, ""), app: about.version })}
-                  </span>
-                )}
-              </>
+      <SettingsGroup title={t("settings.about.group.versions")}>
+        <SettingsRow title="orch desktop">
+          <span className="text-[13px] text-muted-fg tabular-nums select-text">{about?.version ?? "…"}</span>
+        </SettingsRow>
+        <SettingsRow
+          title="orch CLI"
+          hint={
+            about ? (
+              about.orch ? (
+                <span className="font-mono break-all select-text">{about.orch}</span>
+              ) : (
+                <span className="text-yellow-400">{t("settings.about.not_on_path")}</span>
+              )
             ) : (
-              <span className="text-yellow-400">{t("settings.about.not_on_path")}</span>
+              "…"
             )
-          ) : (
-            "…"
-          ),
-        )}
-        {row(t("settings.about.file"), <span className="font-mono text-xs">{about?.settings ?? "…"}</span>)}
-      </dl>
-      <Field label={t("settings.about.updates")} hint={t("settings.about.updates_hint")}>
-        <Switch on={!prefs.updateCheckOff} label={t("settings.about.updates")} onChange={(on) => void save({ updateCheckOff: !on })} />
-      </Field>
+          }
+          badge={
+            about?.orchMismatch && (
+              <span role="status" className="text-xs text-yellow-400">
+                {t("settings.about.mismatch", { orch: about.orchVersion.replace(/^orch version\s*/, ""), app: about.version })}
+              </span>
+            )
+          }
+        >
+          {about?.orch && (about.orchVersion || source) && (
+            <span className="text-right text-[13px] text-muted-fg select-text">
+              {about.orchVersion && <span>{about.orchVersion}</span>}
+              {source && <span className="ml-2">({source})</span>}
+            </span>
+          )}
+        </SettingsRow>
+        <SettingsRow title={t("settings.about.file")} hint={<span className="font-mono break-all select-text">{about?.settings ?? "…"}</span>} />
+      </SettingsGroup>
+      <SettingsGroup title={t("settings.about.group.updates")}>
+        <SettingsRow title={t("settings.about.updates")} hint={t("settings.about.updates_hint")}>
+          <Switch on={!prefs.updateCheckOff} onChange={(on) => void save({ updateCheckOff: !on })} />
+        </SettingsRow>
+      </SettingsGroup>
     </Page>
-  );
-}
-
-function Page({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
-  return (
-    <section className="space-y-5">
-      <header>
-        <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-        {hint && <p className="mt-0.5 text-sm text-muted-fg">{hint}</p>}
-      </header>
-      {children}
-    </section>
-  );
-}
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)_16rem] items-center gap-4 border-b border-line pb-4">
-      <div>
-        <div className="text-[13px] font-medium">{label}</div>
-        {hint && <div className="text-xs text-muted-fg">{hint}</div>}
-      </div>
-      <div className="flex justify-end">{children}</div>
-    </div>
-  );
-}
-
-// An input that saves on blur or Enter when it changed; Escape undoes.
-function TextInput({ value, placeholder, label, type = "text", mono, list, onSave }: { value: string; placeholder?: string; label?: string; type?: "text" | "number"; mono?: boolean; list?: string; onSave: (v: string) => void }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  return (
-    <input
-      value={draft}
-      type={type}
-      list={list}
-      placeholder={placeholder}
-      aria-label={label}
-      min={type === "number" ? 8 : undefined}
-      max={type === "number" ? 32 : undefined}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => draft.trim() !== value && onSave(draft.trim())}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") setDraft(value);
-      }}
-      className={`h-8 w-full rounded-md border border-line-strong bg-bg px-2.5 text-[13px] outline-none select-text placeholder:text-muted-fg/60 focus:border-accent/60 ${mono ? "font-mono text-xs" : ""}`}
-    />
-  );
-}
-
-function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 rounded-full transition-colors ${on ? "bg-accent" : "bg-muted"}`}
-    >
-      <span className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white transition-transform ${on ? "translate-x-4" : ""}`} />
-    </button>
   );
 }
