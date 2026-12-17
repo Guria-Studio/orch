@@ -217,7 +217,9 @@ function Kanban({ tasks, selected, onSelect }: ViewProps) {
   return (
     <div className="flex h-full gap-3 overflow-x-auto p-4">
       {COLUMNS.map((c) => (
-        <section key={c.status} className="flex w-64 shrink-0 flex-col rounded-lg bg-card/60">
+        // Columns share the width (flex-1 basis-0); min-w-52 keeps them
+        // readable, and below 5 of them the board scrolls sideways.
+        <section key={c.status} className="flex min-w-52 flex-1 basis-0 flex-col rounded-lg bg-card/60">
           <header className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-muted-fg">
             <StatusDot status={c.status} />
             {statusLabel(c.status)}

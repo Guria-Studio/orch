@@ -68,4 +68,21 @@ describe("Tasks of a project on this Mac", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Plan/ }));
     expect(onPlan).toHaveBeenCalledWith(root);
   });
+
+  // The kanban's five columns share the panel's width, none narrower than
+  // min-w-52: no empty gap on a wide screen, the board's own scroll on a
+  // narrow one. A fixed w-64 left both.
+  it("lays the kanban columns out to share the width, with a minimum", async () => {
+    await mount([task]);
+    fireEvent.click(screen.getByRole("button", { name: "Kanban" }));
+    const column = screen.getByText("Do the thing").closest("section");
+    const columns = Array.from(column?.parentElement?.children ?? []);
+    expect(columns.length).toBe(5);
+    for (const c of columns) {
+      const cls = c.className.split(/\s+/);
+      expect(cls).toEqual(expect.arrayContaining(["flex-1", "basis-0", "min-w-52"]));
+      expect(cls).not.toContain("w-64");
+    }
+    expect(column?.parentElement?.className).toContain("overflow-x-auto");
+  });
 });
