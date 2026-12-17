@@ -20,11 +20,13 @@ const (
 	Options  = "options"  // a question for the operator, answered with a click
 	Estimate = "estimate" // what the next run would cost and take, as `orch estimate` computes it
 	Spend    = "spend"    // what the project spent, per provider and UTC day
+	Chart    = "chart"    // the agent's own figures, as bars or lines
+	Table    = "table"    // the agent's own columns and rows, as text
 )
 
 // Components is every component of the catalog, the ones the bridge lets
 // through to the chat.
-var Components = []string{Tasks, Options, Estimate, Spend}
+var Components = []string{Tasks, Options, Estimate, Spend, Chart, Table}
 
 // Caps (PRD 004 NFR-2). The schema, the bridge and the resolves read these;
 // no other place spells a limit.
@@ -42,6 +44,11 @@ const (
 	MinSpendDays     = 1
 	MaxSpendDays     = 90
 	DefaultSpendDays = 14
+	MaxSeries        = 8                // series of a Chart
+	MaxPoints        = 366              // labels of a Chart, and values of each series
+	MaxColumns       = 12               // columns of a Table
+	MaxRows          = 200              // rows of a Table
+	MaxCellLen       = 500              // a Table's cell, and any other string of a Chart or Table: title, label, series or column name
 	WaitTimeout      = 10 * time.Minute // how long an Options waits for the operator
 )
 
@@ -167,4 +174,46 @@ type EstimateIn struct {
 type SpendIn struct {
 	Component string `json:"component"`
 	Days      int    `json:"days,omitempty"`
+}
+
+// Chart kinds.
+const (
+	KindBar  = "bar"
+	KindLine = "line"
+)
+
+// ChartData is a Chart component: the agent's own figures, one value per
+// label in every series (PRD 004 FR-20). Nothing in it is orch's; the
+// window draws it under the "Data from the agent" mark.
+type ChartData struct {
+	Kind   string   `json:"kind"` // KindBar | KindLine
+	Title  string   `json:"title,omitempty"`
+	Labels []string `json:"labels"`
+	Series []Series `json:"series"`
+}
+
+// Series is one named line or set of bars of a Chart, as long as its labels.
+type Series struct {
+	Name   string    `json:"name"`
+	Values []float64 `json:"values"`
+}
+
+// TableData is a Table component: the agent's own columns and rows, every
+// cell text and every row as long as the columns (PRD 004 FR-21).
+type TableData struct {
+	Title   string     `json:"title,omitempty"`
+	Columns []string   `json:"columns"`
+	Rows    [][]string `json:"rows"`
+}
+
+// ChartIn is the tool's input for a Chart component.
+type ChartIn struct {
+	Component string `json:"component"`
+	ChartData
+}
+
+// TableIn is the tool's input for a Table component.
+type TableIn struct {
+	Component string `json:"component"`
+	TableData
 }

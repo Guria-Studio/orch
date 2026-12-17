@@ -14,6 +14,8 @@ func Text(s Shown) string {
 		return textEstimate(s)
 	case Spend:
 		return textSpend(s)
+	case Chart, Table:
+		return textAgent(s)
 	}
 	return fmt.Sprintf("Shown a %s component.", s.Component)
 }

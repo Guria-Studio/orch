@@ -21,10 +21,15 @@ func branch(component string) *jsonschema.Schema {
 		Required:             []string{"component"},
 		AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
 	}
-	if component == Options {
-		b.Required = append(b.Required, "question", "choices")
-	}
+	b.Required = append(b.Required, required[component]...)
 	return b
+}
+
+// required is the fields each component must have besides component.
+var required = map[string][]string{
+	Options: {"question", "choices"},
+	Chart:   {"kind", "labels", "series"},
+	Table:   {"columns", "rows"},
 }
 
 // properties is a component's fields other than component, each with its
@@ -79,8 +84,60 @@ func properties(component string) map[string]*jsonschema.Schema {
 				Description: fmt.Sprintf("spend: the last this many UTC days, today included (%d..%d, default %d)", MinSpendDays, MaxSpendDays, DefaultSpendDays),
 			},
 		}
+	case Chart:
+		return map[string]*jsonschema.Schema{
+			"title": agentTitle(),
+			"kind": {
+				Type: "string", Enum: []any{KindBar, KindLine},
+				Description: "chart: bar or line",
+			},
+			"labels": {
+				Type: "array", Items: str(0, MaxCellLen, ""),
+				MinItems: jsonschema.Ptr(1), MaxItems: jsonschema.Ptr(MaxPoints),
+				Description: fmt.Sprintf("chart: the x axis, 1 to %d labels in order", MaxPoints),
+			},
+			"series": {
+				Type: "array",
+				Items: &jsonschema.Schema{
+					Type: "object",
+					Properties: map[string]*jsonschema.Schema{
+						"name": str(1, MaxCellLen, "the series' name, shown in the legend"),
+						"values": {
+							Type: "array", Items: &jsonschema.Schema{Type: "number"}, MaxItems: jsonschema.Ptr(MaxPoints),
+							Description: "one number per label, in the labels' order",
+						},
+					},
+					Required:             []string{"name", "values"},
+					AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
+				},
+				MinItems: jsonschema.Ptr(1), MaxItems: jsonschema.Ptr(MaxSeries),
+				Description: fmt.Sprintf("chart: 1 to %d series, each with as many values as labels", MaxSeries),
+			},
+		}
+	case Table:
+		return map[string]*jsonschema.Schema{
+			"title": agentTitle(),
+			"columns": {
+				Type: "array", Items: str(0, MaxCellLen, ""),
+				MinItems: jsonschema.Ptr(1), MaxItems: jsonschema.Ptr(MaxColumns),
+				Description: fmt.Sprintf("table: 1 to %d column names", MaxColumns),
+			},
+			"rows": {
+				Type:        "array",
+				Items:       &jsonschema.Schema{Type: "array", Items: str(0, MaxCellLen, ""), MaxItems: jsonschema.Ptr(MaxColumns)},
+				MaxItems:    jsonschema.Ptr(MaxRows),
+				Description: fmt.Sprintf("table: at most %d rows, each as many text cells (at most %d characters) as columns", MaxRows, MaxCellLen),
+			},
+		}
 	}
 	return map[string]*jsonschema.Schema{}
+}
+
+// agentTitle is the optional heading of a Chart or a Table: one schema for
+// both, so the advertised flat schema holds the same title for each; a new
+// value per call, since a schema tree may not share a node.
+func agentTitle() *jsonschema.Schema {
+	return &jsonschema.Schema{Type: "string", MaxLength: jsonschema.Ptr(MaxCellLen), Description: "chart, table: a heading, shown as text"}
 }
 
 // Schema is the strict input schema of the named components: a oneOf of
@@ -100,6 +157,8 @@ var componentHelp = map[string]string{
 	Options:  "a decision for the operator, who answers with a click",
 	Estimate: "what the next run would cost and take, figures from orch",
 	Spend:    "what the project spent per provider and day, figures from orch",
+	Chart:    "bars or lines of figures the agent supplies, marked as the agent's",
+	Table:    "columns and rows of text the agent supplies, marked as the agent's",
 }
 
 // ToolSchema is the schema orch_show advertises, which the go-sdk checks
