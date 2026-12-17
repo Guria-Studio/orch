@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Copy, ExternalLink, LoaderCircle, Radio, X } from "lucide-react";
-import { Clipboard, Events } from "@wailsio/runtime";
+import { Events } from "@wailsio/runtime";
+import { copyText } from "../clipboard";
 import { Browser, Tunnels } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Share, ShareCapability, ShareFacts } from "../models";
 import { activeShares, openableURL, pollDelay, shareErrorText, shareWarnings } from "../shares";
@@ -15,14 +16,6 @@ import { toastError } from "../toasts";
 // token) live in desktop/tunnels.go; this is only the page. What an action
 // reports (a stop or a share that failed) is a toast; a failed share's own
 // reason stays on its row, with the button that dismisses it.
-
-async function copyText(text: string) {
-  try {
-    await Clipboard.SetText(text);
-  } catch {
-    await navigator.clipboard.writeText(text);
-  }
-}
 
 // The shares, refreshed when the backend says they changed, quickly while one
 // is coming up and slowly while one is open. With nothing exposed nothing polls.

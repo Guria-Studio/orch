@@ -18,15 +18,29 @@ const h = vi.hoisted(() => {
     attach: vi.fn(),
     detach: vi.fn(),
     toastError: vi.fn(),
+    toast: vi.fn(),
+    push: vi.fn(),
+    bracketed: false,
+    emit: (_e: { id: string; data?: string }) => {},
   };
 });
-vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} } }));
+vi.mock("@wailsio/runtime", () => ({
+  Events: {
+    On: (_name: string, fn: (ev: { data: unknown }) => void) => {
+      h.emit = (e) => fn({ data: e });
+      return () => {};
+    },
+  },
+}));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     cols = 80;
     rows = 24;
     options: Record<string, unknown> = {};
+    get modes() {
+      return { bracketedPasteMode: h.bracketed };
+    }
     private onInput: (d: string) => void = () => {};
     constructor() {
       h.term = { type: (d) => this.onInput(d) };
@@ -48,11 +62,12 @@ vi.mock("@xterm/xterm", () => ({
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Terminals: h.api }));
 vi.mock("../remoteTerminals", () => ({ attach: h.attach, detach: h.detach }));
-vi.mock("../toasts", () => ({ toastError: h.toastError }));
+vi.mock("../toasts", () => ({ toastError: h.toastError, toast: h.toast, refuseOffline: h.push }));
 
 import { qualify } from "../hosts";
 import { initialServers, serversReducer, type ServerInfo } from "../servers";
 import { TerminalView } from "./Terminal";
+import { post } from "../terminalInbox";
 
 const SID = "ab12cd34";
 const ROOT = qualify(SID, "/srv/app");
@@ -63,7 +78,8 @@ const flush = () => act(async () => {});
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  for (const f of [...Object.values(h.api), h.attach, h.detach, h.toastError]) f.mockReset();
+  for (const f of [...Object.values(h.api), h.attach, h.detach, h.toastError, h.toast, h.push]) f.mockReset();
+  h.bracketed = false;
   h.api.Close.mockResolvedValue(undefined);
   h.api.Write.mockResolvedValue(undefined);
   h.detach.mockResolvedValue(undefined);
@@ -186,5 +202,81 @@ describe("TerminalView in a folder on a server", () => {
     rerender(view(box("connected")));
     h.term!.type("ls\r");
     expect(h.api.Write).toHaveBeenCalledWith(RID, "ls\r");
+  });
+});
+
+// A chat code block's Send / Run (codeToTerminal.ts): posted to the tab's
+// inbox, written once the shell has opened and gone quiet.
+describe("TerminalView receiving a chat's code", () => {
+  const quiet = () => act(() => new Promise((r) => setTimeout(r, 250)));
+  const local = (tabId: string) => <TerminalView tabId={tabId} root="/p" active={false} fontSize={13} />;
+  const prompt = (id: string) => act(() => h.emit({ id, data: btoa("$ ") }));
+
+  it("Send writes the text without Enter to an open shell", async () => {
+    h.api.Open.mockResolvedValue("L1");
+    render(local("tab-send"));
+    await flush();
+    await prompt("L1");
+    act(() => post("tab-send", { text: "ls -la", run: false }));
+    await quiet();
+    expect(h.api.Write).toHaveBeenCalledWith("L1", "ls -la");
+  });
+
+  it("Run writes the text and Enter", async () => {
+    h.api.Open.mockResolvedValue("L2");
+    render(local("tab-run"));
+    await flush();
+    await prompt("L2");
+    act(() => post("tab-run", { text: "ls -la", run: true }));
+    await quiet();
+    expect(h.api.Write).toHaveBeenCalledWith("L2", "ls -la\r");
+  });
+
+  it("posted before a new terminal opened, waits for its prompt, then writes", async () => {
+    const open = h.deferred<string>();
+    h.api.Open.mockReturnValue(open.promise);
+    post("tab-new", { text: "make test", run: true });
+    render(local("tab-new"));
+    open.resolve("L3");
+    await flush();
+    expect(h.api.Write).not.toHaveBeenCalled();
+    await prompt("L3");
+    await quiet();
+    expect(h.api.Write).toHaveBeenCalledWith("L3", "make test\r");
+  });
+
+  it("wraps it in a bracketed paste when the shell turned that on", async () => {
+    h.api.Open.mockResolvedValue("L4");
+    h.bracketed = true;
+    render(local("tab-bracket"));
+    await flush();
+    await prompt("L4");
+    act(() => post("tab-bracket", { text: "a\nb", run: false }));
+    await quiet();
+    expect(h.api.Write).toHaveBeenCalledWith("L4", "\x1b[200~a\nb\x1b[201~");
+  });
+
+  it("refuses to Send several lines to a shell without bracketed paste, writing nothing", async () => {
+    h.api.Open.mockResolvedValue("L5");
+    render(local("tab-lines"));
+    await flush();
+    await prompt("L5");
+    act(() => post("tab-lines", { text: "a\nb", run: false }));
+    await quiet();
+    expect(h.api.Write).not.toHaveBeenCalled();
+    expect(h.toast).toHaveBeenCalledWith("warning", expect.any(String));
+  });
+
+  it("writes nothing while its server is offline, and says so", async () => {
+    h.api.Open.mockResolvedValue(RID);
+    h.attach.mockResolvedValue(undefined);
+    const { rerender } = render(<TerminalView tabId="tab-off" root={ROOT} active={false} fontSize={13} servers={box("connected")} />);
+    await flush();
+    await prompt(RID);
+    rerender(<TerminalView tabId="tab-off" root={ROOT} active={false} fontSize={13} servers={box("offline")} />);
+    act(() => post("tab-off", { text: "ls", run: true }));
+    await quiet();
+    expect(h.api.Write).not.toHaveBeenCalled();
+    expect(h.push).toHaveBeenCalledWith(expect.objectContaining({ code: "remote.offline" }));
   });
 });

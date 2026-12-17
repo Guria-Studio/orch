@@ -5,6 +5,8 @@ import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteF
 import { initialServers, serversAction, type ServerInfo } from "./servers";
 import { restoreTabs } from "./remoteTabs";
 import { remoteLabel } from "./terminalView";
+import { routeToTerminal } from "./codeToTerminal";
+import { post as postToTerminal } from "./terminalInbox";
 import { folderServers, forFolders, projectBase, toWorkspaces, useProjects } from "./api";
 import { hostOf } from "./hosts";
 import { useConversations, useQueueRunner } from "./chat";
@@ -20,7 +22,7 @@ import { whenIdle } from "./chunkLoad";
 import { dirtyKeys, dropDraft, subscribeDrafts } from "./editor";
 import { InitOrchDialog } from "./shell/InitOrch";
 import { Toaster } from "./shell/Toaster";
-import { toast, toastError } from "./toasts";
+import { refuseOffline, toast, toastError } from "./toasts";
 import { addFolder, Landing, TaskList } from "./shell/Main";
 import { AddProjectContext, AddProjectFlow, type AddProjectCtx, type RepoDone } from "./shell/AddProject";
 import type { AddChoice } from "./addProject";
@@ -145,6 +147,19 @@ export default function App() {
     setPickedRoot(wt.root);
   };
   const onOpenTerminal = (root: string) => open({ kind: "terminal", id: crypto.randomUUID(), root });
+  // A chat code block's Send to terminal / Run (codeToTerminal.ts): to the
+  // project's terminal used last, else a new one in its folder, shown; a
+  // project on a server that is not connected is refused before anything opens.
+  const lastTerminal = useRef<Record<string, string>>({}); // root -> key of its terminal tab last active
+  useEffect(() => {
+    if (current?.kind === "terminal" && !current.agent) lastTerminal.current[current.root] = tabKey(current);
+  }, [current]);
+  const codeToTerminal = (root: string, text: string, run: boolean) => {
+    const r = routeToTerminal(state, root, servers, { newId: () => crypto.randomUUID(), recent: lastTerminal.current[root] });
+    if (!r.ok) return void refuseOffline(r);
+    postToTerminal(r.tabId, { text, run });
+    setState(r.state);
+  };
   // The right panel's project: the open task's, else the active folder's (its
   // task overview and latest events).
   const panelProject = taskProject ?? workspaces.find((w) => w.root === activeRoot)?.project ?? null;
@@ -582,6 +597,7 @@ export default function App() {
         onQueue={(action) => dispatch({ type: "queue", id: conversation.id, action })}
         onCancel={() => void ChatService.Cancel(conversation.id)}
         onOpenFile={(path) => open({ kind: "file", root: conversation.root, path })}
+        onCode={(text, run) => codeToTerminal(conversation.root, text, run)}
       />
     ) : (
       <div className="p-6 text-sm text-muted-fg">{t("shell.conversation_ended")}</div>
@@ -709,7 +725,7 @@ export default function App() {
               {state.tabs.map((tab) =>
                 tab.kind === "terminal" ? (
                   <div key={tabKey(tab)} className={`absolute inset-0 ${state.active === tabKey(tab) ? "" : "invisible"}`}>
-                    <TerminalView root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={state.active === tabKey(tab)} fontSize={prefs.fontSize || 12} />
+                    <TerminalView tabId={tab.id} root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={state.active === tabKey(tab)} fontSize={prefs.fontSize || 12} />
                   </div>
                 ) : null,
               )}
