@@ -156,9 +156,12 @@ jobs:
               "tools": { "core": [] }
             }
 
+      # Only an answer is parsed. When the call itself failed (quota, spending
+      # cap, HTTP error) there is nothing to read, and the last step below
+      # ends the run green with a notice instead.
       - name: Parse the triage
         id: parse
-        if: steps.key.outputs.present == 'true'
+        if: steps.key.outputs.present == 'true' && steps.gemini.outcome == 'success'
         continue-on-error: true
         env:
           RAW: ${{ steps.gemini.outputs.summary }}
@@ -290,8 +293,21 @@ jobs:
           fi
           echo "triaged #$ISSUE: proposed priority:$priority type:$type milestone $MILESTONE (labels kept: $keep, milestone set: $set_ms)"
 
+      # Two different failures. The model not answering at all (the key hit
+      # its quota or spending cap, the API errored) is not this repository's
+      # bug and not the issue author's: the run ends green, says so, and posts
+      # nothing. Ten runs in a row went red that way in December 2026. An
+      # answer that came back and could not be read is a real defect in the
+      # prompt or the parser, and stays red.
       - name: Say so when the triage failed
         if: steps.key.outputs.present == 'true' && steps.parse.outcome != 'success' && steps.parse_retry.outcome != 'success'
+        env:
+          CALL: ${{ steps.gemini.outcome }}
+          RETRY_CALL: ${{ steps.gemini_retry.outcome }}
         run: |
+          if [ "$CALL" != success ] || [ "$RETRY_CALL" = failure ]; then
+            echo "::notice title=Triage skipped::The model call failed (quota, spending cap or API error; see the 'Run the triager' step). Nothing was labelled or posted. Re-run with workflow_dispatch once the key works."
+            exit 0
+          fi
           echo "::error title=Triage failed::The triager's answer could not be parsed; the issue was left unlabelled. Re-run with workflow_dispatch."
           exit 1

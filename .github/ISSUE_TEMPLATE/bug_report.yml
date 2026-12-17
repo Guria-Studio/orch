@@ -1,0 +1,60 @@
+name: Bug report
+description: orch does something wrong.
+labels: ["type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. A security problem does **not** go here: report it privately at
+        https://github.com/Guria-Studio/orch/security/advisories/new (see SECURITY.md).
+
+        Before pasting output, remove tokens, API keys and anything else you would not publish.
+        Paths under your home directory can be shortened to `~`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The smallest steps that show it. A minimal `tasks.json` or config snippet helps.
+      placeholder: |
+        1. orch init ...
+        2. orch run ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: orch version
+      description: Output of `orch --version`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: orch doctor
+      description: Output of `orch doctor`, run in the project where it happens.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: OS and architecture, and which agent CLI(s) the task used.
+      placeholder: macOS 15 arm64, claude 2.x
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or other context
+      description: Relevant lines from the run's output or `orch events <task-id>`, screenshots of the desktop app or dashboard.
+      render: text

@@ -1,0 +1,124 @@
+name: Fork gate
+
+# Publishes the `fork-review` check on every pull request. A PR from a branch
+# of this repository passes. A PR from a fork fails until a maintainer has
+# read it and applied the `maintainer-reviewed` label; a later push takes the
+# label off again. The rules are .github/review/fork-gate.sh; why they exist
+# is docs/CI-REVIEW.md ("Pull requests from forks").
+#
+# `pull_request_target`, deliberately, and safe only because of what it does
+# NOT do: it never checks out, builds or runs the PR's code. It runs this
+# file and fork-gate.sh as they are on the base branch, and reads nothing of
+# the PR but its metadata (labels, who labelled it, the head repository and
+# SHA), through the API. A `pull_request` workflow would not do: on a fork it
+# gets a read-only token that cannot publish a check, and it runs the fork's
+# own copy of the workflow, which the fork can rewrite.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gate:
+    name: Fork gate
+    # Another label coming or going changes nothing here.
+    if: >-
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled')
+      || github.event.label.name == 'maintainer-reviewed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: write
+      # Removing the label after a push.
+      pull-requests: write
+    steps:
+      # The base branch's copy (pull_request_target's default ref), never the
+      # PR's head. Only the gate's own two files.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/review/fork-gate.sh
+            .github/review/fork-gate.test.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Self-test the gate
+        run: bash .github/review/fork-gate.test.sh
+
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+          # Empty when the fork was deleted: that still counts as a fork.
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          LABEL=maintainer-reviewed
+          fork=true
+          [ "$HEAD_REPO" = "$REPO" ] && fork=false
+
+          # Read now, not from the event: a re-run must see today's labels.
+          labeled=$(gh pr view "$PR" --repo "$REPO" --json labels \
+            --jq "any(.labels[]; .name == \"$LABEL\")")
+
+          perm=""
+          if [ "$fork" = true ] && [ "$labeled" = true ]; then
+            # Whoever applied the label last. Labels need triage access, but
+            # only write counts: triage reads as `read` in this field.
+            who=$(gh api --paginate --slurp "repos/$REPO/issues/$PR/events" \
+              | jq -r --arg l "$LABEL" '[add[] | select(.event == "labeled" and .label.name == $l)] | last | .actor.login // empty')
+            if [ -n "$who" ]; then
+              perm=$(gh api "repos/$REPO/collaborators/$who/permission" --jq .permission 2>/dev/null || echo none)
+            fi
+            echo "label applied by: ${who:-unknown} ($perm)"
+          fi
+
+          bash .github/review/fork-gate.sh --fork "$fork" --action "$ACTION" \
+            --labeled "$labeled" --labeler-permission "$perm" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Take the label off
+        if: steps.decide.outputs.remove_label == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr edit "$PR" --repo "$REPO" --remove-label maintainer-reviewed
+
+      # Always: an error above must still leave a red check, never none.
+      - name: Publish the fork-review check
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CONCLUSION: ${{ steps.decide.outputs.conclusion }}
+          TITLE: ${{ steps.decide.outputs.title }}
+          SUMMARY: ${{ steps.decide.outputs.summary }}
+        run: |
+          set -euo pipefail
+          if [ "$CONCLUSION" != success ]; then
+            CONCLUSION=failure
+            TITLE=${TITLE:-Gate failed}
+            SUMMARY=${SUMMARY:-The fork gate could not decide; see the run log. This is not a pass.}
+          fi
+          jq -n --arg sha "$HEAD_SHA" --arg c "$CONCLUSION" --arg t "$TITLE" --arg s "$SUMMARY" \
+            '{name: "fork-review", head_sha: $sha, status: "completed",
+              conclusion: $c, output: {title: $t, summary: $s}}' \
+            | gh api "repos/$REPO/check-runs" -X POST --input - >/dev/null
+          echo "fork-review: $CONCLUSION — $TITLE"
+          [ "$CONCLUSION" = success ]
