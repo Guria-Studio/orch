@@ -6,45 +6,115 @@ name: Desktop
 # and only the signing step sees the secrets: a pull request's code (make web,
 # the frontend's install, the Taskfile) never runs next to them. The app is an
 # artifact of the run, not a release.
+#
+# desktop-test is a required check, so the workflow has no `paths:` filter: a
+# filtered-out workflow never reports and the pull request could never merge.
+# The `changes` job decides instead; desktop-test always runs and, when nothing
+# the app is built from changed, succeeds in seconds without testing.
 on:
   pull_request:
     branches: [main, develop]
-    paths: ['desktop/**', 'internal/**', 'web/**', '.github/workflows/desktop.yml']
   push:
     branches: [main, develop]
-    paths: ['desktop/**', 'internal/**', 'web/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  desktop-test:
+  # Did anything the app is built from change? The old `paths:` filter, plus
+  # release-desktop.yml (it packages the same app). Anything it cannot tell
+  # (workflow_dispatch, a new branch, a base it cannot diff) counts as changed.
+  changes:
     runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.diff.outputs.desktop }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          case "$EVENT" in
+            pull_request) range="$PR_BASE...$PR_HEAD" ;;
+            push) range="$PUSH_BEFORE..$SHA" ;;
+            *) range="" ;;
+          esac
+          desktop=true
+          if [ -n "$range" ] && ! printf '%s' "$range" | grep -q '^0\{40\}' \
+            && files=$(git diff --name-only "$range" 2>/dev/null); then
+            if printf '%s\n' "$files" | grep -Eq '^(desktop/|internal/|web/|\.github/workflows/(desktop|release-desktop)\.yml$)'; then
+              desktop=true
+            else
+              desktop=false
+            fi
+          fi
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
+          echo "::notice::desktop changes: $desktop (${range:-$EVENT})"
+
+  # Required check: always runs, never skipped as a job; only its steps are.
+  # A failed `changes` would skip it (and a skipped check can pass): so it
+  # runs unless cancelled, and fails when `changes` did not succeed.
+  desktop-test:
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      RUN: ${{ needs.changes.outputs.desktop }}
+    steps:
+      - if: needs.changes.result != 'success'
+        env:
+          RESULT: ${{ needs.changes.result }}
+        run: |
+          echo "::error::the changes job did not succeed ($RESULT)"
+          exit 1
+      - if: env.RUN != 'true'
+        run: echo "::notice::no desktop changes, skipped"
+      - if: env.RUN == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - if: env.RUN == 'true'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: desktop/go.mod
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - if: env.RUN == 'true'
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 9
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - if: env.RUN == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: 'pnpm'
           cache-dependency-path: |
             web/pnpm-lock.yaml
             desktop/frontend/pnpm-lock.yaml
-      - run: make web
-      - run: cd desktop && CGO_ENABLED=0 go test -tags purego ./...
-      - run: cd desktop && CGO_ENABLED=0 GOOS=darwin go vet -tags purego ./...
-      - run: cd desktop && CGO_ENABLED=0 GOOS=linux go vet -tags purego ./...
+      - if: env.RUN == 'true'
+        run: make web
+      - if: env.RUN == 'true'
+        run: cd desktop && CGO_ENABLED=0 go test -tags purego ./...
+      - if: env.RUN == 'true'
+        run: cd desktop && CGO_ENABLED=0 GOOS=darwin go vet -tags purego ./...
+      - if: env.RUN == 'true'
+        run: cd desktop && CGO_ENABLED=0 GOOS=linux go vet -tags purego ./...
       # The bindings are committed (frontend/bindings): the typecheck catches
       # a page that no longer matches them.
-      - run: cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test
+      - if: env.RUN == 'true'
+        run: cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test
 
+  # Not required: skipped whole when nothing relevant changed.
   desktop-macos:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

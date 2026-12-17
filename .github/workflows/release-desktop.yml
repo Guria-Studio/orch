@@ -13,10 +13,15 @@ name: Release desktop app
 # ..._UNSIGNED.dmg, and the release notes say so. Only a build of a tag ever
 # sees the secrets; a dry run of a branch never does.
 #
-# Dry run: Actions > Release desktop app > Run workflow, with `publish` off
-# (the default). The DMG is then only this run's artifact. With `ref` set to
-# an existing tag and `publish` on, the DMG is (re)attached to that tag's
-# release, replacing an asset of the same name.
+# Dry run: a pull request to develop or main that touches what the DMG is
+# made from (the paths below) runs the package job as a dry run: version from
+# `git describe`, every check, the DMG as a 3-day artifact, no signing, no
+# publish job. workflow_dispatch only exists for a workflow file on the
+# default branch (main), so until desktop/ reaches main the pull request is
+# the only way to run this before a tag. Once it is on main: Actions >
+# Release desktop app > Run workflow, with `publish` off (the default), is a
+# dry run too; with `ref` set to an existing tag and `publish` on, the DMG is
+# (re)attached to that tag's release, replacing an asset of the same name.
 #
 # Desktop lives on `develop` until it reaches `main`; tags are cut on `main`,
 # and a tag push runs the workflow file of the tagged commit, so this runs
@@ -25,6 +30,19 @@ on:
   push:
     tags:
       - 'v[0-9]*'
+  # What changes the packaged app or the checks below; the app's Go code is
+  # packaged by desktop.yml on every desktop PR already. cmd/orch/** because
+  # the bundled orch's `--version` line is checked here.
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - '.github/workflows/release-desktop.yml'
+      - 'desktop/build/**'
+      - 'desktop/scripts/**'
+      - 'desktop/Taskfile.yml'
+      - 'desktop/go.mod'
+      - 'desktop/go.sum'
+      - 'cmd/orch/**'
   workflow_dispatch:
     inputs:
       ref:
@@ -41,7 +59,8 @@ permissions:
 
 concurrency:
   group: release-desktop-${{ inputs.ref || github.ref }}
-  cancel-in-progress: false
+  # A newer push to the same PR supersedes its dry run; a release never is.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   package:
@@ -72,6 +91,11 @@ jobs:
           is_tag=false
           if [ "$EVENT" = push ]; then
             version="${GITHUB_REF#refs/tags/}"; is_tag=true; publish=true
+          elif [ "$EVENT" = pull_request ]; then
+            # A dry run: never a tag (so never signed), never published. A
+            # describe (v0.33.0-12-gabc1234) stamps a non-zero 0.33.0, so a
+            # stamp that did nothing would not pass as the template's 0.0.0.
+            version="$(git describe --tags --always)"; publish=false
           else
             publish="$PUBLISH_INPUT"
             if [ -n "$REF_INPUT" ] && git rev-parse -q --verify "refs/tags/$REF_INPUT" >/dev/null; then
@@ -217,7 +241,7 @@ jobs:
           name: orch-desktop-dmg
           path: dist/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
 
   publish:
     needs: package
