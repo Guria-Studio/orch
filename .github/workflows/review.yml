@@ -64,7 +64,7 @@ jobs:
       reason: ${{ steps.evaluate.outputs.reason }}
       changed_lines: ${{ steps.evaluate.outputs.changed_lines }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -213,7 +213,7 @@ jobs:
       pull-requests: write
       checks: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           # Full history, so the prompt step can build the diff itself when
@@ -318,7 +318,7 @@ jobs:
       # The CLI itself, not the run-gemini-cli action: the action hands the
       # prompt over as one environment string and one argv string, both
       # capped at 128 KiB. Pinned version, installed without the API key.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.key.outputs.present == 'true'
         with:
           node-version: '22'
@@ -360,7 +360,7 @@ jobs:
       - name: Keep the raw reviewer output
         if: steps.key.outputs.present == 'true'
         run: cp raw.txt reviewer-raw.txt 2>/dev/null || touch reviewer-raw.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.key.outputs.present == 'true'
         with:
           name: reviewer-raw-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
@@ -420,7 +420,7 @@ jobs:
       # The validated verdict, for the next measurement (#521 recommendation
       # 8): the comment is edited in place and its edit history is not a
       # dependable record.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.parse.outcome == 'success' || steps.parse_retry.outcome == 'success'
         with:
           name: review-json-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
