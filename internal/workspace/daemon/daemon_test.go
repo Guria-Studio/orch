@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,17 +60,12 @@ func shortDir(t *testing.T) string {
 type logs struct {
 	mu    sync.Mutex
 	lines []string
-	grew  chan struct{} // closed, and replaced, by each logf: await's wake-up
 }
 
 func (l *logs) logf(format string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lines = append(l.lines, fmt.Sprintf(format, args...))
-	if l.grew != nil {
-		close(l.grew)
-		l.grew = nil
-	}
 }
 
 func (l *logs) has(sub string) bool {
@@ -92,37 +86,6 @@ func (l *logs) all() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return append([]string(nil), l.lines...)
-}
-
-// await reports whether every sub reached the log within testTimeout. The
-// daemon logs after it acted: a refusal, say, is logged after the GOAWAY left,
-// so the client can see the effect before the line exists. Checking for a line
-// right after the effect was a race (#826); await waits for it instead.
-func (l *logs) await(subs ...string) bool {
-	timeout := time.After(testTimeout)
-	for {
-		l.mu.Lock()
-		missing := false
-		for _, sub := range subs {
-			if !slices.ContainsFunc(l.lines, func(s string) bool { return strings.Contains(s, sub) }) {
-				missing = true
-			}
-		}
-		if !missing {
-			l.mu.Unlock()
-			return true
-		}
-		if l.grew == nil {
-			l.grew = make(chan struct{})
-		}
-		grew := l.grew
-		l.mu.Unlock()
-		select {
-		case <-grew:
-		case <-timeout:
-			return false
-		}
-	}
 }
 
 // fixture is a daemon serving a temp socket with a temp HOME.
