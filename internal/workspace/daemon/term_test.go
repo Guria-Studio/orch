@@ -456,7 +456,7 @@ func isSessionEnded(err error) bool {
 func TestAnAttachAfterAQuickExitGetsTheOutputAndTheCode(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
-	ctx := ctxT(t)
+	ctx := workspace.WithHomeTerminal(ctxT(t)) // a terminal in home, asked for by name (#815)
 	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", "echo hi; exit 3"}, workspace.Size{Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatal(err)
@@ -488,7 +488,7 @@ const localMaxEnded = 16
 func TestAnEndedSessionEvictedByTheHostLeavesTheRegistry(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
-	ctx := ctxT(t)
+	ctx := workspace.WithHomeTerminal(ctxT(t)) // a terminal in home, asked for by name (#815)
 	var ids []string
 	for i := range localMaxEnded + 1 {
 		id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", "echo n" + strconv.Itoa(i) + "; exit " + strconv.Itoa(i)}, workspace.Size{Cols: 80, Rows: 24})
