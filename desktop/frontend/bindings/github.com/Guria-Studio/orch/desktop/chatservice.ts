@@ -101,6 +101,15 @@ export function Detach(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * InstalledAgents is bound: the agents on this machine, whatever the folder
+ * (a folder's own acp.agents are listed by Agents). Nothing is run: PATH
+ * lookups and stats only.
+ */
+export function InstalledAgents(): $CancellablePromise<$models.InstalledAgent[] | null> {
+    return $Call.ByID(1426752569);
+}
+
+/**
  * Open starts the agent named by spec, "<id>[/<model>]", in projectDir.
  */
 export function Open(projectDir: string, spec: string): $CancellablePromise<$models.Opened> {

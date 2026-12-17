@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type ComponentProps } from "react";
 import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, SquareTerminal } from "lucide-react";
-import { ChatService, Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { About, CLISpend, CLIUsage, Prefs } from "../models";
 import type { Workspace } from "../api";
 import { Kbd } from "./bits";
 import { ProjectsSetup, SHORTCUTS } from "./Main";
 import { ServersSection } from "./Servers";
+import { AgentsSettings } from "./SettingsAgents";
 import { USAGE_PREFS_EVENT } from "./Usage";
 import { budgetInputValue, parseBudget } from "./usageSpend";
 import { toastError } from "../toasts";
@@ -118,7 +119,7 @@ export function SettingsPage({
             </Page>
           )}
           {section === "language" && <LanguageSettings />}
-          {section === "agents" && <Agents prefs={prefs} workspaces={workspaces} save={save} />}
+          {section === "agents" && <AgentsSettings prefs={prefs} workspaces={workspaces} save={save} />}
           {section === "usage" && <UsageSettings prefs={prefs} save={save} />}
           {section === "terminal" && (
             <Page title={t("settings.section.terminal")} hint={t("settings.terminal.hint")}>
@@ -160,52 +161,6 @@ export function SettingsPage({
         </div>
       </div>
     </div>
-  );
-}
-
-// The default agent, picked from what the folders configure (acp.agents) or
-// typed as agent[/model].
-function Agents({ prefs, workspaces, save }: { prefs: Prefs; workspaces: Workspace[]; save: (p: Partial<Prefs>) => Promise<void> }) {
-  const t = useT();
-  const [agents, setAgents] = useState<string[]>([]);
-  const roots = workspaces.map((w) => w.root).join("\n");
-  useEffect(() => {
-    void Promise.all(
-      roots
-        .split("\n")
-        .filter(Boolean)
-        .map((r) => ChatService.Agents(r).then((a) => a ?? [], () => [] as string[])),
-    ).then((lists) => setAgents([...new Set(lists.flat())].sort()));
-  }, [roots]);
-  return (
-    <Page title={t("settings.section.agents")} hint={t("settings.agents.hint")}>
-      <SettingsGroup title={t("settings.agents.group")}>
-        <SettingsRow title={t("settings.agents.default")} hint={t("settings.agents.default_hint")}>
-          <TextInput value={prefs.defaultAgent ?? ""} placeholder="claude-acp" mono list="settings-agents" onSave={(defaultAgent) => void save({ defaultAgent })} />
-          <datalist id="settings-agents">
-            {agents.map((a) => (
-              <option key={a} value={a} />
-            ))}
-          </datalist>
-        </SettingsRow>
-        {agents.length > 0 && (
-          <SettingsRow title={t("settings.agents.configured")}>
-            <div className="flex max-w-80 flex-wrap justify-end gap-1.5">
-              {agents.map((a) => (
-                <button
-                  key={a}
-                  type="button"
-                  onClick={() => void save({ defaultAgent: a })}
-                  className={`rounded-md border px-2 py-0.5 font-mono text-xs ${a === prefs.defaultAgent ? "border-accent/60 text-accent-soft" : "border-line-strong text-fg/80 hover:bg-muted"}`}
-                >
-                  {a}
-                </button>
-              ))}
-            </div>
-          </SettingsRow>
-        )}
-      </SettingsGroup>
-    </Page>
   );
 }
 
