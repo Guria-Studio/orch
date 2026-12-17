@@ -157,24 +157,30 @@ var errUnauthorized = errors.New("refused a connection")
 // compares the answer with d.token in constant time. A client that answers
 // anything else, or nothing within d.helloTimeout, is sent GOAWAY
 // remote.unauthorized (when that can still be written) and never sees the
-// HELLO; the caller closes nc. ctx ending closes nc.
+// HELLO; the caller closes nc. ctx ending closes nc. Every error it returns
+// it has already logged, a refusal before the GOAWAY leaves, so whoever sees
+// the refusal can already find why in the log (as socket.go's accept does).
 func (d *Daemon) authenticate(ctx context.Context, nc net.Conn) error {
 	if err := nc.SetDeadline(time.Now().Add(d.helloTimeout)); err != nil {
-		return fmt.Errorf("daemon: AUTH deadline: %w", err)
+		return d.logged(fmt.Errorf("daemon: AUTH deadline: %w", err))
 	}
 	stop := context.AfterFunc(ctx, func() { _ = nc.Close() })
 	err := d.checkToken(nc)
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
+		err = d.logged(fmt.Errorf("%w: %w", errUnauthorized, err))
 		// The client learns that it was refused, and nothing more.
 		_ = wire.WriteFrame(nc, wire.Frame{Type: wire.TypeGoaway, Payload: []byte(wire.ReasonUnauthorized)})
 	}
-	if !stop() { // ctx ended: nc is closed, whatever the exchange said
-		return fmt.Errorf("daemon: AUTH: %w", ctx.Err())
+	if !stop() || ctx.Err() != nil { // ctx ended: nc is closed, whatever the exchange said
+		return d.logged(fmt.Errorf("daemon: AUTH: %w", ctx.Err()))
 	}
-	if err != nil {
-		return fmt.Errorf("%w: %w", errUnauthorized, err)
-	}
-	return nil // hello sets its own deadline next
+	return err // the refusal, logged; or nil, and hello sets its own deadline next
+}
+
+// logged logs err and returns it.
+func (d *Daemon) logged(err error) error {
+	d.logf("%v", err)
+	return err
 }
 
 // checkToken asks for the token on nc and checks the answer.

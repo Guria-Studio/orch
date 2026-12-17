@@ -421,8 +421,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 			defer wg.Done()
 			defer d.idle.addClients(-1)
 			if err := d.authenticate(ctx, nc); err != nil {
-				d.logf("%v", err)
-				_ = nc.Close() // refused: the log says why
+				_ = nc.Close() // refused: authenticate logged why
 				return
 			}
 			if err := d.ServeConn(ctx, nc); err != nil {

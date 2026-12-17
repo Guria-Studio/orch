@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -176,17 +175,14 @@ func TestReadTokenRefusesAFileOthersCanRead(t *testing.T) {
 // An attach whose token the daemon refuses says so and passes nothing on:
 // the desktop gets the attach's error, not a broken stream.
 func TestAttachWithAWrongTokenFailsSayingSo(t *testing.T) {
-	// The daemon logs the refusal after the GOAWAY has left, so Attach can
-	// return before the line exists. Holding the line until Attach returned
-	// makes that order the one every run sees (#826).
-	held := make(chan struct{})
-	var release sync.Once
-	t.Cleanup(func() { release.Do(func() { close(held) }) })
+	// The daemon logs the refusal before the GOAWAY leaves, so by the time
+	// Attach returns, the line is there. A slow log (a full disk, say) makes
+	// any other order show: the client would see the refusal first (#826).
 	f := startDaemon(t, func(d *Daemon) {
 		logf := d.logf
 		d.logf = func(format string, args ...any) {
 			if strings.Contains(fmt.Sprintf(format, args...), "a wrong token") {
-				<-held
+				time.Sleep(100 * time.Millisecond)
 			}
 			logf(format, args...)
 		}
@@ -203,9 +199,8 @@ func TestAttachWithAWrongTokenFailsSayingSo(t *testing.T) {
 	if out.Len() != 0 {
 		t.Errorf("a refused attach passed on %q", out.String())
 	}
-	release.Do(func() { close(held) })
-	if !f.logs.await("a wrong token") {
-		t.Errorf("the refusal is not in the log: %q", f.logs.all())
+	if !f.logs.has("refused a connection: a wrong token") {
+		t.Errorf("the client saw the refusal before the log said why: %q", f.logs.all())
 	}
 }
 
