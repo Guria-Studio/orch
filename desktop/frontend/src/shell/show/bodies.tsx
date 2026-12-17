@@ -1,5 +1,7 @@
 import type { ComponentType } from "react";
 import type { ShowDone, Shown } from "../../show";
+import { AgentChart } from "./AgentChart";
+import { AgentTable } from "./AgentTable";
 import { EstimateCard } from "./EstimateCard";
 import { OptionsCard } from "./OptionsCard";
 import { SpendChart } from "./SpendChart";
@@ -15,6 +17,8 @@ const BODIES: Record<string, ComponentType<BodyProps>> = {
   options: OptionsCard,
   estimate: EstimateCard,
   spend: SpendChart,
+  chart: AgentChart,
+  table: AgentTable,
 };
 
 export default function Body(props: BodyProps) {

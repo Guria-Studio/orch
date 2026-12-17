@@ -31,11 +31,17 @@ export type EstimateData = { only?: string; max_tasks?: number; estimate: Estima
 export type SpendDay = { day: string; by_backend: Record<string, number> };
 export type SpendData = { days: number; from: string; to: string; totals: Record<string, number>; daily: SpendDay[] };
 
+// The agent's own Chart and Table (PRD FR-20, FR-21): every string as the
+// agent wrote it, drawn as text; a value that is not a finite number is a gap.
+export type ChartSeries = { name: string; values: (number | null)[] };
+export type ChartData = { kind: "bar" | "line"; title: string; labels: string[]; series: ChartSeries[] };
+export type TableData = { title: string; columns: string[]; rows: string[][] };
+
 // How a waiting Options ended (internal/chat: Event.Outcome).
 export type ShowDone = { outcome: string; choice?: string };
 
 // The components this window draws, all in the lazy chunk (shell/show/bodies.tsx).
-export const ASYNC_COMPONENTS: readonly string[] = ["tasks", "options", "estimate", "spend"];
+export const ASYNC_COMPONENTS: readonly string[] = ["tasks", "options", "estimate", "spend", "chart", "table"];
 
 // The payload version this window reads.
 const VERSION = 1;
@@ -121,6 +127,45 @@ export function readSpend(data: unknown): SpendData {
     .map((x) => ({ day: str(x.day), by_backend: costs(x.by_backend) }))
     .filter((x) => x.day);
   return { days: num(d.days) || daily.length, from: str(d.from), to: str(d.to), totals: costs(d.totals), daily };
+}
+
+// The caps orch_show's schema holds (internal/show/catalog.go): the window
+// trusts nothing and draws at most this much.
+const MAX_SERIES = 8;
+const MAX_POINTS = 366;
+const MAX_COLUMNS = 12;
+const MAX_ROWS = 200;
+
+const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
+
+export function readChart(data: unknown): ChartData {
+  const d = isObject(data) ? data : {};
+  const labels = list(d.labels).slice(0, MAX_POINTS).map(str);
+  const series = list(d.series)
+    .filter(isObject)
+    .slice(0, MAX_SERIES)
+    .map((s) => {
+      const values = list(s.values);
+      return { name: str(s.name), values: labels.map((_, i) => (typeof values[i] === "number" && Number.isFinite(values[i]) ? (values[i] as number) : null)) };
+    });
+  return { kind: d.kind === "line" ? "line" : "bar", title: str(d.title), labels, series };
+}
+
+export function readTable(data: unknown): TableData {
+  const d = isObject(data) ? data : {};
+  const columns = list(d.columns).slice(0, MAX_COLUMNS).map(str);
+  const rows = list(d.rows)
+    .filter(Array.isArray)
+    .slice(0, MAX_ROWS)
+    .map((r) => columns.map((_, i) => str((r as unknown[])[i])));
+  return { title: str(d.title), columns, rows };
+}
+
+// The heading an agent gave its Chart or Table, "" for none (or any other
+// component): text, shown as written.
+export function agentTitle(shown: Shown): string {
+  if (shown.component !== "chart" && shown.component !== "table") return "";
+  return isObject(shown.data) ? str(shown.data.title) : "";
 }
 
 // D6: the tool call whose title names orch_show is hidden behind its

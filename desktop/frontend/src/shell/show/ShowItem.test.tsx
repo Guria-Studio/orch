@@ -59,4 +59,28 @@ describe("ShowItem", () => {
     render(<ShowItem item={item({ component: "options", source: "agent" })} />);
     expect(screen.getByText("Data from the agent")).toBeTruthy();
   });
+
+  it("marks an agent chart with the word and an icon, above its body (FR-20)", async () => {
+    render(<ShowItem item={item({ component: "chart", source: "agent", data: { kind: "bar", labels: [], series: [] } })} />);
+    const mark = screen.getByText("Data from the agent");
+    expect(mark.closest("[role=note]")?.querySelector("svg")).toBeTruthy();
+    const body = await screen.findByText("body of chart");
+    expect(mark.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("does not mark orch's own figures", () => {
+    render(<ShowItem item={item({ component: "spend", source: "orch" })} />);
+    expect(screen.queryByText("Data from the agent")).toBeNull();
+  });
+
+  it("an agent chart's title is its heading, as text (NFR-1)", () => {
+    render(<ShowItem item={item({ component: "chart", source: "agent", data: { kind: "bar", title: "<img src=x onerror=alert(1)>", labels: [], series: [] } })} />);
+    expect(screen.getByRole("heading", { name: "<img src=x onerror=alert(1)>" })).toBeTruthy();
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("a table without a title takes the default heading", () => {
+    render(<ShowItem item={item({ component: "table", source: "agent", data: { columns: ["a"], rows: [] } })} />);
+    expect(screen.getByRole("heading", { name: "Table" })).toBeTruthy();
+  });
 });
