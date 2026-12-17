@@ -362,11 +362,21 @@ Decisions taken under the maintainer's "decide and go automatic"
    maintainer if it changes FR-13's limit.* **Answered in
    `docs/arch/004-generative-ui.md`, decision D5, for the maintainer to
    confirm.**
+   **Resolved 2026-12-17:** the maintainer confirmed D5 — while an Options
+   waits, `orch_show` sends an MCP progress notification every 15 s; an
+   agent that abandons the call anyway leaves the component `cancelled`
+   ("the agent stopped waiting"); FR-13's 10-minute limit is kept.
 2. **A permission card before every component.** Some agents ask the
    operator's permission before calling any MCP tool not yet allowed. A
    permission card in front of every task table would defeat G1. Does the
    chat pre-allow `orch_show` for the agents it starts, and how, per agent?
    *Owner: the architecture.*
+   **Resolved 2026-12-17:** accepted as `docs/arch/004-generative-ui.md`
+   states (Assumptions): no pre-allow mechanism is added, because ACP
+   offers none a client can set per tool; the permission card's *allow
+   always* covers the rest of the session, and `orch claude-permissions`
+   already allows `mcp__orch` for a project. `docs/MCP.md` documents this
+   as part of the implementation (task F9.5.T1).
 3. **What "range" the Estimate shows.** `orch estimate` computes one cost
    and one duration plus a confidence (`internal/estimate/estimate.go:52-69`),
    not a low–high range. Is a confidence label beside the figures enough for
@@ -374,6 +384,9 @@ Decisions taken under the maintainer's "decide and go automatic"
    architecture's proposal.* **Proposed in `docs/arch/004-generative-ui.md`,
    decision D8 (confidence label, no range in M2), for the maintainer to
    confirm.**
+   **Resolved 2026-12-17:** the maintainer confirmed D8 — the Estimate
+   shows `orch estimate`'s point cost and duration with its confidence
+   label and past-attempt count; no range in M2.
 
 ## Milestones
 
