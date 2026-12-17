@@ -38,7 +38,7 @@ func childAttach() int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP, os.Interrupt)
 	defer stop()
-	if err := daemon.AttachOrStart(ctx, daemon.SocketPath(home), daemon.StartServe(home), os.Stdin, os.Stdout); err != nil {
+	if err := daemon.AttachOrStart(ctx, daemon.SocketPath(home), daemon.TokenPath(home), daemon.StartServe(home), os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

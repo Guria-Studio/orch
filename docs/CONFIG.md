@@ -131,7 +131,9 @@ lifted. What the agent may touch:
   named `bin` (where nvm's or Homebrew's `lib/` lives).
 - **everything else is denied**, notably the rest of `$HOME`. A path that is
   `$HOME` itself or above it is never added, so `~/bin` on `PATH` opens
-  `~/bin` and not the home directory.
+  `~/bin` and not the home directory. Neither is `~/.orch/run` (where the
+  remote workspace daemon keeps the token its clients present), anything in
+  it or above it (`~/.orch`), even when `sandbox_allow` or `PATH` names it.
 
 **`sandbox_allow`** lists extra paths a sandboxed agent may read and write
 (`~/` is `$HOME`): a hook in your `~/.claude/settings.json` that runs a script

@@ -65,7 +65,7 @@ func TestReaderRefusesOversizeAndUnknownType(t *testing.T) {
 	if _, err := ReadFrame(bytes.NewReader(over)); !IsProtocol(err) {
 		t.Errorf("16 KiB + 1 payload: %v, want remote.protocol", err)
 	}
-	for _, typ := range []uint8{0, uint8(TypeGoaway) + 1, 0xFF} {
+	for _, typ := range []uint8{0, uint8(TypeAuth) + 1, 0xFF} {
 		if _, err := ReadFrame(bytes.NewReader(header(0, typ, 1))); !IsProtocol(err) {
 			t.Errorf("type %d: %v, want remote.protocol", typ, err)
 		}

@@ -60,9 +60,12 @@ type Daemon struct {
 	// the registry (handlers_orch.go).
 	portfolio *portfolio
 	started   time.Time
-	boot      string       // the kernel's boot id, for HELLO ("" when unknown)
-	linger    lingerSource // what logind says, for host.info's notices (linger.go)
-	logf      func(format string, args ...any)
+	// token is what every socket client presents before the HELLO
+	// (auth.go); ServeListener writes it to TokenPath(home).
+	token  string
+	boot   string       // the kernel's boot id, for HELLO ("" when unknown)
+	linger lingerSource // what logind says, for host.info's notices (linger.go)
+	logf   func(format string, args ...any)
 	// foreign is the foreign-orch probe, run once, at the first host.info.
 	foreign     *workspace.Notice
 	foreignOnce sync.Once
@@ -119,6 +122,10 @@ func New(opts Options) (*Daemon, error) {
 		}
 		home = h
 	}
+	token, err := newToken()
+	if err != nil {
+		return nil, err
+	}
 	started := time.Now()
 	reg := newRegistry(rand.Reader, registrySalt(started, os.Getpid()))
 	idle := &idleWatch{}
@@ -126,6 +133,7 @@ func New(opts Options) (*Daemon, error) {
 	d := &Daemon{
 		opts:         opts,
 		home:         home,
+		token:        token,
 		sessions:     reg,
 		started:      started,
 		logf:         opts.Logf,

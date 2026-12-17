@@ -120,27 +120,27 @@ func newWorkspaceAttachCmd() *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGHUP, os.Interrupt)
 			defer stop()
-			return attachOrStartWorkspace(ctx, socket, daemon.StartServe(home), cmd.InOrStdin(), cmd.OutOrStdout())
+			return attachOrStartWorkspace(ctx, socket, daemon.TokenPath(home), daemon.StartServe(home), cmd.InOrStdin(), cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().BoolVar(&stdio, "stdio", false, "carry the connection on stdin and stdout (the only mode)")
 	return cmd
 }
 
-// attachWorkspace bridges in and out to the daemon on socket until either
-// side closes. It holds no state, so a signal (the ssh session dropping)
+// attachWorkspace bridges in and out to the daemon on socket, presenting
+// the token in tokenFile (daemon.TokenPath), until either side closes. It holds no state, so a signal (the ssh session dropping)
 // only ends the bridge: the daemon and its sessions go on. With no daemon it
 // fails naming the socket; the command uses attachOrStartWorkspace.
-func attachWorkspace(ctx context.Context, socket string, in io.Reader, out io.Writer) error {
-	return attachErr(ctx, daemon.Attach(ctx, socket, in, out))
+func attachWorkspace(ctx context.Context, socket, tokenFile string, in io.Reader, out io.Writer) error {
+	return attachErr(ctx, daemon.Attach(ctx, socket, tokenFile, in, out))
 }
 
 // attachOrStartWorkspace is attachWorkspace that, with no daemon on socket,
 // runs start (`orch workspace serve` detached, logging to
 // ~/.orch/log/workspace.log) and waits up to 5 s for it to answer; one that
 // does not is remote.timeout (F5.3.T2).
-func attachOrStartWorkspace(ctx context.Context, socket string, start func() error, in io.Reader, out io.Writer) error {
-	return attachErr(ctx, daemon.AttachOrStart(ctx, socket, start, in, out))
+func attachOrStartWorkspace(ctx context.Context, socket, tokenFile string, start func() error, in io.Reader, out io.Writer) error {
+	return attachErr(ctx, daemon.AttachOrStart(ctx, socket, tokenFile, start, in, out))
 }
 
 // attachErr is the attach's error as the command reports it.

@@ -29,6 +29,7 @@ const (
 	TypePing   FrameType = 5 // uint64 nonce
 	TypePong   FrameType = 6 // the ping's uint64 nonce
 	TypeGoaway FrameType = 7 // reason code, as text
+	TypeAuth   FrameType = 8 // the socket's token exchange, before any HELLO (auth.go)
 )
 
 func (t FrameType) String() string {
@@ -47,11 +48,13 @@ func (t FrameType) String() string {
 		return "PONG"
 	case TypeGoaway:
 		return "GOAWAY"
+	case TypeAuth:
+		return "AUTH"
 	}
 	return fmt.Sprintf("FrameType(%d)", uint8(t))
 }
 
-func (t FrameType) known() bool { return t >= TypeHello && t <= TypeGoaway }
+func (t FrameType) known() bool { return t >= TypeHello && t <= TypeAuth }
 
 // Flags of an RPC frame (F5.2 sets them; the skeleton never does).
 const (

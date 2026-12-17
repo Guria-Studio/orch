@@ -32,6 +32,8 @@ stderr 'pass --stdio'
 startbg serve 'serving on '${WORK@R}'/\.orch/run/ws\.sock$' orch workspace serve
 filemode $WORK/.orch/run drwx------
 filemode $WORK/.orch/run/ws.sock Srw-------
+# The token its clients present (attach reads it): private to the user.
+filemode $WORK/.orch/run/ws.token -rw-------
 
 # attach bridges stdio to it: with stdin already at its end, what comes back
 # is the daemon's HELLO, naming this HOME, and attach exits 0. A running

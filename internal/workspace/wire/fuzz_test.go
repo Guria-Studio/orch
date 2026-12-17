@@ -111,6 +111,9 @@ func parseFuzzed(t *testing.T, rs *reassembler, f Frame) {
 	case TypeHello:
 		_, _ = ParseServerHello(f.Payload)
 		_, _ = ParseClientHello(f.Payload)
+	case TypeAuth:
+		_, _ = ParseAuthRequest(f.Payload)
+		_, _ = ParseAuthReply(f.Payload)
 	}
 }
 

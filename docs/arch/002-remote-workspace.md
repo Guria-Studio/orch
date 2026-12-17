@@ -159,7 +159,8 @@ code, in the same release.
   on every fragment but the last, flag `Z` when the reassembled message is
   deflated), `DATA` (stream bytes for channel `id`: `uint64 offset` + bytes),
   `CREDIT` (`uint32` bytes granted on channel `id`), `PING`/`PONG`
-  (`uint64` nonce), `GOAWAY` (reason code).
+  (`uint64` nonce), `GOAWAY` (reason code), `AUTH` (the socket's token
+  exchange, before any `HELLO`, C4 *Clients*; never inside a connection).
 - **Calls.** JSON-RPC 2.0 requests, responses and notifications; `$/cancel
   {id}` cancels a call's context on the far side. A message is at most 32 MiB
   reassembled (the quick-open list's 16 MiB cap, `paths.go`, fits);
@@ -193,7 +194,10 @@ code, in the same release.
   `{"proto":1, "orch":…, "build":…, "client":"<client id>"}`. Unknown fields
   are ignored. When `build` differs the daemon accepts only the frozen v1
   control set — `sessions.list` and `daemon.shutdown{endSessions:true}` —
-  and refuses the rest with `remote.version_mismatch`.
+  and refuses the rest with `remote.version_mismatch`. On the daemon's
+  socket the `HELLO` comes only after the client presented the daemon's
+  token (C4 *Clients*); the attach does that exchange and passes the `HELLO`
+  on, so what the desktop reads and writes is unchanged.
 
 ### C4 — The daemon (Go, `internal/workspace/daemon/` + `internal/cli/workspace.go`, new)
 
@@ -210,11 +214,34 @@ confinement there (NFR-5).
   is checked with the peer's uid (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on
   macOS, through `golang.org/x/sys/unix`, already an indirect dependency): a
   connection from another uid is closed (NFR-2). No TCP listener exists.
+- **Clients.** The peer-uid check admits every process of the user, and a
+  task agent under `dispatch.sandbox` is one of them; the daemon runs
+  unconfined. So each connection on the socket must also present a token
+  before anything else: the daemon makes a random 32-byte token each time it
+  starts serving and writes it (hex) to `~/.orch/run/ws.token`, `0600` in the
+  `0700` directory, under its lock and before its first accept — under the
+  home even when the socket falls back to `/tmp/orch-<uid>/`, which a
+  sandboxed agent can read. The daemon's first frame is `AUTH
+  {"scheme":"token"}`; the client answers `AUTH {"token":"<hex>"}`, read
+  from the file only once asked; the daemon compares it in constant time and
+  then sends its `HELLO`, or `GOAWAY remote.unauthorized` and closes. Nothing
+  about the daemon (build, version, pid) is said before that.
+  `sandbox.For` never opens `~/.orch/run`, anything in it or above it, so no
+  confined agent can read the token. Version skew: `attach` always runs the
+  desktop's own install key, so a new attach that meets a daemon from before
+  the token (its first frame is `HELLO`) passes that `HELLO` on and the
+  desktop replaces the daemon as usual (FR-14); an older desktop meeting a
+  newer daemon reads `AUTH` where it wants `HELLO` and fails at once with
+  `remote.protocol` (update the app). A refused token ends the attach with
+  an error naming the socket and the token file, which the desktop shows.
+  The in-process `ServeConn` (tests, the pipe dialer) has no socket and no
+  token.
 - **`orch workspace attach --stdio`** (hidden). What the ssh command runs.
   Connects to the socket; when there is none, starts `serve` detached —
   `SysProcAttr{Setsid: true}`, stdin `/dev/null`, stdout and stderr to
   `~/.orch/log/workspace.log` (rotated at 1 MiB, two kept) — and retries for
-  up to 5 s. Then copies bytes both ways and exits when either side closes.
+  up to 5 s. Then presents the token (*Clients*), copies bytes both ways and
+  exits when either side closes.
   It holds no state: killing it (the ssh session dropping) ends nothing.
 - **Sessions.** A registry of terminals and agent sessions with random
   12-hex ids (never reused across daemon restarts), kind, title, directory,
@@ -1228,7 +1255,7 @@ Nothing in the PRD was found unbuildable.
 | FR-51 | C11 `orch mcp` from `current` with `ORCH_PROJECT_ROOT` |
 | FR-52 | D18 per-volume server trash (`~/.orch/trash`, `<volume root>/.orch-trash/<uid>`, `index.jsonl`), C12 same gesture |
 | NFR-1 | C7: every byte through the ssh session; no other transport |
-| NFR-2 | C4 unix socket 0600 in a 0700 dir, peer-uid check, no TCP; bridge (C10) |
+| NFR-2 | C4 unix socket 0600 in a 0700 dir, peer-uid check, client token (*Clients*), no TCP; bridge (C10) |
 | NFR-3 | C7 `-a -x ForwardAgent=no`, askpass outside the app, ControlPath outside `~/.ssh`, nothing stored |
 | NFR-4 | C7 strict checking, classifier tests for both cases |
 | NFR-5 | C2 `admit` in the daemon, C4 registry, raw-RPC suite (F6.6, F8.2) |

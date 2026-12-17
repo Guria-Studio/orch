@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,7 +22,7 @@ import (
 // dialBuild connects to sock as a client of build.
 func dialBuild(t *testing.T, sock, build string) *wire.Conn {
 	t.Helper()
-	nc, err := net.Dial("unix", sock)
+	nc, err := Dial(ctxT(t), sock, homeToken(t))
 	if err != nil {
 		t.Fatal(err)
 	}

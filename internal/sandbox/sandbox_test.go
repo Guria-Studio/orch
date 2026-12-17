@@ -96,6 +96,29 @@ func TestForDropsPathsThatOpenTheHomeDirectory(t *testing.T) {
 	}
 }
 
+// ~/.orch/run (the workspace daemon's token) is never covered: not by a
+// PATH entry under ~/.orch whose parent would be opened, not by
+// sandbox_allow, not by a rule inside it. ~/.orch/bin/<key>, where the orch
+// the agent runs lives, stays readable.
+func TestForNeverOpensTheDaemonsRunDirectory(t *testing.T) {
+	o := testOptions(model.BackendClaude)
+	o.Writable = append(o.Writable, "/home/u/.orch", "/home/u/.orch/run/x")
+	o.Readable = append(o.Readable, "/home/u/.orch/bin/k-1")
+	o.PathEnv = "/home/u/.orch/bin:" + o.PathEnv
+	p := For(o)
+	if covers(p.RW, "/home/u/.orch/run/ws.token") || covers(p.RO, "/home/u/.orch/run/ws.token") {
+		t.Errorf("~/.orch/run is reachable; RW = %v, RO = %v", p.RW, p.RO)
+	}
+	for _, path := range append(p.RW, p.RO...) {
+		if isWithin(path, "/home/u/.orch/run") {
+			t.Errorf("policy holds %s, inside ~/.orch/run", path)
+		}
+	}
+	if !covers(p.RO, "/home/u/.orch/bin/k-1/orch") {
+		t.Errorf("orch's own directory is not readable; RO = %v", p.RO)
+	}
+}
+
 func TestWrapPutsTheCommandAfterTheDoubleDash(t *testing.T) {
 	got := Wrap("/usr/bin/orch", Policy{RW: []string{"/a"}, RO: []string{"/b"}}, []string{"claude", "-p", "--rw"})
 	want := "/usr/bin/orch sandbox-exec --rw /a --ro /b -- claude -p --rw"

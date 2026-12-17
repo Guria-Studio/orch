@@ -83,10 +83,18 @@ func TestServeOnALongHomeListensInTheFallbackDirectory(t *testing.T) {
 	if fi.Mode().Type() != os.ModeSocket || fi.Mode().Perm() != 0o600 {
 		t.Errorf("socket mode = %v, want a socket 0600", fi.Mode())
 	}
-	if _, err := os.Lstat(filepath.Join(home, ".orch")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the long home got a ~/.orch anyway: %v", err)
+	// Only the token stays at home, never beside the socket in /tmp, which
+	// a sandboxed agent can read and write (auth.go).
+	if _, err := os.Lstat(filepath.Join(home, ".orch", "run", "ws.sock")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the long home got a socket anyway: %v", err)
 	}
-	c, hello := dial(t, sock)
+	if ti, err := os.Lstat(TokenPath(home)); err != nil || ti.Mode().Perm() != 0o600 {
+		t.Errorf("the token at home: %v, %v; want a file 0600", ti, err)
+	}
+	if _, err := os.Lstat(filepath.Join(fallbackDir(base), "ws.token")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a token beside the fallback socket: %v", err)
+	}
+	c, hello := dialWith(t, sock, TokenPath(home))
 	if hello.Home != home {
 		t.Errorf("HELLO home = %q, want %q", hello.Home, home)
 	}
