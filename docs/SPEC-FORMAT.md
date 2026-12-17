@@ -125,7 +125,7 @@ Al mergear contra `tasks.json` existente:
 
 ## Convivencia con IDs legacy
 
-Tasks preexistentes con IDs tipo `R-001` (formato viejo de rupies) NUNCA son
+Tasks preexistentes con IDs tipo `R-001` (formato viejo, previo al atomizer) NUNCA son
 tocadas por el atomizer:
 
 - No se detectan como duplicadas (el parser sólo genera `F<n>.<pkg>.T<n>`).

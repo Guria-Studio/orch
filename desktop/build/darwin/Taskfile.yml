@@ -168,6 +168,9 @@ tasks:
       - mkdir -p "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS"
       - mkdir -p "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
       - cp build/darwin/icons.icns "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
+      # orch's license and the third-party notices (generated at the repo
+      # root by scripts/notices) travel inside the app, as in the CLI tarball.
+      - cp ../LICENSE ../THIRD_PARTY_NOTICES.md "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
       # The four server binaries and SHA256SUMS, for installing a server with
       # no internet on it. Same VERSION as the app's -X main.version above.
       # The leading ':' is desktop/Taskfile.yml's build:server: `common:`

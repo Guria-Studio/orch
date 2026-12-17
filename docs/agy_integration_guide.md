@@ -1,4 +1,4 @@
-# Integración de Antigravity CLI (`agy`) en Orch (Rupies v2)
+# Integración de Antigravity CLI (`agy`) en Orch
 
 ¡Buenas, loco! Sentate un segundo. 
 
