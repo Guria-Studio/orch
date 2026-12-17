@@ -19,11 +19,15 @@ import (
 // The terminal methods of arch 002's *Wire methods*. Ids on the wire are the
 // registry's 12-hex session ids, never the local host's own.
 //
-// A session leaves the registry only when its command is gone (the local
-// host's OnExit, or the exit chunk an attachment receives, whichever comes
-// first) or when the daemon closes. term.close hangs the terminal up; the
-// session goes with the exit that follows, so a command that ignores the
-// hang-up stays listed, and term.close can be tried again.
+// A session stops being live when its command is gone (the local host's
+// OnExit): it is no longer listed, but stays attachable while the local host
+// keeps its output and exit, so a term.attach after the end replays the ring
+// and sends term.exit with the real code (#814). It leaves the registry when
+// the host lets it go (OnForget: its exit reached a client, the host evicted
+// it past its cap of ended sessions, or it was closed once ended), when an
+// attachment's exit chunk comes, or when the daemon closes. term.close hangs
+// the terminal up; the session ends with the exit that follows, so a command
+// that ignores the hang-up stays listed, and term.close can be tried again.
 //
 // An attachment ends by the client's term.detach, a later term.attach of the
 // same session on the same connection, the session's exit (term.exit), or
@@ -70,8 +74,11 @@ type TermExit struct {
 	Reason string `json:"reason"`
 }
 
+// errNoSession is the answer for a session the daemon does not hold (any
+// more): remote.session_ended, so a client tells it from a call that failed
+// for another reason, after which the session may well still be there.
 func errNoSession(id string) error {
-	return &wire.Error{Code: wire.CodeInvalidParams, Message: "no terminal session " + id}
+	return workspace.NewCoded("remote.session_ended", "no terminal session "+id, "reason", "exited", "id", id)
 }
 
 var errShuttingDown = &wire.Error{Code: wire.CodeInternal, Message: "the daemon is shutting down"}
@@ -88,10 +95,11 @@ func (c *conn) entry(id string) (Entry, error) {
 }
 
 // noTerminal maps the local host's "no such terminal" for session e to the
-// wire's no-session error, and forgets e: its command is gone.
+// wire's no-session error. It forgets nothing: an ended session the host
+// still keeps for its attach (Resize and Write say ErrNoTerminal for it) must
+// stay attachable, and one the host let go was forgotten by its OnForget.
 func (c *conn) noTerminal(e Entry, err error) error {
 	if errors.Is(err, local.ErrNoTerminal) {
-		c.d.forgetTerm(e.Term)
 		return errNoSession(e.ID)
 	}
 	return err

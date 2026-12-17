@@ -164,7 +164,7 @@ func New(opts Options) (*Daemon, error) {
 	}
 	d.folders = folders
 	d.portfolio = &portfolio{open: opts.Portfolio, logf: d.logf}
-	hopts := hostOptions(home, folders.roots, d.termExited)
+	hopts := hostOptions(home, folders.roots, d.termExited, d.forgetTerm)
 	hopts.Portfolio = d.portfolio.get
 	hopts.OrchBin = runBinary(home, opts.Build) // run.start (handlers_runs.go)
 	d.host = local.New(hopts)
@@ -173,16 +173,26 @@ func New(opts Options) (*Daemon, error) {
 }
 
 // termExited is the local host's word that terminal term's command is gone,
-// attached or not: its session leaves the registry, so a command that exits
-// before anyone attaches, or after the last client left, does not linger in
-// the list.
+// attached or not: its session is no longer live (sessions.list leaves it
+// out, the idle exit does not count it), but it stays in the registry while
+// the local host keeps its output and exit, so a client that attaches late (a
+// command that failed at once, or one that ended while the Mac was away)
+// still gets both (#814).
 func (d *Daemon) termExited(term string, _ workspace.TermExit) {
-	d.forgetTerm(term)
+	d.mu.Lock()
+	id, ok := d.byTerm[term]
+	d.mu.Unlock()
+	if ok {
+		d.sessions.Ended(id)
+	}
 }
 
 // forgetTerm takes the session of terminal term out of the registry. A
-// session leaves it only when its command is gone (termExited, or an
-// attachment's exit chunk, whichever comes first) or when Close hung it up.
+// session leaves it only when the local host no longer holds it (its
+// OnForget: the exit reached a client, or the host let an ended session go
+// past its cap, or it was closed once ended), when an attachment's exit
+// chunk came, or when Close hung it up. The local host owns the retention of
+// ended sessions; the registry follows it.
 func (d *Daemon) forgetTerm(term string) {
 	d.mu.Lock()
 	id, ok := d.byTerm[term]

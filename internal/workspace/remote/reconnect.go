@@ -87,6 +87,9 @@ type Link struct {
 	hello      *wire.ServerHello // the connection's daemon, to tell a restart (upgrade.go)
 	upgrade    *UpgradeNeeded    // the open upgrade question: the link stopped on it
 	accepted   *UpgradeAsk       // AnswerUpgrade's yes, for the dials until one connects
+	// attachTerm, when set, is what reattach calls instead of the
+	// connection's term.attach (tests inject failures with it).
+	attachTerm func(ctx context.Context, cl *Client, id string, from int64, sink func(workspace.TermChunk)) (func(), error)
 }
 
 // Keep connects to a server and keeps it connected: Dial, then a Link that
@@ -430,7 +433,13 @@ func (l *Link) reattach(cl *Client) bool {
 	}()
 	l.mu.Lock()
 	restarted := restartReason(l.hello, cl.hello)
+	attach := l.attachTerm
 	l.mu.Unlock()
+	if attach == nil {
+		attach = func(ctx context.Context, cl *Client, id string, from int64, sink func(workspace.TermChunk)) (func(), error) {
+			return cl.terms.Attach(ctx, id, from, sink)
+		}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, a := range t.attached {
@@ -446,14 +455,19 @@ func (l *Link) reattach(cl *Client) bool {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(l.ctx, attachTimeout)
-		detach, err := cl.terms.Attach(ctx, a.id, from, a.deliver)
+		detach, err := attach(ctx, cl, a.id, from, a.deliver)
 		cancel()
 		if err != nil {
-			if cl.conn.Err() != nil || l.ctx.Err() != nil || unanswered(err) {
+			if !sessionEnded(err) {
+				// Unanswered, the connection or the link going, or a
+				// failure that says nothing about the session: the stream
+				// stays, and the link tries the whole re-attach again.
 				return false
 			}
-			// The server answered, without the session: it ended while the
-			// link was down. Its stream ends here.
+			// The server no longer holds the session: it ended while the
+			// link was down and its output and exit went elsewhere or were
+			// let go (the daemon keeps an ended session for its attach).
+			// Its stream ends here.
 			delete(t.attached, a.id)
 			gone = append(gone, goneStream{a, from, "exited"})
 			continue
@@ -488,6 +502,14 @@ type goneStream struct {
 // session: the call timed out or was cancelled, not answered.
 func unanswered(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+// sessionEnded reports whether a failed attach is the daemon saying it no
+// longer holds the session (remote.session_ended), the only answer that ends
+// a stream on a re-attach.
+func sessionEnded(err error) bool {
+	code, _ := workspace.CodeOf(err)
+	return code == "remote.session_ended"
 }
 
 // Info is the server's host.info, or remote.offline.

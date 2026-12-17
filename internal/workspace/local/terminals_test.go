@@ -375,6 +375,47 @@ func TestEndedSessionsAreBounded(t *testing.T) {
 	}
 }
 
+// OnForget hears of every session the host lets go: the oldest ended one
+// past maxEnded, and one whose exit was handed to a sink; never of one it
+// still keeps for its first Attach.
+func TestOnForgetHearsOfEvictionAndHandoff(t *testing.T) {
+	forgot := make(chan string, maxEnded+2)
+	tm := newTerminals(Options{OnForget: func(id string) { forgot <- id }}, nil)
+	var ps []*piped
+	for range maxEnded + 1 {
+		p := addPiped(t, tm)
+		_ = p.w.Close() // the command ends with nobody attached
+		<-p.s.done
+		ps = append(ps, p)
+	}
+	next := func() string {
+		t.Helper()
+		select {
+		case id := <-forgot:
+			return id
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for OnForget")
+			return ""
+		}
+	}
+	if got := next(); got != ps[0].id {
+		t.Errorf("forgot %s; want the oldest, %s", got, ps[0].id)
+	}
+	select {
+	case got := <-forgot:
+		t.Errorf("forgot %s too, which is still kept", got)
+	default:
+	}
+	last := newStream()
+	if _, err := tm.Attach(context.Background(), ps[maxEnded].id, 0, last.sink); err != nil {
+		t.Fatal(err)
+	}
+	<-last.exit
+	if got := next(); got != ps[maxEnded].id {
+		t.Errorf("forgot %s after the handoff; want %s", got, ps[maxEnded].id)
+	}
+}
+
 // --- F5.4.T2: the ring, attach from an offset ---
 
 // An Attach from an offset the ring still holds starts there, with no gap.

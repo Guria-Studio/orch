@@ -270,26 +270,44 @@ func (t *terminals) finish(id string, s *session, exit *workspace.TermExit) {
 }
 
 // retire keeps an ended session nobody is attached to for its first Attach;
-// past maxEnded the oldest such session is dropped with what it held.
+// past maxEnded the oldest such session is dropped with what it held, and
+// OnForget told.
 func (t *terminals) retire(id string) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if _, ok := t.open[id]; !ok || slices.Contains(t.ended, id) {
+		t.mu.Unlock()
 		return
 	}
 	t.ended = append(t.ended, id)
+	var evicted []string
 	for len(t.ended) > maxEnded {
 		delete(t.open, t.ended[0])
+		evicted = append(evicted, t.ended[0])
 		t.ended = t.ended[1:]
+	}
+	t.mu.Unlock()
+	for _, e := range evicted {
+		t.forgotten(e)
 	}
 }
 
-// drop forgets session id.
+// drop forgets session id, and tells OnForget when it was held.
 func (t *terminals) drop(id string) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	_, held := t.open[id]
 	delete(t.open, id)
 	t.ended = slices.DeleteFunc(t.ended, func(e string) bool { return e == id })
+	t.mu.Unlock()
+	if held {
+		t.forgotten(id)
+	}
+}
+
+// forgotten tells OnForget that session id is gone; t.mu must not be held.
+func (t *terminals) forgotten(id string) {
+	if t.opts.OnForget != nil {
+		t.opts.OnForget(id)
+	}
 }
 
 func (t *terminals) get(id string) (*session, error) {

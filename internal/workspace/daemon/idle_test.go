@@ -211,6 +211,23 @@ func TestALiveSessionKeepsTheDaemonRunning(t *testing.T) {
 	f.stopped(t)
 }
 
+// A command that ended with nobody attached is kept for a late attach, but
+// it is not live: it does not hold the daemon past its idle exit.
+func TestAnEndedSessionKeptForItsAttachIsNotLive(t *testing.T) {
+	f := startIdle(t)
+	c, nc := f.connect(t)
+	f.waitCounts(t, 1, 0)
+	open(t, c, "/bin/sh", "-c", "exit 0")
+	f.waitCounts(t, 1, 1)
+	f.waitCounts(t, 1, 0) // its command exited
+	_ = nc.Close()
+	f.waitCounts(t, 0, 0)
+	if n := f.clock.Advance(15 * time.Minute); n != 1 {
+		t.Fatalf("%d timers fired 15 minutes after going idle, want 1", n)
+	}
+	f.stopped(t)
+}
+
 func TestAnAttachedClientKeepsTheDaemonRunning(t *testing.T) {
 	f := startIdle(t)
 	_, nc := f.connect(t)

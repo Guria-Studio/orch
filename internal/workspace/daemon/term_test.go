@@ -14,7 +14,6 @@ import (
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/remote"
 	"github.com/Guria-Studio/orch/internal/workspace/stream"
-	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
 // F5.4.T2: terminals drain into the ring, attach from an offset, exit
@@ -392,9 +391,8 @@ func TestTermCloseGivesClosedAndTheShellIsGone(t *testing.T) {
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("shell %d is still there after term.close: %v", pid, err)
 	}
-	var we *wire.Error
-	if err := terms.Close(ctx, id); !errors.As(err, &we) || we.Code != wire.CodeInvalidParams {
-		t.Errorf("second term.close = %v; want a no-session error", err)
+	if err := terms.Close(ctx, id); !isSessionEnded(err) {
+		t.Errorf("second term.close = %v; want remote.session_ended", err)
 	}
 }
 
@@ -402,9 +400,7 @@ func TestTermCloseGivesClosedAndTheShellIsGone(t *testing.T) {
 // ORCH_BIN, and the terminal variables. The command is explicit because a
 // login shell's /etc/profile (macOS path_helper) may reorder PATH after the
 // daemon's environment is right. The script then waits on a FIFO until the
-// test attached: a session whose command exited before anyone attached has
-// left the registry (TestExitWithNoClientAttachedLeavesTheRegistry), so an
-// attach after a quick exit is "no terminal session".
+// test attached, so the output arrives live.
 func TestServerTerminalEnvironmentHasCurrentFirst(t *testing.T) {
 	f := startDaemon(t)
 	_, terms := client(t, f)
@@ -434,5 +430,88 @@ func TestServerTerminalEnvironmentHasCurrentFirst(t *testing.T) {
 	}
 	if !strings.Contains(out, "T=xterm-256color truecolor") {
 		t.Errorf("TERM/COLORTERM missing: %q", out)
+	}
+}
+
+// --- #814: an ended session stays attachable until its exit reached a client ---
+
+// waitEnded returns once session id is no longer live: its command exited
+// (or it left the registry). Gone is nil when that happened already.
+func waitEnded(t *testing.T, f fixture, id string) {
+	t.Helper()
+	if gone := f.d.sessions.Gone(id); gone != nil {
+		wait(t, gone, "session "+id+" to end")
+	}
+}
+
+// isSessionEnded reports whether err is the daemon's remote.session_ended.
+func isSessionEnded(err error) bool {
+	code, _ := workspace.CodeOf(err)
+	return code == "remote.session_ended"
+}
+
+// A command that prints and exits before anyone attached hands its output
+// and its real exit code to the first attach; the session leaves the
+// registry only then, and a later attach is told the session ended.
+func TestAnAttachAfterAQuickExitGetsTheOutputAndTheCode(t *testing.T) {
+	f := startDaemon(t)
+	_, terms := client(t, f)
+	ctx := ctxT(t)
+	id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", "echo hi; exit 3"}, workspace.Size{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, f, id)
+	if l := f.d.sessions.List(); len(l) != 0 {
+		t.Errorf("List = %+v after the exit; an ended session is not live", l)
+	}
+	r := newSinkRec()
+	if _, err := terms.Attach(ctx, id, 0, r.sink); err != nil {
+		t.Fatalf("attach after the exit: %v", err)
+	}
+	r.waitFor(t, regexp.MustCompile(`hi`))
+	if e := wait(t, r.exit, "the exit"); e.Code != 3 || e.Reason != "exited" {
+		t.Errorf("exit = %+v; want code 3, exited", e)
+	}
+	f.waitForgotten(t, id)
+	if _, err := terms.Attach(ctx, id, 0, newSinkRec().sink); !isSessionEnded(err) {
+		t.Errorf("attach after the exit was handed = %v; want remote.session_ended", err)
+	}
+}
+
+// localMaxEnded is the local host's maxEnded: how many ended sessions it
+// keeps for their first attach.
+const localMaxEnded = 16
+
+// Past the local host's cap of ended sessions, the oldest is evicted, and the
+// daemon's registry lets it go with it: one retention policy, the host's.
+func TestAnEndedSessionEvictedByTheHostLeavesTheRegistry(t *testing.T) {
+	f := startDaemon(t)
+	_, terms := client(t, f)
+	ctx := ctxT(t)
+	var ids []string
+	for i := range localMaxEnded + 1 {
+		id, err := terms.Open(ctx, "", []string{"/bin/sh", "-c", "echo n" + strconv.Itoa(i) + "; exit " + strconv.Itoa(i)}, workspace.Size{Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitEnded(t, f, id)
+		ids = append(ids, id)
+	}
+	f.waitForgotten(t, ids[0])
+	if _, ok := f.d.sessions.Get(ids[0]); ok {
+		t.Errorf("the evicted session %s is still registered", ids[0])
+	}
+	if _, err := terms.Attach(ctx, ids[0], 0, newSinkRec().sink); !isSessionEnded(err) {
+		t.Errorf("attach to the evicted session = %v; want remote.session_ended", err)
+	}
+	last := ids[localMaxEnded]
+	r := newSinkRec()
+	if _, err := terms.Attach(ctx, last, 0, r.sink); err != nil {
+		t.Fatalf("attach to the newest ended session: %v", err)
+	}
+	r.waitFor(t, regexp.MustCompile(`n16`))
+	if e := wait(t, r.exit, "the exit"); e.Code != localMaxEnded || e.Reason != "exited" {
+		t.Errorf("exit = %+v; want code %d, exited", e, localMaxEnded)
 	}
 }

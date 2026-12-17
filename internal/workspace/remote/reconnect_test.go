@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -465,4 +466,138 @@ func TestASessionGoneWhileOfflineEndsItsStreamWithAnExit(t *testing.T) {
 	h.clock.Advance(r.Next.Sub(h.clock.Now()))
 	h.until(t, "connected", StateConnected, 0)
 	rec.waitExit(t)
+}
+
+// --- #814: work that ends while the link is down ---
+
+// writeFIFO writes line to the named pipe path once its reader opened it.
+func writeFIFO(t *testing.T, path, line string) {
+	t.Helper()
+	wrote := done(func() {
+		f, err := os.OpenFile(path, os.O_WRONLY, 0) // #nosec G304 -- the test's own fifo
+		if err != nil {
+			t.Errorf("open %s: %v", path, err)
+			return
+		}
+		_, _ = f.WriteString(line + "\n")
+		_ = f.Close()
+	})
+	wait(t, wrote, "the shell to take "+path)
+}
+
+// waitUnlisted returns once the daemon's sessions.list, asked on c, no longer
+// has id: its command ended.
+func waitUnlisted(t *testing.T, c *Client, id string) {
+	t.Helper()
+	ctx := ctxT(t)
+	for {
+		list, err := c.Sessions(ctx)
+		if err != nil {
+			t.Fatalf("Sessions: %v", err)
+		}
+		if !slices.ContainsFunc(list, func(s workspace.Session) bool { return s.ID == id }) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for session %s to end", id)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// A command that finishes while the link is down (the Mac asleep) is not
+// lost: on reconnect its tab gets the output printed meanwhile, then the
+// command's real exit code (FR-16, G3).
+func TestAnExitWhileOfflineIsReplayedWithItsOutputAndCode(t *testing.T) {
+	h := newLinkHarness(t, fixed(0.5))
+	terms := h.link.Terminals()
+	id, err := terms.Open(ctxT(t), "", nil, size)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	rec := newRecorder()
+	if _, err := terms.Attach(ctxT(t), id, 0, rec.sink); err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	gate := mkfifo(t, h.home, "gate")
+	if err := terms.Write(ctxT(t), id, []byte("echo ready; read g < '"+gate+"'; echo after:$g; exit 3\n")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	rec.waitText(t, "ready\r\n")
+
+	h.tr.cut()
+	r := h.until(t, "reconnecting", StateReconnecting, 1)
+	writeFIFO(t, gate, "late")
+	other, err := h.tr.pipe.Dial(ctxT(t), "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oc, err := Connect(ctxT(t), other, server, wire.ClientHello{Proto: wire.ProtoV1, Client: "test"})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	t.Cleanup(func() { _ = oc.Close() })
+	waitUnlisted(t, oc, id)
+
+	h.tr.restore()
+	h.clock.Advance(r.Next.Sub(h.clock.Now()))
+	h.until(t, "connected", StateConnected, 0)
+	chunks := rec.waitExit(t)
+	if out := text(chunks); !strings.Contains(out, "after:late") {
+		t.Errorf("the output printed while offline is missing: %q", out)
+	}
+	if e := chunks[len(chunks)-1].Exit; e.Code != 3 || e.Reason != "exited" {
+		t.Errorf("exit = %+v; want code 3, exited", *e)
+	}
+}
+
+// A re-attach the server refuses for another reason than the session's end
+// (a transient failure) does not end the stream as exited: the link tries
+// again, and the stream goes on.
+func TestATransientReattachErrorIsNotAnExit(t *testing.T) {
+	h := newLinkHarness(t, fixed(0.5))
+	terms := h.link.Terminals()
+	id, err := terms.Open(ctxT(t), "", nil, size)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	rec := newRecorder()
+	if _, err := terms.Attach(ctxT(t), id, 0, rec.sink); err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	if err := terms.Write(ctxT(t), id, []byte("echo one:$((1))\n")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	rec.waitText(t, "one:1")
+
+	var failed sync.Once
+	h.link.mu.Lock()
+	h.link.attachTerm = func(ctx context.Context, cl *Client, id string, from int64, sink func(workspace.TermChunk)) (func(), error) {
+		var transient error
+		failed.Do(func() { transient = &wire.Error{Code: wire.CodeInternal, Message: "the daemon is busy"} })
+		if transient != nil {
+			return nil, transient
+		}
+		return cl.terms.Attach(ctx, id, from, sink)
+	}
+	h.link.mu.Unlock()
+
+	h.tr.cut()
+	r1 := h.until(t, "reconnecting", StateReconnecting, 1)
+	h.tr.restore()
+	h.clock.Advance(r1.Next.Sub(h.clock.Now()))
+	r2 := h.until(t, "reconnecting after the refused re-attach", StateReconnecting, 2)
+	h.clock.Advance(r2.Next.Sub(h.clock.Now()))
+	h.until(t, "connected", StateConnected, 0)
+
+	if err := terms.Write(ctxT(t), id, []byte("echo two:$((2))\n")); err != nil {
+		t.Fatalf("Write after reconnecting: %v", err)
+	}
+	chunks := rec.waitText(t, "two:2")
+	for _, c := range chunks {
+		if c.Exit != nil {
+			t.Fatalf("the stream ended with %+v after a transient re-attach error", *c.Exit)
+		}
+	}
 }

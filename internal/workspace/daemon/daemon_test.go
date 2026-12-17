@@ -360,9 +360,8 @@ func TestTermCloseEndsTheShellAndSendsExit(t *testing.T) {
 	if _, ok := f.d.sessions.Get(id); ok {
 		t.Error("the session is still registered after its term.exit")
 	}
-	var we *wire.Error
-	if err := c.Call(ctxT(t), wire.MethodTermClose, termIDParams{ID: id}, nil); !errors.As(err, &we) || we.Code != wire.CodeInvalidParams {
-		t.Errorf("second term.close = %v, want a no-session error", err)
+	if err := c.Call(ctxT(t), wire.MethodTermClose, termIDParams{ID: id}, nil); !isSessionEnded(err) {
+		t.Errorf("second term.close = %v, want remote.session_ended", err)
 	}
 }
 
@@ -416,13 +415,16 @@ func TestAttachBridgesAPipeAndExitsWhenItCloses(t *testing.T) {
 
 // --- Finding: terminal exit cleanup without an attachment ---
 
-func TestExitWithNoClientAttachedLeavesTheRegistry(t *testing.T) {
+// A command that exits with nobody attached is no longer listed, but stays
+// registered for a late attach (#814): the local host's retention decides
+// when it goes (TestAnEndedSessionEvictedByTheHostLeavesTheRegistry).
+func TestExitWithNoClientAttachedLeavesTheListNotTheRegistry(t *testing.T) {
 	f := startDaemon(t)
 	c, _ := dial(t, f.sock)
 	id := open(t, c, "/bin/sh", "-c", "exit 3")
-	f.waitForgotten(t, id)
-	if _, ok := f.d.sessions.Get(id); ok {
-		t.Error("an exited session is still registered")
+	waitEnded(t, f, id)
+	if _, ok := f.d.sessions.Get(id); !ok {
+		t.Error("an exited session nobody attached to left the registry: a late attach finds nothing")
 	}
 	if l := f.d.sessions.List(); len(l) != 0 {
 		t.Errorf("List = %+v, want empty", l)
@@ -473,10 +475,10 @@ func TestTermDetachStopsForwardingAndReattachFindsTheSessionAlive(t *testing.T) 
 	if err := wait(t, wrote, "the script to read its FIFO"); err != nil {
 		t.Fatal(err)
 	}
-	// It left the registry with nobody attached (its exit ran after its last
-	// client detached), and nothing it printed after a detach was forwarded:
-	// a round trip after that proves every DATA sent before it arrived.
-	f.waitForgotten(t, id)
+	// It ended with nobody attached (its exit ran after its last client
+	// detached), and nothing it printed after a detach was forwarded: a
+	// round trip after that proves every DATA sent before it arrived.
+	waitEnded(t, f, id)
 	if err := c.Call(ctxT(t), wire.MethodHostInfo, nil, nil); err != nil {
 		t.Fatalf("host.info: %v", err)
 	}
@@ -506,10 +508,9 @@ func TestTermResizeReachesThePTY(t *testing.T) {
 	input(t, st, "printf 'S:%s:\\n' \"$(stty size)\"\n")
 	readUntil(t, st, regexp.MustCompile(`S:37 101:`))
 
-	var we *wire.Error
 	err := c.Call(ctxT(t), wire.MethodTermResize, termResizeParams{ID: "000000000000", Cols: 80, Rows: 24}, nil)
-	if !errors.As(err, &we) || we.Code != wire.CodeInvalidParams {
-		t.Errorf("term.resize of no session = %v, want an invalid-params error", err)
+	if !isSessionEnded(err) {
+		t.Errorf("term.resize of no session = %v, want remote.session_ended", err)
 	}
 }
 
@@ -590,7 +591,7 @@ func TestTermCloseThatFailsKeepsTheSession(t *testing.T) {
 	if err := c.Call(ctxT(t), wire.MethodTermClose, termIDParams{ID: id}, nil); err != nil {
 		t.Fatalf("term.close retried = %v", err)
 	}
-	f.waitForgotten(t, id)
+	waitEnded(t, f, id)
 }
 
 // --- Finding: shutdown reports close failures and keeps those sessions ---
