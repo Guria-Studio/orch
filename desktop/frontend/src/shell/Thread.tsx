@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Clipboard, Events } from "@wailsio/runtime";
+import { Events } from "@wailsio/runtime";
+import { copyText } from "../clipboard";
 import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Circle, Copy, FolderOpen, GitBranch, LoaderCircle, Monitor, Square, X } from "lucide-react";
 import { ChatService, Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Workspace } from "../api";
@@ -7,6 +8,7 @@ import type { Conversation, Item, ToolBody } from "../chat";
 import { hunks, lineDiff } from "../diff";
 import { added, clock, composerPlaceholder, groupRuns, isNearBottom, running, sendBlockedReason, shouldEscStop, splitPath, turnStatus, turns, type FileChange } from "../chatView";
 import { Markdown } from "./Code";
+import { ChatCodeBlock } from "./CodeActions";
 import { ToolRun } from "./ToolRun";
 import { AgentLogo, AgentPicker, useConnectedAgents } from "./AgentPicker";
 import { brandFor } from "../agentBrand";
@@ -54,12 +56,14 @@ export function Thread({
   onCancel,
   onOpenFile,
   onQueue,
+  onCode,
 }: {
   conversation: Conversation;
   onSend: (text: string, extra?: SendExtra) => Promise<void>;
   onCancel: () => void;
   onOpenFile: (path: string) => void;
   onQueue?: (a: QueueAction) => void; // follow-ups typed while a turn runs
+  onCode?: (text: string, run: boolean) => void; // a shell code block's Send to terminal (run false) / Run, to the project's terminal
 }) {
   const t = useT();
   const scroller = useRef<HTMLDivElement>(null);
@@ -136,14 +140,14 @@ export function Thread({
             {segments.map((seg) =>
               seg.type === "item" ? (
                 <Fragment key={seg.index}>
-                  <ItemView item={items[seg.index]} conversation={conversation} onOpenFile={onOpenFile} />
+                  <ItemView item={items[seg.index]} conversation={conversation} onOpenFile={onOpenFile} onCode={onCode} />
                   {tail(seg.index)}
                 </Fragment>
               ) : (
                 <Fragment key={seg.indexes[0]}>
                   <ToolRun items={seg.indexes.map((i) => items[i])} busy={conversation.busy && seg.indexes[seg.indexes.length - 1] === items.length - 1}>
                     {seg.indexes.map((i) => (
-                      <ItemView key={i} item={items[i]} conversation={conversation} onOpenFile={onOpenFile} />
+                      <ItemView key={i} item={items[i]} conversation={conversation} onOpenFile={onOpenFile} onCode={onCode} />
                     ))}
                   </ToolRun>
                   {tail(seg.indexes[seg.indexes.length - 1])}
@@ -214,7 +218,7 @@ function StatusLine({ user, running }: { user: { at?: number; end?: { at: number
   );
 }
 
-function ItemView({ item, conversation, onOpenFile }: { item: Item; conversation: Conversation; onOpenFile: (path: string) => void }) {
+function ItemView({ item, conversation, onOpenFile, onCode }: { item: Item; conversation: Conversation; onOpenFile: (path: string) => void; onCode?: (text: string, run: boolean) => void }) {
   const t = useT();
   switch (item.kind) {
     case "user":
@@ -235,7 +239,7 @@ function ItemView({ item, conversation, onOpenFile }: { item: Item; conversation
     case "agent":
       return (
         <div className="group flex flex-col gap-1.5">
-          <Markdown text={item.text} onOpenFile={onOpenFile} />
+          <Markdown text={item.text} onOpenFile={onOpenFile} codeBlock={(code, lang) => <ChatCodeBlock code={code} lang={lang} onTerminal={onCode} />} />
           <Actions text={item.text} at={item.at} />
         </div>
       );
@@ -274,14 +278,6 @@ function ItemView({ item, conversation, onOpenFile }: { item: Item; conversation
       return <div className="text-xs text-muted-fg">{item.text}</div>;
     case "error":
       return <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{item.text}</div>;
-  }
-}
-
-async function copyText(text: string) {
-  try {
-    await Clipboard.SetText(text);
-  } catch {
-    await navigator.clipboard.writeText(text);
   }
 }
 

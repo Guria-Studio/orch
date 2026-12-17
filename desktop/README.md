@@ -63,6 +63,7 @@ cd desktop/frontend && pnpm typecheck
    by orch. An agent whose command comes from the folder's own
    `.orchestrator/config.yaml` (`acp.agents`) is asked about first: see
    [Agent commands from a folder's config](#agent-commands-from-a-folders-config).
+   A code block in the agent's reply has *Copy*; a shell one (bash, sh, zsh, shell, console or no language) also *Send to terminal* (pasted into the project's terminal, opened if there is none, without Enter, in a bracketed paste when the shell supports it) and *Run* (with Enter; it shows the command and asks first when it has several lines or control characters, which are always stripped). A project on a server that is offline is refused (`frontend/src/codeToTerminal.ts`).
 4. Drag files or folders from the Finder onto the Files tree to copy them
    into the project: onto a folder to put them there, onto a file to use its
    folder, onto the background for the project's root. Nothing is overwritten

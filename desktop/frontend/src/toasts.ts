@@ -165,6 +165,10 @@ export const toastError = (err: unknown, context?: string | ((reason: string) =>
 /** Pushes a plain message to the window's toasts. */
 export const toast = (kind: ToastKind, text: string): number => toasts.push({ kind, text });
 
+/** An action refused because its server is not connected (canAct, inputGate) as a warning toast. */
+export const refuseOffline = (r: { code: string; params: { server: string; state: string; since: string } }): number =>
+  toasts.push(codedToast("warning", r.code, r.params, `${r.params.server} is offline`));
+
 /** The "Details" block as plain text, for the copy button. */
 export function detailText(t: Pick<ToastInput, "detail" | "code" | "params">): string {
   const lines: string[] = [];

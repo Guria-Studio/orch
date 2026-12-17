@@ -5,7 +5,9 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { Terminals } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { t as tr } from "../i18n";
-import { toastError } from "../toasts";
+import { refuseOffline, toast, toastError } from "../toasts";
+import { pasteData } from "../codeToTerminal";
+import { hasInput, take, watch } from "../terminalInbox";
 import { attach, detach } from "../remoteTerminals";
 import type { ServersState } from "../servers";
 import { eventParts, inputGate, isRemoteId, offlineNotice, terminalServer, type TermEvent } from "../terminalView";
@@ -13,6 +15,12 @@ import { eventParts, inputGate, isRemoteId, offlineNotice, terminalServer, type 
 type TerminalEvent = TermEvent;
 
 const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+// A chat's code (terminalInbox) is written once the shell is quiet this long
+// after its last output, so a new shell has drawn its prompt and turned on
+// bracketed paste first; past MAX_WAIT from the view's start it goes anyway.
+const QUIET_MS = 150;
+const MAX_WAIT_MS = 3000;
 
 // A shell in a folder (the Go side's Terminals: a login shell on a pty),
 // drawn by xterm.js. It stays mounted while its tab is in the background, so
@@ -26,8 +34,10 @@ const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)
 // one, and so does closing it once reopened on launch (remoteId with that
 // folder as root). A remote view (any kind) reads `servers` to know whether
 // its server is connected: while it is not, it shows the offline notice and
-// sends no keystrokes (FR-20).
-export function TerminalView({ root, agent, remoteId, active, fontSize, servers }: { root: string; agent?: string; remoteId?: string; active: boolean; fontSize: number; servers?: ServersState }) {
+// sends no keystrokes (FR-20). tabId is its tab's id, where a chat's code
+// block posts Send to terminal / Run (terminalInbox, codeToTerminal.ts): that
+// input passes the same gate, and is written as pasteData says.
+export function TerminalView({ tabId, root, agent, remoteId, active, fontSize, servers }: { tabId?: string; root: string; agent?: string; remoteId?: string; active: boolean; fontSize: number; servers?: ServersState }) {
   const el = useRef<HTMLDivElement>(null);
   const serversRef = useRef(servers);
   serversRef.current = servers;
@@ -62,7 +72,34 @@ export function TerminalView({ root, agent, remoteId, active, fontSize, servers 
     // What the shell prints before Open answers waits here, so the first
     // prompt is not lost.
     let early: TerminalEvent[] = [];
+    const started = Date.now();
+    let lastOutput = 0;
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    // Writes what a chat posted, once the shell is open and quiet.
+    const deliver = () => {
+      clearTimeout(wait);
+      wait = undefined;
+      if (!tabId || !id || gone || !hasInput(tabId)) return;
+      const now = Date.now();
+      const quietFor = lastOutput ? now - lastOutput : 0;
+      if (quietFor < QUIET_MS && now - started < MAX_WAIT_MS) {
+        wait = setTimeout(deliver, lastOutput ? QUIET_MS - quietFor : QUIET_MS);
+        return;
+      }
+      for (const input of take(tabId)) {
+        const g = server && serversRef.current ? inputGate(server, serversRef.current) : null;
+        if (g && !g.ok) {
+          refuseOffline(g);
+          continue;
+        }
+        const p = pasteData(input.text, { run: input.run, bracketed: Boolean(t.modes?.bracketedPasteMode) });
+        if (!p.ok) toast("warning", tr(p.key));
+        else void Terminals.Write(id, p.data).catch(() => {});
+      }
+    };
+    const unwatch = tabId ? watch(tabId, deliver) : () => {};
     const show = (e: TerminalEvent) => {
+      if (e.data) lastOutput = Date.now();
       for (const p of eventParts(e)) {
         if (p.kind === "data") t.write(bytes(p.data));
         else t.write(`\r\n\x1b[2m${tr(p.key as never, p.params as never)}\x1b[0m\r\n`);
@@ -97,6 +134,7 @@ export function TerminalView({ root, agent, remoteId, active, fontSize, servers 
         id = opened;
         early.filter((e) => e.id === id).forEach(show);
         early = [];
+        deliver();
       },
       (err) => toastError(err), // a terminal that does not open says why in a toast
     );
@@ -114,6 +152,8 @@ export function TerminalView({ root, agent, remoteId, active, fontSize, servers 
 
     return () => {
       gone = true;
+      clearTimeout(wait);
+      unwatch();
       off();
       ro.disconnect();
       input.dispose();
@@ -124,7 +164,7 @@ export function TerminalView({ root, agent, remoteId, active, fontSize, servers 
       }
       t.dispose();
     };
-  }, [root, agent, remoteId, home]);
+  }, [root, agent, remoteId, home, tabId]);
 
   useEffect(() => {
     if (!term.current || term.current.options.fontSize === fontSize) return;
