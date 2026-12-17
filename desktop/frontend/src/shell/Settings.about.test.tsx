@@ -41,6 +41,15 @@ describe("Settings > About", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("centres its column at the width of chat, Home and Files", async () => {
+    h.about.mockResolvedValue({ version: "v0.31.0", orch: "", orchSource: "", orchVersion: "", orchMismatch: false, settings: "/x" });
+    mount();
+    const column = screen.getByRole("heading", { name: "About" }).closest(".px-8")!;
+    const classes = (column.getAttribute("class") ?? "").split(/\s+/);
+    expect(classes).toEqual(expect.arrayContaining(["mx-auto", "max-w-3xl"]));
+    expect(classes).not.toContain("max-w-2xl");
+  });
+
   it("turns the update check off, and declares what it sends", async () => {
     h.about.mockResolvedValue({ version: "v0.31.0", orch: "", orchSource: "", orchVersion: "", orchMismatch: false, settings: "/x" });
     h.setPrefs.mockResolvedValue(undefined);
