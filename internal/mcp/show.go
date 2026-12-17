@@ -9,8 +9,8 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/show"
-	"github.com/Guria-Studio/orch/internal/state"
 )
 
 // orch_show (docs/arch/004-generative-ui.md, C2) draws a component in the
@@ -69,7 +69,7 @@ func (s *server) show(ctx context.Context, req *mcpsdk.CallToolRequest, in json.
 		return nil, nil, err
 	}
 	shown.Component, shown.V = head.Component, show.Version
-	shown.At = state.FormatTS(showNow())
+	shown.At = project.Stamp(showNow())
 	if shown.Source == "" {
 		shown.Source = show.SourceOrch
 	}
