@@ -54,35 +54,45 @@ type listTasksOut struct {
 	Total int `json:"total"`
 }
 
-func (s *server) listTasks(ctx context.Context, _ *mcpsdk.CallToolRequest, in listTasksIn) (*mcpsdk.CallToolResult, listTasksOut, error) {
-	tasks, runtime, err := s.load(ctx)
-	if err != nil {
-		return nil, listTasksOut{}, err
-	}
+// taskFilter is what orch_list_tasks and orch_show's tasks component
+// select by. Limit 0 means every match. It has listTasksIn's fields, in its
+// order, so orch_list_tasks converts its input.
+type taskFilter struct {
+	Status    []string
+	IDs       []string
+	Milestone string
+	Ready     bool
+	Limit     int
+}
 
+// filterTasks is the tasks f selects, in the file's order, at most
+// f.Limit of them, and how many matched before the limit. tasks must be
+// hydrated (project.Load): status and readiness are the database's.
+func filterTasks(tasks []model.Task, f taskFilter) ([]model.Task, int, error) {
 	// Ready is computed from the hydrated set, not from tasks.json's own
 	// status field — which F-12 froze at whatever it was when the file was
 	// written. `graph.Ready` is the dispatch loop's notion (todo, dependencies
 	// done), so "ready" here means the same thing it means in a run (#235).
 	var ready map[string]bool
-	if in.Ready {
+	if f.Ready {
 		ready = map[string]bool{}
 		for _, t := range graph.Ready(tasks) {
 			ready[t.ID] = true
 		}
 	}
 
-	wantStatus, err := statusSet(in.Status)
+	wantStatus, err := statusSet(f.Status)
 	if err != nil {
-		return nil, listTasksOut{}, err
+		return nil, 0, err
 	}
-	wantID := stringSet(in.IDs)
-	wantPhase, err := phaseFilter(in.Milestone)
+	wantID := stringSet(f.IDs)
+	wantPhase, err := phaseFilter(f.Milestone)
 	if err != nil {
-		return nil, listTasksOut{}, err
+		return nil, 0, err
 	}
 
-	out := listTasksOut{Tasks: []taskSummary{}}
+	var out []model.Task
+	total := 0
 	for _, t := range tasks {
 		if len(wantStatus) > 0 && !wantStatus[t.Status] {
 			continue
@@ -96,10 +106,27 @@ func (s *server) listTasks(ctx context.Context, _ *mcpsdk.CallToolRequest, in li
 		if ready != nil && !ready[t.ID] {
 			continue
 		}
-		out.Total++
-		if in.Limit > 0 && len(out.Tasks) >= in.Limit {
+		total++
+		if f.Limit > 0 && len(out) >= f.Limit {
 			continue
 		}
+		out = append(out, t)
+	}
+	return out, total, nil
+}
+
+func (s *server) listTasks(ctx context.Context, _ *mcpsdk.CallToolRequest, in listTasksIn) (*mcpsdk.CallToolResult, listTasksOut, error) {
+	tasks, runtime, err := s.load(ctx)
+	if err != nil {
+		return nil, listTasksOut{}, err
+	}
+
+	matched, total, err := filterTasks(tasks, taskFilter(in))
+	if err != nil {
+		return nil, listTasksOut{}, err
+	}
+	out := listTasksOut{Tasks: []taskSummary{}, Total: total}
+	for _, t := range matched {
 		out.Tasks = append(out.Tasks, summarize(t, runtime))
 	}
 	out.Count = len(out.Tasks)
