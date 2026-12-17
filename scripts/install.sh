@@ -12,6 +12,15 @@
 # Env overrides:
 #   INSTALL_DIR   Where the binary lands. Default: $HOME/.local/bin.
 #   ORCH_VERSION  Same as passing a version argument.
+#   ORCH_VERIFY_ATTESTATION=1
+#                 Also check the archive's build provenance with
+#                 `gh attestation verify` (needs the GitHub CLI, logged in, and
+#                 a release from after provenance was added; see
+#                 docs/RELEASING.md). Off by default.
+#
+# The archive is always checked against the release's checksums.txt, and the
+# install stops when it cannot be: no checksums.txt, the archive not listed in
+# it, or a hash that does not match. Nothing unverified reaches INSTALL_DIR.
 #
 # POSIX sh, not bash: the documented one-liner pipes this into `sh`, which
 # is dash on Debian/Ubuntu, and dash 0.5.12 (Ubuntu 24.04) has no
@@ -25,6 +34,24 @@ VERSION="${ORCH_VERSION:-${1:-latest}}"
 
 die()  { echo "error: $*" >&2; exit 1; }
 info() { echo "==> $*"; }
+
+# sha256 of a file, hex only. Linux has sha256sum; macOS has shasum (and
+# sha256sum only on recent releases).
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sum=$(sha256sum "$1") || return 1
+  else
+    sum=$(shasum -a 256 "$1") || return 1
+  fi
+  echo "${sum%% *}"
+}
+
+command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 \
+  || die "need sha256sum or shasum to verify the download"
+if [ "${ORCH_VERIFY_ATTESTATION:-}" = "1" ]; then
+  command -v gh >/dev/null 2>&1 \
+    || die "ORCH_VERIFY_ATTESTATION=1 needs the GitHub CLI (gh): https://cli.github.com"
+fi
 
 # ---- resolve OS/arch, matching .goreleaser.yaml's build matrix exactly -----
 
@@ -74,12 +101,25 @@ info "Downloading ${ASSET}..."
 curl -fsSL -o "${TMP_DIR}/${ASSET}" "$URL" \
   || die "download failed: $URL — ${TAG} has no orch binary for ${goos}/${goarch} (releases before v0.12.0 are the Python line). Omit the version to get the newest Go release."
 
-if curl -fsSL -o "${TMP_DIR}/checksums.txt" "$CHECKSUMS_URL" 2>/dev/null; then
-  info "Verifying checksum..."
-  (cd "$TMP_DIR" && grep " ${ASSET}\$" checksums.txt | sha256sum -c -) \
-    || die "checksum verification failed for ${ASSET}"
-else
-  echo "warning: could not fetch checksums.txt — skipping verification" >&2
+# A failure anywhere below stops the install: an archive that cannot be
+# checked is not installed (it used to warn and carry on without a
+# checksums.txt).
+info "Verifying checksum..."
+curl -fsSL -o "${TMP_DIR}/checksums.txt" "$CHECKSUMS_URL" \
+  || die "could not download checksums.txt for ${TAG} ($CHECKSUMS_URL) — refusing to install an archive that cannot be verified"
+# goreleaser writes "<sha256>  <file>"; a leading '*' marks binary mode.
+expected=$(awk -v f="$ASSET" '$2 == f || $2 == "*" f { print $1; exit }' "${TMP_DIR}/checksums.txt")
+[ -n "$expected" ] \
+  || die "${ASSET} is not listed in ${TAG}'s checksums.txt — refusing to install an archive that cannot be verified"
+actual=$(sha256_of "${TMP_DIR}/${ASSET}") \
+  || die "could not compute the sha256 of ${ASSET}"
+[ "$actual" = "$expected" ] \
+  || die "checksum mismatch for ${ASSET}: checksums.txt says ${expected}, the download is ${actual}. Not installing it; try again, and report it if it persists: https://github.com/${REPO}/issues"
+
+if [ "${ORCH_VERIFY_ATTESTATION:-}" = "1" ]; then
+  info "Verifying build provenance..."
+  gh attestation verify "${TMP_DIR}/${ASSET}" --repo "$REPO" >/dev/null \
+    || die "build provenance verification failed for ${ASSET} (gh attestation verify --repo ${REPO}). Not installing it."
 fi
 
 tar -xzf "${TMP_DIR}/${ASSET}" -C "$TMP_DIR" orch
