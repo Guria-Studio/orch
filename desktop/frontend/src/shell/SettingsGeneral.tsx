@@ -12,8 +12,7 @@ import { Segmented, SettingsGroup, SettingsPage, SettingsRow, StatusBadge, Switc
 // off (confirmPrefs.ts says which and why only those), whether a terminal
 // finds orch and whether the agents have orch's skills, keeping the Mac
 // awake during a run (macOS), and updates. Nothing is installed or checked
-// on open: only a click installs the skills or asks GitHub. Settings loads
-// this module lazily, so it stays out of the main bundle.
+// on open: only a click installs the skills or asks GitHub.
 
 type Save = (patch: Partial<Prefs>) => Promise<void>;
 

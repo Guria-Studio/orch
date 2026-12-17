@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useState, type ComponentProps } from "react";
 import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, SlidersHorizontal, SquareTerminal } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { CLISpend, CLIUsage, Prefs } from "../models";
@@ -7,8 +7,9 @@ import { Kbd } from "./bits";
 import { ProjectsSetup, SHORTCUTS } from "./Main";
 import { ServersSection } from "./Servers";
 import { AgentsSettings } from "./SettingsAgents";
+import { GeneralSettings } from "./SettingsGeneral";
 import { useAbout } from "./useAbout";
-import { applyConfirmPrefs } from "../confirmPrefs";
+import type { Section } from "./prefs";
 import { USAGE_PREFS_EVENT } from "./Usage";
 import { budgetInputValue, parseBudget } from "./usageSpend";
 import { toastError } from "../toasts";
@@ -27,11 +28,10 @@ import {
   type MessageKey,
 } from "../i18n";
 
-// General is loaded when first shown: it keeps its rows out of the main bundle
-// (scripts/chunk-budget.mjs).
-const GeneralSettings = lazy(() => import("./SettingsGeneral").then((m) => ({ default: m.GeneralSettings })));
-
-export type Section = "general" | "folders" | "servers" | "language" | "agents" | "usage" | "terminal" | "notifications" | "about" | "shortcuts";
+// Settings is loaded when first opened (App.tsx), out of the main bundle
+// (scripts/chunk-budget.mjs, bundle.test.ts); prefs.ts holds what the rest of
+// the window needs from it at startup.
+export type { Section } from "./prefs";
 
 const SECTIONS: { id: Section; label: MessageKey; icon: typeof Folder }[] = [
   { id: "general", label: "settings.section.general", icon: SlidersHorizontal },
@@ -45,25 +45,6 @@ const SECTIONS: { id: Section; label: MessageKey; icon: typeof Folder }[] = [
   { id: "shortcuts", label: "settings.section.shortcuts", icon: Keyboard },
   { id: "about", label: "settings.section.about", icon: Info },
 ];
-
-// The window's preferences (desktop.json, through the Go side), read once
-// and again after each save.
-export function usePrefs() {
-  const [prefs, setPrefs] = useState<Prefs>({ defaultAgent: "", shell: "", fontSize: 0, notificationsOff: false, usageOff: [] });
-  // The saved language applies as soon as the prefs arrive (the cast keeps
-  // this compiling before the bindings carry Prefs.language).
-  const reload = useCallback(
-    () =>
-      Projects.Prefs().then((p) => {
-        setPrefs(p);
-        applyLanguagePref((p as { language?: string }).language);
-        applyConfirmPrefs(p);
-      }, () => {}),
-    [],
-  );
-  useEffect(() => void reload(), [reload]);
-  return { prefs, reload };
-}
 
 // Settings, after Orca's and VS Code's: the sections down the left, one
 // shown at a time. Each field saves when it changes (on blur or Enter); a
@@ -116,11 +97,7 @@ export function SettingsPage({
       </nav>
       <div className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl px-8 py-8">
-          {section === "general" && (
-            <Suspense fallback={null}>
-              <GeneralSettings prefs={prefs} save={save} />
-            </Suspense>
-          )}
+          {section === "general" && <GeneralSettings prefs={prefs} save={save} />}
           {section === "folders" && (
             <Page title={t("settings.section.folders")} hint={t("settings.folders.hint")}>
               <ProjectsSetup onChanged={onChanged} />
