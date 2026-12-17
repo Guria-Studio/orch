@@ -449,6 +449,7 @@ Run/Adjust and "a run is already going", "Cannot show this component".
   limit stays the PRD's. Rejected: a per-agent shorter limit — orch would
   have to track each CLI's timeout setting, which the operator can change.
   *This answers PRD open question 1, for the maintainer to confirm.*
+  **Confirmed by the maintainer 2026-12-17.**
 - **D6 — The tool row is hidden by title, the component never depends on
   it.** Chosen: a `show` item is drawn where its event arrives; the window
   hides the tool item of the same turn whose title names `orch_show`
@@ -473,6 +474,7 @@ Run/Adjust and "a run is already going", "Cannot show this component".
   low–high band — it would be a second estimate model, and the numbers
   would no longer equal `orch estimate`'s. *Answers PRD open question 3, for
   the maintainer to confirm.*
+  **Confirmed by the maintainer 2026-12-17.**
 - **D9 — Run confirms in the run panel.** Chosen: Estimate's Run opens the
   project's tasks tab with `confirmRun`, and `RunPanel` asks once, then
   calls its own `start`. Rejected: starting the run from the chat
@@ -487,6 +489,8 @@ Run/Adjust and "a run is already going", "Cannot show this component".
   covers the rest of the session, and `orch claude-permissions` already
   allows `mcp__orch` for a project. No pre-allow mechanism is added: ACP
   offers none a client can set per tool.
+  **Accepted by the maintainer 2026-12-17** (PRD open question 2
+  resolved); `docs/MCP.md` documents it in F9.5.T1.
 - An older `orch` on a server (or on `PATH` for the Mac) ignores the two
   variables and simply has no `orch_show`; a newer server sending a
   component the Mac does not know is drawn as text (PRD FR-7).
