@@ -150,13 +150,29 @@ that tag, signed or not, makes a release count; `internal/update`
 
 ### Dry run
 
-Actions → *Release desktop app* → *Run workflow*. With `publish` off (the
+A pull request to `develop` or `main` that touches what the DMG is made from
+(`release-desktop.yml` itself, `desktop/build/**`, `desktop/scripts/**`,
+`desktop/Taskfile.yml`, `desktop/go.mod`/`go.sum`, `cmd/orch/**`) runs the
+package job as a dry run: it versions the build with `git describe` (e.g.
+`v0.33.0-12-gabc1234`, stamped `0.33.0`), packages it universal, runs every
+check (`Info.plist` version, `lipo` universal, the bundled orch's
+`--version`), makes the DMG and leaves it as the run's artifact
+(`orch-desktop-dmg`, 3 days). It never signs (signing is tag-only, and a
+pull request sees no secrets) and never publishes: the `publish` job is
+skipped. A newer push to the same pull request cancels the older run. The
+app's Go code alone does not trigger it: `desktop.yml` already packages
+`orch.app` on every desktop pull request.
+
+`workflow_dispatch` (Actions → *Release desktop app* → *Run workflow*, or
+`gh workflow run release-desktop.yml`) only exists once this file is on the
+default branch, `main`. While `desktop/` lives on `develop`, GitHub does not
+offer it and `gh workflow run ... --ref develop` fails: the pull request
+above is the only dry run. Once it is on `main`: with `publish` off (the
 default) it packages from the branch it runs on (or `ref`), runs every check
-and leaves the DMG as the run's artifact (`orch-desktop-dmg`, 14 days);
-nothing is uploaded to a release and, for a branch, no secret is read. With
-`ref` set to an existing tag and `publish` on, it (re)attaches that tag's DMG,
-replacing an asset of the same name. `gh workflow run release-desktop.yml -f
-ref=v0.31.0` is the same from a terminal.
+and leaves the DMG as the run's artifact (14 days); nothing is uploaded and,
+for a branch, no secret is read. With `ref` set to an existing tag and
+`publish` on, it (re)attaches that tag's DMG, replacing an asset of the same
+name (`gh workflow run release-desktop.yml -f ref=v0.31.0 -f publish=true`).
 
 ### Turning on signing and notarization
 
