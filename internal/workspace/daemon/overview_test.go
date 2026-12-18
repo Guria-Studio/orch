@@ -72,6 +72,13 @@ func TestOverviewHandlerRefusesTooManyRoots(t *testing.T) {
 // answers prs.state pending the first time, not off.
 func TestDaemonOverviewHasPRLister(t *testing.T) {
 	f := startDaemon(t)
+	// startDaemon isolates HOME, so no global git identity exists on a CI runner.
+	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
+		t.Setenv(k, "test")
+	}
+	for _, k := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
+		t.Setenv(k, "test@example.com")
+	}
 	proj, _ := projectWithWorktree(t)
 	c, _ := dial(t, f.sock)
 	var res foldersSyncResult
