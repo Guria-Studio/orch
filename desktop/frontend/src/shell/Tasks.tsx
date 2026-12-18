@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Columns3, FlaskConical, GitFork, GitPullRequest, Layers, List, ListTodo, Map as PlanIcon, Search, ShieldCheck, Sparkles } from "lucide-react";
+import { Columns3, GitFork, Layers, List, ListTodo, Map as PlanIcon, Search, Sparkles } from "lucide-react";
 import { ago, canInitOrch, type Task, type Workspace } from "../api";
 import { CARD_H, CARD_W, COLUMNS, drawing, filterTasks, kanban, phases, statusLabel } from "../board";
 import { hostLabel, parseRoot } from "../hosts";
@@ -7,19 +7,16 @@ import { useT, type MessageKey } from "../i18n";
 import type { ServerInfo } from "../servers";
 import { StatusDot } from "./bits";
 import { RunPanel } from "./RunPanel";
-import { CIView, ReviewView } from "./Delivery";
-import { TestsView } from "./TestsView";
 
-type Tab = "list" | "kanban" | "phases" | "graph" | "ci" | "review" | "tests";
+// The ways of viewing a folder's tasks. Its CI, Review and Tests are the
+// Quality page's (Quality.tsx).
+type Tab = "list" | "kanban" | "phases" | "graph";
 
 const tabs: { id: Tab; label: MessageKey; icon: typeof Columns3 }[] = [
   { id: "list", label: "tasks.view.list", icon: List },
   { id: "kanban", label: "tasks.view.kanban", icon: Columns3 },
   { id: "phases", label: "tasks.view.phases", icon: Layers },
   { id: "graph", label: "tasks.view.graph", icon: GitFork },
-  { id: "ci", label: "tasks.view.ci", icon: GitPullRequest },
-  { id: "review", label: "tasks.view.review", icon: ShieldCheck },
-  { id: "tests", label: "tasks.view.tests", icon: FlaskConical },
 ];
 
 const statusBorder: Record<string, string> = {
@@ -119,14 +116,7 @@ export function Tasks({
       </div>
       <RunPanel root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} />
       <div className="min-h-0 flex-1">
-        {tab === "ci" ? (
-          // The pipeline is the project's, with or without tasks.
-          <CIView project={p} selected={selected} onSelect={onSelect} />
-        ) : tab === "review" ? (
-          <ReviewView project={p} />
-        ) : tab === "tests" ? (
-          <TestsView project={p} onSelect={onSelect} />
-        ) : p.tasks.length === 0 ? (
+        {p.tasks.length === 0 ? (
           <Empty title={t("tasks.empty.title")}>
             <p>{t("tasks.empty.body")}</p>
             {onPlan && (
@@ -335,7 +325,7 @@ function Graph({ tasks, selected, onSelect }: ViewProps) {
   );
 }
 
-function Empty({ title, children }: { title: string; children: React.ReactNode }) {
+export function Empty({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="flex h-full items-center justify-center p-8">
       <div className="max-w-sm text-center text-sm text-muted-fg">

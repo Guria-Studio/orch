@@ -7,6 +7,7 @@ export const en = {
   "shell.tab.working_tree": "{name} (Working Tree)",
   "shell.tab.new_conversation": "New conversation",
   "shell.tab.tasks": "Tasks · {name}",
+  "shell.tab.quality": "Quality · {name}",
   "shell.tab.agents": "Agents",
   "shell.tab.skills": "Skills",
   "shell.tab.terminal": "Terminal · {name}",
@@ -33,6 +34,7 @@ export const en = {
 
   "shell.sidebar.search": "Search folders and chats",
   "shell.sidebar.tasks": "Tasks",
+  "shell.sidebar.quality": "Quality",
   "shell.sidebar.agents": "Agents",
   "shell.sidebar.skills": "Skills",
   "shell.sidebar.projects": "Projects",
@@ -216,6 +218,7 @@ export const es = {
   "shell.tab.working_tree": "{name} (árbol de trabajo)",
   "shell.tab.new_conversation": "Nueva conversación",
   "shell.tab.tasks": "Tareas · {name}",
+  "shell.tab.quality": "Calidad · {name}",
   "shell.tab.agents": "Agentes",
   "shell.tab.skills": "Skills",
   "shell.tab.terminal": "Terminal · {name}",
@@ -242,6 +245,7 @@ export const es = {
 
   "shell.sidebar.search": "Buscar carpetas y chats",
   "shell.sidebar.tasks": "Tareas",
+  "shell.sidebar.quality": "Calidad",
   "shell.sidebar.agents": "Agentes",
   "shell.sidebar.skills": "Skills",
   "shell.sidebar.projects": "Proyectos",
@@ -425,6 +429,7 @@ export const pt = {
   "shell.tab.working_tree": "{name} (árvore de trabalho)",
   "shell.tab.new_conversation": "Nova conversa",
   "shell.tab.tasks": "Tarefas · {name}",
+  "shell.tab.quality": "Qualidade · {name}",
   "shell.tab.agents": "Agentes",
   "shell.tab.skills": "Skills",
   "shell.tab.terminal": "Terminal · {name}",
@@ -451,6 +456,7 @@ export const pt = {
 
   "shell.sidebar.search": "Buscar pastas e chats",
   "shell.sidebar.tasks": "Tarefas",
+  "shell.sidebar.quality": "Qualidade",
   "shell.sidebar.agents": "Agentes",
   "shell.sidebar.skills": "Skills",
   "shell.sidebar.projects": "Projetos",
