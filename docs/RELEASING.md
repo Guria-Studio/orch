@@ -131,8 +131,17 @@ it starts with the first tag cut after `desktop/` reaches `main` (it lives on
    checks the packaged `Info.plist`, that the binary is universal, and that
    the bundled orch answers `orch version <tag>`.
 3. Signs and notarizes it when the Apple secrets below exist (only for a
-   tag's build). Then makes the DMG and signs, notarizes and staples it too
-   (`desktop/scripts/sign-macos.sh --dmg`).
+   tag's build), with `desktop/scripts/sign-macos.sh`, in this order:
+   checks the certificate is a *Developer ID Application* one (below); signs
+   the two **darwin** orch builds the app carries
+   (`Contents/Resources/server/orch_darwin_{amd64,arm64}.gz`: unpacked,
+   signed with hardened runtime and a secure timestamp, gzipped again) and
+   rewrites `SHA256SUMS` for the signed bytes (the app checks what it
+   unpacks against it); signs the app; verifies the nested code
+   (`codesign --verify --deep --strict`, and runtime + timestamp + identity
+   on each darwin server build) before submitting; notarizes and staples.
+   The linux builds stay unsigned. Then makes the DMG and signs, notarizes
+   and staples it too (`desktop/scripts/sign-macos.sh --dmg`).
 4. Waits for the tag's GitHub release (goreleaser makes it with
    `GITHUB_TOKEN`, which fires no `release` event, so the workflow listens to
    the tag push itself and polls for up to 30 minutes), then uploads
@@ -183,10 +192,20 @@ certificate). Then, once:
 1. **Developer ID Application certificate.** In Xcode (Settings → Accounts →
    Manage Certificates → + → *Developer ID Application*) or at
    developer.apple.com → Certificates → + → *Developer ID Application*
-   (with a CSR from Keychain Access). Export it **with its private key**
-   from Keychain Access as a `.p12` with a password. Not "Apple
-   Development", not "Mac App Distribution": those do not pass Gatekeeper
-   outside the App Store.
+   (with a CSR from Keychain Access). Only the team's **Account Holder** can
+   create it: for anyone else the *Developer ID Application* option is
+   greyed out. Export it **with its private key** from Keychain Access as a
+   `.p12` with a password. Not "Apple Development", not "Apple
+   Distribution", not "Mac App Distribution": they sign without complaint,
+   but the notary rejects the app ("not signed with a valid Developer ID
+   certificate") and Gatekeeper blocks it outside the App Store. To tell
+   which one you have, `security find-identity -v -p codesigning` lists the
+   identities in your keychains: the name must start with
+   `Developer ID Application:` (e.g. `"Developer ID Application: Guria
+   Studio (ABCDE12345)"`); `Apple Development: you@example.com (...)` is the
+   wrong kind. `sign-macos.sh` checks this right after importing the `.p12`
+   and fails at once, listing the identities it found, instead of after a
+   notary round trip.
 2. **App Store Connect API key** for notarization: App Store Connect → Users
    and Access → Integrations → App Store Connect API → *Team Keys* → +, role
    *Developer*. Download the `.p8` (only once) and note its Key ID and the
@@ -209,11 +228,13 @@ unsigned DMG already published, run the workflow with `ref=<tag>` and
 `publish` on, then delete the old asset (`gh release delete-asset <tag>
 orch-desktop_<tag>_macos_universal_UNSIGNED.dmg`, and its `.sha256`) and the
 labelled paragraph from the notes. Try it first with a dry run on a tag:
-the signing steps run, nothing is published. If notarization rejects the
-bundle, read the log with `xcrun notarytool log <submission id>` (the
-bundled orch builds under `Contents/Resources/server` are gzipped data, not
-signed code; if the notary service objects to them, they need signing with
-the same identity before they are gzipped).
+the signing steps run, nothing is published. If notarization does not
+return *Accepted*, `sign-macos.sh` prints the submission id and the notary's
+log (`xcrun notarytool log <id>`) in the job's output and fails, so reading
+it needs no one's API key. Apple's notary unpacks the `.gz` files under
+`Contents/Resources/server`, which is why the darwin orch builds there are
+signed before they are gzipped (v0.34.0's submission was rejected for
+exactly those, and for a certificate that was not a Developer ID one).
 
 ## Testing locally
 
