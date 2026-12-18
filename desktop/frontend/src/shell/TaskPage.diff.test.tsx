@@ -8,7 +8,7 @@ vi.mock("@wailsio/runtime", () => ({ Clipboard: {}, Events: { On: () => () => {}
 // The page's other parts have their own tests; here they are stand-ins.
 vi.mock("./Worktrees", () => ({ useWorktrees: () => ({ list: [] }) }));
 vi.mock("./TaskActivity", () => ({ TaskActivity: () => null }));
-vi.mock("./TestsView", () => ({ TaskEvidence: () => null }));
+vi.mock("./TaskEvidence", () => ({ TaskEvidence: () => null }));
 vi.mock("./Code", () => ({ Markdown: ({ text }: { text: string }) => <p>{text}</p> }));
 
 import type { ProjectTasks, Task } from "../api";

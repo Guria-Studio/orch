@@ -47,7 +47,6 @@ import { homeTitle, useServers } from "./shell/Servers";
 import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabItem } from "./shell/TabBar";
 import { Tasks } from "./shell/Tasks";
-import { Quality } from "./shell/Quality";
 import { NewThread, Thread } from "./shell/Thread";
 import { AgentLogo } from "./shell/AgentPicker";
 import { brandFor } from "./agentBrand";
@@ -63,6 +62,9 @@ import type { RemoteTab, TaskWorktree } from "./models";
 // Settings loads when first opened, out of the main bundle
 // (scripts/chunk-budget.mjs; bundle.test.ts keeps it out).
 const SettingsPage = lazy(() => import("./shell/Settings").then((m) => ({ default: m.SettingsPage })));
+// The Quality page (CI, Review, Tests) too: a folder's verification views,
+// opened from the sidebar, kept out of the main bundle.
+const Quality = lazy(() => import("./shell/Quality").then((m) => ({ default: m.Quality })));
 
 const icon = "size-3.5";
 
@@ -692,7 +694,11 @@ export default function App() {
       );
     } else if (current.kind === "quality") {
       const w = workspaces.find((x) => x.root === current.root) ?? null;
-      main = <Quality workspace={w} selected="" onSelect={(id) => w?.project && open({ kind: "task", project: projectBase(w.project), task: id })} />;
+      main = (
+        <Suspense fallback={<div className="h-full" />}>
+          <Quality workspace={w} selected="" onSelect={(id) => w?.project && open({ kind: "task", project: projectBase(w.project), task: id })} />
+        </Suspense>
+      );
     } else {
       main = <TaskList projects={list} running onSelect={(s) => s && open({ kind: "task", project: s.project, task: s.task })} />;
     }
