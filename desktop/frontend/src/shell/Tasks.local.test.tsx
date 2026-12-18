@@ -69,6 +69,14 @@ describe("Tasks of a project on this Mac", () => {
     expect(onPlan).toHaveBeenCalledWith(root);
   });
 
+  // CI, Review and Tests moved to the Quality page: Tasks keeps the ways of
+  // viewing the tasks, and nothing else.
+  it("offers only List, Kanban, Phases and Graph", async () => {
+    await mount([task]);
+    for (const name of ["List", "Kanban", "Phases", "Graph"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+    for (const name of ["CI", "Review", "Tests"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
   // The kanban's five columns share the panel's width, none narrower than
   // min-w-52: no empty gap on a wide screen, the board's own scroll on a
   // narrow one. A fixed w-64 left both.

@@ -62,7 +62,7 @@ func (s *Settings) UnmarshalJSON(b []byte) error {
 }
 
 func settingsPath() string {
-	dir, err := os.UserConfigDir()
+	dir, err := userConfigDir()
 	if err != nil {
 		dir = os.TempDir()
 	}
@@ -259,7 +259,7 @@ func (p *Projects) ServiceShutdown() error {
 
 func expandHome(path string) string {
 	if path == "~" || strings.HasPrefix(path, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
+		if home, err := userHomeDir(); err == nil {
 			return filepath.Join(home, strings.TrimPrefix(path, "~"))
 		}
 	}

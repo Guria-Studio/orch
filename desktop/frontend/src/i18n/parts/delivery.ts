@@ -1,11 +1,15 @@
 import type { Shape } from "./shape";
 
 // What happens after the agent: the verify's verdicts and review findings in
-// the Changes panel, the CI view and the review scoreboard. The ci.* and
-// verify wordings follow the dashboard's (web/src/i18n).
+// the Changes panel, the CI view and the review scoreboard, and the Quality
+// page that holds them (quality.*). The ci.* and verify wordings follow the
+// dashboard's (web/src/i18n).
 export const en = {
-  "tasks.view.ci": "CI",
-  "tasks.view.review": "Review",
+  "quality.title": "Quality",
+  "quality.tab.ci": "CI",
+  "quality.tab.review": "Review",
+  "quality.no_folder.body": "Pick a folder in the sidebar to see its CI, review and tests.",
+  "quality.no_orch.body": "Set orch up in this folder, from its Tasks, to see its CI, review and tests.",
 
   "delivery.verify.title": "Verify and review",
   "delivery.verify.sent_back": "Verify sent attempt {attempt} back",
@@ -89,8 +93,11 @@ export const en = {
 };
 
 export const es = {
-  "tasks.view.ci": "CI",
-  "tasks.view.review": "Revisión",
+  "quality.title": "Calidad",
+  "quality.tab.ci": "CI",
+  "quality.tab.review": "Revisión",
+  "quality.no_folder.body": "Elige una carpeta en la barra lateral para ver su CI, revisión y tests.",
+  "quality.no_orch.body": "Configura orch en esta carpeta, desde sus Tareas, para ver su CI, revisión y tests.",
 
   "delivery.verify.title": "Verificación y revisión",
   "delivery.verify.sent_back": "La verificación devolvió el intento {attempt}",
@@ -174,8 +181,11 @@ export const es = {
 } satisfies Shape<typeof en>;
 
 export const pt = {
-  "tasks.view.ci": "CI",
-  "tasks.view.review": "Revisão",
+  "quality.title": "Qualidade",
+  "quality.tab.ci": "CI",
+  "quality.tab.review": "Revisão",
+  "quality.no_folder.body": "Escolha uma pasta na barra lateral para ver o CI, a revisão e os testes dela.",
+  "quality.no_orch.body": "Configure o orch nesta pasta, pelas Tarefas dela, para ver o CI, a revisão e os testes.",
 
   "delivery.verify.title": "Verificação e revisão",
   "delivery.verify.sent_back": "A verificação devolveu a tentativa {attempt}",

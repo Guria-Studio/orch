@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
 import type { Conversation } from "../chat";
 import type { ServerInfo } from "../servers";
-import { Sidebar } from "./Sidebar";
+import { Sidebar, type View } from "./Sidebar";
 
 // The children that talk to the Go side are out of this test's way.
 vi.mock("./Worktrees", () => ({ Worktrees: () => null }));
@@ -16,7 +16,7 @@ afterEach(cleanup);
 
 const srv = (id: string, name: string, state = "offline"): ServerInfo => ({ id, name, target: "u@h", state, step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" });
 
-type Extra = { workspaces?: Workspace[]; conversations?: Conversation[]; onNewConversation?: (root: string) => void; onInitOrch?: (root: string) => void };
+type Extra = { workspaces?: Workspace[]; conversations?: Conversation[]; onNewConversation?: (root: string) => void; onInitOrch?: (root: string) => void; view?: View; onView?: (v: View) => void };
 
 function mount(onWorkspace: (root: string) => void, servers = [srv("ab12cd34", "build box"), srv("ef56ab78", "gpu box")], onConnectServer?: (id: string) => void, extra: Extra = {}) {
   const noop = () => {};
@@ -32,11 +32,11 @@ function mount(onWorkspace: (root: string) => void, servers = [srv("ab12cd34", "
       running={0}
       conversations={extra.conversations ?? []}
       chatId=""
-      view="home"
+      view={extra.view ?? "home"}
       query=""
       searchRef={createRef<HTMLInputElement>()}
       onQuery={noop}
-      onView={noop}
+      onView={extra.onView ?? noop}
       onConversation={noop}
       onWorkspace={onWorkspace}
       onInitOrch={extra.onInitOrch ?? noop}
@@ -118,5 +118,27 @@ describe("Sidebar host status", () => {
     mount(() => {});
     expect(screen.queryByRole("region", { name: "Servers" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add server" })).toBeNull();
+  });
+});
+
+describe("Sidebar navigation", () => {
+  // Quality (CI, Review, Tests) sits right below Tasks, the page it came out of.
+  it("lists Quality directly below Tasks", () => {
+    mount(() => {});
+    const nav = screen.getByRole("navigation");
+    const items = within(nav).getAllByRole("button").map((b) => b.textContent?.trim());
+    const at = items.indexOf("Tasks");
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(items[at + 1]).toBe("Quality");
+  });
+
+  it("opens the Quality page and marks it active", () => {
+    const onView = vi.fn();
+    mount(() => {}, undefined, undefined, { onView, view: "quality" });
+    const quality = within(screen.getByRole("navigation")).getByRole("button", { name: "Quality" });
+    fireEvent.click(quality);
+    expect(onView).toHaveBeenCalledWith("quality");
+    expect(quality.className).toContain("bg-sidebar-accent");
+    expect(within(screen.getByRole("navigation")).getByRole("button", { name: "Tasks" }).className).not.toContain("bg-sidebar-accent");
   });
 });

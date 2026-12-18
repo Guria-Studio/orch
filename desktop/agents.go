@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -36,7 +35,7 @@ func (c *ChatService) ConnectedAgents(projectDir string) ([]AgentInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	home, err := os.UserHomeDir()
+	home, err := userHomeDir()
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +71,7 @@ type InstalledAgent struct {
 // (a folder's own acp.agents are listed by Agents). Nothing is run: PATH
 // lookups and stats only.
 func (c *ChatService) InstalledAgents() ([]InstalledAgent, error) {
-	home, err := os.UserHomeDir()
+	home, err := userHomeDir()
 	if err != nil {
 		return nil, err
 	}

@@ -172,7 +172,7 @@ func spendSourceByID(id string) (spendSource, bool) {
 // and whose ring is on, each with its budget. One CLI failing to read never
 // affects another.
 func (p *Projects) UsageSpend() []CLISpend {
-	home, err := os.UserHomeDir()
+	home, err := userHomeDir()
 	if err != nil {
 		return []CLISpend{}
 	}
