@@ -408,7 +408,12 @@ review. A push to main signs the app with your Developer ID and notarizes it
 that one step only; without them macOS asks for right-click → Open the first
 time. The release workflow (`release-desktop.yml`) uses the same secrets,
 signs the DMG too (`sign-macos.sh --dmg`), and only for a tag's build;
-docs/RELEASING.md says how to get each one.
+docs/RELEASING.md says how to get each one. Before signing the app,
+`sign-macos.sh` signs the darwin orch builds in `Contents/Resources/server`
+(unpacked, signed, gzipped again, `SHA256SUMS` rewritten), because Apple's
+notary looks inside the `.gz`; it refuses a certificate that is not a
+*Developer ID Application* one, and prints the notary log when Apple
+rejects a submission.
 
 | Secret | What |
 | --- | --- |
