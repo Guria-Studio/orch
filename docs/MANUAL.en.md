@@ -65,7 +65,7 @@ Python, no dependencies to resolve — `orch` is one static binary. A
 download whose checksum cannot be checked, or does not match, is not
 installed.
 
-Or from source, CLI only (`go install github.com/Guria-Studio/orch/cmd/orch@latest`, Go ≥ 1.25): it builds without the web bundles, so `orch dashboard` and `orch publish` need the script or a release tarball instead.
+Or from source, CLI only (`go install github.com/Guria-Studio/orch/cmd/orch@latest`, Go ≥ 1.26): it builds without the web bundles, so `orch dashboard` and `orch publish` need the script or a release tarball instead.
 
 Or grab a tarball directly from
 [the Releases page](https://github.com/Guria-Studio/orch/releases) and

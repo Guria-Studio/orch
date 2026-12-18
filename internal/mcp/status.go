@@ -221,9 +221,21 @@ func refuse(out setStatusOut) (*mcpsdk.CallToolResult, setStatusOut, error) {
 			text += " (valid from here: " + strings.Join(out.Error.ValidTransitions, ", ") + ")"
 		}
 	}
+	return toolError(text, out)
+}
+
+// toolError is a tool's refusal: IsError set, text the model reads, and out
+// as the structured payload.
+//
+// The payload is set on the result by hand. Since go-sdk v1.9.0 (#1397) the
+// typed handler drops its Out value from an error result, so returning out
+// alone would leave `structuredContent` empty and, with no Content either, a
+// result that says nothing.
+func toolError[Out any](text string, out Out) (*mcpsdk.CallToolResult, Out, error) {
 	return &mcpsdk.CallToolResult{
-		IsError: true,
-		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: text}},
+		IsError:           true,
+		Content:           []mcpsdk.Content{&mcpsdk.TextContent{Text: text}},
+		StructuredContent: out,
 	}, out, nil
 }
 
