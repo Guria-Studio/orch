@@ -440,9 +440,11 @@ fails, `desktop-test` fails rather than being skipped. `desktop-macos`
 changed.
 
 `fork-review` (see [Pull requests from forks](#pull-requests-from-forks)) is
-not required on either branch yet, and does not run yet: GitHub runs
-`fork-gate.yml` only from `main`, so the check appears once the gate reaches
-`main`. It becomes required after it has been seen working on a real PR.
+not required on either branch yet, and does not run yet. GitHub runs
+`fork-gate.yml` only from `main`, and blocks `pull_request_target` in a
+public repository until an Actions policy allows it. The check appears once
+that policy exists (see [Settings it needs](#settings-it-needs)). It becomes
+required after it has been seen working on a real PR.
 
 ### 2. Let PRs merge themselves
 
@@ -528,11 +530,20 @@ its jobs. Two things follow, and the second is the one the gate is for.
 
 ### The gate
 
-> **Not running yet.** Since 2025-12-08 GitHub takes a `pull_request_target`
-> workflow only from the **default branch** (`main`), whatever the PR's base.
-> `fork-gate.yml` is on `develop` only, so no PR gets a `fork-review` check
-> until it reaches `main`, and a later edit to the gate only takes effect once
-> it reaches `main`. Meanwhile fork PRs are covered by the repository setting
+> **Not running yet.** Two things stand between the gate and a PR:
+>
+> - Since 2025-12-08 GitHub takes a `pull_request_target` workflow only from
+>   the **default branch** (`main`), whatever the PR's base. A change to the
+>   gate takes effect only once it reaches `main`.
+> - GitHub **blocks `pull_request_target` in public repositories by default**
+>   ([its docs](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)).
+>   Until an Actions policy allows the event, every run of `fork-gate.yml`
+>   ends in `startup_failure` with no jobs. The REST API gives no reason for
+>   it. Only the run page's annotation does: "GitHub restricts
+>   `pull_request_target` on public repositories by default". The policy is
+>   the first command under [Settings it needs](#settings-it-needs).
+>
+> Meanwhile fork PRs are covered by the repository setting
 > that makes every external contributor's workflow run wait for approval (on),
 > by the `policy` job never arming auto-merge on a fork, and by a maintainer
 > reading and merging each one by hand.
@@ -585,6 +596,27 @@ workflow run.
 None of these are applied by the repository; a maintainer runs them once.
 
 ```bash
+# Allow pull_request_target for the gate, and only for the gate. Without this
+# GitHub's default policy for public repositories blocks the event, and every
+# run ends in startup_failure. The policy is scoped to fork-gate.yml, and its
+# only allowed event is the one that file uses. No other workflow here uses
+# pull_request_target, and none gains it.
+gh api -X POST repos/Guria-Studio/orch/actions/policies --input - <<'JSON'
+{
+  "name": "Fork gate: allow pull_request_target",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": {"include": [".github/workflows/fork-gate.yml"], "exclude": []}
+  },
+  "rules": [
+    {"type": "restrict_action_events",
+     "parameters": {"allowed_events": ["pull_request_target"]}}
+  ]
+}
+JSON
+# Check it: Settings > Actions > Policies, or
+gh api repos/Guria-Studio/orch/actions/policies
+
 # The label, so it can be applied.
 gh label create maintainer-reviewed --repo Guria-Studio/orch \
   --color 0E8A16 --description "A maintainer read this fork PR's latest commit"
