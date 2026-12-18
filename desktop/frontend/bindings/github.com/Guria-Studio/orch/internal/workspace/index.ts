@@ -11,6 +11,7 @@ export type {
     DiscardFacts,
     Entry,
     FileContent,
+    FolderOverview,
     GitChange,
     GitCommitResult,
     GitDiff,
@@ -21,7 +22,9 @@ export type {
     ImportResult,
     Notice,
     OpenApp,
+    OpenPR,
     Opened,
+    PRSummary,
     PathList,
     PromptBlock,
     RunState,
@@ -35,5 +38,6 @@ export type {
     TaskSource,
     TaskWorktree,
     WorktreeList,
+    WorktreeOverview,
     WriteResult
 } from "./models.js";

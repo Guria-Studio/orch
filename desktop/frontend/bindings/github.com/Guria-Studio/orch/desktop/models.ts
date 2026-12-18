@@ -316,6 +316,27 @@ export type GitStatus = workspace$0.GitStatus;
 export type ImportResult = workspace$0.ImportResult;
 
 /**
+ * HostState is how one host answered a Snapshot (docs/arch/005, C4).
+ */
+export interface HostState {
+    /**
+     * "local" | server id
+     */
+    "host": string;
+    "ok": boolean;
+
+    /**
+     * remote.offline | remote.protocol | remote.timeout | …
+     */
+    "errorCode"?: string;
+
+    /**
+     * remote.offline carries since
+     */
+    "params"?: { [_ in string]?: string } | null;
+}
+
+/**
  * InspectFile is one thing in a folder offered as a skill.
  */
 export interface InspectFile {
@@ -782,6 +803,26 @@ export interface ShareInstallGuide {
 export interface ShareInstallStep {
     "title": string;
     "command": string;
+}
+
+/**
+ * SidebarSnapshot is the sidebar's view of every folder it was asked about.
+ */
+export interface SidebarSnapshot {
+    /**
+     * RFC 3339 UTC
+     */
+    "at": string;
+
+    /**
+     * asked order; a not-ok host's folders are absent
+     */
+    "folders": workspace$0.FolderOverview[] | null;
+
+    /**
+     * one per host asked, "local" first
+     */
+    "hosts": HostState[] | null;
 }
 
 /**

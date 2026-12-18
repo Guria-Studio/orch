@@ -68,6 +68,7 @@ func main() {
 			application.NewService(chat),
 			application.NewService(projects),
 			application.NewService(files),
+			application.NewService(newSidebar(projects, rt)),
 			application.NewService(terminals),
 			application.NewService(browser),
 			application.NewService(shares),
