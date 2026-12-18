@@ -1200,7 +1200,7 @@ func (t *sshTransport) Install(ctx context.Context, bin remote.Binary) (remote.I
 	if err != nil {
 		return nil, err
 	}
-	cacheDir, _ := os.UserCacheDir() // "": ControlPath falls back to /tmp/orch-<uid>
+	cacheDir, _ := userCacheDir() // "": ControlPath falls back to /tmp/orch-<uid>
 	args, err := sshx.Argv(t.target, cmd, sshx.ArgvOptions{CacheDir: cacheDir, UID: os.Getuid()})
 	if err != nil {
 		return nil, err

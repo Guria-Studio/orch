@@ -99,7 +99,7 @@ var startPTY = pty.StartWithSize
 // here: main builds this host before the window, and the first resolve
 // unpacks the bundled build.
 func newLocalHost(projects *Projects) workspace.Host {
-	home, _ := os.UserHomeDir()
+	home, _ := userHomeDir()
 	name, _ := os.Hostname()
 	var roots local.Roots
 	if projects != nil {
@@ -288,7 +288,7 @@ func (t *Terminals) OpenAgent(dir, agent string, cols, rows int) (string, error)
 	if err := t.allowedDir(dir); err != nil {
 		return "", err
 	}
-	home, err := os.UserHomeDir()
+	home, err := userHomeDir()
 	if err != nil {
 		return "", err
 	}

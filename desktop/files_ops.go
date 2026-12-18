@@ -39,7 +39,7 @@ var (
 		if runtime.GOOS != "darwin" {
 			return "", errors.New("moving to the Trash is only supported on macOS")
 		}
-		home, err := os.UserHomeDir()
+		home, err := userHomeDir()
 		if err != nil {
 			return "", err
 		}
@@ -47,7 +47,7 @@ var (
 	}
 	appDirs = func() []string {
 		dirs := []string{"/Applications", "/System/Applications", "/System/Applications/Utilities"}
-		if home, err := os.UserHomeDir(); err == nil {
+		if home, err := userHomeDir(); err == nil {
 			dirs = append(dirs, filepath.Join(home, "Applications"))
 		}
 		return dirs
