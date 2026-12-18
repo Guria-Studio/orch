@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AttentionItem } from "../attention";
+import { AttentionButton } from "./AttentionButton";
+
+afterEach(cleanup);
+
+const items: AttentionItem[] = [
+  { projectBase: "alpha", projectName: "Alpha", projectRoot: "/p/alpha", taskId: "F1.T1", title: "Wire the thing", reason: "question", at: "2026-12-18T10:00:00Z" },
+  { projectBase: "beta", projectName: "Beta", projectRoot: "/p/beta", taskId: "F2.T3", title: "Fix the build", reason: "ci_failing", at: "2026-12-18T11:00:00Z" },
+];
+
+function mount(list: AttentionItem[] = items) {
+  const onOpenTask = vi.fn();
+  render(<AttentionButton items={list} onOpenTask={onOpenTask} />);
+  return onOpenTask;
+}
+
+describe("AttentionButton", () => {
+  it("renders nothing without items", () => {
+    mount([]);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("names the count: 2 tasks need you", () => {
+    mount();
+    expect(screen.getByRole("button", { name: "2 tasks need you" })).toBeTruthy();
+  });
+
+  it("names a single task in the singular", () => {
+    mount(items.slice(0, 1));
+    expect(screen.getByRole("button", { name: "1 task needs you" })).toBeTruthy();
+  });
+
+  it("a click opens the list with project, task id, title and reason", () => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "2 tasks need you" }));
+    expect(screen.getByText("Alpha · F1.T1")).toBeTruthy();
+    expect(screen.getByText("Wire the thing")).toBeTruthy();
+    expect(screen.getByText("Question pending")).toBeTruthy();
+    expect(screen.getByText("Beta · F2.T3")).toBeTruthy();
+    expect(screen.getByText("Fix the build")).toBeTruthy();
+    expect(screen.getByText("CI failing")).toBeTruthy();
+  });
+
+  it("Enter on an item calls onOpenTask with its projectBase and task id and closes", () => {
+    const onOpenTask = mount();
+    fireEvent.click(screen.getByRole("button", { name: "2 tasks need you" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: /Beta/ }), { key: "Enter" });
+    expect(onOpenTask).toHaveBeenCalledTimes(1);
+    expect(onOpenTask).toHaveBeenCalledWith("beta", "F2.T3");
+    expect(screen.queryByText("Fix the build")).toBeNull();
+  });
+
+  it("Esc closes and focuses the dot", () => {
+    mount();
+    const dot = screen.getByRole("button", { name: "2 tasks need you" });
+    fireEvent.click(dot);
+    expect(screen.getByText("Wire the thing")).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(screen.queryByText("Wire the thing")).toBeNull();
+    expect(document.activeElement).toBe(dot);
+  });
+
+  it("arrow keys move between items", () => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "2 tasks need you" }));
+    const first = screen.getByRole("button", { name: /Alpha/ });
+    const second = screen.getByRole("button", { name: /Beta/ });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(second);
+    fireEvent.keyDown(second, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(first);
+  });
+});
