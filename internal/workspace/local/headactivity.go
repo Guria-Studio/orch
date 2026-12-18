@@ -76,7 +76,7 @@ func gitDirOf(root string) string {
 // firstLine is the first line of the file at path, read at most
 // maxGitFileLine bytes in; false when the file cannot be opened.
 func firstLine(path string) (string, bool) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- the .git file of a checkout the caller already admitted as a root
 	if err != nil {
 		return "", false
 	}
