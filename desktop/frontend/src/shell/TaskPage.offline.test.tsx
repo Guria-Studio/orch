@@ -18,6 +18,7 @@ vi.mock("./Worktrees", () => ({ useWorktrees: () => ({ list: [], truncated: fals
 vi.mock("./Usage", () => ({ Usage: () => null }));
 vi.mock("./Shares", () => ({ ShareBadge: () => null }));
 
+import { emptyOverviews } from "../sidebarSnapshot";
 import { Sidebar } from "./Sidebar";
 import { TaskPage } from "./TaskPage";
 import { Toaster } from "./Toaster";
@@ -90,7 +91,8 @@ describe("sidebar projects", () => {
       activeRoot=""
       remoteFolders={[{ server: "s1", path: "/srv/app" }]}
       servers={[server("offline")] as never}
-      running={0}
+      overviews={emptyOverviews()}
+      projects={[]}
       conversations={[]}
       chatId=""
       view="home"
@@ -105,7 +107,6 @@ describe("sidebar projects", () => {
       onOpenTerminal={noop}
       onNewConversation={noop}
       onToggle={noop}
-      onSetup={noop}
     />
   );
 

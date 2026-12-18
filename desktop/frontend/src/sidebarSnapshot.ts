@@ -53,7 +53,7 @@ export function useSidebarSnapshot(roots: string[], o: { enabled: boolean; conne
       const mine = ++seq.current;
       Sidebar.Snapshot(rootsRef.current).then(
         (snap) => {
-          if (mine === seq.current) setOverviews((prev) => mergeSnapshot(prev, snap));
+          if (mine === seq.current && snap) setOverviews((prev) => mergeSnapshot(prev, snap));
         },
         () => {}, // a failed call keeps what the page has; the next tick retries
       );

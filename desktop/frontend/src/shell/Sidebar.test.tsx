@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
 import type { Conversation } from "../chat";
 import type { ServerInfo } from "../servers";
+import { emptyOverviews } from "../sidebarSnapshot";
 import { Sidebar, type View } from "./Sidebar";
 
 // The children that talk to the Go side are out of this test's way.
@@ -29,7 +30,8 @@ function mount(onWorkspace: (root: string) => void, servers = [srv("ab12cd34", "
       remoteFolders={[{ server: "ab12cd34", path: "/srv/app" }, { server: "ef56ab78", path: "/srv/app" }]}
       servers={servers}
       onConnectServer={onConnectServer}
-      running={0}
+      overviews={emptyOverviews()}
+      projects={[]}
       conversations={extra.conversations ?? []}
       chatId=""
       view={extra.view ?? "home"}
@@ -44,7 +46,6 @@ function mount(onWorkspace: (root: string) => void, servers = [srv("ab12cd34", "
       onOpenTerminal={noop}
       onNewConversation={extra.onNewConversation ?? noop}
       onToggle={noop}
-      onSetup={noop}
     />,
   );
 }
@@ -121,24 +122,26 @@ describe("Sidebar host status", () => {
   });
 });
 
+
 describe("Sidebar navigation", () => {
-  // Quality (CI, Review, Tests) sits right below Tasks, the page it came out of.
-  it("lists Quality directly below Tasks", () => {
+  // The views live on the rail now (shell/Rail.tsx); the panel keeps folders.
+  it("the body has no Tasks, Quality, Agents or Skills item", () => {
     mount(() => {});
-    const nav = screen.getByRole("navigation");
-    const items = within(nav).getAllByRole("button").map((b) => b.textContent?.trim());
-    const at = items.indexOf("Tasks");
-    expect(at).toBeGreaterThanOrEqual(0);
-    expect(items[at + 1]).toBe("Quality");
+    for (const name of ["Tasks", "Quality", "Agents", "Skills"]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
-  it("opens the Quality page and marks it active", () => {
+  it("the footer has no Settings button", () => {
+    mount(() => {});
+    expect(screen.queryByRole("button", { name: /^Settings/ })).toBeNull();
+  });
+
+  it("the agents panel row is a button under the search box", () => {
     const onView = vi.fn();
-    mount(() => {}, undefined, undefined, { onView, view: "quality" });
-    const quality = within(screen.getByRole("navigation")).getByRole("button", { name: "Quality" });
-    fireEvent.click(quality);
-    expect(onView).toHaveBeenCalledWith("quality");
-    expect(quality.className).toContain("bg-sidebar-accent");
-    expect(within(screen.getByRole("navigation")).getByRole("button", { name: "Tasks" }).className).not.toContain("bg-sidebar-accent");
+    mount(() => {}, undefined, undefined, { onView });
+    const search = screen.getByRole("textbox", { name: "Search folders and chats" });
+    const row = within(screen.getByRole("navigation")).getByRole("button");
+    expect(search.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(row);
+    expect(onView).toHaveBeenCalledWith("agents");
   });
 });

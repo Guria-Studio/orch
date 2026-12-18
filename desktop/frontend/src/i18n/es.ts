@@ -19,6 +19,8 @@ import * as remote from "./parts/remote";
 import * as toasts from "./parts/toasts";
 import * as addproject from "./parts/addproject";
 import * as show from "./parts/show";
+import * as rail from "./parts/rail";
+import * as agentsPanel from "./parts/agentsPanel";
 
 // Español neutro con tú, como el dashboard (web/src/i18n/es.ts) y
 // docs/MANUAL.es.md. Nombres de marca, comandos, flags, rutas y claves de
@@ -60,4 +62,6 @@ export const es = {
   ...toasts.es,
   ...addproject.es,
   ...show.es,
+  ...rail.es,
+  ...agentsPanel.es,
 } satisfies Dictionary;
