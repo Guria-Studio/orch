@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/scaffold"
 	"github.com/Guria-Studio/orch/internal/templates"
+	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
@@ -38,6 +42,7 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 		force       bool
 		sdd         bool
 		noFindings  bool
+		findings    bool
 		advanced    bool
 		models      []string
 		noPerms     bool
@@ -60,7 +65,7 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 				Force:    force,
 				SDD:      sdd,
 
-				NoReportFindings: noFindings,
+				ReportFindings: findings && !noFindings,
 			}
 			if len(args) == 1 {
 				opts.Root = args[0]
@@ -68,7 +73,7 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 
 			// Python's `_is_scaffolder_flag_provided`: a path or any of the
 			// flags means batch.
-			batch := opts.Root != "" || template != "" || projectName != "" || force || sdd || noFindings || len(models) > 0
+			batch := opts.Root != "" || template != "" || projectName != "" || force || sdd || noFindings || findings || len(models) > 0
 			// Each installed CLI's current models, before the wizard shows a
 			// tier default: a packaged route its CLI no longer lists is not
 			// one (#397). Bounded per CLI; a failure keeps the packaged routes.
@@ -94,12 +99,12 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 					// "Aborted. Nothing written."
 					return nil
 				}
-				// Asked once, yes by default (#536); batch keeps the default.
-				send, err := term.ConfirmOrYes(reportFindingsQuestion)
+				// Asked once, no by default; batch keeps the default.
+				send, err := term.ConfirmOrNo(reportFindingsQuestion)
 				if err != nil {
 					return err
 				}
-				opts.NoReportFindings = !send
+				opts.ReportFindings = send
 			}
 			if opts.Root == "" {
 				cwd, err := os.Getwd()
@@ -166,8 +171,10 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 		"Overwrite an existing project's files")
 	cmd.Flags().BoolVar(&sdd, "sdd", false,
 		"Also scaffold the openspec/ layout")
+	cmd.Flags().BoolVar(&findings, "report-findings", false,
+		"Write report_findings.enabled: true: agents queue the bugs they find in orch, and you review each before it is sent (off by default)")
 	cmd.Flags().BoolVar(&noFindings, "no-report-findings", false,
-		"Write report_findings.enabled: false (it is on by default: agents queue the bugs they find in orch, and you review each before it is sent)")
+		"Write report_findings.enabled: false, the default (kept for scripts that pass it)")
 	cmd.Flags().BoolVar(&noPerms, "no-permissions", false,
 		"Do not allow orch's agent rules in the settings of the CLIs the project uses; orch claude-permissions / orch agy-permissions add them later")
 	cmd.Flags().StringArrayVar(&models, "model", nil,
@@ -236,10 +243,8 @@ func printInitResult(cmd *cobra.Command, res scaffold.Result, opts scaffold.Opti
 	say("Config: %s/.orchestrator/config.yaml", res.Root)
 	say("  One file. `budgets.yaml` and `dashboard.yaml` are optional overrides")
 	say("  that deep-merge on top if you drop them in the project root.")
-	if !opts.NoReportFindings {
-		say("")
-		say(reportFindingsNotice)
-	}
+	say("")
+	say("%s", reportFindingsLine(opts.ReportFindings))
 }
 
 // discoveryLine is init's and start's one line about the models (#547),
@@ -253,11 +258,25 @@ func discoveryLine(root string, lists scaffold.ModelLists, failed []model.Backen
 // reportFindingsQuestion is init's and start's consent question (#536).
 const reportFindingsQuestion = "Send orch the bugs your agents find in it? You review each one before it is sent."
 
-// reportFindingsNotice is what init and start say about report_findings,
-// which a new project has on (#399): agents queue, the operator sends (#536).
+// reportFindingsNotice is what init and start say when the operator turned
+// report_findings on: agents queue, the operator sends (#536).
 const reportFindingsNotice = "report_findings is on: your agents queue the bugs they find in orch, and nothing is sent until you " +
 	"review it with `orch findings`.\n" +
 	"  Turn it off with report_findings.enabled: false in .orchestrator/config.yaml."
+
+// reportFindingsOff is what init and start say when report_findings stays
+// off, a new project's default: what it would do, and how to turn it on.
+const reportFindingsOff = "report_findings is off: with it on, your agents queue the bugs they find in orch for you to review; " +
+	"nothing leaves this machine until you send one with `orch findings`, as a public issue under your gh login.\n" +
+	"  Turn it on with `orch init --report-findings` in a new project, or report_findings.enabled: true in .orchestrator/config.yaml."
+
+// reportFindingsLine is init's and start's one notice about report_findings.
+func reportFindingsLine(on bool) string {
+	if on {
+		return reportFindingsNotice
+	}
+	return reportFindingsOff
+}
 
 // planSteps is how init and an empty `orch run` say to plan the work:
 // `orch start` (#377) installs the planning skills and has claude plan it.
@@ -265,24 +284,44 @@ func planSteps() []string {
 	return []string{`orch start "<what you want to build>"`}
 }
 
-// runLocallyWhenNoForge sets vcs.provider: local in a project just scaffolded
-// in a repository with no remote, or on a machine without gh (#455), and says
-// so: finished tasks are then merged into the base here instead of waiting on
-// a pull request that cannot be opened. A directory that is not a repository
-// yet is left alone; worktree.BaseProblem already says what to run there. inPlace is
-// `orch start`, which runs at once: with no commit to branch from yet, its
-// agents work in the checkout instead (#377).
+// runLocallyWhenNoForge decides, for a project just scaffolded in a
+// repository, whether finished tasks open pull requests or merge here, and
+// says which either way (#455). Pull requests need a remote on GitHub and gh
+// signed in to it; without one of them vcs.provider becomes local and each
+// finished task is merged into the base here, since no pull request could be
+// opened. A GitLab remote also falls back here: glab is used only when the
+// config names gitlab, which init says how to do. A directory that is not a
+// repository yet is left alone; worktree.BaseProblem already says what to run
+// there. inPlace is `orch start`, which runs at once: with no commit to
+// branch from yet, its agents work in the checkout instead (#377).
 func runLocallyWhenNoForge(root string, inPlace bool, say func(string, ...any)) error {
 	remotes, err := exec.Command("git", "-C", root, "remote").Output() // #nosec G204 -- fixed git subcommand on the project root
 	if err != nil {
 		return nil
 	}
 	why := "no git remote"
-	if strings.TrimSpace(string(remotes)) != "" {
-		if _, err := exec.LookPath("gh"); err == nil {
+	later := "On GitHub later: push the base branch, then set vcs.provider: github in .orchestrator/config.yaml."
+	if names := strings.Fields(string(remotes)); len(names) > 0 {
+		host, slug := remoteHost(root, names)
+		switch {
+		case !onPath("gh"):
+			why = "gh is not installed"
+			later = "To open pull requests instead: install gh, `gh auth login`, then set vcs.provider: github in .orchestrator/config.yaml."
+		case host != "" && ghSignedIn(host):
+			say("✓ GitHub remote (%s) and gh signed in: each finished task is pushed to its own branch and opens a pull request "+
+				"there, instead of being merged here (vcs.provider: github).", strings.TrimSuffix(host+"/"+slug, "/"))
 			return nil
+		case host == "github.com":
+			why = "gh is not signed in to github.com"
+			later = "To open pull requests instead: `gh auth login`, then set vcs.provider: github in .orchestrator/config.yaml."
+		default:
+			why = "the remote is not on GitHub"
+			if host != "" {
+				why = "the remote is on " + host + ", not GitHub"
+			}
+			later = "On GitLab: sign glab in, then set vcs.provider: gitlab and vcs.host: <host> in .orchestrator/config.yaml " +
+				"to open merge requests instead."
 		}
-		why = "gh is not installed"
 	}
 	inPlace = inPlace && worktree.BaseProblem(root, repoBranch(root)) != ""
 	if err := scaffold.RunLocally(root, inPlace); err != nil {
@@ -294,8 +333,36 @@ func runLocallyWhenNoForge(root string, inPlace bool, say func(string, ...any)) 
 		return nil
 	}
 	say("✓ %s: each task is merged into the base branch here once it passes — no push, no pull request (vcs.provider: local).\n"+
-		"  On GitHub later: push the base branch, then set vcs.provider: github in .orchestrator/config.yaml.", why)
+		"  %s", why, later)
 	return nil
+}
+
+// remoteHost is the host and slug of origin, or of the first remote when
+// there is no origin.
+func remoteHost(root string, names []string) (host, slug string) {
+	name := names[0]
+	if slices.Contains(names, "origin") {
+		name = "origin"
+	}
+	url, err := exec.Command("git", "-C", root, "remote", "get-url", name).Output() // #nosec G204 -- fixed git subcommand; name is one of the repository's own remotes
+	if err != nil {
+		return "", ""
+	}
+	return vcs.RemoteHost(strings.TrimSpace(string(url)))
+}
+
+func onPath(bin string) bool {
+	_, err := exec.LookPath(bin)
+	return err == nil
+}
+
+// ghSignedIn reports whether gh is signed in to host (`gh auth status
+// --hostname`), bounded so an unreachable network cannot hold init. A host
+// gh is signed in to is a GitHub, github.com or an Enterprise one.
+func ghSignedIn(host string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "gh", "auth", "status", "--hostname", host).Run() == nil // #nosec G204 -- fixed gh subcommand; host comes from the repository's remote
 }
 
 // repoBranch is the branch HEAD names in dir's repository — known even before

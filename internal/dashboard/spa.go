@@ -7,7 +7,7 @@
 // directory, so web/vite.config.ts points build.outDir directly at
 // internal/dashboard/dist/build — `pnpm build` in web/ writes straight
 // here, with no go:generate copy step to keep in sync (the alternative
-// considered and rejected; see docs/brainstorm/go-migration-notes/
+// considered and rejected; see docs/history/brainstorm/go-migration-notes/
 // sonnet-2.md). dist/README.md is the one file tracked directly under
 // dist/: go:embed requires at least one matching file to compile at all,
 // and vite's emptyOutDir is scoped to dist/build/ only, so it never

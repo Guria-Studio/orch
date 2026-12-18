@@ -6,6 +6,11 @@ state/*
 # Runtime state when running orch from a non-repo-root cwd (SQLite backend etc.)
 orchestrator/state/
 
+# This repo's own orch project (dogfooding): its config is tracked, its
+# runtime state (orch.db, onboarding.json) is not.
+.orchestrator/state/*
+!.orchestrator/state/.gitkeep
+
 # Python build / cache
 __pycache__/
 *.pyc
@@ -42,6 +47,16 @@ docs/design/
 # Playwright preview screenshots (dev only)
 /*.png
 /tasks.json
+
+# Local scratch: `orch atomize --apply` backups, whiteboard sketches and
+# per-machine copies of scripts (e.g. scripts/desktop-dev.sh.local).
+tasks.json.bak-*
+*.excalidraw
+scripts/*.local
+.env
+.env.local
+*.local.json
+!**/*.example
 
 # Node / web (frontend/ moved to web/ in G5.1)
 # A worktree that built the SPA before the move still has an untracked

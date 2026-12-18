@@ -1,0 +1,75 @@
+package remote
+
+import (
+	"context"
+	"strconv"
+	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/wire"
+)
+
+// The Orch part of a remote server (arch 002, C10, D16): HTTP carries one
+// dashboard request to the server's daemon over orch.http, where the
+// portfolio handler serves it in process with orch.db opened there (NFR-6).
+// No port is opened on either side (NFR-2). Init and the runs answer
+// remote.protocol from the embedded unfilled until F7.2 and F7.3 fill them.
+
+// orchHTTPDeadline bounds one orch.http call (C10): past it the client sends
+// $/cancel and the call fails with remote.timeout.
+const orchHTTPDeadline = 30 * time.Second
+
+// orch is the Orch of a remote server over its Client's connection.
+type orch struct {
+	unfilled
+	c *Client
+}
+
+var _ workspace.Orch = orch{}
+
+func newOrch(c *Client) orch { return orch{unfilled: unfilled{"orch"}, c: c} }
+
+// linkOrch is a Link's Orch: each call goes to the connection of the moment,
+// or answers remote.offline while there is none. A call in flight when the
+// connection goes fails; the next finds the new one.
+type linkOrch struct {
+	unfilled
+	l *Link
+}
+
+var _ workspace.Orch = linkOrch{}
+
+// HTTP is the connection's orch.http, or remote.offline.
+func (o linkOrch) HTTP(ctx context.Context, r workspace.HTTPRequest) (workspace.HTTPResponse, error) {
+	cl, err := o.l.client()
+	if err != nil {
+		return workspace.HTTPResponse{}, err
+	}
+	return newOrch(cl).HTTP(ctx, r)
+}
+
+// errTooLarge is remote.too_large {cap} for an orch.http body past
+// workspace.MaxHTTPBody, the daemon's refusal said on this side before
+// anything is sent (or after a body over the cap arrived).
+func errTooLarge(what string) error {
+	return workspace.NewCoded("remote.too_large", what+" is at most 8 MiB",
+		"cap", strconv.Itoa(workspace.MaxHTTPBody))
+}
+
+// HTTP sends r to the daemon (orch.http) and returns its answer. A body
+// past workspace.MaxHTTPBody is refused with remote.too_large either way:
+// a request's before it is sent, a response's when it arrives.
+func (o orch) HTTP(ctx context.Context, r workspace.HTTPRequest) (workspace.HTTPResponse, error) {
+	if len(r.Body) > workspace.MaxHTTPBody {
+		return workspace.HTTPResponse{}, errTooLarge("a request's body")
+	}
+	var resp workspace.HTTPResponse
+	if err := o.c.callWithin(ctx, orchHTTPDeadline, wire.MethodOrchHTTP, r, &resp); err != nil {
+		return workspace.HTTPResponse{}, err
+	}
+	if len(resp.Body) > workspace.MaxHTTPBody {
+		return workspace.HTTPResponse{}, errTooLarge("a response's body")
+	}
+	resp.Body = qualifyRootFields(o.c.server, resp.Body)
+	return resp, nil
+}

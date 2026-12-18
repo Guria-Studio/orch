@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"path/filepath"
@@ -61,7 +62,38 @@ func TestMetricsReadsTheAttempts(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &m); err != nil {
 		t.Fatalf("not JSON: %v\n%s", err, out)
 	}
-	if m.Total.Attempts != 2 || m.Total.SentBack != 1 || len(m.ByRoute) != 1 {
+	if m.Total.Attempts != 2 || m.Total.SentBack != 1 || len(m.ByRoute) != 1 || m.ByReviewer == nil {
 		t.Errorf("metrics = %+v", m)
+	}
+}
+
+// TestMetricsListsReviewersAfterTheTable: the reviewers get a table of their
+// own, with a reviewer's columns only, after the one by route and tier, whose
+// lines stay exactly what they are without it.
+func TestMetricsListsReviewersAfterTheTable(t *testing.T) {
+	attempts := []state.Attempt{
+		{TaskID: "X-1", Attempt: 1, Backend: "claude", Model: "sonnet", Tier: "standard", Result: "success", Verify: "fail", Review: "blocks", Reviewer: "a-reviewer-with-a-long-name",
+			Findings: []state.AttemptFinding{{File: "a.go", Title: "leak"}}},
+		{TaskID: "X-1", Attempt: 2, Backend: "claude", Model: "sonnet", Tier: "standard", Result: "success", Verify: "pass", Review: "pass", Reviewer: "codex", CI: "failure"},
+	}
+	m := project.ComputeMetrics(attempts, nil)
+	var with, without bytes.Buffer
+	if err := writeMetrics(&with, m); err != nil {
+		t.Fatal(err)
+	}
+	m.ByReviewer = nil
+	if err := writeMetrics(&without, m); err != nil {
+		t.Fatal(err)
+	}
+	rest, ok := strings.CutPrefix(with.String(), without.String())
+	if !ok {
+		t.Fatalf("the reviewers changed the existing lines:\n%s\nwas:\n%s", with.String(), without.String())
+	}
+	want := "\n" +
+		"REVIEWER                     REVIEWED  SEND-BACK  FINDINGS FIXED/IGNORED  CI FAILED AFTER APPROVAL\n" +
+		"a-reviewer-with-a-long-name  1         100% of 1  1/0                     -\n" +
+		"codex                        1         0% of 1    0/0                     100% of 1\n"
+	if rest != want {
+		t.Errorf("reviewers table =\n%q\nwant\n%q", rest, want)
 	}
 }

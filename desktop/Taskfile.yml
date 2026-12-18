@@ -1,0 +1,103 @@
+version: '3'
+
+# orch desktop. `wails3 dev` runs it with Vite's hot reload; `wails3 task
+# package` builds bin/orch.app. The platform Taskfiles under build/ are the
+# ones `wails3 init` writes (Wails v3.1.0), regenerated with
+# `wails3 task common:update:build-assets`; iOS, Android and the server mode
+# are left out.
+
+vars:
+  APP_NAME: "orch"
+  BIN_DIR: "bin"
+  PACKAGE_MANAGER: '{{.PACKAGE_MANAGER | default "pnpm"}}'
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+  GOOS: '{{.GOOS | default OS}}'
+  # One version for the app and the four server builds: the app installs a
+  # server only when the versions match (docs/arch/002-remote-workspace.md,
+  # C8). Same source as goreleaser's {{.Tag}}: `git describe --tags`. The
+  # release workflow sets ORCH_DESKTOP_VERSION to the tag, so a tree the
+  # build touched (a go mod tidy) cannot stamp "-dirty" on a release. The
+  # bundle's Info.plist gets it too (scripts/stamp-version.sh).
+  VERSION:
+    sh: echo "${ORCH_DESKTOP_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+  # Where `build:server` writes; the macOS bundle step points it at
+  # Contents/Resources/server. Under `wails3 dev` the app finds bin/server
+  # beside its exe (bin/orch on Linux and Windows) or, on macOS, beside the
+  # bin/orch.dev.app bundle the run task rebuilds on every launch
+  # (serverDirs in serverbin.go).
+  SERVER_DIR: '{{.SERVER_DIR | default "bin/server"}}'
+  # The version `build:server` stamps, which the app's install script checks
+  # against its own main.version. A dev app is not stamped (it says "dev"),
+  # so neither are the dev server binaries: a `git describe --dirty` would
+  # drift between the two after the first edit or commit. The install key
+  # still tells two dev builds apart by their sha256. The macOS bundle step
+  # passes VERSION, the same value as the packaged app's -X main.version.
+  SERVER_VERSION: '{{.SERVER_VERSION | default "dev"}}'
+
+includes:
+  common: ./build/Taskfile.yml
+  windows: ./build/windows/Taskfile.yml
+  darwin: ./build/darwin/Taskfile.yml
+  linux: ./build/linux/Taskfile.yml
+
+tasks:
+  build:
+    summary: Builds the application
+    cmds:
+      - task: "{{.GOOS}}:build"
+
+  build:server:
+    summary: Builds the four gzipped server binaries and SHA256SUMS into SERVER_DIR (default bin/server)
+    desc: |
+      Cross-compiles `orch` (CGO_ENABLED=0, the .goreleaser.yaml flags) for
+      linux|darwin x amd64|arm64, stamped with SERVER_VERSION ("dev" by
+      default, what a `wails3 dev` app reports), and writes
+      orch_<os>_<arch>.gz plus SHA256SUMS (digests of the UNcompressed
+      binaries) into SERVER_DIR. The packaging step reuses it with
+      SERVER_DIR=<app>/Contents/Resources/server and SERVER_VERSION=VERSION.
+    vars:
+      OUT:
+        sh: mkdir -p '{{.SERVER_DIR}}' && cd '{{.SERVER_DIR}}' && pwd
+    cmds:
+      - rm -f '{{.OUT}}'/orch_*.gz '{{.OUT}}'/SHA256SUMS
+      - for: [linux, darwin]
+        task: build:server:os
+        vars:
+          TARGET_OS: '{{.ITEM}}'
+          OUT: '{{.OUT}}'
+          SERVER_VERSION: '{{.SERVER_VERSION}}'
+      - cmd: |
+          cd '{{.OUT}}' && : > SHA256SUMS
+          for f in orch_*.gz; do
+            n="${f%.gz}"
+            d=$(gzip -dc "$f" | shasum -a 256 | cut -d' ' -f1)
+            echo "$d  $n" >> SHA256SUMS
+          done
+          test "$(wc -l < SHA256SUMS | tr -d ' ')" = 4
+
+  build:server:os:
+    internal: true
+    cmds:
+      - for: [amd64, arm64]
+        cmd: |
+          set -e
+          bin="$(mktemp)"
+          trap 'rm -f "$bin"' EXIT
+          (cd .. && CGO_ENABLED=0 GOOS={{.TARGET_OS}} GOARCH={{.ITEM}} \
+            go build -trimpath -ldflags "-s -w -X main.version={{.SERVER_VERSION}}" -o "$bin" ./cmd/orch)
+          gzip -n -9 -c "$bin" > '{{.OUT}}/orch_{{.TARGET_OS}}_{{.ITEM}}.gz'
+
+  package:
+    summary: Packages a production build of the application
+    cmds:
+      - task: "{{.GOOS}}:package"
+
+  run:
+    summary: Runs the application
+    cmds:
+      - task: "{{.GOOS}}:run"
+
+  dev:
+    summary: Runs the application in development mode
+    cmds:
+      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}

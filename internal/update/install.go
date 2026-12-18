@@ -146,6 +146,39 @@ func Replace(target string, binary []byte) error {
 	return nil
 }
 
+// IDEInstalled reports whether path is a binary the desktop app installed
+// under <home>/.orch/bin/ (D9 of docs/arch/002-remote-workspace.md): either
+// <key>/orch or the `current` link that points at it. Symlinks are resolved
+// before deciding, so a link from anywhere into that tree counts too.
+// Replacing it would break the install key the desktop app verifies, so
+// `orch upgrade` leaves it to the app.
+func IDEInstalled(path string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	root := filepath.Join(home, ".orch", "bin")
+	// Both spellings of each side: the home itself may sit behind a symlink
+	// (/var -> /private/var on macOS).
+	roots := []string{root}
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		roots = append(roots, r)
+	}
+	candidates := []string{path}
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		candidates = append(candidates, r)
+	}
+	for _, c := range candidates {
+		c = filepath.Clean(c)
+		for _, r := range roots {
+			if strings.HasPrefix(c, r+string(filepath.Separator)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ManagedBy names the package manager that owns the binary at path, or ""
 // when orch was installed by hand or by install.sh. A managed binary is
 // upgraded through its manager; replacing it underneath would desync it.

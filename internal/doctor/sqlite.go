@@ -11,7 +11,7 @@ import (
 // from check_state_backend (orchestrator/preflight.py), adapted to Go's
 // state.Open, which applies any pending migrations as part of opening
 // rather than only comparing PRAGMA user_version to an expected constant —
-// see docs/brainstorm/go-migration-notes.md for why this check leans on
+// see docs/history/brainstorm/go-migration-notes.md for why this check leans on
 // that behavior (auto-heal and report) instead of re-implementing a
 // read-only comparison that would immediately disagree with state.Open's
 // own documented contract.

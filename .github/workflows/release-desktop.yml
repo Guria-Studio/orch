@@ -1,0 +1,296 @@
+name: Release desktop app
+
+# The macOS app (desktop/) for a release. On a `v*` tag it packages orch.app
+# (universal: arm64 + amd64, one download for every Mac), makes a DMG and
+# attaches it, with its .sha256, to the GitHub release goreleaser creates for
+# the same tag (release-go.yml). That release is made with GITHUB_TOKEN, so
+# no `release: published` event would ever reach this workflow: it listens to
+# the tag push itself and, once the DMG is built, waits for the release to
+# exist before uploading to it.
+#
+# Signing and notarization need Apple secrets (docs/RELEASING.md, "Desktop
+# app"). Without them the DMG is still published, ad-hoc signed, named
+# ..._UNSIGNED.dmg, and the release notes say so. Only a build of a tag ever
+# sees the secrets; a dry run of a branch never does.
+#
+# Dry run: a pull request to develop or main that touches what the DMG is
+# made from (the paths below) runs the package job as a dry run: version from
+# `git describe`, every check, the DMG as a 3-day artifact, no signing, no
+# publish job. workflow_dispatch only exists for a workflow file on the
+# default branch (main), so until desktop/ reaches main the pull request is
+# the only way to run this before a tag. Once it is on main: Actions >
+# Release desktop app > Run workflow, with `publish` off (the default), is a
+# dry run too; with `ref` set to an existing tag and `publish` on, the DMG is
+# (re)attached to that tag's release, replacing an asset of the same name.
+#
+# Desktop lives on `develop` until it reaches `main`; tags are cut on `main`,
+# and a tag push runs the workflow file of the tagged commit, so this runs
+# for the first tag whose commit has desktop/ and this file.
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+  # What changes the packaged app or the checks below; the app's Go code is
+  # packaged by desktop.yml on every desktop PR already. cmd/orch/** because
+  # the bundled orch's `--version` line is checked here.
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - '.github/workflows/release-desktop.yml'
+      - 'desktop/build/**'
+      - 'desktop/scripts/**'
+      - 'desktop/Taskfile.yml'
+      - 'desktop/go.mod'
+      - 'desktop/go.sum'
+      - 'cmd/orch/**'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tag or branch to build (empty: the branch this runs on)'
+        required: false
+        default: ''
+      publish:
+        description: 'Attach the DMG to the release of `ref` (must be a v* tag). Off: dry run, artifact only.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-desktop-${{ inputs.ref || github.ref }}
+  # A newer push to the same PR supersedes its dry run; a release never is.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    # A `-py` tag is the archived Python line's (release-go.yml says why).
+    if: ${{ !endsWith(inputs.ref || github.ref, '-py') }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+      signed: ${{ steps.sign.outputs.signed }}
+      dmg: ${{ steps.dmg.outputs.name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0 # tags, for the version
+          persist-credentials: false
+
+      - name: Version
+        id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_INPUT: ${{ inputs.ref }}
+          PUBLISH_INPUT: ${{ inputs.publish }}
+        run: |
+          set -eu
+          is_tag=false
+          if [ "$EVENT" = push ]; then
+            version="${GITHUB_REF#refs/tags/}"; is_tag=true; publish=true
+          elif [ "$EVENT" = pull_request ]; then
+            # A dry run: never a tag (so never signed), never published. A
+            # describe (v0.33.0-12-gabc1234) stamps a non-zero 0.33.0, so a
+            # stamp that did nothing would not pass as the template's 0.0.0.
+            version="$(git describe --tags --always)"; publish=false
+          else
+            publish="$PUBLISH_INPUT"
+            if [ -n "$REF_INPUT" ] && git rev-parse -q --verify "refs/tags/$REF_INPUT" >/dev/null; then
+              version="$REF_INPUT"; is_tag=true
+            else
+              version="$(git describe --tags --always)"
+            fi
+          fi
+          if [ "$publish" = true ] && [ "$is_tag" != true ]; then
+            echo "::error::publish needs ref to be a release tag (v1.2.3); $version is not a tag"
+            exit 1
+          fi
+          if ! printf '%s\n' "$version" | grep -Eq '^v?[0-9A-Za-z][0-9A-Za-z._+-]*$'; then
+            echo "::error::unexpected version $version"
+            exit 1
+          fi
+          if [ "$is_tag" = true ] && ! printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
+            echo "::error::$version is not a release tag (v1.2.3)"
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "is_tag=$is_tag"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+          echo "::notice::orch desktop $version (tag: $is_tag, publish: $publish)"
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: desktop/go.mod
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 9
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+          cache: 'pnpm'
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            desktop/frontend/pnpm-lock.yaml
+      - run: make web
+      - run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+
+      # The app, its -X main.version, the four bundled server builds and the
+      # Info.plist all get the tag: ORCH_DESKTOP_VERSION overrides the
+      # Taskfile's `git describe`, so a tree the build touched cannot make it
+      # "-dirty".
+      - name: Package orch.app (universal)
+        env:
+          ORCH_DESKTOP_VERSION: ${{ steps.v.outputs.version }}
+        run: cd desktop && wails3 task darwin:package:universal
+
+      - name: Check the bundle carries the version
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -eu
+          app=desktop/bin/orch.app
+          want=$(printf '%s\n' "${VERSION#v}" | awk -F'[^0-9.]' '{ print $1; exit }')
+          printf '%s\n' "$want" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || want=0.0.0
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            got=$(plutil -extract "$key" raw "$app/Contents/Info.plist")
+            if [ "$got" != "$want" ]; then
+              echo "::error::Info.plist $key is $got, want $want"
+              exit 1
+            fi
+          done
+          archs=$(lipo -archs "$app/Contents/MacOS/orch")
+          case " $archs " in
+            *" x86_64 "*) ;;
+            *) echo "::error::orch.app is not universal: $archs"; exit 1 ;;
+          esac
+          case " $archs " in
+            *" arm64 "*) ;;
+            *) echo "::error::orch.app is not universal: $archs"; exit 1 ;;
+          esac
+          arch=$(uname -m)
+          [ "$arch" = x86_64 ] && arch=amd64
+          bin="$RUNNER_TEMP/orch-bundled"
+          gzip -dc "$app/Contents/Resources/server/orch_darwin_$arch.gz" > "$bin"
+          chmod +x "$bin"
+          got=$("$bin" --version)
+          if [ "$got" != "orch version $VERSION" ]; then
+            echo "::error::the bundled orch says '$got', want 'orch version $VERSION'"
+            exit 1
+          fi
+          echo "Info.plist $want, $archs, bundled $got"
+
+      # Only a tag's build sees the secrets. Without them the app stays
+      # ad-hoc signed and the DMG is published as _UNSIGNED.
+      - name: Sign and notarize orch.app
+        id: sign
+        if: steps.v.outputs.is_tag == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -eu
+          for s in MACOS_CERT_P12 MACOS_CERT_PASSWORD MACOS_SIGN_IDENTITY APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [ -z "$(printenv "$s")" ]; then
+              echo "::warning::orch.app is not signed: secret $s is not set (docs/RELEASING.md, Desktop app). Publishing an _UNSIGNED DMG."
+              echo "signed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          sh desktop/scripts/sign-macos.sh
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Make the DMG
+        id: dmg
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
+          MACOS_CERT_P12: ${{ steps.sign.outputs.signed == 'true' && secrets.MACOS_CERT_P12 || '' }}
+          MACOS_CERT_PASSWORD: ${{ steps.sign.outputs.signed == 'true' && secrets.MACOS_CERT_PASSWORD || '' }}
+          MACOS_SIGN_IDENTITY: ${{ steps.sign.outputs.signed == 'true' && secrets.MACOS_SIGN_IDENTITY || '' }}
+          APPLE_API_KEY_P8: ${{ steps.sign.outputs.signed == 'true' && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ steps.sign.outputs.signed == 'true' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ steps.sign.outputs.signed == 'true' && secrets.APPLE_API_ISSUER || '' }}
+        run: |
+          set -eu
+          cd desktop
+          rm -f bin/orch.dmg
+          wails3 task darwin:create:dmg
+          hdiutil verify bin/orch.dmg
+          suffix=_UNSIGNED
+          if [ "$SIGNED" = true ]; then
+            sh scripts/sign-macos.sh --dmg bin/orch.dmg
+            suffix=""
+          fi
+          name="orch-desktop_${VERSION}_macos_universal${suffix}.dmg"
+          mkdir -p ../dist
+          mv bin/orch.dmg "../dist/$name"
+          (cd ../dist && shasum -a 256 "$name" > "$name.sha256" && cat "$name.sha256")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: orch-desktop-dmg
+          path: dist/
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
+
+  publish:
+    needs: package
+    if: needs.package.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # upload the DMG to the release, label an unsigned one
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.package.outputs.version }}
+      DMG: ${{ needs.package.outputs.dmg }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: orch-desktop-dmg
+          path: dist
+
+      # goreleaser (release-go.yml) creates the release from the same tag
+      # push; the DMG usually takes longer, but never upload before it exists.
+      - name: Wait for the tag's release
+        run: |
+          set -eu
+          for _ in $(seq 1 60); do
+            if gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::no release $TAG after 30 minutes: did release-go.yml fail?"
+          exit 1
+
+      - name: Upload the DMG
+        run: gh release upload "$TAG" "dist/$DMG" "dist/$DMG.sha256" --clobber
+
+      # The notice the README and the app's users read: no list item, so the
+      # notes' highlights (internal/update.Highlights) stay the PRs'.
+      - name: Label an unsigned DMG in the release notes
+        if: needs.package.outputs.signed != 'true'
+        run: |
+          set -eu
+          gh release view "$TAG" --json body --jq .body > notes.md
+          if grep -q '<!-- orch:desktop-unsigned -->' notes.md; then
+            exit 0
+          fi
+          cat >> notes.md <<EOF
+
+          <!-- orch:desktop-unsigned -->
+          **The macOS app in this release is not signed.** \`$DMG\` is ad-hoc signed only: no Developer ID, not notarized by Apple. macOS blocks it the first time; open it from System Settings > Privacy & Security > Open Anyway (or run \`xattr -dr com.apple.quarantine /Applications/orch.app\` once). Check it against \`$DMG.sha256\` first.
+          EOF
+          gh release edit "$TAG" --notes-file notes.md

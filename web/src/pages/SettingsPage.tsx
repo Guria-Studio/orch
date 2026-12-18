@@ -6,23 +6,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useEffectiveConfig, useSaveConfig } from "@/hooks/useSystem"
 import { useWhoami } from "@/hooks/useWhoami"
 import { t, type MessageKey } from "@/i18n"
+import { changedValues, MASKED, SETTINGS_SECTIONS as SECTIONS } from "@/lib/settingsSections"
 import { cn } from "@/lib/utils"
-
-// The design's sections and the config keys each shows, in its order.
-const SECTIONS: { id: string; keys: string[] }[] = [
-  { id: "proyecto", keys: ["spec_root", "dashboard.language"] },
-  { id: "ejecucion", keys: ["concurrency.global_max", "dispatch.worktree_mode", "dispatch.base_branch", "dispatch.worktree_setup", "dispatch.tdd"] },
-  { id: "reintentos", keys: ["retry.max_attempts", "retry.backoff_seconds", "retry.rate_limit_backoff_seconds"] },
-  { id: "verify", keys: ["verify.enabled", "verify.review", "verify.reviewer", "verify.app.start"] },
-  { id: "hallazgos", keys: ["report_findings.enabled"] },
-  { id: "presupuesto", keys: ["budget.per_dispatch_usd", "budgets_preset"] },
-  { id: "notificaciones", keys: ["notifications.slack_webhook", "notifications.budget_alerts", "notifications.budget_alert_pct"] },
-  { id: "tunel", keys: ["tunnel.enabled", "tunnel.url_parse_timeout_s"] },
-  { id: "telemetria", keys: ["telemetry.enabled"] },
-]
-
-/** A credential the server only reports as set: its field starts empty. */
-const MASKED = "(set)"
 
 /**
  * System › Settings: the effective configuration — config.yaml merged with
@@ -41,7 +26,7 @@ export function SettingsPage() {
   const [draft, setDraft] = useState<Record<string, string>>({})
   const values = new Map<string, string>()
   for (const sec of data?.sections ?? []) for (const e of sec.entries) values.set(e.key, e.value)
-  const changed = Object.fromEntries(Object.entries(draft).filter(([k, v]) => v !== values.get(k)))
+  const changed = changedValues(draft, values)
   const dirty = Object.keys(changed).length > 0
   const onSave = () => save.mutate(changed, { onSuccess: () => setDraft({}) })
 

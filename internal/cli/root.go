@@ -77,9 +77,10 @@ func newRootCmd(version string) (*cobra.Command, *projectFlags) {
 		Short: "Run AI agents as a team and give your client a live page",
 		Long: "Run AI agents as a team. Show your client a live page, not a status thread.\n\n" +
 			"orch splits the work into a graph of tasks and runs each one on the coding\n" +
-			"agent CLI you route it to (claude, codex, opencode, gemini, agy, muse), in\n" +
-			"parallel, each in its own git worktree and pull request. Your client gets a\n" +
-			"page with progress by phase, blockers in plain words and the estimated finish.\n\n" +
+			"agent CLI you route it to (claude, codex, opencode, gemini, agy, muse, pi or\n" +
+			"any ACP agent), in parallel, each in its own git worktree and pull request.\n" +
+			"Your client gets a page with progress by phase, blockers in plain words and\n" +
+			"the estimated finish.\n\n" +
 			"Start here, in a git repository:\n\n" +
 			"  orch start \"what you want to build\"\n\n" +
 			"It sets the project up, plans the idea with you, estimates it and runs the\n" +
@@ -93,7 +94,8 @@ func newRootCmd(version string) (*cobra.Command, *projectFlags) {
 	// --help lists the commands by layer (#547), each group in the order an
 	// operator meets them, not alphabetical. Every command is in a group;
 	// task-status and sandbox-exec, which only the task scripts and the
-	// dispatch launcher call, are hidden (migrate, deprecated, already was).
+	// dispatch launcher call, are hidden (migrate, deprecated, already was),
+	// as are acp and workspace, which the dispatch and the desktop run.
 	cobra.EnableCommandSorting = false
 	root.AddGroup(
 		&cobra.Group{ID: "start", Title: "Start a project:"},
@@ -129,7 +131,8 @@ func newRootCmd(version string) (*cobra.Command, *projectFlags) {
 		newConfigCmd(flags), newRouterCmd(flags), newProviderCmd(flags),
 		newBudgetCmd(flags), newKnowledgeCmd(flags), newMigrateCmd(flags),
 		newUpgradeCmd(version), newBenchCmd(version),
-		newTaskStatusCmd(flags), newSandboxExecCmd(), newACPCmd(flags, version))
+		newTaskStatusCmd(flags), newSandboxExecCmd(), newACPCmd(flags, version),
+		newWorkspaceCmd(version))
 	root.SetHelpCommandGroupID("advanced")
 	root.SetCompletionCommandGroupID("advanced")
 

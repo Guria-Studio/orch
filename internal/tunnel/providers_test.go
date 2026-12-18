@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -96,5 +97,64 @@ func TestTailscaleURLPatternTakesTheNodeNotTheLoginLink(t *testing.T) {
 	}
 	if got := tailscaleURLPattern.FindString("https://box.tail1234.ts.net/"); got != "https://box.tail1234.ts.net" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// IsQuickTunnelURL is what a caller outside the package checks a URL with
+// before showing or opening it: the whole string must be a quick tunnel host.
+func TestIsQuickTunnelURLIsAnchored(t *testing.T) {
+	for in, want := range map[string]bool{
+		"https://seasonal-deck-organisms-sf.trycloudflare.com":     true,
+		"https://api.trycloudflare.com":                            false,
+		"http://seasonal-deck.trycloudflare.com":                   false,
+		"https://seasonal-deck.trycloudflare.com/path":             false,
+		"https://seasonal-deck.trycloudflare.com.evil.com":         false,
+		"https://evil.com/https://seasonal-deck.trycloudflare.com": false,
+		" https://seasonal-deck.trycloudflare.com":                 false,
+		"https://user@seasonal-deck.trycloudflare.com":             false,
+		"": false,
+	} {
+		if got := IsQuickTunnelURL(in); got != want {
+			t.Errorf("IsQuickTunnelURL(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+// A share can point at IPv6 loopback, for a server that listens there only,
+// and at no host that is not loopback.
+func TestCommandLineHost(t *testing.T) {
+	argv, err := commandLine(ManagerConfig{Port: 4321, Host: LoopbackV6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := argv[len(argv)-1], "http://[::1]:4321"; got != want {
+		t.Errorf("target = %q, want %q", got, want)
+	}
+	if argv, _ = commandLine(ManagerConfig{Port: 4321}); argv[len(argv)-1] != "http://127.0.0.1:4321" {
+		t.Errorf("default target = %q", argv[len(argv)-1])
+	}
+	for _, host := range []string{"example.com", "192.168.1.10", "localhost --flag"} {
+		if _, err := commandLine(ManagerConfig{Port: 4321, Host: host}); err == nil {
+			t.Errorf("host %q was accepted", host)
+		}
+	}
+}
+
+// A dev server that checks the Host header (Vite, Astro) answers 403 to the
+// tunnel's hostname: a share of one says localhost, as the browser on this
+// machine does. The dashboard's own share never does.
+func TestCommandLineAsLocalhost(t *testing.T) {
+	argv, err := commandLine(ManagerConfig{Port: 4321, Host: LoopbackV6, AsLocalhost: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(argv[len(argv)-2:], " "), "--http-host-header localhost:4321"; got != want {
+		t.Errorf("argv ends %q, want %q", got, want)
+	}
+	if argv, _ = commandLine(ManagerConfig{Port: 4321}); strings.Contains(strings.Join(argv, " "), "host-header") {
+		t.Errorf("default argv rewrites the Host: %v", argv)
+	}
+	if argv, _ = commandLine(ManagerConfig{Port: 4321, Provider: ProviderTailscaleFunnel, AsLocalhost: true}); strings.Contains(strings.Join(argv, " "), "host-header") {
+		t.Errorf("tailscale got cloudflared's flag: %v", argv)
 	}
 }

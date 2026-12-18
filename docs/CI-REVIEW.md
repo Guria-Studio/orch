@@ -1,7 +1,9 @@
 # CI review
 
-Every pull request gets an automated review from Gemini. It leaves one comment
-and two status checks. The reviewer itself has never merged anything and cannot
+Every pull request from a branch of this repository gets an automated review
+from Gemini, while the workflow is enabled and the key has quota; fork PRs
+are gated by a maintainer instead ([Pull requests from forks](#pull-requests-from-forks)).
+The review leaves one comment and two status checks. The reviewer itself has never merged anything and cannot
 — it is handed no credentials. What can merge is the `policy` job beside it,
 for PRs that touch no protected zone, and only while the `ORCH_AUTOMERGE`
 repository variable says `on`.
@@ -65,7 +67,9 @@ The reviewer is handed that prompt. That is all it gets:
 
 `pull_request`, never `pull_request_target`: the latter would run this with a
 writable token in the base repo's context while reading a contributor's diff.
-Both jobs also skip PRs from forks outright.
+Both jobs also skip PRs from forks outright: GitHub hands a fork PR no
+secrets, so there is no key to review it with. What gates a fork PR instead is
+[the fork gate](#pull-requests-from-forks).
 
 ---
 
@@ -205,7 +209,7 @@ check is published. `parse-review.test.sh` fails if this table and that line
 disagree.
 
 Where the list comes from: the measurement of 50 PRs in
-[`analysis/code-review-measurement-2026-11.md`](analysis/code-review-measurement-2026-11.md)
+[`history/analysis/code-review-measurement-2026-11.md`](history/analysis/code-review-measurement-2026-11.md)
 (#521) proposed rules 0, 2–5, 8, 16–19 and 22. Rules 1, 6, 7 and 31 are added
 because they are the same kind of contract or safety rule and produced no
 noise in the sample; rules 5, 6, 19 and 22 were recalibrated in the same
@@ -246,12 +250,20 @@ closing, not only at something literally true.
 `.github/review/policy.json` holds the rules. A PR is eligible when **all** of:
 
 - **≤ 400 changed lines** (additions + deletions)
-- **no protected paths touched** — `.github/**`, `go.mod`, `go.sum`,
-  `.goreleaser.yaml`, `internal/engine/**`, `internal/state/**`,
-  `internal/providers/**`, `internal/dashboard/auth*`
+- **no protected paths touched** — CI and these rules (`.github/**`); the
+  supply chain (`go.mod`/`go.sum` and `desktop/`'s, both `pnpm-lock.yaml`,
+  `.goreleaser.yaml`, `scripts/install.sh`, `internal/update/install*`); the
+  engine, state and providers (`internal/engine/**`, `internal/state/**`,
+  `internal/providers/**`); the security gates (the dashboard's
+  `access*`/`bindgate*`/`tokenhash*`, `internal/mcp/**`,
+  `internal/sandbox/**`, `internal/workspace/**`, and `desktop/`'s
+  `main.go`, `guard*`, `agenttrust*`, `askpass*` and `scripts/sign-macos.sh`)
 - **no `needs-human` label**
 
 The reasoning behind each protected path is in `policy.json` itself.
+`policy.test.sh` fails when a pattern matches no tracked file (the gate's old
+`internal/dashboard/auth*` matched none, so the token gate merged like any
+other file), and it runs in `go-test`, a required check, as well as here.
 
 This publishes the `automerge-eligible` check (`success` when eligible,
 `neutral` with the reason when not) and a line in the comment — and, when
@@ -385,6 +397,53 @@ person.
 `go.yml` does not filter on `paths`, so a docs-only PR does run `go-test` and
 can genuinely go green. Nothing to special-case.
 
+### 1b. Protect `develop`
+
+`develop` is the integration branch for the desktop work: task branches merge
+into it by pull request, and it reaches `main` by one of its own. The `policy`
+job does not look at the base branch, so an eligible PR into an unprotected
+`develop` would be merged the moment it is opened (`mergeStateStatus` is
+`CLEAN` when nothing is required), before any check ran. Its required checks
+are `go-test`, `go-lint` and `desktop-test` (`main` requires `go-test`,
+`go-lint` and `gemini-review`):
+
+```bash
+gh api -X PUT repos/Guria-Studio/orch/branches/develop/protection \
+  --input - <<'JSON'
+{
+  "required_status_checks": {
+    "strict": false,
+    "contexts": ["go-test", "go-lint", "desktop-test"]
+  },
+  "enforce_admins": false,
+  "required_pull_request_reviews": null,
+  "restrictions": null
+}
+JSON
+```
+
+`gemini-review` still runs and comments on every PR into `develop`; it is just
+not required there, so a red review on a task branch is read, not a wall. It is
+required on the PR from `develop` into `main`.
+
+`strict` is off here: several task branches are open against `develop` at
+once, and requiring each to be up to date would hold an armed PR until someone
+updated it by hand. What that gives up (two PRs green apart and broken
+together) is caught by the PR from `develop` into `main`, where it is on.
+
+`desktop-test` (`.github/workflows/desktop.yml`) can be required because it
+always reports (#827): the workflow has no `paths:` filter, and a `changes` job
+decides whether anything the app is built from changed. When nothing did,
+`desktop-test` succeeds in seconds without testing; when `changes` itself
+fails, `desktop-test` fails rather than being skipped. `desktop-macos`
+(packaging) is not required: it is skipped whole when nothing relevant
+changed.
+
+`fork-review` (see [Pull requests from forks](#pull-requests-from-forks)) is
+not required on either branch yet, and does not run yet: GitHub runs
+`fork-gate.yml` only from `main`, so the check appears once the gate reaches
+`main`. It becomes required after it has been seen working on a real PR.
+
 ### 2. Let PRs merge themselves
 
 ```bash
@@ -397,13 +456,14 @@ with a GraphQL error that names no cause — the step turns it into a
 warning pointing back here, but the fix is the flag.
 
 "Resource not accessible by integration" is the other cause, and the one seen
-on every eligible PR in November 2026: the `policy` job's token has
-`contents: read`, and arming auto-merge with the workflow token most likely
-needs `contents: write` as well (not verified here: it would take arming a
-real PR). Granting it is a decision, not a fix — that token
-would then be able to push — so it is not made here. Until someone makes it,
-eligible PRs are reviewed and wait for a human like the rest; set
-`ORCH_AUTOMERGE` to `off` if the warning is noise.
+on every eligible PR in November 2026: the `policy` job's token had
+`contents: read`, and merging a PR (or arming GitHub to) writes to the base
+branch. Since 2026-12-02 the job has `contents: write`, the maintainer's
+decision: that token can push, so the job hands it only to the steps that call
+`gh` (collect, publish, arm, disarm), never to the ones that run the PR's own scripts.
+That this was the whole cause is not verified until an eligible PR arms; if
+the warning still shows on one, read the step's error before anything else,
+and set `ORCH_AUTOMERGE` to `off` if it is noise.
 
 ### The switch
 
@@ -446,9 +506,105 @@ gh pr merge <N> --disable-auto           # right now, this PR only
   checks — but nothing stops an admin merging a protected-zone PR without a
   second pair of eyes. Add `required_pull_request_reviews` or a CODEOWNERS
   file the day this repo has more than one maintainer.
-- Both jobs skip fork PRs, so `gemini-review` never appears on one and it can
-  never satisfy its required check. Fork contributions need an admin merge
-  until that is addressed.
+- Both jobs skip fork PRs, so `gemini-review` never appears on one. Fork PRs
+  are gated by `fork-review` instead; see the next section.
+
+---
+
+## Pull requests from forks
+
+A fork PR cannot get the Gemini review: GitHub gives a `pull_request` run
+from a fork no secrets and a read-only token, so `review.yml` skips both of
+its jobs. Two things follow, and the second is the one the gate is for.
+
+- **It cannot merge itself.** The `policy` job never runs on a fork, and
+  repeats the check on the step that arms auto-merge, so a fork PR is never
+  armed. Someone with write access presses merge, every time.
+- **Nothing said a maintainer had read it.** The required checks are produced
+  by workflows, and on a fork PR those workflows run from the fork's own copy
+  of `.github/workflows/`. A fork can rewrite `go.yml` to pass, or add a job
+  whose check is named like a required one. A green row of checks on a fork PR
+  is therefore not evidence about its code.
+
+### The gate
+
+> **Not running yet.** Since 2025-12-08 GitHub takes a `pull_request_target`
+> workflow only from the **default branch** (`main`), whatever the PR's base.
+> `fork-gate.yml` is on `develop` only, so no PR gets a `fork-review` check
+> until it reaches `main`, and a later edit to the gate only takes effect once
+> it reaches `main`. Meanwhile fork PRs are covered by the repository setting
+> that makes every external contributor's workflow run wait for approval (on),
+> by the `policy` job never arming auto-merge on a fork, and by a maintainer
+> reading and merging each one by hand.
+
+`.github/workflows/fork-gate.yml` publishes a **`fork-review`** check on every
+PR. Its rules are `.github/review/fork-gate.sh`, tested by
+`fork-gate.test.sh` (in the workflow and in `go-test`):
+
+| PR | `fork-review` |
+|---|---|
+| from a branch of this repository | success — the author has write access and the Gemini review covers it |
+| from a fork, without `maintainer-reviewed` | **failure**, "Waiting for a maintainer review" |
+| from a fork, `maintainer-reviewed` applied by someone with write or admin access | success |
+| from a fork, the label applied by anyone else | failure, and the label is removed |
+| from a fork, a new push or a reopen after the label | failure, and the label is removed: the approval covered the commit that was read |
+
+The flow for a fork PR is: read the diff (all of it, `.github/` included),
+apply `maintainer-reviewed`, merge once the checks are green. After a push,
+read the new commits and apply the label again.
+
+**Only maintainers can apply labels here.** GitHub lets only people with
+triage access or more label a PR, and the gate counts only write or admin
+access, read from the API for whoever applied the label last.
+
+### Why `pull_request_target`, and why it is safe here
+
+The gate has to publish a check on a fork PR, which a `pull_request` run
+cannot do (read-only token), and has to run a copy of its rules the fork
+cannot edit. `pull_request_target` gives both: it runs the workflow as it is on
+the **default branch** (`main`), with a token that can write checks. That trigger is
+dangerous when the workflow checks out and runs the PR's code with that token.
+The gate does not: it checks out only its own two files from the default branch,
+reads nothing of the PR but metadata through the API (labels, who labelled it,
+the head repository and SHA), and passes no PR text through `${{ }}` into a
+`run:` block.
+
+### What it does not solve
+
+The gate's check comes from the GitHub Actions app, like every other check
+here, and so would a job named `fork-review` in a workflow the fork adds. Two
+settings close most of that (see the commands below): **require approval to
+run workflows for all outside contributors**, so a fork's workflows run only
+after a maintainer has looked at them, and making `fork-review` a **required
+check** on `main` and `develop`. The last line of defence is the one above: a
+human merges every fork PR, and reads `.github/` changes before approving a
+workflow run.
+
+### Settings it needs
+
+None of these are applied by the repository; a maintainer runs them once.
+
+```bash
+# The label, so it can be applied.
+gh label create maintainer-reviewed --repo Guria-Studio/orch \
+  --color 0E8A16 --description "A maintainer read this fork PR's latest commit"
+
+# fork-review required on both branches, beside the existing checks
+# (not applied yet: run these once the gate is verified).
+gh api -X POST repos/Guria-Studio/orch/branches/develop/protection/required_status_checks/contexts \
+  -f 'contexts[]=fork-review'
+gh api -X POST repos/Guria-Studio/orch/branches/main/protection/required_status_checks/contexts \
+  -f 'contexts[]=fork-review'
+
+# Outside contributors' workflow runs wait for approval, every time.
+gh api -X PUT repos/Guria-Studio/orch/actions/permissions/fork-pr-contributor-approval \
+  -f approval_policy=all_external_contributors
+```
+
+`fork-review` is **not required yet**: it will be, on both branches, once the
+gate has been verified on a real PR (the two `required_status_checks/contexts`
+calls above are that step). Until then the gate is advisory: a red check on the
+PR that says it has not been reviewed.
 
 ---
 
@@ -471,6 +627,32 @@ Same guarantees as the reviewer: the model gets no token and no tools, the
 issue text reaches it only inside the prompt (never through `${{ }}` in a
 `run:` block) and is marked untrusted, and a malformed answer labels nothing
 and fails the run. An empty answer is retried once.
+
+**When the model cannot be reached** — the key hit its quota or spending cap,
+the API errored — the run ends **green** with a `Triage skipped` notice and
+posts nothing. That is an outage, not a defect, and ten red runs in a row
+(December 2026, spending cap) said nothing a notice does not. An answer that
+arrives and cannot be read still fails the run.
+
+**What the comment can say.** The model read an issue anyone could write, so
+its answer is treated as untrusted too. `parse-triage.py`'s `sanitize`
+rewrites every free-text field before it is stored or posted:
+
+- `@user` and `@org/team` are wrapped in code spans, so nobody is pinged
+  (the only ping is the workflow's own `cc @owner` on an urgent issue);
+- links and images keep their text and lose their target; bare URLs and
+  `owner/repo#N` cross-references are wrapped in code spans;
+- HTML is escaped, backticks are removed (no code span can be closed from
+  inside), newlines are collapsed and a leading `#`, `>`, `-`, `|`... is
+  escaped, so no heading, quote, list or table is injected;
+- each field is capped (summary 300 characters, reasoning 1,200, workaround
+  400, at most 8 areas of 80 path characters each), and the comment stays
+  under 4,000.
+
+Labels come only from the schema's enums (`priority:urgent|planned`,
+`type:bug|improvement|feature`), which `parse-triage.py` and
+`triage-labels.sh` both enforce; nothing the model writes becomes a label
+name. `parse-triage.test.sh` pins all of this and runs in `go-test`.
 
 An issue **opened with both a `type:*` and a `priority:*` label** keeps them:
 triage adds and removes nothing, and its comment says which labels were kept
@@ -552,4 +734,4 @@ The flags, the provider-to-secret table and the exit codes are in
 
 - [`.github/review/CHECKLIST.md`](../.github/review/CHECKLIST.md) — the rules the reviewer applies
 - [`.github/review/policy.json`](../.github/review/policy.json) — the eligibility rules
-- [`docs/brainstorm/go-migration-notes.md`](brainstorm/go-migration-notes.md) — the rewrite this CI is being built for
+- [`docs/history/brainstorm/go-migration-notes.md`](history/brainstorm/go-migration-notes.md) — the rewrite this CI is being built for

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Guria-Studio/orch/security/advisories/new
+    about: Privately, through GitHub's private vulnerability reporting. Please do not open a public issue.
+  - name: Ask a question
+    url: https://github.com/Guria-Studio/orch/discussions
+    about: Questions, ideas and help with your setup go to Discussions.

@@ -16,25 +16,30 @@ different design, is ignored with a warning (see
 
 ---
 
-## On in a new project
+## Off in a new project
 
 Sending files **public issues under your `gh` login**, so `orch init` (its
 wizard) and `orch start` ask once — "Send orch the bugs your agents find in
-it? You review each one before it is sent." — yes by default, and write the
+it? You review each one before it is sent." — **no** by default, and write the
 answer in `.orchestrator/config.yaml`:
 
 ```yaml
 report_findings:
-  enabled: true
+  enabled: false
 ```
 
-with a comment saying the issues are public and under whose login, and both
-print a notice saying it is on and how to turn it off (#399). It was off by
-default for a while (#376), with the first `orch run` that finished a task
-offering it; almost nobody turned it on, and findings are how orch learns
-about its own bugs from real projects. A project scaffolded in that window
-still gets the offer, once.
-`orch init --no-report-findings` writes `enabled: false`.
+with a comment saying what it does, that the issues are public and under whose
+login, and how to turn it on; both print a notice saying it is off and how to
+turn it on. `orch init --report-findings` writes `enabled: true` (a batch
+`init`, `--yes` and input that runs out keep it off; `--no-report-findings`, the
+default, is still accepted).
+
+Turned on, nothing leaves the machine by itself: a report waits in the
+project's `orch.db`, already redacted, until you send it. History: on by
+default from #399 (off before it, #376, with the first `orch run` that
+finished a task offering it, and a project scaffolded in that window still
+gets the offer, once); off again so a newcomer's first project opts them into
+nothing they did not choose.
 A config without the block — every project scaffolded before #315, or one you
 wrote by hand — is **off**: upgrading orch never turns it on.
 To turn it on in an older project, add the block with `enabled: true`.

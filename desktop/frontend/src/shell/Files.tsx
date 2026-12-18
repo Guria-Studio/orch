@@ -1,0 +1,767 @@
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Clipboard, Events } from "@wailsio/runtime";
+import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, Search, X } from "lucide-react";
+import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import type { Entry, FileContent } from "../models";
+import { isImage, isMarkdown, isPDF, langFor } from "../highlight";
+import { draftOf, editable, inTaskWorktree, openingText } from "../editor";
+import { onceLoader } from "../chunkLoad";
+import { tabKey } from "../tabs";
+import { clampReveal, onReveal, peekReveal, pendingReveal, previewScrollTop, requestReveal, watchReveal } from "../reveal";
+import { Code, Markdown } from "./Code";
+import { ContextMenu } from "./ContextMenu";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { absPath, baseOf, buildMenu, dirOf, importSummary, nameProblem, type Caps, type Target } from "./fileMenu";
+import { fmt, useT } from "../i18n";
+import { setPathDrag } from "../composer";
+import { errorText as codedErrorText } from "../coded";
+import { codedToast, toast, toastError, toasts } from "../toasts";
+import { remoteGuard, type GuardedAction, type ServersState } from "../servers";
+import { isGone, reportGone } from "../worktrees";
+
+// A row dragged onto the chat composer becomes an @-mention there (a custom
+// drag type, apart from the Finder drops this tree imports).
+const dragPath = (root: string, path: string, dir: boolean) => (ev: React.DragEvent) => {
+  ev.dataTransfer.effectAllowed = "copy";
+  setPathDrag(ev.dataTransfer, { root, path, dir });
+};
+
+// A binding error as the person reads it, in their language; a worktree that is gone is also reported, so its list refreshes (FR-6).
+const errorText = (err: unknown, root: string) => {
+  if (isGone(err)) reportGone(root);
+  return codedErrorText(err);
+};
+// The same, as a toast: what an action on the tree reports.
+const failed = (err: unknown, root: string) => {
+  if (isGone(err)) reportGone(root);
+  toastError(err);
+};
+// A file a tab could not read (a server that dropped, a file gone): said in a
+// toast too, so opening one never looks like nothing happened; the text is
+// what the tab shows.
+const unreadable = (err: unknown, root: string) => {
+  failed(err, root);
+  return codedErrorText(err);
+};
+
+// What the right-click menu is doing to the tree: a name being typed (a new
+// file or folder in `dir`, or a row's new name) and the row the menu is on.
+type Editing = { kind: "new"; dir: string; isDir: boolean } | { kind: "rename"; path: string; dir: boolean };
+type TreeActions = {
+  editing: Editing | null;
+  menuPath: string | null; // "" is the background, null no menu
+  openMenu: (e: ReactMouseEvent, target: Target) => void;
+  commit: (name: string) => Promise<string>; // "" when it worked, else why not
+  cancel: () => void;
+  online: boolean; // false while the root's server is not connected: levels keep their last listing and do not read (D23, FR-34)
+};
+const TreeCtx = createContext<TreeActions>({ editing: null, menuPath: null, openMenu: () => {}, commit: async () => "", cancel: () => {}, online: true });
+
+// The mutating menu actions: each one is refused while the server is offline.
+const MUTATING = new Set(["new-file", "new-dir", "paste", "duplicate", "rename", "trash"]);
+
+// The system clipboard: Wails' own (NSPasteboard through Go), then the
+// webview's when that fails.
+async function copyText(text: string) {
+  try {
+    await Clipboard.SetText(text);
+  } catch {
+    await navigator.clipboard.writeText(text);
+  }
+}
+
+// A name being typed in the tree: Enter confirms, Esc or leaving cancels, a
+// name that cannot be used (or that the Go side refuses) shows why and stays.
+function NameInput({ initial, siblings, dir, left }: { initial: string; siblings: string[]; dir: boolean; left: number }) {
+  const t = useT();
+  const { commit, cancel } = useContext(TreeCtx);
+  const [value, setValue] = useState(initial);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const busy = useRef(false);
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.focus();
+    const dot = initial.lastIndexOf(".");
+    el.setSelectionRange(0, dot > 0 && !dir ? dot : initial.length); // the name, not its extension
+  }, [initial, dir]);
+  const submit = async () => {
+    if (busy.current) return;
+    const problem = nameProblem(value, siblings, initial);
+    if (problem) return setError(problem);
+    if (value.trim() === initial) return cancel(); // renamed to itself
+    busy.current = true;
+    const why = await commit(value);
+    busy.current = false;
+    if (why) setError(why);
+  };
+  const Icon = dir ? Folder : File;
+  return (
+    <div style={{ paddingLeft: left }} className="pr-2">
+      <div className={`flex h-6 items-center gap-1.5 rounded border bg-bg px-1.5 ${error ? "border-red-400/70" : "border-accent/60"}`}>
+        <Icon className={`size-3.5 shrink-0 ${dir ? "text-accent-soft" : "text-muted-fg"}`} strokeWidth={1.75} />
+        <input
+          ref={input}
+          value={value}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setError("");
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void submit();
+            if (e.key === "Escape") cancel();
+          }}
+          onBlur={() => !busy.current && cancel()}
+          aria-label={initial ? t("files.name.new_label") : t("files.name.label")}
+          aria-invalid={!!error}
+          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+        />
+      </div>
+      {error && <div className="px-1 pt-0.5 text-2xs text-red-400" role="alert">{error}</div>}
+    </div>
+  );
+}
+
+// What Wails sends when files are dropped from the Finder: the paths, and the
+// attributes of the nearest [data-file-drop-target] under the pointer.
+type FilesDropped = { files?: string[]; details?: { attributes?: Record<string, string> } | null };
+
+// Files dragged from the Finder onto the tree are copied into the folder under
+// the pointer (a file's own folder, or the project's root for the background).
+// Wails turns the OS drop into a "files-dropped" event; the dir comes from the
+// data-drop-dir of the nearest drop target. How it went is a toast.
+function useFileDrop(root: string, onDone: (dir: string) => void, allowed: () => boolean) {
+  const allowedRef = useRef(allowed);
+  allowedRef.current = allowed;
+  useEffect(() => {
+    const off = Events.On("files-dropped", (ev: { data: FilesDropped }) => {
+      const attrs = ev.data?.details?.attributes;
+      const files = ev.data?.files ?? [];
+      if (!attrs || attrs["data-drop-root"] !== root || !files.length) return; // not on this tree
+      if (!allowedRef.current()) return; // the server is offline: nothing is sent
+      const dir = attrs["data-drop-dir"] ?? "";
+      Files.Import(root, dir, files).then(
+        (res) => {
+          const m = importSummary(res);
+          toast(m.error ? "warning" : "success", m.text);
+          onDone(dir);
+        },
+        (err) => failed(err, root),
+      );
+    });
+    return () => off();
+  }, [root, onDone]);
+}
+
+// A folder's tree, each level read when it is opened, under a box that finds
+// files by name anywhere below (the Go side walks the folder).
+// The last drop: its folder and a counter, so the levels reload and that folder opens.
+type Dropped = { dir: string; n: number };
+
+export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { root: string; selected: string; onOpen: (path: string) => void; onOpenBrowser?: (path: string) => void; servers?: ServersState }) {
+  const t = useT();
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<Entry[] | null>(null);
+  const q = query.trim();
+  const [dropped, setDropped] = useState<Dropped>({ dir: "", n: 0 });
+  const onDone = useCallback((dir: string) => setDropped((d) => ({ dir, n: d.n + 1 })), []);
+  // A server that is not connected pauses every action on its root (D23): the tree keeps its last listing and says so.
+  const guard = (action: GuardedAction) => (servers ? remoteGuard(action, root, servers) : ({ ok: true } as const));
+  const offline = guard("save");
+  useFileDrop(root, onDone, () => guard("save").ok);
+
+  // The right-click menu and what it starts.
+  const [caps, setCaps] = useState<Caps>({ reveal: false, trash: false, apps: [] });
+  const [menu, setMenu] = useState<{ at: { x: number; y: number }; target: Target } | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [clip, setClip] = useState<{ root: string; path: string } | null>(null); // "Copy", for "Paste"
+  const [confirm, setConfirm] = useState<{ path: string; dir: boolean } | null>(null);
+  // What an action reports is a toast: a refusal as a warning, a done as success.
+  const flash = (text: string, warn = false) => void toast(warn ? "warning" : "success", text);
+  useEffect(() => {
+    Files.Capabilities().then((c) => setCaps({ reveal: !!c.reveal, trash: !!c.trash, apps: c.apps ?? [] }), () => {});
+  }, []);
+  useEffect(() => {
+    setMenu(null);
+    setEditing(null);
+    setConfirm(null);
+  }, [root]);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  const act = async (id: string) => {
+    const tg = menu?.target ?? null;
+    setMenu(null);
+    const refused = MUTATING.has(id) ? guard("save") : null;
+    if (refused && !refused.ok) return void toasts.push(codedToast("warning", refused.code, refused.params, `${refused.params.server} is offline`));
+    const into = tg ? (tg.dir ? tg.path : dirOf(tg.path)) : ""; // the folder a new item or a paste goes in
+    const copied = (r: { path: string; skipped?: string[] | null }) => {
+      const n = r.skipped?.length ?? 0;
+      flash(n ? t("files.created_skipped", { path: r.path, count: n }) : t("files.created", { path: r.path }));
+      onDone(dirOf(r.path));
+    };
+    try {
+      if (id.startsWith("open:")) return await Files.OpenWith(root, tg?.path ?? "", id.slice(5));
+      switch (id) {
+        case "new-file":
+        case "new-dir":
+          return setEditing({ kind: "new", dir: into, isDir: id === "new-dir" });
+        case "copy":
+          return void (tg && setClip({ root, path: tg.path }));
+        case "paste":
+          return clip && copied(await Files.Paste(root, clip.path, into));
+        case "copy-path":
+          return tg && (await copyText(absPath(root, tg.path)), flash(t("files.path_copied")));
+        case "copy-rel":
+          return tg && (await copyText(tg.path), flash(t("files.rel_path_copied")));
+        case "duplicate":
+          return tg && copied(await Files.Duplicate(root, tg.path));
+        case "view":
+          return tg && onOpen(tg.path);
+        case "browser":
+          return tg && onOpenBrowser?.(tg.path);
+        case "reveal":
+          return await Files.Reveal(root, tg?.path ?? "");
+        case "rename":
+          return void (tg && setEditing({ kind: "rename", path: tg.path, dir: tg.dir }));
+        case "trash":
+          return void (tg && setConfirm(tg));
+      }
+    } catch (err) {
+      failed(err, root);
+    }
+  };
+
+  const commit = async (name: string) => {
+    if (!editing) return "";
+    try {
+      if (editing.kind === "new") {
+        const made = await Files.Create(root, editing.dir, name, editing.isDir);
+        setEditing(null);
+        onDone(editing.dir);
+        if (!editing.isDir) onOpen(made);
+      } else {
+        await Files.Rename(root, editing.path, name);
+        setEditing(null);
+        onDone(dirOf(editing.path));
+      }
+      return "";
+    } catch (err) {
+      return errorText(err, root);
+    }
+  };
+  const trash = async () => {
+    const tg = confirm;
+    setConfirm(null);
+    if (!tg) return;
+    try {
+      await Files.Trash(root, tg.path);
+      flash(t("files.trashed", { name: baseOf(tg.path) }));
+      onDone(dirOf(tg.path));
+    } catch (err) {
+      failed(err, root);
+    }
+  };
+  const actions: TreeActions = {
+    editing,
+    menuPath: menu ? (menu.target?.path ?? "") : null,
+    openMenu: (e, target) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setMenu({ at: { x: e.clientX, y: e.clientY }, target });
+    },
+    commit,
+    cancel: () => setEditing(null),
+    online: offline.ok,
+  };
+  useEffect(() => {
+    setFound(null);
+    if (!q) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      Files.Find(root, q).then(
+        (e) => !cancelled && setFound(e ?? []),
+        () => !cancelled && setFound([]),
+      );
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [root, q]);
+  useEffect(() => setQuery(""), [root]);
+
+  return (
+    <TreeCtx.Provider value={actions}>
+    <div
+      className="min-h-full text-[13px]"
+      data-file-drop-target
+      data-drop-root={root}
+      data-drop-dir=""
+      onContextMenu={(e) => {
+        if ((e.target as HTMLElement).closest("input")) return; // the text field's own menu
+        actions.openMenu(e, null);
+      }}
+    >
+      {!offline.ok && (
+        <div className="px-3 pt-1.5">
+          <span
+            role="status"
+            data-testid="files-offline"
+            title={t("remote.offline.notice", { server: offline.params.server, since: offline.params.since || "—" })}
+            className="inline-flex items-center gap-1 rounded border border-yellow-500/30 bg-yellow-500/10 px-1.5 py-0.5 text-2xs text-yellow-200"
+          >
+            <AlertTriangle className="size-3" />
+            {t(`remote.servers.state.${offline.params.state}` as never)}
+          </span>
+        </div>
+      )}
+      <div className="sticky top-0 z-10 bg-card px-2 pt-1 pb-1.5">
+        <label className="flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-bg px-2 focus-within:border-accent/60">
+          <Search className="size-3.5 shrink-0 text-muted-fg" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setQuery("");
+              if (e.key === "Enter" && found?.[0]) onOpen(found[0].path);
+            }}
+            placeholder={t("files.find")}
+            aria-label={t("files.find")}
+            className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-fg/70"
+          />
+          {query && (
+            <button type="button" aria-label={t("files.clear")} onClick={() => setQuery("")} className="text-muted-fg hover:text-fg">
+              <X className="size-3" />
+            </button>
+          )}
+        </label>
+      </div>
+      {!q ? (
+        <div className="pb-1">
+          <Level root={root} rel="" depth={0} selected={selected} onOpen={onOpen} dropped={dropped} />
+        </div>
+      ) : found === null ? (
+        <div className="px-3 py-1">
+          <LoaderCircle className="size-3 animate-spin text-muted-fg" />
+        </div>
+      ) : found.length === 0 ? (
+        <div className="px-3 py-2 text-xs text-muted-fg">{t("files.no_match", { query: q })}</div>
+      ) : (
+        <ul className="pb-1">
+          {found.map((e) => {
+            const dir = e.path.slice(0, e.path.length - e.name.length).replace(/\/$/, "");
+            return (
+              <li key={e.path}>
+                <button
+                  type="button"
+                  onClick={() => onOpen(e.path)}
+                  onContextMenu={(ev) => actions.openMenu(ev, { path: e.path, dir: false })}
+                  draggable
+                  onDragStart={dragPath(root, e.path, false)}
+                  title={e.path}
+                  className={`flex h-6 w-full items-center gap-1.5 px-2 text-left ${actions.menuPath === e.path ? "bg-white/10" : ""} ${selected === e.path ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"}`}
+                >
+                  <File className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} />
+                  <span className="shrink-0">
+                    <Highlight text={e.name} q={q} />
+                  </span>
+                  {dir && <span className="min-w-0 truncate text-2xs text-muted-fg/70">{dir}</span>}
+                </button>
+              </li>
+            );
+          })}
+          {found.length >= 200 && <li className="px-3 py-1 text-2xs text-muted-fg">{t("files.first_matches", { count: 200 })}</li>}
+        </ul>
+      )}
+      {menu && <ContextMenu at={menu.at} items={buildMenu(menu.target, caps, !!clip && clip.root === root)} onPick={(id) => void act(id)} onClose={closeMenu} />}
+      {confirm && <ConfirmTrash name={baseOf(confirm.path)} dir={confirm.dir} onConfirm={() => void trash()} onCancel={() => setConfirm(null)} />}
+    </div>
+    </TreeCtx.Provider>
+  );
+}
+
+// Asks before a file or folder goes to the Trash.
+function ConfirmTrash({ name, dir, onConfirm, onCancel }: { name: string; dir: boolean; onConfirm: () => void; onCancel: () => void }) {
+  const t = useT();
+  return (
+    <ConfirmDialog
+      title={t("files.trash_confirm.title", { name })}
+      body={dir ? t("files.trash_confirm.folder") : t("files.trash_confirm.file")}
+      action={t("files.menu.trash")}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
+  );
+}
+
+// Asks before a file tab with unsaved changes is closed.
+export function ConfirmDiscard({ name, onConfirm, onCancel }: { name: string; onConfirm: () => void; onCancel: () => void }) {
+  const t = useT();
+  return <ConfirmDialog title={t("files.editor.discard_title", { name })} body={t("files.editor.discard_body")} action={t("files.editor.discard")} onConfirm={onConfirm} onCancel={onCancel} />;
+}
+
+// A destructive action's confirmation: Cancel has the focus, Esc cancels.
+function ConfirmDialog({ title, body, action, onConfirm, onCancel }: { title: string; body: string; action: string; onConfirm: () => void; onCancel: () => void }) {
+  const t = useT();
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onCancel]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onMouseDown={onCancel}>
+      <div role="alertdialog" aria-modal="true" aria-label={action} onMouseDown={(e) => e.stopPropagation()} className="w-80 rounded-lg border border-line-strong bg-sidebar p-4 shadow-xl shadow-black/50">
+        <div className="text-sm font-medium">{title}</div>
+        <p className="mt-1 text-xs text-muted-fg">{body}</p>
+        <div className="mt-4 flex justify-end gap-2 text-xs">
+          <button type="button" autoFocus onClick={onCancel} className="rounded-md border border-line-strong px-3 py-1 hover:bg-white/5">
+            {t("common.cancel")}
+          </button>
+          <button type="button" onClick={onConfirm} className="rounded-md bg-red-500/90 px-3 py-1 text-white hover:bg-red-500">
+            {action}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// The name with the part that matched in the accent.
+function Highlight({ text, q }: { text: string; q: string }) {
+  const i = text.toLowerCase().indexOf(q.toLowerCase());
+  if (i < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, i)}
+      <span className="text-accent-soft">{text.slice(i, i + q.length)}</span>
+      {text.slice(i + q.length)}
+    </>
+  );
+}
+
+function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; rel: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped }) {
+  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [error, setError] = useState("");
+  const { editing, menuPath, openMenu, online } = useContext(TreeCtx);
+  const t = useT();
+  useEffect(() => setEntries(null), [root, rel]);
+  // Reads again after a drop, without the spinner, so the tree does not blink.
+  // While the server is offline nothing is read: the last listing stays, and a read when it connects again refreshes it.
+  useEffect(() => {
+    if (!online) return;
+    let cancelled = false;
+    Files.List(root, rel).then(
+      (e) => !cancelled && (setError(""), setEntries(e ?? [])),
+      (err) => !cancelled && setError(errorText(err, root)),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [root, rel, dropped.n, online]);
+  const pad = { paddingLeft: 8 + depth * 12 };
+  if (!entries && !online) return null; // never listed before the server went away
+  if (error && online) return <div className="truncate py-1 text-2xs text-red-400" style={pad} title={error}>{error}</div>;
+  if (!entries) return <div className="py-1" style={pad}><LoaderCircle className="size-3 animate-spin text-muted-fg" /></div>;
+  const adding = editing?.kind === "new" && editing.dir === rel ? editing : null;
+  if (!entries.length && depth === 0 && !adding) return <div className="px-3 py-2 text-xs text-muted-fg">{t("files.empty_folder")}</div>;
+  return (
+    <>
+      {adding && <NameInput initial="" siblings={entries.map((x) => x.name)} dir={adding.isDir} left={8 + depth * 12 + 14} />}
+      {entries.map((e) => (e.dir ? <Dir key={e.path} entry={e} root={root} depth={depth} selected={selected} onOpen={onOpen} dropped={dropped} siblings={entries.map((x) => x.name)} /> : editing?.kind === "rename" && editing.path === e.path ? (
+        <NameInput key={e.path} initial={e.name} siblings={entries.map((x) => x.name)} dir={false} left={8 + depth * 12 + 14} />
+      ) : (
+        <button
+          key={e.path}
+          type="button"
+          onClick={() => onOpen(e.path)}
+          onContextMenu={(ev) => openMenu(ev, { path: e.path, dir: false })}
+          draggable
+          onDragStart={dragPath(root, e.path, false)}
+          title={e.path}
+          data-file-drop-target
+          data-drop-root={root}
+          data-drop-dir={rel}
+          className={`flex h-6 w-full items-center gap-1.5 pr-2 text-left ${selected === e.path ? "bg-sidebar-accent text-fg" : menuPath === e.path ? "bg-white/10 text-fg" : "text-fg/80 hover:bg-white/5"}`}
+          style={{ paddingLeft: 8 + depth * 12 + 14 }}
+        >
+          <File className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} />
+          <span className="truncate">{e.name}</span>
+        </button>
+      )))}
+    </>
+  );
+}
+
+function Dir({ entry, root, depth, selected, onOpen, dropped, siblings }: { entry: Entry; root: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped; siblings: string[] }) {
+  const [open, setOpen] = useState(false);
+  const { editing, menuPath, openMenu } = useContext(TreeCtx);
+  useEffect(() => {
+    if (dropped.n && dropped.dir === entry.path) setOpen(true); // show what was dropped in
+  }, [dropped, entry.path]);
+  useEffect(() => {
+    if (editing?.kind === "new" && editing.dir === entry.path) setOpen(true); // where the new name is typed
+  }, [editing, entry.path]);
+  const renaming = editing?.kind === "rename" && editing.path === entry.path;
+  return (
+    <>
+      {renaming ? (
+        <NameInput initial={entry.name} siblings={siblings} dir left={8 + depth * 12 + 14} />
+      ) : (
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        onContextMenu={(ev) => openMenu(ev, { path: entry.path, dir: true })}
+        draggable
+        onDragStart={dragPath(root, entry.path, true)}
+        data-file-drop-target
+        data-drop-root={root}
+        data-drop-dir={entry.path}
+        className={`flex h-6 w-full items-center gap-1 pr-2 text-left text-fg/85 hover:bg-white/5 ${menuPath === entry.path ? "bg-white/10" : ""}`}
+        style={{ paddingLeft: 8 + depth * 12 }}
+      >
+        <ChevronRight className={`size-3 shrink-0 text-muted-fg transition-transform ${open ? "rotate-90" : ""}`} />
+        {open ? <FolderOpen className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} /> : <Folder className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} />}
+        <span className="truncate">{entry.name}</span>
+      </button>
+      )}
+      {open && <Level root={root} rel={entry.path} depth={depth + 1} selected={selected} onOpen={onOpen} dropped={dropped} />}
+    </>
+  );
+}
+
+// A file, read-only: markdown as a reader (or its source), code highlighted
+// with line numbers.
+export function FileView({ root, path, onOpenFile, servers }: { root: string; path: string; onOpenFile: (path: string) => void; servers?: ServersState }) {
+  if (isImage(path)) return <ImageView root={root} path={path} />;
+  if (isPDF(path)) return <PDFView root={root} path={path} />;
+  return <TextView root={root} path={path} onOpenFile={onOpenFile} servers={servers} />;
+}
+
+// A PDF in the webview's own viewer (WebKit's: pages, zoom, text selection).
+// ponytail: the data URL becomes a blob URL, which WebKit frames where it may
+// refuse a data: one; pdf.js only if a platform's webview cannot show PDFs.
+function PDFView({ root, path }: { root: string; path: string }) {
+  const [url, setURL] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let blobURL = "";
+    let cancelled = false;
+    setURL("");
+    setError("");
+    Files.Image(root, path)
+      .then((data) => fetch(data))
+      .then((res) => res.blob())
+      .then((blob) => {
+        if (cancelled) return;
+        blobURL = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+        setURL(blobURL);
+      })
+      .catch((err) => !cancelled && setError(unreadable(err, root)));
+    return () => {
+      cancelled = true;
+      if (blobURL) URL.revokeObjectURL(blobURL);
+    };
+  }, [root, path]);
+  if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
+  if (!url) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
+  return <iframe src={url} title={path} className="size-full border-0 bg-[#525659]" />;
+}
+
+// An image on a checkerboard (so transparency shows), fit to the pane;
+// click for its actual size. An SVG is an <img> too: its scripts never run.
+function ImageView({ root, path }: { root: string; path: string }) {
+  const [src, setSrc] = useState("");
+  const [error, setError] = useState("");
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [actual, setActual] = useState(false);
+  const t = useT();
+  useEffect(() => {
+    setSrc("");
+    setError("");
+    setSize(null);
+    Files.Image(root, path).then(setSrc, (err) => setError(unreadable(err, root)));
+  }, [root, path]);
+  if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
+  if (!src) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-1.5 text-2xs text-muted-fg">
+        {size && <span className="tabular-nums">{size.w} × {size.h}</span>}
+        <button type="button" onClick={() => setActual(!actual)} className="ml-auto hover:text-fg">
+          {actual ? t("files.image.fit") : t("files.image.actual")}
+        </button>
+      </div>
+      <div
+        className={`min-h-0 flex-1 overflow-auto p-6 ${actual ? "" : "flex items-center justify-center"}`}
+        style={{ backgroundImage: "repeating-conic-gradient(#1a1a1a 0% 25%, #121212 0% 50%)", backgroundSize: "16px 16px" }}
+      >
+        <img
+          src={src}
+          alt={path}
+          onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+          onClick={() => setActual(!actual)}
+          className={actual ? "max-w-none cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in object-contain"}
+          style={{ imageRendering: size && size.w <= 64 ? "pixelated" : "auto", minWidth: size && size.w <= 64 && !actual ? 128 : undefined }}
+        />
+      </div>
+    </div>
+  );
+}
+
+// The editor pulls in Monaco (a few MB), so it is a chunk of its own, not part
+// of the window's: fetched in the background once the window is idle
+// (prefetchEditor, from App), else the first time a file is edited. The
+// prefetch and lazy() share one load.
+const loadEditor = onceLoader(() => import("./FileEditor"));
+// A rejected lazy() stays rejected, so a failed one swaps itself for a new
+// one: the next render (Retry, or another file opened) loads again.
+const editorLazy = () =>
+  lazy(() =>
+    loadEditor().catch((err: unknown) => {
+      FileEditor = editorLazy();
+      throw err;
+    }),
+  );
+let FileEditor = editorLazy();
+
+// A failed prefetch is left for the first open to show: loadEditor forgets
+// it, so that open loads again.
+export function prefetchEditor() {
+  loadEditor().catch(() => {});
+}
+
+// The file's text, read-only, while the editor loads or after it failed to:
+// laid out as FileEditor is (its header bar, 12px/20px mono, numbered lines,
+// the editor's background), so Monaco replaces it without a jump. It starts
+// from the same text Monaco will, the unsaved draft if there is one.
+function EditorPreview({ root, path, text, toolbar, failed, onRetry }: { root: string; path: string; text: string; toolbar?: ReactNode; failed?: string; onRetry?: () => void }) {
+  const t = useT();
+  const key = tabKey({ kind: "file", root, path });
+  const dirty = !!draftOf(key);
+  const scroller = useRef<HTMLDivElement>(null);
+  // A pending reveal (a search result): scroll to its line and mark it, with
+  // Monaco's metrics. It is only peeked: Monaco takes it when its chunk arrives.
+  // Each request is a new pending reveal, so a second result in the same file
+  // (even a line shown before) moves the preview again.
+  const watch = useCallback((fn: () => void) => watchReveal(key, fn), [key]);
+  const request = useSyncExternalStore(watch, () => pendingReveal(key));
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    if (!box || !request) return;
+    const lines = text.split("\n");
+    const line = clampReveal(request.reveal, lines.length, (l) => lines[l - 1].length).line;
+    box.scrollTop = previewScrollTop(line, 20, box.clientHeight, 8);
+    const el = box.querySelectorAll<HTMLElement>(".line")[line - 1];
+    if (!el) return;
+    el.setAttribute("data-revealed", "");
+    el.style.backgroundColor = "rgba(250, 204, 21, 0.15)";
+    return () => {
+      el.removeAttribute("data-revealed");
+      el.style.backgroundColor = "";
+    };
+  }, [text, request]);
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-3 text-2xs text-muted-fg">
+        <span className="min-w-0 truncate" title={path}>{path}</span>
+        {dirty && <span className="size-1.5 shrink-0 rounded-full bg-fg/80" aria-label={t("files.editor.unsaved")} title={t("files.editor.unsaved")} />}
+        {failed ? (
+          <span>{t("files.editor.read_only")}</span>
+        ) : (
+          <span className="flex items-center gap-1" role="status"><LoaderCircle className="size-3 animate-spin" />{t("files.editor.loading")}</span>
+        )}
+        {inTaskWorktree(root, path) && <span className="flex items-center gap-1 text-yellow-500/90" title={t("files.editor.worktree")}><AlertTriangle className="size-3" />{t("files.editor.worktree_short")}</span>}
+        <div className="ml-auto">{toolbar}</div>
+      </div>
+      {failed && (
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs text-red-300">
+          <AlertTriangle className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 select-text">{t("files.editor.load_failed", { error: failed })}</span>
+          <button type="button" onClick={onRetry} className="shrink-0 rounded-md border border-line-strong px-2 py-0.5 text-fg hover:bg-white/10">
+            {t("common.retry")}
+          </button>
+        </div>
+      )}
+      {/* pt-2: Monaco's padding.top. The trailing newline stays: Monaco shows that empty last line too. */}
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto bg-bg pt-2 select-text">
+        <Code code={text} lang={null} numbered />
+      </div>
+    </div>
+  );
+}
+
+// A text file: in the editor when it was sent whole; markdown opens on its
+// reader with a toggle to the editor; a binary or truncated file is a
+// read-only view, highlighted by shiki.
+function TextView({ root, path, onOpenFile, servers }: { root: string; path: string; onOpenFile: (path: string) => void; servers?: ServersState }) {
+  const [file, setFile] = useState<FileContent | null>(null);
+  const [error, setError] = useState("");
+  const [source, setSource] = useState(false);
+  const t = useT();
+  const key = tabKey({ kind: "file", root, path });
+  const md = isMarkdown(path);
+  // A reveal pending when the file opens means the source (it has the line), not the reader.
+  useEffect(() => {
+    setFile(null);
+    setError("");
+    setSource(peekReveal(key) !== undefined);
+    Files.Read(root, path).then(setFile, (err) => setError(unreadable(err, root)));
+  }, [root, path]);
+  // A reveal for a markdown file open on its reader: switch to the source, which takes it.
+  useEffect(() => {
+    if (!md || source) return;
+    const off = onReveal(key, (r) => {
+      off();
+      requestReveal(key, r);
+      setSource(true);
+    });
+    return off;
+  }, [md, source, key]);
+  const onDisk = useCallback((text: string, version: string) => setFile((f) => f && { ...f, text, version, size: new Blob([text]).size }), []);
+  if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
+  if (!file) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
+  if (file.binary) return <div className="p-6 text-sm text-muted-fg">{t("files.binary", { size: fmt.number(file.size) })}</div>;
+  const toggle = md && (
+    <div className="flex rounded-md border border-line-strong bg-card p-0.5 text-2xs">
+      {([false, true] as const).map((isSource) => (
+        <button
+          key={String(isSource)}
+          type="button"
+          onClick={() => setSource(isSource)}
+          className={`rounded px-2 py-0.5 ${source === isSource ? "bg-muted text-fg" : "text-muted-fg hover:text-fg"}`}
+        >
+          {isSource ? t("files.source") : t("files.preview")}
+        </button>
+      ))}
+    </div>
+  );
+  if (editable(file) && (!md || source)) {
+    // The text shows at once; Monaco takes its place once its chunk is in.
+    const preview = { root, path, text: openingText(tabKey({ kind: "file", root, path }), file.text), toolbar: toggle || undefined };
+    return (
+      <ErrorBoundary fallback={(err, reset) => <EditorPreview {...preview} failed={errorText(err, root)} onRetry={reset} />}>
+        <Suspense fallback={<EditorPreview {...preview} />}>
+          <FileEditor root={root} path={path} file={file} toolbar={toggle || undefined} onDisk={onDisk} servers={servers} />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+  // The reader shows the unsaved text when there is some.
+  const text = (md && !source && draftOf(tabKey({ kind: "file", root, path }))?.text) || file.text;
+  return (
+    <div className="relative h-full overflow-auto select-text">
+      {md && <div className="sticky top-0 z-10 flex justify-end px-4 pt-3">{toggle}</div>}
+      {md && !source ? (
+        <div className="mx-auto max-w-3xl px-8 pb-10">
+          <Markdown text={text} file={path} onOpenFile={onOpenFile} />
+        </div>
+      ) : (
+        <div className="py-3 pr-6">
+          <Code code={file.text.replace(/\n$/, "")} lang={md ? "markdown" : langFor(path)} numbered />
+        </div>
+      )}
+      {file.truncated && <div className="px-4 py-2 text-xs text-muted-fg">{t("files.truncated", { size: fmt.number(file.size) })} {t("files.editor.read_only")}.</div>}
+    </div>
+  );
+}

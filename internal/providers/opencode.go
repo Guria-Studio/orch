@@ -32,7 +32,7 @@ func (OpencodeProvider) PromptDelivery() PromptDelivery { return PromptStdin }
 // Route.CLIModel goes in verbatim, prefix included. Router entries embed the
 // provider prefix themselves (`google/gemini-2.5-pro`); there is no separate
 // provider field to join. See the note in
-// docs/brainstorm/go-migration-notes/sonnet-2.md about that prefix not
+// docs/history/brainstorm/go-migration-notes/sonnet-2.md about that prefix not
 // resolving against opencode 1.18.30 on an unauthenticated machine.
 func (OpencodeProvider) Argv(req Request) []string {
 	return []string{
@@ -230,7 +230,7 @@ func (OpencodeProvider) ExtractCost(output []byte) (cost float64, tokensIn, toke
 // operator as a dict repr. Reading `data.message` first fixes that; the
 // Python-shaped `message` is still honoured, and the raw line is the last
 // resort for the same reason codexErrorMessage uses it. Logged as bug 28 in
-// docs/brainstorm/go-migration-notes/sonnet-2.md.
+// docs/history/brainstorm/go-migration-notes/sonnet-2.md.
 func opencodeErrorMessage(ev event) string {
 	errObj, ok := asObject(ev.obj["error"])
 	if !ok {

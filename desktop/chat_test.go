@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // TestMain lets the test binary play an ACP agent (DESKTOP_FAKE_AGENT set):
@@ -36,13 +38,22 @@ func fakeAgent() {
 			ID     *json.RawMessage `json:"id"`
 			Method string           `json:"method"`
 			Params struct {
-				Prompt []struct {
-					Text string `json:"text"`
-				} `json:"prompt"`
+				Prompt json.RawMessage `json:"prompt"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(in.Bytes(), &m) != nil {
 			continue
+		}
+		var blocks []struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(m.Params.Prompt, &blocks)
+		echo := ""
+		if len(blocks) > 0 {
+			echo = blocks[0].Text
+		}
+		if os.Getenv("DESKTOP_FAKE_ECHO_PROMPT") != "" {
+			echo = string(m.Params.Prompt) // the prompt as it arrived
 		}
 		reply := func(result any) { send(map[string]any{"id": m.ID, "result": result}) }
 		switch m.Method {
@@ -58,17 +69,71 @@ func fakeAgent() {
 				}
 				continue
 			}
-			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}})
+			hello := map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}}
+			if os.Getenv("DESKTOP_FAKE_IMAGES") != "" {
+				hello["agentCapabilities"] = map[string]any{"promptCapabilities": map[string]bool{"image": true}}
+			}
+			if os.Getenv("DESKTOP_FAKE_LOAD") != "" {
+				hello["agentCapabilities"] = map[string]any{"loadSession": true}
+			}
+			reply(hello)
+		case "session/load":
+			if os.Getenv("DESKTOP_FAKE_LOAD") == "" {
+				os.Exit(3) // the protocol forbids the call: fail whoever made it
+			}
+			// The history comes back first; only session s1 is known.
+			send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
+				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "earlier answer"}}}})
+			var p struct {
+				Params struct {
+					SessionID string `json:"sessionId"`
+				} `json:"params"`
+			}
+			_ = json.Unmarshal(in.Bytes(), &p)
+			if p.Params.SessionID != "s1" {
+				send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32002, "message": "no session " + p.Params.SessionID}})
+				continue
+			}
+			reply(nil)
 		case "session/new":
-			reply(map[string]any{"sessionId": "s1", "configOptions": []any{
+			res := map[string]any{"sessionId": "s1", "configOptions": []any{
 				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
 					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
-			}})
+			}}
+			if os.Getenv("DESKTOP_FAKE_MODES") != "" {
+				// Modes advertised as session/new's modes, and the model
+				// named in _meta, as claude-agent-acp does.
+				res["modes"] = map[string]any{"currentModeId": "default", "availableModes": []any{
+					map[string]string{"id": "default", "name": "Default"}, map[string]string{"id": "plan", "name": "Plan"}}}
+				res["_meta"] = map[string]any{"_claude/model": "Model A"}
+			}
+			reply(res)
+			if os.Getenv("DESKTOP_FAKE_COMMANDS") != "" {
+				send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
+					"update": map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{
+						map[string]any{"name": "web", "description": "Search the web", "input": map[string]string{"hint": "query"}},
+					}}}})
+			}
 		case "session/set_config_option":
-			reply(map[string]any{"configOptions": []any{}})
+			if os.Getenv("DESKTOP_FAKE_HANG_OPTION") != "" {
+				continue // never answer
+			}
+			var p struct {
+				Params struct {
+					Value string `json:"value"`
+				} `json:"params"`
+			}
+			_ = json.Unmarshal(in.Bytes(), &p)
+			// The whole new list, as claude-agent-acp answers.
+			reply(map[string]any{"configOptions": []any{
+				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": p.Params.Value,
+					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
+			}})
+		case "session/set_mode":
+			reply(map[string]any{})
 		case "session/prompt":
 			send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
-				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + m.Params.Prompt[0].Text}}}})
+				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + echo}}}})
 			send(map[string]any{"id": 900, "method": "session/request_permission", "params": map[string]any{
 				"sessionId": "s1", "toolCall": map[string]string{"toolCallId": "t1", "title": "Edit note.txt"},
 				"options": []any{
@@ -170,6 +235,7 @@ func TestChatService(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "p")
 	copyProject(t, root)
 	c := newChatService()
+	admitChat(t, c, root)
 	ev := make(events, 64)
 	c.emit = func(name string, data any) {
 		if name == "chat" {
@@ -287,6 +353,106 @@ func TestUseLoginShellPath(t *testing.T) {
 	}
 }
 
+// zsh reads .zshrc only when interactive, and that is where nvm, pnpm or
+// ~/.local/bin usually join PATH: the login shell is asked with -i too, as
+// editors do. The fake shell adds /rc/bin only when given -i.
+func TestLoginShellPathReadsRC(t *testing.T) {
+	dir := t.TempDir()
+	shell := filepath.Join(dir, "fake-shell")
+	script := "#!/bin/sh\n" +
+		"case \" $* \" in *\" -i \"*) PATH=/rc/bin:$PATH; export PATH;; esac\n" +
+		"for a; do cmd=$a; done\n" +
+		"exec /bin/sh -c \"$cmd\"\n"
+	if err := os.WriteFile(shell, []byte(script), 0o700); err != nil { // #nosec G306 -- a test shell that must run
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	if got := loginShellPath(shell); !strings.HasPrefix(got, "/rc/bin:") {
+		t.Errorf("loginShellPath = %q, want .zshrc's /rc/bin first", got)
+	}
+}
+
+// Review of #644: an agent that never answers a model change does not hang
+// the window's call forever.
+func TestSetOptionTimesOut(t *testing.T) {
+	defer func(d time.Duration) { optionTimeout = d }(optionTimeout)
+	optionTimeout = 200 * time.Millisecond
+	fakeOnPath(t)
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	c := newChatService()
+	admitChat(t, c, root)
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+	o, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DESKTOP_FAKE_HANG_OPTION", "1") // read by the agent only on its next start: restart it hung
+	_ = c.Close(o.ID)
+	if o, err = c.Open(root, "fake"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.SetOption(o.ID, "model", "b") }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("SetOption on a hung agent succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SetOption on a hung agent did not return")
+	}
+}
+
+// The composer's model pill, mode shield and context ring read the
+// conversation's state: Opened carries the modes and the _meta model, State
+// the options as the agent last answered, and SetMode switches a mode the
+// agent advertised.
+func TestChatServiceStateAndMode(t *testing.T) {
+	fakeOnPath(t)
+	t.Setenv("DESKTOP_FAKE_MODES", "1")
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	c := newChatService()
+	admitChat(t, c, root)
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+	o, err := c.Open(root, "fake/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Modes == nil || o.Modes.CurrentModeID != "default" || o.Model != "Model A" {
+		t.Errorf("opened modes %+v, model %q", o.Modes, o.Model)
+	}
+	if len(o.Options) != 1 || o.Options[0].CurrentValue != "b" {
+		t.Errorf("opened options = %+v, want the model the agent answered (b)", o.Options)
+	}
+	if err := c.SetMode(o.ID, "plan"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetMode(o.ID, "nope"); err == nil {
+		t.Error("SetMode with a mode the agent does not offer succeeded")
+	}
+	if err := c.SetOption(o.ID, "model", "a"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := c.State(o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Modes == nil || st.Modes.CurrentModeID != "plan" || len(st.Options) != 1 || st.Options[0].CurrentValue != "a" || st.Model != "Model A" {
+		t.Errorf("state = %+v (modes %+v)", st, st.Modes)
+	}
+	_ = c.Close(o.ID)
+	for name, call := range map[string]func() error{
+		"SetMode": func() error { return c.SetMode(o.ID, "plan") },
+		"State":   func() error { _, err := c.State(o.ID); return err },
+	} {
+		if err := call(); err == nil || !strings.Contains(err.Error(), "open one first") {
+			t.Errorf("%s on a closed conversation: %v", name, err)
+		}
+	}
+}
+
 func TestTrayIcon(t *testing.T) {
 	b, err := trayIcon()
 	if err != nil {
@@ -308,6 +474,7 @@ func TestOpenTimesOut(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "p")
 	copyProject(t, root)
 	c := newChatService()
+	admitChat(t, c, root)
 	t.Cleanup(func() { _ = c.ServiceShutdown() })
 	if _, err := c.Open(root, "fake"); err == nil || !strings.Contains(err.Error(), "did not start within") {
 		t.Errorf("Open on a hung agent: %v", err)
@@ -326,6 +493,7 @@ func TestShutdownDuringOpen(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "p")
 	copyProject(t, root)
 	c := newChatService()
+	admitChat(t, c, root)
 
 	opened := make(chan error, 1)
 	go func() {
@@ -363,5 +531,215 @@ func TestShutdownDuringOpen(t *testing.T) {
 	}
 	if _, err := c.Open(root, "fake"); err == nil {
 		t.Error("Open after shutdown succeeded")
+	}
+}
+
+// admitChat makes c admit dirs as the folders the person added, on a temp
+// HOME (so desktop.json and the saved conversations are the test's own).
+func admitChat(t *testing.T, c *ChatService, dirs ...string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	p := newProjects(Settings{})
+	t.Cleanup(func() { _ = p.ServiceShutdown() })
+	for _, d := range dirs {
+		if err := p.Add(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.projects = p
+	c.dir = filepath.Join(home, "conversations")
+	// The fixture's own agent, fake, as if the person had allowed it in each
+	// folder (agenttrust_test.go covers the asking).
+	for _, d := range dirs {
+		if err := p.trustAgent(d, "fake", []string{"desktop-fake-agent"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A local conversation is admitted as a terminal is: a folder that was not
+// added is refused with files.not_added by Open, Agents and ConnectedAgents,
+// and so is every folder of a service that has no projects.
+func TestChatRefusesAFolderNotAdded(t *testing.T) {
+	fakeOnPath(t)
+	added := filepath.Join(t.TempDir(), "p")
+	copyProject(t, added)
+	other := filepath.Join(t.TempDir(), "q")
+	copyProject(t, other)
+	c := newChatService()
+	admitChat(t, c, added)
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+
+	if _, err := c.Agents(added); err != nil {
+		t.Errorf("Agents of an added folder: %v", err)
+	}
+	if _, err := c.ConnectedAgents(added); err != nil {
+		t.Errorf("ConnectedAgents of an added folder: %v", err)
+	}
+	for _, call := range map[string]func(dir string) error{
+		"Open":            func(dir string) error { _, err := c.Open(dir, "fake"); return err },
+		"Agents":          func(dir string) error { _, err := c.Agents(dir); return err },
+		"ConnectedAgents": func(dir string) error { _, err := c.ConnectedAgents(dir); return err },
+	} {
+		wantRunCode(t, call(other), "files.not_added")
+		wantRunCode(t, call(""), "files.not_added")
+	}
+
+	bare := newChatService()
+	t.Cleanup(func() { _ = bare.ServiceShutdown() })
+	_, err := bare.Open(added, "fake")
+	wantRunCode(t, err, "files.not_added")
+}
+
+// A qualified folder goes to its server's daemon: the agent runs there (the
+// test binary playing it on the daemon's PATH), the id is <server>:<session>,
+// Attach brings its events as "chat" events and Send a turn, the chat is a
+// remote tab and a saved conversation until Close. A folder that server does
+// not hold is refused here, and by the server if asked directly.
+func TestChatRunsOnAServer(t *testing.T) {
+	fakeOnPath(t)
+	p, s, _, id := searchServers(t)
+	dir := filepath.Join(t.TempDir(), "p")
+	copyProject(t, dir)
+	root, err := s.AddFolder(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newChatService()
+	c.dir = filepath.Join(t.TempDir(), "conversations")
+	c.projects, c.servers = p, s
+	ev := make(events, 64)
+	c.emit = func(name string, data any) {
+		if name == "chat" {
+			ev <- data.(ChatEvent)
+		}
+	}
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+	// The fixture's own agent, as if the person had allowed it for this
+	// folder (TestChatOnAServerAsksBeforeTheFoldersOwnCommand covers asking).
+	if err := p.trustAgent(root, "fake", []string{"desktop-fake-agent"}); err != nil {
+		t.Fatal(err)
+	}
+
+	o, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, session, remote := splitID(o.ID)
+	if !remote || server != id || session == "" || o.Agent != "fake" {
+		t.Fatalf("opened = %+v; want an id of the form %s:<session>", o, id)
+	}
+	if tabs := p.remoteTabs(); len(tabs) != 1 || tabs[0] != (RemoteTab{Server: id, Kind: "chat", Session: session, Title: "fake"}) {
+		t.Errorf("remoteTabs = %+v", tabs)
+	}
+
+	if err := c.Attach(o.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(o.ID, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	u := ev.next(t, "update")
+	if u.Session != o.ID || u.Seq < 1 || !strings.Contains(string(u.Event.Update), "echo: hi") {
+		t.Errorf("update = %+v", u)
+	}
+
+	items := json.RawMessage(`[{"kind":"user","text":"hi"}]`)
+	if err := c.Save(o.ID, "hi", items); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := c.Saved()
+	if err != nil || len(saved) != 1 {
+		t.Fatalf("Saved = %+v, %v", saved, err)
+	}
+	if sv := saved[0]; sv.ID != o.ID || sv.Server != id || sv.Session != session || sv.Folder != root || sv.Agent != "fake" {
+		t.Errorf("saved = %+v", sv)
+	}
+
+	// Outside the folders this server holds: refused here before anything is
+	// sent, and by the server when asked directly.
+	_, err = c.Open(workspace.QualifyRoot(id, "/srv/other"), "fake")
+	wantRunCode(t, err, "files.not_added")
+	_, err = c.Agents(workspace.QualifyRoot(id, "/srv/other"))
+	wantRunCode(t, err, "files.not_added")
+	_, err = c.Open(workspace.QualifyRoot("0badc0de", "/srv/other"), "fake")
+	wantRunCode(t, err, "files.not_added") // a server nobody saved holds no folder either
+	cl, _, _, err := newRouter(nil, s).folder(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = cl.Agents().Open(callCtx(), t.TempDir(), "fake", "")
+	wantRunCode(t, err, "files.not_added")
+
+	if err := c.Detach(o.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(o.ID); err != nil {
+		t.Fatal(err)
+	}
+	if tabs := p.remoteTabs(); len(tabs) != 0 {
+		t.Errorf("remoteTabs after Close = %+v", tabs)
+	}
+	if saved, _ := c.Saved(); len(saved) != 0 {
+		t.Errorf("Saved after Close = %+v", saved)
+	}
+	if err := c.Send(o.ID, "x"); err == nil {
+		t.Error("Send to a closed remote conversation was taken")
+	}
+}
+
+// A folder on a server asks as a local one does before its own acp.agents
+// command runs there: Open is refused with agent.untrusted_command whose
+// folder is the qualified root and whose command is what the server's copy
+// of the config names, nothing starts, and only TrustAgentCommand with that
+// exact command lets the next Open start it. A command that changed on the
+// server since it was allowed is asked about again.
+func TestChatOnAServerAsksBeforeTheFoldersOwnCommand(t *testing.T) {
+	fakeOnPath(t)
+	p, s, _, id := searchServers(t)
+	dir := filepath.Join(t.TempDir(), "p")
+	copyProject(t, dir)
+	root, err := s.AddFolder(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newChatService()
+	c.dir = filepath.Join(t.TempDir(), "conversations")
+	c.projects, c.servers = p, s
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+
+	_, err = c.Open(root, "fake")
+	wantRunCode(t, err, "agent.untrusted_command")
+	_, params := codeOf(err)
+	if params["folder"] != root || params["agent"] != "fake" || params["command"] != "desktop-fake-agent" {
+		t.Fatalf("params = %v; want folder %s, agent fake, command desktop-fake-agent", params, root)
+	}
+	if tabs := p.remoteTabs(); len(tabs) != 0 {
+		t.Fatalf("remoteTabs after a refused Open = %+v; nothing should have started", tabs)
+	}
+	if err := c.TrustAgentCommand(root, "fake", "desktop-fake-agent --other"); err == nil {
+		t.Fatal("TrustAgentCommand allowed a command that was not shown")
+	}
+	if err := c.TrustAgentCommand(root, "fake", "desktop-fake-agent"); err != nil {
+		t.Fatalf("TrustAgentCommand: %v", err)
+	}
+	o, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatalf("Open after allowing: %v", err)
+	}
+	if err := c.Close(o.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The server's copy of the config changes (a git pull there).
+	cfg := "acp:\n  agents:\n    fake: [desktop-fake-agent, --changed]\n"
+	if err := os.WriteFile(filepath.Join(dir, ".orchestrator", "config.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Open(root, "fake")
+	wantRunCode(t, err, "agent.untrusted_command")
+	if _, params := codeOf(err); params["command"] != "desktop-fake-agent --changed" {
+		t.Errorf("command = %q; want the changed one", params["command"])
 	}
 }

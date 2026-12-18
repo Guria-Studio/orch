@@ -128,6 +128,29 @@ func TestUpgradeCheckChangesNothing(t *testing.T) {
 	}
 }
 
+func TestUpgradeRefusesAnIDEInstalledBinary(t *testing.T) {
+	fakeGitHub(t, "v0.13.1", false, []byte("new"))
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".orch", "bin", "abc123")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "orch")
+	if err := os.WriteFile(target, []byte("old"), 0o755); err != nil { // #nosec G306 -- a test executable
+		t.Fatal(err)
+	}
+	upgradeTarget = func() (string, error) { return target, nil }
+	_, err := runRoot(t, "v0.13.0", "upgrade", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "desktop app") {
+		t.Fatalf("err = %v, want a refusal naming the desktop app", err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "old" { // #nosec G304 -- a temp dir this test made
+		t.Errorf("binary was replaced: %q", got)
+	}
+}
+
 func TestUpgradeAsksBeforeReplacing(t *testing.T) {
 	fakeGitHub(t, "v0.13.1", false, []byte("new"))
 	target := filepath.Join(t.TempDir(), "orch")
@@ -191,9 +214,9 @@ func TestUpdateNoticeOnlyForAPersonAtATerminal(t *testing.T) {
 	if wantsUpdateNotice(status, "dev", true) {
 		t.Errorf("a notice on a dev build")
 	}
-	for _, quiet := range []string{"mcp", "upgrade", "task-status"} {
-		if wantsUpdateNotice(find(quiet), "v0.13.0", true) {
-			t.Errorf("a notice on `orch %s`, whose output a program reads", quiet)
+	for _, quiet := range [][]string{{"mcp"}, {"upgrade"}, {"task-status"}, {"workspace", "serve"}, {"workspace", "attach"}} {
+		if wantsUpdateNotice(find(quiet...), "v0.13.0", true) {
+			t.Errorf("a notice on `orch %s`, whose output a program reads", strings.Join(quiet, " "))
 		}
 	}
 	if err := status.Flags().Set("json", "true"); err != nil {

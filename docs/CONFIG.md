@@ -131,7 +131,9 @@ lifted. What the agent may touch:
   named `bin` (where nvm's or Homebrew's `lib/` lives).
 - **everything else is denied**, notably the rest of `$HOME`. A path that is
   `$HOME` itself or above it is never added, so `~/bin` on `PATH` opens
-  `~/bin` and not the home directory.
+  `~/bin` and not the home directory. Neither is `~/.orch/run` (where the
+  remote workspace daemon keeps the token its clients present), anything in
+  it or above it (`~/.orch`), even when `sandbox_allow` or `PATH` names it.
 
 **`sandbox_allow`** lists extra paths a sandboxed agent may read and write
 (`~/` is `$HOME`): a hook in your `~/.claude/settings.json` that runs a script
@@ -349,7 +351,10 @@ When no log can be captured (a cancelled, timed-out or infra-failed job, or
 `gh` refusing) the file says so and asks the agent to note in its status if the
 failure is unrelated to its change, rather than showing an empty block (#598).
 
-`provider: local` (#455) is for a repository with no remote or no `gh`: with
+`provider: local` (#455) is for a repository with no remote, a remote not on
+GitHub, or no `gh` signed in to it (`orch init` writes it in each of those cases
+and says why; with a GitHub remote and `gh auth status --hostname <host>` passing
+it keeps `github` and says tasks open pull requests): with
 `dispatch.worktree_mode` on, each task that finishes and passes the local
 verify is squash-merged into `dispatch.base_branch` in the repository itself,
 one at a time, and its branch deleted — nothing is pushed, no PR is opened,
@@ -493,8 +498,8 @@ Two different guardrails:
   `orch status` shows `defer_reason: blocked-by-budget:<provider> until <reset>`);
   when every configured provider is capped the run sleeps until the earliest
   reset (`budget_pause`). A provider the preset does not name is never gated;
-  the packaged presets name all seven backends (gemini and muse since #543, pi
-  after #637), and `orch doctor`'s `budget.coverage` warns about a provider
+  the packaged presets name all eight backends (gemini and muse since #543, pi
+  after #637, acp), and `orch doctor`'s `budget.coverage` warns about a provider
   the project dispatches to that its own `budgets.yaml` leaves out — a project
   keeps the file `orch init` wrote, so a backend added later is missing from
   it until someone adds it. A
@@ -805,7 +810,7 @@ turn orch's own bug reports into tasks for orch, and every run would add more.
 
 ```yaml
 report_findings:
-  enabled: true    # what `orch init` writes; absent = false
+  enabled: false   # what `orch init` writes unless you say yes; absent = false
 ```
 
 Turns on the MCP tool `orch_report_finding` (see [`MCP.md`](MCP.md)): an agent
@@ -816,10 +821,14 @@ filed, secrets already redacted, and `orch findings send ID` files it as an
 `auto-reported` issue on Guria-Studio/orch with your `gh` login; `dismiss`
 drops it. `orch run` ends by saying how many wait. It also adds a closing,
 optional "Feedback about orch itself" block to every dispatch prompt, so
-agents are asked for those ideas rather than only reporting what blocked them. **On in new projects,
-off when the key is absent** (#399): `orch init` (its wizard) and `orch start` ask once — "Send orch
-the bugs your agents find in it? You review each one before it is sent." — yes by default, and write
-the answer; `--yes`, a batch `init` and input that runs out keep the yes; `--no-report-findings` writes `false`. A config without the block — any project from before, or written
+agents are asked for those ideas rather than only reporting what blocked them. **Off in new projects,
+and off when the key is absent**: `orch init` (its wizard) and `orch start` ask once — "Send orch
+the bugs your agents find in it? You review each one before it is sent." — **no** by default, write the
+answer and say how to turn it on; `--yes`, a batch `init` and input that runs out keep the no;
+`orch init --report-findings` writes `true` (`--no-report-findings`, the default, is still accepted).
+Turned on, nothing leaves the machine by itself: reports wait, redacted, in the project's `orch.db` until
+you send one. (#399 had made it on by default; it is off again so a first project opts its operator into
+nothing.) A config without the block — any project from before, or written
 by hand — stays off, so upgrading orch never starts publishing under your account. Not the Python line's `findings:` block, which
 was removed and still warns.
 
@@ -1495,6 +1504,19 @@ the snapshot, or a pinned version of one, goes in `acp.agents`. `orch init --mod
 model is checked when the session opens, against the choices the agent
 offers, since an agent lists them only then.
 
+`acp.agents` names a program that runs with your permissions, and a cloned
+repository's `config.yaml` is its author's: the desktop app shows the exact
+command and asks before a chat first runs a folder's own command, per folder,
+and asks again when the command changes (see `desktop/README.md`, *Agent
+commands from a folder's config*; the question names the folder files the
+command runs, which it trusts by name, not by content, and a linked worktree
+shares its repository's answers). `orch run` and `orch acp run` do not ask:
+running them in a project is trusting its config, as running its `make`
+targets is. A folder on a server is asked about the same way: the server's
+daemon starts a folder's own command only once the desktop sends it as
+allowed. Registry agents (`npx`, `uvx`) are never asked about although they
+run in the folder; that README section lists what is not covered.
+
 Each dispatch runs orch's own bridge, `orch acp run --config <the run's
 config.yaml> --agent <cli_model>`, in the task's worktree (with `orch run
 --config <file>`, `acp.agents` is read from that file): it starts the agent, opens a session with orch's MCP
@@ -1669,9 +1691,33 @@ while testing nothing.
 
 ---
 
+## Files orch writes outside the project
+
+Everything a project needs lives in it (`tasks.json`, `.orchestrator/`,
+`.orch/`, `.claude/settings.json`, `.mcp.json`) and in its worktrees next to it
+(`<project>.worktrees/`). A few commands write into **other tools' own
+directories** in your home, because that is the only place those tools read.
+Each says so with a line naming the path, at the moment it writes:
+
+| Path | Written by | What |
+|---|---|---|
+| `~/.claude/skills/<name>/SKILL.md` (or `--path`) | `orch install-skills` (default target), `orch start` before claude plans | orch's embedded skills, for Claude Code. `✓ installed claude skills in <dir>: …`; `install-skills` lists each file, `--dry-run` too, before writing. A copy you edited is kept unless `--force`. |
+| `$CODEX_HOME/skills/<name>/SKILL.md` (`~/.codex/skills` when unset) | `orch install-skills --target codex`, `orch start` before codex plans | The same skills, for codex. |
+| `~/.gemini/antigravity-cli/settings.json` | `orch agy-permissions`; `orch init` / `orch start` when the project routes to agy (unless `--no-permissions`) | agy's allow rules for orch's report scripts (`permissions.allow`). Shown and asked first (written without asking under `--yes` or batch `init`), then `Added <rules> to <path>.` agy reads permissions only from this file, so they apply to every agy session. |
+
+orch's own state outside the project is under `~/.orch/`: the update check's
+cache (`update-check.json`) and the agent CLIs' latest versions
+(`cli-versions.json`), `install_id` only when telemetry is on
+([`TELEMETRY.md`](TELEMETRY.md)), `credentials` after `orch cloud login` /
+`orch cloud setup`, and the desktop app's `bin/`, `workspace/` and `run/`.
+Those are not announced on each write; `ORCH_NO_UPDATE_CHECK=1` stops the two
+caches.
+
+---
+
 ## Related
 
-- [`SQLITE-BACKEND.md`](SQLITE-BACKEND.md) — the state backend and `orch migrate`
+- [`history/SQLITE-BACKEND.md`](history/SQLITE-BACKEND.md) — historical: the SQLite backend as the Python line introduced it; `orch migrate` is in [`CLI.md`](CLI.md)
 - [`DASHBOARD-PROFILES.md`](DASHBOARD-PROFILES.md) — profiles, tokens, tunnels
 - [`PREFLIGHT.md`](PREFLIGHT.md) — what `orch doctor` checks
 - [`TELEMETRY.md`](TELEMETRY.md) — the exact field list for the opt-in usage ping

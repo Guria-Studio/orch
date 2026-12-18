@@ -1,0 +1,158 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { ago, canInitOrch, folderServers, forFolders, loadAll, projectBase, toWorkspaces, type LoadDeps, type ProjectTasks } from "./api";
+import { setLanguage, type Lang } from "./i18n";
+
+afterEach(() => setLanguage("en"));
+
+const project = (id: string, root: string, available = true): ProjectTasks => ({
+  project_id: id, project_name: "", root, available, in_progress: 0, blocked: 0, done: 0, tasks: [],
+});
+
+describe("toWorkspaces", () => {
+  // The folders a person adds are workspaces whether or not they are orch
+  // projects: a plain repo is listed (and can hold conversations), with no
+  // orch side.
+  it("lists plain folders beside orch projects, by name", () => {
+    const ws = toWorkspaces([project("api", "/c/api")], [{ root: "/c/landing", reason: "no tasks.json — not an orch project" }]);
+    expect(ws.map((w) => [w.name, w.root, w.project?.project_id ?? null])).toEqual([
+      ["api", "/c/api", "api"],
+      ["landing", "/c/landing", null],
+    ]);
+  });
+
+  it("keeps an orch project that would not open as a folder, with its reason", () => {
+    const [w] = toWorkspaces([{ ...project("x", "/c/x", false), reason: "config load failed" }], []);
+    expect(w.project).toBeNull();
+    expect(w.reason).toBe("config load failed");
+  });
+
+  // A folder this Mac added on a server is a workspace like a local one: its
+  // orch project when the server's portfolio has it, else a plain folder
+  // (its server not connected yet, or not read), named by its last segment.
+  it("lists this Mac's server folders, with their project when the server sent it", () => {
+    const far = { ...project("far", "remote://ab12cd34/srv/far"), server: "ab12cd34" };
+    const ws = toWorkspaces([project("api", "/c/api"), far], [{ root: "remote://ab12cd34/srv/site", reason: "no tasks.json — not an orch project" }], [
+      { server: "ab12cd34", path: "/srv/far" },
+      { server: "ab12cd34", path: "/srv/site" },
+      { server: "ef56ab78", path: "/srv/app" },
+    ]);
+    expect(ws.map((w) => [w.name, w.root, w.project?.project_id ?? null])).toEqual([
+      ["api", "/c/api", "api"],
+      ["app", "remote://ef56ab78/srv/app", null],
+      ["far", "remote://ab12cd34/srv/far", "far"],
+      ["site", "remote://ab12cd34/srv/site", null],
+    ]);
+    expect(canInitOrch(ws.find((w) => w.name === "site")!)).toBe(true); // orch init runs on the server
+    expect(canInitOrch(ws.find((w) => w.name === "app")!)).toBe(false); // nothing known about it yet
+  });
+});
+
+describe("folderServers", () => {
+  it("is each server holding one of this Mac's folders, once, in order", () => {
+    expect(folderServers([{ server: "b", path: "/x" }, { server: "a", path: "/y" }, { server: "b", path: "/z" }])).toEqual(["b", "a"]);
+    expect(folderServers([])).toEqual([]);
+  });
+});
+
+describe("forFolders", () => {
+  // A server's portfolio covers every client's folders on it; the window keeps
+  // only this Mac's (the router refuses the others). Local rows stay as they are.
+  it("keeps a server's rows only for the folders this Mac added there", () => {
+    const loaded = {
+      projects: [project("api", "/c/api"), { ...project("mine", "remote://s1/srv/mine"), server: "s1" }, { ...project("theirs", "remote://s1/srv/theirs"), server: "s1" }],
+      unavailable: [{ root: "/c/site", reason: "r" }, { root: "remote://s1/srv/plain", reason: "r" }, { root: "remote://s1/srv/other", reason: "r" }],
+    };
+    const out = forFolders(loaded, [{ server: "s1", path: "/srv/mine" }, { server: "s1", path: "/srv/plain" }]);
+    expect(out.projects.map((p) => p.project_id)).toEqual(["api", "mine"]);
+    expect(out.unavailable.map((u) => u.root)).toEqual(["/c/site", "remote://s1/srv/plain"]);
+  });
+});
+
+describe("canInitOrch", () => {
+  // Setting orch up is offered on a plain folder only: an orch project that
+  // would not open must be fixed, not initialized over.
+  it("offers it on a folder with no tasks.json, never on a project", () => {
+    const [plain] = toWorkspaces([], [{ root: "/c/site", reason: "no tasks.json — not an orch project" }]);
+    const [broken] = toWorkspaces([{ ...project("x", "/c/x", false), reason: "config load failed" }], []);
+    const [ok] = toWorkspaces([project("api", "/c/api")], []);
+    expect([canInitOrch(plain), canInitOrch(broken), canInitOrch(ok)]).toEqual([true, false, false]);
+  });
+});
+
+describe("projectBase", () => {
+  it("is /p/<id> for a local project and /r/<sid>/p/<id> for a remote one", () => {
+    expect(projectBase({ project_id: "api" })).toBe("/p/api");
+    expect(projectBase({ project_id: "api", server: "s1" })).toBe("/r/s1/p/api");
+    expect(projectBase({ project_id: "a b", server: "s/1" })).toBe("/r/s%2F1/p/a%20b");
+  });
+});
+
+describe("loadAll", () => {
+  const row = (id: string) => ({ project_id: id, project_name: id, root: `/c/${id}`, available: true, in_progress: 0, blocked: 0, done: 0 });
+  const task = { id: "T1" };
+  // A fake dashboard: url -> body, or a function for the ones that misbehave.
+  const fake = (routes: Record<string, unknown>) =>
+    (async (url: string) => {
+      const r = routes[url];
+      if (r === undefined) return null;
+      return typeof r === "function" ? await (r as () => Promise<unknown>)() : r;
+    }) as LoadDeps["get"];
+  const never = new AbortController().signal;
+  const deps = (get: LoadDeps["get"], deadline: (sid: string) => AbortSignal = () => never): LoadDeps => ({ get, deadline });
+
+  it("lists the local and the answering server's projects, tagged by server, when another rejects", async () => {
+    const get = fake({
+      "/api/portfolio": { projects: [row("local")], unavailable: null },
+      "/p/local/api/tasks": { tasks: [task] },
+      "/r/ok/api/portfolio": { projects: [row("far")], unavailable: null },
+      "/r/ok/p/far/api/tasks": { tasks: [task] },
+      "/r/bad/api/portfolio": () => Promise.reject(new Error("link down")),
+    });
+    const out = await loadAll(["ok", "bad"], deps(get));
+    expect(out.projects.map((p) => [p.project_id, p.server ?? null, p.tasks.length])).toEqual([
+      ["local", null, 1],
+      ["far", "ok", 1],
+    ]);
+  });
+
+  it("skips a server past its deadline without holding the rest", async () => {
+    const slow = new AbortController();
+    const get = fake({
+      "/api/portfolio": { projects: [row("local")], unavailable: null },
+      "/p/local/api/tasks": { tasks: [] },
+      "/r/slow/api/portfolio": () => new Promise(() => {}), // never answers and ignores the signal
+      "/r/ok/api/portfolio": { projects: [row("far")], unavailable: null },
+      "/r/ok/p/far/api/tasks": { tasks: [] },
+    });
+    const pending = loadAll(["slow", "ok"], deps(get, (sid) => (sid === "slow" ? slow.signal : never)));
+    slow.abort(); // the injected deadline passes
+    const out = await pending;
+    expect(out.projects.map((p) => p.project_id)).toEqual(["local", "far"]);
+  });
+
+  // A server folder that is not an orch project comes back as unavailable,
+  // its root qualified by the bridge: kept, so the window can offer orch init.
+  it("keeps a server's plain folders beside the local ones", async () => {
+    const get = fake({
+      "/api/portfolio": { projects: [], unavailable: [{ root: "/c/site", reason: "no tasks.json" }] },
+      "/r/ok/api/portfolio": { projects: [], unavailable: [{ root: "remote://ok/srv/plain", reason: "no tasks.json" }] },
+    });
+    const out = await loadAll(["ok"], deps(get));
+    expect(out.unavailable.map((u) => u.root)).toEqual(["/c/site", "remote://ok/srv/plain"]);
+  });
+});
+
+describe("ago", () => {
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const at = (secondsAgo: number) => new Date(now - secondsAgo * 1000).toISOString();
+  // Compact, for the narrow "updated" columns, in the window's language.
+  it.each([
+    ["en", ["now", "3m", "2h", "5d"]],
+    ["es", ["ahora", "3min", "2h", "5d"]],
+    ["pt", ["agora", "3min", "2h", "5d"]],
+  ] as [Lang, string[]][])("says how long ago in %s", (lang, want) => {
+    setLanguage(lang);
+    expect([at(10), at(180), at(7200), at(5 * 86400)].map((iso) => ago(iso, now))).toEqual(want);
+    expect(ago("", now)).toBe("");
+  });
+});

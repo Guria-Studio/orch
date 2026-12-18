@@ -48,6 +48,14 @@ const TailscaleCommand = "tailscale"
 // URL anybody should be handed.
 var urlPattern = regexp.MustCompile(`https://[a-z0-9]+(?:-[a-z0-9]+)+\.trycloudflare\.com`)
 
+// IsQuickTunnelURL reports whether s is, in full, a cloudflared quick tunnel's
+// URL (the same pattern the Manager captures with, anchored): nothing before
+// or after it, no path, no credentials.
+func IsQuickTunnelURL(s string) bool {
+	loc := urlPattern.FindStringIndex(s)
+	return loc != nil && loc[0] == 0 && loc[1] == len(s)
+}
+
 // tailscaleURLPattern matches the node's MagicDNS name tailscale prints under
 // "Available within your tailnet:" / "Available on the internet:"
 // ("https://box.tail1234.ts.net/"). The login.tailscale.com link it prints
@@ -94,7 +102,21 @@ func Args(port int) []string {
 // config then goes away with the process, so stopping the child is the
 // whole of stopping the share.
 func ProviderArgs(provider string, port int) []string {
-	target := "http://127.0.0.1:" + strconv.Itoa(port)
+	return ProviderArgsTo(provider, "", port)
+}
+
+// LoopbackV6 is the host of a server that listens on IPv6 loopback only (a
+// dev server bound to "localhost" on a machine that resolves it to ::1), as a
+// URL writes it.
+const LoopbackV6 = "[::1]"
+
+// ProviderArgsTo is ProviderArgs for a server on host: "" is the default,
+// 127.0.0.1; LoopbackV6 reaches one that 127.0.0.1 would not.
+func ProviderArgsTo(provider, host string, port int) []string {
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	target := "http://" + host + ":" + strconv.Itoa(port)
 	spec := providers[provider]
 	if spec.verb != "" {
 		return []string{spec.verb, target}
@@ -125,5 +147,18 @@ func commandLine(cfg ManagerConfig) ([]string, error) {
 	if command == "" {
 		command = spec.command
 	}
-	return append([]string{command}, ProviderArgs(provider, cfg.Port)...), nil
+	if cfg.Host != "" && cfg.Host != "127.0.0.1" && cfg.Host != LoopbackV6 {
+		return nil, fmt.Errorf("tunnel: host %q is not a loopback address a share can point at", cfg.Host)
+	}
+	argv := append([]string{command}, ProviderArgsTo(provider, cfg.Host, cfg.Port)...)
+	if cfg.AsLocalhost && spec.verb == "" {
+		argv = append(argv, AsLocalhostArgs(cfg.Port)...)
+	}
+	return argv, nil
+}
+
+// AsLocalhostArgs is what ManagerConfig.AsLocalhost adds to cloudflared's
+// argv: the server on port is sent "localhost:<port>" as the Host.
+func AsLocalhostArgs(port int) []string {
+	return []string{"--http-host-header", "localhost:" + strconv.Itoa(port)}
 }

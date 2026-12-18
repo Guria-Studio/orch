@@ -56,6 +56,9 @@ archives:
     files:
       - LICENSE
       - README.md
+      # Licenses of the third-party code linked into the binary and of the
+      # bundles embedded in it. Generated: see the file's header.
+      - THIRD_PARTY_NOTICES.md
 
 checksum:
   name_template: 'checksums.txt'

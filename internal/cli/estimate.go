@@ -1,17 +1,12 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Guria-Studio/orch/internal/estimate"
-	"github.com/Guria-Studio/orch/internal/model"
-	"github.com/Guria-Studio/orch/internal/pricing"
-	"github.com/Guria-Studio/orch/internal/project"
 )
 
 // newEstimateCmd is `orch estimate`: what the next `orch run` would dispatch,
@@ -38,11 +33,7 @@ func newEstimateCmd(flags *projectFlags) *cobra.Command {
 				return withExitCode(1, err)
 			}
 			defer func() { _ = p.Close() }()
-			tasks, err := p.Tasks(ctx)
-			if err != nil {
-				return withExitCode(1, err)
-			}
-			e, err := projectEstimate(ctx, p, tasks, only, maxTasks)
+			e, err := p.Estimate(ctx, only, maxTasks)
 			if err != nil {
 				return withExitCode(1, err)
 			}
@@ -57,21 +48,6 @@ func newEstimateCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().StringVar(&only, "only", "", "As `orch run --only`: only tasks whose id matches this glob")
 	cmd.Flags().IntVar(&maxTasks, "max-tasks", 0, "As `orch run --max-tasks`: at most this many tasks; 0 means no limit")
 	return cmd
-}
-
-// projectEstimate gathers what estimate.Compute reads for a project whose
-// tasks already carry their runtime status.
-func projectEstimate(ctx context.Context, p *project.Project, tasks []model.Task, only string, maxTasks int) (estimate.Estimate, error) {
-	paths, cfg := p.Paths, p.Config
-	spend, err := p.Backend.AllSpend(ctx, time.Time{})
-	if err != nil {
-		return estimate.Estimate{}, fmt.Errorf("reading past spend: %w", err)
-	}
-	return estimate.Compute(estimate.Input{
-		Tasks: tasks, Routes: loadRouterTolerant(paths), Spend: spend,
-		Prices: pricing.Load(paths.Root), Slots: cfg.Concurrency.GlobalMax,
-		Only: only, MaxTasks: maxTasks, TypicalTokens: cfg.TypicalDispatchToken,
-	}), nil
 }
 
 func printEstimate(w io.Writer, e estimate.Estimate) {

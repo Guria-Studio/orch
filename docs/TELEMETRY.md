@@ -1,77 +1,119 @@
-# Telemetry (G8.6 / F4.9)
+# Network calls and telemetry
 
-`orch` never phones home unless you turn it on. This page is the complete,
-exact list of what one usage ping carries when you do — kept in step with
-`internal/telemetry.Event`; if this list and that struct ever disagree, the
-struct is the bug.
+This page lists every request orch itself makes over the network, when it
+makes it, what it sends, and how to turn it off. It is checked against the
+code (`internal/update`, `internal/telemetry`, `desktop/updates.go`,
+`desktop/usage_claude.go`); if this page and the code disagree, the code is
+the truth and this page is the bug.
+
+Short version: **orch sends nothing about you or your projects anywhere by
+default.** It does read public release metadata from GitHub and npm at most
+once a day, to tell you an update is out. `ORCH_NO_UPDATE_CHECK=1` turns all
+of that off.
 
 ---
 
-## Off by default
+## Calls orch makes on its own
 
-Nothing is sent unless a project's own `.orchestrator/config.yaml` has:
+| Call | When | What it sends | Turn it off |
+|---|---|---|---|
+| **orch release check** — `GET https://api.github.com/repos/Guria-Studio/orch/releases?per_page=20` | At most once a day (cached in `~/.orch/update-check.json`), for: the new-release notice after a command run at a terminal; the critical-release gate of `orch run`, `orch dashboard` and `orch bench`; the dashboard's What's new page | An unauthenticated GET. No token, no identifier, no project data; only what any HTTP request carries (your IP address, Go's default `User-Agent`) | `ORCH_NO_UPDATE_CHECK=1` (notice, gate and What's new). The notice alone is also skipped when `CI` is set, with `--json`, on a dev build, when stderr is not a terminal, and for `mcp`, `task-status`, `workspace`, `completion` and `help`. `--skip-update-check` lets one gated command start past a critical release |
+| **Agent CLI version check** — `GET https://registry.npmjs.org/<package>/latest` | `orch doctor`, `orch run` and the dashboard's Tools page, at most once a day per package (cached in `~/.orch/cli-versions.json`), for the agent CLIs published on npm (claude `@anthropic-ai/claude-code`, codex `@openai/codex`, gemini `@google/gemini-cli`, opencode `opencode-ai`, pi `@mariozechner/pi-coding-agent`) | An unauthenticated GET of the package name. Nothing about the project | `update.check_clis: false` in `config.yaml`, or `ORCH_NO_UPDATE_CHECK=1`. `ORCH_NPM_REGISTRY` points it at a mirror |
+| **Desktop app update check** — the same GitHub releases request, filtered to releases that carry the macOS DMG | When the app asks whether a newer app is out, at most once a day (cached in `~/.orch/desktop-update-check.json`). It only shows a notice with a link; nothing is downloaded or installed | The same unauthenticated GET | Settings → General → Updates → *Update check* Off, or `ORCH_NO_UPDATE_CHECK=1`. A dev build never asks |
+
+The release and registry checks time out quickly (2 s for the notice and the
+CLI versions, 3 s for the gate, 5 s per HTTP request) and a failure is never
+an error: offline, the gate lets the command start and the notice prints
+nothing. A failed check is still recorded, so an offline machine waits out the
+timeout once a day, not on every command.
+
+A release whose notes carry `<!-- orch:critical -->` is **critical**: `orch run`,
+`orch dashboard` and `orch bench` on an older release refuse to start until you
+run `orch upgrade` or pass `--skip-update-check`. Not knowing (offline, GitHub
+down, a dev build) never blocks.
+
+## Calls you ask for
+
+These only happen when you run the command or set the key; each talks to the
+service you named.
+
+| What | Talks to | Sends |
+|---|---|---|
+| `orch upgrade` | `api.github.com` (the release list) and `github.com/Guria-Studio/orch/releases/download/…` (the archive and `checksums.txt`) | Unauthenticated GETs |
+| Notifications (`notify.slack_webhook`, `notify.discord_webhook`) | The webhook URL you configured | The notification text: task ids, titles and statuses of your project |
+| `orch publish --to cloud`, `orch cloud setup` | The Worker URL in `~/.orch/credentials` (docs/CLOUD.md); setup runs `npx wrangler` against your Cloudflare account | The stakeholder snapshot of the project |
+| `orch dashboard --tunnel` / `tunnel.enabled` | Cloudflare, through the `cloudflared` binary (a quick tunnel) | The dashboard's traffic, while the tunnel is up |
+| `orch export clickup` | `api.clickup.com` with your token | The tasks being exported |
+| Findings sent from the review queue (`orch findings`, docs/DOGFOODING.md) | GitHub, through your `gh` login | The finding you reviewed, as an issue on the orch repository |
+| Pull requests and CI polling (`vcs.auto_pr`) | GitHub or GitLab, through `gh` / `glab` and `git push` | Your branches and PRs, as those tools always do |
+| `verify.app.url` | The URL you configured (normally your own app on localhost) | A GET to see if the app is up |
+| Desktop: Claude live usage (Settings, off by default) | `GET https://api.anthropic.com/api/oauth/usage` with Claude Code's own login token, at most once a minute | The token, read for each request and never stored; only the percentages and reset times are kept |
+| Desktop: remote servers | The servers you added, over `ssh` | Whatever you run there |
+
+The agent CLIs orch dispatches (claude, codex, opencode, gemini, agy, muse, pi,
+or an ACP agent) talk to their own model providers with your prompts and code;
+that is their traffic, under their own terms, not orch's.
+
+## Telemetry: opt-in, and inert today
+
+orch has an opt-in usage ping. **No release build sends it today:** the
+built-in collector endpoint is empty (`internal/telemetry`'s `defaultEndpoint`),
+so `telemetry.enabled: true` alone sends nothing. An event only leaves when a
+project both turns telemetry on and names a collector of its own:
 
 ```yaml
 telemetry:
   enabled: true
+  endpoint: "https://your-collector.example/collect"
 ```
 
-There is no global, machine-wide switch — enabling it is a per-project
-decision, the same as every other `config.yaml` key.
+There is no machine-wide switch: enabling it is a per-project decision, like
+every other `config.yaml` key.
 
-## `DO_NOT_TRACK` always wins
+### `DO_NOT_TRACK` always wins
 
-Regardless of `telemetry.enabled`, setting the standard
-[`DO_NOT_TRACK`](https://consoledonottrack.com) environment variable turns
-telemetry off:
+Setting the standard [`DO_NOT_TRACK`](https://consoledonottrack.com)
+environment variable turns telemetry off whatever `config.yaml` says. Its mere
+presence is enough: any value other than `0` opts out. A project cannot
+re-enable telemetry against an operator's own `DO_NOT_TRACK`.
 
-```bash
-export DO_NOT_TRACK=1
-```
+### Exactly what one event carries
 
-Its mere presence is enough — any value other than `0` opts out, matching
-every other tool that honours this variable. A project cannot re-enable
-telemetry against an operator's own `DO_NOT_TRACK`; the environment always
-overrides `config.yaml`, never the other way around.
-
-## Exactly what one event carries
-
-One JSON object, sent once per `orch` invocation, over HTTPS, as soon as
-the command finishes:
+One JSON object, sent once per `orch` invocation, over HTTPS, as soon as the
+command finishes:
 
 | Field | Type | What it is |
 |---|---|---|
-| `install_id` | string | A random id generated once per machine/user account (see below) — identifies an **installation**, never a person or a project. |
+| `install_id` | string | A random id generated once per machine/user account (see below): identifies an **installation**, never a person or a project. |
 | `version` | string | The `orch` binary's own version (`orch --version`). |
-| `os` | string | `runtime.GOOS` — e.g. `linux`, `darwin`. |
-| `arch` | string | `runtime.GOARCH` — e.g. `amd64`, `arm64`. |
+| `os` | string | `runtime.GOOS`, e.g. `linux`, `darwin`. |
+| `arch` | string | `runtime.GOARCH`, e.g. `amd64`, `arm64`. |
 | `command` | string | Which subcommand ran, e.g. `status`, `run`, `dashboard token rotate`. Never its arguments or flag values. |
 | `duration_ms` | integer | How long the invocation took, in milliseconds. |
 | `success` | boolean | Whether it exited 0. |
 
-**That is the whole list.** Never sent, on principle, not as an oversight:
+**That is the whole list.** Never sent, on principle:
 
 - A file path, a project id, or a project name.
-- Anything from `tasks.json` — task ids, titles, models, specs.
+- Anything from `tasks.json`: task ids, titles, models, specs.
 - Prompt content, agent output, or log lines.
 - Flag values or command arguments (only which subcommand ran).
-- IP address, hostname, or anything else the collector wasn't explicitly
-  handed above (an HTTP request necessarily has a source IP; this package
-  puts nothing extra there beyond the JSON body).
+- Hostname or anything else not listed above (an HTTP request necessarily has
+  a source IP; orch puts nothing extra there beyond the JSON body).
 
-## Onboarding milestones (#378)
+### Onboarding milestones (#378)
 
 Besides the per-command event, three **milestones** say how far a project got
 from `orch init` to an agent finishing a task. Each is sent **at most once per
 project**, with telemetry on, and only once the collector accepts it (a 2xx);
 one reached while telemetry was off or the collector down goes out on a later
-command. `.orchestrator/state/onboarding.json` records which went out, and
-the template `orch init` scaffolded.
+command. `.orchestrator/state/onboarding.json` records which went out, and the
+template `orch init` scaffolded.
 
 | `event` | Sent when | Extra field |
 |---|---|---|
 | `project_init` | the project exists | `template`: the template name, `blank`, or `unknown` for a project initialized before orch recorded it |
-| `first_dispatch` | the project's first task went to an agent | `backend`: `claude`, `codex`, `opencode`, `gemini` or `agy` |
+| `first_dispatch` | the project's first task went to an agent | `backend`: the backend's name, e.g. `claude` |
 | `first_task_done` | an agent first finished a task successfully | none |
 
 A milestone carries `install_id`, `version`, `os`, `arch`, `event` and, where
@@ -79,40 +121,27 @@ the table says so, `backend` or `template`. Nothing else, and none of the
 "never sent" list above.
 
 `orch doctor` shows the same progress as `onboarding.progress`, from the same
-state, whether telemetry is on or not.
+local state, whether telemetry is on or not.
 
-## The install id
+### The install id
 
-Generated once and stored at `~/.orch/install_id` (mode `0600`) the first
-time telemetry actually sends an event. 16 random bytes, hex-encoded — not
-a UUID, not derived from your machine's hardware or hostname, not a
-secret. It exists so a collector can tell "the same install reported N
-events" from "N different installs reported once each" — nothing more.
-Delete the file and a new id is generated next time; nothing else changes.
+Generated once and stored at `~/.orch/install_id` (mode `0600`) the first time
+telemetry actually sends an event. 16 random bytes, hex-encoded: not derived
+from your hardware or hostname, not a secret. It lets a collector tell "the
+same install reported N events" from "N installs reported once each". Delete
+the file and a new id is generated next time.
 
-## Where it goes
+### Failure is always silent
 
-`telemetry.endpoint` in `config.yaml` overrides the built-in default. Most
-projects never need to set it — it exists for a self-hosted collector.
+A telemetry send that fails (network down, collector unreachable, timeout)
+never surfaces as an error, never changes the command's exit code, and never
+prints anything. The command already finished by the time a report is
+attempted.
 
-```yaml
-telemetry:
-  enabled: true
-  endpoint: "https://your-collector.example/collect"  # optional
-```
+### Implementation
 
-## Failure is always silent
-
-A telemetry send that fails — network down, collector unreachable,
-timeout — never surfaces as an error, never changes the command's exit
-code, and never prints anything. The command you ran already finished by
-the time a report is even attempted; telemetry riding on its result is a
-side effect, not a dependency.
-
-## Implementation
-
-`internal/telemetry` is the whole implementation — `Reporter.Report` builds
-the `Event` above and POSTs it as JSON. `internal/cli.Run` calls it once
-per invocation, after the command has already returned, with the decision
-(`telemetry.enabled` AND NOT `DO_NOT_TRACK`) already resolved. See that
-package's own doc comment for the field-for-field reasoning.
+`internal/telemetry` is the whole implementation: `Reporter.Report` builds the
+`Event` above and POSTs it as JSON. `internal/cli.Run` calls it once per
+invocation, after the command has returned, with the decision
+(`telemetry.enabled` AND NOT `DO_NOT_TRACK`, and an endpoint set) already
+resolved.

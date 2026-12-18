@@ -19,7 +19,7 @@ import (
 // Code's own skills directory. codex has its own ($CODEX_HOME/skills),
 // opencode reads none — an AGENTS.md section is the closest equivalent it
 // does read — and cursor has no Python-side equivalent at all. See
-// docs/brainstorm/go-migration-notes/sonnet-2.md.
+// docs/history/brainstorm/go-migration-notes/sonnet-2.md.
 //
 // --all installs whatever internal/skills embeds — today orch and the five
 // planning-pipeline skills — so adding one needs no CLI change (see
@@ -77,19 +77,38 @@ func runInstallSkills(w io.Writer, a installSkillsArgs) error {
 		return err
 	}
 
+	opts := skills.Options{ClaudeDir: a.path, ProjectRoot: a.projectRoot, Force: a.force}
 	if a.dryRun {
+		// The skills directories are the agent CLIs' own, outside the
+		// project: name each file before anything is written there.
 		if _, err := fmt.Fprintf(w, "--dry-run: would install into target(s) %s:\n", joinTargets(targets)); err != nil {
 			return err
 		}
-		for _, s := range selected {
-			if _, err := fmt.Fprintf(w, "  - %s\n", s.Name); err != nil {
-				return err
+		dry := opts
+		dry.DryRun = true
+		for _, target := range targets {
+			for _, s := range selected {
+				res, err := skills.Install(s, target, dry)
+				if err != nil {
+					return fmt.Errorf("install-skills: %w", err)
+				}
+				note := ""
+				switch res.Action {
+				case skills.ActionUnchanged:
+					note = " — already up to date"
+				case skills.ActionSkipped:
+					note = " — differs, kept (--force replaces it)"
+				case skills.ActionUpdated:
+					note = " — replaces the copy there"
+				}
+				if _, err := fmt.Fprintf(w, "  - %s -> %s (%s)%s\n", s.Name, res.Path, target, note); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
 	}
 
-	opts := skills.Options{ClaudeDir: a.path, ProjectRoot: a.projectRoot, Force: a.force}
 	var installed, updated, skipped, unchanged []skills.Result
 	for _, target := range targets {
 		for _, s := range selected {

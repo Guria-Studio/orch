@@ -1,0 +1,9 @@
+#!/bin/sh
+# A stand-in for uname(1) in bootstrap_test.go: it answers -s and -m from
+# FAKE_UNAME_S and FAKE_UNAME_M so the probe can be run as another platform.
+# Shell builtins only: the test's PATH holds nothing else.
+case "$1" in
+-s) printf '%s\n' "$FAKE_UNAME_S" ;;
+-m) printf '%s\n' "$FAKE_UNAME_M" ;;
+*) printf 'fake uname: unsupported argument %s\n' "$1" >&2; exit 2 ;;
+esac

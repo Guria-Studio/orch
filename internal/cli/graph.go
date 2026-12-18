@@ -19,7 +19,7 @@ import (
 // Graphviz DOT — pipeable into `dot`, greppable, diffable in review — since
 // the visual DAG now lives in the dashboard (GraphPage + /api/graph). This
 // is a deliberate, documented contract change, not a gap: see
-// docs/brainstorm/go-migration-notes.md.
+// docs/history/brainstorm/go-migration-notes.md.
 //
 // `--out` defaults to stdout rather than Python's `plan.html` in cwd, since
 // there is no HTML file to default-name; passing it writes to that path

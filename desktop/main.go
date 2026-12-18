@@ -1,9 +1,10 @@
-// Command orch-desktop is orch's desktop app: the portfolio dashboard of
-// every project, a tray icon, system notifications when a project needs a
-// person, and conversations with ACP agents inside the window.
+// Command orch is orch's desktop app: conversations with ACP agents in each
+// project, the projects' tasks beside them, a tray icon, and system
+// notifications when a project needs a person.
 //
-// It is its own module so the CLI stays free of cgo and of Wails; build it
-// with `-tags purego` to need no C toolchain either (see README.md).
+// It is its own module so the CLI stays free of cgo and of Wails. It is a
+// standard Wails v3 project: `wails3 dev` runs it with Vite's hot reload,
+// `wails3 task package` builds bin/orch.app (see README.md).
 package main
 
 import (
@@ -11,18 +12,26 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	wevents "github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
-//go:embed ui
-var uiFiles embed.FS
+// The window's page, built by Vite into frontend/dist/app (dist/README.md
+// keeps the embed compiling before any build).
+//
+//go:embed all:frontend/dist
+var dist embed.FS
 
 // version is set at build time (-ldflags "-X main.version=…").
 var version = "dev"
 
 func main() {
+	// Run by ssh as its askpass helper, the app answers the prompt and
+	// exits here, before any window, tray or settings (askpass.go).
+	runAskpassIfRequested()
 	useLoginShellPath()
 
 	settings, err := loadSettings(settingsPath())
@@ -31,9 +40,24 @@ func main() {
 	}
 	projects := newProjects(settings)
 	chat := newChatService()
+	terminals := &Terminals{projects: projects, host: newLocalHost(projects)}
+	browser := newBrowser(projects)
+	shares := newTunnels(browser)
 	notifier := notifications.New()
+	// The system ssh and the server binaries next to the app (servers.go).
+	servers := newServers(projects, nil, productionServers())
+	bridge := newBridge(servers)
+	terminals.servers = servers
+	chat.projects, chat.servers = projects, servers
+	// A remote root's files, git and search calls go to its server (router.go).
+	rt := newRouter(terminals.host, servers)
+	projects.router = rt
+	files := &Files{projects: projects, router: rt}
+	git := newGit(projects)
+	git.router = rt
+	search := newSearch(files, git)
 
-	ui, err := fs.Sub(uiFiles, "ui")
+	page, err := fs.Sub(dist, "frontend/dist/app")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -43,15 +67,34 @@ func main() {
 		Services: []application.Service{
 			application.NewService(chat),
 			application.NewService(projects),
+			application.NewService(files),
+			application.NewService(terminals),
+			application.NewService(browser),
+			application.NewService(shares),
+			application.NewService(newSkills()),
+			application.NewService(git),
+			application.NewService(search),
+			application.NewService(servers),
 			application.NewService(notifier),
 		},
-		Assets: application.AssetOptions{Handler: assets(ui, projects)},
+		// guard.go: only the window's own page reaches the bindings and the
+		// API, and the page carries its Content-Security-Policy.
+		Assets: appAssets(withLocalFiles(assets(application.AssetFileServerFS(page), projects, bridge), browser.fileHandler())),
 		Mac: application.MacOptions{
 			// Closing the window keeps orch in the tray: runs go on.
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 	})
 	chat.emit = func(name string, data any) { app.Event.Emit(name, data) }
+	terminals.emit = chat.emit
+	search.emit = chat.emit
+	projects.emit = chat.emit
+	servers.setEmit(chat.emit)
+	files.emit = chat.emit
+	browser.open = app.Browser.OpenURL
+	shares.emit = chat.emit
+	// Every shared port's tunnel ends with the app (Quit, ⌘Q): none outlives it.
+	app.OnShutdown(shares.shutdown)
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "orch",
@@ -59,7 +102,38 @@ func main() {
 		Height:    860,
 		MinWidth:  900,
 		MinHeight: 560,
-		URL:       "/app/",
+		URL:       "/",
+		// Files dragged from the Finder onto an element marked
+		// data-file-drop-target (the file tree) arrive as one event.
+		EnableFileDrop: true,
+		// The page draws its own title bar: the traffic lights sit over the
+		// sidebar, and the strip at the top drags the window. HiddenInset's
+		// automatic toolbar style is AppKit's tall unified bar (buttons
+		// centred at y 26, x 19-79 on macOS 26), off the page's strip; the
+		// compact style puts them at y 13-27 (centre 20), x 12-72, so a 40 px
+		// strip centres on them. index.css's --titlebar-h and
+		// --traffic-lights-w hold the same numbers.
+		Mac: application.MacWindow{
+			InvisibleTitleBarHeight: 40, // the page's --titlebar-h
+			TitleBar: application.MacTitleBar{
+				AppearsTransparent:   true,
+				HideTitle:            true,
+				FullSizeContent:      true,
+				UseToolbar:           true,
+				HideToolbarSeparator: true,
+				ToolbarStyle:         application.MacToolbarStyleUnifiedCompact,
+			},
+		},
+		BackgroundColour: application.NewRGB(10, 10, 10), // the page's --color-bg
+	})
+
+	// Wails reports a drop with the paths and the drop target's attributes;
+	// the page's file tree turns it into Files.Import.
+	window.OnWindowEvent(wevents.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		app.Event.Emit("files-dropped", map[string]any{
+			"files":   e.Context().DroppedFiles(),
+			"details": e.Context().DropTargetDetails(),
+		})
 	})
 
 	tray := app.SystemTray.New()
@@ -77,19 +151,48 @@ func main() {
 	menu.Add("Quit orch").OnClick(func(*application.Context) { app.Quit() })
 	tray.SetMenu(menu)
 
-	go watch(projects, notifier, func(label string) { tray.SetLabel(label) })
+	ticker := time.NewTicker(watchInterval)
+	defer ticker.Stop()
+	go watch(projects, bridge, servers.List, ticker.C, notifier, func(label string) { tray.SetLabel(label) }, projects.notificationsOff)
+	// Keep awake: a run started outside the app is held at the next tick.
+	awakeTicker := time.NewTicker(watchInterval)
+	defer awakeTicker.Stop()
+	go func() {
+		for range awakeTicker.C {
+			projects.watchLocalRuns()
+		}
+	}()
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}
 }
 
-// assets serves the app's own page under /app/ and the projects' portfolio
-// (dashboard routes and SPA) everywhere else, from this process: there is no
-// listener, so nothing is reachable from outside the window.
-func assets(ui fs.FS, projects http.Handler) http.Handler {
+// assets serves the projects' portfolio API (/api/…, and /p/<id>/… per
+// project) from this process, and the window's page everywhere else; in
+// `wails3 dev` that page is Vite's, through Wails' asset handler. There is no
+// listener: nothing is reachable from outside the window. remote, when not
+// nil, serves the servers' dashboards at /r/<sid>/… (the HTTP bridge,
+// bridge.go), over each server's SSH connection: no port either.
+func assets(page, projects, remote http.Handler) http.Handler {
+	// Wails gives these requests RemoteAddr 192.0.2.1:1234; they come from
+	// this process's own webview, so the dashboard's loopback-only writes
+	// (notes, accept, stop, answer) must see them as local. Host localhost:0
+	// as orch.http stamps it on a server (internal/workspace/local/orch.go):
+	// no page has the origin http://localhost:0, so the dashboard's same-origin
+	// check takes the window's own (wails://localhost) and no other, where a
+	// bare localhost would match a page at http://localhost (port 80).
+	local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "127.0.0.1:0"
+		r.Host = "localhost:0"
+		projects.ServeHTTP(w, r)
+	})
 	mux := http.NewServeMux()
-	mux.Handle("/app/", http.StripPrefix("/app/", http.FileServerFS(ui)))
-	mux.Handle("/", projects)
+	mux.Handle("/api/", local)
+	mux.Handle("/p/", local)
+	if remote != nil {
+		mux.Handle("/r/", remote)
+	}
+	mux.Handle("/", page)
 	return mux
 }

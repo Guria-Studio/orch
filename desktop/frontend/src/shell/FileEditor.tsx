@@ -1,0 +1,223 @@
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, LoaderCircle } from "lucide-react";
+import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import type { FileContent } from "../models";
+import { docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, openingText, writeOutcome } from "../editor";
+import { tabKey } from "../tabs";
+import { hostOf, modelUri } from "../hosts";
+import { clampReveal, onReveal, takeReveal, type Reveal } from "../reveal";
+import { t as tr, useT } from "../i18n";
+import { codedToast, errorToast, toasts, type ToastInput } from "../toasts";
+import { remoteGuard, type ServersState } from "../servers";
+import { isGone, reportGone } from "../worktrees";
+import { monaco, THEME } from "./monacoSetup";
+
+// A binding error as a toast, in the person's language; a worktree that is gone is also reported, so its list refreshes (FR-6).
+const failure = (err: unknown, root: string): ToastInput => {
+  if (isGone(err)) reportGone(root);
+  return errorToast(err);
+};
+// A save that did not go through, said in a toast; the editor is back to idle with its edits.
+const saveFailed = (t: ToastInput): ToastInput => ({ ...t, text: tr("files.editor.save_failed", { error: t.text }) });
+
+// A text file in Monaco: ⌘S saves through Files.Write, which refuses when the
+// file changed on disk since it was read (a banner offers Reload or
+// Overwrite). Unsaved text outlives this view (editor.ts drafts), so another
+// tab can be shown and this one comes back as it was left; the tab bar shows
+// the dot and closing asks. In a task's worktree, the first save asks first.
+// A save or reload that fails is a toast; the conflict and the worktree
+// question stay in the editor, with their buttons.
+// onDisk: the text and version now on disk, after a save or a reload.
+// Loaded lazily (Files.tsx), so Monaco is its own chunk.
+// ponytail: the model (and its undo history) is disposed when another tab is
+// shown; keeping models while their tab is open would keep undo across tabs.
+export default function FileEditor({ root, path, file, toolbar, onDisk, servers }: { root: string; path: string; file: FileContent; toolbar?: ReactNode; onDisk: (text: string, version: string) => void; servers?: ServersState }) {
+  const t = useT();
+  const key = tabKey({ kind: "file", root, path });
+  const host = useRef<HTMLDivElement>(null);
+  const model = useRef<monaco.editor.ITextModel | null>(null);
+  const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  // While the server is not connected the text and its draft stay, but typing and saving stop (D23, FR-34).
+  const offline = servers ? remoteGuard("save", root, servers) : null;
+  const locked = !!offline && !offline.ok;
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const offlineRef = useRef(offline);
+  offlineRef.current = offline;
+  useEffect(() => editor.current?.updateOptions({ readOnly: locked }), [locked]);
+  const savedAlt = useRef(-1); // the model's alternative version id when it matched the disk
+  const [dirty, setDirty] = useState(false);
+  const [doc, dispatch] = useReducer(docReducer, undefined, () => ({ version: draftOf(key)?.base ?? file.version, save: { kind: "idle" as const } }));
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const worktree = inTaskWorktree(root, path);
+  const [guard, setGuard] = useState(false); // asking before the first save in a worktree
+  const allowed = useRef(false);
+  const onDiskRef = useRef(onDisk);
+  onDiskRef.current = onDisk;
+
+  // Whether the model differs from what was last on disk (undoing back to it
+  // is clean again); the draft keeps the text current, for the markdown
+  // reader and for when this tab is shown again. Its listeners hear only
+  // when a tab turns dirty or clean.
+  const check = () => {
+    const m = model.current;
+    if (!m) return;
+    const d = m.getAlternativeVersionId() !== savedAlt.current;
+    setDirty(d);
+    if (d) keepDraft(key, { text: m.getValue(), base: docRef.current.version });
+    else dropDraft(key);
+  };
+
+  const fail = (t: ToastInput) => {
+    toasts.push(t);
+    dispatch({ type: "dismiss" });
+  };
+
+  const save = async (expected?: string) => {
+    const m = model.current;
+    if (!m || docRef.current.save.kind === "saving") return;
+    const refused = offlineRef.current;
+    if (refused && !refused.ok) return fail(saveFailed(codedToast("warning", refused.code, refused.params, `${refused.params.server} is offline`)));
+    if (worktree && !allowed.current) return setGuard(true);
+    const alt = m.getAlternativeVersionId();
+    const text = m.getValue();
+    dispatch({ type: "save" });
+    try {
+      const res = await Files.Write(root, path, text, expected ?? docRef.current.version);
+      const ev = writeOutcome(res);
+      dispatch(ev);
+      if (ev.type === "saved") {
+        docRef.current = { version: ev.version, save: { kind: "idle" } };
+        savedAlt.current = alt;
+        check(); // still dirty when typed on while it saved, now on the new version
+        onDiskRef.current(text, ev.version);
+      }
+    } catch (err) {
+      fail(saveFailed(failure(err, root)));
+    }
+  };
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
+  // Drops the edits and loads what is on disk now.
+  const reload = async () => {
+    try {
+      const c = await Files.Read(root, path);
+      const m = model.current;
+      if (!m) return;
+      if (!editable(c)) return fail({ kind: "error", text: t("files.editor.not_editable") });
+      m.setValue(c.text);
+      savedAlt.current = m.getAlternativeVersionId();
+      dispatch({ type: "loaded", version: c.version });
+      docRef.current = { version: c.version, save: { kind: "idle" } };
+      dropDraft(key);
+      check();
+      onDiskRef.current(c.text, c.version);
+    } catch (err) {
+      fail(failure(err, root));
+    }
+  };
+
+  useEffect(() => {
+    if (!host.current) return;
+    const draft = draftOf(key);
+    // Locally a real path (the TS worker reads .tsx as TSX; Uri.file encodes odd names); on a server orch-remote://<id>/<path>, so two servers never share a model.
+    const uri = hostOf(root) === "local" ? monaco.Uri.file(`${root}/${path}`) : monaco.Uri.parse(modelUri(root, path));
+    monaco.editor.getModel(uri)?.dispose();
+    const m = monaco.editor.createModel(openingText(key, file.text), languageFor(path, monaco.languages.getLanguages()), uri);
+    model.current = m;
+    savedAlt.current = draft ? -1 : m.getAlternativeVersionId();
+    const ed = monaco.editor.create(host.current, {
+      model: m,
+      theme: THEME,
+      automaticLayout: true,
+      fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace",
+      fontSize: 12,
+      lineHeight: 20,
+      minimap: { enabled: false },
+      scrollBeyondLastLine: false,
+      renderLineHighlight: "line",
+      padding: { top: 8 },
+      fixedOverflowWidgets: true,
+      readOnly: lockedRef.current,
+    });
+    editor.current = ed;
+    ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void saveRef.current());
+    const sub = m.onDidChangeContent(check);
+    setDirty(!!draft);
+    ed.focus();
+    // A search result: select the match and centre its line. The same tab
+    // moves to a second result while mounted; the text and draft stay as they are.
+    const reveal = (r: Reveal) => {
+      const c = clampReveal(r, m.getLineCount(), (l) => m.getLineLength(l));
+      ed.setSelection({ startLineNumber: c.line, startColumn: c.column!, endLineNumber: c.line, endColumn: c.column! + (c.length ?? 0) });
+      ed.revealLineInCenter(c.line);
+    };
+    const pending = takeReveal(key);
+    if (pending) reveal(pending);
+    const offReveal = onReveal(key, reveal);
+    return () => {
+      offReveal();
+      // The draft, if any, is already current; a discarded one stays gone.
+      sub.dispose();
+      ed.dispose();
+      editor.current = null;
+      m.dispose();
+      model.current = null;
+    };
+    // The file is read once per mount (TextView); a new one remounts this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  const s = doc.save;
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-3 text-2xs text-muted-fg">
+        <span className="min-w-0 truncate" title={path}>{path}</span>
+        {dirty && <span className="size-1.5 shrink-0 rounded-full bg-fg/80" aria-label={t("files.editor.unsaved")} title={t("files.editor.unsaved")} />}
+        {s.kind === "saving" ? (
+          <span className="flex items-center gap-1"><LoaderCircle className="size-3 animate-spin" />{t("files.editor.saving")}</span>
+        ) : dirty ? (
+          <span>{t("files.editor.save_hint")}</span>
+        ) : null}
+        {worktree && <span className="flex items-center gap-1 text-yellow-500/90" title={t("files.editor.worktree")}><AlertTriangle className="size-3" />{t("files.editor.worktree_short")}</span>}
+        <div className="ml-auto">{toolbar}</div>
+      </div>
+      {offline && !offline.ok && (
+        <Banner tone="warn" text={t("remote.offline.notice", { server: offline.params.server, since: offline.params.since || "—" })}>{null}</Banner>
+      )}
+      {guard && (
+        <Banner tone="warn" text={t("files.editor.worktree")}>
+          <BannerButton onClick={() => { setGuard(false); allowed.current = true; void save(); }}>{t("files.editor.save_anyway")}</BannerButton>
+          <BannerButton onClick={() => setGuard(false)}>{t("common.cancel")}</BannerButton>
+        </Banner>
+      )}
+      {s.kind === "conflict" && (
+        <Banner tone="warn" text={s.disk ? t("files.editor.conflict") : t("files.editor.conflict_gone")}>
+          <BannerButton onClick={() => void reload()} disabled={!s.disk}>{t("files.editor.reload")}</BannerButton>
+          <BannerButton onClick={() => void save(s.disk)}>{s.disk ? t("files.editor.overwrite") : t("files.editor.recreate")}</BannerButton>
+        </Banner>
+      )}
+      <div ref={host} className="min-h-0 flex-1" />
+    </div>
+  );
+}
+
+function Banner({ tone, text, children }: { tone: "warn" | "error"; text: string; children: ReactNode }) {
+  return (
+    <div role="alert" className={`flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs ${tone === "error" ? "border-red-500/30 bg-red-500/10 text-red-300" : "border-yellow-500/30 bg-yellow-500/10 text-yellow-200"}`}>
+      <AlertTriangle className="size-3.5 shrink-0" />
+      <span className="min-w-0 flex-1 select-text">{text}</span>
+      {children}
+    </div>
+  );
+}
+
+function BannerButton({ onClick, disabled, children }: { onClick: () => void; disabled?: boolean; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} className="shrink-0 rounded-md border border-line-strong px-2 py-0.5 text-fg hover:bg-white/10 disabled:opacity-40">
+      {children}
+    </button>
+  );
+}

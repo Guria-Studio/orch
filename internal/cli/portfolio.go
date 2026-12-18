@@ -3,11 +3,13 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -16,6 +18,8 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/dashboard"
+	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/publish"
 )
 
 // openPortfolio resolves a glob into opened projects, plus the directories it
@@ -30,19 +34,31 @@ import (
 //
 // Returns a close func for the backends that did open, so a caller that fails
 // afterwards does not leak file handles.
-func openPortfolio(ctx context.Context, pattern string, static http.Handler, warn warnFunc) (
+// Each project is served what `orch dashboard` serves it
+// (projectDashboardOptions). operator keeps the operator actions — task
+// writes, a curation, sending a finding: the desktop app is the operator at
+// their own machine. The command serves the portfolio without them, as
+// before (withoutOperatorActions).
+func openPortfolio(ctx context.Context, patterns []string, static http.Handler, warn warnFunc, operator bool) (
 	[]dashboard.PortfolioProject, []dashboard.UnavailableProject, func(), error,
 ) {
 	if warn == nil {
 		warn = func(string, ...any) {}
 	}
-	matches, err := filepath.Glob(pattern)
-	if err != nil {
-		// The only error Glob returns is a malformed pattern, which is a typo
-		// in the operator's command rather than anything about their projects
-		// — so this one does stop the process.
-		return nil, nil, nil, fmt.Errorf("--portfolio %q: %w", pattern, err)
+	// The command passes one pattern; the desktop app its list of folders,
+	// served together. A folder named twice is opened once.
+	var matches []string
+	for _, pattern := range patterns {
+		m, err := filepath.Glob(pattern)
+		if err != nil {
+			// The only error Glob returns is a malformed pattern, which is a
+			// typo in the operator's command rather than anything about their
+			// projects — so this one does stop the process.
+			return nil, nil, nil, fmt.Errorf("--portfolio %q: %w", pattern, err)
+		}
+		matches = append(matches, m...)
 	}
+	pattern := strings.Join(patterns, " ")
 	if len(matches) == 0 {
 		return nil, nil, nil, fmt.Errorf(
 			"--portfolio %q matched no directories (the shell expands globs too — "+
@@ -52,6 +68,14 @@ func openPortfolio(ctx context.Context, pattern string, static http.Handler, war
 	// sorts, but that is documented of its result, not of what survives the
 	// filtering below.
 	sort.Strings(matches)
+	matches = slices.Compact(matches)
+
+	// Read once, served by every project at /p/<id>/stakeholder/, as
+	// `orch dashboard` serves it at /stakeholder/.
+	portal, err := publish.Bundle()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("reading the embedded client portal: %w", err)
+	}
 
 	var (
 		projects    []dashboard.PortfolioProject
@@ -79,7 +103,7 @@ func openPortfolio(ctx context.Context, pattern string, static http.Handler, war
 			continue
 		}
 
-		proj, closer, reason := openPortfolioProject(ctx, root, static, warn)
+		proj, closer, reason := openPortfolioProject(ctx, root, static, portal, warn, operator)
 		if reason != "" {
 			unavailable = append(unavailable, dashboard.UnavailableProject{Root: root, Reason: reason})
 			continue
@@ -118,7 +142,7 @@ func openPortfolio(ctx context.Context, pattern string, static http.Handler, war
 // profile and its own token. That is what makes `/p/<id>/…` apply that
 // project's access model rather than the portfolio's: a project configured as
 // `stakeholder` still demands its own token, resolved against its own row.
-func openPortfolioProject(ctx context.Context, root string, static http.Handler, warn warnFunc) (
+func openPortfolioProject(ctx context.Context, root string, static http.Handler, portal fs.FS, warn warnFunc, operator bool) (
 	dashboard.PortfolioProject, func() error, string,
 ) {
 	// An explicit root, always: ResolvePaths selects the state layout from
@@ -144,10 +168,13 @@ func openPortfolioProject(ctx context.Context, root string, static http.Handler,
 		return dashboard.PortfolioProject{}, nil, err.Error()
 	}
 
-	backend, closeDB, err := openBackend(ctx, paths, cfg)
+	// project.OpenWith rather than openBackend: the client portal's snapshot
+	// is built from the project, as `orch dashboard` builds it.
+	p, err := project.OpenWith(ctx, paths, cfg)
 	if err != nil {
 		return dashboard.PortfolioProject{}, nil, fmt.Sprintf("state: %v", err)
 	}
+	backend, closeDB := p.Backend, p.Close
 
 	// The same resolution `orch dashboard` does, per project: the database
 	// wins whenever this project has rotated a token (G8.2/F3.3).
@@ -164,17 +191,29 @@ func openPortfolioProject(ctx context.Context, root string, static http.Handler,
 		return dashboard.PortfolioProject{}, nil, err.Error()
 	}
 
-	server, err := dashboard.New(dashCfg, dashboard.Options{
-		Paths:    paths,
-		Static:   static,
-		State:    backend,
-		Releases: dashboardReleases(),
-	})
+	server, err := dashboard.New(dashCfg, portfolioProjectOptions(p, static, portal, operator))
 	if err != nil {
 		closeNow(closeDB, warn, root)
 		return dashboard.PortfolioProject{}, nil, err.Error()
 	}
 	return dashboard.PortfolioProject{ID: paths.ID, Server: server}, closeDB, ""
+}
+
+// portfolioProjectOptions is a portfolio project's dashboard options:
+// projectDashboardOptions, what `orch dashboard` gives the same project, less
+// the operator actions when operator is false (the command, not the desktop).
+//
+// Curate finds the project again through flags naming exactly this one —
+// root, id and config as opened here — which is `orch dashboard` run in it
+// with no flags, without depending on the portfolio process's working
+// directory or environment.
+func portfolioProjectOptions(p *project.Project, static http.Handler, portal fs.FS, operator bool) dashboard.Options {
+	flags := &projectFlags{root: p.Paths.Root, id: p.Paths.ID, configPath: p.Paths.ConfigYAML}
+	opts := projectDashboardOptions(p, flags, static, portal)
+	if !operator {
+		withoutOperatorActions(&opts)
+	}
+	return opts
 }
 
 // warnFunc is where a portfolio's non-fatal problems go — stderr in the
@@ -229,20 +268,19 @@ func hostIsLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// runPortfolio serves N projects from one process (G8.5 / F3.6).
-// PortfolioHandler opens every project matching pattern and returns what
+// PortfolioHandler opens every project matching patterns and returns what
 // `orch dashboard --portfolio` serves (the operator portfolio's routes and
 // the SPA) for a caller that serves it itself: the desktop app, through its
 // webview's asset server, with no listener. closeAll releases the projects'
 // databases. Like the command, a directory that is not a project becomes an
 // unavailable row on the page, not an error.
-func PortfolioHandler(ctx context.Context, pattern string, warn func(format string, args ...any)) (h http.Handler, closeAll func(), err error) {
+func PortfolioHandler(ctx context.Context, patterns []string, warn func(format string, args ...any)) (h http.Handler, closeAll func(), err error) {
 	spa, err := dashboard.SPA()
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading the embedded SPA: %w", err)
 	}
 	static := dashboard.SPAHandler(spa)
-	projects, unavailable, closeAll, err := openPortfolio(ctx, pattern, static, warn)
+	projects, unavailable, closeAll, err := openPortfolio(ctx, patterns, static, warn, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -259,6 +297,7 @@ func PortfolioHandler(ctx context.Context, pattern string, warn func(format stri
 	return p.Handler(), closeAll, nil
 }
 
+// runPortfolio serves N projects from one process (G8.5 / F3.6).
 func runPortfolio(cmd *cobra.Command, pattern string, flags portfolioFlags) error {
 	ctx := cmd.Context()
 
@@ -321,7 +360,7 @@ func runPortfolio(cmd *cobra.Command, pattern string, flags portfolioFlags) erro
 	warn := func(format string, args ...any) {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "[warn] "+format+"\n", args...)
 	}
-	projects, unavailable, closeAll, err := openPortfolio(ctx, pattern, static, warn)
+	projects, unavailable, closeAll, err := openPortfolio(ctx, []string{pattern}, static, warn, false)
 	if err != nil {
 		return err
 	}

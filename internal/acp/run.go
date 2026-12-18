@@ -102,14 +102,18 @@ func Run(ctx context.Context, o RunOptions) Result {
 	res.SessionID = s.ID
 	mu.Unlock()
 	if o.Model != "" {
-		if err := c.SetOption(ctx, s, "model", o.Model); err != nil {
+		opts, err := c.SetOption(ctx, s, "model", o.Model)
+		if err != nil {
 			return finish(err)
+		}
+		if opts != nil {
+			s.ConfigOptions = opts // the effort levels follow the model
 		}
 	}
 	if o.Effort != "" {
 		// An effort the agent does not take is the route's, not the task's,
 		// fault: say so and run at the agent's default.
-		if err := c.SetOption(ctx, s, "thought_level", o.Effort); err != nil && o.Stderr != nil {
+		if _, err := c.SetOption(ctx, s, "thought_level", o.Effort); err != nil && o.Stderr != nil {
 			_, _ = fmt.Fprintf(o.Stderr, "orch acp: effort %q not applied: %v\n", o.Effort, err)
 		}
 	}

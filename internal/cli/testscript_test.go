@@ -46,8 +46,10 @@ func fixtureDir(t *testing.T) string {
 
 func TestCLICommands(t *testing.T) {
 	src := fixtureDir(t)
+	shortScriptRoot(t)
 	testscript.Run(t, testscript.Params{
-		Dir: "testdata/script",
+		Dir:  "testdata/script",
+		Cmds: backgroundCmds,
 		Setup: func(env *testscript.Env) error {
 			// Copy the fixture into $WORK/proj, skipping the checked-in
 			// goldens/README — they aren't part of a real project tree
@@ -93,6 +95,7 @@ func TestCLICommands(t *testing.T) {
 				[]byte(cloudfake.Token()+"\n"), 0o600); err != nil {
 				return err
 			}
+			setUpBackground(env)
 			return setUpEventsFixture(filepath.Join(env.WorkDir, "billing-api"))
 		},
 		Condition: func(cond string) (bool, error) {
@@ -116,6 +119,21 @@ func TestCLICommands(t *testing.T) {
 			return false, fmt.Errorf("unknown condition %q", cond)
 		},
 	})
+}
+
+// shortScriptRoot puts the scripts' $WORK under /tmp. workspace.txtar binds
+// a unix socket at $WORK/.orch/run/ws.sock, and a socket path has at most
+// 104 bytes on macOS, where os.TempDir is /var/folders/…/T/: with
+// testscript's go-test-script…/script-workspace on top, the path is past it
+// (the /tmp fallback for long paths is the daemon's, F5.3.T1). A GOTMPDIR
+// the caller chose is kept; testscript still removes what it made there.
+func shortScriptRoot(t *testing.T) {
+	if os.Getenv("GOTMPDIR") != "" {
+		return
+	}
+	if fi, err := os.Stat("/tmp"); err == nil && fi.IsDir() {
+		t.Setenv("GOTMPDIR", "/tmp")
+	}
 }
 
 // billingAPITasksJSON mirrors the TASKS list make-fixture.py used to write

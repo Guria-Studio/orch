@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Guria-Studio/orch/internal/findings"
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/prompt"
@@ -128,6 +129,8 @@ func verifyLesson(id, rejected string, findings []VerifyFinding, taskFiles []str
 
 func (s *Scheduler) writeLesson(entry *InFlight, l knowledge.Lesson) {
 	l.Task = entry.Task.ID
+	l.Title = redactLesson(l.Title, entry.Dispatch.Cwd, s.Opts.Cwd)
+	l.Body = redactLesson(l.Body, entry.Dispatch.Cwd, s.Opts.Cwd)
 	if r := []rune(l.Title); len(r) > 100 {
 		l.Title = string(r[:100]) + "…"
 	}
@@ -137,6 +140,19 @@ func (s *Scheduler) writeLesson(entry *InFlight, l knowledge.Lesson) {
 		return
 	}
 	s.logger().Info("drafted a lesson in the task's branch", "task", entry.Task.ID, "lesson", written.Path)
+}
+
+// redactLesson keeps the operator's machine out of a draft lesson, which is
+// committed to the task's branch and ships with its PR (#668): a rejection
+// that is command output carries the task worktree's absolute path, and with
+// it the operator's login. The worktree, which sits next to the project
+// rather than inside it, and the project root both become `<project>`; the
+// home directory and credential shapes go the way findings' do.
+func redactLesson(text, worktree, projectRoot string) string {
+	if worktree != "" && worktree != "/" {
+		text = strings.ReplaceAll(text, worktree, "<project>")
+	}
+	return findings.Redact(text, projectRoot)
 }
 
 // agentNote is what the agent reported, "" when it said nothing or there is

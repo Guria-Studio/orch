@@ -4,7 +4,7 @@
 // in orch-sonnet's pre-commit example by deriving completeness
 // client-side; the committed schema resolved that itself with a separate
 // `complete` boolean field, so this file now just reads it. See
-// docs/brainstorm/go-migration-notes/sonnet-2.md for that earlier note.
+// docs/history/brainstorm/go-migration-notes/sonnet-2.md for that earlier note.
 
 export interface StakeholderSummary {
   total: number

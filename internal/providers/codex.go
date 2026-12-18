@@ -225,7 +225,7 @@ func isCodexNonFatalWarning(message string) bool {
 // raw JSONL line instead: it is what the CLI actually wrote, it is stable, and
 // nothing keys on the string (Classify matches substrings that a dict repr
 // would not contain either way). Noted in
-// docs/brainstorm/go-migration-notes.md.
+// docs/history/brainstorm/go-migration-notes.md.
 func codexErrorMessage(ev event) string {
 	if item, ok := asObject(ev.obj["item"]); ok {
 		if msg := item["message"]; pyTruthy(msg) {

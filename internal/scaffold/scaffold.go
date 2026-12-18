@@ -85,9 +85,10 @@ type Options struct {
 	// NoSampleTask leaves a blank project without the sample task — for
 	// `orch start`, which plans the real ones right away.
 	NoSampleTask bool
-	// NoReportFindings is the operator saying no (`--no-report-findings`).
-	// The zero value writes `report_findings.enabled: true` (#399).
-	NoReportFindings bool
+	// ReportFindings is the operator saying yes (`--report-findings`, or yes
+	// to init's and start's question). The zero value writes
+	// `report_findings.enabled: false`: a new project is off until asked.
+	ReportFindings bool
 }
 
 // Result is what a scaffold produced, for the caller's banner and for tests
@@ -636,9 +637,11 @@ var (
 	reBaseBranchValue = regexp.MustCompile(`(?m)^(\s+base_branch:\s*)\S+`)
 )
 
-// reportFindings writes `report_findings.enabled` — true unless the operator
-// said no (#399; #376 had made it false with a later offer, and almost nobody
-// turned it on, which is how orch learns about its own bugs from real use).
+// reportFindings writes `report_findings.enabled` — false unless the operator
+// said yes. #399 had made it true in every new project; it is off again so a
+// newcomer's first project asks nothing of them it did not say, and init and
+// start say how to turn it on. Nothing leaves the machine either way until
+// the operator sends a report with `orch findings`.
 //
 // The packaged default carries the block with its comment; a template's
 // config.yaml.tmpl does not, and a project from a template is as new as a
@@ -654,7 +657,7 @@ func (w *writer) reportFindings(opts Options) {
 		w.fail("read %s to set report_findings: %w", rel, err)
 		return
 	}
-	value := strconv.FormatBool(!opts.NoReportFindings)
+	value := strconv.FormatBool(opts.ReportFindings)
 	body := string(raw)
 	if loc := reReportFindings.FindStringSubmatchIndex(body); loc != nil {
 		body = body[:loc[0]] + body[loc[2]:loc[3]] + value + body[loc[1]:]

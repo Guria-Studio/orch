@@ -49,19 +49,12 @@ func (s *Server) handleSkills(w http.ResponseWriter, _ *http.Request) {
 	for _, sk := range all {
 		row := skillRow{Name: sk.Name, Description: sk.Description()}
 		for _, target := range skillTargets {
-			res, err := skills.Install(sk, target, skills.Options{ProjectRoot: s.paths.Root, DryRun: true})
+			state, path, err := skills.StateOf(sk, target, skills.Options{ProjectRoot: s.paths.Root})
 			if err != nil {
 				s.failRead(w, "skills", err)
 				return
 			}
-			state := "different"
-			switch res.Action {
-			case skills.ActionUnchanged:
-				state = "current"
-			case skills.ActionInstalled:
-				state = "missing"
-			}
-			row.Targets = append(row.Targets, skillState{Target: string(target), State: state, Path: res.Path})
+			row.Targets = append(row.Targets, skillState{Target: string(target), State: string(state), Path: path})
 		}
 		out.Skills = append(out.Skills, row)
 	}

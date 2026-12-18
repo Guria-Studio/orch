@@ -12,7 +12,7 @@ Usage:
                     [--eligible true|false] [--eligible-reason "..."]
                     [--run-url https://...] [--checklist CHECKLIST.md]
 
-Two calibrations from the #521 measurement (docs/analysis/
+Two calibrations from the #521 measurement (docs/history/analysis/
 code-review-measurement-2026-11.md) happen here, after validation:
 
 - A minor finding that only says the rule "cannot be verified from the diff"

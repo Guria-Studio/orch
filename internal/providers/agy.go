@@ -169,7 +169,7 @@ func (AgyProvider) ExtractCost(output []byte) (cost float64, tokensIn, tokensOut
 // the usage numbers as zero on every run that ever printed a warning. Falling
 // back to the last line that decodes as a JSON object is the same last-line
 // rule parseClaudeEnvelope already applies. Logged as bug 29 in
-// docs/brainstorm/go-migration-notes/sonnet-2.md.
+// docs/history/brainstorm/go-migration-notes/sonnet-2.md.
 func agyEnvelope(output []byte) (map[string]any, bool) {
 	trimmed := strings.TrimSpace(string(output))
 	if trimmed == "" {

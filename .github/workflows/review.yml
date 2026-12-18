@@ -11,6 +11,13 @@ name: PR review
 # and `pull_request_target` would run it with a writable token in the context
 # of the base repo. Fork PRs get no secrets from GitHub anyway, so the jobs
 # below also skip them explicitly rather than failing halfway through.
+#
+# Skipping is not approving. A fork PR never gets a `gemini-review` check from
+# here; what stands in for it is the `fork-review` check that fork-gate.yml
+# publishes, red until a maintainer applies `maintainer-reviewed`. And the
+# `policy` job never runs on a fork, so a fork PR is never armed for
+# auto-merge: a human merges it. See docs/CI-REVIEW.md ("Pull requests from
+# forks").
 
 on:
   pull_request:
@@ -50,7 +57,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
+      # write: merging a PR, or arming GitHub to, writes to the base branch;
+      # with read the arm step failed with "Resource not accessible by
+      # integration" on every eligible PR (docs/CI-REVIEW.md). Only the
+      # collect, publish, arm and disarm steps are handed the token; the steps that run
+      # the PR's own scripts (the policy self-test and its evaluation) get none.
+      contents: write
       # write, not read: the arm/disarm steps below call `gh pr merge`.
       pull-requests: write
       checks: write
@@ -59,7 +71,7 @@ jobs:
       reason: ${{ steps.evaluate.outputs.reason }}
       changed_lines: ${{ steps.evaluate.outputs.changed_lines }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -116,8 +128,10 @@ jobs:
       # reads as off. It gates arming only — turning it off is handled by the
       # disarm step below, because a PR armed while it was on would otherwise
       # merge itself long after the switch was flipped.
+      # The job-level `if` already keeps forks out; repeated here so that
+      # loosening it can never arm a fork PR by accident.
       - name: Arm auto-merge
-        if: vars.ORCH_AUTOMERGE == 'on' && steps.evaluate.outputs.eligible == 'true'
+        if: vars.ORCH_AUTOMERGE == 'on' && steps.evaluate.outputs.eligible == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -198,7 +212,8 @@ jobs:
     # Every PR, whatever `policy` did. `needs` is only for its eligibility
     # outputs; when `policy` fails, they are empty and read as "not eligible".
     # Without `always()` a failed `policy` skipped this job and the required
-    # `gemini-review` check never arrived (#521).
+    # `gemini-review` check never arrived (#521). Forks are skipped: they get
+    # no GEMINI_API_KEY, and fork-gate.yml's `fork-review` check gates them.
     if: always() && needs.policy.result != 'cancelled' && github.event.pull_request.head.repo.full_name == github.repository
     needs: policy
     runs-on: ubuntu-latest
@@ -208,7 +223,7 @@ jobs:
       pull-requests: write
       checks: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           # Full history, so the prompt step can build the diff itself when
@@ -313,7 +328,7 @@ jobs:
       # The CLI itself, not the run-gemini-cli action: the action hands the
       # prompt over as one environment string and one argv string, both
       # capped at 128 KiB. Pinned version, installed without the API key.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.key.outputs.present == 'true'
         with:
           node-version: '22'
@@ -355,7 +370,7 @@ jobs:
       - name: Keep the raw reviewer output
         if: steps.key.outputs.present == 'true'
         run: cp raw.txt reviewer-raw.txt 2>/dev/null || touch reviewer-raw.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.key.outputs.present == 'true'
         with:
           name: reviewer-raw-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
@@ -415,7 +430,7 @@ jobs:
       # The validated verdict, for the next measurement (#521 recommendation
       # 8): the comment is edited in place and its edit history is not a
       # dependable record.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.parse.outcome == 'success' || steps.parse_retry.outcome == 'success'
         with:
           name: review-json-${{ github.event.pull_request.number }}-${{ github.run_attempt }}

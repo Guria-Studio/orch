@@ -161,7 +161,7 @@ func asObject(v any) (map[string]any, bool) {
 // Python reap loop there. Returning 0 instead is a deliberate divergence:
 // well-formed output behaves identically, and malformed output costs a wrong
 // cost number rather than a dead orchestrator. Noted in
-// docs/brainstorm/go-migration-notes.md.
+// docs/history/brainstorm/go-migration-notes.md.
 func toFloat(v any) float64 {
 	switch x := v.(type) {
 	case json.Number:

@@ -343,6 +343,96 @@ hold, from?, to?, message}` without waiting for the run. The same request as
 `orch task stop`. For the agent the operator is chatting with — Claude Code
 steering a run without leaving the chat — not for a dispatched agent.
 
+### `orch_show`
+
+Draws a component in the operator's desktop chat instead of writing it out
+as text. **Listed only to the agent of a desktop chat conversation** (on the
+Mac or on a server): the chat session opens a socket for its conversation
+and puts `ORCH_SHOW_SOCKET` and `ORCH_SHOW_TOKEN` on the `orch` MCP server it
+hands its agent, and `orch mcp` registers the tool only when both are set and
+the socket answers. `.mcp.json` never carries them and `orch run` strips them
+from every dispatched agent's environment, so a run's agents, and any other
+MCP client, have no `orch_show` — its calls would have no window to reach.
+
+The input is one object whose `component` picks what to draw; anything not
+listed below is refused before the tool runs, and a field of one component
+on another is refused too:
+
+| component | input | drawn as |
+|---|---|---|
+| `tasks` | `filter?: {status?: [..], ids?: [..], milestone?: "F2", ready?: bool}`, `limit?: 1..200` | a sortable table of the tasks, each row opening its task |
+| `options` | `question: string (1..500)`, `choices: [string (1..200)]` (2 to 8) | the question with one button per choice, plus *None of these* |
+| `estimate` | `only?: glob (1..200)`, `max_tasks?: int ≥ 0` — as `orch run --only` / `--max-tasks` | the next run's tasks, cost and wall time, the cost per provider, the confidence and past attempts, the backlog it skips, with **Run** and **Adjust** |
+| `spend` | `days?: 1..90` (default 14) | a stacked bar chart of the cost per provider per UTC day, each provider's total written, with *Show as table* |
+| `chart` | `kind: "bar" \| "line"`, `title?: string (≤500)`, `labels: [string (≤500)]` (1 to 366), `series: [{name: string (1..500), values: [number]}]` (1 to 8, each with exactly one value per label) | the agent's figures as bars or lines, one colour per series from the app's palette, a legend naming each series, with *Show as table*; under the *Data from the agent* mark |
+| `table` | `title?: string (≤500)`, `columns: [string (≤500)]` (1 to 12), `rows: [[string (≤500)]]` (at most 200, each with exactly one cell per column) | the agent's rows as a table sortable by any column, every cell text, rows opening nothing; under the *Data from the agent* mark |
+
+- **Numbers come from orch.** `tasks` takes a filter, never rows: `orch mcp`
+  selects the tasks exactly as `orch_list_tasks` does (same filter, same
+  live statuses) and keeps at most 200 rows. The agent cannot supply a
+  task, a status or a count. `estimate` and `spend` take a selector the
+  same way: a cost, a day or a provider in the input is refused.
+- **`estimate` is `orch estimate`.** Its figures are what `orch estimate
+  --json` prints for the same `--only` and `--max-tasks` at the same moment
+  (both call one function): point figures — cost and wall time — with the
+  confidence (`none` with no history, then `low`, `medium`, `high`) and the
+  number of past attempts they rest on. No low–high range.
+- **Run never starts a run by itself.** The component's **Run** opens the
+  project's tasks tab, whose run panel asks *Start the run?*; only its
+  **Start** starts it, the same run the panel's own Start starts, and
+  **Cancel** starts nothing. Run is off, and says why, while a run already
+  holds the project or the conversation's server is offline. **Adjust**
+  puts `Adjust the run: ` in the composer for the operator to finish and
+  send; it sends nothing.
+- **`spend` reads the project's spend records** (the database's `spend`
+  table, every provider): the cost per provider per UTC day over the last
+  `days` days, today included, every day listed even when nothing was
+  spent, rounded to cents, with each provider's total for the period.
+- **`chart` and `table` are the agent's own data**, for figures orch does
+  not hold: test results, benchmark timings, a comparison the agent
+  computed. For the project's tasks, estimate or spend use `tasks`,
+  `estimate` and `spend`, whose figures orch reads itself. Every chart or
+  table carries a visible *Data from the agent* mark (a word and an icon,
+  above it), so the operator never takes it for orch's own figures; its
+  `title` is the component's heading, else *Chart* or *Table*. The agent
+  chooses no colour, style, font or URL: the input has no field for one,
+  and any extra field is refused. Numbers must be JSON numbers (a string,
+  `null`, `NaN`, `Infinity` or a value beyond a float64 is refused), and a
+  series whose `values` count differs from `labels`, or a row whose cell
+  count differs from `columns`, fails the call naming the series or row;
+  nothing reaches the window. Saved conversations keep the component as
+  drawn, stamped with the time of the call.
+- **The text result is the same data.** For `tasks`: one line per row,
+  `<id> — <title> (<status>)`, then `and N more` when the cap left some
+  out, or `No tasks match <filter>` when nothing matched. For `estimate`:
+  the task count, cost and wall time, `Cost by provider: claude $2.25,
+  codex $1.25`, the task ids, the confidence with the past attempts, the
+  backlog note and, when a run holds the project, `A run is already going`.
+  For `spend`: the period and its total, `By provider: …`, then one line
+  per day (`2026-12-17: claude $1.00, codex $0.20`, or `nothing`); with
+  nothing recorded, `No spend recorded in the last N days`. For `chart`
+  and `table` it starts `Data from the agent:` and restates what was sent:
+  the kind, title and sizes, then `Labels: …` and one `<series>: v1, v2, …`
+  line per series, or the columns and one `cell | cell | …` line per row.
+- **`options` waits for the click**, up to 10 minutes. The result's first
+  line is the outcome — `chosen: <label>`, `dismissed` (*None of these*:
+  ask the operator in words), `cancelled` (the turn or the conversation
+  ended first) or `timed_out` — and a sentence after it says what to do.
+  While it waits the server sends a progress notification every 15 s when
+  the call carries a progress token, so a client that times out idle calls
+  keeps waiting. If the agent abandons the call anyway, the component shows
+  it as cancelled and the tool answers `the operator was not asked: the
+  call was abandoned`. On a server, a waiting question survives the window
+  detaching and is shown again on the next attach.
+- **The agent's text is shown as text**: no Markdown, no HTML, no links.
+- **Input caps**: 64 KiB per call; the per-field limits are in the table.
+
+**Permission.** An agent may ask before calling `orch_show`, as before any
+MCP tool: the chat shows its usual permission card. *Allow always* covers the
+rest of the conversation, and [`orch claude-permissions`](#letting-claudes-agents-call-them)
+already allows `mcp__orch` — this tool included — for a claude project. ACP
+offers no way for a client to pre-allow a single tool, so orch adds none.
+
 ---
 
 ## What it does not do
@@ -352,7 +442,8 @@ steering a run without leaving the chat — not for a dispatched agent.
   agents is a different product.
 - **No writes outside the status**, except the operator's notes and stop
   requests (`orch_task_note`, `orch_task_stop`) and a lesson file in the
-  task's worktree (`orch_learn`). Titles, descriptions,
+  task's worktree (`orch_learn`). `orch_show` writes nothing: it draws in
+  the desktop chat. Titles, descriptions,
   dependencies and estimates live in `tasks.json`, which a human or `orch
   atomize` owns.
 - **No second view of the state.** The server shares one `state.Backend` with

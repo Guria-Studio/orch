@@ -2,7 +2,7 @@
 # Python counterpart to diff against — Python's `orch graph` writes a
 # self-contained HTML+SVG page (orchestrator/graph.py's build_html); Go
 # replaces it with Graphviz DOT on stdout / --out, a deliberate documented
-# contract change (see docs/brainstorm/go-migration-notes.md). So this
+# contract change (see docs/history/brainstorm/go-migration-notes.md). So this
 # checks the Go command's own contract (stdout vs --out, --only, exit
 # codes), not parity with a Python byte stream.
 

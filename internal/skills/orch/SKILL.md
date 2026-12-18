@@ -8,7 +8,7 @@ description: Use when the user's cwd contains .orchestrator/ or tasks.json (a pr
 orch runs AI agents as a team and shows the client a live page instead of a
 status thread. It is a local CLI that walks a `tasks.json` DAG, dispatches
 each task to the CLI it routes to (claude, codex, opencode, gemini, agy,
-muse) in parallel, opens a PR per task and polls CI. The operator watches it
+muse, pi or any ACP agent) in parallel, opens a PR per task and polls CI. The operator watches it
 in the dashboard (`orch dashboard`); the client reads the client page
 (`orch publish`, or the dashboard behind a token).
 
@@ -162,8 +162,8 @@ Guria-Studio/orch, so keep it about orch: no secrets, no project code or
 names. It searches first and returns an existing or queued report instead of
 queueing a duplicate; if it lists similar issues, read them
 and call again with `confirm_new: true` only if yours is different. It works
-only when the project sets `report_findings.enabled: true` (what `orch init`
-writes; a config without the key is off); when off, tell the operator instead. Then carry on with your task.
+only when the project sets `report_findings.enabled: true` (off in a new
+project unless the operator said yes; a config without the key is off); when off, tell the operator instead. Then carry on with your task.
 
 ## How to transition a task
 
@@ -260,4 +260,3 @@ a spec exists for them: the next `orch atomize` would report them as orphans.
   you're on that binary.
 - `docs/MCP.md` — the `orch_*` tools and how `.mcp.json` wires them.
 - `docs/DELIVERING-TO-STAKEHOLDERS.md` — how to hand the URL to a client.
-- `docs/brainstorm/next-sprints.md` — living roadmap.

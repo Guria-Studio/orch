@@ -228,7 +228,7 @@ func defaultMaxAttempts(r config.Retry) int {
 // every RetryRule is empty and its Attempts/Backoff helpers return the
 // scalars, so behaviour is identical to Python for every existing project —
 // and a project that opts into a per-class rule gets something Python has no
-// way to express. Noted in docs/brainstorm/go-migration-notes.md.
+// way to express. Noted in docs/history/brainstorm/go-migration-notes.md.
 func retryRuleFor(r config.Retry, f providers.Failure) config.RetryRule {
 	switch f {
 	case providers.FailureTransient:

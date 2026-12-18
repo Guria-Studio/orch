@@ -49,7 +49,7 @@ one). What stays on `main` from that era is deliberate:
   headless browser (`docs/UI-CHECKS.md`), not part of the product or of CI.
 
 Bugs found in the Python line are no longer fixed on `main`. The per-lane notes
-under `docs/brainstorm/go-migration-notes/` are history.
+under `docs/history/brainstorm/go-migration-notes/` are history.
 
 ## Conventions
 
@@ -66,7 +66,7 @@ under `docs/brainstorm/go-migration-notes/` are history.
   and manual checks).
 - **Never use `cat` / `grep` / `find` / `sed` / `ls`.** Use `bat` / `rg` / `fd` / `sd` / `eza`. Install via `brew` if missing.
 - **Commits**: conventional-commits format (`feat:` / `fix:` / `test:` / `docs:` / `chore:` / `refactor:`). **No `Co-Authored-By` or AI attribution.**
-- **Branches**: task-scoped (e.g. `g6.5/pipeline-skills`). Merge to `main` via PR.
+- **Branches**: task-scoped (e.g. `g6.5/pipeline-skills`). Merge to `develop` via PR (see *Current context*).
 - **PRs are reviewed by Gemini in CI**; see `docs/CI-REVIEW.md` and
   `.github/review/CHECKLIST.md`.
 - **Docs follow commands**: a new command, flag or config key gets its row in
@@ -81,8 +81,11 @@ under `docs/brainstorm/go-migration-notes/` are history.
 - `web/` — the SPA. `pnpm build` / `pnpm build:stakeholder` write straight into
   the Go embed directories, not `web/dist/`.
 - `testdata/` — cross-package fixtures (`parity-project/`, `file-project/`).
-- `docs/` — manuals + design docs. `docs/brainstorm/`, `docs/history/` and
-  `docs/superpowers/` are history.
+- `desktop/` — the desktop app (its own Go module, Wails v3; `desktop/README.md`).
+  Lives on `develop`; CI in `.github/workflows/desktop.yml` (`desktop-test`).
+- `docs/` — manuals and the reference docs of current behaviour (`docs/README.md`
+  indexes them). Everything under `docs/history/` (brainstorms, sprint plans
+  and designs, the launch drafts) is history, not current behaviour.
 - `scripts/` — `install.sh` (the curl installer) and `ui-dom.py`.
 - `state/` — gitignored runtime state; only `.gitkeep` tracked.
 
@@ -113,7 +116,7 @@ internal/
   state/             — SQLite backend, the single source of truth
   engine/            — dispatch loop: refill, reaper, scheduler, run loop, CI poller
   project/           — what CLI and dashboard share: tasks.json hydrated with state. `project.Open(ctx, paths)` is the door (config, state backend, `Tasks(ctx)` hydrated); `Definitions` is the file as written, no database. cli/dashboard/mcp never read tasks.json themselves (arch_test.go ratchet, #550)
-  providers/         — per-CLI adapters: claude, codex, opencode, gemini, agy, muse (real captures in testdata/)
+  providers/         — per-CLI adapters: claude, codex, opencode, gemini, agy, muse, pi, acp (the bridge to any ACP agent); `model.Backends` is the list (real captures in testdata/)
   prompt/            — dispatch prompt builder
   worktree/          — per-task git isolation
   vcs/               — github/gitlab via gh/glab
@@ -147,7 +150,7 @@ To keep context small, do not proactively call these MCP servers or skills on or
 
 - **MCP servers**: `claude_ai_Figma__*`, `claude_ai_Miro__*`, `claude_ai_Supabase__*`, `claude_ai_Excalidraw__*`, `claude_ai_Google_Drive__*`, `claude_ai_Atlassian_Rovo__*`, `pencil__*`, `plugin_cloudflare_*`, `plugin_playwright_playwright__*`.
 - **Design/marketing skills**: `hyperframes`, `da-vinci`, `hallmark`, `copywriting`, `marketing-psychology`, `ui-ux-pro-max`, `html-to-image`, `mobile-app-ui-design`.
-- **Unrelated stacks**: `expo-*`, `flutterflow`, `remotion-*`, `prisma-*`, `nestjs-*`, `nextjs-*`, `fastify-*`, `maplibre-*`, `postgis-*`, `supabase*`, `rupies-*`, `realai-*`, `cloudflare*`, `wrangler`, `agents-sdk`, `durable-objects`, `workers-*`, `sandbox-sdk`, `turnstile-*`, `obsidian:*`, `go-testing`.
+- **Unrelated stacks**: `expo-*`, `flutterflow`, `remotion-*`, `prisma-*`, `nestjs-*`, `nextjs-*`, `fastify-*`, `maplibre-*`, `postgis-*`, `supabase*`, `realai-*`, `cloudflare*`, `wrangler`, `agents-sdk`, `durable-objects`, `workers-*`, `sandbox-sdk`, `turnstile-*`, `obsidian:*`, `go-testing`.
 - **Web/browser tooling**: `Playwright MCP`, `web-perf` — only if the user explicitly asks to profile the dashboard/SPA.
 
 ## Skills that ARE relevant
@@ -160,14 +163,15 @@ To keep context small, do not proactively call these MCP servers or skills on or
 
 ## Current context
 
-- **Branch**: `main` (per `git status`; check for drift).
-- **Version**: latest release `v0.30.0` (check `git describe --tags origin/main`);
+- **Branch**: development happens on `develop` (the desktop app lives there);
+  task branches merge into it by PR, and `develop` reaches `main` by a PR of
+  its own. Check `git status` for drift.
+- **Version**: latest release `v0.33.0` (check `git describe --tags origin/main`);
   the Go line started at `v0.12.0`, the Python line ended on `python-legacy`.
   The repo lives at `github.com/Guria-Studio/orch` (`hectorcanaimero/orch`
   redirects).
-- **Gate**: launch (#442) — Show HN on Tuesday 2026-11-03 from
-  `docs/HN-POST-DRAFT.md` (its "Before posting" table is the checklist). G7.3
-  (demo GIF with the Go binary) is done: `docs/media/GIF-NOTES.md`.
+- **Gate**: the share-readiness plan (no date). The earlier Show HN plan is
+  history: `docs/history/launch/`.
 
 ## Gotchas already learned
 

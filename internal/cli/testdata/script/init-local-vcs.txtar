@@ -1,6 +1,8 @@
-# orch init in a repository with no remote, or on a machine with no gh,
-# writes vcs.provider: local (#455): finished tasks are merged into the base
-# here, since no pull request can be opened. With both, the default stays.
+# orch init in a repository with no remote, on a machine with no gh, with gh
+# not signed in, or with a remote that is not on GitHub, writes vcs.provider:
+# local (#455): finished tasks are merged into the base here, since no pull
+# request can be opened. With a GitHub remote and gh signed in, the default
+# stays. Either way init says which it chose.
 
 [!exec:git] skip
 
@@ -12,14 +14,34 @@ stdout 'On GitHub later: push the base branch, then set vcs.provider: github'
 grep '^  provider: local' noremote/.orchestrator/config.yaml
 grep '^  worktree_mode: true' noremote/.orchestrator/config.yaml
 
-# A remote, and gh on PATH: unchanged.
+# A GitHub remote, and gh signed in to it: pull requests, and init says so.
 chmod 0755 bin/gh
 env PATH=$WORK/bin:$PATH
 exec git init -q hub
 exec git -C hub remote add origin https://github.com/acme/hub.git
 exec orch init hub --no-permissions
+stdout '^✓ GitHub remote \(github.com/acme/hub\) and gh signed in: each finished task is pushed to its own branch and opens a pull request there'
 ! stdout 'vcs.provider: local'
 grep '^  provider: github' hub/.orchestrator/config.yaml
+
+# A GitHub remote, but gh is not signed in: no pull request could be opened,
+# so tasks merge here, and init says how to switch once gh is signed in.
+env FAKE_GH_AUTH_EXIT=1
+exec git init -q nologin
+exec git -C nologin remote add origin git@github.com:acme/nologin.git
+exec orch init nologin --no-permissions
+stdout '^✓ gh is not signed in to github.com: each task is merged into the base branch here'
+stdout '`gh auth login`, then set vcs.provider: github'
+grep '^  provider: local' nologin/.orchestrator/config.yaml
+env FAKE_GH_AUTH_EXIT=0
+
+# A remote that is not on GitHub: gh cannot open its pull requests.
+exec git init -q lab
+exec git -C lab remote add origin https://gitlab.com/acme/lab.git
+exec orch init lab --no-permissions
+stdout '^✓ the remote is on gitlab.com, not GitHub: each task is merged into the base branch here'
+stdout 'vcs.provider: gitlab'
+grep '^  provider: local' lab/.orchestrator/config.yaml
 
 # A remote but no gh: PATH holds orch and a git that finds the real one.
 exec git init -q nogh
@@ -33,6 +55,11 @@ grep '^  provider: local' nogh/.orchestrator/config.yaml
 
 -- bin/gh --
 #!/bin/sh
+# gh signed in to github.com only (FAKE_GH_AUTH_EXIT=1: to nothing).
+if [ "$1 $2" = "auth status" ]; then
+  [ "$4" = "github.com" ] || exit 1
+  exit "${FAKE_GH_AUTH_EXIT:-0}"
+fi
 exit 0
 -- nogh-bin/git --
 #!/bin/sh

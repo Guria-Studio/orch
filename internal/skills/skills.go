@@ -9,7 +9,7 @@
 // The multi-target install (codex/opencode/cursor) has no Python
 // equivalent — Python ships one static AGENTS.md stub and nothing for
 // Cursor at all; this is new capability the G6.5 brief asked for directly,
-// not a port. See docs/brainstorm/go-migration-notes/sonnet-2.md.
+// not a port. See docs/history/brainstorm/go-migration-notes/sonnet-2.md.
 package skills
 
 import (
