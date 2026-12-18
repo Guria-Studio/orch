@@ -35,4 +35,9 @@ type (
 	SearchMatch   = workspace.SearchMatch
 	SearchFile    = workspace.SearchFile
 	SearchEvent   = workspace.SearchEvent
+
+	FolderOverview   = workspace.FolderOverview
+	WorktreeOverview = workspace.WorktreeOverview
+	PRSummary        = workspace.PRSummary
+	OpenPR           = workspace.OpenPR
 )

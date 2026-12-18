@@ -8,6 +8,7 @@ import * as Git from "./git.js";
 import * as Projects from "./projects.js";
 import * as Search from "./search.js";
 import * as Servers from "./servers.js";
+import * as Sidebar from "./sidebar.js";
 import * as Skills from "./skills.js";
 import * as Terminals from "./terminals.js";
 import * as Tunnels from "./tunnels.js";
@@ -19,6 +20,7 @@ export {
     Projects,
     Search,
     Servers,
+    Sidebar,
     Skills,
     Terminals,
     Tunnels
@@ -43,6 +45,7 @@ export type {
     GitCommitResult,
     GitDiff,
     GitStatus,
+    HostState,
     ImportResult,
     InspectFile,
     Inspection,
@@ -64,6 +67,7 @@ export type {
     ShareFacts,
     ShareInstallGuide,
     ShareInstallStep,
+    SidebarSnapshot,
     SkillList,
     SkillRow,
     SourceWarning,
