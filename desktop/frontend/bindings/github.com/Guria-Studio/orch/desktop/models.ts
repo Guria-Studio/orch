@@ -671,6 +671,13 @@ export interface ServerInfo {
     "home": string;
 
     /**
+     * Version is the orch the server's daemon runs (host.info), "" until it
+     * answered: after a connect it is this app's (an older or newer daemon
+     * is replaced, remote/upgrade.go), and the row shows it.
+     */
+    "version"?: string;
+
+    /**
      * Error, ErrorCode and Params say why it is offline, when it failed.
      */
     "error"?: string;

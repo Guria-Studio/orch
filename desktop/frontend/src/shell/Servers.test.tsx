@@ -60,6 +60,14 @@ describe("Servers", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("shows the orch version the server runs once it answered", async () => {
+    h.api.List.mockResolvedValue([info({ state: "connected", version: "v0.34.1" })]);
+    render(<Servers onTerminal={() => {}} />);
+    expect((await screen.findByLabelText("orch v0.34.1 on the server")).textContent).toBe("orch v0.34.1");
+    send({ state: "offline", version: "" });
+    expect(screen.queryByLabelText(/on the server$/)).toBeNull();
+  });
+
   it("keeps the add dialog open and says a target it cannot use under the field, not in a toast", async () => {
     h.api.Add.mockRejectedValue({ message: "bad", cause: { code: "remote.bad_target", params: { target: "a b" } } });
     render(<Servers onTerminal={() => {}} />);
