@@ -4,17 +4,23 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
-// overviewHandlers registers files.Overview. F12.5 fills it with the daemon
-// host's local.Files over the folder registry; until then it answers
-// remote.protocol "not implemented".
+// overviewHandlers registers files.Overview: the daemon host's local.Files
+// Overview, whose Roots is the folder registry, so each root is admitted
+// against what the clients registered. A root outside it is that entry's
+// files.not_added; more than local.MaxOverviewRoots is remote.protocol.
 func (c *conn) overviewHandlers() map[string]wire.Handler {
 	return map[string]wire.Handler{
-		wire.MethodFilesOverview: func(context.Context, json.RawMessage) (any, error) {
-			return nil, workspace.NewCoded("remote.protocol", "not implemented", "detail", "not implemented")
+		wire.MethodFilesOverview: func(ctx context.Context, params json.RawMessage) (any, error) {
+			var p struct {
+				Roots []string `json:"roots"`
+			}
+			if err := decode(params, &p); err != nil {
+				return nil, err
+			}
+			return c.d.host.Files().Overview(ctx, p.Roots)
 		},
 	}
 }

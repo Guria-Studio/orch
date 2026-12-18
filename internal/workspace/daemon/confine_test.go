@@ -275,6 +275,7 @@ func rootMethods(root string) []struct {
 		{wire.MethodFilesBranch, filesRootParams{Root: root}},
 		{wire.MethodFilesCheckout, filesRootParams{Root: root}},
 		{wire.MethodFilesWorktrees, filesRootParams{Root: root}},
+		{wire.MethodFilesOverview, map[string][]string{"roots": {root}}},
 		{wire.MethodSearchPaths, map[string]string{"root": root}},
 		{wire.MethodGitStatus, map[string]string{"root": root}},
 		{wire.MethodGitDiff, map[string]any{"root": root, "rel": "canary.png"}},
@@ -292,9 +293,9 @@ func (w *confineWorld) refusesRoot(t *testing.T, c *wire.Conn, root string, code
 	t.Helper()
 	for _, m := range rootMethods(root) {
 		want := codes
-		if m.method == wire.MethodFilesWorktrees {
-			// It lists the worktrees of an added project only: anything else
-			// is not one, whatever else it is.
+		if m.method == wire.MethodFilesWorktrees || m.method == wire.MethodFilesOverview {
+			// They answer for an added project only: anything else is not
+			// one, whatever else it is (Overview says so in the entry).
 			want = []string{"files.not_added"}
 		}
 		out, err := raw(t, c, m.method, m.params)
@@ -311,16 +312,23 @@ func (w *confineWorld) refusesRoot(t *testing.T, c *wire.Conn, root string, code
 	noSessions(t, c)
 }
 
-// carriedCode is the code of a failure a git method carries in its result
-// (git.Status, git.Commit: {"errorCode": ...}), "" when there is none.
+// carriedCode is the code of a failure a method carries in its result instead
+// of an error: git's {"errorCode": ...} and files.Overview's entries
+// ([{"errorCode": ...}]), "" when there is none.
 func carriedCode(out json.RawMessage) string {
 	var r struct {
 		ErrorCode string `json:"errorCode"`
 	}
-	if json.Unmarshal(out, &r) != nil {
-		return ""
+	if json.Unmarshal(out, &r) == nil {
+		return r.ErrorCode
 	}
-	return r.ErrorCode
+	var list []struct {
+		ErrorCode string `json:"errorCode"`
+	}
+	if json.Unmarshal(out, &list) == nil && len(list) == 1 {
+		return list[0].ErrorCode
+	}
+	return ""
 }
 
 // noSessions fails when a terminal was started.

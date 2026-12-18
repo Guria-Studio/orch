@@ -76,6 +76,31 @@ func TestWorktreesAndTaskSourceComeBackQualified(t *testing.T) {
 	}
 }
 
+func TestOverviewsComeBackQualified(t *testing.T) {
+	f := newFake(t, map[string]wire.Handler{
+		wire.MethodFilesOverview: func(context.Context, json.RawMessage) (any, error) {
+			return []workspace.FolderOverview{
+				{Root: "/srv/app", Orch: true, Worktrees: []workspace.WorktreeOverview{
+					{TaskID: "T1", Root: "/srv/app.worktrees/T1", Branch: "orch/T1"},
+					{TaskID: "T2", Root: "/srv/app/.worktrees/T2", Legacy: true},
+				}},
+				{Root: "/srv/plain", Worktrees: []workspace.WorktreeOverview{}},
+			}, nil
+		},
+	})
+	got, err := f.c.Files().Overview(ctxT(t), []string{"/srv/app", "/srv/plain"})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("Overview = %+v, %v", got, err)
+	}
+	q := func(p string) string { return workspace.QualifyRoot(server, p) }
+	if got[0].Root != q("/srv/app") || got[1].Root != q("/srv/plain") {
+		t.Errorf("roots = %q, %q", got[0].Root, got[1].Root)
+	}
+	if w := got[0].Worktrees; len(w) != 2 || w[0].Root != q("/srv/app.worktrees/T1") || w[1].Root != q("/srv/app/.worktrees/T2") {
+		t.Errorf("worktrees = %+v; want both roots qualified", w)
+	}
+}
+
 func TestOrchHTTPQualifiesPortfolioRoots(t *testing.T) {
 	body := `{"projects":[{"project_id":"a","root":"/srv/a"}]}`
 	f := newFake(t, map[string]wire.Handler{
