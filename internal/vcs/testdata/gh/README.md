@@ -127,3 +127,14 @@ For the merge queue (#522), whether a base branch has GitHub's merge queue on,
 |---|---|
 | `graphql-merge-queue-active.json` | `github/docs`, branch `main`: a public repository with the merge queue on |
 | `graphql-merge-queue-none.json` | this repository's `main`: no merge queue, `"mergeQueue":null` |
+
+## `2.102.0/`
+
+Captured on 2026-12-18 with `gh version 2.102.0` for `vcs.ListOpenPRs` (F13.5.T2,
+docs/arch/005-orca-style-sidebar.md D3): the open pull requests of a public
+repository, so the parser is fed the field set `gh` really returns and a mix of
+same-repository and fork rows.
+
+| file | what it is |
+|---|---|
+| `pr-list-open.json` | `gh pr list -R microsoft/vscode --state open --json number,url,title,headRefName,isCrossRepository --limit 8` — eight open PRs, at least one `isCrossRepository: true` (from a fork) and one `false` (from a branch). `cli/cli`'s eight newest held no fork row at capture time, hence vscode |
