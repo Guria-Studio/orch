@@ -69,7 +69,7 @@ type reportFindingOut struct {
 
 func (s *server) reportFinding(ctx context.Context, _ *mcpsdk.CallToolRequest, in reportFindingIn) (*mcpsdk.CallToolResult, reportFindingOut, error) {
 	refuse := func(msg string) (*mcpsdk.CallToolResult, reportFindingOut, error) {
-		return &mcpsdk.CallToolResult{IsError: true}, reportFindingOut{Message: msg}, nil
+		return toolError(msg, reportFindingOut{Message: msg})
 	}
 	if s.opts.Findings == nil {
 		return refuse("reporting findings is off for this project. Tell the operator instead; " +
