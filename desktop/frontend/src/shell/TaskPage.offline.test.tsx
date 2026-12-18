@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTasks, Task, Workspace } from "../api";
 import { qualify } from "../hosts";
@@ -114,7 +114,8 @@ describe("sidebar projects", () => {
     render(sidebar([ws("/Users/me/local-app")]));
     const group = screen.getByRole("group", { name: "alpha" });
     expect(group.textContent).toContain("app"); // the remote folder, under its server
-    expect(screen.getAllByRole("group")).toHaveLength(1); // the local project is not put in a host group
-    expect(screen.getByText("local-app")).toBeTruthy();
+    expect(screen.getAllByRole("group")).toHaveLength(2); // the server's, and This Mac's for the local project
+    expect(group.textContent).not.toContain("local-app");
+    expect(within(screen.getByRole("group", { name: "This Mac" })).getByText("local-app")).toBeTruthy();
   });
 });

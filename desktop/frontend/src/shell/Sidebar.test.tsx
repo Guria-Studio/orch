@@ -10,19 +10,23 @@ import { emptyOverviews, type Overviews } from "../sidebarSnapshot";
 import { Sidebar, type View } from "./Sidebar";
 
 // The children that talk to the Go side are out of this test's way.
-const filesWorktrees = vi.hoisted(() => vi.fn());
-vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", async (importOriginal) => {
-  const real = await importOriginal<Record<string, unknown>>();
-  return { ...real, Files: { ...(real.Files as object), Worktrees: filesWorktrees } };
-});
 vi.mock("./Usage", () => ({ Usage: () => null }));
 vi.mock("./Shares", () => ({ ShareBadge: () => null }));
+// The folded hosts' storage is F13.2's; the tree calls its writer on each fold.
+const writeFoldedHosts = vi.hoisted(() => vi.fn());
+vi.mock("../hostFold", () => ({ readFoldedHosts: () => new Set<string>(), writeFoldedHosts }));
 
 afterEach(cleanup);
 
 const srv = (id: string, name: string, state = "offline"): ServerInfo => ({ id, name, target: "u@h", state, step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" });
 
 type Extra = { overviews?: Overviews; query?: string; workspaces?: Workspace[]; conversations?: Conversation[]; onNewConversation?: (root: string) => void; onInitOrch?: (root: string) => void; view?: View; onView?: (v: View) => void };
+
+// A project's checkout row, by its key: a folder with no overview has no
+// branch to read it by.
+const checkout = (root: string) => document.querySelector<HTMLElement>(`[data-row="checkout:${root}"]`) as HTMLElement;
+const open = (root: string) => within(checkout(root)).getAllByRole("button")[1];
+const unfold = (root: string) => fireEvent.click(checkout(root).querySelector("[data-row-toggle]") as HTMLElement);
 
 function mount(onWorkspace: (root: string) => void, servers = [srv("ab12cd34", "build box"), srv("ef56ab78", "gpu box")], onConnectServer?: (id: string) => void, extra: Extra = {}) {
   const noop = () => {};
@@ -60,14 +64,16 @@ describe("Sidebar remote folders", () => {
     const onWorkspace = vi.fn();
     mount(onWorkspace);
     const group = screen.getByRole("group", { name: "build box" });
-    fireEvent.click(within(group).getByRole("button", { name: "app" }));
+    expect(within(group).getByRole("button", { name: "app" })).toBeTruthy();
+    fireEvent.click(open("remote://ab12cd34/srv/app"));
     expect(onWorkspace).toHaveBeenCalledWith("remote://ab12cd34/srv/app");
   });
 
   it("keeps the same path on two servers as two entries", () => {
     const onWorkspace = vi.fn();
     mount(onWorkspace);
-    fireEvent.click(within(screen.getByRole("group", { name: "gpu box" })).getByRole("button", { name: "app" }));
+    expect(within(screen.getByRole("group", { name: "gpu box" })).getByRole("button", { name: "app" })).toBeTruthy();
+    fireEvent.click(open("remote://ef56ab78/srv/app"));
     expect(onWorkspace).toHaveBeenCalledWith("remote://ef56ab78/srv/app");
   });
 
@@ -76,8 +82,9 @@ describe("Sidebar remote folders", () => {
   // under its server by its project name, never in the local list.
   it("lists a remote folder's conversations and starts one on its qualified root", () => {
     const onNewConversation = vi.fn();
-    const chat = { id: "ab12cd34:c1", projectId: "remote://ab12cd34/srv/app", root: "remote://ab12cd34/srv/app", title: "Fix the build", busy: false } as unknown as Conversation;
+    const chat = { id: "ab12cd34:c1", projectId: "remote://ab12cd34/srv/app", root: "remote://ab12cd34/srv/app", title: "Fix the build", items: [], busy: false } as unknown as Conversation;
     mount(() => {}, undefined, undefined, { conversations: [chat], onNewConversation });
+    unfold("remote://ab12cd34/srv/app"); // the checkout row's chevron lists its conversations
     const group = screen.getByRole("group", { name: "build box" });
     expect(within(group).getByText("Fix the build")).toBeTruthy();
     expect(within(screen.getByRole("group", { name: "gpu box" })).queryByText("Fix the build")).toBeNull();
@@ -176,42 +183,72 @@ describe("Sidebar search", () => {
   });
   const run = (query: string) => mount(() => {}, undefined, undefined, { workspaces, overviews: overviews(), query });
 
-  it("typing a branch shows its project with the worktree list unfolded on that row", () => {
-    run("login");
-    expect(screen.getByRole("button", { name: "app" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "api" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Worktrees" }).getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("F2.T9")).toBeTruthy();
-    expect(screen.queryByText("F1.T1")).toBeNull();
-  });
-
-  it("typing a task id does the same", () => {
-    run("f1.t1");
-    expect(screen.getByRole("button", { name: "app" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Worktrees" }).getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("F1.T1")).toBeTruthy();
-    expect(screen.queryByText("F2.T9")).toBeNull();
+  // The worktree rows under a project come with F14; until then a branch or a
+  // task id still finds its project, shown folded to its checkout row.
+  it("typing a branch or a task id shows its project and no other", () => {
+    for (const q of ["login", "f1.t1"]) {
+      run(q);
+      expect(screen.getByRole("button", { name: "app" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "api" })).toBeNull();
+      cleanup();
+    }
   });
 
   it("typing a project's name shows only that project", () => {
     run("api");
     expect(screen.getByRole("button", { name: "api" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "app" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Worktrees" })).toBeNull();
   });
 
   it("a string nothing matches shows no folder", () => {
     run("zzz-nothing");
     expect(screen.queryByRole("button", { name: "app" })).toBeNull();
     expect(screen.queryByRole("button", { name: "api" })).toBeNull();
-    expect(within(screen.getByRole("group", { name: "build box" })).queryByRole("button", { name: "app" })).toBeNull();
+    expect(screen.queryByRole("group")).toBeNull(); // a host with no hit has no group
   });
 
-  it("the worktree list renders the overview's rows without calling Files.Worktrees", () => {
-    run("");
-    fireEvent.click(screen.getByRole("button", { name: "Worktrees" }));
-    expect(screen.getByText("F1.T1")).toBeTruthy();
-    expect(screen.getByText("F2.T9")).toBeTruthy();
-    expect(filesWorktrees).toHaveBeenCalledTimes(0);
+});
+
+describe("Sidebar project tree", () => {
+  const root = "/Users/me/app";
+  const overviews = (): Overviews => ({
+    ...emptyOverviews(),
+    byRoot: new Map([[root, { root, orch: false, truncated: false, worktrees: [], checkout: { branch: "develop", repo: true, worktree: false }, prs: { state: "ok" } } as unknown as FolderOverview]]),
+  });
+
+  it("renders a This Mac group with the project and a row reading its branch", () => {
+    mount(() => {}, undefined, undefined, { overviews: overviews() });
+    const group = screen.getByRole("group", { name: "This Mac" });
+    expect(within(group).getByRole("button", { name: "app" })).toBeTruthy();
+    expect(within(group).getByText("develop")).toBeTruthy();
+  });
+
+  it("opens the project's root from its checkout row", () => {
+    const onWorkspace = vi.fn();
+    mount(onWorkspace, undefined, undefined, { overviews: overviews() });
+    fireEvent.click(screen.getByText("develop"));
+    expect(onWorkspace).toHaveBeenCalledWith(root);
+  });
+
+  it("folding a host hides its projects and saves the fold", () => {
+    mount(() => {}, undefined, undefined, { overviews: overviews() });
+    const local = () => screen.getByRole("group", { name: "This Mac" });
+    fireEvent.click(screen.getByRole("button", { name: "Fold This Mac" }));
+    expect(within(local()).queryByRole("button", { name: "app" })).toBeNull();
+    expect(screen.queryByText("develop")).toBeNull();
+    expect(writeFoldedHosts).toHaveBeenLastCalledWith(localStorage, new Set(["local"]));
+    fireEvent.click(screen.getByRole("button", { name: "Unfold This Mac" }));
+    expect(screen.getByText("develop")).toBeTruthy();
+  });
+
+  it("keeps New conversation here and Set up orch here on the project's row", () => {
+    const onNewConversation = vi.fn();
+    const onInitOrch = vi.fn();
+    mount(() => {}, undefined, undefined, { overviews: overviews(), onNewConversation, onInitOrch });
+    const group = screen.getByRole("group", { name: "This Mac" });
+    fireEvent.click(within(group).getByRole("button", { name: "New conversation here" }));
+    fireEvent.click(within(group).getByRole("button", { name: "Set up orch here" }));
+    expect(onNewConversation).toHaveBeenCalledWith(root);
+    expect(onInitOrch).toHaveBeenCalledWith(root);
   });
 });

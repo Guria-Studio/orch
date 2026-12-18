@@ -179,7 +179,8 @@ describe("a local and a remote project sharing an id", () => {
   // task tab the folder in use stays the task's).
   const openTask = async (folder: HTMLElement, title: string) => {
     fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
-    fireEvent.click(folder);
+    // the folder's project row folds it; its checkout row picks it
+    fireEvent.click(folder.closest("div.mb-1")!.querySelector<HTMLElement>('[data-row^="checkout:"] button:not([data-row-toggle])')!);
     fireEvent.click(await screen.findByText(title));
   };
 

@@ -92,7 +92,7 @@ describe("a remote folder added in Settings", () => {
     const group = folder.closest<HTMLElement>("[role=group]")!;
     expect(group.getAttribute("aria-label")).toBe("devbox");
     expect(within(group).getByLabelText("devbox: Connected")).toBeTruthy();
-    fireEvent.click(folder);
+    fireEvent.click(group.querySelector<HTMLElement>('[data-row^="checkout:"] button:not([data-row-toggle])')!); // the checkout row opens it
     expect(onWorkspace).toHaveBeenCalledWith("remote://ab12cd34/srv/app");
   });
 });

@@ -1,6 +1,6 @@
-import { useState, type RefObject } from "react";
-import { ChevronDown, ChevronRight, Folder, MessageSquare, MessageSquarePlus, PanelLeft, Search, Sparkles } from "lucide-react";
-import { canInitOrch, type ProjectTasks, type Workspace } from "../api";
+import { useMemo, useState, type RefObject } from "react";
+import { ChevronDown, ChevronRight, MessageSquarePlus, PanelLeft, Search } from "lucide-react";
+import type { ProjectTasks, Workspace } from "../api";
 import { agentCounters } from "../agentsPanel";
 import type { Overviews } from "../sidebarSnapshot";
 import { AgentsPanel } from "./AgentsPanel";
@@ -9,12 +9,14 @@ import { IconButton, ResizeHandle } from "./bits";
 import { ShareBadge } from "./Shares";
 import { Usage } from "./Usage";
 import { t as tr, useT } from "../i18n";
-import { Worktrees } from "./Worktrees";
 import { sidebarMatches } from "../sidebarSearch";
 import { AddProjectMenu } from "./AddProject";
-import { hostTone, type HostTone, type ServerInfo } from "../servers";
-import { groupByHost, hostOf, parseRoot, remoteRoots, type RemoteFolder } from "../hosts";
+import type { ServerInfo } from "../servers";
+import { hostOf, parseRoot, remoteRoots, type RemoteFolder } from "../hosts";
 import type { TaskWorktree } from "../models";
+import { readFoldedHosts, writeFoldedHosts } from "../hostFold";
+import { useSidebar } from "../useSidebar";
+import { ProjectTree } from "./ProjectTree";
 
 export type View = "home" | "tasks" | "quality" | "agents" | "skills" | "task" | "chat" | "new" | "file" | "init";
 
@@ -56,112 +58,62 @@ export function folderChats(conversations: Conversation[], root: string, query: 
   return conversations.filter((c) => c.projectId === root && (!q || (c.title || tr("shell.tab.new_conversation")).toLowerCase().includes(q)));
 }
 
+const NONE: ReadonlySet<string> = new Set();
+const NO_DISMISSALS = {};
+const noop = () => {};
+
+const toggleIn = (set: ReadonlySet<string>, id: string) => {
+  const next = new Set(set);
+  if (!next.delete(id)) next.add(id);
+  return next;
+};
+
 export function Sidebar(props: Props) {
   const t = useT();
   const { query } = props;
-  const q = query.trim().toLowerCase();
+  const localLabel = t("remote.host.local");
+
   // Every folder the list can show, local or on a server. A server folder the
   // window has no workspace for is a plain folder named by its last segment.
-  const remoteWs = remoteRoots(props.remoteFolders ?? []).map(
-    (root) => props.workspaces.find((w) => w.root === root) ?? { root, name: parseRoot(root).path.split("/").filter(Boolean).pop() ?? root, project: null },
-  );
-  const hits = sidebarMatches(query, [...props.workspaces.filter((w) => hostOf(w.root) === "local"), ...remoteWs], props.conversations, props.overviews);
+  const { workspaces, remoteFolders, conversations, overviews } = props;
+  const all = useMemo(() => {
+    const local = workspaces.filter((w) => hostOf(w.root) === "local");
+    const remote = remoteRoots(remoteFolders ?? []).map(
+      (root) => workspaces.find((w) => w.root === root) ?? { root, name: parseRoot(root).path.split("/").filter(Boolean).pop() ?? root, project: null },
+    );
+    return [...local, ...remote];
+  }, [workspaces, remoteFolders]);
+  const hits = useMemo(() => sidebarMatches(query, all, conversations, overviews), [query, all, conversations, overviews]);
+
   const [projectsOpen, setProjectsOpen] = useState(true);
-  const [closed, setClosed] = useState<Set<string>>(new Set());
-  const toggleIn = (set: Set<string>, id: string) => {
-    const next = new Set(set);
-    if (!next.delete(id)) next.add(id);
-    return next;
+  // The tree's view state: the folded hosts survive restarts, the rest is the session's.
+  const [foldedHosts, setFoldedHosts] = useState<ReadonlySet<string>>(() => readFoldedHosts(typeof localStorage === "undefined" ? null : localStorage));
+  const [foldedProjects, setFoldedProjects] = useState<ReadonlySet<string>>(NONE);
+  const [openCheckouts, setOpenCheckouts] = useState<ReadonlySet<string>>(NONE);
+  const toggleHost = (host: string) => {
+    const next = toggleIn(foldedHosts, host);
+    setFoldedHosts(next);
+    writeFoldedHosts(typeof localStorage === "undefined" ? null : localStorage, next);
   };
 
-  // One folder, local or on a server: its conversations, its task worktrees
-  // when it is an orch project, orch's setup when it is a plain folder.
-  const folderRow = (w: Workspace) => {
-    const p = w.project;
-    const remotePath = hostOf(w.root) === "local" ? "" : parseRoot(w.root).path;
-    const chats = folderChats(props.conversations, w.root, query);
-    const allChats = props.conversations.filter((c) => c.projectId === w.root);
-    // A search hides a folder with no hit: its name, a chat or a worktree.
-    const mine = hits?.get(w.root);
-    if (hits && !mine) return null;
-    const open = !closed.has(w.root) || (q !== "" && (chats.length > 0 || (mine?.worktrees.size ?? 0) > 0));
-    const active = props.activeRoot === w.root;
-    const where = remotePath || w.root;
-    return (
-      <div key={w.root} className="mb-1">
-        <div className={`group flex h-7 items-center rounded-md pr-0.5 ${active ? "bg-white/5" : "hover:bg-white/5"}`}>
-          <button
-            type="button"
-            aria-label={t(open ? "shell.sidebar.fold" : "shell.sidebar.unfold", { name: w.name })}
-            onClick={() => setClosed(toggleIn(closed, w.root))}
-            className="flex h-full items-center pl-2 text-muted-fg hover:text-fg"
-          >
-            {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
-          </button>
-          <button
-            type="button"
-            title={w.reason && !w.reason.startsWith("no tasks.json") ? `${where}\n${w.reason}` : where}
-            onClick={() => {
-              // Picks the folder (its files show on the right) and
-              // unfolds it; only the chevron folds.
-              props.onWorkspace(w.root);
-              if (!open) setClosed(toggleIn(closed, w.root));
-            }}
-            className="flex h-full min-w-0 flex-1 items-center gap-2 pr-2 pl-1.5 text-left text-[13px] font-semibold"
-          >
-            <Folder className={`size-4 shrink-0 ${p ? "text-accent-soft" : "text-muted-fg"}`} strokeWidth={1.75} />
-            <span className="truncate">{w.name}</span>
-            {allChats.length > 0 && (
-              <span className="ml-auto flex shrink-0 items-center gap-1 text-[10px] font-normal tabular-nums text-muted-fg" title={t("shell.sidebar.open_conversations", { count: allChats.length })}>
-                {allChats.some((c) => c.busy) && <span className="size-1.5 animate-pulse rounded-full bg-yellow-500" />}
-                <MessageSquare className="size-3" strokeWidth={1.75} />
-                {allChats.length}
-              </span>
-            )}
-          </button>
-          <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
-            <IconButton label={t("shell.sidebar.new_here")} onClick={() => props.onNewConversation(w.root)}>
-              <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
-            </IconButton>
-          </span>
-        </div>
-        {open &&
-          chats.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => props.onConversation(c.id)}
-              className={`flex h-7 w-full items-center gap-2 rounded-md pr-2 pl-7 text-left ${
-                props.view === "chat" && props.chatId === c.id ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"
-              }`}
-            >
-              <MessageSquare className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} />
-              <span className="truncate text-[13px]">{c.title || t("shell.tab.new_conversation")}</span>
-              {c.busy && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
-            </button>
-          ))}
-        {open && p && <Worktrees root={w.root} overview={props.overviews.byRoot.get(w.root)} hits={mine} servers={props.servers} onOpenWorktree={props.onOpenWorktree} onOpenTerminal={props.onOpenTerminal} />}
-        {open && canInitOrch(w) && (
-          <button
-            type="button"
-            onClick={() => props.onInitOrch(w.root)}
-            className="flex h-6 w-full items-center gap-1.5 rounded-sm pl-7 text-2xs text-accent-soft/80 hover:text-accent-soft"
-          >
-            <Sparkles className="size-3" /> {t("tasks.set_up_here")}
-          </button>
-        )}
-        {open && allChats.length === 0 && !q && (
-          <button
-            type="button"
-            onClick={() => props.onNewConversation(w.root)}
-            className="flex h-6 w-full items-center gap-1.5 rounded-sm pl-7 text-2xs text-muted-fg/70 hover:text-fg"
-          >
-            <MessageSquarePlus className="size-3" /> {t("shell.sidebar.start_conversation")}
-          </button>
-        )}
-      </div>
-    );
-  };
+  const servers = useMemo(() => ({ servers: props.servers ?? [] }), [props.servers]);
+  const { model } = useSidebar({ workspaces: all, overviews, conversations, servers, hits, expanded: NONE, dismissed: NO_DISMISSALS, localLabel });
+
+  // A search unfolds what it found: every host and project it hit, and the
+  // conversations it matched (only those) under their checkout.
+  const shown = useMemo(() => {
+    if (!hits) return model;
+    return {
+      groups: model.groups.map((g) => ({
+        ...g,
+        projects: g.projects.map((p) => {
+          const matched = hits.get(p.root)?.conversations;
+          return matched && matched.size > 0 ? { ...p, conversations: p.conversations.filter((id) => matched.has(id)) } : p;
+        }),
+      })),
+    };
+  }, [model, hits]);
+  const openByHits = useMemo(() => new Set([...(hits ?? [])].filter(([, h]) => h.conversations.size > 0).map(([root]) => root)), [hits]);
 
   return (
     <aside className="relative flex shrink-0 flex-col bg-sidebar" style={{ width: props.width }}>
@@ -211,22 +163,31 @@ export function Sidebar(props: Props) {
       </div>
 
       <div className="flex-1 overflow-y-auto px-2 pb-2">
-        {projectsOpen && props.workspaces.filter((w) => hostOf(w.root) === "local").map(folderRow)}
-        {projectsOpen &&
-          groupByHost(remoteRoots(props.remoteFolders ?? []), props.servers ?? [], t("remote.host.local")).map((g) => (
-            <div key={g.host} className="mb-1" role="group" aria-label={g.label}>
-              <div className="flex h-6 items-center gap-1.5 px-2 text-2xs font-semibold uppercase tracking-wide text-muted-fg/70">
-                <span className="truncate">{g.label}</span>
-                {g.host !== "local" && (
-                  <HostStatus label={g.label} state={props.servers?.find((s) => s.id === g.host)?.state} onConnect={props.onConnectServer && (() => props.onConnectServer?.(g.host))} />
-                )}
-              </div>
-              {/* A server folder opens as a local one does: the window has
-                  it among its workspaces (its project, when the server sent
-                  it), else it is a plain folder named by its last segment. */}
-              {g.roots.map((root) => remoteWs.find((w) => w.root === root)).map((w) => w && folderRow(w))}
-            </div>
-          ))}
+        {projectsOpen && (
+          <ProjectTree
+            model={shown}
+            activeRoot={props.activeRoot}
+            chatId={props.chatId}
+            view={props.view}
+            conversations={conversations}
+            servers={props.servers ?? []}
+            onWorkspace={props.onWorkspace}
+            onOpenWorktree={props.onOpenWorktree}
+            onOpenTerminal={props.onOpenTerminal}
+            onConversation={props.onConversation}
+            onNewConversation={props.onNewConversation}
+            onInitOrch={props.onInitOrch}
+            onConnectServer={props.onConnectServer}
+            onToggleHost={toggleHost}
+            onToggleProject={(root) => setFoldedProjects((s) => toggleIn(s, root))}
+            foldedHosts={hits ? NONE : foldedHosts}
+            foldedProjects={hits ? NONE : foldedProjects}
+            openCheckouts={hits ? openByHits : openCheckouts}
+            onToggleCheckout={(root) => setOpenCheckouts((s) => toggleIn(s, root))}
+            onExpandHidden={noop}
+            onDismissHint={noop}
+          />
+        )}
       </div>
 
       {/* The quota is this Mac's CLIs': only local projects say it. */}
@@ -238,43 +199,5 @@ export function Sidebar(props: Props) {
 
       <ResizeHandle side="left" onPointerDown={props.onResize} />
     </aside>
-  );
-}
-
-const HOST_DOT: Record<HostTone, string> = { online: "bg-emerald-500", connecting: "animate-pulse bg-amber-500", offline: "bg-neutral-500/60" };
-
-// A server's status dot beside its name over its folders. An offline one's
-// dot is a button that offers Connect; the other states only say themselves.
-function HostStatus({ label, state, onConnect }: { label: string; state: string | undefined; onConnect?: () => void }) {
-  const t = useT();
-  const [asking, setAsking] = useState(false);
-  const tone = hostTone(state);
-  const status = t("remote.host.status", { server: label, state: t(`remote.servers.state.${state ?? "offline"}` as never) });
-  const dot = <span className={`size-1.5 shrink-0 rounded-full ${HOST_DOT[tone]}`} aria-hidden />;
-  if (tone !== "offline" || !onConnect) {
-    return (
-      <span role="img" aria-label={status} title={status} className="flex items-center">
-        {dot}
-      </span>
-    );
-  }
-  return (
-    <>
-      <button type="button" aria-label={status} title={status} aria-expanded={asking} onClick={() => setAsking((v) => !v)} className="flex size-4 items-center justify-center rounded hover:bg-white/8">
-        {dot}
-      </button>
-      {asking && (
-        <button
-          type="button"
-          onClick={() => {
-            setAsking(false);
-            onConnect();
-          }}
-          className="ml-auto rounded px-1 text-2xs font-medium normal-case tracking-normal text-accent-soft hover:bg-white/8"
-        >
-          {t("remote.host.connect", { server: label })}
-        </button>
-      )}
-    </>
   );
 }
