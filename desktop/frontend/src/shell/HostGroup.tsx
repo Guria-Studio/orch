@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useT } from "../i18n";
 import { hostTone, type HostTone } from "../servers";
@@ -21,7 +21,6 @@ export function HostGroup({
   children?: ReactNode;
 }) {
   const t = useT();
-  const countId = useId();
   return (
     <div className="mb-1" role="group" aria-label={group.label}>
       <div data-row={`host:${group.host}`} tabIndex={-1} aria-expanded={!folded} className="flex h-6 items-center gap-1.5 px-1 text-2xs font-semibold uppercase tracking-wide text-muted-fg/70">
@@ -30,7 +29,6 @@ export function HostGroup({
           data-row-toggle
           tabIndex={-1}
           aria-label={t(folded ? "shell.sidebar.unfold" : "shell.sidebar.fold", { name: group.label })}
-          aria-describedby={countId}
           aria-expanded={!folded}
           title={t(folded ? "shell.sidebar.unfold" : "shell.sidebar.fold", { name: group.label })}
           onClick={onToggle}
@@ -38,11 +36,8 @@ export function HostGroup({
         >
           {folded ? <ChevronRight className="size-3 shrink-0" /> : <ChevronDown className="size-3 shrink-0" />}
           <span className="truncate">{group.label}</span>
-          <span aria-hidden className="font-normal tabular-nums">
+          <span className="font-normal tabular-nums" title={t("projects.count", { count: group.projects.length })}>
             {group.projects.length}
-          </span>
-          <span id={countId} className="sr-only">
-            {t("projects.count", { count: group.projects.length })}
           </span>
         </button>
         {group.host !== "local" && <HostStatus label={group.label} state={group.state} onConnect={onConnect} />}

@@ -1,19 +1,10 @@
-import type { ReactNode } from "react";
 import { ChevronDown, ChevronRight, MessageSquarePlus, Sparkles, TriangleAlert, Workflow } from "lucide-react";
 import { parseRoot } from "../hosts";
 import { useT } from "../i18n";
 import { warningText, type ProjectEntry } from "../sidebarModel";
+import { IconButton } from "./bits";
 
 const RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-
-// A small button with its name as both accessible name and tooltip.
-function RowButton({ label, onClick, children, className = "" }: { label: string; onClick: () => void; children: ReactNode; className?: string }) {
-  return (
-    <button type="button" aria-label={label} title={label} onClick={onClick} className={`flex size-6 items-center justify-center rounded-md text-muted-fg hover:bg-white/8 hover:text-fg ${RING} ${className}`}>
-      {children}
-    </button>
-  );
-}
 
 // A project's header row in the tree: avatar, name, the orch marker or the
 // warning badge, the fold chevron, and the hover / focus actions "New
@@ -69,15 +60,15 @@ export function ProjectRow({
           <TriangleAlert className="size-3.5" strokeWidth={1.75} aria-hidden />
         </button>
       )}
-      <span className="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+      <span className="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 [&_button]:focus-visible:outline-none [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-ring">
         {!project.orch && project.warning === null && (
-          <RowButton label={t("tasks.set_up_here")} onClick={onInitOrch}>
+          <IconButton label={t("tasks.set_up_here")} onClick={onInitOrch}>
             <Sparkles className="size-3.5" strokeWidth={1.75} />
-          </RowButton>
+          </IconButton>
         )}
-        <RowButton label={t("shell.sidebar.new_here")} onClick={onNewConversation}>
+        <IconButton label={t("shell.sidebar.new_here")} onClick={onNewConversation}>
           <MessageSquarePlus className="size-3.5" strokeWidth={1.75} />
-        </RowButton>
+        </IconButton>
       </span>
     </div>
   );
