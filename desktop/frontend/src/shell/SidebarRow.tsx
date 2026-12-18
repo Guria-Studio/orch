@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight, GitBranch, Home } from "lucide-react";
+import { ChevronDown, ChevronRight, GitBranch, Home, Moon } from "lucide-react";
+import { ago } from "../api";
 import { useT } from "../i18n";
 import type { PRSummary } from "../models";
 import type { SidebarRow as Row } from "../sidebarModel";
@@ -15,28 +16,32 @@ type Props = {
   // The checkout row's PR note: the forge's state and its detail.
   prState?: PRSummary["state"];
   prDetail?: string;
+  // The clock the relative time reads; the window's, so rows agree.
+  now?: number;
 };
 
 // One row of the project tree: a project's checkout (a worktree row comes with
 // F14). Click opens its folder as the active root; the chevron, when the row
-// folds, lists its conversations. Skeleton: F13.3 fills the relative time, the
-// idle look and the context menu (Open, Open terminal, Open pull request).
-export function SidebarRow({ row, active, expanded, onToggle, onOpen, prState, prDetail }: Props) {
+// folds, lists its conversations. An idle row is dimmed and carries the idle
+// icon, so the state is a shape and a name, not opacity alone.
+export function SidebarRow({ row, active, expanded, onToggle, onOpen, prState, prDetail, now }: Props) {
   const t = useT();
   const Icon = row.kind === "checkout" ? Home : GitBranch;
+  const hasBranch = row.repo && row.branch !== "";
+  const time = row.lastAt === "" ? "" : ago(row.lastAt, now ?? Date.now());
   return (
     <div
       data-row={row.key}
       tabIndex={-1}
-      aria-expanded={onToggle ? expanded === true : undefined}
       aria-current={active ? "true" : undefined}
-      className={`group flex h-7 items-center rounded-md pr-1 ${active ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"}`}
+      className={`group flex h-7 items-center rounded-md pr-1 ${active ? "bg-sidebar-accent text-fg" : "text-fg/80 hover:bg-white/5"} ${row.idle ? "opacity-60" : ""}`}
     >
       {onToggle ? (
         <button
           type="button"
           data-row-toggle
           tabIndex={-1}
+          aria-expanded={expanded === true}
           aria-label={t(expanded ? "shell.sidebar.fold" : "shell.sidebar.unfold", { name: row.branch || row.root })}
           onClick={onToggle}
           className="flex h-full items-center pl-6 text-muted-fg hover:text-fg"
@@ -47,11 +52,17 @@ export function SidebarRow({ row, active, expanded, onToggle, onOpen, prState, p
         <span className="pl-6" />
       )}
       <button type="button" onClick={onOpen} className="flex h-full min-w-0 flex-1 items-center gap-2 pr-1 pl-1.5 text-left text-[13px]">
-        <Icon className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} />
-        <span className="truncate">{row.branch || "—"}</span>
+        <Icon data-row-icon className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} aria-hidden />
+        {hasBranch ? <span className="truncate">{row.branch}</span> : <span className="truncate text-muted-fg italic">{t("rows.no_branch")}</span>}
       </button>
+      {row.idle && (
+        <span role="img" aria-label={t("rows.idle")} title={t("rows.idle")} className="flex shrink-0 items-center px-0.5 text-muted-fg">
+          <Moon className="size-3" strokeWidth={1.75} aria-hidden />
+        </span>
+      )}
       <AgentGlyphs agents={row.agents} />
       <PRBadge prs={row.prs} state={prState} detail={prDetail} />
+      {time !== "" && <span className="shrink-0 pl-1 text-[10px] tabular-nums text-muted-fg">{time}</span>}
     </div>
   );
 }
