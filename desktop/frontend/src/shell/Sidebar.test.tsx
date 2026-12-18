@@ -5,11 +5,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
 import type { Conversation } from "../chat";
 import type { ServerInfo } from "../servers";
-import { emptyOverviews } from "../sidebarSnapshot";
+import type { FolderOverview } from "../models";
+import { emptyOverviews, type Overviews } from "../sidebarSnapshot";
 import { Sidebar, type View } from "./Sidebar";
 
 // The children that talk to the Go side are out of this test's way.
-vi.mock("./Worktrees", () => ({ Worktrees: () => null }));
+const filesWorktrees = vi.hoisted(() => vi.fn());
+vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", async (importOriginal) => {
+  const real = await importOriginal<Record<string, unknown>>();
+  return { ...real, Files: { ...(real.Files as object), Worktrees: filesWorktrees } };
+});
 vi.mock("./Usage", () => ({ Usage: () => null }));
 vi.mock("./Shares", () => ({ ShareBadge: () => null }));
 
@@ -17,7 +22,7 @@ afterEach(cleanup);
 
 const srv = (id: string, name: string, state = "offline"): ServerInfo => ({ id, name, target: "u@h", state, step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" });
 
-type Extra = { workspaces?: Workspace[]; conversations?: Conversation[]; onNewConversation?: (root: string) => void; onInitOrch?: (root: string) => void; view?: View; onView?: (v: View) => void };
+type Extra = { overviews?: Overviews; query?: string; workspaces?: Workspace[]; conversations?: Conversation[]; onNewConversation?: (root: string) => void; onInitOrch?: (root: string) => void; view?: View; onView?: (v: View) => void };
 
 function mount(onWorkspace: (root: string) => void, servers = [srv("ab12cd34", "build box"), srv("ef56ab78", "gpu box")], onConnectServer?: (id: string) => void, extra: Extra = {}) {
   const noop = () => {};
@@ -30,12 +35,12 @@ function mount(onWorkspace: (root: string) => void, servers = [srv("ab12cd34", "
       remoteFolders={[{ server: "ab12cd34", path: "/srv/app" }, { server: "ef56ab78", path: "/srv/app" }]}
       servers={servers}
       onConnectServer={onConnectServer}
-      overviews={emptyOverviews()}
+      overviews={extra.overviews ?? emptyOverviews()}
       projects={[]}
       conversations={extra.conversations ?? []}
       chatId=""
       view={extra.view ?? "home"}
-      query=""
+      query={extra.query ?? ""}
       searchRef={createRef<HTMLInputElement>()}
       onQuery={noop}
       onView={extra.onView ?? noop}
@@ -138,10 +143,75 @@ describe("Sidebar navigation", () => {
   it("the agents panel row is a button under the search box", () => {
     const onView = vi.fn();
     mount(() => {}, undefined, undefined, { onView });
-    const search = screen.getByRole("textbox", { name: "Search folders and chats" });
+    const search = screen.getByRole("textbox", { name: "Search projects, chats, branches" });
     const row = within(screen.getByRole("navigation")).getByRole("button");
     expect(search.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(row);
     expect(onView).toHaveBeenCalledWith("agents");
+  });
+});
+
+describe("Sidebar search", () => {
+  const project = { project_id: "p", project_name: "app", root: "/Users/me/app", available: true, in_progress: 0, blocked: 0, done: 0, tasks: [] };
+  const workspaces: Workspace[] = [
+    { root: "/Users/me/app", name: "app", project },
+    { root: "/Users/me/api", name: "api", project: null },
+  ];
+  const overviews = (): Overviews => ({
+    ...emptyOverviews(),
+    byRoot: new Map([
+      [
+        "/Users/me/app",
+        {
+          root: "/Users/me/app",
+          orch: true,
+          truncated: false,
+          worktrees: [
+            { taskId: "F1.T1", root: "/wt/f1", branch: "orch/F1.T1", legacy: false, headAt: "" },
+            { taskId: "F2.T9", root: "/wt/f2", branch: "feat/login", legacy: false, headAt: "" },
+          ],
+        } as unknown as FolderOverview,
+      ],
+    ]),
+  });
+  const run = (query: string) => mount(() => {}, undefined, undefined, { workspaces, overviews: overviews(), query });
+
+  it("typing a branch shows its project with the worktree list unfolded on that row", () => {
+    run("login");
+    expect(screen.getByRole("button", { name: "app" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "api" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Worktrees" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("F2.T9")).toBeTruthy();
+    expect(screen.queryByText("F1.T1")).toBeNull();
+  });
+
+  it("typing a task id does the same", () => {
+    run("f1.t1");
+    expect(screen.getByRole("button", { name: "app" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Worktrees" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("F1.T1")).toBeTruthy();
+    expect(screen.queryByText("F2.T9")).toBeNull();
+  });
+
+  it("typing a project's name shows only that project", () => {
+    run("api");
+    expect(screen.getByRole("button", { name: "api" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "app" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Worktrees" })).toBeNull();
+  });
+
+  it("a string nothing matches shows no folder", () => {
+    run("zzz-nothing");
+    expect(screen.queryByRole("button", { name: "app" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "api" })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "build box" })).queryByRole("button", { name: "app" })).toBeNull();
+  });
+
+  it("the worktree list renders the overview's rows without calling Files.Worktrees", () => {
+    run("");
+    fireEvent.click(screen.getByRole("button", { name: "Worktrees" }));
+    expect(screen.getByText("F1.T1")).toBeTruthy();
+    expect(screen.getByText("F2.T9")).toBeTruthy();
+    expect(filesWorktrees).toHaveBeenCalledTimes(0);
   });
 });

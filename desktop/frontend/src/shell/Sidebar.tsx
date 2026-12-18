@@ -10,6 +10,7 @@ import { ShareBadge } from "./Shares";
 import { Usage } from "./Usage";
 import { t as tr, useT } from "../i18n";
 import { Worktrees } from "./Worktrees";
+import { sidebarMatches } from "../sidebarSearch";
 import { AddProjectMenu } from "./AddProject";
 import { hostTone, type HostTone, type ServerInfo } from "../servers";
 import { groupByHost, hostOf, parseRoot, remoteRoots, type RemoteFolder } from "../hosts";
@@ -59,6 +60,12 @@ export function Sidebar(props: Props) {
   const t = useT();
   const { query } = props;
   const q = query.trim().toLowerCase();
+  // Every folder the list can show, local or on a server. A server folder the
+  // window has no workspace for is a plain folder named by its last segment.
+  const remoteWs = remoteRoots(props.remoteFolders ?? []).map(
+    (root) => props.workspaces.find((w) => w.root === root) ?? { root, name: parseRoot(root).path.split("/").filter(Boolean).pop() ?? root, project: null },
+  );
+  const hits = sidebarMatches(query, [...props.workspaces.filter((w) => hostOf(w.root) === "local"), ...remoteWs], props.conversations, props.overviews);
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const toggleIn = (set: Set<string>, id: string) => {
@@ -74,9 +81,10 @@ export function Sidebar(props: Props) {
     const remotePath = hostOf(w.root) === "local" ? "" : parseRoot(w.root).path;
     const chats = folderChats(props.conversations, w.root, query);
     const allChats = props.conversations.filter((c) => c.projectId === w.root);
-    // A search hides a folder whose name and chats all miss it.
-    if (q && !w.name.toLowerCase().includes(q) && chats.length === 0) return null;
-    const open = !closed.has(w.root) || (q !== "" && chats.length > 0);
+    // A search hides a folder with no hit: its name, a chat or a worktree.
+    const mine = hits?.get(w.root);
+    if (hits && !mine) return null;
+    const open = !closed.has(w.root) || (q !== "" && (chats.length > 0 || (mine?.worktrees.size ?? 0) > 0));
     const active = props.activeRoot === w.root;
     const where = remotePath || w.root;
     return (
@@ -132,7 +140,7 @@ export function Sidebar(props: Props) {
               {c.busy && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-yellow-500" />}
             </button>
           ))}
-        {open && p && <Worktrees root={w.root} servers={props.servers} onOpenWorktree={props.onOpenWorktree} onOpenTerminal={props.onOpenTerminal} />}
+        {open && p && <Worktrees root={w.root} overview={props.overviews.byRoot.get(w.root)} hits={mine} servers={props.servers} onOpenWorktree={props.onOpenWorktree} onOpenTerminal={props.onOpenTerminal} />}
         {open && canInitOrch(w) && (
           <button
             type="button"
@@ -216,7 +224,7 @@ export function Sidebar(props: Props) {
               {/* A server folder opens as a local one does: the window has
                   it among its workspaces (its project, when the server sent
                   it), else it is a plain folder named by its last segment. */}
-              {g.roots.map((root) => folderRow(props.workspaces.find((w) => w.root === root) ?? { root, name: parseRoot(root).path.split("/").filter(Boolean).pop() ?? root, project: null }))}
+              {g.roots.map((root) => remoteWs.find((w) => w.root === root)).map((w) => w && folderRow(w))}
             </div>
           ))}
       </div>
