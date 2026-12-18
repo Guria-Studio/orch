@@ -4,6 +4,11 @@
 #
 # `cooldown` waits a few days after a release before proposing it: most
 # hijacked package versions are caught and pulled within that window.
+#
+# Majors are done by hand, tracked in an issue: every entry ignores
+# `version-update:semver-major`, so Dependabot opens only patch and minor
+# updates. Security updates are not held back by it: Dependabot applies an
+# ignore's `update-types` to version updates only (see the PR that added it).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -16,6 +21,9 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: chore
       include: scope
@@ -30,6 +38,9 @@ updates:
     groups:
       go:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: chore
       include: scope
@@ -44,6 +55,9 @@ updates:
     groups:
       desktop-go:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: chore
       include: scope
@@ -59,6 +73,9 @@ updates:
     groups:
       web:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: chore
       include: scope
@@ -73,6 +90,9 @@ updates:
     groups:
       desktop-frontend:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: chore
       include: scope
