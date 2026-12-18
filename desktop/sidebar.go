@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
@@ -43,10 +45,12 @@ type Sidebar struct {
 	folder func(root string) (h workspace.Host, path string, remote bool, err error)
 	// deadline bounds a server's batch; 0 is overviewDeadline.
 	deadline time.Duration
+	// prs lists this Mac's open pull requests; tests replace it.
+	prs *local.PRLister
 }
 
 func newSidebar(projects *Projects, rt *router) *Sidebar {
-	return &Sidebar{projects: projects, router: rt}
+	return &Sidebar{projects: projects, router: rt, prs: local.NewPRLister(local.PRListerOptions{List: vcs.ListOpenPRs, Env: os.Environ(), Clock: time.Now})}
 }
 
 // batch is the roots one host answers: idx are their places in the asked list.
@@ -178,7 +182,7 @@ func (s *Sidebar) runLocal(b *batch, entries []*workspace.FolderOverview) *HostS
 	if s.projects != nil {
 		roots = s.projects.roots
 	}
-	f := local.NewFiles(local.Options{Roots: roots})
+	f := local.NewFiles(local.Options{Roots: roots, PRs: s.prs})
 	got, err := f.Overview(context.Background(), b.roots)
 	if err != nil {
 		return notOK(sidebarLocal, err)

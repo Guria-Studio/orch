@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
@@ -46,6 +47,34 @@ func TestOverviewReadsAProjectsCheckoutAndWorktrees(t *testing.T) {
 	}
 	if o.HeadAt != "" || o.PRs.State != "off" || o.PRs.Open == nil || o.Truncated {
 		t.Errorf("headAt/prs/truncated = %q %+v %v", o.HeadAt, o.PRs, o.Truncated)
+	}
+}
+
+func TestOverviewPRsOffWithoutLister(t *testing.T) {
+	roots, proj, _ := worktreeFixture(t)
+	o := overviewOf(t, roots, proj)[0]
+	if o.PRs.State != "off" || o.PRs.Open == nil || len(o.PRs.Open) != 0 {
+		t.Errorf("prs = %+v; want off with an empty non-nil Open", o.PRs)
+	}
+}
+
+func TestOverviewPRsOnePerFolder(t *testing.T) {
+	roots, proj, _ := worktreeFixture(t)
+	gitIn(t, proj, "worktree", "add", "-q", filepath.Join(filepath.Dir(proj), "proj.worktrees", "T2"), "-b", "orch/T2")
+	calls := 0
+	lister := NewPRLister(PRListerOptions{List: func(context.Context, string, vcs.Config, []string) (vcs.PRList, error) {
+		calls++
+		return vcs.PRList{}, nil
+	}})
+	got, err := NewFiles(Options{Roots: roots, PRs: lister}).Overview(context.Background(), []string{proj})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Errorf("List called %d times for one folder with %d worktrees; want 1", calls, len(got[0].Worktrees))
+	}
+	if got[0].PRs.State != "pending" || got[0].PRs.Open == nil {
+		t.Errorf("prs = %+v; want pending with a non-nil Open", got[0].PRs)
 	}
 }
 

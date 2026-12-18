@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
@@ -207,6 +208,44 @@ func TestSnapshotServerPastTheDeadlineIsTimeout(t *testing.T) {
 	}
 	if len(snap.Folders) != 1 || snap.Folders[0].Root != proj || snap.Folders[0].ErrorCode != "" {
 		t.Errorf("folders = %+v; the local batch still answers", snap.Folders)
+	}
+}
+
+// F13.1.T1: the Sidebar's PRLister answers pending first, then the listing.
+func TestSnapshotPRsPendingThenListed(t *testing.T) {
+	p, proj, _ := worktreeFixture(t)
+	gitIn(t, proj, "checkout", "-q", "-B", "main")
+	calls := 0
+	s := newSidebar(p, nil)
+	s.prs = local.NewPRLister(local.PRListerOptions{List: func(context.Context, string, vcs.Config, []string) (vcs.PRList, error) {
+		calls++
+		return vcs.PRList{PRs: []vcs.OpenPR{{Number: 7, URL: "https://x/7", Title: "t", Branch: "main"}}}, nil
+	}})
+
+	first := s.Snapshot([]string{proj}).Folders[0]
+	if first.PRs.State != "pending" || len(first.PRs.Open) != 0 {
+		t.Fatalf("first prs = %+v; want pending", first.PRs)
+	}
+	second := s.Snapshot([]string{proj}).Folders[0]
+	if second.PRs.State != "ok" || len(second.PRs.Open) != 1 || second.PRs.Open[0].Number != 7 || second.PRs.Open[0].Branch != "main" {
+		t.Fatalf("second prs = %+v; want ok with the PR on main", second.PRs)
+	}
+	if calls != 1 {
+		t.Errorf("List called %d times; want 1", calls)
+	}
+}
+
+func TestSnapshotPlainFolderPRsOff(t *testing.T) {
+	isolateGit(t)
+	plain := t.TempDir()
+	p := newProjects(Settings{})
+	t.Cleanup(func() { _ = p.ServiceShutdown() })
+	if err := p.Add(plain); err != nil {
+		t.Fatal(err)
+	}
+	f := newSidebar(p, nil).Snapshot([]string{plain}).Folders[0]
+	if f.PRs.State != "off" || f.HeadAt != "" || f.PRs.Open == nil || len(f.PRs.Open) != 0 {
+		t.Errorf("entry = %+v; want prs off, headAt empty, open []", f)
 	}
 }
 

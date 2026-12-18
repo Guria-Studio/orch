@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
@@ -21,10 +22,12 @@ import (
 // and the host's retention of ended sessions.
 func hostOptions(home string, roots local.Roots, onExit func(term string, exit workspace.TermExit), onForget func(term string)) local.Options {
 	hostname, _ := os.Hostname()
+	env := local.ProbeEnv(local.ProbeOptions{Home: home})
 	return local.Options{
 		Home:     home,
 		Hostname: hostname,
-		Env:      local.ProbeEnv(local.ProbeOptions{Home: home}),
+		Env:      env,
+		PRs:      local.NewPRLister(local.PRListerOptions{List: vcs.ListOpenPRs, Env: env, Clock: time.Now}),
 		Roots:    roots,
 		Clock:    time.Now,
 		OnExit:   onExit,
