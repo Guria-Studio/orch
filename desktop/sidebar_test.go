@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -215,10 +216,13 @@ func TestSnapshotServerPastTheDeadlineIsTimeout(t *testing.T) {
 func TestSnapshotPRsPendingThenListed(t *testing.T) {
 	p, proj, _ := worktreeFixture(t)
 	gitIn(t, proj, "checkout", "-q", "-B", "main")
-	calls := 0
+	var calls atomic.Int32
+	listed := make(chan struct{})
 	s := newSidebar(p, nil)
 	s.prs = local.NewPRLister(local.PRListerOptions{List: func(context.Context, string, vcs.Config, []string) (vcs.PRList, error) {
-		calls++
+		if calls.Add(1) == 1 {
+			close(listed)
+		}
 		return vcs.PRList{PRs: []vcs.OpenPR{{Number: 7, URL: "https://x/7", Title: "t", Branch: "main"}}}, nil
 	}})
 
@@ -226,11 +230,18 @@ func TestSnapshotPRsPendingThenListed(t *testing.T) {
 	if first.PRs.State != "pending" || len(first.PRs.Open) != 0 {
 		t.Fatalf("first prs = %+v; want pending", first.PRs)
 	}
-	second := s.Snapshot([]string{proj}).Folders[0]
+	// The listing runs in the background (F13.5.T3): once List has been
+	// called, the result lands as soon as it returns.
+	<-listed
+	second := first
+	for deadline := time.Now().Add(5 * time.Second); second.PRs.State == "pending" && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+		second = s.Snapshot([]string{proj}).Folders[0]
+	}
 	if second.PRs.State != "ok" || len(second.PRs.Open) != 1 || second.PRs.Open[0].Number != 7 || second.PRs.Open[0].Branch != "main" {
 		t.Fatalf("second prs = %+v; want ok with the PR on main", second.PRs)
 	}
-	if calls != 1 {
+	if calls := calls.Load(); calls != 1 {
 		t.Errorf("List called %d times; want 1", calls)
 	}
 }
