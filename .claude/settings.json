@@ -20,7 +20,13 @@
       "Bash(git status*)",
       "Bash(git diff*)",
       "Bash(git log*)",
-      "Bash(git show*)"
+      "Bash(git show*)",
+      "mcp__orch",
+      "Bash(scripts/task-finish.sh:*)",
+      "Bash(scripts/task-block.sh:*)",
+      "Bash(make:*)",
+      "Bash(then:*)",
+      "Bash(fi:*)"
     ],
     "deny": [
       "Bash(rm -rf /*)",
