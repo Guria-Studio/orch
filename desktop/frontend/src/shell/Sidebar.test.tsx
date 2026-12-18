@@ -100,7 +100,8 @@ describe("Sidebar remote folders", () => {
       { root: "remote://ab12cd34/srv/app", name: "API", project },
       { root: "remote://ef56ab78/srv/app", name: "app", project: null, reason: "no tasks.json — not an orch project" },
     ];
-    mount(() => {}, undefined, undefined, { workspaces, onInitOrch });
+    // Connected: an offline server's folders carry the remote.offline warning, which hides the setup action.
+    mount(() => {}, [srv("ab12cd34", "build box", "connected"), srv("ef56ab78", "gpu box", "connected")], undefined, { workspaces, onInitOrch });
     expect(within(screen.getByRole("group", { name: "build box" })).getByRole("button", { name: "API" })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "API" })).toHaveLength(1); // not in the local list too
     fireEvent.click(within(screen.getByRole("group", { name: "gpu box" })).getByRole("button", { name: /Set up orch/ }));
