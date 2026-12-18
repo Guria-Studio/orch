@@ -29,11 +29,16 @@ export function HostGroup({
           data-row-toggle
           tabIndex={-1}
           aria-label={t(folded ? "shell.sidebar.unfold" : "shell.sidebar.fold", { name: group.label })}
+          aria-expanded={!folded}
+          title={t(folded ? "shell.sidebar.unfold" : "shell.sidebar.fold", { name: group.label })}
           onClick={onToggle}
-          className="flex h-full items-center gap-1 hover:text-fg"
+          className="flex h-full items-center gap-1 rounded hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {folded ? <ChevronRight className="size-3 shrink-0" /> : <ChevronDown className="size-3 shrink-0" />}
           <span className="truncate">{group.label}</span>
+          <span className="font-normal tabular-nums" title={t("projects.count", { count: group.projects.length })}>
+            {group.projects.length}
+          </span>
         </button>
         {group.host !== "local" && <HostStatus label={group.label} state={group.state} onConnect={onConnect} />}
       </div>
