@@ -6,6 +6,7 @@ require (
 	github.com/Guria-Studio/orch v0.0.0
 	github.com/creack/pty v1.1.24
 	github.com/wailsapp/wails/v3 v3.1.0
+	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
 )
 
@@ -35,7 +36,6 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
 	kernel.org/pub/linux/libs/security/libcap/psx v1.2.78 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect

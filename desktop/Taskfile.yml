@@ -55,6 +55,27 @@ tasks:
       orch_<os>_<arch>.gz plus SHA256SUMS (digests of the UNcompressed
       binaries) into SERVER_DIR. The packaging step reuses it with
       SERVER_DIR=<app>/Contents/Resources/server and SERVER_VERSION=VERSION.
+
+      Skipped while the orch sources it compiles (../cmd, ../internal and
+      the module files) are unchanged and its outputs are there, so the
+      `wails3 dev` cycle (build/config.yml) can run it on every rebuild: the
+      install key carries the build's sha256, and a bin/server nothing
+      rebuilds would keep a server on an old daemon. Task names the checksum
+      file after the label, hence SERVER_DIR and SERVER_VERSION in it: a dev
+      build never marks the packaging one (other directory, other version)
+      as done.
+    label: 'build:server-{{.SERVER_VERSION}}-{{.SERVER_DIR}}'
+    sources:
+      - ../cmd/**/*
+      - ../internal/**/*
+      - ../go.mod
+      - ../go.sum
+      - exclude: ../cmd/**/*_test.go
+      - exclude: ../internal/**/*_test.go
+      - exclude: ../internal/**/testdata/**/*
+    generates:
+      - '{{.OUT}}/SHA256SUMS'
+      - '{{.OUT}}/orch_*.gz'
     vars:
       OUT:
         sh: mkdir -p '{{.SERVER_DIR}}' && cd '{{.SERVER_DIR}}' && pwd
