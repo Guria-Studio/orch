@@ -13,7 +13,7 @@ vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
 }));
 vi.mock("@wailsio/runtime", () => ({ Clipboard: {}, Events: { On: () => () => {} } }));
 vi.mock("./TaskActivity", () => ({ TaskActivity: () => null }));
-vi.mock("./TestsView", () => ({ TaskEvidence: () => null }));
+vi.mock("./TaskEvidence", () => ({ TaskEvidence: () => null }));
 vi.mock("./Worktrees", () => ({ useWorktrees: () => ({ list: [], truncated: false, error: "", refresh: () => {} }), Worktrees: () => null }));
 vi.mock("./Usage", () => ({ Usage: () => null }));
 vi.mock("./Shares", () => ({ ShareBadge: () => null }));

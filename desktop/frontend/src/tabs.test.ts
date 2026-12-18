@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { historyOf, navigate, type BrowserHistory } from "./browserHistory";
-import { closeTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./tabs";
+import { closeTab, followFolder, navTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./tabs";
 
 const empty: Tabs = { tabs: [], active: "" };
 const keys = (s: Tabs) => s.tabs.map(tabKey);
@@ -27,6 +27,30 @@ describe("tasks tabs", () => {
     s = openTab(s, { kind: "tasks", root: "/r", confirmRun: true });
     expect(keys(s)).toEqual(["tasks:/r"]);
     expect(s.tabs[0]).toEqual({ kind: "tasks", root: "/r", confirmRun: true });
+  });
+});
+
+describe("quality tabs", () => {
+  it("keys a folder's Quality page by its root, apart from its Tasks", () => {
+    expect(tabKey({ kind: "quality", root: "/r" })).toBe("quality:/r");
+    let s = openTab(empty, { kind: "tasks", root: "/r" });
+    s = openTab(s, { kind: "quality", root: "/r" });
+    s = openTab(s, { kind: "quality", root: "/r" });
+    expect(keys(s)).toEqual(["tasks:/r", "quality:/r"]);
+  });
+
+  it("the sidebar's Tasks and Quality open their page on the folder in use", () => {
+    expect(navTab("tasks", "/r")).toEqual({ kind: "tasks", root: "/r" });
+    expect(navTab("quality", "/r")).toEqual({ kind: "quality", root: "/r" });
+    expect(navTab("agents", "/r")).toEqual({ kind: "agents" });
+    expect(navTab("skills", "/r")).toEqual({ kind: "skills" });
+  });
+
+  it("picking a folder while on Tasks or Quality shows that page of the new folder", () => {
+    expect(followFolder({ kind: "tasks", root: "/a" }, "/b")).toEqual({ kind: "tasks", root: "/b" });
+    expect(followFolder({ kind: "quality", root: "/a" }, "/b")).toEqual({ kind: "quality", root: "/b" });
+    expect(followFolder({ kind: "chat", id: "1" }, "/b")).toBeNull();
+    expect(followFolder(null, "/b")).toBeNull();
   });
 });
 

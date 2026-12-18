@@ -24,6 +24,15 @@ export const en = {
   "usage.no_quota": "No quota data.",
   "usage.enable_live": "Enable live usage",
 
+  // The folded panel's summary ring and its list.
+  "usage.summary.top": "{name} at {pct}",
+  "usage.summary.top_budget": "{name} at {pct} of its budget",
+  "usage.summary.others": { one: "{count} other provider", other: "{count} other providers" },
+  "usage.summary.none": { one: "no provider reports a limit, {count} provider", other: "no provider reports a limit, {count} providers" },
+  "usage.summary.no_data": "no data",
+  "usage.summary.week_cost": "{cost} this week",
+  "usage.summary.unreadable": "couldn't read",
+
   "usage.spend.tag_estimated": "estimated",
   "usage.spend.tag_partial": "partial",
   "usage.spend.unreadable": "Couldn't read usage: {error}",
@@ -94,6 +103,15 @@ export const es = {
   "usage.no_quota": "Sin datos de cuota.",
   "usage.enable_live": "Activar uso en vivo",
 
+  // The folded panel's summary ring and its list.
+  "usage.summary.top": "{name} al {pct}",
+  "usage.summary.top_budget": "{name} al {pct} de su presupuesto",
+  "usage.summary.others": { one: "{count} proveedor más", other: "{count} proveedores más" },
+  "usage.summary.none": { one: "ningún proveedor informa un límite, {count} proveedor", other: "ningún proveedor informa un límite, {count} proveedores" },
+  "usage.summary.no_data": "sin datos",
+  "usage.summary.week_cost": "{cost} esta semana",
+  "usage.summary.unreadable": "no se pudo leer",
+
   "usage.spend.tag_estimated": "estimado",
   "usage.spend.tag_partial": "parcial",
   "usage.spend.unreadable": "No se pudo leer el uso: {error}",
@@ -161,6 +179,15 @@ export const pt = {
   "usage.live_unavailable": "Uso ao vivo indisponível. Faça login com `claude` e ele tenta de novo.",
   "usage.no_quota": "Sem dados de cota.",
   "usage.enable_live": "Ativar uso ao vivo",
+
+  // The folded panel's summary ring and its list.
+  "usage.summary.top": "{name} em {pct}",
+  "usage.summary.top_budget": "{name} em {pct} do orçamento",
+  "usage.summary.others": { one: "mais {count} provedor", other: "mais {count} provedores" },
+  "usage.summary.none": { one: "nenhum provedor informa um limite, {count} provedor", other: "nenhum provedor informa um limite, {count} provedores" },
+  "usage.summary.no_data": "sem dados",
+  "usage.summary.week_cost": "{cost} nesta semana",
+  "usage.summary.unreadable": "não foi possível ler",
 
   "usage.spend.tag_estimated": "estimado",
   "usage.spend.tag_partial": "parcial",

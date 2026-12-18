@@ -111,3 +111,11 @@ describe("the main bundle and Settings", () => {
     expect(settings).toEqual([]);
   });
 });
+
+describe("the main bundle and the Quality page", () => {
+  it("never reaches the Quality page or its CI, Review and Tests views statically: they load when first opened", () => {
+    const { seen } = reach("./main.tsx");
+    const quality = seen.filter((f) => ["./shell/Quality.tsx", "./shell/Delivery.tsx", "./shell/TestsView.tsx"].includes(f));
+    expect(quality).toEqual([]);
+  });
+});

@@ -1,5 +1,5 @@
 import { useState, type RefObject } from "react";
-import { Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, Puzzle, Search, Settings, Sparkles } from "lucide-react";
+import { BadgeCheck, Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, Puzzle, Search, Settings, Sparkles } from "lucide-react";
 import { canInitOrch, type Workspace } from "../api";
 import type { Conversation } from "../chat";
 import { IconButton, ResizeHandle } from "./bits";
@@ -12,7 +12,7 @@ import { hostTone, type HostTone, type ServerInfo } from "../servers";
 import { groupByHost, hostOf, parseRoot, remoteRoots, type RemoteFolder } from "../hosts";
 import type { TaskWorktree } from "../models";
 
-export type View = "home" | "tasks" | "agents" | "skills" | "task" | "chat" | "new" | "file" | "init";
+export type View = "home" | "tasks" | "quality" | "agents" | "skills" | "task" | "chat" | "new" | "file" | "init";
 
 export type Selection = { project: string; task: string } | null;
 
@@ -182,6 +182,8 @@ export function Sidebar(props: Props) {
           <span className="text-3xs text-fg/40">⌘K</span>
         </label>
         <NavItem icon={<ListTodo className="size-4" strokeWidth={1.75} />} label={t("shell.sidebar.tasks")} active={props.view === "tasks"} onClick={() => props.onView("tasks")} />
+        {/* the folder's CI, Review and Tests, once tabs of its Tasks */}
+        <NavItem icon={<BadgeCheck className="size-4" strokeWidth={1.75} />} label={t("shell.sidebar.quality")} active={props.view === "quality"} onClick={() => props.onView("quality")} />
         <NavItem
           icon={<Bot className="size-4" strokeWidth={1.75} />}
           label={t("shell.sidebar.agents")}

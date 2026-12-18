@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
+import { BadgeCheck, Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
 import { initialServers, serversAction, type ServerInfo } from "./servers";
@@ -13,7 +13,7 @@ import { useConversations, useQueueRunner } from "./chat";
 import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
 import { isImage } from "./highlight";
-import { tabKey, type Tab } from "./tabs";
+import { followFolder, navTab, tabKey, type Tab } from "./tabs";
 import * as panes from "./panes";
 import { useResize, useSplitRatio } from "./useResize";
 import { useT } from "./i18n";
@@ -62,6 +62,9 @@ import type { RemoteTab, TaskWorktree } from "./models";
 // Settings loads when first opened, out of the main bundle
 // (scripts/chunk-budget.mjs; bundle.test.ts keeps it out).
 const SettingsPage = lazy(() => import("./shell/Settings").then((m) => ({ default: m.SettingsPage })));
+// The Quality page (CI, Review, Tests) too: a folder's verification views,
+// opened from the sidebar, kept out of the main bundle.
+const Quality = lazy(() => import("./shell/Quality").then((m) => ({ default: m.Quality })));
 
 const icon = "size-3.5";
 
@@ -153,7 +156,7 @@ export default function App() {
     ((current?.kind === "file" || current?.kind === "diff") && current.root) ||
     (conversation && conversation.root) ||
     (taskProject && taskProject.root) ||
-    ((current?.kind === "tasks" || current?.kind === "new" || current?.kind === "init") && current.root) ||
+    ((current?.kind === "tasks" || current?.kind === "quality" || current?.kind === "new" || current?.kind === "init") && current.root) ||
     pickedRoot ||
     workspaces[0]?.root ||
     "";
@@ -532,6 +535,8 @@ export default function App() {
         return { key, title: t("taskdiff.tab", { task: tab.task }), icon: <GitCompare className={icon} /> };
       case "tasks":
         return { key, title: t("shell.tab.tasks", { name: nameOf(tab.root) }), icon: <ListTodo className={icon} /> };
+      case "quality":
+        return { key, title: t("shell.tab.quality", { name: nameOf(tab.root) }), icon: <BadgeCheck className={icon} /> };
       case "agents":
         return { key, title: t("shell.tab.agents"), icon: <Bot className={icon} /> };
       case "skills":
@@ -687,6 +692,13 @@ export default function App() {
           onConfirmHandled={() => setLayout((l) => panes.mapTabs(l, (x) => (x.kind === "tasks" && x.root === current.root ? { ...x, confirmRun: undefined } : x)))}
         />
       );
+    } else if (current.kind === "quality") {
+      const w = workspaces.find((x) => x.root === current.root) ?? null;
+      main = (
+        <Suspense fallback={<div className="h-full" />}>
+          <Quality workspace={w} selected="" onSelect={(id) => w?.project && open({ kind: "task", project: projectBase(w.project), task: id })} />
+        </Suspense>
+      );
     } else {
       main = <TaskList projects={list} running onSelect={(s) => s && open({ kind: "task", project: s.project, task: s.task })} />;
     }
@@ -715,25 +727,23 @@ export default function App() {
               conversations={Object.values(conversations)}
               chatId={conversation?.id ?? ""}
               view={
-                current?.kind === "tasks" || current?.kind === "agents" || current?.kind === "skills" || current?.kind === "chat"
+                current?.kind === "tasks" || current?.kind === "quality" || current?.kind === "agents" || current?.kind === "skills" || current?.kind === "chat"
                   ? current.kind
                   : "home"
               }
               query={query}
               searchRef={searchRef}
               onQuery={setQuery}
-              onView={(v) =>
-                v === "agents"
-                  ? open({ kind: "agents" })
-                  : v === "skills"
-                    ? newTab({ kind: v })
-                    : open({ kind: "tasks", root: activeRoot })
-              }
+              onView={(v) => {
+                if (v === "skills") newTab({ kind: v });
+                else open(navTab(v === "quality" || v === "agents" ? v : "tasks", activeRoot));
+              }}
               onConversation={(id) => open({ kind: "chat", id })}
               onWorkspace={(root) => {
                 setPickedRoot(root);
-                // On a folder's tasks, picking another folder shows its tasks.
-                if (current?.kind === "tasks") open({ kind: "tasks", root });
+                // On a folder's Tasks or Quality, picking another folder shows that page of it.
+                const next = followFolder(current, root);
+                if (next) open(next);
               }}
               onInitOrch={setInitRoot}
               onOpenWorktree={onOpenWorktree}

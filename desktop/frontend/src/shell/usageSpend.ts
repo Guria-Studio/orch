@@ -2,7 +2,7 @@
 // pure, so it is tested without a DOM. Where the numbers come from is in
 // desktop/usage_spend.go (UsageSpend); this file only reads and labels them.
 // A spend CLI is one ring: the week's spend against its weekly budget, colored
-// like a quota ring, with a "$" in it so it never reads as a quota.
+// like a quota ring; its card says in words that it is spend, not quota.
 
 import type { CLISpend, SpendBudget, SpendTotals } from "../models";
 import { codedText } from "../coded";
@@ -13,7 +13,7 @@ import { arc, ringColor } from "./usageRings";
 export type Spend = Omit<CLISpend, "sharesQuotaWith" | "unpricedModels"> & { sharesQuotaWith: string[]; unpricedModels: string[] };
 
 // budget: a ring against the weekly budget. spend: API spend, no budget (an
-// empty ring with "$"). shared: only a subscription login another CLI's card
+// empty ring). shared: only a subscription login another CLI's card
 // shows (no spend ring). error: nothing could be read. nodata: no login, no usage.
 export type SpendState = "budget" | "spend" | "shared" | "error" | "nodata";
 
@@ -23,8 +23,6 @@ export type SpendRing = {
   mid: number;
   ring: { r: number; stroke: number; pct: number; color: string; dash: string; filled: boolean } | null;
   placeholder: { r: number; stroke: number; dot: number } | null;
-  mark: string;
-  markColor: string;
 };
 
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", pi: "Pi", opencode: "OpenCode" };
@@ -107,7 +105,6 @@ export function budgetPct(s: Spend): number | null {
 }
 
 const half = (n: number) => Math.round(n * 2) / 2;
-const RED = "#ef4444";
 
 // The same geometry as a single quota ring (usageRings.concentric's outer slot).
 export function spendRing(s: Spend, size: number): SpendRing {
@@ -115,18 +112,17 @@ export function spendRing(s: Spend, size: number): SpendRing {
   const mid = size / 2;
   const r = mid - stroke / 2;
   const state = spendState(s);
-  const base = { state, size, mid, ring: null, placeholder: null, mark: "", markColor: "" };
+  const base = { state, size, mid, ring: null, placeholder: null };
   switch (state) {
     case "budget": {
       const pct = budgetPct(s) ?? 0;
-      return { ...base, ring: { r, stroke, pct, color: ringColor(pct), dash: arc(pct, r), filled: pct > 0 }, mark: "$" };
+      return { ...base, ring: { r, stroke, pct, color: ringColor(pct), dash: arc(pct, r), filled: pct > 0 } };
     }
     case "spend":
-      return { ...base, ring: { r, stroke, pct: 0, color: "", dash: arc(0, r), filled: false }, mark: "$" };
+      return { ...base, ring: { r, stroke, pct: 0, color: "", dash: arc(0, r), filled: false } };
     case "shared":
-      return { ...base, placeholder: { r, stroke, dot: 0 }, mark: "↗" };
     case "error":
-      return { ...base, placeholder: { r, stroke, dot: 0 }, mark: "!", markColor: RED };
+      return { ...base, placeholder: { r, stroke, dot: 0 } };
     default:
       return { ...base, placeholder: { r, stroke, dot: half(size * 0.07) } };
   }

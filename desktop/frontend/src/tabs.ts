@@ -8,6 +8,7 @@ export type Tab =
   | { kind: "chat"; id: string }
   | { kind: "task"; project: string; task: string } // project: projectBase of it ("/p/<id>" or "/r/<server>/p/<id>"), so a local and a server's project with one id stay apart
   | { kind: "tasks"; root: string; confirmRun?: boolean } // confirmRun: the run panel asks to start a run (an Estimate's Run in the chat, arch 004 D9); the key ignores it
+  | { kind: "quality"; root: string } // a folder's CI, Review and Tests (once tabs of its Tasks)
   | { kind: "taskdiff"; project: string; task: string } // project as in "task"; a task's changes against its base, side by side
   | { kind: "agents" }
   | { kind: "skills" }
@@ -33,6 +34,7 @@ export function tabKey(t: Tab): string {
     case "taskdiff":
       return `${t.kind}:${t.project}:${t.task}`;
     case "tasks":
+    case "quality":
     case "init":
       return `${t.kind}:${t.root}`;
     case "new":
@@ -78,4 +80,19 @@ export function replaceTab(s: Tabs, key: string, t: Tab): Tabs {
   const tabs = [...s.tabs];
   tabs[i] = t;
   return { tabs, active: tabKey(t) };
+}
+
+// The pages of the sidebar's navigation (Sidebar's onView): Tasks and Quality
+// are the folder in use's, Agents and Skills the window's.
+export type NavPage = "tasks" | "quality" | "agents" | "skills";
+export function navTab(v: NavPage, root: string): Tab {
+  if (v === "agents" || v === "skills") return { kind: v };
+  return { kind: v, root };
+}
+
+// Picking a folder in the sidebar while a folder's Tasks or Quality is in
+// front shows that page of the folder picked; on any other tab, null.
+export function followFolder(current: Tab | null, root: string): Tab | null {
+  if (current?.kind === "tasks" || current?.kind === "quality") return { kind: current.kind, root };
+  return null;
 }
