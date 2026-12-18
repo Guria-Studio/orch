@@ -32,7 +32,7 @@ export const en = {
   "shell.show_panel": "Show panel (⌥⌘B)",
   "shell.hide_panel": "Hide panel (⌥⌘B)",
 
-  "shell.sidebar.search": "Search folders and chats",
+  "shell.sidebar.search": "Search projects, chats, branches",
   "shell.sidebar.tasks": "Tasks",
   "shell.sidebar.quality": "Quality",
   "shell.sidebar.agents": "Agents",
@@ -243,7 +243,7 @@ export const es = {
   "shell.show_panel": "Mostrar panel (⌥⌘B)",
   "shell.hide_panel": "Ocultar panel (⌥⌘B)",
 
-  "shell.sidebar.search": "Buscar carpetas y chats",
+  "shell.sidebar.search": "Buscar proyectos, chats, ramas",
   "shell.sidebar.tasks": "Tareas",
   "shell.sidebar.quality": "Calidad",
   "shell.sidebar.agents": "Agentes",
@@ -454,7 +454,7 @@ export const pt = {
   "shell.show_panel": "Mostrar painel (⌥⌘B)",
   "shell.hide_panel": "Ocultar painel (⌥⌘B)",
 
-  "shell.sidebar.search": "Buscar pastas e chats",
+  "shell.sidebar.search": "Buscar projetos, chats, branches",
   "shell.sidebar.tasks": "Tarefas",
   "shell.sidebar.quality": "Qualidade",
   "shell.sidebar.agents": "Agentes",
