@@ -27,6 +27,7 @@ const (
 	MethodFilesBranch    = "files.Branch"    // {root} → string
 	MethodFilesCheckout  = "files.Checkout"  // {root} → Checkout
 	MethodFilesWorktrees = "files.Worktrees" // {root} → WorktreeList
+	MethodFilesOverview  = "files.Overview"  // {roots} → FolderOverview[]
 	MethodFilesFind      = "files.Find"      // {root, query} → Entry[]
 	MethodFilesImage     = "files.Image"     // {root, rel} → data URL string
 	MethodFilesCreate    = "files.Create"    // {root, rel, name, isDir} → rel path
