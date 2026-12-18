@@ -1,6 +1,9 @@
 import { useState, type RefObject } from "react";
-import { BadgeCheck, Bot, ChevronDown, ChevronRight, Folder, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, Puzzle, Search, Settings, Sparkles } from "lucide-react";
-import { canInitOrch, type Workspace } from "../api";
+import { ChevronDown, ChevronRight, Folder, MessageSquare, MessageSquarePlus, PanelLeft, Search, Sparkles } from "lucide-react";
+import { canInitOrch, type ProjectTasks, type Workspace } from "../api";
+import { agentCounters } from "../agentsPanel";
+import type { Overviews } from "../sidebarSnapshot";
+import { AgentsPanel } from "./AgentsPanel";
 import type { Conversation } from "../chat";
 import { IconButton, ResizeHandle } from "./bits";
 import { ShareBadge } from "./Shares";
@@ -25,7 +28,8 @@ type Props = {
   // host labels). A server's folders stay listed while it is offline.
   remoteFolders?: readonly RemoteFolder[];
   servers?: ServerInfo[];
-  running: number;
+  overviews: Overviews;
+  projects: ProjectTasks[];
   conversations: Conversation[];
   chatId: string;
   view: View;
@@ -43,7 +47,6 @@ type Props = {
   onConnectServer?: (id: string) => void;
   onNewConversation: (projectId: string) => void;
   onToggle: () => void;
-  onSetup: () => void;
 };
 
 // The conversations a folder lists: what matches the search (by title).
@@ -156,7 +159,7 @@ export function Sidebar(props: Props) {
     <aside className="relative flex shrink-0 flex-col bg-sidebar" style={{ width: props.width }}>
       {/* title strip: on macOS the traffic lights sit in its first
           --traffic-lights-w (index.css), centred on its height */}
-      <div className="drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-2 pr-2 pl-[max(var(--traffic-lights-w),0.75rem)]">
+      <div className="drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-2 pr-2 pl-[max(calc(var(--traffic-lights-w)-var(--rail-w)),0.75rem)]">
         <span className="text-[13px] font-semibold tracking-tight">orch</span>
         <IconButton label={t("shell.hide_sidebar")} onClick={props.onToggle}>
           <PanelLeft className="size-4" strokeWidth={1.75} />
@@ -181,17 +184,7 @@ export function Sidebar(props: Props) {
           />
           <span className="text-3xs text-fg/40">⌘K</span>
         </label>
-        <NavItem icon={<ListTodo className="size-4" strokeWidth={1.75} />} label={t("shell.sidebar.tasks")} active={props.view === "tasks"} onClick={() => props.onView("tasks")} />
-        {/* the folder's CI, Review and Tests, once tabs of its Tasks */}
-        <NavItem icon={<BadgeCheck className="size-4" strokeWidth={1.75} />} label={t("shell.sidebar.quality")} active={props.view === "quality"} onClick={() => props.onView("quality")} />
-        <NavItem
-          icon={<Bot className="size-4" strokeWidth={1.75} />}
-          label={t("shell.sidebar.agents")}
-          active={props.view === "agents"}
-          onClick={() => props.onView("agents")}
-          badge={props.running}
-        />
-        <NavItem icon={<Puzzle className="size-4" strokeWidth={1.75} />} label={t("shell.sidebar.skills")} active={props.view === "skills"} onClick={() => props.onView("skills")} />
+        <AgentsPanel counters={agentCounters(props.projects)} onOpen={() => props.onView("agents")} />
       </nav>
 
       <div className="mx-2 mt-1 border-t border-line" />
@@ -232,9 +225,6 @@ export function Sidebar(props: Props) {
       <Usage projectIds={props.workspaces.flatMap((w) => (w.project && !w.project.server ? [w.project.project_id] : []))} />
 
       <div className="flex h-9 shrink-0 items-center border-t border-line px-2">
-        <IconButton label={t("shell.sidebar.settings")} onClick={props.onSetup}>
-          <Settings className="size-4" strokeWidth={1.75} />
-        </IconButton>
         <ShareBadge />
       </div>
 
@@ -278,39 +268,5 @@ function HostStatus({ label, state, onConnect }: { label: string; state: string 
         </button>
       )}
     </>
-  );
-}
-
-function NavItem({
-  icon,
-  label,
-  active,
-  onClick,
-  badge,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  active: boolean;
-  onClick: () => void;
-  badge?: number;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-current={active ? "page" : undefined}
-      className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] font-medium tracking-tight ${
-        active ? "bg-sidebar-accent text-fg" : "text-fg/60 hover:bg-white/8 hover:text-fg"
-      }`}
-    >
-      <span className={active ? "" : "opacity-70"}>{icon}</span>
-      {label}
-      {badge ? (
-        <span className="ml-auto flex items-center gap-1 text-[10px] tabular-nums text-fg/55">
-          <span className="size-1.5 rounded-full bg-yellow-500" />
-          {badge}
-        </span>
-      ) : null}
-    </button>
   );
 }

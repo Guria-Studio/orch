@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { BadgeCheck, Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
+import { BadgeCheck, Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
 import { initialServers, serversAction, type ServerInfo } from "./servers";
@@ -43,6 +43,9 @@ import { RightSidebar } from "./shell/RightSidebar";
 import { GitDiffView } from "./shell/GitDiff";
 import { SkillsView } from "./shell/Skills";
 import { folderChats, Sidebar } from "./shell/Sidebar";
+import { Rail } from "./shell/Rail";
+import { railAttention } from "./attention";
+import { useSidebarSnapshot } from "./sidebarSnapshot";
 import { homeTitle, useServers } from "./shell/Servers";
 import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabItem } from "./shell/TabBar";
@@ -129,7 +132,6 @@ export default function App() {
   useEffect(() => {
     if (connectedKey) void refresh();
   }, [connectedKey]);
-  const running = list.reduce((n, p) => n + (p.in_progress || 0), 0);
   const current = state.tabs.find((t) => tabKey(t) === state.active) ?? null;
   const open = (t: Tab) => setLayout((l) => panes.open(l, t));
   // A file tab with unsaved changes asks first (the tab's ×, middle-click, ⌘W).
@@ -227,6 +229,15 @@ export default function App() {
     added: addedCount,
   };
   const setup = () => open({ kind: "setup" });
+  // What the rail's view buttons (and the panel's agents row) open.
+  const openView = (v: string) => {
+    if (v === "skills") newTab({ kind: v });
+    else open(navTab(v === "quality" || v === "agents" ? v : "tasks", activeRoot));
+  };
+  const railView = current?.kind === "tasks" || current?.kind === "quality" || current?.kind === "agents" || current?.kind === "skills" ? current.kind : current?.kind === "setup" ? "settings" : null;
+  // Every folder the window shows, local or on a server, for the panel's snapshot.
+  const snapshotRoots = useMemo(() => workspaces.map((w) => w.root), [workspaces]);
+  const overviews = useSidebarSnapshot(snapshotRoots, { enabled: leftOpen, connectedKey });
   // Settings > Servers, with its add dialog open when asked (Home, Landing).
   const manageServers = (add = false) => {
     setSection("servers");
@@ -715,6 +726,16 @@ export default function App() {
     <AddProjectContext.Provider value={addProject}>
       <div className="flex h-full flex-col">
         <div className="flex min-h-0 flex-1">
+          {/* The rail stays when ⌘B hides the panel (FR-2). */}
+          <Rail
+            view={railView}
+            panelShown={leftOpen}
+            onTogglePanel={() => setLeftOpen((o) => !o)}
+            onView={openView}
+            onSettings={setup}
+            attention={railAttention(list)}
+            onOpenTask={(project, task) => open({ kind: "task", project, task })}
+          />
           {leftOpen && (
             <Sidebar
               width={left.width}
@@ -723,7 +744,8 @@ export default function App() {
               activeRoot={activeRoot}
               remoteFolders={remoteFolders}
               servers={servers.servers}
-              running={running}
+              overviews={overviews}
+              projects={list}
               conversations={Object.values(conversations)}
               chatId={conversation?.id ?? ""}
               view={
@@ -734,10 +756,7 @@ export default function App() {
               query={query}
               searchRef={searchRef}
               onQuery={setQuery}
-              onView={(v) => {
-                if (v === "skills") newTab({ kind: v });
-                else open(navTab(v === "quality" || v === "agents" ? v : "tasks", activeRoot));
-              }}
+              onView={openView}
               onConversation={(id) => open({ kind: "chat", id })}
               onWorkspace={(root) => {
                 setPickedRoot(root);
@@ -751,7 +770,6 @@ export default function App() {
               onConnectServer={connectServer}
               onNewConversation={newConversation}
               onToggle={() => setLeftOpen(false)}
-              onSetup={setup}
             />
           )}
           <main className="flex min-w-0 flex-1 flex-col border-l border-line bg-bg">
@@ -773,12 +791,7 @@ export default function App() {
                     onFocusCapture={() => focusSide(side)}
                   >
                     {/* The focused pane's strip carries a thin accent line on top. */}
-                    <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${i === 0 && !leftOpen ? "pl-[max(var(--traffic-lights-w),0.25rem)]" : "pl-1"} ${focused ? "shadow-[inset_0_1px_0_var(--color-accent)]" : ""}`}>
-                      {i === 0 && !leftOpen && (
-                        <IconButton label={t("shell.show_sidebar")} onClick={() => setLeftOpen(true)}>
-                          <PanelLeft className="size-4" strokeWidth={1.75} />
-                        </IconButton>
-                      )}
+                    <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${i === 0 && !leftOpen ? "pane-strip-pl-rail" : "pl-1"} ${focused ? "shadow-[inset_0_1px_0_var(--color-accent)]" : ""}`}>
                       <TabBar
                         label={split ? t(i === 0 ? "shell.split.left" : "shell.split.right") : t("shell.split.tabs")}
                         servers={servers}
