@@ -97,7 +97,7 @@ Where this spec settles what the arch left open:
 
 Order: F12.1.T1 → F12.1.T2 → F12.1.T3 → F12.1.T4; F12.5.T1 after F12.1.T2
 (in parallel with T3 and T4); F12.3.T1 after F12.1.T3; F12.2.T1, F12.3.T2
-and F12.4.T1 after F12.1.T4, in parallel.
+and F12.4.T1 after F12.1.T4, in parallel; F12.6.T1 after F12.2.T1.
 
 ## F12.1 — Package: skeleton
 
@@ -625,3 +625,83 @@ lint` and the desktop's Go tests pass.
   - `internal/workspace/remote/qualify.go`
   - `internal/workspace/remote/qualify_test.go`
   - `desktop/sidebar_remote_test.go`
+
+## F12.6 — Package: rail polish
+
+### F12.6.T1 — Rail polish: spacing, real tooltips and an obvious panel toggle
+
+Maintainer feedback 2026-12-18 on the rail as it is on develop: the icons
+sit too close together, there are no real tooltips, and it is not obvious
+what the first icon does (it toggles the panel). Implements C7's rail of
+docs/arch/005-orca-style-sidebar.md further; FR-1, FR-2, NFR-4, NFR-5,
+NFR-7, plus that feedback. Start from F12.2.T1's work (PR #904, commit
+`324e4925`: `git show 324e4925:desktop/frontend/src/shell/Rail.tsx` and
+`desktop/frontend/src/i18n/parts/rail.ts`), which already gives each button
+36 px (`size-9`) with `gap-1`, hover and focus styles, `aria-current`, a
+native `title` with the shortcut ("Projects (⌘B)") and the `PanelLeft`
+icon on Projects. Do not change `RailProps`; do not touch
+`AttentionButton.tsx` beyond keeping it rendered in the Agents wrapper.
+
+1. **Spacing.** The views group uses `gap-2` (8 px) between buttons; every
+   button stays a 36 px hit target (`size-9`); a 1 px divider
+   (`role="separator"`, `aria-orientation="horizontal"`, `border-line`)
+   separates the views group from the bottom group (Settings), with 8 px
+   of space on each side.
+2. **Real tooltips.** The desktop frontend has no tooltip primitive
+   (`usePopover` in `src/shell/usePopover.ts` is a click popover that closes
+   on outside clicks, not a hover tooltip), so write a small one in
+   `desktop/frontend/src/shell/RailTooltip.tsx` and use it for every rail
+   button in place of the native `title` (remove `title`). It is drawn to the
+   right of the rail, vertically centred on its button, in a portal or a
+   fixed-position layer so the panel never clips it; it appears 300 ms after
+   the pointer enters a button and at once when the button receives
+   keyboard focus (`:focus-visible`, i.e. not after a mouse click); it hides
+   on pointer leave, blur, Escape and click. Its content is the view's name
+   followed by its shortcut in the existing `Kbd` component
+   (`src/shell/bits.tsx`) when the view has one (Projects ⌘B, Tasks ⇧⌘T,
+   Settings ⌘,). It has `role="tooltip"` and an id, and its button points at
+   it with `aria-describedby` while it is shown. No new dependency.
+3. **An obvious first button.** The Projects toggle shows its state: while
+   the panel is shown it has the `CURRENT` highlight and `aria-pressed="true"`;
+   hidden, no highlight and `aria-pressed="false"`. Its accessible name and
+   its tooltip say what a click will do: "Hide projects panel" with ⌘B while
+   the panel is shown, "Show projects panel" with ⌘B while it is hidden.
+   New keys `rail.projects.hide` and `rail.projects.show` in
+   `desktop/frontend/src/i18n/parts/rail.ts`, en, es and pt (es "Ocultar
+   panel de proyectos" / "Mostrar panel de proyectos", pt "Ocultar painel de
+   projetos" / "Mostrar painel de projetos"); the `rail.*.tip` keys that
+   carried "(⌘B)"-style shortcuts in the text go, since the shortcut is now
+   a `Kbd`, and every view keeps one name key. Check the result by eye with
+   the panel shown and hidden and say in the PR how (`scripts/ui-dom.py`
+   per `docs/UI-CHECKS.md` when it can serve the desktop page, otherwise a
+   screenshot of `wails3 dev`).
+
+Done when: these tests are written first, seen failing, then pass in
+`desktop/frontend/src/shell/Rail.test.tsx` (fake timers) — "hovering Tasks
+shows no tooltip at 299 ms and a role=tooltip reading Tasks with a ⇧⌘T kbd
+at 300 ms"; "focusing Settings with the keyboard shows its tooltip at once,
+with a ⌘, kbd, and the button's aria-describedby points at it"; "the
+tooltip hides on pointer leave, on blur and on Escape"; "no rail button
+has a title attribute"; "with panelShown true, Projects has
+aria-pressed=true, the accessible name Hide projects panel and the
+highlight; with panelShown false, aria-pressed=false and Show projects
+panel; a click calls onTogglePanel"; "the views group's computed row gap is
+8px and every rail button is 36 by 36 px (the size-9 class)"; "a separator
+sits between Skills and Settings"; and in `src/i18n/i18n.test.ts` (or the
+part's own test if the suite has one per part) "rail.projects.hide and
+rail.projects.show exist in en, es and pt". F12.2.T1's cases still pass,
+updated only where they read `title` (they now read the tooltip). `pnpm
+typecheck` passes with the new keys in es and pt. Rail is in the main
+entry: the CI budget step `cd desktop/frontend && pnpm build && node
+scripts/chunk-budget.mjs` passes, and the PR states the main entry's delta.
+
+- **Model**: claude/sonnet
+- **Estimate**: 3h
+- **Reason**: Accessible UI polish with a small timed tooltip; standard tier.
+- **Dependencies**: F12.2.T1
+- **Files**:
+  - `desktop/frontend/src/shell/Rail.tsx`
+  - `desktop/frontend/src/shell/RailTooltip.tsx`
+  - `desktop/frontend/src/shell/Rail.test.tsx`
+  - `desktop/frontend/src/i18n/parts/rail.ts`
+  - `desktop/frontend/src/i18n/i18n.test.ts`
