@@ -27,6 +27,7 @@ export {
 export type {
     About,
     AgentInfo,
+    AgentSkills,
     BrowserState,
     CLISpend,
     CLIUsage,

@@ -117,10 +117,13 @@ type Projects struct {
 	// repos is what Clone and CreateNew run on this Mac (newproject.go);
 	// nil is defaultRepos. Tests swap it.
 	repos workspace.Repos
+	// awake keeps the Mac awake while a run goes (keepawake.go); nil holds
+	// nothing.
+	awake *keepAwake
 }
 
 func newProjects(s Settings) *Projects {
-	p := &Projects{path: settingsPath(), settings: s}
+	p := &Projects{path: settingsPath(), settings: s, awake: newKeepAwake()}
 	if len(s.Projects) > 0 {
 		h, closeAll, err := open(s.Projects)
 		p.install(h, closeAll, err)
@@ -247,6 +250,7 @@ func (p *Projects) ServiceShutdown() error {
 	closeAll := p.closeAll
 	p.closeAll = nil
 	p.mu.Unlock()
+	p.awake.release()
 	if closeAll != nil {
 		closeAll()
 	}

@@ -113,6 +113,21 @@ server a conversation gets (`orch mcp`) and *Settings > About* use one orch
 *Settings > About* names the orch in use and where it came from, and warns
 when it is a PATH orch whose `orch --version` is not the app's version.
 
+*Settings > General > Command line* says whether a terminal finds `orch` on
+PATH (the bundled one is not put there), and whether Claude Code and Codex,
+when found, have the skills `orch install-skills` installs in their home
+skills folders. *Install for N more agents* installs them, as `orch
+install-skills --target claude|codex` does (an edited copy is kept); nothing
+is installed until it is pressed.
+
+*Settings > General > orch run > Keep the computer awake* (macOS only, Off by
+default) runs `/usr/bin/caffeinate -i -w <pid>` for each local run: one the
+app starts, one it finds going, and one started with `orch run` in a terminal
+(seen within 15 seconds through the project's run lock). `-i` prevents idle
+sleep on battery too (`-s` holds only on AC power); a closed lid still sleeps
+the Mac without an external display. The hold ends with the run, when the
+setting is turned Off, or when the app quits.
+
 ### Agent commands from a folder's config
 
 A project's `.orchestrator/config.yaml` can set `acp.agents.<id>` to any
@@ -354,7 +369,7 @@ agent, a terminal, `ssh` to a server, a page in the browser tab):
   request). When a release newer than the app carries its DMG, the status bar
   shows *orch vX is available*: the link opens the release page in your
   browser, × hides that version. Nothing is downloaded or installed. Off with
-  *Settings > About > Check for updates*, or `ORCH_NO_UPDATE_CHECK=1` in the
+  *Settings > General > Updates > Update check*, or `ORCH_NO_UPDATE_CHECK=1` in the
   app's environment (the CLI's switch); a dev build never checks.
 - **Live Claude usage**, only if you turn it on (*Use*, item 9).
 - **Public links** for a local server, only when you create one (*Use*,

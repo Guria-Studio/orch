@@ -48,6 +48,17 @@ type Prefs struct {
 	// UpdateCheckOff stops the daily look at GitHub's releases for a newer
 	// app (updates.go); a file without the key checks.
 	UpdateCheckOff bool `json:"updateCheckOff,omitempty"`
+	// KeepAwake is "run" to keep the Mac from idle sleep while an `orch run`
+	// goes (keepawake.go, macOS only); "" (and every old file) is Off.
+	KeepAwake string `json:"keepAwake,omitempty"`
+	// The confirmations the person turned off (Settings > Confirmations);
+	// a file without the keys asks, as the app always did. Only the page
+	// reads them: ConfirmCodeRunOff is a chat code block's Run of several
+	// lines (a block with control characters still asks), and
+	// ConfirmWorktreeWriteOff the first Source Control write in a task's
+	// worktree.
+	ConfirmCodeRunOff       bool `json:"confirmCodeRunOff,omitempty"`
+	ConfirmWorktreeWriteOff bool `json:"confirmWorktreeWriteOff,omitempty"`
 }
 
 // languages are the values SetLanguage takes; "system" is saved as "".
@@ -102,6 +113,9 @@ func (p *Projects) SetPrefs(pr Prefs) error {
 			return fmt.Errorf("shell %s is not an executable", pr.Shell)
 		}
 	}
+	if pr.KeepAwake != "" && pr.KeepAwake != keepAwakeRun {
+		return fmt.Errorf("keep awake %q: give %q or nothing (off)", pr.KeepAwake, keepAwakeRun)
+	}
 	off, err := cleanUsageOff(pr.UsageOff)
 	if err != nil {
 		return err
@@ -116,6 +130,9 @@ func (p *Projects) SetPrefs(pr Prefs) error {
 	p.settings.Prefs = pr
 	s := p.settings
 	p.mu.Unlock()
+	if pr.KeepAwake != keepAwakeRun {
+		p.awake.release()
+	}
 	return saveSettings(p.path, s)
 }
 
@@ -132,11 +149,23 @@ type About struct {
 	OrchVersion  string `json:"orchVersion"`
 	OrchMismatch bool   `json:"orchMismatch"`
 	Settings     string `json:"settings"` // the settings file
+	// OnPath is the orch a terminal finds on PATH (the login shell's, which
+	// the app took at launch), whichever orch the app runs; "" when there is
+	// none, so `orch` in a terminal says "command not found".
+	OnPath string `json:"onPath"`
+	// KeepAwake is whether this host can keep the computer awake during a
+	// run (macOS: keepawake.go); the page hides the setting otherwise.
+	KeepAwake bool `json:"keepAwake"`
 }
 
 // About is bound.
 func (p *Projects) About() About {
-	a := About{Version: version, Settings: p.path}
+	a := About{Version: version, Settings: p.path, KeepAwake: p.awake != nil && p.awake.goos == "darwin"}
+	if r := appOrch(); r.lookPath != nil {
+		if path, err := r.lookPath("orch"); err == nil {
+			a.OnPath = path
+		}
+	}
 	if o := appOrch().resolve(); o.Path != "" {
 		a.Orch, a.OrchSource = o.Path, o.Source
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

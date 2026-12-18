@@ -51,10 +51,14 @@ export function sanitize(text: string): { text: string; stripped: boolean } {
   return { text: lf.replace(CONTROL, "").replace(/\n+$/, ""), stripped: HAS_CONTROL.test(lf) };
 }
 
-/** Whether Run must ask first: more than one non-empty line, or a control character (all but tab and newline, CRLF included). */
-export function needsConfirm(text: string): boolean {
+/**
+ * Whether Run must ask first: a control character (all but tab and newline,
+ * CRLF included) always; more than one non-empty line unless lines is false
+ * (the person turned that confirmation off in Settings).
+ */
+export function needsConfirm(text: string, { lines = true }: { lines?: boolean } = {}): boolean {
   if (HAS_CONTROL.test(text)) return true;
-  return text.split("\n").filter((l) => l.trim() !== "").length > 1;
+  return lines && text.split("\n").filter((l) => l.trim() !== "").length > 1;
 }
 
 export type Paste = { ok: true; data: string } | { ok: false; key: "chat.code.send_lines_refused" };

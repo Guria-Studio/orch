@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState, type ComponentProps } from "react";
-import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, SquareTerminal } from "lucide-react";
+import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, SlidersHorizontal, SquareTerminal } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { About, CLISpend, CLIUsage, Prefs } from "../models";
+import type { CLISpend, CLIUsage, Prefs } from "../models";
 import type { Workspace } from "../api";
 import { Kbd } from "./bits";
 import { ProjectsSetup, SHORTCUTS } from "./Main";
 import { ServersSection } from "./Servers";
 import { AgentsSettings } from "./SettingsAgents";
+import { GeneralSettings } from "./SettingsGeneral";
+import { useAbout } from "./useAbout";
+import type { Section } from "./prefs";
 import { USAGE_PREFS_EVENT } from "./Usage";
 import { budgetInputValue, parseBudget } from "./usageSpend";
 import { toastError } from "../toasts";
@@ -25,9 +28,13 @@ import {
   type MessageKey,
 } from "../i18n";
 
-export type Section = "folders" | "servers" | "language" | "agents" | "usage" | "terminal" | "notifications" | "about" | "shortcuts";
+// Settings is loaded when first opened (App.tsx), out of the main bundle
+// (scripts/chunk-budget.mjs, bundle.test.ts); prefs.ts holds what the rest of
+// the window needs from it at startup.
+export type { Section } from "./prefs";
 
 const SECTIONS: { id: Section; label: MessageKey; icon: typeof Folder }[] = [
+  { id: "general", label: "settings.section.general", icon: SlidersHorizontal },
   { id: "folders", label: "settings.section.folders", icon: Folder },
   { id: "servers", label: "settings.section.servers", icon: Server },
   { id: "language", label: "settings.language.title", icon: Languages },
@@ -38,24 +45,6 @@ const SECTIONS: { id: Section; label: MessageKey; icon: typeof Folder }[] = [
   { id: "shortcuts", label: "settings.section.shortcuts", icon: Keyboard },
   { id: "about", label: "settings.section.about", icon: Info },
 ];
-
-// The window's preferences (desktop.json, through the Go side), read once
-// and again after each save.
-export function usePrefs() {
-  const [prefs, setPrefs] = useState<Prefs>({ defaultAgent: "", shell: "", fontSize: 0, notificationsOff: false, usageOff: [] });
-  // The saved language applies as soon as the prefs arrive (the cast keeps
-  // this compiling before the bindings carry Prefs.language).
-  const reload = useCallback(
-    () =>
-      Projects.Prefs().then((p) => {
-        setPrefs(p);
-        applyLanguagePref((p as { language?: string }).language);
-      }, () => {}),
-    [],
-  );
-  useEffect(() => void reload(), [reload]);
-  return { prefs, reload };
-}
 
 // Settings, after Orca's and VS Code's: the sections down the left, one
 // shown at a time. Each field saves when it changes (on blur or Enter); a
@@ -108,6 +97,7 @@ export function SettingsPage({
       </nav>
       <div className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl px-8 py-8">
+          {section === "general" && <GeneralSettings prefs={prefs} save={save} />}
           {section === "folders" && (
             <Page title={t("settings.section.folders")} hint={t("settings.folders.hint")}>
               <ProjectsSetup onChanged={onChanged} />
@@ -157,7 +147,7 @@ export function SettingsPage({
               </SettingsGroup>
             </Page>
           )}
-          {section === "about" && <AboutSection prefs={prefs} save={save} />}
+          {section === "about" && <AboutSection />}
         </div>
       </div>
     </div>
@@ -300,10 +290,10 @@ function LanguageSettings() {
   );
 }
 
-function AboutSection({ prefs, save }: { prefs: Prefs; save: (patch: Partial<Prefs>) => Promise<void> }) {
+// The versions and the settings file; the update check lives in General.
+function AboutSection() {
   const t = useT();
-  const [about, setAbout] = useState<About | null>(null);
-  useEffect(() => void Projects.About().then(setAbout, () => {}), []);
+  const { about } = useAbout();
   const source = about?.orchSource === "bundled" ? t("settings.about.bundled") : about?.orchSource === "path" ? t("settings.about.from_path") : "";
   return (
     <Page title={t("settings.section.about")}>
@@ -340,11 +330,6 @@ function AboutSection({ prefs, save }: { prefs: Prefs; save: (patch: Partial<Pre
           )}
         </SettingsRow>
         <SettingsRow title={t("settings.about.file")} hint={<span className="font-mono break-all select-text">{about?.settings ?? "…"}</span>} />
-      </SettingsGroup>
-      <SettingsGroup title={t("settings.about.group.updates")}>
-        <SettingsRow title={t("settings.about.updates")} hint={t("settings.about.updates_hint")}>
-          <Switch on={!prefs.updateCheckOff} onChange={(on) => void save({ updateCheckOff: !on })} />
-        </SettingsRow>
       </SettingsGroup>
     </Page>
   );

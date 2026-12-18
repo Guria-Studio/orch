@@ -189,7 +189,7 @@ makes these calls:
 | New-release check | `api.github.com` (orch's releases) | At most once a day, cached in `~/.orch`; unauthenticated, nothing about you or the project is sent | `ORCH_NO_UPDATE_CHECK=1` |
 | Critical-release gate | the same cached check | `orch run` and `orch dashboard` refuse to start on a version older than a release marked critical; offline, they start anyway | `ORCH_NO_UPDATE_CHECK=1`, or `--skip-update-check` once |
 | Agent CLI version check | `registry.npmjs.org` | `orch doctor`, `orch run` and the dashboard compare each agent CLI with its latest release, once a day per package | `update.check_clis: false`, or `ORCH_NO_UPDATE_CHECK=1` |
-| Desktop app update check | `api.github.com` | Once a day; shows a link, downloads nothing | *Settings > About*, or `ORCH_NO_UPDATE_CHECK=1` |
+| Desktop app update check | `api.github.com` | Once a day; shows a link, downloads nothing | *Settings > General > Updates*, or `ORCH_NO_UPDATE_CHECK=1` |
 | Telemetry | none today | **Opt-in and off by default** (`telemetry.enabled`). No collector is configured in the release build, so even when enabled nothing is sent unless you set `telemetry.endpoint` yourself. `DO_NOT_TRACK` always wins. | Leave it off, or set `DO_NOT_TRACK=1` |
 | `orch publish --to cloud` | a Cloudflare Worker in **your own** Cloudflare account, deployed by `orch cloud setup` | Only when you run it | Do not use it; `orch publish` writes a folder or a `gh-pages` branch instead |
 

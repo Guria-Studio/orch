@@ -103,3 +103,11 @@ describe("the main bundle", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe("the main bundle and Settings", () => {
+  it("never reaches the Settings page statically: it loads when first opened", () => {
+    const { seen } = reach("./main.tsx");
+    const settings = seen.filter((f) => /^\.\/shell\/Settings[A-Z]?\w*\.tsx$/.test(f) || f.startsWith("./shell/settingsRows/"));
+    expect(settings).toEqual([]);
+  });
+});

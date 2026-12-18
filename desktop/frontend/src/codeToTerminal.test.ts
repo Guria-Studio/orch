@@ -53,6 +53,10 @@ describe("needsConfirm", () => {
   it("is false for a tab", () => {
     expect(needsConfirm("echo\thi")).toBe(false);
   });
+  it("with the several-lines confirmation off, asks only for control characters", () => {
+    expect(needsConfirm("cd x\nrm -rf build", { lines: false })).toBe(false);
+    expect(needsConfirm("echo \x1b[2Jhi\nls", { lines: false })).toBe(true);
+  });
 });
 
 describe("pasteData", () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
@@ -33,7 +33,7 @@ import { middleView } from "./home";
 import { TaskPage } from "./shell/TaskPage";
 import { TaskDiffTab } from "./shell/TaskDiffTab";
 import { TerminalView } from "./shell/Terminal";
-import { SettingsPage, usePrefs, type Section } from "./shell/Settings";
+import { usePrefs, type Section } from "./shell/prefs";
 import { OPEN_USAGE_SETTINGS_EVENT } from "./shell/Usage";
 import { BrowserView, NewTabMenu, type NewTabChoice } from "./shell/NewTab";
 import { Browser as BrowserService } from "../bindings/github.com/Guria-Studio/orch/desktop";
@@ -58,6 +58,10 @@ import { markAllStale } from "./quickOpen";
 import { QuickOpen } from "./shell/QuickOpen";
 import { withAgentTrust } from "./agentTrust";
 import type { RemoteTab, TaskWorktree } from "./models";
+
+// Settings loads when first opened, out of the main bundle
+// (scripts/chunk-budget.mjs; bundle.test.ts keeps it out).
+const SettingsPage = lazy(() => import("./shell/Settings").then((m) => ({ default: m.SettingsPage })));
 
 const icon = "size-3.5";
 
@@ -100,7 +104,7 @@ export default function App() {
   const [addRequest, setAddRequest] = useState(0); // > 0: ⌘O asked the sidebar's menu to open
   const [addedCount, setAddedCount] = useState(0); // bumped per project added, for Settings > Folders
   const [treeVersion, setTreeVersion] = useState(0); // bumped to re-read the file tree
-  const [section, setSection] = useState<Section>("folders");
+  const [section, setSection] = useState<Section>("general");
   const { prefs, reload: reloadPrefs } = usePrefs();
   const left = useResize("orch.sidebar", "left");
   const right = useResize("orch.panel", "right");
@@ -571,15 +575,17 @@ export default function App() {
       // With no folder yet Settings is the landing, except for Servers: a
       // server is how someone with no local folder starts.
       main = (
-        <SettingsPage
-          section={section}
-          onSection={setSection}
-          prefs={prefs}
-          onSaved={() => void reloadPrefs()}
-          onChanged={() => void refresh()}
-          workspaces={localWorkspaces} // the default agent is one of this Mac's
-          servers={serversSection}
-        />
+        <Suspense fallback={<div className="h-full" />}>
+          <SettingsPage
+            section={section}
+            onSection={setSection}
+            prefs={prefs}
+            onSaved={() => void reloadPrefs()}
+            onChanged={() => void refresh()}
+            workspaces={localWorkspaces} // the default agent is one of this Mac's
+            servers={serversSection}
+          />
+        </Suspense>
       );
     } else if (middle === "landing") {
       main = <Landing onChanged={() => void refresh()} onServers={() => manageServers(servers.servers.length === 0)} />;

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
@@ -74,7 +76,18 @@ func (p *Projects) StartRun(root string) (workspace.RunState, error) {
 	if err != nil {
 		return workspace.RunState{}, err
 	}
-	return o.RunStart(callCtx(), path)
+	st, err := o.RunStart(callCtx(), path)
+	if !strings.HasPrefix(root, remotePrefix) {
+		// This Mac's run, started now or found going: keep the Mac awake
+		// for it when the person asked (keepawake.go).
+		if err == nil && st.Running {
+			p.keepAwakeFor(st.PID)
+		} else if code, params := workspace.CodeOf(err); code == "run.already_running" {
+			pid, _ := strconv.Atoi(params["pid"])
+			p.keepAwakeFor(pid)
+		}
+	}
+	return st, err
 }
 
 // StopRun is bound: it asks the run of root to drain, or with now to stop at

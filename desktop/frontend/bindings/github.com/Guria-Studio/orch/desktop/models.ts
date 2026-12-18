@@ -33,12 +33,52 @@ export interface About {
      * the settings file
      */
     "settings": string;
+
+    /**
+     * OnPath is the orch a terminal finds on PATH (the login shell's, which
+     * the app took at launch), whichever orch the app runs; "" when there is
+     * none, so `orch` in a terminal says "command not found".
+     */
+    "onPath": string;
+
+    /**
+     * KeepAwake is whether this host can keep the computer awake during a
+     * run (macOS: keepawake.go); the page hides the setting otherwise.
+     */
+    "keepAwake": boolean;
 }
 
 /**
  * AgentInfo is one agent the picker offers (moved to the workspace seam, F8.1).
  */
 export type AgentInfo = workspace$0.AgentInfo;
+
+/**
+ * AgentSkills is whether the skills this orch ships are in one agent's skills
+ * folder (Settings > Command line): what `orch install-skills --target
+ * <agent>` would find there.
+ */
+export interface AgentSkills {
+    /**
+     * "claude" | "codex"
+     */
+    "target": string;
+
+    /**
+     * its skills folder
+     */
+    "dir": string;
+
+    /**
+     * State: "installed" (every skill as shipped), "missing" (one or more
+     * not there) or "different" (all there, one or more edited or of another
+     * release: install-skills keeps those unless --force).
+     */
+    "state": string;
+    "current": number;
+    "different": number;
+    "total": number;
+}
 
 /**
  * BrowserState is the start page's lists.
@@ -461,6 +501,23 @@ export interface Prefs {
      * app (updates.go); a file without the key checks.
      */
     "updateCheckOff"?: boolean;
+
+    /**
+     * KeepAwake is "run" to keep the Mac from idle sleep while an `orch run`
+     * goes (keepawake.go, macOS only); "" (and every old file) is Off.
+     */
+    "keepAwake"?: string;
+
+    /**
+     * The confirmations the person turned off (Settings > Confirmations);
+     * a file without the keys asks, as the app always did. Only the page
+     * reads them: ConfirmCodeRunOff is a chat code block's Run of several
+     * lines (a block with control characters still asks), and
+     * ConfirmWorktreeWriteOff the first Source Control write in a task's
+     * worktree.
+     */
+    "confirmCodeRunOff"?: boolean;
+    "confirmWorktreeWriteOff"?: boolean;
 }
 
 /**

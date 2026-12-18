@@ -8,7 +8,7 @@ import { UPDATE_CHECK_MS, UPDATE_DISMISSED_KEY, updateNotice } from "../updates"
 
 // The status bar's new-release notice: a link to the release page of a newer
 // app (opened in the system browser; nothing is downloaded here) and an × that
-// hides that version. Settings > About turns the check off.
+// hides that version. Settings > General > Updates turns the check off.
 export function UpdateNotice() {
   const t = useT();
   const [update, setUpdate] = useState<DesktopUpdate | null>(null);

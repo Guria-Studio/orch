@@ -192,6 +192,25 @@ func TestAboutNamesTheOrchAndAMismatch(t *testing.T) {
 	}
 }
 
+// Settings > Command line says whether a terminal finds `orch`: the PATH one,
+// whichever orch the app itself runs, and "" when there is none. It also
+// says whether this host can keep the Mac awake (macOS only).
+func TestAboutNamesTheOrchOnPath(t *testing.T) {
+	defer func(f func() *orchResolver) { appOrch = f }(appOrch)
+	dir := t.TempDir()
+	writeGzBundle(t, dir, "bundled ")
+	appOrch = func() *orchResolver { return testResolver(t, dir, "/opt/homebrew/bin/orch") }
+	p := &Projects{path: filepath.Join(t.TempDir(), "desktop.json"), awake: &keepAwake{goos: "darwin"}}
+	if a := p.About(); a.OnPath != "/opt/homebrew/bin/orch" || a.OrchSource != orchBundled || !a.KeepAwake {
+		t.Errorf("About = %+v, want the bundled orch run, the PATH one named and keep-awake offered", a)
+	}
+	appOrch = func() *orchResolver { return testResolver(t, dir, "") }
+	p.awake = &keepAwake{goos: "linux"}
+	if a := p.About(); a.OnPath != "" || a.KeepAwake {
+		t.Errorf("About = %+v, want no PATH orch and no keep-awake off macOS", a)
+	}
+}
+
 // What this Mac's host runs (`orch init`): the resolved orch by default, a
 // test's fake when set, and plain "orch" (never "", which would run the app
 // itself) when there is none.

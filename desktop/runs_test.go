@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -279,6 +280,15 @@ func TestRunMethodsRunALocalProject(t *testing.T) {
 		}
 	}
 
+	// Keep awake on: the run started, and the one StartRun finds going, are
+	// held (a fake caffeinate).
+	awake := &fakeCaffeinate{}
+	p.path = filepath.Join(t.TempDir(), "desktop.json")
+	p.awake = &keepAwake{goos: "darwin", start: awake.start}
+	if err := p.SetPrefs(Prefs{KeepAwake: keepAwakeRun}); err != nil {
+		t.Fatal(err)
+	}
+
 	st, err := p.StartRun(root)
 	if err != nil || !st.Running || st.PID <= 0 {
 		t.Fatalf("StartRun = %+v, %v", st, err)
@@ -287,8 +297,15 @@ func TestRunMethodsRunALocalProject(t *testing.T) {
 	if resolves == 0 {
 		t.Error("StartRun did not resolve the app's orch")
 	}
+	if started, _ := awake.snapshot(); !slices.Equal(started, []int{st.PID}) {
+		t.Errorf("kept awake for %v, want the run's pid %d", started, st.PID)
+	}
+	p.awake.release()
 	_, err = p.StartRun(root)
 	wantRunCode(t, err, "run.already_running")
+	if started, _ := awake.snapshot(); !slices.Equal(started, []int{st.PID, st.PID}) {
+		t.Errorf("kept awake for %v, want the run found going held again", started)
+	}
 
 	if err := p.AttachRunOutput(root, 0); err != nil {
 		t.Fatal(err)

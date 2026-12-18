@@ -37,7 +37,8 @@ export function Add(target: string, name: string): $CancellablePromise<$models.S
  * AddFolder is bound: adds path of server id as a folder this Mac works in
  * and returns its qualified root (remote://<id><path>). The server validates
  * it through folders.sync: a path that is missing, not a directory or not
- * absolute is refused with its coded error and nothing is saved.
+ * absolute, or too broad ("/", home, a system root: remote.folder_too_broad),
+ * is refused with its coded error and nothing is saved.
  */
 export function AddFolder(id: string, path: string): $CancellablePromise<string> {
     return $Call.ByID(1744441803, id, path);
