@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -305,4 +306,72 @@ func TestRouterFolderLeavesLocalRoots(t *testing.T) {
 		t.Error("a remote root reported as local")
 	}
 	wantFolderCode(t, err, "remote.bad_target")
+}
+
+// The file tree's context menu on a remote folder: New File, New Folder,
+// Rename, Duplicate and Paste are the server's (files.Create ...), not this
+// Mac's, which refused the qualified root as a folder it never added.
+func TestRemoteFolderCreateRenameDuplicatePaste(t *testing.T) {
+	_, s, f, id := folderServer(t)
+	dir := seededDir(t)
+	root, err := s.AddFolder(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	made, err := f.Create(root, "", "newdir", true)
+	if err != nil {
+		t.Fatalf("Create folder: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "newdir")); err != nil || !info.IsDir() {
+		t.Fatalf("Create folder = %q, on the server: %v", made, err)
+	}
+	if _, err := f.Create(root, "newdir", "note.txt", false); err != nil {
+		t.Fatalf("Create file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "newdir", "note.txt")); err != nil {
+		t.Fatalf("Create file on the server: %v", err)
+	}
+	if _, err := f.Rename(root, "newdir/note.txt", "renamed.txt"); err != nil {
+		t.Fatalf("Rename: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "newdir", "renamed.txt")); err != nil {
+		t.Fatalf("Rename on the server: %v", err)
+	}
+	if _, err := f.Duplicate(root, "a.txt"); err != nil {
+		t.Fatalf("Duplicate: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a copy.txt")); err != nil {
+		t.Fatalf("Duplicate on the server: %v", err)
+	}
+	if _, err := f.Paste(root, "b.txt", "sub"); err != nil {
+		t.Fatalf("Paste: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sub", "b.txt")); err != nil {
+		t.Fatalf("Paste on the server: %v", err)
+	}
+}
+
+// Trash, Reveal and Open With on a remote folder say they act on this Mac
+// only, instead of files.not_added (the qualified root checked against this
+// Mac's folders), and touch nothing.
+func TestRemoteFolderTrashRevealOpenWithRefuse(t *testing.T) {
+	_, s, f, id := folderServer(t)
+	dir := seededDir(t)
+	root, err := s.AddFolder(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{
+		"Trash":    f.Trash(root, "a.txt"),
+		"Reveal":   f.Reveal(root, "a.txt"),
+		"OpenWith": f.OpenWith(root, "a.txt", "default"),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "server") {
+			t.Errorf("%s = %v, want a refusal naming the server", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a.txt")); err != nil {
+		t.Errorf("a.txt is gone: %v", err)
+	}
 }

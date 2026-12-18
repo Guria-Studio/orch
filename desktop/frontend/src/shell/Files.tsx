@@ -11,7 +11,8 @@ import { clampReveal, onReveal, peekReveal, pendingReveal, previewScrollTop, req
 import { Code, Markdown } from "./Code";
 import { ContextMenu } from "./ContextMenu";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { absPath, baseOf, buildMenu, dirOf, importSummary, nameProblem, type Caps, type Target } from "./fileMenu";
+import { absPath, baseOf, buildMenu, dirOf, importSummary, menuScope, nameProblem, type Caps, type Target } from "./fileMenu";
+import { hostOf } from "../hosts";
 import { fmt, useT } from "../i18n";
 import { setPathDrag } from "../composer";
 import { errorText as codedErrorText } from "../coded";
@@ -188,6 +189,8 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
     setConfirm(null);
   }, [root]);
   const closeMenu = useCallback(() => setMenu(null), []);
+  // A server's folder: Reveal and Open With show why they are this Mac's only.
+  const scope = menuScope(root, caps, servers?.servers.find((sv) => sv.id === hostOf(root))?.name);
 
   const act = async (id: string) => {
     const tg = menu?.target ?? null;
@@ -374,7 +377,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
           {found.length >= 200 && <li className="px-3 py-1 text-2xs text-muted-fg">{t("files.first_matches", { count: 200 })}</li>}
         </ul>
       )}
-      {menu && <ContextMenu at={menu.at} items={buildMenu(menu.target, caps, !!clip && clip.root === root)} onPick={(id) => void act(id)} onClose={closeMenu} />}
+      {menu && <ContextMenu at={menu.at} items={buildMenu(menu.target, scope.caps, !!clip && clip.root === root, scope.remote)} onPick={(id) => void act(id)} onClose={closeMenu} />}
       {confirm && <ConfirmTrash name={baseOf(confirm.path)} dir={confirm.dir} onConfirm={() => void trash()} onCancel={() => setConfirm(null)} />}
     </div>
     </TreeCtx.Provider>
