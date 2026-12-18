@@ -51,7 +51,7 @@ func (s *server) taskDir(task string) string {
 
 func (s *server) learn(_ context.Context, _ *mcpsdk.CallToolRequest, in learnIn) (*mcpsdk.CallToolResult, learnOut, error) {
 	refuse := func(msg string) (*mcpsdk.CallToolResult, learnOut, error) {
-		return &mcpsdk.CallToolResult{IsError: true}, learnOut{Message: msg}, nil
+		return toolError(msg, learnOut{Message: msg})
 	}
 	if !s.opts.Knowledge {
 		return refuse(knowledgeOff)
@@ -85,7 +85,7 @@ type knowledgeSearchOut struct {
 
 func (s *server) knowledgeSearch(ctx context.Context, _ *mcpsdk.CallToolRequest, in knowledgeSearchIn) (*mcpsdk.CallToolResult, knowledgeSearchOut, error) {
 	if !s.opts.Knowledge {
-		return &mcpsdk.CallToolResult{IsError: true}, knowledgeSearchOut{Lessons: []knowledge.Lesson{}, Message: knowledgeOff}, nil
+		return toolError(knowledgeOff, knowledgeSearchOut{Lessons: []knowledge.Lesson{}, Message: knowledgeOff})
 	}
 	task := strings.TrimSpace(in.TaskID)
 	if task == "" {

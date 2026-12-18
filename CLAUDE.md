@@ -93,7 +93,7 @@ under `docs/history/brainstorm/go-migration-notes/` are history.
 
 **Go toolchain.** `go.mod`'s directive is the only source: `.github/workflows/go.yml`
 reads it with `go-version-file: go.mod`. The floor is set by `modernc.org/sqlite`
-(and `modernc.org/libc`, `golang.org/x/sys`), which declare `go 1.25.0`.
+(and `modernc.org/libc`, `golang.org/x/sys`), which declare `go 1.26.0`.
 `golangci-lint` must be built with a Go **at least as new** as that directive or
 it refuses to run — hence v2.13.2 in the workflow (v2's config schema differs from
 v1's; see `.golangci.yml`).

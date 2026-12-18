@@ -29,7 +29,7 @@ func (s *server) ask(ctx context.Context, _ *mcpsdk.CallToolRequest, in askIn) (
 	out := askOut{TaskID: in.TaskID}
 	refuse := func(msg string) (*mcpsdk.CallToolResult, askOut, error) {
 		out.Message = msg
-		return &mcpsdk.CallToolResult{IsError: true, Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: msg}}}, out, nil
+		return toolError(msg, out)
 	}
 	switch {
 	case strings.TrimSpace(in.TaskID) == "":
