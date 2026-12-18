@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLanguage, type Lang } from "../i18n";
-import { absPath, baseOf, buildMenu, dirOf, importSummary, isBrowsable, nameProblem, type Caps, type MenuItem } from "./fileMenu";
+import { absPath, baseOf, buildMenu, dirOf, importSummary, isBrowsable, menuScope, nameProblem, type Caps, type MenuItem } from "./fileMenu";
 
 afterEach(() => setLanguage("en"));
 
@@ -100,6 +100,21 @@ describe("buildMenu on a remote root", () => {
   it("leaves a local file's trash without a confirmation", () => {
     const trash = find(buildMenu({ path: "a", dir: false }, mac, false, null), "trash");
     expect(trash && trash.kind === "item" && trash.confirm).toBeUndefined();
+  });
+});
+
+describe("menuScope", () => {
+  it("keeps a local folder's caps and has no remote scope", () => {
+    expect(menuScope("/Users/me/app", mac)).toEqual({ caps: mac, remote: null });
+  });
+  it("names the server of a remote folder and leaves out Move to Trash, which the server does not serve", () => {
+    const { caps, remote } = menuScope("remote://ab12cd34/srv/app", mac, "dev-box");
+    expect(remote).toEqual({ server: "dev-box" });
+    expect(caps.trash).toBe(false);
+    const ids = labels(buildMenu({ path: "a.txt", dir: false }, caps, false, remote));
+    expect(ids).toContain("new-file");
+    expect(ids).not.toContain("trash");
+    expect(menuScope("remote://ab12cd34/srv/app", mac).remote).toEqual({ server: "ab12cd34" });
   });
 });
 
