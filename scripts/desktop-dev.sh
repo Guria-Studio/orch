@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # scripts/desktop-dev.sh — run the orch desktop app (desktop/) in development:
 # checks the prerequisites, installs the Wails CLI pinned by desktop/go.mod
-# when it is missing or another version, builds the server binaries
-# (`wails3 task build:server`) when there are none, refuses to start a second
-# dev session, then hands over to `wails3 dev` in desktop/.
+# when it is missing or another version, refuses to start a second dev
+# session, then hands over to `wails3 dev` in desktop/, whose first step
+# (desktop/build/config.yml) rebuilds the server binaries when the orch
+# sources changed (`wails3 task build:server`, fingerprinted by Task).
 #
 # Usage:
 #   ./scripts/desktop-dev.sh [--check] [--clean] [--] [wails3 dev flags...]
@@ -63,10 +64,10 @@ that argument and everything after it go to \`wails3 dev\` unchanged, e.g.
 
 Needs: go (desktop/go.mod's version, or a toolchain Go can download), node,
 pnpm, Xcode's command line tools on macOS, and wails3 at the version
-desktop/go.mod pins (installed with \`go install\` when missing). When
-desktop/bin/server/SHA256SUMS is missing, a launch first runs
-\`wails3 task build:server\` (the binaries a connect to a server installs).
-Ctrl+C stops the session.
+desktop/go.mod pins (installed with \`go install\` when missing). Each
+\`wails3 dev\` build cycle first runs \`wails3 task build:server\` (the binaries
+a connect to a server installs), which Task skips while ../cmd, ../internal,
+go.mod and go.sum are unchanged. Ctrl+C stops the session.
 EOF
 }
 
@@ -216,7 +217,6 @@ port_owner() {
 FAILED=0
 WAILS_PIN=''
 WAILS_NEEDS_INSTALL=0
-SERVER_NEEDS_BUILD=0
 
 check_tools() {
   local need have_go tc gopath gobin out
@@ -317,13 +317,13 @@ check_tools() {
   fi
 
   # the server binaries a connect to a server installs (serverbin.go reads
-  # desktop/bin/server under wails3 dev) — not fatal, built on launch
+  # desktop/bin/server under wails3 dev) — informational: wails3 dev's first
+  # step rebuilds them when the orch sources changed (build/config.yml), so a
+  # bin/server from an older checkout is never what a server gets
   if [ -f "$DESKTOP_DIR/bin/server/SHA256SUMS" ]; then
-    ok "server binaries built (desktop/bin/server)"
+    ok "server binaries present (desktop/bin/server; wails3 dev rebuilds them when the sources change)"
   else
-    warn "server binaries not built: connecting to a server will fail"
-    hint "a launch runs \`wails3 task build:server\` in desktop/ first (or run it yourself)"
-    SERVER_NEEDS_BUILD=1
+    warn "server binaries not built yet: wails3 dev builds them before the app starts"
   fi
 }
 
@@ -415,18 +415,6 @@ if [ "$WAILS_NEEDS_INSTALL" = 1 ]; then
   hash -r
   have wails3 || die "wails3 installed but not on PATH ($(go env GOPATH)/bin)"
   ok "wails3 $(wails3_version) ($(command -v wails3))"
-fi
-
-# Not fatal: the app runs without them, only a connect to a server fails, and
-# the app looks for them again on each connect, so building them later works.
-if [ "$SERVER_NEEDS_BUILD" = 1 ]; then
-  info "Building the server binaries: wails3 task build:server in desktop/ (four cross-compiles of orch)"
-  if (cd "$DESKTOP_DIR" && wails3 task build:server); then
-    ok "server binaries built (desktop/bin/server)"
-  else
-    warn "wails3 task build:server failed: the app runs, but connecting to a server will fail"
-    hint "fix the error above, then run \`wails3 task build:server\` in desktop/; the running app picks it up on the next connect"
-  fi
 fi
 
 info "Starting wails3 dev in desktop/ (Vite on port $VITE_PORT; Ctrl+C to stop)"
