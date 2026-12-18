@@ -399,6 +399,13 @@ apart, and install orch on a server.
   printf 'ORCH-PROBE %s %s %s %s\n' "$(uname -s)" "$(uname -m)" "$(command -v gunzip >/dev/null && echo gz)" "$(command -v sha256sum || command -v shasum)"; exit 3
   ```
 
+  When the key is installed but `~/.orch/bin/current` points elsewhere (an
+  install by another app version came after it, or this app went back a
+  version), the script first flips `current` to the key the same way the
+  install does (a temporary link renamed over it), best effort and silent on
+  stdout, so the `orch` a server terminal, agent or run finds first is the
+  app's version. (Added 2026-12-18; before, only an install moved `current`.)
+
   Exit 3 with a probe line means "not installed": the desktop checks the
   platform against `Linux|Darwin` × `x86_64|amd64|aarch64|arm64` and refuses
   anything else with `remote.unsupported_platform {os, arch}` before writing
@@ -599,7 +606,7 @@ under the user cache dir). No SSH secret is stored anywhere.
 ```
 ~/.orch/
   bin/<key>/orch               installed versions (key = <version>-<sha12>)
-  bin/current -> <key>         newest installed; first on PATH of what the daemon starts
+  bin/current -> <key>         the key the last connected app attached with; first on PATH of what the daemon starts
   bin/.install.XXXXXX/         an install in progress (removed on failure or by GC)
   run/ws.sock, run/ws.lock     the daemon's socket (dir 0700) and its flock
   log/workspace.log            daemon log, 1 MiB × 2

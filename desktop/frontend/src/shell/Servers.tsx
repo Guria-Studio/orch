@@ -150,6 +150,11 @@ function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, on
       )}
       {s.name && s.name !== s.target && <span className="truncate font-mono text-2xs text-muted-fg/70">{s.target}</span>}
       <span className="text-xs text-muted-fg">{t(`remote.servers.state.${s.state}` as never)}</span>
+      {s.version && (
+        <span aria-label={t("remote.servers.version", { version: s.version })} className="font-mono text-2xs text-muted-fg/70">
+          orch {s.version}
+        </span>
+      )}
       <span className="ml-auto flex flex-wrap gap-1 text-xs">
         {s.state === "offline" && (
           <button type="button" className={btn} onClick={() => run(ServersApi.Connect(s.id))}>

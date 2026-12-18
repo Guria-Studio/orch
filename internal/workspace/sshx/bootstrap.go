@@ -27,12 +27,26 @@ import (
 // so the outer quoting is literal in all of them. `exec` keeps one process
 // from the login shell down to orch, so the attach owns ssh's stdio.
 //
+// An installed key that ~/.orch/bin/current does not point at gets it
+// before the attach, as InstallScript's last step would have (the same
+// rename of a temporary link over it): the orch a server terminal or run
+// finds first on PATH (local.CurrentDir, ORCH_BIN) is then the app's version,
+// not whichever install came last, and the version GC keeps current's
+// target. It is best effort and silent (stderr only, never stdout, which
+// carries the HELLO): a server that cannot move the link still attaches.
+//
 // The probe line's fields are `uname -s`, `uname -m`, "gz" when gunzip is on
 // PATH (empty otherwise) and the path of sha256sum or else shasum (empty when
 // neither is there); an empty field still keeps its separating space.
 const ProbeAttachScript Script = `exec /bin/sh -c '` +
-	`b="$HOME/.orch/bin/{key}/orch"; ` +
-	`if [ -x "$b" ]; then exec "$b" workspace attach --stdio; fi; ` +
+	`B="$HOME/.orch/bin"; b="$B/{key}/orch"; ` +
+	`if [ -x "$b" ]; then ` +
+	`if [ "$(readlink "$B/current" 2>/dev/null)" = "{key}" ]; then :; else ` +
+	`l="$B/.current.$$"; ` +
+	`if ln -s "{key}" "$l" 2>/dev/null; then ` +
+	`mv -T "$l" "$B/current" 2>/dev/null || mv -h "$l" "$B/current" 2>/dev/null || ln -sfn "{key}" "$B/current" 2>/dev/null; ` +
+	`rm -f "$l" 2>/dev/null; fi; fi; ` +
+	`exec "$b" workspace attach --stdio; fi; ` +
 	`printf "ORCH-PROBE %s %s %s %s\n" "$(uname -s)" "$(uname -m)" ` +
 	`"$(command -v gunzip >/dev/null && echo gz)" ` +
 	`"$(command -v sha256sum || command -v shasum)"; ` +

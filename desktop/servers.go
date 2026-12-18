@@ -114,6 +114,10 @@ type ServerInfo struct {
 	OS          string  `json:"os"`
 	Arch        string  `json:"arch"`
 	Home        string  `json:"home"`
+	// Version is the orch the server's daemon runs (host.info), "" until it
+	// answered: after a connect it is this app's (an older or newer daemon
+	// is replaced, remote/upgrade.go), and the row shows it.
+	Version string `json:"version,omitempty"`
 	// Error, ErrorCode and Params say why it is offline, when it failed.
 	Error     string             `json:"error,omitempty"`
 	ErrorCode string             `json:"errorCode,omitempty"`
@@ -258,7 +262,7 @@ func (s *Servers) infoLocked(srv SavedServer) ServerInfo {
 	if !st.LastContact.IsZero() {
 		info.LastContact = st.LastContact.UTC().Format(time.RFC3339)
 	}
-	info.OS, info.Arch, info.Home = c.host.OS, c.host.Arch, c.host.Home
+	info.OS, info.Arch, info.Home, info.Version = c.host.OS, c.host.Arch, c.host.Home, c.host.Version
 	info.Notices = slices.Clone(c.host.Notices)
 	if st.Err != nil {
 		info.Error = st.Err.Error()
