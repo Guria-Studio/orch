@@ -71,7 +71,7 @@ jobs:
       reason: ${{ steps.evaluate.outputs.reason }}
       changed_lines: ${{ steps.evaluate.outputs.changed_lines }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -223,7 +223,7 @@ jobs:
       pull-requests: write
       checks: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # Full history, so the prompt step can build the diff itself when
@@ -328,7 +328,7 @@ jobs:
       # The CLI itself, not the run-gemini-cli action: the action hands the
       # prompt over as one environment string and one argv string, both
       # capped at 128 KiB. Pinned version, installed without the API key.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.key.outputs.present == 'true'
         with:
           node-version: '22'
@@ -370,7 +370,7 @@ jobs:
       - name: Keep the raw reviewer output
         if: steps.key.outputs.present == 'true'
         run: cp raw.txt reviewer-raw.txt 2>/dev/null || touch reviewer-raw.txt
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.key.outputs.present == 'true'
         with:
           name: reviewer-raw-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
@@ -430,7 +430,7 @@ jobs:
       # The validated verdict, for the next measurement (#521 recommendation
       # 8): the comment is edited in place and its edit history is not a
       # dependable record.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.parse.outcome == 'success' || steps.parse_retry.outcome == 'success'
         with:
           name: review-json-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
