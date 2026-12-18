@@ -2,6 +2,7 @@
 // and the checks on a typed name. Pure, so it is tested without a window.
 import type { ImportResult } from "../models";
 import { t } from "../i18n";
+import { parseRoot } from "../hosts";
 
 export type OpenApp = { id: string; label: string };
 export type Caps = { reveal: boolean; trash: boolean; apps: OpenApp[] };
@@ -26,6 +27,15 @@ export type MenuItem =
 
 // The server a remote root lives on; null for a local root.
 export type RemoteScope = { server: string } | null;
+
+// The menu's scope for root: null for a folder on this Mac; for a server's,
+// its name (serverName, "" for the id) and the caps without Move to Trash,
+// which the server does not serve yet (the Go side refuses it).
+export function menuScope(root: string, caps: Caps, serverName = ""): { caps: Caps; remote: RemoteScope } {
+  const { host } = parseRoot(root);
+  if (host === "local") return { caps, remote: null };
+  return { caps: { ...caps, trash: false }, remote: { server: serverName || host } };
+}
 
 const sep: MenuItem = { kind: "sep" };
 const item = (id: string, label: string, extra: Partial<MenuItem> = {}): MenuItem => ({ kind: "item", id, label, ...extra }) as MenuItem;
