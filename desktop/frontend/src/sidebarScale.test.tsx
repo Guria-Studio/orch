@@ -1,0 +1,139 @@
+// @vitest-environment jsdom
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Workspace } from "./api";
+import type { Conversation } from "./chat";
+import type { FolderOverview } from "./models";
+import type { ServerInfo } from "./servers";
+import { buildSidebar, type ProjectEntry, type SidebarInput, type SidebarModel, type SidebarRow } from "./sidebarModel";
+import { emptyOverviews } from "./sidebarSnapshot";
+import { ProjectTree } from "./shell/ProjectTree";
+
+// NFR-2 scale guard (docs/arch/005 D14, "Join cost or rendering at 300 rows"):
+// 10 projects x 30 task worktrees. The bounds are regression guards the task
+// asks for by name; they log what they measured. If one fails, D14 says
+// windowing is written by hand in ProjectTree, a contract change to raise.
+
+afterEach(cleanup);
+
+const PROJECTS = 10;
+const WORKTREES = 30;
+const BUILD_BOUND_MS = 20;
+const RENDER_BOUND_MS = 100;
+
+const srv: ServerInfo = { id: "devbox", name: "devbox", target: "u@h", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" };
+
+const rootOf = (i: number) => (i < 8 ? `/Users/me/p${i}` : `remote://devbox/srv/p${i}`);
+
+function syntheticInput(): SidebarInput {
+  const workspaces: Workspace[] = Array.from({ length: PROJECTS }, (_, i) => ({ root: rootOf(i), name: `p${i}`, project: null }));
+  const byRoot = new Map<string, FolderOverview>();
+  const conversations: Conversation[] = [];
+  workspaces.forEach((w, i) => {
+    const worktrees = Array.from({ length: WORKTREES }, (_, k) => ({ taskId: `T${i}.${k}`, root: `${w.root}.worktrees/T${i}.${k}`, branch: `orch/T${i}.${k}`, legacy: false, status: "in-progress", last_updated: "2026-12-01T10:00:00Z" }));
+    byRoot.set(w.root, { root: w.root, checkout: { branch: "develop", repo: true, worktree: false }, headAt: "2026-12-01T09:00:00Z", orch: true, worktrees, truncated: false, prs: { state: "ok" } } as unknown as FolderOverview);
+    for (let c = 0; c < 5; c++) {
+      conversations.push({ id: `c${i}.${c}`, projectId: w.root, root: w.root, agent: "claude", version: "1", options: [], items: [], busy: c < 2 } as unknown as Conversation);
+    }
+  });
+  return {
+    workspaces,
+    overviews: { ...emptyOverviews(), byRoot },
+    conversations,
+    servers: { servers: [srv] },
+    hits: null,
+    expanded: new Set(),
+    dismissed: {},
+    now: Date.parse("2026-12-01T12:00:00Z"),
+    localLabel: "This Mac",
+  };
+}
+
+const noop = () => {};
+const tree = (model: SidebarModel) => (
+  <ProjectTree
+    model={model}
+    activeRoot=""
+    chatId=""
+    view="home"
+    conversations={[]}
+    servers={[srv]}
+    onWorkspace={noop}
+    onOpenWorktree={noop}
+    onOpenTerminal={noop}
+    onConversation={noop}
+    onNewConversation={noop}
+    onInitOrch={noop}
+    onToggleHost={noop}
+    onToggleProject={noop}
+    foldedHosts={new Set()}
+    foldedProjects={new Set()}
+    openCheckouts={new Set()}
+    onToggleCheckout={noop}
+    onExpandHidden={noop}
+    onDismissHint={noop}
+  />
+);
+
+function renderMs(model: SidebarModel): number {
+  const t0 = performance.now();
+  const { unmount } = render(tree(model));
+  const ms = performance.now() - t0;
+  unmount();
+  return ms;
+}
+
+const rowCount = (m: SidebarModel) => m.groups.flatMap((g) => g.projects).reduce((n, p) => n + 1 + p.worktrees.length, 0);
+
+describe("sidebar scale (NFR-2)", () => {
+  it("builds 10 projects x 30 worktrees under 20 ms and renders them under 100 ms", () => {
+    const input = syntheticInput();
+    buildSidebar(input); // warm-up
+    const runs: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const t0 = performance.now();
+      buildSidebar(input);
+      runs.push(performance.now() - t0);
+    }
+    runs.sort((a, b) => a - b);
+    const buildMs = runs[2];
+    const model = buildSidebar(input);
+
+    const t0 = performance.now();
+    const view = render(tree(model));
+    const firstRenderMs = performance.now() - t0;
+    // Checkout and worktree rows only: host and project rows carry data-row too.
+    const rendered = view.container.querySelectorAll('[data-row^="checkout:"], [data-row^="worktree:"]').length;
+    console.log(`sidebarScale: buildSidebar median ${buildMs.toFixed(2)} ms, ProjectTree first render ${firstRenderMs.toFixed(2)} ms, ${rendered} rows`);
+
+    expect(rendered).toBe(rowCount(model));
+    expect(buildMs).toBeLessThan(BUILD_BOUND_MS);
+    expect(firstRenderMs).toBeLessThan(RENDER_BOUND_MS);
+  });
+
+  it("renders a hand-built model of 10 projects x 30 worktree rows under 100 ms", () => {
+    const row = (root: string, k: number): SidebarRow => ({ key: `worktree:${root}:${k}`, kind: "worktree", root: `${root}.worktrees/T${k}`, projectRoot: root, branch: `orch/T${k}`, repo: true, taskId: `T${k}`, agents: [], prs: [], lastAt: "2026-12-01T10:00:00Z", idle: false });
+    const projects: ProjectEntry[] = Array.from({ length: PROJECTS }, (_, i) => {
+      const root = `/Users/me/p${i}`;
+      return {
+        root,
+        name: `p${i}`,
+        host: "local",
+        orch: true,
+        warning: null,
+        avatar: { initials: "P", hue: i },
+        checkout: { key: `checkout:${root}`, kind: "checkout", root, projectRoot: root, branch: "develop", repo: true, agents: [], prs: [], lastAt: "", idle: false },
+        worktrees: Array.from({ length: WORKTREES }, (_, k) => row(root, k)),
+        hidden: [],
+        showHint: false,
+        conversations: [],
+        prState: "ok",
+      };
+    });
+    const model: SidebarModel = { groups: [{ host: "local", label: "This Mac", projects, stale: false }] };
+    renderMs(model); // warm-up: first mount pays module and style costs
+    const ms = renderMs(model);
+    console.log(`sidebarScale: ProjectTree ${PROJECTS * WORKTREES} worktree rows render ${ms.toFixed(2)} ms`);
+    expect(ms).toBeLessThan(RENDER_BOUND_MS);
+  });
+});
