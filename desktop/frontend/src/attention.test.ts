@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import type { ProjectTasks, Task } from "./api";
+import { needsOperator, railAttention } from "./attention";
+
+function task(over: Partial<Task> & { id: string }): Task {
+  return {
+    phase: 1,
+    title: `Task ${over.id}`,
+    description: "",
+    model: "claude/haiku",
+    status: "todo",
+    dependencies: [],
+    files: [],
+    last_updated: "2026-12-18T10:00:00Z",
+    ...over,
+  };
+}
+
+function project(over: Partial<ProjectTasks> & { tasks: Task[] }): ProjectTasks {
+  return {
+    project_id: "orch",
+    project_name: "orch",
+    root: "/work/orch",
+    available: true,
+    in_progress: 0,
+    blocked: 0,
+    done: 0,
+    ...over,
+  };
+}
+
+describe("needsOperator", () => {
+  it("needsOperator: blocked with a question is question", () => {
+    expect(needsOperator(task({ id: "T1", status: "blocked", question: { text: "Which DB?" } }))).toBe("question");
+  });
+
+  it("blocked without a question is null", () => {
+    expect(needsOperator(task({ id: "T1", status: "blocked" }))).toBeNull();
+  });
+
+  it("in-progress and stalled is stalled", () => {
+    expect(needsOperator(task({ id: "T1", status: "in-progress", stalled: true }))).toBe("stalled");
+  });
+
+  it("in-progress and not stalled is null", () => {
+    expect(needsOperator(task({ id: "T1", status: "in-progress", stalled: false }))).toBeNull();
+  });
+});
+
+describe("railAttention", () => {
+  it("railAttention lists an in-progress task with failing CI as ci_failing", () => {
+    const items = railAttention([project({ tasks: [task({ id: "T1", status: "in-progress", ci_status: "failure" })] })]);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ taskId: "T1", reason: "ci_failing" });
+  });
+
+  it("a done task with failing CI is not listed", () => {
+    expect(railAttention([project({ tasks: [task({ id: "T1", status: "done", ci_status: "failure" })] })])).toEqual([]);
+  });
+
+  it("a question is listed", () => {
+    const items = railAttention([project({ tasks: [task({ id: "T1", status: "blocked", question: { text: "Which DB?" } })] })]);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ taskId: "T1", reason: "question", title: "Task T1", projectName: "orch", projectRoot: "/work/orch", at: "2026-12-18T10:00:00Z" });
+  });
+
+  it("a stalled agent is listed", () => {
+    const items = railAttention([project({ tasks: [task({ id: "T1", status: "in-progress", stalled: true })] })]);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ taskId: "T1", reason: "stalled" });
+  });
+
+  it("a task both stalled and failing CI is listed once, as stalled", () => {
+    const items = railAttention([project({ tasks: [task({ id: "T1", status: "in-progress", stalled: true, ci_status: "failure" })] })]);
+    expect(items).toHaveLength(1);
+    expect(items[0].reason).toBe("stalled");
+  });
+
+  it("items are newest first", () => {
+    const items = railAttention([
+      project({
+        tasks: [
+          task({ id: "old", status: "blocked", question: { text: "q" }, last_updated: "2026-12-16T09:00:00Z" }),
+          task({ id: "new", status: "in-progress", stalled: true, last_updated: "2026-12-18T09:00:00Z" }),
+          task({ id: "mid", status: "in-progress", ci_status: "failure", last_updated: "2026-12-17T09:00:00Z" }),
+        ],
+      }),
+    ]);
+    expect(items.map((i) => i.taskId)).toEqual(["new", "mid", "old"]);
+  });
+
+  it("a server project's item carries its /r/ projectBase", () => {
+    const items = railAttention([
+      project({ project_id: "orch", server: "office", tasks: [task({ id: "T1", status: "in-progress", stalled: true })] }),
+    ]);
+    expect(items[0].projectBase).toBe("/r/office/p/orch");
+  });
+
+  it("no task needing the operator gives []", () => {
+    const items = railAttention([
+      project({ tasks: [task({ id: "T1", status: "todo" }), task({ id: "T2", status: "blocked" }), task({ id: "T3", status: "in-progress" })] }),
+    ]);
+    expect(items).toEqual([]);
+  });
+});
