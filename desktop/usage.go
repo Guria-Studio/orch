@@ -90,7 +90,7 @@ type CLIUsage struct {
 // CLIUsage is bound: the connected CLIs (and any switched off) with the quota
 // each really reports. A CLI that fails to read does not affect the others.
 func (p *Projects) CLIUsage() []CLIUsage {
-	home, err := os.UserHomeDir()
+	home, err := userHomeDir()
 	if err != nil {
 		return []CLIUsage{}
 	}

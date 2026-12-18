@@ -20,13 +20,14 @@ import (
 
 // TestMain lets the test binary play an ACP agent (DESKTOP_FAKE_AGENT set):
 // a model option a/b, and each prompt streams "echo: <text>", asks to edit a
-// file and ends the turn by the answer.
+// file and ends the turn by the answer. Otherwise it runs the tests in a home
+// of their own (runHermetic, hermetic_test.go).
 func TestMain(m *testing.M) {
 	if os.Getenv("DESKTOP_FAKE_AGENT") != "" {
 		fakeAgent()
 		return
 	}
-	os.Exit(m.Run())
+	os.Exit(runHermetic(m))
 }
 
 func fakeAgent() {
