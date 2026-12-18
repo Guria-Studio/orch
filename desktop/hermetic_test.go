@@ -117,12 +117,16 @@ func pinGoEnv() {
 }
 
 // The guard itself: a test that puts HOME back to the real one is stopped
-// at the first lookup.
+// at the first lookup. XDG_CONFIG_HOME (Linux) and APPDATA (Windows) are
+// emptied too: os.UserConfigDir reads them before HOME, and runHermetic
+// pointed them at the temporary home.
 func TestTheRealHomeIsRefused(t *testing.T) {
 	if startHome == "" {
 		t.Skip("HOME unset")
 	}
 	t.Setenv("HOME", startHome)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("APPDATA", "")
 	defer func() {
 		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "hermetic:") {
 			t.Errorf("settingsPath() with the real HOME did not panic (recovered %v)", r)
