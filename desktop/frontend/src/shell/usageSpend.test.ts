@@ -148,7 +148,6 @@ describe("spendRing", () => {
     expect(g.state).toBe("budget");
     expect(g.ring).toMatchObject({ r: 9.75, stroke: 2.5, pct: 42, color: "#22c55e", dash: `${0.42 * circ(9.75)} ${circ(9.75)}`, filled: true });
     expect(g.placeholder).toBeNull();
-    expect(g.mark).toBe("$");
     expect(spendRing(sp({ budget: budget(20), week: tot(14) }), 22).ring!.color).toBe("#eab308");
     expect(spendRing(sp({ budget: budget(20), week: tot(18) }), 22).ring!.color).toBe("#ef4444");
   });
@@ -156,26 +155,21 @@ describe("spendRing", () => {
     const g = spendRing(sp({ budget: budget(10), week: tot(25) }), 22);
     expect(g.ring).toMatchObject({ pct: 250, color: "#ef4444", dash: `${circ(9.75)} ${circ(9.75)}`, filled: true });
   });
-  it("is an empty ring with a $ mark without a budget: neither a quota ring nor no-data", () => {
+  it("is an empty ring without a budget: neither a quota ring nor no-data", () => {
     const g = spendRing(sp({ week: tot(8.4) }), 22);
     expect(g.state).toBe("spend");
     expect(g.ring).toMatchObject({ filled: false });
-    expect(g.mark).toBe("$");
     expect(g.placeholder).toBeNull();
     const none = spendRing(sp({ mode: "unknown" }), 22);
     expect(none.ring).toBeNull();
-    expect(none.mark).toBe("");
     expect(none.placeholder!.dot).toBeGreaterThan(0);
   });
-  it("draws no ring for a shared subscription, and marks an unreadable CLI", () => {
+  it("draws no ring for a shared subscription or an unreadable CLI", () => {
     const shared = spendRing(sp({ mode: "subscription", sharesQuotaWith: ["claude"] }), 22);
     expect(shared.ring).toBeNull();
     expect(shared.placeholder).toMatchObject({ dot: 0 });
-    expect(shared.mark).toBe("↗");
     const err = spendRing(sp({ mode: "unknown", error: "boom" }), 22);
     expect(err.ring).toBeNull();
-    expect(err.mark).toBe("!");
-    expect(err.markColor).toBe("#ef4444");
   });
 });
 

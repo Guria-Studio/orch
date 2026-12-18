@@ -5,30 +5,13 @@ import { stateOf, type Conversation } from "../chat";
 import { fmt, useT } from "../i18n";
 import { contextRing, filterChoices, modeMenu, modelPill, SEARCH_AFTER, type ModeItem } from "../sessionOptions";
 import { toastError } from "../toasts";
+import { usePopover } from "./usePopover";
 
 // The composer's controls for the agent's session, after Orca's composer:
 // the model + effort pill, the permission-mode shield and the context ring.
 // Each shows only what the agent reported (ChatService.State/Open and its
 // updates); a change goes to the agent, and the view follows its answer
 // (a "state" event), never the click. A change the agent refuses is a toast.
-
-// A popover above its button that closes on a click elsewhere or Escape.
-function usePopover() {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), setOpen(false));
-    window.addEventListener("mousedown", away);
-    window.addEventListener("keydown", esc, true);
-    return () => {
-      window.removeEventListener("mousedown", away);
-      window.removeEventListener("keydown", esc, true);
-    };
-  }, [open]);
-  return { open, setOpen, ref };
-}
 
 const panel = "absolute bottom-full left-0 z-40 mb-2 rounded-xl border border-line-strong bg-sidebar p-1 text-[13px] shadow-xl shadow-black/40";
 const pillButton = "flex max-w-56 items-center gap-1 rounded-full px-2 py-0.5 text-2xs text-muted-fg hover:bg-white/5 hover:text-fg aria-expanded:bg-white/10 aria-expanded:text-fg";
