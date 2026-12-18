@@ -20,6 +20,8 @@ import * as addproject from "./parts/addproject";
 import * as show from "./parts/show";
 import * as rail from "./parts/rail";
 import * as agentsPanel from "./parts/agentsPanel";
+import * as projects from "./parts/projects";
+import * as rows from "./parts/rows";
 
 // English, the source dictionary. Each surface keeps its messages in
 // parts/<surface>.ts, English beside its translations; this file is the
@@ -47,4 +49,6 @@ export const en = {
   ...show.en,
   ...rail.en,
   ...agentsPanel.en,
+  ...projects.en,
+  ...rows.en,
 };

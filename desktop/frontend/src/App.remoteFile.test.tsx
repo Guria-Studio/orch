@@ -65,7 +65,8 @@ afterEach(() => {
 // The window with the server folder picked in the sidebar: its Files panel.
 async function pickServerFolder() {
   render(<App />);
-  fireEvent.click(await screen.findByTitle("/srv/app")); // the sidebar's entry, under Homelab
+  await screen.findByTitle("/srv/app"); // the sidebar's entry, under Homelab
+  fireEvent.click(document.querySelector<HTMLElement>(`[data-row="checkout:${ROOT}"] button:not([data-row-toggle])`)!); // its checkout row picks the folder
   return (await screen.findByTitle(ROOT)).closest("aside")!;
 }
 
