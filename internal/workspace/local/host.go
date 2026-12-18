@@ -59,6 +59,9 @@ type Options struct {
 	// registry changes, so it is asked for on every request. nil, or a nil
 	// handler, serves no project (503); the error says why none opened.
 	Portfolio func() (http.Handler, error)
+	// PRs lists open pull requests for Files.Overview; F13 wires it. nil:
+	// every PRSummary is {State: "off"}.
+	PRs *PRLister
 }
 
 // StartFunc starts cmd on a pseudo-terminal of the given size; pty.StartWithSize

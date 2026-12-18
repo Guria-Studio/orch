@@ -269,7 +269,7 @@ func (c *conn) handlers() map[string]wire.Handler {
 
 		wire.MethodDaemonShutdown: c.daemonShutdown,
 	}
-	for _, part := range []map[string]wire.Handler{c.filesHandlers(), c.gitHandlers(), c.searchHandlers(), c.uploadHandlers(), c.orchHandlers(), c.runHandlers(), c.chatHandlers(), c.repoHandlers()} {
+	for _, part := range []map[string]wire.Handler{c.filesHandlers(), c.gitHandlers(), c.searchHandlers(), c.uploadHandlers(), c.orchHandlers(), c.runHandlers(), c.chatHandlers(), c.repoHandlers(), c.overviewHandlers()} {
 		for m, h := range part {
 			table[m] = h
 		}

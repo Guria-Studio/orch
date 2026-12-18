@@ -109,6 +109,9 @@ type Files interface {
 	Branch(ctx context.Context, root string) (string, error)
 	Checkout(ctx context.Context, root string) (Checkout, error)
 	Worktrees(ctx context.Context, projectRoot string) (WorktreeList, error)
+	// Overview is one FolderOverview per root, in the order asked: checkout,
+	// task worktrees and open PRs (docs/arch/005, C1).
+	Overview(ctx context.Context, roots []string) ([]FolderOverview, error)
 	List(ctx context.Context, root, rel string) ([]Entry, error)
 	Find(ctx context.Context, root, query string) ([]Entry, error)
 	Read(ctx context.Context, root, rel string) (FileContent, error)
