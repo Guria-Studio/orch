@@ -42,10 +42,10 @@ func TestOverviewReadsAProjectsCheckoutAndWorktrees(t *testing.T) {
 		t.Fatalf("worktrees = %+v; want one", o.Worktrees)
 	}
 	w := o.Worktrees[0]
-	if w.TaskID != "T1" || w.Root != wt || w.Branch != "orch/T1" || w.Legacy || w.HeadAt != "" {
-		t.Errorf("worktree = %+v", w)
+	if w.TaskID != "T1" || w.Root != wt || w.Branch != "orch/T1" || w.Legacy || w.HeadAt == "" {
+		t.Errorf("worktree = %+v; want its headAt set after the commit", w)
 	}
-	if o.HeadAt != "" || o.PRs.State != "off" || o.PRs.Open == nil || o.Truncated {
+	if o.HeadAt == "" || o.PRs.State != "off" || o.PRs.Open == nil || o.Truncated {
 		t.Errorf("headAt/prs/truncated = %q %+v %v", o.HeadAt, o.PRs, o.Truncated)
 	}
 }
