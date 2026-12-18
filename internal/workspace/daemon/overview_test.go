@@ -67,3 +67,22 @@ func TestOverviewHandlerRefusesTooManyRoots(t *testing.T) {
 		t.Errorf("200 roots = %d entries, %v; want them all answered", len(got), err)
 	}
 }
+
+// F13.1.T1: the daemon's host carries a PRLister, so a registered git project
+// answers prs.state pending the first time, not off.
+func TestDaemonOverviewHasPRLister(t *testing.T) {
+	f := startDaemon(t)
+	proj, _ := projectWithWorktree(t)
+	c, _ := dial(t, f.sock)
+	var res foldersSyncResult
+	if err := c.Call(ctxT(t), wire.MethodFoldersSync, foldersSyncParams{Client: "test-mac", Folders: []string{proj}}, &res); err != nil || len(res.Admitted) != 1 {
+		t.Fatalf("folders.sync = %+v, %v", res, err)
+	}
+	var got []workspace.FolderOverview
+	if err := c.Call(ctxT(t), wire.MethodFilesOverview, overviewParams{Roots: []string{proj}}, &got); err != nil || len(got) != 1 {
+		t.Fatalf("files.Overview = %+v, %v", got, err)
+	}
+	if got[0].PRs.State != "pending" || got[0].PRs.Open == nil {
+		t.Errorf("prs = %+v; want pending with a non-nil Open", got[0].PRs)
+	}
+}

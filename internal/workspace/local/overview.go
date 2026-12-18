@@ -46,6 +46,12 @@ func (f Files) overviewOf(ctx context.Context, root string, isProject, isOther b
 		return withError(o, err)
 	}
 	o.Checkout = co
+	if co.Repo {
+		o.HeadAt = folderHeadAt(root)
+		if f.opts.PRs != nil {
+			o.PRs = f.opts.PRs.Summary(root, isProject)
+		}
+	}
 	if !isProject {
 		return o
 	}
@@ -55,7 +61,7 @@ func (f Files) overviewOf(ctx context.Context, root string, isProject, isOther b
 		return withError(o, err)
 	}
 	for _, w := range list.Worktrees {
-		o.Worktrees = append(o.Worktrees, workspace.WorktreeOverview{TaskID: w.TaskID, Root: w.Root, Branch: w.Branch, Legacy: w.Legacy})
+		o.Worktrees = append(o.Worktrees, workspace.WorktreeOverview{TaskID: w.TaskID, Root: w.Root, Branch: w.Branch, Legacy: w.Legacy, HeadAt: folderHeadAt(w.Root)})
 	}
 	o.Truncated = list.Truncated
 	return o
