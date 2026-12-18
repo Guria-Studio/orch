@@ -45,6 +45,12 @@ cd desktop/frontend && pnpm typecheck
 
 ## Use
 
+Navigation lives in the icon rail at the window's left edge: Projects (⌘B),
+Tasks (⇧⌘T), Quality, Agents and Skills, with Settings (⌘,) at the bottom; the
+tooltips name each view and its shortcut, and the current view is highlighted.
+⌘B hides only the panel beside the rail (the projects), never the rail. The
+agents row sits under the panel's search.
+
 1. Add your projects: **+** in the sidebar (or ⌘O) opens the *Add project*
    menu. Its header picks where (this Mac or a saved server, remembered; an
    offline server is connected when chosen and the actions wait for it), then
