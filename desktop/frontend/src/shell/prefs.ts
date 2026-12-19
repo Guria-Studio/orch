@@ -7,7 +7,7 @@ import { applyLanguagePref } from "../i18n";
 // What the window needs from Settings at startup, without Settings itself
 // (loaded lazily, App.tsx): the sections' ids and the preferences.
 
-export type Section = "general" | "folders" | "servers" | "language" | "agents" | "usage" | "terminal" | "notifications" | "about" | "shortcuts";
+export type Section = "general" | "folders" | "servers" | "language" | "agents" | "usage" | "statusbar" | "terminal" | "notifications" | "about" | "shortcuts";
 
 // The window's preferences (desktop.json, through the Go side), read once
 // and again after each save.

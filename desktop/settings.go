@@ -28,6 +28,9 @@ type Prefs struct {
 	// UsageOff are the ids of the CLIs whose usage ring is switched off; a
 	// CLI not named (and every old file) has it on.
 	UsageOff []string `json:"usageOff,omitempty"`
+	// StatusBarOff are the ids of the footer items switched off in Settings ›
+	// Status bar (statusbar.go); an item not named (and every old file) shows.
+	StatusBarOff []string `json:"statusBarOff,omitempty"`
 	// ClaudeLiveUsage lets the usage panel read Claude's 5-hour and weekly
 	// numbers from Anthropic with the login Claude Code keeps (usage_claude.go).
 	// Off unless the person turns it on; a file without the key has it off.
@@ -121,6 +124,7 @@ func (p *Projects) SetPrefs(pr Prefs) error {
 		return err
 	}
 	pr.UsageOff = off
+	pr.StatusBarOff = cleanStatusBarOff(pr.StatusBarOff)
 	p.change.Lock()
 	defer p.change.Unlock()
 	p.mu.Lock()

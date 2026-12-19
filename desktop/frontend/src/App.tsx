@@ -900,7 +900,7 @@ export default function App() {
           root={activeRoot}
           servers={servers.servers}
           localTerminals={everyTab.filter((x) => x.kind === "terminal" && !x.remote).length}
-          off={[]}
+          off={prefs.statusBarOff ?? []}
           actions={{
             revealUsage: (cli) => {
               setLeftOpen(true);

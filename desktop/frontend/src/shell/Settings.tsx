@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ComponentProps } from "react";
-import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, SlidersHorizontal, SquareTerminal } from "lucide-react";
+import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, SlidersHorizontal, SquareTerminal, PanelBottom } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { CLISpend, CLIUsage, Prefs } from "../models";
 import type { Workspace } from "../api";
@@ -8,6 +8,7 @@ import { ProjectsSetup, SHORTCUTS } from "./Main";
 import { ServersSection } from "./Servers";
 import { AgentsSettings } from "./SettingsAgents";
 import { GeneralSettings } from "./SettingsGeneral";
+import { StatusBarSettings } from "./SettingsStatusBar";
 import { useAbout } from "./useAbout";
 import type { Section } from "./prefs";
 import { USAGE_PREFS_EVENT } from "./Usage";
@@ -40,6 +41,7 @@ const SECTIONS: { id: Section; label: MessageKey; icon: typeof Folder }[] = [
   { id: "language", label: "settings.language.title", icon: Languages },
   { id: "agents", label: "settings.section.agents", icon: Bot },
   { id: "usage", label: "settings.section.usage", icon: Gauge },
+  { id: "statusbar", label: "statusbar.settings.title", icon: PanelBottom },
   { id: "terminal", label: "settings.section.terminal", icon: SquareTerminal },
   { id: "notifications", label: "settings.section.notifications", icon: Bell },
   { id: "shortcuts", label: "settings.section.shortcuts", icon: Keyboard },
@@ -111,6 +113,7 @@ export function SettingsPage({
           {section === "language" && <LanguageSettings />}
           {section === "agents" && <AgentsSettings prefs={prefs} workspaces={workspaces} save={save} />}
           {section === "usage" && <UsageSettings prefs={prefs} save={save} />}
+          {section === "statusbar" && <StatusBarSettings prefs={prefs} save={save} />}
           {section === "terminal" && (
             <Page title={t("settings.section.terminal")} hint={t("settings.terminal.hint")}>
               <SettingsGroup title={t("settings.terminal.group")}>
