@@ -42,6 +42,8 @@ export const en = {
   "files.no_match": "No file matches “{query}”",
   "files.first_matches": "First {count} matches; type more to narrow.",
   "files.empty_folder": "Empty folder",
+  "files.tree.label": "Files",
+  "files.tree.selected": { one: "{count} selected", other: "{count} selected" },
 
   "files.trash_confirm.title": "Move “{name}” to the Trash?",
   "files.trash_confirm.folder": "The folder and everything in it can be put back from the Trash.",
@@ -150,6 +152,8 @@ export const es = {
   "files.no_match": "Ningún archivo coincide con “{query}”",
   "files.first_matches": "Primeras {count} coincidencias; escribe más para acotar.",
   "files.empty_folder": "Carpeta vacía",
+  "files.tree.label": "Archivos",
+  "files.tree.selected": { one: "{count} seleccionado", other: "{count} seleccionados" },
 
   "files.trash_confirm.title": "¿Mover “{name}” a la Papelera?",
   "files.trash_confirm.folder": "La carpeta y todo su contenido se pueden recuperar de la Papelera.",
@@ -256,6 +260,8 @@ export const pt = {
   "files.no_match": "Nenhum arquivo corresponde a “{query}”",
   "files.first_matches": "Primeiros {count} resultados; digite mais para refinar.",
   "files.empty_folder": "Pasta vazia",
+  "files.tree.label": "Arquivos",
+  "files.tree.selected": { one: "{count} selecionado", other: "{count} selecionados" },
 
   "files.trash_confirm.title": "Mover “{name}” para a Lixeira?",
   "files.trash_confirm.folder": "A pasta e tudo o que há nela podem ser restaurados da Lixeira.",
