@@ -54,7 +54,8 @@ let clock = 1000;
 function wheel(el: Element, init: WheelEventInit) {
   const e = new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init });
   Object.defineProperty(e, "timeStamp", { value: (clock += 1000) });
-  return !act(() => void el.dispatchEvent(e)) && e.defaultPrevented ? false : !e.defaultPrevented;
+  act(() => void el.dispatchEvent(e));
+  return !e.defaultPrevented;
 }
 
 function gesture(el: Element, type: string, init: { scale: number; clientX?: number; clientY?: number }) {
