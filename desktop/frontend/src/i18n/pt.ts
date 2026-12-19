@@ -23,6 +23,7 @@ import * as rail from "./parts/rail";
 import * as agentsPanel from "./parts/agentsPanel";
 import * as projects from "./parts/projects";
 import * as rows from "./parts/rows";
+import * as statusbar from "./parts/statusbar";
 
 // Português do Brasil, com você, como o dashboard (web/src/i18n/pt.ts) e
 // docs/MANUAL.pt.md. Nomes de marca, comandos, flags, caminhos e chaves de
@@ -68,4 +69,5 @@ export const pt = {
   ...agentsPanel.pt,
   ...projects.pt,
   ...rows.pt,
+  ...statusbar.pt,
 } satisfies Dictionary;
