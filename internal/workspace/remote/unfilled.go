@@ -75,6 +75,9 @@ func (u unfilled) Duplicate(context.Context, string, string) (workspace.CopyResu
 func (u unfilled) Paste(context.Context, string, string, string) (workspace.CopyResult, error) {
 	return workspace.CopyResult{}, u.Err()
 }
+func (u unfilled) Transfer(context.Context, string, workspace.TransferRequest) (workspace.TransferResult, error) {
+	return workspace.TransferResult{}, u.Err()
+}
 func (u unfilled) Trash(context.Context, string, string) error { return u.Err() }
 func (u unfilled) Trashed(context.Context) ([]workspace.TrashItem, error) {
 	return nil, u.Err()

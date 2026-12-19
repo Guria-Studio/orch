@@ -34,6 +34,7 @@ const (
 	MethodFilesRename    = "files.Rename"    // {root, rel, newName} → rel path
 	MethodFilesDuplicate = "files.Duplicate" // {root, rel} → CopyResult
 	MethodFilesPaste     = "files.Paste"     // {root, srcRel, dirRel} → CopyResult
+	MethodFilesTransfer  = "files.Transfer"  // {root, req} → TransferResult
 
 	MethodGitStatus    = "git.Status"    // {root} → GitStatus
 	MethodSearchPaths  = "search.paths"  // {root} → PathList; one bulk, deflated message

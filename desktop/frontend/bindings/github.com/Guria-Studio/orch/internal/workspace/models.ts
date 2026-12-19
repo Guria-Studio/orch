@@ -503,6 +503,12 @@ export interface PromptBlock {
 }
 
 /**
+ * Resolution is what to do with a dropped item whose name is taken in the
+ * destination folder: "keep_both", "replace" or "skip".
+ */
+export type Resolution = string;
+
+/**
  * RunState is a project's `orch run`, as run.start and run.stop answer it.
  */
 export interface RunState {
@@ -681,6 +687,97 @@ export interface TaskWorktree {
      * <project>/.worktrees/<id>
      */
     "legacy": boolean;
+}
+
+/**
+ * TransferConflict is a dropped item whose name exists in the destination.
+ */
+export interface TransferConflict {
+    /**
+     * the dropped item's rel path
+     */
+    "item": string;
+
+    /**
+     * the destination entry's rel path
+     */
+    "existing": string;
+    "itemDir": boolean;
+    "existingDir": boolean;
+}
+
+/**
+ * TransferItem is the outcome of one item of a batch.
+ */
+export interface TransferItem {
+    "from": string;
+
+    /**
+     * set when moved or copied
+     */
+    "to"?: string;
+
+    /**
+     * "moved" | "copied" | "skipped" | "failed"
+     */
+    "status": string;
+
+    /**
+     * an existing entry went to the Trash
+     */
+    "replaced"?: boolean;
+
+    /**
+     * symlinks left out of a copied folder
+     */
+    "skipped"?: string[] | null;
+
+    /**
+     * failed: CodeOf the cause
+     */
+    "code"?: string;
+    "params"?: { [_ in string]?: string } | null;
+
+    /**
+     * failed: the English sentence
+     */
+    "error"?: string;
+}
+
+/**
+ * TransferRequest is a batch move (or, with Copy, copy) of Items into Dir.
+ */
+export interface TransferRequest {
+    /**
+     * rel paths, at least one
+     */
+    "items": string[] | null;
+
+    /**
+     * destination folder, "" = the root
+     */
+    "dir": string;
+    "copy": boolean;
+
+    /**
+     * by item rel path
+     */
+    "resolve"?: { [_ in string]?: Resolution };
+}
+
+/**
+ * TransferResult is what a Transfer did.
+ */
+export interface TransferResult {
+    /**
+     * Conflicts non-empty means nothing was done: ask, then call again with Resolve.
+     */
+    "conflicts"?: TransferConflict[] | null;
+
+    /**
+     * one per normalised item, in order
+     */
+    "items"?: TransferItem[] | null;
 }
 
 /**

@@ -187,6 +187,15 @@ func (f files) Duplicate(ctx context.Context, root, rel string) (workspace.CopyR
 	return call[workspace.CopyResult](ctx, f, wire.MethodFilesDuplicate, relParams{root, rel})
 }
 
+// Transfer moves or copies a batch of entries into a folder on the server
+// (files.Transfer).
+func (f files) Transfer(ctx context.Context, root string, req workspace.TransferRequest) (workspace.TransferResult, error) {
+	return call[workspace.TransferResult](ctx, f, wire.MethodFilesTransfer, struct {
+		Root string                    `json:"root"`
+		Req  workspace.TransferRequest `json:"req"`
+	}{root, req})
+}
+
 // Paste copies srcRel into the folder dirRel on the server (files.Paste).
 func (f files) Paste(ctx context.Context, root, srcRel, dirRel string) (workspace.CopyResult, error) {
 	return call[workspace.CopyResult](ctx, f, wire.MethodFilesPaste, struct {

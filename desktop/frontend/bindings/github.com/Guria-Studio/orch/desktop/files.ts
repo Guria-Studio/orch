@@ -166,6 +166,15 @@ export function Reveal(root: string, rel: string): $CancellablePromise<void> {
 }
 
 /**
+ * Transfer is bound: moves (or, with req.Copy, copies) req.Items into req.Dir
+ * in one batch, on this Mac or on the server of a remote root. A name clash
+ * with no Resolve entry does nothing and comes back in the result (C8, C11).
+ */
+export function Transfer(root: string, req: $models.TransferRequest): $CancellablePromise<$models.TransferResult> {
+    return $Call.ByID(3791581218, root, req);
+}
+
+/**
  * Trash is bound: moves rel to the Trash (macOS: ~/.Trash, a taken name gets
  * " (1)"...), so it can be put back by hand. It refuses the project's folder.
  */
