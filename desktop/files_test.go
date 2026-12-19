@@ -471,6 +471,11 @@ func TestFilesCreate(t *testing.T) {
 // F19.1.T1: the bound Transfer on a local root moves the file.
 func TestFilesTransfer(t *testing.T) {
 	f, root, _ := filesFixture(t)
+	// trashDir refuses off macOS; a move never touches it, so stub it.
+	trash := t.TempDir()
+	prev := trashDir
+	trashDir = func() (string, error) { return trash, nil }
+	t.Cleanup(func() { trashDir = prev })
 	res, err := f.Transfer(root, workspace.TransferRequest{Items: []string{"script.sh"}, Dir: "docs/sub"})
 	if err != nil || len(res.Items) != 1 || res.Items[0].To != "docs/sub/script.sh" || res.Items[0].Status != "moved" {
 		t.Fatalf("Transfer = %+v, %v", res, err)
