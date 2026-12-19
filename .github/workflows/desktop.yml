@@ -108,8 +108,24 @@ jobs:
         run: cd desktop && CGO_ENABLED=0 GOOS=darwin go vet -tags purego ./...
       - if: env.RUN == 'true'
         run: cd desktop && CGO_ENABLED=0 GOOS=linux go vet -tags purego ./...
-      # The bindings are committed (frontend/bindings): the typecheck catches
-      # a page that no longer matches them.
+      # The bindings are committed (frontend/bindings) and must be what the Go
+      # side generates: a changed signature, type or doc comment on a bound
+      # service left them stale (wails3 dev then rewrote them in every
+      # checkout) while the frontend still typechecked. Same wails3 as
+      # go.mod, same flags as wails3 dev; on Linux with purego it writes the
+      # same files as on a Mac.
+      - if: env.RUN == 'true'
+        name: bindings match the Go side
+        run: |
+          cd desktop
+          CGO_ENABLED=0 go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+          CGO_ENABLED=0 wails3 generate bindings -f '-tags purego -buildvcs=false -gcflags=all="-l"' -clean=true -ts -i
+          if ! git diff --exit-code --stat -- frontend/bindings || [ -n "$(git status --porcelain -- frontend/bindings)" ]; then
+            git status --short -- frontend/bindings
+            echo "::error::desktop/frontend/bindings is stale: run \`wails3 generate bindings -f '-buildvcs=false -gcflags=all=\"-l\"' -clean=true -ts -i\` in desktop/ (or wails3 dev) and commit the result"
+            exit 1
+          fi
+      # The typecheck catches a page that no longer matches the bindings.
       - if: env.RUN == 'true'
         run: cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test
       # The chat's components stay in their lazy chunk and the main entry
