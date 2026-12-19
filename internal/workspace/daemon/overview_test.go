@@ -80,6 +80,13 @@ func TestDaemonOverviewHasPRLister(t *testing.T) {
 		t.Setenv(k, "test@example.com")
 	}
 	proj, _ := projectWithWorktree(t)
+	// The overview starts a gh listing in proj; the daemon's Close waits for
+	// it, so close the daemon before proj's TempDir is removed.
+	t.Cleanup(func() {
+		if err := f.shutdown(); err != nil {
+			t.Errorf("ServeListener: %v", err)
+		}
+	})
 	c, _ := dial(t, f.sock)
 	var res foldersSyncResult
 	if err := c.Call(ctxT(t), wire.MethodFoldersSync, foldersSyncParams{Client: "test-mac", Folders: []string{proj}}, &res); err != nil || len(res.Admitted) != 1 {

@@ -54,6 +54,7 @@ type Daemon struct {
 	opts     Options
 	home     string
 	host     workspace.Host
+	prs      *local.PRLister // the host's (hostopts.go); Close waits for its refreshes
 	sessions Registry
 	folders  *registry // the folder registry: what the daemon admits (folders.go)
 	// portfolio is what orch.http serves, reopened when folders.sync changes
@@ -168,6 +169,7 @@ func New(opts Options) (*Daemon, error) {
 	hopts.Portfolio = d.portfolio.get
 	hopts.OrchBin = runBinary(home, opts.Build) // run.start (handlers_runs.go)
 	d.host = local.New(hopts)
+	d.prs = hopts.PRs
 	d.portfolio.reopen(folders.union())
 	return d, nil
 }
@@ -211,7 +213,8 @@ func (d *Daemon) forgetTerm(term string) {
 // Close ends every session the daemon holds: a session lives until its
 // process exits, it is ended, or the daemon exits (arch 002, C4). After it,
 // no session opens. A session whose terminal refuses to hang up stays in the
-// registry, so a later Close tries it again, and the error names it.
+// registry, so a later Close tries it again, and the error names it. It
+// returns once no pull-request listing the host started still runs.
 func (d *Daemon) Close() error {
 	d.mu.Lock()
 	d.closing = true
@@ -236,6 +239,9 @@ func (d *Daemon) Close() error {
 		d.forgetTerm(e.Term)
 	}
 	d.portfolio.close()
+	if d.prs != nil {
+		d.prs.Close()
+	}
 	return errors.Join(errs...)
 }
 
