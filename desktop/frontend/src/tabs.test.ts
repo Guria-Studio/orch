@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { historyOf, navigate, type BrowserHistory } from "./browserHistory";
-import { closeTab, followFolder, navTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./tabs";
+import { closeTab, followFolder, navTab, openTab, replaceTab, retargetTab, tabKey, type Tab, type Tabs } from "./tabs";
 
 const empty: Tabs = { tabs: [], active: "" };
 const keys = (s: Tabs) => s.tabs.map(tabKey);
@@ -114,5 +114,38 @@ describe("tabs", () => {
     s = openTab(s, work);
     expect(s.tabs).toHaveLength(3);
     expect(s.active).toBe(tabKey(work));
+  });
+});
+
+describe("retargetTab", () => {
+  const moves = [{ from: "src", to: "pkg/src" }];
+
+  it("gives a file tab under a moved folder its new path", () => {
+    expect(retargetTab({ kind: "file", root: "/r", path: "src/a.go" }, "/r", moves)).toEqual({ kind: "file", root: "/r", path: "pkg/src/a.go" });
+  });
+
+  it("gives a file tab that is a moved item its new path", () => {
+    expect(retargetTab({ kind: "file", root: "/r", path: "a.go" }, "/r", [{ from: "a.go", to: "docs/a.go" }])).toEqual({ kind: "file", root: "/r", path: "docs/a.go" });
+  });
+
+  it("makes a diff tab under the moved folder follow, keeping its side", () => {
+    expect(retargetTab({ kind: "diff", root: "/r", path: "src/a.go", staged: true }, "/r", moves)).toEqual({ kind: "diff", root: "/r", path: "pkg/src/a.go", staged: true });
+  });
+
+  it("returns a tab of another root as the same object", () => {
+    const t: Tab = { kind: "file", root: "/other", path: "src/a.go" };
+    expect(retargetTab(t, "/r", moves)).toBe(t);
+  });
+
+  it("returns a tab outside the moved folder as the same object, also one that only shares a name prefix", () => {
+    const t: Tab = { kind: "file", root: "/r", path: "lib/a.go" };
+    const near: Tab = { kind: "file", root: "/r", path: "src2/a.go" };
+    expect(retargetTab(t, "/r", moves)).toBe(t);
+    expect(retargetTab(near, "/r", moves)).toBe(near);
+  });
+
+  it("returns a tab that is no file as the same object", () => {
+    const t: Tab = { kind: "tasks", root: "/r" };
+    expect(retargetTab(t, "/r", moves)).toBe(t);
   });
 });

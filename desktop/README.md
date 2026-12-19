@@ -84,6 +84,30 @@ agents row sits under the panel's search.
    was opened (*Reload* or *Overwrite*). A dot marks a tab with unsaved
    changes and closing it asks; saving inside a task's worktree asks first.
    Binary files and files over 1 MB stay read-only.
+
+   Move and copy inside the tree (one batch, one call to `Files.Transfer`):
+   - **Drag and drop**: drag a row onto a folder to move it there. Hold
+     **⌥** while dropping to copy instead. A folder cannot go into itself,
+     and dropping where it already is does nothing; a refusal says why.
+   - **Multi-select**: ⌘-click toggles a row, ⇧-click selects a range; drag,
+     Cut and Copy then act on all of them (a folder selected along with what
+     is inside it takes those along once).
+   - **Cut / Copy / Paste**: ⌘X, ⌘C and ⌘V do the same from the keyboard
+     (Cut is in the right-click menu too). Cut then Paste moves, Copy then
+     Paste copies.
+   - **Conflicts**: when a name is taken in the destination, nothing is
+     overwritten until you choose, one conflict at a time: *Keep both*
+     (`name (1).ext`, the default), *Replace* or *Skip*; *Apply to all* gives
+     the rest of the batch the same answer, and Escape skips what is left.
+     *Replace* is not offered on a server's folder.
+   - **No undo; Replace uses the Trash.** A move or copy cannot be undone. A
+     file or folder that *Replace* overwrites is not deleted for good: it goes
+     to the Trash first.
+   - **Open tabs follow a move**: a file or diff tab of a moved file, or of a
+     file inside a moved folder, takes the new path, keeping its unsaved
+     text, its cursor and scroll, and ⌘S then saves to the new path. A copy
+     changes no tab. A tab whose file a *Replace* sent to the Trash keeps its
+     path and shows the "file is gone" state.
 6. *Skills* (the puzzle button in the new-tab menu) lists orch's skills and what is installed for Claude, Codex and `~/.agents`, and adds one from a local folder: it is inspected first (files, scripts, links, `SKILL.md`), then installed into `~/.claude/skills` or `~/.codex/skills` with a separate button each; nothing is fetched or run.
 7. The browser tab (**+** → globe) previews the project's running app and local pages, in a frame: its start page lists the local servers started from the project and recent addresses, and *Abrir en browser* in the Files menu opens an HTML, SVG or image file. Only http(s) opens (no search, no `file:`); sites that forbid framing stay blank, and the toolbar opens them in the system browser.
 8. *Compartir* on a listed port of the browser start page puts that server on the internet through a Cloudflare quick tunnel (a random `https://….trycloudflare.com`, no account; needs `cloudflared`, whose install steps the button shows when it is missing). A dialog says plainly that anyone with the link can reach the server, with no authentication, and nothing starts until you press *Crear URL pública* (the backend refuses without the confirmation it issued for that port). It stays open until you press *Detener* or quit the app, the start page's *Compartiendo* list and a sidebar badge show it meanwhile, and it closes by itself when the server stops listening.

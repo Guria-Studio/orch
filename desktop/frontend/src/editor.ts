@@ -137,6 +137,44 @@ export function saveRequest(key: string, root: string, s: ServersState): SaveReq
   return g.ok ? { ok: true, text: d.text, base: d.base } : g;
 }
 
+// Moves the unsaved draft of a tab whose file moved (tab keys change with the
+// path); the dirty set is told, so the tab bar's dot follows.
+export function moveDraft(fromKey: string, toKey: string) {
+  const d = drafts.get(fromKey);
+  if (!d || fromKey === toKey) return;
+  drafts.delete(fromKey);
+  drafts.set(toKey, d);
+  changed();
+}
+
+// Monaco's view state (cursor, selection, scroll, folds) by tab key, kept when
+// the editor unmounts so the tab comes back where it was. The state is opaque
+// here: this module never imports Monaco. A mounted editor registers how to
+// read its state, so a move can take it before the editor unmounts.
+const viewStates = new Map<string, unknown>();
+const liveViews = new Map<string, () => unknown>();
+
+export function keepViewState(key: string, state: unknown) {
+  if (state) viewStates.set(key, state);
+}
+export const viewStateOf = (key: string): unknown => viewStates.get(key);
+
+/** Registers a mounted editor's way to read its view state; returns how to unregister. */
+export function watchViewState(key: string, read: () => unknown): () => void {
+  liveViews.set(key, read);
+  return () => {
+    if (liveViews.get(key) === read) liveViews.delete(key);
+  };
+}
+
+/** Gives toKey the view state of fromKey (a mounted editor's current one first). */
+export function moveViewState(fromKey: string, toKey: string) {
+  if (fromKey === toKey) return;
+  const state = liveViews.get(fromKey)?.() ?? viewStates.get(fromKey);
+  viewStates.delete(fromKey);
+  if (state) viewStates.set(toKey, state);
+}
+
 export function subscribeDrafts(fn: () => void): () => void {
   listeners.add(fn);
   return () => {
