@@ -35,6 +35,7 @@ import { TaskDiffTab } from "./shell/TaskDiffTab";
 import { TerminalView } from "./shell/Terminal";
 import { usePrefs, type Section } from "./shell/prefs";
 import { OPEN_USAGE_SETTINGS_EVENT } from "./shell/Usage";
+import { usageStore } from "./usageStore";
 import { BrowserView, NewTabMenu, type NewTabChoice } from "./shell/NewTab";
 import { Browser as BrowserService } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { appOrigin, fileRouteURL } from "./browserUrl";
@@ -127,6 +128,9 @@ export default function App() {
   const list = shown.projects;
   const workspaces = useMemo(() => toWorkspaces(shown.projects, shown.unavailable, remoteFolders), [shown, remoteFolders]);
   const localWorkspaces = useMemo(() => workspaces.filter((w) => hostOf(w.root) === "local"), [workspaces]);
+  // The quota is this Mac's CLIs': the usage store asks only the local projects.
+  const usageProjectIds = useMemo(() => workspaces.flatMap((w) => (w.project && !w.project.server ? [w.project.project_id] : [])).join("\n"), [workspaces]);
+  useEffect(() => usageStore.setProjects(usageProjectIds ? usageProjectIds.split("\n") : []), [usageProjectIds]);
   // A server that connects (or comes back) is read at once, not at the next poll.
   const connectedKey = servers.servers.filter((s) => s.state === "connected").map((s) => s.id).join(",");
   useEffect(() => {

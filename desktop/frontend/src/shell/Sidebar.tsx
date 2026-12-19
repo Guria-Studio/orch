@@ -190,8 +190,8 @@ export function Sidebar(props: Props) {
         )}
       </div>
 
-      {/* The quota is this Mac's CLIs': only local projects say it. */}
-      <Usage projectIds={props.workspaces.flatMap((w) => (w.project && !w.project.server ? [w.project.project_id] : []))} />
+      {/* The quota is this Mac's CLIs': App tells the usage store which local projects to ask. */}
+      <Usage />
 
       <div className="flex h-9 shrink-0 items-center border-t border-line px-2">
         <ShareBadge />

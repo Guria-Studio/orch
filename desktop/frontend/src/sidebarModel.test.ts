@@ -66,4 +66,31 @@ describe("buildSidebar", () => {
     expect(m.groups.map((g) => g.host)).toEqual(["devbox"]);
     expect(m.groups[0].projects.map((p) => p.root)).toEqual([REMOTE]);
   });
+
+  const T7_ROOT = `${LOCAL}/.orch/worktrees/T7`;
+  const withOverview = (o: FolderOverview) => ({ ...emptyOverviews(), byRoot: new Map([[LOCAL, o]]) });
+  const orchOverview = (orch: boolean, worktrees: unknown[]) =>
+    ({ root: LOCAL, checkout: { branch: "develop", repo: true, worktree: false }, orch, worktrees, prs: { state: "ok" } }) as unknown as FolderOverview;
+
+  it("an orch project lists its task worktrees as rows", () => {
+    const o = orchOverview(true, [{ taskId: "T7", root: T7_ROOT, branch: "orch/T7", legacy: false, headAt: "" }]);
+    const p = buildSidebar(input({ overviews: withOverview(o) })).groups[0].projects[0];
+    expect(p.worktrees).toHaveLength(1);
+    const row = p.worktrees[0];
+    expect(row).toMatchObject({ kind: "worktree", branch: "orch/T7", taskId: "T7", root: T7_ROOT, projectRoot: LOCAL, repo: true });
+    expect(row.agents).toEqual([]);
+    expect(p.hidden).toEqual([]);
+    expect(p.showHint).toBe(false);
+  });
+
+  it("a plain folder gets no worktree rows", () => {
+    const o = orchOverview(false, [{ taskId: "T7", root: T7_ROOT, branch: "orch/T7", legacy: false, headAt: "" }]);
+    expect(buildSidebar(input({ overviews: withOverview(o) })).groups[0].projects[0].worktrees).toEqual([]);
+  });
+
+  it("a project without an overview has no worktree rows and keeps its checkout row", () => {
+    const p = buildSidebar(input()).groups[0].projects[0];
+    expect(p.worktrees).toEqual([]);
+    expect(p.checkout.key).toBe(`checkout:${LOCAL}`);
+  });
 });
