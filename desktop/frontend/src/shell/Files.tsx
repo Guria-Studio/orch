@@ -17,6 +17,8 @@ import { fmt, useT } from "../i18n";
 import { setPathDrag } from "../composer";
 import { errorText as codedErrorText } from "../coded";
 import { codedToast, toast, toastError, toasts } from "../toasts";
+import { FILES_DRAG_TYPE, moves, normalize, readFilesDrag, refusal, setFilesDrag, transfer, type Move } from "../fileTransfer";
+import { reportTransfer } from "../fileTransferReport";
 import { remoteGuard, type GuardedAction, type ServersState } from "../servers";
 import { isGone, reportGone } from "../worktrees";
 
@@ -55,8 +57,15 @@ type TreeActions = {
   commit: (name: string) => Promise<string>; // "" when it worked, else why not
   cancel: () => void;
   online: boolean; // false while the root's server is not connected: levels keep their last listing and do not read (D23, FR-34)
+  // Rows dragged inside the tree (F19): a row starts one, a row or the background takes the drop into `dir`.
+  dragStart: (ev: React.DragEvent, path: string, dir: boolean) => void;
+  dragOver: (ev: React.DragEvent) => void;
+  drop: (ev: React.DragEvent, dir: string) => void;
 };
-const TreeCtx = createContext<TreeActions>({ editing: null, menuPath: null, openMenu: () => {}, commit: async () => "", cancel: () => {}, online: true });
+const TreeCtx = createContext<TreeActions>({ editing: null, menuPath: null, openMenu: () => {}, commit: async () => "", cancel: () => {}, online: true, dragStart: () => {}, dragOver: () => {}, drop: () => {} });
+
+// The conflict dialog is a chunk of its own (D21): the page pays for it when a name clashes.
+const askConflicts: Parameters<typeof transfer>[2] = (conflicts, remote) => import("./files/ConflictDialog").then((m) => m.askConflicts(conflicts, remote));
 
 // The mutating menu actions: each one is refused while the server is offline.
 const MUTATING = new Set(["new-file", "new-dir", "paste", "duplicate", "rename", "trash"]);
@@ -160,7 +169,7 @@ function useFileDrop(root: string, onDone: (dir: string) => void, allowed: () =>
 // The last drop: its folder and a counter, so the levels reload and that folder opens.
 type Dropped = { dir: string; n: number };
 
-export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { root: string; selected: string; onOpen: (path: string) => void; onOpenBrowser?: (path: string) => void; servers?: ServersState }) {
+export function FileTree({ root, selected, onOpen, onOpenBrowser, onMoved, servers }: { root: string; selected: string; onOpen: (path: string) => void; onOpenBrowser?: (path: string) => void; onMoved?: (root: string, moves: Move[]) => void; servers?: ServersState }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Entry[] | null>(null);
@@ -171,6 +180,61 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
   const guard = (action: GuardedAction) => (servers ? remoteGuard(action, root, servers) : ({ ok: true } as const));
   const offline = guard("save");
   useFileDrop(root, onDone, () => guard("save").ok);
+
+  // Rows dragged inside the tree (F19). The drag's items are kept here as well: dragover cannot read a payload (D13).
+  const dragged = useRef<{ root: string; items: string[] } | null>(null);
+  // Transfers a lost connection left pending: each runs, then is dropped, when this root's server is connected again.
+  const resumes = useRef<(() => Promise<void>)[]>([]);
+  useEffect(() => {
+    resumes.current = [];
+  }, [root]);
+  useEffect(() => {
+    if (!offline.ok) return;
+    const run = resumes.current;
+    resumes.current = [];
+    for (const resume of run) resume().catch((err) => failed(err, root));
+  }, [offline.ok, root]);
+
+  const dragStart = (ev: React.DragEvent, path: string, dir: boolean) => {
+    dragPath(root, path, dir)(ev); // the composer's @-mention drag, as before (FR-19)
+    ev.dataTransfer.effectAllowed = "copyMove";
+    setFilesDrag(ev.dataTransfer, { root, items: [path] });
+    dragged.current = { root, items: [path] };
+  };
+  const dragOver = (ev: React.DragEvent) => {
+    if (!ev.dataTransfer.types.includes(FILES_DRAG_TYPE)) return; // a Finder drop or text: not ours
+    if (dragged.current && dragged.current.root !== root) return; // rows of another folder's tree
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "move";
+  };
+  const move = async (paths: string[], dir: string) => {
+    const g = guard("save");
+    if (!g.ok) return void toasts.push(codedToast("warning", g.code, g.params, `${g.params.server} is offline`));
+    const items = normalize(paths);
+    const why = refusal(items, dir);
+    if (why) return void (why !== "same_folder" && toast("warning", t(`files.refuse.${why}`)));
+    try {
+      const out = await transfer(root, { items, dir, copy: false }, askConflicts, hostOf(root) !== "local");
+      const resume = reportTransfer(root, out, false, { list: (r, rel) => Files.List(r, rel).then((e) => e ?? []), refresh: () => onDone(dir) });
+      if (resume) resumes.current.push(resume);
+      if ("result" in out) {
+        onDone(dir); // every open level reads again (the source's folder too) and the destination opens
+        const m = moves(out.result);
+        if (m.length) onMoved?.(root, m);
+      }
+    } catch (err) {
+      failed(err, root);
+    }
+  };
+  const drop = (ev: React.DragEvent, dir: string) => {
+    if (!ev.dataTransfer.types.includes(FILES_DRAG_TYPE)) return;
+    const drag = readFilesDrag(ev.dataTransfer) ?? dragged.current;
+    ev.preventDefault();
+    ev.stopPropagation(); // the row took it: the background does not take it again
+    dragged.current = null;
+    if (!drag || drag.root !== root) return;
+    void move(drag.items, dir);
+  };
 
   // The right-click menu and what it starts.
   const [caps, setCaps] = useState<Caps>({ reveal: false, trash: false, apps: [] });
@@ -276,6 +340,9 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
     commit,
     cancel: () => setEditing(null),
     online: offline.ok,
+    dragStart,
+    dragOver,
+    drop,
   };
   useEffect(() => {
     setFound(null);
@@ -301,6 +368,8 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
       data-file-drop-target
       data-drop-root={root}
       data-drop-dir=""
+      onDragOver={dragOver}
+      onDrop={(e) => drop(e, "")}
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest("input")) return; // the text field's own menu
         actions.openMenu(e, null);
@@ -446,7 +515,7 @@ function Highlight({ text, q }: { text: string; q: string }) {
 function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; rel: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState("");
-  const { editing, menuPath, openMenu, online } = useContext(TreeCtx);
+  const { editing, menuPath, openMenu, online, dragStart, dragOver, drop } = useContext(TreeCtx);
   const t = useT();
   useEffect(() => setEntries(null), [root, rel]);
   // Reads again after a drop, without the spinner, so the tree does not blink.
@@ -480,7 +549,9 @@ function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; 
           onClick={() => onOpen(e.path)}
           onContextMenu={(ev) => openMenu(ev, { path: e.path, dir: false })}
           draggable
-          onDragStart={dragPath(root, e.path, false)}
+          onDragStart={(ev) => dragStart(ev, e.path, false)}
+          onDragOver={dragOver}
+          onDrop={(ev) => drop(ev, rel)} // a file takes the drop for its folder
           title={e.path}
           data-file-drop-target
           data-drop-root={root}
@@ -498,7 +569,7 @@ function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; 
 
 function Dir({ entry, root, depth, selected, onOpen, dropped, siblings }: { entry: Entry; root: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped; siblings: string[] }) {
   const [open, setOpen] = useState(false);
-  const { editing, menuPath, openMenu } = useContext(TreeCtx);
+  const { editing, menuPath, openMenu, dragStart, dragOver, drop } = useContext(TreeCtx);
   useEffect(() => {
     if (dropped.n && dropped.dir === entry.path) setOpen(true); // show what was dropped in
   }, [dropped, entry.path]);
@@ -516,7 +587,9 @@ function Dir({ entry, root, depth, selected, onOpen, dropped, siblings }: { entr
         onClick={() => setOpen(!open)}
         onContextMenu={(ev) => openMenu(ev, { path: entry.path, dir: true })}
         draggable
-        onDragStart={dragPath(root, entry.path, true)}
+        onDragStart={(ev) => dragStart(ev, entry.path, true)}
+        onDragOver={dragOver}
+        onDrop={(ev) => drop(ev, entry.path)}
         data-file-drop-target
         data-drop-root={root}
         data-drop-dir={entry.path}
