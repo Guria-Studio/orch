@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import usageGo from "../../usage.go?raw";
 import { describe, expect, it } from "vitest";
 import type { AgentInfo, CLIUsage } from "./models";
 import { agentsFound, agentsFoundRemote, agentsLabel } from "./statusBarAgents";
@@ -37,8 +37,7 @@ describe("agentsLabel", () => {
 
 describe("KNOWN_CLIS", () => {
   it("is the id list of knownCLIs in desktop/usage.go", () => {
-    const src = readFileSync(new URL("../../usage.go", import.meta.url), "utf8");
-    const block = src.match(/var knownCLIs = \[\]cliSpec\{([\s\S]*?)\n\}/)?.[1] ?? "";
+    const block = usageGo.match(/var knownCLIs = \[\]cliSpec\{([\s\S]*?)\n\}/)?.[1] ?? "";
     const ids = [...block.matchAll(/^\s*\{"([^"]+)"/gm)].map((m) => m[1]);
     expect(ids.length).toBeGreaterThan(0);
     expect([...KNOWN_CLIS]).toEqual(ids);
