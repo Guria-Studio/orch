@@ -8,6 +8,7 @@
     "build:dev": "tsc && vite build --minify false --mode development",
     "build": "tsc && vite build --mode production",
     "typecheck": "tsc",
+    "report:entry": "node scripts/main-entry-report.mjs",
     "test": "vitest run",
     "test:perf": "PERF_STRICT=1 vitest run src/sidebarScale.test.tsx"
   },

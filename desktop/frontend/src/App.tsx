@@ -13,7 +13,7 @@ import { hostOf } from "./hosts";
 import { useConversations, useQueueRunner } from "./chat";
 import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
-import { isImage } from "./highlight";
+import { isImage, prefetchShiki } from "./highlight";
 import { followFolder, navTab, retargetTab, tabKey, type Tab } from "./tabs";
 import type { Move } from "./fileTransfer";
 import * as panes from "./panes";
@@ -345,6 +345,9 @@ export default function App() {
   // Monaco (the file editor's chunk) loads once startup has settled, so the
   // first file opened usually finds it there.
   useEffect(() => whenIdle(prefetchEditor), []);
+  // shiki's runtime (markdown, code and diff highlighting) the same way, so
+  // the first highlighted view does not wait on it.
+  useEffect(() => whenIdle(prefetchShiki), []);
 
   // The conversations kept from earlier launches show at once, each under its
   // folder, with no agent started: the next message to one wakes it.
