@@ -19,8 +19,11 @@ import (
 // server's daemon, with the server's CLIs and logins; this side opens it
 // (agents.open), sends to it (chat.send), ends it (chat.close) and reads its
 // events off a DATA channel (chat.attach), one JSON line per ChatChunk.
-// Coded refusals (files.not_added, ...) pass through untouched. The methods
-// F8.2 fills answer remote.protocol from the embedded unfilled.
+// Coded refusals (files.not_added, ...) pass through untouched. The rest of
+// a conversation (chat.sendBlocks, chat.setOption, chat.setMode, chat.cancel,
+// chat.state) is one call each under the session id agents.open answered;
+// agents.ids and agents.list answer agent ids (what Open's spec names), not
+// session ids.
 //
 // The daemon keeps every event until it is acked (D17): the pump acks
 // (chat.ack) each frame's last sequence once sink, which emits the desktop's
@@ -37,8 +40,8 @@ const chatDeadline = 30 * time.Second
 
 // agents is the Agents of a remote server over its Client's connection.
 type agents struct {
-	unfilled
-	c *Client
+	unfilled // only for Err: the "this part answers remote.protocol" check
+	c        *Client
 }
 
 var _ workspace.Agents = agents{}
@@ -82,6 +85,26 @@ type chatAnswerParams struct {
 	ID         string `json:"id"`
 	Permission string `json:"permission"`
 	Option     string `json:"option"`
+}
+
+type agentsDirParams struct {
+	Dir string `json:"dir"`
+}
+
+type chatSendBlocksParams struct {
+	ID     string                  `json:"id"`
+	Blocks []workspace.PromptBlock `json:"blocks"`
+}
+
+type chatSetOptionParams struct {
+	ID       string `json:"id"`
+	Category string `json:"category"`
+	Value    string `json:"value"`
+}
+
+type chatSetModeParams struct {
+	ID   string `json:"id"`
+	Mode string `json:"mode"`
 }
 
 // Open is agents.open {dir, spec, resume, trusted}: dir is a server path,
@@ -218,25 +241,62 @@ func chunkEnd(c workspace.ChatChunk) int64 {
 	return c.Seq
 }
 
-// The methods F8.2 fills: remote.protocol naming "agents".
+// IDs is agents.ids {dir}: the agent ids a conversation in dir (a server
+// path, admitted there) can start, its config.yaml's first.
+func (a agents) IDs(ctx context.Context, dir string) ([]string, error) {
+	var ids []string
+	if err := a.c.callWithin(ctx, chatDeadline, wire.MethodAgentsIDs, agentsDirParams{Dir: dir}, &ids); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
 
-func (a agents) IDs(context.Context, string) ([]string, error) { return nil, a.Err() }
-func (a agents) List(context.Context, string) ([]workspace.AgentInfo, error) {
-	return nil, a.Err()
+// List is agents.list {dir}: the agents the new-chat picker offers for dir,
+// those whose CLI or command is on the server.
+func (a agents) List(ctx context.Context, dir string) ([]workspace.AgentInfo, error) {
+	var list []workspace.AgentInfo
+	if err := a.c.callWithin(ctx, chatDeadline, wire.MethodAgentsList, agentsDirParams{Dir: dir}, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
 }
-func (a agents) SendBlocks(context.Context, string, []workspace.PromptBlock) error {
-	return a.Err()
+
+// SendBlocks is chat.sendBlocks {id, blocks}: chat.send with mentions and
+// images; the server resolves the mentions inside the conversation's folder.
+func (a agents) SendBlocks(ctx context.Context, id string, blocks []workspace.PromptBlock) error {
+	return a.c.callWithin(ctx, chatDeadline, wire.MethodChatSendBlocks, chatSendBlocksParams{ID: id, Blocks: blocks}, nil)
 }
-func (a agents) SetOption(context.Context, string, string, string) error { return a.Err() }
-func (a agents) SetMode(context.Context, string, string) error           { return a.Err() }
-func (a agents) Cancel(context.Context, string) error                    { return a.Err() }
-func (a agents) State(context.Context, string) (chat.State, error)       { return chat.State{}, a.Err() }
+
+// SetOption is chat.setOption {id, category, value}.
+func (a agents) SetOption(ctx context.Context, id, category, value string) error {
+	return a.c.callWithin(ctx, chatDeadline, wire.MethodChatSetOption, chatSetOptionParams{ID: id, Category: category, Value: value}, nil)
+}
+
+// SetMode is chat.setMode {id, mode}.
+func (a agents) SetMode(ctx context.Context, id, mode string) error {
+	return a.c.callWithin(ctx, chatDeadline, wire.MethodChatSetMode, chatSetModeParams{ID: id, Mode: mode}, nil)
+}
+
+// Cancel is chat.cancel {id}: the running turn stops; the conversation stays.
+func (a agents) Cancel(ctx context.Context, id string) error {
+	return a.c.callWithin(ctx, chatDeadline, wire.MethodChatCancel, chatIDParams{ID: id}, nil)
+}
+
+// State is chat.state {id}: the conversation's options, modes, usage and
+// model as the agent last reported them.
+func (a agents) State(ctx context.Context, id string) (chat.State, error) {
+	var st chat.State
+	if err := a.c.callWithin(ctx, chatDeadline, wire.MethodChatState, chatIDParams{ID: id}, &st); err != nil {
+		return chat.State{}, err
+	}
+	return st, nil
+}
 
 // linkAgents is a Link's Agents: each call goes to the connection of the
 // moment, or answers remote.offline while there is none.
 type linkAgents struct {
-	unfilled
-	l *Link
+	unfilled // only for Err, as agents
+	l        *Link
 }
 
 var _ workspace.Agents = linkAgents{}
@@ -298,18 +358,60 @@ func (a linkAgents) Answer(ctx context.Context, id, permission, option string) e
 	return r.Answer(ctx, id, permission, option)
 }
 
-func (a linkAgents) IDs(context.Context, string) ([]string, error) { return nil, a.Err() }
-func (a linkAgents) List(context.Context, string) ([]workspace.AgentInfo, error) {
-	return nil, a.Err()
+func (a linkAgents) IDs(ctx context.Context, dir string) ([]string, error) {
+	r, err := a.on()
+	if err != nil {
+		return nil, err
+	}
+	return r.IDs(ctx, dir)
 }
-func (a linkAgents) SendBlocks(context.Context, string, []workspace.PromptBlock) error {
-	return a.Err()
+
+func (a linkAgents) List(ctx context.Context, dir string) ([]workspace.AgentInfo, error) {
+	r, err := a.on()
+	if err != nil {
+		return nil, err
+	}
+	return r.List(ctx, dir)
 }
-func (a linkAgents) SetOption(context.Context, string, string, string) error { return a.Err() }
-func (a linkAgents) SetMode(context.Context, string, string) error           { return a.Err() }
-func (a linkAgents) Cancel(context.Context, string) error                    { return a.Err() }
-func (a linkAgents) State(context.Context, string) (chat.State, error) {
-	return chat.State{}, a.Err()
+
+func (a linkAgents) SendBlocks(ctx context.Context, id string, blocks []workspace.PromptBlock) error {
+	r, err := a.on()
+	if err != nil {
+		return err
+	}
+	return r.SendBlocks(ctx, id, blocks)
+}
+
+func (a linkAgents) SetOption(ctx context.Context, id, category, value string) error {
+	r, err := a.on()
+	if err != nil {
+		return err
+	}
+	return r.SetOption(ctx, id, category, value)
+}
+
+func (a linkAgents) SetMode(ctx context.Context, id, mode string) error {
+	r, err := a.on()
+	if err != nil {
+		return err
+	}
+	return r.SetMode(ctx, id, mode)
+}
+
+func (a linkAgents) Cancel(ctx context.Context, id string) error {
+	r, err := a.on()
+	if err != nil {
+		return err
+	}
+	return r.Cancel(ctx, id)
+}
+
+func (a linkAgents) State(ctx context.Context, id string) (chat.State, error) {
+	r, err := a.on()
+	if err != nil {
+		return chat.State{}, err
+	}
+	return r.State(ctx, id)
 }
 
 // linkChats are a Link's chat attachments, kept to be re-attached on the

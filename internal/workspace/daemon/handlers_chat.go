@@ -92,6 +92,17 @@ type chatAnswerParams struct {
 	Option     string `json:"option"`
 }
 
+type chatSetOptionParams struct {
+	ID       string `json:"id"`
+	Category string `json:"category"`
+	Value    string `json:"value"`
+}
+
+type chatSetModeParams struct {
+	ID   string `json:"id"`
+	Mode string `json:"mode"`
+}
+
 func (c *conn) chatHandlers() map[string]wire.Handler {
 	return map[string]wire.Handler{
 		wire.MethodAgentsIDs:      c.agentsIDs,
@@ -103,6 +114,10 @@ func (c *conn) chatHandlers() map[string]wire.Handler {
 		wire.MethodChatAttach:     c.chatAttach,
 		wire.MethodChatAck:        c.chatAck,
 		wire.MethodChatAnswer:     c.chatAnswer,
+		wire.MethodChatSetOption:  c.chatSetOption,
+		wire.MethodChatSetMode:    c.chatSetMode,
+		wire.MethodChatCancel:     c.chatCancel,
+		wire.MethodChatState:      c.chatState,
 	}
 }
 
@@ -407,6 +422,69 @@ func (c *conn) chatAnswer(ctx context.Context, params json.RawMessage) (any, err
 		return nil, &wire.Error{Code: wire.CodeInvalidParams, Message: err.Error()}
 	}
 	return nil, nil
+}
+
+// onChat runs fn on chat session id's local Agents id: no chat session id
+// when the registry, or the local host, no longer has it.
+func (c *conn) onChat(id string, fn func(lid string) error) error {
+	lid, err := c.d.chatOf(id)
+	if err != nil {
+		return err
+	}
+	if err := fn(lid); err != nil {
+		if errors.Is(err, local.ErrNoChat) {
+			return errNoChat(id)
+		}
+		return err
+	}
+	return nil
+}
+
+// chatSetOption is chat.setOption {id, category, value}: a session option
+// (model, thought_level…) the agent offers.
+func (c *conn) chatSetOption(ctx context.Context, params json.RawMessage) (any, error) {
+	var p chatSetOptionParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	return nil, c.onChat(p.ID, func(lid string) error { return c.agents().SetOption(ctx, lid, p.Category, p.Value) })
+}
+
+// chatSetMode is chat.setMode {id, mode}: the conversation's mode.
+func (c *conn) chatSetMode(ctx context.Context, params json.RawMessage) (any, error) {
+	var p chatSetModeParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	return nil, c.onChat(p.ID, func(lid string) error { return c.agents().SetMode(ctx, lid, p.Mode) })
+}
+
+// chatCancel is chat.cancel {id}: the running turn stops; the conversation
+// stays.
+func (c *conn) chatCancel(ctx context.Context, params json.RawMessage) (any, error) {
+	var p chatIDParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	return nil, c.onChat(p.ID, func(lid string) error { return c.agents().Cancel(ctx, lid) })
+}
+
+// chatState is chat.state {id} → chat.State: the options, modes, usage and
+// model as the agent last reported them.
+func (c *conn) chatState(ctx context.Context, params json.RawMessage) (any, error) {
+	var p chatIDParams
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	var st chat.State
+	err := c.onChat(p.ID, func(lid string) (err error) {
+		st, err = c.agents().State(ctx, lid)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
 }
 
 // chatLog is one conversation's events, kept until acked (stream.Log, capped
