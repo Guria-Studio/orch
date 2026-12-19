@@ -16,7 +16,9 @@ export function ProjectRow({
   onToggle,
   onNewConversation,
   onInitOrch,
+  stale = false,
 }: {
+  stale?: boolean; // its server is away: the rows are the last known ones
   project: ProjectEntry;
   folded: boolean;
   onToggle: () => void;
@@ -24,7 +26,7 @@ export function ProjectRow({
   onInitOrch: () => void;
 }) {
   const t = useT();
-  const warning = project.warning ? warningText(project.warning) : null;
+  const warning = project.warning ? warningText(project.warning) : stale ? t("projects.stale.warning") : null;
   const where = project.host === "local" ? project.root : parseRoot(project.root).path; // a server folder's tooltip is its path there
   const orchLabel = t("projects.orch");
   return (
