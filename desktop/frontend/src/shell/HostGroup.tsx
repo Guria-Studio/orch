@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { ago } from "../api";
 import { useT } from "../i18n";
 import { hostTone, type HostTone } from "../servers";
 import type { HostGroupModel } from "../sidebarModel";
@@ -21,8 +22,10 @@ export function HostGroup({
   children?: ReactNode;
 }) {
   const t = useT();
+  const when = group.since ? ago(group.since) : "";
+  const note = t("projects.stale.note", { since: when });
   return (
-    <div className="mb-1" role="group" aria-label={group.label}>
+    <div className={`mb-1${group.stale ? " opacity-60" : ""}`} role="group" aria-label={group.label} data-stale={group.stale ? "" : undefined}>
       <div data-row={`host:${group.host}`} tabIndex={-1} aria-expanded={!folded} className="flex h-6 items-center gap-1.5 px-1 text-2xs font-semibold uppercase tracking-wide text-muted-fg/70">
         <button
           type="button"
@@ -41,6 +44,12 @@ export function HostGroup({
           </span>
         </button>
         {group.host !== "local" && <HostStatus label={group.label} state={group.state} onConnect={onConnect} />}
+        {group.stale && group.since && (
+          <span data-stale-note title={note} className="ml-auto truncate font-normal normal-case tracking-normal">
+            <span aria-hidden>{note}</span>
+            <span className="sr-only">{t("projects.stale.label", { since: when, server: group.label })}</span>
+          </span>
+        )}
       </div>
       {!folded && children}
     </div>
