@@ -133,6 +133,15 @@ describe("SidebarRow (checkout)", () => {
     expect(container.querySelector("[data-row]")?.className).toContain("opacity-60");
   });
 
+  it("draws the idle marker without an svg, and only on idle rows", () => {
+    const { container } = mount({ row: { kind: "worktree", key: "worktree:/p/app:/wt/T7", root: "/wt/T7", taskId: "T7", idle: true, lastAt: "2026-12-18T10:00:00Z" } });
+    const marker = screen.getByRole("img", { name: en["rows.idle"] });
+    expect(marker.hasAttribute("data-row-idle")).toBe(true);
+    expect(container.querySelectorAll("svg")).toHaveLength(0);
+    cleanup();
+    expect(mount({ row: { idle: false } }).container.querySelector("[data-row-idle]")).toBeNull();
+  });
+
   it("toggles with the chevron", () => {
     const onToggle = vi.fn();
     mount({ onToggle, expanded: true });
