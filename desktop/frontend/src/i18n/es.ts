@@ -24,6 +24,7 @@ import * as agentsPanel from "./parts/agentsPanel";
 import * as projects from "./parts/projects";
 import * as rows from "./parts/rows";
 import * as canvas from "./parts/canvas";
+import * as hiding from "./parts/hiding";
 
 // Español neutro con tú, como el dashboard (web/src/i18n/es.ts) y
 // docs/MANUAL.es.md. Nombres de marca, comandos, flags, rutas y claves de
@@ -70,4 +71,5 @@ export const es = {
   ...projects.es,
   ...rows.es,
   ...canvas.es,
+  ...hiding.es,
 } satisfies Dictionary;

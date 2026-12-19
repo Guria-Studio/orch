@@ -51,7 +51,7 @@ export function SidebarRow({ row, active, expanded, onToggle, onOpen, prState, p
       ) : (
         <span className="pl-6" />
       )}
-      <button type="button" onClick={onOpen} className="flex h-full min-w-0 flex-1 items-center gap-2 pr-1 pl-1.5 text-left text-[13px]">
+      <button type="button" title={row.kind === "worktree" ? row.taskId : undefined} onClick={onOpen} className="flex h-full min-w-0 flex-1 items-center gap-2 pr-1 pl-1.5 text-left text-[13px]">
         <Icon data-row-icon className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} aria-hidden />
         {hasBranch ? <span className="truncate">{row.branch}</span> : <span className="truncate text-muted-fg italic">{t("rows.no_branch")}</span>}
       </button>

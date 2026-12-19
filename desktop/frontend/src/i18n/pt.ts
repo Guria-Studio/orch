@@ -24,6 +24,7 @@ import * as agentsPanel from "./parts/agentsPanel";
 import * as projects from "./parts/projects";
 import * as rows from "./parts/rows";
 import * as canvas from "./parts/canvas";
+import * as hiding from "./parts/hiding";
 
 // Português do Brasil, com você, como o dashboard (web/src/i18n/pt.ts) e
 // docs/MANUAL.pt.md. Nomes de marca, comandos, flags, caminhos e chaves de
@@ -70,4 +71,5 @@ export const pt = {
   ...projects.pt,
   ...rows.pt,
   ...canvas.pt,
+  ...hiding.pt,
 } satisfies Dictionary;
