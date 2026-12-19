@@ -242,6 +242,11 @@ describe("Sidebar project tree", () => {
     expect(screen.getByText("develop")).toBeTruthy();
   });
 
+  it("no longer renders the old Worktrees list", () => {
+    mount(() => {}, undefined, undefined, { overviews: overviews() });
+    expect(screen.queryByRole("button", { name: "Worktrees" })).toBeNull();
+  });
+
   it("keeps New conversation here and Set up orch here on the project's row", () => {
     const onNewConversation = vi.fn();
     const onInitOrch = vi.fn();
