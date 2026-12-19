@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readLastKnown, saveLastKnown } from "./lastKnown";
 import { buildSidebar, type SidebarInput, type SidebarModel } from "./sidebarModel";
+import { withLastKnown } from "./staleHosts";
 
 const TICK_MS = 60_000;
 export const SAVE_EVERY_MS = 10_000;
@@ -23,11 +24,12 @@ export function useSidebar(input: Omit<SidebarInput, "now">): { model: SidebarMo
     const id = setInterval(() => setNow(Date.now()), TICK_MS);
     return () => clearInterval(id);
   }, []);
-  const [lastKnown] = useState(() => readLastKnown(storage())?.model ?? null);
+  const [saved] = useState(() => readLastKnown(storage()));
+  const lastKnown = saved?.model ?? null;
   const { workspaces, overviews, conversations, servers, hits, expanded, dismissed, localLabel } = input;
   const model = useMemo(
-    () => buildSidebar({ workspaces, overviews, conversations, servers, hits, expanded, dismissed, localLabel, now }),
-    [workspaces, overviews, conversations, servers, hits, expanded, dismissed, localLabel, now],
+    () => withLastKnown(buildSidebar({ workspaces, overviews, conversations, servers, hits, expanded, dismissed, localLabel, now }), lastKnown, overviews, servers, saved?.savedAt),
+    [workspaces, overviews, conversations, servers, hits, expanded, dismissed, localLabel, now, lastKnown, saved?.savedAt],
   );
   const loaded = useRef(false);
   if (workspaces.length > 0) loaded.current = true;
@@ -42,5 +44,5 @@ export function useSidebar(input: Omit<SidebarInput, "now">): { model: SidebarMo
     saveLastKnown(storage(), model, t);
   }, [model]);
 
-  return showLast ? { model: lastKnown, fromLastKnown: true } : { model, fromLastKnown: false };
+  return showLast ? { model: withLastKnown(lastKnown, lastKnown, overviews, servers, saved?.savedAt), fromLastKnown: true } : { model, fromLastKnown: false };
 }

@@ -483,3 +483,79 @@ en, es and pt.
   - `desktop/frontend/src/shell/HostGroup.stale.test.tsx`
   - `desktop/frontend/src/shell/ProjectRow.tsx`
   - `desktop/frontend/src/i18n/parts/projects.ts`
+
+## F14.6 — Package: lean rows at scale
+
+### F14.6.T1 — Idle icon in CSS and the scale guard on full rows
+
+NFR-2's scale guard (`src/sidebarScale.test.tsx`, run strict by
+`pnpm test:perf` in the desktop-perf CI job) measured F14.2.T1's tree:
+
+- The 10 × 30 model's warm render went from about 28–48 ms to 87 ms
+  (median of 5, the file alone).
+- That leaves 13 ms under the 100 ms bound.
+- Inside the full suite, where vitest runs files in parallel, it read
+  133–143 ms.
+
+The cost is per worktree row. F14.2.T1 gave every idle row a lucide `<Moon>`
+`<svg>` (all 300 rows of the scale model are idle), and #931 had already
+measured an `<svg>` per row at a third of the tree's mount time; that is why
+the row's leading icon is a CSS mask (`src/shell/rowIcons.ts`,
+`[data-row-icon]` in `index.css`). This task does the same for the idle icon
+and makes the guard measure rows as the app draws them. It adds no dependency
+(NFR-6). It does not window the list: D14's windowing stays the next step if
+this is not enough.
+
+Idle icon:
+
+- In `src/shell/rowIcons.ts`, add lucide's Moon shape at stroke 1.75 as
+  `IDLE_ICON_SHAPES`, and a `--row-idle-icon` entry in `ROW_ICON_VARS` built
+  with the same `maskImage`. `ProjectTree` already sets `ROW_ICON_VARS` on its
+  container, so it does not change.
+- In `src/shell/SidebarRow.tsx`, the idle marker stays a `span` with
+  `role="img"`, `aria-label` and `title` of `rows.idle`, and gains
+  `data-row-idle`. It holds no child element.
+- In `src/index.css`, `[data-row-idle]::before` draws the mask at 12 px in
+  `currentColor`, as `[data-row-icon]::before` does.
+- Nothing else in the row changes: the time, the dimming, the agents and the
+  PR badge.
+
+Scale guard: the hand-built model of the second case in `sidebarScale.test.tsx`
+gives every worktree row `idle: true` and a `lastAt`, so it measures the row
+with its idle icon and its time. The bounds are unchanged.
+
+Docs: in docs/arch/005-orca-style-sidebar.md, add to D14 one sentence:
+
+- the measurement above;
+- that rows stay lean (no per-row `<svg>` for state icons);
+- that windowing remains the fallback if the strict guard fails.
+
+Report the before/after medians of `pnpm test:perf` in the pull request
+description.
+
+Done when these tests pass:
+
+- `desktop/frontend/src/shell/rowIcon.test.tsx`: the idle shape equals
+  lucide's Moon at stroke 1.75, as the checkout and worktree shapes already
+  do.
+- `desktop/frontend/src/shell/SidebarRow.test.tsx`:
+  - an idle worktree row has one `img` named "Idle" with `data-row-idle`;
+  - that row contains no `<svg>` at all;
+  - a row that is not idle has no `[data-row-idle]`.
+- `desktop/frontend/src/sidebarScale.test.tsx`: both cases pass under
+  `PERF_STRICT=1` (`pnpm test:perf`), with the second case's rows idle and
+  timed.
+- `pnpm typecheck` and `pnpm lint` pass.
+
+- **Model**: claude/sonnet
+- **Estimate**: 3h
+- **Reason**: The pattern exists (rowIcons.ts and its guard test); a contained change in one row component, its CSS and two tests. Standard tier.
+- **Dependencies**: F14.2.T1, F14.4.T1
+- **Files**:
+  - `desktop/frontend/src/shell/rowIcons.ts`
+  - `desktop/frontend/src/shell/rowIcon.test.tsx`
+  - `desktop/frontend/src/shell/SidebarRow.tsx`
+  - `desktop/frontend/src/shell/SidebarRow.test.tsx`
+  - `desktop/frontend/src/index.css`
+  - `desktop/frontend/src/sidebarScale.test.tsx`
+  - `docs/arch/005-orca-style-sidebar.md`

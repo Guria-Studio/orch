@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "./api";
 import type { Conversation } from "./chat";
 import type { FolderOverview } from "./models";
@@ -68,7 +68,7 @@ function syntheticInput(): SidebarInput {
 }
 
 const noop = () => {};
-const tree = (model: SidebarModel) => (
+const tree = (model: SidebarModel, onOpenWorktree: () => void = noop) => (
   <ProjectTree
     model={model}
     activeRoot=""
@@ -77,7 +77,7 @@ const tree = (model: SidebarModel) => (
     conversations={[]}
     servers={[srv]}
     onWorkspace={noop}
-    onOpenWorktree={noop}
+    onOpenWorktree={onOpenWorktree}
     onOpenTerminal={noop}
     onConversation={noop}
     onNewConversation={noop}
@@ -144,6 +144,20 @@ describe("sidebar scale (NFR-2)", () => {
     expect(rendered).toBe(rowCount(model));
     withinBound("buildSidebar", buildMs, BUILD_BOUND_MS);
     withinBound("ProjectTree render", warmRenderMs, RENDER_BOUND_MS);
+  });
+
+  it("opens a row of the rendered 300-row tree within 100 ms of the click (NFR-2)", () => {
+    const model = buildSidebar(syntheticInput());
+    const onOpen = vi.fn();
+    const { container } = render(tree(model, onOpen));
+    expect(container.querySelectorAll('[data-row^="worktree:"]')).toHaveLength(PROJECTS * WORKTREES);
+    const target = container.querySelectorAll('[data-row^="worktree:"]')[150].querySelector("button[data-row-icon]") as HTMLElement;
+    const t0 = performance.now();
+    fireEvent.click(target);
+    const ms = performance.now() - t0;
+    console.log(`sidebarScale: click on a row of ${PROJECTS * WORKTREES} to onOpen ${ms.toFixed(2)} ms`);
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(ms).toBeLessThan(RENDER_BOUND_MS);
   });
 
   it("renders a hand-built model of 10 projects x 30 worktree rows under 100 ms", () => {

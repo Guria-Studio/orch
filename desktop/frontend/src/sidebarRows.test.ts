@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { Workspace } from "./api";
+import type { Task, Workspace } from "./api";
 import type { Conversation } from "./chat";
 import type { FolderOverview } from "./models";
 import { ACTIVE_WINDOW_MS, type SidebarInput } from "./sidebarModel";
-import { checkoutRow } from "./sidebarRows";
+import { checkoutRow, worktreeRows } from "./sidebarRows";
 import { emptyOverviews } from "./sidebarSnapshot";
 
 const ROOT = "/work/app";
@@ -140,5 +140,119 @@ describe("checkoutRow", () => {
     const r = checkoutRow(w, overview({ headAt: "" }), input());
     expect(r.lastAt).toBe("");
     expect(r.idle).toBe(true);
+  });
+
+  it("an in-progress task with no worktree shows its glyph on the checkout row", () => {
+    const wp = withTasks([task({ id: "T9", status: "in-progress" })]);
+    const r = checkoutRow(wp, overview(), input());
+    expect(r.agents.map((a) => a.key)).toEqual(["task:T9"]);
+    expect(r.idle).toBe(false);
+    // the same task with a worktree in the overview is not doubled on the checkout
+    expect(checkoutRow(wp, orchOverview({ headAt: "" }, [{ taskId: "T9" }]), input()).agents).toEqual([]);
+  });
+});
+
+const WT = "/work/app.worktrees/T7";
+const task = (over: Partial<Task> = {}): Task =>
+  ({ id: "T7", phase: 1, title: "Seven", description: "", model: "claude/sonnet", status: "todo", dependencies: [], files: [], last_updated: "", ...over }) as Task;
+const withTasks = (tasks: Task[]): Workspace => ({ root: ROOT, name: "app", project: { tasks } as unknown as Workspace["project"] });
+
+function orchOverview(o: Parameters<typeof overview>[0] = {}, wts: { taskId: string; branch?: string; headAt?: string; root?: string }[] = [{ taskId: "T7" }]): FolderOverview {
+  const base = overview(o) as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    orch: true,
+    worktrees: wts.map((t) => ({ taskId: t.taskId, root: t.root ?? `/work/app.worktrees/${t.taskId}`, branch: t.branch ?? `orch/${t.taskId}`, headAt: t.headAt ?? "" })),
+  } as unknown as FolderOverview;
+}
+
+const rowOf = (wp: Workspace, o: FolderOverview, convs: Conversation[] = []) => worktreeRows(wp, o, input(convs))[0];
+
+describe("worktreeRows", () => {
+  it("an in-progress task gives one working task glyph, branded by its backend, and the row is not idle", () => {
+    const r = rowOf(withTasks([task({ status: "in-progress", model: "codex/gpt" })]), orchOverview());
+    expect(r.agents).toEqual([{ key: "task:T7", kind: "task", brand: "codex", label: "Seven", working: true, attention: null, taskId: "T7" }]);
+    expect(r.idle).toBe(false);
+  });
+
+  it("a blocked task with a question gives a not-working glyph with attention question", () => {
+    const r = rowOf(withTasks([task({ status: "blocked", question: { text: "which?" } })]), orchOverview());
+    expect(r.agents).toHaveLength(1);
+    expect(r.agents[0]).toMatchObject({ working: false, attention: "question" });
+  });
+
+  it("an in-progress stalled task gives attention stalled", () => {
+    const r = rowOf(withTasks([task({ status: "in-progress", stalled: true })]), orchOverview());
+    expect(r.agents[0]).toMatchObject({ working: true, attention: "stalled" });
+  });
+
+  it("a blocked task without a question and a done task give no glyph", () => {
+    expect(rowOf(withTasks([task({ status: "blocked" })]), orchOverview()).agents).toEqual([]);
+    expect(rowOf(withTasks([task({ status: "done" })]), orchOverview()).agents).toEqual([]);
+  });
+
+  it("a busy conversation rooted in the worktree adds a chat glyph; one in the checkout does not", () => {
+    const inWt = conv("a", { busy: true, root: WT });
+    const inCheckout = conv("b", { busy: true });
+    const r = rowOf(withTasks([task({ status: "done" })]), orchOverview(), [inWt, inCheckout]);
+    expect(r.agents.map((a) => a.key)).toEqual(["chat:a"]);
+    expect(r.idle).toBe(false);
+  });
+
+  it("a worktree untouched for two days with no agent is idle with lastAt two days back", () => {
+    const old = new Date(NOW - 2 * ACTIVE_WINDOW_MS).toISOString();
+    const r = rowOf(withTasks([task({ status: "done", last_updated: old })]), orchOverview({}, [{ taskId: "T7", headAt: old }]));
+    expect(r.lastAt).toBe(old);
+    expect(r.idle).toBe(true);
+  });
+
+  it("exactly ACTIVE_WINDOW_MS old is not idle, one ms older is", () => {
+    const at = (age: number) => new Date(NOW - age).toISOString();
+    const rowAt = (age: number) => rowOf(withTasks([]), orchOverview({}, [{ taskId: "T7", headAt: at(age) }]));
+    expect(rowAt(ACTIVE_WINDOW_MS).idle).toBe(false);
+    expect(rowAt(ACTIVE_WINDOW_MS + 1).idle).toBe(true);
+  });
+
+  it("the latest of last_updated, a conversation's last item and headAt wins", () => {
+    const upd = NOW - 5 * HOUR;
+    const item = NOW - 3 * HOUR;
+    const head = NOW - 4 * HOUR;
+    const wp = withTasks([task({ status: "done", last_updated: new Date(upd).toISOString() })]);
+    const o = orchOverview({}, [{ taskId: "T7", headAt: new Date(head).toISOString() }]);
+    expect(rowOf(wp, o, [conv("a", { root: WT, at: [item] })]).lastAt).toBe(new Date(item).toISOString());
+    expect(rowOf(wp, o).lastAt).toBe(new Date(head).toISOString());
+    const o2 = orchOverview({}, [{ taskId: "T7", headAt: new Date(NOW - 9 * HOUR).toISOString() }]);
+    expect(rowOf(wp, o2).lastAt).toBe(new Date(upd).toISOString());
+  });
+
+  it("two open PRs on the branch in an ok listing give two forge PRs; a branch without any gives none", () => {
+    const wp = withTasks([task()]);
+    const two = orchOverview({ open: [pr(1, "orch/T7"), pr(2, "orch/T7"), pr(3, "other")] });
+    expect(rowOf(wp, two).prs.map((p) => [p.number, p.source])).toEqual([[1, "forge"], [2, "forge"]]);
+    expect(rowOf(wp, orchOverview({ open: [pr(3, "other")] })).prs).toEqual([]);
+  });
+
+  it("a PR that leaves the next listing (merged) disappears from the row", () => {
+    const wp = withTasks([task()]);
+    expect(rowOf(wp, orchOverview({ open: [pr(1, "orch/T7")] })).prs).toHaveLength(1);
+    expect(rowOf(wp, orchOverview({ open: [] })).prs).toEqual([]);
+  });
+
+  it("a listing in error with the task's pr_url gives one task PR; none when done or merged locally", () => {
+    const url = "https://forge/acme/app/pull/42";
+    const o = orchOverview({ state: "error" });
+    const r = rowOf(withTasks([task({ status: "in-progress", pr_url: url })]), o);
+    expect(r.prs).toEqual([{ number: 42, url, title: "Seven", source: "task" }]);
+    expect(rowOf(withTasks([task({ status: "done", pr_url: url })]), o).prs).toEqual([]);
+    expect(rowOf(withTasks([task({ status: "in-progress", merged_locally: true, pr_url: url })]), o).prs).toEqual([]);
+    expect(rowOf(withTasks([task({ status: "in-progress", pr_url: url })]), orchOverview({ state: "ok" })).prs).toEqual([]);
+    expect(rowOf(withTasks([task({ pr_url: "https://forge/x/pulls/" })]), o).prs[0].number).toBe(0);
+  });
+
+  it("a worktree whose task is not in tasks.json gives branch and headAt only", () => {
+    const head = new Date(NOW - HOUR).toISOString();
+    const r = rowOf(withTasks([]), orchOverview({}, [{ taskId: "T7", headAt: head }]));
+    expect(r).toMatchObject({ branch: "orch/T7", agents: [], prs: [], lastAt: head, idle: false });
+    expect(rowOf({ root: ROOT, name: "app", project: null }, orchOverview()).agents).toEqual([]);
   });
 });

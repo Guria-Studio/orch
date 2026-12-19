@@ -5,6 +5,7 @@ import { IconButton, ResizeHandle } from "./bits";
 import { useGitStatus } from "../gitStatus";
 import { totalChanges } from "../scm";
 import { FileTree } from "./Files";
+import type { Move } from "../fileTransfer";
 import { SearchPanel } from "./SearchPanel";
 import { ProjectSettings } from "./ProjectPanels";
 import { SourceControl } from "./SourceControl";
@@ -46,6 +47,7 @@ export function RightSidebar({
   openFile,
   onOpenFile,
   onOpenBrowser,
+  onMoved,
   onOpenDiff,
   onToggle,
   focusSearch = 0,
@@ -62,6 +64,8 @@ export function RightSidebar({
   openFile: string;
   onOpenFile: (path: string) => void;
   onOpenBrowser?: (path: string) => void;
+  /** Items moved in the tree, so open tabs can follow them (F19.5). */
+  onMoved?: (root: string, moves: Move[]) => void;
   onOpenDiff?: (path: string, staged: boolean) => void;
   onToggle: () => void;
   /** A counter: each bump (⇧⌘F) switches to the Search tab and focuses its query box. */
@@ -118,7 +122,7 @@ export function RightSidebar({
                   <HostBadge root={root} servers={servers} />
                 </div>
               )}
-              <FileTree root={root} selected={openFile} onOpen={onOpenFile} onOpenBrowser={onOpenBrowser} servers={servers} />
+              <FileTree root={root} selected={openFile} onOpen={onOpenFile} onOpenBrowser={onOpenBrowser} onMoved={onMoved} servers={servers} />
             </>
           ) : (
             <Empty>{t("shell.panel.no_folder")}</Empty>
