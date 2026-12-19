@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({ listening: vi.fn(() => Promise.resolve([])) }));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
   Browser: { Listening: h.listening },
   Tunnels: { List: () => Promise.resolve([]) },
-  Projects: { CheckForUpdate: () => Promise.resolve({ current: "dev", off: "dev" }) },
+  Projects: { CheckForUpdate: () => Promise.resolve({ current: "dev", off: "dev" }), CLIUsage: () => Promise.resolve([]), UsageSpend: () => Promise.resolve([]) },
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} } }));
 
@@ -21,19 +21,20 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+const actions = { revealUsage: () => {}, openSettings: () => {}, openServerSessions: () => {}, openTerminal: () => {}, showSourceControl: () => {}, onOpenURL: () => {} };
+
 const devbox: ServerInfo = { id: "ab12cd34", name: "devbox", target: "me@devbox", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" };
 
 describe("StatusBar", () => {
-  it("names the server of a remote folder and lists no ports of this Mac for it", () => {
-    render(<StatusBar projects={[]} root="remote://ab12cd34/srv/app" servers={[devbox]} onOpenURL={() => {}} />);
-    const where = screen.getByText("On devbox");
-    expect(where.getAttribute("title")).toContain("Ports, the browser preview and public links are for folders on this Mac");
+  it("no longer shows the old 'on server' label for a remote folder, and lists no ports of this Mac for it", () => {
+    render(<StatusBar projects={[]} root="remote://ab12cd34/srv/app" servers={[devbox]} localTerminals={0} off={[]} actions={actions} />);
+    expect(screen.queryByText("On devbox")).toBeNull();
     expect(h.listening).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /\d+ ports?/ })).toBeNull();
   });
 
   it("keeps the ports of a local folder", () => {
-    render(<StatusBar projects={[]} root="/Users/me/app" servers={[devbox]} onOpenURL={() => {}} />);
+    render(<StatusBar projects={[]} root="/Users/me/app" servers={[devbox]} localTerminals={0} off={[]} actions={actions} />);
     expect(h.listening).toHaveBeenCalledWith("/Users/me/app");
     expect(screen.queryByText("On devbox")).toBeNull();
   });

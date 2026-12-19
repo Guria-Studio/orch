@@ -49,6 +49,7 @@ export function RightSidebar({
   onOpenDiff,
   onToggle,
   focusSearch = 0,
+  showScm = 0,
   servers,
 }: {
   width: number;
@@ -66,17 +67,24 @@ export function RightSidebar({
   onToggle: () => void;
   /** A counter: each bump (⇧⌘F) switches to the Search tab and focuses its query box. */
   focusSearch?: number;
+  /** A counter: each bump (the footer's branch) switches to the Source Control tab. */
+  showScm?: number;
   /** What the "server" events say; names the folder's host in the Files header. */
   servers?: ServersState;
 }) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("files");
+  // Opening a task shows its details; leaving it goes back to the files. It
+  // runs first: a panel mounted by a bump (the footer opens it and asks for
+  // Source Control in one go) must end on the tab it was asked for.
+  const taskId = task?.id ?? "";
+  useEffect(() => setTab(taskId ? "details" : "files"), [taskId]);
   useEffect(() => {
     if (focusSearch > 0) setTab("search");
   }, [focusSearch]);
-  // Opening a task shows its details; leaving it goes back to the files.
-  const taskId = task?.id ?? "";
-  useEffect(() => setTab(taskId ? "details" : "files"), [taskId]);
+  useEffect(() => {
+    if (showScm > 0) setTab("scm");
+  }, [showScm]);
   // Settings is orch's config.yaml: a folder orch was never set up in has none,
   // so the tab is not there, and leaving an orch folder leaves the tab too.
   const isOrch = project !== null;
