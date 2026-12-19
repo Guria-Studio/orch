@@ -124,7 +124,8 @@ describe("selecting rows in the file tree", () => {
 describe("the file tree's keyboard", () => {
   it("↓ ↓ Enter opens the second file below", async () => {
     mount();
-    act(() => (screen.getByRole("treeitem", { name: "a.go" }) as HTMLElement).focus());
+    const first = await item("a.go");
+    act(() => (first as HTMLElement).focus());
     press("ArrowDown");
     press("ArrowDown");
     press("Enter");
@@ -134,7 +135,8 @@ describe("the file tree's keyboard", () => {
 
   it("↑ goes back up", async () => {
     mount();
-    act(() => (screen.getByRole("treeitem", { name: "b.go" }) as HTMLElement).focus());
+    const second = await item("b.go");
+    act(() => (second as HTMLElement).focus());
     press("ArrowUp");
     expect(document.activeElement).toBe(await item("a.go"));
   });
