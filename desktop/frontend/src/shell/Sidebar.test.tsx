@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createRef } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
 import type { Conversation } from "../chat";
 import type { ServerInfo } from "../servers";
@@ -16,6 +16,8 @@ vi.mock("./Shares", () => ({ ShareBadge: () => null }));
 const writeFoldedHosts = vi.hoisted(() => vi.fn());
 vi.mock("../hostFold", () => ({ readFoldedHosts: () => new Set<string>(), writeFoldedHosts }));
 
+// Each test starts without the last-known model an earlier one saved: an offline server shows those rows.
+beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
 const srv = (id: string, name: string, state = "offline"): ServerInfo => ({ id, name, target: "u@h", state, step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" });
