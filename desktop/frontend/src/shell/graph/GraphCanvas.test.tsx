@@ -90,7 +90,7 @@ describe("GraphCanvas", () => {
     const { onClick } = mount();
     await nextFrame();
     const x0 = tx();
-    const card = screen.getByRole("button", { name: /^A/ });
+    const card = screen.getByRole("button", { name: /^A\s/ });
     drag(card, -120);
     fireEvent.click(card); // the click the browser sends after the release
     await nextFrame();
@@ -100,7 +100,7 @@ describe("GraphCanvas", () => {
 
   it("calls the card's click for a press that moved 2 px", () => {
     const { onClick } = mount();
-    const card = screen.getByRole("button", { name: /^A/ });
+    const card = screen.getByRole("button", { name: /^A\s/ });
     drag(card, 2);
     fireEvent.click(card);
     expect(onClick).toHaveBeenCalledTimes(1);
@@ -108,7 +108,7 @@ describe("GraphCanvas", () => {
 
   it("lets the click after a pan through once, not forever", () => {
     const { onClick } = mount();
-    const card = screen.getByRole("button", { name: /^A/ });
+    const card = screen.getByRole("button", { name: /^A\s/ });
     drag(card, 50);
     fireEvent.click(card);
     fireEvent.click(card);
