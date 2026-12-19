@@ -2,11 +2,17 @@
 // a terminal (D4: App listens in the capture phase, so a Monaco chord, a
 // Monaco binding such as ⇧⌘L, or xterm's own key handling never sees them).
 import type { Tab } from "./tabs";
+import type { FocusTarget } from "./paneFocus";
 
 /** The shortcuts that open a tab: a terminal, the agent picker, a browser, the tasks. */
 export type OpenShortcut = "newTerminal" | "newAgent" | "newBrowser" | "tasks";
 
-export type GlobalShortcut = "quickOpen" | "search" | "splitEditor" | OpenShortcut;
+/** The shortcuts that move the focus between panes: ⌘1–⌘9 and ⌃⌘ + arrow (arch 007 C20, D20; keys mapped by F20.5). */
+export type FocusShortcut = FocusTarget;
+
+export type GlobalShortcut = "quickOpen" | "search" | "splitEditor" | OpenShortcut | FocusShortcut;
+
+export const isFocusShortcut = (s: GlobalShortcut): s is FocusShortcut => s.startsWith("focus");
 
 type Keys = Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey" | "altKey" | "ctrlKey"> & { code?: string };
 
@@ -32,7 +38,7 @@ export function globalShortcut(e: Keys, mac = true): GlobalShortcut | null {
   return (e.shiftKey ? SHIFT_COMMAND : COMMAND)[k] ?? null;
 }
 
-export const isOpenShortcut = (s: GlobalShortcut): s is OpenShortcut => s !== "quickOpen" && s !== "search" && s !== "splitEditor";
+export const isOpenShortcut = (s: GlobalShortcut): s is OpenShortcut => s !== "quickOpen" && s !== "search" && s !== "splitEditor" && !isFocusShortcut(s);
 
 /**
  * The tab an opening shortcut opens in root, the folder in use; null when it
