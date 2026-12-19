@@ -118,7 +118,7 @@ jobs:
         name: bindings match the Go side
         run: |
           cd desktop
-          go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+          CGO_ENABLED=0 go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
           CGO_ENABLED=0 wails3 generate bindings -f '-tags purego -buildvcs=false -gcflags=all="-l"' -clean=true -ts -i
           if ! git diff --exit-code --stat -- frontend/bindings || [ -n "$(git status --porcelain -- frontend/bindings)" ]; then
             git status --short -- frontend/bindings
