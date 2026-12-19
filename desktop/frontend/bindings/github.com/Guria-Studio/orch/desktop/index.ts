@@ -80,8 +80,6 @@ export type {
     TaskDiffSides,
     TaskSource,
     TerminalEvent,
-    TransferRequest,
-    TransferResult,
     UpgradeAsk,
     UsageWindow,
     WorktreeList,

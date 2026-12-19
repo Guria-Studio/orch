@@ -308,14 +308,6 @@ export type GitDiff = workspace$0.GitDiff;
 export type GitStatus = workspace$0.GitStatus;
 
 /**
- * The result types of Files, Git and Search live in internal/workspace (arch
- * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
- * keep the bound methods' signatures, and so the bindings' shapes, as they
- * were: `wails3 generate bindings` follows an alias to the type it names.
- */
-export type ImportResult = workspace$0.ImportResult;
-
-/**
  * HostState is how one host answered a Snapshot (docs/arch/005, C4).
  */
 export interface HostState {
@@ -335,6 +327,14 @@ export interface HostState {
      */
     "params"?: { [_ in string]?: string } | null;
 }
+
+/**
+ * The result types of Files, Git and Search live in internal/workspace (arch
+ * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
+ * keep the bound methods' signatures, and so the bindings' shapes, as they
+ * were: `wails3 generate bindings` follows an alias to the type it names.
+ */
+export type ImportResult = workspace$0.ImportResult;
 
 /**
  * InspectFile is one thing in a folder offered as a skill.
@@ -962,16 +962,6 @@ export type TaskDiffSides = workspace$0.TaskDiffSides;
  * were: `wails3 generate bindings` follows an alias to the type it names.
  */
 export type TaskSource = workspace$0.TaskSource;
-
-/**
- * TransferRequest is a batch move (or, with Copy, copy) of Items into Dir.
- */
-export type TransferRequest = workspace$0.TransferRequest;
-
-/**
- * TransferResult is what a Transfer did.
- */
-export type TransferResult = workspace$0.TransferResult;
 
 /**
  * TerminalEvent is what a shell printed (Data, base64: a read can split a

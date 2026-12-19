@@ -16,13 +16,18 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as workspace$0 from "../internal/workspace/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
 /**
  * Branch is bound: the branch checked out in root, read from .git/HEAD
  * without running git (local.Files.Branch). A detached HEAD is its short
  * hash; a folder that is not a repository, or a HEAD that is neither, is "".
- * root must be one of the folders added to orch.
+ * root must be one of the folders added to orch: a remote root is read on its
+ * server (its host's Files().Branch), a local one on this machine.
  */
 export function Branch(root: string): $CancellablePromise<string> {
     return $Call.ByID(2090956281, root);
@@ -47,7 +52,8 @@ export function Capabilities(): $CancellablePromise<$models.Caps> {
 /**
  * Checkout is bound: root's Checkout, read from .git without running git
  * (local.Files.Checkout). A linked worktree's .git is a file naming
- * <repo>/.git/worktrees/<name>; a submodule's is no worktree.
+ * <repo>/.git/worktrees/<name>; a submodule's is no worktree. A remote root
+ * is read on its server (its host's Files().Checkout).
  */
 export function Checkout(root: string): $CancellablePromise<$models.Checkout> {
     return $Call.ByID(974555301, root);
@@ -170,7 +176,7 @@ export function Reveal(root: string, rel: string): $CancellablePromise<void> {
  * in one batch, on this Mac or on the server of a remote root. A name clash
  * with no Resolve entry does nothing and comes back in the result (C8, C11).
  */
-export function Transfer(root: string, req: $models.TransferRequest): $CancellablePromise<$models.TransferResult> {
+export function Transfer(root: string, req: workspace$0.TransferRequest): $CancellablePromise<workspace$0.TransferResult> {
     return $Call.ByID(3791581218, root, req);
 }
 
