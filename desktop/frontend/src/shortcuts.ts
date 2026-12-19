@@ -19,11 +19,18 @@ type Keys = Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey" | "altKey" | "ctr
 // ⌘ (with or without ⇧) and a letter; ⌥ or ⌃ added makes it another chord.
 const COMMAND: Record<string, GlobalShortcut> = { p: "quickOpen", t: "newTerminal" };
 const SHIFT_COMMAND: Record<string, GlobalShortcut> = { f: "search", a: "newAgent", l: "newBrowser", t: "tasks" };
+// ⌘1–⌘9 focus the Nth pane in reading order; ⌃⌘ + an arrow focus the neighbour (D20).
+const DIGIT: Record<string, FocusShortcut> = {
+  "1": "focusPane1", "2": "focusPane2", "3": "focusPane3", "4": "focusPane4", "5": "focusPane5",
+  "6": "focusPane6", "7": "focusPane7", "8": "focusPane8", "9": "focusPane9",
+};
+const ARROW: Record<string, FocusShortcut> = { ArrowLeft: "focusLeft", ArrowRight: "focusRight", ArrowUp: "focusUp", ArrowDown: "focusDown" };
 
 /**
  * ⌘P quick open, ⇧⌘F project search, ⌘T or ⌃` a terminal, ⇧⌘A a new agent,
- * ⇧⌘L a browser, ⇧⌘T the tasks; anything else (⌥ or ⌃ added to a ⌘ chord, a
- * plain or shifted backtick) is null. ⌘\ splits the middle in two (VS Code's
+ * ⇧⌘L a browser, ⇧⌘T the tasks, ⌘1–⌘9 the Nth pane, ⌃⌘ + arrow the pane
+ * that way; anything else (⌥ or ⌃ added to a ⌘ chord, a plain or shifted
+ * backtick, ⇧ with a digit) is null. ⌘\ splits the middle in two (VS Code's
  * Split Editor); ⌃\ does too, but only off a Mac (mac false): there it is
  * a terminal's SIGQUIT, which capture would take from the shell.
  */
@@ -31,6 +38,9 @@ export function globalShortcut(e: Keys, mac = true): GlobalShortcut | null {
   if (e.altKey) return null;
   if ((e.key === "\\" || e.code === "Backslash") && !e.shiftKey)
     return (e.metaKey && !e.ctrlKey) || (e.ctrlKey && !e.metaKey && !mac) ? "splitEditor" : null;
+  // Before the ⌃ branch below, so ⌃⌘ + arrow is a focus and not a chord that is null.
+  if (e.metaKey && e.ctrlKey && !e.shiftKey && ARROW[e.key]) return ARROW[e.key];
+  if (e.metaKey && !e.ctrlKey && !e.shiftKey && DIGIT[e.key]) return DIGIT[e.key];
   // ⌃` as in VS Code; code covers layouts where ` is a dead key (its key there is "Dead").
   if (e.ctrlKey) return !e.metaKey && !e.shiftKey && (e.key === "`" || e.code === "Backquote") ? "newTerminal" : null;
   if (!e.metaKey) return null;
