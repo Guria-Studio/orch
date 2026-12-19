@@ -23,6 +23,7 @@ import * as agentsPanel from "./parts/agentsPanel";
 import * as projects from "./parts/projects";
 import * as rows from "./parts/rows";
 import * as canvas from "./parts/canvas";
+import * as statusbar from "./parts/statusbar";
 import * as hiding from "./parts/hiding";
 
 // English, the source dictionary. Each surface keeps its messages in
@@ -54,5 +55,6 @@ export const en = {
   ...projects.en,
   ...rows.en,
   ...canvas.en,
+  ...statusbar.en,
   ...hiding.en,
 };
