@@ -27,6 +27,7 @@ export type {
     PRSummary,
     PathList,
     PromptBlock,
+    Resolution,
     RunState,
     SearchEvent,
     SearchFile,
@@ -37,6 +38,10 @@ export type {
     TaskDiffSides,
     TaskSource,
     TaskWorktree,
+    TransferConflict,
+    TransferItem,
+    TransferRequest,
+    TransferResult,
     WorktreeList,
     WorktreeOverview,
     WriteResult

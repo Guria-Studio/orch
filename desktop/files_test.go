@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // The Files tab browses any folder the person added — an orch project or
@@ -463,6 +465,26 @@ func TestFilesCreate(t *testing.T) {
 	mustExist(t, filepath.Join(outside, "p.txt"), false)
 	if _, err := f.Create(filepath.Dir(root), "", "p.txt", false); err == nil || !strings.Contains(err.Error(), "not one of") {
 		t.Errorf("Create in a folder nobody added: %v", err)
+	}
+}
+
+// F19.1.T1: the bound Transfer on a local root moves the file.
+func TestFilesTransfer(t *testing.T) {
+	f, root, _ := filesFixture(t)
+	// trashDir refuses off macOS; a move never touches it, so stub it.
+	trash := t.TempDir()
+	prev := trashDir
+	trashDir = func() (string, error) { return trash, nil }
+	t.Cleanup(func() { trashDir = prev })
+	res, err := f.Transfer(root, workspace.TransferRequest{Items: []string{"script.sh"}, Dir: "docs/sub"})
+	if err != nil || len(res.Items) != 1 || res.Items[0].To != "docs/sub/script.sh" || res.Items[0].Status != "moved" {
+		t.Fatalf("Transfer = %+v, %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs", "sub", "script.sh")); err != nil {
+		t.Errorf("the file did not arrive: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "script.sh")); !os.IsNotExist(err) {
+		t.Errorf("script.sh is still at the root: %v", err)
 	}
 }
 

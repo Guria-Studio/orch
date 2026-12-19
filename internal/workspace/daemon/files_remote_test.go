@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/remote"
 )
 
@@ -106,6 +107,37 @@ func TestRemoteFilesCreateRenameDuplicateActOnTheServer(t *testing.T) {
 	found, err := files.Find(ctxT(t), dir, "todo")
 	if err != nil || len(found) < 2 {
 		t.Errorf("Find = %v, %v; want the files named todo", found, err)
+	}
+}
+
+// F19.1.T1: Transfer through the daemon moves the file on the server's disk,
+// and a refusal keeps its code over the wire.
+func TestRemoteFilesTransferMovesOnTheServer(t *testing.T) {
+	f := startDaemon(t)
+	c, _ := client(t, f)
+	dir := syncedTemp(t, c)
+	files := c.Files()
+	if err := os.MkdirAll(filepath.Join(dir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := files.Transfer(ctxT(t), dir, workspace.TransferRequest{Items: []string{"a.txt"}, Dir: "docs"})
+	if err != nil || len(res.Items) != 1 || res.Items[0].From != "a.txt" || res.Items[0].To != "docs/a.txt" || res.Items[0].Status != "moved" {
+		t.Fatalf("Transfer = %+v, %v", res, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "docs", "a.txt")); err != nil || string(b) != "a" {
+		t.Errorf("docs/a.txt on the server = %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a.txt")); !os.IsNotExist(err) {
+		t.Errorf("a.txt still on the server: %v", err)
+	}
+
+	_, err = files.Transfer(ctxT(t), dir, workspace.TransferRequest{Items: []string{"docs"}, Dir: "docs"})
+	if code, _ := workspace.CodeOf(err); code != "files.into_itself" {
+		t.Errorf("Transfer into itself err = %v (code %q), want files.into_itself", err, code)
 	}
 }
 
