@@ -73,6 +73,11 @@ export const en = {
   "files.editor.discard_title": "Discard unsaved changes to “{name}”?",
   "files.editor.discard_body": "Closing the tab drops the edits you have not saved.",
   "files.editor.discard": "Discard changes",
+
+  // Why a drag-and-drop move or copy was refused (the Transfer seam, F19).
+  "code.files.no_items": "Nothing was chosen to move or copy.",
+  "code.files.into_itself": "“{name}” cannot be moved or copied into itself.",
+  "code.files.not_a_folder": "Cannot move or copy into “{path}”: it is not a folder.",
 };
 
 export const es = {
@@ -147,6 +152,10 @@ export const es = {
   "files.editor.discard_title": "¿Descartar los cambios sin guardar de “{name}”?",
   "files.editor.discard_body": "Al cerrar la pestaña se pierden las ediciones que no guardaste.",
   "files.editor.discard": "Descartar cambios",
+
+  "code.files.no_items": "No elegiste nada para mover o copiar.",
+  "code.files.into_itself": "“{name}” no se puede mover ni copiar dentro de sí mismo.",
+  "code.files.not_a_folder": "No se puede mover ni copiar a “{path}”: no es una carpeta.",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -221,4 +230,8 @@ export const pt = {
   "files.editor.discard_title": "Descartar as alterações não salvas de “{name}”?",
   "files.editor.discard_body": "Fechar a aba descarta as edições que você não salvou.",
   "files.editor.discard": "Descartar alterações",
+
+  "code.files.no_items": "Nada foi escolhido para mover ou copiar.",
+  "code.files.into_itself": "“{name}” não pode ser movido nem copiado para dentro de si mesmo.",
+  "code.files.not_a_folder": "Não é possível mover nem copiar para “{path}”: não é uma pasta.",
 } satisfies Shape<typeof en>;

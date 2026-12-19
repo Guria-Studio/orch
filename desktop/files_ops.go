@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // The file tree's context menu. Create, rename, duplicate, paste and move to
@@ -129,6 +131,22 @@ func (f *Files) Paste(root, srcRel, dirRel string) (CopyResult, error) {
 		return h.Files().Paste(context.Background(), p, srcRel, dirRel)
 	}
 	return f.localFiles("").Paste(context.Background(), root, srcRel, dirRel)
+}
+
+// Transfer is bound: moves (or, with req.Copy, copies) req.Items into req.Dir
+// in one batch, on this Mac or on the server of a remote root. A name clash
+// with no Resolve entry does nothing and comes back in the result (C8, C11).
+func (f *Files) Transfer(root string, req workspace.TransferRequest) (workspace.TransferResult, error) {
+	if h, p, remote, err := f.router.folder(root); err != nil {
+		return workspace.TransferResult{}, err
+	} else if remote {
+		return h.Files().Transfer(context.Background(), p, req)
+	}
+	tdir, err := trashDir()
+	if err != nil {
+		return workspace.TransferResult{}, err
+	}
+	return f.localFiles(tdir).Transfer(context.Background(), root, req)
 }
 
 // Trash is bound: moves rel to the Trash (macOS: ~/.Trash, a taken name gets

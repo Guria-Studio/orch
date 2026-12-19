@@ -122,6 +122,9 @@ type Files interface {
 	Rename(ctx context.Context, root, rel, newName string) (string, error)
 	Duplicate(ctx context.Context, root, rel string) (CopyResult, error)
 	Paste(ctx context.Context, root, srcRel, dirRel string) (CopyResult, error)
+	// Transfer moves (or, with Copy, copies) req.Items into req.Dir of root in
+	// one batch (C8, D7); an unresolved name clash does nothing and is returned.
+	Transfer(ctx context.Context, root string, req TransferRequest) (TransferResult, error)
 	// Trash keeps its signature; TrashDir and PerVolumeTrash are Options (D18).
 	Trash(ctx context.Context, root, rel string) error
 	// Trashed lists the trash index (index.jsonl) across volumes.

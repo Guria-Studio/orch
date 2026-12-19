@@ -32,6 +32,8 @@ export type {
   TaskDiffList,
   TaskDiffSides,
   TaskSource,
+  TransferRequest,
+  TransferResult,
   WorktreeList,
   WriteResult,
 } from "../bindings/github.com/Guria-Studio/orch/internal/workspace/models";
