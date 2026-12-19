@@ -23,6 +23,7 @@ import * as rail from "./parts/rail";
 import * as agentsPanel from "./parts/agentsPanel";
 import * as projects from "./parts/projects";
 import * as rows from "./parts/rows";
+import * as canvas from "./parts/canvas";
 import * as statusbar from "./parts/statusbar";
 
 // Español neutro con tú, como el dashboard (web/src/i18n/es.ts) y
@@ -69,5 +70,6 @@ export const es = {
   ...agentsPanel.es,
   ...projects.es,
   ...rows.es,
+  ...canvas.es,
   ...statusbar.es,
 } satisfies Dictionary;

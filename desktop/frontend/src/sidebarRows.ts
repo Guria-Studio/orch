@@ -62,3 +62,22 @@ export function checkoutRow(w: Workspace, o: FolderOverview | undefined, input: 
     idle: agents.length === 0 && (last <= 0 || input.now - last > ACTIVE_WINDOW_MS),
   };
 }
+
+// One row per task worktree of an orch project. Minimal body (F14.1): no agents,
+// PRs or activity yet; F14.2 fills them. [] for a plain folder or no overview.
+export function worktreeRows(w: Workspace, o: FolderOverview | undefined, _input: SidebarInput): SidebarRow[] {
+  if (!o?.orch) return [];
+  return (o.worktrees ?? []).map((t) => ({
+    key: `worktree:${w.root}:${t.root}`,
+    kind: "worktree" as const,
+    root: t.root,
+    projectRoot: w.root,
+    branch: t.branch,
+    repo: true,
+    taskId: t.taskId,
+    agents: [],
+    prs: [],
+    lastAt: "",
+    idle: false,
+  }));
+}

@@ -5,7 +5,8 @@ import type { HostId } from "./hosts";
 import type { FolderOverview, PRSummary } from "./models";
 import { avatar } from "./avatar";
 import { groupProjects } from "./sidebarHosts";
-import { checkoutRow } from "./sidebarRows";
+import { partitionWorktrees } from "./folding";
+import { checkoutRow, worktreeRows } from "./sidebarRows";
 import type { SearchHits } from "./sidebarSearch";
 import type { Overviews } from "./sidebarSnapshot";
 import type { ConnState, ServersState } from "./servers";
@@ -109,13 +110,19 @@ export function buildSidebar(input: SidebarInput): SidebarModel {
     projects: g.projects.map((p) => {
       const w: Workspace = byRoot.get(p.root) ?? { root: p.root, name: p.name, project: null };
       const o: FolderOverview | undefined = input.overviews.byRoot.get(p.root);
+      const part = partitionWorktrees(worktreeRows(w, o, input), {
+        now: input.now,
+        expanded: input.expanded.has(p.root),
+        dismissal: input.dismissed[p.root],
+        hits: input.hits?.get(p.root),
+      });
       return {
         ...p,
         avatar: avatar(p.name),
         checkout: checkoutRow(w, o, input),
-        worktrees: [],
-        hidden: [],
-        showHint: false,
+        worktrees: part.visible,
+        hidden: part.hidden,
+        showHint: part.showHint,
         conversations: conversationIds(p.root, input.conversations),
         prState: o?.prs?.state ?? "pending",
         prDetail: o?.prs?.detail,
