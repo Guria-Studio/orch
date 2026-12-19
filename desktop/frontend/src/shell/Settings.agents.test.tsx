@@ -11,6 +11,7 @@ vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
 }));
 vi.mock("../remoteTerminals", () => ({ openHome: vi.fn() }));
 
+import { usageStore } from "../usageStore";
 import { SettingsPage } from "./Settings";
 
 afterEach(() => {
@@ -110,5 +111,16 @@ describe("Settings → Agents", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("1 detected")).toBeTruthy();
     expect(h.installed).toHaveBeenCalledTimes(2);
+  });
+
+  it("also re-reads the usage snapshot on Refresh, once", async () => {
+    const refresh = vi.spyOn(usageStore, "refresh").mockResolvedValue(undefined);
+    mount();
+    await screen.findByText("3 detected");
+    expect(refresh).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await vi.waitFor(() => expect(h.installed).toHaveBeenCalledTimes(2));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    refresh.mockRestore();
   });
 });

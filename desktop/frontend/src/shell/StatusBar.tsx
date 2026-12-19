@@ -64,6 +64,7 @@ export function StatusBar({
   return (
     <footer className="flex h-[var(--statusbar-h)] shrink-0 items-center gap-4 border-t border-line bg-card px-3 text-xs text-muted-fg">
       <FitRow
+        quotaCompact={on("quota") && <QuotaItem cards={data.cards} now={data.now} compact actions={actions} />}
         items={{
           running: on("tasks") && (
             <>

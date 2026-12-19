@@ -22,7 +22,10 @@ export const ROW_ICON_SHAPES: Record<SidebarRow["kind"], Shape[]> = {
   ],
 };
 
-const maskImage = (shapes: Shape[]) => {
+// The idle marker's glyph: lucide's Moon, same reason and same stroke.
+export const IDLE_ICON_SHAPES: Shape[] = [["path", { d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" }]];
+
+const maskImage =(shapes: Shape[]) => {
   const body = shapes.map(([tag, attrs]) => `<${tag} ${Object.entries(attrs).map(([k, v]) => `${k}='${v}'`).join(" ")}/>`).join("");
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'>${body}</svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
@@ -32,4 +35,5 @@ const maskImage = (shapes: Shape[]) => {
 export const ROW_ICON_VARS = {
   "--row-icon-checkout": maskImage(ROW_ICON_SHAPES.checkout),
   "--row-icon-worktree": maskImage(ROW_ICON_SHAPES.worktree),
+  "--row-idle-icon": maskImage(IDLE_ICON_SHAPES),
 } as CSSProperties;

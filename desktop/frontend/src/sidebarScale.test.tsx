@@ -161,7 +161,7 @@ describe("sidebar scale (NFR-2)", () => {
   });
 
   it("renders a hand-built model of 10 projects x 30 worktree rows under 100 ms", () => {
-    const row = (root: string, k: number): SidebarRow => ({ key: `worktree:${root}:${k}`, kind: "worktree", root: `${root}.worktrees/T${k}`, projectRoot: root, branch: `orch/T${k}`, repo: true, taskId: `T${k}`, agents: [], prs: [], lastAt: "2026-12-01T10:00:00Z", idle: false });
+    const row = (root: string, k: number): SidebarRow => ({ key: `worktree:${root}:${k}`, kind: "worktree", root: `${root}.worktrees/T${k}`, projectRoot: root, branch: `orch/T${k}`, repo: true, taskId: `T${k}`, agents: [], prs: [], lastAt: "2026-12-01T10:00:00Z", idle: true });
     const projects: ProjectEntry[] = Array.from({ length: PROJECTS }, (_, i) => {
       const root = `/Users/me/p${i}`;
       return {

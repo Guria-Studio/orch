@@ -14,14 +14,15 @@ import { useConversations, useQueueRunner } from "./chat";
 import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
 import { isImage } from "./highlight";
-import { followFolder, navTab, tabKey, type Tab } from "./tabs";
+import { followFolder, navTab, retargetTab, tabKey, type Tab } from "./tabs";
+import type { Move } from "./fileTransfer";
 import * as panes from "./panes";
 import { useResize, useSplitRatio } from "./useResize";
 import { useT } from "./i18n";
 import { IconButton, StatusDot } from "./shell/bits";
 import { ConfirmDiscard, FileView, prefetchEditor } from "./shell/Files";
 import { whenIdle } from "./chunkLoad";
-import { dirtyKeys, dropDraft, subscribeDrafts } from "./editor";
+import { dirtyKeys, dropDraft, moveDraft, moveViewState, subscribeDrafts } from "./editor";
 import { InitOrchDialog } from "./shell/InitOrch";
 import { Toaster } from "./shell/Toaster";
 import { refuseOffline, toast, toastError } from "./toasts";
@@ -141,6 +142,26 @@ export default function App() {
   }, [connectedKey]);
   const current = state.tabs.find((t) => tabKey(t) === state.active) ?? null;
   const open = (t: Tab) => setLayout((l) => panes.open(l, t));
+  // Open tabs follow what the tree moved (not copied): a file or diff tab of the
+  // folder gets the new path, with its unsaved draft and its view state. A tab
+  // whose new key is another open tab's stays as it is (a Replace: that file is
+  // gone, and the tab says so).
+  const followMoves = (root: string, moves: Move[]) => {
+    if (!moves.length) return;
+    const all = panes.allTabs(layout);
+    const taken = new Set(all.map(tabKey));
+    const retarget = (t: Tab) => {
+      const n = retargetTab(t, root, moves);
+      return n !== t && taken.has(tabKey(n)) ? t : n;
+    };
+    for (const t of all) {
+      const n = retarget(t);
+      if (n === t) continue;
+      moveDraft(tabKey(t), tabKey(n));
+      moveViewState(tabKey(t), tabKey(n));
+    }
+    setLayout((l) => panes.rekey(l, retarget));
+  };
   // A file tab with unsaved changes asks first (the tab's ×, middle-click, ⌘W).
   // ponytail: quitting the window does not ask yet; that needs Wails'
   // ShouldQuit hook on the Go side asking the window.
@@ -886,7 +907,7 @@ export default function App() {
               openFile={current?.kind === "file" && current.root === activeRoot ? current.path : ""}
               onOpenFile={(path) => open({ kind: "file", root: activeRoot, path })}
               onOpenBrowser={(path) => void openInBrowser(activeRoot, path)}
-              onMoved={() => {} /* F19.5.T1: open tabs follow what moved */}
+              onMoved={followMoves}
               onOpenDiff={(path, staged) => open({ kind: "diff", root: activeRoot, path, staged })}
               focusSearch={focusSearch}
               showScm={showScm}

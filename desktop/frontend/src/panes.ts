@@ -117,6 +117,30 @@ export function mapTabs(l: Layout, fn: (t: Tab) => Tab): Layout {
   return { ...l, panes: l.panes.map((p) => ({ ...p, tabs: p.tabs.map(fn) })) };
 }
 
+/**
+ * Every tab, in both panes, through fn, whose key may change (a file moved):
+ * each pane's active follows its tab. Should two tabs come out with one key the
+ * first stays, as a key is unique across the panes.
+ */
+export function rekey(l: Layout, fn: (t: Tab) => Tab): Layout {
+  const seen = new Set<string>();
+  return {
+    ...l,
+    panes: l.panes.map((p) => {
+      const at = p.tabs.findIndex((t) => tabKey(t) === p.active);
+      const mapped = p.tabs.map(fn);
+      const active = at < 0 ? p.active : tabKey(mapped[at]);
+      const tabs = mapped.filter((t) => {
+        const k = tabKey(t);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      return { tabs, active };
+    }),
+  };
+}
+
 /** The left pane's share of width w, kept so each pane is at least min wide; halves when there is no room (or no number). */
 export function clampRatio(r: number, w: number, min: number): number {
   if (!Number.isFinite(r) || w < 2 * min || w <= 0) return 0.5;
