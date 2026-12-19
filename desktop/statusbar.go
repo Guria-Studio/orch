@@ -12,9 +12,9 @@ var statusBarSwitches = []string{"tasks", "quota", "agents", "spend", "server", 
 // cleanStatusBarOff is the Settings page's list of switched-off items made
 // safe to keep: trimmed, blanks and duplicates dropped, ids this build does
 // not know dropped (a file from a later build may hold more), sorted. It is
-// never an error, and never nil.
+// never an error; nothing to keep gives nil, like UsageOff.
 func cleanStatusBarOff(ids []string) []string {
-	out := []string{}
+	var out []string
 	for _, id := range ids {
 		id = strings.TrimSpace(id)
 		if id == "" || !slices.Contains(statusBarSwitches, id) || slices.Contains(out, id) {
