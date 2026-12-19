@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { projectBase } from "../api";
-import type { CLISpend, CLIUsage } from "../models";
+import type { CLIUsage } from "../models";
+import { USAGE_PREFS_EVENT, mergeQuotas, useUsage, usageStore, type UsageStore } from "../usageStore";
 import { arc, clusterRings, concentric, ringColor, ringsLegend, until, type Concentric, type Win } from "./usageRings";
 import { budgetPct, cliName, costText, formatBudget, formatUSD, mergeSpend, sharesNote, spendErrorText, spendRing, spendState, spendTitle, tokenLine, type Spend, type SpendRing } from "./usageSpend";
 import { ranked, summary, summaryLabel, type Ranked } from "./usageSummary";
@@ -21,24 +20,10 @@ export { until };
 export type Window = Win;
 export type Quota = { backend: string; windows: Window[]; seen_at: string; disabled: boolean; reason?: string };
 
-// Settings tells the panel to reread after a ring is switched on or off.
-export const USAGE_PREFS_EVENT = "orch:usage-prefs";
 // The Claude card's "Enable live usage" asks the app to open Settings > Usage.
 export const OPEN_USAGE_SETTINGS_EVENT = "orch:open-usage-settings";
-
-// The newest report per backend across projects; a window whose reset has
-// passed since it was reported is empty again.
-export function mergeQuotas(lists: Quota[][], now: number): Quota[] {
-  const latest = new Map<string, Quota>();
-  for (const q of lists.flat()) {
-    const prev = latest.get(q.backend);
-    if (!prev || (Date.parse(q.seen_at) || 0) > (Date.parse(prev.seen_at) || 0)) latest.set(q.backend, { ...q, disabled: q.disabled || !!prev?.disabled });
-    else if (q.disabled) prev.disabled = true;
-  }
-  return [...latest.values()]
-    .map((q) => ({ ...q, windows: q.windows.map((w) => (w.resets_at && w.resets_at * 1000 < now ? { ...w, utilization: 0 } : w)) }))
-    .sort((a, b) => a.backend.localeCompare(b.backend));
-}
+// Both now live in the store, which owns the reads; kept here for the importers.
+export { USAGE_PREFS_EVENT, mergeQuotas };
 
 export type Card = {
   id: string;
@@ -116,49 +101,19 @@ const readCollapsed = () => {
   }
 };
 
-// ponytail: rereads every minute; the numbers only move when a CLI runs.
-// Each source is read on its own, so one failing leaves the others.
-export function Usage({ projectIds }: { projectIds: string[] }) {
+// The panel reads nothing: it shows the window's usage store (usageStore.ts),
+// which rereads every minute while someone is subscribed. It also answers the
+// store's reveal request (the status bar's "show this CLI"): unfold, scroll the
+// CLI's row into view and focus it. `projectIds` is ignored: App tells the store.
+export function Usage({ store = usageStore }: { projectIds?: readonly string[]; store?: UsageStore }) {
   const t = useT();
-  const [cards, setCards] = useState<Card[]>([]);
+  const snap = useUsage(true, store);
   const [collapsed, setCollapsed] = useState(readCollapsed);
-  const ids = projectIds.join("\n");
-  useEffect(() => {
-    let cancelled = false;
-    const read = async () => {
-      const [local, spend, lists] = await Promise.all([
-        Projects.CLIUsage().then((l) => l ?? [], () => [] as CLIUsage[]),
-        Projects.UsageSpend().then((l) => l ?? [], () => [] as CLISpend[]),
-        Promise.all(
-          ids
-            .split("\n")
-            .filter(Boolean)
-            .map((id) =>
-              fetch(`${projectBase({ project_id: id })}/api/quota`)
-                .then((r) => (r.ok ? (r.json() as Promise<{ providers?: Quota[] }>) : null))
-                .then((b) => b?.providers ?? [])
-                .catch(() => [] as Quota[]),
-            ),
-        ),
-      ]);
-      if (!cancelled) setCards(mergeSpend(buildCards(local, mergeQuotas(lists, Date.now()), Date.now()), spend, spendCard));
-    };
-    void read();
-    const timer = window.setInterval(read, 60_000);
-    const again = () => void read();
-    window.addEventListener(USAGE_PREFS_EVENT, again);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      window.removeEventListener(USAGE_PREFS_EVENT, again);
-    };
-  }, [ids]);
-
-  if (cards.length === 0) return null;
-  const now = Date.now();
-  const rows = ranked(cards, now);
-  const toggle = () => {
-    const next = !collapsed;
+  // A snapshot is one read: its cards are built once, with the time of that read.
+  const cards = useMemo(() => mergeSpend(buildCards(snap.local, snap.quotas, snap.readAt || Date.now()), snap.spend, spendCard), [snap]);
+  const [asked, setAsked] = useState(0);
+  useEffect(() => store.subscribe(() => setAsked((n) => n + 1)), [store]);
+  const remember = (next: boolean) => {
     setCollapsed(next);
     try {
       localStorage.setItem(COLLAPSED_KEY, next ? "1" : "0");
@@ -166,6 +121,27 @@ export function Usage({ projectIds }: { projectIds: string[] }) {
       /* private window: just not remembered */
     }
   };
+  // A pending reveal: unfold, then, once the row is drawn, scroll to it and focus it.
+  // One for a CLI that is not listed (the first read is done) is dropped.
+  useEffect(() => {
+    const cli = store.pendingReveal();
+    if (!cli) return;
+    if (collapsed) {
+      remember(false);
+      return;
+    }
+    const row = document.getElementById(`usage-card-${cli}`);
+    if (row) {
+      row.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+      row.focus({ preventScroll: true });
+      store.takeReveal();
+    } else if (snap.readAt > 0 && !snap.reading) store.takeReveal();
+  }, [store, snap, cards, collapsed, asked]);
+
+  if (cards.length === 0) return null;
+  const now = Date.now();
+  const rows = ranked(cards, now);
+  const toggle = () => remember(!collapsed);
   return (
     <section aria-label={t("usage.panel_label")} className="mx-2 mb-2 flex max-h-[45%] min-h-0 shrink-0 flex-col rounded-lg border border-line bg-white/[0.03]">
       <div className="relative flex shrink-0 items-center pr-1">
