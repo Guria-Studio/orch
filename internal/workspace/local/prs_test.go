@@ -167,6 +167,42 @@ func TestPRListerSingleFlight(t *testing.T) {
 	}
 }
 
+// Close ends the listing in flight and returns only once its refresh has:
+// the real one runs gh, which writes under the host's HOME, so a refresh
+// that outlived its daemon wrote into a folder being removed ("directory not
+// empty" in t.TempDir's cleanup). After Close no refresh starts.
+func TestPRListerCloseCancelsAndWaits(t *testing.T) {
+	clock := newFakeClock()
+	started := make(chan struct{}, 1)
+	var ended atomic.Bool
+	fake := &countingList{}
+	l := NewPRLister(PRListerOptions{Clock: clock.now, List: func(ctx context.Context, dir string, cfg vcs.Config, env []string) (vcs.PRList, error) {
+		_, _ = fake.list(ctx, dir, cfg, env)
+		started <- struct{}{}
+		<-ctx.Done() // a listing Close does not cancel holds the test until its timeout
+		ended.Store(true)
+		return vcs.PRList{}, ctx.Err()
+	}})
+	root := orchDir(t, "")
+
+	l.Summary(root, true)
+	<-started
+	l.Close()
+	if !ended.Load() {
+		t.Fatal("Close returned with a refresh still in flight")
+	}
+	clock.advance(2 * PRMinInterval)
+	if s := l.Summary(orchDir(t, ""), true); s.State != "pending" {
+		t.Errorf("summary after Close = %+v; want pending, from the cache", s)
+	}
+	l.Summary(root, true)
+	l.wait()
+	if n := fake.calls.Load(); n != 1 {
+		t.Errorf("List called %d times; want 1, none after Close", n)
+	}
+	l.Close() // a second Close does nothing
+}
+
 func TestPRListerFailureKeepsLastOK(t *testing.T) {
 	clock := newFakeClock()
 	long := strings.Repeat("x", 300)

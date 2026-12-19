@@ -36,11 +36,15 @@ type PRListerOptions struct {
 // listing of that root is in flight, starts a refresh in a goroutine. A
 // failed refresh keeps the last ok listing and only changes State and
 // Detail, so a forge outage or rate limit does not blank the sidebar.
+// Close ends the refreshes in flight and waits for them.
 type PRLister struct {
 	opts    PRListerOptions
+	ctx     context.Context // the listings' parent; Close cancels it
+	cancel  context.CancelFunc
 	mu      sync.Mutex
+	closed  bool // Close ran: Summary starts no refresh
 	entries map[string]*prEntry
-	running sync.WaitGroup // refreshes in flight, for wait()
+	running sync.WaitGroup // refreshes in flight, for wait() and Close
 }
 
 // prEntry is one root's cached summary and its refresh bookkeeping.
@@ -55,7 +59,8 @@ func NewPRLister(o PRListerOptions) *PRLister {
 	if o.Clock == nil {
 		o.Clock = time.Now
 	}
-	return &PRLister{opts: o, entries: map[string]*prEntry{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &PRLister{opts: o, ctx: ctx, cancel: cancel, entries: map[string]*prEntry{}}
 }
 
 // Summary is root's open pull requests as last listed: "pending" until the
@@ -70,7 +75,7 @@ func (l *PRLister) Summary(root string, orch bool) workspace.PRSummary {
 		l.entries[root] = e
 	}
 	now := l.opts.Clock()
-	if !e.inFlight && (!ok || now.Sub(e.started) >= PRMinInterval) {
+	if !l.closed && !e.inFlight && (!ok || now.Sub(e.started) >= PRMinInterval) {
 		e.inFlight, e.started = true, now
 		l.running.Add(1)
 		go l.refresh(root, orch, now)
@@ -82,6 +87,18 @@ func (l *PRLister) Summary(root string, orch bool) workspace.PRSummary {
 // sleeping.
 func (l *PRLister) wait() { l.running.Wait() }
 
+// Close cancels the listings in flight and returns once their refreshes
+// have ended, so no gh or glab it started still runs (they write under the
+// host's HOME); Summary then answers from the cache and starts none. The
+// owner closes it when it exits; a second Close does nothing.
+func (l *PRLister) Close() {
+	l.mu.Lock()
+	l.closed = true // under mu: no refresh is added once Wait begins
+	l.mu.Unlock()
+	l.cancel()
+	l.running.Wait()
+}
+
 // refresh lists root's open pull requests and stores the outcome.
 func (l *PRLister) refresh(root string, orch bool, began time.Time) {
 	defer l.running.Done()
@@ -91,7 +108,7 @@ func (l *PRLister) refresh(root string, orch bool, began time.Time) {
 		err  error
 	)
 	if state == "" && l.opts.List != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), PRMinInterval)
+		ctx, cancel := context.WithTimeout(l.ctx, PRMinInterval)
 		list, err = l.opts.List(ctx, root, cfg, l.opts.Env)
 		cancel()
 	} else if state == "" {
