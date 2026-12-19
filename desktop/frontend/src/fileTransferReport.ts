@@ -65,7 +65,7 @@ function isVariant(name: string, original: string): boolean {
  */
 export function reconcile(req: TransferRequest, listings: Record<string, string[]>): Where[] {
   const dest = listings[req.dir] ?? [];
-  return req.items.map((item) => {
+  return (req.items ?? []).map((item) => {
     const name = baseOf(item);
     const source = listings[parentOf(item)] ?? [];
     if (source.includes(name)) return { at: "old", item };
@@ -101,7 +101,7 @@ export function reportTransfer(
   const req = outcome.pending;
   toast("warning", t("files.transfer.pending", { server: deps.server ?? root }));
   return async () => {
-    const folders = [...new Set([...req.items.map(parentOf), req.dir])];
+    const folders = [...new Set([...(req.items ?? []).map(parentOf), req.dir])];
     const listings: Record<string, string[]> = {};
     await Promise.all(
       folders.map(async (rel) => {
