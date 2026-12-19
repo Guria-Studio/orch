@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
-  api: { Connect: vi.fn(), Disconnect: vi.fn(), Add: vi.fn(), Remove: vi.fn(), Rename: vi.fn(), List: vi.fn() },
+  api: { Connect: vi.fn(), Disconnect: vi.fn(), Add: vi.fn(), Remove: vi.fn(), Rename: vi.fn(), List: vi.fn(), Sessions: vi.fn() },
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} }, Browser: { OpenURL: vi.fn() } }));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Servers: h.api, Projects: {}, ChatService: {} }));
@@ -24,7 +24,7 @@ const srv = (over: Partial<ServerInfo> = {}): ServerInfo => ({
 });
 const prefs = { defaultAgent: "", shell: "", fontSize: 0, notificationsOff: false, usageOff: [] };
 
-function mount(section: Section, servers: ServerInfo[], extra: { addRequest?: number; onAddOpened?: () => void; onSection?: (s: Section) => void } = {}) {
+function mount(section: Section, servers: ServerInfo[], extra: { addRequest?: number; onAddOpened?: () => void; onSection?: (s: Section) => void; sessionsRequest?: { server: string; n: number } } = {}) {
   return render(
     <SettingsPage
       section={section}
@@ -33,7 +33,7 @@ function mount(section: Section, servers: ServerInfo[], extra: { addRequest?: nu
       onSaved={() => {}}
       onChanged={() => {}}
       workspaces={[]}
-      servers={{ servers, onServer: () => {}, onTerminal: () => {}, addRequest: extra.addRequest, onAddOpened: extra.onAddOpened }}
+      servers={{ servers, onServer: () => {}, onTerminal: () => {}, addRequest: extra.addRequest, onAddOpened: extra.onAddOpened, sessionsRequest: extra.sessionsRequest }}
     />,
   );
 }
@@ -65,6 +65,21 @@ describe("Settings > Servers", () => {
     mount("servers", [srv()]);
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await vi.waitFor(() => expect(toasts.snapshot().visible.map((x) => x.text)).toEqual(["ssh: connect refused"]));
+  });
+
+  it("shows the sessions listing of a connected server the footer asked for", async () => {
+    h.api.Sessions.mockResolvedValue([]);
+    mount("servers", [srv({ state: "connected" }), srv({ id: "ee55ff66", name: "gpu box", state: "connected" })], { sessionsRequest: { server: "ee55ff66", n: 1 } });
+    expect(await screen.findByRole("region", { name: "Sessions on gpu box" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Sessions on devbox" })).toBeNull();
+    expect(h.api.Sessions).toHaveBeenCalledWith("ee55ff66");
+  });
+
+  it("opens the row of an offline server the footer asked for, without the listing", () => {
+    mount("servers", [srv()], { sessionsRequest: { server: "ab12cd34", n: 1 } });
+    expect(screen.getByText("devbox")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /Sessions on/ })).toBeNull();
+    expect(h.api.Sessions).not.toHaveBeenCalled();
   });
 
   it("opens with the add dialog when Home or the landing asked for it", async () => {

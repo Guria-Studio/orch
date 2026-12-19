@@ -19,6 +19,29 @@ export const en = {
 
   "statusbar.refresh": "Refresh",
   "statusbar.refreshing": "Refreshing",
+  "statusbar.spend.today": "{today} today",
+  "statusbar.spend.week": "{week} wk",
+  "statusbar.spend.week_budget": "{week} / {budget} wk",
+  "statusbar.spend.label": "Spend: {detail}",
+
+  "statusbar.server.connecting": "connecting",
+  "statusbar.server.connected": "connected",
+  "statusbar.server.reconnecting": "reconnecting",
+  "statusbar.server.offline": "offline",
+  "statusbar.server.summary": "{connected}/{total} servers",
+  "statusbar.server.label": "Server {name}: {state}. Show its sessions",
+  "statusbar.server.label_reason": "Server {name}: {state}, {reason}. Show its sessions",
+  "statusbar.server.label_summary": "{connected} of {total} servers connected. Show servers",
+  "statusbar.sessions": { one: "{count} session", other: "{count} sessions" },
+  "statusbar.as_of": "as of {time}",
+
+  "statusbar.terminals": { one: "{count} terminal", other: "{count} terminals" },
+  "statusbar.terminals.label": "{count} terminals. Show the terminal",
+
+  "statusbar.branch.worktree": "worktree",
+  "statusbar.branch.checkout": "checkout",
+  "statusbar.branch.label": "Branch {branch}, {kind}. Show Source Control",
+
   "statusbar.more": "More",
 };
 
@@ -39,6 +62,29 @@ export const es = {
 
   "statusbar.refresh": "Actualizar",
   "statusbar.refreshing": "Actualizando",
+  "statusbar.spend.today": "{today} hoy",
+  "statusbar.spend.week": "{week} sem",
+  "statusbar.spend.week_budget": "{week} / {budget} sem",
+  "statusbar.spend.label": "Gasto: {detail}",
+
+  "statusbar.server.connecting": "conectando",
+  "statusbar.server.connected": "conectado",
+  "statusbar.server.reconnecting": "reconectando",
+  "statusbar.server.offline": "sin conexión",
+  "statusbar.server.summary": "{connected}/{total} servidores",
+  "statusbar.server.label": "Servidor {name}: {state}. Ver sus sesiones",
+  "statusbar.server.label_reason": "Servidor {name}: {state}, {reason}. Ver sus sesiones",
+  "statusbar.server.label_summary": "{connected} de {total} servidores conectados. Ver servidores",
+  "statusbar.sessions": { one: "{count} sesión", other: "{count} sesiones" },
+  "statusbar.as_of": "a las {time}",
+
+  "statusbar.terminals": { one: "{count} terminal", other: "{count} terminales" },
+  "statusbar.terminals.label": "{count} terminales. Ver la terminal",
+
+  "statusbar.branch.worktree": "worktree",
+  "statusbar.branch.checkout": "checkout",
+  "statusbar.branch.label": "Rama {branch}, {kind}. Ver el control de código",
+
   "statusbar.more": "Más",
 } satisfies Shape<typeof en>;
 
@@ -59,5 +105,28 @@ export const pt = {
 
   "statusbar.refresh": "Atualizar",
   "statusbar.refreshing": "Atualizando",
+  "statusbar.spend.today": "{today} hoje",
+  "statusbar.spend.week": "{week} sem",
+  "statusbar.spend.week_budget": "{week} / {budget} sem",
+  "statusbar.spend.label": "Gasto: {detail}",
+
+  "statusbar.server.connecting": "conectando",
+  "statusbar.server.connected": "conectado",
+  "statusbar.server.reconnecting": "reconectando",
+  "statusbar.server.offline": "offline",
+  "statusbar.server.summary": "{connected}/{total} servidores",
+  "statusbar.server.label": "Servidor {name}: {state}. Ver as sessões",
+  "statusbar.server.label_reason": "Servidor {name}: {state}, {reason}. Ver as sessões",
+  "statusbar.server.label_summary": "{connected} de {total} servidores conectados. Ver servidores",
+  "statusbar.sessions": { one: "{count} sessão", other: "{count} sessões" },
+  "statusbar.as_of": "às {time}",
+
+  "statusbar.terminals": { one: "{count} terminal", other: "{count} terminais" },
+  "statusbar.terminals.label": "{count} terminais. Ver o terminal",
+
+  "statusbar.branch.worktree": "worktree",
+  "statusbar.branch.checkout": "checkout",
+  "statusbar.branch.label": "Branch {branch}, {kind}. Ver o controle de código",
+
   "statusbar.more": "Mais",
 } satisfies Shape<typeof en>;
