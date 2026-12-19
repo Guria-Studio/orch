@@ -25,7 +25,15 @@ import { gzipSync } from "node:zlib";
 // file transfer are in the main entry, measured 418_177 with `pnpm build`
 // (+9.7 KB, at the edge, and every next UI pull request went over). Moving
 // them out of the main entry is its own task (specs/f21-main-entry-split.md).
-const MAIN_BASELINE = 418_177;
+// Lowered from 418_177 in F21.1.T1, measured 387_419 with `pnpm build` (the
+// entry was 423_363 before it, scripts/main-entry-report.mjs ranks what is in
+// it): src/highlight.ts imported its language table from "shiki", which put
+// shiki's whole runtime (@shikijs/core, vscode-textmate, primitive,
+// engine-oniguruma, themes) in the main entry; it now imports "shiki/langs"
+// and the runtime is a lazy chunk (loadShiki, prefetched when idle). Delivery's
+// GraphCanvas and the canvas modules were already out (behind the lazy
+// Quality view); the file-transfer flow is ~2 KB gzipped and stays.
+const MAIN_BASELINE = 387_419;
 const MAIN_GROWTH = 10 * 1024;
 const BODIES_MAX = 200 * 1024;
 
