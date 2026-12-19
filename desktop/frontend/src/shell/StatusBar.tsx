@@ -67,7 +67,7 @@ export function StatusBar({
       <FitRow
         quotaCompact={on("quota") && <QuotaItem cards={data.cards} now={data.now} compact actions={actions} />}
         items={{
-          running: (
+          running: on("tasks") && (
             <>
               <span className="flex items-center gap-1.5">
                 <span className={`size-1.5 rounded-full ${running ? "bg-yellow-500" : "bg-neutral-500/50"}`} />
@@ -76,7 +76,7 @@ export function StatusBar({
               {blocked > 0 && <span className="text-red-400">{t("shell.status.blocked", { count: blocked })}</span>}
             </>
           ),
-          done: <span>{t("shell.status.done", { count: sum("done") })}</span>,
+          done: on("tasks") && <span>{t("shell.status.done", { count: sum("done") })}</span>,
           quota: on("quota") && <QuotaItem cards={data.cards} now={data.now} compact={false} actions={actions} />,
           agents: on("agents") && <AgentsItem agents={data.agents} actions={actions} />,
           update: <UpdateNotice />,
@@ -84,9 +84,9 @@ export function StatusBar({
           branch: on("branch") && <BranchItem branch={data.checkout} root={root} actions={actions} />,
           terminals: on("terminals") && <TerminalsItem root={root} localTerminals={localTerminals} sessions={data.sessions} actions={actions} />,
           spend: on("spend") && <SpendItem spend={data.usage.spend} actions={actions} />,
-          ports: !server && root && <PortsButton root={root} onOpenURL={actions.onOpenURL} />,
+          ports: on("ports") && !server && root && <PortsButton root={root} onOpenURL={actions.onOpenURL} />,
           refresh: on("refresh") && <RefreshButton onRefresh={() => void refresh()} busy={data.usage.reading} />,
-          projects: <span>{t("shell.status.projects", { count: projects.length })}</span>,
+          projects: on("projects") && <span>{t("shell.status.projects", { count: projects.length })}</span>,
         }}
       />
     </footer>
