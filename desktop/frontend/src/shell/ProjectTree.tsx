@@ -52,6 +52,7 @@ export function ProjectTree(props: Props) {
             <div key={p.root} className="mb-1">
               <ProjectRow
                 project={p}
+                stale={g.stale}
                 folded={props.foldedProjects.has(p.root)}
                 onToggle={() => props.onToggleProject(p.root)}
                 onNewConversation={() => props.onNewConversation(p.root)}
