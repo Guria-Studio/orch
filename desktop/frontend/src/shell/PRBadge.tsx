@@ -10,6 +10,9 @@ import { ContextMenu } from "./ContextMenu";
 // `pending` show nothing.
 const NOTE_STATES = new Set(["off", "no_cli", "no_auth", "unsupported", "error"]);
 
+/** Whether PRBadge draws anything, so a row can skip mounting it (NFR-2: most rows have neither PRs nor a note). */
+export const hasPRBadge = (prs: RowPR[], state?: string) => prs.length > 0 || (state !== undefined && NOTE_STATES.has(state));
+
 // A row's open pull requests: an icon and the count as one button (one PR opens
 // its page, several open a menu), or, with none, a muted note saying why the
 // forge could not be read (docs/arch/005 C12).

@@ -16,6 +16,8 @@ import { hostOf, parseRoot, remoteRoots, type RemoteFolder } from "../hosts";
 import type { TaskWorktree } from "../models";
 import { readFoldedHosts, writeFoldedHosts } from "../hostFold";
 import { useSidebar } from "../useSidebar";
+import { dismiss, readDismissals } from "../hidingHint";
+import type { Dismissals } from "../sidebarModel";
 import { ProjectTree } from "./ProjectTree";
 
 export type View = "home" | "tasks" | "quality" | "agents" | "skills" | "task" | "chat" | "new" | "file" | "init";
@@ -59,8 +61,6 @@ export function folderChats(conversations: Conversation[], root: string, query: 
 }
 
 const NONE: ReadonlySet<string> = new Set();
-const NO_DISMISSALS = {};
-const noop = () => {};
 
 const toggleIn = (set: ReadonlySet<string>, id: string) => {
   const next = new Set(set);
@@ -96,8 +96,19 @@ export function Sidebar(props: Props) {
     writeFoldedHosts(typeof localStorage === "undefined" ? null : localStorage, next);
   };
 
+  // "Hiding N" opened (session only) and the hint's dismissals (kept): inputs of buildSidebar.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(NONE);
+  const [dismissed, setDismissed] = useState<Dismissals>(() => readDismissals(typeof localStorage === "undefined" ? null : localStorage));
+
   const servers = useMemo(() => ({ servers: props.servers ?? [] }), [props.servers]);
-  const { model } = useSidebar({ workspaces: all, overviews, conversations, servers, hits, expanded: NONE, dismissed: NO_DISMISSALS, localLabel });
+  const { model } = useSidebar({ workspaces: all, overviews, conversations, servers, hits, expanded, dismissed, localLabel });
+  const dismissHint = (root: string) => {
+    const project = model.groups.flatMap((g) => g.projects).find((p) => p.root === root);
+    if (!project) return;
+    const allIds = [...project.worktrees, ...project.hidden].flatMap((r) => (r.taskId ? [r.taskId] : []));
+    const hiddenIds = project.hidden.flatMap((r) => (r.taskId ? [r.taskId] : []));
+    setDismissed(dismiss(typeof localStorage === "undefined" ? null : localStorage, root, allIds, hiddenIds));
+  };
 
   // A search unfolds what it found: every host and project it hit, and the
   // conversations it matched (only those) under their checkout.
@@ -184,8 +195,8 @@ export function Sidebar(props: Props) {
             foldedProjects={hits ? NONE : foldedProjects}
             openCheckouts={hits ? openByHits : openCheckouts}
             onToggleCheckout={(root) => setOpenCheckouts((s) => toggleIn(s, root))}
-            onExpandHidden={noop}
-            onDismissHint={noop}
+            onExpandHidden={(root) => setExpanded((s) => new Set(s).add(root))}
+            onDismissHint={dismissHint}
           />
         )}
       </div>
