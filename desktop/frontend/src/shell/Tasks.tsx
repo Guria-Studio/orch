@@ -1,12 +1,15 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Columns3, GitFork, Layers, List, ListTodo, Map as PlanIcon, Search, Sparkles } from "lucide-react";
 import { ago, canInitOrch, type Task, type Workspace } from "../api";
-import { CARD_H, CARD_W, COLUMNS, drawing, filterTasks, kanban, phases, statusLabel } from "../board";
+import { COLUMNS, filterTasks, kanban, phases, statusLabel } from "../board";
 import { hostLabel, parseRoot } from "../hosts";
 import { useT, type MessageKey } from "../i18n";
 import type { ServerInfo } from "../servers";
 import { StatusDot } from "./bits";
 import { RunPanel } from "./RunPanel";
+
+// The graph is a canvas with its own gestures: a lazy chunk, off the main entry.
+const TaskGraph = lazy(() => import("./graph/TaskGraph").then((m) => ({ default: m.TaskGraph })));
 
 // The ways of viewing a folder's tasks. Its CI, Review and Tests are the
 // Quality page's (Quality.tsx).
@@ -137,7 +140,9 @@ export function Tasks({
         ) : tab === "phases" ? (
           <Phases tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : (
-          <Graph tasks={p.tasks} selected={selected} onSelect={onSelect} />
+          <Suspense fallback={null}>
+            <TaskGraph project={p} tasks={p.tasks} selected={selected} onSelect={onSelect} />
+          </Suspense>
         )}
       </div>
     </div>
@@ -276,51 +281,6 @@ function Phases({ tasks, selected, onSelect }: ViewProps) {
           </ul>
         </section>
       ))}
-    </div>
-  );
-}
-
-function Graph({ tasks, selected, onSelect }: ViewProps) {
-  const d = drawing(tasks);
-  return (
-    <div className="h-full overflow-auto p-6">
-      <div className="relative" style={{ width: d.width, height: d.height }}>
-        <svg width={d.width} height={d.height} className="absolute inset-0 overflow-visible" aria-hidden>
-          {d.edges.map((e) => (
-            <path
-              key={`${e.source}>${e.target}`}
-              d={e.d}
-              fill="none"
-              strokeWidth={1.5}
-              className={selected === e.source || selected === e.target ? "stroke-accent" : "stroke-white/20"}
-            />
-          ))}
-        </svg>
-        {tasks.map((t) => {
-          const p = d.pos.get(t.id);
-          if (!p) return null;
-          return (
-            // A div, not a button: WebKit does not clip a button's text to its
-            // box, so long titles spilled out of the card.
-            <div
-              key={t.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => onSelect(t.id)}
-              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onSelect(t.id)}
-              title={t.title}
-              className={`absolute flex cursor-pointer flex-col justify-center gap-0.5 overflow-hidden rounded-md border bg-card px-2.5 py-1.5 hover:border-accent/60 ${selected === t.id ? "border-accent" : statusBorder[t.status]}`}
-              style={{ left: p.x, top: p.y, width: CARD_W, height: CARD_H }}
-            >
-              <span className="flex min-w-0 items-center gap-1.5 font-mono text-3xs text-muted-fg">
-                <StatusDot status={t.status} />
-                <span className="truncate">{t.id}</span>
-              </span>
-              <span className="line-clamp-2 text-xs leading-snug break-words">{t.title}</span>
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }
