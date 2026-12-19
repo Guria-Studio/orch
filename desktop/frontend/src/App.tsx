@@ -47,8 +47,6 @@ import { Browser as BrowserService } from "../bindings/github.com/Guria-Studio/o
 import { appOrigin, fileRouteURL } from "./browserUrl";
 import { start as startHistory } from "./browserHistory";
 import { RightSidebar } from "./shell/RightSidebar";
-import { GitDiffView } from "./shell/GitDiff";
-import { SkillsView } from "./shell/Skills";
 import { folderChats, Sidebar } from "./shell/Sidebar";
 import { Rail } from "./shell/Rail";
 import { railAttention } from "./attention";
@@ -75,6 +73,11 @@ const SettingsPage = lazy(() => import("./shell/Settings").then((m) => ({ defaul
 // The Quality page (CI, Review, Tests) too: a folder's verification views,
 // opened from the sidebar, kept out of the main bundle.
 const Quality = lazy(() => import("./shell/Quality").then((m) => ({ default: m.Quality })));
+// Skills and a file's git diff are tabs, never on screen at first paint: lazy
+// too, to keep the main entry within its budget once the pane tree is in it
+// (F20.1.T2, specs/f20-split-panes.md D21).
+const SkillsView = lazy(() => import("./shell/Skills").then((m) => ({ default: m.SkillsView })));
+const GitDiffView = lazy(() => import("./shell/GitDiff").then((m) => ({ default: m.GitDiffView })));
 
 const icon = "size-3.5";
 
@@ -638,7 +641,11 @@ export default function App() {
     const middle = middleView({ loaded: projects !== null, folders: workspaces.length + remoteFolders.length, tab: current?.kind ?? null, section });
     let main;
     if (current?.kind === "skills") {
-      main = <SkillsView />; // needs no folder
+      main = (
+        <Suspense fallback={<div className="h-full" />}>
+          <SkillsView />
+        </Suspense>
+      ); // needs no folder
     } else if (middle === "settings") {
       // With no folder yet Settings is the landing, except for Servers: a
       // server is how someone with no local folder starts.
@@ -717,15 +724,17 @@ export default function App() {
     } else if (current.kind === "diff") {
       const d = current;
       main = (
-        <GitDiffView
-          key={tabKey(d)}
-          root={d.root}
-          path={d.path}
-          staged={d.staged}
-          servers={servers.servers}
-          onOpenFile={(path) => open({ kind: "file", root: d.root, path })}
-          onOpenDiff={(path, staged) => open({ kind: "diff", root: d.root, path, staged })}
-        />
+        <Suspense fallback={<div className="h-full" />}>
+          <GitDiffView
+            key={tabKey(d)}
+            root={d.root}
+            path={d.path}
+            staged={d.staged}
+            servers={servers.servers}
+            onOpenFile={(path) => open({ kind: "file", root: d.root, path })}
+            onOpenDiff={(path, staged) => open({ kind: "diff", root: d.root, path, staged })}
+          />
+        </Suspense>
       );
     } else if (current.kind === "file") {
       const root = current.root;
