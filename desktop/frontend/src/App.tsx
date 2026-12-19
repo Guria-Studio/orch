@@ -881,6 +881,7 @@ export default function App() {
               openFile={current?.kind === "file" && current.root === activeRoot ? current.path : ""}
               onOpenFile={(path) => open({ kind: "file", root: activeRoot, path })}
               onOpenBrowser={(path) => void openInBrowser(activeRoot, path)}
+              onMoved={() => {} /* F19.5.T1: open tabs follow what moved */}
               onOpenDiff={(path, staged) => open({ kind: "diff", root: activeRoot, path, staged })}
               focusSearch={focusSearch}
               servers={servers}
@@ -888,7 +889,27 @@ export default function App() {
             />
           )}
         </div>
-        <StatusBar projects={list} root={activeRoot} servers={servers.servers} onOpenURL={(url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: localRoot })} />
+        <StatusBar
+          projects={list}
+          root={activeRoot}
+          servers={servers.servers}
+          localTerminals={everyTab.filter((x) => x.kind === "terminal" && !x.remote).length}
+          off={[]}
+          actions={{
+            revealUsage: (cli) => {
+              setLeftOpen(true);
+              usageStore.reveal(cli);
+            },
+            openSettings: (s) => {
+              setSection(s);
+              setup();
+            },
+            openServerSessions: () => {},
+            openTerminal: () => {},
+            showSourceControl: () => {},
+            onOpenURL: (url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: localRoot }),
+          }}
+        />
         {closing && (
           <ConfirmDiscard
             name={(() => {
