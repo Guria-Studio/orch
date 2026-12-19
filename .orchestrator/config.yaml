@@ -109,7 +109,7 @@ dispatch:
   base_branch: develop # branch new worktrees are based on
   # Run in each fresh worktree before the agent starts, so its tests find
   # their dependencies, e.g. "pnpm install --frozen-lockfile" or "uv sync --frozen".
-  worktree_setup: ""
+  worktree_setup: "cd desktop/frontend && pnpm install --frozen-lockfile --prefer-offline"
   # Give each task its own docker compose project (COMPOSE_orch), so
   # parallel tasks never recreate or remove each other's containers.
   isolate_compose: true
@@ -133,7 +133,7 @@ vcs:
 # Needs dispatch.worktree_mode. On in a new project; a config without this
 # block stays off. Every key is in docs/CONFIG.md.
 verify:
-  enabled: false
+  enabled: true
   review: false
   # commands: ["make test"]   # [] = what `orch ci setup` detects
   # app:                      # the task's own app, for E2E
