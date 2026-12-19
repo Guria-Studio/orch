@@ -889,7 +889,27 @@ export default function App() {
             />
           )}
         </div>
-        <StatusBar projects={list} root={activeRoot} servers={servers.servers} onOpenURL={(url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: localRoot })} />
+        <StatusBar
+          projects={list}
+          root={activeRoot}
+          servers={servers.servers}
+          localTerminals={everyTab.filter((x) => x.kind === "terminal" && !x.remote).length}
+          off={[]}
+          actions={{
+            revealUsage: (cli) => {
+              setLeftOpen(true);
+              usageStore.reveal(cli);
+            },
+            openSettings: (s) => {
+              setSection(s);
+              setup();
+            },
+            openServerSessions: () => {},
+            openTerminal: () => {},
+            showSourceControl: () => {},
+            onOpenURL: (url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: localRoot }),
+          }}
+        />
         {closing && (
           <ConfirmDiscard
             name={(() => {
