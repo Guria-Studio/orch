@@ -881,6 +881,7 @@ export default function App() {
               openFile={current?.kind === "file" && current.root === activeRoot ? current.path : ""}
               onOpenFile={(path) => open({ kind: "file", root: activeRoot, path })}
               onOpenBrowser={(path) => void openInBrowser(activeRoot, path)}
+              onMoved={() => {} /* F19.5.T1: open tabs follow what moved */}
               onOpenDiff={(path, staged) => open({ kind: "diff", root: activeRoot, path, staged })}
               focusSearch={focusSearch}
               servers={servers}
