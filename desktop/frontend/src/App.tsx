@@ -488,7 +488,11 @@ export default function App() {
       e.stopPropagation();
       if (which === "quickOpen") setQuickOpen(true);
       else if (which === "splitEditor") splitShortcut.current();
-      else if (isFocusShortcut(which)) setLayout((l) => panes.focusTarget(l, which, rects(l.root))); // ⌘1–⌘9, ⌃⌘ + arrow (D20)
+      else if (isFocusShortcut(which))
+        setLayout((l) => {
+          const leaf = panes.focusTarget(l, which, rects(l.root)); // ⌘1–⌘9, ⌃⌘ + arrow (D20); null: no such pane
+          return leaf ? panes.focusPane(l, leaf) : l;
+        });
       else if (isOpenShortcut(which)) openShortcut.current(which);
       else {
         setRightOpen(true);
