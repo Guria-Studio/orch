@@ -178,7 +178,7 @@ describe("Cut, Copy and Paste on the tree", () => {
     fireEvent.click(await button("a.go"));
     key(await item("a.go"), "c");
     fireEvent.click(await button("src"));
-    key(await item("src/main.go"), "v");
+    key(await item("main.go"), "v");
 
     await waitFor(() => expect(api.Transfer).toHaveBeenCalledWith(ROOT, { items: ["a.go"], dir: "src", copy: true }));
   });
