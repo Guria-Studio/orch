@@ -63,6 +63,18 @@ describe("whenIdle", () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
+  it("shares one load between a use before the idle prefetch and the prefetch itself", async () => {
+    const load = vi.fn(async () => "chunk");
+    const get = onceLoader(load);
+    let idle = () => {};
+    whenIdle(() => void get(), host({ requestIdleCallback: vi.fn((cb: () => void) => ((idle = cb), 3)) }));
+    const first = get(); // a view opened before the window went idle
+    idle(); // the prefetch fires
+    expect(await first).toBe("chunk");
+    expect(await get()).toBe("chunk"); // and one more use after it
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it("cancels what it scheduled, either way", () => {
     const withIdle = host({ requestIdleCallback: vi.fn(() => 3), cancelIdleCallback: vi.fn() });
     whenIdle(() => {}, withIdle)();
