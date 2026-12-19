@@ -762,7 +762,7 @@ export interface TransferRequest {
     /**
      * by item rel path
      */
-    "resolve"?: { [_ in string]?: Resolution };
+    "resolve"?: { [_ in string]?: Resolution } | null;
 }
 
 /**

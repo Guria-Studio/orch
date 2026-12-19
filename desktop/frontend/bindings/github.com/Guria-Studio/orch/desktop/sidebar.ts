@@ -22,6 +22,6 @@ import * as $models from "./models.js";
  * add is its own entry with files.not_added; a host that fails is a HostState
  * that is not ok and its folders are left out, never an error of the call.
  */
-export function Snapshot(roots: string[]): $CancellablePromise<$models.SidebarSnapshot> {
+export function Snapshot(roots: string[] | null): $CancellablePromise<$models.SidebarSnapshot> {
     return $Call.ByID(340951828, roots);
 }
