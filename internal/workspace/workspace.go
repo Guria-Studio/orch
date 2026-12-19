@@ -50,8 +50,8 @@ type Orch interface {
 
 // Agents runs agent conversations on a host (C11): an internal/chat session
 // per conversation, in a folder Open admits (D20). Ids are the host's own; on
-// a server they are the daemon's session ids. F8.1 serves Open, Attach (live
-// events), Send and Close; the rest answer remote.protocol until F8.2.
+// a server they are the daemon's session ids (IDs and List answer agent ids,
+// what Open's spec names, not session ids).
 type Agents interface {
 	IDs(ctx context.Context, dir string) ([]string, error)     // ChatService.Agents
 	List(ctx context.Context, dir string) ([]AgentInfo, error) // ConnectedAgents

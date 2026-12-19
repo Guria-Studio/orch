@@ -645,6 +645,29 @@ func TestChatRunsOnAServer(t *testing.T) {
 	if u.Session != o.ID || u.Seq < 1 || !strings.Contains(string(u.Event.Update), "echo: hi") {
 		t.Errorf("update = %+v", u)
 	}
+	// The rest of the conversation goes to the server too (F8.2): it
+	// answered remote.protocol {part: agents}, or "no conversation" for
+	// SendBlocks, before.
+	if ids, err := c.Agents(root); err != nil || len(ids) == 0 || ids[0] != "fake" {
+		t.Errorf("Agents(%s) = %q, %v; want the server's fake first", root, ids, err)
+	}
+	if err := c.Cancel(o.ID); err != nil { // the turn waits on its permission card
+		t.Fatalf("Cancel: %v", err)
+	}
+	if end := ev.next(t, "turn_end"); end.Event.StopReason != "cancelled" {
+		t.Errorf("turn end after Cancel = %+v", end)
+	}
+	if err := c.SetOption(o.ID, "model", "b"); err != nil {
+		t.Fatalf("SetOption: %v", err)
+	}
+	if st, err := c.State(o.ID); err != nil || len(st.Options) != 1 || st.Options[0].CurrentValue != "b" {
+		t.Errorf("State after SetOption = %+v, %v; want model b", st, err)
+	}
+	if err := c.SendBlocks(o.ID, []PromptBlock{{Kind: "text", Text: "with blocks"}}); err != nil {
+		t.Fatalf("SendBlocks: %v", err)
+	}
+	for u := ev.next(t, "update"); !strings.Contains(string(u.Event.Update), "echo: with blocks"); u = ev.next(t, "update") {
+	}
 
 	items := json.RawMessage(`[{"kind":"user","text":"hi"}]`)
 	if err := c.Save(o.ID, "hi", items); err != nil {
