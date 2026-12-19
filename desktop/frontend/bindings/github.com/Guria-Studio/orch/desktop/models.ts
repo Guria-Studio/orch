@@ -958,6 +958,16 @@ export type TaskDiffSides = workspace$0.TaskDiffSides;
 export type TaskSource = workspace$0.TaskSource;
 
 /**
+ * TransferRequest is a batch move (or, with Copy, copy) of Items into Dir.
+ */
+export type TransferRequest = workspace$0.TransferRequest;
+
+/**
+ * TransferResult is what a Transfer did.
+ */
+export type TransferResult = workspace$0.TransferResult;
+
+/**
  * TerminalEvent is what a shell printed (Data, base64: a read can split a
  * UTF-8 character, which JSON text would mangle) or that it ended (Exit).
  */

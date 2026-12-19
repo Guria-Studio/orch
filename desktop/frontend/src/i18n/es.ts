@@ -25,6 +25,7 @@ import * as projects from "./parts/projects";
 import * as rows from "./parts/rows";
 import * as canvas from "./parts/canvas";
 import * as statusbar from "./parts/statusbar";
+import * as hiding from "./parts/hiding";
 
 // Español neutro con tú, como el dashboard (web/src/i18n/es.ts) y
 // docs/MANUAL.es.md. Nombres de marca, comandos, flags, rutas y claves de
@@ -72,4 +73,5 @@ export const es = {
   ...rows.es,
   ...canvas.es,
   ...statusbar.es,
+  ...hiding.es,
 } satisfies Dictionary;
