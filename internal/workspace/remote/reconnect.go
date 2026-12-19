@@ -110,6 +110,10 @@ func Keep(ctx context.Context, opts LinkOptions) (*Link, error) {
 	l.chats = &linkChats{l: l, attached: map[*linkChat]struct{}{}}
 	l.st = State{State: StateConnecting, LastContact: opts.LastContact}
 	l.platform = opts.Platform
+	// A yes given before the Link existed (the desktop answers a first
+	// connect's question with a new Keep) is the first dial's: dial reads
+	// the answer from accepted, which is cleared once a dial connects.
+	l.accepted, l.opts.Upgrade = opts.Upgrade, nil
 
 	cl, err := l.dial(true)
 	if err != nil {

@@ -991,10 +991,12 @@ export interface TerminalEvent {
 
 /**
  * UpgradeAsk is the question a server of another build asks before its
- * daemon is replaced (FR-14): the build it runs and the sessions it would end.
+ * daemon is replaced (FR-14): the orch it runs, the one this app replaces it
+ * with, and the sessions it would end.
  */
 export interface UpgradeAsk {
     "from": string;
+    "to": string;
     "sessions": workspace$0.Session[] | null;
 }
 

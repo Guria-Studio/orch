@@ -78,9 +78,10 @@ describe("RemoteSessions", () => {
 });
 
 describe("UpgradeConfirm", () => {
-  it("lists both sessions and Cancel answers false", () => {
-    const server = info({ upgrade: { from: "0.29.0", sessions: two } }) as never;
-    render(<UpgradeConfirm server={server} to="0.30.0" />);
+  it("names both versions from the ask, lists both sessions, and Cancel answers false", () => {
+    const server = info({ upgrade: { from: "0.29.0", to: "0.30.0", sessions: two } }) as never;
+    render(<UpgradeConfirm server={server} />);
+    expect(screen.getByText(/runs orch 0\.29\.0 and this app needs 0\.30\.0/)).toBeTruthy();
     expect(screen.getByText("build shell")).toBeTruthy();
     expect(screen.getByText("review chat")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
@@ -88,8 +89,8 @@ describe("UpgradeConfirm", () => {
   });
 
   it("the confirm button answers true", () => {
-    const server = info({ upgrade: { from: "0.29.0", sessions: two } }) as never;
-    render(<UpgradeConfirm server={server} to="0.30.0" />);
+    const server = info({ upgrade: { from: "0.29.0", to: "0.30.0", sessions: two } }) as never;
+    render(<UpgradeConfirm server={server} />);
     fireEvent.click(screen.getByRole("button", { name: "Update and end sessions" }));
     expect(h.api.AnswerUpgrade).toHaveBeenCalledWith("ab12cd34", true);
   });
