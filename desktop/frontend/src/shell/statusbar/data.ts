@@ -17,13 +17,17 @@ const spendCard = (s: Spend): Card => ({ id: s.cli, name: cliName(s.cli), via: "
 // The measuring row draws the items again from this, without reading again.
 // `servers` is for the sources F16 adds (sessions by server state).
 export function useFooterData(p: { root: string; servers: readonly ServerInfo[]; off: readonly string[]; refreshKey: number; store?: UsageStore }): FooterData {
-  const usage = useUsage(!p.off.includes("quota") || !p.off.includes("agents") || !p.off.includes("spend"), p.store);
+  // A switched-off item reads nothing (FR-15): each source runs only while an
+  // item that needs it is on. The Usage panel subscribes on its own, so these
+  // switches never change what the panel or Settings › Usage show.
+  const on = (id: string) => !p.off.includes(id);
+  const usage = useUsage(on("quota") || on("spend") || on("agents"), p.store);
   const cards = useMemo(() => mergeSpend(buildCards(usage.local, usage.quotas, usage.readAt || Date.now()), usage.spend, spendCard), [usage]);
   const local = !p.root || hostOf(p.root) === "local";
-  const agents = useHostAgents(p.root, !p.off.includes("agents"), p.refreshKey, local ? usage.local : null);
+  const agents = useHostAgents(p.root, on("agents"), p.refreshKey, local ? usage.local : null);
   const host = p.root ? hostOf(p.root) : "local";
   const state = p.servers.find((x) => x.id === host)?.state ?? "offline";
-  const sessions = useSessionCount(local ? "" : host, state, !local && !p.off.includes("server"), p.refreshKey);
-  const checkout = useCheckout(p.root, !local, !!p.root && !p.off.includes("branch"), p.refreshKey);
+  const sessions = useSessionCount(local ? "" : host, state, !local && on("terminals"), p.refreshKey);
+  const checkout = useCheckout(p.root, !local, !!p.root && on("branch"), p.refreshKey);
   return { usage, cards, agents, sessions, checkout, now: usage.readAt || Date.now() };
 }
