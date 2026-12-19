@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
@@ -26,8 +28,12 @@ import (
 // nothing. Then each item, in order, gets one TransferItem: skip, keep_both
 // (Paste's copyName), replace (the existing entry to the Trash first;
 // TrashDir unset → files.replace_unsupported), a move by Root.Rename, a copy
-// through a staging name renamed into place last. The context is checked
-// between items only; items not reached are not in Items.
+// through a staging name renamed into place last. A move whose rename fails
+// with EXDEV (a mount inside the folder) falls back to that staged copy and
+// removes the source only once the copy is in place (staged). The context is
+// checked between items, and inside a staged copy, where cancelling removes
+// the staging entry and leaves the source as it was; a plain rename is not
+// interrupted. Items not reached are not in Items.
 //
 // Batches on one root are serialised (transfer_lock.go).
 func (f Files) Transfer(ctx context.Context, root string, req workspace.TransferRequest) (workspace.TransferResult, error) {
@@ -231,11 +237,24 @@ func (t transfer) one(item string) workspace.TransferItem {
 			}
 			out.Replaced = true
 		}
-		if err := t.r.Rename(item, target); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return fail(vanished(item))
+		err := transferRename(t.r, item, target)
+		if errors.Is(err, syscall.EXDEV) {
+			// A mount inside the folder: no atomic rename across it. Copy
+			// whole under a staging name, rename that into place, and only
+			// then remove the source (D9, NFR-6). A failure on the way
+			// removes the staging entry and leaves the source as it was.
+			if err = t.staged(item, name, target, info, true, nil); err != nil {
+				return fail(t.cause(item, err))
 			}
-			return fail(err)
+			out.To, out.Status = target, "moved"
+			if err := t.r.RemoveAll(item); err != nil {
+				// The item is whole at target; say the original is still there.
+				out.Error = "moved, but " + item + " could not be removed: " + err.Error()
+			}
+			return out
+		}
+		if err != nil {
+			return fail(t.cause(item, err))
 		}
 		out.To, out.Status = target, "moved"
 		return out
@@ -244,38 +263,178 @@ func (t transfer) one(item string) workspace.TransferItem {
 	// A copy: whole under a staging name first, so a failure never leaves a
 	// half copy under the final name, and the existing entry is trashed only
 	// once the copy is complete (NFR-6).
-	staging, err := stagingName(t.dir, name)
-	if err != nil {
-		return fail(err)
-	}
 	var skipped []string
-	if info.IsDir() {
-		err = copyTreeIn(t.r, item, staging, info.Mode(), &skipped)
-	} else {
-		err = copyFileIn(t.r, item, staging, info.Mode())
-	}
-	if err == nil && replace {
-		if err = t.trash(target); err == nil {
-			out.Replaced = true
+	beforeRename := func() error {
+		if !replace {
+			return nil
 		}
-	}
-	if err == nil {
-		err = t.r.Rename(staging, target)
-	}
-	if err != nil {
-		_ = t.r.RemoveAll(staging)
-		if errors.Is(err, os.ErrNotExist) {
-			if _, lerr := t.r.Lstat(item); errors.Is(lerr, os.ErrNotExist) {
-				return fail(vanished(item))
-			}
+		if err := t.trash(target); err != nil {
+			return err
 		}
-		return fail(err)
+		out.Replaced = true
+		return nil
+	}
+	if err := t.staged(item, name, target, info, false, &skipped, beforeRename); err != nil {
+		return fail(t.cause(item, err))
 	}
 	for i, s := range skipped {
 		skipped[i] = path.Join(target, s)
 	}
 	out.To, out.Status, out.Skipped = target, "copied", skipped
 	return out
+}
+
+// cause turns a not-exist error into files.vanished when the item itself is
+// gone; any other error is returned as it is.
+func (t transfer) cause(item string, err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		if _, lerr := t.r.Lstat(item); errors.Is(lerr, os.ErrNotExist) {
+			return vanished(item)
+		}
+	}
+	return err
+}
+
+// transferRename is the Root.Rename a move tries first; a variable so tests
+// can make it fail with EXDEV, as a mount inside the folder would.
+var transferRename = func(r *os.Root, from, to string) error { return r.Rename(from, to) }
+
+// transferWriter wraps the writer of every file a staged copy writes; a
+// variable so tests can make a write fail, or cancel, half-way.
+var transferWriter = func(w io.Writer) io.Writer { return w }
+
+// staged copies item whole to a fresh staging name in t.dir, runs the before
+// funcs (a replace's trash), then renames the staging entry to target. Any
+// failure, a cancelled context included, removes the staging entry; item is
+// never touched. keepLinks (a move) recreates symlinks as links and refuses
+// anything that is not a file, folder or link, so removing the source after
+// loses nothing; without it (a copy) symlinks inside a folder are left out
+// and listed in skipped. A symlink is never followed either way.
+func (t transfer) staged(item, name, target string, info os.FileInfo, keepLinks bool, skipped *[]string, before ...func() error) error {
+	staging, err := stagingName(t.dir, name)
+	if err != nil {
+		return err
+	}
+	err = t.copyEntry(item, staging, info, keepLinks, skipped)
+	for _, b := range before {
+		if err == nil {
+			err = b()
+		}
+	}
+	if err == nil {
+		// staging and target share t.dir, so this rename never crosses a mount.
+		err = t.r.Rename(staging, target)
+	}
+	if err != nil {
+		_ = t.r.RemoveAll(staging)
+		return err
+	}
+	return nil
+}
+
+// copyEntry copies src (described by info, from Lstat) to dest, both inside
+// t.r, failing rather than overwriting.
+func (t transfer) copyEntry(src, dest string, info os.FileInfo, keepLinks bool, skipped *[]string) error {
+	if err := t.ctx.Err(); err != nil {
+		return err
+	}
+	mode := info.Mode()
+	switch {
+	case mode&os.ModeSymlink != 0:
+		if !keepLinks {
+			return fmt.Errorf("%s is a symlink; not copied", src)
+		}
+		dst, err := t.r.Readlink(src)
+		if err != nil {
+			return err
+		}
+		return t.r.Symlink(dst, dest)
+	case info.IsDir():
+		return t.copyDir(src, dest, mode, keepLinks, skipped)
+	case mode.IsRegular():
+		return t.copyFile(src, dest, mode)
+	default:
+		return fmt.Errorf("%s is not a regular file or folder", src)
+	}
+}
+
+func (t transfer) copyDir(src, dest string, mode os.FileMode, keepLinks bool, skipped *[]string) error {
+	d, err := t.r.Open(src)
+	if err != nil {
+		return err
+	}
+	entries, err := d.ReadDir(-1)
+	_ = d.Close()
+	if err != nil {
+		return err
+	}
+	if err := t.r.Mkdir(dest, 0o700); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		from, to := path.Join(src, e.Name()), path.Join(dest, e.Name())
+		info, err := t.r.Lstat(from)
+		if err != nil {
+			return err
+		}
+		m := info.Mode()
+		if !keepLinks && (m&os.ModeSymlink != 0 || !info.IsDir() && !m.IsRegular()) {
+			// A copy never follows a link inside a folder; it reports it.
+			// Other special files (fifos, sockets) are left out as Paste does.
+			if m&os.ModeSymlink != 0 && skipped != nil {
+				*skipped = append(*skipped, e.Name())
+			}
+			continue
+		}
+		var sub []string
+		err = t.copyEntry(from, to, info, keepLinks, &sub)
+		for _, s := range sub {
+			if skipped != nil {
+				*skipped = append(*skipped, path.Join(e.Name(), s))
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if keepLinks {
+		return t.r.Chmod(dest, mode.Perm())
+	}
+	return t.r.Chmod(dest, mode.Perm()|0o700)
+}
+
+func (t transfer) copyFile(src, dest string, mode os.FileMode) error {
+	in, err := t.r.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := t.r.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm()|0o200)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(transferWriter(out), ctxReader{t.ctx, in})
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return t.r.Chmod(dest, mode.Perm())
+}
+
+// ctxReader fails its next Read once ctx is done, so a long copy stops
+// mid-file when its batch is cancelled.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // trash sends the existing entry rel to the local Trash (Options.TrashDir).
