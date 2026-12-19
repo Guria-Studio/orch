@@ -9,9 +9,13 @@ import { PortsButton } from "./ProjectPanels";
 import { UpdateNotice } from "./UpdateNotice";
 import { AgentsItem } from "./statusbar/AgentsItem";
 import { useFooterData } from "./statusbar/data";
+import { BranchItem } from "./statusbar/BranchItem";
 import { FitRow } from "./statusbar/FitRow";
 import { QuotaItem } from "./statusbar/QuotaItem";
 import { RefreshButton } from "./statusbar/RefreshButton";
+import { ServerItem } from "./statusbar/ServerItem";
+import { SpendItem } from "./statusbar/SpendItem";
+import { TerminalsItem } from "./statusbar/TerminalsItem";
 
 // Where the footer's items take the user (App builds them).
 export type FooterActions = {
@@ -74,7 +78,11 @@ export function StatusBar({
           quota: on("quota") && <QuotaItem cards={data.cards} now={data.now} compact={false} actions={actions} />,
           agents: on("agents") && <AgentsItem agents={data.agents} actions={actions} />,
           update: <UpdateNotice />,
-          ports: server ? <span title={t("remote.status.on_server_hint", { server })}>{t("remote.status.on_server", { server })}</span> : root && <PortsButton root={root} onOpenURL={actions.onOpenURL} />,
+          server: on("server") && <ServerItem item={null} actions={actions} />,
+          branch: on("branch") && <BranchItem branch={data.checkout} root={root} actions={actions} />,
+          terminals: on("terminals") && <TerminalsItem item={null} actions={actions} />,
+          spend: on("spend") && <SpendItem spend={data.usage.spend} actions={actions} />,
+          ports: !server && root && <PortsButton root={root} onOpenURL={actions.onOpenURL} />,
           refresh: on("refresh") && <RefreshButton onRefresh={() => void refresh()} busy={data.usage.reading} />,
           projects: <span>{t("shell.status.projects", { count: projects.length })}</span>,
         }}

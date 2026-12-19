@@ -5,8 +5,10 @@ import { useUsage, type UsageSnapshot, type UsageStore } from "../../usageStore"
 import { buildCards, type Card } from "../Usage";
 import { cliName, mergeSpend, type Spend } from "../usageSpend";
 import { useHostAgents, type HostAgents } from "./agents";
+import { useCheckout, type Checkout } from "./checkout";
+import { useSessionCount, type SessionCount } from "./sessions";
 
-export type FooterData = { usage: UsageSnapshot; cards: Card[]; agents: HostAgents | null; now: number };
+export type FooterData = { usage: UsageSnapshot; cards: Card[]; agents: HostAgents | null; sessions: SessionCount | null; checkout: Checkout | null; now: number };
 
 // The card of a spend CLI the quota read did not list (as the Usage panel).
 const spendCard = (s: Spend): Card => ({ id: s.cli, name: cliName(s.cli), via: "", windows: [], asOf: "", note: "", live: "", paused: null });
@@ -19,5 +21,9 @@ export function useFooterData(p: { root: string; servers: readonly ServerInfo[];
   const cards = useMemo(() => mergeSpend(buildCards(usage.local, usage.quotas, usage.readAt || Date.now()), usage.spend, spendCard), [usage]);
   const local = !p.root || hostOf(p.root) === "local";
   const agents = useHostAgents(p.root, !p.off.includes("agents"), p.refreshKey, local ? usage.local : null);
-  return { usage, cards, agents, now: usage.readAt || Date.now() };
+  const host = p.root ? hostOf(p.root) : "local";
+  const state = p.servers.find((x) => x.id === host)?.state ?? "offline";
+  const sessions = useSessionCount(local ? "" : host, state, !local && !p.off.includes("server"), p.refreshKey);
+  const checkout = useCheckout(p.root, !local, !!p.root && !p.off.includes("branch"), p.refreshKey);
+  return { usage, cards, agents, sessions, checkout, now: usage.readAt || Date.now() };
 }

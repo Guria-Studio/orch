@@ -6,6 +6,7 @@ import { initialServers, serversAction, type ServerInfo } from "./servers";
 import { restoreTabs } from "./remoteTabs";
 import { remoteLabel } from "./terminalView";
 import { routeToTerminal } from "./codeToTerminal";
+import { terminalTarget } from "./footerActions";
 import { post as postToTerminal } from "./terminalInbox";
 import { folderServers, forFolders, projectBase, toWorkspaces, useProjects } from "./api";
 import { hostOf } from "./hosts";
@@ -47,7 +48,7 @@ import { folderChats, Sidebar } from "./shell/Sidebar";
 import { Rail } from "./shell/Rail";
 import { railAttention } from "./attention";
 import { useSidebarSnapshot } from "./sidebarSnapshot";
-import { homeTitle, useServers } from "./shell/Servers";
+import { homeTitle, useServers, type SessionsRequest } from "./shell/Servers";
 import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabItem } from "./shell/TabBar";
 import { Tasks } from "./shell/Tasks";
@@ -120,6 +121,8 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [quickOpen, setQuickOpen] = useState(false);
   const [focusSearch, setFocusSearch] = useState(0);
+  const [showScm, setShowScm] = useState(0); // the footer's branch: the right panel shows Source Control
+  const [sessionsRequest, setSessionsRequest] = useState<SessionsRequest | undefined>(); // the footer's server item: Settings > Servers shows that server's sessions
   const searchRef = useRef<HTMLInputElement>(null);
 
   // A server's rows only for this Mac's folders on it; every such folder is a
@@ -244,6 +247,7 @@ export default function App() {
   const overviews = useSidebarSnapshot(snapshotRoots, { enabled: leftOpen, connectedKey });
   // Settings > Servers, with its add dialog open when asked (Home, Landing).
   const manageServers = (add = false) => {
+    setSessionsRequest(undefined);
     setSection("servers");
     if (add) setServerAdd((n) => n + 1);
     setup();
@@ -271,6 +275,7 @@ export default function App() {
     hasTab: (s: ServerInfo, session: { ID: string }) => hasRemoteTab(`${s.id}:${session.ID}`),
     addRequest: serverAdd,
     onAddOpened: () => setServerAdd(0),
+    sessionsRequest,
   };
   const newConversation = (root?: string, agent?: string, effort?: string, prompt?: string) =>
     open({ kind: "new", root: root || activeRoot || workspaces[0]?.root || "", agent, effort, prompt });
@@ -883,6 +888,7 @@ export default function App() {
               onOpenBrowser={(path) => void openInBrowser(activeRoot, path)}
               onOpenDiff={(path, staged) => open({ kind: "diff", root: activeRoot, path, staged })}
               focusSearch={focusSearch}
+              showScm={showScm}
               servers={servers}
               onToggle={() => setRightOpen(false)}
             />
@@ -900,12 +906,20 @@ export default function App() {
               usageStore.reveal(cli);
             },
             openSettings: (s) => {
+              setSessionsRequest(undefined);
               setSection(s);
               setup();
             },
-            openServerSessions: () => {},
-            openTerminal: () => {},
-            showSourceControl: () => {},
+            openServerSessions: (id) => {
+              setSessionsRequest((r) => ({ server: id, n: (r?.n ?? 0) + 1 }));
+              setSection("servers");
+              setup();
+            },
+            openTerminal: (root) => open(terminalTarget(everyTab, lastTerminal.current, root)),
+            showSourceControl: () => {
+              setRightOpen(true);
+              setShowScm((n) => n + 1);
+            },
             onOpenURL: (url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: localRoot }),
           }}
         />

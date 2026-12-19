@@ -26,10 +26,9 @@ const actions = { revealUsage: () => {}, openSettings: () => {}, openServerSessi
 const devbox: ServerInfo = { id: "ab12cd34", name: "devbox", target: "me@devbox", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" };
 
 describe("StatusBar", () => {
-  it("names the server of a remote folder and lists no ports of this Mac for it", () => {
+  it("no longer shows the old 'on server' label for a remote folder, and lists no ports of this Mac for it", () => {
     render(<StatusBar projects={[]} root="remote://ab12cd34/srv/app" servers={[devbox]} localTerminals={0} off={[]} actions={actions} />);
-    const where = screen.getByText("On devbox");
-    expect(where.getAttribute("title")).toContain("Ports, the browser preview and public links are for folders on this Mac");
+    expect(screen.queryByText("On devbox")).toBeNull();
     expect(h.listening).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /\d+ ports?/ })).toBeNull();
   });
