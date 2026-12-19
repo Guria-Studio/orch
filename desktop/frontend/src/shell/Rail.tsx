@@ -41,7 +41,7 @@ export function Rail(p: RailProps) {
   const t = useT();
 
   const button = (key: keyof typeof COPY, onClick: () => void, extra?: { pressed?: boolean; current?: boolean }) => {
-    const { name, shortcut, Icon } = COPY[key];
+    const { name, shortcut, Icon }: Copy = COPY[key];
     const label = t(name);
     return (
       <RailTooltip label={label} shortcut={shortcut}>
