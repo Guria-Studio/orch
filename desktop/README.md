@@ -285,6 +285,29 @@ The app takes your shell's PATH at start (`$SHELL -i -l`), so agents
 installed with Homebrew, npm, nvm or uv are found when it is opened from the
 Finder.
 
+### Sidebar
+
+The sidebar is one tree: a header per host ("This Mac" and each server), the
+projects under it, and under each project its checkout row and one row per
+task worktree.
+
+- **Folding**: a host or a project folds with its chevron (or ← / →); the
+  state is remembered. Worktrees that are idle and clean can sit behind a
+  *hidden* row that expands them, and its hint can be dismissed.
+- **×**: a row's × (hover or focus) closes it or removes the folder from the
+  list; it never deletes files.
+- **Opening**: clicking (or Enter on) a checkout or worktree row makes that
+  folder the one in use; *Open terminal* and *Open pull request* are in the
+  row's menu (right click, Shift+F10 or the ContextMenu key).
+- **Keyboard**: Tab enters the tree on one row (the active one, else the
+  first) and leaves it to the next control. ↑ / ↓ move between rows across
+  projects and hosts and stop at the ends. → unfolds a folded row, or moves
+  to the next row; ← folds an unfolded row, or moves to the parent row.
+  Enter opens the row. Keys with ⌘, Ctrl or ⌥ are left alone, so ⌘B, ⌘K, ⌘O,
+  ⌘P and ⇧⌘F still reach the window.
+- **Offline server**: while a server is not connected its projects show the
+  last-known rows, dimmed; they come back live when it connects.
+
 ### Task diff
 
 A task's page offers *Changes side by side* when `Git.TaskSource` finds
