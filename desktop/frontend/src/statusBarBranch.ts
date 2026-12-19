@@ -12,8 +12,8 @@ export const BRANCH_MAX = 28;
 
 // Nothing when there is no answer or the folder is not a repository.
 export function branchItem(checkout: Checkout | null | undefined): BranchItemData | null {
-  if (!checkout || !checkout.Repo) return null;
-  return { branch: checkout.Branch, worktree: checkout.Worktree };
+  if (!checkout || !checkout.repo) return null;
+  return { branch: checkout.branch, worktree: checkout.worktree };
 }
 
 const kindOf = (item: BranchItemData): string => t(item.worktree ? "statusbar.branch.worktree" : "statusbar.branch.checkout");

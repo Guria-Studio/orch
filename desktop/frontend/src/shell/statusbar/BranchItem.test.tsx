@@ -7,7 +7,7 @@ import { BranchItem } from "./BranchItem";
 afterEach(cleanup);
 
 const actions = () => ({ showSourceControl: vi.fn() }) as unknown as FooterActions & { showSourceControl: ReturnType<typeof vi.fn> };
-const wt = { Branch: "feat/x", Repo: true, Worktree: true };
+const wt = { branch: "feat/x", repo: true, worktree: true };
 
 describe("BranchItem", () => {
   it("shows the branch and 'worktree' in its text and accessible name", () => {
@@ -17,7 +17,7 @@ describe("BranchItem", () => {
   });
 
   it("shows 'checkout' for the main checkout", () => {
-    render(<BranchItem branch={{ Branch: "main", Repo: true, Worktree: false }} root="/p" actions={actions()} />);
+    render(<BranchItem branch={{ branch: "main", repo: true, worktree: false }} root="/p" actions={actions()} />);
     expect(screen.getByRole("button").textContent).toBe("main · checkout");
   });
 
@@ -30,7 +30,7 @@ describe("BranchItem", () => {
 
   it("cuts a 60-character branch with an ellipsis and keeps it whole in the title", () => {
     const long = "feature/" + "x".repeat(52);
-    render(<BranchItem branch={{ Branch: long, Repo: true, Worktree: false }} root="/p" actions={actions()} />);
+    render(<BranchItem branch={{ branch: long, repo: true, worktree: false }} root="/p" actions={actions()} />);
     const button = screen.getByRole("button");
     expect(button.textContent).toContain("…");
     expect(button.textContent).not.toContain(long);
@@ -41,7 +41,7 @@ describe("BranchItem", () => {
   it("renders nothing without an answer or outside a repository", () => {
     const a = render(<BranchItem branch={null} root="/p" actions={actions()} />);
     expect(a.container.firstChild).toBeNull();
-    const b = render(<BranchItem branch={{ Branch: "", Repo: false, Worktree: false }} root="/p" actions={actions()} />);
+    const b = render(<BranchItem branch={{ branch: "", repo: false, worktree: false }} root="/p" actions={actions()} />);
     expect(b.container.firstChild).toBeNull();
   });
 });

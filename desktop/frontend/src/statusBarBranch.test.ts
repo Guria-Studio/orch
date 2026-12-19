@@ -7,22 +7,22 @@ describe("branchItem", () => {
   });
 
   it("gives null for a folder that is not a repository", () => {
-    expect(branchItem({ Branch: "", Repo: false, Worktree: false })).toBeNull();
+    expect(branchItem({ branch: "", repo: false, worktree: false })).toBeNull();
   });
 
   it("labels a linked worktree", () => {
-    const item = branchItem({ Branch: "feat/x", Repo: true, Worktree: true });
+    const item = branchItem({ branch: "feat/x", repo: true, worktree: true });
     expect(item).toEqual({ branch: "feat/x", worktree: true });
     expect(branchLabel(item!)).toBe("feat/x · worktree");
   });
 
   it("labels the main checkout", () => {
-    const item = branchItem({ Branch: "main", Repo: true, Worktree: false });
+    const item = branchItem({ branch: "main", repo: true, worktree: false });
     expect(branchLabel(item!)).toBe("main · checkout");
   });
 
   it("keeps a detached HEAD's short hash as the branch", () => {
-    const item = branchItem({ Branch: "a1b2c3d", Repo: true, Worktree: false });
+    const item = branchItem({ branch: "a1b2c3d", repo: true, worktree: false });
     expect(item?.branch).toBe("a1b2c3d");
     expect(branchLabel(item!)).toBe("a1b2c3d · checkout");
   });

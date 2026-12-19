@@ -3,7 +3,7 @@ import { Files } from "../../../bindings/github.com/Guria-Studio/orch/desktop";
 
 // What the footer's branch item reads: the active folder's branch and whether
 // it is a linked worktree or the main checkout (Files.Checkout's answer).
-export type Checkout = { Branch: string; Repo: boolean; Worktree: boolean };
+export type Checkout = { branch: string; repo: boolean; worktree: boolean };
 
 export const CHECKOUT_POLL_MS = 60_000;
 

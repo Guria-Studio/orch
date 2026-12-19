@@ -8,7 +8,7 @@ vi.mock("../../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Files
 import { CHECKOUT_POLL_MS, useCheckout } from "./checkout";
 
 const settle = () => act(async () => {});
-const wt = { Branch: "feat/x", Repo: true, Worktree: true };
+const wt = { branch: "feat/x", repo: true, worktree: true };
 
 beforeEach(() => {
   // Only the interval is faked: the promises the hook awaits stay real.
@@ -64,11 +64,11 @@ describe("useCheckout, a local folder", () => {
   it("reads the new folder when the root changes", async () => {
     const { result, rerender } = mount(local);
     await settle();
-    h.checkout.mockResolvedValue({ Branch: "main", Repo: true, Worktree: false });
+    h.checkout.mockResolvedValue({ branch: "main", repo: true, worktree: false });
     rerender({ ...local, root: "/q" });
     await settle();
     expect(h.checkout).toHaveBeenLastCalledWith("/q");
-    expect(result.current?.Branch).toBe("main");
+    expect(result.current?.branch).toBe("main");
   });
 
   it("does not show one folder's answer for another", async () => {
