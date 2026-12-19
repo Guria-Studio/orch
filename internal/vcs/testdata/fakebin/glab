@@ -12,6 +12,15 @@
 #   pipeline trace ...                   FAKE_GLAB_TRACE_STDOUT / _EXIT
 #   mr merge ...                         FAKE_GLAB_MERGE_STDOUT / _EXIT / _STDERR
 
+# FAKE_GLAB_HOST_LOG / FAKE_GLAB_CWD_LOG, if set, get the GITLAB_HOST and the
+# physical working directory of each run.
+if [ -n "$FAKE_GLAB_HOST_LOG" ]; then
+  printf '%s\n' "$GITLAB_HOST" >>"$FAKE_GLAB_HOST_LOG"
+fi
+if [ -n "$FAKE_GLAB_CWD_LOG" ]; then
+  pwd -P >>"$FAKE_GLAB_CWD_LOG"
+fi
+
 if [ -n "$FAKE_GLAB_LOG" ]; then
   printf '%s\n' "glab $*" >>"$FAKE_GLAB_LOG"
 fi
@@ -36,6 +45,15 @@ case "$1 $2" in
   "pipeline trace")
     printf '%s' "${FAKE_GLAB_TRACE_STDOUT:-}"
     exit "${FAKE_GLAB_TRACE_EXIT:-0}"
+    ;;
+  "mr list")
+    if [ -n "$FAKE_GLAB_MRLIST_FILE" ]; then
+      cat "$FAKE_GLAB_MRLIST_FILE"
+    else
+      printf '%s' "${FAKE_GLAB_MRLIST_STDOUT:-[]}"
+    fi
+    printf '%s' "${FAKE_GLAB_MRLIST_STDERR:-}" >&2
+    exit "${FAKE_GLAB_MRLIST_EXIT:-0}"
     ;;
   "mr merge")
     printf '%s' "${FAKE_GLAB_MERGE_STDOUT:-}"

@@ -21,6 +21,11 @@
 #                                        or FAKE_GH_ISSUES_FILE to serve a
 #                                        captured fixture too big for an env var.
 
+# FAKE_GH_CWD_LOG, if set, gets the physical working directory of each run.
+if [ -n "$FAKE_GH_CWD_LOG" ]; then
+  pwd -P >>"$FAKE_GH_CWD_LOG"
+fi
+
 if [ -n "$FAKE_GH_LOG" ]; then
   printf '%s\n' "gh $*" >>"$FAKE_GH_LOG"
 fi
@@ -40,7 +45,12 @@ case "$1 $2" in
     exit "${FAKE_GH_CHECKS_EXIT:-0}"
     ;;
   "pr list")
-    printf '%s' "${FAKE_GH_PRLIST_STDOUT:-[]}"
+    if [ -n "$FAKE_GH_PRLIST_FILE" ]; then
+      cat "$FAKE_GH_PRLIST_FILE"
+    else
+      printf '%s' "${FAKE_GH_PRLIST_STDOUT:-[]}"
+    fi
+    printf '%s' "${FAKE_GH_PRLIST_STDERR:-}" >&2
     exit "${FAKE_GH_PRLIST_EXIT:-0}"
     ;;
   "pr view")
