@@ -355,6 +355,9 @@ func TestAMismatchedDaemonWithTwoTerminalsAsksListingBoth(t *testing.T) {
 	if up.Ask.From != oldVersion {
 		t.Errorf("the ask's From = %q, want the server's %q", up.Ask.From, oldVersion)
 	}
+	if up.Ask.To != testVersion {
+		t.Errorf("the ask's To = %q, want this app's %q", up.Ask.To, testVersion)
+	}
 	code, params := workspace.CodeOf(up)
 	if code != "remote.version_mismatch" || params["from"] != oldBuild || params["to"] != testKey || params["sessions"] != "2" {
 		t.Errorf("the error = %s %v, want remote.version_mismatch from %s to %s, 2 sessions", code, params, oldBuild, testKey)
@@ -432,6 +435,35 @@ func TestAcceptingEndsThemAndConnectsToTheNewBuild(t *testing.T) {
 	if _, err := cl.Terminals().Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size); err != nil {
 		t.Errorf("Open on the new daemon: %v", err)
 	}
+}
+
+// The desktop answers yes to a first connect's question by starting a new
+// Link with the ask in its ConnectOptions (desktop/servers.go AnswerUpgrade,
+// begin, run): Keep's first dial must carry it, or the same question comes
+// back with the same sessions and the yes never ends them.
+func TestKeepWithAnAcceptedAskEndsThemAndConnectsToTheNewBuild(t *testing.T) {
+	b := newBox(t, oldBuild)
+	prev := b.previousApp(t)
+	ids, recs := twoTerminals(t, prev)
+	pids := shellPIDs(t, prev, ids, recs)
+	rec := newStateRecorder()
+	opts := upgradeOpts(b, rec)
+	up := askFor(t, opts)
+
+	l, err := Keep(ctxT(t), LinkOptions{ConnectOptions: AcceptUpgrade(opts, up.Ask), Jitter: fixed(0.5)})
+	if err != nil {
+		t.Fatalf("Keep after yes: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+
+	cl, err := l.Client()
+	if err != nil {
+		t.Fatalf("Client: %v", err)
+	}
+	if h, _ := cl.Hello(); h.Build != testKey {
+		t.Errorf("connected to build %q, want the new %q", h.Build, testKey)
+	}
+	exited(t, pids)
 }
 
 // linkOnBox is a Link of this build (testKey) to a daemon of the same one.
@@ -596,6 +628,21 @@ func TestALinkThatMeetsAnotherBuildStopsOnTheQuestionUntilAnswered(t *testing.T)
 	}
 	if err := l.AnswerUpgrade(false); err == nil {
 		t.Error("AnswerUpgrade with no question open succeeded")
+	}
+}
+
+// Two dev builds both say "dev": the question names their builds instead,
+// or it reads "the server runs orch dev and this app needs dev".
+func TestVersionName(t *testing.T) {
+	for _, tc := range []struct{ orch, build, want string }{
+		{"v0.30.0", "v0.30.0-aaaaaaaaaaaa", "v0.30.0"},
+		{"dev", "dev-196b9c65f491", "dev-196b9c65f491"},
+		{"", "dev-196b9c65f491", "dev-196b9c65f491"},
+		{"dev", "", "dev"},
+	} {
+		if got := versionName(tc.orch, tc.build); got != tc.want {
+			t.Errorf("versionName(%q, %q) = %q, want %q", tc.orch, tc.build, got, tc.want)
+		}
 	}
 }
 

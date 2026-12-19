@@ -83,7 +83,7 @@ describe("serversReducer detail", () => {
     expect(s.servers[0]).toMatchObject({ step: "installing", progress: 0.4, url: "https://x/y" });
   });
   it("an upgrade ask is kept until an event without it answers it", () => {
-    const ask = { from: "v1", sessions: [] };
+    const ask = { from: "v1", to: "v2", sessions: [] };
     let s = serversReducer(initialServers, info({ upgrade: ask }));
     s = serversReducer(s, info({ upgrade: ask, progress: 0.1 }));
     expect(s.servers[0].upgrade).toEqual(ask);
@@ -150,7 +150,7 @@ describe("needsAnswer", () => {
   it("is true for an approval to open or an update to answer, false otherwise", () => {
     expect(needsAnswer(info({ state: "connecting", step: "approving" }))).toBe(true);
     expect(needsAnswer(info({ state: "connecting", step: "installing" }))).toBe(false);
-    expect(needsAnswer(info({ state: "offline", upgrade: { from: "v1", sessions: [] } }))).toBe(true);
+    expect(needsAnswer(info({ state: "offline", upgrade: { from: "v1", to: "v2", sessions: [] } }))).toBe(true);
     expect(needsAnswer(info({ state: "connected" }))).toBe(false);
   });
 });

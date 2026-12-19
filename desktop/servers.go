@@ -127,9 +127,11 @@ type ServerInfo struct {
 }
 
 // UpgradeAsk is the question a server of another build asks before its
-// daemon is replaced (FR-14): the build it runs and the sessions it would end.
+// daemon is replaced (FR-14): the orch it runs, the one this app replaces it
+// with, and the sessions it would end.
 type UpgradeAsk struct {
 	From     string              `json:"from"`
+	To       string              `json:"to"`
 	Sessions []workspace.Session `json:"sessions"`
 }
 
@@ -269,7 +271,7 @@ func (s *Servers) infoLocked(srv SavedServer) ServerInfo {
 		info.ErrorCode, info.Params = codeOf(st.Err)
 	}
 	if st.Upgrade != nil {
-		info.Upgrade = &UpgradeAsk{From: st.Upgrade.From, Sessions: slices.Clone(st.Upgrade.Sessions)}
+		info.Upgrade = &UpgradeAsk{From: st.Upgrade.From, To: st.Upgrade.To, Sessions: slices.Clone(st.Upgrade.Sessions)}
 	}
 	return info
 }

@@ -9,7 +9,7 @@ import type { ServerInfo } from "../servers";
 // Servers.AnswerUpgrade. Cancel keeps the server on its build and its sessions.
 // An answer that fails is a toast.
 
-export function UpgradeConfirm({ server, to = "—" }: { server: ServerInfo; to?: string }) {
+export function UpgradeConfirm({ server }: { server: ServerInfo }) {
   const t = useT();
   const [working, setWorking] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -30,7 +30,7 @@ export function UpgradeConfirm({ server, to = "—" }: { server: ServerInfo; to?
       <span id={`upgrade-${server.id}-title`} className="font-medium text-amber-300">
         {t("remote.servers.upgrade.title", { name })}
       </span>
-      <span>{t("remote.servers.upgrade.body", { from: ask.from, to, sessions: sessions.length })}</span>
+      <span>{t("remote.servers.upgrade.body", { from: ask.from || "—", to: ask.to || "—", sessions: sessions.length })}</span>
       <ul className="list-disc pl-4">
         {sessions.map((s) => (
           <li key={s.ID}>{s.Title || s.Dir || s.ID}</li>

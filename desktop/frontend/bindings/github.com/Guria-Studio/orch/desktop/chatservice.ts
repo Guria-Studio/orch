@@ -156,7 +156,8 @@ export function Send(id: string, prompt: string): $CancellablePromise<void> {
 /**
  * SendBlocks starts a turn with blocks: text, @-mentions and images (see
  * PromptBlock). Send is the same with one text block. The blocks are checked
- * and the mentions made links by local.Chats (F8.2).
+ * and the mentions made links by local.Chats (F8.2), the server's for a
+ * remote conversation.
  */
 export function SendBlocks(id: string, blocks: $models.PromptBlock[] | null): $CancellablePromise<void> {
     return $Call.ByID(4176184243, id, blocks);
