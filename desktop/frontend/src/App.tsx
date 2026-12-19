@@ -17,7 +17,11 @@ import { isImage } from "./highlight";
 import { followFolder, navTab, retargetTab, tabKey, type Tab } from "./tabs";
 import type { Move } from "./fileTransfer";
 import * as panes from "./panes";
-import { useResize, useSplitRatio } from "./useResize";
+import { rects, type Rect, type Zone } from "./paneGeometry";
+import { initialLayout, useLayoutMemory } from "./paneLayoutStore";
+import { PaneDividers } from "./shell/panes/PaneDividers";
+import { PaneDropLayer } from "./shell/panes/PaneDropLayer";
+import { useResize } from "./useResize";
 import { useT } from "./i18n";
 import { IconButton, StatusDot } from "./shell/bits";
 import { ConfirmDiscard, FileView, prefetchEditor } from "./shell/Files";
@@ -43,8 +47,6 @@ import { Browser as BrowserService } from "../bindings/github.com/Guria-Studio/o
 import { appOrigin, fileRouteURL } from "./browserUrl";
 import { start as startHistory } from "./browserHistory";
 import { RightSidebar } from "./shell/RightSidebar";
-import { GitDiffView } from "./shell/GitDiff";
-import { SkillsView } from "./shell/Skills";
 import { folderChats, Sidebar } from "./shell/Sidebar";
 import { Rail } from "./shell/Rail";
 import { railAttention } from "./attention";
@@ -59,7 +61,7 @@ import { brandFor } from "./agentBrand";
 import { OPEN_AGENT_SETTINGS_EVENT, rememberOptions, splitSpec } from "./agentPicker";
 import { normalizeState } from "./sessionOptions";
 import { openedWith, worktreeLabel, type Opened } from "./worktrees";
-import { globalShortcut, isOpenShortcut, shortcutTab, type OpenShortcut } from "./shortcuts";
+import { globalShortcut, isFocusShortcut, isOpenShortcut, shortcutTab, type OpenShortcut } from "./shortcuts";
 import { markAllStale } from "./quickOpen";
 import { QuickOpen } from "./shell/QuickOpen";
 import { withAgentTrust } from "./agentTrust";
@@ -71,8 +73,17 @@ const SettingsPage = lazy(() => import("./shell/Settings").then((m) => ({ defaul
 // The Quality page (CI, Review, Tests) too: a folder's verification views,
 // opened from the sidebar, kept out of the main bundle.
 const Quality = lazy(() => import("./shell/Quality").then((m) => ({ default: m.Quality })));
+// Skills and a file's git diff are tabs, never on screen at first paint: lazy
+// too, to keep the main entry within its budget once the pane tree is in it
+// (F20.1.T2, specs/f20-split-panes.md D21).
+const SkillsView = lazy(() => import("./shell/Skills").then((m) => ({ default: m.SkillsView })));
+const GitDiffView = lazy(() => import("./shell/GitDiff").then((m) => ({ default: m.GitDiffView })));
 
 const icon = "size-3.5";
+
+// A pane's rect (fractions of the middle) as absolute-position percentages.
+const pct = (f: number) => `${+(f * 100).toFixed(4)}%`;
+const at = (r: Rect) => ({ left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) });
 
 // The window, after Orca's layout: the sidebar (folders → conversations),
 // the middle as tabs (files, conversations after T3 Code, tasks), the right
@@ -85,16 +96,17 @@ export default function App() {
   const folderServerIds = useMemo(() => folderServers(remoteFolders), [remoteFolders]);
   const { projects, unavailable, refresh } = useProjects(folderServerIds);
   const { conversations, dispatch } = useConversations();
-  // The middle: one pane of tabs, or two side by side (panes.ts). state is
-  // the focused pane's, where new tabs open and the folder in use comes from.
-  const [layout, setLayout] = useState<panes.Layout>(panes.EMPTY);
+  // The middle: a tree of panes in rows and columns (panes.ts), each placed
+  // from its rect (paneGeometry.ts, D16). state is the focused pane's, where
+  // new tabs open and the folder in use comes from.
+  const [layout, setLayout] = useState<panes.Layout>(() => initialLayout());
   const state = panes.focusedPane(layout);
   const everyTab = panes.allTabs(layout);
-  const split = panes.isSplit(layout);
-  const focusSide = (side: panes.Side) => setLayout((l) => panes.focusPane(l, side));
-  const splitBox = useRef<HTMLDivElement>(null);
-  const splitRatio = useSplitRatio("orch.split", splitBox);
-  const ratio = splitRatio.ratio;
+  const paneRects = rects(layout.root);
+  const paneCount = Object.keys(paneRects).length;
+  const focusPane = (leaf: string) => setLayout((l) => panes.focusPane(l, leaf));
+  const middleBox = useRef<HTMLDivElement>(null);
+  const [draggingTab, setDraggingTab] = useState<string | null>(null); // the tab being dragged, for the drop layer (D17)
   // The terminals in the order first opened, whichever pane holds them: their
   // boxes keep their place among siblings when one moves between panes.
   const terminalOrder = useRef<string[]>([]);
@@ -104,6 +116,9 @@ export default function App() {
   const [servers, dispatchServers] = useReducer(serversAction, initialServers); // what the "server" events say; tabs, the sidebar, Home and Settings read it
   useServers(dispatchServers);
   const [savedRemote, setSavedRemote] = useState<RemoteTab[]>([]); // the remote tabs to reopen (Servers.Tabs)
+  // The panes' shape across launches (C19): the panes waiting for their server
+  // terminals, and where a restored one goes.
+  const layoutMemory = useLayoutMemory(layout, setLayout, { savedRemote, servers });
   const [serverAdd, setServerAdd] = useState(0); // > 0: Settings > Servers opens its add dialog
   const restored = useRef(new Set<string>()); // ids of those already reopened
   const [pickedRoot, setPickedRoot] = useState("");
@@ -214,11 +229,19 @@ export default function App() {
     postToTerminal(r.tabId, { text, run });
     open(r.tab); // in whichever pane holds it
   };
-  // Split (⌘\, the strip's button): the active tab moves to a right pane;
-  // a lone tab stays and the right opens a New Tab page (an empty browser).
+  // Split (⌘\, a strip's button): the focused pane's active tab moves to a new
+  // pane on its right; a lone tab stays and the new pane opens a New Tab page
+  // (an empty browser). Close split belongs to each pane (D19).
   const blankTab = (): Tab => ({ kind: "browser", id: crypto.randomUUID(), url: "", ...(localRoot ? { root: localRoot } : {}) });
-  const splitMiddle = () => setLayout((l) => (panes.isSplit(l) ? panes.unsplit(l) : panes.split(l, blankTab())));
-  const moveTab = (key: string) => setLayout((l) => panes.moveTab(l, key, blankTab()));
+  const splitMiddle = () => setLayout((l) => panes.split(l, blankTab()));
+  const moveTab = (key: string) => setLayout((l) => panes.moveToNext(l, key, blankTab()));
+  // A tab dropped on a pane (the drop layer, F20.2): its centre moves it in, an edge splits.
+  const dropTab = (leaf: string, zone: Zone) => {
+    const key = draggingTab;
+    setDraggingTab(null);
+    if (!key) return;
+    setLayout((l) => (zone === "center" ? panes.moveInto(l, leaf, key) : panes.splitAt(l, leaf, zone, key, blankTab())));
+  };
   // The right panel's project: the open task's, else the active folder's (its
   // task overview and latest events).
   const panelProject = taskProject ?? workspaces.find((w) => w.root === activeRoot)?.project ?? null;
@@ -462,6 +485,7 @@ export default function App() {
       e.stopPropagation();
       if (which === "quickOpen") setQuickOpen(true);
       else if (which === "splitEditor") splitShortcut.current();
+      else if (isFocusShortcut(which)) setLayout((l) => panes.focusTarget(l, which, rects(l.root))); // ⌘1–⌘9, ⌃⌘ + arrow (D20)
       else if (isOpenShortcut(which)) openShortcut.current(which);
       else {
         setRightOpen(true);
@@ -493,7 +517,8 @@ export default function App() {
       if (!r.ready || r.kind !== "terminal" || restored.current.has(r.id)) continue;
       restored.current.add(r.id);
       const title = r.root ? t("shell.tab.terminal", { name: nameOf(r.root) }) : remoteLabel(r.server, servers);
-      setLayout((l) => panes.open(l, { kind: "terminal", id: crypto.randomUUID(), root: r.root, remote: r.id, title }));
+      const tab: Tab = { kind: "terminal", id: crypto.randomUUID(), root: r.root, remote: r.id, title };
+      setLayout((l) => layoutMemory.place(l, tab)); // into the pane it was saved in
     }
   }, [savedRemote, servers]);
   // A window focus may follow edits made elsewhere: every kept index is stale.
@@ -616,7 +641,11 @@ export default function App() {
     const middle = middleView({ loaded: projects !== null, folders: workspaces.length + remoteFolders.length, tab: current?.kind ?? null, section });
     let main;
     if (current?.kind === "skills") {
-      main = <SkillsView />; // needs no folder
+      main = (
+        <Suspense fallback={<div className="h-full" />}>
+          <SkillsView />
+        </Suspense>
+      ); // needs no folder
     } else if (middle === "settings") {
       // With no folder yet Settings is the landing, except for Servers: a
       // server is how someone with no local folder starts.
@@ -695,15 +724,17 @@ export default function App() {
     } else if (current.kind === "diff") {
       const d = current;
       main = (
-        <GitDiffView
-          key={tabKey(d)}
-          root={d.root}
-          path={d.path}
-          staged={d.staged}
-          servers={servers.servers}
-          onOpenFile={(path) => open({ kind: "file", root: d.root, path })}
-          onOpenDiff={(path, staged) => open({ kind: "diff", root: d.root, path, staged })}
-        />
+        <Suspense fallback={<div className="h-full" />}>
+          <GitDiffView
+            key={tabKey(d)}
+            root={d.root}
+            path={d.path}
+            staged={d.staged}
+            servers={servers.servers}
+            onOpenFile={(path) => open({ kind: "file", root: d.root, path })}
+            onOpenDiff={(path, staged) => open({ kind: "diff", root: d.root, path, staged })}
+          />
+        </Suspense>
       );
     } else if (current.kind === "file") {
       const root = current.root;
@@ -803,34 +834,43 @@ export default function App() {
             />
           )}
           <main className="flex min-w-0 flex-1 flex-col border-l border-line bg-bg">
-            <div ref={splitBox} className="relative flex min-h-0 flex-1">
-              {layout.panes.map((pane, i) => {
-                const side = i as panes.Side;
+            <div ref={middleBox} className="relative min-h-0 flex-1">
+              {panes.leaves(layout).map((pane) => {
+                const leaf = pane.id;
+                const r = paneRects[leaf];
                 const cur = pane.tabs.find((x) => tabKey(x) === pane.active) ?? null;
                 const chat = cur?.kind === "chat" ? (conversations[cur.id] ?? null) : null;
-                const last = i === layout.panes.length - 1;
-                const focused = split && layout.focus === side;
+                const many = paneCount > 1;
+                const focused = many && layout.focus === leaf;
+                const label = panes.paneLabel(layout, leaf);
+                const name = t(label.key, label.vars);
+                const topLeft = r.x === 0 && r.y === 0; // under the traffic lights when the sidebar is hidden
+                const topRight = r.y === 0 && Math.abs(r.x + r.w - 1) < 1e-9;
+                const waiting = !pane.tabs.length ? layoutMemory.pending[leaf] : undefined;
                 return (
                   <section
-                    key={i}
-                    aria-label={split ? t(i === 0 ? "shell.split.left" : "shell.split.right") : undefined}
-                    data-focused={split ? focused : undefined}
-                    className={`flex min-w-0 flex-col ${i > 0 ? "border-l border-line" : ""}`}
-                    style={{ width: split ? `${(i === 0 ? ratio : 1 - ratio) * 100}%` : "100%" }}
-                    onPointerDownCapture={() => focusSide(side)}
-                    onFocusCapture={() => focusSide(side)}
+                    key={leaf}
+                    aria-label={name}
+                    data-focused={many ? focused : undefined}
+                    className={`absolute flex min-w-0 flex-col ${r.x > 0 ? "border-l border-line" : ""} ${r.y > 0 ? "border-t border-line" : ""}`}
+                    style={at(r)}
+                    onPointerDownCapture={() => focusPane(leaf)}
+                    onFocusCapture={() => focusPane(leaf)}
                   >
                     {/* The focused pane's strip carries a thin accent line on top. */}
-                    <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${i === 0 && !leftOpen ? "pane-strip-pl-rail" : "pl-1"} ${focused ? "shadow-[inset_0_1px_0_var(--color-accent)]" : ""}`}>
+                    <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${topLeft && !leftOpen ? "pane-strip-pl-rail" : "pl-1"} ${focused ? "shadow-[inset_0_1px_0_var(--color-accent)]" : ""}`}>
                       <TabBar
-                        label={split ? t(i === 0 ? "shell.split.left" : "shell.split.right") : t("shell.split.tabs")}
+                        label={name}
                         servers={servers}
                         items={pane.tabs.map(item)}
                         active={pane.active}
-                        onActivate={(key) => setLayout((l) => panes.activate(l, side, key))}
+                        onActivate={(key) => setLayout((l) => panes.activate(l, leaf, key))}
                         onClose={close}
+                        onSplit={(key, edge) => setLayout((l) => panes.splitAt(l, leaf, edge, key, blankTab()))}
                         onMove={moveTab}
-                        onDrop={split ? (key) => setLayout((l) => (panes.paneOf(l, key) === side ? l : panes.moveTab(l, key, blankTab()))) : undefined}
+                        onDrop={(key) => setLayout((l) => panes.moveInto(l, leaf, key))}
+                        onDragStart={setDraggingTab}
+                        onDragEnd={() => setDraggingTab(null)}
                         after={<NewTabMenu root={activeRoot} defaultAgent={prefs.defaultAgent ?? ""} onPick={newTab} />}
                       />
                       {chat && (
@@ -838,59 +878,61 @@ export default function App() {
                           <X className="size-4" strokeWidth={1.75} />
                         </IconButton>
                       )}
-                      {last && (split || state.tabs.length > 0) && (
-                        <IconButton label={t(split ? "shell.split.unsplit" : "shell.split.split")} onClick={splitMiddle}>
-                          {split ? <PanelRightClose className="size-4" strokeWidth={1.75} /> : <Columns2 className="size-4" strokeWidth={1.75} />}
+                      {pane.tabs.length > 0 && (
+                        <IconButton label={t("shell.split.split")} onClick={() => setLayout((l) => panes.split(panes.focusPane(l, leaf), blankTab()))}>
+                          <Columns2 className="size-4" strokeWidth={1.75} />
                         </IconButton>
                       )}
-                      {last && !rightOpen && (
+                      {many && (
+                        <IconButton label={t("shell.split.unsplit")} onClick={() => setLayout((l) => panes.closeSplit(l, leaf))}>
+                          <PanelRightClose className="size-4" strokeWidth={1.75} />
+                        </IconButton>
+                      )}
+                      {topRight && !rightOpen && (
                         <IconButton label={t("shell.show_panel")} onClick={() => setRightOpen(true)}>
                           <PanelRight className="size-4" strokeWidth={1.75} />
                         </IconButton>
                       )}
                     </div>
-                    <div className="relative min-h-0 flex-1">{viewFor(cur)}</div>
+                    <div className="relative min-h-0 flex-1">
+                      {waiting ? <div className="flex h-full items-center justify-center text-sm text-muted-fg">{t("shell.split.waiting", { server: waiting })}</div> : viewFor(cur)}
+                    </div>
                   </section>
                 );
               })}
-              {split && (
-                <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label={t("shell.split.divider")}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(ratio * 100)}
-                  tabIndex={0}
-                  onPointerDown={splitRatio.onPointerDown}
-                  onKeyDown={splitRatio.onKeyDown}
-                  className="absolute inset-y-0 z-20 w-1.5 -translate-x-1/2 cursor-col-resize outline-none hover:bg-accent/40 focus-visible:bg-accent/60"
-                  style={{ left: `${ratio * 100}%` }}
-                />
-              )}
+              <PaneDividers layout={layout} setLayout={setLayout} box={middleBox} />
               {/* Every terminal is drawn here, once, in a stable order, over the
-                  pane that holds it: moving it to the other pane only moves
-                  this box, so its view never unmounts and its shell lives on. */}
+                  pane that holds it, from the same rect: moving it to another
+                  pane only moves this box, so its view never unmounts and its
+                  shell lives on (FR-27, D16). The box covers the pane; its
+                  terminal sits below the pane's strip. */}
               {terminalKeys.map((key) => {
                 const tab = everyTab.find((x) => tabKey(x) === key);
-                const side = panes.paneOf(layout, key);
-                if (tab?.kind !== "terminal" || side === -1) return null;
-                const shown = layout.panes[side].active === key;
-                const at = !split ? { left: 0, right: 0 } : side === 0 ? { left: 0, width: `${ratio * 100}%` } : { left: `calc(${ratio * 100}% + 1px)`, right: 0 };
+                const leaf = panes.paneOf(layout, key);
+                if (tab?.kind !== "terminal" || leaf === null) return null;
+                const holder = panes.leaves(layout).find((p) => p.id === leaf);
+                const shown = holder?.active === key;
                 return (
                   <div
                     key={key}
                     data-testid={`terminal-box-${tab.id}`}
-                    data-side={side}
-                    className={`absolute bottom-0 ${shown ? "" : "invisible"}`}
-                    style={{ top: "var(--titlebar-h)", ...at }}
-                    onPointerDownCapture={() => focusSide(side)}
-                    onFocusCapture={() => focusSide(side)}
+                    data-pane={leaf}
+                    className={`pointer-events-none absolute ${shown ? "" : "invisible"}`}
+                    style={at(paneRects[leaf])}
                   >
-                    <TerminalView tabId={tab.id} root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={shown && layout.focus === side} fontSize={prefs.fontSize || 12} />
+                    <div
+                      className="pointer-events-auto absolute inset-x-0 bottom-0"
+                      style={{ top: "var(--titlebar-h)", ...(paneRects[leaf].x > 0 ? { left: 1 } : {}) }}
+                      onPointerDownCapture={() => focusPane(leaf)}
+                      onFocusCapture={() => focusPane(leaf)}
+                    >
+                      <TerminalView tabId={tab.id} root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={shown && layout.focus === leaf} fontSize={prefs.fontSize || 12} />
+                    </div>
                   </div>
                 );
               })}
+              {/* Over everything while a tab is dragged (F20.2). */}
+              <PaneDropLayer layout={layout} draggingTab={draggingTab} onDropTab={dropTab} />
             </div>
           </main>
           {rightOpen && (
