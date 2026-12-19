@@ -8,6 +8,7 @@ import type { SidebarModel } from "../sidebarModel";
 import { CheckoutChats } from "./CheckoutChats";
 import { HostGroup } from "./HostGroup";
 import { ProjectRow } from "./ProjectRow";
+import { ROW_ICON_VARS } from "./rowIcons";
 import { SidebarRow } from "./SidebarRow";
 import type { View } from "./Sidebar";
 
@@ -44,7 +45,7 @@ export function ProjectTree(props: Props) {
   const container = useRef<HTMLDivElement>(null);
   useRovingRows(container);
   return (
-    <div ref={container}>
+    <div ref={container} style={ROW_ICON_VARS}>
       {model.groups.map((g) => (
         <HostGroup key={g.host} group={g} folded={props.foldedHosts.has(g.host)} onToggle={() => props.onToggleHost(g.host)} onConnect={props.onConnectServer && (() => props.onConnectServer?.(g.host))}>
           {g.projects.map((p) => (

@@ -128,6 +128,27 @@ body {
   user-select: none;
 }
 
+/* The checkout and worktree rows' leading icon (shell/SidebarRow.tsx), drawn
+   by the row's open button as a masked ::before instead of an <svg> per row:
+   at 300 rows those elements were a third of the tree's mount time (NFR-2,
+   sidebarScale.test.tsx). The images are shell/rowIcons.ts's, which
+   ProjectTree sets on its container. */
+[data-row-icon]::before {
+  content: "";
+  flex-shrink: 0;
+  width: 0.875rem;
+  height: 0.875rem;
+  background-color: var(--color-muted-fg);
+  -webkit-mask: var(--row-icon) center / contain no-repeat;
+  mask: var(--row-icon) center / contain no-repeat;
+}
+[data-row-icon="checkout"] {
+  --row-icon: var(--row-icon-checkout);
+}
+[data-row-icon="worktree"] {
+  --row-icon: var(--row-icon-worktree);
+}
+
 /* Wails adds this class to the [data-file-drop-target] under a file dragged in
    from the Finder: the folder (or the whole tree) that will receive it. */
 .file-drop-target-active {
