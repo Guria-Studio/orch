@@ -11,8 +11,10 @@ import { ProjectTree } from "./shell/ProjectTree";
 
 // NFR-2 scale guard (docs/arch/005 D14, "Join cost or rendering at 300 rows"):
 // 10 projects x 30 task worktrees. The bounds are regression guards the task
-// asks for by name; they log what they measured. If one fails, D14 says
-// windowing is written by hand in ProjectTree, a contract change to raise.
+// asks for by name; they log what they measured. Each bound is on the median of
+// five warm runs: a single sample on a CI runner is noisy (GC, JIT) and failed
+// at twice the local figure. If one fails, D14 says windowing is written by
+// hand in ProjectTree, a contract change to raise.
 
 afterEach(cleanup);
 
@@ -83,6 +85,23 @@ function renderMs(model: SidebarModel): number {
   return ms;
 }
 
+// Median of five warm mounts after one warm-up mount; each sample is unmounted
+// before the next. `inspect` sees every mounted container, so a test can count
+// what a timed render actually drew.
+function medianRenderMs(model: SidebarModel, inspect: (container: HTMLElement) => void = noop): number {
+  renderMs(model); // warm-up: first mount pays module and style costs
+  const runs: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    const t0 = performance.now();
+    const { container, unmount } = render(tree(model));
+    runs.push(performance.now() - t0);
+    inspect(container);
+    unmount();
+  }
+  runs.sort((a, b) => a - b);
+  return runs[2];
+}
+
 const rowCount = (m: SidebarModel) => m.groups.flatMap((g) => g.projects).reduce((n, p) => n + 1 + p.worktrees.length, 0);
 
 describe("sidebar scale (NFR-2)", () => {
@@ -99,13 +118,12 @@ describe("sidebar scale (NFR-2)", () => {
     const buildMs = runs[2];
     const model = buildSidebar(input);
 
-    renderMs(model); // warm-up: first mount pays module and style costs
-    const t0 = performance.now();
-    const view = render(tree(model));
-    const warmRenderMs = performance.now() - t0;
-    // Checkout and worktree rows only: host and project rows carry data-row too.
-    const rendered = view.container.querySelectorAll('[data-row^="checkout:"], [data-row^="worktree:"]').length;
-    console.log(`sidebarScale: buildSidebar median ${buildMs.toFixed(2)} ms, ProjectTree render (warm) ${warmRenderMs.toFixed(2)} ms, ${rendered} rows`);
+    let rendered = 0;
+    const warmRenderMs = medianRenderMs(model, (container) => {
+      // Checkout and worktree rows only: host and project rows carry data-row too.
+      rendered = container.querySelectorAll('[data-row^="checkout:"], [data-row^="worktree:"]').length;
+    });
+    console.log(`sidebarScale: buildSidebar median of 5 ${buildMs.toFixed(2)} ms, ProjectTree render (warm, median of 5) ${warmRenderMs.toFixed(2)} ms, ${rendered} rows`);
 
     expect(rendered).toBe(rowCount(model));
     expect(buildMs).toBeLessThan(BUILD_BOUND_MS);
@@ -132,9 +150,8 @@ describe("sidebar scale (NFR-2)", () => {
       };
     });
     const model: SidebarModel = { groups: [{ host: "local", label: "This Mac", projects, stale: false }] };
-    renderMs(model); // warm-up: first mount pays module and style costs
-    const ms = renderMs(model);
-    console.log(`sidebarScale: ProjectTree ${PROJECTS * WORKTREES} worktree rows render ${ms.toFixed(2)} ms`);
+    const ms = medianRenderMs(model);
+    console.log(`sidebarScale: ProjectTree ${PROJECTS * WORKTREES} worktree rows render (warm, median of 5) ${ms.toFixed(2)} ms`);
     expect(ms).toBeLessThan(RENDER_BOUND_MS);
   });
 });
