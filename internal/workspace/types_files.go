@@ -90,6 +90,45 @@ type TrashItem struct {
 	At     string `json:"at"`
 }
 
+// Resolution is what to do with a dropped item whose name is taken in the
+// destination folder: "keep_both", "replace" or "skip".
+type Resolution string
+
+// TransferRequest is a batch move (or, with Copy, copy) of Items into Dir.
+type TransferRequest struct {
+	Items   []string              `json:"items"` // rel paths, at least one
+	Dir     string                `json:"dir"`   // destination folder, "" = the root
+	Copy    bool                  `json:"copy"`
+	Resolve map[string]Resolution `json:"resolve,omitempty"` // by item rel path
+}
+
+// TransferResult is what a Transfer did.
+type TransferResult struct {
+	// Conflicts non-empty means nothing was done: ask, then call again with Resolve.
+	Conflicts []TransferConflict `json:"conflicts,omitempty"`
+	Items     []TransferItem     `json:"items,omitempty"` // one per normalised item, in order
+}
+
+// TransferConflict is a dropped item whose name exists in the destination.
+type TransferConflict struct {
+	Item        string `json:"item"`     // the dropped item's rel path
+	Existing    string `json:"existing"` // the destination entry's rel path
+	ItemDir     bool   `json:"itemDir"`
+	ExistingDir bool   `json:"existingDir"`
+}
+
+// TransferItem is the outcome of one item of a batch.
+type TransferItem struct {
+	From     string            `json:"from"`
+	To       string            `json:"to,omitempty"`       // set when moved or copied
+	Status   string            `json:"status"`             // "moved" | "copied" | "skipped" | "failed"
+	Replaced bool              `json:"replaced,omitempty"` // an existing entry went to the Trash
+	Skipped  []string          `json:"skipped,omitempty"`  // symlinks left out of a copied folder
+	Code     string            `json:"code,omitempty"`     // failed: CodeOf the cause
+	Params   map[string]string `json:"params,omitempty"`
+	Error    string            `json:"error,omitempty"` // failed: the English sentence
+}
+
 // Upload is an upload begun on a host (FR-28): its id and the channel its
 // bytes arrive on.
 type Upload struct {
