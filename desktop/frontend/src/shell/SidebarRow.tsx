@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Moon } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState, type MouseEvent } from "react";
 import { Browser } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { ago } from "../api";
@@ -80,9 +80,7 @@ export function SidebarRow({ row, active, expanded, onToggle, onOpen, onOpenTerm
         {hasBranch ? <span className="truncate">{row.branch}</span> : <span className="truncate text-muted-fg italic">{t("rows.no_branch")}</span>}
       </button>
       {row.idle && (
-        <span role="img" aria-label={t("rows.idle")} title={t("rows.idle")} className="flex shrink-0 items-center px-0.5 text-muted-fg">
-          <Moon className="size-3" strokeWidth={1.75} aria-hidden />
-        </span>
+        <span role="img" data-row-idle aria-label={t("rows.idle")} title={t("rows.idle")} className="flex shrink-0 items-center px-0.5 text-muted-fg" />
       )}
       {/* Mounted only when they draw something: most of 300 rows have neither (NFR-2). */}
       {row.agents.length > 0 && <AgentGlyphs agents={row.agents} />}
