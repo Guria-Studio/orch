@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ago } from "../api";
 import type { Conversation } from "../chat";
 import { en } from "../i18n/parts/rows";
-import type { AgentGlyph, RowPR, SidebarRow as Row } from "../sidebarModel";
+import type { AgentGlyph, RowPR, SidebarModel, SidebarRow as Row } from "../sidebarModel";
 import { CheckoutChats } from "./CheckoutChats";
+import { ProjectTree } from "./ProjectTree";
 import { SidebarRow } from "./SidebarRow";
 
 const openExternal = vi.hoisted(() => vi.fn(() => Promise.resolve()));
@@ -131,6 +133,15 @@ describe("SidebarRow (checkout)", () => {
     expect(container.querySelector("[data-row]")?.className).toContain("opacity-60");
   });
 
+  it("draws the idle marker without an svg, and only on idle rows", () => {
+    const { container } = mount({ row: { kind: "worktree", key: "worktree:/p/app:/wt/T7", root: "/wt/T7", taskId: "T7", idle: true, lastAt: "2026-12-18T10:00:00Z" } });
+    const marker = screen.getByRole("img", { name: en["rows.idle"] });
+    expect(marker.hasAttribute("data-row-idle")).toBe(true);
+    expect(container.querySelectorAll("svg")).toHaveLength(0);
+    cleanup();
+    expect(mount({ row: { idle: false } }).container.querySelector("[data-row-idle]")).toBeNull();
+  });
+
   it("toggles with the chevron", () => {
     const onToggle = vi.fn();
     mount({ onToggle, expanded: true });
@@ -138,6 +149,142 @@ describe("SidebarRow (checkout)", () => {
     expect(chev.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(chev);
     expect(onToggle).toHaveBeenCalledOnce();
+  });
+});
+
+describe("SidebarRow (worktree open, highlight and menu)", () => {
+  const wt = (over: Partial<Row> = {}): Partial<Row> => ({ key: "worktree:/p/app:/wt/T7", kind: "worktree", root: "/wt/T7", branch: "orch/T7", taskId: "T7", ...over });
+  const withMenu = (o: { row?: Partial<Row>; onOpen?: () => void; onOpenTerminal?: (root: string) => void } = {}) => {
+    const r = row(wt(o.row));
+    return render(<SidebarRow row={r} active={false} now={NOW} onOpen={o.onOpen ?? (() => {})} onOpenTerminal={() => o.onOpenTerminal?.(r.root)} />);
+  };
+  const rowEl = () => document.querySelector("[data-row]") as HTMLElement;
+
+  it("calls onOpen once when the row is clicked", () => {
+    const onOpen = vi.fn();
+    mount({ row: wt(), onOpen });
+    fireEvent.click(screen.getByText("orch/T7"));
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it("marks the active row with aria-current and the highlight", () => {
+    render(<SidebarRow row={row(wt())} active now={NOW} onOpen={() => {}} onOpenTerminal={() => {}} />);
+    expect(rowEl().getAttribute("aria-current")).toBe("true");
+    expect(rowEl().className).toContain("bg-sidebar-accent");
+    cleanup();
+    mount({ row: wt() });
+    expect(rowEl().getAttribute("aria-current")).toBeNull();
+    expect(rowEl().className).not.toContain("bg-sidebar-accent");
+  });
+
+  it("keeps the row's data-row, tabIndex and chevron aria-expanded", () => {
+    mount({ row: wt(), onToggle: () => {}, expanded: false });
+    expect(rowEl().getAttribute("data-row")).toBe("worktree:/p/app:/wt/T7");
+    expect(rowEl().getAttribute("tabindex")).toBe("-1");
+    expect(screen.getByRole("button", { name: /Unfold/ }).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("opens the menu on a contextmenu event and Open runs onOpen", () => {
+    const onOpen = vi.fn();
+    withMenu({ onOpen });
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.contextMenu(rowEl(), { clientX: 10, clientY: 20 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open" }));
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("opens a terminal at the worktree's root from the menu", () => {
+    const onOpenTerminal = vi.fn();
+    withMenu({ onOpenTerminal });
+    fireEvent.contextMenu(rowEl(), { clientX: 10, clientY: 20 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open terminal" }));
+    expect(onOpenTerminal).toHaveBeenCalledWith("/wt/T7");
+  });
+
+  it("has no Open pull request item without PRs", () => {
+    withMenu();
+    fireEvent.contextMenu(rowEl());
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Open", "Open terminal"]);
+    expect(screen.queryByRole("menuitem", { name: "Open pull request" })).toBeNull();
+  });
+
+  it("opens the URL of a single PR through Browser.OpenExternal", () => {
+    withMenu({ row: { prs: [pr(7)] } });
+    fireEvent.contextMenu(rowEl());
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open pull request" }));
+    expect(openExternal).toHaveBeenCalledWith("https://forge/pr/7");
+  });
+
+  it("lists two PRs as #number title and opens the chosen one", () => {
+    withMenu({ row: { prs: [pr(7), pr(9)] } });
+    fireEvent.contextMenu(rowEl());
+    expect(screen.queryByRole("menuitem", { name: "Open pull request" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "#7 Title 7" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "#9 Title 9" }));
+    expect(openExternal).toHaveBeenCalledWith("https://forge/pr/9");
+  });
+});
+
+describe("ProjectTree active row", () => {
+  const root = "/p/app";
+  const mk = (r: Partial<Row>): Row => row(r);
+  const project = {
+    root,
+    name: "app",
+    host: "local",
+    orch: true,
+    warning: null,
+    avatar: { initials: "AP", hue: 10 },
+    checkout: mk({ key: `checkout:${root}`, kind: "checkout", root, branch: "develop" }),
+    worktrees: [mk({ key: `worktree:${root}:/wt/T7`, kind: "worktree", root: "/wt/T7", branch: "orch/T7", taskId: "T7" })],
+    hidden: [],
+    showHint: false,
+    conversations: [],
+    prState: "ok" as const,
+  };
+  const model: SidebarModel = { groups: [{ host: "local", label: "This Mac", projects: [project], stale: false }] };
+
+  function Harness() {
+    const [active, setActive] = useState("");
+    const noop = () => {};
+    return (
+      <ProjectTree
+        model={model}
+        activeRoot={active}
+        chatId=""
+        view="home"
+        conversations={[]}
+        servers={[]}
+        onWorkspace={setActive}
+        onOpenWorktree={(_p, w) => setActive(w.root)}
+        onOpenTerminal={noop}
+        onConversation={noop}
+        onNewConversation={noop}
+        onInitOrch={noop}
+        onToggleHost={noop}
+        onToggleProject={noop}
+        foldedHosts={new Set()}
+        foldedProjects={new Set()}
+        openCheckouts={new Set()}
+        onToggleCheckout={noop}
+        onExpandHidden={noop}
+        onDismissHint={noop}
+      />
+    );
+  }
+
+  it("has exactly one aria-current row, which follows the click", () => {
+    render(<Harness />);
+    expect(document.querySelectorAll('[aria-current="true"]')).toHaveLength(0);
+    fireEvent.click(screen.getByText("orch/T7"));
+    let current = document.querySelectorAll('[aria-current="true"]');
+    expect(current).toHaveLength(1);
+    expect(current[0].getAttribute("data-row")).toBe(`worktree:${root}:/wt/T7`);
+    fireEvent.click(screen.getByText("develop"));
+    current = document.querySelectorAll('[aria-current="true"]');
+    expect(current).toHaveLength(1);
+    expect(current[0].getAttribute("data-row")).toBe(`checkout:${root}`);
   });
 });
 

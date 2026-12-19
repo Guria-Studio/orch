@@ -17,8 +17,11 @@ import { fmt, useT } from "../i18n";
 import { setPathDrag } from "../composer";
 import { errorText as codedErrorText } from "../coded";
 import { codedToast, toast, toastError, toasts } from "../toasts";
+import { FILES_DRAG_TYPE, moves, normalize, readFilesDrag, refusal, setFilesDrag, transfer, type Move } from "../fileTransfer";
+import { reportTransfer } from "../fileTransferReport";
 import { remoteGuard, type GuardedAction, type ServersState } from "../servers";
 import { isGone, reportGone } from "../worktrees";
+import { clear, click, range, toggle, type Selection } from "./files/selection";
 
 // A row dragged onto the chat composer becomes an @-mention there (a custom
 // drag type, apart from the Finder drops this tree imports).
@@ -55,8 +58,38 @@ type TreeActions = {
   commit: (name: string) => Promise<string>; // "" when it worked, else why not
   cancel: () => void;
   online: boolean; // false while the root's server is not connected: levels keep their last listing and do not read (D23, FR-34)
+  // Rows dragged inside the tree (F19): a row starts one, a row or the background takes the drop into `dir`.
+  dragStart: (ev: React.DragEvent, path: string, dir: boolean) => void;
+  dragOver: (ev: React.DragEvent) => void;
+  drop: (ev: React.DragEvent, dir: string) => void;
+  // Multi-selection and the keyboard (F19.3): the selected rows, the row that takes Tab, and which folders are open.
+  sel: Selection;
+  focus: string;
+  setFocus: (path: string) => void;
+  rowClick: (ev: ReactMouseEvent, path: string, activate: () => void) => void;
+  isOpen: (path: string) => boolean;
+  setDirOpen: (path: string, open: boolean) => void;
 };
-const TreeCtx = createContext<TreeActions>({ editing: null, menuPath: null, openMenu: () => {}, commit: async () => "", cancel: () => {}, online: true });
+const TreeCtx = createContext<TreeActions>({
+  editing: null,
+  menuPath: null,
+  openMenu: () => {},
+  commit: async () => "",
+  cancel: () => {},
+  online: true,
+  dragStart: () => {},
+  dragOver: () => {},
+  drop: () => {},
+  sel: clear(),
+  focus: "",
+  setFocus: () => {},
+  rowClick: (_ev, _path, activate) => activate(),
+  isOpen: () => false,
+  setDirOpen: () => {},
+});
+
+// The conflict dialog is a chunk of its own (D21): the page pays for it when a name clashes.
+const askConflicts: Parameters<typeof transfer>[2] = (conflicts, remote) => import("./files/ConflictDialog").then((m) => m.askConflicts(conflicts, remote));
 
 // The mutating menu actions: each one is refused while the server is offline.
 const MUTATING = new Set(["new-file", "new-dir", "paste", "duplicate", "rename", "trash"]);
@@ -160,7 +193,7 @@ function useFileDrop(root: string, onDone: (dir: string) => void, allowed: () =>
 // The last drop: its folder and a counter, so the levels reload and that folder opens.
 type Dropped = { dir: string; n: number };
 
-export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { root: string; selected: string; onOpen: (path: string) => void; onOpenBrowser?: (path: string) => void; servers?: ServersState }) {
+export function FileTree({ root, selected, onOpen, onOpenBrowser, onMoved, servers }: { root: string; selected: string; onOpen: (path: string) => void; onOpenBrowser?: (path: string) => void; onMoved?: (root: string, moves: Move[]) => void; servers?: ServersState }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Entry[] | null>(null);
@@ -171,6 +204,134 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
   const guard = (action: GuardedAction) => (servers ? remoteGuard(action, root, servers) : ({ ok: true } as const));
   const offline = guard("save");
   useFileDrop(root, onDone, () => guard("save").ok);
+
+  // Rows dragged inside the tree (F19). The drag's items are kept here as well: dragover cannot read a payload (D13).
+  const dragged = useRef<{ root: string; items: string[] } | null>(null);
+  // Transfers a lost connection left pending: each runs, then is dropped, when this root's server is connected again.
+  const resumes = useRef<(() => Promise<void>)[]>([]);
+  useEffect(() => {
+    resumes.current = [];
+  }, [root]);
+  useEffect(() => {
+    if (!offline.ok) return;
+    const run = resumes.current;
+    resumes.current = [];
+    for (const resume of run) resume().catch((err) => failed(err, root));
+  }, [offline.ok, root]);
+
+  // The selected rows (F19.3, C13): the ref is what handlers read, so two events in one tick see each other's change.
+  const [sel, setSel] = useState<Selection>(clear);
+  const selRef = useRef(sel);
+  const select = (next: Selection) => {
+    selRef.current = next;
+    setSel(next);
+  };
+  const [focus, setFocus] = useState(""); // the row that takes Tab; "" is the first one
+  const [openDirs, setOpenDirs] = useState<ReadonlySet<string>>(new Set());
+  const isOpen = useCallback((path: string) => openDirs.has(path), [openDirs]);
+  const setDirOpen = useCallback(
+    (path: string, open: boolean) =>
+      setOpenDirs((cur) => {
+        if (cur.has(path) === open) return cur;
+        const next = new Set(cur);
+        if (open) next.add(path);
+        else next.delete(path);
+        return next;
+      }),
+    [],
+  );
+  // ⌘/Ctrl-click toggles, ⇧-click selects from the anchor over the rows as they are on screen now (D12), a plain click selects one and does what the row does.
+  const rowClick = (ev: ReactMouseEvent, path: string, activate: () => void) => {
+    (ev.currentTarget as HTMLElement).closest<HTMLElement>("[data-tree-row]")?.focus();
+    setFocus(path);
+    if (ev.metaKey || ev.ctrlKey) return select(toggle(selRef.current, path));
+    if (ev.shiftKey) {
+      const rows = (ev.currentTarget as HTMLElement).closest("[role=tree]")?.querySelectorAll<HTMLElement>("[data-tree-row]") ?? [];
+      return select(range(selRef.current, path, Array.from(rows, (r) => r.dataset.treeRow ?? "")));
+    }
+    select(click(path));
+    activate();
+  };
+  // ↑/↓ move the focus through the visible rows, → opens a folder (or steps into it), ← closes it or goes to its parent, Enter opens a file or toggles a folder.
+  const treeKey = (ev: React.KeyboardEvent<HTMLElement>) => {
+    const target = ev.target as HTMLElement;
+    const row = target.closest<HTMLElement>("[data-tree-row]");
+    if (!row || target.closest("input") || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    const rows = Array.from(ev.currentTarget.querySelectorAll<HTMLElement>("[data-tree-row]"));
+    const i = rows.indexOf(row);
+    const path = row.dataset.treeRow ?? "";
+    const dir = row.dataset.treeDir === "true";
+    const level = (el?: HTMLElement) => Number(el?.getAttribute("aria-level") ?? 0);
+    const go = (el?: HTMLElement) => {
+      if (!el) return;
+      ev.preventDefault();
+      el.focus();
+    };
+    switch (ev.key) {
+      case "ArrowDown":
+        return go(rows[i + 1]);
+      case "ArrowUp":
+        return go(rows[i - 1]);
+      case "ArrowRight":
+        if (!dir) return;
+        if (!isOpen(path)) return void (ev.preventDefault(), setDirOpen(path, true));
+        return go(level(rows[i + 1]) > level(row) ? rows[i + 1] : undefined);
+      case "ArrowLeft":
+        if (dir && isOpen(path)) return void (ev.preventDefault(), setDirOpen(path, false));
+        return go(rows.find((r) => r.dataset.treeRow === dirOf(path) && dirOf(path) !== path));
+      case "Enter":
+        ev.preventDefault();
+        select(click(path));
+        return dir ? setDirOpen(path, !isOpen(path)) : onOpen(path);
+      case "Escape":
+        return select(clear());
+    }
+  };
+
+  const dragStart = (ev: React.DragEvent, path: string, dir: boolean) => {
+    dragPath(root, path, dir)(ev); // the composer's @-mention drag, as before (FR-19)
+    // A drag that starts on a selected row carries the whole selection; any other row is the drag, and becomes the selection.
+    let items = [path];
+    if (selRef.current.paths.has(path)) items = normalize([...selRef.current.paths]);
+    else select(click(path));
+    ev.dataTransfer.effectAllowed = "copyMove";
+    setFilesDrag(ev.dataTransfer, { root, items });
+    dragged.current = { root, items };
+  };
+  const dragOver = (ev: React.DragEvent) => {
+    if (!ev.dataTransfer.types.includes(FILES_DRAG_TYPE)) return; // a Finder drop or text: not ours
+    if (dragged.current && dragged.current.root !== root) return; // rows of another folder's tree
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "move";
+  };
+  const move = async (paths: string[], dir: string) => {
+    const g = guard("save");
+    if (!g.ok) return void toasts.push(codedToast("warning", g.code, g.params, `${g.params.server} is offline`));
+    const items = normalize(paths);
+    const why = refusal(items, dir);
+    if (why) return void (why !== "same_folder" && toast("warning", t(`files.refuse.${why}`)));
+    try {
+      const out = await transfer(root, { items, dir, copy: false }, askConflicts, hostOf(root) !== "local");
+      const resume = reportTransfer(root, out, false, { list: (r, rel) => Files.List(r, rel).then((e) => e ?? []), refresh: () => onDone(dir) });
+      if (resume) resumes.current.push(resume);
+      if ("result" in out) {
+        onDone(dir); // every open level reads again (the source's folder too) and the destination opens
+        const m = moves(out.result);
+        if (m.length) onMoved?.(root, m);
+      }
+    } catch (err) {
+      failed(err, root);
+    }
+  };
+  const drop = (ev: React.DragEvent, dir: string) => {
+    if (!ev.dataTransfer.types.includes(FILES_DRAG_TYPE)) return;
+    const drag = readFilesDrag(ev.dataTransfer) ?? dragged.current;
+    ev.preventDefault();
+    ev.stopPropagation(); // the row took it: the background does not take it again
+    dragged.current = null;
+    if (!drag || drag.root !== root) return;
+    void move(drag.items, dir);
+  };
 
   // The right-click menu and what it starts.
   const [caps, setCaps] = useState<Caps>({ reveal: false, trash: false, apps: [] });
@@ -187,6 +348,9 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
     setMenu(null);
     setEditing(null);
     setConfirm(null);
+    select(clear());
+    setFocus("");
+    setOpenDirs(new Set());
   }, [root]);
   const closeMenu = useCallback(() => setMenu(null), []);
   // A server's folder: Reveal and Open With show why they are this Mac's only.
@@ -276,6 +440,15 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
     commit,
     cancel: () => setEditing(null),
     online: offline.ok,
+    dragStart,
+    dragOver,
+    drop,
+    sel,
+    focus,
+    setFocus,
+    rowClick,
+    isOpen,
+    setDirOpen,
   };
   useEffect(() => {
     setFound(null);
@@ -301,6 +474,8 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
       data-file-drop-target
       data-drop-root={root}
       data-drop-dir=""
+      onDragOver={dragOver}
+      onDrop={(e) => drop(e, "")}
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest("input")) return; // the text field's own menu
         actions.openMenu(e, null);
@@ -341,7 +516,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
         </label>
       </div>
       {!q ? (
-        <div className="pb-1">
+        <div className="pb-1" role="tree" aria-label={t("files.tree.label")} aria-multiselectable="true" onKeyDown={treeKey}>
           <Level root={root} rel="" depth={0} selected={selected} onOpen={onOpen} dropped={dropped} />
         </div>
       ) : found === null ? (
@@ -377,6 +552,10 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, servers }: { r
           {found.length >= 200 && <li className="px-3 py-1 text-2xs text-muted-fg">{t("files.first_matches", { count: 200 })}</li>}
         </ul>
       )}
+      {/* No role="status": the offline chip owns that role, and a second one would be ambiguous. */}
+      <div aria-live="polite" aria-atomic="true" className="sr-only" data-testid="files-selection">
+        {sel.paths.size > 0 ? t("files.tree.selected", { count: sel.paths.size }) : ""}
+      </div>
       {menu && <ContextMenu at={menu.at} items={buildMenu(menu.target, scope.caps, !!clip && clip.root === root, scope.remote)} onPick={(id) => void act(id)} onClose={closeMenu} />}
       {confirm && <ConfirmTrash name={baseOf(confirm.path)} dir={confirm.dir} onConfirm={() => void trash()} onCancel={() => setConfirm(null)} />}
     </div>
@@ -446,7 +625,7 @@ function Highlight({ text, q }: { text: string; q: string }) {
 function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; rel: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState("");
-  const { editing, menuPath, openMenu, online } = useContext(TreeCtx);
+  const { editing, menuPath, openMenu, online, dragStart, dragOver, drop, sel, focus, setFocus, rowClick } = useContext(TreeCtx);
   const t = useT();
   useEffect(() => setEntries(null), [root, rel]);
   // Reads again after a drop, without the spinner, so the tree does not blink.
@@ -471,62 +650,91 @@ function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; 
   return (
     <>
       {adding && <NameInput initial="" siblings={entries.map((x) => x.name)} dir={adding.isDir} left={8 + depth * 12 + 14} />}
-      {entries.map((e) => (e.dir ? <Dir key={e.path} entry={e} root={root} depth={depth} selected={selected} onOpen={onOpen} dropped={dropped} siblings={entries.map((x) => x.name)} /> : editing?.kind === "rename" && editing.path === e.path ? (
+      {entries.map((e, i) => (e.dir ? <Dir key={e.path} entry={e} root={root} depth={depth} selected={selected} onOpen={onOpen} dropped={dropped} siblings={entries.map((x) => x.name)} first={depth === 0 && i === 0} /> : editing?.kind === "rename" && editing.path === e.path ? (
         <NameInput key={e.path} initial={e.name} siblings={entries.map((x) => x.name)} dir={false} left={8 + depth * 12 + 14} />
       ) : (
-        <button
+        // The treeitem is the row (selection, roving focus); the button inside keeps the click, the drag and the drop.
+        <div
           key={e.path}
-          type="button"
-          onClick={() => onOpen(e.path)}
-          onContextMenu={(ev) => openMenu(ev, { path: e.path, dir: false })}
-          draggable
-          onDragStart={dragPath(root, e.path, false)}
-          title={e.path}
-          data-file-drop-target
-          data-drop-root={root}
-          data-drop-dir={rel}
-          className={`flex h-6 w-full items-center gap-1.5 pr-2 text-left ${selected === e.path ? "bg-sidebar-accent text-fg" : menuPath === e.path ? "bg-white/10 text-fg" : "text-fg/80 hover:bg-white/5"}`}
-          style={{ paddingLeft: 8 + depth * 12 + 14 }}
+          role="treeitem"
+          data-tree-row={e.path}
+          aria-selected={sel.paths.has(e.path)}
+          aria-level={depth + 1}
+          tabIndex={focus === e.path || (!focus && depth === 0 && i === 0) ? 0 : -1}
+          onFocus={(ev) => ev.target === ev.currentTarget && setFocus(e.path)}
+          className="outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60"
         >
-          <File className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} />
-          <span className="truncate">{e.name}</span>
-        </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(ev) => rowClick(ev, e.path, () => onOpen(e.path))}
+            onContextMenu={(ev) => openMenu(ev, { path: e.path, dir: false })}
+            draggable
+            onDragStart={(ev) => dragStart(ev, e.path, false)}
+            onDragOver={dragOver}
+            onDrop={(ev) => drop(ev, rel)} // a file takes the drop for its folder
+            title={e.path}
+            data-file-drop-target
+            data-drop-root={root}
+            data-drop-dir={rel}
+            className={`flex h-6 w-full items-center gap-1.5 pr-2 text-left ${selected === e.path ? "bg-sidebar-accent text-fg" : sel.paths.has(e.path) ? "bg-accent/20 text-fg" : menuPath === e.path ? "bg-white/10 text-fg" : "text-fg/80 hover:bg-white/5"}`}
+            style={{ paddingLeft: 8 + depth * 12 + 14 }}
+          >
+            <File className="size-3.5 shrink-0 text-muted-fg" strokeWidth={1.75} />
+            <span className="truncate">{e.name}</span>
+          </button>
+        </div>
       )))}
     </>
   );
 }
 
-function Dir({ entry, root, depth, selected, onOpen, dropped, siblings }: { entry: Entry; root: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped; siblings: string[] }) {
-  const [open, setOpen] = useState(false);
-  const { editing, menuPath, openMenu } = useContext(TreeCtx);
+function Dir({ entry, root, depth, selected, onOpen, dropped, siblings, first }: { entry: Entry; root: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped; siblings: string[]; first: boolean }) {
+  const { editing, menuPath, openMenu, dragStart, dragOver, drop, sel, focus, setFocus, rowClick, isOpen, setDirOpen } = useContext(TreeCtx);
+  const open = isOpen(entry.path);
   useEffect(() => {
-    if (dropped.n && dropped.dir === entry.path) setOpen(true); // show what was dropped in
-  }, [dropped, entry.path]);
+    if (dropped.n && dropped.dir === entry.path) setDirOpen(entry.path, true); // show what was dropped in
+  }, [dropped, entry.path, setDirOpen]);
   useEffect(() => {
-    if (editing?.kind === "new" && editing.dir === entry.path) setOpen(true); // where the new name is typed
-  }, [editing, entry.path]);
+    if (editing?.kind === "new" && editing.dir === entry.path) setDirOpen(entry.path, true); // where the new name is typed
+  }, [editing, entry.path, setDirOpen]);
   const renaming = editing?.kind === "rename" && editing.path === entry.path;
   return (
     <>
       {renaming ? (
         <NameInput initial={entry.name} siblings={siblings} dir left={8 + depth * 12 + 14} />
       ) : (
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        onContextMenu={(ev) => openMenu(ev, { path: entry.path, dir: true })}
-        draggable
-        onDragStart={dragPath(root, entry.path, true)}
-        data-file-drop-target
-        data-drop-root={root}
-        data-drop-dir={entry.path}
-        className={`flex h-6 w-full items-center gap-1 pr-2 text-left text-fg/85 hover:bg-white/5 ${menuPath === entry.path ? "bg-white/10" : ""}`}
-        style={{ paddingLeft: 8 + depth * 12 }}
+      <div
+        role="treeitem"
+        data-tree-row={entry.path}
+        data-tree-dir="true"
+        aria-selected={sel.paths.has(entry.path)}
+        aria-expanded={open}
+        aria-level={depth + 1}
+        tabIndex={focus === entry.path || (!focus && first) ? 0 : -1}
+        onFocus={(ev) => ev.target === ev.currentTarget && setFocus(entry.path)}
+        className="outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60"
       >
-        <ChevronRight className={`size-3 shrink-0 text-muted-fg transition-transform ${open ? "rotate-90" : ""}`} />
-        {open ? <FolderOpen className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} /> : <Folder className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} />}
-        <span className="truncate">{entry.name}</span>
-      </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={(ev) => rowClick(ev, entry.path, () => setDirOpen(entry.path, !open))}
+          onContextMenu={(ev) => openMenu(ev, { path: entry.path, dir: true })}
+          draggable
+          onDragStart={(ev) => dragStart(ev, entry.path, true)}
+          onDragOver={dragOver}
+          onDrop={(ev) => drop(ev, entry.path)}
+          data-file-drop-target
+          data-drop-root={root}
+          data-drop-dir={entry.path}
+          className={`flex h-6 w-full items-center gap-1 pr-2 text-left text-fg/85 hover:bg-white/5 ${sel.paths.has(entry.path) ? "bg-accent/20" : menuPath === entry.path ? "bg-white/10" : ""}`}
+          style={{ paddingLeft: 8 + depth * 12 }}
+        >
+          <ChevronRight className={`size-3 shrink-0 text-muted-fg transition-transform ${open ? "rotate-90" : ""}`} />
+          {open ? <FolderOpen className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} /> : <Folder className="size-3.5 shrink-0 text-accent-soft" strokeWidth={1.75} />}
+          <span className="truncate">{entry.name}</span>
+        </button>
+      </div>
       )}
       {open && <Level root={root} rel={entry.path} depth={depth + 1} selected={selected} onOpen={onOpen} dropped={dropped} />}
     </>

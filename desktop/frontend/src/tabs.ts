@@ -1,6 +1,7 @@
 // The middle of the window holds tabs, as in Orca: each thing opened (a
 // file, a conversation, a task, a folder's tasks) is one, closable.
 import type { BrowserHistory } from "./browserHistory";
+import type { Move } from "./fileTransfer";
 
 export type Tab =
   | { kind: "file"; root: string; path: string }
@@ -95,4 +96,21 @@ export function navTab(v: NavPage, root: string): Tab {
 export function followFolder(current: Tab | null, root: string): Tab | null {
   if (current?.kind === "tasks" || current?.kind === "quality") return { kind: current.kind, root };
   return null;
+}
+
+// The path a move gives p: the new one when p is a moved item or under a moved
+// folder (moves are disjoint, the first that fits counts), else p itself.
+function movedPath(p: string, moves: Move[]): string {
+  for (const m of moves) {
+    if (p === m.from) return m.to;
+    if (p.startsWith(m.from + "/")) return m.to + p.slice(m.from.length);
+  }
+  return p;
+}
+
+/** The tab after moves in root: a file or diff tab there follows its file; any other tab (or one elsewhere) is returned as the same object. */
+export function retargetTab(t: Tab, root: string, moves: Move[]): Tab {
+  if ((t.kind !== "file" && t.kind !== "diff") || t.root !== root) return t;
+  const path = movedPath(t.path, moves);
+  return path === t.path ? t : { ...t, path };
 }

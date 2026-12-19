@@ -706,6 +706,11 @@ missing translation (`i18n/index.ts:6-10`) enforces NFR-7.
   project; 300 rows is a small DOM. Rejected: a windowing dependency (a new
   dependency, NFR-6, and it complicates roving focus). F13.4's scale test
   decides; if it fails, windowing is written by hand in `ProjectTree`.
+  F14.2.T1's per-row idle `<svg>` took the 10 × 30 warm render from about
+  28–48 ms to 87 ms (13 ms under the 100 ms bound; 133–143 ms inside the full
+  suite), so rows stay lean: no per-row `<svg>` for state icons (the idle
+  icon is a CSS mask like the row icon), and windowing remains the fallback if
+  the strict guard (`pnpm test:perf`) fails.
 
 ### Assumptions (no alternative worth a decision)
 
