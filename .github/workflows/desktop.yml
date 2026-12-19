@@ -27,6 +27,7 @@ jobs:
   # (workflow_dispatch, a new branch, a base it cannot diff) counts as changed.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       desktop: ${{ steps.diff.outputs.desktop }}
     steps:
@@ -67,6 +68,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       RUN: ${{ needs.changes.outputs.desktop }}
     steps:
@@ -93,7 +95,7 @@ jobs:
       - if: env.RUN == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version: 22
           cache: 'pnpm'
           cache-dependency-path: |
             web/pnpm-lock.yaml
@@ -115,11 +117,39 @@ jobs:
       - if: env.RUN == 'true'
         run: cd desktop/frontend && pnpm build && node scripts/chunk-budget.mjs
 
+  # Not required, and never red: the NFR-2 time bounds of sidebarScale.test.tsx
+  # (strict here, logged only in desktop-test). Wall-clock time on a shared
+  # runner is noisy, and orch reads any failing check as a CI failure, so an
+  # overrun is a warning annotation on the run, not a failed job.
+  desktop-perf:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 9
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: 'pnpm'
+          cache-dependency-path: desktop/frontend/pnpm-lock.yaml
+      - id: perf
+        continue-on-error: true
+        run: cd desktop/frontend && pnpm install --frozen-lockfile && pnpm test:perf
+      - if: steps.perf.outcome == 'failure'
+        run: echo "::warning title=sidebar scale (NFR-2)::a time bound of sidebarScale.test.tsx was exceeded; the perf step's log has the figures. D14 (docs/arch/005) says the answer is windowing in ProjectTree."
+
   # Not required: skipped whole when nothing relevant changed.
   desktop-macos:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -130,7 +160,7 @@ jobs:
           version: 9
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version: 22
           cache: 'pnpm'
           cache-dependency-path: |
             web/pnpm-lock.yaml
