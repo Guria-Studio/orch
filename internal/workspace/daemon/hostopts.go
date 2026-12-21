@@ -19,8 +19,10 @@ import (
 // local.Admit over the folders the clients synced. onExit hears of every
 // terminal whose command ended, attached or not, and onForget of every one
 // the host no longer holds, so the daemon's registry follows the processes
-// and the host's retention of ended sessions.
-func hostOptions(home string, roots local.Roots, onExit func(term string, exit workspace.TermExit), onForget func(term string)) local.Options {
+// and the host's retention of ended sessions; onChatEnd hears of every
+// conversation whose agent ended on its own (#819), as onExit does of a
+// terminal.
+func hostOptions(home string, roots local.Roots, onExit func(term string, exit workspace.TermExit), onForget func(term string), onChatEnd func(chat string)) local.Options {
 	hostname, _ := os.Hostname()
 	env := local.ProbeEnv(local.ProbeOptions{Home: home})
 	return local.Options{
@@ -32,6 +34,9 @@ func hostOptions(home string, roots local.Roots, onExit func(term string, exit w
 		Clock:    time.Now,
 		OnExit:   onExit,
 		OnForget: onForget,
+		// A conversation whose agent died leaves sessions.list and the idle
+		// count (Daemon.chatEnded).
+		OnChatEnd: onChatEnd,
 		// An exit handed to an attachment is let go only once its term.exit
 		// was sent (attachment.exited); until then it stays attachable.
 		KeepHanded: true,

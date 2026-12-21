@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/chat"
 	"github.com/Guria-Studio/orch/internal/workspace"
@@ -28,6 +29,9 @@ import (
 const (
 	fakeAgentEnv = "ORCH_DAEMON_FAKE_AGENT"
 	fakePIDEnv   = "ORCH_DAEMON_FAKE_AGENT_PID"
+	// fakeExitEnv makes the agent exit with status 5 right after it
+	// answered session/new: it dies as its session is being registered.
+	fakeExitEnv = "ORCH_DAEMON_FAKE_AGENT_EXIT"
 )
 
 // init, not TestMain (attach_test.go has it): it runs first either way.
@@ -76,6 +80,9 @@ func fakeAgent() {
 						map[string]string{"value": "small", "name": "Small"}, map[string]string{"value": "large", "name": "Large"},
 					}}},
 			})
+			if os.Getenv(fakeExitEnv) != "" {
+				os.Exit(5)
+			}
 		case "session/set_mode", "session/set_config_option":
 			reply(map[string]any{})
 		case "session/prompt":
@@ -94,13 +101,13 @@ func fakeAgent() {
 
 // agentFixture is a loopback daemon whose environment makes the test binary
 // the "fake" agent, the client on it, and pidFile, which the agent writes
-// when it starts.
-func agentFixture(t *testing.T) (f fixture, c *remote.Client, pidFile string) {
+// when it starts. Each setup runs on the daemon before it serves.
+func agentFixture(t *testing.T, setup ...func(*Daemon)) (f fixture, c *remote.Client, pidFile string) {
 	t.Helper()
 	pidFile = filepath.Join(t.TempDir(), "agent.pid")
 	t.Setenv(fakeAgentEnv, "1")
 	t.Setenv(fakePIDEnv, pidFile)
-	f = startDaemon(t)
+	f = startDaemon(t, setup...)
 	// The daemon took its environment; the test's own children must not be
 	// agents.
 	t.Setenv(fakeAgentEnv, "")
@@ -428,5 +435,139 @@ func TestAgentsListAndAConversationsSettingsGoThroughTheServer(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "no chat session "+unknown) {
 			t.Errorf("%s of an unknown session = %v; want no chat session", name, err)
 		}
+	}
+}
+
+// #819: an agent that dies on its own ends its chat as a terminal whose
+// command exited ends its session: the session leaves sessions.list and the
+// idle count (so the daemon can idle out), an attached client gets the
+// "ended" event after the last one the agent sent, chat.send is refused, and
+// chat.close still lets the ended session go.
+func TestAChatWhoseAgentDiesEndsAndNoLongerKeepsTheDaemonAlive(t *testing.T) {
+	f, c, pidFile := agentFixture(t)
+	dir := agentFolder(t)
+	if _, _, err := c.SyncFolders(ctxT(t), "test-mac", []string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	agents := c.Agents()
+	opened, err := agents.Open(trusted(t), dir, "fake", "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	rec := newChatRec()
+	detach, err := agents.Attach(ctxT(t), opened.ID, 0, rec.sink)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	defer detach()
+	if err := agents.Send(ctxT(t), opened.ID, "hello"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	rec.waitText(t, "echo: hello")
+
+	// The agent dies while idle: nobody closed it.
+	pid := agentPID(t, pidFile)
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatalf("kill the agent: %v", err)
+	}
+	waitEnded(t, f, opened.ID)
+
+	if list, err := c.Sessions(ctxT(t)); err != nil || len(list) != 0 {
+		t.Errorf("sessions.list after the agent died = %+v, %v; want none", list, err)
+	}
+	f.d.idle.mu.Lock()
+	live := f.d.idle.sessions
+	f.d.idle.mu.Unlock()
+	if live != 0 {
+		t.Errorf("the idle watch counts %d live sessions after the agent died; want 0", live)
+	}
+	for {
+		ch := wait(t, rec.chunks, "the ended event")
+		if ch.Event.Kind == "ended" {
+			if !strings.Contains(ch.Event.Error, "killed") {
+				t.Errorf("ended = %+v; want the agent's exit (killed) in its error", ch.Event)
+			}
+			break
+		}
+	}
+	if err := agents.Send(ctxT(t), opened.ID, "anyone?"); err == nil {
+		t.Error("chat.send to a chat whose agent died succeeded; want no chat session")
+	}
+	if err := agents.Close(ctxT(t), opened.ID); err != nil {
+		t.Errorf("chat.close of an ended chat: %v", err)
+	}
+	f.waitForgotten(t, opened.ID)
+}
+
+// An agent that dies as agents.open registers its session still ends it,
+// whether its end is heard after the registration or before it (the open
+// held until then), and a client that attaches only afterwards gets the log
+// up to "ended" with the exit.
+func TestAChatWhoseAgentDiesAtOnceEndsAndALateAttachGetsTheEnd(t *testing.T) {
+	t.Run("registered first", func(t *testing.T) { agentDiesAtOnce(t) })
+	t.Run("ended first", func(t *testing.T) {
+		agentDiesAtOnce(t, func(d *Daemon) {
+			d.beforeChatRegister = func(lid string) {
+				ctx := ctxT(t)
+				for {
+					d.mu.Lock()
+					_, early := d.endedEarly[lid]
+					d.mu.Unlock()
+					if early {
+						return
+					}
+					select {
+					case <-ctx.Done():
+						t.Error("the agent's end was not heard before its registration")
+						return
+					case <-time.After(5 * time.Millisecond):
+					}
+				}
+			}
+		})
+	})
+}
+
+func agentDiesAtOnce(t *testing.T, setup ...func(*Daemon)) {
+	t.Setenv(fakeExitEnv, "1")
+	f, c, _ := agentFixture(t, setup...)
+	dir := agentFolder(t)
+	if _, _, err := c.SyncFolders(ctxT(t), "test-mac", []string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	agents := c.Agents()
+	opened, err := agents.Open(trusted(t), dir, "fake", "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	waitEnded(t, f, opened.ID)
+	if list, err := c.Sessions(ctxT(t)); err != nil || len(list) != 0 {
+		t.Errorf("sessions.list after the agent died = %+v, %v; want none", list, err)
+	}
+
+	rec := newChatRec()
+	detach, err := agents.Attach(ctxT(t), opened.ID, 0, rec.sink)
+	if err != nil {
+		t.Fatalf("Attach to the ended chat: %v", err)
+	}
+	defer detach()
+	for {
+		ch := wait(t, rec.chunks, "the ended event")
+		if ch.Event.Kind == "ended" {
+			if ch.Seq < 1 || !strings.Contains(ch.Event.Error, "exit status 5") {
+				t.Errorf("ended = %+v; want a logged event with the agent's exit status", ch)
+			}
+			break
+		}
+	}
+	if err := agents.Close(ctxT(t), opened.ID); err != nil {
+		t.Errorf("chat.close of an ended chat: %v", err)
+	}
+	f.waitForgotten(t, opened.ID)
+	f.d.mu.Lock()
+	early := len(f.d.endedEarly)
+	f.d.mu.Unlock()
+	if early != 0 {
+		t.Errorf("%d early ends kept after the open registered; want none", early)
 	}
 }

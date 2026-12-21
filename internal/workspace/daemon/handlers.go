@@ -105,6 +105,17 @@ type Daemon struct {
 	// chatLogs is each chat session's event log, kept while nobody is
 	// attached (handlers_chat.go, D17).
 	chatLogs map[string]*chatLog
+	// chatsOpening counts the agents.open calls between the agent's start
+	// and its registration, and endedEarly holds the local ids whose agent
+	// ended in that window (chatEnded found no session for them yet): the
+	// open marks its session ended when it registers one of them. Emptied
+	// whenever no open is in that window, so it never grows.
+	chatsOpening int
+	endedEarly   map[string]struct{}
+	// beforeChatRegister, when set before serving, runs in agents.open
+	// between the agent's start and its registration, with the local id
+	// (tests hold an open there to let its agent end first).
+	beforeChatRegister func(lid string)
 	// chatClock times the 50 ms batches of chat attachments; nil is the
 	// wall clock. Tests set it before serving.
 	chatClock stream.Clock
@@ -144,6 +155,7 @@ func New(opts Options) (*Daemon, error) {
 		chats:        map[string]string{},
 		chatStreams:  map[string]map[*wire.Stream]struct{}{},
 		chatLogs:     map[string]*chatLog{},
+		endedEarly:   map[string]struct{}{},
 		clock:        realClock{},
 		idleAfter:    idleTimeout,
 		idle:         idle,
@@ -165,7 +177,7 @@ func New(opts Options) (*Daemon, error) {
 	}
 	d.folders = folders
 	d.portfolio = &portfolio{open: opts.Portfolio, logf: d.logf}
-	hopts := hostOptions(home, folders.roots, d.termExited, d.forgetTerm)
+	hopts := hostOptions(home, folders.roots, d.termExited, d.forgetTerm, d.chatEnded)
 	hopts.Portfolio = d.portfolio.get
 	hopts.OrchBin = runBinary(home, opts.Build) // run.start (handlers_runs.go)
 	d.host = local.New(hopts)

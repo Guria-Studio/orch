@@ -39,6 +39,7 @@ type Client struct {
 	pending      map[int]chan response
 	closed       error
 	done         chan struct{}
+	exit         error // what Close's wait reported
 	writeMu      sync.Mutex
 }
 
@@ -164,12 +165,29 @@ func (c *Client) handlers() (func(json.RawMessage), func(PermissionRequest) stri
 	return c.onUpdate, c.onPermission
 }
 
+// Done is closed once the agent's output has ended: it exited (or closed
+// its stdout), whether or not Close was called. Nothing more comes from it;
+// Close still reaps the process, and is the only wait on it.
+func (c *Client) Done() <-chan struct{} { return c.done }
+
+// Exit is how the agent's process ended as Close's wait saw it: nil for a
+// clean exit, or before Close returned; else an *exec.ExitError ("exit
+// status 3", "signal: killed"). An agent Close stopped ended by its signal.
+func (c *Client) Exit() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.exit
+}
+
 // Close ends the agent's process group and waits for it.
 func (c *Client) Close() error {
 	_ = c.in.Close()
 	_ = c.signal(syscall.SIGTERM)
 	<-c.done
 	err := c.cmd.Wait()
+	c.mu.Lock()
+	c.exit = err
+	c.mu.Unlock()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return nil // stopped on purpose
