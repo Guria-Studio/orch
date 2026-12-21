@@ -39,6 +39,7 @@ export const en = {
 
   "files.find": "Find files",
   "files.clear": "Clear",
+  "files.refresh": "Refresh files",
   "files.no_match": "No file matches “{query}”",
   "files.first_matches": "First {count} matches; type more to narrow.",
   "files.empty_folder": "Empty folder",
@@ -155,6 +156,7 @@ export const es = {
 
   "files.find": "Buscar archivos",
   "files.clear": "Borrar",
+  "files.refresh": "Actualizar archivos",
   "files.no_match": "Ningún archivo coincide con “{query}”",
   "files.first_matches": "Primeras {count} coincidencias; escribe más para acotar.",
   "files.empty_folder": "Carpeta vacía",
@@ -269,6 +271,7 @@ export const pt = {
 
   "files.find": "Buscar arquivos",
   "files.clear": "Limpar",
+  "files.refresh": "Atualizar arquivos",
   "files.no_match": "Nenhum arquivo corresponde a “{query}”",
   "files.first_matches": "Primeiros {count} resultados; digite mais para refinar.",
   "files.empty_folder": "Pasta vazia",

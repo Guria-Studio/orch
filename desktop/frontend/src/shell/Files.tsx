@@ -1,6 +1,6 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Clipboard, Events } from "@wailsio/runtime";
-import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, Search, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, RefreshCw, Search, X } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Entry, FileContent } from "../models";
 import { isImage, isMarkdown, isPDF, langFor } from "../highlight";
@@ -74,6 +74,7 @@ type TreeActions = {
   rowClick: (ev: ReactMouseEvent, path: string, activate: () => void) => void;
   isOpen: (path: string) => boolean;
   setDirOpen: (path: string, open: boolean) => void;
+  reading: (listing: Promise<unknown>) => void; // a level's read in flight, so Refresh spins until the last one settles
 };
 const TreeCtx = createContext<TreeActions>({
   editing: null,
@@ -94,6 +95,7 @@ const TreeCtx = createContext<TreeActions>({
   rowClick: (_ev, _path, activate) => activate(),
   isOpen: () => false,
   setDirOpen: () => {},
+  reading: () => {},
 });
 
 // The conflict dialog is a chunk of its own (D21): the page pays for it when a name clashes.
@@ -208,6 +210,19 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, onMoved, serve
   const q = query.trim();
   const [dropped, setDropped] = useState<Dropped>({ dir: "", n: 0 });
   const onDone = useCallback((dir: string) => setDropped((d) => ({ dir, n: d.n + 1 })), []);
+  // Refresh: every level on screen (the root and each open folder) reads again, so what changed outside
+  // the app shows; what is open and selected stays. "" is the root, which no folder row opens for.
+  const [refreshing, setRefreshing] = useState(false);
+  const reads = useRef(0);
+  const reading = useCallback((listing: Promise<unknown>) => {
+    reads.current++;
+    const settled = () => --reads.current === 0 && setRefreshing(false);
+    listing.then(settled, settled);
+  }, []);
+  // Levels start their reads before this runs (children first): none started (a search is showing) ends the spin.
+  useEffect(() => {
+    if (reads.current === 0) setRefreshing(false);
+  }, [dropped.n]);
   // A server that is not connected pauses every action on its root (D23): the tree keeps its last listing and says so.
   const guard = (action: GuardedAction) => (servers ? remoteGuard(action, root, servers) : ({ ok: true } as const));
   const offline = guard("save");
@@ -514,6 +529,7 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, onMoved, serve
     rowClick,
     isOpen,
     setDirOpen,
+    reading,
   };
   useEffect(() => {
     setFound(null);
@@ -564,8 +580,8 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, onMoved, serve
           </span>
         </div>
       )}
-      <div className="sticky top-0 z-10 bg-card px-2 pt-1 pb-1.5">
-        <label className="flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-bg px-2 focus-within:border-accent/60">
+      <div className="sticky top-0 z-10 flex items-center gap-1 bg-card px-2 pt-1 pb-1.5">
+        <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-line-strong bg-bg px-2 focus-within:border-accent/60">
           <Search className="size-3.5 shrink-0 text-muted-fg" />
           <input
             value={query}
@@ -584,6 +600,21 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, onMoved, serve
             </button>
           )}
         </label>
+        {/* While the server is offline nothing can be read: the button says why, as the chip above does. */}
+        <button
+          type="button"
+          aria-label={t("files.refresh")}
+          aria-busy={refreshing}
+          title={offline.ok ? t("files.refresh") : t("remote.offline.notice", { server: offline.params.server, since: offline.params.since || "—" })}
+          disabled={!offline.ok || refreshing}
+          onClick={() => {
+            setRefreshing(true);
+            onDone("");
+          }}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-fg transition-colors hover:bg-white/8 hover:text-fg disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-muted-fg"
+        >
+          <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} strokeWidth={1.75} aria-hidden />
+        </button>
       </div>
       {!q ? (
         <div className="pb-1" role="tree" aria-label={t("files.tree.label")} aria-multiselectable="true" onKeyDown={treeKey}>
@@ -701,22 +732,24 @@ function Highlight({ text, q }: { text: string; q: string }) {
 function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; rel: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState("");
-  const { editing, menuPath, openMenu, online, dragStart, dragOver, dragEnd, drop, cut, sel, focus, setFocus, rowClick } = useContext(TreeCtx);
+  const { editing, menuPath, openMenu, online, dragStart, dragOver, dragEnd, drop, cut, sel, focus, setFocus, rowClick, reading } = useContext(TreeCtx);
   const t = useT();
   useEffect(() => setEntries(null), [root, rel]);
-  // Reads again after a drop, without the spinner, so the tree does not blink.
+  // Reads again after a drop or a Refresh, without the spinner, so the tree does not blink.
   // While the server is offline nothing is read: the last listing stays, and a read when it connects again refreshes it.
   useEffect(() => {
     if (!online) return;
     let cancelled = false;
-    Files.List(root, rel).then(
+    const listing = Files.List(root, rel);
+    reading(listing);
+    listing.then(
       (e) => !cancelled && (setError(""), setEntries(e ?? [])),
       (err) => !cancelled && setError(errorText(err, root)),
     );
     return () => {
       cancelled = true;
     };
-  }, [root, rel, dropped.n, online]);
+  }, [root, rel, dropped.n, online, reading]);
   const pad = { paddingLeft: 8 + depth * 12 };
   if (!entries && !online) return null; // never listed before the server went away
   if (error && online) return <div className="truncate py-1 text-2xs text-red-400" style={pad} title={error}>{error}</div>;
