@@ -98,6 +98,14 @@ type Daemon struct {
 	mu      sync.Mutex
 	closing bool              // Close ran: no new session opens
 	byTerm  map[string]string // local Terminals id -> session id, while it is registered
+	// termsOpening counts the term.open calls between the terminal's start
+	// (admission and the spawn, outside d.mu, #819) and its registration,
+	// and termsEarly holds, by local id, what the host said in that window of
+	// a terminal byTerm does not have yet (termExited, forgetTerm): the open
+	// applies it when it registers that terminal. Emptied whenever no open is
+	// in that window, so it never grows.
+	termsOpening int
+	termsEarly   map[string]termEarly
 	// chats is chat session id -> the local Agents id behind it, and
 	// chatStreams the channels attached to each (handlers_chat.go).
 	chats       map[string]string
@@ -152,6 +160,7 @@ func New(opts Options) (*Daemon, error) {
 		helloTimeout: helloTimeout,
 		after:        time.After,
 		byTerm:       map[string]string{},
+		termsEarly:   map[string]termEarly{},
 		chats:        map[string]string{},
 		chatStreams:  map[string]map[*wire.Stream]struct{}{},
 		chatLogs:     map[string]*chatLog{},
@@ -191,10 +200,16 @@ func New(opts Options) (*Daemon, error) {
 // out, the idle exit does not count it), but it stays in the registry while
 // the local host keeps its output and exit, so a client that attaches late (a
 // command that failed at once, or one that ended while the Mac was away)
-// still gets both (#814).
+// still gets both (#814). A terminal whose term.open has not registered it
+// yet (it exited at once) is noted for that open, which ends its session.
 func (d *Daemon) termExited(term string, _ workspace.TermExit) {
 	d.mu.Lock()
 	id, ok := d.byTerm[term]
+	if !ok && d.termsOpening > 0 {
+		e := d.termsEarly[term]
+		e.exited = true
+		d.termsEarly[term] = e
+	}
 	d.mu.Unlock()
 	if ok {
 		d.sessions.Ended(id)
@@ -206,11 +221,17 @@ func (d *Daemon) termExited(term string, _ workspace.TermExit) {
 // OnForget: it was closed once ended, which the daemon does after an
 // attachment sent its term.exit, or the host let an ended session go past
 // its cap), or when Close hung it up. The local host owns the retention of
-// ended sessions; the registry follows it.
+// ended sessions; the registry follows it. A terminal whose term.open has
+// not registered it yet is noted for that open, which lets its session go.
 func (d *Daemon) forgetTerm(term string) {
 	d.mu.Lock()
 	id, ok := d.byTerm[term]
 	delete(d.byTerm, term)
+	if !ok && d.termsOpening > 0 {
+		e := d.termsEarly[term]
+		e.forgotten = true
+		d.termsEarly[term] = e
+	}
 	onForget := d.onForget
 	d.mu.Unlock()
 	if !ok {
