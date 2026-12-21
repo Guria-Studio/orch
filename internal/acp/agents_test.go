@@ -99,3 +99,22 @@ func TestEmbeddedRegistry(t *testing.T) {
 		t.Errorf("codex-acp = %q, %v", argv, err)
 	}
 }
+
+// ACP retired agoragentic-acp from its registry (agentclientprotocol/registry
+// #875) and Agoragentic advises against its npm relay (#894): the snapshot
+// must not launch it, while an operator's own acp.agents entry still does.
+func TestEmbeddedRegistryDropsAgoragentic(t *testing.T) {
+	reg, err := EmbeddedRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv, err := Command("agoragentic-acp", nil, reg, onPath("npx", "uvx"))
+	if argv != nil || err == nil || !strings.Contains(err.Error(), `acp agent "agoragentic-acp" is not in acp.agents nor`) {
+		t.Errorf("agoragentic-acp with no override = %q, %v; want no command and the unknown-agent error", argv, err)
+	}
+	own := map[string][]string{"agoragentic-acp": {"/opt/agoragentic", "--acp"}}
+	argv, err = Command("agoragentic-acp", own, reg, onPath())
+	if err != nil || !slices.Equal(argv, own["agoragentic-acp"]) {
+		t.Errorf("agoragentic-acp with an acp.agents entry = %q, %v; want %q", argv, err, own["agoragentic-acp"])
+	}
+}
