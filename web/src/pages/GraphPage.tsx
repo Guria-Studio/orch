@@ -9,7 +9,7 @@
  * Operator-only.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useNavigate } from "react-router"
 import { AlertTriangle, Maximize2, Minimize2, Minus, Plus, Scan, Search } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"

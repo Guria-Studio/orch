@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Link } from "react-router-dom"
+import { Link } from "react-router"
 import { AlertTriangle } from "lucide-react"
 import { PlanIdea } from "@/components/PlanIdea"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"

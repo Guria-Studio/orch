@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router-dom"
+import { useSearchParams } from "react-router"
 import { t } from "@/i18n"
 
 /** `?phase=` — the phase a page is narrowed to, "" for the whole project. */

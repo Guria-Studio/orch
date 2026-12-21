@@ -1,5 +1,5 @@
 import { useMemo } from "react"
-import { Link } from "react-router-dom"
+import { Link } from "react-router"
 import { AlertTriangle, ArrowDownUp, GitBranch, Lock, Route } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"

@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest"
 import { render as rtlRender, screen } from "@testing-library/react"
 import type { ReactElement } from "react"
-import { MemoryRouter } from "react-router-dom"
+import { MemoryRouter } from "react-router"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { StakeholderSummaryShapeError } from "@/hooks/useStakeholderSummary"
 import { StakeholderSummaryPage } from "@/pages/StakeholderSummaryPage"

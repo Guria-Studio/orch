@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react"
-import { useLocation, useNavigate, type NavigateFunction } from "react-router-dom"
+import { useLocation, useNavigate, type NavigateFunction } from "react-router"
 import { t } from "@/i18n"
 import type { NavDestination } from "@/lib/nav"
 

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { AlertTriangle } from "lucide-react"
-import { Link } from "react-router-dom"
+import { Link } from "react-router"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useCI } from "@/hooks/useCI"

@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import { MemoryRouter } from "react-router-dom"
+import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Estimate, Now } from "@/hooks/useNow"
 import type { Onboarding, ReceiptPayload } from "@/hooks/useReceipt"
