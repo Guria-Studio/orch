@@ -1,5 +1,3 @@
-//go:build ignore
-
 // Command notices writes THIRD_PARTY_NOTICES.md: the third-party code and
 // assets shipped inside the orch release archives (the CLI with its embedded
 // dashboard and stakeholder bundles) and the desktop app.
@@ -18,7 +16,12 @@
 //
 //	go run scripts/notices/main.go > THIRD_PARTY_NOTICES.md
 //
+// Use pnpm 9 or 10, as CI does: pnpm 12 drops @types/* packages that 9 and 10
+// list as production dependencies, so the file would change with the tool.
+//
 // The output is deterministic, so CI or a reviewer can rerun it and diff.
+//
+// It has no build tag, so `go test ./...` and the linter cover it (main_test.go).
 package main
 
 import (
@@ -47,11 +50,14 @@ func main() {
 	comps = append(comps, goModules()...)
 	comps = append(comps, npmPackages("web", "web/ (dashboard and stakeholder bundles)")...)
 	comps = append(comps, npmPackages("desktop/frontend", "desktop app")...)
-	os.Stdout.Write(render(comps))
+	if _, err := os.Stdout.Write(render(comps)); err != nil {
+		fmt.Fprintf(os.Stderr, "notices: write: %v\n", err)
+		os.Exit(1)
+	}
 }
 
 func run(dir string, env []string, name string, args ...string) []byte {
-	cmd := exec.Command(name, args...)
+	cmd := exec.Command(name, args...) //nolint:gosec // a release-time tool: runs go and pnpm with arguments fixed in this file
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stderr = os.Stderr
@@ -119,6 +125,8 @@ func goModules() []component {
 		readLicenseDir(&c, info.Dir, true)
 		comps = append(comps, c)
 	}
+	// seen is a map: sort, so nothing downstream sees its iteration order.
+	sort.SliceStable(comps, func(i, j int) bool { return less(comps[i], comps[j]) })
 	return comps
 }
 
@@ -167,7 +175,7 @@ func readLicenseDir(c *component, dir string, others bool) {
 	}
 	sort.Slice(files, func(i, j int) bool { return mainRank(files[i]) < mainRank(files[j]) })
 	for i, f := range files {
-		b, err := os.ReadFile(filepath.Join(dir, f))
+		b, err := os.ReadFile(filepath.Join(dir, f)) //nolint:gosec // a license file in the module cache or node_modules, named by go and pnpm
 		if err != nil {
 			continue
 		}
@@ -240,6 +248,18 @@ func splitCopyrights(t string) ([]string, string) {
 	return cr, strings.TrimSpace(strings.Join(rest, "\n"))
 }
 
+// less orders components by name, then version, then where they ship, so a
+// package in both web/ and the desktop app at one version has a fixed place.
+func less(a, b component) bool {
+	if a.name != b.name {
+		return a.name < b.name
+	}
+	if a.version != b.version {
+		return a.version < b.version
+	}
+	return a.origin < b.origin
+}
+
 func normalize(t string) string { return strings.Join(strings.Fields(t), " ") }
 
 func render(comps []component) []byte {
@@ -264,12 +284,7 @@ func render(comps []component) []byte {
 
 	for _, id := range ids {
 		cs := bySPDX[id]
-		sort.Slice(cs, func(i, j int) bool {
-			if cs[i].name != cs[j].name {
-				return cs[i].name < cs[j].name
-			}
-			return cs[i].version < cs[j].version
-		})
+		sort.SliceStable(cs, func(i, j int) bool { return less(cs[i], cs[j]) })
 		fmt.Fprintf(&b, "## %s\n\n", id)
 		if id == "OFL-1.1" {
 			b.WriteString(oflNote)
@@ -305,8 +320,9 @@ func render(comps []component) []byte {
 			g.names = appendUnique(g.names, c.name)
 		}
 		for _, g := range groups {
-			fmt.Fprintf(&b, "<details><summary>%s license text, for: %s</summary>\n\n```text\n%s\n```\n\n</details>\n\n",
-				id, strings.Join(g.names, ", "), g.text)
+			f := fence(g.text)
+			fmt.Fprintf(&b, "<details><summary>%s license text, for: %s</summary>\n\n%stext\n%s\n%s\n\n</details>\n\n",
+				id, strings.Join(g.names, ", "), f, g.text, f)
 		}
 		if missing := namesWithoutText(cs); len(missing) > 0 {
 			fmt.Fprintf(&b, "No license file ships inside: %s. Their declared license is %s; its standard text is at https://spdx.org/licenses/.\n\n",
@@ -320,17 +336,34 @@ func render(comps []component) []byte {
 			extras = append(extras, c)
 		}
 	}
-	sort.Slice(extras, func(i, j int) bool { return extras[i].name < extras[j].name })
+	sort.SliceStable(extras, func(i, j int) bool { return less(extras[i], extras[j]) })
 	if len(extras) > 0 {
 		b.WriteString("## Additional notices\n\nNOTICE files and further license files that components ship beside their main license, reproduced verbatim.\n\n")
 		for _, c := range extras {
 			for _, e := range c.extra {
-				fmt.Fprintf(&b, "<details><summary>%s %s</summary>\n\n```text\n%s\n```\n\n</details>\n\n", c.name, c.version, e)
+				f := fence(e)
+				fmt.Fprintf(&b, "<details><summary>%s %s</summary>\n\n%stext\n%s\n%s\n\n</details>\n\n", c.name, c.version, f, e, f)
 			}
 		}
 	}
 	b.WriteString(simpleIcons)
 	return b.Bytes()
+}
+
+// fence returns the backtick fence for a code block around text: at least
+// three backticks, and longer than any backtick run inside it, so a license
+// file that is itself markdown cannot close the block early (CommonMark).
+func fence(text string) string {
+	longest, run := 0, 0
+	for _, r := range text {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	return strings.Repeat("`", max(3, longest+1))
 }
 
 func namesWithoutText(cs []component) []string {
