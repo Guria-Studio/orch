@@ -60,6 +60,18 @@ describe("Settings > Servers", () => {
     }
   });
 
+  it("shows in each row the orch its server runs, and none for a server that never answered", () => {
+    mount("servers", [
+      srv({ name: "Homelab", state: "connected", version: "dev-676fddad3dcc" }),
+      srv({ id: "ee55ff66", name: "gpu box", state: "connected", version: "v0.33.0" }),
+      srv({ id: "11223344", name: "cold box" }),
+    ]);
+    const [homelab, gpu, cold] = within(screen.getByRole("region", { name: "Servers" })).getAllByRole("listitem");
+    expect(within(homelab).getByLabelText("orch dev-676fddad3dcc on the server").textContent).toBe("orch dev-676fddad3dcc");
+    expect(within(gpu).getByLabelText("orch v0.33.0 on the server").textContent).toBe("orch v0.33.0");
+    expect(within(cold).queryByLabelText(/on the server$/)).toBeNull();
+  });
+
   it("toasts a connect that is refused", async () => {
     h.api.Connect.mockRejectedValue(new Error("ssh: connect refused"));
     mount("servers", [srv()]);

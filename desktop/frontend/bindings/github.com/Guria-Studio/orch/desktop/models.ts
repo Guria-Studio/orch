@@ -698,9 +698,10 @@ export interface ServerInfo {
     "home": string;
 
     /**
-     * Version is the orch the server's daemon runs (host.info), "" until it
-     * answered: after a connect it is this app's (an older or newer daemon
-     * is replaced, remote/upgrade.go), and the row shows it.
+     * Version is the orch the server's daemon runs (host.info; a dev build's
+     * install key, dev-<sha12>, in place of "dev"), "" until it answered:
+     * after a connect it is this app's (an older or newer daemon is replaced,
+     * remote/upgrade.go), and the row shows it.
      */
     "version"?: string;
 
