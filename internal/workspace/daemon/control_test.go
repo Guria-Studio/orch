@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -122,6 +123,113 @@ func TestDaemonShutdownWithoutEndSessionsIsRefused(t *testing.T) {
 	}
 	if f.d.shuttingDown() {
 		t.Error("a refused shutdown stopped the daemon")
+	}
+}
+
+// --- daemon.shutdown {expect} (#819) ---
+//
+// expect is the sessions the client listed and the person agreed to end. A
+// session opened since (from another Mac, between the list and the
+// shutdown) is not in it: the daemon refuses, ends nothing, and keeps
+// serving. The params are written as JSON here, as a client sends them, so
+// a missing expect and expect: [] are told apart on the wire.
+
+// shutdownWith calls daemon.shutdown with params as written.
+func shutdownWith(t *testing.T, c *wire.Conn, params string) error {
+	t.Helper()
+	return c.Call(ctxT(t), wire.MethodDaemonShutdown, json.RawMessage(params), nil)
+}
+
+// alive checks that the shell on st still answers.
+func alive(t *testing.T, st *wire.Stream) {
+	t.Helper()
+	input(t, st, "echo alive:$((20+22))\n")
+	readUntil(t, st, regexp.MustCompile(`alive:42`))
+}
+
+// refusedAsChanged checks that err is the remote.sessions_changed refusal,
+// that the daemon is not shutting down and still opens sessions.
+func refusedAsChanged(t *testing.T, f fixture, c *wire.Conn, err error) {
+	t.Helper()
+	if !isCode(err, "remote.sessions_changed") {
+		t.Fatalf("daemon.shutdown = %v, want remote.sessions_changed", err)
+	}
+	if f.d.shuttingDown() {
+		t.Error("a refused shutdown stopped the daemon")
+	}
+	// closing was not set: the daemon still opens sessions.
+	open(t, c)
+}
+
+func TestDaemonShutdownWhoseExpectMissesALiveSessionIsRefused(t *testing.T) {
+	f := startDaemon(t)
+	c, _ := dial(t, f.sock)
+	shown, _ := openShell(t, c)
+	opened, st := openShell(t, c) // opened after the list the client asked about
+
+	err := shutdownWith(t, c, `{"endSessions":true,"expect":["`+shown+`"]}`)
+
+	refusedAsChanged(t, f, c, err)
+	alive(t, st)
+	if got := listSessions(t, c); len(got) != 3 {
+		t.Errorf("sessions after the refusal = %+v, want %s, %s and the one opened since", got, shown, opened)
+	}
+}
+
+func TestDaemonShutdownWithAnEmptyExpectAndALiveSessionIsRefused(t *testing.T) {
+	f := startDaemon(t)
+	c, _ := dial(t, f.sock)
+	_, st := openShell(t, c)
+
+	err := shutdownWith(t, c, `{"endSessions":true,"expect":[]}`)
+
+	refusedAsChanged(t, f, c, err)
+	alive(t, st)
+}
+
+// A session that ended between the list and the shutdown is named in expect
+// and no longer live: expect is a superset of what is live, and it goes.
+func TestDaemonShutdownWhoseExpectNamesAnEndedSessionShutsDown(t *testing.T) {
+	f := startDaemon(t)
+	c, _ := dial(t, f.sock)
+	ended := open(t, c)
+	live, st := openShell(t, c)
+	pid := shellPID(t, st)
+	if err := c.Call(ctxT(t), wire.MethodSessionsEnd, termIDParams{ID: ended}, nil); err != nil {
+		t.Fatalf("sessions.end: %v", err)
+	}
+
+	if err := shutdownWith(t, c, `{"endSessions":true,"expect":["`+ended+`","`+live+`"]}`); err != nil {
+		t.Fatalf("daemon.shutdown: %v", err)
+	}
+	if !f.d.shuttingDown() {
+		t.Error("the daemon is not shutting down")
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("shell %d is still there after daemon.shutdown: %v", pid, err)
+	}
+}
+
+// A client from before expect sends none (or null): every session ends, as
+// daemon.shutdown always did.
+func TestDaemonShutdownWithoutExpectEndsEverySession(t *testing.T) {
+	for _, params := range []string{`{"endSessions":true}`, `{"endSessions":true,"expect":null}`} {
+		t.Run(params, func(t *testing.T) {
+			f := startDaemon(t)
+			c, _ := dial(t, f.sock)
+			_, st := openShell(t, c)
+			pid := shellPID(t, st)
+
+			if err := shutdownWith(t, c, params); err != nil {
+				t.Fatalf("daemon.shutdown %s: %v", params, err)
+			}
+			if !f.d.shuttingDown() {
+				t.Error("the daemon is not shutting down")
+			}
+			if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+				t.Errorf("shell %d is still there after daemon.shutdown: %v", pid, err)
+			}
+		})
 	}
 }
 

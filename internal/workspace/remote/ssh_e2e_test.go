@@ -321,7 +321,11 @@ func TestE2ESSHInstallsConnectsAndSurvivesACutLink(t *testing.T) {
 		if cl, err := link.client(); err == nil {
 			sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			if err := cl.Shutdown(sctx); err != nil {
+			live, err := cl.Sessions(sctx)
+			if err != nil {
+				t.Errorf("sessions.list: %v", err)
+			}
+			if err := cl.Shutdown(sctx, idsOf(live)); err != nil {
 				t.Errorf("daemon.shutdown: %v", err)
 			}
 		}
