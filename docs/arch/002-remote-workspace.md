@@ -299,8 +299,11 @@ confinement there (NFR-5).
 - **Version GC** (D11). At start, after the `HELLO` of a matching client:
   keep its own version and the previous one; delete any other
   `~/.orch/bin/<key>/` that no process of this uid runs from
-  (`/proc/<pid>/exe` on Linux, `ps -axo pid=,comm=` on macOS), plus stray
-  `.install.*` directories.
+  (`/proc/<pid>/exe` on Linux; on macOS the pids of `ps -axo pid=,comm=`,
+  each one's executable path read from the kernel with the
+  `kern.procargs2` sysctl, since `comm` is argv[0] and a run started by
+  `run.start` sets that to `orch` (#819); an absolute `comm` still counts),
+  plus stray `.install.*` directories.
 
 ### C5 — Session streams (Go, `internal/workspace/stream/`, new)
 
