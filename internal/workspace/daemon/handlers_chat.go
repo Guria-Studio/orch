@@ -26,7 +26,12 @@ import (
 // synced, D20) and runs it with the login environment (hostOptions). The
 // conversation is a registry session of kind "chat": sessions.list shows it,
 // and it lives until chat.close, sessions.end or the daemon's end, whoever is
-// attached. Ids on the wire are the registry's, never the local host's own.
+// attached, or until its agent ends on its own (#819). Then, as a terminal
+// whose command exited, it is no longer live (sessions.list leaves it out,
+// the idle exit does not count it): its log ends with an "ended" event and
+// its attachments close after delivering it, and it stays attachable until
+// chat.close or sessions.end lets it go (chatEnded). Ids on the wire are the
+// registry's, never the local host's own.
 //
 // Every event of a conversation goes into its stream.Log (D17, F8.2.T3),
 // attached or not: a detach or a dropped link never ends a chat, and a
@@ -157,13 +162,28 @@ func (c *conn) agentsOpen(ctx context.Context, params json.RawMessage) (any, err
 	// A folder's own agent command starts only as the Mac allowed it
 	// (local.RequireTrusted, the host's Approve).
 	ctx = workspace.WithTrustedCommand(ctx, p.Trusted)
+	d.mu.Lock()
+	d.chatsOpening++
+	d.mu.Unlock()
 	opened, err := c.openLogged(ctx, p, cl)
-	if err != nil {
-		return nil, err
+	if err == nil && d.beforeChatRegister != nil {
+		d.beforeChatRegister(opened.ID)
 	}
 	title, _ := acp.SplitSpec(p.Spec)
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// An agent that ended before its session is registered below was told
+	// to chatEnded, which found no session for it (#819).
+	_, endedEarly := d.endedEarly[opened.ID]
+	d.chatsOpening--
+	if d.chatsOpening == 0 {
+		clear(d.endedEarly)
+	} else {
+		delete(d.endedEarly, opened.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
 	if d.closing {
 		_ = c.agents().Close(context.WithoutCancel(ctx), opened.ID)
 		return nil, errShuttingDown
@@ -182,8 +202,42 @@ func (c *conn) agentsOpen(ctx context.Context, params json.RawMessage) (any, err
 	}
 	d.chats[id] = opened.ID
 	d.chatLogs[id] = cl
+	if endedEarly {
+		d.markChatEnded(id)
+	}
 	opened.ID = id
 	return opened, nil
+}
+
+// chatEnded is the local host's word that the agent behind local
+// conversation lid ended on its own (#819; local.Options.OnChatEnd), after
+// the conversation's last event, "ended", went into its log. As termExited
+// for a terminal: the session is no longer live, and stays in the registry
+// with its log until chat.close or sessions.end lets it go.
+func (d *Daemon) chatEnded(lid string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, l := range d.chats {
+		if l == lid {
+			d.markChatEnded(id)
+			return
+		}
+	}
+	if d.chatsOpening > 0 { // its agents.open has not registered it yet
+		d.endedEarly[lid] = struct{}{}
+	}
+}
+
+// markChatEnded ends chat session id whose agent is gone: sessions.list
+// leaves it out and the idle exit no longer counts it, chat.send and the
+// other calls are refused (the local host no longer holds it), and every
+// attachment delivers the log to its end, "ended" last, then closes; a late
+// chat.attach still gets the log. Called with d.mu held.
+func (d *Daemon) markChatEnded(id string) {
+	if cl := d.chatLogs[id]; cl != nil {
+		cl.end()
+	}
+	d.sessions.Ended(id)
 }
 
 // attachedOpener is an Agents that attaches a sink before the agent starts
@@ -498,6 +552,22 @@ type chatLog struct {
 	pending []chat.Permission // in the order they were asked
 	shows   []show.Shown      // waiting shows, in the order they came
 	subs    map[chan struct{}]struct{}
+	ended   bool // the agent ended on its own: nothing more is added (end)
+}
+
+// end marks the conversation over once its last event is in the log:
+// attachments deliver what is logged and close.
+func (l *chatLog) end() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ended = true
+	l.wakeLocked()
+}
+
+func (l *chatLog) isEnded() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ended
 }
 
 func newChatLog() *chatLog {
@@ -647,7 +717,8 @@ func (w *chatFrames) events(evs []stream.Event, next, upTo int64) (int64, error)
 // the pending permissions and the waiting shows at that point, then the live
 // events, held up
 // to stream.AgentBatchDelay on clock unless a frame fills first. It returns
-// when done is closed or a Send fails.
+// when done is closed, a Send fails, or the log ended (the agent ended on its
+// own) and all of it was sent.
 func deliverChat(st *wire.Stream, cl *chatLog, from int64, state func() (chat.State, error), wake <-chan struct{}, done <-chan struct{}, clock stream.Clock) error {
 	w := &chatFrames{st: st, limit: stream.AgentBatchBytes}
 	next := max(from, 1)
@@ -687,8 +758,17 @@ func deliverChat(st *wire.Stream, cl *chatLog, from int64, state func() (chat.St
 	var timer stream.Timer
 	armedAt := 0
 	for {
+		// Read before the events: once it is set nothing more is added, so
+		// what is read after it is the whole log.
+		ended := cl.isEnded()
 		if next, err = w.events(cl.log.ReadFrom(next), next, math.MaxInt64); err != nil {
 			return err
+		}
+		if ended { // the agent ended on its own: its last event, then the channel closes
+			if timer != nil {
+				timer.Stop()
+			}
+			return w.flush()
 		}
 		if timer != nil && (len(w.buf) == 0 || w.sent != armedAt) { // its batch left by size
 			timer.Stop()

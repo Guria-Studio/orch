@@ -556,6 +556,22 @@ connection and reattach (FR-44..FR-51).
 - `chat.attach{id, from}` replays the log from `from` (or a gap event), then
   a `state` event and the pending permissions; the client acks as it emits
   `chat` Wails events, which frees the log (FR-46, NFR-10).
+- *(2026-12-21, #819: an agent whose process ends on its own (it crashed or
+  quit; nobody closed it) ends its session as a terminal whose command
+  exited does. `local.Chats` watches the end of the agent's output
+  (`chat.Session.Done`; `Close` stays the only wait on the process), lets the
+  conversation go, and logs a last event `{kind: "ended", error: "<exit>"}`
+  ("exit status 3", "signal: killed") after the running turn's `turn_end`;
+  `local.Options.OnChatEnd` tells the daemon, which marks the session
+  ended: `sessions.list` leaves it out, the idle exit stops counting it,
+  `chat.send` and the other calls answer "no chat session", and each
+  attachment closes once it delivered the log up to `ended`. It stays
+  attachable (a late `chat.attach` replays up to `ended`) until `chat.close`
+  or `sessions.end` lets it go. A conversation closed on purpose has no
+  `ended` event; an explicit close racing the exit stops and reaps the
+  process once, whichever removes the conversation first. The desktop's
+  local chats go through the same `local.Chats`, and the thread shows
+  `ended` as an error item.)*
 - The agent's environment is the login-shell environment (agents use the
   server's `HOME` and logins, user decision 6); `orch mcp` is
   `~/.orch/bin/current/orch` with `ORCH_PROJECT_ROOT` (FR-51,
