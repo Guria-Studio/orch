@@ -274,10 +274,16 @@ func TestParsePSFixture(t *testing.T) {
 		"  600 (kernel_task)\n" +
 		"  601 zsh\n" +
 		"garbage\n")
-	got := parsePS(out)
-	want := []string{"/sbin/launchd", "/Users/u/.orch/bin/" + keyA + "/orch", "/Applications/My App.app/Contents/MacOS/My App"}
+	got := psProcs(out)
+	want := []psProc{
+		{1, "/sbin/launchd"},
+		{402, "/Users/u/.orch/bin/" + keyA + "/orch"},
+		{555, "/Applications/My App.app/Contents/MacOS/My App"},
+		{600, "(kernel_task)"},
+		{601, "zsh"},
+	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("parsePS = %q, want %q", got, want)
+		t.Fatalf("psProcs = %v, want %v", got, want)
 	}
 }
 
