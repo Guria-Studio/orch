@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Link } from "react-router-dom"
+import { Link } from "react-router"
 import { AlertTriangle, Eye, Play } from "lucide-react"
 import { ActivityFeed } from "@/components/ActivityFeed"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"

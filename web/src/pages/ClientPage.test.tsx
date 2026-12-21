@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { MemoryRouter } from "react-router-dom"
+import { MemoryRouter } from "react-router"
 import { describe, expect, it, vi } from "vitest"
 import { ClientPage } from "@/pages/ClientPage"
 import example from "@/stakeholder/data.example.json"

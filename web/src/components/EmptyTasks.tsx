@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom"
+import { Link } from "react-router"
 import { t } from "@/i18n"
 
 /** What Tasks, Kanban and Graph say when the project has no tasks (or none match). */

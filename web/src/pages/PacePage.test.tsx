@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest"
 import { fireEvent, render as rtlRender, screen } from "@testing-library/react"
 import type { ReactElement } from "react"
-import { MemoryRouter } from "react-router-dom"
+import { MemoryRouter } from "react-router"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SprintHealth } from "@/lib/types"
 import { PacePage } from "@/pages/PacePage"

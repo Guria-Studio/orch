@@ -6,7 +6,7 @@ import {
   useState,
 } from "react"
 import { AlertTriangle, ChevronDown, Search } from "lucide-react"
-import { Link } from "react-router-dom"
+import { Link } from "react-router"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
