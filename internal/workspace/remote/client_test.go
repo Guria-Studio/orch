@@ -708,6 +708,51 @@ func TestInfoFillsWhatHostInfoLeavesOutFromTheHello(t *testing.T) {
 	}
 }
 
+// A dev build's daemon says "dev" in host.info and in its HELLO's orch, which
+// tells no two builds apart: Info names it by the HELLO's build key instead,
+// the way the upgrade ask does (versionName). A release keeps its version.
+func TestInfoNamesADevBuildByItsBuildKey(t *testing.T) {
+	for _, tc := range []struct{ name, infoVersion, orch, build, want string }{
+		{"dev build", "dev", "dev", "dev-676fddad3dcc", "dev-676fddad3dcc"},
+		{"dev build, host.info empty", "", "dev", "dev-676fddad3dcc", "dev-676fddad3dcc"},
+		{"release", "v0.33.0", "v0.33.0", "v0.33.0-linux-amd64", "v0.33.0"},
+		{"dev build without a key", "dev", "dev", "", "dev"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := net.Pipe()
+			t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
+			served := make(chan *wire.Conn, 1)
+			go func() {
+				if err := wire.WriteHello(b, wire.ServerHello{Proto: 1, Orch: tc.orch, Build: tc.build}); err != nil {
+					t.Error(err)
+				}
+				if _, err := wire.ReadClientHello(b); err != nil {
+					t.Error(err)
+				}
+				srv := wire.NewConn(b, wire.Daemon)
+				srv.Handle(wire.MethodHostInfo, func(context.Context, json.RawMessage) (any, error) {
+					return workspace.HostInfo{Version: tc.infoVersion}, nil
+				})
+				served <- srv
+			}()
+			c, err := Connect(ctxT(t), a, server, wire.ClientHello{Proto: wire.ProtoV1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = c.Close() })
+			srv := wait(t, served, "the server")
+			t.Cleanup(func() { _ = srv.Close() })
+			info, err := c.Info(ctxT(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Version != tc.want {
+				t.Errorf("Info().Version = %q, want %q", info.Version, tc.want)
+			}
+		})
+	}
+}
+
 func TestHandshakeHonoursItsContext(t *testing.T) {
 	a, b := net.Pipe() // nobody writes a HELLO on b
 	t.Cleanup(func() { _ = b.Close() })
