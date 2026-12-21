@@ -67,7 +67,7 @@ Descarga el tarball correcto para `linux`/`darwin` × `amd64`/`arm64` desde el
 dependencias que resolver: `orch` es un binario estático. Una descarga cuyo
 checksum no se puede comprobar, o no coincide, no se instala.
 
-O desde el código, solo la CLI (`go install github.com/Guria-Studio/orch/cmd/orch@latest`, Go ≥ 1.25): se compila sin los bundles web, así que `orch dashboard` y `orch publish` necesitan el script o un tarball del release.
+O desde el código, solo la CLI (`go install github.com/Guria-Studio/orch/cmd/orch@latest`, Go ≥ 1.26): se compila sin los bundles web, así que `orch dashboard` y `orch publish` necesitan el script o un tarball del release.
 
 O descarga un tarball directamente de
 [la página de Releases](https://github.com/Guria-Studio/orch/releases) y pon

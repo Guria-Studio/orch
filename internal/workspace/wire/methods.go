@@ -27,12 +27,14 @@ const (
 	MethodFilesBranch    = "files.Branch"    // {root} → string
 	MethodFilesCheckout  = "files.Checkout"  // {root} → Checkout
 	MethodFilesWorktrees = "files.Worktrees" // {root} → WorktreeList
+	MethodFilesOverview  = "files.Overview"  // {roots} → FolderOverview[]
 	MethodFilesFind      = "files.Find"      // {root, query} → Entry[]
 	MethodFilesImage     = "files.Image"     // {root, rel} → data URL string
 	MethodFilesCreate    = "files.Create"    // {root, rel, name, isDir} → rel path
 	MethodFilesRename    = "files.Rename"    // {root, rel, newName} → rel path
 	MethodFilesDuplicate = "files.Duplicate" // {root, rel} → CopyResult
 	MethodFilesPaste     = "files.Paste"     // {root, srcRel, dirRel} → CopyResult
+	MethodFilesTransfer  = "files.Transfer"  // {root, req} → TransferResult
 
 	MethodGitStatus    = "git.Status"    // {root} → GitStatus
 	MethodSearchPaths  = "search.paths"  // {root} → PathList; one bulk, deflated message
@@ -78,8 +80,8 @@ const (
 	// a registry session of kind "chat"; ids on the wire are its session ids.
 	// chat.attach answers a Bulk DATA channel whose frames are JSON lines,
 	// one workspace.ChatChunk each, at offset Seq; live events only until
-	// F8.3's log. agents.ids, agents.list and the other chat.* methods are
-	// named here for the table and answer remote.protocol until F8.2.
+	// F8.3's log. agents.ids and agents.list answer agent ids (what
+	// agents.open's spec names); every chat.* method takes a session id.
 	MethodAgentsIDs      = "agents.ids"      // {dir} → string[]
 	MethodAgentsList     = "agents.list"     // {dir} → AgentInfo[]
 	MethodAgentsOpen     = "agents.open"     // {dir, spec, resume} → Opened

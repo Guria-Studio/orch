@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Navigate, NavLink, useLocation, useNavigate } from "react-router-dom"
+import { Navigate, NavLink, useLocation, useNavigate } from "react-router"
 import { Languages, LogOut, Monitor, Moon, MoreHorizontal, PanelLeft, Search, Share, Sun } from "lucide-react"
 import { CommandPalette, ShortcutsDialog } from "@/components/CommandPalette"
 import { SharePanel } from "@/components/SharePanel"

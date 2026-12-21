@@ -1,26 +1,32 @@
 import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelLeft, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
+import { BadgeCheck, Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
 import { initialServers, serversAction, type ServerInfo } from "./servers";
 import { restoreTabs } from "./remoteTabs";
 import { remoteLabel } from "./terminalView";
 import { routeToTerminal } from "./codeToTerminal";
+import { terminalTarget } from "./footerActions";
 import { post as postToTerminal } from "./terminalInbox";
 import { folderServers, forFolders, projectBase, toWorkspaces, useProjects } from "./api";
 import { hostOf } from "./hosts";
 import { useConversations, useQueueRunner } from "./chat";
 import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
-import { isImage } from "./highlight";
-import { tabKey, type Tab } from "./tabs";
+import { isImage, prefetchShiki } from "./highlight";
+import { followFolder, navTab, retargetTab, tabKey, type Tab } from "./tabs";
+import type { Move } from "./fileTransfer";
 import * as panes from "./panes";
-import { useResize, useSplitRatio } from "./useResize";
+import { rects, type Rect, type Zone } from "./paneGeometry";
+import { initialLayout, useLayoutMemory } from "./paneLayoutStore";
+import { PaneDividers } from "./shell/panes/PaneDividers";
+import { PaneDropLayer } from "./shell/panes/PaneDropLayer";
+import { useResize } from "./useResize";
 import { useT } from "./i18n";
 import { IconButton, StatusDot } from "./shell/bits";
 import { ConfirmDiscard, FileView, prefetchEditor } from "./shell/Files";
 import { whenIdle } from "./chunkLoad";
-import { dirtyKeys, dropDraft, subscribeDrafts } from "./editor";
+import { dirtyKeys, dropDraft, moveDraft, moveViewState, subscribeDrafts } from "./editor";
 import { InitOrchDialog } from "./shell/InitOrch";
 import { Toaster } from "./shell/Toaster";
 import { refuseOffline, toast, toastError } from "./toasts";
@@ -35,15 +41,17 @@ import { TaskDiffTab } from "./shell/TaskDiffTab";
 import { TerminalView } from "./shell/Terminal";
 import { usePrefs, type Section } from "./shell/prefs";
 import { OPEN_USAGE_SETTINGS_EVENT } from "./shell/Usage";
+import { usageStore } from "./usageStore";
 import { BrowserView, NewTabMenu, type NewTabChoice } from "./shell/NewTab";
 import { Browser as BrowserService } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { appOrigin, fileRouteURL } from "./browserUrl";
 import { start as startHistory } from "./browserHistory";
 import { RightSidebar } from "./shell/RightSidebar";
-import { GitDiffView } from "./shell/GitDiff";
-import { SkillsView } from "./shell/Skills";
 import { folderChats, Sidebar } from "./shell/Sidebar";
-import { homeTitle, useServers } from "./shell/Servers";
+import { Rail } from "./shell/Rail";
+import { railAttention } from "./attention";
+import { useSidebarSnapshot } from "./sidebarSnapshot";
+import { homeTitle, useServers, type SessionsRequest } from "./shell/Servers";
 import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabItem } from "./shell/TabBar";
 import { Tasks } from "./shell/Tasks";
@@ -53,7 +61,7 @@ import { brandFor } from "./agentBrand";
 import { OPEN_AGENT_SETTINGS_EVENT, rememberOptions, splitSpec } from "./agentPicker";
 import { normalizeState } from "./sessionOptions";
 import { openedWith, worktreeLabel, type Opened } from "./worktrees";
-import { globalShortcut, isOpenShortcut, shortcutTab, type OpenShortcut } from "./shortcuts";
+import { globalShortcut, isFocusShortcut, isOpenShortcut, shortcutTab, type OpenShortcut } from "./shortcuts";
 import { markAllStale } from "./quickOpen";
 import { QuickOpen } from "./shell/QuickOpen";
 import { withAgentTrust } from "./agentTrust";
@@ -62,8 +70,20 @@ import type { RemoteTab, TaskWorktree } from "./models";
 // Settings loads when first opened, out of the main bundle
 // (scripts/chunk-budget.mjs; bundle.test.ts keeps it out).
 const SettingsPage = lazy(() => import("./shell/Settings").then((m) => ({ default: m.SettingsPage })));
+// The Quality page (CI, Review, Tests) too: a folder's verification views,
+// opened from the sidebar, kept out of the main bundle.
+const Quality = lazy(() => import("./shell/Quality").then((m) => ({ default: m.Quality })));
+// Skills and a file's git diff are tabs, never on screen at first paint: lazy
+// too, to keep the main entry within its budget once the pane tree is in it
+// (F20.1.T2, specs/f20-split-panes.md D21).
+const SkillsView = lazy(() => import("./shell/Skills").then((m) => ({ default: m.SkillsView })));
+const GitDiffView = lazy(() => import("./shell/GitDiff").then((m) => ({ default: m.GitDiffView })));
 
 const icon = "size-3.5";
+
+// A pane's rect (fractions of the middle) as absolute-position percentages.
+const pct = (f: number) => `${+(f * 100).toFixed(4)}%`;
+const at = (r: Rect) => ({ left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) });
 
 // The window, after Orca's layout: the sidebar (folders → conversations),
 // the middle as tabs (files, conversations after T3 Code, tasks), the right
@@ -76,16 +96,17 @@ export default function App() {
   const folderServerIds = useMemo(() => folderServers(remoteFolders), [remoteFolders]);
   const { projects, unavailable, refresh } = useProjects(folderServerIds);
   const { conversations, dispatch } = useConversations();
-  // The middle: one pane of tabs, or two side by side (panes.ts). state is
-  // the focused pane's, where new tabs open and the folder in use comes from.
-  const [layout, setLayout] = useState<panes.Layout>(panes.EMPTY);
+  // The middle: a tree of panes in rows and columns (panes.ts), each placed
+  // from its rect (paneGeometry.ts, D16). state is the focused pane's, where
+  // new tabs open and the folder in use comes from.
+  const [layout, setLayout] = useState<panes.Layout>(() => initialLayout());
   const state = panes.focusedPane(layout);
   const everyTab = panes.allTabs(layout);
-  const split = panes.isSplit(layout);
-  const focusSide = (side: panes.Side) => setLayout((l) => panes.focusPane(l, side));
-  const splitBox = useRef<HTMLDivElement>(null);
-  const splitRatio = useSplitRatio("orch.split", splitBox);
-  const ratio = splitRatio.ratio;
+  const paneRects = rects(layout.root);
+  const paneCount = Object.keys(paneRects).length;
+  const focusPane = (leaf: string) => setLayout((l) => panes.focusPane(l, leaf));
+  const middleBox = useRef<HTMLDivElement>(null);
+  const [draggingTab, setDraggingTab] = useState<string | null>(null); // the tab being dragged, for the drop layer (D17)
   // The terminals in the order first opened, whichever pane holds them: their
   // boxes keep their place among siblings when one moves between panes.
   const terminalOrder = useRef<string[]>([]);
@@ -95,6 +116,9 @@ export default function App() {
   const [servers, dispatchServers] = useReducer(serversAction, initialServers); // what the "server" events say; tabs, the sidebar, Home and Settings read it
   useServers(dispatchServers);
   const [savedRemote, setSavedRemote] = useState<RemoteTab[]>([]); // the remote tabs to reopen (Servers.Tabs)
+  // The panes' shape across launches (C19): the panes waiting for their server
+  // terminals, and where a restored one goes.
+  const layoutMemory = useLayoutMemory(layout, setLayout, { savedRemote, servers });
   const [serverAdd, setServerAdd] = useState(0); // > 0: Settings > Servers opens its add dialog
   const restored = useRef(new Set<string>()); // ids of those already reopened
   const [pickedRoot, setPickedRoot] = useState("");
@@ -113,6 +137,8 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [quickOpen, setQuickOpen] = useState(false);
   const [focusSearch, setFocusSearch] = useState(0);
+  const [showScm, setShowScm] = useState(0); // the footer's branch: the right panel shows Source Control
+  const [sessionsRequest, setSessionsRequest] = useState<SessionsRequest | undefined>(); // the footer's server item: Settings > Servers shows that server's sessions
   const searchRef = useRef<HTMLInputElement>(null);
 
   // A server's rows only for this Mac's folders on it; every such folder is a
@@ -121,14 +147,36 @@ export default function App() {
   const list = shown.projects;
   const workspaces = useMemo(() => toWorkspaces(shown.projects, shown.unavailable, remoteFolders), [shown, remoteFolders]);
   const localWorkspaces = useMemo(() => workspaces.filter((w) => hostOf(w.root) === "local"), [workspaces]);
+  // The quota is this Mac's CLIs': the usage store asks only the local projects.
+  const usageProjectIds = useMemo(() => workspaces.flatMap((w) => (w.project && !w.project.server ? [w.project.project_id] : [])).join("\n"), [workspaces]);
+  useEffect(() => usageStore.setProjects(usageProjectIds ? usageProjectIds.split("\n") : []), [usageProjectIds]);
   // A server that connects (or comes back) is read at once, not at the next poll.
   const connectedKey = servers.servers.filter((s) => s.state === "connected").map((s) => s.id).join(",");
   useEffect(() => {
     if (connectedKey) void refresh();
   }, [connectedKey]);
-  const running = list.reduce((n, p) => n + (p.in_progress || 0), 0);
   const current = state.tabs.find((t) => tabKey(t) === state.active) ?? null;
   const open = (t: Tab) => setLayout((l) => panes.open(l, t));
+  // Open tabs follow what the tree moved (not copied): a file or diff tab of the
+  // folder gets the new path, with its unsaved draft and its view state. A tab
+  // whose new key is another open tab's stays as it is (a Replace: that file is
+  // gone, and the tab says so).
+  const followMoves = (root: string, moves: Move[]) => {
+    if (!moves.length) return;
+    const all = panes.allTabs(layout);
+    const taken = new Set(all.map(tabKey));
+    const retarget = (t: Tab) => {
+      const n = retargetTab(t, root, moves);
+      return n !== t && taken.has(tabKey(n)) ? t : n;
+    };
+    for (const t of all) {
+      const n = retarget(t);
+      if (n === t) continue;
+      moveDraft(tabKey(t), tabKey(n));
+      moveViewState(tabKey(t), tabKey(n));
+    }
+    setLayout((l) => panes.rekey(l, retarget));
+  };
   // A file tab with unsaved changes asks first (the tab's ×, middle-click, ⌘W).
   // ponytail: quitting the window does not ask yet; that needs Wails'
   // ShouldQuit hook on the Go side asking the window.
@@ -153,7 +201,7 @@ export default function App() {
     ((current?.kind === "file" || current?.kind === "diff") && current.root) ||
     (conversation && conversation.root) ||
     (taskProject && taskProject.root) ||
-    ((current?.kind === "tasks" || current?.kind === "new" || current?.kind === "init") && current.root) ||
+    ((current?.kind === "tasks" || current?.kind === "quality" || current?.kind === "new" || current?.kind === "init") && current.root) ||
     pickedRoot ||
     workspaces[0]?.root ||
     "";
@@ -181,11 +229,19 @@ export default function App() {
     postToTerminal(r.tabId, { text, run });
     open(r.tab); // in whichever pane holds it
   };
-  // Split (⌘\, the strip's button): the active tab moves to a right pane;
-  // a lone tab stays and the right opens a New Tab page (an empty browser).
+  // Split (⌘\, a strip's button): the focused pane's active tab moves to a new
+  // pane on its right; a lone tab stays and the new pane opens a New Tab page
+  // (an empty browser). Close split belongs to each pane (D19).
   const blankTab = (): Tab => ({ kind: "browser", id: crypto.randomUUID(), url: "", ...(localRoot ? { root: localRoot } : {}) });
-  const splitMiddle = () => setLayout((l) => (panes.isSplit(l) ? panes.unsplit(l) : panes.split(l, blankTab())));
-  const moveTab = (key: string) => setLayout((l) => panes.moveTab(l, key, blankTab()));
+  const splitMiddle = () => setLayout((l) => panes.split(l, blankTab()));
+  const moveTab = (key: string) => setLayout((l) => panes.moveToNext(l, key, blankTab()));
+  // A tab dropped on a pane (the drop layer, F20.2): its centre moves it in, an edge splits.
+  const dropTab = (leaf: string, zone: Zone) => {
+    const key = draggingTab;
+    setDraggingTab(null);
+    if (!key) return;
+    setLayout((l) => (zone === "center" ? panes.moveInto(l, leaf, key) : panes.splitAt(l, leaf, zone, key, blankTab())));
+  };
   // The right panel's project: the open task's, else the active folder's (its
   // task overview and latest events).
   const panelProject = taskProject ?? workspaces.find((w) => w.root === activeRoot)?.project ?? null;
@@ -224,8 +280,18 @@ export default function App() {
     added: addedCount,
   };
   const setup = () => open({ kind: "setup" });
+  // What the rail's view buttons (and the panel's agents row) open.
+  const openView = (v: string) => {
+    if (v === "skills") newTab({ kind: v });
+    else open(navTab(v === "quality" || v === "agents" ? v : "tasks", activeRoot));
+  };
+  const railView = current?.kind === "tasks" || current?.kind === "quality" || current?.kind === "agents" || current?.kind === "skills" ? current.kind : current?.kind === "setup" ? "settings" : null;
+  // Every folder the window shows, local or on a server, for the panel's snapshot.
+  const snapshotRoots = useMemo(() => workspaces.map((w) => w.root), [workspaces]);
+  const overviews = useSidebarSnapshot(snapshotRoots, { enabled: leftOpen, connectedKey });
   // Settings > Servers, with its add dialog open when asked (Home, Landing).
   const manageServers = (add = false) => {
+    setSessionsRequest(undefined);
     setSection("servers");
     if (add) setServerAdd((n) => n + 1);
     setup();
@@ -253,6 +319,7 @@ export default function App() {
     hasTab: (s: ServerInfo, session: { ID: string }) => hasRemoteTab(`${s.id}:${session.ID}`),
     addRequest: serverAdd,
     onAddOpened: () => setServerAdd(0),
+    sessionsRequest,
   };
   const newConversation = (root?: string, agent?: string, effort?: string, prompt?: string) =>
     open({ kind: "new", root: root || activeRoot || workspaces[0]?.root || "", agent, effort, prompt });
@@ -278,6 +345,9 @@ export default function App() {
   // Monaco (the file editor's chunk) loads once startup has settled, so the
   // first file opened usually finds it there.
   useEffect(() => whenIdle(prefetchEditor), []);
+  // shiki's runtime (markdown, code and diff highlighting) the same way, so
+  // the first highlighted view does not wait on it.
+  useEffect(() => whenIdle(prefetchShiki), []);
 
   // The conversations kept from earlier launches show at once, each under its
   // folder, with no agent started: the next message to one wakes it.
@@ -418,6 +488,11 @@ export default function App() {
       e.stopPropagation();
       if (which === "quickOpen") setQuickOpen(true);
       else if (which === "splitEditor") splitShortcut.current();
+      else if (isFocusShortcut(which))
+        setLayout((l) => {
+          const leaf = panes.focusTarget(l, which, rects(l.root)); // ⌘1–⌘9, ⌃⌘ + arrow (D20); null: no such pane
+          return leaf ? panes.focusPane(l, leaf) : l;
+        });
       else if (isOpenShortcut(which)) openShortcut.current(which);
       else {
         setRightOpen(true);
@@ -449,7 +524,8 @@ export default function App() {
       if (!r.ready || r.kind !== "terminal" || restored.current.has(r.id)) continue;
       restored.current.add(r.id);
       const title = r.root ? t("shell.tab.terminal", { name: nameOf(r.root) }) : remoteLabel(r.server, servers);
-      setLayout((l) => panes.open(l, { kind: "terminal", id: crypto.randomUUID(), root: r.root, remote: r.id, title }));
+      const tab: Tab = { kind: "terminal", id: crypto.randomUUID(), root: r.root, remote: r.id, title };
+      setLayout((l) => layoutMemory.place(l, tab)); // into the pane it was saved in
     }
   }, [savedRemote, servers]);
   // A window focus may follow edits made elsewhere: every kept index is stale.
@@ -532,6 +608,8 @@ export default function App() {
         return { key, title: t("taskdiff.tab", { task: tab.task }), icon: <GitCompare className={icon} /> };
       case "tasks":
         return { key, title: t("shell.tab.tasks", { name: nameOf(tab.root) }), icon: <ListTodo className={icon} /> };
+      case "quality":
+        return { key, title: t("shell.tab.quality", { name: nameOf(tab.root) }), icon: <BadgeCheck className={icon} /> };
       case "agents":
         return { key, title: t("shell.tab.agents"), icon: <Bot className={icon} /> };
       case "skills":
@@ -570,7 +648,11 @@ export default function App() {
     const middle = middleView({ loaded: projects !== null, folders: workspaces.length + remoteFolders.length, tab: current?.kind ?? null, section });
     let main;
     if (current?.kind === "skills") {
-      main = <SkillsView />; // needs no folder
+      main = (
+        <Suspense fallback={<div className="h-full" />}>
+          <SkillsView />
+        </Suspense>
+      ); // needs no folder
     } else if (middle === "settings") {
       // With no folder yet Settings is the landing, except for Servers: a
       // server is how someone with no local folder starts.
@@ -649,15 +731,17 @@ export default function App() {
     } else if (current.kind === "diff") {
       const d = current;
       main = (
-        <GitDiffView
-          key={tabKey(d)}
-          root={d.root}
-          path={d.path}
-          staged={d.staged}
-          servers={servers.servers}
-          onOpenFile={(path) => open({ kind: "file", root: d.root, path })}
-          onOpenDiff={(path, staged) => open({ kind: "diff", root: d.root, path, staged })}
-        />
+        <Suspense fallback={<div className="h-full" />}>
+          <GitDiffView
+            key={tabKey(d)}
+            root={d.root}
+            path={d.path}
+            staged={d.staged}
+            servers={servers.servers}
+            onOpenFile={(path) => open({ kind: "file", root: d.root, path })}
+            onOpenDiff={(path, staged) => open({ kind: "diff", root: d.root, path, staged })}
+          />
+        </Suspense>
       );
     } else if (current.kind === "file") {
       const root = current.root;
@@ -687,6 +771,13 @@ export default function App() {
           onConfirmHandled={() => setLayout((l) => panes.mapTabs(l, (x) => (x.kind === "tasks" && x.root === current.root ? { ...x, confirmRun: undefined } : x)))}
         />
       );
+    } else if (current.kind === "quality") {
+      const w = workspaces.find((x) => x.root === current.root) ?? null;
+      main = (
+        <Suspense fallback={<div className="h-full" />}>
+          <Quality workspace={w} selected="" onSelect={(id) => w?.project && open({ kind: "task", project: projectBase(w.project), task: id })} />
+        </Suspense>
+      );
     } else {
       main = <TaskList projects={list} running onSelect={(s) => s && open({ kind: "task", project: s.project, task: s.task })} />;
     }
@@ -703,6 +794,16 @@ export default function App() {
     <AddProjectContext.Provider value={addProject}>
       <div className="flex h-full flex-col">
         <div className="flex min-h-0 flex-1">
+          {/* The rail stays when ⌘B hides the panel (FR-2). */}
+          <Rail
+            view={railView}
+            panelShown={leftOpen}
+            onTogglePanel={() => setLeftOpen((o) => !o)}
+            onView={openView}
+            onSettings={setup}
+            attention={railAttention(list)}
+            onOpenTask={(project, task) => open({ kind: "task", project, task })}
+          />
           {leftOpen && (
             <Sidebar
               width={left.width}
@@ -711,29 +812,25 @@ export default function App() {
               activeRoot={activeRoot}
               remoteFolders={remoteFolders}
               servers={servers.servers}
-              running={running}
+              overviews={overviews}
+              projects={list}
               conversations={Object.values(conversations)}
               chatId={conversation?.id ?? ""}
               view={
-                current?.kind === "tasks" || current?.kind === "agents" || current?.kind === "skills" || current?.kind === "chat"
+                current?.kind === "tasks" || current?.kind === "quality" || current?.kind === "agents" || current?.kind === "skills" || current?.kind === "chat"
                   ? current.kind
                   : "home"
               }
               query={query}
               searchRef={searchRef}
               onQuery={setQuery}
-              onView={(v) =>
-                v === "agents"
-                  ? open({ kind: "agents" })
-                  : v === "skills"
-                    ? newTab({ kind: v })
-                    : open({ kind: "tasks", root: activeRoot })
-              }
+              onView={openView}
               onConversation={(id) => open({ kind: "chat", id })}
               onWorkspace={(root) => {
                 setPickedRoot(root);
-                // On a folder's tasks, picking another folder shows its tasks.
-                if (current?.kind === "tasks") open({ kind: "tasks", root });
+                // On a folder's Tasks or Quality, picking another folder shows that page of it.
+                const next = followFolder(current, root);
+                if (next) open(next);
               }}
               onInitOrch={setInitRoot}
               onOpenWorktree={onOpenWorktree}
@@ -741,43 +838,46 @@ export default function App() {
               onConnectServer={connectServer}
               onNewConversation={newConversation}
               onToggle={() => setLeftOpen(false)}
-              onSetup={setup}
             />
           )}
           <main className="flex min-w-0 flex-1 flex-col border-l border-line bg-bg">
-            <div ref={splitBox} className="relative flex min-h-0 flex-1">
-              {layout.panes.map((pane, i) => {
-                const side = i as panes.Side;
+            <div ref={middleBox} className="relative min-h-0 flex-1">
+              {panes.leaves(layout).map((pane) => {
+                const leaf = pane.id;
+                const r = paneRects[leaf];
                 const cur = pane.tabs.find((x) => tabKey(x) === pane.active) ?? null;
                 const chat = cur?.kind === "chat" ? (conversations[cur.id] ?? null) : null;
-                const last = i === layout.panes.length - 1;
-                const focused = split && layout.focus === side;
+                const many = paneCount > 1;
+                const focused = many && layout.focus === leaf;
+                const label = panes.paneLabel(layout, leaf);
+                const name = t(label.key, label.vars);
+                const topLeft = r.x === 0 && r.y === 0; // under the traffic lights when the sidebar is hidden
+                const topRight = r.y === 0 && Math.abs(r.x + r.w - 1) < 1e-9;
+                const waiting = !pane.tabs.length ? layoutMemory.pending[leaf] : undefined;
                 return (
                   <section
-                    key={i}
-                    aria-label={split ? t(i === 0 ? "shell.split.left" : "shell.split.right") : undefined}
-                    data-focused={split ? focused : undefined}
-                    className={`flex min-w-0 flex-col ${i > 0 ? "border-l border-line" : ""}`}
-                    style={{ width: split ? `${(i === 0 ? ratio : 1 - ratio) * 100}%` : "100%" }}
-                    onPointerDownCapture={() => focusSide(side)}
-                    onFocusCapture={() => focusSide(side)}
+                    key={leaf}
+                    aria-label={name}
+                    data-focused={many ? focused : undefined}
+                    className={`absolute flex min-w-0 flex-col ${r.x > 0 ? "border-l border-line" : ""} ${r.y > 0 ? "border-t border-line" : ""}`}
+                    style={at(r)}
+                    onPointerDownCapture={() => focusPane(leaf)}
+                    onFocusCapture={() => focusPane(leaf)}
                   >
                     {/* The focused pane's strip carries a thin accent line on top. */}
-                    <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${i === 0 && !leftOpen ? "pl-[max(var(--traffic-lights-w),0.25rem)]" : "pl-1"} ${focused ? "shadow-[inset_0_1px_0_var(--color-accent)]" : ""}`}>
-                      {i === 0 && !leftOpen && (
-                        <IconButton label={t("shell.show_sidebar")} onClick={() => setLeftOpen(true)}>
-                          <PanelLeft className="size-4" strokeWidth={1.75} />
-                        </IconButton>
-                      )}
+                    <div className={`drag flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 border-b border-line bg-sidebar pr-2 ${topLeft && !leftOpen ? "pane-strip-pl-rail" : "pl-1"} ${focused ? "shadow-[inset_0_1px_0_var(--color-accent)]" : ""}`}>
                       <TabBar
-                        label={split ? t(i === 0 ? "shell.split.left" : "shell.split.right") : t("shell.split.tabs")}
+                        label={name}
                         servers={servers}
                         items={pane.tabs.map(item)}
                         active={pane.active}
-                        onActivate={(key) => setLayout((l) => panes.activate(l, side, key))}
+                        onActivate={(key) => setLayout((l) => panes.activate(l, leaf, key))}
                         onClose={close}
+                        onSplit={(key, edge) => setLayout((l) => panes.splitAt(l, leaf, edge, key, blankTab()))}
                         onMove={moveTab}
-                        onDrop={split ? (key) => setLayout((l) => (panes.paneOf(l, key) === side ? l : panes.moveTab(l, key, blankTab()))) : undefined}
+                        onDrop={(key) => setLayout((l) => panes.moveInto(l, leaf, key))}
+                        onDragStart={setDraggingTab}
+                        onDragEnd={() => setDraggingTab(null)}
                         after={<NewTabMenu root={activeRoot} defaultAgent={prefs.defaultAgent ?? ""} onPick={newTab} />}
                       />
                       {chat && (
@@ -785,59 +885,61 @@ export default function App() {
                           <X className="size-4" strokeWidth={1.75} />
                         </IconButton>
                       )}
-                      {last && (split || state.tabs.length > 0) && (
-                        <IconButton label={t(split ? "shell.split.unsplit" : "shell.split.split")} onClick={splitMiddle}>
-                          {split ? <PanelRightClose className="size-4" strokeWidth={1.75} /> : <Columns2 className="size-4" strokeWidth={1.75} />}
+                      {pane.tabs.length > 0 && (
+                        <IconButton label={t("shell.split.split")} onClick={() => setLayout((l) => panes.split(panes.focusPane(l, leaf), blankTab()))}>
+                          <Columns2 className="size-4" strokeWidth={1.75} />
                         </IconButton>
                       )}
-                      {last && !rightOpen && (
+                      {many && (
+                        <IconButton label={t("shell.split.unsplit")} onClick={() => setLayout((l) => panes.closeSplit(l, leaf))}>
+                          <PanelRightClose className="size-4" strokeWidth={1.75} />
+                        </IconButton>
+                      )}
+                      {topRight && !rightOpen && (
                         <IconButton label={t("shell.show_panel")} onClick={() => setRightOpen(true)}>
                           <PanelRight className="size-4" strokeWidth={1.75} />
                         </IconButton>
                       )}
                     </div>
-                    <div className="relative min-h-0 flex-1">{viewFor(cur)}</div>
+                    <div className="relative min-h-0 flex-1">
+                      {waiting ? <div className="flex h-full items-center justify-center text-sm text-muted-fg">{t("shell.split.waiting", { server: waiting })}</div> : viewFor(cur)}
+                    </div>
                   </section>
                 );
               })}
-              {split && (
-                <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label={t("shell.split.divider")}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(ratio * 100)}
-                  tabIndex={0}
-                  onPointerDown={splitRatio.onPointerDown}
-                  onKeyDown={splitRatio.onKeyDown}
-                  className="absolute inset-y-0 z-20 w-1.5 -translate-x-1/2 cursor-col-resize outline-none hover:bg-accent/40 focus-visible:bg-accent/60"
-                  style={{ left: `${ratio * 100}%` }}
-                />
-              )}
+              <PaneDividers layout={layout} setLayout={setLayout} box={middleBox} />
               {/* Every terminal is drawn here, once, in a stable order, over the
-                  pane that holds it: moving it to the other pane only moves
-                  this box, so its view never unmounts and its shell lives on. */}
+                  pane that holds it, from the same rect: moving it to another
+                  pane only moves this box, so its view never unmounts and its
+                  shell lives on (FR-27, D16). The box covers the pane; its
+                  terminal sits below the pane's strip. */}
               {terminalKeys.map((key) => {
                 const tab = everyTab.find((x) => tabKey(x) === key);
-                const side = panes.paneOf(layout, key);
-                if (tab?.kind !== "terminal" || side === -1) return null;
-                const shown = layout.panes[side].active === key;
-                const at = !split ? { left: 0, right: 0 } : side === 0 ? { left: 0, width: `${ratio * 100}%` } : { left: `calc(${ratio * 100}% + 1px)`, right: 0 };
+                const leaf = panes.paneOf(layout, key);
+                if (tab?.kind !== "terminal" || leaf === null) return null;
+                const holder = panes.leaves(layout).find((p) => p.id === leaf);
+                const shown = holder?.active === key;
                 return (
                   <div
                     key={key}
                     data-testid={`terminal-box-${tab.id}`}
-                    data-side={side}
-                    className={`absolute bottom-0 ${shown ? "" : "invisible"}`}
-                    style={{ top: "var(--titlebar-h)", ...at }}
-                    onPointerDownCapture={() => focusSide(side)}
-                    onFocusCapture={() => focusSide(side)}
+                    data-pane={leaf}
+                    className={`pointer-events-none absolute ${shown ? "" : "invisible"}`}
+                    style={at(paneRects[leaf])}
                   >
-                    <TerminalView tabId={tab.id} root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={shown && layout.focus === side} fontSize={prefs.fontSize || 12} />
+                    <div
+                      className="pointer-events-auto absolute inset-x-0 bottom-0"
+                      style={{ top: "var(--titlebar-h)", ...(paneRects[leaf].x > 0 ? { left: 1 } : {}) }}
+                      onPointerDownCapture={() => focusPane(leaf)}
+                      onFocusCapture={() => focusPane(leaf)}
+                    >
+                      <TerminalView tabId={tab.id} root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={shown && layout.focus === leaf} fontSize={prefs.fontSize || 12} />
+                    </div>
                   </div>
                 );
               })}
+              {/* Over everything while a tab is dragged (F20.2). */}
+              <PaneDropLayer layout={layout} draggingTab={draggingTab} onDropTab={dropTab} />
             </div>
           </main>
           {rightOpen && (
@@ -854,14 +956,44 @@ export default function App() {
               openFile={current?.kind === "file" && current.root === activeRoot ? current.path : ""}
               onOpenFile={(path) => open({ kind: "file", root: activeRoot, path })}
               onOpenBrowser={(path) => void openInBrowser(activeRoot, path)}
+              onMoved={followMoves}
               onOpenDiff={(path, staged) => open({ kind: "diff", root: activeRoot, path, staged })}
               focusSearch={focusSearch}
+              showScm={showScm}
               servers={servers}
               onToggle={() => setRightOpen(false)}
             />
           )}
         </div>
-        <StatusBar projects={list} root={activeRoot} servers={servers.servers} onOpenURL={(url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: localRoot })} />
+        <StatusBar
+          projects={list}
+          root={activeRoot}
+          servers={servers.servers}
+          localTerminals={everyTab.filter((x) => x.kind === "terminal" && !x.remote).length}
+          off={prefs.statusBarOff ?? []}
+          actions={{
+            revealUsage: (cli) => {
+              setLeftOpen(true);
+              usageStore.reveal(cli);
+            },
+            openSettings: (s) => {
+              setSessionsRequest(undefined);
+              setSection(s);
+              setup();
+            },
+            openServerSessions: (id) => {
+              setSessionsRequest((r) => ({ server: id, n: (r?.n ?? 0) + 1 }));
+              setSection("servers");
+              setup();
+            },
+            openTerminal: (root) => open(terminalTarget(everyTab, lastTerminal.current, root)),
+            showSourceControl: () => {
+              setRightOpen(true);
+              setShowScm((n) => n + 1);
+            },
+            onOpenURL: (url) => open({ kind: "browser", id: crypto.randomUUID(), url, history: startHistory(url), root: localRoot }),
+          }}
+        />
         {closing && (
           <ConfirmDiscard
             name={(() => {

@@ -50,8 +50,8 @@ type Orch interface {
 
 // Agents runs agent conversations on a host (C11): an internal/chat session
 // per conversation, in a folder Open admits (D20). Ids are the host's own; on
-// a server they are the daemon's session ids. F8.1 serves Open, Attach (live
-// events), Send and Close; the rest answer remote.protocol until F8.2.
+// a server they are the daemon's session ids (IDs and List answer agent ids,
+// what Open's spec names, not session ids).
 type Agents interface {
 	IDs(ctx context.Context, dir string) ([]string, error)     // ChatService.Agents
 	List(ctx context.Context, dir string) ([]AgentInfo, error) // ConnectedAgents
@@ -109,6 +109,9 @@ type Files interface {
 	Branch(ctx context.Context, root string) (string, error)
 	Checkout(ctx context.Context, root string) (Checkout, error)
 	Worktrees(ctx context.Context, projectRoot string) (WorktreeList, error)
+	// Overview is one FolderOverview per root, in the order asked: checkout,
+	// task worktrees and open PRs (docs/arch/005, C1).
+	Overview(ctx context.Context, roots []string) ([]FolderOverview, error)
 	List(ctx context.Context, root, rel string) ([]Entry, error)
 	Find(ctx context.Context, root, query string) ([]Entry, error)
 	Read(ctx context.Context, root, rel string) (FileContent, error)
@@ -119,6 +122,9 @@ type Files interface {
 	Rename(ctx context.Context, root, rel, newName string) (string, error)
 	Duplicate(ctx context.Context, root, rel string) (CopyResult, error)
 	Paste(ctx context.Context, root, srcRel, dirRel string) (CopyResult, error)
+	// Transfer moves (or, with Copy, copies) req.Items into req.Dir of root in
+	// one batch (C8, D7); an unresolved name clash does nothing and is returned.
+	Transfer(ctx context.Context, root string, req TransferRequest) (TransferResult, error)
 	// Trash keeps its signature; TrashDir and PerVolumeTrash are Options (D18).
 	Trash(ctx context.Context, root, rel string) error
 	// Trashed lists the trash index (index.jsonl) across volumes.

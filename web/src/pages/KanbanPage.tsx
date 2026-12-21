@@ -1,5 +1,5 @@
 import { useMemo, useRef } from "react"
-import { useNavigate } from "react-router-dom"
+import { useNavigate } from "react-router"
 import { describeLoadError } from "@/lib/errors"
 import { AlertTriangle, Maximize2, Minimize2 } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"

@@ -1,5 +1,5 @@
 import { Check, Circle, RefreshCw } from "lucide-react"
-import { Link } from "react-router-dom"
+import { Link } from "react-router"
 import { CopyCommand } from "@/components/CopyCommand"
 import { Button } from "@/components/ui/button"
 import type { Onboarding } from "@/hooks/useReceipt"

@@ -245,6 +245,11 @@ func TestServersConnectOverPipe(t *testing.T) {
 	if l := s.List(); len(l) != 1 || l[0].State != "connected" || l[0].Home != home {
 		t.Errorf("List while connected = %+v", l)
 	}
+	// The server's orch version (host.info), shown in its row: the pipe
+	// dialer's daemon runs v0.0.0-test.
+	if last.Version != "v0.0.0-test" {
+		t.Errorf("connected event Version = %q, want the daemon's v0.0.0-test", last.Version)
+	}
 	if err := s.Connect(info.ID); err != nil {
 		t.Errorf("Connect while connected = %v, want nothing to do", err)
 	}

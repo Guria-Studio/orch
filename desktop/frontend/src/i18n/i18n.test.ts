@@ -34,6 +34,18 @@ describe("the dictionaries", () => {
   });
 });
 
+describe("the rail's Projects toggle", () => {
+  it("rail.projects.hide and rail.projects.show exist in en, es and pt", () => {
+    expect([en["rail.projects.hide"], en["rail.projects.show"]]).toEqual(["Hide projects panel", "Show projects panel"]);
+    expect([es["rail.projects.hide"], es["rail.projects.show"]]).toEqual(["Ocultar panel de proyectos", "Mostrar panel de proyectos"]);
+    expect([pt["rail.projects.hide"], pt["rail.projects.show"]]).toEqual(["Ocultar painel de projetos", "Mostrar painel de projetos"]);
+  });
+
+  it("no rail message carries a shortcut in its text", () => {
+    for (const dict of [en, es, pt]) for (const [key, v] of Object.entries(dict)) if (key.startsWith("rail.")) expect([key, String(v).includes("⌘")]).toEqual([key, false]);
+  });
+});
+
 describe("t", () => {
   it("fills every {placeholder}", () => {
     expect(t("settings.language.system_is", { language: "Español" })).toBe("System (Español)");

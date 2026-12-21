@@ -7,7 +7,7 @@ import { statusLabel } from "../board";
 import { fmt, hasKey, t as tr, useT, type MessageKey } from "../i18n";
 import { Markdown } from "./Code";
 import { TaskActivity } from "./TaskActivity";
-import { TaskEvidence } from "./TestsView";
+import { TaskEvidence } from "./TaskEvidence";
 import { blockReason } from "../taskOverview";
 import { sourceState } from "../taskDiffView";
 import { postJSON, replyMessage, taskBase } from "../taskApi";

@@ -1,10 +1,15 @@
 package daemon
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/remote"
 )
 
@@ -106,6 +111,100 @@ func TestRemoteFilesCreateRenameDuplicateActOnTheServer(t *testing.T) {
 	found, err := files.Find(ctxT(t), dir, "todo")
 	if err != nil || len(found) < 2 {
 		t.Errorf("Find = %v, %v; want the files named todo", found, err)
+	}
+}
+
+// F19.1.T1: Transfer through the daemon moves the file on the server's disk,
+// and a refusal keeps its code over the wire.
+func TestRemoteFilesTransferMovesOnTheServer(t *testing.T) {
+	f := startDaemon(t)
+	c, _ := client(t, f)
+	dir := syncedTemp(t, c)
+	files := c.Files()
+	if err := os.MkdirAll(filepath.Join(dir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := files.Transfer(ctxT(t), dir, workspace.TransferRequest{Items: []string{"a.txt"}, Dir: "docs"})
+	if err != nil || len(res.Items) != 1 || res.Items[0].From != "a.txt" || res.Items[0].To != "docs/a.txt" || res.Items[0].Status != "moved" {
+		t.Fatalf("Transfer = %+v, %v", res, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "docs", "a.txt")); err != nil || string(b) != "a" {
+		t.Errorf("docs/a.txt on the server = %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a.txt")); !os.IsNotExist(err) {
+		t.Errorf("a.txt still on the server: %v", err)
+	}
+
+	_, err = files.Transfer(ctxT(t), dir, workspace.TransferRequest{Items: []string{"docs"}, Dir: "docs"})
+	if code, _ := workspace.CodeOf(err); code != "files.into_itself" {
+		t.Errorf("Transfer into itself err = %v (code %q), want files.into_itself", err, code)
+	}
+}
+
+// F19.2.T2: a batch keeps running on the server when the client's call is
+// cancelled after the handler started (the handler's WithoutCancel, D10):
+// half a move would leave the user's files split between two folders.
+func TestRemoteFilesTransferOutlivesACancelledCall(t *testing.T) {
+	f := startDaemon(t)
+	c, _ := client(t, f)
+	dir := syncedTemp(t, c)
+	if err := os.MkdirAll(filepath.Join(dir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const n = 2000 // enough that the batch is still under way when the cancel lands
+	items := make([]string, n)
+	for i := range items {
+		items[i] = fmt.Sprintf("f%04d.txt", i)
+		if err := os.WriteFile(filepath.Join(dir, items[i]), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(ctxT(t))
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Files().Transfer(ctx, dir, workspace.TransferRequest{Items: items, Dir: "docs"})
+		done <- err
+	}()
+	// The handler has started once the first item is on the server's disk.
+	first := filepath.Join(dir, "docs", items[0])
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Lstat(first); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the batch never started on the server")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Logf("Transfer after cancel = %v (the call may have finished first)", err)
+	}
+
+	last := filepath.Join(dir, "docs", items[n-1])
+	for {
+		if _, err := os.Lstat(last); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the batch stopped when the call was cancelled: %s never arrived", items[n-1])
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for _, it := range items {
+		if _, err := os.Lstat(filepath.Join(dir, "docs", it)); err != nil {
+			t.Errorf("docs/%s on the server: %v", it, err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, it)); !os.IsNotExist(err) {
+			t.Errorf("%s still in the folder: %v", it, err)
+		}
 	}
 }
 

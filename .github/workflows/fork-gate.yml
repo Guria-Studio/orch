@@ -18,6 +18,14 @@ name: Fork gate
 # takes effect once it reaches main. A `pull_request` workflow would not do: on a fork it
 # gets a read-only token that cannot publish a check, and it runs the fork's
 # own copy of the workflow, which the fork can rewrite.
+#
+# GitHub also blocks pull_request_target in public repositories by default.
+# Without an Actions policy that allows the event for this file, every run
+# ends in `startup_failure` with 0 jobs, and the API shows no reason: only the
+# run page does ("GitHub restricts `pull_request_target` on public
+# repositories by default"). The policy is a repository setting, not
+# something this file can change. The command that creates it is in
+# docs/CI-REVIEW.md ("Settings it needs").
 
 on:
   pull_request_target:
@@ -51,7 +59,7 @@ jobs:
     steps:
       # The base branch's copy (pull_request_target's default ref), never the
       # PR's head. Only the gate's own two files.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |

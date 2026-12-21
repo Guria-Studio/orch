@@ -32,15 +32,33 @@ info:
 
 # Dev mode configuration
 dev_mode:
-  root_path: .
+  # The repo root, not desktop/: go.mod replaces github.com/Guria-Studio/orch
+  # with ../, so the app and the server builds link the root module's
+  # internal/ (the daemon among them), and a change there must rebuild both.
+  # Resolved against wails3 dev's working directory (desktop/); every command
+  # below runs in desktop/ (dir:). The dirs ignored are matched by name at any
+  # depth: no Go the app or orch compiles lives in them (so not the root's
+  # state/, whose name internal/state shares).
+  root_path: ..
   log_level: warn
   debounce: 1000
   ignore:
     dir:
       - .git
+      - .github
+      - .claude # Claude Code worktrees (.claude/worktrees)
+      - .orch
+      - .orchestrator
+      - .task
+      - .wails
       - node_modules
       - frontend
       - bin
+      - web
+      - site
+      - docs
+      - specs
+      - testdata
     file:
       - .DS_Store
       - .gitignore
@@ -50,11 +68,23 @@ dev_mode:
       - "*.go"
       - "*.js" # Watch for changes to JS/TS files included using the //wails:include directive.
       - "*.ts" # The frontend directory will be excluded entirely by the setting above.
+      - "*go.mod"
+      - "*go.sum"
     git_ignore: true
   executes:
+    # The server binaries a connect installs (desktop/Taskfile.yml
+    # build:server into bin/server), before the app starts so it reads the
+    # new SHA256SUMS. Task skips it while ../cmd, ../internal and the module
+    # files are unchanged. Not fatal: a failed build leaves no SHA256SUMS, so
+    # a connect says the binaries are missing instead of installing old ones.
+    - cmd: wails3 task build:server || echo "warning - wails3 task build:server failed - connecting to a server will fail until it builds"
+      dir: desktop
+      type: blocking
     - cmd: wails3 build DEV=true
+      dir: desktop
       type: blocking
     - cmd: wails3 task common:dev:frontend
+      dir: desktop
       type: background
       # The standard frontend task waits up to 60s for HTTP 200 from
       # FRONTEND_DEVSERVER_URL before starting the app. Override if needed;
@@ -64,6 +94,7 @@ dev_mode:
       #   timeout: "60s"
       #   interval: "200ms"
     - cmd: wails3 task run
+      dir: desktop
       type: primary
       exit_policy: shutdown
 

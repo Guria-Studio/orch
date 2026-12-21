@@ -51,8 +51,19 @@ const (
 // UpgradeAsk is the question put to the person before an upgrade ends the
 // server's sessions (FR-14).
 type UpgradeAsk struct {
-	From     string              // the server's orch version (its build when it names none)
+	From     string              // the server's orch version (versionName)
+	To       string              // this app's, which replaces it (versionName)
 	Sessions []workspace.Session // what replacing it ends
+}
+
+// versionName is how the question names a side's orch: its version, or its
+// build when the version says nothing (none, or a development build's "dev",
+// which both sides of a dev upgrade share).
+func versionName(orch, build string) string {
+	if orch == "" || orch == "dev" {
+		return orElse(build, orch)
+	}
+	return orch
 }
 
 // covers reports whether every session in live was shown in the ask.
@@ -183,7 +194,11 @@ func (c *connector) checkBuild(ctx context.Context, cl *Client) error {
 	}
 	if !c.opts.Upgrade.covers(sessions) {
 		return &UpgradeNeeded{
-			Ask: UpgradeAsk{From: orElse(h.Orch, h.Build), Sessions: sessions},
+			Ask: UpgradeAsk{
+				From:     versionName(h.Orch, h.Build),
+				To:       versionName(c.opts.Hello.Orch, c.opts.Hello.Build),
+				Sessions: sessions,
+			},
 			err: versionMismatch(h.Build, c.opts.Hello.Build, len(sessions)),
 		}
 	}

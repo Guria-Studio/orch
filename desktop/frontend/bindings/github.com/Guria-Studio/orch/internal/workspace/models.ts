@@ -166,6 +166,51 @@ export interface FileContent {
 }
 
 /**
+ * FolderOverview is what the sidebar shows of one added folder: its
+ * checkout, its task worktrees and its open pull requests (docs/arch/005,
+ * C1). A problem with this folder alone is ErrorCode, not an error of the
+ * call.
+ */
+export interface FolderOverview {
+    /**
+     * as asked; qualified (remote://<sid>/…) by the remote client
+     */
+    "root": string;
+
+    /**
+     * Branch "" detached-unreadable or not a repo; Repo false for no git
+     */
+    "checkout": Checkout;
+
+    /**
+     * RFC 3339 UTC, mtime of logs/HEAD else HEAD; "" unknown (F13)
+     */
+    "headAt": string;
+
+    /**
+     * an orch project: Worktrees were read
+     */
+    "orch": boolean;
+
+    /**
+     * [] for a plain folder
+     */
+    "worktrees": WorktreeOverview[] | null;
+
+    /**
+     * more than MaxWorktrees
+     */
+    "truncated": boolean;
+
+    /**
+     * State "off" until F13
+     */
+    "prs": PRSummary;
+    "errorCode"?: string;
+    "params"?: { [_ in string]?: string } | null;
+}
+
+/**
  * GitChange is one changed path. A file with both staged and unstaged edits is
  * listed once in Staged and once in Changes.
  */
@@ -334,6 +379,23 @@ export interface OpenApp {
 }
 
 /**
+ * OpenPR is one open pull request or merge request.
+ */
+export interface OpenPR {
+    /**
+     * PR number / MR iid
+     */
+    "number": number;
+    "url": string;
+    "title": string;
+
+    /**
+     * head / source branch
+     */
+    "branch": string;
+}
+
+/**
  * Opened describes a new conversation.
  */
 export interface Opened {
@@ -361,6 +423,39 @@ export interface Opened {
      * false there means the agent starts without the earlier context.
      */
     "resumed": boolean;
+}
+
+/**
+ * PRSummary is the open pull requests (merge requests) of a folder's forge.
+ */
+export interface PRSummary {
+    /**
+     * "ok" | "pending" (never listed yet) | "off" (no forge: vcs.provider
+     * local, no origin) | "no_cli" | "no_auth" | "unsupported" (origin
+     * neither GitHub nor GitLab) | "error"
+     */
+    "state": string;
+
+    /**
+     * "github" | "gitlab"
+     */
+    "provider"?: string;
+
+    /**
+     * RFC 3339 UTC of the listing shown
+     */
+    "readAt"?: string;
+
+    /**
+     * same-repository open PRs/MRs, any head
+     */
+    "open": OpenPR[] | null;
+    "truncated"?: boolean;
+
+    /**
+     * last stderr line on "error"/"no_auth", ≤ 200 chars
+     */
+    "detail"?: string;
 }
 
 /**
@@ -406,6 +501,12 @@ export interface PromptBlock {
     "mimeType"?: string;
     "data"?: string;
 }
+
+/**
+ * Resolution is what to do with a dropped item whose name is taken in the
+ * destination folder: "keep_both", "replace" or "skip".
+ */
+export type Resolution = string;
 
 /**
  * RunState is a project's `orch run`, as run.start and run.stop answer it.
@@ -589,6 +690,97 @@ export interface TaskWorktree {
 }
 
 /**
+ * TransferConflict is a dropped item whose name exists in the destination.
+ */
+export interface TransferConflict {
+    /**
+     * the dropped item's rel path
+     */
+    "item": string;
+
+    /**
+     * the destination entry's rel path
+     */
+    "existing": string;
+    "itemDir": boolean;
+    "existingDir": boolean;
+}
+
+/**
+ * TransferItem is the outcome of one item of a batch.
+ */
+export interface TransferItem {
+    "from": string;
+
+    /**
+     * set when moved or copied
+     */
+    "to"?: string;
+
+    /**
+     * "moved" | "copied" | "skipped" | "failed"
+     */
+    "status": string;
+
+    /**
+     * an existing entry went to the Trash
+     */
+    "replaced"?: boolean;
+
+    /**
+     * symlinks left out of a copied folder
+     */
+    "skipped"?: string[] | null;
+
+    /**
+     * failed: CodeOf the cause
+     */
+    "code"?: string;
+    "params"?: { [_ in string]?: string } | null;
+
+    /**
+     * failed: the English sentence
+     */
+    "error"?: string;
+}
+
+/**
+ * TransferRequest is a batch move (or, with Copy, copy) of Items into Dir.
+ */
+export interface TransferRequest {
+    /**
+     * rel paths, at least one
+     */
+    "items": string[] | null;
+
+    /**
+     * destination folder, "" = the root
+     */
+    "dir": string;
+    "copy": boolean;
+
+    /**
+     * by item rel path
+     */
+    "resolve"?: { [_ in string]?: Resolution } | null;
+}
+
+/**
+ * TransferResult is what a Transfer did.
+ */
+export interface TransferResult {
+    /**
+     * Conflicts non-empty means nothing was done: ask, then call again with Resolve.
+     */
+    "conflicts"?: TransferConflict[] | null;
+
+    /**
+     * one per normalised item, in order
+     */
+    "items"?: TransferItem[] | null;
+}
+
+/**
  * WorktreeList is a project's task worktrees.
  */
 export interface WorktreeList {
@@ -598,6 +790,25 @@ export interface WorktreeList {
      * more than maxWorktrees
      */
     "truncated": boolean;
+}
+
+/**
+ * WorktreeOverview is one task worktree of an orch project.
+ */
+export interface WorktreeOverview {
+    "taskId": string;
+
+    /**
+     * absolute, verified; qualified for a remote one
+     */
+    "root": string;
+    "branch": string;
+    "legacy": boolean;
+
+    /**
+     * as FolderOverview.HeadAt, the worktree's own git dir
+     */
+    "headAt": string;
 }
 
 /**

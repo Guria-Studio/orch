@@ -1,4 +1,18 @@
-import { bundledLanguagesInfo } from "shiki";
+// Only the language table, from shiki/langs: importing it from "shiki" pulled
+// shiki's whole runtime (core, textmate, oniguruma, themes) into the main entry
+// (F21.1.T1). The runtime loads through loadShiki.
+import { bundledLanguagesInfo } from "shiki/langs";
+import { onceLoader } from "./chunkLoad";
+
+// shiki's runtime, a chunk of its own: one load shared by the idle prefetch
+// (prefetchShiki, from App), the markdown and code highlighters and the diffs.
+// A failed load is forgotten, so the next highlight tries again.
+export const loadShiki = onceLoader(() => import("shiki"));
+
+// A failed prefetch is left for the first highlight to retry.
+export function prefetchShiki() {
+  loadShiki().catch(() => {});
+}
 
 // Past this a file is shown plain: highlighting a huge file stalls the window.
 export const MAX_HIGHLIGHT = 300_000;
@@ -39,7 +53,7 @@ export const isPDF = (path: string) => /\.pdf$/i.test(path);
 // code as shiki's HTML (it escapes the code), loading shiki and the
 // language only when first needed.
 export async function highlight(code: string, lang: string): Promise<string> {
-  const { codeToHtml } = await import("shiki");
+  const { codeToHtml } = await loadShiki();
   return codeToHtml(code, { lang, theme: "github-dark-default" });
 }
 

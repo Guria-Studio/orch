@@ -105,6 +105,11 @@ func startDaemon(t *testing.T, setup ...func(*Daemon)) fixture {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("SHELL", "/bin/sh")
+	// On macOS /bin/sh is bash, which writes $HOME/.bash_history when a
+	// shell a test typed into is hung up at shutdown. The daemon does not
+	// wait for that exit, so the file can land while t.TempDir removes home
+	// ("directory not empty"). An empty HISTFILE saves no history.
+	t.Setenv("HISTFILE", "")
 	sock := filepath.Join(shortDir(t), "run", "ws.sock")
 	lg := &logs{}
 	d, err := New(Options{Socket: sock, Version: "v0.0.0-test", Logf: lg.logf})

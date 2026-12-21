@@ -5,6 +5,7 @@ import { IconButton, ResizeHandle } from "./bits";
 import { useGitStatus } from "../gitStatus";
 import { totalChanges } from "../scm";
 import { FileTree } from "./Files";
+import type { Move } from "../fileTransfer";
 import { SearchPanel } from "./SearchPanel";
 import { ProjectSettings } from "./ProjectPanels";
 import { SourceControl } from "./SourceControl";
@@ -46,9 +47,11 @@ export function RightSidebar({
   openFile,
   onOpenFile,
   onOpenBrowser,
+  onMoved,
   onOpenDiff,
   onToggle,
   focusSearch = 0,
+  showScm = 0,
   servers,
 }: {
   width: number;
@@ -62,21 +65,30 @@ export function RightSidebar({
   openFile: string;
   onOpenFile: (path: string) => void;
   onOpenBrowser?: (path: string) => void;
+  /** Items moved in the tree, so open tabs can follow them (F19.5). */
+  onMoved?: (root: string, moves: Move[]) => void;
   onOpenDiff?: (path: string, staged: boolean) => void;
   onToggle: () => void;
   /** A counter: each bump (⇧⌘F) switches to the Search tab and focuses its query box. */
   focusSearch?: number;
+  /** A counter: each bump (the footer's branch) switches to the Source Control tab. */
+  showScm?: number;
   /** What the "server" events say; names the folder's host in the Files header. */
   servers?: ServersState;
 }) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("files");
+  // Opening a task shows its details; leaving it goes back to the files. It
+  // runs first: a panel mounted by a bump (the footer opens it and asks for
+  // Source Control in one go) must end on the tab it was asked for.
+  const taskId = task?.id ?? "";
+  useEffect(() => setTab(taskId ? "details" : "files"), [taskId]);
   useEffect(() => {
     if (focusSearch > 0) setTab("search");
   }, [focusSearch]);
-  // Opening a task shows its details; leaving it goes back to the files.
-  const taskId = task?.id ?? "";
-  useEffect(() => setTab(taskId ? "details" : "files"), [taskId]);
+  useEffect(() => {
+    if (showScm > 0) setTab("scm");
+  }, [showScm]);
   // Settings is orch's config.yaml: a folder orch was never set up in has none,
   // so the tab is not there, and leaving an orch folder leaves the tab too.
   const isOrch = project !== null;
@@ -118,7 +130,7 @@ export function RightSidebar({
                   <HostBadge root={root} servers={servers} />
                 </div>
               )}
-              <FileTree root={root} selected={openFile} onOpen={onOpenFile} onOpenBrowser={onOpenBrowser} servers={servers} />
+              <FileTree root={root} selected={openFile} onOpen={onOpenFile} onOpenBrowser={onOpenBrowser} onMoved={onMoved} servers={servers} />
             </>
           ) : (
             <Empty>{t("shell.panel.no_folder")}</Empty>

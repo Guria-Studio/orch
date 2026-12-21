@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/chat"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/remote"
 )
@@ -37,9 +38,10 @@ func init() {
 	}
 }
 
-// fakeAgent answers initialize and session/new, and each prompt with one
-// agent_message_chunk "echo: <text>" and end_turn. It ends with its stdin, or
-// on SIGTERM.
+// fakeAgent answers initialize and session/new (modes "ask" and "code", and a
+// model option "small" or "large"), session/set_mode and
+// session/set_config_option, and each prompt with one agent_message_chunk
+// "echo: <text>" and end_turn. It ends with its stdin, or on SIGTERM.
 func fakeAgent() {
 	if p := os.Getenv(fakePIDEnv); p != "" {
 		_ = os.WriteFile(p, []byte(strconv.Itoa(os.Getpid())), 0o600)
@@ -65,7 +67,17 @@ func fakeAgent() {
 		case "initialize":
 			reply(map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "fake", "version": "1.0"}, "agentCapabilities": map[string]any{}})
 		case "session/new":
-			reply(map[string]any{"sessionId": "s1"})
+			reply(map[string]any{"sessionId": "s1",
+				"modes": map[string]any{"currentModeId": "ask", "availableModes": []any{
+					map[string]string{"id": "ask", "name": "Ask"}, map[string]string{"id": "code", "name": "Code"},
+				}},
+				"configOptions": []any{map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select",
+					"currentValue": "small", "options": []any{
+						map[string]string{"value": "small", "name": "Small"}, map[string]string{"value": "large", "name": "Large"},
+					}}},
+			})
+		case "session/set_mode", "session/set_config_option":
+			reply(map[string]any{})
 		case "session/prompt":
 			text := ""
 			if len(m.Params.Prompt) > 0 {
@@ -329,5 +341,92 @@ func TestAgentsOpenRunsAFoldersOwnCommandOnlyWhenTrusted(t *testing.T) {
 	agentPID(t, pidFile)
 	if err := c.Agents().Close(ctxT(t), opened.ID); err != nil {
 		t.Errorf("Close: %v", err)
+	}
+}
+
+// F8.2: the rest of a conversation on a server, through the client the
+// desktop uses for a remote root (it answered remote.protocol {part: agents}
+// before): the picker's agent ids and list, which are agent ids, not
+// session ids, and the settings, mentions turn, cancel and state of the
+// conversation agents.open answered, under its session id.
+func TestAgentsListAndAConversationsSettingsGoThroughTheServer(t *testing.T) {
+	_, c, _ := agentFixture(t)
+	dir := agentFolder(t)
+	if _, _, err := c.SyncFolders(ctxT(t), "test-mac", []string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	agents := c.Agents()
+
+	ids, err := agents.IDs(ctxT(t), dir)
+	if err != nil || len(ids) == 0 || ids[0] != "fake" {
+		t.Fatalf("IDs = %q, %v; want the folder's own agent fake first", ids, err)
+	}
+	list, err := agents.List(ctxT(t), dir)
+	if err != nil || !slices.ContainsFunc(list, func(a workspace.AgentInfo) bool { return a.ID == "fake" }) {
+		t.Fatalf("List = %+v, %v; want the agent fake", list, err)
+	}
+
+	opened, err := agents.Open(trusted(t), dir, ids[0], "")
+	if err != nil {
+		t.Fatalf("Open(%s): %v", ids[0], err)
+	}
+	defer func() {
+		if err := agents.Close(ctxT(t), opened.ID); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	}()
+	model := func(st chat.State) any {
+		for _, o := range st.Options {
+			if o.Category == "model" {
+				return o.CurrentValue
+			}
+		}
+		return nil
+	}
+	st, err := agents.State(ctxT(t), opened.ID)
+	if err != nil || st.Modes == nil || st.Modes.CurrentModeID != "ask" || model(st) != "small" {
+		t.Fatalf("State = %+v, %v; want mode ask and model small", st, err)
+	}
+
+	if err := agents.SetMode(ctxT(t), opened.ID, "code"); err != nil {
+		t.Fatalf("SetMode: %v", err)
+	}
+	if err := agents.SetOption(ctxT(t), opened.ID, "model", "large"); err != nil {
+		t.Fatalf("SetOption: %v", err)
+	}
+	if st, err = agents.State(ctxT(t), opened.ID); err != nil || st.Modes == nil || st.Modes.CurrentModeID != "code" || model(st) != "large" {
+		t.Errorf("State after SetMode and SetOption = %+v, %v; want mode code and model large", st, err)
+	}
+	// The agent's refusal comes back as it was said, not as remote.protocol.
+	err = agents.SetOption(ctxT(t), opened.ID, "model", "huge")
+	if code, _ := workspace.CodeOf(err); err == nil || code != "" || !strings.Contains(err.Error(), "huge") {
+		t.Errorf("SetOption(model, huge) = %v (code %q); want the agent's refusal", err, code)
+	}
+
+	rec := newChatRec()
+	detach, err := agents.Attach(ctxT(t), opened.ID, 0, rec.sink)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	defer detach()
+	if err := agents.SendBlocks(ctxT(t), opened.ID, []workspace.PromptBlock{{Kind: "text", Text: "with blocks"}}); err != nil {
+		t.Fatalf("SendBlocks: %v", err)
+	}
+	rec.waitText(t, "echo: with blocks")
+	if err := agents.Cancel(ctxT(t), opened.ID); err != nil {
+		t.Errorf("Cancel: %v", err)
+	}
+
+	// A session id the server does not hold is refused for each.
+	const unknown = "000000000000"
+	for name, err := range map[string]error{
+		"SetOption": agents.SetOption(ctxT(t), unknown, "model", "large"),
+		"SetMode":   agents.SetMode(ctxT(t), unknown, "code"),
+		"Cancel":    agents.Cancel(ctxT(t), unknown),
+		"State":     func() error { _, err := agents.State(ctxT(t), unknown); return err }(),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "no chat session "+unknown) {
+			t.Errorf("%s of an unknown session = %v; want no chat session", name, err)
+		}
 	}
 }

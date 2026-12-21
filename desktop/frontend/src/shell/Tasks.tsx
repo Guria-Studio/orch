@@ -1,25 +1,25 @@
-import { useState } from "react";
-import { Columns3, FlaskConical, GitFork, GitPullRequest, Layers, List, ListTodo, Map as PlanIcon, Search, ShieldCheck, Sparkles } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
+import { Columns3, GitFork, Layers, List, ListTodo, Map as PlanIcon, Search, Sparkles } from "lucide-react";
 import { ago, canInitOrch, type Task, type Workspace } from "../api";
-import { CARD_H, CARD_W, COLUMNS, drawing, filterTasks, kanban, phases, statusLabel } from "../board";
+import { COLUMNS, filterTasks, kanban, phases, statusLabel } from "../board";
 import { hostLabel, parseRoot } from "../hosts";
 import { useT, type MessageKey } from "../i18n";
 import type { ServerInfo } from "../servers";
 import { StatusDot } from "./bits";
 import { RunPanel } from "./RunPanel";
-import { CIView, ReviewView } from "./Delivery";
-import { TestsView } from "./TestsView";
 
-type Tab = "list" | "kanban" | "phases" | "graph" | "ci" | "review" | "tests";
+// The graph is a canvas with its own gestures: a lazy chunk, off the main entry.
+const TaskGraph = lazy(() => import("./graph/TaskGraph").then((m) => ({ default: m.TaskGraph })));
+
+// The ways of viewing a folder's tasks. Its CI, Review and Tests are the
+// Quality page's (Quality.tsx).
+type Tab = "list" | "kanban" | "phases" | "graph";
 
 const tabs: { id: Tab; label: MessageKey; icon: typeof Columns3 }[] = [
   { id: "list", label: "tasks.view.list", icon: List },
   { id: "kanban", label: "tasks.view.kanban", icon: Columns3 },
   { id: "phases", label: "tasks.view.phases", icon: Layers },
   { id: "graph", label: "tasks.view.graph", icon: GitFork },
-  { id: "ci", label: "tasks.view.ci", icon: GitPullRequest },
-  { id: "review", label: "tasks.view.review", icon: ShieldCheck },
-  { id: "tests", label: "tasks.view.tests", icon: FlaskConical },
 ];
 
 const statusBorder: Record<string, string> = {
@@ -119,14 +119,7 @@ export function Tasks({
       </div>
       <RunPanel root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} />
       <div className="min-h-0 flex-1">
-        {tab === "ci" ? (
-          // The pipeline is the project's, with or without tasks.
-          <CIView project={p} selected={selected} onSelect={onSelect} />
-        ) : tab === "review" ? (
-          <ReviewView project={p} />
-        ) : tab === "tests" ? (
-          <TestsView project={p} onSelect={onSelect} />
-        ) : p.tasks.length === 0 ? (
+        {p.tasks.length === 0 ? (
           <Empty title={t("tasks.empty.title")}>
             <p>{t("tasks.empty.body")}</p>
             {onPlan && (
@@ -147,7 +140,9 @@ export function Tasks({
         ) : tab === "phases" ? (
           <Phases tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : (
-          <Graph tasks={p.tasks} selected={selected} onSelect={onSelect} />
+          <Suspense fallback={null}>
+            <TaskGraph project={p} tasks={p.tasks} selected={selected} onSelect={onSelect} />
+          </Suspense>
         )}
       </div>
     </div>
@@ -290,52 +285,7 @@ function Phases({ tasks, selected, onSelect }: ViewProps) {
   );
 }
 
-function Graph({ tasks, selected, onSelect }: ViewProps) {
-  const d = drawing(tasks);
-  return (
-    <div className="h-full overflow-auto p-6">
-      <div className="relative" style={{ width: d.width, height: d.height }}>
-        <svg width={d.width} height={d.height} className="absolute inset-0 overflow-visible" aria-hidden>
-          {d.edges.map((e) => (
-            <path
-              key={`${e.source}>${e.target}`}
-              d={e.d}
-              fill="none"
-              strokeWidth={1.5}
-              className={selected === e.source || selected === e.target ? "stroke-accent" : "stroke-white/20"}
-            />
-          ))}
-        </svg>
-        {tasks.map((t) => {
-          const p = d.pos.get(t.id);
-          if (!p) return null;
-          return (
-            // A div, not a button: WebKit does not clip a button's text to its
-            // box, so long titles spilled out of the card.
-            <div
-              key={t.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => onSelect(t.id)}
-              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onSelect(t.id)}
-              title={t.title}
-              className={`absolute flex cursor-pointer flex-col justify-center gap-0.5 overflow-hidden rounded-md border bg-card px-2.5 py-1.5 hover:border-accent/60 ${selected === t.id ? "border-accent" : statusBorder[t.status]}`}
-              style={{ left: p.x, top: p.y, width: CARD_W, height: CARD_H }}
-            >
-              <span className="flex min-w-0 items-center gap-1.5 font-mono text-3xs text-muted-fg">
-                <StatusDot status={t.status} />
-                <span className="truncate">{t.id}</span>
-              </span>
-              <span className="line-clamp-2 text-xs leading-snug break-words">{t.title}</span>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function Empty({ title, children }: { title: string; children: React.ReactNode }) {
+export function Empty({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="flex h-full items-center justify-center p-8">
       <div className="max-w-sm text-center text-sm text-muted-fg">

@@ -21,6 +21,7 @@ vi.mock("./Shares", () => ({ ShareBadge: () => null }));
 import { remoteFolders, useRemoteFolders } from "../remoteFolders";
 import { initialServers, serversAction } from "../servers";
 import { ServersSection, useServers } from "./Servers";
+import { emptyOverviews } from "../sidebarSnapshot";
 import { Sidebar } from "./Sidebar";
 
 const noop = () => {};
@@ -38,7 +39,8 @@ function Window({ onWorkspace }: { onWorkspace: (root: string) => void }) {
         activeRoot=""
         remoteFolders={folders}
         servers={state.servers}
-        running={0}
+        overviews={emptyOverviews()}
+        projects={[]}
         conversations={[]}
         chatId=""
         view="home"
@@ -53,7 +55,6 @@ function Window({ onWorkspace }: { onWorkspace: (root: string) => void }) {
         onOpenTerminal={noop}
         onNewConversation={noop}
         onToggle={noop}
-        onSetup={noop}
       />
       <ServersSection servers={state.servers} onServer={dispatch} onTerminal={noop} onFoldersChanged={() => void remoteFolders.reload()} />
     </>
@@ -91,7 +92,7 @@ describe("a remote folder added in Settings", () => {
     const group = folder.closest<HTMLElement>("[role=group]")!;
     expect(group.getAttribute("aria-label")).toBe("devbox");
     expect(within(group).getByLabelText("devbox: Connected")).toBeTruthy();
-    fireEvent.click(folder);
+    fireEvent.click(group.querySelector<HTMLElement>('[data-row^="checkout:"] button:not([data-row-toggle])')!); // the checkout row opens it
     expect(onWorkspace).toHaveBeenCalledWith("remote://ab12cd34/srv/app");
   });
 });

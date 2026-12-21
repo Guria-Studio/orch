@@ -143,7 +143,8 @@ func (c *Client) Server() string { return c.server }
 
 // Info is the daemon's host.info. A field it leaves empty is taken from
 // the daemon's HELLO when Connect built the client: the os, arch and home
-// it announced, and its orch version.
+// it announced, and its orch version. A dev build's version ("dev") is its
+// build key (dev-<sha12>) instead, the name the upgrade ask gives it too.
 func (c *Client) Info(ctx context.Context) (workspace.HostInfo, error) {
 	var info workspace.HostInfo
 	if err := c.conn.Call(ctx, wire.MethodHostInfo, nil, &info); err != nil {
@@ -153,7 +154,7 @@ func (c *Client) Info(ctx context.Context) (workspace.HostInfo, error) {
 		info.OS = orElse(info.OS, h.OS)
 		info.Arch = orElse(info.Arch, h.Arch)
 		info.Home = orElse(info.Home, h.Home)
-		info.Version = orElse(info.Version, h.Orch)
+		info.Version = versionName(orElse(info.Version, h.Orch), h.Build)
 	}
 	return info, nil
 }

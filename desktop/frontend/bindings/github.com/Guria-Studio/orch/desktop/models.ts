@@ -308,6 +308,27 @@ export type GitDiff = workspace$0.GitDiff;
 export type GitStatus = workspace$0.GitStatus;
 
 /**
+ * HostState is how one host answered a Snapshot (docs/arch/005, C4).
+ */
+export interface HostState {
+    /**
+     * "local" | server id
+     */
+    "host": string;
+    "ok": boolean;
+
+    /**
+     * remote.offline | remote.protocol | remote.timeout | …
+     */
+    "errorCode"?: string;
+
+    /**
+     * remote.offline carries since
+     */
+    "params"?: { [_ in string]?: string } | null;
+}
+
+/**
  * The result types of Files, Git and Search live in internal/workspace (arch
  * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
  * keep the bound methods' signatures, and so the bindings' shapes, as they
@@ -466,6 +487,12 @@ export interface Prefs {
      * CLI not named (and every old file) has it on.
      */
     "usageOff"?: string[] | null;
+
+    /**
+     * StatusBarOff are the ids of the footer items switched off in Settings ›
+     * Status bar (statusbar.go); an item not named (and every old file) shows.
+     */
+    "statusBarOff"?: string[] | null;
 
     /**
      * ClaudeLiveUsage lets the usage panel read Claude's 5-hour and weekly
@@ -671,6 +698,14 @@ export interface ServerInfo {
     "home": string;
 
     /**
+     * Version is the orch the server's daemon runs (host.info; a dev build's
+     * install key, dev-<sha12>, in place of "dev"), "" until it answered:
+     * after a connect it is this app's (an older or newer daemon is replaced,
+     * remote/upgrade.go), and the row shows it.
+     */
+    "version"?: string;
+
+    /**
      * Error, ErrorCode and Params say why it is offline, when it failed.
      */
     "error"?: string;
@@ -775,6 +810,26 @@ export interface ShareInstallGuide {
 export interface ShareInstallStep {
     "title": string;
     "command": string;
+}
+
+/**
+ * SidebarSnapshot is the sidebar's view of every folder it was asked about.
+ */
+export interface SidebarSnapshot {
+    /**
+     * RFC 3339 UTC
+     */
+    "at": string;
+
+    /**
+     * asked order; a not-ok host's folders are absent
+     */
+    "folders": workspace$0.FolderOverview[] | null;
+
+    /**
+     * one per host asked, "local" first
+     */
+    "hosts": HostState[] | null;
 }
 
 /**
@@ -937,10 +992,12 @@ export interface TerminalEvent {
 
 /**
  * UpgradeAsk is the question a server of another build asks before its
- * daemon is replaced (FR-14): the build it runs and the sessions it would end.
+ * daemon is replaced (FR-14): the orch it runs, the one this app replaces it
+ * with, and the sessions it would end.
  */
 export interface UpgradeAsk {
     "from": string;
+    "to": string;
     "sessions": workspace$0.Session[] | null;
 }
 

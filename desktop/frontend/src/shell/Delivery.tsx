@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ChevronRight, GitPullRequest } from "lucide-react";
 import { Browser } from "@wailsio/runtime";
 import { projectBase, type ProjectRef, type ProjectTasks, type Task } from "../api";
 import { CARD_H, CARD_W } from "../board";
 import { fixedRate, jobGraph, maxRetries, pipelineStages, prLabel, prTasks, type CiResponse, type CiWorkflow, type Metrics, type MetricsRow, type Stage } from "../delivery";
+import { ciGraphKey } from "../graphViews";
 import { fmt, useT, type MessageKey } from "../i18n";
 import { errorText } from "../taskApi";
 import { StatusDot } from "./bits";
+import type { CanvasNode } from "./graph/canvasApi";
+import { GraphCanvas } from "./graph/GraphCanvas";
 
 // The Tasks tab's two views of what happens after the agent: CI (the pipeline
 // as the project set it up, each workflow's jobs as a graph, the pull requests
@@ -155,7 +158,7 @@ export function CIView({ project, selected, onSelect }: { project: ProjectTasks;
         ) : (
           <div className="space-y-4">
             {ci.workflows.map((w) => (
-              <Workflow key={w.file} workflow={w} />
+              <Workflow key={w.file} workflow={w} project={project} />
             ))}
           </div>
         )}
@@ -190,9 +193,17 @@ function PrRow({ task, selected, retries, onSelect }: { task: Task; selected: bo
 
 // One workflow file: what triggers it, and its jobs as a graph, each job one
 // column after the jobs it needs.
-function Workflow({ workflow: w }: { workflow: CiWorkflow }) {
+function Workflow({ workflow: w, project }: { workflow: CiWorkflow; project: ProjectRef }) {
   const t = useT();
   const { jobs, drawing: d } = jobGraph(w);
+  const nodes = useMemo<CanvasNode[]>(
+    () =>
+      jobs.flatMap((j) => {
+        const p = d.pos.get(j.id);
+        return p ? [{ id: j.id, rect: { x: p.x, y: p.y, w: CARD_W, h: CARD_H }, tone: "#71717a" }] : [];
+      }),
+    [jobs, d],
+  );
   return (
     <section className="rounded-lg border border-line">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-2">
@@ -206,33 +217,39 @@ function Workflow({ workflow: w }: { workflow: CiWorkflow }) {
       ) : jobs.length === 0 ? (
         <p className={`px-3 py-2 ${note}`}>{t("ci.workflow.no_jobs")}</p>
       ) : (
-        <div className="overflow-auto p-4">
-          <div className="relative" style={{ width: d.width, height: d.height }}>
-            <svg width={d.width} height={d.height} className="absolute inset-0 overflow-visible" aria-hidden>
-              {d.edges.map((e) => (
-                <path key={`${e.source}>${e.target}`} d={e.d} fill="none" strokeWidth={1.5} className="stroke-white/20" />
-              ))}
-            </svg>
-            {jobs.map((j) => {
-              const p = d.pos.get(j.id);
-              if (!p) return null;
-              const steps = j.steps ?? [];
-              return (
-                <div
-                  key={j.id}
-                  title={j.parse_error || steps.join("\n")}
-                  className={`absolute flex flex-col justify-center gap-0.5 overflow-hidden rounded-md border bg-card px-2.5 py-1.5 ${j.parse_error ? "border-amber-500/50" : "border-line-strong"}`}
-                  style={{ left: p.x, top: p.y, width: CARD_W, height: CARD_H }}
-                >
-                  <span className="truncate text-xs">{j.name || j.id}</span>
-                  <span className="truncate font-mono text-3xs text-muted-fg">
-                    {j.id} · {t("ci.job.steps", { count: steps.length })}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <GraphCanvas
+          drawing={d}
+          nodes={nodes}
+          viewKey={ciGraphKey(projectBase(project), w.file)}
+          label={t("canvas.label.ci", { workflow: w.name || w.file })}
+          wheel="after-activate"
+          height={360}
+        >
+          <svg width={d.width} height={d.height} className="absolute inset-0 overflow-visible" aria-hidden>
+            {d.edges.map((e) => (
+              <path key={`${e.source}>${e.target}`} d={e.d} fill="none" strokeWidth={1.5} className="stroke-white/20" />
+            ))}
+          </svg>
+          {jobs.map((j) => {
+            const p = d.pos.get(j.id);
+            if (!p) return null;
+            const steps = j.steps ?? [];
+            return (
+              <div
+                key={j.id}
+                data-canvas-node={j.id}
+                title={j.parse_error || steps.join("\n")}
+                className={`absolute flex flex-col justify-center gap-0.5 overflow-hidden rounded-md border bg-card px-2.5 py-1.5 ${j.parse_error ? "border-amber-500/50" : "border-line-strong"}`}
+                style={{ left: p.x, top: p.y, width: CARD_W, height: CARD_H }}
+              >
+                <span className="truncate text-xs">{j.name || j.id}</span>
+                <span className="truncate font-mono text-3xs text-muted-fg">
+                  {j.id} · {t("ci.job.steps", { count: steps.length })}
+                </span>
+              </div>
+            );
+          })}
+        </GraphCanvas>
       )}
     </section>
   );

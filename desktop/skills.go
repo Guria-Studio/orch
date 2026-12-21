@@ -25,7 +25,7 @@ type Skills struct {
 // newSkills reads the real home (and $CODEX_HOME, as `orch install-skills`
 // does for codex).
 func newSkills() *Skills {
-	home, err := os.UserHomeDir()
+	home, err := userHomeDir()
 	if err != nil {
 		return &Skills{}
 	}

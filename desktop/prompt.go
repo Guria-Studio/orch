@@ -19,8 +19,15 @@ type PromptBlock = workspace.PromptBlock
 
 // SendBlocks starts a turn with blocks: text, @-mentions and images (see
 // PromptBlock). Send is the same with one text block. The blocks are checked
-// and the mentions made links by local.Chats (F8.2).
+// and the mentions made links by local.Chats (F8.2), the server's for a
+// remote conversation.
 func (c *ChatService) SendBlocks(id string, blocks []PromptBlock) error {
+	if a, plain, remote, err := c.remoteOf(id); remote {
+		if err != nil {
+			return err
+		}
+		return a.SendBlocks(callCtx(), plain, blocks)
+	}
 	s, err := c.session(id)
 	if err != nil {
 		return err

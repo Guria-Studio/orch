@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, ArrowLeft, ChevronDown, ChevronUp, FileText, GitMerge, GitPullRequest, PanelRightClose, PanelRightOpen } from "lucide-react"
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom"
+import { Link, useLocation, useNavigate, useParams } from "react-router"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"

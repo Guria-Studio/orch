@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest"
 import type { ReactNode } from "react"
 import { render, screen } from "@testing-library/react"
-import { MemoryRouter, useLocation } from "react-router-dom"
+import { MemoryRouter, useLocation } from "react-router"
 import { describe, expect, it, vi } from "vitest"
 import { AppRoutes } from "@/App"
 

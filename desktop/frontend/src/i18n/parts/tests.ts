@@ -1,10 +1,10 @@
 import type { Shape } from "./shape";
 
-// The Tasks tab's Tests view (the E2E runs the local verify collected) and a
+// The Quality page's Tests view (the E2E runs the local verify collected) and a
 // task's evidence. The wordings follow the dashboard's (web/src/i18n, tests.*
 // and evidence.*).
 export const en = {
-  "tasks.view.tests": "Tests",
+  "quality.tab.tests": "Tests",
 
   "tests.loading": "Reading the E2E runs…",
   "tests.failed": "Couldn't read the E2E runs: {error}",
@@ -49,7 +49,7 @@ export const en = {
 };
 
 export const es = {
-  "tasks.view.tests": "Tests",
+  "quality.tab.tests": "Tests",
 
   "tests.loading": "Leyendo las corridas E2E…",
   "tests.failed": "No se pudieron leer las corridas E2E: {error}",
@@ -94,7 +94,7 @@ export const es = {
 } satisfies Shape<typeof en>;
 
 export const pt = {
-  "tasks.view.tests": "Testes",
+  "quality.tab.tests": "Testes",
 
   "tests.loading": "Lendo as execuções E2E…",
   "tests.failed": "Não foi possível ler as execuções E2E: {error}",

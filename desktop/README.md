@@ -45,6 +45,12 @@ cd desktop/frontend && pnpm typecheck
 
 ## Use
 
+Navigation lives in the icon rail at the window's left edge: Projects (⌘B),
+Tasks (⇧⌘T), Quality, Agents and Skills, with Settings (⌘,) at the bottom; the
+tooltips name each view and its shortcut, and the current view is highlighted.
+⌘B hides only the panel beside the rail (the projects), never the rail. The
+agents row sits under the panel's search.
+
 1. Add your projects: **+** in the sidebar (or ⌘O) opens the *Add project*
    menu. Its header picks where (this Mac or a saved server, remembered; an
    offline server is connected when chosen and the actions wait for it), then
@@ -78,6 +84,30 @@ cd desktop/frontend && pnpm typecheck
    was opened (*Reload* or *Overwrite*). A dot marks a tab with unsaved
    changes and closing it asks; saving inside a task's worktree asks first.
    Binary files and files over 1 MB stay read-only.
+
+   Move and copy inside the tree (one batch, one call to `Files.Transfer`):
+   - **Drag and drop**: drag a row onto a folder to move it there. Hold
+     **⌥** while dropping to copy instead. A folder cannot go into itself,
+     and dropping where it already is does nothing; a refusal says why.
+   - **Multi-select**: ⌘-click toggles a row, ⇧-click selects a range; drag,
+     Cut and Copy then act on all of them (a folder selected along with what
+     is inside it takes those along once).
+   - **Cut / Copy / Paste**: ⌘X, ⌘C and ⌘V do the same from the keyboard
+     (Cut is in the right-click menu too). Cut then Paste moves, Copy then
+     Paste copies.
+   - **Conflicts**: when a name is taken in the destination, nothing is
+     overwritten until you choose, one conflict at a time: *Keep both*
+     (`name (1).ext`, the default), *Replace* or *Skip*; *Apply to all* gives
+     the rest of the batch the same answer, and Escape skips what is left.
+     *Replace* is not offered on a server's folder.
+   - **No undo; Replace uses the Trash.** A move or copy cannot be undone. A
+     file or folder that *Replace* overwrites is not deleted for good: it goes
+     to the Trash first.
+   - **Open tabs follow a move**: a file or diff tab of a moved file, or of a
+     file inside a moved folder, takes the new path, keeping its unsaved
+     text, its cursor and scroll, and ⌘S then saves to the new path. A copy
+     changes no tab. A tab whose file a *Replace* sent to the Trash keeps its
+     path and shows the "file is gone" state.
 6. *Skills* (the puzzle button in the new-tab menu) lists orch's skills and what is installed for Claude, Codex and `~/.agents`, and adds one from a local folder: it is inspected first (files, scripts, links, `SKILL.md`), then installed into `~/.claude/skills` or `~/.codex/skills` with a separate button each; nothing is fetched or run.
 7. The browser tab (**+** → globe) previews the project's running app and local pages, in a frame: its start page lists the local servers started from the project and recent addresses, and *Abrir en browser* in the Files menu opens an HTML, SVG or image file. Only http(s) opens (no search, no `file:`); sites that forbid framing stay blank, and the toolbar opens them in the system browser.
 8. *Compartir* on a listed port of the browser start page puts that server on the internet through a Cloudflare quick tunnel (a random `https://….trycloudflare.com`, no account; needs `cloudflared`, whose install steps the button shows when it is missing). A dialog says plainly that anyone with the link can reach the server, with no authentication, and nothing starts until you press *Crear URL pública* (the backend refuses without the confirmation it issued for that port). It stays open until you press *Detener* or quit the app, the start page's *Compartiendo* list and a sidebar badge show it meanwhile, and it closes by itself when the server stops listening.
@@ -90,7 +120,13 @@ cd desktop/frontend && pnpm typecheck
 
 14. A project's *Tasks* view has the run panel on top, for a folder on this Mac as for one on a server: *Start run* runs `orch run --project-root <folder>` detached (on this Mac with the app's own orch, see [Which orch the app runs](#which-orch-the-app-runs); it keeps going if the app quits), its output follows below (logs under `~/.orch/workspace/runs/<project-id>/`), and *Stop run* / *Stop now* stop whichever run holds the project's lock, however it was started. *Plan* (the header, and the empty task list) opens a new conversation whose first message asks the agent to follow orch's planning pipeline, the `orch-plan` skill (PRD → architecture → specs → tasks, stopping for you at each gate; `orch install-skills --all` installs the skills). It starts like any other conversation, so a folder's own agent command is asked about first.
 
-15. The middle splits in two side by side, as VS Code's *Split Editor*: ⌘\ (Ctrl+\ off a Mac) or the split button at the end of the tabs moves the active tab to a right pane (a lone tab stays and the right opens a *New tab* page). Each pane has its own tabs; new tabs open in the pane used last (a thin accent line marks it), and a tab that is already open is focused where it is, never opened twice. *Move to other side* (a tab's right-click menu) or dragging a tab onto the other pane's strip moves it; a terminal keeps its shell when it moves. Drag the divider (or focus it and use ← →) to resize; its place is remembered (`orch.split` in the window's local storage), the tabs are not, as before. Closing a pane's last tab, or *Close split*, goes back to one pane, the right pane's tabs joining the left's (`frontend/src/panes.ts`).
+15. The middle is a tree of panes, as VS Code's *Split Editor* but for as many panes as you need (`frontend/src/paneTree.ts`, geometry in `paneGeometry.ts`, focus in `paneFocus.ts`). ⌘\ (Ctrl+\ off a Mac) always splits: the active tab moves to a new pane on the right (a lone tab stays, and the new pane opens a *New tab* page). The split button at the end of a pane's tabs offers *Split right* and *Split down*. Dragging a tab onto an edge of a pane (a band along its left, right, top or bottom side) splits that pane there with the tab in the new half; dragging it onto a strip moves it. *Move to next pane* (a tab's right-click menu) moves it to the next pane in reading order, wrapping to the first; a terminal keeps its shell when it moves. Splitting toward the same axis as the parent adds a sibling with equal shares, so ⌘\ twice gives three equal panes in a row, never a nested row. Each pane has its own tabs and its own *Close split*: its tabs join the pane they are merged into, after that pane's tabs, and it gives its space to that pane. Closing a pane's last tab does the same. A pane's name is *Tabs* alone, *Left pane* / *Right pane* or *Top pane* / *Bottom pane* when there are two, and *Pane n of N* beyond that. New tabs open in the pane used last (a thin accent line marks it), and a tab that is already open is focused where it is, never opened twice. Each divider between panes is dragged to resize, or focused and moved with ← →; no pane goes below 240 px to make room for a split or a resize.
+
+Keyboard focus: ⌘1–⌘9 focus the Nth pane in reading order (top to bottom, left to right; a key past the last pane does nothing), and ⌃⌘ + ← → ↑ ↓ focus the neighbour across that edge, the pane whose side overlaps the focused one the most, nothing at the window's edge. These keys take no other modifier: ⌘⇧4 and ⌥⌘4 are not pane keys. ⌃` still opens a terminal, and ⌃\ keeps its meaning off a Mac.
+
+The shape of the panes (their order and sizes, and which tab is in which pane) is kept across restarts, in the window's local storage under `orch.layout`, with the server terminals in it. On launch only the server terminals are restored, each into its saved pane; a pane that waits for a server not yet connected says *Waiting for <server>* until it is. The other tabs are not restored, as before.
+
+16. The task graph and each workflow's jobs graph sit on a canvas you can pan and zoom (`frontend/src/shell/graph/`, `frontend/src/canvasView.ts`). Drag the background or a card to pan; the buttons (and the keys) zoom, *Fit* shows the whole drawing, *100 %* returns to actual size, and a minimap in the corner shows where you are and jumps there when clicked. With the canvas focused: ← → ↑ ↓ pan 48 px (⇧ 192 px), `+` / `=` and `-` zoom ×1.2 / ÷1.2 about the centre, `0` is 100 %, `F` fits; Tab onto a card that is out of view pans just enough to show it, and a key typed in a field inside the canvas is left to the field. The wheel: a two-finger swipe pans and a mouse wheel zooms (a pinch zooms too); where the canvas sits in a page that scrolls, the wheel scrolls the page until you click the canvas. ⌘+wheel (Ctrl+wheel off a Mac) is the zoom that always works. Each graph remembers its view (zoom and the point at the centre) per project, so reopening it, or resizing the window, keeps what you were looking at.
 
 ### Which orch the app runs
 
@@ -254,6 +290,29 @@ the folders you added.
 The app takes your shell's PATH at start (`$SHELL -i -l`), so agents
 installed with Homebrew, npm, nvm or uv are found when it is opened from the
 Finder.
+
+### Sidebar
+
+The sidebar is one tree: a header per host ("This Mac" and each server), the
+projects under it, and under each project its checkout row and one row per
+task worktree.
+
+- **Folding**: a host or a project folds with its chevron (or ← / →); the
+  state is remembered. Worktrees that are idle and clean can sit behind a
+  *hidden* row that expands them, and its hint can be dismissed.
+- **×**: a row's × (hover or focus) closes it or removes the folder from the
+  list; it never deletes files.
+- **Opening**: clicking (or Enter on) a checkout or worktree row makes that
+  folder the one in use; *Open terminal* and *Open pull request* are in the
+  row's menu (right click, Shift+F10 or the ContextMenu key).
+- **Keyboard**: Tab enters the tree on one row (the active one, else the
+  first) and leaves it to the next control. ↑ / ↓ move between rows across
+  projects and hosts and stop at the ends. → unfolds a folded row, or moves
+  to the next row; ← folds an unfolded row, or moves to the parent row.
+  Enter opens the row. Keys with ⌘, Ctrl or ⌥ are left alone, so ⌘B, ⌘K, ⌘O,
+  ⌘P and ⇧⌘F still reach the window.
+- **Offline server**: while a server is not connected its projects show the
+  last-known rows, dimmed; they come back live when it connects.
 
 ### Task diff
 

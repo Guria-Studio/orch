@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { projectBase } from "../api";
-import type { CLISpend, CLIUsage } from "../models";
-import { clusterLabel, clusterRings, concentric, ringsLegend, until, type Concentric, type Win } from "./usageRings";
+import type { CLIUsage } from "../models";
+import { USAGE_PREFS_EVENT, mergeQuotas, useUsage, usageStore, type UsageStore } from "../usageStore";
+import { arc, clusterRings, concentric, ringColor, ringsLegend, until, type Concentric, type Win } from "./usageRings";
 import { budgetPct, cliName, costText, formatBudget, formatUSD, mergeSpend, sharesNote, spendErrorText, spendRing, spendState, spendTitle, tokenLine, type Spend, type SpendRing } from "./usageSpend";
+import { ranked, summary, summaryLabel, type Ranked } from "./usageSummary";
+import { usePopover } from "./usePopover";
+import { AgentLogo } from "./AgentPicker";
 import { codedText } from "../coded";
 import { fmt, t, useT } from "../i18n";
 
@@ -18,24 +20,10 @@ export { until };
 export type Window = Win;
 export type Quota = { backend: string; windows: Window[]; seen_at: string; disabled: boolean; reason?: string };
 
-// Settings tells the panel to reread after a ring is switched on or off.
-export const USAGE_PREFS_EVENT = "orch:usage-prefs";
 // The Claude card's "Enable live usage" asks the app to open Settings > Usage.
 export const OPEN_USAGE_SETTINGS_EVENT = "orch:open-usage-settings";
-
-// The newest report per backend across projects; a window whose reset has
-// passed since it was reported is empty again.
-export function mergeQuotas(lists: Quota[][], now: number): Quota[] {
-  const latest = new Map<string, Quota>();
-  for (const q of lists.flat()) {
-    const prev = latest.get(q.backend);
-    if (!prev || (Date.parse(q.seen_at) || 0) > (Date.parse(prev.seen_at) || 0)) latest.set(q.backend, { ...q, disabled: q.disabled || !!prev?.disabled });
-    else if (q.disabled) prev.disabled = true;
-  }
-  return [...latest.values()]
-    .map((q) => ({ ...q, windows: q.windows.map((w) => (w.resets_at && w.resets_at * 1000 < now ? { ...w, utilization: 0 } : w)) }))
-    .sort((a, b) => a.backend.localeCompare(b.backend));
-}
+// Both now live in the store, which owns the reads; kept here for the importers.
+export { USAGE_PREFS_EVENT, mergeQuotas };
 
 export type Card = {
   id: string;
@@ -113,48 +101,19 @@ const readCollapsed = () => {
   }
 };
 
-// ponytail: rereads every minute; the numbers only move when a CLI runs.
-// Each source is read on its own, so one failing leaves the others.
-export function Usage({ projectIds }: { projectIds: string[] }) {
+// The panel reads nothing: it shows the window's usage store (usageStore.ts),
+// which rereads every minute while someone is subscribed. It also answers the
+// store's reveal request (the status bar's "show this CLI"): unfold, scroll the
+// CLI's row into view and focus it. `projectIds` is ignored: App tells the store.
+export function Usage({ store = usageStore }: { projectIds?: readonly string[]; store?: UsageStore }) {
   const t = useT();
-  const [cards, setCards] = useState<Card[]>([]);
+  const snap = useUsage(true, store);
   const [collapsed, setCollapsed] = useState(readCollapsed);
-  const ids = projectIds.join("\n");
-  useEffect(() => {
-    let cancelled = false;
-    const read = async () => {
-      const [local, spend, lists] = await Promise.all([
-        Projects.CLIUsage().then((l) => l ?? [], () => [] as CLIUsage[]),
-        Projects.UsageSpend().then((l) => l ?? [], () => [] as CLISpend[]),
-        Promise.all(
-          ids
-            .split("\n")
-            .filter(Boolean)
-            .map((id) =>
-              fetch(`${projectBase({ project_id: id })}/api/quota`)
-                .then((r) => (r.ok ? (r.json() as Promise<{ providers?: Quota[] }>) : null))
-                .then((b) => b?.providers ?? [])
-                .catch(() => [] as Quota[]),
-            ),
-        ),
-      ]);
-      if (!cancelled) setCards(mergeSpend(buildCards(local, mergeQuotas(lists, Date.now()), Date.now()), spend, spendCard));
-    };
-    void read();
-    const timer = window.setInterval(read, 60_000);
-    const again = () => void read();
-    window.addEventListener(USAGE_PREFS_EVENT, again);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      window.removeEventListener(USAGE_PREFS_EVENT, again);
-    };
-  }, [ids]);
-
-  if (cards.length === 0) return null;
-  const now = Date.now();
-  const toggle = () => {
-    const next = !collapsed;
+  // A snapshot is one read: its cards are built once, with the time of that read.
+  const cards = useMemo(() => mergeSpend(buildCards(snap.local, snap.quotas, snap.readAt || Date.now()), snap.spend, spendCard), [snap]);
+  const [asked, setAsked] = useState(0);
+  useEffect(() => store.subscribe(() => setAsked((n) => n + 1)), [store]);
+  const remember = (next: boolean) => {
     setCollapsed(next);
     try {
       localStorage.setItem(COLLAPSED_KEY, next ? "1" : "0");
@@ -162,18 +121,41 @@ export function Usage({ projectIds }: { projectIds: string[] }) {
       /* private window: just not remembered */
     }
   };
+  // A pending reveal: unfold, then, once the row is drawn, scroll to it and focus it.
+  // One for a CLI that is not listed (the first read is done) is dropped.
+  useEffect(() => {
+    const cli = store.pendingReveal();
+    if (!cli) return;
+    if (collapsed) {
+      remember(false);
+      return;
+    }
+    const row = document.getElementById(`usage-card-${cli}`);
+    if (row) {
+      row.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+      row.focus({ preventScroll: true });
+      store.takeReveal();
+    } else if (snap.readAt > 0 && !snap.reading) store.takeReveal();
+  }, [store, snap, cards, collapsed, asked]);
+
+  if (cards.length === 0) return null;
+  const now = Date.now();
+  const rows = ranked(cards, now);
+  const toggle = () => remember(!collapsed);
   return (
     <section aria-label={t("usage.panel_label")} className="mx-2 mb-2 flex max-h-[45%] min-h-0 shrink-0 flex-col rounded-lg border border-line bg-white/[0.03]">
-      <button type="button" onClick={toggle} aria-expanded={!collapsed} className="flex min-h-7 shrink-0 items-center gap-1 px-2 py-[3px] text-xs font-semibold text-muted-fg/80 hover:text-fg">
-        {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-        {/* Folded, the rings carry it: the label stays only as the button's name. */}
-        <span className={collapsed ? "sr-only" : undefined}>{t("usage.title")}</span>
-        {collapsed && <MiniRings cards={cards} now={now} />}
-      </button>
+      <div className="relative flex shrink-0 items-center pr-1">
+        <button type="button" onClick={toggle} aria-expanded={!collapsed} className="flex min-h-7 flex-1 items-center gap-1 self-stretch px-2 py-[3px] text-xs font-semibold text-muted-fg/80 hover:text-fg">
+          {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+          {/* Folded, the summary ring carries it: the label stays only as the button's name. */}
+          <span className={collapsed ? "sr-only" : undefined}>{t("usage.title")}</span>
+        </button>
+        {collapsed && <SummaryRing cards={cards} now={now} />}
+      </div>
       {!collapsed && (
         <ul className="min-h-0 space-y-1.5 overflow-y-auto px-2 pb-2">
-          {cards.map((c) => (
-            <CardRow key={c.id} card={c} now={now} cardIds={cards.map((x) => x.id)} />
+          {rows.map((r) => (
+            <CardRow key={r.card.id} card={r.card} dim={r.dim} now={now} cardIds={cards.map((x) => x.id)} />
           ))}
         </ul>
       )}
@@ -181,65 +163,158 @@ export function Usage({ projectIds }: { projectIds: string[] }) {
   );
 }
 
-// The folded panel: no text, one icon per CLI. The icon is two concentric
-// rings, the 5-hour window inside and the week around it; the numbers are in
-// the tooltip and the accessible name, with a line saying which ring is which.
-function MiniRings({ cards, now }: { cards: Card[]; now: number }) {
+// The folded panel: one ring whatever the number of CLIs, the CLI closest
+// to its limit (usageSummary.summary) with its mark inside and "+N" for the
+// others. A click (or Enter) opens the list of every CLI, fullest first; the
+// focus goes to the list and Escape brings it back to the ring.
+function SummaryRing({ cards, now }: { cards: Card[]; now: number }) {
+  const t = useT();
+  const { open, setOpen, ref } = usePopover();
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    list.current?.focus();
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && button.current?.focus();
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, [open]);
+  const s = summary(cards, now);
+  if (!s) return null;
+  const label = summaryLabel(s);
+  const size = 22;
+  const stroke = 2.5;
+  const r = size / 2 - stroke / 2;
+  const pct = s.top.pct ?? 0;
   return (
-    <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-      {cards.map((c) => {
-        const label = c.spend ? spendTitle(c.name, c.spend) : clusterLabel(c.name, true, c.windows, now);
-        return (
-          <span key={c.id} role="img" aria-label={label} title={label} className="flex items-center">
-            {c.spend ? <SpendIcon g={spendRing(c.spend, 22)} /> : <RingsIcon g={concentric({ detected: true, windows: c.windows }, 22, now)} />}
+    <div ref={ref} className="flex items-center">
+      <button
+        ref={button}
+        type="button"
+        aria-label={label}
+        title={label}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex items-center gap-1 rounded-md px-1 py-0.5 text-muted-fg hover:bg-white/[0.06] hover:text-fg aria-expanded:bg-white/10 aria-expanded:text-fg"
+      >
+        <span className="relative inline-flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
+          <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="absolute inset-0" aria-hidden>
+            <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeWidth={stroke} className="text-line-strong" />
+            <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={pct > 0 ? ringColor(pct) : "none"} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={arc(pct, r)} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+          </svg>
+          <span aria-hidden className={s.top.dim ? "opacity-60" : undefined}>
+            <AgentLogo id={s.top.card.id} className="size-[11px]" />
           </span>
-        );
-      })}
+        </span>
+        {s.others > 0 && (
+          <span aria-hidden className="rounded-full bg-white/[0.08] px-1 text-[10px] leading-[14px] font-semibold tabular-nums">
+            +{s.others}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div ref={list} role="dialog" aria-label={t("usage.panel_label")} tabIndex={-1} className="absolute right-0 bottom-full left-0 z-40 mb-1 rounded-lg border border-line-strong bg-sidebar p-1 shadow-xl shadow-black/40 outline-none">
+          <ul className="max-h-80 overflow-y-auto">
+            {ranked(cards, now).map((row) => (
+              <SummaryRow key={row.card.id} row={row} now={now} />
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// One CLI in the summary's list: its mark, name, number and reset.
+function SummaryRow({ row, now }: { row: Ranked; now: number }) {
+  const t = useT();
+  const { card, reading: r } = row;
+  let value: string;
+  let reset = "";
+  if (r.kind === "quota") {
+    value = fmt.percent(r.pct / 100);
+    if (r.resetsAt && r.resetsAt * 1000 > now) reset = t("usage.resets_in", { time: until(r.resetsAt, now) });
+  } else if (r.kind === "spend" && card.spend) {
+    const week = costText(card.spend.week, card.spend.costKnown);
+    if (r.state === "error") value = t("usage.summary.unreadable");
+    else if (r.state === "nodata") value = t("usage.summary.no_data");
+    else if (r.state === "shared") value = sharesNote(card.spend)?.text ?? t("usage.summary.no_data");
+    else if (r.pct !== null) value = `${fmt.percent(r.pct / 100)} · ${week}`;
+    else value = t("usage.summary.week_cost", { cost: week });
+  } else value = t("usage.summary.no_data");
+  return (
+    <li data-cli={card.id} className={`flex items-center gap-2 rounded-md px-2 py-1 text-xs ${row.dim ? "opacity-50" : ""}`}>
+      <span aria-hidden className="inline-flex">
+        <AgentLogo id={card.id} className="size-3.5" />
+      </span>
+      <span className="min-w-0 flex-1 truncate font-medium">
+        {card.name}
+        {card.paused !== null && <span className="ml-1 text-[10px] font-normal text-yellow-400">{t("usage.paused")}</span>}
+      </span>
+      <span className="flex max-w-[55%] shrink-0 flex-col items-end tabular-nums">
+        <span className="max-w-full truncate font-medium" title={value} style={row.pct !== null ? { color: ringColor(row.pct) } : undefined}>
+          {value}
+        </span>
+        {reset && <span className="text-[10px] text-muted-fg">{reset}</span>}
+      </span>
+    </li>
+  );
+}
+
+// One CLI's rings (geometry in usageRings.concentric), its mark in the middle.
+// Each ring has a faint track and an arc from the top, green, amber from 70%,
+// red from 90%. No data is a faint ring; not detected, a dashed one. Nothing
+// animates.
+function RingsIcon({ g, center }: { g: Concentric; center: ReactNode }) {
+  const { size, mid, placeholder: p } = g;
+  return (
+    <Centered size={size} center={center}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0" aria-hidden>
+        {p && <circle cx={mid} cy={mid} r={p.r} fill="none" stroke="currentColor" strokeWidth={p.stroke} strokeDasharray={p.dashed ? "2 3" : undefined} className="text-line-strong" />}
+        {(["outer", "inner"] as const).map((slot) => {
+          const r = g[slot];
+          if (!r) return null;
+          return (
+            <g key={slot}>
+              <circle cx={mid} cy={mid} r={r.r} fill="none" stroke="currentColor" strokeWidth={r.stroke} className="text-line-strong" />
+              {r.filled && <circle cx={mid} cy={mid} r={r.r} fill="none" stroke={r.color} strokeWidth={r.stroke} strokeLinecap="round" strokeDasharray={r.dash} transform={`rotate(-90 ${mid} ${mid})`} />}
+            </g>
+          );
+        })}
+      </svg>
+    </Centered>
+  );
+}
+
+// A ring icon with the CLI's mark in its middle.
+function Centered({ size, center, children }: { size: number; center: ReactNode; children: ReactNode }) {
+  return (
+    <span className="relative inline-flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
+      <span className="absolute inset-0">{children}</span>
+      <span aria-hidden className="relative inline-flex">
+        {center}
+      </span>
     </span>
   );
 }
 
-// One CLI's rings (geometry in usageRings.concentric). Each ring has a faint
-// track and an arc from the top, green, amber from 70%, red from 90%. No data
-// is a faint ring with a dot; not detected, a dashed one. Nothing animates.
-function RingsIcon({ g }: { g: Concentric }) {
-  const { size, mid, placeholder: p } = g;
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0" aria-hidden>
-      {p && <circle cx={mid} cy={mid} r={p.r} fill="none" stroke="currentColor" strokeWidth={p.stroke} strokeDasharray={p.dashed ? "2 3" : undefined} className="text-line-strong" />}
-      {p && p.dot > 0 && <circle cx={mid} cy={mid} r={p.dot} fill="currentColor" className="text-muted-fg" />}
-      {(["outer", "inner"] as const).map((slot) => {
-        const r = g[slot];
-        if (!r) return null;
-        return (
-          <g key={slot}>
-            <circle cx={mid} cy={mid} r={r.r} fill="none" stroke="currentColor" strokeWidth={r.stroke} className="text-line-strong" />
-            {r.filled && <circle cx={mid} cy={mid} r={r.r} fill="none" stroke={r.color} strokeWidth={r.stroke} strokeLinecap="round" strokeDasharray={r.dash} transform={`rotate(-90 ${mid} ${mid})`} />}
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
 // A spend CLI's ring (geometry in usageSpend.spendRing): the week against its
-// budget, an empty ring without one, a "$" in both so it never reads as quota.
-// A CLI that only uses another's subscription has a faint ring with "↗"; one
-// that could not be read, "!"; no login and no usage, the faint ring and dot.
-function SpendIcon({ g }: { g: SpendRing }) {
+// budget, an empty ring without one, a faint ring for a CLI that only uses
+// another's subscription or has no usage, a red one for one that could not be
+// read. Its middle is the CLI's mark, as on a quota card: the card says in
+// words that it is spend. (The folded rings used to put spendRing's "$", "↗"
+// or "!" there instead, which at 22px read as stray glyphs.)
+function SpendIcon({ g, center }: { g: SpendRing; center: ReactNode }) {
   const { size, mid, ring, placeholder: p } = g;
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0" aria-hidden>
-      {p && <circle cx={mid} cy={mid} r={p.r} fill="none" stroke="currentColor" strokeWidth={p.stroke} className="text-line-strong" />}
-      {p && p.dot > 0 && <circle cx={mid} cy={mid} r={p.dot} fill="currentColor" className="text-muted-fg" />}
-      {ring && <circle cx={mid} cy={mid} r={ring.r} fill="none" stroke="currentColor" strokeWidth={ring.stroke} className="text-line-strong" />}
-      {ring?.filled && <circle cx={mid} cy={mid} r={ring.r} fill="none" stroke={ring.color} strokeWidth={ring.stroke} strokeLinecap="round" strokeDasharray={ring.dash} transform={`rotate(-90 ${mid} ${mid})`} />}
-      {g.mark && (
-        <text x={mid} y={mid} textAnchor="middle" dominantBaseline="central" fontSize={Math.round(size * 0.42)} fontWeight={600} fill={g.markColor || "currentColor"} className={g.markColor ? undefined : "text-muted-fg"}>
-          {g.mark}
-        </text>
-      )}
-    </svg>
+    <Centered size={size} center={center}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0" aria-hidden>
+        {p && <circle cx={mid} cy={mid} r={p.r} fill="none" stroke="currentColor" strokeWidth={p.stroke} className={g.state === "error" ? "text-red-400/70" : "text-line-strong"} />}
+        {ring && <circle cx={mid} cy={mid} r={ring.r} fill="none" stroke="currentColor" strokeWidth={ring.stroke} className="text-line-strong" />}
+        {ring?.filled && <circle cx={mid} cy={mid} r={ring.r} fill="none" stroke={ring.color} strokeWidth={ring.stroke} strokeLinecap="round" strokeDasharray={ring.dash} transform={`rotate(-90 ${mid} ${mid})`} />}
+      </svg>
+    </Centered>
   );
 }
 
@@ -314,17 +389,18 @@ function SpendBody({ s, now, cardIds }: { s: Spend; now: number; cardIds: string
   );
 }
 
-function CardRow({ card, now, cardIds }: { card: Card; now: number; cardIds: string[] }) {
+function CardRow({ card, dim = false, now, cardIds }: { card: Card; dim?: boolean; now: number; cardIds: string[] }) {
   const t = useT();
   const asOf = card.asOf && Number.isFinite(Date.parse(card.asOf)) ? fmt.dateTime(card.asOf) : "";
   const fresh = ago(card.asOf, now);
   const legend = clusterRings(card.windows).length === 2 ? ringsLegend() : "";
+  const logo = <AgentLogo id={card.id} className="size-3.5" />;
   const title = card.spend
     ? spendTitle(card.name, card.spend)
     : [card.name, t("usage.connected_via", { via: card.via }), asOf && t("usage.as_of", { when: asOf }), legend].filter(Boolean).join("\n");
   return (
-    <li id={`usage-card-${card.id}`} tabIndex={-1} className={`flex gap-2.5 rounded-md bg-white/[0.04] p-2 outline-none focus:ring-1 focus:ring-accent/60 ${card.paused !== null ? "opacity-60" : ""}`} title={title}>
-      {card.spend ? <SpendIcon g={spendRing(card.spend, 44)} /> : <RingsIcon g={concentric({ detected: true, windows: card.windows }, 44, now)} />}
+    <li id={`usage-card-${card.id}`} tabIndex={-1} className={`flex gap-2.5 rounded-md bg-white/[0.04] p-2 outline-none focus:ring-1 focus:ring-accent/60 ${card.paused !== null || dim ? "opacity-60" : ""}`} title={title}>
+      {card.spend ? <SpendIcon g={spendRing(card.spend, 44)} center={logo} /> : <RingsIcon g={concentric({ detected: true, windows: card.windows }, 44, now)} center={logo} />}
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-1.5">
           <span className="truncate text-[13px] font-semibold">{card.name}</span>

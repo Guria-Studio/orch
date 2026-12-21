@@ -118,6 +118,11 @@ func call(t *testing.T, cs *mcpsdk.ClientSession, name string, args any, out any
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
+	// A refusal has to say why in its text content too: most models read only
+	// the content, and an error result with none is a dead end.
+	if res.IsError && strings.TrimSpace(resultText(res)) == "" {
+		t.Fatalf("%s: an error result with no text content", name)
+	}
 	if out != nil {
 		if res.StructuredContent == nil {
 			t.Fatalf("%s: no structuredContent in the result", name)

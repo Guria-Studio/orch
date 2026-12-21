@@ -138,6 +138,49 @@ func TestProbeAttachExecsTheInstalledKey(t *testing.T) {
 	}
 }
 
+// An installed key that current does not point at (another app's install
+// came after it, or this app went back a version) gets current again before
+// the attach: the orch a server terminal runs (current first on PATH,
+// ORCH_BIN) is the app's version, not whichever was installed last.
+func TestProbeAttachRepointsCurrentAtTheInstalledKey(t *testing.T) {
+	e := newProbeEnv(t, "Linux", "x86_64")
+	for _, tool := range []string{"ln", "mv", "readlink", "rm"} {
+		e.link(t, tool)
+	}
+	e.installStub(t, testKey)
+	e.installStub(t, "v0.30.0-other")
+	bin := filepath.Join(e.home, ".orch", "bin")
+	if err := os.Symlink("v0.30.0-other", filepath.Join(bin, "current")); err != nil {
+		t.Fatal(err)
+	}
+	r := e.run(t, testKey)
+	if r.status != 0 {
+		t.Fatalf("status %d, stderr %q", r.status, r.stderr)
+	}
+	if want := "STUB " + strconv.Itoa(r.pid) + " workspace attach --stdio\n"; r.stdout != want {
+		t.Errorf("stdout %q, want %q: nothing may precede the attach on stdout", r.stdout, want)
+	}
+	if got, err := os.Readlink(filepath.Join(bin, "current")); err != nil || got != testKey {
+		t.Errorf("current -> %q (%v), want %q", got, err, testKey)
+	}
+	entries, _ := os.ReadDir(bin)
+	for _, en := range entries {
+		if strings.HasPrefix(en.Name(), ".current.") {
+			t.Errorf("left %s behind", en.Name())
+		}
+	}
+}
+
+// Without ln or mv on PATH the repoint is skipped and the attach still runs.
+func TestProbeAttachRunsWhenCurrentCannotMove(t *testing.T) {
+	e := newProbeEnv(t, "Linux", "x86_64")
+	e.installStub(t, testKey)
+	r := e.run(t, testKey)
+	if want := "STUB " + strconv.Itoa(r.pid) + " workspace attach --stdio\n"; r.status != 0 || r.stdout != want {
+		t.Fatalf("status %d, stdout %q, stderr %q", r.status, r.stdout, r.stderr)
+	}
+}
+
 func TestProbeAttachIgnoresAnotherKey(t *testing.T) {
 	e := newProbeEnv(t, "Linux", "x86_64")
 	e.installStub(t, "v0.30.0-other")

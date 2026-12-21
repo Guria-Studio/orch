@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, LoaderCircle } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { FileContent } from "../models";
-import { docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, openingText, writeOutcome } from "../editor";
+import { docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, keepViewState, languageFor, openingText, viewStateOf, watchViewState, writeOutcome } from "../editor";
 import { tabKey } from "../tabs";
 import { hostOf, modelUri } from "../hosts";
 import { clampReveal, onReveal, takeReveal, type Reveal } from "../reveal";
@@ -146,6 +146,10 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void saveRef.current());
     const sub = m.onDidChangeContent(check);
     setDirty(!!draft);
+    // Where the tab was left (cursor, scroll, folds), kept by key; a move of the file moves it (editor.ts moveViewState).
+    const view = viewStateOf(key);
+    if (view) ed.restoreViewState(view as monaco.editor.ICodeEditorViewState);
+    const unwatch = watchViewState(key, () => ed.saveViewState?.());
     ed.focus();
     // A search result: select the match and centre its line. The same tab
     // moves to a second result while mounted; the text and draft stay as they are.
@@ -159,6 +163,8 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
     const offReveal = onReveal(key, reveal);
     return () => {
       offReveal();
+      unwatch();
+      keepViewState(key, ed.saveViewState?.());
       // The draft, if any, is already current; a discarded one stays gone.
       sub.dispose();
       ed.dispose();

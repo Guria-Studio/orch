@@ -70,9 +70,13 @@ type SectionProps = {
   /** > 0 when someone asked for the add dialog (Home's "Add server"); onAddOpened is told once it opened, to set it back. */
   addRequest?: number;
   onAddOpened?: () => void;
+  /** The footer's server item asked for this server's sessions: n counts the asks, so the same server can be asked again. */
+  sessionsRequest?: SessionsRequest;
 };
 
-export function ServersSection({ servers, onServer, onTerminal, onFoldersChanged, folders = [], openCounts, onAttach, hasTab, addRequest = 0, onAddOpened }: SectionProps) {
+export type SessionsRequest = { server: string; n: number };
+
+export function ServersSection({ servers, onServer, onTerminal, onFoldersChanged, folders = [], openCounts, onAttach, hasTab, addRequest = 0, onAddOpened, sessionsRequest }: SectionProps) {
   const t = useT();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<ServerInfo | null>(null);
@@ -123,6 +127,7 @@ export function ServersSection({ servers, onServer, onTerminal, onFoldersChanged
             onRemoveFolder={(path) => void run(ServersApi.RemoveFolder(qualify(s.id, path)).then(() => onFoldersChanged?.()))}
             onAttach={(session) => onAttach?.(s, session)}
             hasTab={(session) => hasTab?.(s, session) ?? false}
+            request={sessionsRequest?.server === s.id ? sessionsRequest.n : 0}
           />
         ))}
       </ul>
@@ -133,12 +138,23 @@ export function ServersSection({ servers, onServer, onTerminal, onFoldersChanged
   );
 }
 
-function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, onTerminal, onAddFolder, folders, onRemoveFolder, onAttach, hasTab }: { onAddFolder: () => void; folders: string[]; onRemoveFolder: (path: string) => void; s: ServerInfo; renaming: boolean; onRenameStart: () => void; onRenameDone: () => void; run: (p: Promise<unknown>) => Promise<void>; onRemove: () => void; onTerminal: () => void; onAttach: (session: Session) => void; hasTab: (session: Session) => boolean }) {
+function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, onTerminal, onAddFolder, folders, onRemoveFolder, onAttach, hasTab, request }: { request: number; onAddFolder: () => void; folders: string[]; onRemoveFolder: (path: string) => void; s: ServerInfo; renaming: boolean; onRenameStart: () => void; onRenameDone: () => void; run: (p: Promise<unknown>) => Promise<void>; onRemove: () => void; onTerminal: () => void; onAttach: (session: Session) => void; hasTab: (session: Session) => boolean }) {
   const t = useT();
   const [listing, setListing] = useState(false);
   const btn = "rounded px-1 hover:bg-white/8";
+  const row = useRef<HTMLLIElement>(null);
+  // The footer asked for this server's sessions (request counts the asks): a
+  // connected server shows its listing, an offline one only its row, and
+  // either way the row is brought into view.
+  useEffect(() => {
+    if (request <= 0) return;
+    if (s.state === "connected") setListing(true);
+    row.current?.scrollIntoView?.({ block: "nearest" });
+    // Only a new ask acts: the server's state changing later must not reopen it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request]);
   return (
-    <li className="flex flex-wrap items-center gap-1 px-3 py-2 text-[13px]">
+    <li ref={row} className="flex flex-wrap items-center gap-1 px-3 py-2 text-[13px]">
       {renaming ? (
         <RenameField
           initial={nameOf(s)}
@@ -150,6 +166,11 @@ function ServerRow({ s, renaming, onRenameStart, onRenameDone, run, onRemove, on
       )}
       {s.name && s.name !== s.target && <span className="truncate font-mono text-2xs text-muted-fg/70">{s.target}</span>}
       <span className="text-xs text-muted-fg">{t(`remote.servers.state.${s.state}` as never)}</span>
+      {s.version && (
+        <span aria-label={t("remote.servers.version", { version: s.version })} className="font-mono text-2xs text-muted-fg/70">
+          orch {s.version}
+        </span>
+      )}
       <span className="ml-auto flex flex-wrap gap-1 text-xs">
         {s.state === "offline" && (
           <button type="button" className={btn} onClick={() => run(ServersApi.Connect(s.id))}>

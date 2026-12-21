@@ -114,6 +114,11 @@ type ServerInfo struct {
 	OS          string  `json:"os"`
 	Arch        string  `json:"arch"`
 	Home        string  `json:"home"`
+	// Version is the orch the server's daemon runs (host.info; a dev build's
+	// install key, dev-<sha12>, in place of "dev"), "" until it answered:
+	// after a connect it is this app's (an older or newer daemon is replaced,
+	// remote/upgrade.go), and the row shows it.
+	Version string `json:"version,omitempty"`
 	// Error, ErrorCode and Params say why it is offline, when it failed.
 	Error     string             `json:"error,omitempty"`
 	ErrorCode string             `json:"errorCode,omitempty"`
@@ -123,9 +128,11 @@ type ServerInfo struct {
 }
 
 // UpgradeAsk is the question a server of another build asks before its
-// daemon is replaced (FR-14): the build it runs and the sessions it would end.
+// daemon is replaced (FR-14): the orch it runs, the one this app replaces it
+// with, and the sessions it would end.
 type UpgradeAsk struct {
 	From     string              `json:"from"`
+	To       string              `json:"to"`
 	Sessions []workspace.Session `json:"sessions"`
 }
 
@@ -258,14 +265,14 @@ func (s *Servers) infoLocked(srv SavedServer) ServerInfo {
 	if !st.LastContact.IsZero() {
 		info.LastContact = st.LastContact.UTC().Format(time.RFC3339)
 	}
-	info.OS, info.Arch, info.Home = c.host.OS, c.host.Arch, c.host.Home
+	info.OS, info.Arch, info.Home, info.Version = c.host.OS, c.host.Arch, c.host.Home, c.host.Version
 	info.Notices = slices.Clone(c.host.Notices)
 	if st.Err != nil {
 		info.Error = st.Err.Error()
 		info.ErrorCode, info.Params = codeOf(st.Err)
 	}
 	if st.Upgrade != nil {
-		info.Upgrade = &UpgradeAsk{From: st.Upgrade.From, Sessions: slices.Clone(st.Upgrade.Sessions)}
+		info.Upgrade = &UpgradeAsk{From: st.Upgrade.From, To: st.Upgrade.To, Sessions: slices.Clone(st.Upgrade.Sessions)}
 	}
 	return info
 }
@@ -1196,7 +1203,7 @@ func (t *sshTransport) Install(ctx context.Context, bin remote.Binary) (remote.I
 	if err != nil {
 		return nil, err
 	}
-	cacheDir, _ := os.UserCacheDir() // "": ControlPath falls back to /tmp/orch-<uid>
+	cacheDir, _ := userCacheDir() // "": ControlPath falls back to /tmp/orch-<uid>
 	args, err := sshx.Argv(t.target, cmd, sshx.ArgvOptions{CacheDir: cacheDir, UID: os.Getuid()})
 	if err != nil {
 		return nil, err

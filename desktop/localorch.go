@@ -59,7 +59,7 @@ type orchResolver struct {
 
 // appOrch is the running app's resolver.
 var appOrch = sync.OnceValue(func() *orchResolver {
-	home, _ := os.UserHomeDir()
+	home, _ := userHomeDir()
 	return &orchResolver{
 		goos: runtime.GOOS, goarch: runtime.GOARCH, home: home,
 		bundle:   func() (*ServerBinaries, error) { return findServerBinaries(version) },

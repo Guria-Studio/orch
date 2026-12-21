@@ -35,6 +35,18 @@ func qualifyWorktrees(server string, l workspace.WorktreeList) workspace.Worktre
 	return l
 }
 
+// qualifyOverviews qualifies the Root of each folder of os and of each of its
+// worktrees.
+func qualifyOverviews(server string, os []workspace.FolderOverview) []workspace.FolderOverview {
+	for i := range os {
+		os[i].Root = qualifyPath(server, os[i].Root)
+		for j := range os[i].Worktrees {
+			os[i].Worktrees[j].Root = qualifyPath(server, os[i].Worktrees[j].Root)
+		}
+	}
+	return os
+}
+
 // qualifyTaskSource qualifies the worktree root of s.
 func qualifyTaskSource(server string, s workspace.TaskSource) workspace.TaskSource {
 	s.Root = qualifyPath(server, s.Root)

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTasks, Task, Workspace } from "../api";
 import { qualify } from "../hosts";
@@ -13,11 +13,12 @@ vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
 }));
 vi.mock("@wailsio/runtime", () => ({ Clipboard: {}, Events: { On: () => () => {} } }));
 vi.mock("./TaskActivity", () => ({ TaskActivity: () => null }));
-vi.mock("./TestsView", () => ({ TaskEvidence: () => null }));
+vi.mock("./TaskEvidence", () => ({ TaskEvidence: () => null }));
 vi.mock("./Worktrees", () => ({ useWorktrees: () => ({ list: [], truncated: false, error: "", refresh: () => {} }), Worktrees: () => null }));
 vi.mock("./Usage", () => ({ Usage: () => null }));
 vi.mock("./Shares", () => ({ ShareBadge: () => null }));
 
+import { emptyOverviews } from "../sidebarSnapshot";
 import { Sidebar } from "./Sidebar";
 import { TaskPage } from "./TaskPage";
 import { Toaster } from "./Toaster";
@@ -90,7 +91,8 @@ describe("sidebar projects", () => {
       activeRoot=""
       remoteFolders={[{ server: "s1", path: "/srv/app" }]}
       servers={[server("offline")] as never}
-      running={0}
+      overviews={emptyOverviews()}
+      projects={[]}
       conversations={[]}
       chatId=""
       view="home"
@@ -105,7 +107,6 @@ describe("sidebar projects", () => {
       onOpenTerminal={noop}
       onNewConversation={noop}
       onToggle={noop}
-      onSetup={noop}
     />
   );
 
@@ -113,7 +114,8 @@ describe("sidebar projects", () => {
     render(sidebar([ws("/Users/me/local-app")]));
     const group = screen.getByRole("group", { name: "alpha" });
     expect(group.textContent).toContain("app"); // the remote folder, under its server
-    expect(screen.getAllByRole("group")).toHaveLength(1); // the local project is not put in a host group
-    expect(screen.getByText("local-app")).toBeTruthy();
+    expect(screen.getAllByRole("group")).toHaveLength(2); // the server's, and This Mac's for the local project
+    expect(group.textContent).not.toContain("local-app");
+    expect(within(screen.getByRole("group", { name: "This Mac" })).getByText("local-app")).toBeTruthy();
   });
 });

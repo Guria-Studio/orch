@@ -41,6 +41,13 @@ describe("globalShortcut", () => {
     ["⇧⌘A", key("A", shiftCmd), "newAgent"],
     ["⇧⌘L", key("L", shiftCmd), "newBrowser"],
     ["⇧⌘T", key("T", shiftCmd), "tasks"],
+    ["⌘4", key("4", cmd), "focusPane4"],
+    ["⌘1", key("1", cmd), "focusPane1"],
+    ["⌘9", key("9", cmd), "focusPane9"],
+    ["⌃⌘←", key("ArrowLeft", { metaKey: true, ctrlKey: true }), "focusLeft"],
+    ["⌃⌘→", key("ArrowRight", { metaKey: true, ctrlKey: true }), "focusRight"],
+    ["⌃⌘↑", key("ArrowUp", { metaKey: true, ctrlKey: true }), "focusUp"],
+    ["⌃⌘↓", key("ArrowDown", { metaKey: true, ctrlKey: true }), "focusDown"],
   ];
   it.each(table)("%s", (_, e, want) => {
     expect(globalShortcut(e)).toBe(want);
@@ -65,6 +72,14 @@ describe("globalShortcut", () => {
     ["⌃⇧`", key("~", { ctrlKey: true, shiftKey: true, code: "Backquote" })],
     ["⌥⌃`", key("`", { ctrlKey: true, altKey: true, code: "Backquote" })],
     ["⌃T", key("t", { ctrlKey: true, code: "KeyT" })],
+    ["⌘⇧4 (the key arrives as $)", key("$", shiftCmd)],
+    ["⌘⇧4 (the key as 4)", key("4", shiftCmd)],
+    ["⌥⌘4", key("4", { metaKey: true, altKey: true })],
+    ["⌘0 (no pane 0)", key("0", cmd)],
+    ["⌃⌘⇧←", key("ArrowLeft", { metaKey: true, ctrlKey: true, shiftKey: true })],
+    ["⌥⌃⌘←", key("ArrowLeft", { metaKey: true, ctrlKey: true, altKey: true })],
+    ["an arrow with ⌘ alone (no ⌃)", key("ArrowLeft", cmd)],
+    ["an arrow with ⌃ alone", key("ArrowLeft", { ctrlKey: true })],
   ];
   it.each(misses)("%s is null", (_, e) => {
     expect(globalShortcut(e)).toBeNull();

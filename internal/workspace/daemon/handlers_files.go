@@ -58,7 +58,12 @@ type filesPasteParams struct {
 	DirRel string `json:"dirRel"`
 }
 
-func (c *conn) filesHandlers() map[string]wire.Handler {
+type filesTransferParams struct {
+	Root string                    `json:"root"`
+	Req  workspace.TransferRequest `json:"req"`
+}
+
+func (c *conn) filesHandlers()map[string]wire.Handler {
 	return map[string]wire.Handler{
 		wire.MethodFilesList:      filesCall(c, func(ctx context.Context, f workspace.Files, p filesRelParams) (any, error) { return f.List(ctx, p.Root, p.Rel) }, rootOf[filesRelParams]),
 		wire.MethodFilesRead:      filesCall(c, func(ctx context.Context, f workspace.Files, p filesRelParams) (any, error) { return f.Read(ctx, p.Root, p.Rel) }, rootOf[filesRelParams]),
@@ -79,6 +84,12 @@ func (c *conn) filesHandlers() map[string]wire.Handler {
 		wire.MethodFilesPaste: filesCall(c, func(ctx context.Context, f workspace.Files, p filesPasteParams) (any, error) {
 			return f.Paste(ctx, p.Root, p.SrcRel, p.DirRel)
 		}, rootOf[filesPasteParams]),
+		// A batch that is half done when the client goes away leaves some items
+		// moved and some not, and the page never learns which: it runs to its
+		// end whatever happens to the request's context (D10).
+		wire.MethodFilesTransfer: filesCall(c, func(ctx context.Context, f workspace.Files, p filesTransferParams) (any, error) {
+			return f.Transfer(context.WithoutCancel(ctx), p.Root, p.Req)
+		}, rootOf[filesTransferParams]),
 		wire.MethodFilesBranch: filesCall(c, func(ctx context.Context, f workspace.Files, p filesRootParams) (any, error) {
 			return f.Branch(ctx, p.Root)
 		}, rootOf[filesRootParams]),
@@ -102,6 +113,8 @@ func (p filesWriteParams) root() string  { return p.Root }
 func (p filesCreateParams) root() string { return p.Root }
 func (p filesRenameParams) root() string { return p.Root }
 func (p filesPasteParams) root() string  { return p.Root }
+
+func (p filesTransferParams) root() string { return p.Root }
 
 // filesCall decodes P, refuses a vanished registered folder, and runs fn on
 // the host's Files.

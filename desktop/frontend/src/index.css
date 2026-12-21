@@ -57,6 +57,13 @@
      them. 84 px = the zoom button's right edge (72) + the 12 px they keep from
      the window's edge. */
   --traffic-lights-w: 0px;
+  /* The rail at the window's left edge (shell/Rail.tsx). */
+  --rail-w: 48px;
+}
+/* The first pane strip's left padding while the panel is hidden: the rail
+   already covers part of the room the traffic lights need. */
+.pane-strip-pl-rail {
+  padding-left: max(calc(var(--traffic-lights-w) - var(--rail-w)), 0.25rem);
 }
 :root[data-mac] {
   --traffic-lights-w: 84px;
@@ -119,6 +126,36 @@ body {
   text-align: right;
   color: rgb(255 255 255 / 0.25);
   user-select: none;
+}
+
+/* The checkout and worktree rows' leading icon (shell/SidebarRow.tsx), drawn
+   by the row's open button as a masked ::before instead of an <svg> per row:
+   at 300 rows those elements were a third of the tree's mount time (NFR-2,
+   sidebarScale.test.tsx). The images are shell/rowIcons.ts's, which
+   ProjectTree sets on its container. */
+[data-row-icon]::before {
+  content: "";
+  flex-shrink: 0;
+  width: 0.875rem;
+  height: 0.875rem;
+  background-color: var(--color-muted-fg);
+  -webkit-mask: var(--row-icon) center / contain no-repeat;
+  mask: var(--row-icon) center / contain no-repeat;
+}
+/* The idle marker: the same mask, no <svg> inside the span (NFR-2, D14). */
+[data-row-idle]::before {
+  content: "";
+  width: 0.75rem;
+  height: 0.75rem;
+  background-color: currentColor;
+  -webkit-mask: var(--row-idle-icon) center / contain no-repeat;
+  mask: var(--row-idle-icon) center / contain no-repeat;
+}
+[data-row-icon="checkout"] {
+  --row-icon: var(--row-icon-checkout);
+}
+[data-row-icon="worktree"] {
+  --row-icon: var(--row-icon-worktree);
 }
 
 /* Wails adds this class to the [data-file-drop-target] under a file dragged in

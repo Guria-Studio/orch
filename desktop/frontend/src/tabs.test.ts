@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { historyOf, navigate, type BrowserHistory } from "./browserHistory";
-import { closeTab, openTab, replaceTab, tabKey, type Tab, type Tabs } from "./tabs";
+import { closeTab, followFolder, navTab, openTab, replaceTab, retargetTab, tabKey, type Tab, type Tabs } from "./tabs";
 
 const empty: Tabs = { tabs: [], active: "" };
 const keys = (s: Tabs) => s.tabs.map(tabKey);
@@ -27,6 +27,30 @@ describe("tasks tabs", () => {
     s = openTab(s, { kind: "tasks", root: "/r", confirmRun: true });
     expect(keys(s)).toEqual(["tasks:/r"]);
     expect(s.tabs[0]).toEqual({ kind: "tasks", root: "/r", confirmRun: true });
+  });
+});
+
+describe("quality tabs", () => {
+  it("keys a folder's Quality page by its root, apart from its Tasks", () => {
+    expect(tabKey({ kind: "quality", root: "/r" })).toBe("quality:/r");
+    let s = openTab(empty, { kind: "tasks", root: "/r" });
+    s = openTab(s, { kind: "quality", root: "/r" });
+    s = openTab(s, { kind: "quality", root: "/r" });
+    expect(keys(s)).toEqual(["tasks:/r", "quality:/r"]);
+  });
+
+  it("the sidebar's Tasks and Quality open their page on the folder in use", () => {
+    expect(navTab("tasks", "/r")).toEqual({ kind: "tasks", root: "/r" });
+    expect(navTab("quality", "/r")).toEqual({ kind: "quality", root: "/r" });
+    expect(navTab("agents", "/r")).toEqual({ kind: "agents" });
+    expect(navTab("skills", "/r")).toEqual({ kind: "skills" });
+  });
+
+  it("picking a folder while on Tasks or Quality shows that page of the new folder", () => {
+    expect(followFolder({ kind: "tasks", root: "/a" }, "/b")).toEqual({ kind: "tasks", root: "/b" });
+    expect(followFolder({ kind: "quality", root: "/a" }, "/b")).toEqual({ kind: "quality", root: "/b" });
+    expect(followFolder({ kind: "chat", id: "1" }, "/b")).toBeNull();
+    expect(followFolder(null, "/b")).toBeNull();
   });
 });
 
@@ -90,5 +114,38 @@ describe("tabs", () => {
     s = openTab(s, work);
     expect(s.tabs).toHaveLength(3);
     expect(s.active).toBe(tabKey(work));
+  });
+});
+
+describe("retargetTab", () => {
+  const moves = [{ from: "src", to: "pkg/src" }];
+
+  it("gives a file tab under a moved folder its new path", () => {
+    expect(retargetTab({ kind: "file", root: "/r", path: "src/a.go" }, "/r", moves)).toEqual({ kind: "file", root: "/r", path: "pkg/src/a.go" });
+  });
+
+  it("gives a file tab that is a moved item its new path", () => {
+    expect(retargetTab({ kind: "file", root: "/r", path: "a.go" }, "/r", [{ from: "a.go", to: "docs/a.go" }])).toEqual({ kind: "file", root: "/r", path: "docs/a.go" });
+  });
+
+  it("makes a diff tab under the moved folder follow, keeping its side", () => {
+    expect(retargetTab({ kind: "diff", root: "/r", path: "src/a.go", staged: true }, "/r", moves)).toEqual({ kind: "diff", root: "/r", path: "pkg/src/a.go", staged: true });
+  });
+
+  it("returns a tab of another root as the same object", () => {
+    const t: Tab = { kind: "file", root: "/other", path: "src/a.go" };
+    expect(retargetTab(t, "/r", moves)).toBe(t);
+  });
+
+  it("returns a tab outside the moved folder as the same object, also one that only shares a name prefix", () => {
+    const t: Tab = { kind: "file", root: "/r", path: "lib/a.go" };
+    const near: Tab = { kind: "file", root: "/r", path: "src2/a.go" };
+    expect(retargetTab(t, "/r", moves)).toBe(t);
+    expect(retargetTab(near, "/r", moves)).toBe(near);
+  });
+
+  it("returns a tab that is no file as the same object", () => {
+    const t: Tab = { kind: "tasks", root: "/r" };
+    expect(retargetTab(t, "/r", moves)).toBe(t);
   });
 });

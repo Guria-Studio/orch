@@ -5,6 +5,7 @@ import type { InstalledAgent, Prefs } from "../models";
 import type { Workspace } from "../api";
 import { splitSpec } from "../agentPicker";
 import { useT } from "../i18n";
+import { usageStore } from "../usageStore";
 import { AgentLogo } from "./AgentPicker";
 import { SettingsGroup, SettingsPage, SettingsRow, Select, StatusBadge, TextInput } from "./settingsRows";
 
@@ -90,7 +91,12 @@ function useInstalledAgents() {
     );
   }, []);
   useEffect(refresh, [refresh]);
-  return { agents, refresh };
+  // The button also re-reads the usage snapshot the footer's agents item shows.
+  const refreshAll = useCallback(() => {
+    refresh();
+    void usageStore.refresh();
+  }, [refresh]);
+  return { agents, refresh: refreshAll };
 }
 
 // The ids the folders' acp.agents (and orch's ACP registry) name.
