@@ -57,9 +57,14 @@ func (d *Daemon) versionMismatch(to string) error {
 		"from", from, "to", to, "sessions", strconv.Itoa(n))
 }
 
-// shutdownParams is daemon.shutdown's params; frozen v1.
+// shutdownParams is daemon.shutdown's params; frozen v1, and Expect is an
+// additive optional field (#819). Expect is the ids of the sessions the
+// client listed and agreed to end: nil (missing or null, as an older client
+// sends) checks nothing; a non-nil one, even empty, refuses the shutdown
+// when a live session is not in it.
 type shutdownParams struct {
-	EndSessions bool `json:"endSessions"`
+	EndSessions bool      `json:"endSessions"`
+	Expect      *[]string `json:"expect,omitempty"`
 }
 
 // daemonShutdown hangs up every PTY and waits for each session to end, then
@@ -67,7 +72,9 @@ type shutdownParams struct {
 // connection, and once this one is done (its client hung up, or after
 // shutdownGrace) releases the lock and exits. Runs (orch run) are not the
 // daemon's children and are never touched (C10, D9, D15). endSessions must
-// be true: the only shutdown v1 knows ends them.
+// be true: the only shutdown v1 knows ends them. With expect, a live session
+// it does not name refuses the shutdown with remote.sessions_changed: the
+// daemon ends nothing and serves on.
 func (c *conn) daemonShutdown(ctx context.Context, params json.RawMessage) (any, error) {
 	var p shutdownParams
 	if err := decode(params, &p); err != nil {
@@ -76,7 +83,10 @@ func (c *conn) daemonShutdown(ctx context.Context, params json.RawMessage) (any,
 	if !p.EndSessions {
 		return nil, &wire.Error{Code: wire.CodeInvalidParams, Message: "daemon.shutdown needs endSessions: true"}
 	}
-	if err := c.d.endSessions(ctx); err != nil {
+	if err := c.d.endSessions(ctx, p.Expect); err != nil {
+		if code, _ := workspace.CodeOf(err); code == codeSessionsChanged {
+			return nil, err // the refusal travels with its code
+		}
 		return nil, &wire.Error{Code: wire.CodeInternal, Message: err.Error()}
 	}
 	c.mu.Lock()
@@ -89,8 +99,24 @@ func (c *conn) daemonShutdown(ctx context.Context, params json.RawMessage) (any,
 // endSessions stops new sessions, hangs up every terminal, and waits until
 // each one's command has exited and left the registry (sessionEndTimeout
 // for all of them). A session that outlives it is named in the error.
-func (d *Daemon) endSessions(ctx context.Context) error {
+//
+// With a non-nil expect, every live session must be in it first. The check
+// and setting closing are one critical section of d.mu, which term.open and
+// agents.open hold to register a session, so none slips in between. When
+// one is missing it returns remote.sessions_changed without setting closing,
+// which is never reset: a refused shutdown must leave a daemon that still
+// opens sessions. An id of expect that is no longer live (it ended in the
+// meantime) does not matter: the check is that live ⊆ expect.
+func (d *Daemon) endSessions(ctx context.Context, expect *[]string) error {
 	d.mu.Lock()
+	if expect != nil {
+		if n := unexpected(d.sessions.List(), *expect); n > 0 {
+			d.mu.Unlock()
+			return workspace.NewCoded("remote.sessions_changed",
+				fmt.Sprintf("the server's sessions changed since they were listed: %d session(s) would end without being asked about", n),
+				"sessions", strconv.Itoa(n))
+		}
+	}
 	d.closing = true
 	d.mu.Unlock()
 	type ending struct {
@@ -132,6 +158,25 @@ func (d *Daemon) endSessions(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// codeSessionsChanged is the refusal of a daemon.shutdown whose expect
+// misses a live session (#819).
+const codeSessionsChanged = "remote.sessions_changed"
+
+// unexpected is how many of live are not in expect.
+func unexpected(live []workspace.Session, expect []string) int {
+	agreed := make(map[string]bool, len(expect))
+	for _, id := range expect {
+		agreed[id] = true
+	}
+	n := 0
+	for _, s := range live {
+		if !agreed[s.ID] {
+			n++
+		}
+	}
+	return n
 }
 
 // requestShutdown stops the daemon (serve sees shutdownCh); later calls do

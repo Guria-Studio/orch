@@ -193,7 +193,8 @@ code, in the same release.
   "os":"linux", "arch":"arm64", "home":"/home/me"}`; client → daemon:
   `{"proto":1, "orch":…, "build":…, "client":"<client id>"}`. Unknown fields
   are ignored. When `build` differs the daemon accepts only the frozen v1
-  control set — `sessions.list` and `daemon.shutdown{endSessions:true}` —
+  control set — `sessions.list` and `daemon.shutdown{endSessions:true,
+  expect?}` —
   and refuses the rest with `remote.version_mismatch`. On the daemon's
   socket the `HELLO` comes only after the client presented the daemon's
   token (C4 *Clients*); the attach does that exchange and passes the `HELLO`
@@ -284,7 +285,17 @@ confinement there (NFR-5).
   tells the client its sessions are gone; each tab says so (FR-20).
 - **Upgrade** (FR-14). `daemon.shutdown{endSessions:true}` hangs up every
   PTY, closes every agent, releases the lock and exits. Detached runs are
-  untouched (C10, D9).
+  untouched (C10, D9). `expect` (additive, #819) is the ids of the sessions
+  the client listed and the person agreed to end: when a live session is
+  not in it (opened from another Mac between the list and the shutdown) the
+  daemon ends nothing, keeps serving and refuses with
+  `remote.sessions_changed {sessions}`, and the client asks again with the
+  sessions listed anew. The check is live ⊆ `expect` (a session that ended
+  meanwhile does not block), made under the lock `term.open` and
+  `agents.open` register under. A missing or `null` `expect` checks nothing,
+  as an older client expects; `[]` means "end none". A daemon from before
+  `expect` ignores it, so the first upgrade away from one keeps that
+  one-round-trip window.
 - **Version GC** (D11). At start, after the `HELLO` of a matching client:
   keep its own version and the previous one; delete any other
   `~/.orch/bin/<key>/` that no process of this uid runs from
@@ -741,7 +752,7 @@ type Options struct {
 | `term.attach` | `{id, from}` → `{channel, start, gap}` | `DATA` both ways; `term.exit{id, code, reason}` notification |
 | `term.detach` / `term.resize` / `term.close` | `{id}` / `{id, cols, rows}` / `{id}` | |
 | `sessions.list` / `sessions.end` | → `Session[]` / `{id}` | **frozen v1** (list) |
-| `daemon.shutdown` | `{endSessions: true}` | **frozen v1** |
+| `daemon.shutdown` | `{endSessions: true, expect?: [id]}` | **frozen v1**; `expect` additive (#819): a live session not in it refuses with `remote.sessions_changed` and ends nothing; missing or `null` checks nothing, `[]` ends none |
 | `orch.http` | `HTTPRequest` → `HTTPResponse` | |
 | `orch.init` | `{root}` → `{output}` | |
 | `run.start` / `run.stop` / `run.attach` | `{root}` / `{root, now}` / `{root, from}` | |

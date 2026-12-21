@@ -215,10 +215,20 @@ func (c *Client) Sessions(ctx context.Context) ([]workspace.Session, error) {
 // sessions' commands have exited, and exits when the client hangs up.
 // Detached runs are not its children and keep running (C10, D9). Only an
 // upgrade the person agreed to calls it (FR-14).
-func (c *Client) Shutdown(ctx context.Context) error {
+//
+// expect is the ids of the sessions the person agreed to end, sent as
+// daemon.shutdown's expect (#819): a daemon with a live session outside it
+// ends nothing and refuses with remote.sessions_changed. It always goes,
+// [] when nil, so a session opened after an empty list is not ended either.
+// A daemon from before expect ignores it and ends whatever is live.
+func (c *Client) Shutdown(ctx context.Context, expect []string) error {
+	if expect == nil {
+		expect = []string{}
+	}
 	return c.conn.Call(ctx, wire.MethodDaemonShutdown, struct {
-		EndSessions bool `json:"endSessions"`
-	}{true}, nil)
+		EndSessions bool     `json:"endSessions"`
+		Expect      []string `json:"expect"`
+	}{true, expect}, nil)
 }
 
 // Hello is the daemon's HELLO, when Connect built the client.

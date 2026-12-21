@@ -107,7 +107,11 @@ const (
 	MethodSessionsList = "sessions.list" // → Session[]; frozen v1
 	MethodSessionsEnd  = "sessions.end"  // {id}
 
-	MethodDaemonShutdown = "daemon.shutdown" // {endSessions: true}; frozen v1
+	// {endSessions: true, expect?: [id]}; frozen v1. expect is additive
+	// (#819): the sessions the client listed and may end. A live session not
+	// in it refuses with remote.sessions_changed and ends nothing; a missing
+	// or null expect checks nothing, [] ends none.
+	MethodDaemonShutdown = "daemon.shutdown"
 
 	MethodCancel = "$/cancel" // notification {id}: cancels a call's context on the far side
 )

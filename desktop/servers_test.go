@@ -729,7 +729,15 @@ func execDialer(t *testing.T) sshx.Dialer {
 			t.Errorf("connecting to the daemon to stop it: %v", err)
 			return
 		}
-		if err := c.Shutdown(ctx); err != nil {
+		live, err := c.Sessions(ctx)
+		if err != nil {
+			t.Errorf("listing the daemon's sessions to stop it: %v", err)
+		}
+		var ids []string
+		for _, s := range live {
+			ids = append(ids, s.ID)
+		}
+		if err := c.Shutdown(ctx, ids); err != nil {
 			t.Errorf("stopping the daemon: %v", err)
 		}
 		_ = c.Close()
