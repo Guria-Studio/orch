@@ -292,7 +292,12 @@ confinement there (NFR-5).
   `remote.sessions_changed {sessions}`, and the client asks again with the
   sessions listed anew. The check is live ⊆ `expect` (a session that ended
   meanwhile does not block), made under the lock `term.open` and
-  `agents.open` register under. A missing or `null` `expect` checks nothing,
+  `agents.open` register under. Neither holds that lock while it admits the
+  folder and starts the process (a stalled mount must not freeze every
+  session lookup, exit and chat call): each takes it only to check
+  `closing`, register and index the session, and an open that finds the
+  daemon closing there ends what it started and is refused, as one that
+  came after the shutdown. A missing or `null` `expect` checks nothing,
   as an older client expects; `[]` means "end none". A daemon from before
   `expect` ignores it, so the first upgrade away from one keeps that
   one-round-trip window.
