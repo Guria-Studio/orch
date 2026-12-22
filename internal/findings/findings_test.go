@@ -43,6 +43,19 @@ func TestRedactRemovesSecretsAndPaths(t *testing.T) {
 	}
 }
 
+// A published report loses the value whatever it looks like; only a message
+// to the operator's own channel (RedactMessage) keeps the readable ones.
+func TestRedactStaysStricterThanRedactMessage(t *testing.T) {
+	for _, in := range []string{"needs secret: STRIPE_API_KEY in .env", "Missing API_KEY: set it in .env", "Unexpected token: '}' at src/app.ts:14"} {
+		if got := Redact(in, ""); !strings.Contains(got, Redacted) {
+			t.Errorf("Redact(%q) = %q, want the value gone", in, got)
+		}
+		if got := RedactMessage(in); got != in {
+			t.Errorf("RedactMessage(%q) = %q, want it unchanged", in, got)
+		}
+	}
+}
+
 type fakeStore struct {
 	queue  []state.QueuedFinding
 	filed  []state.FiledFinding

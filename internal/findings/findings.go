@@ -55,6 +55,71 @@ var reSecretAssignment = regexp.MustCompile(
 // Redacted. It cannot know what else is private — client names, code — which
 // is why the operator previews every report before it is sent.
 func Redact(text, projectRoot string) string {
+	return reSecretAssignment.ReplaceAllString(redactKnown(text, projectRoot), "${1}"+Redacted)
+}
+
+// RedactMessage is Redact for a message to the operator's own channel, which
+// has to stay readable: `needs secret: STRIPE_API_KEY` tells them what to
+// set. Paths and known token formats go as in Redact, and the value of a
+// `key = value` pair only when it looks like a credential (looksSecret).
+func RedactMessage(text string) string {
+	text = redactKnown(text, "")
+	var b strings.Builder
+	for {
+		m := reSecretAssignment.FindStringSubmatchIndex(text)
+		if m == nil {
+			b.WriteString(text)
+			return b.String()
+		}
+		valueAt, end := m[4], m[5]
+		b.WriteString(text[:valueAt])
+		if looksSecret(text[m[2]:m[3]], text[valueAt:end], text[end:]) {
+			b.WriteString(Redacted)
+			text = text[end:]
+		} else {
+			// The value may itself be a pair: `needs secret: password=x`.
+			text = text[valueAt:]
+		}
+	}
+}
+
+var (
+	rePasswordKey = regexp.MustCompile(`(?i)password|passwd`)
+	// reNotSecret is a value that names something: a variable (with an
+	// underscore, so a base32 secret is not one), a file, or a "3/5" count.
+	reNotSecret = regexp.MustCompile(`^\$?\{?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$` +
+		`|^[\w.~@-]*(?:/[\w.@-]+)*/[\w.@-]+\.[A-Za-z]{1,5}(?::\d+)*$` +
+		`|^[\w.-]+\.[A-Za-z]{1,5}(?::\d+)+$` +
+		`|^\d+/\d+$`)
+	reWord     = regexp.MustCompile(`^[A-Za-z]+$`)
+	reNextWord = regexp.MustCompile(`^[ \t]+[A-Za-z]`)
+	reLetter   = regexp.MustCompile(`[A-Za-z]`)
+	reDigit    = regexp.MustCompile(`[0-9]`)
+)
+
+// looksSecret reports whether value, found after key (its separator
+// included) and before rest, is a credential and not the words of a sentence.
+//
+// A password is often a plain word, so any value counts but one: a word after
+// a colon with another word behind it, as in `wrong password: user admin`. A
+// token, secret or key is machine-made, so it takes 8 characters with both
+// letters and digits; a shorter or letters-only one gets through.
+func looksSecret(key, value, rest string) bool {
+	bare := strings.Trim(value, "\"'`()[]{}<>.,:;")
+	if bare == "" || reNotSecret.MatchString(bare) {
+		return false
+	}
+	if rePasswordKey.MatchString(key) {
+		quoted := value[0] == '"' || value[0] == '\''
+		sentence := !strings.Contains(key, "=") && !quoted && reWord.MatchString(bare) && reNextWord.MatchString(rest)
+		return !sentence
+	}
+	return len(bare) >= 8 && reLetter.MatchString(bare) && reDigit.MatchString(bare)
+}
+
+// redactKnown is the part of Redact that cannot take an ordinary word: paths
+// and the known token formats.
+func redactKnown(text, projectRoot string) string {
 	if projectRoot != "" && projectRoot != "/" {
 		text = strings.ReplaceAll(text, projectRoot, "<project>")
 	}
@@ -64,7 +129,7 @@ func Redact(text, projectRoot string) string {
 	for _, re := range secretPatterns {
 		text = re.ReplaceAllString(text, Redacted)
 	}
-	return reSecretAssignment.ReplaceAllString(text, "${1}"+Redacted)
+	return text
 }
 
 // Store is the slice of state.Backend sending needs.
