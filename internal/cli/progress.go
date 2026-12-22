@@ -3,9 +3,11 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/scaffold"
@@ -109,7 +111,8 @@ func newNotifyProgressCmd(flags *projectFlags) *cobra.Command {
 // offerProgressReport asks the first interactive `orch run` whether to send
 // the periodic progress report (#625): only when config.yaml never answered,
 // a webhook is set (without one there is no channel to ask about), and a
-// person is at the terminal — a non-TTY run never asks and stays off. The
+// person is at the terminal — a non-TTY run never asks, and does what the
+// config says: off when nobody answered, on when it is turned on there. The
 // answer, yes or no, is written so it is asked once, and applied to cfg for
 // this run. A write that fails is said, and the run goes on with the report
 // off: consent that was not recorded is not consent this run acts on.
@@ -135,4 +138,23 @@ func offerProgressReport(in io.Reader, out io.Writer, interactive bool, paths co
 		return
 	}
 	_, _ = fmt.Fprintln(out, "progress reports stay off; `orch notify progress on` turns them on.")
+}
+
+// canAsk reports whether a person is there to answer a question of `orch
+// run`: a terminal on stdin, and one on out to show it. Not isTerminal, which
+// takes any character device: /dev/null is one, and it is the stdin of a run
+// the desktop or a cron starts, where running out of input would be written
+// down as a "no".
+func canAsk(in io.Reader, out io.Writer) bool {
+	f, ok := in.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd())) && isTerminalWriter(out) // #nosec G115 -- a file descriptor fits in an int
+}
+
+// noteProgressWithoutWebhook says, before a run starts, that the progress
+// report is on with no channel to send it to: it only prints in the run's
+// output (#625). Nothing for a project that never turned it on.
+func noteProgressWithoutWebhook(w io.Writer, cfg config.Config) {
+	if cfg.Notifications.Progress.Enabled && progressChannels(cfg) == "" {
+		_, _ = fmt.Fprintln(w, "note: "+progressLine(cfg))
+	}
 }

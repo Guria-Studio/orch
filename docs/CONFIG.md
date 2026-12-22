@@ -685,8 +685,16 @@ fixed when the run starts, and a file that does not load keeps the value the
 run had. So `orch notify progress off` (or editing the file, or the
 dashboard's Settings page) stops a running `orch run` at its next tick, and
 turning it on starts the first report one interval later. With no webhook the
-report goes to stdout only, and `orch notify progress on` says so rather than
-failing. A non-TTY `orch run` never asks and leaves it off.
+report goes to stdout only: `orch notify progress on` says so rather than
+failing, and so does a run that starts with the report on, in one `note:` line
+on stderr. **A run without a terminal** (cron, CI, the desktop, output sent to
+a file) never asks, and does what the config says: with `progress.enabled:
+true` it sends the report like any other run, because the consent is the key
+and not the terminal; with the key absent or `false` it sends nothing.
+
+The report is posted from the dispatch loop, like every message here, so a
+webhook that hangs holds a tick for up to `timeout_s` per channel, once per
+report.
 
 Not successes, and not retries: a task that will try again has not given up,
 and a message per attempt is how a team mutes the channel — after which the

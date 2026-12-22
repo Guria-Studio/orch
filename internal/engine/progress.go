@@ -190,7 +190,9 @@ func ProgressOf(ctx context.Context, p *project.Project, tasks []model.Task, onl
 }
 
 // progressBudget is each provider's window as the report words it, sorted by
-// provider. The share is of the cap, as the budget alerts count it.
+// provider. The share is of the cap, the point where the gate starts
+// deferring: of the plan's own windows for a `source: provider` budget its
+// CLI has reported on, and of the project's token window otherwise.
 func progressBudget(snap map[string]budget.ProviderSnapshot) []notify.ProviderBudget {
 	providers := make([]string, 0, len(snap))
 	for name := range snap {
@@ -205,7 +207,10 @@ func progressBudget(snap map[string]budget.ProviderSnapshot) []notify.ProviderBu
 			continue
 		}
 		row := notify.ProviderBudget{Provider: name, Capped: w.Capped}
-		if capTokens > 0 {
+		switch {
+		case len(w.ProviderWindows) > 0 && w.ThresholdPct > 0:
+			row.PctOfCap = w.UsagePct / w.ThresholdPct * 100
+		case capTokens > 0:
 			row.PctOfCap = float64(w.TokensUsed) / capTokens * 100
 		}
 		out = append(out, row)

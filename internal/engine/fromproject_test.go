@@ -3,15 +3,20 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 const fromProjectTask = `{"id":"T-1","phase":1,"title":"t","model":"claude/haiku","status":"todo","dependencies":[],"estimateHours":1,"files":[],"specRef":""}`
@@ -127,5 +132,45 @@ func TestFromProjectRefusesAutoPRWithoutWorktrees(t *testing.T) {
 	}
 	if _, err := r.Start(ctx); err == nil || !strings.Contains(err.Error(), "vcs.auto_pr needs dispatch.worktree_mode") {
 		t.Errorf("Start err = %v, want the auto_pr refusal", err)
+	}
+}
+
+// A run with no terminal whose config has the progress report on sends it,
+// to the webhook and to the run's output (#625): consent is the key, not
+// the terminal. The text carries the database's counts.
+func TestFromProjectSendsTheProgressReportWithoutATerminal(t *testing.T) {
+	var posts []string
+	hook := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var msg struct {
+			Text string `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+			t.Errorf("webhook body: %v", err)
+		}
+		posts = append(posts, msg.Text)
+	}))
+	t.Cleanup(hook.Close)
+
+	ctx := context.Background()
+	p := openFixtureProject(t, `{"tasks":[`+fromProjectTask+`]}`,
+		"notifications:\n  slack_webhook: "+hook.URL+"\n  progress:\n    enabled: true\n    every_min: 1\n")
+	var out bytes.Buffer
+	r, err := FromProject(ctx, p, RunOptions{Mode: ModeAuto, In: strings.NewReader(""), Out: &out, Stderr: &bytes.Buffer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Backend.Transition(ctx, "T-1", model.StatusInProgress, state.Note{Author: "orch"}); err != nil {
+		t.Fatal(err)
+	}
+	reporter := r.progressReporter(&Scheduler{Queue: r.Queue}, nil)
+	start := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	reporter.Check(ctx, start)
+	reporter.Check(ctx, start.Add(time.Minute))
+
+	if len(posts) != 1 || !strings.Contains(posts[0], "orch progress: 0/1 done\nrunning (1): T-1\n") {
+		t.Errorf("webhook got %q, want one report with T-1 running", posts)
+	}
+	if len(posts) == 1 && out.String() != posts[0]+"\n" {
+		t.Errorf("run output = %q, want the report the channel got: %q", out.String(), posts[0])
 	}
 }

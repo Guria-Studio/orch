@@ -146,7 +146,8 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	// Asked once, before the project opens so the run starts with the
 	// answer (#625). Not for a run that is not the project's own.
 	if opts.project == nil && opts.tasks == nil && !opts.isolated {
-		offerProgressReport(in, out, isTerminal(in), paths, &cfg)
+		offerProgressReport(in, out, canAsk(in, out), paths, &cfg)
+		noteProgressWithoutWebhook(os.Stderr, cfg)
 	}
 
 	p := opts.project

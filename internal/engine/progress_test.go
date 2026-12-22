@@ -277,10 +277,18 @@ func TestProgressBudget(t *testing.T) {
 		"gemini": {TokenBudget: 100000, ThresholdPct: 80, TokensUsed: 90000, Capped: true},
 		"claude": {TokenBudget: 100000, ThresholdPct: 80, TokensUsed: 40000},
 		"codex":  {TokenBudget: 0, ThresholdPct: 80},
+		// `source: provider` with a fresh report: the plan's window decides,
+		// and the token count beside it is only for reading.
+		"opencode": {TokenBudget: 100000, ThresholdPct: 80, TokensUsed: 1000, UsagePct: 60,
+			Source: budget.SourceProvider, ProviderWindows: []budget.ProviderWindow{{Window: "5h", UsedPct: 60}}},
+		// The same source before any report: the token window decides.
+		"pi": {TokenBudget: 100000, ThresholdPct: 80, TokensUsed: 20000, UsagePct: 20, Source: budget.SourceProvider},
 	})
 	want := []notify.ProviderBudget{
 		{Provider: "claude", PctOfCap: 50},
 		{Provider: "gemini", PctOfCap: 112.5, Capped: true},
+		{Provider: "opencode", PctOfCap: 75},
+		{Provider: "pi", PctOfCap: 25},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("progressBudget = %+v, want %+v (sorted, of the cap, no budget no line)", got, want)
