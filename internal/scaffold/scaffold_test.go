@@ -221,8 +221,8 @@ func TestScaffoldWritesTheBudgetGuardrail(t *testing.T) {
 			if err != nil || cfg == nil || len(cfg.Providers) == 0 {
 				t.Fatalf("preset %q from %s: cfg=%v err=%v", loaded.Config.BudgetsPreset, path, cfg, err)
 			}
-			if cfg.Providers["claude"].ThresholdPct != 90 {
-				t.Errorf("claude threshold = %v, want the aggressive preset's 90", cfg.Providers["claude"].ThresholdPct)
+			if cfg.Providers["claude"].ThresholdPct != 95 {
+				t.Errorf("claude threshold = %v, want the aggressive preset's 95", cfg.Providers["claude"].ThresholdPct)
 			}
 			// The packaged config leaves per_dispatch_usd to its default, so a
 			// new project does not send claude a --max-budget-usd it never chose.
@@ -485,11 +485,18 @@ var defaultsDivergedFromPython = map[string]string{
 		"#438: a new project gets `retry.conflict.max_attempts: 1`; a config without it stays off. " +
 		"#451: a new project gets a `knowledge:` block with the project memory on; a config without it stays off. " +
 		"#550: the `dashboard.kanban` block is gone — the Go loader drops it, so every load of a new project " +
-		"warned about the file init had just written (TestScaffoldConfigMatchesDefaults)",
+		"warned about the file init had just written (TestScaffoldConfigMatchesDefaults). " +
+		"fix/budget-defaults-and-messages: `typical_dispatch_tokens` is 400000, not 200000 — a claude dispatch " +
+		"weighs ~320k at the median and ~390k on average, so the old figure halved every estimate and doctor check",
 	"budgets.yaml": "fix/budget-accounting: the header's selection order named a CLI flag and an environment " +
 		"variable nothing reads, and the calibration note now says that cache tokens count. " +
 		"#543: every preset rations gemini and muse too, so the gate sees every backend's spend. " +
-		"#577: the header says the token window is per project and documents the optional `source: provider`",
+		"#577: the header says the token window is per project and documents the optional `source: provider`. " +
+		"fix/budget-defaults-and-messages: Python's numbers paused claude at 480,000 tokens per 5 hours (60% of " +
+		"800,000), about one of today's dispatches; every preset now gates claude and codex on the plan's own " +
+		"reported quota (`source: provider`: conservative 85%, aggressive 95%, shared 60%) with token windows " +
+		"of 5M/10M/5M (claude) and 1M/2M/1.5M (codex) as the fallback, aggressive doubles the other providers' " +
+		"windows, and the header says what each preset is for",
 	"model_router.yaml": "#367: the header's list of backends left out agy, which the file's own agy/* " +
 		"entries route to. #382: agy 1.4 accepts neither gemini-3.1-pro-high nor gemini-3.7-flash-medium " +
 		"(\"not recognized as a known model\"); agy/pro and agy/flash route to gemini-4-argon-high and " +

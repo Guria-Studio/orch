@@ -1,38 +1,46 @@
 # budgets.yaml — provider quota guardrails (Sprint 7).
 #
 # Purpose: keep long unattended `--mode auto` runs from burning through your
-# subscription quota (Claude Max, Codex Pro, opencode plan). When usage in the
-# rolling window crosses `threshold_pct * token_budget`, orch stops dispatching
-# NEW work to that provider until the oldest in-window entry falls out.
+# subscription quota (Claude Max, Codex Pro, opencode plan). When usage in a
+# provider's window crosses `threshold_pct`, orch stops dispatching NEW work to
+# that provider until the window frees; tasks already running finish. `orch
+# run` says so once per provider, with the command that raises the limit, and
+# `orch status` shows which tasks wait and until when.
 #
-# HOW TO CALIBRATE token_budget:
-#   These numbers are conservative guesses. The right values come from
-#   observation:
-#     1. Start with `conservative` preset.
-#     2. Run for a week. Note when Anthropic/OpenAI/opencode cut you off in
-#        real usage.
-#     3. Set `token_budget` = the tokens you consumed in that window * 0.9.
-#     4. Bump `threshold_pct` up (60 → 75 → 85) once you're confident.
-#   Tokens are every input token a dispatch processed — cache reads and cache
-#   writes included, which is most of a claude or opencode dispatch — plus
-#   output. The dashboard's Budget page shows the window as orch counts it.
-#   The window counts THIS project's dispatches only: it is not your plan's
-#   quota, which your other projects and your terminal share.
+# TWO WAYS TO COUNT (per provider):
+#   source: provider — pause at threshold_pct of the plan's OWN 5-hour and
+#     weekly windows, as the CLI reports them after each dispatch. claude (its
+#     rate_limit_event) and codex (its session rollout) report them, so every
+#     preset gates those two this way: the plan is what runs out, and it counts
+#     your terminal and your other projects too.
+#   tokens (the default, and the fallback above) — pause when this project's
+#     dispatches in the last `window_hours` weigh `threshold_pct` of
+#     `token_budget`. Tokens are every input token a dispatch processed — cache
+#     reads at 10% and cache writes at 125% — plus output. With `source:
+#     provider` the token window decides only while no fresh report exists
+#     (before the first dispatch, or a CLI that printed none).
+#   `orch budget show` says, per provider, which one is deciding.
 #
-# GATING ON THE PLAN'S OWN QUOTA (source: provider):
-#   claude and codex report the plan's real 5-hour and weekly windows after
-#   each dispatch. Add `source: provider` under a provider to pause at
-#   threshold_pct of those windows instead of the token window; until a fresh
-#   report exists the token window decides. `orch budget show` says which one
-#   is deciding, per provider.
+# HOW BIG IS A DISPATCH: a claude task in orch's own repository weighs about
+#   320k tokens at the median and 390k on average (cache weighted; nearly 1 in 4
+#   is over 480k on its own); a codex one about 35k. claude's fallback of 5M
+#   holds ten or so per 5 hours. `orch doctor` compares each cap with two of
+#   this project's recorded dispatches (or typical_dispatch_tokens in
+#   config.yaml before there are any).
 #
 # HOW TO PICK A PRESET:
-#   - conservative → default. Safe, may leave capacity unused.
-#   - aggressive   → maximizes throughput, higher risk of exhausting your
-#                    quota so YOU can't use Claude in your terminal for 5h.
-#   - shared       → reserves ~60% of quota for you (interactive use during
-#                    working hours). Best when you leave orch running while
-#                    you're also coding.
+#   - conservative → default. Pauses claude and codex at 85% of the plan's
+#                    window: the 15 points absorb what is still in flight when
+#                    the report crosses the line, and leave a little for you.
+#   - aggressive   → the plan is orch's: pause at 95%, with token windows
+#                    twice as large for the providers that report nothing.
+#   - shared       → you use the same plan by hand while orch runs: pause at
+#                    60%, which keeps ~40% of every window for you.
+#
+# HOW TO CALIBRATE: `orch budget set <provider> --tokens N --threshold PCT
+#   --source tokens|provider` edits the active preset in place. For a token
+#   window, run a week, note when the provider cut you off, and set
+#   `token_budget` to about 0.9 of what you consumed in that window.
 #
 # The preset is `budgets_preset` in config.yaml (default `conservative`); there
 # is no CLI flag or environment variable for it.
@@ -52,12 +60,14 @@ presets:
   conservative:
     claude:
       window_hours: 5
-      token_budget: 800000
-      threshold_pct: 60
+      token_budget: 5000000
+      threshold_pct: 85
+      source: provider
     codex:
       window_hours: 3
-      token_budget: 400000
-      threshold_pct: 60
+      token_budget: 1000000
+      threshold_pct: 85
+      source: provider
     opencode:
       window_hours: 24
       token_budget: 2000000
@@ -86,46 +96,50 @@ presets:
   aggressive:
     claude:
       window_hours: 5
-      token_budget: 800000
-      threshold_pct: 90
+      token_budget: 10000000
+      threshold_pct: 95
+      source: provider
     codex:
       window_hours: 3
-      token_budget: 400000
-      threshold_pct: 90
+      token_budget: 2000000
+      threshold_pct: 95
+      source: provider
     opencode:
       window_hours: 24
-      token_budget: 2000000
+      token_budget: 4000000
       threshold_pct: 95
     agy:
       window_hours: 24
-      token_budget: 2000000
+      token_budget: 4000000
       threshold_pct: 95
     gemini:
       window_hours: 24
-      token_budget: 2000000
+      token_budget: 4000000
       threshold_pct: 95
     muse:
       window_hours: 24
-      token_budget: 2000000
+      token_budget: 4000000
       threshold_pct: 95
     pi:
       window_hours: 24
-      token_budget: 2000000
+      token_budget: 4000000
       threshold_pct: 95
     acp:
       window_hours: 24
-      token_budget: 2000000
+      token_budget: 4000000
       threshold_pct: 95
 
   shared:
     claude:
       window_hours: 5
-      token_budget: 800000
-      threshold_pct: 40
+      token_budget: 5000000
+      threshold_pct: 60
+      source: provider
     codex:
       window_hours: 3
-      token_budget: 400000
-      threshold_pct: 40
+      token_budget: 1500000
+      threshold_pct: 60
+      source: provider
     opencode:
       window_hours: 24
       token_budget: 2000000

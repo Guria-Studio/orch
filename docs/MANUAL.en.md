@@ -463,7 +463,11 @@ dispatch — and the dashboard's Providers and quota page and `orch report usage
 show them. Write `source: provider` under a provider in `budgets.yaml` (or
 `orch budget set codex --source provider`) to pause at `threshold_pct` of
 those windows instead; until a fresh report exists the token window decides.
-`orch budget show` says, per provider, which one is deciding.
+`orch budget show` says, per provider, which one is deciding. A new project's
+`budgets.yaml` already gates claude and codex this way (85% in the default
+`conservative` preset); a provider that reaches its limit is announced once in
+`orch run`'s output with the `orch budget set` command that raises it, and
+`orch status` shows which tasks wait and until when.
 
 **Which model actually ran.** `codex exec` does not say; its session rollout
 does. orch records, per attempt, the model and effort codex ran (and

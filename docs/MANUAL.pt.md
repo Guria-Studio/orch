@@ -478,6 +478,10 @@ dispatch ao codex — e a página Providers and quota do dashboard e
 `budgets.yaml` (ou `orch budget set codex --source provider`) para pausar no
 `threshold_pct` dessas janelas; enquanto não houver um relatório vigente, decide
 a janela de tokens. `orch budget show` diz, por provedor, qual está decidindo.
+O `budgets.yaml` de um projeto novo já controla assim o claude e o codex (85% no
+preset padrão, `conservative`); um provedor que chega ao limite é anunciado uma
+vez na saída do `orch run`, com o comando `orch budget set` que o aumenta, e
+`orch status` mostra quais tarefas esperam e até quando.
 
 **Qual modelo rodou de fato.** `codex exec` não diz; o rollout da sua sessão
 diz. O orch registra, por tentativa, o modelo e o esforço com que o codex rodou

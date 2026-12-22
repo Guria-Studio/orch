@@ -714,8 +714,8 @@ func TestBudgetReportsTheShippedPreset(t *testing.T) {
 	}
 	// The preset's own figures, so a silently-renamed key shows up as a zero
 	// rather than as a row that merely exists.
-	if got := out.Providers["claude"]; got.TokenBudget != 800000 || got.WindowHours != 5 || got.ThresholdPct != 60 {
-		t.Errorf("claude = %+v; want the conservative preset's 800000/5h/60%%", got)
+	if got := out.Providers["claude"]; got.TokenBudget != 5000000 || got.WindowHours != 5 || got.ThresholdPct != 85 || got.Source != "provider" {
+		t.Errorf("claude = %+v; want the conservative preset's 5000000/5h/85%%, source provider", got)
 	}
 }
 

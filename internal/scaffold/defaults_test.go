@@ -42,6 +42,11 @@ var scaffoldOptIns = map[string]string{
 	"knowledge.enabled":           "#451: on in a new project; absent = off",
 	"knowledge.max_in_prompt":     "#451: written as 5; absent loads as 0, which Knowledge.Prompt reads as 5",
 	"knowledge.auto_capture":      "#451: written as true; absent loads as null, which Knowledge.Captures reads as on",
+	// Not an opt-in but a measurement: a new project starts from today's
+	// dispatch size; the loader keeps Python's 200000 for a config without
+	// the key (TestEffectiveConfigMatchesThePythonGoldens pins it), and every
+	// project orch init made writes the key anyway.
+	"typical_dispatch_tokens": "written as 400000 (a claude dispatch weighs ~390k on average); absent loads as Python's 200000",
 }
 
 // leftOutOfScaffold are the keys Defaults() gives a value the scaffold does
