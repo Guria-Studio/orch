@@ -43,6 +43,15 @@ describe("apply", () => {
     expect(apply(base, { kind: "turn_end", error: "agent crashed" }).items).toEqual([{ kind: "error", text: "agent crashed" }]);
     expect(apply(base, { kind: "turn_end", stopReason: "cancelled" }).items).toEqual([{ kind: "note", text: "Turn ended: cancelled" }]);
   });
+  it("says the agent exited when it ended on its own, and marks no turn", () => {
+    const c = apply({ ...base, items: [{ kind: "user", text: "hi", at: 1, end: { at: 2, reason: "end_turn" } }] }, { kind: "ended", error: "signal: killed" });
+    expect(c.busy).toBe(false);
+    expect(c.items[0]).toMatchObject({ end: { reason: "end_turn" } });
+    expect(c.items[1]).toEqual({
+      kind: "error",
+      text: "The agent exited (signal: killed). This chat can no longer send messages; start a new one to continue.",
+    });
+  });
   it("keeps a tool call's ACP kind, and takes a later one", () => {
     let c = apply(base, update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Read a.go", kind: "read", status: "pending" }));
     expect(c.items[0]).toMatchObject({ kind: "tool", toolKind: "read" });

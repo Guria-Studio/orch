@@ -133,23 +133,23 @@ func (c *conn) termOpen(ctx context.Context, params json.RawMessage) (any, error
 	if len(p.Argv) > 0 {
 		title = filepath.Base(p.Argv[0])
 	}
-	// Held from Open until the terminal is indexed: a command that exits at
-	// once has its termExited wait here, so it always finds its session; and
-	// Close, which takes it first, never misses a session opened under it.
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.closing {
+		d.mu.Unlock()
 		return nil, errShuttingDown
 	}
-	// A non-empty dir is admitted by the local host over the folder registry
-	// (a synced folder or a verified task worktree of one; files.not_added,
-	// files.not_a_worktree or files.worktree_gone otherwise); "" is home,
-	// reached only with the Home flag above.
-	term, err := c.terms().Open(ctx, dir, p.Argv, workspace.Size{Cols: p.Cols, Rows: p.Rows})
-	if err != nil {
-		return nil, err
-	}
-	id, err := d.sessions.Register(Entry{
+	d.termsOpening++
+	d.mu.Unlock()
+	// Admission and the start run outside d.mu (#819): admission stats,
+	// resolves and reads files under a registered folder, which a hung
+	// network mount can stall for as long as it likes, and every session
+	// lookup, terminal exit and chat call takes d.mu. A non-empty dir is
+	// admitted by the local host over the folder registry (a synced folder or
+	// a verified task worktree of one; files.not_added, files.not_a_worktree
+	// or files.worktree_gone otherwise); "" is home, reached only with the
+	// Home flag above.
+	term, openErr := c.terms().Open(ctx, dir, p.Argv, workspace.Size{Cols: p.Cols, Rows: p.Rows})
+	id, early, err := d.registerTerm(term, openErr, Entry{
 		Session: workspace.Session{
 			Kind:    "terminal",
 			Title:   title,
@@ -159,13 +159,69 @@ func (c *conn) termOpen(ctx context.Context, params json.RawMessage) (any, error
 		Term: term,
 	})
 	if err != nil {
-		if cerr := c.terms().Close(ctx, term); cerr != nil && !errors.Is(cerr, local.ErrNoTerminal) {
+		if openErr != nil { // nothing started
+			return nil, err
+		}
+		// Started but not registered (the daemon began closing meanwhile, or
+		// no id could be drawn): hang it up, outside d.mu, since a Close of a
+		// terminal that already ended tells OnForget, which takes d.mu.
+		if cerr := c.terms().Close(context.WithoutCancel(ctx), term); cerr != nil && !errors.Is(cerr, local.ErrNoTerminal) {
 			err = errors.Join(err, fmt.Errorf("daemon: the unregistered terminal did not close: %w", cerr))
 		}
 		return nil, err
 	}
-	d.byTerm[term] = id
+	if early.forgotten && d.onForget != nil {
+		d.onForget(id)
+	}
 	return termOpenResult{ID: id}, nil
+}
+
+// termEarly is what the local host said about a terminal between its start
+// and its registration, when termExited and forgetTerm found no session for
+// it yet.
+type termEarly struct {
+	exited    bool // its command is gone (OnExit)
+	forgotten bool // the host no longer holds it (OnForget)
+}
+
+// registerTerm ends a term.open's window under d.mu: openErr is what the
+// start returned, term the local id it started. Registering, indexing and
+// the closing check are one critical section of d.mu, the one endSessions
+// checks expect and sets closing under, so a shutdown either sees the
+// session or the open is refused (errShuttingDown) and must hang term up.
+// What the host said of term in the window is applied to the new session:
+// an exit ends it (no longer live, still attachable), a forget takes it out
+// of the registry again.
+func (d *Daemon) registerTerm(term string, openErr error, e Entry) (string, termEarly, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	early := d.termsEarly[term]
+	d.termsOpening--
+	if d.termsOpening == 0 {
+		clear(d.termsEarly)
+	} else {
+		delete(d.termsEarly, term)
+	}
+	if openErr != nil {
+		return "", early, openErr
+	}
+	if d.closing {
+		return "", early, errShuttingDown
+	}
+	id, err := d.sessions.Register(e)
+	if err != nil {
+		return "", early, err
+	}
+	switch {
+	case early.forgotten:
+		d.sessions.End(id)
+	case early.exited:
+		d.byTerm[term] = id
+		d.sessions.Ended(id)
+	default:
+		d.byTerm[term] = id
+	}
+	return id, early, nil
 }
 
 // termAttach opens a DATA channel for session id: its output goes down the

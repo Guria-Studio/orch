@@ -1,68 +1,33 @@
 package budget
 
 import (
-	"strings"
 	"testing"
 )
 
-// The strings are `warn_undersized_presets`'s, character for character,
-// em dash included. They are what an operator reads when a run is inexplicably
-// serialising, so the wording is the point of the function.
-func TestWarnUndersizedPresetsMatchesPython(t *testing.T) {
-	cfg := &Config{Providers: map[string]ProviderBudget{
-		"codex":    {WindowHours: 3, TokenBudget: 100_000, ThresholdPct: 60},
-		"claude":   {WindowHours: 5, TokenBudget: 800_000, ThresholdPct: 60},
-		"opencode": {WindowHours: 24, TokenBudget: 200_000, ThresholdPct: 70},
-	}}
-	got := WarnUndersizedPresets(cfg, "mixed", 200_000)
-	want := []string{
-		"WARN: budget preset 'mixed' provider 'codex' window (100k) is smaller than 2x typical dispatch (200k) — dispatches will serialize",
-		"WARN: budget preset 'mixed' provider 'opencode' window (200k) is smaller than 2x typical dispatch (200k) — dispatches will serialize",
-	}
-	if len(got) != len(want) {
-		t.Fatalf("got %d warnings, want %d:\n%s", len(got), len(want), strings.Join(got, "\n"))
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("warning %d =\n  %q\npython writes\n  %q", i, got[i], want[i])
-		}
-	}
-}
+// UndersizedWindows replaced Python's warn_undersized_presets, which compared
+// token_budget with two typical dispatches; the comparison is now the cap
+// (TestUndersizedComparesTheCap). These keep the rest of what it promised.
 
-// The boundary, both sides of it, and the formatting oddity that lives on it.
-//
-// `400,000 >= 2 * 200,000` does not warn. One token less does — and prints the
-// window as "400.0k", because 399.999k is not a whole number of k so the
-// decimal is kept. The message then reads as though 400.0k were smaller than
-// 200k doubled, which is confusing and is exactly what Python prints. Copied,
-// not corrected: this is the line `scripts/parity.sh` would diff.
-func TestWarnUndersizedPresetsAtTheBoundary(t *testing.T) {
+// The boundary: a cap of exactly two dispatches holds them.
+func TestUndersizedWindowsAtTheBoundary(t *testing.T) {
 	exactly := &Config{Providers: map[string]ProviderBudget{
-		"a": {WindowHours: 5, TokenBudget: 400_000, ThresholdPct: 60},
+		"a": {WindowHours: 5, TokenBudget: 500_000, ThresholdPct: 80},
 	}}
-	if got := WarnUndersizedPresets(exactly, "boundary", 200_000); len(got) != 0 {
-		t.Errorf("exactly 2x must not warn, got %v", got)
+	if got := UndersizedWindows(exactly, 200_000, nil); len(got) != 0 {
+		t.Errorf("a 400k cap holds two 200k dispatches, got %+v", got)
 	}
-
 	justUnder := &Config{Providers: map[string]ProviderBudget{
-		"b": {WindowHours: 5, TokenBudget: 399_999, ThresholdPct: 60},
+		"b": {WindowHours: 5, TokenBudget: 499_999, ThresholdPct: 80},
 	}}
-	got := WarnUndersizedPresets(justUnder, "b'oundary", 200_000)
-	if len(got) != 1 {
-		t.Fatalf("one token under 2x must warn, got %v", got)
-	}
-	// The preset name carries a single quote, so Python's repr flips to double
-	// quotes — which is why this goes through pyfmt.Quote and not %q.
-	want := `WARN: budget preset "b'oundary" provider 'b' window (400.0k) is smaller than 2x typical dispatch (200k) — dispatches will serialize`
-	if got[0] != want {
-		t.Errorf("warning =\n  %q\npython writes\n  %q", got[0], want)
+	if got := UndersizedWindows(justUnder, 200_000, nil); len(got) != 1 || got[0].Suggest != 500_000 {
+		t.Errorf("one token under must warn and suggest 500,000, got %+v", got)
 	}
 }
 
-// Nothing to compare against means nothing to say. An estimate of zero is what
-// a config without `typical_dispatch_tokens` produces, and inventing a default
-// would warn about a number the operator never set.
-func TestWarnUndersizedPresetsStaysQuiet(t *testing.T) {
+// Nothing to compare against means nothing to say: an estimate of zero is
+// what a config without `typical_dispatch_tokens` produces, and inventing a
+// default would warn about a number the operator never set.
+func TestUndersizedWindowsStaysQuiet(t *testing.T) {
 	cfg := &Config{Providers: map[string]ProviderBudget{
 		"codex": {WindowHours: 3, TokenBudget: 1, ThresholdPct: 60},
 	}}
@@ -76,50 +41,37 @@ func TestWarnUndersizedPresetsStaysQuiet(t *testing.T) {
 		{"zero estimate", cfg, 0},
 		{"negative estimate", cfg, -1},
 	} {
-		if got := WarnUndersizedPresets(tc.cfg, "x", tc.typical); len(got) != 0 {
-			t.Errorf("%s: got %v, want nothing", tc.name, got)
+		if got := UndersizedWindows(tc.cfg, tc.typical, nil); len(got) != 0 {
+			t.Errorf("%s: got %+v, want nothing", tc.name, got)
 		}
 	}
 }
 
-// Sorted, not map order — the one place this deliberately differs from Python,
-// which inherits the order the YAML was written in. Two runs of the same
-// binary on the same config must print the same lines in the same order, or
-// the output is not something anyone can diff.
-func TestWarnUndersizedPresetsIsOrdered(t *testing.T) {
+// Sorted, not map order: two runs of the same binary on the same config must
+// say the same things in the same order.
+func TestUndersizedWindowsIsOrdered(t *testing.T) {
 	cfg := &Config{Providers: map[string]ProviderBudget{
-		"opencode": {TokenBudget: 1},
-		"agy":      {TokenBudget: 1},
-		"codex":    {TokenBudget: 1},
-		"claude":   {TokenBudget: 1},
+		"opencode": {TokenBudget: 1, ThresholdPct: 50},
+		"agy":      {TokenBudget: 1, ThresholdPct: 50},
+		"codex":    {TokenBudget: 1, ThresholdPct: 50},
+		"claude":   {TokenBudget: 1, ThresholdPct: 50},
 	}}
-	first := WarnUndersizedPresets(cfg, "p", 100)
-	if len(first) != 4 {
-		t.Fatalf("expected four warnings, got %d", len(first))
-	}
-	for i, name := range []string{"agy", "claude", "codex", "opencode"} {
-		if !strings.Contains(first[i], "provider '"+name+"'") {
-			t.Errorf("warning %d is %q, want it to be about %q", i, first[i], name)
-		}
-	}
-	// Go randomises map iteration, so a single run agreeing is not evidence.
 	for i := 0; i < 20; i++ {
-		again := WarnUndersizedPresets(cfg, "p", 100)
-		for j := range first {
-			if again[j] != first[j] {
-				t.Fatalf("run %d differs at line %d:\n  %q\n  %q", i, j, again[j], first[j])
+		got := UndersizedWindows(cfg, 100, nil)
+		if len(got) != 4 {
+			t.Fatalf("expected four, got %+v", got)
+		}
+		for j, name := range []string{"agy", "claude", "codex", "opencode"} {
+			if got[j].Provider != name {
+				t.Fatalf("run %d: entry %d is %q, want %q", i, j, got[j].Provider, name)
 			}
 		}
 	}
 }
 
 // The packaged presets against the packaged estimate: the shipped defaults
-// must not warn about themselves.
-//
-// `typical_dispatch_tokens: 200000` is what config.yaml ships, and codex's
-// 400,000 window is exactly 2x it — sitting on the boundary this function
-// tests. A preset tuned one token lower, or an estimate raised, starts warning
-// every operator on startup, and this says so before they see it.
+// must not warn about themselves. A preset tuned lower, or the estimate
+// raised, starts warning every operator, and this says so first.
 func TestShippedPresetsDoNotWarn(t *testing.T) {
 	for _, preset := range []string{"conservative", "aggressive", "shared"} {
 		cfg, err := LoadConfig(shippedBudgetsYAML, preset)
@@ -127,15 +79,13 @@ func TestShippedPresetsDoNotWarn(t *testing.T) {
 			t.Fatalf("LoadConfig(%q): %v", preset, err)
 		}
 		// LoadConfig answers a missing file with (nil, nil), and a nil config
-		// warns about nothing — so without this, a moved file would turn the
-		// test into a pass over no presets at all. That is not hypothetical:
-		// it is what this test did with the Python tree removed.
+		// warns about nothing — without this a moved file would make the
+		// test pass over no presets at all.
 		if cfg == nil {
 			t.Fatalf("LoadConfig(%q) found no budgets file at %s", preset, shippedBudgetsYAML)
 		}
-		if got := WarnUndersizedPresets(cfg, preset, 200_000); len(got) != 0 {
-			t.Errorf("the shipped %q preset warns about itself:\n%s",
-				preset, strings.Join(got, "\n"))
+		if got := UndersizedWindows(cfg, 400_000, nil); len(got) != 0 {
+			t.Errorf("the shipped %q preset warns about itself: %+v", preset, got)
 		}
 	}
 }

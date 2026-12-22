@@ -202,7 +202,14 @@ type statusRow struct {
 	// parsing the json.RawMessage fields back out just to add them up would
 	// be a strange way to avoid storing the numbers twice.
 	cost pricing.Sum
+	// wait is the budget wait behind DeferReason, for the text table's
+	// LAST EVENT cell and the fix under it; nil when the task is not waiting.
+	wait *budget.Waiting
 }
+
+// statusNow is the clock `orch status` judges budget waits by and prints
+// their resets in (its location); a test pins it.
+var statusNow = time.Now
 
 // buildStatusRows joins tasks.json's DAG shape with the database's runtime
 // status, mirroring `build_status_snapshot`. Order follows tasks.json's own
@@ -235,10 +242,11 @@ func buildStatusRows(ctx context.Context, backend project.Backend, projectID str
 		}
 		// Python's key, null until now: the reason lived in the run's memory.
 		var deferReason *string
+		var wait *budget.Waiting
 		if status == model.StatusTodo {
-			if w, ok := budget.WaitingOn(lastRaw, time.Now()); ok {
+			if w, ok := budget.WaitingOn(lastRaw, statusNow()); ok {
 				r := "blocked-by-budget:" + w.Provider + " until " + w.ResetAt
-				deferReason = &r
+				deferReason, wait = &r, &w
 			}
 		}
 
@@ -270,6 +278,7 @@ func buildStatusRows(ctx context.Context, backend project.Backend, projectID str
 			DeferReason:      deferReason,
 			Effective:        effective[t.ID],
 			cost:             cost,
+			wait:             wait,
 		})
 	}
 	return rows, nil

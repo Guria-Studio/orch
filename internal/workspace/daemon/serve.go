@@ -450,6 +450,7 @@ func (d *Daemon) ServeConn(ctx context.Context, nc net.Conn) error {
 	// is in place, so the client's first request never finds it empty.
 	g := &gate{Conn: nc, open: make(chan struct{})}
 	c := &conn{d: d, w: wire.NewConn(g, wire.Daemon), attached: map[string]*attachment{}}
+	c.search = newConnSearch(c)
 	table := c.handlers()
 	if ch.Build != d.opts.Build {
 		// Another build: only the frozen control set (control.go).
@@ -475,6 +476,7 @@ func (d *Daemon) ServeConn(ctx context.Context, nc net.Conn) error {
 		_ = c.w.Close() // the daemon is exiting: the close error has no reader
 	}
 	c.stopAll()
+	c.search.end()
 	if err := c.w.Err(); err != nil && !wire.IsOffline(err) {
 		return fmt.Errorf("daemon: connection: %w", err)
 	}

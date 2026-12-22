@@ -1,0 +1,73 @@
+import type { Shape } from "./shape";
+
+// The agents' reports about orch (desktop/findings.go): the dialog that asks
+// before one is filed as a public issue (shell/FindingsDialog.tsx), its
+// toasts, and Settings › General's switch for sending them automatically.
+export const en = {
+  "findings.dialog.title": "An agent reported a problem with orch",
+  "findings.dialog.from": "From {project}",
+  "findings.dialog.from_server": "From {project} on {server}",
+  "findings.dialog.position": "{index} of {count}",
+  "findings.dialog.public": "Send files it as a public GitHub issue on {repo} under your gh login, exactly as shown below. Secrets and your paths are already redacted; read it before sending.",
+  "findings.dialog.public_server": "Send files it as a public GitHub issue on {repo} under the gh login on {server}, exactly as shown below. Secrets and paths are already redacted; read it before sending.",
+  "findings.dialog.issue_title": "Title",
+  "findings.dialog.issue_body": "Body",
+  "findings.dialog.auto": "Send the next ones automatically",
+  "findings.dialog.auto_hint": "Turn it off again in Settings › General.",
+  "findings.dialog.later": "Later",
+  "findings.dialog.dismiss": "Dismiss",
+  "findings.dialog.send": "Send",
+  "findings.dialog.sending": "Sending…",
+  "findings.sent": "Sent the report about orch from {project}: {url}",
+  "settings.findings.group": "Reports about orch",
+  "settings.findings.auto": "Send agents' reports about orch automatically",
+  "settings.findings.auto_hint": "Sent reports become public GitHub issues on Guria-Studio/orch under your gh login (a server's folder: the server's). Off, the app asks about each one first.",
+  "code.findings.send_failed": "Could not send the report about orch from {project}: {reason}. Check that gh is installed and signed in (gh auth status).",
+  "code.findings.dismiss_failed": "Could not dismiss the report about orch from {project}: {reason}",
+};
+
+export const es = {
+  "findings.dialog.title": "Un agente reportó un problema con orch",
+  "findings.dialog.from": "Desde {project}",
+  "findings.dialog.from_server": "Desde {project} en {server}",
+  "findings.dialog.position": "{index} de {count}",
+  "findings.dialog.public": "Enviar lo publica como un issue público de GitHub en {repo} con tu sesión de gh, tal como se ve abajo. Los secretos y tus rutas ya están ocultos; léelo antes de enviarlo.",
+  "findings.dialog.public_server": "Enviar lo publica como un issue público de GitHub en {repo} con la sesión de gh de {server}, tal como se ve abajo. Los secretos y las rutas ya están ocultos; léelo antes de enviarlo.",
+  "findings.dialog.issue_title": "Título",
+  "findings.dialog.issue_body": "Cuerpo",
+  "findings.dialog.auto": "Enviar los siguientes automáticamente",
+  "findings.dialog.auto_hint": "Se desactiva de nuevo en Ajustes › General.",
+  "findings.dialog.later": "Más tarde",
+  "findings.dialog.dismiss": "Descartar",
+  "findings.dialog.send": "Enviar",
+  "findings.dialog.sending": "Enviando…",
+  "findings.sent": "Se envió el reporte sobre orch de {project}: {url}",
+  "settings.findings.group": "Reportes sobre orch",
+  "settings.findings.auto": "Enviar automáticamente los reportes de los agentes sobre orch",
+  "settings.findings.auto_hint": "Los reportes enviados son issues públicos de GitHub en Guria-Studio/orch con tu sesión de gh (en una carpeta de un servidor, la del servidor). Desactivado, la app pregunta por cada uno antes.",
+  "code.findings.send_failed": "No se pudo enviar el reporte sobre orch de {project}: {reason}. Comprueba que gh está instalado y con sesión iniciada (gh auth status).",
+  "code.findings.dismiss_failed": "No se pudo descartar el reporte sobre orch de {project}: {reason}",
+} satisfies Shape<typeof en>;
+
+export const pt = {
+  "findings.dialog.title": "Um agente relatou um problema com o orch",
+  "findings.dialog.from": "De {project}",
+  "findings.dialog.from_server": "De {project} em {server}",
+  "findings.dialog.position": "{index} de {count}",
+  "findings.dialog.public": "Enviar publica isto como uma issue pública do GitHub em {repo} com o seu login do gh, exatamente como abaixo. Segredos e seus caminhos já foram ocultados; leia antes de enviar.",
+  "findings.dialog.public_server": "Enviar publica isto como uma issue pública do GitHub em {repo} com o login do gh de {server}, exatamente como abaixo. Segredos e caminhos já foram ocultados; leia antes de enviar.",
+  "findings.dialog.issue_title": "Título",
+  "findings.dialog.issue_body": "Corpo",
+  "findings.dialog.auto": "Enviar os próximos automaticamente",
+  "findings.dialog.auto_hint": "Desative de novo em Ajustes › Geral.",
+  "findings.dialog.later": "Mais tarde",
+  "findings.dialog.dismiss": "Descartar",
+  "findings.dialog.send": "Enviar",
+  "findings.dialog.sending": "Enviando…",
+  "findings.sent": "O relato sobre o orch de {project} foi enviado: {url}",
+  "settings.findings.group": "Relatos sobre o orch",
+  "settings.findings.auto": "Enviar automaticamente os relatos dos agentes sobre o orch",
+  "settings.findings.auto_hint": "Os relatos enviados viram issues públicas do GitHub em Guria-Studio/orch com o seu login do gh (numa pasta de um servidor, o do servidor). Desativado, o app pergunta sobre cada um antes.",
+  "code.findings.send_failed": "Não foi possível enviar o relato sobre o orch de {project}: {reason}. Verifique se o gh está instalado e com login feito (gh auth status).",
+  "code.findings.dismiss_failed": "Não foi possível descartar o relato sobre o orch de {project}: {reason}",
+} satisfies Shape<typeof en>;

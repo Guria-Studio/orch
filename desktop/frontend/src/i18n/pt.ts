@@ -26,6 +26,7 @@ import * as rows from "./parts/rows";
 import * as canvas from "./parts/canvas";
 import * as statusbar from "./parts/statusbar";
 import * as hiding from "./parts/hiding";
+import * as findings from "./parts/findings";
 
 // Português do Brasil, com você, como o dashboard (web/src/i18n/pt.ts) e
 // docs/MANUAL.pt.md. Nomes de marca, comandos, flags, caminhos e chaves de
@@ -74,4 +75,5 @@ export const pt = {
   ...canvas.pt,
   ...statusbar.pt,
   ...hiding.pt,
+  ...findings.pt,
 } satisfies Dictionary;

@@ -25,6 +25,7 @@ import * as rows from "./parts/rows";
 import * as canvas from "./parts/canvas";
 import * as statusbar from "./parts/statusbar";
 import * as hiding from "./parts/hiding";
+import * as findings from "./parts/findings";
 
 // English, the source dictionary. Each surface keeps its messages in
 // parts/<surface>.ts, English beside its translations; this file is the
@@ -57,4 +58,5 @@ export const en = {
   ...canvas.en,
   ...statusbar.en,
   ...hiding.en,
+  ...findings.en,
 };

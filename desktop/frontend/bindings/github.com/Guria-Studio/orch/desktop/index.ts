@@ -4,6 +4,7 @@
 import * as Browser from "./browser.js";
 import * as ChatService from "./chatservice.js";
 import * as Files from "./files.js";
+import * as Findings from "./findings.js";
 import * as Git from "./git.js";
 import * as Projects from "./projects.js";
 import * as Search from "./search.js";
@@ -16,6 +17,7 @@ export {
     Browser,
     ChatService,
     Files,
+    Findings,
     Git,
     Projects,
     Search,
@@ -42,6 +44,10 @@ export type {
     DiscardFacts,
     Entry,
     FileContent,
+    FindingFailure,
+    FindingNotice,
+    FindingSent,
+    FindingsEvent,
     GitCommitResult,
     GitDiff,
     GitStatus,

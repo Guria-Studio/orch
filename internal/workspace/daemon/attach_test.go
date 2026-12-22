@@ -25,6 +25,10 @@ import (
 // stdio for $HOME instead of the tests: the attach process a test kills.
 const attachChildEnv = "ORCH_DAEMON_TEST_ATTACH"
 
+// idleChildEnv, set to 1, makes the test binary wait a minute and exit: a
+// process that runs from a given file for as long as a test needs.
+const idleChildEnv = "ORCH_DAEMON_TEST_IDLE"
+
 // TestMain is the test binary re-exec pattern: StartServe runs the running
 // binary (this test binary here) as `orch workspace serve`, so with those
 // args it serves a daemon for $HOME as orch would, and with attachChildEnv
@@ -35,6 +39,10 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv(attachChildEnv) == "1" {
 		os.Exit(childAttach())
+	}
+	if os.Getenv(idleChildEnv) == "1" {
+		time.Sleep(time.Minute)
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }

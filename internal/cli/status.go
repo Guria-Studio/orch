@@ -11,9 +11,11 @@ import (
 	"sort"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/evidence"
 	"github.com/Guria-Studio/orch/internal/model"
@@ -306,6 +308,11 @@ func renderStatusTable(cmd *cobra.Command, snap statusSnapshot, plain bool) erro
 		if r.LastEventHuman != nil {
 			lastEvent = *r.LastEventHuman
 		}
+		if w := r.wait; w != nil {
+			if at, err := time.Parse(time.RFC3339, w.ResetAt); err == nil {
+				lastEvent = "waiting for " + w.Provider + " budget until " + budget.ResetClock(at, statusNow())
+			}
+		}
 		total.Rows += r.cost.Rows
 		total.Reported += r.cost.Reported
 		total.Estimated += r.cost.Estimated
@@ -337,7 +344,52 @@ func renderStatusTable(cmd *cobra.Command, snap statusSnapshot, plain bool) erro
 			return err
 		}
 	}
+	for _, line := range budgetWaitLines(snap.Tasks, statusNow()) {
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// budgetWaitLines is one line per provider whose budget holds tasks in the
+// table: how many, until when, why, and what to change — the gate's own fix
+// as the run recorded it, or where to look when the event predates it.
+func budgetWaitLines(rows []statusRow, now time.Time) []string {
+	type group struct {
+		n    int
+		wait budget.Waiting
+	}
+	groups := map[string]*group{}
+	var providers []string
+	for _, r := range rows {
+		if r.wait == nil {
+			continue
+		}
+		g, ok := groups[r.wait.Provider]
+		if !ok {
+			g = &group{wait: *r.wait}
+			groups[r.wait.Provider] = g
+			providers = append(providers, r.wait.Provider)
+		}
+		g.n++
+	}
+	sort.Strings(providers)
+	out := make([]string, 0, len(providers))
+	for _, p := range providers {
+		g := groups[p]
+		at, _ := time.Parse(time.RFC3339, g.wait.ResetAt)
+		line := fmt.Sprintf("Budget: %d task(s) wait for %s until %s", g.n, p, budget.ResetPhrase(at, now))
+		if g.wait.Reason != "" {
+			line += " — " + g.wait.Reason
+		}
+		fix := g.wait.Fix
+		if fix == "" {
+			fix = fmt.Sprintf("`orch budget set %s --tokens N` (`orch budget show` shows the window), or edit budgets.yaml", p)
+		}
+		out = append(out, line+". To dispatch sooner: "+fix+".")
+	}
+	return out
 }
 
 // renderStatusTablePlain is the layout `orch status` always printed before

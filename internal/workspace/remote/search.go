@@ -47,7 +47,8 @@ type searchStartParams struct {
 // Start is the server's search.start: it returns once the server accepted the
 // search, and emit then gets each batch in order, the last with Done. A
 // connection that ends first gets one final event carrying its code. A
-// search already running on the server is superseded there.
+// search this connection already runs on the server is superseded there;
+// another connection's is not (#819).
 func (s searchPart) Start(ctx context.Context, id, root, query string, matchCase bool, emit func(workspace.SearchEvent)) error {
 	sk := s.c.searches.add(id, emit)
 	if err := s.c.fileCall(ctx, wire.MethodSearchStart, searchStartParams{id, root, query, matchCase}, nil); err != nil {

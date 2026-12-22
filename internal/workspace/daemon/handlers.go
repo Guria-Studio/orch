@@ -99,6 +99,14 @@ type Daemon struct {
 	closing bool              // Close ran, or a shutdown is ending sessions: no new session opens
 	closed  bool              // Close ran: closing stays for good
 	byTerm  map[string]string // local Terminals id -> session id, while it is registered
+	// termsOpening counts the term.open calls between the terminal's start
+	// (admission and the spawn, outside d.mu, #819) and its registration,
+	// and termsEarly holds, by local id, what the host said in that window of
+	// a terminal byTerm does not have yet (termExited, forgetTerm): the open
+	// applies it when it registers that terminal. Emptied whenever no open is
+	// in that window, so it never grows.
+	termsOpening int
+	termsEarly   map[string]termEarly
 	// chats is chat session id -> the local Agents id behind it, and
 	// chatStreams the channels attached to each (handlers_chat.go).
 	chats       map[string]string
@@ -106,12 +114,27 @@ type Daemon struct {
 	// chatLogs is each chat session's event log, kept while nobody is
 	// attached (handlers_chat.go, D17).
 	chatLogs map[string]*chatLog
+	// chatsOpening counts the agents.open calls between the agent's start
+	// and its registration, and endedEarly holds the local ids whose agent
+	// ended in that window (chatEnded found no session for them yet): the
+	// open marks its session ended when it registers one of them. Emptied
+	// whenever no open is in that window, so it never grows.
+	chatsOpening int
+	endedEarly   map[string]struct{}
+	// beforeChatRegister, when set before serving, runs in agents.open
+	// between the agent's start and its registration, with the local id
+	// (tests hold an open there to let its agent end first).
+	beforeChatRegister func(lid string)
 	// chatClock times the 50 ms batches of chat attachments; nil is the
 	// wall clock. Tests set it before serving.
 	chatClock stream.Clock
 	// onForget, when set before serving, sees every session that leaves the
 	// registry (tests wait on it instead of sleeping).
 	onForget func(id string)
+	// onSearchEnd, when set before serving, sees every connection's search
+	// whose sender is gone: delivered, replaced, cancelled or its connection
+	// closed (handlers_search.go; tests wait on it instead of sleeping).
+	onSearchEnd func(id string)
 }
 
 // New is a daemon for opts; it listens on nothing until Serve or ServeConn.
@@ -142,9 +165,11 @@ func New(opts Options) (*Daemon, error) {
 		helloTimeout: helloTimeout,
 		after:        time.After,
 		byTerm:       map[string]string{},
+		termsEarly:   map[string]termEarly{},
 		chats:        map[string]string{},
 		chatStreams:  map[string]map[*wire.Stream]struct{}{},
 		chatLogs:     map[string]*chatLog{},
+		endedEarly:   map[string]struct{}{},
 		clock:        realClock{},
 		idleAfter:    idleTimeout,
 		idle:         idle,
@@ -166,7 +191,7 @@ func New(opts Options) (*Daemon, error) {
 	}
 	d.folders = folders
 	d.portfolio = &portfolio{open: opts.Portfolio, logf: d.logf}
-	hopts := hostOptions(home, folders.roots, d.termExited, d.forgetTerm)
+	hopts := hostOptions(home, folders.roots, d.termExited, d.forgetTerm, d.chatEnded)
 	hopts.Portfolio = d.portfolio.get
 	hopts.OrchBin = runBinary(home, opts.Build) // run.start (handlers_runs.go)
 	d.host = local.New(hopts)
@@ -180,10 +205,16 @@ func New(opts Options) (*Daemon, error) {
 // out, the idle exit does not count it), but it stays in the registry while
 // the local host keeps its output and exit, so a client that attaches late (a
 // command that failed at once, or one that ended while the Mac was away)
-// still gets both (#814).
+// still gets both (#814). A terminal whose term.open has not registered it
+// yet (it exited at once) is noted for that open, which ends its session.
 func (d *Daemon) termExited(term string, _ workspace.TermExit) {
 	d.mu.Lock()
 	id, ok := d.byTerm[term]
+	if !ok && d.termsOpening > 0 {
+		e := d.termsEarly[term]
+		e.exited = true
+		d.termsEarly[term] = e
+	}
 	d.mu.Unlock()
 	if ok {
 		d.sessions.Ended(id)
@@ -195,11 +226,17 @@ func (d *Daemon) termExited(term string, _ workspace.TermExit) {
 // OnForget: it was closed once ended, which the daemon does after an
 // attachment sent its term.exit, or the host let an ended session go past
 // its cap), or when Close hung it up. The local host owns the retention of
-// ended sessions; the registry follows it.
+// ended sessions; the registry follows it. A terminal whose term.open has
+// not registered it yet is noted for that open, which lets its session go.
 func (d *Daemon) forgetTerm(term string) {
 	d.mu.Lock()
 	id, ok := d.byTerm[term]
 	delete(d.byTerm, term)
+	if !ok && d.termsOpening > 0 {
+		e := d.termsEarly[term]
+		e.forgotten = true
+		d.termsEarly[term] = e
+	}
 	onForget := d.onForget
 	d.mu.Unlock()
 	if !ok {
@@ -257,6 +294,10 @@ type conn struct {
 	ended         bool                   // stopAll ran: no attachment is added
 	attached      map[string]*attachment // by session id
 	askedShutdown bool                   // this client called daemon.shutdown
+
+	// search is this connection's project search: its own running search and
+	// the queue its events leave from (handlers_search.go, #819).
+	search *connSearch
 }
 
 // handlers is the method table a connection serves.

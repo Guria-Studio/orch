@@ -47,6 +47,8 @@ export const en = {
     "The server sent something orch does not understand. Reconnect; if it keeps happening, update orch on both sides.",
   "code.remote.version_mismatch":
     "The server runs orch {from} and this app needs {to}. Updating it will end {sessions} open terminals there: confirm the update, or finish what they are doing first.",
+  "code.remote.sessions_changed":
+    "{sessions} sessions opened on the server while it was being updated, so nothing was ended. Review the updated list and confirm again.",
   "code.remote.session_ended":
     "The remote session ended: {reason}. Open a new terminal to continue.",
   "code.remote.bad_target": "{target} is not a valid server or remote folder. For a server, give an ssh alias or host, optionally as user@host or with :port (1-65535), with no spaces or quotes; for a folder, fix the path or pick one that exists on a saved server.",
@@ -230,6 +232,8 @@ export const es = {
     "El servidor envió algo que orch no entiende. Reconectá; si sigue pasando, actualizá orch en ambos lados.",
   "code.remote.version_mismatch":
     "El servidor corre orch {from} y esta app necesita {to}. Actualizarlo va a cerrar {sessions} terminales abiertas ahí: confirmá la actualización, o terminá antes lo que están haciendo.",
+  "code.remote.sessions_changed":
+    "Se abrieron {sessions} sesiones en el servidor mientras se actualizaba, así que no se cerró ninguna. Revisá la lista actualizada y confirmá de nuevo.",
   "code.remote.session_ended":
     "La sesión remota terminó: {reason}. Abrí una terminal nueva para continuar.",
   "code.remote.bad_target": "{target} no es un servidor ni una carpeta remota válidos. Para un servidor, poné un alias o host de ssh, opcionalmente como usuario@host o con :puerto (1-65535), sin espacios ni comillas; para una carpeta, corregí la ruta o elegí una que exista en un servidor guardado.",
@@ -413,6 +417,8 @@ export const pt = {
     "O servidor enviou algo que o orch não entende. Reconecte; se continuar, atualize o orch dos dois lados.",
   "code.remote.version_mismatch":
     "O servidor roda o orch {from} e este app precisa do {to}. Atualizá-lo vai encerrar {sessions} terminais abertos lá: confirme a atualização, ou termine antes o que eles estão fazendo.",
+  "code.remote.sessions_changed":
+    "{sessions} sessões foram abertas no servidor enquanto ele era atualizado, então nenhuma foi encerrada. Revise a lista atualizada e confirme de novo.",
   "code.remote.session_ended":
     "A sessão remota terminou: {reason}. Abra um novo terminal para continuar.",
   "code.remote.bad_target": "{target} não é um servidor nem uma pasta remota válidos. Para um servidor, informe um alias ou host do ssh, opcionalmente como usuário@host ou com :porta (1-65535), sem espaços nem aspas; para uma pasta, corrija o caminho ou escolha uma que exista em um servidor salvo.",

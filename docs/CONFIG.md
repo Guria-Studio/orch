@@ -473,7 +473,7 @@ budget:
 
 budgets_config: budgets.yaml
 budgets_preset: conservative
-typical_dispatch_tokens: 200000
+typical_dispatch_tokens: 400000   # what orch init writes; absent loads as 200000
 ```
 
 Two different guardrails:
@@ -494,10 +494,9 @@ Two different guardrails:
   claude and opencode report the breakdown). Spend rows keep the raw counts,
   and the Budget page shows both; `orch report usage` splits them by kind,
   model, task and attempt. When the weighted sum reaches `threshold_pct` of `token_budget`, orch
-  stops sending that provider new tasks (it writes a `budget_skip` event, and
-  `orch status` shows `defer_reason: blocked-by-budget:<provider> until <reset>`);
-  when every configured provider is capped the run sleeps until the earliest
-  reset (`budget_pause`). A provider the preset does not name is never gated;
+  stops sending that provider new tasks — see [what happens when a provider is
+  capped](#what-happens-when-a-provider-is-capped); when every configured
+  provider is capped the run sleeps until the earliest reset (`budget_pause`). A provider the preset does not name is never gated;
   the packaged presets name all eight backends (gemini and muse since #543, pi
   after #637, acp), and `orch doctor`'s `budget.coverage` warns about a provider
   the project dispatches to that its own `budgets.yaml` leaves out — a project
@@ -523,7 +522,51 @@ A missing file means no window guardrail: `orch doctor` warns, and the
 dashboard's Budget page says so. `orch run`, `orch doctor`, MCP and the
 dashboard all read `budgets_config` and `budgets_preset` the same way; there
 is no flag or environment variable for the preset. `typical_dispatch_tokens`
-also drives doctor's warning when a preset's window cannot fit two dispatches.
+(400000 in a new project — a claude dispatch weighs ~320k weighted tokens at
+the median and ~390k on average; a config without the key loads Python's
+200000) is what `orch estimate` assumes with no history and what doctor's
+`budget.preset_sanity` compares each provider's **cap** (`threshold_pct` of
+`token_budget`) with, twice over, until the project has five recorded
+dispatches to a provider — then their median decides. The warning's
+remediation is the exact `orch budget set <provider> --tokens N`.
+
+#### The packaged presets
+
+`orch init` writes these to `.orchestrator/budgets.yaml`. claude and codex are
+gated on the plan's own quota (`source: provider`, below), which both CLIs
+report; their token window is the fallback until the first report. A project
+keeps the file it was given: upgrading orch does not rewrite it, so a project
+from before this change keeps 800,000 at 60% for claude until you run, for
+example, `orch budget set claude --source provider --threshold 85 --tokens 5000000`.
+
+| Preset | For | claude (5h) | codex (3h) | opencode, agy, gemini, muse, pi, acp (24h) |
+|---|---|---|---|---|
+| `conservative` (default) | orch runs while you mostly don't use the plan | plan quota at 85%; fallback 5,000,000 at 85% | plan quota at 85%; fallback 1,000,000 at 85% | 2,000,000 at 70% |
+| `aggressive` | the plan is orch's | plan quota at 95%; fallback 10,000,000 at 95% | plan quota at 95%; fallback 2,000,000 at 95% | 4,000,000 at 95% |
+| `shared` | you code on the same plan while orch runs | plan quota at 60% (~40% kept for you); fallback 5,000,000 at 60% | plan quota at 60%; fallback 1,500,000 at 60% | 2,000,000 at 60% |
+
+Before this release every preset gave claude 800,000 at 60/90/40% and codex
+400,000 at 60/90/40%, on the token window: claude paused at 480,000 weighted
+tokens per 5 hours in the default preset — about one of today's dispatches.
+
+#### What happens when a provider is capped
+
+- Its ready tasks stay `todo`: nothing new is dispatched to it, and what is
+  running finishes. Each waiting task gets one `budget_skip` event
+  (`extra.reset_at`, `extra.reason`, and `extra.fix`).
+- `orch run` prints one line on stderr per provider per capped episode (again
+  only after the provider dispatched or the announced reset passed):
+  ``note: budget — claude over threshold: 4,300,000 tokens used, cap 4,250,000 (85% of 5,000,000) in its 5h window; claude's ready tasks wait until about 14:20 (in 2h 14m). To dispatch sooner: `orch budget set claude --tokens 10000000`, or edit /path/.orchestrator/budgets.yaml.``
+  The suggested budget holds what the window has spent plus two
+  `typical_dispatch_tokens`, and at least twice the current cap; a claude or
+  codex token window also offers `--source provider`. Capped by the plan's own
+  quota, the fix is a higher `--threshold`; with the plan itself at 100% the
+  line says nothing in budgets.yaml changes it.
+- `orch status` shows `waiting for claude budget until 14:20` as the task's
+  LAST EVENT and the same reason and fix under the table; `--json` has
+  `defer_reason: blocked-by-budget:<provider> until <reset>`.
+- Other providers keep dispatching. Only when every configured provider is
+  capped does the run sleep until the earliest reset (`budget_pause`).
 
 To change a provider's window without opening the file, `orch budget set
 <provider> --tokens N --window-hours H --threshold PCT --source tokens|provider`

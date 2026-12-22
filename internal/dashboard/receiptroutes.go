@@ -195,7 +195,7 @@ func (s *Server) handleOnboarding(w http.ResponseWriter, r *http.Request) {
 		budgetItem.Done = false
 		budgetItem.Detail = "config.yaml: " + cfgErr.Error()
 	}
-	for _, c := range doctor.CheckBudgetPreset(budget.ResolvePath(s.paths.Root, s.paths.ConfigYAML, cfg.BudgetsConfig), cfg.BudgetsPreset, cfg.TypicalDispatchToken) {
+	for _, c := range doctor.CheckBudgetPreset(budget.ResolvePath(s.paths.Root, s.paths.ConfigYAML, cfg.BudgetsConfig), cfg.BudgetsPreset, cfg.TypicalDispatchToken, nil) {
 		if c.Status != doctor.StatusOK {
 			budgetItem.Done = false
 			budgetItem.Detail = joinDetail(budgetItem.Detail, c.Detail)

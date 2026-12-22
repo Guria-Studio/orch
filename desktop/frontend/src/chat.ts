@@ -179,6 +179,12 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
     case "state":
       // The session's state after a change the window asked for.
       return withState(c, ev.state);
+    case "ended":
+      // The agent's process ended on its own (it crashed or quit; #819): the
+      // conversation's last event, after the running turn's end. Nothing
+      // runs any more, so no turn is marked.
+      items.push({ kind: "error", text: t("chat.thread.agent_ended", { reason: ev.error || "?" }) });
+      return { ...c, items, busy: false };
     case "turn_end": {
       // The user message that began the turn remembers how and when it ended.
       for (let i = items.length - 1; i >= 0; i--) {

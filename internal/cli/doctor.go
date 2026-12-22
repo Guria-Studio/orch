@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -139,7 +140,8 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 			backends := doctor.ReferencedBackends(tasks, rtr)
 			checks = append(checks, doctor.CheckBackends(backends)...)
 			checks = append(checks, doctor.CheckCLIVersions(cmd.Context(), backends, cliLatest(cfg))...)
-			checks = append(checks, doctor.CheckBudgetPreset(budget.ResolvePath(paths.Root, paths.ConfigYAML, cfg.BudgetsConfig), cfg.BudgetsPreset, cfg.TypicalDispatchToken)...)
+			checks = append(checks, doctor.CheckBudgetPreset(budget.ResolvePath(paths.Root, paths.ConfigYAML, cfg.BudgetsConfig), cfg.BudgetsPreset, cfg.TypicalDispatchToken,
+				dispatchSizes(cmd.Context(), paths, cfg))...)
 			checks = append(checks, doctor.CheckOrphanWorktrees(paths.Root))
 			checks = append(checks, doctor.CheckVCSReadiness(paths.Root, doctor.VCSConfig{
 				WorktreeMode: cfg.Dispatch.WorktreeMode,
@@ -248,6 +250,32 @@ func checkTaskSpecs(root string, cfg config.Config, tasks []model.Task) doctor.C
 		Detail:      fmt.Sprintf("%d task(s) name a spec that is missing, first: %s", len(problems), problems[0].Message),
 		Remediation: "`orch validate` lists each one: write the spec, or fix or clear the task's specRef.",
 	}
+}
+
+// dispatchSizes is what one dispatch to each backend weighs in this project,
+// from its spend rows, for the budget check. A project with no database yet
+// has none (doctor then judges by typical_dispatch_tokens); this does not
+// create one.
+func dispatchSizes(ctx context.Context, paths config.Paths, cfg config.Config) map[string]budget.DispatchSize {
+	if _, err := os.Stat(paths.SQLitePath(cfg)); err != nil {
+		return nil
+	}
+	backend, closeDB, err := openBackend(ctx, paths, cfg)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = closeDB() }()
+	out := map[string]budget.DispatchSize{}
+	for _, b := range model.Backends {
+		rows, err := backend.SpendSince(ctx, string(b), time.Time{})
+		if err != nil {
+			continue
+		}
+		if s := budget.MedianDispatch(rows); s.N > 0 {
+			out[string(b)] = s
+		}
+	}
+	return out
 }
 
 // hydrateForDoctor gives tasks the database's status. A project with no

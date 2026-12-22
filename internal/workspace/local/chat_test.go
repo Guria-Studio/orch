@@ -111,6 +111,9 @@ func fakeAgent() {
 		case "session/set_mode":
 			reply(map[string]any{})
 		case "session/prompt":
+			if echo == "die" {
+				os.Exit(3) // a crash mid-turn: no answer, no update
+			}
 			send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
 				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + echo}}}})
 			send(map[string]any{"id": 900, "method": "session/request_permission", "params": map[string]any{
@@ -293,6 +296,83 @@ func TestChatsConversation(t *testing.T) {
 	}
 	if err := c.Close(bg, o.ID); !errors.Is(err, ErrNoChat) {
 		t.Errorf("Close twice: %v", err)
+	}
+}
+
+// #819: an agent that exits on its own ends its conversation, as Close
+// would: the running turn ends with the error, an "ended" event carrying
+// the exit follows it as the last event, the Chats no longer holds the
+// conversation (so a send is told to open one), OnEnd hears of it once, and
+// Close after it is ErrNoChat rather than a second stop of the same process.
+func TestChatsEndWhenTheAgentExits(t *testing.T) {
+	ended := make(chan string, 4)
+	root, c := chatProject(t, ChatOptions{OnEnd: func(id string) { ended <- id }})
+	ev := make(chunks, 64)
+	o, err := c.OpenAttached(bg, root, "fake", "", ev.sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(bg, o.ID, "die"); err != nil {
+		t.Fatal(err)
+	}
+	if e := ev.next(t, "turn_end"); e.Event.Error == "" {
+		t.Errorf("the turn the agent died in = %+v; want an error", e.Event)
+	}
+	end := ev.next(t, "ended")
+	if !strings.Contains(end.Event.Error, "exit status 3") {
+		t.Errorf("ended = %+v; want the agent's exit status", end.Event)
+	}
+	select {
+	case id := <-ended:
+		if id != o.ID {
+			t.Errorf("OnEnd(%q); want %q", id, o.ID)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("OnEnd was not called")
+	}
+	select {
+	case e := <-ev:
+		t.Errorf("an event after ended: %+v", e)
+	case id := <-ended:
+		t.Errorf("OnEnd called again, for %q", id)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := c.Send(bg, o.ID, "x"); !errors.Is(err, ErrNoChat) {
+		t.Errorf("Send after the agent exited: %v; want ErrNoChat", err)
+	}
+	if _, err := c.Attach(bg, o.ID, 0, ev.sink); !errors.Is(err, ErrNoChat) {
+		t.Errorf("Attach after the agent exited: %v; want ErrNoChat", err)
+	}
+	if err := c.Close(bg, o.ID); !errors.Is(err, ErrNoChat) {
+		t.Errorf("Close after the agent exited: %v; want ErrNoChat", err)
+	}
+}
+
+// A conversation closed on purpose ends with no "ended" event and no OnEnd:
+// Close owns its end, though its agent's process ends too.
+func TestChatsCloseIsNotAnEnd(t *testing.T) {
+	ended := make(chan string, 4)
+	root, c := chatProject(t, ChatOptions{OnEnd: func(id string) { ended <- id }})
+	ev := make(chunks, 64)
+	o, err := c.OpenAttached(bg, root, "fake", "", ev.sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(bg, o.ID); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	deadline := time.After(300 * time.Millisecond)
+	for {
+		select {
+		case e := <-ev:
+			if e.Event.Kind == "ended" {
+				t.Errorf("an ended event after Close: %+v", e)
+			}
+		case id := <-ended:
+			t.Errorf("OnEnd(%q) after Close", id)
+		case <-deadline:
+			return
+		}
 	}
 }
 

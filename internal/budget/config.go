@@ -98,6 +98,10 @@ func (p ProviderBudget) Cap() float64 {
 type Config struct {
 	Providers map[string]ProviderBudget
 
+	// Path is the budgets.yaml the preset was read from, named in a capped
+	// provider's fix; "" for a config built in code.
+	Path string
+
 	// UnreportedDispatchTokens is what a spend row marked Estimated with no
 	// token counts weighs in the window: config.yaml's
 	// `typical_dispatch_tokens`, set by the caller. Such a row is a real
@@ -205,7 +209,7 @@ func LoadConfig(path, preset string) (*Config, error) {
 		}
 		providers[name] = pb
 	}
-	return &Config{Providers: providers}, nil
+	return &Config{Providers: providers, Path: path}, nil
 }
 
 // ResolvePath is where a project's budgets.yaml lives: `budgets_config` from

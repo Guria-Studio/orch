@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -145,6 +146,10 @@ type Scheduler struct {
 	Gate Gate
 	// Budget is consulted before the semaphores. Nil disables the check.
 	Budget BudgetGate
+	// Notices is the operator's terminal (the run's stderr): a capped
+	// provider is announced there once per capped episode, with its fix.
+	// Nil logs it instead.
+	Notices io.Writer
 	// Providers says which backends the operator turned off (`orch provider
 	// disable`); their tasks wait. Nil means every provider is on.
 	Providers ProviderGate
@@ -199,6 +204,10 @@ type Scheduler struct {
 	// `orch status` can tell blocked-by-budget from not-ready-yet. Rewritten
 	// every tick, so it is always current.
 	deferReasons map[string]string
+	// budgetNoticed is, per provider, the reset estimate of the capped
+	// episode already announced on Notices: a provider is announced again
+	// only once that time has passed or it dispatched in between.
+	budgetNoticed map[string]time.Time
 	// dispatched counts every successful spawn, retries included.
 	dispatched int
 	// dispatchedIDs is the tasks this run has started at least once, which
@@ -339,6 +348,7 @@ func NewScheduler(q *TaskQueue, routes map[string]model.RouteEntry, opts Schedul
 		inFlight:       make(map[int]*InFlight),
 		deferred:       make(map[string]bool),
 		deferReasons:   make(map[string]string),
+		budgetNoticed:  make(map[string]time.Time),
 		dispatchedIDs:  make(map[string]bool),
 		done:           make(chan completion, capacity),
 		spentUSD:       make(map[string]float64),
@@ -979,28 +989,54 @@ func (s *Scheduler) checkBudget(ctx context.Context, task model.Task, backend st
 		return true
 	}
 	if decision.OK {
-		// Clear any stale marker so `orch status` shows the fresh state.
+		// Clear any stale marker so `orch status` shows the fresh state,
+		// and end the provider's capped episode: the next cap is news.
 		delete(s.deferReasons, task.ID)
+		delete(s.budgetNoticed, backend)
 		return true
 	}
 
+	s.noticeBudget(backend, decision)
 	reason := "blocked-by-budget:" + backend
 	if s.deferReasons[task.ID] == reason {
-		// Still waiting: the event and the log line were written when it
-		// started, and the refill loop asks again every tick.
+		// Still waiting: the event was written when it started, and the
+		// refill loop asks again every tick.
 		return false
 	}
 	s.deferReasons[task.ID] = reason
-	s.logger().Info("deferred: over budget",
+	// Debug, not Info: the operator reads the provider's notice, once,
+	// rather than one line per waiting task.
+	s.logger().Debug("deferred: over budget",
 		"task", task.ID, "backend", backend,
 		"reason", decision.Reason, "resets_at", resetAtText(decision.ResetAt))
 	if s.Backend != nil {
-		if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventBudgetSkip, task.ID, backend,
-			map[string]any{"reset_at": resetAtText(decision.ResetAt), "reason": decision.Reason}); err != nil {
+		extra := map[string]any{"reset_at": resetAtText(decision.ResetAt), "reason": decision.Reason}
+		if decision.Fix != "" {
+			extra["fix"] = decision.Fix
+		}
+		if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventBudgetSkip, task.ID, backend, extra); err != nil {
 			s.logger().Error("recording the budget deferral failed", "task", task.ID, "err", err)
 		}
 	}
 	return false
+}
+
+// noticeBudget tells the operator a provider is capped — once per capped
+// episode, not per task or tick: what is over, when it frees and the fix
+// (budget.Notice). An episode ends when the provider dispatches again or
+// its announced reset passes.
+func (s *Scheduler) noticeBudget(backend string, decision budget.Decision) {
+	now := s.now()
+	if until, ok := s.budgetNoticed[backend]; ok && (until.IsZero() || now.Before(until)) {
+		return
+	}
+	s.budgetNoticed[backend] = decision.ResetAt
+	line := budget.Notice(backend, decision, now)
+	if s.Notices == nil {
+		s.logger().Warn(line)
+		return
+	}
+	_, _ = fmt.Fprintln(s.Notices, line)
 }
 
 // providerOff reports whether backend is turned off, recording the wait once

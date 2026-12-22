@@ -13,6 +13,9 @@ type Waiting struct {
 	Provider string `json:"provider"`
 	ResetAt  string `json:"reset_at"`
 	Reason   string `json:"reason"`
+	// Fix is the gate's remedy (Decision.Fix) as the event recorded it;
+	// absent from events written before it existed.
+	Fix string `json:"fix,omitempty"`
 }
 
 // WaitingOn reads a task's newest event back into a deferral.
@@ -33,5 +36,6 @@ func WaitingOn(last state.Event, now time.Time) (Waiting, bool) {
 		return Waiting{}, false
 	}
 	reason, _ := last.Extra["reason"].(string)
-	return Waiting{TaskID: last.TaskID, Provider: last.Backend, ResetAt: resetAt, Reason: reason}, true
+	fix, _ := last.Extra["fix"].(string)
+	return Waiting{TaskID: last.TaskID, Provider: last.Backend, ResetAt: resetAt, Reason: reason, Fix: fix}, true
 }

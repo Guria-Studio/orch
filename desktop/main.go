@@ -56,6 +56,8 @@ func main() {
 	git := newGit(projects)
 	git.router = rt
 	search := newSearch(files, git)
+	// The agents' reports about orch: asked about, or sent (findings.go).
+	findings := newFindings(projects, projects, bridge)
 
 	page, err := fs.Sub(dist, "frontend/dist/app")
 	if err != nil {
@@ -76,6 +78,7 @@ func main() {
 			application.NewService(git),
 			application.NewService(search),
 			application.NewService(servers),
+			application.NewService(findings),
 			application.NewService(notifier),
 		},
 		// guard.go: only the window's own page reaches the bindings and the
@@ -94,6 +97,7 @@ func main() {
 	files.emit = chat.emit
 	browser.open = app.Browser.OpenURL
 	shares.emit = chat.emit
+	findings.emit = chat.emit
 	// Every shared port's tunnel ends with the app (Quit, ⌘Q): none outlives it.
 	app.OnShutdown(shares.shutdown)
 
@@ -154,7 +158,7 @@ func main() {
 
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
-	go watch(projects, bridge, servers.List, ticker.C, notifier, func(label string) { tray.SetLabel(label) }, projects.notificationsOff)
+	go watch(projects, bridge, servers.List, ticker.C, notifier, func(label string) { tray.SetLabel(label) }, projects.notificationsOff, findings.check)
 	// Keep awake: a run started outside the app is held at the next tick.
 	awakeTicker := time.NewTicker(watchInterval)
 	defer awakeTicker.Stop()

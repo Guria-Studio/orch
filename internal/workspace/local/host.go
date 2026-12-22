@@ -48,6 +48,10 @@ type Options struct {
 	// ended sessions nobody attached to. Until then an ended session can still be attached, for
 	// its output and its exit. It runs with no lock of the host held.
 	OnForget func(id string)
+	// OnChatEnd, when set, is called once for every conversation of Agents
+	// whose agent's process ended on its own (ChatOptions.OnEnd), with the
+	// Agents id, no lock of the host held.
+	OnChatEnd func(id string)
 	// KeepHanded keeps a terminal whose exit was handed to a sink among the
 	// ended sessions (bounded by maxEnded), still attachable, instead of
 	// forgetting it at once: the daemon hands exits to connections that may
@@ -83,7 +87,7 @@ func NewWithStart(opts Options, start StartFunc) workspace.Host {
 	h.search = NewSearch(SearchOptions{Admit: h.Admit, Git: h.git})
 	// A folder's own agent command runs only as the Mac allowed it (the
 	// daemon has no one to ask): RequireTrusted.
-	h.chats = NewChats(ChatOptions{Admit: h.Admit, Env: opts.Env, Home: opts.Home, Approve: RequireTrusted})
+	h.chats = NewChats(ChatOptions{Admit: h.Admit, Env: opts.Env, Home: opts.Home, Approve: RequireTrusted, OnEnd: opts.OnChatEnd})
 	return h
 }
 

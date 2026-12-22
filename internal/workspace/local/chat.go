@@ -48,6 +48,7 @@ type Chats struct {
 	client  string
 	mcp     func(dir string) []acp.MCPServer
 	approve func(ctx context.Context, dir, agent string, argv []string) error
+	onEnd   func(id string)
 
 	openTimeout, optionTimeout time.Duration
 
@@ -58,6 +59,7 @@ type Chats struct {
 	mu       sync.Mutex
 	closed   bool // Shutdown ran: nothing opens
 	opening  sync.WaitGroup
+	ending   sync.WaitGroup // watch letting go of a conversation whose agent ended
 	sessions map[string]*chatSession
 }
 
@@ -86,6 +88,13 @@ type ChatOptions struct {
 	// (desktop/agenttrust.go), and a host (the daemon's) takes only the
 	// command the Mac sent as allowed (RequireTrusted). nil asks nothing.
 	Approve func(ctx context.Context, dir, agent string, argv []string) error
+	// OnEnd, when set, is called once for every conversation whose agent's
+	// process ended on its own (it crashed or quit; not Close, not
+	// Shutdown), after the conversation was let go and every attached sink
+	// had its last event, "ended" (#819). It runs with no lock of the Chats
+	// held. The daemon's registry follows it, as it follows a terminal's
+	// OnExit.
+	OnEnd func(id string)
 }
 
 // NewChats is the local Agents over o.
@@ -100,7 +109,7 @@ func NewChats(o ChatOptions) *Chats {
 	if o.OptionTimeout <= 0 {
 		o.OptionTimeout = chatOptionTimeout
 	}
-	return &Chats{admit: o.Admit, env: o.Env, home: o.Home, version: o.Version, client: o.Client, mcp: o.MCP, approve: o.Approve,
+	return &Chats{admit: o.Admit, env: o.Env, home: o.Home, version: o.Version, client: o.Client, mcp: o.MCP, approve: o.Approve, onEnd: o.OnEnd,
 		openTimeout: o.OpenTimeout, optionTimeout: o.OptionTimeout, ctx: ctx, stop: stop, sessions: map[string]*chatSession{}}
 }
 
@@ -339,21 +348,60 @@ func (c *Chats) open(ctx context.Context, dir, spec, resume string, sink func(wo
 	cs.s, cs.stop = s, stop
 	c.sessions[key] = cs
 	c.mu.Unlock()
+	go c.watch(key, cs) // an agent that died already is seen at once
 	name, ver := s.Agent()
 	st := s.State()
 	return workspace.Opened{ID: key, Agent: name, Version: ver, Options: st.Options, Capabilities: s.Capabilities(),
 		Commands: s.Commands(), Modes: st.Modes, Model: st.Model, Resumed: s.Resumed()}, nil
 }
 
-// end marks cs closed and ends its sinks after what is queued.
-func (cs *chatSession) end() {
+// end marks cs closed and ends its sinks after what is queued; it returns
+// them, so a caller can wait until they delivered it.
+func (cs *chatSession) end() []*chatSink {
 	cs.mu.Lock()
 	cs.closed = true
 	sinks := cs.sinks
 	cs.sinks = map[int]*chatSink{}
 	cs.mu.Unlock()
+	out := make([]*chatSink, 0, len(sinks))
 	for _, k := range sinks {
 		k.finish()
+		out = append(out, k)
+	}
+	return out
+}
+
+// watch ends conversation id when its agent's process ends on its own
+// (#819): an ACP agent has no exit hook of its own, unlike a terminal's
+// command, so the end of its output stands for it. The conversation is let
+// go as Close would let it go (the process reaped, the running turn's end
+// and the cancelled requests emitted), then "ended" with the exit is its
+// last event, and OnEnd hears of it once every sink delivered that. A Close
+// or Shutdown that came first owns the end: watch then does nothing, so the
+// process is stopped and reaped once.
+func (c *Chats) watch(id string, cs *chatSession) {
+	<-cs.s.Done()
+	c.mu.Lock()
+	if c.closed || c.sessions[id] != cs {
+		c.mu.Unlock()
+		return
+	}
+	delete(c.sessions, id)
+	c.ending.Add(1) // under c.mu while not closed: Shutdown's Wait sees it
+	defer c.ending.Done()
+	c.mu.Unlock()
+	_ = cs.s.Close() // the process is gone: Close reaps it and answers no error for its exit
+	cs.stop()
+	how := "exit status 0"
+	if err := cs.s.Exit(); err != nil {
+		how = err.Error()
+	}
+	cs.emit(chat.Event{Kind: chat.KindEnded, Error: how})
+	for _, k := range cs.end() {
+		<-k.ended
+	}
+	if c.onEnd != nil {
+		c.onEnd(id)
 	}
 }
 
@@ -485,7 +533,8 @@ func (c *Chats) SessionID(id string) (string, error) {
 }
 
 // Close ends conversation id and its agent; its attachments end after the
-// last event the agent sent.
+// last event the agent sent. A conversation whose agent ended on its own is
+// no longer held (watch let it go): ErrNoChat.
 func (c *Chats) Close(_ context.Context, id string) error {
 	c.mu.Lock()
 	cs := c.sessions[id]
@@ -501,7 +550,8 @@ func (c *Chats) Close(_ context.Context, id string) error {
 }
 
 // Shutdown closes every conversation (the process is ending), stops the
-// agents still starting and waits for them.
+// agents still starting and waits for them, and for the conversations whose
+// agent ended on its own being let go.
 func (c *Chats) Shutdown() {
 	c.mu.Lock()
 	c.closed = true
@@ -515,6 +565,7 @@ func (c *Chats) Shutdown() {
 	for _, id := range ids {
 		_ = c.Close(context.Background(), id)
 	}
+	c.ending.Wait()
 }
 
 // Ack is the method F8.3 fills; List is in agents.go.
