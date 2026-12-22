@@ -711,7 +711,7 @@ export const en = {
   "budget.source.estimated": "Estimated",
   "budget.source.estimated_hint": "The CLI reports tokens but no price; priced from pricing.yaml",
   "budget.source.no_data": "No data",
-  "budget.source.no_data_hint": "The CLI reports neither tokens nor cost; each dispatch counts as typical_dispatch_tokens in the window",
+  "budget.source.no_data_hint": "The CLI reports neither tokens nor cost; each dispatch counts as this provider's median dispatch in the window (200,000 tokens until it has five measured)",
   "budget.source.none": "Nothing today",
   "budget.waiting": "Waiting for budget",
   "budget.waiting_none": "No task is waiting for a provider's window to reset.",

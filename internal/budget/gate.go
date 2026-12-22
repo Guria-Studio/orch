@@ -189,10 +189,16 @@ func (g *Gate) usage(ctx context.Context, provider string, pb ProviderBudget, no
 	}
 
 	var w window
+	unreported := -1 // read once, and only when a row needs it
 	for _, r := range rows {
 		used := r.TokensIn + r.TokensOut
 		if used == 0 && r.Estimated {
-			used = g.cfg.UnreportedDispatchTokens
+			if unreported < 0 {
+				if unreported, err = g.unreportedWeight(ctx, provider); err != nil {
+					return window{}, err
+				}
+			}
+			used = unreported
 		}
 		w.raw += used
 		w.estimated = w.estimated || r.Estimated
@@ -212,6 +218,26 @@ func (g *Gate) usage(ctx context.Context, provider string, pb ProviderBudget, no
 	return w, nil
 }
 
+// unreportedWeight is what a dispatch that reported no usage at all weighs
+// in provider's window: the median of the provider's own measured dispatches
+// (rows with counts, including those orch estimated from the prompt and
+// output size) once there are minMeasured of them, else the configured
+// fallback. Its own dispatches are the best guess at an unmeasured one; a
+// claude-sized typical_dispatch_tokens is not.
+func (g *Gate) unreportedWeight(ctx context.Context, provider string) (int, error) {
+	rows, err := g.spend.SpendSince(ctx, provider, time.Time{})
+	if err != nil {
+		return 0, fmt.Errorf("budget history for %s: %w", provider, err)
+	}
+	if s := MedianDispatch(rows); s.N >= minMeasured {
+		return s.Median, nil
+	}
+	if g.cfg.UnreportedDispatchTokens > 0 {
+		return g.cfg.UnreportedDispatchTokens, nil
+	}
+	return DefaultUnreportedDispatchTokens, nil
+}
+
 // Cache weights, relative to a plain input token, from what Anthropic bills:
 // reading from the prompt cache costs 10% of an input token, writing to it
 // 125%. The window is a proxy for the provider's quota, and a cache read
@@ -223,8 +249,9 @@ const (
 
 // WeightedTokens is a row's usage as the gate counts it: tokens in and out,
 // with the cache part of the input weighted by what it bills. A row orch
-// estimated with no counts is 0 here; the gate substitutes
-// typical_dispatch_tokens for it, which a report of past usage should not.
+// estimated with no counts is 0 here; the gate substitutes the provider's
+// median dispatch for it (unreportedWeight), which a report of past usage
+// should not.
 func WeightedTokens(r state.Spend) float64 {
 	return float64(r.TokensIn+r.TokensOut) + weightedCacheDelta(r)
 }
@@ -341,7 +368,7 @@ func (g *Gate) decide(ctx context.Context, provider string, pb ProviderBudget, n
 			pyfmt.Commas(int64(pb.TokenBudget)),
 		),
 		ResetAt:     oldest.Add(time.Duration(pb.WindowHours * float64(time.Hour))),
-		Fix:         tokenFix(provider, pb, w.tokens, g.cfg.UnreportedDispatchTokens, g.cfg.Path),
+		Fix:         tokenFix(provider, pb, w.tokens, g.cfg.TypicalDispatchTokens, g.cfg.Path),
 		WindowHours: pb.WindowHours,
 	}, nil
 }

@@ -722,7 +722,7 @@ export const es = {
   "budget.source.estimated_hint": "La CLI reporta tokens pero no precio; se calcula con pricing.yaml",
   "budget.source.no_data": "Sin datos",
   "budget.source.no_data_hint":
-    "La CLI no reporta tokens ni costo; cada despacho cuenta como typical_dispatch_tokens en la ventana",
+    "La CLI no reporta tokens ni costo; cada despacho cuenta en la ventana como el despacho mediano de este proveedor (200.000 tokens hasta tener cinco medidos)",
   "budget.source.none": "Nada hoy",
   "budget.waiting": "Esperando presupuesto",
   "budget.waiting_none": "Ninguna tarea espera que se reinicie la ventana de un proveedor.",
@@ -1182,7 +1182,7 @@ export const esGlossary: Record<GlossaryTerm, GlossaryEntry> = {
     title: "De dónde sale un costo",
     definition: "Si una cifra de gasto la informó la CLI del proveedor o la calculó orch.",
     computed:
-      "Reportado: la CLI dio un precio. Estimado: la CLI dio solo tokens, con precio de pricing.yaml. Sin datos: no dio ninguno, así que cada despacho cuenta como typical_dispatch_tokens en la ventana.",
+      "Reportado: la CLI dio un precio. Estimado: la CLI dio solo tokens, con precio de pricing.yaml. Sin datos: no dio ninguno, así que cada despacho cuenta en la ventana como el despacho mediano de este proveedor (200.000 tokens hasta tener cinco medidos).",
     source: "tabla spend en orch.db, pricing.yaml",
   },
   quick_tunnel: {

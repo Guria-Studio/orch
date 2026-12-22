@@ -43,7 +43,7 @@ func newBudgetShowCmd(flags *projectFlags) *cobra.Command {
 			if bcfg == nil {
 				return withExitCode(2, fmt.Errorf("no budgets.yaml at %s: the guardrail is off", path))
 			}
-			bcfg.UnreportedDispatchTokens = cfg.TypicalDispatchToken
+			bcfg.TypicalDispatchTokens = cfg.TypicalDispatchToken
 			backend, closeDB, err := openBackend(ctx, paths, cfg)
 			if err != nil {
 				return err

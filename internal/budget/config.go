@@ -103,12 +103,26 @@ type Config struct {
 	Path string
 
 	// UnreportedDispatchTokens is what a spend row marked Estimated with no
-	// token counts weighs in the window: config.yaml's
-	// `typical_dispatch_tokens`, set by the caller. Such a row is a real
-	// dispatch whose provider reported no usage (gemini, a silent opencode),
-	// and counting it as zero would let that provider run unrationed.
+	// token counts weighs in the window when its provider has too few
+	// measured dispatches for a median (see Gate.unreportedWeight); 0 is
+	// DefaultUnreportedDispatchTokens. Such a row is a real dispatch whose
+	// provider reported no usage and left no prompt or output to estimate
+	// from, and counting it as zero would let that provider run unrationed.
+	// Not typical_dispatch_tokens: that is a claude-sized figure (400,000
+	// in a new project), and charging it to every silent gemini or opencode
+	// dispatch doubled what they had counted.
 	UnreportedDispatchTokens int
+
+	// TypicalDispatchTokens is config.yaml's `typical_dispatch_tokens`, set
+	// by the caller: the dispatch size a capped provider's fix makes room for.
+	TypicalDispatchTokens int
 }
+
+// DefaultUnreportedDispatchTokens is what a dispatch with no usage at all
+// weighs when its provider has too few measured dispatches for a median:
+// typical_dispatch_tokens' value before new projects raised it to a
+// claude-sized 400,000 (and still the loader's default).
+const DefaultUnreportedDispatchTokens = 200_000
 
 // Names returns the configured provider names in sorted order.
 //

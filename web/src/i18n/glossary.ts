@@ -113,7 +113,7 @@ export const glossary: Record<GlossaryTerm, GlossaryEntry> = {
     title: "Where a cost comes from",
     definition: "Whether a spend figure was reported by the provider's CLI or worked out by orch.",
     computed:
-      "Reported: the CLI gave a price. Estimated: the CLI gave tokens only, priced from pricing.yaml. No data: it gave neither, so each dispatch counts as typical_dispatch_tokens in the window.",
+      "Reported: the CLI gave a price. Estimated: the CLI gave tokens only, priced from pricing.yaml. No data: it gave neither, so each dispatch counts as this provider's median dispatch in the window (200,000 tokens until it has five measured).",
     source: "spend table in orch.db, pricing.yaml",
   },
   quick_tunnel: {

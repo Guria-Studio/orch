@@ -507,8 +507,11 @@ Two different guardrails:
   cache reads apart and its thinking counted as output. A dispatch whose
   provider reports no usage at all (an older gemini, a silent opencode) is
   estimated at four characters a token of its prompt and its output, marked
-  estimated; one with no prompt or output to measure counts as
-  `typical_dispatch_tokens`, not as zero.
+  estimated; one with no prompt or output to measure counts, not as zero, as
+  the median weighted size of that provider's own measured dispatches in this
+  project (rows with counts, those estimated from size included) once it has
+  five, and as 200,000 tokens before that. Not as `typical_dispatch_tokens`,
+  which it was until new projects raised that to a claude-sized 400,000.
 - **`budget.per_dispatch_usd`** is a per-task limit (default 5.0). A task that
   has already cost that much does not get the attempt-3 escalation — that is
   all the default does. **Only when the key is written in config.yaml** is it
@@ -524,7 +527,8 @@ dashboard all read `budgets_config` and `budgets_preset` the same way; there
 is no flag or environment variable for the preset. `typical_dispatch_tokens`
 (400000 in a new project — a claude dispatch weighs ~320k weighted tokens at
 the median and ~390k on average; a config without the key loads Python's
-200000) is what `orch estimate` assumes with no history and what doctor's
+200000) is what `orch estimate` assumes with no history, what a capped
+provider's suggested `--tokens` makes room for, and what doctor's
 `budget.preset_sanity` compares each provider's **cap** (`threshold_pct` of
 `token_budget`) with, twice over, until the project has five recorded
 dispatches to a provider — then their median decides. The warning's
@@ -660,7 +664,7 @@ announced:
 
 The budget alerts use the same weighted count the gate does (see
 [`budget`](#budget-and-budget-presets)), add ", part of it estimated" when a
-provider that reports no usage was counted as `typical_dispatch_tokens`, and go
+provider that reports no usage was counted at its estimated weight (above), and go
 out at most once per provider and level per window length — even across a
 restarted `orch run`, which reads the `budget_alert` events the earlier run
 wrote. A window that drops back below the line and climbs again inside the

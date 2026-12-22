@@ -487,7 +487,8 @@ var defaultsDivergedFromPython = map[string]string{
 		"#550: the `dashboard.kanban` block is gone — the Go loader drops it, so every load of a new project " +
 		"warned about the file init had just written (TestScaffoldConfigMatchesDefaults). " +
 		"fix/budget-defaults-and-messages: `typical_dispatch_tokens` is 400000, not 200000 — a claude dispatch " +
-		"weighs ~320k at the median and ~390k on average, so the old figure halved every estimate and doctor check",
+		"weighs ~320k at the median and ~390k on average, so the old figure halved every estimate and doctor check; " +
+		"its comment says a dispatch with no usage now weighs its provider's median, not this",
 	"budgets.yaml": "fix/budget-accounting: the header's selection order named a CLI flag and an environment " +
 		"variable nothing reads, and the calibration note now says that cache tokens count. " +
 		"#543: every preset rations gemini and muse too, so the gate sees every backend's spend. " +

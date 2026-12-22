@@ -375,7 +375,7 @@ func NewBudgetGate(paths config.Paths, cfg config.Config, spend budget.SpendRead
 	if bcfg == nil {
 		return nil
 	}
-	bcfg.UnreportedDispatchTokens = cfg.TypicalDispatchToken
+	bcfg.TypicalDispatchTokens = cfg.TypicalDispatchToken
 	return budget.NewGate(spend, bcfg)
 }
 

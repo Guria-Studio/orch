@@ -374,7 +374,7 @@ func (s *Server) budgetConfig(out *budgetSummaryPayload) *budget.Config {
 		out.Reason = "missing"
 		return nil
 	}
-	cfg.UnreportedDispatchTokens = c.TypicalDispatchToken
+	cfg.TypicalDispatchTokens = c.TypicalDispatchToken
 	return cfg
 }
 

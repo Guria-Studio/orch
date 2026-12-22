@@ -76,7 +76,7 @@ func TestCappedDecisionCarriesTheFix(t *testing.T) {
 	t.Run("a provider that reports its quota is offered both", func(t *testing.T) {
 		cfg := oneProvider(ProviderBudget{WindowHours: 5, TokenBudget: 5_000_000, ThresholdPct: 85})
 		cfg.Path = "/p/.orchestrator/budgets.yaml"
-		cfg.UnreportedDispatchTokens = 400_000
+		cfg.TypicalDispatchTokens = 400_000
 		d, err := gateAt(t, &fakeSpend{rows: rows("claude")}, cfg, at).CanDispatch(ctx, "claude")
 		if err != nil || d.OK {
 			t.Fatalf("decision = %+v, %v; want capped", d, err)

@@ -71,8 +71,10 @@ state:
 # used by `orch doctor` for preset sanity until the project has recorded
 # dispatches of its own (a provider whose cap, `threshold_pct` of
 # `token_budget`, is < 2 * typical serializes dispatches inside the window),
-# by `orch estimate` with no history, and by the gate as the weight of a
-# dispatch whose provider reported no token usage at all.
+# by `orch estimate` with no history, and by a capped provider's suggested
+# `orch budget set --tokens`. A dispatch whose provider reported no usage at
+# all weighs that provider's own median dispatch instead (200000 until it has
+# five measured), not this.
 budgets_config: budgets.yaml
 budgets_preset: conservative
 typical_dispatch_tokens: 400000
