@@ -8,12 +8,13 @@ import { canAct, type ServerInfo } from "../servers";
 import { awaitingCI, blockedLine, delivery, denials, type Delivery } from "../taskCard";
 import { postJSON, replyMessage, taskBase } from "../taskApi";
 import { refuseOffline, toast, toastError } from "../toasts";
-import { AllowClaudeDialog } from "./AllowClaudeDialog";
 import { StatusDot } from "./bits";
 import { RunPanel } from "./RunPanel";
 
 // The graph is a canvas with its own gestures: a lazy chunk, off the main entry.
 const TaskGraph = lazy(() => import("./graph/TaskGraph").then((m) => ({ default: m.TaskGraph })));
+// Allow… opens only on a click on a card claude refused calls to: its own chunk too.
+const AllowClaudeDialog = lazy(() => import("./AllowClaudeDialog").then((m) => ({ default: m.AllowClaudeDialog })));
 
 // The ways of viewing a folder's tasks. Its CI, Review and Tests are the
 // Quality page's (Quality.tsx).
@@ -173,7 +174,9 @@ export function Tasks({
         )}
       </div>
       {allowing && (
-        <AllowClaudeDialog root={root} taskId={allowing.id} calls={denials(allowing)?.calls ?? []} onClose={() => setAllowing(null)} />
+        <Suspense fallback={null}>
+          <AllowClaudeDialog root={root} taskId={allowing.id} calls={denials(allowing)?.calls ?? []} onClose={() => setAllowing(null)} />
+        </Suspense>
       )}
     </div>
   );

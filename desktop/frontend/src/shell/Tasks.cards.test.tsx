@@ -103,11 +103,10 @@ describe("a card whose CLI refused tool calls", () => {
     const marker = screen.getByText("Permissions denied");
     expect(marker.closest("[title]")?.getAttribute("title")).toContain("cat go.mod");
     fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
-    await act(async () => {});
-    expect(h.files.ClaudeAllowProposal).toHaveBeenCalledWith(calls);
-
-    const dialog = screen.getByRole("dialog");
+    const dialog = await screen.findByRole("dialog"); // after its lazy chunk resolves
     expect(within(dialog).getByText(calls[0])).toBeTruthy();
+    await within(dialog).findByRole("button", { name: "Allow 3 rules" });
+    expect(h.files.ClaudeAllowProposal).toHaveBeenCalledWith(calls);
     const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
     expect(boxes.map((b) => [b.name, b.checked])).toEqual([
       ["Bash(cat:*)", true],
