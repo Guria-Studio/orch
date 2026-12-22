@@ -761,3 +761,30 @@ func TestKeepHandedKeepsTheSessionUntilClose(t *testing.T) {
 		t.Fatal("Close did not forget the session")
 	}
 }
+
+// TestCloseEndsACommandThatIgnoresHangups: a command that ignores SIGHUP,
+// SIGINT and SIGTERM (a CLI that traps them, a job under nohup) still ends
+// once Close hung it up: Close escalates to SIGKILL on its process group,
+// so a daemon shutting down is not left waiting on it.
+func TestCloseEndsACommandThatIgnoresHangups(t *testing.T) {
+	terms, _ := newHost(t)
+	ctx := context.Background()
+	argv := []string{"/bin/sh", "-c", `trap '' HUP INT TERM; echo ready; while :; do sleep 1; done`}
+	id, err := terms.Open(ctx, "", argv, workspace.Size{Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := attach(t, terms, id)
+	s.waitFor(t, "ready")
+	if err := terms.Close(ctx, id); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	select {
+	case e := <-s.exit:
+		if e.Reason != "closed" {
+			t.Errorf("exit reason %q, want closed", e.Reason)
+		}
+	case <-time.After(4 * time.Second): // within the daemon's sessionEndTimeout (5s)
+		t.Fatal("the command that ignores hangups is still running after Close")
+	}
+}

@@ -88,11 +88,21 @@ func (c *conn) daemonShutdown(ctx context.Context, params json.RawMessage) (any,
 
 // endSessions stops new sessions, hangs up every terminal, and waits until
 // each one's command has exited and left the registry (sessionEndTimeout
-// for all of them). A session that outlives it is named in the error.
-func (d *Daemon) endSessions(ctx context.Context) error {
+// for all of them). A session that outlives it is named in the error. When
+// it fails the daemon opens sessions again, unless Close ran meanwhile: the
+// shutdown did not happen, and a daemon that refuses every new session
+// while it keeps serving leaves the client nothing to do but fail.
+func (d *Daemon) endSessions(ctx context.Context) (err error) {
 	d.mu.Lock()
 	d.closing = true
 	d.mu.Unlock()
+	defer func() {
+		if err != nil {
+			d.mu.Lock()
+			d.closing = d.closed
+			d.mu.Unlock()
+		}
+	}()
 	type ending struct {
 		id   string
 		gone <-chan struct{}

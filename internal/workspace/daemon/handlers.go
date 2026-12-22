@@ -96,7 +96,8 @@ type Daemon struct {
 	repos workspace.Repos
 
 	mu      sync.Mutex
-	closing bool              // Close ran: no new session opens
+	closing bool              // Close ran, or a shutdown is ending sessions: no new session opens
+	closed  bool              // Close ran: closing stays for good
 	byTerm  map[string]string // local Terminals id -> session id, while it is registered
 	// chats is chat session id -> the local Agents id behind it, and
 	// chatStreams the channels attached to each (handlers_chat.go).
@@ -218,6 +219,7 @@ func (d *Daemon) forgetTerm(term string) {
 func (d *Daemon) Close() error {
 	d.mu.Lock()
 	d.closing = true
+	d.closed = true
 	d.mu.Unlock()
 	var errs []error
 	for _, s := range d.sessions.List() {

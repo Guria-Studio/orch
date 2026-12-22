@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/stream"
@@ -368,13 +369,60 @@ func (t *terminals) Close(_ context.Context, id string) error {
 	}
 	s.closed = true
 	s.mu.Unlock()
+	fg := foreground(s.pty) // read before the master closes, while it still says
 	if err := s.pty.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
 		return err
 	}
 	if s.cmd.Process != nil {
 		_ = s.cmd.Process.Signal(os.Interrupt)
+		go escalate(s.done, s.cmd.Process.Pid, fg)
 	}
 	return nil
+}
+
+// closeGrace is how long a hung-up command has to exit before Close sends
+// the next signal (SIGTERM, then SIGKILL): both fit well inside the
+// daemon's sessionEndTimeout (5s), so a shutdown never waits on a command
+// that ignores the hang-up.
+const closeGrace = time.Second
+
+// escalate ends a hung-up command that is still running: after closeGrace
+// each, SIGTERM and then SIGKILL go to the command's process group (pty
+// starts it with Setsid, so its pid is its group) and to the terminal's
+// foreground job, which a shell with job control runs in a group of its
+// own. A command gone in the meantime (done closed) is left alone.
+func escalate(done <-chan struct{}, pid, fg int) {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		select {
+		case <-done:
+			return
+		case <-time.After(closeGrace):
+		}
+		_ = syscall.Kill(-pid, sig)
+		if fg > 0 && fg != pid {
+			_ = syscall.Kill(-fg, sig)
+		}
+	}
+}
+
+// foreground is the process group of f's terminal's foreground job, 0 when
+// it cannot be read. It goes through SyscallConn: Fd would switch f to
+// blocking mode, and the pump's Read would then outlive the Close.
+func foreground(f *os.File) int {
+	if f == nil {
+		return 0
+	}
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	pgid := 0
+	_ = rc.Control(func(fd uintptr) {
+		if g, err := unix.IoctlGetInt(int(fd), unix.TIOCGPGRP); err == nil {
+			pgid = g
+		}
+	})
+	return pgid
 }
 
 // Attach hands sink the session's output from offset from, out of its ring,
