@@ -82,7 +82,11 @@ describe("a blocked card", () => {
   });
 
   it("unblocks from the card, as the task page's Unblock does", async () => {
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ message: "T3 is todo" }), { status: 200 }));
+    // The run panel reads the project through the same fetch (useRunData), and
+    // a Response's body can be read once: only the POST gets this answer.
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST" ? new Response(JSON.stringify({ message: "T3 is todo" }), { status: 200 }) : new Response("{}", { status: 404 }),
+    );
     const onChanged = vi.fn();
     await mount([blocked], "Kanban", { onChanged });
     fireEvent.click(screen.getByRole("button", { name: "Unblock" }));
