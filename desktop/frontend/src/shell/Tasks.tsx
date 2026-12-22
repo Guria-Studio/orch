@@ -1,7 +1,9 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from "react";
 import { CircleCheck, CircleX, Columns3, GitFork, GitMerge, Hourglass, Layers, List, ListTodo, Map as PlanIcon, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { ago, canInitOrch, type Task, type Workspace } from "../api";
+import { onceLoader } from "../chunkLoad";
 import { filterTasks, kanban, phases, statusLabel, visibleColumns } from "../board";
+import { errorText } from "../coded";
 import { hostLabel, parseRoot } from "../hosts";
 import { useT, type MessageKey } from "../i18n";
 import { canAct, type ServerInfo } from "../servers";
@@ -9,12 +11,28 @@ import { awaitingCI, blockedLine, delivery, denials, type Delivery } from "../ta
 import { postJSON, replyMessage, taskBase } from "../taskApi";
 import { refuseOffline, toast, toastError } from "../toasts";
 import { StatusDot } from "./bits";
-import { RunPanel } from "./RunPanel";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 // The graph is a canvas with its own gestures: a lazy chunk, off the main entry.
 const TaskGraph = lazy(() => import("./graph/TaskGraph").then((m) => ({ default: m.TaskGraph })));
 // Allow… opens only on a click on a card claude refused calls to: its own chunk too.
 const AllowClaudeDialog = lazy(() => import("./AllowClaudeDialog").then((m) => ({ default: m.AllowClaudeDialog })));
+
+// The run panel, with its feed, its log parser and their messages, is a chunk
+// of its own, loaded when a project's tasks first show. A rejected lazy()
+// stays rejected, so a failed one swaps itself for a new one.
+const loadRunPanel = onceLoader(() => import("./RunPanel"));
+const runPanelLazy = () =>
+  lazy(() =>
+    loadRunPanel().then(
+      (m) => ({ default: m.RunPanel }),
+      (err: unknown) => {
+        RunPanel = runPanelLazy();
+        throw err;
+      },
+    ),
+  );
+let RunPanel = runPanelLazy();
 
 // The ways of viewing a folder's tasks. Its CI, Review and Tests are the
 // Quality page's (Quality.tsx).
@@ -145,7 +163,7 @@ export function Tasks({
           ))}
         </div>
       </div>
-      <RunPanel root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} project={p} onOpenTask={onSelect} />
+      <RunArea root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} project={p} onOpenTask={onSelect} />
       <div className="min-h-0 flex-1">
         {p.tasks.length === 0 ? (
           <Empty title={t("tasks.empty.title")}>
@@ -179,6 +197,41 @@ export function Tasks({
         </Suspense>
       )}
     </div>
+  );
+}
+
+// The run panel, and what holds its place while its chunk loads or after it
+// failed to: the tasks below show and work either way.
+function RunArea(props: ComponentProps<typeof RunPanel>) {
+  const [, setRetries] = useState(0); // Retry renders this again, with the fresh lazy panel
+  const t = useT();
+  return (
+    <ErrorBoundary
+      fallback={(err, reset) => (
+        <RunPlaceholder>
+          <span role="alert">{t("remote.run.load_failed", { error: errorText(err) })}</span>
+          <button type="button" onClick={() => (setRetries((n) => n + 1), reset())} className="ml-2 underline hover:text-fg">
+            {t("common.retry")}
+          </button>
+        </RunPlaceholder>
+      )}
+    >
+      <Suspense fallback={<RunPlaceholder busy>{t("common.loading")}</RunPlaceholder>}>
+        <RunPanel {...props} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
+
+// Laid out as RunPanel is before a run (its header row, one line of feed), so
+// the panel replaces it without moving the tasks.
+function RunPlaceholder({ busy, children }: { busy?: boolean; children: ReactNode }) {
+  const t = useT();
+  return (
+    <section aria-label={t("remote.run.title")} aria-busy={busy} className="shrink-0 border-b border-line px-5 py-2 text-xs">
+      <h3 className="flex h-[22px] items-center font-medium">{t("remote.run.title")}</h3>
+      <div className="mt-1.5 py-1 text-muted-fg">{children}</div>
+    </section>
   );
 }
 

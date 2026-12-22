@@ -27,7 +27,6 @@ import * as canvas from "./parts/canvas";
 import * as statusbar from "./parts/statusbar";
 import * as hiding from "./parts/hiding";
 import * as findings from "./parts/findings";
-import * as runfeed from "./parts/runfeed";
 
 // Español neutro con tú, como el dashboard (web/src/i18n/es.ts) y
 // docs/MANUAL.es.md. Nombres de marca, comandos, flags, rutas y claves de
@@ -77,5 +76,4 @@ export const es = {
   ...statusbar.es,
   ...hiding.es,
   ...findings.es,
-  ...runfeed.es,
 } satisfies Dictionary;

@@ -1,4 +1,5 @@
 import { fmt, t, type MessageKey, type Vars } from "./i18n";
+import "./i18n/runfeed";
 import { logTime, type LogLine } from "./runLog";
 
 // The run panel's activity feed: one row per thing the run did, in words.
