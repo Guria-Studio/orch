@@ -934,3 +934,34 @@ func TestReportFindingsIsOffWhenTheKeyIsAbsent(t *testing.T) {
 		t.Error("report_findings.enabled is true for a config without the key")
 	}
 }
+
+// `orch config show` ends up in terminals, issues and chats: a credential is
+// shown as set, as `orch config set` and the Settings page show it, and an
+// empty one stays visibly empty.
+func TestShowMasksCredentials(t *testing.T) {
+	cfg := Defaults()
+	cfg.Notifications.SlackWebhook = "http://hooks.example/PLACEHOLDER"
+	cfg.Dashboard.Token = "PLACEHOLDER"
+	var buf bytes.Buffer
+	if err := Show(&buf, Result{Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "PLACEHOLDER") {
+		t.Errorf("the output holds a credential:\n%s", buf.String())
+	}
+	var got struct {
+		Notifications struct {
+			Slack   string `yaml:"slack_webhook"`
+			Discord string `yaml:"discord_webhook"`
+		} `yaml:"notifications"`
+		Dashboard struct {
+			Token string `yaml:"token"`
+		} `yaml:"dashboard"`
+	}
+	if err := yaml.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Notifications.Slack != "(set)" || got.Dashboard.Token != "(set)" || got.Notifications.Discord != "" {
+		t.Errorf("got %+v, want (set) for the two that are set and the other empty", got)
+	}
+}

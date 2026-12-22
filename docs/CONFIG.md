@@ -23,7 +23,8 @@ Last wins:
    for projects scaffolded before H-2. `orch init` no longer writes one.
 
 `orch config show` prints the effective values **and the files they came
-from**, which is the fastest way to answer "why is orch doing that?".
+from**, which is the fastest way to answer "why is orch doing that?". A credential
+that is set prints as `(set)`.
 
 > **Duplicate keys.** YAML allows the same key twice; the last one silently
 > replaces the first, taking its whole subtree with it. orch matches that
@@ -648,8 +649,8 @@ notifications:
 
 **A webhook URL is a credential.** Anyone holding it can post to your channel,
 so it belongs in a config file you do not commit — and orch never writes one to
-a log line, not even truncated, which is why a failed POST logs
-`channel=text` rather than the URL.
+a log line, not even truncated, which is why a failed POST logs the channel
+(`channel=text`), the host and the reason rather than the URL.
 
 **What a message may carry.** A blocked task's reason is what an agent or a tool
 wrote, so every message goes through the same three steps before it leaves:

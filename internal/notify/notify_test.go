@@ -1,9 +1,11 @@
 package notify
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -575,6 +577,50 @@ func TestALongMessageFitsDiscord(t *testing.T) {
 			}
 			if units < 1900 {
 				t.Errorf("cut to %d units, far more than needed", units)
+			}
+		})
+	}
+}
+
+// A webhook URL is the credential: whatever goes wrong with a POST, the log
+// says which channel, which host and why, and never the URL's path. net/http
+// puts the whole URL in its errors, and a redirect's Location in the reason.
+func TestAFailedPostNeverLogsTheWebhookURL(t *testing.T) {
+	const path = "/services/PLACEHOLDER-NOT-A-REAL-HOOK"
+	status := newRecorder(t, http.StatusForbidden)
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://[::1"+r.URL.Path)
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(redirect.Close)
+
+	tests := []struct {
+		name string
+		url  string
+		want []string
+	}{
+		{"nothing listens", "http://127.0.0.1:1" + path, []string{"channel=content", "host=127.0.0.1:1", "refused"}},
+		{"a scheme http does not speak", "gopher://hooks.example" + path, []string{"host=hooks.example", "unsupported protocol scheme"}},
+		{"a URL that does not parse", "http://[::1]:named" + path, []string{"bad webhook URL", "channel=content", "notifications.discord_webhook"}},
+		{"a broken escape in the secret part", "http://hooks.example/%zz" + path, []string{"bad webhook URL"}},
+		{"the channel refuses it", status.srv.URL + path, []string{"status=403"}},
+		{"a redirect that echoes the path", redirect.URL + path, []string{"Location"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var log bytes.Buffer
+			n := &Notifier{DiscordWebhook: tt.url, Timeout: 5 * time.Second,
+				Log: slog.New(slog.NewTextHandler(&log, nil))}
+			if n.Test(context.Background(), "x") {
+				t.Fatal("Test reported success")
+			}
+			if strings.Contains(log.String(), "PLACEHOLDER") || strings.Contains(log.String(), "%zz") {
+				t.Errorf("the log holds the webhook URL's path:\n%s", log.String())
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(log.String(), want) {
+					t.Errorf("the log lacks %q:\n%s", want, log.String())
+				}
 			}
 		})
 	}
