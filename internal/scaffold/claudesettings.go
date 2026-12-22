@@ -46,47 +46,92 @@ func addAllowRules(path string, missing []string) ([]string, error) {
 	raw, err := os.ReadFile(path) // #nosec G304 -- a CLI's settings file, named by the caller
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		raw = []byte("{}")
+		raw = nil
 	case err != nil:
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
+	out, added, err := MergeAllowRules(raw, missing)
+	if errors.Is(err, ErrNotAnObject) {
+		return nil, fmt.Errorf("%s %w; add %v to permissions.allow by hand", path, err, missing)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(added) == 0 {
+		return nil, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return nil, fmt.Errorf("create %s: %w", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		return nil, fmt.Errorf("write %s: %w", path, err)
+	}
+	return added, nil
+}
 
+// ErrNotAnObject is MergeAllowRules' answer for a settings file that is not
+// a JSON object at all.
+var ErrNotAnObject = errors.New("is not a JSON object")
+
+// MergeAllowRules is raw, a claude settings file's text (nil or empty for no
+// file), with the rules its permissions.allow does not hold yet appended,
+// each once, and those rules. Every other key, rule and order is kept; the
+// result is indented two spaces with a final newline. Nothing to add is a nil
+// out and no rules: the caller writes nothing. A document that is not an
+// object, or whose permissions or allow has another shape, is an error, never
+// a rewrite.
+//
+// It is the pure half of AllowClaudeRules, for a caller that reads and writes
+// the file itself: the desktop, through a server for a remote folder.
+func MergeAllowRules(raw []byte, rules []string) (out []byte, added []string, err error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		raw = []byte("{}")
+	}
 	top, err := decodeOrdered(raw)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not a JSON object (%w); add %v to permissions.allow by hand", path, err, missing)
+		return nil, nil, fmt.Errorf("%w (%w)", ErrNotAnObject, err)
 	}
 	perms := &orderedObject{}
 	if p, ok := top.get("permissions"); ok {
 		if perms, err = decodeOrdered(p); err != nil {
-			return nil, fmt.Errorf("%s: permissions is not an object (%w)", path, err)
+			return nil, nil, fmt.Errorf("permissions is not an object (%w)", err)
 		}
 	}
 	var allow []json.RawMessage
 	if a, ok := perms.get("allow"); ok {
 		if err := json.Unmarshal(a, &allow); err != nil {
-			return nil, fmt.Errorf("%s: permissions.allow is not a list (%w)", path, err)
+			return nil, nil, fmt.Errorf("permissions.allow is not a list (%w)", err)
 		}
 	}
-	for _, rule := range missing {
+	have := map[string]bool{}
+	for _, r := range allow {
+		var s string
+		if json.Unmarshal(r, &s) == nil {
+			have[s] = true
+		}
+	}
+	for _, rule := range rules {
+		if have[rule] {
+			continue
+		}
+		have[rule] = true
+		added = append(added, rule)
 		q, _ := json.Marshal(rule)
 		allow = append(allow, q)
+	}
+	if len(added) == 0 {
+		return nil, nil, nil
 	}
 	a, _ := json.Marshal(allow)
 	perms.set("allow", a)
 	top.set("permissions", perms.encode())
 
-	var out bytes.Buffer
-	if err := json.Indent(&out, top.encode(), "", "  "); err != nil {
-		return nil, fmt.Errorf("format %s: %w", path, err)
+	var b bytes.Buffer
+	if err := json.Indent(&b, top.encode(), "", "  "); err != nil {
+		return nil, nil, fmt.Errorf("format the settings: %w", err)
 	}
-	out.WriteByte('\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return nil, fmt.Errorf("create %s: %w", filepath.Dir(path), err)
-	}
-	if err := os.WriteFile(path, out.Bytes(), 0o600); err != nil {
-		return nil, fmt.Errorf("write %s: %w", path, err)
-	}
-	return missing, nil
+	b.WriteByte('\n')
+	return b.Bytes(), added, nil
 }
 
 // orderedObject is a JSON object that remembers its key order, so a file
