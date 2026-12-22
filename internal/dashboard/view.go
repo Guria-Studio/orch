@@ -62,6 +62,9 @@ type projectView struct {
 	// Waiting is the running tasks whose last event is agent_waiting: silent,
 	// but their processes or files show work (#524).
 	Waiting map[string]*waitingPayload
+	// Denied is the tool calls each task's latest attempt was refused
+	// without asking, for the tasks whose latest attempt was refused any.
+	Denied map[string]*deniedPayload
 }
 
 func (s *Server) loadView(ctx context.Context) (projectView, error) {
@@ -108,6 +111,7 @@ func (s *Server) loadView(ctx context.Context) (projectView, error) {
 		}
 	}
 	v.Stalled, v.Waiting = agentWatchStates(tasks, events)
+	v.Denied = permissionDenials(events)
 
 	v.Parallelizable = map[string]bool{}
 	for _, t := range graph.Parallelizable(tasks) {
@@ -150,6 +154,10 @@ type taskPayload struct {
 	// Question is what the task's agent asked the operator with orch_ask,
 	// while the task is blocked on it.
 	Question *project.Question `json:"question,omitempty"`
+	// PermissionDenials are the tool calls the CLI refused the task's latest
+	// attempt without asking (the outcome event's permission_denials), absent
+	// when it refused none. The run only logged them before.
+	PermissionDenials *deniedPayload `json:"permission_denials,omitempty"`
 	// Parallelizable is only present on the single-task endpoint, which is
 	// where Python adds it.
 	Parallelizable *bool `json:"parallelizable,omitempty"`
@@ -183,6 +191,7 @@ func (v projectView) task(t model.Task) taskPayload {
 		MergedLocally: v.MergedLocally[t.ID],
 		Stalled:       v.Stalled[t.ID],
 	}
+	p.PermissionDenials = v.Denied[t.ID]
 	if q, ok := project.OpenQuestion(t.Status, t.Comments); ok {
 		p.Question = &q
 	}
@@ -397,5 +406,51 @@ func withoutQuestion(p taskPayload, client bool) taskPayload {
 	}
 	p.Question = nil
 	p.Comments = project.WithoutQuestions(p.Comments)
+	// The refused calls are command lines from the operator's machine, not
+	// the client's business either.
+	p.PermissionDenials = nil
 	return p
+}
+
+// deniedPayload is what the CLI refused a task's latest attempt: the
+// backend, each call as the provider read it (a Bash call with its command,
+// `Bash(cd x && cat y)`; any other tool by name), and when it was recorded.
+type deniedPayload struct {
+	Backend string   `json:"backend"`
+	Calls   []string `json:"calls"`
+	At      string   `json:"at"`
+}
+
+// attemptEvents open (dispatch) or close an attempt; an outcome carries the
+// calls the CLI refused in extra.permission_denials (engine/record.go).
+var attemptEvents = map[string]bool{"dispatch": true, "success": true, "fail": true, "timeout": true, "operator_stop": true}
+
+// permissionDenials is, per task, the refused calls of its latest attempt:
+// read off the last of its attempt events, so a new dispatch, or an outcome
+// with nothing refused, clears what an earlier attempt was refused.
+func permissionDenials(events []project.Event) map[string]*deniedPayload {
+	last := map[string]project.Event{}
+	for _, e := range events {
+		if attemptEvents[e.EventType] {
+			last[e.TaskID] = e
+		}
+	}
+	out := map[string]*deniedPayload{}
+	for id, e := range last {
+		var calls []string
+		switch v := e.Extra["permission_denials"].(type) {
+		case []string:
+			calls = v
+		case []any:
+			for _, c := range v {
+				if s, ok := c.(string); ok && s != "" {
+					calls = append(calls, s)
+				}
+			}
+		}
+		if len(calls) > 0 {
+			out[id] = &deniedPayload{Backend: e.Backend, Calls: calls, At: e.TS}
+		}
+	}
+	return out
 }
