@@ -63,6 +63,15 @@ func NewSearch(opts SearchOptions) *SearchService {
 	return &SearchService{admit: opts.Admit, git: opts.Git}
 }
 
+// Scoped is a SearchService over the same folders, git, engine and timeout
+// with a running search of its own: a Start on it supersedes only the scope's
+// previous search, never one of s or of another scope. The daemon gives each
+// connection one, so two Macs on one server do not cancel each other's
+// searches (#819).
+func (s *SearchService) Scoped() *SearchService {
+	return &SearchService{admit: s.admit, git: s.git, engineFor: s.engineFor, timeout: s.timeout}
+}
+
 // Paths is the files of root (an added folder or a task worktree), relative
 // and slash-separated. Any other folder gets Admit's coded refusal before
 // anything is read.

@@ -63,6 +63,8 @@ const (
 	// notifies search.batch {id, seq, event} (event is a workspace.SearchEvent,
 	// the last one with done set; seq counts from 0 so the client delivers in
 	// order whatever queue each notification took); search.cancel stops it.
+	// One search per connection: a start replaces that connection's running
+	// search only, never another connection's (#819).
 	MethodSearchStart  = "search.start"  // {id, root, query, matchCase}
 	MethodSearchCancel = "search.cancel" // {id}
 	MethodSearchBatch  = "search.batch"  // notification {id, seq, event}
@@ -107,7 +109,11 @@ const (
 	MethodSessionsList = "sessions.list" // → Session[]; frozen v1
 	MethodSessionsEnd  = "sessions.end"  // {id}
 
-	MethodDaemonShutdown = "daemon.shutdown" // {endSessions: true}; frozen v1
+	// {endSessions: true, expect?: [id]}; frozen v1. expect is additive
+	// (#819): the sessions the client listed and may end. A live session not
+	// in it refuses with remote.sessions_changed and ends nothing; a missing
+	// or null expect checks nothing, [] ends none.
+	MethodDaemonShutdown = "daemon.shutdown"
 
 	MethodCancel = "$/cancel" // notification {id}: cancels a call's context on the far side
 )

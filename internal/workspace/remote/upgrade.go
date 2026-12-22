@@ -24,6 +24,15 @@ package remote
 // about live sessions). Detached runs are not sessions and are never ended
 // (D9): the daemon does not own them.
 //
+// That holds up to the shutdown itself (#819): daemon.shutdown names the
+// sessions just listed (expect, [] for none), and a daemon with a live
+// session outside them, opened between the list and the shutdown, ends
+// nothing and refuses with remote.sessions_changed; the connect then asks
+// about the sessions listed again. Only a daemon that has this check
+// enforces it: one from before it ignores expect and ends what is live, so
+// the first upgrade away from such a daemon keeps that one-round-trip
+// window.
+//
 // Restart. After a reconnect, the new HELLO is compared with the last one: a
 // new boot id means the server restarted, a new pid or start time that the
 // daemon did (it crashed, or it was replaced). Either way the sessions the
@@ -179,6 +188,11 @@ func (c *connector) runChecked(ctx context.Context) (*Client, error) {
 // returns nil and cl stays. Otherwise cl is closed, and the result is
 // errReplaced once the daemon was shut down, the question when it holds
 // sessions the person has not agreed to end, or why asking failed.
+//
+// The shutdown names the sessions just listed (expect): one opened between
+// the list and the shutdown makes the daemon refuse it with
+// remote.sessions_changed and end nothing, and the question comes back with
+// the sessions listed again.
 func (c *connector) checkBuild(ctx context.Context, cl *Client) error {
 	h := cl.hello
 	if h == nil || h.Build == c.opts.Hello.Build {
@@ -193,20 +207,46 @@ func (c *connector) checkBuild(ctx context.Context, cl *Client) error {
 		return err
 	}
 	if !c.opts.Upgrade.covers(sessions) {
-		return &UpgradeNeeded{
-			Ask: UpgradeAsk{
-				From:     versionName(h.Orch, h.Build),
-				To:       versionName(c.opts.Hello.Orch, c.opts.Hello.Build),
-				Sessions: sessions,
-			},
-			err: versionMismatch(h.Build, c.opts.Hello.Build, len(sessions)),
-		}
+		return c.upgradeNeeded(h, sessions)
 	}
 	c.step(State{Step: StepStarting}) // the old daemon goes, the new one starts
-	if err := cl.Shutdown(ctx); err != nil {
-		return fmt.Errorf("remote: shutting the old daemon down: %w", err)
+	if err := cl.Shutdown(ctx, idsOf(sessions)); err != nil {
+		if code, _ := workspace.CodeOf(err); code != codeSessionsChanged {
+			return fmt.Errorf("remote: shutting the old daemon down: %w", err)
+		}
+		// Refused, the daemon serves on: ask about what it holds now.
+		if sessions, err = cl.Sessions(ctx); err != nil {
+			return err
+		}
+		return c.upgradeNeeded(h, sessions)
 	}
 	return errReplaced
+}
+
+// codeSessionsChanged is the daemon's refusal of a shutdown whose expect
+// misses a live session (internal/workspace/daemon, #819).
+const codeSessionsChanged = "remote.sessions_changed"
+
+// upgradeNeeded is the question about replacing the daemon of h, which holds
+// sessions.
+func (c *connector) upgradeNeeded(h *wire.ServerHello, sessions []workspace.Session) *UpgradeNeeded {
+	return &UpgradeNeeded{
+		Ask: UpgradeAsk{
+			From:     versionName(h.Orch, h.Build),
+			To:       versionName(c.opts.Hello.Orch, c.opts.Hello.Build),
+			Sessions: sessions,
+		},
+		err: versionMismatch(h.Build, c.opts.Hello.Build, len(sessions)),
+	}
+}
+
+// idsOf is the ids of sessions, never nil.
+func idsOf(sessions []workspace.Session) []string {
+	ids := make([]string, 0, len(sessions))
+	for _, s := range sessions {
+		ids = append(ids, s.ID)
+	}
+	return ids
 }
 
 // restartReason is why the daemon of next is not the one of prev: a new boot

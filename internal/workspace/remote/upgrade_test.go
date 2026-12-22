@@ -44,6 +44,10 @@ type box struct {
 	shutdown bool   // a connection asked daemon.shutdown
 	down     bool   // dials fail as an unreachable host
 	live     []io.ReadWriteCloser
+	// beforeShutdown, when set, runs once just before a daemon.shutdown
+	// frame is written: what another Mac does between the app's list of
+	// the sessions and its shutdown.
+	beforeShutdown func()
 }
 
 // boxDaemon is one generation: its daemon and the connections it serves.
@@ -169,13 +173,29 @@ func (s *boxStream) Write(p []byte) (int, error) {
 }
 
 // sawShutdown is the spy of the app's connections: a frame naming
-// daemon.shutdown means the daemon is going.
+// daemon.shutdown means the daemon is going. beforeShutdown runs first,
+// before the frame reaches the daemon.
 func (b *box) sawShutdown(p []byte) {
 	if bytes.Contains(p, []byte(`"`+wire.MethodDaemonShutdown+`"`)) {
+		b.mu.Lock()
+		hook := b.beforeShutdown
+		b.beforeShutdown = nil
+		b.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		b.mu.Lock()
 		b.shutdown = true
 		b.mu.Unlock()
 	}
+}
+
+// refusedShutdown tells the box the daemon.shutdown its spy saw was refused:
+// the daemon serves on, and the next dial reaches it, not a new one.
+func (b *box) refusedShutdown() {
+	b.mu.Lock()
+	b.shutdown = false
+	b.mu.Unlock()
 }
 
 // cut drops every connection and fails new dials, until the next restart.
@@ -556,6 +576,83 @@ func TestASessionNotShownInTheAskIsNotEndedButAskedAbout(t *testing.T) {
 		t.Errorf("the new ask lists %v, want %v", got, want)
 	}
 	stillRunning(t, prev, ids, recs)
+}
+
+// openBeforeShutdown makes b open a terminal through c, attached to a
+// recorder, just before the next daemon.shutdown frame reaches the daemon:
+// another Mac opening one between the app's list and its shutdown (#819).
+// The id and recorder are there once the shutdown was sent.
+func openBeforeShutdown(t *testing.T, b *box, c func() *Client) (*string, *recorder) {
+	t.Helper()
+	id, rec := new(string), newRecorder()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.beforeShutdown = func() { // on the app's connection's writer: no Fatal
+		terms := c().Terminals()
+		opened, err := terms.Open(workspace.WithHomeTerminal(ctxT(t)), "", nil, size)
+		if err != nil {
+			t.Errorf("Open before the shutdown: %v", err)
+			return
+		}
+		if _, err := terms.Attach(ctxT(t), opened, 0, rec.sink); err != nil {
+			t.Errorf("Attach before the shutdown: %v", err)
+			return
+		}
+		*id = opened
+	}
+	return id, rec
+}
+
+func TestASessionOpenedBetweenTheListAndTheShutdownIsNotEndedButAskedAbout(t *testing.T) {
+	b := newBox(t, oldBuild)
+	prev := b.previousApp(t)
+	ids, recs := twoTerminals(t, prev)
+	rec := newStateRecorder()
+	opts := upgradeOpts(b, rec)
+	up := askFor(t, opts)
+
+	// The yes lists the two again, agreed; the third opens before its
+	// shutdown arrives.
+	third, thirdRec := openBeforeShutdown(t, b, func() *Client { return prev })
+	again := askFor(t, AcceptUpgrade(opts, up.Ask))
+	b.refusedShutdown()
+
+	if *third == "" {
+		t.Fatal("the third terminal was not opened before the shutdown")
+	}
+	if got, want := sessionIDs(again.Ask.Sessions), sorted(append(slices.Clone(ids), *third)); !slices.Equal(got, want) {
+		t.Errorf("the new ask lists %v, want all three %v", got, want)
+	}
+	if !isCode(again, "remote.version_mismatch") {
+		t.Errorf("the error = %v, want remote.version_mismatch", again)
+	}
+	if st := lastState(t, rec); st.State != StateOffline || st.Upgrade == nil || len(st.Upgrade.Sessions) != 3 {
+		t.Errorf("the last state = %+v, want offline asking about the three", st)
+	}
+	stillRunning(t, prev, append(slices.Clone(ids), *third), append(slices.Clone(recs), thirdRec))
+}
+
+// With nothing to end, the daemon is replaced without a question; a session
+// opened between the empty list and the shutdown turns that into one.
+func TestASessionOpenedBeforeANoSessionReplacementIsAskedAbout(t *testing.T) {
+	b := newBox(t, oldBuild)
+	var prev *Client
+	opened, thirdRec := openBeforeShutdown(t, b, func() *Client {
+		prev = b.previousApp(t)
+		return prev
+	})
+	rec := newStateRecorder()
+
+	up := askFor(t, upgradeOpts(b, rec))
+	b.refusedShutdown()
+
+	if *opened == "" {
+		t.Fatal("the terminal was not opened before the shutdown")
+	}
+	if got := sessionIDs(up.Ask.Sessions); !slices.Equal(got, []string{*opened}) {
+		t.Errorf("the ask lists %v, want the one opened %v", got, *opened)
+	}
+	stillRunning(t, prev, []string{*opened}, []*recorder{thirdRec})
 }
 
 func TestAMismatchedDaemonWithNoSessionIsReplacedWithoutAsking(t *testing.T) {

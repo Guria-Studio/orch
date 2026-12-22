@@ -30,6 +30,12 @@ const (
 	KindState          = "state"           // State: the session's state after a change the window asked for
 	KindShow           = "show"            // Show: a component to draw; Show.Wait: an Options waiting for Answer
 	KindShowDone       = "show_done"       // Show (its id), Choice, Outcome: a waiting Options ended
+	// KindEnded is the conversation's last event when its agent's process
+	// ended on its own (it crashed or quit, nobody closed it), with Error
+	// saying how ("exit status 3", "signal: killed"). Session never emits it:
+	// the holder of the session that watches Done does (workspace/local's
+	// Chats), after Close; a session closed on purpose ends with no event.
+	KindEnded = "ended"
 )
 
 // Event is one thing the view shows.
@@ -524,6 +530,16 @@ func (s *Session) Cancel() error {
 	s.releaseAll()
 	return err
 }
+
+// Done is closed once the agent's output has ended: its process exited (or
+// closed its stdout), on its own or by Close. A session whose Done closed
+// before Close was called is dead: Close it to reap the process.
+func (s *Session) Done() <-chan struct{} { return s.c.Done() }
+
+// Exit is how the agent's process ended, once Close returned: nil for a
+// clean exit, else what its wait reported ("exit status 3", "signal:
+// killed").
+func (s *Session) Exit() error { return s.c.Exit() }
 
 // Close cancels what is pending, stops the agent and waits for the running
 // turn to end: no event follows Close.

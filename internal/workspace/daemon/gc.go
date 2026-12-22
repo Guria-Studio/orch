@@ -317,11 +317,16 @@ func procExes(procRoot string, uid int) ([]string, error) {
 	return out, nil
 }
 
-// parsePS reads `ps -axo pid=,comm=` output: one process a line, its pid,
-// then the path of its executable (which may hold spaces). Only absolute
-// paths are kept: a bare name says nowhere it runs from.
-func parsePS(out []byte) []string {
-	var paths []string
+// psProc is one line of `ps -axo pid=,comm=`.
+type psProc struct {
+	pid  int
+	comm string // argv[0] as ps shows it: a path, or a bare name
+}
+
+// psProcs reads `ps -axo pid=,comm=` output: one process a line, its pid,
+// then its comm (which may hold spaces). Lines without a pid are skipped.
+func psProcs(out []byte) []psProc {
+	var procs []psProc
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -329,13 +334,11 @@ func parsePS(out []byte) []string {
 		if !ok {
 			continue
 		}
-		if _, err := strconv.Atoi(pid); err != nil {
+		n, err := strconv.Atoi(pid)
+		if err != nil {
 			continue
 		}
-		comm = strings.TrimSpace(comm)
-		if filepath.IsAbs(comm) {
-			paths = append(paths, comm)
-		}
+		procs = append(procs, psProc{pid: n, comm: strings.TrimSpace(comm)})
 	}
-	return paths
+	return procs
 }

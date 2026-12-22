@@ -193,7 +193,8 @@ code, in the same release.
   "os":"linux", "arch":"arm64", "home":"/home/me"}`; client → daemon:
   `{"proto":1, "orch":…, "build":…, "client":"<client id>"}`. Unknown fields
   are ignored. When `build` differs the daemon accepts only the frozen v1
-  control set — `sessions.list` and `daemon.shutdown{endSessions:true}` —
+  control set — `sessions.list` and `daemon.shutdown{endSessions:true,
+  expect?}` —
   and refuses the rest with `remote.version_mismatch`. On the daemon's
   socket the `HELLO` comes only after the client presented the daemon's
   token (C4 *Clients*); the attach does that exchange and passes the `HELLO`
@@ -284,12 +285,30 @@ confinement there (NFR-5).
   tells the client its sessions are gone; each tab says so (FR-20).
 - **Upgrade** (FR-14). `daemon.shutdown{endSessions:true}` hangs up every
   PTY, closes every agent, releases the lock and exits. Detached runs are
-  untouched (C10, D9).
+  untouched (C10, D9). `expect` (additive, #819) is the ids of the sessions
+  the client listed and the person agreed to end: when a live session is
+  not in it (opened from another Mac between the list and the shutdown) the
+  daemon ends nothing, keeps serving and refuses with
+  `remote.sessions_changed {sessions}`, and the client asks again with the
+  sessions listed anew. The check is live ⊆ `expect` (a session that ended
+  meanwhile does not block), made under the lock `term.open` and
+  `agents.open` register under. Neither holds that lock while it admits the
+  folder and starts the process (a stalled mount must not freeze every
+  session lookup, exit and chat call): each takes it only to check
+  `closing`, register and index the session, and an open that finds the
+  daemon closing there ends what it started and is refused, as one that
+  came after the shutdown. A missing or `null` `expect` checks nothing,
+  as an older client expects; `[]` means "end none". A daemon from before
+  `expect` ignores it, so the first upgrade away from one keeps that
+  one-round-trip window.
 - **Version GC** (D11). At start, after the `HELLO` of a matching client:
   keep its own version and the previous one; delete any other
   `~/.orch/bin/<key>/` that no process of this uid runs from
-  (`/proc/<pid>/exe` on Linux, `ps -axo pid=,comm=` on macOS), plus stray
-  `.install.*` directories.
+  (`/proc/<pid>/exe` on Linux; on macOS the pids of `ps -axo pid=,comm=`,
+  each one's executable path read from the kernel with the
+  `kern.procargs2` sysctl, since `comm` is argv[0] and a run started by
+  `run.start` sets that to `orch` (#819); an absolute `comm` still counts),
+  plus stray `.install.*` directories.
 
 ### C5 — Session streams (Go, `internal/workspace/stream/`, new)
 
@@ -542,6 +561,22 @@ connection and reattach (FR-44..FR-51).
 - `chat.attach{id, from}` replays the log from `from` (or a gap event), then
   a `state` event and the pending permissions; the client acks as it emits
   `chat` Wails events, which frees the log (FR-46, NFR-10).
+- *(2026-12-21, #819: an agent whose process ends on its own (it crashed or
+  quit; nobody closed it) ends its session as a terminal whose command
+  exited does. `local.Chats` watches the end of the agent's output
+  (`chat.Session.Done`; `Close` stays the only wait on the process), lets the
+  conversation go, and logs a last event `{kind: "ended", error: "<exit>"}`
+  ("exit status 3", "signal: killed") after the running turn's `turn_end`;
+  `local.Options.OnChatEnd` tells the daemon, which marks the session
+  ended: `sessions.list` leaves it out, the idle exit stops counting it,
+  `chat.send` and the other calls answer "no chat session", and each
+  attachment closes once it delivered the log up to `ended`. It stays
+  attachable (a late `chat.attach` replays up to `ended`) until `chat.close`
+  or `sessions.end` lets it go. A conversation closed on purpose has no
+  `ended` event; an explicit close racing the exit stops and reaps the
+  process once, whichever removes the conversation first. The desktop's
+  local chats go through the same `local.Chats`, and the thread shows
+  `ended` as an error item.)*
 - The agent's environment is the login-shell environment (agents use the
   server's `HOME` and logins, user decision 6); `orch mcp` is
   `~/.orch/bin/current/orch` with `ORCH_PROJECT_ROOT` (FR-51,
@@ -735,13 +770,13 @@ type Options struct {
 | `repo.clone` / `repo.create` | `{parent, name, url}` / `{parent, name}` → `{path}` | "Add project" menu (`workspace.Repos`, `local/repos.go`): outside the registry; the Mac registers `path` with `folders.sync` next |
 | `files.<Method>`, `git.<Method>` | the bound method's params by name → its result | 1:1 with C1 |
 | `search.paths` | `{root}` → `PathList` | bulk, deflated |
-| `search.start` / `search.cancel` | `{id, root, query, matchCase}` / `{id}` | batches arrive as `search.batch` notifications (`SearchEvent`) |
+| `search.start` / `search.cancel` | `{id, root, query, matchCase}` / `{id}` | batches arrive as `search.batch` notifications (`SearchEvent`); one search per connection: a start replaces only that connection's running search, and a cancel or a closed connection stops only its own (#819) |
 | `upload.begin` / `upload.commit` / `upload.cancel` | `{root, rel, size}` → `{channel, upload}` / `{upload, sha256}` → `{rel}` | bytes as upstream `DATA` |
 | `term.open` | `{dir, argv?, cols, rows, home?}` → `{id}` | `dir` admitted like any root; `dir ""` (home) only with `home: true` (#815) |
 | `term.attach` | `{id, from}` → `{channel, start, gap}` | `DATA` both ways; `term.exit{id, code, reason}` notification |
 | `term.detach` / `term.resize` / `term.close` | `{id}` / `{id, cols, rows}` / `{id}` | |
 | `sessions.list` / `sessions.end` | → `Session[]` / `{id}` | **frozen v1** (list) |
-| `daemon.shutdown` | `{endSessions: true}` | **frozen v1** |
+| `daemon.shutdown` | `{endSessions: true, expect?: [id]}` | **frozen v1**; `expect` additive (#819): a live session not in it refuses with `remote.sessions_changed` and ends nothing; missing or `null` checks nothing, `[]` ends none |
 | `orch.http` | `HTTPRequest` → `HTTPResponse` | |
 | `orch.init` | `{root}` → `{output}` | |
 | `run.start` / `run.stop` / `run.attach` | `{root}` / `{root, now}` / `{root, from}` | |

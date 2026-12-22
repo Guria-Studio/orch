@@ -301,6 +301,41 @@ func TestSearchSecondStartCancelsFirst(t *testing.T) {
 	}
 }
 
+// A scope supersedes only its own search: a Start on another scope, or a
+// Cancel of the id there, leaves it running (#819).
+func TestSearchScopesDoNotSupersedeEachOther(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	s, log, proj := startFixture(t, func(ctx context.Context, job searchJob, emit func(SearchFile) bool) (string, error) {
+		if job.Query == "held" {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+		emit(oneFile(1))
+		return "", nil
+	})
+	a, b := s.Scoped(), s.Scoped()
+	t.Cleanup(a.wg.Wait)
+	t.Cleanup(b.wg.Wait)
+	if err := a.Start(bg, "a", proj, "held", false, log.add); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := b.Start(bg, "b", proj, "q", false, log.add); err != nil {
+		t.Fatal(err)
+	}
+	log.waitDone(t, "b")
+	b.Cancel(bg, "a")
+	close(release)
+	if evs := log.waitDone(t, "a"); lineCount(evs) != 1 || evs[len(evs)-1].Error != "" {
+		t.Errorf("a = %+v; want its line and a clean Done", evs)
+	}
+}
+
 func TestSearchCancel(t *testing.T) {
 	started := make(chan struct{})
 	stopped := make(chan struct{})
