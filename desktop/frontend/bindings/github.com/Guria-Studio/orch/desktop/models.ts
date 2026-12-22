@@ -284,6 +284,73 @@ export type Entry = workspace$0.Entry;
 export type FileContent = workspace$0.FileContent;
 
 /**
+ * FindingFailure is an automatic send that failed: Error is the English
+ * sentence, Code and Params what the page translates.
+ */
+export interface FindingFailure {
+    "finding": FindingNotice;
+    "error": string;
+    "code"?: string;
+    "params"?: { [_ in string]?: string } | null;
+}
+
+/**
+ * FindingNotice is one queued report, as the dialog shows it.
+ */
+export interface FindingNotice {
+    /**
+     * Key names the report across this Mac and the servers.
+     */
+    "key": string;
+
+    /**
+     * ServerID and Server are the server the project is on (its id and
+     * display name), both empty for this Mac.
+     */
+    "serverId"?: string;
+    "server"?: string;
+    "projectId": string;
+    "projectName": string;
+
+    /**
+     * ID is the report's id in the project's queue (`orch findings send ID`).
+     */
+    "id": number;
+
+    /**
+     * Title and Body are the issue exactly as sending would file it.
+     */
+    "title": string;
+    "body": string;
+    "taskId"?: string;
+    "queuedAt": string;
+
+    /**
+     * Repo is where it would be filed.
+     */
+    "repo": string;
+}
+
+/**
+ * FindingSent is a report the app sent by itself, and the issue it became.
+ */
+export interface FindingSent {
+    "finding": FindingNotice;
+    "url": string;
+}
+
+/**
+ * FindingsEvent is the "findings" event of one tick: the reports to ask
+ * about, those sent by themselves, and the automatic send that failed (its
+ * report is in Ask too).
+ */
+export interface FindingsEvent {
+    "ask"?: FindingNotice[] | null;
+    "sent"?: FindingSent[] | null;
+    "failed"?: FindingFailure | null;
+}
+
+/**
  * The result types of Files, Git and Search live in internal/workspace (arch
  * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
  * keep the bound methods' signatures, and so the bindings' shapes, as they
@@ -545,6 +612,14 @@ export interface Prefs {
      */
     "confirmCodeRunOff"?: boolean;
     "confirmWorktreeWriteOff"?: boolean;
+
+    /**
+     * FindingsAutoSend has the app send the agents' new reports about orch
+     * by itself, as public issues, instead of asking (findings.go); a file
+     * without the key asks. Global, not per project. Findings.SetAutoSend
+     * owns it; SetPrefs keeps what is saved.
+     */
+    "findingsAutoSend"?: boolean;
 }
 
 /**

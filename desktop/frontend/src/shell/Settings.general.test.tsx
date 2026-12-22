@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   installed: vi.fn(),
   orchSkills: vi.fn(),
   installSkills: vi.fn(),
+  setAutoSend: vi.fn(),
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} }, Browser: { OpenURL: vi.fn() } }));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
@@ -16,6 +17,7 @@ vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({
   Servers: {},
   ChatService: { InstalledAgents: h.installed },
   Skills: { OrchSkills: h.orchSkills, InstallOrchSkills: h.installSkills },
+  Findings: { SetAutoSend: h.setAutoSend },
 }));
 vi.mock("../remoteTerminals", () => ({ openHome: vi.fn() }));
 
@@ -33,13 +35,14 @@ const skills = (claude: string, codex: string) => [
   { target: "codex", dir: "/h/.codex/skills", state: codex, current: codex === "installed" ? 9 : 0, different: 0, total: 9 },
 ];
 
-function mount(over: Record<string, unknown> = {}, { a = about, agents = [agent("claude-acp", "Claude", "claude"), agent("codex-acp", "Codex", "codex"), agent("pi-acp", "Pi", "pi")], state = skills("missing", "installed") } = {}) {
+function mount(over: Record<string, unknown> = {}, { a = about, onSaved = () => {}, agents = [agent("claude-acp", "Claude", "claude"), agent("codex-acp", "Codex", "codex"), agent("pi-acp", "Pi", "pi")], state = skills("missing", "installed") } = {}) {
   h.about.mockResolvedValue(a);
   h.setPrefs.mockResolvedValue(undefined);
   h.installed.mockResolvedValue(agents);
   h.orchSkills.mockResolvedValue(state);
+  h.setAutoSend.mockResolvedValue(undefined);
   const prefs = { defaultAgent: "", shell: "", fontSize: 0, notificationsOff: false, usageOff: [], ...over };
-  return render(<SettingsPage section="general" onSection={() => {}} prefs={prefs} onSaved={() => {}} onChanged={() => {}} workspaces={[]} servers={{ servers: [], onServer: () => {}, onTerminal: () => {} }} />);
+  return render(<SettingsPage section="general" onSection={() => {}} prefs={prefs} onSaved={onSaved} onChanged={() => {}} workspaces={[]} servers={{ servers: [], onServer: () => {}, onTerminal: () => {} }} />);
 }
 
 describe("Settings > General", () => {
@@ -105,5 +108,23 @@ describe("Settings > General", () => {
     mount({}, { a: { ...about, keepAwake: false } });
     await screen.findByText("orch desktop v0.31.0");
     expect(screen.queryByRole("radiogroup", { name: "Keep the computer awake" })).toBeNull();
+  });
+
+  it("turns sending the agents' reports about orch automatically on and off, saying they become public issues", async () => {
+    const onSaved = vi.fn();
+    mount({}, { onSaved });
+    const sw = await screen.findByRole("switch", { name: "Send agents' reports about orch automatically" });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByText(/public GitHub issues on Guria-Studio\/orch under your gh login/)).toBeTruthy();
+    fireEvent.click(sw);
+    await vi.waitFor(() => expect(h.setAutoSend).toHaveBeenCalledWith(true));
+    expect(h.setPrefs).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalled());
+    cleanup();
+    mount({ findingsAutoSend: true });
+    const on = await screen.findByRole("switch", { name: "Send agents' reports about orch automatically" });
+    expect(on.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(on);
+    await vi.waitFor(() => expect(h.setAutoSend).toHaveBeenCalledWith(false));
   });
 });

@@ -62,6 +62,11 @@ type Prefs struct {
 	// worktree.
 	ConfirmCodeRunOff       bool `json:"confirmCodeRunOff,omitempty"`
 	ConfirmWorktreeWriteOff bool `json:"confirmWorktreeWriteOff,omitempty"`
+	// FindingsAutoSend has the app send the agents' new reports about orch
+	// by itself, as public issues, instead of asking (findings.go); a file
+	// without the key asks. Global, not per project. Findings.SetAutoSend
+	// owns it; SetPrefs keeps what is saved.
+	FindingsAutoSend bool `json:"findingsAutoSend,omitempty"`
 }
 
 // languages are the values SetLanguage takes; "system" is saved as "".
@@ -92,6 +97,17 @@ func (p *Projects) SetLanguage(lang string) error {
 	defer p.change.Unlock()
 	p.mu.Lock()
 	p.settings.Prefs.Language = lang
+	s := p.settings
+	p.mu.Unlock()
+	return saveSettings(p.path, s)
+}
+
+// setFindingsAutoSend saves Prefs.FindingsAutoSend (Findings.SetAutoSend).
+func (p *Projects) setFindingsAutoSend(on bool) error {
+	p.change.Lock()
+	defer p.change.Unlock()
+	p.mu.Lock()
+	p.settings.Prefs.FindingsAutoSend = on
 	s := p.settings
 	p.mu.Unlock()
 	return saveSettings(p.path, s)
@@ -131,6 +147,7 @@ func (p *Projects) SetPrefs(pr Prefs) error {
 	pr.BrowserRecent, pr.BrowserHidden = p.settings.Prefs.BrowserRecent, p.settings.Prefs.BrowserHidden
 	pr.SpendBudgets = p.settings.Prefs.SpendBudgets
 	pr.Language = p.settings.Prefs.Language
+	pr.FindingsAutoSend = p.settings.Prefs.FindingsAutoSend
 	p.settings.Prefs = pr
 	s := p.settings
 	p.mu.Unlock()

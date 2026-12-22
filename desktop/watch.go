@@ -126,6 +126,9 @@ type watcher struct {
 	servers func() []ServerInfo
 	notice  func(Notice)
 	label   func(string)
+	// findings, when set, gets each tick's readings: the agents' queued
+	// reports about orch are read from them (findings.go).
+	findings func([]findingSource)
 	// last is the previous reading of each source: "" for this machine,
 	// else a server id.
 	last map[string][]portfolioRow
@@ -137,6 +140,7 @@ func (w *watcher) poll() {
 		w.last = map[string][]portfolioRow{}
 	}
 	var all []portfolioRow
+	var sources []findingSource
 	got := false
 	read := func(src string, rows []portfolioRow, err error) {
 		if err != nil {
@@ -151,6 +155,9 @@ func (w *watcher) poll() {
 	}
 	rows, err := readPortfolio(w.local)
 	read("", rows, err)
+	if err == nil {
+		sources = append(sources, findingSource{rows: rows})
+	}
 	if w.bridge != nil && w.servers != nil {
 		for _, srv := range w.servers() {
 			if srv.State != remote.StateConnected {
@@ -165,19 +172,26 @@ func (w *watcher) poll() {
 				rows[i].ServerID, rows[i].Server = srv.ID, name
 			}
 			read(srv.ID, rows, err)
+			if err == nil {
+				sources = append(sources, findingSource{serverID: srv.ID, server: name, rows: rows})
+			}
 		}
 	}
 	if got {
 		w.label(trayLabel(all))
 	}
+	if w.findings != nil {
+		w.findings(sources)
+	}
 }
 
 // watch reads the portfolios on every tick (watchInterval in production),
-// for the tray label and the notifications.
-func watch(local, bridge http.Handler, servers func() []ServerInfo, tick <-chan time.Time, notifier *notifications.NotificationService, setLabel func(string), quiet func() bool) {
+// for the tray label, the notifications and the agents' reports about orch
+// (findings, when not nil).
+func watch(local, bridge http.Handler, servers func() []ServerInfo, tick <-chan time.Time, notifier *notifications.NotificationService, setLabel func(string), quiet func() bool, findings func([]findingSource)) {
 	asked := false
 	seq := 0
-	w := &watcher{local: local, bridge: bridge, servers: servers, label: setLabel}
+	w := &watcher{local: local, bridge: bridge, servers: servers, label: setLabel, findings: findings}
 	w.notice = func(n Notice) {
 		if quiet() {
 			return // turned off on the Settings page

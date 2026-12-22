@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { Events, System, Window } from "@wailsio/runtime";
 import App from "./App";
 import { AgentTrustPrompt } from "./shell/AgentTrustPrompt";
+import { FindingsDialog } from "./shell/FindingsDialog";
 import { installWindowChrome } from "./windowChrome";
 import "./index.css";
 
@@ -29,5 +30,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <App />
     {/* The question before a folder's own agent command first runs (agentTrust.ts). */}
     <AgentTrustPrompt />
+    {/* An agent's report about orch, before it is filed (findings.ts). */}
+    <FindingsDialog />
   </React.StrictMode>,
 );

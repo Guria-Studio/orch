@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { Browser } from "@wailsio/runtime";
-import { ChatService, Projects, Skills } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import { ChatService, Findings, Projects, Skills } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { About, AgentSkills, DesktopUpdate, InstalledAgent, Prefs } from "../models";
 import { useT } from "../i18n";
 import { toastError } from "../toasts";
@@ -11,12 +11,13 @@ import { Segmented, SettingsGroup, SettingsPage, SettingsRow, StatusBadge, Switc
 // Settings → General, after Orca's: the confirmations the person may turn
 // off (confirmPrefs.ts says which and why only those), whether a terminal
 // finds orch and whether the agents have orch's skills, keeping the Mac
-// awake during a run (macOS), and updates. Nothing is installed or checked
-// on open: only a click installs the skills or asks GitHub.
+// awake during a run (macOS), sending the agents' reports about orch by
+// themselves, and updates. Nothing is installed or checked on open: only a
+// click installs the skills or asks GitHub.
 
 type Save = (patch: Partial<Prefs>) => Promise<void>;
 
-export function GeneralSettings({ prefs, save }: { prefs: Prefs; save: Save }) {
+export function GeneralSettings({ prefs, save, onSaved = () => {} }: { prefs: Prefs; save: Save; onSaved?: () => void }) {
   const t = useT();
   const { about, reload } = useAbout();
   return (
@@ -58,6 +59,8 @@ export function GeneralSettings({ prefs, save }: { prefs: Prefs; save: Save }) {
           </SettingsRow>
         </SettingsGroup>
       )}
+
+      <FindingsGroup on={!!prefs.findingsAutoSend} onSaved={onSaved} />
 
       <UpdatesGroup about={about} prefs={prefs} save={save} />
     </SettingsPage>
@@ -130,6 +133,33 @@ function AgentSkillsRow() {
         <RefreshCw aria-hidden="true" className="size-3" /> {t("settings.cli.recheck")}
       </button>
     </SettingsRow>
+  );
+}
+
+// Whether the app files the agents' new reports about orch by itself instead
+// of asking (desktop/findings.go; the dialog's checkbox turns it on). Its
+// own setter, not SetPrefs: Findings.SetAutoSend also lets automatic sends
+// paused by a failure go again.
+function FindingsGroup({ on, onSaved }: { on: boolean; onSaved: () => void }) {
+  const t = useT();
+  const [value, setValue] = useState(on);
+  useEffect(() => setValue(on), [on]);
+  const toggle = async (next: boolean) => {
+    setValue(next);
+    try {
+      await Findings.SetAutoSend(next);
+    } catch (err) {
+      setValue(!next);
+      toastError(err);
+    }
+    onSaved();
+  };
+  return (
+    <SettingsGroup title={t("settings.findings.group")}>
+      <SettingsRow title={t("settings.findings.auto")} hint={t("settings.findings.auto_hint")}>
+        <Switch on={value} onChange={(next) => void toggle(next)} />
+      </SettingsRow>
+    </SettingsGroup>
   );
 }
 

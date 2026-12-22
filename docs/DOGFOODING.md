@@ -151,5 +151,39 @@ sent before you have read it.
 - **Report by hand**: `gh issue create --repo Guria-Studio/orch` works the
   same without the tool.
 
+---
+
+## In the desktop app
+
+The desktop app (`desktop/`) reads each project's queue on its watch tick
+(every 15 seconds, only while it runs) through the same project API as the
+dashboard's Findings page, for the folders on this Mac and those on a
+connected server. A report it has not shown this session opens a dialog
+with the issue's title and body exactly as `orch findings` previews them,
+and the project (and server) it came from:
+
+- **Send** files it — the Findings page's send, which is `orch findings send
+  ID` — and a toast gives the issue's URL. A send that fails (`gh` missing or
+  not signed in) keeps the dialog up and says why.
+- **Dismiss** drops it, as `orch findings dismiss ID`.
+- **Later** (or Escape) leaves it queued; the app does not show it again
+  until its next launch. Several waiting are shown one at a time.
+
+**Send the next ones automatically**, a checkbox in the dialog, unchecked by
+default, turns on automatic sending when Send goes through, and sends the
+rest waiting in the dialog. It is one app preference (`findingsAutoSend` in
+`desktop.json`), not a project setting, and *Settings › General › Reports
+about orch* turns it off and on again. With it on, the app files every new
+queued report by itself, without the dialog, and a toast gives each issue's
+URL. **Those are public issues on `Guria-Studio/orch` under your `gh`
+login**; for a folder on a server, under the `gh` login on that server,
+which is where the report is sent from. An automatic send that fails says so
+once, shows that report in the dialog, and stops sending by itself until you
+act — turn the setting on again, or send one yourself — so a missing `gh` is
+not retried on every tick.
+
+Nothing changes about which projects produce reports: only those with
+`report_findings.enabled: true`.
+
 The tool's reference, with the rest of the MCP surface, is in
 [`MCP.md`](MCP.md#orch_report_finding).
