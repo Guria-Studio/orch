@@ -91,8 +91,8 @@ type Options struct {
 	ReportFindings bool
 	// ProgressReport is the operator's answer to init's and start's
 	// question about the periodic progress report of `orch run` (#625).
-	// Nil — batch init, `orch start --yes` — writes nothing, so the key stays
-	// absent and the first interactive run with a webhook asks.
+	// Nil — batch init, `orch start --yes` — writes nothing: the key stays
+	// absent, which is off, and a run with a webhook says how to answer.
 	ProgressReport *bool
 }
 
@@ -699,7 +699,7 @@ const progressReportBlock = `  # Progress report while ` + "`orch run`" + ` work
 // progressReport writes the operator's answer about the progress report
 // (#625) at the end of the notifications block, or a new block when the
 // config has none (a template's may not). No answer writes nothing: the key
-// absent is what makes the first interactive `orch run` ask.
+// absent is what makes `orch run` name the commands that answer.
 func (w *writer) progressReport(opts Options) {
 	if w.err != nil || opts.ProgressReport == nil {
 		return

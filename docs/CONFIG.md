@@ -630,7 +630,7 @@ notifications:
   budget_alerts: true    # Go only; nothing is sent without a webhook
   budget_alert_pct: 80   # share of a provider's cap, not of token_budget
   progress:              # Go only (#625): the report of a live `orch run`
-    enabled: false       # asked once; never on without consent
+    enabled: false       # never on without consent
     every_min: 3         # at least 1
     only_on_change: false
 ```
@@ -642,7 +642,7 @@ notifications:
 | `timeout_s` | `5` | Per-POST timeout. A webhook that does not answer is given up on, never waited out |
 | `budget_alerts` | `true` | Announce a provider's budget window near and at its cap during `orch run`. On by default because it only does anything once a webhook is set and `budgets.yaml` exists |
 | `budget_alert_pct` | `80` | When the first budget alert goes out, as a percentage of the provider's **cap** (`threshold_pct` of `token_budget`, the point where the gate starts deferring). Must be in (0, 100]; anything else is refused when the config loads |
-| `progress.enabled` | `false` (absent) | Send a progress report every `every_min` minutes while `orch run` works, to these webhooks and to the run's stdout. **Never on without consent**: absent means "never asked" — `orch init`'s wizard, `orch start` and the first interactive `orch run` with a webhook ask once and write the answer; an explicit `false` means "said no" and is not asked again. `orch notify progress on\|off` switches it |
+| `progress.enabled` | `false` (absent) | Send a progress report every `every_min` minutes while `orch run` works, to these webhooks and to the run's stdout. **Never on without consent**: `orch init`'s wizard and `orch start` ask once, when they create the project, and write the answer. Absent means "never asked": the report is off, and an `orch run` with a webhook says so in one line on stderr, without asking. An explicit `false` means "said no" and ends that line. `orch notify progress on\|off` switches it |
 | `progress.every_min` | `3` | Minutes between reports. The floor is **1**: anything lower is refused when the config loads (a report is read by a person in a channel, and a shorter interval floods it) |
 | `progress.only_on_change` | `false` | Skip a report when nothing changed since the last one (counts, running and blocked tasks, spend; the ETA and the budget windows move with the clock alone and do not count). Off by default: a fixed heartbeat is how a quiet run is told from a dead one |
 
@@ -650,6 +650,19 @@ notifications:
 so it belongs in a config file you do not commit — and orch never writes one to
 a log line, not even truncated, which is why a failed POST logs
 `channel=text` rather than the URL.
+
+**What a message may carry.** A blocked task's reason is what an agent or a tool
+wrote, so every message goes through the same three steps before it leaves:
+
+- **Secrets.** A reason that holds a credential orch recognises is withheld and
+  says so (`withheld: it holds a GitHub token`); any other line of a message that
+  holds one is replaced the same way. A home path in a reason is written `~`.
+- **No pings.** `&`, `<` and `>` are escaped for Slack, and Discord is told to
+  notify nobody (`allowed_mentions`), so a reason with `<!channel>` or
+  `@everyone` in it shows as text.
+- **Length.** Discord refuses a message over 2,000 characters, so a longer one is
+  cut to fit and says so. A progress report drops the detail of blocked tasks
+  first, then running ids; its counts, spend, ETA and budget always stay.
 
 Only the things an operator would otherwise have to go looking for are
 announced:
@@ -661,7 +674,7 @@ announced:
 | a live `orch run` made no progress for 30 minutes (Go only, #255), once per stall | `:hourglass: orch: no progress for 30m0s — waiting on CI on F1.T3 (<pr url>)` |
 | a provider's weighted budget window reaches `budget_alert_pct` of its cap (Go only) | `:warning: orch: claude is at 80% of its budget cap (384,000 of 480,000 tokens in its 5h window).` |
 | it reaches the cap and new dispatches to it wait (Go only) | `:octagonal_sign: orch: claude reached its budget cap (481,200 of 480,000 tokens in its 5h window). New claude dispatches wait until about 2026-09-16 14:05 UTC. 2 task(s) waiting.` |
-| every `progress.every_min` minutes of a live `orch run`, when `progress.enabled` (Go only, #625) | `:bar_chart: orch progress: 7/16 done` then `running (2): F2.T1, F2.T3`, `blocked (1):` with `  F1.T4 — <first line of the reason>` per task (ten at most), `spend: $1.40 billed + ~$0.35 estimated`, `ETA: ~1h20m (low confidence)` and, with `budgets.yaml`, `budget: claude 45% of cap, codex capped` |
+| every `progress.every_min` minutes of a live `orch run`, when `progress.enabled` (Go only, #625) | `:bar_chart: orch progress: 7/16 done` then `running (2): F2.T1, F2.T3`, `blocked (1):` with `  F1.T4 — <first line of the reason>` per task (ten at most, 120 characters each), `spend: $1.40 billed + ~$0.35 estimated`, `ETA: ~1h20m (low confidence)` and, with `budgets.yaml`, `budget: claude 45% of cap, codex capped` |
 | an `orch run` loop ends (Go only, #456) | `orch: Run <id> finished: 3 done, 1 blocked.` then the rest of `orch report summary`: what was built, why each blocked task stopped, and the next steps with their commands |
 
 The budget alerts use the same weighted count the gate does (see
@@ -677,7 +690,8 @@ sends an example.
 message: a run with it on prints the same text on stdout and posts it every
 `every_min` minutes, built without a model from what `orch status` counts (the
 database's statuses), the blocked tasks' last note, the spend, `orch
-estimate`'s ETA for what is left and the budget windows. It stops when the
+estimate`'s ETA for what is left of the run (`--only`, and what `--max-tasks`
+still allows) and the budget windows. It stops when the
 loop does; the run-finished summary is unchanged. **It is switched live**: the
 run stats `config.yaml` on every tick and, when its modification time moves,
 takes `notifications.progress` again — that block only; every other key is
@@ -687,10 +701,11 @@ dashboard's Settings page) stops a running `orch run` at its next tick, and
 turning it on starts the first report one interval later. With no webhook the
 report goes to stdout only: `orch notify progress on` says so rather than
 failing, and so does a run that starts with the report on, in one `note:` line
-on stderr. **A run without a terminal** (cron, CI, the desktop, output sent to
-a file) never asks, and does what the config says: with `progress.enabled:
-true` it sends the report like any other run, because the consent is the key
-and not the terminal; with the key absent or `false` it sends nothing.
+on stderr. **`orch run` never asks**, in a terminal or not: with
+`progress.enabled: true` it sends the report, because the consent is the key and
+not the terminal; with the key absent or `false` it sends nothing. While the key
+is absent and a webhook is set, a run prints one `note:` line on stderr naming
+`orch notify progress on` and `off`.
 
 The report is posted from the dispatch loop, like every message here, so a
 webhook that hangs holds a tick for up to `timeout_s` per channel, once per

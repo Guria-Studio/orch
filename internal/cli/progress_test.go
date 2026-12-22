@@ -3,13 +3,10 @@ package cli
 import (
 	"bytes"
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/creack/pty"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/engine"
@@ -66,7 +63,7 @@ func TestProgressReportCountsMatchStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := engine.ProgressOf(ctx, project.New(paths, config.Defaults(), backend), tasks, "", nil)
+	got, err := engine.ProgressOf(ctx, project.New(paths, config.Defaults(), backend), tasks, engine.ProgressScope{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,115 +93,31 @@ func TestProgressReportCountsMatchStatus(t *testing.T) {
 	}
 }
 
-// The consent question of the first interactive `orch run` (#625): asked
-// once, only with a webhook to send to and a person to answer, and the
-// answer written either way.
-func TestOfferProgressReport(t *testing.T) {
-	const webhook = "notifications:\n  slack_webhook: http://127.0.0.1:1/hook\n"
-	tests := []struct {
-		name        string
-		config      string
-		interactive bool
-		answer      string
-		wantAsked   bool
-		wantWritten string // "" = the key stays absent
-		wantOn      bool
-	}{
-		{"yes", webhook, true, "y\n", true, "true", true},
-		{"enter is no, and no is an answer", webhook, true, "\n", true, "false", false},
-		{"no terminal: never asks, stays off", webhook, false, "y\n", false, "", false},
-		{"no terminal, on in the config: never asks, keeps sending", webhook + "  progress:\n    enabled: true\n", false, "n\n", false, "true", true},
-		{"no webhook: nothing to send to", "budgets_preset: conservative\n", true, "y\n", false, "", false},
-		{"already answered", webhook + "  progress:\n    enabled: false\n", true, "y\n", false, "false", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, "config.yaml")
-			if err := os.WriteFile(path, []byte(tt.config), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			res, err := config.Load(path, root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg := res.Config
-			var out bytes.Buffer
-			offerProgressReport(strings.NewReader(tt.answer), &out, tt.interactive, config.Paths{Root: root, ConfigYAML: path}, &cfg)
-
-			asked := strings.Contains(out.String(), "Send a progress report every 3 minutes to Slack? [y/N]")
-			if asked != tt.wantAsked {
-				t.Errorf("asked = %v, want %v; output %q", asked, tt.wantAsked, out.String())
-			}
-			reloaded, err := config.Load(path, root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p := reloaded.Config.Notifications.Progress
-			switch {
-			case tt.wantWritten == "" && p.Asked:
-				t.Errorf("the key was written (%v) though nobody answered", p.Enabled)
-			case tt.wantWritten != "" && (!p.Asked || p.Enabled != (tt.wantWritten == "true")):
-				t.Errorf("config.yaml has %+v, want enabled: %s", p, tt.wantWritten)
-			}
-			if cfg.Notifications.Progress.Enabled != tt.wantOn {
-				t.Errorf("this run's config has the report on = %v, want %v", cfg.Notifications.Progress.Enabled, tt.wantOn)
-			}
-		})
-	}
-}
-
-// Only a terminal on both ends can be asked. /dev/null is a character device
-// too, and it is the stdin of a run the desktop or a cron starts: taken for a
-// person, it would answer "no" for good.
-func TestCanAsk(t *testing.T) {
-	ptmx, tty, err := pty.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = tty.Close(), ptmx.Close() })
-	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = null.Close() })
-
-	tests := []struct {
-		name string
-		in   io.Reader
-		out  io.Writer
-		want bool
-	}{
-		{"a terminal", tty, tty, true},
-		{"/dev/null on stdin", null, tty, false},
-		{"output redirected: the question would not be seen", tty, &bytes.Buffer{}, false},
-		{"a pipe on stdin", strings.NewReader("y\n"), tty, false},
-		{"no stdin at all", nil, tty, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := canAsk(tt.in, tt.out); got != tt.want {
-				t.Errorf("canAsk = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-// A run with the report on and no webhook says so in one line and carries on
-// (#625); one that never turned it on, or has a channel, gets no line.
-func TestNoteProgressWithoutWebhook(t *testing.T) {
-	const on = "  progress:\n    enabled: true\n"
+// What `orch run` says about the progress report before it starts (#625),
+// one line at most and never a question: that nobody has answered whether to
+// send it to the webhook that is set, or that it is on with no channel. A
+// project that has neither gets no line.
+func TestNoteProgress(t *testing.T) {
+	const (
+		hook = "  slack_webhook: http://127.0.0.1:1/hook\n"
+		on   = "  progress:\n    enabled: true\n"
+		off  = "  progress:\n    enabled: false\n"
+	)
 	tests := []struct {
 		name   string
 		config string
 		want   string
 	}{
+		{"a webhook, never answered", "notifications:\n" + hook,
+			"note: `orch notify progress on` sends a progress report to Slack every 3 min while a run works; " +
+				"`orch notify progress off` hides this line.\n"},
+		{"a webhook, said yes", "notifications:\n" + hook + on, ""},
+		{"a webhook, said no", "notifications:\n" + hook + off, ""},
 		{"on, no webhook", "notifications:\n" + on,
 			"note: progress reports on: every 3 min to the output of `orch run` only — no webhook is configured, " +
 				"so nothing goes to a channel (set notifications.slack_webhook or notifications.discord_webhook).\n"},
-		{"on, with a webhook", "notifications:\n  slack_webhook: http://127.0.0.1:1/hook\n" + on, ""},
-		{"never asked", "budgets_preset: conservative\n", ""},
-		{"said no", "notifications:\n  progress:\n    enabled: false\n", ""},
+		{"no webhook, never answered", "budgets_preset: conservative\n", ""},
+		{"no webhook, said no", "notifications:\n" + off, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -218,7 +131,7 @@ func TestNoteProgressWithoutWebhook(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			noteProgressWithoutWebhook(&out, res.Config)
+			noteProgress(&out, res.Config)
 			if out.String() != tt.want {
 				t.Errorf("got %q, want %q", out.String(), tt.want)
 			}

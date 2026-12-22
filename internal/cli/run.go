@@ -143,13 +143,6 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	}
 	defer runLock.Release()
 
-	// Asked once, before the project opens so the run starts with the
-	// answer (#625). Not for a run that is not the project's own.
-	if opts.project == nil && opts.tasks == nil && !opts.isolated {
-		offerProgressReport(in, out, canAsk(in, out), paths, &cfg)
-		noteProgressWithoutWebhook(os.Stderr, cfg)
-	}
-
 	p := opts.project
 	if p == nil {
 		opened, err := project.OpenWith(ctx, paths, cfg)
@@ -189,6 +182,10 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	// 127 verify skips (#440). A warning: the run goes ahead.
 	for _, m := range doctor.UnresolvedCommands(paths.Root, cfg) {
 		_, _ = fmt.Fprintln(os.Stderr, "warning: "+m.Detail+" — fix it in .orchestrator/config.yaml; until then verify skips it")
+	}
+	// Not for a run that is not the project's own, which never reports.
+	if opts.project == nil && opts.tasks == nil && !opts.isolated {
+		noteProgress(os.Stderr, cfg)
 	}
 	noteEstimate(ctx, os.Stderr, p, run.Queue, opts)
 	used := usedBackends(run.Tasks, run.Router, paths.TasksJSON())

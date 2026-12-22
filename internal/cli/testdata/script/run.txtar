@@ -31,11 +31,19 @@ exec orch notify progress on --project-root done-proj
 exec orch run --project-root done-proj
 stderr -count=1 '^note: progress reports on: every 3 min to the output of `orch run` only — no webhook is configured'
 
-# A run the desktop or a cron starts has /dev/null on stdin. Nobody is there
-# to answer the consent question, so it is not asked and no answer is written.
-exec sh -c 'orch run --project-root webhook-proj < /dev/null'
-! stdout 'Send a progress report'
+# A webhook and no answer yet: orch run never asks, since a question in an
+# unattended terminal would hold the run for good. One line names both
+# answers, nothing is written, and the run starts.
+stdin yes.txt
+exec orch run --project-root webhook-proj
+! stdout 'progress report'
+stderr -count=1 '^note: `orch notify progress on` sends a progress report to Slack every 3 min while a run works; `orch notify progress off` hides this line\.$'
+stderr '^estimate:'
 ! grep 'progress' webhook-proj/.orchestrator/config.yaml
+# "off" is an answer: no more line.
+exec orch notify progress off --project-root webhook-proj
+exec orch run --project-root webhook-proj
+! stderr 'notify progress'
 
 # The real thing: one todo task, dispatched through the fake provider and
 # reaped, ending done in the database.
@@ -88,6 +96,8 @@ claude/haiku:
   cli_model: claude-haiku-4-5
   tier: cheap
   is_premium: false
+-- yes.txt --
+y
 -- webhook-proj/tasks.json --
 {"tasks":[{"id":"D-1","phase":1,"title":"d one","model":"claude/haiku","status":"done","dependencies":[],"estimateHours":1.0,"files":[],"specRef":""}]}
 -- webhook-proj/.orchestrator/config.yaml --

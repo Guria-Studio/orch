@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 // TestProgressText pins the whole report: Go only (#625), so there is no
@@ -130,8 +131,9 @@ func TestProgressKey(t *testing.T) {
 func TestProgressPostsTheText(t *testing.T) {
 	rec := newRecorder(t, 0)
 	n := &Notifier{SlackWebhook: rec.slackURL()}
-	text := ProgressText(Progress{Done: 1, Total: 2})
-	n.Progress(context.Background(), text)
+	report := Progress{Done: 1, Total: 2}
+	text := ProgressText(report)
+	n.Progress(context.Background(), report)
 
 	sent := rec.got()
 	if len(sent) != 1 {
@@ -139,5 +141,59 @@ func TestProgressPostsTheText(t *testing.T) {
 	}
 	if got := messageOf(t, sent[0]); got != strings.TrimSpace(text) {
 		t.Errorf("sent %q, want %q", got, text)
+	}
+}
+
+// However badly a run goes, the report reaches Discord, whole where it
+// matters: blocked tasks' detail goes first, then the running ids, and the
+// counts, spend, ETA and budget always stay. Slack gets the full report.
+func TestProgressFitsDiscordWhenARunGoesBadly(t *testing.T) {
+	report := func(blocked, running, idLen int) Progress {
+		p := Progress{Done: 3, Total: 200, SpendUSD: 12.5, EstimatedUSD: 1, HasETA: true, ETA: 2 * time.Hour, ETAConfidence: "low",
+			Budget: []ProviderBudget{{Provider: "claude", PctOfCap: 88}}}
+		for i := range blocked {
+			p.Blocked = append(p.Blocked, BlockedTask{ID: fmt.Sprintf("B%02d%s", i, strings.Repeat("x", idLen)), Reason: strings.Repeat("\U0001F4A5 broken ", 40)})
+		}
+		for i := range running {
+			p.Running = append(p.Running, fmt.Sprintf("R%02d%s", i, strings.Repeat("y", idLen)))
+		}
+		return p
+	}
+	for name, p := range map[string]Progress{
+		"nine long reasons":          report(9, 2, 0),
+		"many blocked, many running": report(60, 60, 0),
+		"long ids everywhere":        report(12, 40, 150),
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := newRecorder(t, 0)
+			n := &Notifier{SlackWebhook: rec.slackURL(), DiscordWebhook: rec.discordURL()}
+			n.Progress(context.Background(), p)
+			sent := rec.got()
+			if got := messageOf(t, sent[0]); got != strings.TrimSpace(ProgressText(p)) {
+				t.Errorf("slack got %q, want the full report", got)
+			}
+			got := messageOf(t, sent[1])
+			if units := len(utf16.Encode([]rune(got))); units > 2000 {
+				t.Errorf("discord got %d units, over its 2,000", units)
+			}
+			for _, want := range []string{
+				"orch progress: 3/200 done\n",
+				fmt.Sprintf("running (%d): ", len(p.Running)),
+				fmt.Sprintf("blocked (%d):\n", len(p.Blocked)),
+				"spend: $12.50 billed + ~$1.00 estimated\nETA: ~2h00m (low confidence)\nbudget: claude 88% of cap",
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("discord's report lacks %q:\n%s", want, got)
+				}
+			}
+		})
+	}
+}
+
+// A reason is a glance too: cut to a length that leaves room for the others.
+func TestProgressTextCutsALongReason(t *testing.T) {
+	got := ProgressText(Progress{Total: 1, Blocked: []BlockedTask{{ID: "A", Reason: strings.Repeat("é", 500)}}})
+	if want := "  A — " + strings.Repeat("é", progressReasonChars) + "\n"; !strings.Contains(got, want) {
+		t.Errorf("want the reason cut to %d characters in\n%s", progressReasonChars, got)
 	}
 }

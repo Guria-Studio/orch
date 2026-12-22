@@ -107,7 +107,7 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 				}
 				opts.ReportFindings = send
 				// And the progress report of `orch run` (#625), the same way;
-				// batch leaves the key absent so the first interactive run asks.
+				// batch leaves the key absent, which is off.
 				progress, err := term.ConfirmOrNo(progressReportQuestion(config.Defaults().Notifications.Progress.EveryMin))
 				if err != nil {
 					return err
