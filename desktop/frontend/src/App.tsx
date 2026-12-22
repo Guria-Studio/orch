@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSy
 import { BadgeCheck, Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
-import { initialServers, serversAction, type ServerInfo } from "./servers";
+import { canAct, initialServers, serversAction, type ServerInfo } from "./servers";
 import { restoreTabs } from "./remoteTabs";
 import { remoteLabel } from "./terminalView";
 import { routeToTerminal } from "./codeToTerminal";
@@ -11,7 +11,7 @@ import { post as postToTerminal } from "./terminalInbox";
 import { folderServers, forFolders, projectBase, toWorkspaces, useProjects } from "./api";
 import { hostOf } from "./hosts";
 import { useConversations, useQueueRunner } from "./chat";
-import { fromSaved, remoteIdentity, savedItems, saveMark } from "./chatStore";
+import { fromSaved, remoteIdentity, resumePlan, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
 import { isImage, prefetchShiki } from "./highlight";
 import { followFolder, navTab, retargetTab, tabKey, type Tab } from "./tabs";
@@ -370,27 +370,52 @@ export default function App() {
     }
   }, [conversations]);
 
-  // Starts the agent of a conversation kept from an earlier launch. It
-  // continues its session when it can (ACP session/load); when it cannot, it
-  // starts a new one and the thread says so, the transcript staying above.
-  const wake = async (id: string) => {
+  // Starts the agent of a conversation kept from an earlier launch, and
+  // answers the id to send to. It continues its session when it can (ACP
+  // session/load); when it cannot, it starts a new one and the thread says
+  // so, the transcript staying above. One on a server whose session still
+  // runs there is reattached instead (resumePlan, FR-50); one whose session
+  // is gone gets a new session there, under a new id the conversation moves to.
+  const wake = async (id: string): Promise<string> => {
+    const c = conversations[id];
     dispatch({ type: "set", id, patch: { busy: true } }); // a second message meanwhile queues
     try {
+      const live = c?.server && canAct(c.root, servers).ok ? ((await ServersApi.Sessions(c.server)) ?? []).filter((s) => s.Kind === "chat").map((s) => s.ID) : [];
+      const plan = c ? resumePlan(c, servers, live) : { action: "local" as const };
+      if (plan.action === "offline") throw Object.assign(new Error(`${plan.params.server} is offline`), { cause: { code: plan.code, params: plan.params } });
+      if (plan.action === "attach") {
+        await ChatService.Attach(plan.id, plan.from);
+        const st = normalizeState(await ChatService.State(id).catch(() => ({})));
+        dispatch({ type: "set", id, patch: { dormant: false, ...st } });
+        return id;
+      }
       const opened = await withAgentTrust(() => ChatService.Resume(id)); // a folder's own agent command asks first
-      const st = normalizeState(await ChatService.State(id).catch(() => opened));
+      const to = opened.id || id;
+      if (to !== id && c) {
+        // The server's new session has its own id: the conversation, its
+        // transcript and its tab move there, and the old one's saved file and
+        // remembered tab go (Close; its session is gone already).
+        dispatch({ type: "remove", id });
+        dispatch({ type: "add", conversation: { ...c, id: to, ...remoteIdentity(c.root, to) } });
+        if (everyTab.some((x) => x.kind === "chat" && x.id === id)) setLayout((l) => panes.replace(l, `chat:${id}`, { kind: "chat", id: to }));
+        void ChatService.Close(id).catch(() => {});
+      }
+      if (c && hostOf(c.root) !== "local") await ChatService.Attach(to, 0); // its answer comes only to a window attached to it
+      const st = normalizeState(await ChatService.State(to).catch(() => opened));
       dispatch({
         type: "set",
-        id,
+        id: to,
         patch: {
           dormant: false,
-          agent: opened.agent ? `${opened.agent} ${opened.version}`.trim() : conversations[id]?.agent ?? "",
+          agent: opened.agent ? `${opened.agent} ${opened.version}`.trim() : c?.agent ?? "",
           version: opened.version,
           ...st,
           capabilities: opened.capabilities,
           commands: opened.commands ?? [],
         },
       });
-      if (!opened.resumed) dispatch({ type: "note", id, text: t("chat.thread.fresh_start") });
+      if (!opened.resumed) dispatch({ type: "note", id: to, text: t("chat.thread.fresh_start") });
+      return to;
     } catch (err) {
       dispatch({ type: "set", id, patch: { busy: false } });
       throw err;
@@ -398,8 +423,8 @@ export default function App() {
   };
 
   // extra: a message with mentions or images (its blocks), else plain text.
-  const send = async (id: string, text: string, extra?: SendExtra) => {
-    if (conversations[id]?.dormant) await wake(id);
+  const send = async (to: string, text: string, extra?: SendExtra) => {
+    const id = conversations[to]?.dormant ? await wake(to) : to;
     dispatch({ type: "say", id, text, images: extra?.images });
     try {
       if (extra) await ChatService.SendBlocks(id, extra.blocks);
@@ -447,6 +472,9 @@ export default function App() {
     void ChatService.Commands(opened.id).then((commands) => dispatch({ type: "set", id: opened.id, patch: { commands: commands ?? [] } }), () => {});
     void ChatService.State(opened.id).then((st) => dispatch({ type: "set", id: opened.id, patch: normalizeState(st) }), () => {});
     setLayout((l) => panes.replace(l, "new", { kind: "chat", id: opened.id }));
+    // A conversation on a server sends its events (the answer, the turn's
+    // end) only to a window attached to it; a local one sends them anyway.
+    if (hostOf(root) !== "local") await ChatService.Attach(opened.id, 0);
     await send(opened.id, text, extra);
   };
   // Ends a conversation: stops its agent, closes its tab and deletes its

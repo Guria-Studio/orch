@@ -80,9 +80,9 @@ describe("resumePlan", () => {
   const conv: Conversation = { ...base, id: "devbox:s-1", root: "remote://devbox/srv/app", projectId: "remote://devbox/srv/app", server: "devbox", session: "s-1", dormant: true, items: [{ kind: "note", text: "x" }] };
   const servers = (state: string) => ({ servers: [{ id: "devbox", name: "Devbox", target: "u@devbox", state, lastContact: "" }] }) as any;
 
-  it("attaches when the session is listed: from 0 into an empty thread for a saved one, after the last sequence for a live one", () => {
-    expect(resumePlan(conv, servers("connected"), ["s-1"])).toEqual({ action: "attach", id: "devbox:s-1", from: 0, reset: true });
-    expect(resumePlan({ ...conv, seq: 7, dormant: false }, servers("connected"), ["s-1", "s-2"])).toEqual({ action: "attach", id: "devbox:s-1", from: 7, reset: false });
+  it("attaches when the session is listed: from 0 over its transcript for a saved one, after the last sequence for a live one", () => {
+    expect(resumePlan(conv, servers("connected"), ["s-1"])).toEqual({ action: "attach", id: "devbox:s-1", from: 0 });
+    expect(resumePlan({ ...conv, seq: 7, dormant: false }, servers("connected"), ["s-1", "s-2"])).toEqual({ action: "attach", id: "devbox:s-1", from: 7 });
   });
   it("opens a new session on the same server when the session is gone", () => {
     expect(resumePlan(conv, servers("connected"), ["other"])).toEqual({ action: "open", server: "devbox", root: "remote://devbox/srv/app" });
