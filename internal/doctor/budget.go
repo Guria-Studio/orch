@@ -42,7 +42,7 @@ func CheckBudgetPreset(budgetsYAML, preset string, typicalDispatchTokens int, si
 	if len(small) == 0 {
 		return []Check{{
 			Name: name, Status: StatusOK,
-			Detail: fmt.Sprintf("preset %q: every provider's cap fits >=2 typical dispatches", preset),
+			Detail: fmt.Sprintf("preset %s: every provider's cap fits >=2 typical dispatches", pyfmt.Quote(preset)),
 		}}
 	}
 	out := make([]Check, len(small))
