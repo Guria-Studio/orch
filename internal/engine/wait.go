@@ -28,9 +28,14 @@ func (s *Spawned) Wait(timeout time.Duration) (exitCode int, reason string, time
 	// first finishes and gets the same answer.
 	s.waitOnce.Do(func() {
 		s.exitCode, s.reason, s.timedOut = s.wait(timeout)
+		s.exited.Store(true)
 	})
 	return s.exitCode, s.reason, s.timedOut
 }
+
+// Exited reports whether the child is over: Wait has returned. The task may
+// still be in flight then, while its work is verified.
+func (s *Spawned) Exited() bool { return s.exited.Load() }
 
 func (s *Spawned) wait(timeout time.Duration) (exitCode int, reason string, timedOut bool) {
 	defer s.closeHandles()

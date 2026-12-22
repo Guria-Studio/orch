@@ -133,6 +133,8 @@ var goOnlyEventTypes = map[string]bool{
 	// The operator asked to stop a running task, and the run that stopped
 	// it (#356).
 	"operator_stop": true,
+	// The agent exited and the local verify began (#992).
+	"verify_started": true,
 	// The local verify failed an attempt (verify.enabled), or passed it (#463).
 	"verify_failed": true, "verify_passed": true,
 	// An attempt's E2E results, collected by the local verify (verify.e2e_report).

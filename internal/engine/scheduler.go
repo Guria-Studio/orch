@@ -799,8 +799,13 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	delete(s.deferReasons, task.ID)
 	delete(s.radarSeen, task.ID)
 
-	// One supervisor per child, posting to the reaper when it finishes.
-	go s.supervise(sp.PID, task, d, sp, attempt)
+	// One supervisor per child, posting to the reaper when it finishes. It
+	// starts at once, so a slow database never delays the task's timeout;
+	// recorded only holds back its verify_started, which must not land
+	// before its own dispatch.
+	recorded := make(chan struct{})
+	defer close(recorded)
+	go s.supervise(sp.PID, task, d, sp, attempt, recorded)
 
 	if s.Backend != nil {
 		if err := s.Backend.RecordDispatchAndEvent(ctx, s.Opts.RunID, d, sp, attempt); err != nil {

@@ -60,8 +60,9 @@ type agentWatch struct {
 //   - agent_stalled: no sign of life for stall_after_s. Recorded once, again
 //     only after the agent showed work and then stopped.
 //
-// agent_resumed closes either when the log grows again. Called from the run
-// loop, which owns inFlight.
+// agent_resumed closes either when the log grows again. An agent that has
+// exited is not watched: its task stays in flight while the local verify runs
+// (#992). Called from the run loop, which owns inFlight.
 //
 // ponytail: a 64 KiB tail read per attempt every 30 s, and for a silent one a
 // /proc scan and a walk of its worktree; at a few parallel tasks that is
@@ -82,6 +83,11 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 	}
 	stallAfter := time.Duration(cfg.StallAfterS) * time.Second
 	for pid, e := range s.inFlight {
+		if e.Spawned.Exited() {
+			// The task is in flight until its work is verified, but there
+			// is no agent left to be stuck (#992).
+			continue
+		}
 		w := s.watches[pid]
 		if w == nil {
 			w = &agentWatch{since: now, lastActive: now}

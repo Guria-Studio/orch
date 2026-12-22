@@ -113,7 +113,7 @@ function eventItem(e: FormattedEvent): TimelineItem {
   const known = t(key) !== key
   const who = AGENT_EVENTS.has(e.event_type)
     ? e.backend || "agent"
-    : e.event_type === "verify_failed" || e.event_type === "verify_passed"
+    : e.event_type.startsWith("verify_")
       ? "verify"
       : e.event_type.startsWith("ci_") || e.event_type.startsWith("pr_")
         ? "CI"

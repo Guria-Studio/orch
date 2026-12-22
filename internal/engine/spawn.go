@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -69,6 +70,9 @@ type Spawned struct {
 	// waitOnce makes Wait idempotent; the results below are what every
 	// caller after the first sees.
 	waitOnce sync.Once
+	// exited is set once the child has been waited for. The supervising
+	// goroutine sets it and the run loop reads it.
+	exited   atomic.Bool
 	exitCode int
 	reason   string
 	timedOut bool

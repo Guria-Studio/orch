@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,6 +39,8 @@ type scriptedVerifier struct {
 	// ReviewUnavailable.
 	reqs        []VerifyRequest
 	unavailable string
+	// reviewS comes back as every answer's ReviewDurationS.
+	reviewS float64
 }
 
 func (v *scriptedVerifier) Verify(_ context.Context, req VerifyRequest) VerifyResult {
@@ -48,7 +52,7 @@ func (v *scriptedVerifier) Verify(_ context.Context, req VerifyRequest) VerifyRe
 	v.attempts = append(v.attempts, req.Attempt)
 	v.reqs = append(v.reqs, req)
 	i := min(len(v.dirs), len(v.answers)) - 1
-	res := VerifyResult{Failure: v.answers[i], E2E: v.e2e, Commands: []VerifyCommand{{Command: "go test ./...", DurationS: 1.5}}, Reviewer: "gemini"}
+	res := VerifyResult{Failure: v.answers[i], E2E: v.e2e, Commands: []VerifyCommand{{Command: "go test ./...", DurationS: 1.5}}, Reviewer: "gemini", ReviewDurationS: v.reviewS}
 	if v.unavailable != "" {
 		res.Reviewer, res.ReviewUnavailable = "", v.unavailable
 	}
@@ -56,6 +60,31 @@ func (v *scriptedVerifier) Verify(_ context.Context, req VerifyRequest) VerifyRe
 		res.Findings = v.findings
 	}
 	return res
+}
+
+// blockingVerifier passes everything, once release is closed: a verify that
+// is still going while the test looks. started gets one value per call.
+type blockingVerifier struct {
+	started, release chan struct{}
+}
+
+func newBlockingVerifier() *blockingVerifier {
+	return &blockingVerifier{started: make(chan struct{}, 8), release: make(chan struct{})}
+}
+
+func (v *blockingVerifier) Verify(context.Context, VerifyRequest) VerifyResult {
+	v.started <- struct{}{}
+	<-v.release
+	return VerifyResult{}
+}
+
+func (v *blockingVerifier) waitStarted(t *testing.T) {
+	t.Helper()
+	select {
+	case <-v.started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the verify never started")
+	}
 }
 
 // verifyFixture is a reap fixture over a real repository with a bare
@@ -201,6 +230,179 @@ func TestVerifyBlocksOnceTheSendBacksAreUsedUp(t *testing.T) {
 	reason, _ := f.backend.eventExtra("C-1", EventFail)["reason"].(string)
 	if !strings.Contains(reason, "local verify still failing") || !strings.Contains(reason, "`make test` failed") {
 		t.Errorf("block reason = %q, want the verify failure", reason)
+	}
+}
+
+// TestVerifyStartIsRecordedBeforeTheVerdict is #992: the attempt's outcome is
+// written only after the verify, so while it ran nothing said the agent had
+// finished, and an orch that died there left no trace of it. The event is in
+// the database while the verify is still going.
+func TestVerifyStartIsRecordedBeforeTheVerdict(t *testing.T) {
+	v := newBlockingVerifier()
+	f, _ := verifyFixture(t, v, 2)
+	ctx := context.Background()
+
+	if _, err := f.s.Refill(ctx); err != nil {
+		t.Fatalf("Refill: %v", err)
+	}
+	v.waitStarted(t)
+	if got, want := f.backend.eventTypes("C-1"), []string{EventDispatch, EventVerifyStarted}; !slices.Equal(got, want) {
+		t.Errorf("events during the verify = %v, want %v", got, want)
+	}
+	extra := f.backend.eventExtra("C-1", EventVerifyStarted)
+	close(v.release)
+	if _, err := f.s.DrainWait(ctx, 30*time.Second); err != nil {
+		t.Fatalf("DrainWait: %v", err)
+	}
+
+	out := f.backend.finishes[0]
+	if extra["attempt"] != 1 || extra["agent_duration_s"] != out.Duration.Seconds() ||
+		extra["agent_exited_at"] != utcSecond(out.StartedAt.Add(out.Duration)) {
+		t.Errorf("verify_started = %v, want attempt 1 and the exit the outcome records (%v after %v)", extra, out.Duration, out.StartedAt)
+	}
+}
+
+// slowDispatchBackend holds the dispatch record until proceed is closed, then
+// fails it when err is set: a locked database.
+type slowDispatchBackend struct {
+	*fakeBackend
+	entered, proceed chan struct{}
+	err              error
+}
+
+func (b *slowDispatchBackend) RecordDispatchAndEvent(ctx context.Context, runID string, d Dispatch, sp *Spawned, attempt int) error {
+	close(b.entered)
+	<-b.proceed
+	if b.err != nil {
+		return b.err
+	}
+	return b.fakeBackend.RecordDispatchAndEvent(ctx, runID, d, sp, attempt)
+}
+
+// waitExited waits for the supervisor to have waited for the child; the test
+// must not call Wait itself, which would do the supervisor's job.
+func waitExited(t *testing.T, sp *Spawned) {
+	t.Helper()
+	tick, deadline := time.NewTicker(5*time.Millisecond), time.After(30*time.Second)
+	defer tick.Stop()
+	for !sp.Exited() {
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatal("nobody waited for the child")
+		}
+	}
+}
+
+// TestASlowOrFailedDispatchRecordStillSupervises (#992): the child is waited
+// for while its dispatch is still being written, so a locked database does
+// not stretch the task's timeout; verify_started waits for that record, and a
+// record that fails costs the row, not the task.
+func TestASlowOrFailedDispatchRecordStillSupervises(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		events []string
+	}{
+		{"slow", nil, []string{EventDispatch, EventVerifyStarted}},
+		{"failed", errors.New("database is locked"), []string{EventVerifyStarted}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newBlockingVerifier()
+			f, _ := verifyFixture(t, v, 2)
+			b := &slowDispatchBackend{fakeBackend: f.backend, entered: make(chan struct{}), proceed: make(chan struct{}), err: tc.err}
+			f.s.Backend = b
+			ctx := context.Background()
+
+			refilled := make(chan error, 1)
+			go func() {
+				_, err := f.s.Refill(ctx)
+				refilled <- err
+			}()
+			<-b.entered
+			var sp *Spawned
+			for _, e := range f.s.inFlight { // Refill is parked in the record
+				sp = e.Spawned
+			}
+			waitExited(t, sp)
+			if got := f.backend.eventTypes("C-1"); len(got) != 0 {
+				t.Errorf("events before the dispatch was recorded = %v, want none", got)
+			}
+
+			close(b.proceed)
+			if err := <-refilled; err != nil {
+				t.Fatalf("Refill: %v", err)
+			}
+			v.waitStarted(t)
+			if got := f.backend.eventTypes("C-1"); !slices.Equal(got, tc.events) {
+				t.Errorf("events = %v, want %v", got, tc.events)
+			}
+			close(v.release)
+			if n, err := f.s.DrainWait(ctx, 30*time.Second); err != nil || n != 1 {
+				t.Fatalf("DrainWait = %d, %v; want the task reaped", n, err)
+			}
+			if got := f.backend.eventTypes("C-1"); !contains(got, EventSuccess) {
+				t.Errorf("events = %v, want the outcome", got)
+			}
+		})
+	}
+}
+
+// Without a verify the outcome follows the exit at once, and there is no
+// verify to announce.
+func TestNoVerifyStartWithoutAVerify(t *testing.T) {
+	f, _ := verifyFixture(t, nil, 2)
+	f.s.Verifier = nil
+	f.runOnce(t)
+	if got := f.backend.eventTypes("C-1"); contains(got, EventVerifyStarted) {
+		t.Errorf("events = %v, want no verify_started with the verify off", got)
+	}
+}
+
+// TestVerifyStartIsAnEventTheDatabaseTakes: the event types are a closed list
+// and an unknown one is refused at the write.
+func TestVerifyStartIsAnEventTheDatabaseTakes(t *testing.T) {
+	rec := StateRecorder{Backend: openBackend(t)}
+	if err := rec.AppendEngineEvent(context.Background(), "run-1", EventVerifyStarted, "B-020", "claude", map[string]any{"attempt": 1}); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestVerifyRecordsHowLongTheReviewTook (#992): on the verdict's event and in
+// the attempt's evidence, whether the review completed or not; absent when no
+// review was asked for.
+func TestVerifyRecordsHowLongTheReviewTook(t *testing.T) {
+	for _, tc := range []struct {
+		name, failure, unavailable, event string
+		seconds                           float64
+	}{
+		{"passed", "", "", EventVerifyPassed, 42.5},
+		{"unavailable", "", "codex's review timed out after 10m0s", EventVerifyPassed, 600},
+		{"failed", "the review asks for changes", "", EventVerifyFailed, 42.5},
+		{"no review", "", "", EventVerifyPassed, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _ := verifyFixture(t, &scriptedVerifier{answers: []string{tc.failure}, unavailable: tc.unavailable, reviewS: tc.seconds}, 1)
+			f.runOnce(t)
+
+			extra := f.backend.eventExtra("C-1", tc.event)
+			got, ok := extra["review_duration_s"]
+			if ok != (tc.seconds > 0) || (ok && got != tc.seconds) {
+				t.Errorf("%s review_duration_s = %v (present %v), want %v", tc.event, got, ok, tc.seconds)
+			}
+			path, _ := extra["evidence"].(string)
+			raw, err := os.ReadFile(filepath.Join(f.s.Opts.StateDir, filepath.FromSlash(path))) // #nosec G304 -- a temp dir this test made
+			if err != nil {
+				t.Fatalf("evidence: %v", err)
+			}
+			var m bundle.Manifest
+			if err := json.Unmarshal(raw, &m); err != nil {
+				t.Fatal(err)
+			}
+			if m.Review == nil || m.Review.DurationS != tc.seconds {
+				t.Errorf("evidence review = %+v, want %v seconds", m.Review, tc.seconds)
+			}
+		})
 	}
 }
 

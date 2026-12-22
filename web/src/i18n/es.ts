@@ -307,6 +307,7 @@ export const es = {
   "task.ev.timeout": "se pasó del tiempo",
   "task.ev.block": "bloqueó la tarea",
   "task.ev.retry": "programó un reintento",
+  "task.ev.verify_started": "empezó",
   "task.ev.verify_failed": "falló",
   "task.ev.verify_passed": "pasó",
   "task.ev.files_overlap": "avisa que esta tarea comparte archivos con otra en curso",

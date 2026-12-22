@@ -117,6 +117,11 @@ describe("buildFeed: events", () => {
     expect(rows.map((r) => [r.tasks, rowText(r), r.count, r.severity])).toEqual([[["A", "B"], "Waiting for claude's budget", 2, "warn"]]);
   });
 
+  it("says the agent finished when its work goes into the verify", () => {
+    const rows = feed([ev("verify_started", "T", "2026-12-22T15:41:00Z", { attempt: 1, agent_duration_s: 72 })], "");
+    expect(rows.map((r) => [rowText(r), r.severity])).toEqual([["The agent finished; the local verify started", "info"]]);
+  });
+
   it("an event type it does not know still shows, in its own words", () => {
     expect(texts([ev("brand_new_thing", "T", "2026-12-22T15:41:00Z")], "")).toEqual([["T", "brand new thing"]]);
   });
