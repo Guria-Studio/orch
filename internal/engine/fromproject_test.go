@@ -135,11 +135,13 @@ func TestFromProjectRefusesAutoPRWithoutWorktrees(t *testing.T) {
 	}
 }
 
-// A run with no terminal whose config has the progress report on sends it,
-// to the webhook and to the run's output (#625): consent is the key, not
-// the terminal. The text carries the database's counts.
-func TestFromProjectSendsTheProgressReportWithoutATerminal(t *testing.T) {
-	var posts []string
+// progressRun is a real run over a project (FromProject, Start) whose one
+// provider is turned off, so every task waits, nothing is spawned and only
+// the clock moves: 30 seconds a tick. at runs every tick; at five and a half
+// minutes the tasks are marked done, which ends the run. It returns what the
+// webhook got and what the run printed.
+func progressRun(t *testing.T, progressYAML string, opts RunOptions, before func(p *project.Project), at func(p *project.Project, elapsed time.Duration)) (posts []string, out string) {
+	t.Helper()
 	hook := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		var msg struct {
 			Text string `json:"text"`
@@ -147,30 +149,196 @@ func TestFromProjectSendsTheProgressReportWithoutATerminal(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
 			t.Errorf("webhook body: %v", err)
 		}
-		posts = append(posts, msg.Text)
+		if strings.Contains(msg.Text, "orch progress:") {
+			posts = append(posts, msg.Text)
+		}
 	}))
 	t.Cleanup(hook.Close)
 
 	ctx := context.Background()
-	p := openFixtureProject(t, `{"tasks":[`+fromProjectTask+`]}`,
-		"notifications:\n  slack_webhook: "+hook.URL+"\n  progress:\n    enabled: true\n    every_min: 1\n")
-	var out bytes.Buffer
-	r, err := FromProject(ctx, p, RunOptions{Mode: ModeAuto, In: strings.NewReader(""), Out: &out, Stderr: &bytes.Buffer{}})
+	second := strings.Replace(fromProjectTask, "T-1", "T-2", 1)
+	p := openFixtureProject(t, `{"tasks":[`+fromProjectTask+","+second+`]}`,
+		"concurrency:\n  global_max: 1\nnotifications:\n  slack_webhook: "+hook.URL+"\n"+progressYAML)
+	if err := p.Backend.SetProviderState(ctx, "claude", true, "the test holds it", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var printed bytes.Buffer
+	opts.Mode, opts.In, opts.Out, opts.Stderr = ModeAuto, strings.NewReader(""), &printed, &bytes.Buffer{}
+	r, err := FromProject(ctx, p, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Backend.Transition(ctx, "T-1", model.StatusInProgress, state.Note{Author: "orch"}); err != nil {
+	if before != nil {
+		before(p)
+	}
+
+	start := time.Now()
+	now := start
+	r.now = func() time.Time { return now }
+	r.sleep = func(time.Duration) {
+		now = now.Add(30 * time.Second)
+		if at != nil {
+			at(p, now.Sub(start))
+		}
+		if now.Sub(start) == 5*time.Minute+30*time.Second {
+			for _, task := range r.Tasks {
+				if err := p.Backend.Transition(ctx, task.ID, model.StatusDone, state.Note{Author: "test"}); err != nil {
+					t.Errorf("finishing %s: %v", task.ID, err)
+				}
+			}
+		}
+		if now.Sub(start) > time.Hour {
+			t.Fatal("the run did not end once its tasks were done")
+		}
+	}
+	if code, err := r.Start(ctx); err != nil || code != 0 {
+		t.Fatalf("Start = %d, %v", code, err)
+	}
+	return posts, printed.String()
+}
+
+const progressEveryMinute = "  progress:\n    enabled: true\n    every_min: 1\n"
+
+// rewriteConfig swaps from for to in the project's config.yaml, with a
+// modification time of its own so the change is seen inside one filesystem
+// tick.
+func rewriteConfig(t *testing.T, p *project.Project, from, to string) {
+	t.Helper()
+	body, err := os.ReadFile(p.Paths.ConfigYAML)
+	if err != nil {
 		t.Fatal(err)
 	}
-	reporter := r.progressReporter(&Scheduler{Queue: r.Queue}, nil)
-	start := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	reporter.Check(ctx, start)
-	reporter.Check(ctx, start.Add(time.Minute))
+	if !strings.Contains(string(body), from) {
+		t.Fatalf("config.yaml lacks %q:\n%s", from, body)
+	}
+	writeProgressConfig(t, p.Paths.ConfigYAML, strings.Replace(string(body), from, to, 1), time.Now().Add(time.Hour))
+}
 
-	if len(posts) != 1 || !strings.Contains(posts[0], "orch progress: 0/1 done\nrunning (1): T-1\n") {
-		t.Errorf("webhook got %q, want one report with T-1 running", posts)
+// A run with the report on sends it to the webhook and prints the same text,
+// every minute until it ends. No terminal is involved: consent is the key,
+// not a person at the keyboard (#625).
+func TestARunSendsTheProgressReport(t *testing.T) {
+	posts, out := progressRun(t, progressEveryMinute, RunOptions{}, nil, nil)
+	if len(posts) < 5 {
+		t.Fatalf("webhook got %d reports in five and a half minutes, want one a minute", len(posts))
 	}
-	if len(posts) == 1 && out.String() != posts[0]+"\n" {
-		t.Errorf("run output = %q, want the report the channel got: %q", out.String(), posts[0])
+	if !strings.HasPrefix(posts[0], ":bar_chart: orch progress: 0/2 done\nrunning: none\nblocked: none\n") {
+		t.Errorf("report = %q", posts[0])
 	}
+	if out != strings.Join(posts, "\n")+"\n" {
+		t.Errorf("the run printed\n%s\nand the webhook got\n%s", out, strings.Join(posts, "\n"))
+	}
+}
+
+// Turned off in config.yaml while the run goes: the two reports before it
+// and no more.
+func TestARunFollowsTheProgressSwitch(t *testing.T) {
+	posts, _ := progressRun(t, progressEveryMinute, RunOptions{}, nil, func(p *project.Project, elapsed time.Duration) {
+		if elapsed == 2*time.Minute+30*time.Second {
+			rewriteConfig(t, p, "enabled: true", "enabled: false")
+		}
+	})
+	if len(posts) != 2 {
+		t.Errorf("webhook got %d reports, want the 2 before it was turned off", len(posts))
+	}
+}
+
+// Turned off after the run read its config and before its loop started,
+// which preflight and the run lock make seconds wide: never sent.
+func TestARunSeesAnOffWrittenBeforeItsLoopStarts(t *testing.T) {
+	posts, out := progressRun(t, progressEveryMinute, RunOptions{}, func(p *project.Project) {
+		rewriteConfig(t, p, "enabled: true", "enabled: false")
+	}, nil)
+	if len(posts) != 0 || out != "" {
+		t.Errorf("webhook got %d reports and the run printed %q; want nothing after an off", len(posts), out)
+	}
+}
+
+// The ETA is of what this run will do: --only and --max-tasks narrow it.
+func TestTheProgressETAFollowsTheRunsFlags(t *testing.T) {
+	tests := []struct {
+		name string
+		opts RunOptions
+		want string
+	}{
+		{"every task", RunOptions{}, "ETA: ~20m "},
+		{"--only one of them", RunOptions{Only: "T-1"}, "ETA: ~10m "},
+		{"--max-tasks 1", RunOptions{MaxTasks: 1}, "ETA: ~10m "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			posts, _ := progressRun(t, progressEveryMinute, tt.opts, nil, nil)
+			if len(posts) == 0 || !strings.Contains(posts[0], tt.want) {
+				t.Errorf("reports = %q, want the first with %q", posts, tt.want)
+			}
+		})
+	}
+}
+
+// Only the project's own run reports: not `orch bench`'s isolated copy, nor
+// curate's one task, whatever the project's config says.
+func TestOnlyTheProjectsOwnRunReportsProgress(t *testing.T) {
+	var tf struct{ Tasks []model.Task }
+	if err := json.Unmarshal([]byte(`{"tasks":[`+strings.Replace(fromProjectTask, "T-1", "C-1", 1)+`]}`), &tf); err != nil {
+		t.Fatal(err)
+	}
+	for name, opts := range map[string]RunOptions{
+		"bench":  {Isolated: true},
+		"curate": {Tasks: tf.Tasks},
+	} {
+		t.Run(name, func(t *testing.T) {
+			posts, out := progressRun(t, progressEveryMinute, opts, nil, nil)
+			if len(posts) != 0 || out != "" {
+				t.Errorf("webhook got %q and the run printed %q, want no report", posts, out)
+			}
+		})
+	}
+}
+
+// With --max-tasks the ETA counts down as tasks finish: the allowance left is
+// what this run may still start, plus what it started and has not finished.
+func TestTheProgressETACountsDownUnderMaxTasks(t *testing.T) {
+	ctx := context.Background()
+	var defs []string
+	for _, id := range []string{"T-1", "T-2", "T-3", "T-4"} {
+		defs = append(defs, strings.Replace(fromProjectTask, "T-1", id, 1))
+	}
+	p := openFixtureProject(t, `{"tasks":[`+strings.Join(defs, ",")+`]}`, "concurrency:\n  global_max: 1\n")
+	r, err := FromProject(ctx, p, RunOptions{Mode: ModeAuto, MaxTasks: 2, Out: &bytes.Buffer{}, Stderr: &bytes.Buffer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Scheduler{Queue: r.Queue, dispatchedIDs: map[string]bool{}}
+	reporter := r.progressReporter(s, nil)
+	move := func(id string, to model.Status) {
+		t.Helper()
+		if err := p.Backend.Transition(ctx, id, to, state.Note{Author: "test"}); err != nil {
+			t.Fatal(err)
+		}
+		if to == model.StatusInProgress {
+			s.dispatchedIDs[id] = true
+		}
+	}
+	wantETA := func(when string, want time.Duration) {
+		t.Helper()
+		got, err := reporter.Build(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.HasETA || got.ETA != want {
+			t.Errorf("%s: ETA = %v (known %v), want %v", when, got.ETA, got.HasETA, want)
+		}
+	}
+	wantETA("nothing started", 20*time.Minute)
+	move("T-1", model.StatusInProgress)
+	wantETA("one running", 20*time.Minute)
+	move("T-1", model.StatusDone)
+	wantETA("one done", 10*time.Minute)
+	move("T-2", model.StatusInProgress)
+	wantETA("the last one running", 10*time.Minute)
+	move("T-2", model.StatusTodo)
+	wantETA("its retry waiting", 10*time.Minute)
+	move("T-2", model.StatusInProgress)
+	move("T-2", model.StatusDone)
+	wantETA("both done, two never to start", 0)
 }

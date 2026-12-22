@@ -536,9 +536,9 @@ const MinProgressEveryMin = 1
 // every EveryMin minutes to the webhooks and the run's output (#625).
 //
 // Off when the key is absent, like report_findings: a channel only gets it
-// after the operator said yes, asked once by `orch init`, `orch start` or the
-// first interactive `orch run` with a webhook. `orch notify progress on|off`
-// turns it on and off, and a running `orch run` follows the change.
+// after the operator said yes, asked once by `orch init` or `orch start`, never
+// by `orch run`. `orch notify progress on|off` turns it on and off, and a
+// running `orch run` follows the change.
 type ProgressReport struct {
 	Enabled bool `yaml:"enabled"`
 	// EveryMin is the interval in minutes, at least MinProgressEveryMin.
@@ -548,8 +548,8 @@ type ProgressReport struct {
 	OnlyOnChange bool `yaml:"only_on_change"`
 	// Asked reports whether config.yaml (or dashboard.yaml) writes
 	// notifications.progress.enabled at all. Absent is "never asked", which
-	// the consent prompt asks; an explicit false is "said no", which it never
-	// asks again. Not a key: Load sets it.
+	// `orch run` points out when a webhook is set; an explicit false is "said
+	// no", which it does not. Not a key: Load sets it.
 	Asked bool `yaml:"-"`
 }
 

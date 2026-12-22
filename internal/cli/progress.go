@@ -3,14 +3,11 @@ package cli
 import (
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/Guria-Studio/orch/internal/config"
-	"github.com/Guria-Studio/orch/internal/scaffold"
 )
 
 // progressKey is the switch `orch notify progress` and the consent questions
@@ -108,53 +105,18 @@ func newNotifyProgressCmd(flags *projectFlags) *cobra.Command {
 	}
 }
 
-// offerProgressReport asks the first interactive `orch run` whether to send
-// the periodic progress report (#625): only when config.yaml never answered,
-// a webhook is set (without one there is no channel to ask about), and a
-// person is at the terminal — a non-TTY run never asks, and does what the
-// config says: off when nobody answered, on when it is turned on there. The
-// answer, yes or no, is written so it is asked once, and applied to cfg for
-// this run. A write that fails is said, and the run goes on with the report
-// off: consent that was not recorded is not consent this run acts on.
-func offerProgressReport(in io.Reader, out io.Writer, interactive bool, paths config.Paths, cfg *config.Config) {
-	p := cfg.Notifications.Progress
-	channel := progressChannels(*cfg)
-	if p.Asked || channel == "" || !interactive {
-		return
-	}
-	yes, err := scaffold.NewWizardIO(in, out).ConfirmOrNo(
-		fmt.Sprintf("Send a progress report every %d minutes to %s?", p.EveryMin, channel))
-	if err != nil {
-		_, _ = fmt.Fprintf(out, "progress reports stay off: %v\n", err)
-		return
-	}
-	if err := config.Set(paths.ConfigYAML, paths.Root, map[string]string{progressKey: strconv.FormatBool(yes)}); err != nil {
-		_, _ = fmt.Fprintf(out, "progress reports stay off: could not save the answer: %v\n", err)
-		return
-	}
-	cfg.Notifications.Progress.Enabled, cfg.Notifications.Progress.Asked = yes, true
-	if yes {
-		_, _ = fmt.Fprintln(out, progressLine(*cfg)+" `orch notify progress off` stops them, even mid-run.")
-		return
-	}
-	_, _ = fmt.Fprintln(out, "progress reports stay off; `orch notify progress on` turns them on.")
-}
-
-// canAsk reports whether a person is there to answer a question of `orch
-// run`: a terminal on stdin, and one on out to show it. Not isTerminal, which
-// takes any character device: /dev/null is one, and it is the stdin of a run
-// the desktop or a cron starts, where running out of input would be written
-// down as a "no".
-func canAsk(in io.Reader, out io.Writer) bool {
-	f, ok := in.(*os.File)
-	return ok && term.IsTerminal(int(f.Fd())) && isTerminalWriter(out) // #nosec G115 -- a file descriptor fits in an int
-}
-
-// noteProgressWithoutWebhook says, before a run starts, that the progress
-// report is on with no channel to send it to: it only prints in the run's
-// output (#625). Nothing for a project that never turned it on.
-func noteProgressWithoutWebhook(w io.Writer, cfg config.Config) {
-	if cfg.Notifications.Progress.Enabled && progressChannels(cfg) == "" {
+// noteProgress is what `orch run` says about the progress report before it
+// starts (#625), one line at most. It never asks: a question nobody is there
+// to answer would hold an unattended run for good. So a webhook with no
+// answer in config.yaml gets the two commands that give one, and a report
+// that is on with no webhook gets where it goes. Otherwise nothing.
+func noteProgress(w io.Writer, cfg config.Config) {
+	p, channel := cfg.Notifications.Progress, progressChannels(cfg)
+	switch {
+	case channel != "" && !p.Asked:
+		_, _ = fmt.Fprintf(w, "note: `orch notify progress on` sends a progress report to %s every %d min while a run works; "+
+			"`orch notify progress off` hides this line.\n", channel, p.EveryMin)
+	case channel == "" && p.Enabled:
 		_, _ = fmt.Fprintln(w, "note: "+progressLine(cfg))
 	}
 }

@@ -81,6 +81,10 @@ type ProjectRun struct {
 	autoPR       bool
 	localMerge   bool
 	noPush       bool
+
+	// now and sleep replace the loop's clock in tests; nil is the real one.
+	now   func() time.Time
+	sleep func(time.Duration)
 }
 
 // FromProject wires a run of p: it seeds the database with the DAG, starts
@@ -266,6 +270,9 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	}
 
 	runner := NewRunner(scheduler)
+	if r.now != nil {
+		runner.now, runner.sleep, scheduler.now = r.now, r.sleep, r.now
+	}
 	// Resume: the same backend answers which dispatches a previous run left
 	// behind, so a crashed orch's rows do not hold tasks in-progress forever.
 	runner.Dispatches = backend
@@ -339,7 +346,8 @@ func (r *ProjectRun) progressReporter(s *Scheduler, gate *budget.Gate) *Progress
 		Reload:   reloadProgress(paths.ConfigYAML, paths.Root),
 		Build: func(ctx context.Context) (notify.Progress, error) {
 			// The queue's tasks: tasks.json as this run last took it.
-			return ProgressOf(ctx, r.Project, s.Queue.AllTasks(), r.opts.Only, usage)
+			scope := ProgressScope{Only: r.opts.Only, MaxTasks: r.opts.MaxTasks, Started: s.dispatchedIDs}
+			return ProgressOf(ctx, r.Project, s.Queue.AllTasks(), scope, usage)
 		},
 		Notify: r.Notifier,
 		Out:    out,

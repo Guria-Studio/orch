@@ -1179,8 +1179,8 @@ func TestInitTurnsKnowledgeOn(t *testing.T) {
 
 // notifications.progress (#625) is written only with an answer: init's
 // wizard or start's question. Without one — batch init, start --yes — the key
-// stays absent, so the first interactive `orch run` with a webhook asks. Read
-// back through config.Load, blank and from a template with and without a
+// stays absent, so an `orch run` with a webhook names the commands that
+// answer. Read back through config.Load, blank and from a template with and without a
 // notifications block.
 func TestInitWritesProgressReportOnlyWithAnAnswer(t *testing.T) {
 	yes, no := true, false

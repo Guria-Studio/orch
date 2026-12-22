@@ -57,6 +57,7 @@ rm $WORK/child/prompt
 # The real one: its prompt carries every lesson and the commits; its PR
 # changes only .orch/knowledge/.
 exec orch knowledge curate --yes
+! stderr 'notify progress'
 grep 'Curate this project''s lessons in .orch/knowledge/' $WORK/child/prompt
 grep '^--- .orch/knowledge/run-tests.md$' $WORK/child/prompt
 grep '^--- .orch/knowledge/run-tests-again.md$' $WORK/child/prompt
@@ -149,6 +150,8 @@ created: "2026-10-03"
 ---
 flake8, configured in setup.cfg.
 -- cproj/.orchestrator/config.yaml --
+notifications:
+  slack_webhook: http://127.0.0.1:1/hook
 concurrency:
   global_max: 1
   per_provider:

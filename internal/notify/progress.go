@@ -7,9 +7,13 @@ import (
 	"time"
 )
 
-// progressMaxBlocked is how many blocked tasks a report lists; the rest are
-// counted and pointed at.
-const progressMaxBlocked = 10
+// A report is a glance: how many blocked tasks and running ids it lists (the
+// rest are counted), and how much of each reason.
+const (
+	progressMaxBlocked  = 10
+	progressMaxRunning  = 20
+	progressReasonChars = 120
+)
 
 // Progress is what a progress report says about a live run (#625). The
 // engine fills it from the same reads `orch status` and `orch estimate` make;
@@ -67,23 +71,53 @@ func (p Progress) Key() string {
 //	ETA: ~1h20m (low confidence)
 //	budget: claude 45% of cap, codex capped
 func ProgressText(p Progress) string {
+	return progressText(p, progressMaxBlocked, progressMaxRunning)
+}
+
+// fitProgress is the report in at most maxUnits UTF-16 units (0 is no
+// limit): blocked tasks' detail is dropped first, then running ids. The
+// counts, spend, ETA and budget always stay.
+func fitProgress(p Progress, maxUnits int) string {
+	blocked, running := min(len(p.Blocked), progressMaxBlocked), min(len(p.Running), progressMaxRunning)
+	for {
+		text := strings.TrimSpace(progressText(p, blocked, running))
+		switch {
+		case maxUnits <= 0 || units(text) <= maxUnits:
+			return text
+		case blocked > 0:
+			blocked--
+		case running > 0:
+			running--
+		default:
+			return text
+		}
+	}
+}
+
+// progressText is the report listing at most maxBlocked blocked tasks and
+// maxRunning running ids.
+func progressText(p Progress, maxBlocked, maxRunning int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, ":bar_chart: orch progress: %d/%d done\n", p.Done, p.Total)
 	if len(p.Running) == 0 {
 		b.WriteString("running: none\n")
 	} else {
-		fmt.Fprintf(&b, "running (%d): %s\n", len(p.Running), strings.Join(p.Running, ", "))
+		ids := p.Running
+		if len(ids) > maxRunning {
+			ids = append(ids[:maxRunning:maxRunning], fmt.Sprintf("… and %d more", len(ids)-maxRunning))
+		}
+		fmt.Fprintf(&b, "running (%d): %s\n", len(p.Running), strings.Join(ids, ", "))
 	}
 	if len(p.Blocked) == 0 {
 		b.WriteString("blocked: none\n")
 	} else {
 		fmt.Fprintf(&b, "blocked (%d):\n", len(p.Blocked))
 		for i, t := range p.Blocked {
-			if i == progressMaxBlocked {
+			if i == maxBlocked {
 				fmt.Fprintf(&b, "  … and %d more: orch tasks --status blocked\n", len(p.Blocked)-i)
 				break
 			}
-			fmt.Fprintf(&b, "  %s — %s\n", t.ID, firstLine(t.Reason))
+			fmt.Fprintf(&b, "  %s — %s\n", t.ID, firstLine(t.Reason, progressReasonChars))
 		}
 	}
 	fmt.Fprintf(&b, "spend: $%.2f", p.SpendUSD)
@@ -132,8 +166,8 @@ func etaText(p Progress) string {
 	return "~" + span + " (" + trust + ")"
 }
 
-// Progress posts a progress report (ProgressText's text) to every channel.
-// Best effort, like every message but Test.
-func (n *Notifier) Progress(ctx context.Context, text string) {
-	n.send(ctx, strings.TrimSpace(text))
+// Progress posts a progress report to every channel. Best effort, like every
+// message but Test.
+func (n *Notifier) Progress(ctx context.Context, p Progress) {
+	n.sendEach(ctx, func(c payload) string { return fitProgress(p, c.maxUnits) })
 }

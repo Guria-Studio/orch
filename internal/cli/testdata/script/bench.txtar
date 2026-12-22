@@ -41,6 +41,9 @@ stdout 'WARNING'
 exec orch bench --project benchproj --providers claude,codex --max-usd 5 --yes --markdown --out $WORK/results.json
 stdout '^\| provider \| run \| outcome \|'
 stdout '^\| claude \| 1 \| finished \| 2/2 \| 0 \| 0 \| 2 \| 0 \| 0 \|.*\| 0.02 \| reported \|.*fake \(ORCH_FAKE_PROVIDER\) \|$'
+# The project has a webhook and no answer about the progress report: that line
+# is for the project's own runs (#625).
+! stderr 'notify progress'
 stdout '^\| codex \| 1 \| finished \| 2/2 \| 0 \| 0 \| 2 \| 0 \| 0 \|.*\| estimated \|'
 exists $WORK/results.json
 grep '"bench_version": 1' $WORK/results.json
@@ -57,6 +60,8 @@ cmp benchproj/.orchestrator/model_router.yaml router.orig
 {"id":"T-1","phase":1,"title":"t one","model":"claude/haiku","status":"done","dependencies":[],"estimateHours":1.0,"files":[],"specRef":""},
 {"id":"T-2","phase":1,"title":"t two","model":"claude/haiku","status":"todo","dependencies":["T-1"],"estimateHours":1.0,"files":[],"specRef":""}]}
 -- benchproj/.orchestrator/config.yaml --
+notifications:
+  slack_webhook: http://127.0.0.1:1/hook
 concurrency:
   global_max: 2
   per_provider:

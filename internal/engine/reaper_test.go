@@ -13,6 +13,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/notify"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/worktree"
@@ -1437,10 +1438,10 @@ type recordingNotifier struct {
 	progress []string
 }
 
-func (n *recordingNotifier) Progress(_ context.Context, text string) {
+func (n *recordingNotifier) Progress(_ context.Context, p notify.Progress) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.progress = append(n.progress, text)
+	n.progress = append(n.progress, notify.ProgressText(p))
 }
 
 func (n *recordingNotifier) progressList() []string {

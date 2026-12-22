@@ -466,8 +466,8 @@ func scaffoldForStart(ctx context.Context, root string, consent func(string) (bo
 		if send, err = consent(reportFindingsQuestion); err != nil {
 			return err
 		}
-		// The progress report of `orch run` (#625): asked here too, and left
-		// unanswered under --yes for the first interactive run to ask.
+		// The progress report of `orch run` (#625): asked here too, since the
+		// run itself never asks.
 		yes, err := consent(progressReportQuestion(config.Defaults().Notifications.Progress.EveryMin))
 		if err != nil {
 			return err

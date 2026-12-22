@@ -83,7 +83,7 @@ func (p *ProgressReporter) Check(ctx context.Context, now time.Time) {
 		_, _ = io.WriteString(p.Out, text)
 	}
 	if p.Notify != nil {
-		p.Notify.Progress(ctx, text)
+		p.Notify.Progress(ctx, progress)
 	}
 }
 
@@ -121,10 +121,10 @@ func (p *ProgressReporter) logger() *slog.Logger {
 // reloadProgress is the loop's view of notifications.progress in
 // configYAML: nothing while the file's modification time stands still, its
 // value once it moves. Only that block is taken; the rest of a run's config
-// is fixed when it starts. The clock starts when it is built, as
-// reloadTasks's does.
+// is fixed when it starts. The first call always reads: the run loaded its
+// config well before its loop started, and an off written in between counts.
 func reloadProgress(configYAML, root string) func() (config.ProgressReport, bool, error) {
-	mod := fileModTime(configYAML)
+	var mod time.Time
 	return func() (config.ProgressReport, bool, error) {
 		now := fileModTime(configYAML)
 		if now.Equal(mod) {
@@ -140,13 +140,51 @@ func reloadProgress(configYAML, root string) func() (config.ProgressReport, bool
 	}
 }
 
+// ProgressScope is the part of the project a run may still work on, which
+// its ETA is about.
+type ProgressScope struct {
+	// Only and MaxTasks are the run's flags.
+	Only     string
+	MaxTasks int
+	// Started is the tasks this run has dispatched at least once, which is
+	// what MaxTasks bounds.
+	Started map[string]bool
+}
+
+// remaining is what the run may still work on, for the estimate: the tasks,
+// and how many of them at most (0 is no limit). MaxTasks bounds the tasks a
+// run starts, so what is left of it is the starts not used yet plus the tasks
+// under way or waiting on a retry, and it goes down as they finish.
+func (sc ProgressScope) remaining(tasks []model.Task) ([]model.Task, int) {
+	if sc.MaxTasks <= 0 {
+		return tasks, 0
+	}
+	var startable []model.Task
+	underWay := 0
+	for _, t := range tasks {
+		if t.Status == model.StatusTodo && !sc.Started[t.ID] {
+			continue // a new start
+		}
+		startable = append(startable, t)
+		if (t.Status == model.StatusTodo || t.Status == model.StatusInProgress) && (sc.Only == "" || matchGlob(sc.Only, t.ID)) {
+			underWay++
+		}
+	}
+	starts := sc.MaxTasks - len(sc.Started)
+	if starts <= 0 {
+		// Not a limit of 0, which would be none: only what is under way.
+		return startable, 0
+	}
+	return tasks, starts + underWay
+}
+
 // ProgressOf is one progress report's figures for tasks, the run's DAG: the
 // database's statuses counted as `orch status` counts them
 // (project.CountStatuses), the spend priced as it prices it, the ETA of
-// `orch estimate` for what is left (only as `orch run --only`), and each
+// `orch estimate` for what is left of the run (scope), and each
 // provider's budget window when usage is not nil. An ETA or a budget that
 // cannot be read is left out rather than failing the report.
-func ProgressOf(ctx context.Context, p *project.Project, tasks []model.Task, only string, usage BudgetUsage) (notify.Progress, error) {
+func ProgressOf(ctx context.Context, p *project.Project, tasks []model.Task, scope ProgressScope, usage BudgetUsage) (notify.Progress, error) {
 	hydrated, err := project.Hydrate(ctx, p.Backend, tasks)
 	if err != nil {
 		return notify.Progress{}, err
@@ -172,7 +210,8 @@ func ProgressOf(ctx context.Context, p *project.Project, tasks []model.Task, onl
 	}
 	out.SpendUSD, out.EstimatedUSD = spend.Reported, spend.Estimated
 
-	if e, err := p.EstimateTasks(ctx, hydrated, only, 0); err == nil {
+	left, maxTasks := scope.remaining(hydrated)
+	if e, err := p.EstimateTasks(ctx, left, scope.Only, maxTasks); err == nil {
 		out.HasETA = true
 		out.ETA = time.Duration(e.WallS * float64(time.Second))
 		out.ETAConfidence = e.Confidence

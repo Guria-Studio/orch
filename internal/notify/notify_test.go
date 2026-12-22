@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // ---- The captured Python payloads ---------------------------------------
@@ -46,12 +48,12 @@ func loadCaptured(t *testing.T) []capturedPOST {
 // field the channel uses.
 func messageOf(t *testing.T, body string) string {
 	t.Helper()
-	var m map[string]string
+	var m map[string]any
 	if err := json.Unmarshal([]byte(body), &m); err != nil {
 		t.Fatalf("decoding %q: %v", body, err)
 	}
 	for _, field := range []string{"text", "content"} {
-		if v, ok := m[field]; ok {
+		if v, ok := m[field].(string); ok {
 			return v
 		}
 	}
@@ -193,7 +195,7 @@ func TestFieldNamesMatchTheServices(t *testing.T) {
 	if len(sent) != 2 {
 		t.Fatalf("posted %d times, want 2", len(sent))
 	}
-	var slack, discord map[string]string
+	var slack, discord map[string]any
 	if err := json.Unmarshal([]byte(sent[0]), &slack); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +265,7 @@ func TestFirstLine(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := firstLine(tt.reason); got != tt.want {
+			if got := firstLine(tt.reason, reasonMaxChars); got != tt.want {
 				t.Errorf("firstLine(%d chars) = %q (%d chars), want %d chars",
 					len([]rune(tt.reason)), truncForMsg(got), len([]rune(got)), len([]rune(tt.want)))
 			}
@@ -453,6 +455,130 @@ func TestRunSummaryIsPostedWhole(t *testing.T) {
 		if !strings.Contains(body, `orch: Run r finished: 1 done, 1 blocked.\n\nNext:\n1. Retry B.`) {
 			t.Errorf("body = %s", body)
 		}
+	}
+}
+
+// ---- What a channel is allowed to receive --------------------------------
+
+// Every message goes through one sender, so what an agent wrote in a reason
+// cannot ping a channel: Slack's markup is escaped, and Discord is told to
+// parse no mention. Links and emoji orch writes itself are neither.
+func TestAMessageCannotPingTheChannel(t *testing.T) {
+	const reason = "<!channel> @everyone a < b && c > d, see https://github.com/o/r/pull/42?a=1&b=2"
+	sends := map[string]func(n *Notifier){
+		"blocked": func(n *Notifier) { n.Blocked(context.Background(), "T-1", reason) },
+		"stalled": func(n *Notifier) { n.Stalled(context.Background(), time.Minute, reason) },
+		"summary": func(n *Notifier) { n.RunSummary(context.Background(), reason) },
+		"digest":  func(n *Notifier) { n.Test(context.Background(), reason) },
+		"progress": func(n *Notifier) {
+			n.Progress(context.Background(), Progress{Blocked: []BlockedTask{{ID: "T-1", Reason: reason}}})
+		},
+	}
+	const escaped = "&lt;!channel&gt; @everyone a &lt; b &amp;&amp; c &gt; d, see https://github.com/o/r/pull/42?a=1&amp;b=2"
+	for name, send := range sends {
+		t.Run(name, func(t *testing.T) {
+			rec := newRecorder(t, 0)
+			send(&Notifier{SlackWebhook: rec.slackURL(), DiscordWebhook: rec.discordURL()})
+			sent := rec.got()
+			if len(sent) != 2 {
+				t.Fatalf("posted %d times, want 2", len(sent))
+			}
+			if got := messageOf(t, sent[0]); !strings.Contains(got, escaped) {
+				t.Errorf("slack got %q, want it to hold %q", got, escaped)
+			}
+			if got := messageOf(t, sent[1]); !strings.Contains(got, reason) {
+				t.Errorf("discord got %q, want the reason as it is", got)
+			}
+			var discord struct {
+				Allowed *struct {
+					Parse []string `json:"parse"`
+				} `json:"allowed_mentions"`
+			}
+			if err := json.Unmarshal([]byte(sent[1]), &discord); err != nil {
+				t.Fatal(err)
+			}
+			if discord.Allowed == nil || discord.Allowed.Parse == nil || len(discord.Allowed.Parse) != 0 {
+				t.Errorf("discord body %s, want allowed_mentions with an empty parse list", sent[1])
+			}
+			if strings.Contains(sent[0], "allowed_mentions") {
+				t.Errorf("slack body %s has a Discord field", sent[0])
+			}
+		})
+	}
+}
+
+// A secret in a reason never leaves the machine: a reason is withheld, and
+// so is the line of any other message that holds one. The home directory,
+// which names the operator, goes too.
+func TestAMessageCarriesNoSecret(t *testing.T) {
+	// Assembled here so no scanner takes this file for a leak.
+	secret := "ghp_" + strings.Repeat("A1b2", 9)
+	t.Setenv("HOME", "/home/you")
+	rec := newRecorder(t, 0)
+	n := &Notifier{SlackWebhook: rec.slackURL()}
+	ctx := context.Background()
+	n.Blocked(ctx, "T-1", "push failed with "+secret)
+	n.Progress(ctx, Progress{Blocked: []BlockedTask{{ID: "T-1", Reason: "push failed with " + secret}, {ID: "T-2", Reason: "no such file: /home/you/project/a.go"}}})
+	n.RunSummary(ctx, "Run r finished.\nT-1 stopped — "+secret+"\nNext: retry")
+
+	want := []string{
+		":no_entry: orch: task `T-1` blocked — withheld: it holds a GitHub token",
+		"  T-1 — withheld: it holds a GitHub token\n  T-2 — no such file: ~/project/a.go\n",
+		"orch: Run r finished.\n[line withheld: it holds a GitHub token]\nNext: retry",
+	}
+	sent := rec.got()
+	if len(sent) != len(want) {
+		t.Fatalf("posted %d times, want %d", len(sent), len(want))
+	}
+	for i, body := range sent {
+		got := messageOf(t, body)
+		if strings.Contains(got, secret) || !strings.Contains(got, want[i]) {
+			t.Errorf("message %d = %q, want it to hold %q and no token", i, got, want[i])
+		}
+	}
+	if text := ProgressText(Progress{Blocked: []BlockedTask{{ID: "T-1", Reason: secret}}}); strings.Contains(text, secret) {
+		t.Errorf("the run's output would hold the token: %q", text)
+	}
+}
+
+// Bytes that are not UTF-8, which a CLI's output may hold, count one each.
+func TestTheDiscordCutCountsInvalidBytes(t *testing.T) {
+	if got := units(cutToUnits(strings.Repeat("\xff", 2500), discordMaxUnits)); got != discordMaxUnits {
+		t.Errorf("cut to %d units, want %d", got, discordMaxUnits)
+	}
+}
+
+// Discord refuses a message over 2,000 UTF-16 units. Any message is cut to
+// it, at a line's end when it has lines; Slack gets all of it.
+func TestALongMessageFitsDiscord(t *testing.T) {
+	lines := strings.Repeat("a line of the summary\n", 200)
+	for name, text := range map[string]string{
+		"many lines":              lines,
+		"one line of wide emoji":  strings.Repeat("\U0001F680", 1500),
+		"exactly the limit":       strings.Repeat("x", 2000),
+		"one unit over the limit": strings.Repeat("x", 1999) + "\U0001F680",
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := newRecorder(t, 0)
+			n := &Notifier{SlackWebhook: rec.slackURL(), DiscordWebhook: rec.discordURL()}
+			n.Test(context.Background(), text)
+			sent := rec.got()
+			if got := messageOf(t, sent[0]); got != text {
+				t.Errorf("slack got %d characters of %d", len([]rune(got)), len([]rune(text)))
+			}
+			got := messageOf(t, sent[1])
+			units := len(utf16.Encode([]rune(got)))
+			if units > 2000 || !utf8.ValidString(got) || strings.ContainsRune(got, utf8.RuneError) {
+				t.Errorf("discord got %d units, valid %v", units, utf8.ValidString(got))
+			}
+			fits := len(utf16.Encode([]rune(text))) <= 2000
+			if fits != (got == text) || fits == strings.HasSuffix(got, discordCutNote) {
+				t.Errorf("fits = %v, yet discord got %q", fits, truncForMsg(got))
+			}
+			if units < 1900 {
+				t.Errorf("cut to %d units, far more than needed", units)
+			}
+		})
 	}
 }
 
