@@ -13,7 +13,9 @@ const h = vi.hoisted(() => {
   };
   return {
     deferred,
-    term: null as null | { type: (d: string) => void },
+    term: null as null | { type: (d: string) => void; key: (e: KeyboardEvent) => boolean; options: Record<string, unknown> },
+    selection: "",
+    setText: vi.fn(),
     api: { Open: vi.fn(), OpenAgent: vi.fn(), Close: vi.fn(), Write: vi.fn(), Resize: vi.fn() },
     attach: vi.fn(),
     detach: vi.fn(),
@@ -25,6 +27,7 @@ const h = vi.hoisted(() => {
   };
 });
 vi.mock("@wailsio/runtime", () => ({
+  Clipboard: { SetText: h.setText },
   Events: {
     On: (_name: string, fn: (ev: { data: unknown }) => void) => {
       h.emit = (e) => fn({ data: e });
@@ -42,8 +45,19 @@ vi.mock("@xterm/xterm", () => ({
       return { bracketedPasteMode: h.bracketed };
     }
     private onInput: (d: string) => void = () => {};
-    constructor() {
-      h.term = { type: (d) => this.onInput(d) };
+    private onKey: (e: KeyboardEvent) => boolean = () => true;
+    constructor(options: Record<string, unknown>) {
+      this.options = options;
+      h.term = { type: (d) => this.onInput(d), key: (e) => this.onKey(e), options };
+    }
+    attachCustomKeyEventHandler(fn: (e: KeyboardEvent) => boolean) {
+      this.onKey = fn;
+    }
+    hasSelection() {
+      return h.selection !== "";
+    }
+    getSelection() {
+      return h.selection;
     }
     loadAddon() {}
     open() {}
@@ -78,8 +92,10 @@ const flush = () => act(async () => {});
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  for (const f of [...Object.values(h.api), h.attach, h.detach, h.toastError, h.toast, h.push]) f.mockReset();
+  for (const f of [...Object.values(h.api), h.attach, h.detach, h.toastError, h.toast, h.push, h.setText]) f.mockReset();
   h.bracketed = false;
+  h.selection = "";
+  h.setText.mockResolvedValue(undefined);
   h.api.Close.mockResolvedValue(undefined);
   h.api.Write.mockResolvedValue(undefined);
   h.detach.mockResolvedValue(undefined);
@@ -278,5 +294,50 @@ describe("TerminalView receiving a chat's code", () => {
     await quiet();
     expect(h.api.Write).not.toHaveBeenCalled();
     expect(h.push).toHaveBeenCalledWith(expect.objectContaining({ code: "remote.offline" }));
+  });
+});
+
+// ⌘C in the app menu sends a native copy: that xterm's hidden textarea has no
+// selection for, so the view copies xterm's own selection on the key itself.
+describe("TerminalView copying its selection", () => {
+  const keydown = (key: string, mods: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key, code: "KeyC", cancelable: true, ...mods });
+  const local = () => <TerminalView root="/p" active={false} fontSize={13} />;
+
+  it("⌘C with text selected copies it, and xterm sends nothing to the shell", async () => {
+    h.api.Open.mockResolvedValue("C1");
+    render(local());
+    await flush();
+    h.selection = "make test";
+    const e = keydown("c", { metaKey: true });
+    expect(h.term!.key(e)).toBe(false);
+    expect(e.defaultPrevented).toBe(true);
+    expect(h.setText).toHaveBeenCalledWith("make test");
+  });
+
+  it("⌘C with nothing selected passes to xterm and copies nothing", async () => {
+    h.api.Open.mockResolvedValue("C2");
+    render(local());
+    await flush();
+    const e = keydown("c", { metaKey: true });
+    expect(h.term!.key(e)).toBe(true);
+    expect(e.defaultPrevented).toBe(false);
+    expect(h.setText).not.toHaveBeenCalled();
+  });
+
+  it("plain c and ⌃C pass to xterm even with text selected", async () => {
+    h.api.Open.mockResolvedValue("C3");
+    render(local());
+    await flush();
+    h.selection = "make test";
+    expect(h.term!.key(keydown("c"))).toBe(true);
+    expect(h.term!.key(keydown("c", { ctrlKey: true }))).toBe(true);
+    expect(h.setText).not.toHaveBeenCalled();
+  });
+
+  it("⌥+drag selects inside a program that tracks the mouse", async () => {
+    h.api.Open.mockResolvedValue("C4");
+    render(local());
+    await flush();
+    expect(h.term!.options.macOptionClickForcesSelection).toBe(true);
   });
 });

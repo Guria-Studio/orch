@@ -7,6 +7,8 @@ import { Terminals } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { t as tr } from "../i18n";
 import { refuseOffline, toast, toastError } from "../toasts";
 import { pasteData } from "../codeToTerminal";
+import { copyText } from "../clipboard";
+import { isCopyKey } from "../terminalCopy";
 import { hasInput, take, watch } from "../terminalInbox";
 import { attach, detach } from "../remoteTerminals";
 import type { ServersState } from "../servers";
@@ -57,11 +59,23 @@ export function TerminalView({ tabId, root, agent, remoteId, active, fontSize, s
       lineHeight: 1.2,
       cursorBlink: true,
       macOptionIsMeta: true,
+      // A program that tracks the mouse (claude, vim) takes a drag; ⌥+drag
+      // still selects, for ⌘C to copy.
+      macOptionClickForcesSelection: true,
       scrollback: 5000,
       theme: { background: "#0a0a0a", foreground: "#f0f0f0", cursor: "#a78bfa", selectionBackground: "#8b5cf655" },
     });
     const f = new FitAddon();
     t.loadAddon(f);
+    // ⌘C copies the selection here (the menu's Copy cannot, terminalCopy.ts);
+    // with none, the key goes on to xterm. preventDefault keeps the menu's
+    // Copy from running after it.
+    t.attachCustomKeyEventHandler((e) => {
+      if (!isCopyKey(e) || !t.hasSelection()) return true;
+      e.preventDefault();
+      void copyText(t.getSelection()).catch(() => {});
+      return false;
+    });
     t.open(el.current);
     f.fit();
     term.current = t;
