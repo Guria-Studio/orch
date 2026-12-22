@@ -29,7 +29,9 @@ async function mount(running = false) {
   await act(async () => {});
 }
 
-const output = (data: string, offset: number, gap?: number) => act(() => h.handlers["run-output"]({ data: { root, data: btoa(data), offset, gap } }));
+// The Go side sends the log's bytes base64: UTF-8 first, as the log holds ≈ and ·.
+const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+const output = (data: string, offset: number, gap?: number) => act(() => h.handlers["run-output"]({ data: { root, data: b64(data), offset, gap } }));
 
 beforeEach(() => {
   h.servers.List.mockResolvedValue([server]);
@@ -64,8 +66,10 @@ describe("RunPanel", () => {
 
   });
 
-  it("renders run-output events in order, with the gap marker", async () => {
+  it("renders run-output events in order, with the gap marker, under View log", async () => {
     await mount(true);
+    expect(screen.queryByRole("log")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "View log" }));
     await output("one\n", 0);
     await output("two\n", 4);
     await output("three\n", 108, 100);
@@ -134,7 +138,8 @@ describe("RunPanel of a project on this Mac", () => {
   it("says it runs on this Mac and starts the run there", async () => {
     render(<RunPanel root={local} server="local" running={false} />);
     await act(async () => {});
-    expect(screen.getByRole("heading", { name: "Run on this Mac" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Run" })).toBeTruthy();
+    expect(screen.getByText("on this Mac")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Start run" }));
     expect(await screen.findByRole("button", { name: "Stop run" })).toBeTruthy();
     expect(h.projects.StartRun).toHaveBeenCalledWith(local);
@@ -170,5 +175,93 @@ describe("RunPanel of a project on this Mac", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start run" }));
     await vi.waitFor(() => expect(toasts.snapshot().visible.length).toBe(1));
     expect(toasts.snapshot().visible[0]).toMatchObject({ code: "remote.protocol", text: "/Users/me/app is not an orch project (no .orchestrator/)" });
+  });
+});
+
+// The activity feed and the header: what the run did, from orch.db's events
+// and the run's log, and where the run stands, from /api/now and
+// /api/estimate — all off the project's in-process dashboard API.
+describe("RunPanel's activity feed and summary", () => {
+  const project = { project_id: "app", server: "ab12cd34" };
+  const started = "2026-12-22T15:40:00Z";
+  const api = (events: unknown[] = []) =>
+    vi.fn(async (url: string) => {
+      const u = String(url);
+      const body = u.startsWith("/r/ab12cd34/p/app/api/now")
+        ? { run: { run_id: "9a2c5b4c-run", started_at: started, status: "live" }, summary: { total: 12, done: 5 }, waiting_for_budget: [{ task_id: "A" }, { task_id: "B" }] }
+        : u.startsWith("/r/ab12cd34/p/app/api/estimate")
+          ? { tasks: ["C", "D"], cost_usd: 3.25, wall_s: 420 }
+          : u.startsWith("/r/ab12cd34/p/app/api/events")
+            ? { events }
+            : null;
+      return new Response(JSON.stringify(body), { status: body ? 200 : 404 });
+    });
+  const success = { ts: "2026-12-22T15:49:47Z", task_id: "F1.3.T1", event_type: "success", backend: "claude", raw: { run_id: "9a2c5b4c-run", extra: { cost_usd: 1.2, duration_s: 60 } } };
+
+  async function mountFeed(onOpenTask = vi.fn()) {
+    render(<RunPanel root={root} server="ab12cd34" running project={project} onOpenTask={onOpenTask} />);
+    await act(async () => {});
+    await act(async () => {});
+    return onOpenTask;
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("titles the run by when it started, the run id in its tooltip, the server by name", async () => {
+    vi.stubGlobal("fetch", api());
+    await mountFeed();
+    const time = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(started));
+    const h3 = await screen.findByRole("heading", { name: `Run · started at ${time}` });
+    expect(h3.getAttribute("title")).toContain("9a2c5b4c-run");
+    expect(screen.getByText("on devbox")).toBeTruthy();
+  });
+
+  it("sums the run up: progress, spent against the estimate, time left, budget waits", async () => {
+    vi.stubGlobal("fetch", api([success]));
+    await mountFeed();
+    const bar = await screen.findByRole("progressbar");
+    expect([bar.getAttribute("aria-valuenow"), bar.getAttribute("aria-valuemax")]).toEqual(["5", "12"]);
+    expect(screen.getByText("5/12 tasks done")).toBeTruthy();
+    expect(screen.getByText("$1.20 spent of ≈ $4.45")).toBeTruthy();
+    expect(screen.getByText("≈ 7m left")).toBeTruthy();
+    expect(screen.getByText("2 tasks waiting for budget")).toBeTruthy();
+  });
+
+  it("shows the log's lines as activity, the task a chip that opens it", async () => {
+    vi.stubGlobal("fetch", api());
+    const onOpenTask = await mountFeed();
+    await output(
+      [
+        "estimate: ≈ 4 tasks · ≈ $4.45 (claude $4.45) · ≈ 7m with 8 slots (critical path 7m)",
+        "2026/12/22 12:47:11 INFO not merging a dependency's branch: its PR is merged, so its work is in the base task=F1.3.T1 dep=F1.1.T3 pr=https://x/pull/4",
+        "2026/12/22 12:47:13 INFO not merging a dependency's branch: its PR is merged, so its work is in the base task=F1.4.T1 dep=F1.1.T3 pr=https://x/pull/4",
+        "",
+      ].join("\n"),
+      0,
+    );
+    const feed = screen.getByRole("list", { name: "Run activity" });
+    expect(within(feed).getByText("2 tasks: dependency F1.1.T3 is already merged")).toBeTruthy();
+    expect(within(feed).queryByText(/estimate:/)).toBeNull();
+    fireEvent.click(within(feed).getByRole("button", { name: "F1.4.T1" }));
+    expect(onOpenTask).toHaveBeenCalledWith("F1.4.T1");
+  });
+
+  it("shows the run's events from orch.db", async () => {
+    vi.stubGlobal("fetch", api([success]));
+    await mountFeed();
+    const feed = screen.getByRole("list", { name: "Run activity" });
+    expect(await within(feed).findByText("Finished")).toBeTruthy();
+    expect(within(feed).getByRole("button", { name: "F1.3.T1" })).toBeTruthy();
+  });
+
+  it("View log shows the raw output and hides it again", async () => {
+    vi.stubGlobal("fetch", api());
+    await mountFeed();
+    await output("2026/12/22 12:47:11 WARN raw line task=T\n", 0);
+    const toggle = screen.getByRole("button", { name: "View log" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(screen.getByRole("log").textContent).toContain("2026/12/22 12:47:11 WARN raw line task=T");
+    fireEvent.click(screen.getByRole("button", { name: "Hide log" }));
+    expect(screen.queryByRole("log")).toBeNull();
   });
 });

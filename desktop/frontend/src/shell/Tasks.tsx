@@ -117,7 +117,7 @@ export function Tasks({
           ))}
         </div>
       </div>
-      <RunPanel root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} />
+      <RunPanel root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} project={p} onOpenTask={onSelect} />
       <div className="min-h-0 flex-1">
         {p.tasks.length === 0 ? (
           <Empty title={t("tasks.empty.title")}>

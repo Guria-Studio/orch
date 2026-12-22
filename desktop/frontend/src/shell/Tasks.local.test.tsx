@@ -43,7 +43,7 @@ describe("Tasks of a project on this Mac", () => {
   it("shows the run panel, which starts the run here", async () => {
     await mount([]);
     const panel = screen.getByRole("region", { name: "Run" });
-    expect(within(panel).getByText("Run on this Mac")).toBeTruthy();
+    expect(within(panel).getByText("on this Mac")).toBeTruthy();
     expect(h.projects.AttachRunOutput).toHaveBeenCalledWith(root, 0);
     fireEvent.click(within(panel).getByRole("button", { name: "Start run" }));
     expect(await within(panel).findByRole("button", { name: "Stop run" })).toBeTruthy();
