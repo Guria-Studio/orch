@@ -797,6 +797,7 @@ export default function App() {
           onPlan={(root) => newConversation(root, undefined, undefined, t("tasks.plan.prompt"))}
           confirmRun={current.confirmRun}
           onConfirmHandled={() => setLayout((l) => panes.mapTabs(l, (x) => (x.kind === "tasks" && x.root === current.root ? { ...x, confirmRun: undefined } : x)))}
+          onChanged={() => void refresh()}
         />
       );
     } else if (current.kind === "quality") {
