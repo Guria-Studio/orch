@@ -496,7 +496,8 @@ var defaultsDivergedFromPython = map[string]string{
 		"800,000), about one of today's dispatches; every preset now gates claude and codex on the plan's own " +
 		"reported quota (`source: provider`: conservative 85%, aggressive 95%, shared 60%) with token windows " +
 		"of 5M/10M/5M (claude) and 1M/2M/1.5M (codex) as the fallback, aggressive doubles the other providers' " +
-		"windows, and the header says what each preset is for",
+		"windows, and the header says what each preset is for. " +
+		"codex's window is 5 hours, not 3: its session rollout reports `window_minutes: 300` (providers/testdata/codex captures)",
 	"model_router.yaml": "#367: the header's list of backends left out agy, which the file's own agy/* " +
 		"entries route to. #382: agy 1.4 accepts neither gemini-3.1-pro-high nor gemini-3.7-flash-medium " +
 		"(\"not recognized as a known model\"); agy/pro and agy/flash route to gemini-4-argon-high and " +

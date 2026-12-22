@@ -539,14 +539,16 @@ keeps the file it was given: upgrading orch does not rewrite it, so a project
 from before this change keeps 800,000 at 60% for claude until you run, for
 example, `orch budget set claude --source provider --threshold 85 --tokens 5000000`.
 
-| Preset | For | claude (5h) | codex (3h) | opencode, agy, gemini, muse, pi, acp (24h) |
+| Preset | For | claude (5h) | codex (5h) | opencode, agy, gemini, muse, pi, acp (24h) |
 |---|---|---|---|---|
 | `conservative` (default) | orch runs while you mostly don't use the plan | plan quota at 85%; fallback 5,000,000 at 85% | plan quota at 85%; fallback 1,000,000 at 85% | 2,000,000 at 70% |
 | `aggressive` | the plan is orch's | plan quota at 95%; fallback 10,000,000 at 95% | plan quota at 95%; fallback 2,000,000 at 95% | 4,000,000 at 95% |
 | `shared` | you code on the same plan while orch runs | plan quota at 60% (~40% kept for you); fallback 5,000,000 at 60% | plan quota at 60%; fallback 1,500,000 at 60% | 2,000,000 at 60% |
 
 Before this release every preset gave claude 800,000 at 60/90/40% and codex
-400,000 at 60/90/40%, on the token window: claude paused at 480,000 weighted
+400,000 at 60/90/40% over 3 hours (codex's rollout reports its primary window
+as `window_minutes: 300`, so the packaged codex window is now 5 hours), on the
+token window: claude paused at 480,000 weighted
 tokens per 5 hours in the default preset — about one of today's dispatches.
 
 #### What happens when a provider is capped

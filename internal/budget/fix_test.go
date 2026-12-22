@@ -48,6 +48,15 @@ func TestShippedPresetsGateOnThePlanAndFitRealDispatches(t *testing.T) {
 		}
 		budgets[preset] = cfg.Providers["opencode"].TokenBudget
 	}
+	// codex's own rollout names its primary window: `window_minutes: 300`
+	// (providers/testdata/codex/0.154.0/sessions, every capture). The token
+	// fallback rolls over the same 5 hours, not the 3 the presets once said.
+	for _, preset := range []string{"conservative", "aggressive", "shared"} {
+		cfg, _ := LoadConfig(shippedBudgetsYAML, preset)
+		if got := cfg.Providers["codex"].WindowHours; got != 5 {
+			t.Errorf("%s/codex window_hours = %v, want 5 (codex reports window_minutes 300)", preset, got)
+		}
+	}
 	// The presets differ in what they allow, not only where they pause.
 	if budgets["aggressive"] <= budgets["conservative"] {
 		t.Errorf("opencode token_budget: aggressive %d, conservative %d; want aggressive larger",

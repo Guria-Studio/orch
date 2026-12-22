@@ -47,7 +47,8 @@
 #
 # window_hours is the rolling window Anthropic/OpenAI/opencode enforce for
 # THEIR rate limits — not something you tune. Values below match public docs
-# as of 2026-08.
+# as of 2026-08; codex's 5 hours is what its own session rollout reports
+# (`rate_limits.primary.window_minutes: 300`).
 #
 # gemini, muse, pi and acp are rationed like opencode and agy (#543): a daily window
 # and the same guessed budget, to calibrate the same way. pi bills the
@@ -64,7 +65,7 @@ presets:
       threshold_pct: 85
       source: provider
     codex:
-      window_hours: 3
+      window_hours: 5
       token_budget: 1000000
       threshold_pct: 85
       source: provider
@@ -100,7 +101,7 @@ presets:
       threshold_pct: 95
       source: provider
     codex:
-      window_hours: 3
+      window_hours: 5
       token_budget: 2000000
       threshold_pct: 95
       source: provider
@@ -136,7 +137,7 @@ presets:
       threshold_pct: 60
       source: provider
     codex:
-      window_hours: 3
+      window_hours: 5
       token_budget: 1500000
       threshold_pct: 60
       source: provider
