@@ -63,6 +63,8 @@ const (
 	// notifies search.batch {id, seq, event} (event is a workspace.SearchEvent,
 	// the last one with done set; seq counts from 0 so the client delivers in
 	// order whatever queue each notification took); search.cancel stops it.
+	// One search per connection: a start replaces that connection's running
+	// search only, never another connection's (#819).
 	MethodSearchStart  = "search.start"  // {id, root, query, matchCase}
 	MethodSearchCancel = "search.cancel" // {id}
 	MethodSearchBatch  = "search.batch"  // notification {id, seq, event}

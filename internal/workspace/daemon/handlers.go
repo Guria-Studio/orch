@@ -130,6 +130,10 @@ type Daemon struct {
 	// onForget, when set before serving, sees every session that leaves the
 	// registry (tests wait on it instead of sleeping).
 	onForget func(id string)
+	// onSearchEnd, when set before serving, sees every connection's search
+	// whose sender is gone: delivered, replaced, cancelled or its connection
+	// closed (handlers_search.go; tests wait on it instead of sleeping).
+	onSearchEnd func(id string)
 }
 
 // New is a daemon for opts; it listens on nothing until Serve or ServeConn.
@@ -288,6 +292,10 @@ type conn struct {
 	ended         bool                   // stopAll ran: no attachment is added
 	attached      map[string]*attachment // by session id
 	askedShutdown bool                   // this client called daemon.shutdown
+
+	// search is this connection's project search: its own running search and
+	// the queue its events leave from (handlers_search.go, #819).
+	search *connSearch
 }
 
 // handlers is the method table a connection serves.

@@ -770,7 +770,7 @@ type Options struct {
 | `repo.clone` / `repo.create` | `{parent, name, url}` / `{parent, name}` → `{path}` | "Add project" menu (`workspace.Repos`, `local/repos.go`): outside the registry; the Mac registers `path` with `folders.sync` next |
 | `files.<Method>`, `git.<Method>` | the bound method's params by name → its result | 1:1 with C1 |
 | `search.paths` | `{root}` → `PathList` | bulk, deflated |
-| `search.start` / `search.cancel` | `{id, root, query, matchCase}` / `{id}` | batches arrive as `search.batch` notifications (`SearchEvent`) |
+| `search.start` / `search.cancel` | `{id, root, query, matchCase}` / `{id}` | batches arrive as `search.batch` notifications (`SearchEvent`); one search per connection: a start replaces only that connection's running search, and a cancel or a closed connection stops only its own (#819) |
 | `upload.begin` / `upload.commit` / `upload.cancel` | `{root, rel, size}` → `{channel, upload}` / `{upload, sha256}` → `{rel}` | bytes as upstream `DATA` |
 | `term.open` | `{dir, argv?, cols, rows, home?}` → `{id}` | `dir` admitted like any root; `dir ""` (home) only with `home: true` (#815) |
 | `term.attach` | `{id, from}` → `{channel, start, gap}` | `DATA` both ways; `term.exit{id, code, reason}` notification |
