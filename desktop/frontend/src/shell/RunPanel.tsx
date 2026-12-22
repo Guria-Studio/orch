@@ -7,6 +7,7 @@ import { causeOf, type CodeParams } from "../coded";
 import { parseRoot } from "../hosts";
 import { codedToast, toasts } from "../toasts";
 import { fmt, useLanguage, useT } from "../i18n";
+import "../i18n/runfeed";
 import { buildFeed, runEvents } from "../runFeed";
 import { hostOffset, macOffset, parseLog } from "../runLog";
 import { buttons, guardRun, initRunPanel, noRunYet, runCode, runReducer, viewText, type RunOutputEvent } from "../runs";

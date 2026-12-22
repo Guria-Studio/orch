@@ -29,9 +29,12 @@ const project = (tasks: Task[], counts: Partial<ProjectTasks> = {}): ProjectTask
   project_id: "app", project_name: "app", root, available: true, in_progress: 0, blocked: 0, done: 0, tasks, ...counts,
 });
 
+// The import itself, not a findBy: its second can run out on a loaded machine.
+const lazyChunks = () => act(() => vi.dynamicImportSettled());
+
 async function mount(tasks: Task[], view: "List" | "Kanban", opts: { onChanged?: () => void; counts?: Partial<ProjectTasks> } = {}) {
   render(<Tasks workspace={{ root, name: "app", project: project(tasks, opts.counts) }} selected="" onSelect={() => {}} onInit={() => {}} onChanged={opts.onChanged} />);
-  await act(async () => {});
+  await lazyChunks(); // the run panel
   fireEvent.click(screen.getByRole("button", { name: view }));
 }
 
@@ -107,7 +110,8 @@ describe("a card whose CLI refused tool calls", () => {
     const marker = screen.getByText("Permissions denied");
     expect(marker.closest("[title]")?.getAttribute("title")).toContain("cat go.mod");
     fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
-    const dialog = await screen.findByRole("dialog"); // after its lazy chunk resolves
+    await lazyChunks();
+    const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(calls[0])).toBeTruthy();
     await within(dialog).findByRole("button", { name: "Allow 3 rules" });
     expect(h.files.ClaudeAllowProposal).toHaveBeenCalledWith(calls);

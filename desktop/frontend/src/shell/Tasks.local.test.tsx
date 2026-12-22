@@ -25,7 +25,7 @@ const workspace = (tasks: Task[]): Workspace => ({ root, name: "app", project: p
 
 async function mount(tasks: Task[], onPlan = vi.fn()) {
   render(<Tasks workspace={workspace(tasks)} selected="" onSelect={() => {}} onInit={() => {}} onPlan={onPlan} />);
-  await act(async () => {});
+  await act(() => vi.dynamicImportSettled()); // the lazy run panel
   return onPlan;
 }
 
@@ -64,7 +64,7 @@ describe("Tasks of a project on this Mac", () => {
   it("with tasks, keeps Plan in the header", async () => {
     const onPlan = await mount([task]);
     expect(screen.getByText("Do the thing")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Run" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Start run" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Plan/ }));
     expect(onPlan).toHaveBeenCalledWith(root);
   });
