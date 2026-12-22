@@ -102,12 +102,17 @@ func ResetPhrase(resetAt, now time.Time) string {
 	if resetAt.IsZero() {
 		return "the window frees"
 	}
+	return fmt.Sprintf("about %s (in %s)", ResetClock(resetAt, now), FormatResetETA(resetAt, now))
+}
+
+// ResetClock is a reset as a wall clock in now's location: "14:20" today,
+// "Tue Sep 15 09:00" another day.
+func ResetClock(resetAt, now time.Time) string {
 	local := resetAt.In(now.Location())
-	clock := local.Format("15:04")
 	if y, m, d := local.Date(); y != now.Year() || m != now.Month() || d != now.Day() {
-		clock = local.Format("Mon Jan 2 15:04")
+		return local.Format("Mon Jan 2 15:04")
 	}
-	return fmt.Sprintf("about %s (in %s)", clock, FormatResetETA(resetAt, now))
+	return local.Format("15:04")
 }
 
 func trimNumber(f float64) string { return fmt.Sprintf("%g", f) }
