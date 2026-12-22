@@ -49,6 +49,9 @@ export type Task = {
   merged_locally?: boolean;
   stalled?: boolean;
   question?: { text: string; options?: string[] };
+  // The tool calls the CLI refused the latest attempt without asking (an
+  // orch older than the field never sends it).
+  permission_denials?: { backend: string; calls: string[]; at: string };
 };
 
 // A task's comment as orch stores it: free-form, usually these keys.

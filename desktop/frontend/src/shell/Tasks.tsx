@@ -1,10 +1,14 @@
 import { lazy, Suspense, useState } from "react";
-import { Columns3, GitFork, Layers, List, ListTodo, Map as PlanIcon, Search, Sparkles } from "lucide-react";
+import { CircleCheck, CircleX, Columns3, GitFork, GitMerge, Hourglass, Layers, List, ListTodo, Map as PlanIcon, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { ago, canInitOrch, type Task, type Workspace } from "../api";
-import { COLUMNS, filterTasks, kanban, phases, statusLabel } from "../board";
+import { filterTasks, kanban, phases, statusLabel, visibleColumns } from "../board";
 import { hostLabel, parseRoot } from "../hosts";
 import { useT, type MessageKey } from "../i18n";
-import type { ServerInfo } from "../servers";
+import { canAct, type ServerInfo } from "../servers";
+import { awaitingCI, blockedLine, delivery, denials, type Delivery } from "../taskCard";
+import { postJSON, replyMessage, taskBase } from "../taskApi";
+import { refuseOffline, toast, toastError } from "../toasts";
+import { AllowClaudeDialog } from "./AllowClaudeDialog";
 import { StatusDot } from "./bits";
 import { RunPanel } from "./RunPanel";
 
@@ -45,6 +49,7 @@ export function Tasks({
   onPlan,
   confirmRun,
   onConfirmHandled,
+  onChanged,
 }: {
   workspace: Workspace | null;
   servers?: readonly ServerInfo[];
@@ -54,9 +59,11 @@ export function Tasks({
   onPlan?: (root: string) => void;
   confirmRun?: boolean; // the run panel asks to start a run (an Estimate's Run, arch 004 D9)
   onConfirmHandled?: () => void;
+  onChanged?: () => void; // a card's action changed a task: read the tasks again
 }) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("list");
+  const [allowing, setAllowing] = useState<Task | null>(null);
   if (!workspace) return <Empty title={t("tasks.no_folder.title")}>{t("tasks.no_folder.body")}</Empty>;
   const p = workspace.project;
   if (!p) {
@@ -85,6 +92,26 @@ export function Tasks({
   const done = p.tasks.filter((x) => x.status === "done").length;
   const host = parseRoot(workspace.root).host;
   const root = workspace.root;
+  // An action on a server's folder waits for its server (FR-33), as the task page's do.
+  const guard = () => {
+    const can = canAct(root, { servers: [...servers] });
+    if (!can.ok) refuseOffline(can);
+    return can.ok;
+  };
+  const actions: CardActions = {
+    unblock: async (task) => {
+      if (!guard()) return;
+      try {
+        toast("success", replyMessage(await postJSON(`${taskBase(p, task.id)}/status`, { status: "todo", note: "" }), t("tasks.steer.unblocked")));
+        onChanged?.();
+      } catch (err) {
+        toastError(err, (error) => t("tasks.steer.send_failed", { error }));
+      }
+    },
+    allow: (task) => {
+      if (guard()) setAllowing(task);
+    },
+  };
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-2.5">
@@ -136,7 +163,7 @@ export function Tasks({
         ) : tab === "list" ? (
           <TaskTable tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : tab === "kanban" ? (
-          <Kanban tasks={p.tasks} selected={selected} onSelect={onSelect} />
+          <Kanban tasks={p.tasks} selected={selected} onSelect={onSelect} actions={actions} />
         ) : tab === "phases" ? (
           <Phases tasks={p.tasks} selected={selected} onSelect={onSelect} />
         ) : (
@@ -145,11 +172,104 @@ export function Tasks({
           </Suspense>
         )}
       </div>
+      {allowing && (
+        <AllowClaudeDialog root={root} taskId={allowing.id} calls={denials(allowing)?.calls ?? []} onClose={() => setAllowing(null)} />
+      )}
     </div>
   );
 }
 
 type ViewProps = { tasks: Task[]; selected: string; onSelect: (id: string) => void };
+
+// What a card's buttons do: the task page's Unblock, and Allow… (the dialog).
+type CardActions = { unblock: (task: Task) => Promise<void>; allow: (task: Task) => void };
+
+const DELIVERY: Record<Delivery, { label: MessageKey; icon: typeof Hourglass; className: string }> = {
+  ci_pending: { label: "tasks.card.ci_pending", icon: Hourglass, className: "border-sky-500/40 text-sky-300" },
+  ci_failure: { label: "tasks.card.ci_failure", icon: CircleX, className: "border-red-500/40 text-red-300" },
+  ci_success: { label: "tasks.card.ci_success", icon: CircleCheck, className: "border-emerald-500/30 text-emerald-300/90" },
+  merged_locally: { label: "tasks.card.merged_locally", icon: GitMerge, className: "border-emerald-500/30 text-emerald-300/90" },
+};
+
+const chip = "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-3xs whitespace-nowrap";
+
+// The task's state beyond its column, as chips: its PR's CI (or its merge
+// here) and the calls its CLI refused, with what they were on hover.
+function StateChips({ task }: { task: Task }) {
+  const t = useT();
+  const d = delivery(task);
+  const den = denials(task);
+  if (!d && !den) return null;
+  const D = d ? DELIVERY[d] : null;
+  return (
+    <>
+      {D && (
+        <span className={`${chip} ${D.className}`} title={task.pr_url || undefined}>
+          <D.icon className="size-3" strokeWidth={1.75} /> {t(D.label)}
+        </span>
+      )}
+      {den && (
+        <span className={`${chip} border-amber-500/40 text-amber-300`} title={t("tasks.card.denied.hint", { backend: den.backend, count: den.calls.length, calls: den.calls.join(" · ") })}>
+          <TriangleAlert className="size-3" strokeWidth={1.75} /> {t("tasks.card.denied")}
+        </span>
+      )}
+    </>
+  );
+}
+
+// A kanban card: the task, its state beyond the column, why it is blocked
+// in one line (all of it on hover), and the actions that fix what it shows —
+// Unblock for a blocked task, Allow… for calls claude refused. A done task
+// still waiting on its PR's CI keeps a border that does not read as done.
+function TaskCard({ task, selected, onSelect, actions }: { task: Task; selected: boolean; onSelect: (id: string) => void; actions: CardActions }) {
+  const t = useT();
+  const blocked = blockedLine(task);
+  const den = denials(task);
+  const [busy, setBusy] = useState(false);
+  const border = selected ? "border-accent" : awaitingCI(task) ? "border-sky-500/50" : statusBorder[task.status];
+  const unblock = async () => {
+    setBusy(true);
+    await actions.unblock(task);
+    setBusy(false);
+  };
+  const btn = "h-6 rounded border border-line-strong px-2 text-2xs hover:bg-muted disabled:opacity-40";
+  return (
+    <div data-task-card={task.id} className={`rounded-md border bg-bg hover:border-accent/60 ${border}`}>
+      <button type="button" onClick={() => onSelect(task.id)} className="block w-full p-2.5 text-left">
+        <div className="mb-1 flex items-center gap-2 font-mono text-3xs text-muted-fg">
+          {task.id}
+          <span className="ml-auto">{ago(task.last_updated)}</span>
+        </div>
+        <div className="text-[13px] leading-snug">{task.title}</div>
+        {task.model && <div className="mt-1.5 truncate font-mono text-3xs text-muted-fg">{task.model}</div>}
+        {blocked && (
+          <div title={blocked.full} className="mt-1.5 truncate text-2xs text-red-300/90">
+            {blocked.line}
+          </div>
+        )}
+        {(delivery(task) || den) && (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            <StateChips task={task} />
+          </div>
+        )}
+      </button>
+      {(task.status === "blocked" || den?.canAllow) && (
+        <div className="flex gap-1.5 px-2.5 pb-2">
+          {task.status === "blocked" && (
+            <button type="button" disabled={busy} onClick={() => void unblock()} className={btn}>
+              {t("tasks.steer.unblock")}
+            </button>
+          )}
+          {den?.canAllow && (
+            <button type="button" onClick={() => actions.allow(task)} className={`${btn} border-amber-500/40 text-amber-300`}>
+              {t("tasks.card.allow")}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 // The main view: every task as a row, searchable, done ones on request.
 function TaskTable({ tasks, selected, onSelect }: ViewProps) {
@@ -195,7 +315,13 @@ function TaskTable({ tasks, selected, onSelect }: ViewProps) {
                 <tr key={x.id} onClick={() => onSelect(x.id)} className={`cursor-pointer ${selected === x.id ? "bg-sidebar-accent" : "hover:bg-white/5"}`}>
                   <td className="w-6 border-b border-line px-2 py-1.5"><StatusDot status={x.status} /></td>
                   <td className="w-24 border-b border-line px-2 py-1.5 font-mono text-2xs text-muted-fg">{x.id}</td>
-                  <td className="max-w-0 truncate border-b border-line px-2 py-1.5">{x.title}</td>
+                  <td className="max-w-0 border-b border-line px-2 py-1.5">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="truncate">{x.title}</span>
+                      <StateChips task={x} />
+                      <BlockedHint task={x} />
+                    </div>
+                  </td>
                   <td className="w-14 border-b border-line px-2 py-1.5 text-2xs tabular-nums text-muted-fg">{x.phase}</td>
                   <td className="w-36 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">{x.model}</td>
                   <td className="w-32 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">{x.dependencies.join(", ")}</td>
@@ -210,14 +336,25 @@ function TaskTable({ tasks, selected, onSelect }: ViewProps) {
   );
 }
 
-function Kanban({ tasks, selected, onSelect }: ViewProps) {
+// The list's one line of why a blocked task is blocked, all of it on hover.
+function BlockedHint({ task }: { task: Task }) {
+  const b = blockedLine(task);
+  return b ? (
+    <span title={b.full} className="min-w-0 truncate text-2xs text-red-300/90">
+      {b.line}
+    </span>
+  ) : null;
+}
+
+function Kanban({ tasks, selected, onSelect, actions }: ViewProps & { actions: CardActions }) {
   useT();
   const cols = kanban(tasks);
   return (
     <div className="flex h-full gap-3 overflow-x-auto p-4">
-      {COLUMNS.map((c) => (
-        // Columns share the width (flex-1 basis-0); min-w-52 keeps them
-        // readable, and below 5 of them the board scrolls sideways.
+      {visibleColumns(tasks).map((c) => (
+        // The columns that hold a task share the width (flex-1 basis-0);
+        // min-w-52 keeps them readable, and the board scrolls sideways when
+        // they do not fit. An empty column is left out.
         <section key={c.status} className="flex min-w-52 flex-1 basis-0 flex-col rounded-lg bg-card/60">
           <header className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-muted-fg">
             <StatusDot status={c.status} />
@@ -225,20 +362,8 @@ function Kanban({ tasks, selected, onSelect }: ViewProps) {
             <span className="ml-auto tabular-nums text-muted-fg/70">{cols[c.status].length}</span>
           </header>
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
-            {cols[c.status].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => onSelect(t.id)}
-                className={`block w-full rounded-md border bg-bg p-2.5 text-left hover:border-accent/60 ${selected === t.id ? "border-accent" : statusBorder[t.status]}`}
-              >
-                <div className="mb-1 flex items-center gap-2 font-mono text-3xs text-muted-fg">
-                  {t.id}
-                  <span className="ml-auto">{ago(t.last_updated)}</span>
-                </div>
-                <div className="text-[13px] leading-snug">{t.title}</div>
-                {t.model && <div className="mt-1.5 truncate font-mono text-3xs text-muted-fg">{t.model}</div>}
-              </button>
+            {cols[c.status].map((x) => (
+              <TaskCard key={x.id} task={x} selected={selected === x.id} onSelect={onSelect} actions={actions} />
             ))}
           </div>
         </section>

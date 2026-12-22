@@ -23,6 +23,20 @@ import * as workspace$0 from "../internal/workspace/models.js";
 import * as $models from "./models.js";
 
 /**
+ * AllowClaude is bound: adds rules to permissions.allow in root's
+ * .claude/settings.json, creating the folder and the file when there are
+ * none, and returns the rules it added (none when all were there). Every
+ * other key and rule is kept, in its order; a rule already allowed is not
+ * repeated. A blanket rule (doctor.IsBlanketRule) is refused before anything
+ * is read, and a file that is not a settings object is refused, never
+ * rewritten. A server's folder is read and written on the server, through
+ * the seam the editor saves with.
+ */
+export function AllowClaude(root: string, rules: string[] | null): $CancellablePromise<string[] | null> {
+    return $Call.ByID(2350703316, root, rules);
+}
+
+/**
  * Branch is bound: the branch checked out in root, read from .git/HEAD
  * without running git (local.Files.Branch). A detached HEAD is its short
  * hash; a folder that is not a repository, or a HEAD that is neither, is "".
@@ -57,6 +71,16 @@ export function Capabilities(): $CancellablePromise<$models.Caps> {
  */
 export function Checkout(root: string): $CancellablePromise<$models.Checkout> {
     return $Call.ByID(974555301, root);
+}
+
+/**
+ * ClaudeAllowProposal is bound: the claude allow rules that would let the
+ * denied calls through, as doctor.DeniedCallRules proposes them — one
+ * `Bash(<program>:*)` per program a command ran, other tools by name, never a
+ * blanket rule. Empty when none can be proposed.
+ */
+export function ClaudeAllowProposal(denied: string[] | null): $CancellablePromise<string[] | null> {
+    return $Call.ByID(2120490306, denied);
 }
 
 /**
