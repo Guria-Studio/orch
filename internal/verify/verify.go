@@ -67,6 +67,8 @@ type Verifier struct {
 	// ORCH_E2E_VIDEO for the project's Playwright config to read (#520):
 	// on, retain-on-failure (the default), off.
 	E2EVideo string
+	// Now is the clock the review is timed with; nil is time.Now.
+	Now func() time.Time
 }
 
 // Verify checks the work in dir, a task's worktree with the agent's work
@@ -77,10 +79,10 @@ type Verifier struct {
 // detected command whose tool is not installed is skipped, so is a configured
 // one sh cannot find (a warning names its config key). A review that cannot
 // complete (no other provider, a provider that is down or over its budget
-// window, an answer that does not parse) is asked once more, then marked
-// ReviewUnavailable: the work is not failed, and not counted as reviewed
-// either (#539). A gate that blocks on its own breakage teaches people to
-// turn it off.
+// window, an answer that does not parse) is asked once more, unless it timed
+// out (#992), then marked ReviewUnavailable: the work is not failed, and not
+// counted as reviewed either (#539). A gate that blocks on its own breakage
+// teaches people to turn it off.
 func (v Verifier) Verify(ctx context.Context, req contract.VerifyRequest) contract.VerifyResult {
 	res := v.check(ctx, req)
 	// What was checked, for the task's evidence (#520), passed or not.
@@ -436,7 +438,20 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 	diff, cut := ci.TruncateDiff(diff, maxDiffBytes)
 	prompt := ci.BuildPromptFor(v.taskBrief(req), withRules(checklist(dir, v.Cfg.Checklist), rules), diff, cut)
 	// A review that fails or does not parse is asked once more; a second
-	// failure is "review unavailable", never an approval (#539).
+	// failure is "review unavailable", never an approval (#539). One that
+	// used up its time is not: the second try would take as long again
+	// (#992). Nor is one whose run is over.
+	now := v.Now
+	if now == nil {
+		now = time.Now
+	}
+	start := now()
+	defer func() { res.ReviewDurationS = now().Sub(start).Round(time.Millisecond).Seconds() }()
+	unavailable := func(reason string) string {
+		res.ReviewUnavailable = reason
+		slog.Warn("verify: review unavailable; the work is not reviewed", "task", taskID, "reason", reason)
+		return ""
+	}
 	var verdict ci.Verdict
 	for try := 1; ; try++ {
 		answer, err := ci.AskOnce(ctx, v.Once, state.ReviewSpendID(taskID, req.Attempt),
@@ -447,10 +462,14 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 			}
 			err = fmt.Errorf("the answer did not parse: %w", err)
 		}
-		if try == 2 {
-			res.ReviewUnavailable = fmt.Sprintf("%s's review failed twice: %v", reviewer, err)
-			slog.Warn("verify: review unavailable; the work is not reviewed", "task", taskID, "reason", res.ReviewUnavailable)
-			return ""
+		var timedOut *ci.TimeoutError
+		switch {
+		case ctx.Err() != nil:
+			return unavailable(fmt.Sprintf("%s's review was interrupted: %v", reviewer, ctx.Err()))
+		case errors.As(err, &timedOut):
+			return unavailable(fmt.Sprintf("%s's review timed out after %s", reviewer, timedOut.After))
+		case try == 2:
+			return unavailable(fmt.Sprintf("%s's review failed twice: %v", reviewer, err))
 		}
 		slog.Warn("verify: the review failed; asking once more", "task", taskID, "reviewer", reviewer, "err", err)
 	}
