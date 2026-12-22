@@ -340,3 +340,57 @@ func TestDaemonShutdownEndsTerminalsFreesTheLockAndExits(t *testing.T) {
 		t.Errorf("the detached run: %v", err)
 	}
 }
+
+// stubborn makes the shell on st run a foreground job that ignores SIGHUP,
+// SIGINT and SIGTERM, as the shell itself then does: hanging the pty up
+// ends neither. It returns once the job runs.
+func stubborn(t *testing.T, st *wire.Stream) {
+	t.Helper()
+	input(t, st, "trap '' HUP INT TERM; echo arm\"\"ed; sleep 60\n")
+	readUntil(t, st, regexp.MustCompile(`armed`)) // the echo, not the typed line
+}
+
+// A session whose command ignores the hang-up (the homelab report: "session
+// … was hung up but its command has not exited") does not keep the daemon
+// from shutting down: it is killed, and daemon.shutdown answers.
+func TestDaemonShutdownEndsASessionThatIgnoresHangups(t *testing.T) {
+	f := startDaemon(t)
+	c, _ := dial(t, f.sock)
+	_, st := openShell(t, c)
+	pid := shellPID(t, st)
+	stubborn(t, st)
+
+	if err := c.Call(ctxT(t), wire.MethodDaemonShutdown, shutdownParams{EndSessions: true}, nil); err != nil {
+		t.Fatalf("daemon.shutdown with a session that ignores hangups: %v", err)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("shell %d is still there after daemon.shutdown: %v", pid, err)
+	}
+}
+
+// A daemon.shutdown that fails leaves the daemon serving as it was: it
+// still opens sessions, rather than refusing them for a shutdown that never
+// happened.
+func TestAFailedShutdownLeavesTheDaemonOpeningSessions(t *testing.T) {
+	expired := make(chan time.Time)
+	close(expired)
+	f := startDaemon(t, func(d *Daemon) {
+		d.after = func(dur time.Duration) <-chan time.Time {
+			if dur == sessionEndTimeout { // the wait for the hung-up sessions gives up at once
+				return expired
+			}
+			return time.After(dur)
+		}
+	})
+	c, _ := dial(t, f.sock)
+	_, st := openShell(t, c)
+	stubborn(t, st)
+
+	if err := c.Call(ctxT(t), wire.MethodDaemonShutdown, shutdownParams{EndSessions: true}, nil); err == nil {
+		t.Fatal("daemon.shutdown succeeded; the test needs it to fail")
+	}
+	if f.d.shuttingDown() {
+		t.Fatal("a failed daemon.shutdown stopped the daemon")
+	}
+	open(t, c) // fails the test when the daemon refuses it
+}

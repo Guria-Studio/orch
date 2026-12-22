@@ -103,11 +103,15 @@ func (c *conn) daemonShutdown(ctx context.Context, params json.RawMessage) (any,
 // With a non-nil expect, every live session must be in it first. The check
 // and setting closing are one critical section of d.mu, which term.open and
 // agents.open hold to register a session, so none slips in between. When
-// one is missing it returns remote.sessions_changed without setting closing,
-// which is never reset: a refused shutdown must leave a daemon that still
-// opens sessions. An id of expect that is no longer live (it ended in the
-// meantime) does not matter: the check is that live ⊆ expect.
-func (d *Daemon) endSessions(ctx context.Context, expect *[]string) error {
+// one is missing it returns remote.sessions_changed without setting closing.
+// An id of expect that is no longer live (it ended in the meantime) does not
+// matter: the check is that live ⊆ expect.
+//
+// A refused or failed shutdown must leave a daemon that still opens
+// sessions: when ending them fails, closing is cleared again, unless Close
+// ran meanwhile. A daemon that refuses every new session while it keeps
+// serving leaves the client nothing to do but fail.
+func (d *Daemon) endSessions(ctx context.Context, expect *[]string) (err error) {
 	d.mu.Lock()
 	if expect != nil {
 		if n := unexpected(d.sessions.List(), *expect); n > 0 {
@@ -119,6 +123,13 @@ func (d *Daemon) endSessions(ctx context.Context, expect *[]string) error {
 	}
 	d.closing = true
 	d.mu.Unlock()
+	defer func() {
+		if err != nil {
+			d.mu.Lock()
+			d.closing = d.closed
+			d.mu.Unlock()
+		}
+	}()
 	type ending struct {
 		id   string
 		gone <-chan struct{}
