@@ -20,9 +20,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -181,21 +183,23 @@ func firstLine(reason string) string {
 	return reason
 }
 
-// payload is one channel's request: its URL and the body shape it wants.
+// payload is one channel's request: its URL, the config key that sets it and
+// the body shape it wants.
 //
 // Slack takes {"text": ...}; Discord takes {"content": ...}.
 type payload struct {
 	url   string
+	key   string
 	field string
 }
 
 func (n *Notifier) payloads() []payload {
 	var out []payload
 	if n.SlackWebhook != "" {
-		out = append(out, payload{url: n.SlackWebhook, field: "text"})
+		out = append(out, payload{url: n.SlackWebhook, key: "notifications.slack_webhook", field: "text"})
 	}
 	if n.DiscordWebhook != "" {
-		out = append(out, payload{url: n.DiscordWebhook, field: "content"})
+		out = append(out, payload{url: n.DiscordWebhook, key: "notifications.discord_webhook", field: "content"})
 	}
 	return out
 }
@@ -234,17 +238,20 @@ func (n *Notifier) post(ctx context.Context, p payload, text string) bool {
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, p.url, bytes.NewReader(body))
 	if err != nil {
-		n.logger().Warn("notifier: bad webhook URL", "field", p.field, "err", err)
+		// Not err: it quotes the URL, and the parser's reason a piece of it.
+		n.logger().Warn("notifier: bad webhook URL; check it in config.yaml",
+			"channel", p.field, "key", p.key)
 		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := n.client(timeout).Do(req)
 	if err != nil {
-		// Best effort: the run carries on. The URL is not logged in full —
-		// a webhook URL IS the credential, and a log line is a place it
-		// should not end up.
-		n.logger().Warn("notifier: POST failed", "channel", p.field, "err", err)
+		// Best effort: the run carries on. The host and the reason are
+		// logged, never the URL — a webhook URL IS the credential, and a log
+		// line is a place it should not end up.
+		n.logger().Warn("notifier: POST failed",
+			"channel", p.field, "host", req.URL.Host, "err", postError(err, req.URL))
 		return false
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -257,6 +264,24 @@ func (n *Notifier) post(ctx context.Context, p payload, text string) bool {
 			"channel", p.field, "status", resp.StatusCode)
 	}
 	return ok
+}
+
+// postError is why a POST to u failed, without u. net/http wraps every
+// failure in a *url.Error, whose text starts with the whole URL; the path is
+// taken out of what is left too, since a redirect that does not parse is
+// quoted there and may echo it.
+func postError(err error, u *url.URL) string {
+	var wrapped *url.Error
+	for errors.As(err, &wrapped) {
+		err = wrapped.Err
+	}
+	text := err.Error()
+	for _, secret := range []string{u.RequestURI(), u.EscapedPath(), u.Path} {
+		if len(secret) > 1 {
+			text = strings.ReplaceAll(text, secret, "/[redacted]")
+		}
+	}
+	return text
 }
 
 func (n *Notifier) client(timeout time.Duration) *http.Client {

@@ -19,9 +19,14 @@ import (
 // config dump that does not say where a value came from sends you looking in
 // the wrong file.
 func Show(w io.Writer, res Result) error {
+	var doc yaml.Node
+	if err := doc.Encode(res.Config); err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	maskSecrets(&doc)
 	enc := yaml.NewEncoder(w)
 	enc.SetIndent(2)
-	if err := enc.Encode(res.Config); err != nil {
+	if err := enc.Encode(&doc); err != nil {
 		return fmt.Errorf("encode config: %w", err)
 	}
 	if err := enc.Close(); err != nil {
@@ -52,4 +57,20 @@ func Show(w io.Writer, res Result) error {
 		}
 	}
 	return nil
+}
+
+// maskSecrets replaces every credential that is set with "(set)": this output
+// gets pasted into issues and chats.
+func maskSecrets(n *yaml.Node) {
+	if n.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, value := n.Content[i], n.Content[i+1]
+		if IsSecret(key.Value) && value.Value != "" {
+			*value = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "(set)"}
+			continue
+		}
+		maskSecrets(value)
+	}
 }
