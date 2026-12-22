@@ -1434,6 +1434,19 @@ type recordingNotifier struct {
 	blocked  []string
 	ciBlocks []string
 	stalls   []string
+	progress []string
+}
+
+func (n *recordingNotifier) Progress(_ context.Context, text string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.progress = append(n.progress, text)
+}
+
+func (n *recordingNotifier) progressList() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]string(nil), n.progress...)
 }
 
 func (n *recordingNotifier) Blocked(_ context.Context, taskID, reason string) {

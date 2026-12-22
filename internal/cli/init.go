@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/scaffold"
@@ -105,6 +106,13 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 					return err
 				}
 				opts.ReportFindings = send
+				// And the progress report of `orch run` (#625), the same way;
+				// batch leaves the key absent so the first interactive run asks.
+				progress, err := term.ConfirmOrNo(progressReportQuestion(config.Defaults().Notifications.Progress.EveryMin))
+				if err != nil {
+					return err
+				}
+				opts.ProgressReport = &progress
 			}
 			if opts.Root == "" {
 				cwd, err := os.Getwd()

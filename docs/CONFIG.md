@@ -629,6 +629,10 @@ notifications:
   timeout_s: 5
   budget_alerts: true    # Go only; nothing is sent without a webhook
   budget_alert_pct: 80   # share of a provider's cap, not of token_budget
+  progress:              # Go only (#625): the report of a live `orch run`
+    enabled: false       # asked once; never on without consent
+    every_min: 3         # at least 1
+    only_on_change: false
 ```
 
 | Key | Default | What it does |
@@ -638,6 +642,9 @@ notifications:
 | `timeout_s` | `5` | Per-POST timeout. A webhook that does not answer is given up on, never waited out |
 | `budget_alerts` | `true` | Announce a provider's budget window near and at its cap during `orch run`. On by default because it only does anything once a webhook is set and `budgets.yaml` exists |
 | `budget_alert_pct` | `80` | When the first budget alert goes out, as a percentage of the provider's **cap** (`threshold_pct` of `token_budget`, the point where the gate starts deferring). Must be in (0, 100]; anything else is refused when the config loads |
+| `progress.enabled` | `false` (absent) | Send a progress report every `every_min` minutes while `orch run` works, to these webhooks and to the run's stdout. **Never on without consent**: absent means "never asked" — `orch init`'s wizard, `orch start` and the first interactive `orch run` with a webhook ask once and write the answer; an explicit `false` means "said no" and is not asked again. `orch notify progress on\|off` switches it |
+| `progress.every_min` | `3` | Minutes between reports. The floor is **1**: anything lower is refused when the config loads (a report is read by a person in a channel, and a shorter interval floods it) |
+| `progress.only_on_change` | `false` | Skip a report when nothing changed since the last one (counts, running and blocked tasks, spend; the ETA and the budget windows move with the clock alone and do not count). Off by default: a fixed heartbeat is how a quiet run is told from a dead one |
 
 **A webhook URL is a credential.** Anyone holding it can post to your channel,
 so it belongs in a config file you do not commit — and orch never writes one to
@@ -654,6 +661,7 @@ announced:
 | a live `orch run` made no progress for 30 minutes (Go only, #255), once per stall | `:hourglass: orch: no progress for 30m0s — waiting on CI on F1.T3 (<pr url>)` |
 | a provider's weighted budget window reaches `budget_alert_pct` of its cap (Go only) | `:warning: orch: claude is at 80% of its budget cap (384,000 of 480,000 tokens in its 5h window).` |
 | it reaches the cap and new dispatches to it wait (Go only) | `:octagonal_sign: orch: claude reached its budget cap (481,200 of 480,000 tokens in its 5h window). New claude dispatches wait until about 2026-09-16 14:05 UTC. 2 task(s) waiting.` |
+| every `progress.every_min` minutes of a live `orch run`, when `progress.enabled` (Go only, #625) | `:bar_chart: orch progress: 7/16 done` then `running (2): F2.T1, F2.T3`, `blocked (1):` with `  F1.T4 — <first line of the reason>` per task (ten at most), `spend: $1.40 billed + ~$0.35 estimated`, `ETA: ~1h20m (low confidence)` and, with `budgets.yaml`, `budget: claude 45% of cap, codex capped` |
 | an `orch run` loop ends (Go only, #456) | `orch: Run <id> finished: 3 done, 1 blocked.` then the rest of `orch report summary`: what was built, why each blocked task stopped, and the next steps with their commands |
 
 The budget alerts use the same weighted count the gate does (see
@@ -664,6 +672,21 @@ restarted `orch run`, which reads the `budget_alert` events the earlier run
 wrote. A window that drops back below the line and climbs again inside the
 same window length is not announced a second time. `orch notify test --budget`
 sends an example.
+
+**The progress report** (`progress`, Go only, #625) is the one periodic
+message: a run with it on prints the same text on stdout and posts it every
+`every_min` minutes, built without a model from what `orch status` counts (the
+database's statuses), the blocked tasks' last note, the spend, `orch
+estimate`'s ETA for what is left and the budget windows. It stops when the
+loop does; the run-finished summary is unchanged. **It is switched live**: the
+run stats `config.yaml` on every tick and, when its modification time moves,
+takes `notifications.progress` again — that block only; every other key is
+fixed when the run starts, and a file that does not load keeps the value the
+run had. So `orch notify progress off` (or editing the file, or the
+dashboard's Settings page) stops a running `orch run` at its next tick, and
+turning it on starts the first report one interval later. With no webhook the
+report goes to stdout only, and `orch notify progress on` says so rather than
+failing. A non-TTY `orch run` never asks and leaves it off.
 
 Not successes, and not retries: a task that will try again has not given up,
 and a message per attempt is how a team mutes the channel — after which the

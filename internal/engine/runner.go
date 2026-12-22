@@ -81,6 +81,8 @@ type Runner struct {
 	CI *CIPoller
 	// Alerts announces budget windows near or at their cap. Nil disables it.
 	Alerts *BudgetAlerts
+	// Progress sends the periodic progress report (#625). Nil disables it.
+	Progress *ProgressReporter
 	// Statuses is the database's view of each task, which this run adopts
 	// where it changed behind the run's back. Nil disables it.
 	Statuses StatusReader
@@ -216,6 +218,9 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 			r.lastBudgetAlert = r.now()
 			r.Alerts.Check(ctx, r.lastBudgetAlert, s.budgetWaiting())
 		}
+		// Here for the same reason: a capped sleep is when a heartbeat says
+		// the run is still alive.
+		r.Progress.Check(ctx, r.now())
 
 		// Every provider capped and nothing running: sleep until the window
 		// resets rather than spinning. Only with nothing in flight — a

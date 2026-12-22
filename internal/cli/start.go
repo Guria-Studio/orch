@@ -449,9 +449,10 @@ func installedCLIs() []string {
 	return installed
 }
 
-// scaffoldForStart creates a project at root with every default and one
-// question, report_findings (#536; no by default, and consent nil under
-// --yes keeps the no): models from the CLIs on PATH, no sample task, and
+// scaffoldForStart creates a project at root with every default and two
+// questions, report_findings (#536) and the progress report (#625) — no by
+// default, and consent nil under --yes keeps report_findings' no and leaves
+// the progress report unanswered: models from the CLIs on PATH, no sample task, and
 // agents in the checkout when there is nowhere to open a pull request.
 func scaffoldForStart(ctx context.Context, root string, consent func(string) (bool, error), say func(string, ...any)) error {
 	lists, failed := scaffold.DiscoverModels(ctx, router.OnPath)
@@ -460,12 +461,20 @@ func scaffoldForStart(ctx context.Context, root string, consent func(string) (bo
 		return err
 	}
 	send := false
+	var progress *bool
 	if consent != nil {
 		if send, err = consent(reportFindingsQuestion); err != nil {
 			return err
 		}
+		// The progress report of `orch run` (#625): asked here too, and left
+		// unanswered under --yes for the first interactive run to ask.
+		yes, err := consent(progressReportQuestion(config.Defaults().Notifications.Progress.EveryMin))
+		if err != nil {
+			return err
+		}
+		progress = &yes
 	}
-	res, err := scaffold.Run(scaffold.Options{Root: root, TierDefaults: tiers, NoSampleTask: true, ReportFindings: send})
+	res, err := scaffold.Run(scaffold.Options{Root: root, TierDefaults: tiers, NoSampleTask: true, ReportFindings: send, ProgressReport: progress})
 	if err != nil {
 		return fmt.Errorf("scaffolding %s: %w", root, err)
 	}
