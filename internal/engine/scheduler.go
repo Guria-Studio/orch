@@ -287,6 +287,9 @@ type Notifier interface {
 	// Stalled announces a live run that has made no progress for a while,
 	// and what it is waiting on (#255).
 	Stalled(ctx context.Context, stalledFor time.Duration, waitingOn string)
+	// Progress posts a live run's periodic progress report, already worded
+	// (notify.ProgressText; notifications.progress, #625).
+	Progress(ctx context.Context, text string)
 }
 
 // PRRecorder writes a task's pull request URL. Separate from RecordBackend

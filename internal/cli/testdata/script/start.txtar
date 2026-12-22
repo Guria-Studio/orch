@@ -51,6 +51,9 @@ grep '"model": "claude/sonnet"' tasks.json
 stdout 'Send orch the bugs your agents find in it\? You review each one before it is sent\. \[y/N\]'
 stdout '^report_findings is off: with it on, your agents queue the bugs they find in orch'
 grep 'report_findings:\n  enabled: false' .orchestrator/config.yaml
+# The progress report of `orch run` too (#625): asked once, no answer is no.
+stdout 'Send a progress report every 3 minutes while `orch run` works\?'
+grep '\n  progress:\n    enabled: false' .orchestrator/config.yaml
 stdout '^✓ no git remote: agents work in this directory'
 grep '^  worktree_mode: false' .orchestrator/config.yaml
 grep '^  auto_pr: false' .orchestrator/config.yaml

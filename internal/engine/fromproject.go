@@ -312,7 +312,38 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 		runner.Budget = budgetGate
 		runner.Alerts = newBudgetAlerts(r.notifyCfg, r.Notifier, budgetGate, backend, r.RunID)
 	}
+	runner.Progress = r.progressReporter(scheduler, budgetGate)
 	return runner.Run(ctx)
+}
+
+// progressReporter is the periodic progress report (#625), nil on a run that
+// is not the project's own: `orch bench`'s isolated copy and curate's one
+// task. Built whatever notifications.progress says, off included, so turning
+// it on in config.yaml reaches a run that started with it off. Its reads go
+// through the run's own project, on the loop's goroutine.
+func (r *ProjectRun) progressReporter(s *Scheduler, gate *budget.Gate) *ProgressReporter {
+	if r.opts.Isolated || r.opts.Tasks != nil {
+		return nil
+	}
+	paths := r.Project.Paths
+	var usage BudgetUsage
+	if gate != nil {
+		usage = gate
+	}
+	out := r.opts.Out
+	if out == nil {
+		out = os.Stdout
+	}
+	return &ProgressReporter{
+		Settings: r.Project.Config.Notifications.Progress,
+		Reload:   reloadProgress(paths.ConfigYAML, paths.Root),
+		Build: func(ctx context.Context) (notify.Progress, error) {
+			// The queue's tasks: tasks.json as this run last took it.
+			return ProgressOf(ctx, r.Project, s.Queue.AllTasks(), r.opts.Only, usage)
+		},
+		Notify: r.Notifier,
+		Out:    out,
+	}
 }
 
 // tasksSeeder is the slice of the backend a reload needs.

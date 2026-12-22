@@ -521,6 +521,36 @@ type Notifications struct {
 	// nothing without a webhook. Go only.
 	BudgetAlerts   bool    `yaml:"budget_alerts"`
 	BudgetAlertPct float64 `yaml:"budget_alert_pct"`
+	// Progress is the report `orch run` sends every few minutes (#625).
+	Progress ProgressReport `yaml:"progress"`
+}
+
+// MinProgressEveryMin is the floor of notifications.progress.every_min. One
+// minute: the report is a heartbeat a person reads in a channel, and anything
+// shorter is a flood there; the loop's own budget alerts check once a minute
+// for the same reason. Go only.
+const MinProgressEveryMin = 1
+
+// ProgressReport is the periodic progress report of a live `orch run`: done
+// and total, what runs, what is blocked and why, spend, ETA and the budget,
+// every EveryMin minutes to the webhooks and the run's output (#625).
+//
+// Off when the key is absent, like report_findings: a channel only gets it
+// after the operator said yes, asked once by `orch init`, `orch start` or the
+// first interactive `orch run` with a webhook. `orch notify progress on|off`
+// turns it on and off, and a running `orch run` follows the change.
+type ProgressReport struct {
+	Enabled bool `yaml:"enabled"`
+	// EveryMin is the interval in minutes, at least MinProgressEveryMin.
+	EveryMin int `yaml:"every_min"`
+	// OnlyOnChange skips a report when nothing changed since the last one.
+	// Off: a fixed heartbeat is how "quiet" is told apart from "orch died".
+	OnlyOnChange bool `yaml:"only_on_change"`
+	// Asked reports whether config.yaml (or dashboard.yaml) writes
+	// notifications.progress.enabled at all. Absent is "never asked", which
+	// the consent prompt asks; an explicit false is "said no", which it never
+	// asks again. Not a key: Load sets it.
+	Asked bool `yaml:"-"`
 }
 
 // Presentation renames statuses for display. Internal status values never

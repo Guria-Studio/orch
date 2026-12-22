@@ -153,11 +153,17 @@ func buildSnapshot(ctx context.Context, paths config.Paths, backend project.Back
 		all[i].Evidence = m
 	}
 
-	totals := newOrderedCount()
-	for _, r := range all {
-		totals.Add(string(r.Status), 1)
+	// The same count the progress report sends (#625).
+	statuses := make([]model.Status, len(all))
+	for i, r := range all {
+		statuses[i] = r.Status
 	}
-	totals.Add("_total", len(all))
+	counts := project.CountStatuses(statuses)
+	totals := newOrderedCount()
+	for _, st := range counts.Order {
+		totals.Add(string(st), counts.By[st])
+	}
+	totals.Add("_total", counts.Total)
 
 	filtered := make([]statusRow, 0, len(all))
 	var filteredSum pricing.Sum

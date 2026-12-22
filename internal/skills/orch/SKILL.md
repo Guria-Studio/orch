@@ -212,6 +212,7 @@ orch dashboard --profile stakeholder        # the client page only, behind a tok
 orch dashboard --tunnel                     # Cloudflare quick tunnel; prints token links
 orch notify test                            # verify Slack/Discord webhook
 orch notify digest                          # print the client digest (cron this)
+orch notify progress on                     # progress report every 3 min during orch run (off: stops a live run)
 orch publish --to dir                       # write the client page as a static site
 ```
 
