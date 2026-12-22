@@ -5,18 +5,22 @@ import (
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/budget"
+	"github.com/Guria-Studio/orch/internal/pyfmt"
 )
 
-// CheckBudgetPreset warns when budgetsYAML's preset has a provider window
-// too small to fit two typical dispatches back to back. Ports
-// validate_preset_sanity (orchestrator/preflight.py) via
-// budget.LoadConfig/WarnUndersizedPresets, surfaced as Checks (doctor's own
-// vocabulary) rather than Python's ValidationError (orch validate's) — this
-// package is a doctor-only cut, per the G4.5 brief.
+// CheckBudgetPreset warns when budgetsYAML's preset has a provider whose cap
+// — threshold_pct of token_budget, where the gate pauses — cannot hold two
+// typical dispatches back to back, naming the command that fixes it. A
+// typical dispatch is the provider's recorded median (sizes, from the spend
+// table) once there are enough, else config.yaml's typicalDispatchTokens.
+//
+// Started as a port of validate_preset_sanity (orchestrator/preflight.py),
+// which compared token_budget itself: claude's packaged 800,000 at 60% passed
+// that with a 300k dispatch while pausing at 480k, after one.
 //
 // budgetsYAML == "" or preset == "" means nothing is configured to check,
 // matching Python's own no-op for either.
-func CheckBudgetPreset(budgetsYAML, preset string, typicalDispatchTokens int) []Check {
+func CheckBudgetPreset(budgetsYAML, preset string, typicalDispatchTokens int, sizes map[string]budget.DispatchSize) []Check {
 	const name = "budget.preset_sanity"
 	if budgetsYAML == "" || preset == "" {
 		return []Check{{Name: name, Status: StatusSkip, Detail: "no budgets_preset configured"}}
@@ -34,18 +38,48 @@ func CheckBudgetPreset(budgetsYAML, preset string, typicalDispatchTokens int) []
 		}}
 	}
 
-	warnings := budget.WarnUndersizedPresets(cfg, preset, typicalDispatchTokens)
-	if len(warnings) == 0 {
+	small := budget.UndersizedWindows(cfg, typicalDispatchTokens, sizes)
+	if len(small) == 0 {
 		return []Check{{
 			Name: name, Status: StatusOK,
-			Detail: fmt.Sprintf("preset %q: every provider window fits >=2 typical dispatches", preset),
+			Detail: fmt.Sprintf("preset %q: every provider's cap fits >=2 typical dispatches", preset),
 		}}
 	}
-	out := make([]Check, len(warnings))
-	for i, w := range warnings {
-		out[i] = Check{Name: name, Status: StatusWarn, Detail: w}
+	out := make([]Check, len(small))
+	for i, u := range small {
+		out[i] = Check{Name: name, Status: StatusWarn, Detail: undersizedDetail(preset, u), Remediation: undersizedFix(u)}
 	}
 	return out
+}
+
+// undersizedDetail says where the provider pauses, against what dispatch
+// size, and what that does to the run.
+func undersizedDetail(preset string, u budget.Undersized) string {
+	pb := u.Budget
+	window := fmt.Sprintf("pauses at %s (%g%% of %s per %gh)", budget.FormatTokensShort(pb.Cap()),
+		pb.ThresholdPct, budget.FormatTokensShort(float64(pb.TokenBudget)), pb.WindowHours)
+	typical := "typical_dispatch_tokens in config.yaml"
+	if u.Measured > 0 {
+		typical = fmt.Sprintf("the median of %d recorded", u.Measured)
+	}
+	short := fmt.Sprintf("less than two typical dispatches (%s each, %s)", budget.FormatTokensShort(float64(u.Typical)), typical)
+	if pb.Source == budget.SourceProvider {
+		return fmt.Sprintf("preset %s provider %s pauses on the plan's reported quota (source: provider); until %s first reports it, its token window %s, %s — dispatches serialize until then",
+			pyfmt.Quote(preset), pyfmt.Quote(u.Provider), u.Provider, window, short)
+	}
+	return fmt.Sprintf("preset %s provider %s %s, %s — dispatches will serialize, about one per window",
+		pyfmt.Quote(preset), pyfmt.Quote(u.Provider), window, short)
+}
+
+// undersizedFix is the command that makes the cap hold two, and for a
+// provider whose CLI reports the plan's quota, the alternative of gating
+// on that.
+func undersizedFix(u budget.Undersized) string {
+	fix := fmt.Sprintf("orch budget set %s --tokens %d", u.Provider, u.Suggest)
+	if budget.ReportsQuota(u.Provider) && u.Budget.Source != budget.SourceProvider {
+		fix += " (or --source provider, to pause on the plan's own quota instead)"
+	}
+	return fix
 }
 
 // CheckBudgetCoverage warns when a provider the project dispatches to (used)
