@@ -308,6 +308,7 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	}
 	if budgetGate != nil {
 		scheduler.Budget = budgetGate
+		scheduler.Notices = r.stderr
 		runner.Budget = budgetGate
 		runner.Alerts = newBudgetAlerts(r.notifyCfg, r.Notifier, budgetGate, backend, r.RunID)
 	}

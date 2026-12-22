@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -708,6 +709,55 @@ func TestBudgetDeferralIsRecordedOncePerWait(t *testing.T) {
 	ev := fb.events[0]
 	if ev.backend != "claude" || ev.extra["reset_at"] != "2026-09-12T15:00:00Z" || ev.extra["reason"] != "claude over threshold" {
 		t.Errorf("event = %+v, want backend claude, reset_at and reason", ev)
+	}
+}
+
+// A capped provider used to say so only as one INFO log line per deferred
+// task, with a reason that named no fix. The operator now reads one line per
+// provider per capped episode — spent, cap, window, reset and the command
+// that raises it — and the budget_skip events carry the fix for `orch status`.
+func TestBudgetNoticeIsPrintedOncePerProviderPerEpisode(t *testing.T) {
+	routes := map[string]model.RouteEntry{"claude/opus": route(model.BackendClaude, "opus", false)}
+	tasks := []model.Task{task("C-1", 1, "claude/opus"), task("C-2", 1, "claude/opus")}
+	f := newSchedulerFixture(t, tasks, routes, SchedulerOptions{
+		Mode: ModeAuto, GlobalMax: 4, PerProvider: map[string]int{"claude": 4},
+	})
+	fb := newFakeBackend()
+	f.s.Backend = fb
+	var notices bytes.Buffer
+	f.s.Notices = &notices
+	now := time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC)
+	f.s.now = func() time.Time { return now }
+	fix := "`orch budget set claude --tokens 10000000`, or edit budgets.yaml"
+	f.s.Budget = &stubBudget{decision: budget.Decision{
+		Reason:  "claude over threshold: 4,300,000 tokens used, cap 4,250,000 (85% of 5,000,000)",
+		ResetAt: time.Date(2026, 9, 12, 15, 0, 0, 0, time.UTC), WindowHours: 5, Fix: fix,
+	}}
+
+	for i := 0; i < 3; i++ {
+		if _, err := f.s.Refill(context.Background()); err != nil {
+			t.Fatalf("Refill %d: %v", i, err)
+		}
+	}
+	want := "note: budget — claude over threshold: 4,300,000 tokens used, cap 4,250,000 (85% of 5,000,000) in its 5h window; " +
+		"claude's ready tasks wait until about 15:00 (in 3h 0m). To dispatch sooner: " + fix + ".\n"
+	if notices.String() != want {
+		t.Errorf("notices after three ticks over two tasks =\n %q\nwant one line\n %q", notices.String(), want)
+	}
+	for _, ev := range fb.events {
+		if ev.extra["fix"] != fix {
+			t.Errorf("budget_skip for %s carries fix %v, want %q", ev.taskID, ev.extra["fix"], fix)
+		}
+	}
+
+	// The window frees and fills again: a new episode, a new line.
+	now = time.Date(2026, 9, 12, 15, 1, 0, 0, time.UTC)
+	f.s.Budget = &stubBudget{decision: budget.Decision{Reason: "claude over threshold", ResetAt: time.Date(2026, 9, 12, 20, 0, 0, 0, time.UTC), Fix: fix}}
+	if _, err := f.s.Refill(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(notices.String(), "note: budget"); n != 2 {
+		t.Errorf("notices = %d after the window reset and capped again, want 2:\n%s", n, notices.String())
 	}
 }
 
