@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTasks, Task, Workspace } from "../api";
 
@@ -36,7 +36,8 @@ describe("Tasks › Graph", () => {
     render(<Tasks workspace={workspace([task("T1"), task("T2", ["T1"])])} selected="" onSelect={onSelect} onInit={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "Graph" }));
 
-    const canvas = await screen.findByRole("group", { name: "Task graph" }); // after the lazy chunk resolves
+    await act(() => vi.dynamicImportSettled()); // the lazy chunk, not findBy's one second for it
+    const canvas = screen.getByRole("group", { name: "Task graph" });
     const card = within(canvas).getByTitle("Title of T2");
     expect(card.getAttribute("data-canvas-node")).toBe("T2");
     expect(within(canvas).getByTitle("Title of T1").getAttribute("data-canvas-node")).toBe("T1");
