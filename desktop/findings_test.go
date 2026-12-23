@@ -268,6 +268,51 @@ func TestFindingsAutoSendHoldsARedactedReport(t *testing.T) {
 	}
 }
 
+// A value orch does not find the end of, or whose shape it only half knows, is
+// still marked where it starts: that mark is what keeps the report from being
+// sent by itself with the rest of the value in it.
+func TestFindingsAutoSendHoldsWhatIsOnlyPartlyRedacted(t *testing.T) {
+	r := newFindingsRig(t)
+	if err := r.f.SetAutoSend(true); err != nil {
+		t.Fatal(err)
+	}
+	bodies := []string{
+		"password: | # note\n  hunter2abc",
+		"password: |\r\n  hunter2abc\r\n",
+		"> password: |\n>   hunter2abc",
+		"password:\n  - hunter2abc",
+		"* password: |\n    hunter2abc",
+		"+ password: |\n    hunter2abc",
+		"1. password: |\n     hunter2abc",
+		"+password: |\n+  hunter2abc",
+		"{password: |\n  hunter2abc}",
+		"password: - hunter2abc",
+		"password: > hunter2abc",
+		"| password: | hunter2abc |",
+		"token: -> hunter2abc",
+		"secrets => hunter2abc",
+	}
+	for i, body := range bodies {
+		r.q.add("", "app", int64(i+3), "t")
+		r.q.rows["/p/app"][i]["body"] = body
+	}
+	r.f.check(r.local(row("app", "My app")))
+	held := map[int64]bool{}
+	for _, ev := range r.take() {
+		for _, s := range ev.Sent {
+			t.Errorf("%q was sent by itself", bodies[s.Finding.ID-3])
+		}
+		for _, n := range ev.Ask {
+			held[n.ID] = n.Hold
+		}
+	}
+	for i, body := range bodies {
+		if !held[int64(i+3)] {
+			t.Errorf("%q was not held", body)
+		}
+	}
+}
+
 // An automatic send that fails says so once, asks about that finding, and
 // stops sending by itself: the next ticks ask instead of trying gh again,
 // until the person acts (turns the preference on again, or a Send of theirs
