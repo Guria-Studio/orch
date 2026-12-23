@@ -76,7 +76,12 @@ func TestDoctorSmokeThroughTheFakeRunner(t *testing.T) {
 		t.Errorf("spend = %v, want 0.0012", p.SpendUSD)
 	}
 
-	left, err := os.ReadDir(filepath.Join(cache, "orch"))
+	// XDG_CACHE_HOME on Linux, $HOME/Library/Caches on macOS.
+	base, err := os.UserCacheDir()
+	if err != nil || !strings.HasPrefix(base, cache) {
+		t.Fatalf("the user's cache is %q (%v), want one in the test's %s", base, err, cache)
+	}
+	left, err := os.ReadDir(filepath.Join(base, "orch"))
 	if err != nil || len(left) != 0 {
 		t.Errorf("the smoke left %v behind (err %v)", left, err)
 	}

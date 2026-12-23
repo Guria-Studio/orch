@@ -41,7 +41,7 @@ func CheckOrphanWorktrees(root string) Check {
 	}
 	for _, line := range strings.Split(listOut, "\n") {
 		if p, ok := strings.CutPrefix(line, "worktree "); ok {
-			registered[filepath.Clean(p)] = true
+			registered[resolved(p)] = true
 		}
 	}
 
@@ -56,7 +56,7 @@ func CheckOrphanWorktrees(root string) Check {
 	}
 	var orphanDirs []string
 	for _, id := range current {
-		if !registered[filepath.Join(dir, id)] {
+		if !registered[resolved(filepath.Join(dir, id))] {
 			orphanDirs = append(orphanDirs, id)
 		}
 	}
@@ -110,6 +110,17 @@ func CheckOrphanWorktrees(root string) Check {
 		Detail:      strings.Join(parts, "; "),
 		Remediation: remediation + ".",
 	}
+}
+
+// resolved is p with its symlinks resolved, the way git prints a worktree's
+// path: a project reached through a link (macOS's /tmp and /var are links to
+// /private) otherwise has every live worktree reported as an orphan. A path
+// that does not resolve, such as one already deleted, is only cleaned.
+func resolved(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
 }
 
 // subdirs lists the directory names in dir, sorted. A missing dir — a

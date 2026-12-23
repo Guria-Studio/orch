@@ -723,8 +723,14 @@ func TestCreateRunsSetupInsideTheWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setup did not run in the worktree: %v", err)
 	}
-	if want, _ := filepath.EvalSymlinks(path); strings.TrimSpace(string(got)) != want {
-		t.Errorf("setup ran in %q, want %q", strings.TrimSpace(string(got)), want)
+	// pwd prints $PWD, the path as Create spelled it, or the resolved one: the
+	// same directory either way (macOS's temp dir is behind a symlink).
+	ran, err := filepath.EvalSymlinks(strings.TrimSpace(string(got)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := filepath.EvalSymlinks(path); ran != want {
+		t.Errorf("setup ran in %q, want %q", ran, want)
 	}
 }
 
