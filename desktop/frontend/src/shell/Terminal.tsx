@@ -1,205 +1,142 @@
-import { useEffect, useRef } from "react";
-import { Events } from "@wailsio/runtime";
-import { Terminal as XTerm } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import "@xterm/xterm/css/xterm.css";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import { flushSync } from "react-dom";
 import { Terminals } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { t as tr } from "../i18n";
-import { refuseOffline, toast, toastError } from "../toasts";
-import { pasteData } from "../codeToTerminal";
-import { copyText } from "../clipboard";
-import { isCopyKey } from "../terminalCopy";
-import { hasInput, take, watch } from "../terminalInbox";
-import { attach, detach } from "../remoteTerminals";
-import type { ServersState } from "../servers";
-import { eventParts, inputGate, isRemoteId, offlineNotice, terminalServer, type TermEvent } from "../terminalView";
+import { onceLoader } from "../chunkLoad";
+import { errorText } from "../coded";
+import { useT } from "../i18n";
+import { take } from "../terminalInbox";
+import { keyData } from "../terminalKeys";
+import { keepKey, keepText, type Typed } from "../terminalTyped";
 
-type TerminalEvent = TermEvent;
+type PaneView = (typeof import("./TerminalPane"))["TerminalPane"];
 
-const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+// A terminal tab. The view itself (TerminalPane.tsx) brings xterm.js and is a
+// chunk of its own, off the main entry (scripts/chunk-budget.mjs), loaded once
+// startup has settled (prefetchTerminal, from App) or by the first terminal.
+// The shell opens when the view mounts, with xterm there to measure its size
+// and draw its first output.
+let loaded: PaneView | null = null;
+const load = onceLoader(() => import("./TerminalPane").then((m) => (loaded = m.TerminalPane)));
 
-// A chat's code (terminalInbox) is written once the shell is quiet this long
-// after its last output, so a new shell has drawn its prompt and turned on
-// bracketed paste first; past MAX_WAIT from the view's start it goes anyway.
-const QUIET_MS = 150;
-const MAX_WAIT_MS = 3000;
+/** Loads the terminal's chunk ahead of need; a failure shows when a terminal opens. */
+export function prefetchTerminal() {
+  load().catch(() => {});
+}
 
-// A shell in a folder (the Go side's Terminals: a login shell on a pty),
-// drawn by xterm.js. It stays mounted while its tab is in the background, so
-// the shell keeps running; unmounting (closing the tab) ends it. With agent,
-// the pty runs that agent's CLI instead of a shell (Terminals.OpenAgent).
-// With remoteId, the shell lives on a server, opened already: the view attaches
-// to it from the start. One in the server's home (Terminals.OpenHome, root "")
-// only detaches on unmount, leaving the shell running there.
-// In a folder on a server, Open and OpenAgent start it there and answer its
-// remote id, which the view attaches to; closing the tab ends it, as a local
-// one, and so does closing it once reopened on launch (remoteId with that
-// folder as root). A remote view (any kind) reads `servers` to know whether
-// its server is connected: while it is not, it shows the offline notice and
-// sends no keystrokes (FR-20). tabId is its tab's id, where a chat's code
-// block posts Send to terminal / Run (terminalInbox, codeToTerminal.ts): that
-// input passes the same gate, and is written as pasteData says.
-export function TerminalView({ tabId, root, agent, remoteId, active, fontSize, servers }: { tabId?: string; root: string; agent?: string; remoteId?: string; active: boolean; fontSize: number; servers?: ServersState }) {
-  const el = useRef<HTMLDivElement>(null);
-  const serversRef = useRef(servers);
-  serversRef.current = servers;
-  const server = terminalServer(root, remoteId);
-  // Only a home terminal outlives its tab; a folder's ends with it.
-  const home = Boolean(remoteId) && !root;
-  const notice = server && servers ? offlineNotice(server, servers) : null;
-  const term = useRef<XTerm | null>(null);
-  const fit = useRef<FitAddon | null>(null);
+// A load quicker than this shows only the terminal's background.
+const SLOW_MS = 200;
+// After a composition, the keydown that ended it is still to come (WebKit): the
+// swap waits this long, so that xterm does not get it.
+const COMPOSED_MS = 50;
+
+type Props = Omit<ComponentProps<PaneView>, "typed" | "grabFocus">;
+
+export function TerminalView(props: Props) {
+  const { tabId, root, remoteId, active } = props;
+  const t = useT();
+  // Not lazy() with Suspense: React holds a fallback it has shown for some
+  // 300 ms, and this way a loaded chunk draws at once.
+  const [Pane, setPane] = useState(() => loaded);
+  const [error, setError] = useState("");
+  const [slow, setSlow] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const typed: Typed = useRef<string | null>(""); // what is typed before the shell opens, sent once it does
+  const composing = useRef(false);
+  const swap = useRef<(() => void) | null>(null); // the loaded view, waiting for a composition to end
+  const grabFocus = useRef(true); // the view takes the focus from here, never from where the person went meanwhile
 
   useEffect(() => {
-    if (!el.current) return;
-    const css = getComputedStyle(document.documentElement);
-    const t = new XTerm({
-      fontFamily: css.getPropertyValue("--font-mono") || "Menlo, monospace",
-      fontSize,
-      lineHeight: 1.2,
-      cursorBlink: true,
-      macOptionIsMeta: true,
-      // A program that tracks the mouse (claude, vim) takes a drag; ⌥+drag
-      // still selects, for ⌘C to copy.
-      macOptionClickForcesSelection: true,
-      scrollback: 5000,
-      theme: { background: "#0a0a0a", foreground: "#f0f0f0", cursor: "#a78bfa", selectionBackground: "#8b5cf655" },
-    });
-    const f = new FitAddon();
-    t.loadAddon(f);
-    // ⌘C copies the selection here (the menu's Copy cannot, terminalCopy.ts);
-    // with none, the key goes on to xterm. preventDefault keeps the menu's
-    // Copy from running after it.
-    t.attachCustomKeyEventHandler((e) => {
-      if (!isCopyKey(e) || !t.hasSelection()) return true;
-      e.preventDefault();
-      void copyText(t.getSelection()).catch(() => {});
-      return false;
-    });
-    t.open(el.current);
-    f.fit();
-    term.current = t;
-    fit.current = f;
-
-    let id = "";
+    if (Pane || error) return;
     let gone = false;
-    // What the shell prints before Open answers waits here, so the first
-    // prompt is not lost.
-    let early: TerminalEvent[] = [];
-    const started = Date.now();
-    let lastOutput = 0;
-    let wait: ReturnType<typeof setTimeout> | undefined;
-    // Writes what a chat posted, once the shell is open and quiet.
-    const deliver = () => {
-      clearTimeout(wait);
-      wait = undefined;
-      if (!tabId || !id || gone || !hasInput(tabId)) return;
-      const now = Date.now();
-      const quietFor = lastOutput ? now - lastOutput : 0;
-      if (quietFor < QUIET_MS && now - started < MAX_WAIT_MS) {
-        wait = setTimeout(deliver, lastOutput ? QUIET_MS - quietFor : QUIET_MS);
-        return;
-      }
-      for (const input of take(tabId)) {
-        const g = server && serversRef.current ? inputGate(server, serversRef.current) : null;
-        if (g && !g.ok) {
-          refuseOffline(g);
-          continue;
-        }
-        const p = pasteData(input.text, { run: input.run, bracketed: Boolean(t.modes?.bracketedPasteMode) });
-        if (!p.ok) toast("warning", tr(p.key));
-        else void Terminals.Write(id, p.data).catch(() => {});
-      }
-    };
-    const unwatch = tabId ? watch(tabId, deliver) : () => {};
-    const show = (e: TerminalEvent) => {
-      if (e.data) lastOutput = Date.now();
-      for (const p of eventParts(e)) {
-        if (p.kind === "data") t.write(bytes(p.data));
-        else t.write(`\r\n\x1b[2m${tr(p.key as never, p.params as never)}\x1b[0m\r\n`);
-      }
-    };
-    const off = Events.On("terminal", (ev: { data: TerminalEvent }) => {
-      const e = ev.data;
-      if (!id) early.push(e);
-      else if (e.id === id) show(e);
-    });
-    // Ends a shell this view opened; one on a server that went away is gone
-    // with it, so a failed Close has nothing to say.
-    const close = (opened: string) => void Terminals.Close(opened).catch(() => {});
-    const opening = remoteId
-      ? attach(remoteId, 0).then(() => remoteId)
-      : (agent ? Terminals.OpenAgent(root, agent, t.cols, t.rows) : Terminals.Open(root, t.cols, t.rows)).then((opened) =>
-          // A folder on a server: its output comes once attached. A shell
-          // opened there that cannot be attached to is ended, not left running.
-          isRemoteId(opened) && !gone
-            ? attach(opened, 0).then(
-                () => opened,
-                (err) => {
-                  close(opened);
-                  throw err;
-                },
-              )
-            : opened,
-        );
-    opening.then(
-      (opened) => {
-        if (gone) return home ? void detach(opened).catch(() => {}) : close(opened);
-        id = opened;
-        early.filter((e) => e.id === id).forEach(show);
-        early = [];
-        deliver();
+    const timer = setTimeout(() => setSlow(true), SLOW_MS);
+    load().then(
+      (P) => {
+        const show = () => {
+          if (gone) return;
+          if (composing.current) {
+            swap.current = show;
+            return;
+          }
+          grabFocus.current = document.activeElement === box.current;
+          // At once, effects included: no key falls between this box and xterm.
+          flushSync(() => setPane(() => P));
+        };
+        show();
       },
-      (err) => toastError(err), // a terminal that does not open says why in a toast
+      (err) => {
+        if (gone) return;
+        // Retry starts clean: what was typed is not on screen to check.
+        typed.current = "";
+        composing.current = false;
+        setError(errorText(err));
+      },
     );
-    const input = t.onData((d) => {
-      if (!id) return;
-      if (server && serversRef.current && !inputGate(server, serversRef.current).ok) return;
-      void Terminals.Write(id, d).catch(() => {});
-    });
-    const resize = t.onResize(({ cols, rows }) => id && void Terminals.Resize(id, cols, rows).catch(() => {}));
-    const ro = new ResizeObserver(() => {
-      // A hidden tab has no size to fit to.
-      if (el.current?.offsetParent) f.fit();
-    });
-    ro.observe(el.current);
-
     return () => {
       gone = true;
-      clearTimeout(wait);
-      unwatch();
-      off();
-      ro.disconnect();
-      input.dispose();
-      resize.dispose();
-      if (id) {
-        if (home) void detach(id).catch(() => {});
-        else close(id);
-      }
-      t.dispose();
+      swap.current = null;
+      clearTimeout(timer);
     };
-  }, [root, agent, remoteId, home, tabId]);
+  }, [Pane, error]);
 
-  useEffect(() => {
-    if (!term.current || term.current.options.fontSize === fontSize) return;
-    term.current.options.fontSize = fontSize;
-    fit.current?.fit();
-  }, [fontSize]);
+  // Closed before its view mounted: what the view does on closing is done here.
+  // A shell reopened in a server's folder ends with its tab.
+  const drawn = useRef(false);
+  drawn.current = Pane !== null;
+  useEffect(
+    () => () => {
+      if (drawn.current) return;
+      if (remoteId && root) void Terminals.Close(remoteId).catch(() => {});
+      if (tabId) take(tabId);
+    },
+    [remoteId, root, tabId],
+  );
 
-  useEffect(() => {
-    if (!active) return;
-    fit.current?.fit();
-    term.current?.focus();
-  }, [active]);
+  useLayoutEffect(() => {
+    if (active && !error) box.current?.focus();
+  }, [active, error]);
 
+  if (Pane) return <Pane {...props} typed={typed} grabFocus={grabFocus.current} />;
+  if (error)
+    return (
+      <div className="flex size-full items-center justify-center gap-2 bg-[#0a0a0a] p-6 text-sm text-muted-fg">
+        <span role="alert" className="select-text">
+          {t("shell.terminal.load_failed", { error })}
+        </span>
+        <button type="button" onClick={() => setError("")} className="shrink-0 underline hover:text-fg">
+          {t("common.retry")}
+        </button>
+      </div>
+    );
+  const takeText = (el: HTMLTextAreaElement) => {
+    keepText(typed, el.value);
+    el.value = "";
+  };
   return (
-    <div className="relative size-full">
-      {notice && (
-        <div role="status" className="absolute inset-x-0 top-0 z-10 bg-amber-950/90 px-3 py-1 text-xs text-amber-200">
-          {tr(notice.key as never, notice.params as never)}
-        </div>
-      )}
-      <div ref={el} className="size-full bg-[#0a0a0a] py-1 pl-2" />
+    <div aria-busy className="relative size-full bg-[#0a0a0a] py-1 pl-2">
+      {slow && <span className="text-xs text-muted-fg">{t("common.loading")}</span>}
+      <textarea
+        ref={box}
+        aria-label={t("common.loading")}
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        className="absolute inset-0 size-full resize-none bg-transparent text-transparent caret-transparent outline-none"
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          const data = keyData(e.nativeEvent);
+          if (data === null) return;
+          e.preventDefault();
+          e.stopPropagation(); // as xterm does: not a shortcut of the window's too
+          keepKey(typed, data);
+        }}
+        onCompositionStart={() => (composing.current = true)}
+        onInput={(e) => !(e.nativeEvent as InputEvent).isComposing && takeText(e.currentTarget)}
+        onCompositionEnd={(e) => {
+          composing.current = false;
+          takeText(e.currentTarget);
+          if (swap.current) setTimeout(swap.current, COMPOSED_MS);
+        }}
+      />
     </div>
   );
 }

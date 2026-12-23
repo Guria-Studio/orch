@@ -112,6 +112,7 @@ async function twoTabs() {
   render(<App />);
   await screen.findAllByTitle("/w/a");
   await key("t", { metaKey: true });
+  await act(async () => void (await import("./shell/TerminalPane"))); // the terminal's lazy chunk
   await waitFor(() => expect(callsOf("Terminals", "Open")).toHaveLength(1));
   await key("L", { metaKey: true, shiftKey: true });
   expect(within(strip("Tabs")).getAllByRole("tab")).toHaveLength(2);
