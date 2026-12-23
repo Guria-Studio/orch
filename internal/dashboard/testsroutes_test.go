@@ -149,6 +149,11 @@ func TestVerifyEventsReadInTheLog(t *testing.T) {
 	if want := "[20:00:00] VERIFY C-1 verify_failed (attempt 3, 2 findings, blocked)"; blocked.Human != want {
 		t.Errorf("verify_failed = %q, want %q", blocked.Human, want)
 	}
+	started := formatEvent(state.Event{EventType: "verify_started", TaskID: "C-1", TS: "2026-10-22T19:55:00Z",
+		Extra: map[string]any{"attempt": 1.0, "agent_duration_s": 72.4}})
+	if want := "[19:55:00] VERIFY C-1 verify_started (the agent ran 1m 12s)"; started.Human != want || started.Severity != "info" {
+		t.Errorf("verify_started = %q %q, want %q info", started.Human, started.Severity, want)
+	}
 	passed := formatEvent(state.Event{EventType: "verify_passed", TaskID: "C-1", TS: "2026-10-22T20:00:00Z",
 		Extra: map[string]any{"attempt": float64(2), "reviewer": "gemini"}})
 	if want := "[20:00:00] VERIFY C-1 verify_passed (attempt 2, reviewed by gemini)"; passed.Human != want || passed.Severity != "info" {

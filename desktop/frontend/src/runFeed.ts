@@ -98,6 +98,7 @@ const EVENTS: Record<string, EventWords> = {
   agent_resumed: { severity: "info", key: "runfeed.ev.agent_resumed" },
   agent_looping: { severity: "warn", key: "runfeed.ev.agent_looping", detail: (x) => str(x, "call") },
   agent_waiting: { severity: "muted", key: "runfeed.ev.agent_waiting", detail: reason },
+  verify_started: { severity: "info", key: "runfeed.ev.verify_started" },
   verify_failed: { severity: "warn", key: "runfeed.ev.verify_failed", detail: reason },
   verify_passed: { severity: "ok", key: "runfeed.ev.verify_passed" },
   operator_stop: { severity: "info", key: "runfeed.ev.operator_stop" },

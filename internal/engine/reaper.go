@@ -39,7 +39,9 @@ type completion struct {
 // own children, so a `wait4(-1)` sweep like Python's would race it. The
 // channel is buffered to the concurrency ceiling so a supervisor never blocks
 // on a reaper that is busy.
-func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int) {
+//
+// recorded is closed once the dispatch's own record was written, or failed.
+func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int, recorded <-chan struct{}) {
 	exitCode, reason, timedOut := sp.Wait(d.Timeout)
 	duration := time.Since(sp.StartedAt)
 
@@ -68,6 +70,8 @@ func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned,
 	}
 	s.reportedDoneOutcome(d, &out)
 	s.silentExitOutcome(d, &out)
+	<-recorded
+	s.recordVerifyStart(d, attempt, out)
 	s.verifyOutcome(task, d, attempt, &out, false)
 	s.guardOutcome(d, &out)
 

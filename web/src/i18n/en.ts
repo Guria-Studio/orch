@@ -303,6 +303,7 @@ export const en = {
   "task.ev.timeout": "timed out",
   "task.ev.block": "blocked the task",
   "task.ev.retry": "queued a retry",
+  "task.ev.verify_started": "started",
   "task.ev.verify_failed": "failed",
   "task.ev.verify_passed": "passed",
   "task.ev.files_overlap": "flags files this task shares with a running one",

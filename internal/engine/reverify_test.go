@@ -201,4 +201,8 @@ func TestLocalLandReverifyPassesAndLands(t *testing.T) {
 	if extra := f.backend.eventExtra("C-1", EventVerifyPassed); extra == nil || extra["reviewer"] != "gemini" {
 		t.Errorf("verify_passed extra = %v, want the attempt's reviewer kept", extra)
 	}
+	// The agent exited once: the re-verify does not announce it again (#992).
+	if n := strings.Count(strings.Join(f.backend.eventTypes("C-1"), ","), EventVerifyStarted); n != 1 {
+		t.Errorf("events = %v, want one verify_started", f.backend.eventTypes("C-1"))
+	}
 }

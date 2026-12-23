@@ -15,6 +15,13 @@ import (
 	"github.com/Guria-Studio/orch/internal/vcs"
 )
 
+// EventVerifyStarted records that an attempt's agent exited cleanly and orch
+// is verifying its work: when it exited, and how long it ran. The attempt's
+// outcome is written only after the verify, minutes later, so this is what
+// says the agent is done meanwhile, and what is left if orch dies there
+// (#992). `attempt` is the dispatch attempt, as on `dispatch` and `success`.
+const EventVerifyStarted = "verify_started"
+
 // EventVerifyFailed records a local verify that failed an attempt: the
 // reason the agent reads, and the review's findings uncut (#463).
 const EventVerifyFailed = "verify_failed"
@@ -82,6 +89,23 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 	})
 	out.VerifyFailure, out.E2E, out.Verify = res.Failure, res.E2E, &res
 	out.VerifyBaseMoved = out.VerifyBaseMoved || baseMoved
+}
+
+// recordVerifyStart records verify_started for an attempt verifyOutcome is
+// about to verify. From the supervising goroutine, like the review's spend:
+// waiting for the run loop would leave nothing written if orch died first.
+func (s *Scheduler) recordVerifyStart(d Dispatch, attempt int, out Outcome) {
+	if !out.Result.Success || !s.verifies() || s.Backend == nil {
+		return
+	}
+	if err := s.Backend.AppendEngineEvent(context.Background(), s.Opts.RunID, EventVerifyStarted,
+		d.Req.TaskID, string(d.Req.Route.Backend), map[string]any{
+			"attempt":          attempt,
+			"agent_exited_at":  utcSecond(out.StartedAt.Add(out.Duration)),
+			"agent_duration_s": out.Duration.Seconds(),
+		}); err != nil {
+		s.logger().Error("recording the start of the verify failed", "task", d.Req.TaskID, "err", err)
+	}
 }
 
 // baseChecker is the worktree manager's view of the base (#522):
@@ -152,8 +176,8 @@ func (s *Scheduler) reverifyBeforeLand(ctx context.Context, c completion, entry 
 		s.verifyOutcome(entry.Task, entry.Dispatch, entry.Attempt, &out, true)
 		if v := out.Verify; v != nil && v.Failure == "" {
 			// The pass stands on the attempt's own review.
-			v.Reviewer, v.ReviewModel, v.ReviewUnavailable, v.Findings =
-				reviewed.Reviewer, reviewed.ReviewModel, reviewed.ReviewUnavailable, reviewed.Findings
+			v.Reviewer, v.ReviewModel, v.ReviewUnavailable, v.Findings, v.ReviewDurationS =
+				reviewed.Reviewer, reviewed.ReviewModel, reviewed.ReviewUnavailable, reviewed.Findings, reviewed.ReviewDurationS
 		}
 		s.done <- completion{pid: c.pid, outcome: out}
 	}()
@@ -188,6 +212,9 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 	}
 	if res.ReviewUnavailable != "" {
 		extra["review_unavailable"] = res.ReviewUnavailable
+	}
+	if res.ReviewDurationS > 0 {
+		extra["review_duration_s"] = res.ReviewDurationS
 	}
 	if manifest != "" {
 		extra["evidence"] = manifest

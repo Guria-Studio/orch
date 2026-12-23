@@ -116,6 +116,17 @@ func Ask(ctx context.Context, run contract.Runner, backend model.Backend, cliMod
 	return AskOnce(ctx, run, ReviewTaskID, model.RouteEntry{Backend: backend, CLIModel: cliModel}, prompt, timeout)
 }
 
+// TimeoutError is a provider that used up the time it was given: orch stopped
+// it, it did not fail by itself. A run that was cancelled is not one.
+type TimeoutError struct {
+	Backend model.Backend
+	After   time.Duration
+}
+
+func (e *TimeoutError) Error() string {
+	return fmt.Sprintf("%s timed out after %s", e.Backend, e.After)
+}
+
 // AskOnce is Ask on a whole route, under taskID, through once: an
 // engine.OneShot with its State set the spend is recorded under taskID, with its Gate the budget is
 // checked first (#461). taskID is also the fake's canned response name.
@@ -169,6 +180,13 @@ func AskOnce(ctx context.Context, once contract.Runner, taskID string, route mod
 	})
 	if err != nil {
 		return "", fmt.Errorf("running %s: %w", backend, err)
+	}
+	if !out.Result.Success && ctx.Err() != nil {
+		// Whatever the provider said, it was stopped with the caller.
+		return "", fmt.Errorf("running %s: %w", backend, ctx.Err())
+	}
+	if out.TimedOut {
+		return "", &TimeoutError{Backend: backend, After: timeout}
 	}
 	if !out.Result.Success {
 		return "", fmt.Errorf("%s failed: %s", backend, out.Result.ErrorMessage)

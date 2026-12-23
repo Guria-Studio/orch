@@ -3,6 +3,7 @@ package verify_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,8 +19,10 @@ import (
 	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/contract"
 	"github.com/Guria-Studio/orch/internal/engine"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/verify"
 )
@@ -335,6 +338,101 @@ func TestVerifyRetriesAFailedReview(t *testing.T) {
 	}
 	if res.ReviewUnavailable != "" || res.Reviewer != "claude" || res.Failure != "" {
 		t.Errorf("Verify = %+v, want the retry's approval", res)
+	}
+}
+
+// scriptedReviewer is a contract.Runner that answers each review with the
+// next step, on a clock it moves by how long that review took.
+type scriptedReviewer struct {
+	now   time.Time
+	steps []reviewStep
+	calls int
+}
+
+type reviewStep struct {
+	took time.Duration
+	out  contract.Outcome
+	err  error
+	// then runs as the review ends, e.g. to cancel the run.
+	then func()
+}
+
+func (r *scriptedReviewer) Run(context.Context, contract.Dispatch) (contract.Outcome, error) {
+	r.calls++
+	if r.calls > len(r.steps) {
+		return contract.Outcome{}, errors.New("asked more often than the script has answers")
+	}
+	s := r.steps[r.calls-1]
+	r.now = r.now.Add(s.took)
+	if s.then != nil {
+		s.then()
+	}
+	return s.out, s.err
+}
+
+// #992: a review that ran out of its time is not asked again: the second try
+// cost as much as the first, 20 minutes at the default verify.timeout_s, for
+// work that was then published unreviewed anyway. One that failed on its own,
+// or answered something unreadable, still is. A run that is being cancelled
+// is neither. The result says how long the reviews took, all tries together.
+func TestVerifyAsksOnceMoreOnlyWhenItMayHelp(t *testing.T) {
+	const limit = 10 * time.Minute
+	timedOut := contract.Outcome{TimedOut: true, Result: providers.Result{ErrorMessage: "orchestrator timeout after 600s"}}
+	failed := contract.Outcome{Result: providers.Result{ErrorMessage: "api_error"}}
+	garbled := contract.Outcome{Result: providers.Result{Success: true, Text: "looks good to me!"}}
+	approved := contract.Outcome{Result: providers.Result{Success: true, Text: `{"verdict":"approve","summary":"fine","findings":[]}`}}
+
+	for _, tc := range []struct {
+		name  string
+		steps func(cancel func()) []reviewStep
+		calls int
+		took  time.Duration
+		// unavailable is the whole reason, "" when the review completed.
+		unavailable string
+	}{
+		{"timed out", func(func()) []reviewStep { return []reviewStep{{took: limit, out: timedOut}} }, 1, limit,
+			"claude's review timed out after 10m0s"},
+		{"failed, then timed out", func(func()) []reviewStep {
+			return []reviewStep{{took: time.Second, out: failed}, {took: limit, out: timedOut}}
+		}, 2, limit + time.Second, "claude's review timed out after 10m0s"},
+		{"failed twice", func(func()) []reviewStep {
+			return []reviewStep{{took: time.Second, out: failed}, {took: time.Second, out: failed}}
+		}, 2, 2 * time.Second, "claude's review failed twice: claude failed: api_error"},
+		{"could not start, then approved", func(func()) []reviewStep {
+			return []reviewStep{{err: errors.New("not installed")}, {took: time.Minute, out: approved}}
+		}, 2, time.Minute, ""},
+		{"unreadable, then approved", func(func()) []reviewStep {
+			return []reviewStep{{took: time.Minute, out: garbled}, {took: time.Minute, out: approved}}
+		}, 2, 2 * time.Minute, ""},
+		{"cancelled", func(cancel func()) []reviewStep {
+			return []reviewStep{{took: time.Second, out: failed, then: cancel}}
+		}, 1, time.Second, "claude's review was interrupted: context canceled"},
+		{"cancelled as it timed out", func(cancel func()) []reviewStep {
+			return []reviewStep{{took: limit, out: timedOut, then: cancel}}
+		}, 1, limit, "claude's review was interrupted: context canceled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := branchWithWork(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r := &scriptedReviewer{now: time.Unix(0, 0), steps: tc.steps(cancel)}
+			v := verify.Verifier{Cfg: config.Verify{Review: true, Reviewer: "claude", TimeoutS: int(limit.Seconds())},
+				Base: "main", Once: r, Now: func() time.Time { return r.now }}
+
+			res := v.Verify(ctx, engine.VerifyRequest{TaskID: "T-1", Writer: model.BackendCodex, Dir: dir})
+			if r.calls != tc.calls {
+				t.Errorf("asked %d times, want %d", r.calls, tc.calls)
+			}
+			if res.ReviewUnavailable != tc.unavailable || res.Failure != "" {
+				t.Errorf("ReviewUnavailable = %q, Failure = %q; want %q and no failure", res.ReviewUnavailable, res.Failure, tc.unavailable)
+			}
+			if (res.Reviewer != "") != (tc.unavailable == "") {
+				t.Errorf("Reviewer = %q with ReviewUnavailable %q", res.Reviewer, res.ReviewUnavailable)
+			}
+			if res.ReviewDurationS != tc.took.Seconds() {
+				t.Errorf("ReviewDurationS = %v, want %v", res.ReviewDurationS, tc.took.Seconds())
+			}
+		})
 	}
 }
 

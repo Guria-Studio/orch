@@ -1002,16 +1002,17 @@ a note and verifies nothing.
    the task. A `reviewer` that did write the task never reviews its own work:
    another installed provider does, with a warning. Only a blocking finding
    fails the work. A review that fails or answers something that does not
-   parse is asked once more; a second failure — or no other provider, or one
-   over its [budget](#budget-and-budget-presets) window — is **review
-   unavailable**: the work is not failed for it, but it is not counted as
-   reviewed either. The `verify_passed` event carries `review_unavailable`,
-   the PR body says the change was not reviewed and why, and `orch metrics`
-   counts the attempt as unavailable, not as a pass. `orch doctor`
-   (`verify.reviewer`) and `orch run`, before the first dispatch, warn when it
-   would be: a `reviewer` that is not installed (verify still asks it for the
-   tasks it did not write, and the review fails twice), or a provider whose
-   tasks only it could review (#624).
+   parse is asked once more; one that runs past `timeout_s` is not, since a
+   second try would take as long again (#992). A second failure, a timeout, no
+   other provider, or one over its [budget](#budget-and-budget-presets)
+   window is **review unavailable**: the work is not failed for it, but it is
+   not counted as reviewed either. The `verify_passed` event carries
+   `review_unavailable`, the PR body says the change was not reviewed and why,
+   and `orch metrics` counts the attempt as unavailable, not as a pass. `orch
+   doctor` (`verify.reviewer`) and `orch run`, before the first dispatch, warn
+   when it would be: a `reviewer` that is not installed (verify still asks it
+   for the tasks it did not write, and the review fails twice), or a provider
+   whose tasks only it could review (#624).
    The review's spend is recorded like
    a task attempt's, under `<task>-verify-<attempt>` (#470), so it counts
    against the reviewer's budget window and shows in `orch report usage` and
@@ -1119,8 +1120,16 @@ with the failure as its reason. Each failed attempt is a `verify_failed` event
 (`sent_back: false` on the one that blocked the task), with the review's
 findings uncut under `findings` (`severity`, `file`, `line`, `title`, `detail`);
 each passed attempt is a `verify_passed` event with the `commands` that ran,
-their `duration_s`, and the `reviewer` and `review_model`. The dashboard's
-Changes tab and `orch report summary` read them.
+their `duration_s`, and the `reviewer` and `review_model`. Both carry
+`review_duration_s` when a review was asked for, every try included and
+completed or not. The dashboard's Changes tab and `orch report summary` read
+them.
+
+Before either, a `verify_started` event marks the moment the agent exited and
+the verify began, with `agent_exited_at` and `agent_duration_s`. The attempt's
+`success` event is written only after the verify, dated at the agent's exit;
+until then, and if orch stops in the middle, `verify_started` is what says the
+agent had finished (#992).
 
 **Evidence (#520).** Every verified attempt also leaves a manifest of what
 was checked, at a path that does not change from run to run:
@@ -1134,10 +1143,10 @@ was checked, at a path that does not change from run to run:
 It holds the `verdict` (`passed`, `failed`, `review_unavailable`), the
 commit verified and its base (`head_sha`, `base_sha`), each check with its
 `kind` (`tests`, `typecheck`, `lint`, `build`, `install`, `e2e`) and
-duration, the review (reviewer, blocking count, findings without their
-detail), the change in numbers (`diff`: files, `+`/`−` lines, the most
-changed files), and the E2E run: counts, its directory, every file a test
-left (`media`, with sizes) and the `walkthroughs` of the tests tagged
+duration, the review (reviewer, blocking count, `duration_s`, findings
+without their detail), the change in numbers (`diff`: files, `+`/`−` lines,
+the most changed files), and the E2E run: counts, its directory, every file a
+test left (`media`, with sizes) and the `walkthroughs` of the tests tagged
 `@evidence` (`test('…', { tag: '@evidence' }, …)`): their `test.step`
 titles and video. Write those step titles in the client's language; orch
 does not translate them. Paths are relative to the state directory (media to
@@ -1400,7 +1409,9 @@ It records these events, which `orch events` and the task page show:
 - **`agent_stalled`**: no output and no sign of life for `stall_after_s`. An
   agent waiting on a prompt it cannot get in a headless run looks like this.
   It is recorded again only after the agent shows work and then stops again.
-  With `liveness: false` it is the log alone, as before #524.
+  With `liveness: false` it is the log alone, as before #524. An agent that
+  has exited is never stalled or looping, however long its work then takes to
+  verify (#992).
 - **`agent_resumed`**: the log of an agent flagged `agent_stalled` or
   `agent_waiting` grew again. Until it does, the dashboard shows a stalled
   task as stalled on Now (under attention, with `orch task stop`), on its

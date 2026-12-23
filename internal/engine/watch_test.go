@@ -27,7 +27,7 @@ func watchFixture(t *testing.T) (*reapFixture, string) {
 	f.s.Opts.Cfg.Watch = config.Defaults().Watch // liveness on, as shipped
 	log := filepath.Join(t.TempDir(), "C-1.log")
 	f.s.inFlight[idleChild(t)] = &InFlight{Task: task("C-1", 1, "claude/opus"), Attempt: 1,
-		Route: model.RouteEntry{Backend: model.BackendClaude}, Dispatch: Dispatch{LogPath: log, Cwd: t.TempDir()}}
+		Route: model.RouteEntry{Backend: model.BackendClaude}, Spawned: &Spawned{}, Dispatch: Dispatch{LogPath: log, Cwd: t.TempDir()}}
 	return f, log
 }
 
@@ -100,6 +100,39 @@ func TestWatchStallsASilentAgentThatDoesNothing(t *testing.T) {
 	}
 	if got := f.backend.eventTypes("C-1"); len(got) != 1 || got[0] != EventAgentStalled {
 		t.Fatalf("events = %v, want one agent_stalled at 10 silent minutes", got)
+	}
+}
+
+// TestWatchLeavesAnExitedAgentAlone is #992: the task stays in flight while
+// its work is verified, and a verify longer than stall_after_s was reported
+// as a stuck agent, with advice to stop it. The agent here has exited, after
+// repeating itself, so neither its silence nor its last calls say anything
+// about a running one.
+func TestWatchLeavesAnExitedAgentAlone(t *testing.T) {
+	v := newBlockingVerifier()
+	f, _ := verifyFixture(t, v, 2)
+	write(t, filepath.Join(os.Getenv(FakeProviderEnv), string(model.BackendClaude), "C-1.out"),
+		strings.Repeat(toolLine("a", "go test ./..."), loopRepeats+1)+okResponse().out+"\n")
+	f.s.Opts.Cfg.Watch = config.Defaults().Watch
+	ctx := context.Background()
+
+	if _, err := f.s.Refill(ctx); err != nil {
+		t.Fatalf("Refill: %v", err)
+	}
+	v.waitStarted(t)
+	now := time.Now()
+	for i := range 41 { // 20 silent minutes
+		f.s.WatchAgents(ctx, now.Add(time.Duration(i)*watchInterval))
+	}
+	for _, ev := range f.backend.eventTypes("C-1") {
+		if ev == EventAgentStalled || ev == EventAgentLooping || ev == EventAgentWaiting {
+			t.Errorf("%s recorded for an agent that had exited; its work was being verified", ev)
+		}
+	}
+
+	close(v.release)
+	if _, err := f.s.DrainWait(ctx, 30*time.Second); err != nil {
+		t.Fatalf("DrainWait: %v", err)
 	}
 }
 

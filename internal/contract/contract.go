@@ -109,6 +109,9 @@ type VerifyResult struct {
 	// (no other provider, or no answer that parsed after a retry). The work
 	// is not failed for it, and not counted as reviewed either (#539).
 	ReviewUnavailable string
+	// ReviewDurationS is how long the review took, every try included and
+	// completed or not; 0 when none was asked for.
+	ReviewDurationS float64
 	// HeadSHA and BaseSHA are the commit verified and where its branch
 	// left the base; Diff is the change between them in numbers. Empty
 	// when git could not say (#520).
