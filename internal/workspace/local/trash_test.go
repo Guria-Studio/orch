@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -233,5 +234,110 @@ func TestServerTrashedEmpty(t *testing.T) {
 	items, err := s.f.Trashed(bg)
 	if err != nil || items == nil || len(items) != 0 {
 		t.Fatalf("Trashed = %#v, %v; want an empty list", items, err)
+	}
+}
+
+// The index lives in the home trash, so an item of its name must never land
+// on it: it would be renamed over the record of where everything went.
+func TestServerTrashItemNamedAsTheIndexKeepsTheIndex(t *testing.T) {
+	s := newServerTrash(t)
+	from := filepath.Join(s.proj, trashIndexName)
+	if err := os.WriteFile(from, []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.f.Trash(bg, s.proj, trashIndexName); err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(s.trash, "index (1).jsonl")
+	if b, err := os.ReadFile(to); err != nil || string(b) != "mine\n" {
+		t.Errorf("trashed file = %q, %v; want its content untouched", b, err)
+	}
+	recs := readIndex(t, s.trash)
+	if len(recs) != 2 || recs[1].From != from || recs[1].To != to || recs[1].State != "done" {
+		t.Errorf("index = %+v", recs)
+	}
+}
+
+// A call that answers "cancelled" moved nothing.
+func TestTrashOfACancelledCallMovesNothing(t *testing.T) {
+	s := newServerTrash(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	mac := NewFiles(Options{Roots: s.f.opts.Roots, TrashDir: filepath.Join(s.home, ".Trash")})
+	for name, f := range map[string]Files{"server": s.f, "mac": mac} {
+		if err := f.Trash(ctx, s.proj, "a.txt"); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: Trash = %v, want context.Canceled", name, err)
+		}
+		if _, err := os.Lstat(filepath.Join(s.proj, "a.txt")); err != nil {
+			t.Fatalf("%s: a cancelled Trash moved the file: %v", name, err)
+		}
+	}
+	if recs := readIndex(t, s.trash); len(recs) != 0 {
+		t.Errorf("a cancelled Trash was indexed: %+v", recs)
+	}
+}
+
+// Without its index line an item could not be found again, so nothing moves
+// when the line cannot be written.
+func TestServerTrashWithoutAnIndexMovesNothing(t *testing.T) {
+	s := newServerTrash(t)
+	if err := os.MkdirAll(filepath.Join(s.trash, trashIndexName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for root, rel := range map[string]string{s.proj: "a.txt", s.vproj: "b.txt"} {
+		if err := s.f.Trash(bg, root, rel); err == nil {
+			t.Errorf("Trash(%s) with an index that cannot be written succeeded", rel)
+		}
+		mustExist(t, filepath.Join(root, rel), true)
+	}
+}
+
+// A symlink goes to the trash as a link, and what it names stays.
+func TestServerTrashMovesASymlinkAsALink(t *testing.T) {
+	s := newServerTrash(t)
+	outside := filepath.Join(s.home, "outside")
+	mustFile(t, filepath.Join(outside, "keep.txt"))
+	for name, target := range map[string]string{"todir": outside, "tofile": filepath.Join(outside, "keep.txt"), "dangling": filepath.Join(outside, "none")} {
+		if err := os.Symlink(target, filepath.Join(s.proj, name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.f.Trash(bg, s.proj, name); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got, err := os.Readlink(filepath.Join(s.trash, name)); err != nil || got != target {
+			t.Errorf("%s in the trash = %q, %v; want a link to %s", name, got, err, target)
+		}
+	}
+	mustExist(t, filepath.Join(outside, "keep.txt"), true)
+	// Through the link is outside the folder.
+	if err := os.Symlink(outside, filepath.Join(s.proj, "todir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.f.Trash(bg, s.proj, "todir/keep.txt"); err == nil {
+		t.Error("Trash through a symlink out of the folder was accepted")
+	}
+	mustExist(t, filepath.Join(outside, "keep.txt"), true)
+}
+
+// The host's git discards an untracked file into the same trash (#818).
+func TestHostGitDiscardsAnUntrackedFileIntoTheTrash(t *testing.T) {
+	s := newServerTrash(t)
+	isolateGit(t)
+	gitIn(t, s.proj, "init", "-q")
+	gitIn(t, s.proj, "add", "docs")
+	gitIn(t, s.proj, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "one")
+	g := New(s.f.opts).Git()
+	facts, err := g.PrepareDiscard(bg, s.proj, "a.txt")
+	if err != nil {
+		t.Fatalf("PrepareDiscard: %v", err)
+	}
+	mustExist(t, filepath.Join(s.proj, "a.txt"), true)
+	if err := g.Discard(bg, s.proj, "a.txt", facts.Token); err != nil {
+		t.Fatalf("Discard: %v", err)
+	}
+	mustExist(t, filepath.Join(s.proj, "a.txt"), false)
+	mustExist(t, filepath.Join(s.trash, "a.txt"), true)
+	if items, err := s.f.Trashed(bg); err != nil || len(items) != 1 || items[0].From != filepath.Join(s.proj, "a.txt") {
+		t.Errorf("Trashed = %+v, %v", items, err)
 	}
 }

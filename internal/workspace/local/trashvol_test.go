@@ -232,3 +232,70 @@ func TestTrashVolumeRefusesReadOnlyRoot(t *testing.T) {
 		t.Errorf(".orch-trash exists on a read-only root: %v", err)
 	}
 }
+
+// The owner of a directory can rename and remove what is in it whatever its
+// sticky bit says, so a .orch-trash of another ordinary user is refused.
+func TestTrashVolumeRefusesAStickySharedDirOfAnotherUid(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root's own directory is always accepted")
+	}
+	base := t.TempDir()
+	vol := filepath.Join(base, "vol")
+	item := filepath.Join(vol, "a.txt")
+	mustFile(t, item)
+	shared := filepath.Join(vol, ".orch-trash")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, os.ModeSticky|0o777); err != nil {
+		t.Fatal(err)
+	}
+	v := fakeVolume(t, filepath.Join(base, "home", "trash"), vol)
+	v.uid = os.Getuid() + 1 // the directory is the test user's: another uid's to the resolver
+
+	_, err := v.dest(item)
+	wantNotWritable(t, err, vol)
+	if entries, _ := os.ReadDir(shared); len(entries) != 0 {
+		t.Errorf("a <uid> dir was created in a foreign .orch-trash: %v", entries)
+	}
+}
+
+func TestSharedTrashOwnerAndMode(t *testing.T) {
+	const me, other = 1000, 1001
+	for _, tc := range []struct {
+		name  string
+		owner int
+		mode  os.FileMode
+		want  bool
+	}{
+		{"mine, sticky (as orch makes it)", me, os.ModeSticky | 0o777, true},
+		{"mine, private", me, 0o700, true},
+		{"mine, others only read", me, 0o755, true},
+		{"mine, anyone may rename in it", me, 0o777, false},
+		{"mine, my group may rename in it", me, 0o770, false},
+		{"root's, sticky", 0, os.ModeSticky | 0o777, true},
+		{"root's, anyone may rename in it", 0, 0o777, false},
+		{"another user's, sticky", other, os.ModeSticky | 0o777, false},
+		{"another user's", other, 0o755, false},
+		{"unknown owner", -1, os.ModeSticky | 0o777, false},
+	} {
+		if got := sharedTrashOK(tc.owner, me, tc.mode); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A mount point cannot be renamed: it is refused before a trash is made
+// inside it.
+func TestTrashVolumeRefusesAMountPointItself(t *testing.T) {
+	base := t.TempDir()
+	vol := filepath.Join(base, "vol")
+	mustFile(t, filepath.Join(vol, "a.txt"))
+	v := fakeVolume(t, filepath.Join(base, "home", "trash"), vol)
+
+	_, err := v.dest(vol)
+	wantNotWritable(t, err, vol)
+	if _, err := os.Lstat(filepath.Join(vol, ".orch-trash")); !os.IsNotExist(err) {
+		t.Errorf("a .orch-trash was made in the mount point: %v", err)
+	}
+}

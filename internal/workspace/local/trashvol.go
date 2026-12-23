@@ -74,6 +74,9 @@ func (v trashVolume) dest(item string) (trashDest, error) {
 	if dev == homeDev {
 		return trashDest{Dir: v.home, Volume: root, Dev: dev}, nil
 	}
+	if root == item { // a mount point: nothing can rename it, least of all into itself
+		return trashDest{}, errVolumeNotWritable(root)
+	}
 	dir, err := v.volumeTrash(root)
 	if err != nil {
 		return trashDest{}, err
@@ -182,15 +185,25 @@ func ownerOf(fi os.FileInfo) int {
 	return -1
 }
 
-// sharedOK: .orch-trash is a real directory, and either sticky and
-// world-writable (shared like /tmp) or owned by the uid.
+// sharedOK: .orch-trash is a real directory nobody else can rename or remove
+// <uid>/ in (sharedTrashOK).
 func (v trashVolume) sharedOK(p string) bool {
 	fi, err := os.Lstat(p)
 	if err != nil || !fi.Mode().IsDir() {
 		return false
 	}
-	sticky := fi.Mode()&os.ModeSticky != 0 && fi.Mode().Perm()&0o002 != 0
-	return sticky || ownerOf(fi) == v.uid
+	return sharedTrashOK(ownerOf(fi), v.uid, fi.Mode())
+}
+
+// sharedTrashOK: a directory of owner with mode keeps uid's entry in it safe.
+// Its owner can rename and remove any entry whatever the sticky bit says, so
+// that is root or uid (#818); anyone else who may write to it needs the
+// sticky bit against them.
+func sharedTrashOK(owner, uid int, mode os.FileMode) bool {
+	if owner != 0 && owner != uid {
+		return false
+	}
+	return mode.Perm()&0o022 == 0 || mode&os.ModeSticky != 0
 }
 
 // ownOK: <uid>/ is a real directory owned by the uid with mode exactly 0700.

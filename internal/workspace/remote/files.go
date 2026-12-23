@@ -13,9 +13,10 @@ import (
 // and sends $/cancel (NFR-5): the server's handler sees its context cancelled.
 const fileDeadline = 10 * time.Second
 
-// files is the Files of a remote server (C6). Everything but Trash, Trashed,
-// Upload and Capabilities is served end to end (F6.1, F6.2); those answer
-// remote.protocol from the embedded unfilled until F6.3 fills them. unfilled also keeps Err for the "this part is not filled" check.
+// files is the Files of a remote server (C6). Everything but Upload (the
+// client's own upload.go) and Capabilities (what this Mac's menu offers) is
+// served end to end; those two answer remote.protocol from the embedded
+// unfilled, which also keeps Err for the "this part is not filled" check.
 type files struct {
 	unfilled
 	c *Client
@@ -194,6 +195,18 @@ func (f files) Transfer(ctx context.Context, root string, req workspace.Transfer
 		Root string                    `json:"root"`
 		Req  workspace.TransferRequest `json:"req"`
 	}{root, req})
+}
+
+// Trash moves an entry into the server's trash (files.Trash, D18): a rename
+// on the server, or a coded refusal with nothing moved.
+func (f files) Trash(ctx context.Context, root, rel string) error {
+	return f.c.fileCall(ctx, wire.MethodFilesTrash, relParams{root, rel}, nil)
+}
+
+// Trashed lists what is in the server's trash and where each item came from
+// (files.Trashed).
+func (f files) Trashed(ctx context.Context) ([]workspace.TrashItem, error) {
+	return call[[]workspace.TrashItem](ctx, f, wire.MethodFilesTrashed, nil)
 }
 
 // Paste copies srcRel into the folder dirRel on the server (files.Paste).

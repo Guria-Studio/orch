@@ -104,17 +104,23 @@ func (f Files) Trash(ctx context.Context, root, rel string) error {
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err // past here the item moves, and the answer says so
+	}
 	if err := trashRename(from, to); err != nil {
 		if errors.Is(err, syscall.EXDEV) {
 			return errors.New("cannot move to the Trash: the project is on another volume than your home folder")
 		}
 		return err
 	}
-	return ctx.Err()
+	return nil
 }
 
 // trashPerVolume is the server's Trash of the absolute item from (D18).
 func (f Files) trashPerVolume(ctx context.Context, from string, isDir bool) error {
+	if err := ctx.Err(); err != nil {
+		return err // past here the item moves, and the answer says so
+	}
 	home := f.opts.TrashDir
 	d, err := trashVolumeFor(home).dest(from)
 	if err != nil {
@@ -122,30 +128,35 @@ func (f Files) trashPerVolume(ctx context.Context, from string, isDir bool) erro
 	}
 	trashMu.Lock()
 	defer trashMu.Unlock()
+	// The index is there before a name is chosen, so an item called like it
+	// finds the name taken instead of being renamed over it.
+	index := filepath.Join(home, trashIndexName)
+	if err := appendTrashIndex(index, nil); err != nil {
+		return err
+	}
 	to, err := freeTrashName(d.Dir, filepath.Base(from), isDir)
 	if err != nil {
 		return err
 	}
 	rec := trashRecord{From: from, To: to, Volume: d.Volume, Dev: d.Dev, At: f.trashNow(), State: "moving"}
-	index := filepath.Join(home, trashIndexName)
-	if err := appendTrashIndex(index, rec); err != nil {
+	if err := appendTrashIndex(index, &rec); err != nil {
 		return err
 	}
 	if err := trashRename(from, to); err != nil {
 		rec.State = "failed"
-		_ = appendTrashIndex(index, rec)
+		_ = appendTrashIndex(index, &rec)
 		if errors.Is(err, syscall.EXDEV) {
 			return errVolumeNotWritable(d.Volume)
 		}
 		return err
 	}
 	rec.State = "done"
-	if err := appendTrashIndex(index, rec); err != nil {
+	if err := appendTrashIndex(index, &rec); err != nil {
 		// The item is whole in the trash and its "moving" line already
 		// names it, so Trashed still lists it.
 		return err
 	}
-	return ctx.Err()
+	return nil
 }
 
 // freeTrashName is the first of name, "stem (1)ext", "stem (2)ext"... not taken
@@ -184,16 +195,21 @@ func (f Files) trashNow() string {
 
 // appendTrashIndex appends rec as one line to index (created 0600, never
 // through a symlink) and syncs it, so the line is on disk before the rename.
-func appendTrashIndex(index string, rec trashRecord) error {
-	line, err := json.Marshal(rec)
-	if err != nil {
-		return err
+// A nil rec only makes sure the index exists and can be written.
+func appendTrashIndex(index string, rec *trashRecord) error {
+	var line []byte
+	if rec != nil {
+		b, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		line = append(b, '\n')
 	}
 	fh, err := os.OpenFile(index, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- the trash index path, opened O_NOFOLLOW
 	if err != nil {
 		return err
 	}
-	if _, err := fh.Write(append(line, '\n')); err != nil {
+	if _, err := fh.Write(line); err != nil {
 		_ = fh.Close()
 		return err
 	}

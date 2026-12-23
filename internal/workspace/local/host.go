@@ -83,7 +83,12 @@ func NewWithStart(opts Options, start StartFunc) workspace.Host {
 	}
 	h.orch.init = initAdmit{admit: h.Admit}
 	h.orch.bin, h.orch.binFunc, h.orch.env = opts.OrchBin, opts.OrchBinFunc, opts.Env
-	h.git = NewGit(GitOptions{Admit: h.Admit, Roots: opts.Roots, Now: opts.Clock})
+	gopts := GitOptions{Admit: h.Admit, Roots: opts.Roots, Now: opts.Clock}
+	if opts.TrashDir != "" { // Discard of an untracked file is Files.Trash
+		gopts.Trash = func(root, rel string) error { return NewFiles(opts).Trash(context.Background(), root, rel) }
+		gopts.TrashReady = func() error { return ensureHomeTrash(opts.TrashDir) }
+	}
+	h.git = NewGit(gopts)
 	h.search = NewSearch(SearchOptions{Admit: h.Admit, Git: h.git})
 	// A folder's own agent command runs only as the Mac allowed it (the
 	// daemon has no one to ask): RequireTrusted.
