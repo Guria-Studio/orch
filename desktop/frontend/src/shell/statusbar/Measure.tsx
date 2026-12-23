@@ -6,7 +6,7 @@ export type Measured = { key: string; node: ReactNode };
 // invisible and out of the way, so FitRow can read how wide each one is without
 // the visible row's own squeezing. `aria-hidden`, `visibility: hidden`, absolute,
 // and nothing in it can take focus.
-export function Measure({ rowRef, entries }: { rowRef: RefObject<HTMLDivElement>; entries: Measured[] }) {
+export function Measure({ rowRef, entries }: { rowRef: RefObject<HTMLDivElement | null>; entries: Measured[] }) {
   // The items are real buttons: take them out of the tab order after every render.
   useLayoutEffect(() => {
     const row = rowRef.current;

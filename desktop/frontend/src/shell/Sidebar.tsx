@@ -39,7 +39,7 @@ type Props = {
   chatId: string;
   view: View;
   query: string;
-  searchRef: RefObject<HTMLInputElement>;
+  searchRef: RefObject<HTMLInputElement | null>;
   onQuery: (q: string) => void;
   onView: (v: View) => void;
   onConversation: (id: string) => void;
