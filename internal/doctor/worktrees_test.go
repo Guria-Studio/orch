@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 func runGitDoctor(t *testing.T, dir string, args ...string) {
@@ -58,6 +60,33 @@ func TestCheckOrphanWorktreesRegisteredWorktreeIsNotOrphan(t *testing.T) {
 	c := CheckOrphanWorktrees(root)
 	if c.Status != StatusOK {
 		t.Errorf("c = %+v, want ok (registered worktree + matching branch)", c)
+	}
+}
+
+// A project opened through a symlink: git prints its worktrees' resolved paths,
+// and a live one is still no orphan while a stale one beside it is.
+func TestCheckOrphanWorktreesThroughASymlink(t *testing.T) {
+	real := newTestGitRepo(t)
+	links := t.TempDir()
+	root := filepath.Join(links, "p")
+	for link, target := range map[string]string{root: real, worktree.Dir(root): worktree.Dir(real)} {
+		if err := os.MkdirAll(target, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGitDoctor(t, root, "worktree", "add", filepath.Join(worktree.Dir(root), "F3.T1"), "-b", "orch/F3.T1")
+
+	if c := CheckOrphanWorktrees(root); c.Status != StatusOK {
+		t.Errorf("c = %+v, want ok (registered worktree, reached through a link)", c)
+	}
+	if err := os.Mkdir(filepath.Join(worktree.Dir(root), "F9.T9"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if c := CheckOrphanWorktrees(root); c.Status != StatusWarn || !strings.Contains(c.Detail, "F9.T9") || strings.Contains(c.Detail, "F3.T1") {
+		t.Errorf("c = %+v, want warn naming the stale F9.T9 only", c)
 	}
 }
 
