@@ -26,6 +26,11 @@ Last wins:
 from**, which is the fastest way to answer "why is orch doing that?". A credential
 that is set prints as `(set)`.
 
+`orch config set` and the dashboard's Settings page edit the file in place:
+comments, key order and the keys they do not touch stay, and so do blank lines,
+except in a file where putting them back would change a value written over
+several lines; it is then written without them.
+
 > **Duplicate keys.** YAML allows the same key twice; the last one silently
 > replaces the first, taking its whole subtree with it. orch matches that
 > behaviour — its own packaged config had a duplicate `dashboard:` for
@@ -725,8 +730,11 @@ is absent and a webhook is set, a run prints one `note:` line on stderr naming
 `orch notify progress on` and `off`.
 
 **With `orch run --task-locks`, every instance sends its own report** to the same
-channel: the counts and the spend are the project's, the ETA is that instance's,
-and the first line names it (`7/16 done (run 1a2b3c4d)`).
+channel, and the first line names it (`7/16 done (run 1a2b3c4d)`). The counts and
+the spend are the project's. The ETA is for all the work left (within that
+instance's `--only` and `--max-tasks`) at that instance's pace, as if no other
+were working: it is not the instance's share, so with several at work the real
+end comes sooner.
 
 The report is posted from the dispatch loop, like every message here, so a
 webhook that hangs holds a tick for up to `timeout_s` per channel, once per
