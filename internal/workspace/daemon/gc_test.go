@@ -145,6 +145,12 @@ func TestGCRemovesStrayInstallDirs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stray, "orch"), []byte("half"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	old := time.Now().Add(-2 * installGrace)
+	for _, p := range []string{filepath.Join(stray, "sub"), filepath.Join(stray, "orch"), stray} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// The install's own temporary link is not ours to judge.
 	if err := os.Symlink(keyD, filepath.Join(bin, ".current.123")); err != nil {
 		t.Fatal(err)
@@ -155,6 +161,55 @@ func TestGCRemovesStrayInstallDirs(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(bin, ".current.123")); err != nil {
 		t.Fatalf(".current.123 was removed: %v", err)
+	}
+}
+
+// Another Mac may be half-way through an install while this daemon collects:
+// what it writes is the only sign, since no process runs from the directory
+// (#819).
+func TestGCKeepsAnInstallInProgress(t *testing.T) {
+	fresh, old := time.Now(), time.Now().Add(-2*installGrace)
+	for _, tc := range []struct {
+		name      string
+		dir, file time.Time // when each was last written; a zero file: none yet
+		kept      bool
+	}{
+		{"just created, nothing uploaded yet", fresh, time.Time{}, true},
+		{"a slow upload into an old directory", old, fresh, true},
+		{"nothing written for a long time", old, old, false},
+		{"empty and old", old, time.Time{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := binFixture(t, t.TempDir())
+			dir := filepath.Join(bin, ".install.x1")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.file.IsZero() {
+				in := filepath.Join(dir, "orch.in")
+				if err := os.WriteFile(in, []byte("half"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(in, tc.file, tc.file); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chtimes(dir, tc.dir, tc.dir); err != nil {
+				t.Fatal(err)
+			}
+			collect(t, bin, noProcess)
+			_, err := os.Lstat(dir)
+			if tc.kept && err != nil {
+				t.Fatalf("the install in progress was removed: %v", err)
+			}
+			if !tc.kept && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("the stray install is still there (%v)", err)
+			}
+			// The versions are collected all the same.
+			if _, err := os.Lstat(filepath.Join(bin, keyA)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("an old version was kept (%v)", err)
+			}
+		})
 	}
 }
 

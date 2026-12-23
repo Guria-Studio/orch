@@ -308,7 +308,9 @@ confinement there (NFR-5).
   each one's executable path read from the kernel with the
   `kern.procargs2` sysctl, since `comm` is argv[0] and a run started by
   `run.start` sets that to `orch` (#819); an absolute `comm` still counts),
-  plus stray `.install.*` directories.
+  plus stray `.install.*` directories: those nothing was written to, neither
+  the directory nor a file in it, for 15 minutes. A younger one may be
+  another Mac's install in progress and is left for a later GC (#819).
 
 ### C5 — Session streams (Go, `internal/workspace/stream/`, new)
 
@@ -433,8 +435,10 @@ apart, and install orch on a server.
   binary from stdin until EOF (`cat`, so nothing is over-read), into
   `$(mktemp -d ~/.orch/bin/.install.XXXXXX)` (`umask 077`), gunzips it when
   `gz` was probed, checks its sha256 with `sha256sum` or `shasum -a 256` when
-  present, `chmod 0755`, runs `orch --version` and compares it with the
-  expected version (this also catches a `noexec` home), then `mv` of the
+  present (with neither, the bytes received must be as many as were sent,
+  checked before the gunzip and refused as `remote.checksum`: a binary cut
+  short can still answer `--version`, #819), `chmod 0755`, runs
+  `orch --version` and compares it with the expected version (this also catches a `noexec` home), then `mv` of the
   temporary **directory** to `~/.orch/bin/<key>` (one `rename(2)`; a key
   already there is kept) and an atomic flip of `~/.orch/bin/current` (a
   temporary symlink renamed over it). Any failure leaves either the old
@@ -642,7 +646,7 @@ under the user cache dir). No SSH secret is stored anywhere.
 ~/.orch/
   bin/<key>/orch               installed versions (key = <version>-<sha12>)
   bin/current -> <key>         the key the last connected app attached with; first on PATH of what the daemon starts
-  bin/.install.XXXXXX/         an install in progress (removed on failure or by GC)
+  bin/.install.XXXXXX/         an install in progress (removed on failure, or by GC once 15 min old)
   run/ws.sock, run/ws.lock     the daemon's socket (dir 0700) and its flock
   log/workspace.log            daemon log, 1 MiB × 2
   workspace/folders.json       {clients: {<clientId>: [abs paths]}}
@@ -1190,7 +1194,7 @@ unchanged (C3).
   the app's own minimum (`-mmacosx-version-min=12.0`,
   `desktop/build/darwin/Taskfile.yml:57`), ships 8.6.
 - The server needs a POSIX `sh`, `uname`, `mkdir`, `cat`, `mv`, `chmod`,
-  `ln`; `gunzip`, `mktemp`, `sha256sum`/`shasum` are used when present
+  `ln`, `wc`; `gunzip`, `mktemp`, `sha256sum`/`shasum` are used when present
   (NFR-13).
 - One Mac at a time (PRD): two Macs on different app versions each ask to
   end the other's sessions on connect; not designed for.
