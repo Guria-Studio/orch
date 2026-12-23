@@ -243,6 +243,10 @@ func matchFolders(path string) []string {
 // that matches it, whether or not the folder is there; "" when nothing does.
 // Add of that entry is how to try again a folder that was not found.
 func (p *Projects) SavedEntry(folder string) string {
+	if folder == "" {
+		return ""
+	}
+	folder = filepath.Clean(folder)
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	for _, entry := range p.settings.Projects {

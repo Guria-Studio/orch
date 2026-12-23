@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   api: { Open: vi.fn(), Close: vi.fn(), Write: vi.fn(), Resize: vi.fn(), Attach: vi.fn(), Detach: vi.fn() },
   emit: (_: { id: string; data?: string }) => {},
   toast: vi.fn(),
+  modes: { bracketedPasteMode: false },
 }));
 vi.mock("../toasts", () => ({ toast: h.toast, toastError: vi.fn(), refuseOffline: vi.fn() }));
 // The chunk's load waits for the test's gate.
@@ -39,7 +40,7 @@ vi.mock("@xterm/xterm", () => ({
     cols = 80;
     rows = 24;
     options = {};
-    modes = {};
+    modes = h.modes;
     private area = document.createElement("textarea");
     loadAddon(a: { activate: (t: unknown) => void }) {
       a.activate(this);
@@ -108,7 +109,7 @@ const heldOpen = () => {
   h.api.Open.mockReturnValue(new Promise((r) => (answer = r)));
   return () => act(async () => answer("L1"));
 };
-const REFUSED = expect.stringContaining("would run each line as it is pasted");
+const REFUSED = expect.stringContaining("until the shell is ready");
 const written = () => h.api.Write.mock.calls.map((c) => c[1]).join("");
 
 beforeEach(() => {
@@ -116,6 +117,7 @@ beforeEach(() => {
   Object.assign(h, { gate: null, loads: 0, log: [], output: "" });
   for (const f of Object.values(h.api)) f.mockReset().mockResolvedValue(undefined);
   h.toast.mockReset();
+  h.modes.bracketedPasteMode = false;
   h.api.Open.mockImplementation(async () => {
     h.log.push("open");
     h.emit({ id: "L1", data: btoa("$ ") }); // the prompt, before Open has answered
@@ -173,8 +175,9 @@ describe("while the chunk loads", () => {
     await opened();
     expect(h.api.Open).toHaveBeenCalledOnce();
     expect(h.api.Write).not.toHaveBeenCalled();
-    h.term!.type("k"); // the shell is open: as always from here
-    expect(written()).toBe("k");
+    h.modes.bracketedPasteMode = true; // its prompt is there
+    for (const k of "yz\rls\r") h.term!.type(k); // "x" was typed before: its line goes whole
+    expect(written()).toBe("ls\r");
   });
 
   it("refuses one made in xterm too, the shell not open yet", async () => {
@@ -189,6 +192,10 @@ describe("while the chunk loads", () => {
     expect(h.toast.mock.calls).toEqual([["warning", REFUSED]]);
     await answer();
     expect(h.api.Write).not.toHaveBeenCalled();
+    paste("one\ntwo"); // open, its prompt not there yet
+    expect(h.toast).toHaveBeenCalledTimes(2);
+    expect(h.api.Write).not.toHaveBeenCalled();
+    h.modes.bracketedPasteMode = true;
     paste("three\nfour"); // xterm's own from here
     expect(written()).toBe("three\rfour");
   });
@@ -218,6 +225,65 @@ describe("while the chunk loads", () => {
     press("Enter", { keyCode: 229 }); // still this box's
     await vi.waitFor(() => expect(written()).toBe("echo 日本"));
     expect(document.activeElement?.getAttribute("aria-label")).toBe("xterm");
+  });
+
+  // macOS's bash and sh never turn on bracketed paste.
+  it.each([
+    ["prints a prompt: a second after it", "$ ", 1000],
+    ["prints nothing: ten seconds after it opened", "", 10_000],
+  ])("a shell without bracketed paste that %s, a paste is xterm's own", async (_, prompt, ms) => {
+    h.api.Open.mockImplementation(async () => {
+      if (prompt) h.emit({ id: "L1", data: btoa(prompt) });
+      return "L1";
+    });
+    const { TerminalView } = await setup();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      render(<TerminalView root="/p" active fontSize={13} />);
+      await settle();
+      vi.setSystemTime(Date.now() + ms - 1);
+      paste("one\ntwo");
+      expect(h.api.Write).not.toHaveBeenCalled();
+      expect(h.toast).toHaveBeenCalledOnce();
+      vi.setSystemTime(Date.now() + 1);
+      paste("one\ntwo");
+      expect(written()).toBe("one\rtwo");
+      h.emit({ id: "L1", data: btoa("more") }); // for good: a command's output does not start it over
+      paste("three\nfour");
+      expect(written()).toBe("one\rtwothree\rfour");
+      expect(h.toast).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits a little after a composition, for its Enter to come to this box", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    fireEvent.compositionStart(box());
+    await opened();
+    vi.useFakeTimers();
+    try {
+      fireEvent.compositionEnd(box());
+      act(() => void vi.advanceTimersByTime(49));
+      expect(document.activeElement).toBe(box());
+      act(() => void vi.advanceTimersByTime(1));
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("xterm");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a composition whose end is never told ends when the box loses the focus", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    fireEvent.compositionStart(box());
+    fireEvent.input(box(), { target: { value: "é" }, isComposing: true });
+    await opened();
+    expect(h.api.Open).not.toHaveBeenCalled();
+    act(() => box().blur());
+    await vi.waitFor(() => expect(written()).toBe("é"));
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("keeps the keys it handles from the window's shortcuts, and only those", async () => {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // serverTrash is a daemon-like Files (PerVolumeTrash, TrashDir ~/.orch/trash)
@@ -642,7 +645,8 @@ func TestServerTrashRefusesTheTrashItself(t *testing.T) {
 		{s.vol, ".orch-trash/" + uid + "/.gitignore"},
 	} {
 		err := s.f.Trash(bg, tc.root, tc.rel)
-		if err == nil || !strings.Contains(err.Error(), "trash itself") {
+		code, params := workspace.CodeOf(err)
+		if code != "trash.is_trash" || !strings.HasSuffix(params["path"], path.Base(tc.rel)) {
 			t.Errorf("Trash(%s, %s) = %v, want a refusal", tc.root, tc.rel, err)
 		}
 		mustExist(t, filepath.Join(tc.root, tc.rel), true)

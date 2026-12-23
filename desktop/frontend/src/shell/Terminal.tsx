@@ -6,7 +6,7 @@ import { errorText } from "../coded";
 import { useT } from "../i18n";
 import { take } from "../terminalInbox";
 import { keyData } from "../terminalKeys";
-import { keepKey, keepText, type Typed } from "../terminalTyped";
+import { StartupInput } from "../terminalTyped";
 
 type PaneView = (typeof import("./TerminalPane"))["TerminalPane"];
 
@@ -40,7 +40,7 @@ export function TerminalView(props: Props) {
   const [error, setError] = useState("");
   const [slow, setSlow] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  const typed: Typed = useRef<string | null>(""); // what is typed before the shell opens, sent once it does
+  const [typed] = useState(() => new StartupInput()); // what is typed before the shell opens, sent once it does
   const composing = useRef(false);
   const swap = useRef<(() => void) | null>(null); // the loaded view, waiting for a composition to end
   const grabFocus = useRef(true); // the view takes the focus from here, never from where the person went meanwhile
@@ -66,7 +66,7 @@ export function TerminalView(props: Props) {
       (err) => {
         if (gone) return;
         // Retry starts clean: what was typed is not on screen to check.
-        typed.current = "";
+        typed.clear();
         composing.current = false;
         setError(errorText(err));
       },
@@ -108,8 +108,13 @@ export function TerminalView(props: Props) {
       </div>
     );
   const takeText = (el: HTMLTextAreaElement) => {
-    keepText(typed, el.value);
+    typed.text(el.value);
     el.value = "";
+  };
+  const composed = (el: HTMLTextAreaElement) => {
+    composing.current = false;
+    takeText(el);
+    if (swap.current) setTimeout(swap.current, COMPOSED_MS);
   };
   return (
     <div aria-busy className="relative size-full bg-[#0a0a0a] py-1 pl-2">
@@ -127,15 +132,13 @@ export function TerminalView(props: Props) {
           if (data === null) return;
           e.preventDefault();
           e.stopPropagation(); // as xterm does: not a shortcut of the window's too
-          keepKey(typed, data);
+          typed.key(data);
         }}
         onCompositionStart={() => (composing.current = true)}
         onInput={(e) => !(e.nativeEvent as InputEvent).isComposing && takeText(e.currentTarget)}
-        onCompositionEnd={(e) => {
-          composing.current = false;
-          takeText(e.currentTarget);
-          if (swap.current) setTimeout(swap.current, COMPOSED_MS);
-        }}
+        onCompositionEnd={(e) => composed(e.currentTarget)}
+        // One whose end is never told must not hold the view back.
+        onBlur={(e) => composing.current && composed(e.currentTarget)}
       />
     </div>
   );

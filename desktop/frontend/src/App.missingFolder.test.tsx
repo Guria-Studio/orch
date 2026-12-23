@@ -29,13 +29,15 @@ const h = vi.hoisted(() => {
     );
   const module = (prefix: string) =>
     new Proxy({}, { has: () => true, get: (_, k) => (typeof k === "string" && k !== "then" ? service(prefix + k) : undefined) });
-  return { calls, answers, module };
+  const listeners = new Map<string, (ev: { data: unknown }) => void>();
+  const emit = (name: string, data: unknown) => listeners.get(name)?.({ data });
+  return { calls, answers, module, listeners, emit };
 });
 
 vi.mock("../bindings/github.com/Guria-Studio/orch/desktop", () => h.module(""));
 vi.mock("@wailsio/runtime", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  Events: { On: () => () => {}, Off: () => {}, Emit: () => Promise.resolve() },
+  Events: { On: (name: string, fn: (ev: { data: unknown }) => void) => (h.listeners.set(name, fn), () => {}), Off: () => {}, Emit: () => Promise.resolve() },
   Call: { ByName: () => Promise.resolve(null) },
   Browser: { OpenURL: () => Promise.resolve() },
   Clipboard: { SetText: () => Promise.resolve(), Text: () => Promise.resolve("") },
@@ -206,6 +208,24 @@ describe("a conversation saved in a folder no longer added", () => {
     expect(composer().value).toBe("and now?"); // what was typed stayed
     await act(async () => void fireEvent.keyDown(composer(), { key: "Enter" }));
     await waitFor(() => expect(argsOf("ChatService.Send")).toEqual([["c1", "and now?"]]));
+  });
+
+  it("one already running goes on without the folder: its agent is there", async () => {
+    await openSavedChat(chat("/w/a"));
+    const say = async (text: string) => {
+      fireEvent.change(composer(), { target: { value: text } });
+      await act(async () => void fireEvent.keyDown(composer(), { key: "Enter" }));
+    };
+    await say("first");
+    await waitFor(() => expect(argsOf("ChatService.Send")).toEqual([["c1", "first"]]));
+    await act(async () => h.emit("chat", { session: "c1", event: { kind: "turn_end", stopReason: "end_turn" } }));
+    await removeFolder("/w/a");
+    await click(screen.getByRole("tab", { name: /Earlier/ }));
+    await waitFor(() => expect(missing()).toBeTruthy());
+    await say("second");
+    await waitFor(() => expect(argsOf("ChatService.Send")).toHaveLength(2));
+    expect(argsOf("ChatService.Send")[1]).toEqual(["c1", "second"]);
+    expect(argsOf("ChatService.Resume")).toHaveLength(1);
   });
 
   it("on a server: added again there", async () => {
