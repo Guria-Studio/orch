@@ -38,7 +38,7 @@ import { Home } from "./shell/Home";
 import { middleView } from "./home";
 import { TaskPage } from "./shell/TaskPage";
 import { TaskDiffTab } from "./shell/TaskDiffTab";
-import { TerminalView } from "./shell/Terminal";
+import { prefetchTerminal, TerminalView } from "./shell/Terminal";
 import { usePrefs, type Section } from "./shell/prefs";
 import { OPEN_USAGE_SETTINGS_EVENT } from "./shell/Usage";
 import { usageStore } from "./usageStore";
@@ -342,6 +342,9 @@ export default function App() {
     }
   };
 
+  // xterm.js (the terminal's chunk) loads once startup has settled, so a
+  // terminal opened later draws at once.
+  useEffect(() => whenIdle(prefetchTerminal), []);
   // Monaco (the file editor's chunk) loads once startup has settled, so the
   // first file opened usually finds it there.
   useEffect(() => whenIdle(prefetchEditor), []);
