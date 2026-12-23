@@ -713,3 +713,49 @@ func TestPushedWorkCommentsItsEvidenceOnThePR(t *testing.T) {
 		})
 	}
 }
+
+// TestWorkThatCannotBeCommittedIsNotPublished (#1026): a commit that fails used
+// to be only logged, the branch pushed without the work, and the worktree
+// removed with it. Now nothing is verified, pushed or removed, and the block
+// says where the work is and why.
+func TestWorkThatCannotBeCommittedIsNotPublished(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(f *reapFixture, v *scriptedVerifier)
+	}{
+		{"verified", func(f *reapFixture, v *scriptedVerifier) { f.s.Verifier = v }},
+		{"guarded only", func(f *reapFixture, _ *scriptedVerifier) { f.s.Opts.Cfg.Guard.Secrets = "block" }},
+		{"neither", func(*reapFixture, *scriptedVerifier) {}},
+		{"landed locally", func(f *reapFixture, _ *scriptedVerifier) { f.s.Opts.LocalMerge = true }},
+		{"the agent did not report", func(f *reapFixture, _ *scriptedVerifier) { f.backend.status["C-1"] = model.StatusInProgress }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, remote := verifyFixture(t, nil, 1)
+			f.s.Verifier = nil
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), "printf 'new\\n' > feature.txt\n")
+			hook := filepath.Join(f.s.Opts.Cwd, ".git", "hooks", "pre-commit")
+			write(t, hook, "#!/bin/sh\necho lint says no >&2\nexit 1\n")
+			if err := os.Chmod(hook, 0o700); err != nil { // #nosec G302 -- a hook has to be executable
+				t.Fatal(err)
+			}
+			v := &scriptedVerifier{answers: []string{""}}
+			tc.setup(f, v)
+			f.runOnce(t)
+
+			if st, _ := f.s.Queue.Status("C-1"); st != model.StatusBlocked || len(v.reqs) != 0 {
+				t.Errorf("status = %q after %d verifies, want blocked and none", st, len(v.reqs))
+			}
+			wt := filepath.Join(f.s.Opts.Cwd+".worktrees", "C-1")
+			if _, err := os.Stat(filepath.Join(wt, "feature.txt")); err != nil {
+				t.Errorf("the work is gone: %v", err)
+			}
+			if files, ok := remoteBranchFiles(t, remote, "orch/C-1"); ok {
+				t.Errorf("pushed %q, want nothing", files)
+			}
+			reason, _ := f.backend.eventExtra("C-1", EventFail)["reason"].(string)
+			if !strings.Contains(reason, wt) || !strings.Contains(reason, "lint says no") {
+				t.Errorf("reason = %q, want one naming %s and what the hook said", reason, wt)
+			}
+		})
+	}
+}

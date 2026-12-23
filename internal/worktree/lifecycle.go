@@ -571,11 +571,13 @@ func (m *Manager) CommitPending(taskID, message string) (bool, error) {
 	if _, err := m.run(taskID, "git", "-C", wt, "add", "-A"); err != nil {
 		return false, err
 	}
-	status, err := m.run(taskID, "git", "-C", wt, "status", "--porcelain")
+	// What is staged, not the status: files a build left inside a submodule
+	// show there and are not this repository's to commit.
+	staged, err := m.run(taskID, "git", "-C", wt, "diff", "--cached", "--name-only")
 	if err != nil {
 		return false, err
 	}
-	if strings.TrimSpace(status) == "" {
+	if strings.TrimSpace(staged) == "" {
 		return false, nil
 	}
 	if _, err := m.run(taskID, "git", "-C", wt,

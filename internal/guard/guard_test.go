@@ -173,3 +173,13 @@ func TestSecret(t *testing.T) {
 		t.Errorf("Secret = %q, want none", got)
 	}
 }
+
+// Git ends a name with a space in it with a tab, and quotes one with anything
+// odder in it: an .env there is one all the same.
+func TestScanFindsAnEnvFileUnderAnOddName(t *testing.T) {
+	for _, name := range []string{"b/my app/.env\t", `"b/caf\303\251/.env"`} {
+		if got := Scan("--- /dev/null\n+++ " + name + "\n@@ -0,0 +1 @@\n+A=1\n"); len(got) != 1 || got[0].Rule != RuleSecrets {
+			t.Errorf("Scan of %q = %+v, want an environment file", name, got)
+		}
+	}
+}
