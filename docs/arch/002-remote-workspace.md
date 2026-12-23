@@ -897,7 +897,8 @@ state, since}`, `remote.timeout`, `remote.busy`, `remote.protocol`,
 `remote.linger_needed {user}`,
 `run.already_running {pid, started}`, `run.not_running`,
 `agent.not_logged_in {agent, command}`, `agent.not_installed {agent}`,
-`trash.volume_not_writable {volume}`, `trash.volume_other_owner {volume}`.
+`trash.volume_not_writable {volume}`, `trash.volume_other_owner {volume}`,
+`trash.is_trash {path}`.
 The existing `files.*` and `git.*` codes travel unchanged (C3).
 
 ## Decisions
@@ -1128,7 +1129,7 @@ The existing `files.*` and `git.*` codes travel unchanged (C3).
     rename and remove what is in it whatever the sticky bit says. So on a
     volume several people delete from, the first one's `.orch-trash` refuses
     the others until root owns it
-    (`sudo chown root <volume root>/.orch-trash`); that refusal has its own
+    (`sudo chown -h root <volume root>/.orch-trash`); that refusal has its own
     code, `trash.volume_other_owner {volume}`, whose text says so.
   - **Out of git.** The volume root can be a repository itself (a container's
     `/workspace`, a data disk), so `<uid>/` gets a `.gitignore` with `*` when

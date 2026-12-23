@@ -72,7 +72,7 @@ func errVolumeNotWritable(volume string) error {
 // another ordinary user made (sharedTrashOK), with what an admin can do.
 func errVolumeOtherOwner(volume string) error {
 	return workspace.NewCoded("trash.volume_other_owner",
-		fmt.Sprintf("the trash on %s belongs to another user; an admin can fix it with: sudo chown root %q", volume, filepath.Join(volume, volumeTrashName)),
+		fmt.Sprintf("the trash on %s belongs to another user; an admin can fix it with: sudo chown -h root %q", volume, filepath.Join(volume, volumeTrashName)),
 		"volume", volume)
 }
 

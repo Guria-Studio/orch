@@ -52,7 +52,7 @@ func wantOtherOwner(t *testing.T, err error, volume string) {
 	if code != "trash.volume_other_owner" || params["volume"] != volume {
 		t.Fatalf("err = %v (code %q, params %v), want trash.volume_other_owner {volume: %s}", err, code, params, volume)
 	}
-	if !strings.Contains(err.Error(), "chown root") {
+	if !strings.Contains(err.Error(), "chown -h root") {
 		t.Errorf("err = %v, want how an admin fixes it", err)
 	}
 }

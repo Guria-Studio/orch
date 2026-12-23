@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Events } from "@wailsio/runtime";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -10,7 +10,7 @@ import { pasteData } from "../codeToTerminal";
 import { copyText } from "../clipboard";
 import { isCopyKey } from "../terminalCopy";
 import { hasInput, take, watch } from "../terminalInbox";
-import { keepKey, keepText, type Typed } from "../terminalTyped";
+import { StartupInput } from "../terminalTyped";
 import { attach, detach } from "../remoteTerminals";
 import type { ServersState } from "../servers";
 import { eventParts, inputGate, isRemoteId, offlineNotice, terminalServer, type TermEvent } from "../terminalView";
@@ -24,6 +24,13 @@ const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)
 // bracketed paste first; past MAX_WAIT from the view's start it goes anyway.
 const QUIET_MS = 150;
 const MAX_WAIT_MS = 3000;
+
+// A paste of several lines is refused while the shell starts (terminalTyped.ts):
+// until it turns on bracketed paste or, for one that never does (macOS's bash,
+// sh), until it is quiet this long after some output, and at most START_MS
+// after it opened. Longer than QUIET_MS: a start-up file can print and go on.
+const PROMPT_QUIET_MS = 1000;
+const START_MS = 10_000;
 
 // A shell in a folder (the Go side's Terminals: a login shell on a pty),
 // drawn by xterm.js. It stays mounted while its tab is in the background, so
@@ -62,11 +69,11 @@ export function TerminalPane({
   active: boolean;
   fontSize: number;
   servers?: ServersState;
-  typed?: Typed;
+  typed?: StartupInput;
   grabFocus?: boolean;
 }) {
-  const ownTyped = useRef<string | null>("");
-  const typed: Typed = typedBefore ?? ownTyped;
+  const [ownTyped] = useState(() => new StartupInput());
+  const typed = typedBefore ?? ownTyped;
   const el = useRef<HTMLDivElement>(null);
   const serversRef = useRef(servers);
   serversRef.current = servers;
@@ -179,24 +186,24 @@ export function TerminalPane({
         id = opened;
         early.filter((e) => e.id === id).forEach(show);
         early = [];
-        const before = typed.current;
-        typed.current = "";
-        if (before) send(before);
+        const openedAt = Date.now();
+        let ready = false;
+        typed.open(send, () => {
+          const now = Date.now();
+          ready ||= Boolean(t.modes?.bracketedPasteMode) || (lastOutput > 0 && now - lastOutput >= PROMPT_QUIET_MS) || now - openedAt >= START_MS;
+          return ready;
+        });
         deliver();
       },
       (err) => toastError(err), // a terminal that does not open says why in a toast
     );
-    const input = t.onData((d) => {
-      if (id) send(d);
-      else keepKey(typed, d);
-    });
+    const input = t.onData((d) => typed.key(d));
     // Before xterm sees it: it would hand the lines over as keys, each with its Enter.
     const box = el.current;
     const onPaste = (e: ClipboardEvent) => {
-      if (id) return;
+      if (!typed.text(e.clipboardData?.getData("text/plain") ?? "")) return;
       e.preventDefault();
       e.stopPropagation();
-      keepText(typed, e.clipboardData?.getData("text/plain") ?? "");
     };
     box.addEventListener("paste", onPaste, true);
     const resize = t.onResize(({ cols, rows }) => id && void Terminals.Resize(id, cols, rows).catch(() => {}));
@@ -213,6 +220,7 @@ export function TerminalPane({
       off();
       ro.disconnect();
       input.dispose();
+      typed.close();
       box.removeEventListener("paste", onPaste, true);
       resize.dispose();
       if (id) {
@@ -221,7 +229,7 @@ export function TerminalPane({
       }
       t.dispose();
     };
-  }, [root, agent, remoteId, home, tabId]);
+  }, [root, agent, remoteId, home, tabId, typed]);
 
   useEffect(() => {
     if (!term.current || term.current.options.fontSize === fontSize) return;

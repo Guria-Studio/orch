@@ -128,7 +128,7 @@ func (f Files) trashPerVolume(ctx context.Context, from string, isDir bool) erro
 	// is already in a trash stay where the index says they are.
 	for _, dir := range []string{home, d.shared()} {
 		if touchesTrash(from, dir) {
-			return fmt.Errorf("%s is part of the trash itself; delete it from a terminal on the server", from)
+			return workspace.NewCoded("trash.is_trash", from+" is part of the trash itself; delete it from a terminal on the server", "path", from)
 		}
 	}
 	// The index is there before a name is chosen, so an item called like it

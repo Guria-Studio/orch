@@ -352,11 +352,13 @@ func TestSavedEntry(t *testing.T) {
 	for folder, want := range map[string]string{
 		filepath.Join(home, "code", "app"):        "~/code/*",
 		filepath.Join(home, "code", "app", "sub"): "",
-		"/gone/a":   "/gone/a",
-		"/gone/b":   "/gone/b/",
-		"/gone/a/x": "",
-		"/gone":     "",
-		"":          "",
+		"/gone/a":      "/gone/a",
+		"/gone/b":      "/gone/b/",
+		"/gone/a/":     "/gone/a", // as a conversation can have saved it
+		"/x/../gone/b": "/gone/b/",
+		"/gone/a/x":    "",
+		"/gone":        "",
+		"":             "",
 	} {
 		if got := p.SavedEntry(folder); got != want {
 			t.Errorf("SavedEntry(%q) = %q, want %q", folder, got, want)
