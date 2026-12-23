@@ -734,7 +734,8 @@ func TestWorkThatCannotBeCommittedIsNotPublished(t *testing.T) {
 			f.s.Verifier = nil
 			write(t, filepath.Join(f.fakeDir, "C-1.sh"), "printf 'new\\n' > feature.txt\n")
 			hook := filepath.Join(f.s.Opts.Cwd, ".git", "hooks", "pre-commit")
-			write(t, hook, "#!/bin/sh\necho lint says no >&2\nexit 1\n")
+			// Once: a second try that goes through would publish work nobody verified.
+			write(t, hook, "#!/bin/sh\ntest -e \"$0.ran\" && exit 0\ntouch \"$0.ran\"\necho lint says no >&2\nexit 1\n")
 			if err := os.Chmod(hook, 0o700); err != nil { // #nosec G302 -- a hook has to be executable
 				t.Fatal(err)
 			}
@@ -757,5 +758,24 @@ func TestWorkThatCannotBeCommittedIsNotPublished(t *testing.T) {
 				t.Errorf("reason = %q, want one naming %s and what the hook said", reason, wt)
 			}
 		})
+	}
+}
+
+// TestAFailedAttemptKeepsWorkThatCannotBeCommitted (#1026): the agent failed,
+// so nothing is published; its half-done work is not deleted either.
+func TestAFailedAttemptKeepsWorkThatCannotBeCommitted(t *testing.T) {
+	f, _ := verifyFixture(t, nil, 1)
+	f.s.Verifier = nil
+	write(t, filepath.Join(f.fakeDir, "C-1.out"), failResponse("503 service unavailable").out)
+	write(t, filepath.Join(f.fakeDir, "C-1.exit"), "1")
+	write(t, filepath.Join(f.fakeDir, "C-1.sh"), "printf 'half\\n' > feature.txt\n")
+	hook := filepath.Join(f.s.Opts.Cwd, ".git", "hooks", "pre-commit")
+	write(t, hook, "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(hook, 0o700); err != nil { // #nosec G302 -- a hook has to be executable
+		t.Fatal(err)
+	}
+	f.runOnce(t)
+	if _, err := os.Stat(filepath.Join(f.s.Opts.Cwd+".worktrees", "C-1", "feature.txt")); err != nil {
+		t.Errorf("the work is gone: %v", err)
 	}
 }
