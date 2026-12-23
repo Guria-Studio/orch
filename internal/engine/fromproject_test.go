@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -341,4 +343,62 @@ func TestTheProgressETACountsDownUnderMaxTasks(t *testing.T) {
 	move("T-2", model.StatusInProgress)
 	move("T-2", model.StatusDone)
 	wantETA("both done, two never to start", 0)
+}
+
+// #1002: the verify knows which providers the operator turned off. With the
+// only other one off, the work goes unreviewed and says so.
+func TestFromProjectTellsTheVerifyWhichProvidersAreOff(t *testing.T) {
+	ctx := context.Background()
+	p := openFixtureProject(t, `{"tasks":[`+fromProjectTask+`]}`,
+		"concurrency:\n  global_max: 1\ndispatch:\n  worktree_mode: true\n  base_branch: main\nverify:\n  enabled: true\n  review: true\n")
+	root := p.Paths.Root
+	bin := t.TempDir()
+	for path, body := range map[string]string{
+		filepath.Join(root, "fake/claude/_default.sh"): "echo work > work.txt\n",
+		filepath.Join(root, ".gitignore"):              ".orchestrator/\nfake/\n",
+		// Never run: the fake answers for it. It only has to be installed.
+		filepath.Join(bin, "gemini"): "#!/bin/sh\nexit 1\n",
+	} {
+		// #nosec G306 -- a stub that must be executable, in the test's temp dir.
+		if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tool := range []string{"git", "sh"} {
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"config", "user.email", "t@example.com"}, {"config", "user.name", "t"}, {"add", "."}, {"commit", "-qm", "base"}} {
+		gitRun(t, root, args...)
+	}
+	if err := p.Backend.SetProviderState(ctx, "gemini", true, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	var stderr bytes.Buffer
+	r, err := FromProject(ctx, p, RunOptions{Mode: ModeAuto, NoPush: true, Stderr: &stderr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, err := r.Start(ctx); err != nil || code != 0 {
+		t.Fatalf("Start = %d, %v; stderr:\n%s", code, err, stderr.String())
+	}
+	events, err := p.Backend.AllEvents(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "no provider other than claude, which wrote the task, is installed and turned on to review it"
+	i := slices.IndexFunc(events, func(e state.Event) bool { return e.EventType == EventVerifyPassed })
+	if i < 0 {
+		t.Fatalf("no %s event; stderr:\n%s", EventVerifyPassed, stderr.String())
+	}
+	if got := events[i].Extra["review_unavailable"]; got != want {
+		t.Errorf("review_unavailable = %v, want %q", got, want)
+	}
 }

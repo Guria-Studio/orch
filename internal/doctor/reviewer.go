@@ -80,7 +80,7 @@ func CheckReviewer(cfg config.Config, writers []string, onPath func(string) bool
 		return Check{Name: name, Status: StatusSkip, Detail: "no task routes to a provider yet"}
 	}
 	return Check{Name: name, Status: StatusOK, Detail: "every task has an installed reviewer: " + strings.Join(covered, ", ") +
-		" (whether it is logged in and within its budget shows when it is asked)"}
+		" (whether it is logged in, within its budget and turned on shows when it is asked)"}
 }
 
 // reviewerFor is who verify asks to review writer's work: the configured

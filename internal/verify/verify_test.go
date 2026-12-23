@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -395,14 +396,18 @@ func TestVerifyAsksOnceMoreOnlyWhenItMayHelp(t *testing.T) {
 		unavailable string
 	}{
 		{"timed out", func(func()) []reviewStep { return []reviewStep{{took: limit, out: timedOut}} }, 1, limit,
-			"claude's review timed out after 10m0s"},
+			"claude's review timed out: no answer in 10m0s"},
 		{"failed, then timed out", func(func()) []reviewStep {
-			return []reviewStep{{took: time.Second, out: failed}, {took: limit, out: timedOut}}
-		}, 2, limit + time.Second, "claude's review timed out after 10m0s"},
+			return []reviewStep{{took: time.Minute, out: failed}, {took: limit - time.Minute, out: timedOut}}
+		}, 2, limit, "claude's review timed out: no answer in 9m0s"},
+		// The first try left no time for a second.
+		{"failed as its time ran out", func(func()) []reviewStep {
+			return []reviewStep{{took: limit, out: failed}, {out: approved}}
+		}, 1, limit, "claude's review failed: claude failed: api_error"},
 		// The runner hands back what the review did next to the failed write.
 		{"timed out, and its spend could not be recorded", func(func()) []reviewStep {
 			return []reviewStep{{took: limit, out: timedOut, err: errors.New("record spend: database is locked")}}
-		}, 1, limit, "claude's review timed out after 10m0s"},
+		}, 1, limit, "claude's review timed out: no answer in 10m0s"},
 		{"failed twice", func(func()) []reviewStep {
 			return []reviewStep{{took: time.Second, out: failed}, {took: time.Second, out: failed}}
 		}, 2, 2 * time.Second, "claude's review failed twice: claude failed: api_error"},
@@ -483,10 +488,10 @@ func TestVerifyAsksAnotherProviderWhenTheReviewerCannot(t *testing.T) {
 
 	for _, tc := range []struct {
 		name      string
-		reviewer  string // default codex
+		reviewer  string // default codex; "none" leaves it unset
 		writer    model.Backend
 		installed []string
-		off       string
+		off       string // the providers turned off
 		steps     []reviewStep
 		asked     string
 		// left is what the last provider asked was given.
@@ -510,17 +515,28 @@ func TestVerifyAsksAnotherProviderWhenTheReviewerCannot(t *testing.T) {
 		{name: "the reviewer wrote the task", writer: model.BackendCodex, steps: []reviewStep{{out: approved}}, asked: "claude", left: limit, reviewed: "claude"},
 		{name: "nobody is left", steps: []reviewStep{{err: overBudget}, {out: said("client no longer supported")}, {out: said("403")}},
 			asked: "codex gemini opencode", left: limit,
-			unavailable: "codex is over its budget window: 250 tokens used, cap 240; then gemini's review failed: gemini failed: client no longer supported; " +
-				"then opencode refused the review (login or permissions): 403"},
+			unavailable: "codex is over its budget window; then gemini's review failed; then opencode refused the review (login or permissions): " +
+				"codex: 250 tokens used, cap 240; gemini: gemini failed: client no longer supported; opencode: 403"},
 		{name: "only the writer is left", installed: []string{"claude", "codex"}, steps: []reviewStep{{err: overBudget}}, asked: "codex", left: limit,
 			unavailable: "codex is over its budget window: 250 tokens used, cap 240"},
 		{name: "the operator turned it off", off: "gemini", steps: []reviewStep{{err: overBudget}, {out: approved}},
 			asked: "codex opencode", left: limit, reviewed: "opencode"},
+		{name: "the operator turned the reviewer off", off: "codex", steps: []reviewStep{{out: approved}}, asked: "gemini", left: limit, reviewed: "gemini"},
+		{name: "the reviewer is off and the next one cannot", off: "codex opencode", steps: []reviewStep{{out: said("401")}}, asked: "gemini", left: limit,
+			unavailable: "codex is turned off; then gemini refused the review (login or permissions): gemini: 401"},
+		{name: "the reviewer is off and nobody is left", off: "codex", installed: []string{"claude", "codex"}, unavailable: "codex is turned off"},
+		{name: "the reviewer wrote the task and the next one is off", off: "claude", writer: model.BackendCodex, steps: []reviewStep{{out: approved}},
+			asked: "gemini", left: limit, reviewed: "gemini"},
+		{name: "no reviewer set and the first one is off", reviewer: "none", off: "gemini", steps: []reviewStep{{out: approved}}, asked: "codex", left: limit, reviewed: "codex"},
+		{name: "no reviewer set and all are off", reviewer: "none", off: "gemini codex opencode",
+			unavailable: "no provider other than claude, which wrote the task, is installed and turned on to review it"},
+		{name: "failed late, then given what was left", steps: []reviewStep{{took: limit - time.Second, out: said("boom")}, {took: time.Second, out: timedOut}},
+			asked: "codex codex", left: time.Second, unavailable: "codex's review timed out: no answer in 1s"},
 		{name: "timed out", steps: []reviewStep{{took: limit, out: timedOut}}, asked: "codex", left: limit,
-			unavailable: "codex's review timed out after 10m0s"},
+			unavailable: "codex's review timed out: no answer in 10m0s"},
 		{name: "the other one timed out", steps: []reviewStep{{took: time.Minute, out: said("401")}, {took: limit - time.Minute, out: timedOut}},
 			asked: "codex gemini", left: limit - time.Minute,
-			unavailable: "codex refused the review (login or permissions): 401; then gemini's review timed out after 9m0s"},
+			unavailable: "codex refused the review (login or permissions); then gemini's review timed out: codex: 401; gemini: no answer in 9m0s"},
 		{name: "too late for another", steps: []reviewStep{{took: limit/2 + time.Second, out: said("401")}}, asked: "codex", left: limit,
 			unavailable: "codex refused the review (login or permissions): 401"},
 		{name: "answers nobody can read", steps: []reviewStep{{out: garbled}, {out: garbled}}, asked: "codex codex", left: limit,
@@ -537,13 +553,16 @@ func TestVerifyAsksAnotherProviderWhenTheReviewerCannot(t *testing.T) {
 			if tc.reviewer == "" {
 				tc.reviewer = "codex"
 			}
+			if tc.reviewer == "none" {
+				tc.reviewer = ""
+			}
 			if tc.writer == "" {
 				tc.writer = model.BackendClaude
 			}
 			r := &scriptedReviewer{now: time.Unix(0, 0), steps: tc.steps}
 			v := verify.Verifier{Cfg: config.Verify{Review: true, Reviewer: tc.reviewer, ReviewModel: "codex-model", TimeoutS: int(limit.Seconds())},
 				Base: "main", Once: r, Now: func() time.Time { return r.now },
-				Off: func(_ context.Context, b string) bool { return b == tc.off }}
+				Off: func(_ context.Context, b string) bool { return slices.Contains(strings.Fields(tc.off), b) }}
 
 			res := v.Verify(context.Background(), engine.VerifyRequest{TaskID: "T-1", Writer: tc.writer, Dir: dir})
 			var asked []string

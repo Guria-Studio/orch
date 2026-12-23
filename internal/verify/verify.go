@@ -425,9 +425,9 @@ func skipNotFound(taskID, key, command, out string) {
 // and all its findings in res.
 func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeout time.Duration, res *contract.VerifyResult, rules []knowledge.Lesson) string {
 	taskID, writer, dir := req.TaskID, req.Writer, req.Dir
-	reviewer := v.reviewer(writer)
+	reviewer, gaps := v.reviewer(ctx, writer)
 	if reviewer == "" {
-		res.ReviewUnavailable = "no provider other than " + string(writer) + ", which wrote the task, is installed to review it"
+		res.ReviewUnavailable = contract.DescribeReviewGaps(gaps)
 		slog.Warn("verify: review unavailable; the work is not reviewed", "task", taskID, "reason", res.ReviewUnavailable)
 		return ""
 	}
@@ -455,31 +455,31 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 	// would be paid for and cut short. The model is the configured reviewer's,
 	// and means nothing to another.
 	var verdict ci.Verdict
-	var reasons []string
 	asked := []model.Backend{writer}
 	first := v.Cfg.ReviewModel
 	if v.Cfg.Reviewer != "" && model.Backend(v.Cfg.Reviewer) != reviewer {
 		first = ""
 	}
-	for cliModel, left := first, timeout; ; cliModel, left = "", timeout-now().Sub(start) {
+	left := func() time.Duration { return timeout - now().Sub(start) }
+	for cliModel := first; ; cliModel = "" {
 		var failed *unreviewed
-		verdict, failed = v.ask(ctx, req, model.RouteEntry{Backend: reviewer, CLIModel: cliModel}, prompt, left, len(reasons) == 0)
+		verdict, failed = v.ask(ctx, req, model.RouteEntry{Backend: reviewer, CLIModel: cliModel}, prompt, left, len(gaps) == 0)
 		if failed == nil {
 			res.Reviewer, res.ReviewModel = string(reviewer), cliModel
 			break
 		}
-		reasons = append(reasons, failed.reason)
+		gaps = append(gaps, failed.ReviewGap)
 		asked = append(asked, reviewer)
 		next := model.Backend("")
-		if failed.askAnother && now().Sub(start) <= timeout/2 {
+		if failed.askAnother && left() >= timeout/2 {
 			next = v.installed(ctx, asked)
 		}
 		if next == "" {
-			res.ReviewUnavailable = strings.Join(reasons, contract.ReviewReasonSep)
+			res.ReviewUnavailable = contract.DescribeReviewGaps(gaps)
 			slog.Warn("verify: review unavailable; the work is not reviewed", "task", taskID, "reason", res.ReviewUnavailable)
 			return ""
 		}
-		slog.Warn("verify: the reviewer cannot review; asking another provider", "task", taskID, "reason", failed.reason, "next", next)
+		slog.Warn("verify: the reviewer cannot review; asking another provider", "task", taskID, "reason", contract.DescribeReviewGaps([]contract.ReviewGap{failed.ReviewGap}), "next", next)
 		reviewer = next
 	}
 	for _, f := range verdict.Findings {
@@ -492,22 +492,24 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 		"Fix the blocking findings:\n\n" + verdict.Markdown(string(reviewer), nil)
 }
 
-// unreviewed is why a provider gave no review, as contract's
-// ReviewUnavailable words it. askAnother is set when the trouble is the
-// provider's own, so another may do better.
+// unreviewed is why a provider gave no review. askAnother is set when the
+// trouble is the provider's own, so another may do better.
 type unreviewed struct {
-	reason     string
+	contract.ReviewGap
 	askAnother bool
 }
 
 // ask has one provider review. With again set, a review that fails or does not
-// parse is asked once more; a second failure is never an approval (#539). One
-// that used up its time is not: the second try would take as long again
-// (#992). Nor is one whose run is over, or one that said it cannot (#1002).
-func (v Verifier) ask(ctx context.Context, req contract.VerifyRequest, route model.RouteEntry, prompt string, timeout time.Duration, again bool) (ci.Verdict, *unreviewed) {
+// parse is asked once more, in what is left of the time; a second failure is
+// never an approval (#539). One that used up its time is not (#992). Nor is one
+// whose run is over, or one that said it cannot (#1002).
+func (v Verifier) ask(ctx context.Context, req contract.VerifyRequest, route model.RouteEntry, prompt string, left func() time.Duration, again bool) (ci.Verdict, *unreviewed) {
 	who := string(route.Backend)
+	gap := func(what, detail string, askAnother bool) *unreviewed {
+		return &unreviewed{contract.ReviewGap{Backend: who, What: who + what, Detail: detail}, askAnother}
+	}
 	for try := 1; ; try++ {
-		answer, err := ci.AskOnce(ctx, v.Once, state.ReviewSpendID(req.TaskID, req.Attempt), route, prompt, timeout)
+		answer, err := ci.AskOnce(ctx, v.Once, state.ReviewSpendID(req.TaskID, req.Attempt), route, prompt, left())
 		if err == nil {
 			var verdict ci.Verdict
 			if verdict, err = ci.ParseVerdict(answer); err == nil {
@@ -519,82 +521,93 @@ func (v Verifier) ask(ctx context.Context, req contract.VerifyRequest, route mod
 		var failed *ci.FailedError
 		switch {
 		case ctx.Err() != nil:
-			return ci.Verdict{}, &unreviewed{reason: fmt.Sprintf("%s's review was interrupted: %v", who, ctx.Err())}
+			return ci.Verdict{}, gap("'s review was interrupted", ctx.Err().Error(), false)
 		case errors.As(err, &timedOut):
-			return ci.Verdict{}, &unreviewed{reason: fmt.Sprintf("%s's review timed out after %s", who, timedOut.After)}
+			return ci.Verdict{}, gap("'s review timed out", "no answer in "+timedOut.After.Round(time.Second).String(), false)
 		}
-		if reason := cannotReview(who, err); reason != "" {
-			return ci.Verdict{}, &unreviewed{reason: reason, askAnother: true}
+		if what, detail := cannotReview(who, err); what != "" {
+			return ci.Verdict{}, gap(what, detail, true)
 		}
-		if !again || try == 2 {
+		if !again || try == 2 || left() <= 0 {
 			times := ""
 			if try == 2 {
 				times = " twice"
 			}
 			// An answer that does not parse was paid for, and one that came
 			// but could not be recorded was too: neither is asked of a third.
-			return ci.Verdict{}, &unreviewed{reason: fmt.Sprintf("%s's review failed%s: %v", who, times, err), askAnother: errors.As(err, &failed)}
+			return ci.Verdict{}, gap("'s review failed"+times, err.Error(), errors.As(err, &failed))
 		}
 		slog.Warn("verify: the review failed; asking once more", "task", req.TaskID, "reviewer", who, "err", err)
 	}
 }
 
-// cannotReview is why err will not go away by asking who again, "" when it
-// may. Only the provider's own message is classified, not all it printed: that
+// cannotReview is why err will not go away by asking who again, as what
+// follows its name and the detail; "" when it may. Only the provider's own message is classified, not all it printed: that
 // can quote the change under review.
-func cannotReview(who string, err error) string {
+func cannotReview(who string, err error) (what, detail string) {
 	var over *contract.OverBudgetError
 	var failed *ci.FailedError
 	switch {
 	case !slices.Contains(ci.ReviewBackends, model.Backend(who)):
-		return "orch cannot run " + who + " read-only, as a review needs"
+		return " is not a provider orch can run read-only, as a review needs", ""
 	case errors.As(err, &over):
-		return over.Error()
+		return " is over its budget window", over.Reason
 	case errors.Is(err, exec.ErrNotFound):
-		return who + " is not installed"
+		return " is not installed", ""
 	case errors.As(err, &failed):
-		what := map[providers.Failure]string{
-			providers.FailurePermission:   " refused the review (login or permissions): ",
-			providers.FailureRateLimit:    " is at its usage limit: ",
-			providers.FailureBudget:       " is at its spending cap: ",
-			providers.FailureVersionDrift: " rejected the review's model: ",
+		what = map[providers.Failure]string{
+			providers.FailurePermission:   " refused the review (login or permissions)",
+			providers.FailureRateLimit:    " is at its usage limit",
+			providers.FailureBudget:       " is at its spending cap",
+			providers.FailureVersionDrift: " rejected the review's model",
 		}[providers.Classify(providers.Result{ErrorMessage: failed.Message})]
 		if what != "" {
-			return who + what + failed.Message
+			return what, failed.Message
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // installed is the first installed review backend not in except and not turned
 // off by the operator, "" when there is none.
 func (v Verifier) installed(ctx context.Context, except []model.Backend) model.Backend {
 	for _, b := range ci.ReviewBackends {
-		if !slices.Contains(except, b) && onPath(string(b)) && (v.Off == nil || !v.Off(ctx, string(b))) {
+		if !slices.Contains(except, b) && onPath(string(b)) && !v.off(ctx, b) {
 			return b
 		}
 	}
 	return ""
 }
 
-// reviewer is verify.reviewer, or the first installed review backend that did
-// not write the task: a model reviewing its own work misses what it missed.
-// A configured reviewer that wrote the task gives way to another (#539); ""
-// when there is none.
-func (v Verifier) reviewer(writer model.Backend) model.Backend {
-	if v.Cfg.Reviewer != "" && model.Backend(v.Cfg.Reviewer) != writer {
-		return model.Backend(v.Cfg.Reviewer)
-	}
-	if v.Cfg.Reviewer != "" {
+func (v Verifier) off(ctx context.Context, b model.Backend) bool {
+	return v.Off != nil && v.Off(ctx, string(b))
+}
+
+// reviewer is who is asked first: verify.reviewer, or the first installed
+// review backend that did not write the task, since a model reviewing its own
+// work misses what it missed. A configured reviewer that wrote the task gives
+// way to another (#539), and so does one the operator turned off, which is
+// also why no task is dispatched to it. "" when there is none, and then the
+// gaps say why; with a reviewer they hold the configured one, if it was off.
+func (v Verifier) reviewer(ctx context.Context, writer model.Backend) (model.Backend, []contract.ReviewGap) {
+	configured := model.Backend(v.Cfg.Reviewer)
+	var gaps []contract.ReviewGap
+	switch {
+	case configured == "":
+	case configured == writer:
 		slog.Warn("verify: verify.reviewer wrote this task, and does not review its own work; looking for another provider",
-			"reviewer", v.Cfg.Reviewer)
+			"reviewer", configured)
+	case v.off(ctx, configured):
+		slog.Warn("verify: verify.reviewer is turned off (orch provider disable); looking for another provider", "reviewer", configured)
+		gaps = append(gaps, contract.ReviewGap{Backend: string(configured), What: string(configured) + " is turned off"})
+	default:
+		return configured, nil
 	}
-	for _, b := range ci.ReviewBackends {
-		if b != writer && onPath(string(b)) {
-			return b
-		}
+	next := v.installed(ctx, []model.Backend{writer})
+	if next == "" && len(gaps) == 0 {
+		gaps = append(gaps, contract.ReviewGap{What: "no provider other than " + string(writer) + ", which wrote the task, is installed and turned on to review it"})
 	}
-	return ""
+	return next, gaps
 }
 
 // taskBrief is what the reviewer checks the change against: the task's title,

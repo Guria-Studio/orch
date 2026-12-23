@@ -71,7 +71,7 @@ func TestCheckReviewer(t *testing.T) {
 		"installed is not the same as able to review": {
 			cfg: reviewCfg(""), writers: []string{"claude"},
 			onPath: installed("claude", "codex"), status: StatusOK,
-			detail: []string{"installed reviewer", "budget shows when it is asked"},
+			detail: []string{"installed reviewer", "turned on shows when it is asked"},
 		},
 		"nobody but the writer is installed": {
 			cfg: reviewCfg(""), writers: []string{"claude"},

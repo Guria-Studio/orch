@@ -1016,25 +1016,28 @@ a note and verifies nothing.
    the task. A `reviewer` that did write the task never reviews its own work:
    another installed provider does, with a warning. Only a blocking finding
    fails the work. A review that fails or answers something that does not
-   parse is asked once more; one that runs past `timeout_s` is not, since a
-   second try would take as long again (#992). A reviewer that cannot review
-   gives way to the next installed provider that did not write the task (#1002):
-   one over its [budget](#budget-and-budget-presets) window, not logged in, out
-   of quota, without the model or not installed, at once; one that fails twice,
-   then. The next one is asked once, on its CLI's default model, within what is
-   left of `timeout_s` (and not at all with less than half of it left), so the
+   parse is asked once more, in what is left of `timeout_s`; one that ran past
+   it is not (#992). A reviewer that cannot review gives way to the next
+   installed provider that did not write the task (#1002): one over its
+   [budget](#budget-and-budget-presets) window, not logged in, out of quota,
+   without the model or not installed, at once; one that fails twice, then.
+   The next one is asked once, on its CLI's default model, within what is left
+   of `timeout_s` (and not at all with less than half of it left), so the
    review never waits longer for it. A provider turned off with `orch provider
-   disable` is not asked in another's place. An answer that does not parse twice
-   and a timeout end the review instead. With no review completed the work is
-   **review unavailable**: not failed for it, but not counted as reviewed
-   either. The `verify_passed` event carries `review_unavailable`, the PR body
-   says the change was not reviewed and why, and `orch metrics` counts the
-   attempt as unavailable, not as a pass. The run's summary and `orch status`
-   say how many tasks that happened to, and the most common reason. `orch
-   doctor` (`verify.reviewer`) and `orch run`, before the first dispatch, warn
-   about what can be known by then: a `reviewer` that is not installed or that
-   orch cannot run read-only, and a provider whose tasks only it could review
-   (#624). A login or a budget that fails is known when the reviewer is asked.
+   disable` reviews nothing, as it is dispatched nothing: not when orch picks
+   the reviewer, not in another's place, and not as `verify.reviewer`, which
+   gives way to the next one until it is turned back on. An answer that does
+   not parse twice and a timeout end the review instead. With no review
+   completed the work is **review unavailable**: not failed for it, but not
+   counted as reviewed either. The `verify_passed` event carries
+   `review_unavailable`, the PR body says the change was not reviewed and why,
+   and `orch metrics` counts the attempt as unavailable, not as a pass. The
+   run's summary and `orch status` say how many tasks that happened to, and
+   the most common reason. `orch doctor` (`verify.reviewer`) and `orch run`,
+   before the first dispatch, warn about what can be known by then: a
+   `reviewer` that is not installed or that orch cannot run read-only, and a
+   provider whose tasks only it could review (#624). A login or a budget that
+   fails, or a provider turned off, is known when the reviewer is asked.
    The review's spend is recorded like
    a task attempt's, under `<task>-verify-<attempt>` (#470), so it counts
    against the reviewer's budget window and shows in `orch report usage` and
