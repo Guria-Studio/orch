@@ -6,6 +6,7 @@ import { errorText } from "../coded";
 import { useT } from "../i18n";
 import { take } from "../terminalInbox";
 import { keyData } from "../terminalKeys";
+import { keepKey, keepText, type Typed } from "../terminalTyped";
 
 type PaneView = (typeof import("./TerminalPane"))["TerminalPane"];
 
@@ -24,6 +25,9 @@ export function prefetchTerminal() {
 
 // A load quicker than this shows only the terminal's background.
 const SLOW_MS = 200;
+// After a composition, the keydown that ended it is still to come (WebKit): the
+// swap waits this long, so that xterm does not get it.
+const COMPOSED_MS = 50;
 
 type Props = Omit<ComponentProps<PaneView>, "typed" | "grabFocus">;
 
@@ -36,7 +40,9 @@ export function TerminalView(props: Props) {
   const [error, setError] = useState("");
   const [slow, setSlow] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  const typed = useRef(""); // what is typed before the shell opens, sent once it does
+  const typed: Typed = useRef<string | null>(""); // what is typed before the shell opens, sent once it does
+  const composing = useRef(false);
+  const swap = useRef<(() => void) | null>(null); // the loaded view, waiting for a composition to end
   const grabFocus = useRef(true); // the view takes the focus from here, never from where the person went meanwhile
 
   useEffect(() => {
@@ -45,15 +51,29 @@ export function TerminalView(props: Props) {
     const timer = setTimeout(() => setSlow(true), SLOW_MS);
     load().then(
       (P) => {
-        if (gone) return;
-        grabFocus.current = document.activeElement === box.current;
-        // At once, effects included: no key falls between this box and xterm.
-        flushSync(() => setPane(() => P));
+        const show = () => {
+          if (gone) return;
+          if (composing.current) {
+            swap.current = show;
+            return;
+          }
+          grabFocus.current = document.activeElement === box.current;
+          // At once, effects included: no key falls between this box and xterm.
+          flushSync(() => setPane(() => P));
+        };
+        show();
       },
-      (err) => !gone && setError(errorText(err)),
+      (err) => {
+        if (gone) return;
+        // Retry starts clean: what was typed is not on screen to check.
+        typed.current = "";
+        composing.current = false;
+        setError(errorText(err));
+      },
     );
     return () => {
       gone = true;
+      swap.current = null;
       clearTimeout(timer);
     };
   }, [Pane, error]);
@@ -88,7 +108,7 @@ export function TerminalView(props: Props) {
       </div>
     );
   const takeText = (el: HTMLTextAreaElement) => {
-    typed.current += el.value.replace(/\r?\n/g, "\r"); // a paste's lines, as xterm sends them
+    keepText(typed, el.value);
     el.value = "";
   };
   return (
@@ -106,10 +126,16 @@ export function TerminalView(props: Props) {
           const data = keyData(e.nativeEvent);
           if (data === null) return;
           e.preventDefault();
-          typed.current += data;
+          e.stopPropagation(); // as xterm does: not a shortcut of the window's too
+          keepKey(typed, data);
         }}
+        onCompositionStart={() => (composing.current = true)}
         onInput={(e) => !(e.nativeEvent as InputEvent).isComposing && takeText(e.currentTarget)}
-        onCompositionEnd={(e) => takeText(e.currentTarget)}
+        onCompositionEnd={(e) => {
+          composing.current = false;
+          takeText(e.currentTarget);
+          if (swap.current) setTimeout(swap.current, COMPOSED_MS);
+        }}
       />
     </div>
   );

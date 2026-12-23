@@ -13,7 +13,9 @@ const h = vi.hoisted(() => ({
   term: null as null | { type: (d: string) => void },
   api: { Open: vi.fn(), Close: vi.fn(), Write: vi.fn(), Resize: vi.fn(), Attach: vi.fn(), Detach: vi.fn() },
   emit: (_: { id: string; data?: string }) => {},
+  toast: vi.fn(),
 }));
+vi.mock("../toasts", () => ({ toast: h.toast, toastError: vi.fn(), refuseOffline: vi.fn() }));
 // The chunk's load waits for the test's gate.
 vi.mock("../chunkLoad", async (original) => {
   const real = await original<typeof import("../chunkLoad")>();
@@ -56,6 +58,8 @@ vi.mock("@xterm/xterm", () => ({
     dispose() {}
     onData(fn: (d: string) => void) {
       h.term = { type: fn };
+      // As xterm pastes with bracketed paste off: each line ends in Enter.
+      this.area.addEventListener("paste", (e) => fn(e.clipboardData!.getData("text/plain").replace(/\r?\n/g, "\r")));
       return { dispose: () => {} };
     }
     onResize() {
@@ -96,12 +100,22 @@ const settle = () => act(() => vi.dynamicImportSettled());
 const opened = () => act(async () => (h.gate!.open(), await vi.dynamicImportSettled()));
 const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Loading…" });
 const text = (value: string) => fireEvent.input(document.activeElement!, { target: { value } });
+const paste = (value: string) => fireEvent.paste(document.activeElement!, { clipboardData: { getData: () => value } });
+const press = (key: string, o: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement!, { key, ...o });
+/** Open answers when the test says so. */
+const heldOpen = () => {
+  let answer!: (id: string) => void;
+  h.api.Open.mockReturnValue(new Promise((r) => (answer = r)));
+  return () => act(async () => answer("L1"));
+};
+const REFUSED = expect.stringContaining("would run each line as it is pasted");
 const written = () => h.api.Write.mock.calls.map((c) => c[1]).join("");
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   Object.assign(h, { gate: null, loads: 0, log: [], output: "" });
   for (const f of Object.values(h.api)) f.mockReset().mockResolvedValue(undefined);
+  h.toast.mockReset();
   h.api.Open.mockImplementation(async () => {
     h.log.push("open");
     h.emit({ id: "L1", data: btoa("$ ") }); // the prompt, before Open has answered
@@ -126,8 +140,7 @@ describe("while the chunk loads", () => {
   });
 
   it("keeps what is typed, in order, and sends it once the shell opens", async () => {
-    let answer!: (id: string) => void;
-    h.api.Open.mockReturnValue(new Promise((r) => (answer = r)));
+    const answer = heldOpen();
     const { TerminalView } = await setup({ held: true });
     render(<TerminalView root="/p" active fontSize={13} />);
     expect(document.activeElement).toBe(box());
@@ -136,15 +149,88 @@ describe("while the chunk loads", () => {
     fireEvent.keyDown(box(), { key: "Backspace" });
     text("s");
     fireEvent.keyDown(box(), { key: "Enter" });
-    text("one\ntwo"); // a paste
+    text("one two"); // a paste
     expect(box().value).toBe("");
     await opened();
     h.term!.type("!"); // typed in xterm, the shell not open yet
     expect(h.api.Write).not.toHaveBeenCalled();
-    await act(async () => answer("L1"));
-    expect(written()).toBe("lx\x7fs\rone\rtwo!");
+    paste("three\n"); // a line's end is not an Enter
+    await answer();
+    expect(written()).toBe("lx\x7fs\rone two!three");
+    expect(h.toast).not.toHaveBeenCalled();
     h.term!.type("k");
     expect(h.api.Write).toHaveBeenLastCalledWith("L1", "k");
+  });
+
+  it.each(["one\ntwo", "one\r\ntwo", "\none\n\ntwo\n"])("refuses a paste of several lines (%j), with what is typed around it", async (lines) => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    text("rm ");
+    text(lines);
+    expect(h.toast.mock.calls).toEqual([["warning", REFUSED]]);
+    press("Enter");
+    text("x");
+    await opened();
+    expect(h.api.Open).toHaveBeenCalledOnce();
+    expect(h.api.Write).not.toHaveBeenCalled();
+    h.term!.type("k"); // the shell is open: as always from here
+    expect(written()).toBe("k");
+  });
+
+  it("refuses one made in xterm too, the shell not open yet", async () => {
+    const answer = heldOpen();
+    const { TerminalView } = await setup();
+    render(<TerminalView root="/p" active fontSize={13} />);
+    await settle();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("xterm");
+    h.term!.type("rm ");
+    paste("one\ntwo");
+    h.term!.type("\r");
+    expect(h.toast.mock.calls).toEqual([["warning", REFUSED]]);
+    await answer();
+    expect(h.api.Write).not.toHaveBeenCalled();
+    paste("three\nfour"); // xterm's own from here
+    expect(written()).toBe("three\rfour");
+  });
+
+  it("does not send the Enter that confirms a composition, which WebKit sends after it", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    press("n", { keyCode: 229 });
+    fireEvent.compositionStart(box());
+    fireEvent.input(box(), { target: { value: "日本" }, isComposing: true });
+    fireEvent.compositionEnd(box());
+    expect(press("Enter", { keyCode: 229, isComposing: false })).toBe(false); // nor a new line in the box
+    await opened();
+    expect(written()).toBe("日本");
+  });
+
+  it("waits for a composition to end before xterm takes over", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    text("echo ");
+    fireEvent.compositionStart(box());
+    fireEvent.input(box(), { target: { value: "に" }, isComposing: true });
+    await opened();
+    expect(h.api.Open).not.toHaveBeenCalled();
+    fireEvent.input(box(), { target: { value: "日本" }, isComposing: true });
+    fireEvent.compositionEnd(box());
+    press("Enter", { keyCode: 229 }); // still this box's
+    await vi.waitFor(() => expect(written()).toBe("echo 日本"));
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("xterm");
+  });
+
+  it("keeps the keys it handles from the window's shortcuts, and only those", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    const seen: string[] = [];
+    const see = (e: KeyboardEvent) => seen.push(e.key);
+    window.addEventListener("keydown", see);
+    press("Escape");
+    press("c", { ctrlKey: true, keyCode: 67 });
+    press("p", { metaKey: true });
+    window.removeEventListener("keydown", see);
+    expect(seen).toEqual(["p"]);
   });
 
   it("takes text composed with an input method once, when it is done", async () => {
@@ -227,21 +313,35 @@ describe("closed before the chunk loaded", () => {
   });
 });
 
-it("a chunk that fails to load says so, and Retry opens the terminal with what was typed", async () => {
+it("a chunk that fails to load says so, and Retry opens the terminal without what was typed before", async () => {
   const { TerminalView } = await setup({ held: true });
   render(<TerminalView root="/p" active fontSize={13} />);
-  text("ls");
+  text("rm x");
+  press("Enter");
+  fireEvent.compositionStart(box()); // cut short: it must not hold the next load
   await act(async () => h.gate!.fail(new Error("chunk gone")));
   expect(screen.getByRole("alert").textContent).toContain("chunk gone");
   expect(h.api.Open).not.toHaveBeenCalled();
   hold();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
   expect(document.activeElement).toBe(box());
-  text(" -la");
+  text("ls");
   await opened();
   expect(h.loads).toBe(2);
   expect(h.api.Open).toHaveBeenCalledOnce();
-  expect(written()).toBe("ls -la");
+  expect(written()).toBe("ls");
+});
+
+it("a refused paste is forgotten when the load fails", async () => {
+  const { TerminalView } = await setup({ held: true });
+  render(<TerminalView root="/p" active fontSize={13} />);
+  text("one\ntwo");
+  await act(async () => h.gate!.fail(new Error("chunk gone")));
+  hold();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
+  text("ls");
+  await opened();
+  expect(written()).toBe("ls");
 });
 
 it("once loaded, a terminal draws at once: no placeholder, focus in xterm", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject } from "react";
+import { useEffect, useRef } from "react";
 import { Events } from "@wailsio/runtime";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -10,6 +10,7 @@ import { pasteData } from "../codeToTerminal";
 import { copyText } from "../clipboard";
 import { isCopyKey } from "../terminalCopy";
 import { hasInput, take, watch } from "../terminalInbox";
+import { keepKey, keepText, type Typed } from "../terminalTyped";
 import { attach, detach } from "../remoteTerminals";
 import type { ServersState } from "../servers";
 import { eventParts, inputGate, isRemoteId, offlineNotice, terminalServer, type TermEvent } from "../terminalView";
@@ -41,7 +42,7 @@ const MAX_WAIT_MS = 3000;
 // input passes the same gate, and is written as pasteData says.
 // This module brings xterm.js: Terminal.tsx loads it on demand, and is what
 // the window renders. typed is what was typed there before; what is typed here
-// before the shell opens joins it. grabFocus false: the person moved the focus
+// before the shell opens joins it (terminalTyped.ts). grabFocus false: the person moved the focus
 // elsewhere while this loaded, so it stays there.
 export function TerminalPane({
   tabId,
@@ -61,11 +62,11 @@ export function TerminalPane({
   active: boolean;
   fontSize: number;
   servers?: ServersState;
-  typed?: MutableRefObject<string>;
+  typed?: Typed;
   grabFocus?: boolean;
 }) {
-  const ownTyped = useRef("");
-  const typed = typedBefore ?? ownTyped;
+  const ownTyped = useRef<string | null>("");
+  const typed: Typed = typedBefore ?? ownTyped;
   const el = useRef<HTMLDivElement>(null);
   const serversRef = useRef(servers);
   serversRef.current = servers;
@@ -187,8 +188,17 @@ export function TerminalPane({
     );
     const input = t.onData((d) => {
       if (id) send(d);
-      else typed.current += d;
+      else keepKey(typed, d);
     });
+    // Before xterm sees it: it would hand the lines over as keys, each with its Enter.
+    const box = el.current;
+    const onPaste = (e: ClipboardEvent) => {
+      if (id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      keepText(typed, e.clipboardData?.getData("text/plain") ?? "");
+    };
+    box.addEventListener("paste", onPaste, true);
     const resize = t.onResize(({ cols, rows }) => id && void Terminals.Resize(id, cols, rows).catch(() => {}));
     const ro = new ResizeObserver(() => {
       // A hidden tab has no size to fit to.
@@ -203,6 +213,7 @@ export function TerminalPane({
       off();
       ro.disconnect();
       input.dispose();
+      box.removeEventListener("paste", onPaste, true);
       resize.dispose();
       if (id) {
         if (home) void detach(id).catch(() => {});
