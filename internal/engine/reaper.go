@@ -176,7 +176,11 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 
 	d := entry.Dispatch
 	if s.Backend != nil {
-		if err := s.Backend.RecordFinish(ctx, s.Opts.RunID, d, out, entry.Attempt); err != nil {
+		runID := s.Opts.RunID
+		if entry.RunID != "" {
+			runID = entry.RunID
+		}
+		if err := s.Backend.RecordFinish(ctx, runID, d, out, entry.Attempt); err != nil {
 			// The child is already done and its cost already spent. Losing
 			// the row costs observability, not correctness.
 			s.logger().Error("recording the outcome failed",

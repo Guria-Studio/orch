@@ -808,6 +808,25 @@ func TestChangedFilesLeavesOutTheDependencyMerge(t *testing.T) {
 	if strings.Join(got, "|") != "own.txt|with space.txt" {
 		t.Errorf("ChangedFiles = %q, want only the task's own two files", got)
 	}
+
+	// Another process takes the worktree over and sees the same work (#1006):
+	// the pre-PR guard reads this diff, so an empty one would let it all by.
+	next := NewManager(root, false)
+	if at, err := next.Adopt("F1.T2", nil); err != nil || at != wt {
+		t.Fatalf("Adopt = %q, %v; want %q", at, err, wt)
+	}
+	if got, err := next.ChangedFiles("F1.T2"); err != nil || strings.Join(got, "|") != "own.txt|with space.txt" {
+		t.Errorf("ChangedFiles after Adopt = %q, %v; want the same two files", got, err)
+	}
+	if diff, err := next.Diff("F1.T2"); err != nil || !strings.Contains(diff, "own.txt") || strings.Contains(diff, "dep.txt") {
+		t.Errorf("Diff after Adopt = %q, %v; want the task's own work", diff, err)
+	}
+
+	// Somebody pointed the branch somewhere the work did not start from.
+	runGit(t, wt, "reset", "-q", "--hard", "main")
+	if _, err := NewManager(root, false).Adopt("F1.T2", nil); err == nil {
+		t.Error("Adopt took a branch that no longer holds the commit its work started from")
+	}
 }
 
 // ---- Leftovers from an earlier attempt (#345) --------------------------

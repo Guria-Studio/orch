@@ -198,12 +198,79 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 		return "", "", errors.Join(err, m.Remove(taskID), cleanupErr)
 	}
 
+	head = strings.TrimSpace(head)
+	if err := m.writeStart(taskID, wtPath, head); err != nil {
+		// Only a run that takes this worktree over needs it.
+		slog.Warn("worktree: noting where the task's work starts failed; if orch dies, the next run starts the task over",
+			"task_id", taskID, "error", err)
+	}
+
 	m.mu.Lock()
 	m.active[taskID] = wtPath
-	m.start[taskID] = strings.TrimSpace(head)
+	m.start[taskID] = head
 	m.setupEnv[taskID] = setupEnv
 	m.mu.Unlock()
 	return wtPath, salvage, nil
+}
+
+// startFile, in the worktree's own git directory, holds the commit the task's
+// work starts from. `git worktree remove` takes it away with the rest.
+const startFile = "orch-start"
+
+func (m *Manager) startPath(taskID, wt string) (string, error) {
+	dir, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(strings.TrimSpace(dir), startFile), nil
+}
+
+func (m *Manager) writeStart(taskID, wt, start string) error {
+	path, err := m.startPath(taskID, wt)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(start+"\n"), 0o600)
+}
+
+// Adopt takes over the worktree an orch that died left for taskID, with the
+// agent's work in it (#1006), and returns its path. An error means it is not
+// one Create made and nobody moved since: the directory is gone, it is on
+// another branch, or where the task's own work starts is unknown (a CI retry's
+// Recreate, or an orch from before this). Nothing is changed then.
+func (m *Manager) Adopt(taskID string, setupEnv []string) (string, error) {
+	wt := m.WorktreePath(taskID)
+	if !pathExists(wt) {
+		return "", fmt.Errorf("worktree: the worktree for %s is gone", taskID)
+	}
+	if err := m.verifyWorktree(taskID, wt); err != nil {
+		return "", err
+	}
+	branch, err := m.run(taskID, "git", "-C", wt, "symbolic-ref", "--short", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if branch = strings.TrimSpace(branch); branch != m.BranchName(taskID) {
+		return "", fmt.Errorf("worktree: the worktree for %s is on %s", taskID, branch)
+	}
+	path, err := m.startPath(taskID, wt)
+	if err != nil {
+		return "", err
+	}
+	raw, err := os.ReadFile(path) // #nosec G304 -- a file of orch's in the worktree's git directory
+	if err != nil {
+		return "", fmt.Errorf("worktree: where the work of %s starts is unknown: %w", taskID, err)
+	}
+	start := strings.TrimSpace(string(raw))
+	if _, err := m.run(taskID, "git", "-C", wt, "merge-base", "--is-ancestor", start, "HEAD"); err != nil {
+		return "", fmt.Errorf("worktree: the branch of %s no longer holds the commit its work started from: %w", taskID, err)
+	}
+	m.mu.Lock()
+	m.active[taskID] = wt
+	m.start[taskID] = start
+	m.setupEnv[taskID] = setupEnv
+	m.mu.Unlock()
+	return wt, nil
 }
 
 // mergeDependency brings dep's branch into taskID's fresh worktree.

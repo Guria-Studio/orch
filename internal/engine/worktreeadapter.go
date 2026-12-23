@@ -119,6 +119,10 @@ func (a managerAdapter) Collisions(ctx context.Context, taskID, baseBranch strin
 	return a.m.Collisions(ctx, taskID, baseBranch, rules, others)
 }
 
+func (a managerAdapter) Adopt(_ context.Context, taskID string, setupEnv []string) (string, error) {
+	return a.m.Adopt(taskID, setupEnv)
+}
+
 func (a managerAdapter) BehindBase(_ context.Context, taskID, baseBranch string) (bool, []string, error) {
 	return a.m.BehindBase(taskID, baseBranch)
 }

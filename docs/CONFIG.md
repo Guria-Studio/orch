@@ -1150,6 +1150,17 @@ number, while on `verify_passed` and `verify_failed` it is the verify's round
 (the task's send-backs in this run plus one), so the two can differ for the
 same work.
 
+Work left unverified that way is not paid for twice: the next `orch run` with
+`verify.enabled` takes over the worktree and verifies it when the task's turn
+comes, without running an agent (it still counts as a task for `--max-tasks`).
+The outcome completes the dead run's attempt, and the task is done in the run
+that verified it. The task starts over with a new dispatch instead when its
+worktree is gone, is on another branch, holds no work, or was made by an orch
+older than this one or for a CI retry; when its provider has no concurrency cap
+in this run; or when the run does not verify. A status you set after the agent
+finished wins: `todo` starts the task over, `done` and `blocked` leave it alone
+(#1006).
+
 **Evidence (#520).** Every verified attempt also leaves a manifest of what
 was checked, at a path that does not change from run to run:
 

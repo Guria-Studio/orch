@@ -74,6 +74,10 @@ type InFlight struct {
 	// Evidence is the verified attempt's evidence manifest (#520), made the
 	// task's evidence once the work is pushed; nil with no verify.
 	Evidence *bundle.Manifest
+	// RunID is the run that dispatched the attempt, when that is not this
+	// one: it died while the work was verified, and this run finishes the
+	// attempt (#1006). "" for this run's own.
+	RunID string
 }
 
 // SchedulerOptions configures one run.
@@ -269,6 +273,11 @@ type Scheduler struct {
 	// stopping holds the children the operator asked to stop, by pid, and
 	// whether to hold their task after (#356).
 	stopping map[int]bool
+	// unverified is the finished work a dead run left behind, by task, until
+	// the ready set reaches it (#1006).
+	unverified map[string]unverifiedWork
+	// takenOver counts them once started, for their inFlight keys.
+	takenOver int
 	// slots numbers the running tasks for ORCH_TASK_SLOT (#343).
 	slots *TaskSlots
 	// now is the clock, injectable so the backoff tests do not wait.
@@ -578,6 +587,13 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 			// Another orch owns it. Silently skip, as Python does.
 			return false, nil
 		}
+	}
+
+	// (1a) An earlier run paid for the work and died before verifying it
+	// (#1006). No agent runs, so the provider's switch, its budget, and the
+	// room for another agent do not matter.
+	if u, ok := s.unverified[task.ID]; ok {
+		return s.resumeVerify(ctx, task, route, u, lock), nil
 	}
 
 	// (1b) A provider the operator turned off: the task waits, like a capped
