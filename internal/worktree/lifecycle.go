@@ -816,7 +816,9 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 	return MergeResult{Moved: true, Conflicts: files, Commits: commits}, nil
 }
 
-// RemoveAll removes every tracked worktree. Called from the run loop's
+// RemoveAll removes every tracked worktree, once a branch holds what is in it:
+// one that waited for a retry can hold work nobody committed. A worktree whose
+// work cannot be kept that way stays, and is reported. Called from the run loop's
 // shutdown path (SIGTERM/drain), after — not during — the drain wait: see
 // the package doc comment's caller-contract section. Returns the task IDs
 // that were removed with warnings (Remove's error was non-nil — already
@@ -832,6 +834,11 @@ func (m *Manager) RemoveAll() []string {
 
 	var withWarnings []string
 	for _, id := range ids {
+		if _, err := m.keepLeftWork(id); err != nil {
+			slog.Warn("worktree: left in place at the end of the run", "task_id", id, "error", err)
+			withWarnings = append(withWarnings, id)
+			continue
+		}
 		if err := m.Remove(id); err != nil {
 			withWarnings = append(withWarnings, id)
 		}

@@ -68,6 +68,24 @@ stdout .
 exec orch tasks --project-root $WORK/sproj --json
 stdout '"id":"T-2"[^}]*"status":"todo"'
 
+# A secret that only a merge commit brought in, and a later one took out.
+exec git branch -D orch/T-2-salvage-20261022T213000Z
+exec git checkout -q -b side
+exec git commit -q --allow-empty -m 'side'
+exec git checkout -q -b orch/T-2-salvage-20261022T213000Z main
+exec git commit -q --allow-empty -m 'work'
+exec git merge -q --no-ff --no-commit side
+cp $WORK/dotenv .env
+exec git add .env
+exec git commit -q -m 'merge'
+exec git rm -q .env
+cp $WORK/debug.js debug.js
+exec git add debug.js
+exec git commit -q -m 'take it out'
+! exec orch task salvage --id T-2 --accept orch/T-2-salvage-20261022T213000Z --project-root $WORK/sproj
+stderr '\.env: an environment file'
+exec git checkout -q main
+
 # What the guard only warns about is named and accepted.
 exec git branch -D orch/T-2-salvage-20261022T213000Z
 exec git checkout -q -b orch/T-2-salvage-20261022T213000Z

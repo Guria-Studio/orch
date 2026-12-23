@@ -747,10 +747,16 @@ func (s *Scheduler) DrainWait(ctx context.Context, timeout time.Duration) (int, 
 }
 
 // CleanupWorktrees runs RemoveAll. Call it after DrainWait, never from a
-// signal handler.
+// signal handler. What the drain did not wait out keeps its worktree: its agent
+// is still writing there, or its verify is running, and the next run takes the
+// work over or salvages it.
 func (s *Scheduler) CleanupWorktrees(ctx context.Context) {
 	if s.Worktree == nil {
 		return
+	}
+	for _, e := range s.inFlight {
+		s.logger().Warn("worktree: left in place, its task is still running", "task", e.Task.ID, "worktree", e.Dispatch.Cwd)
+		s.disown(e.Task.ID)
 	}
 	if err := s.Worktree.RemoveAll(ctx); err != nil {
 		s.logger().Error("worktree: cleanup failed", "err", err)

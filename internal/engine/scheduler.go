@@ -702,7 +702,8 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	specState, blockReason := s.checkSpec(ctx, task, route, workdir)
 	if blockReason != "" {
 		release()
-		if s.Worktree != nil && s.Opts.WorktreeMode {
+		// A retry's worktree can hold work its last attempt left there.
+		if s.Worktree != nil && s.Opts.WorktreeMode && s.commitWork(ctx, task.ID, workdir) == "" {
 			if err := s.Worktree.Remove(ctx, task.ID); err != nil {
 				s.logger().Warn("removing the worktree of a task blocked before dispatch failed", "task", task.ID, "err", err)
 			}

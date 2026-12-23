@@ -325,8 +325,9 @@ func (s *Scheduler) commitWork(ctx context.Context, taskID, workdir string) stri
 	if err := os.Remove(filepath.Join(workdir, CIFeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		s.logger().Error("worktree: removing the feedback file failed", "task", taskID, "err", err)
 	}
-	if err := s.Worktree.CommitPending(ctx, taskID); err != nil {
+	if err := s.commitPending(ctx, taskID); err != nil {
 		s.logger().Error("worktree: commit failed; the worktree is left as it is", "task", taskID, "worktree", workdir, "err", err)
+		s.disown(taskID)
 		why := err.Error()
 		// What git or a hook said, without the command that fills a reason.
 		var gitErr *worktree.Error
@@ -337,6 +338,25 @@ func (s *Scheduler) commitWork(ctx context.Context, taskID, workdir string) stri
 			"; fix this and set the task to todo, and it starts over with that work kept for `orch task salvage`: " + why
 	}
 	return ""
+}
+
+// commitPending commits the task's work, trying twice: a pre-commit hook that
+// reformats files fails the commit it does that in, and passes the next one,
+// which stages what it changed.
+func (s *Scheduler) commitPending(ctx context.Context, taskID string) error {
+	err := s.Worktree.CommitPending(ctx, taskID)
+	if err == nil {
+		return nil
+	}
+	s.logger().Warn("worktree: commit failed; trying once more, in case a hook fixed the files", "task", taskID, "err", err)
+	return s.Worktree.CommitPending(ctx, taskID)
+}
+
+// disown leaves the task's worktree out of the cleanup at the end of the run.
+func (s *Scheduler) disown(taskID string) {
+	if ad, ok := s.Worktree.(worktreeAdopter); ok {
+		ad.Disown(taskID)
+	}
 }
 
 // verifyMax is how many times a task is sent back before it is blocked.
