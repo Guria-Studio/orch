@@ -1161,7 +1161,9 @@ Before either, a `verify_started` event marks the moment the agent exited and
 the verify began, with `agent_exited_at` and `agent_duration_s`. The attempt's
 `success` event is written only after the verify, dated at the agent's exit;
 until then, and if orch stops in the middle, `verify_started` is what says the
-agent had finished (#992).
+agent had finished (#992). Its `attempt` is the dispatch's number, while on
+`verify_passed` and `verify_failed` it is the verify's round (the task's
+send-backs in this run plus one), so the two can differ for the same work.
 
 **Evidence (#520).** Every verified attempt also leaves a manifest of what
 was checked, at a path that does not change from run to run:
