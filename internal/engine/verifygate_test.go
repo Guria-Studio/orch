@@ -734,8 +734,9 @@ func TestWorkThatCannotBeCommittedIsNotPublished(t *testing.T) {
 			f.s.Verifier = nil
 			write(t, filepath.Join(f.fakeDir, "C-1.sh"), "printf 'new\\n' > feature.txt\n")
 			hook := filepath.Join(f.s.Opts.Cwd, ".git", "hooks", "pre-commit")
-			// Once: a second try that goes through would publish work nobody verified.
-			write(t, hook, "#!/bin/sh\ntest -e \"$0.ran\" && exit 0\ntouch \"$0.ran\"\necho lint says no >&2\nexit 1\n")
+			// Twice, as one commit is tried: a later one that went through would
+			// publish work nobody verified.
+			write(t, hook, "#!/bin/sh\ntest -e \"$0.2\" && exit 0\ntest -e \"$0.1\" && touch \"$0.2\"\ntouch \"$0.1\"\necho lint says no >&2\nexit 1\n")
 			if err := os.Chmod(hook, 0o700); err != nil { // #nosec G302 -- a hook has to be executable
 				t.Fatal(err)
 			}

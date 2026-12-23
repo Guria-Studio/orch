@@ -138,7 +138,7 @@ func guardSalvage(ctx context.Context, root, base, branch string, g config.Guard
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading %s for the pre-PR guard: %w", branch, err)
 	}
-	history, err := gitOut(ctx, root, "log", "--patch", "--format=", "--no-color", "--no-ext-diff", base+".."+branch)
+	history, err := gitOut(ctx, root, "log", "--patch", "--cc", "--format=", "--no-color", "--no-ext-diff", base+".."+branch)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading %s for the pre-PR guard: %w", branch, err)
 	}

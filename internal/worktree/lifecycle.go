@@ -231,7 +231,8 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 
 // keepLeftWork makes sure a branch holds everything in the worktree an earlier
 // attempt left for taskID, before it is removed. It returns the salvage branch
-// it made for commits on a detached HEAD, which no branch had, or "".
+// it made for commits the agent put on a detached HEAD or a branch of its own,
+// where neither orch/<id> nor `orch task salvage` has them, or "".
 func (m *Manager) keepLeftWork(taskID string) (string, error) {
 	wt := m.WorktreePath(taskID)
 	if !pathExists(wt) || m.verifyWorktree(taskID, wt) != nil {
@@ -240,24 +241,62 @@ func (m *Manager) keepLeftWork(taskID string) (string, error) {
 	if err := m.keepUncommitted(taskID, wt); err != nil {
 		return "", err
 	}
-	if _, err := m.run(taskID, "git", "-C", wt, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+	branch := m.BranchName(taskID)
+	if m.headBranch(taskID, wt) == branch {
 		return "", nil
 	}
-	n, err := m.run(taskID, "git", "-C", wt, "rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes")
+	count := []string{"git", "-C", wt, "rev-list", "--count", "HEAD", "--not", "--remotes"}
+	if _, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		count = append(count, "refs/heads/"+branch)
+	}
+	n, err := m.run(taskID, count...)
 	if err != nil {
-		return "", fmt.Errorf("worktree: checking whether %s holds commits no branch has: %w", wt, err)
+		return "", fmt.Errorf("worktree: checking whether %s holds commits %s lacks: %w", wt, branch, err)
 	}
 	if strings.TrimSpace(n) == "0" {
 		return "", nil
 	}
 	// Not the name clearLeftoverBranch may take within the same second.
-	salvage := m.salvageName(taskID) + "-detached"
+	salvage := m.salvageName(taskID) + "-head"
 	if _, err := m.run(taskID, "git", "-C", wt, "branch", salvage, "HEAD"); err != nil {
-		return "", fmt.Errorf("worktree: keeping the commits of %s that no branch has: %w", wt, err)
+		return "", fmt.Errorf("worktree: keeping the commits of %s that %s lacks: %w", wt, branch, err)
 	}
-	slog.Warn("worktree: kept an earlier attempt's commits that no branch had; review them with `orch task salvage`",
+	slog.Warn("worktree: kept an earlier attempt's commits that were not on the task's branch; review them with `orch task salvage`",
 		"task_id", taskID, "commits", strings.TrimSpace(n), "branch", salvage)
 	return salvage, nil
+}
+
+// headBranch is the branch checked out in wt, "" on a detached HEAD.
+func (m *Manager) headBranch(taskID, wt string) string {
+	out, err := m.run(taskID, "git", "-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// onItsBranch is an error when what is in wt is not on orch/<id>, the branch
+// that gets published: the agent committed on a detached HEAD or on a branch
+// of its own, or left changes there.
+func (m *Manager) onItsBranch(taskID, wt string) error {
+	branch := m.BranchName(taskID)
+	at := m.headBranch(taskID, wt)
+	if at == branch {
+		return nil
+	}
+	if _, err := m.run(taskID, "git", "-C", wt, "merge-base", "--is-ancestor", "HEAD", "refs/heads/"+branch); err == nil {
+		if dirty, err := m.uncommitted(taskID, wt); err != nil || !dirty {
+			return err // the branch has all of it
+		}
+	}
+	head, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--short", "HEAD")
+	if err != nil {
+		return err
+	}
+	if at == "" {
+		at = "a detached HEAD"
+	}
+	return fmt.Errorf("worktree: the work of %s is on %s (%s), not on %s, the branch orch publishes", taskID, at, strings.TrimSpace(head), branch)
 }
 
 // keepUncommitted commits what a dead run's agent left uncommitted, so that
@@ -564,6 +603,9 @@ func (m *Manager) CommitPending(taskID, message string) (bool, error) {
 	if err := m.verifyWorktree(taskID, wt); err != nil {
 		return false, err
 	}
+	if err := m.onItsBranch(taskID, wt); err != nil {
+		return false, err
+	}
 	if err := m.nestedRepos(taskID, wt); err != nil {
 		return false, fmt.Errorf("worktree: committing the work of %s: %w", taskID, err)
 	}
@@ -816,7 +858,9 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 	return MergeResult{Moved: true, Conflicts: files, Commits: commits}, nil
 }
 
-// RemoveAll removes every tracked worktree. Called from the run loop's
+// RemoveAll removes every tracked worktree, once a branch holds what is in it:
+// one that waited for a retry can hold work nobody committed. A worktree whose
+// work cannot be kept that way stays, and is reported. Called from the run loop's
 // shutdown path (SIGTERM/drain), after — not during — the drain wait: see
 // the package doc comment's caller-contract section. Returns the task IDs
 // that were removed with warnings (Remove's error was non-nil — already
@@ -832,6 +876,11 @@ func (m *Manager) RemoveAll() []string {
 
 	var withWarnings []string
 	for _, id := range ids {
+		if _, err := m.keepLeftWork(id); err != nil {
+			slog.Warn("worktree: left in place at the end of the run", "task_id", id, "error", err)
+			withWarnings = append(withWarnings, id)
+			continue
+		}
 		if err := m.Remove(id); err != nil {
 			withWarnings = append(withWarnings, id)
 		}

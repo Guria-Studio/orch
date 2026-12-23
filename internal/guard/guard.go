@@ -127,6 +127,15 @@ func Secret(text string) string {
 func Scan(diff string, protected ...string) []Finding {
 	var out []Finding
 	file, line, prev := "", 0, ""
+	named := func(old string) {
+		if glob := protectedBy(protected, file, old); glob != "" {
+			out = append(out, Finding{Rule: RuleProtected, File: file, What: "a protected file (guard.protected_paths: " + glob + ")"})
+		}
+		if isEnvFile(file) {
+			out = append(out, Finding{Rule: RuleSecrets, File: file, What: "an environment file"})
+		}
+	}
+	moved, from := false, "" // a file renamed as it was has no "+++" line
 	for _, l := range strings.Split(diff, "\n") {
 		header := strings.HasPrefix(prev, "--- ")
 		old := strings.TrimPrefix(strings.Trim(strings.TrimPrefix(prev, "--- "), "\t\""), "a/")
@@ -139,12 +148,14 @@ func Scan(diff string, protected ...string) []Finding {
 			if file == "/dev/null" {
 				file = old // deleted
 			}
-			if glob := protectedBy(protected, file, old); glob != "" {
-				out = append(out, Finding{Rule: RuleProtected, File: file, What: "a protected file (guard.protected_paths: " + glob + ")"})
-			}
-			if isEnvFile(file) {
-				out = append(out, Finding{Rule: RuleSecrets, File: file, What: "an environment file"})
-			}
+			named(old)
+		case strings.HasPrefix(l, "similarity index "):
+			moved = l == "similarity index 100%"
+		case moved && strings.HasPrefix(l, "rename from "):
+			from = strings.Trim(strings.TrimPrefix(l, "rename from "), `"`)
+		case moved && strings.HasPrefix(l, "rename to "):
+			file, moved = strings.Trim(strings.TrimPrefix(l, "rename to "), `"`), false
+			named(from)
 		case strings.HasPrefix(l, "@@"):
 			line = hunkStart(l)
 		case strings.HasPrefix(l, "+"):

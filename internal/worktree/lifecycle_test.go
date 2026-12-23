@@ -1353,6 +1353,16 @@ func TestCreateKeepsWhatGitWouldNotShow(t *testing.T) {
 			put(t, filepath.Join(wt, "half.txt"), "mine\n")
 			commit(t, wt)
 		}},
+		{name: "commits on a branch of its own", kept: "half.txt", leave: func(t *testing.T, _, wt string) {
+			runGit(t, wt, "checkout", "-q", "-b", "mine")
+			put(t, filepath.Join(wt, "half.txt"), "mine\n")
+			commit(t, wt)
+		}},
+		{name: "the task's branch renamed", kept: "half.txt", leave: func(t *testing.T, _, wt string) {
+			runGit(t, wt, "branch", "-m", "mine")
+			put(t, filepath.Join(wt, "half.txt"), "mine\n")
+			commit(t, wt)
+		}},
 		{name: "signing fails", kept: "half.txt", leave: func(t *testing.T, root, wt string) {
 			runGit(t, root, "config", "commit.gpgsign", "true")
 			runGit(t, root, "config", "gpg.program", "/usr/bin/false")
@@ -1500,5 +1510,37 @@ func TestCommitPendingIgnoresABuiltSubmodule(t *testing.T) {
 		if got, err := m.CommitPending("F1.T1", "work"); err != nil || got != want {
 			t.Errorf("CommitPending = %v, %v; want %v", got, err, want)
 		}
+	}
+}
+
+// Work that is not on orch/<id> would be left out of what is published. An
+// agent that only looked elsewhere has nothing there.
+func TestCommitPendingWantsTheTasksBranch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		work bool
+		want string // in the error, "" for none
+	}{
+		{"a detached HEAD", []string{"checkout", "-q", "--detach"}, true, "a detached HEAD"},
+		{"a branch of its own", []string{"checkout", "-q", "-b", "mine"}, true, "mine"},
+		{"the branch renamed", []string{"branch", "-m", "mine"}, true, "mine"},
+		{"a detached HEAD with nothing on it", []string{"checkout", "-q", "--detach"}, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(newTestRepo(t), false)
+			wt, _, err := m.Create("F1.T1", "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, wt, tc.args...)
+			if tc.work {
+				runGit(t, wt, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")
+			}
+			_, err = m.CommitPending("F1.T1", "work")
+			if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), "is on "+tc.want+" (") {
+				t.Errorf("CommitPending err = %v, want one naming %q", err, tc.want)
+			}
+		})
 	}
 }

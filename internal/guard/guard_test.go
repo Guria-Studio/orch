@@ -174,6 +174,21 @@ func TestSecret(t *testing.T) {
 	}
 }
 
+// A file renamed as it was has no "+++" line, and no line that was added.
+func TestScanSeesAPureRename(t *testing.T) {
+	const rename = "diff --git a/prod.txt b/app/.env\nsimilarity index 100%\nrename from prod.txt\nrename to app/.env\n"
+	if got := Scan(rename); len(got) != 1 || got[0].Rule != RuleSecrets || got[0].File != "app/.env" {
+		t.Errorf("Scan = %+v, want the environment file", got)
+	}
+	if got := Scan(rename, "prod.txt"); len(got) != 2 || got[0].Rule != RuleProtected {
+		t.Errorf("Scan = %+v, want the protected file too", got)
+	}
+	changed := "diff --git a/a.txt b/.env\nsimilarity index 90%\nrename from a.txt\nrename to .env\n--- a/a.txt\n+++ b/.env\n@@ -1 +1 @@\n-A=1\n+A=2\n"
+	if got := Scan(changed); len(got) != 1 {
+		t.Errorf("Scan = %+v, want the environment file once", got)
+	}
+}
+
 // Git ends a name with a space in it with a tab, and quotes one with anything
 // odder in it: an .env there is one all the same.
 func TestScanFindsAnEnvFileUnderAnOddName(t *testing.T) {

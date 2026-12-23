@@ -680,7 +680,9 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// prevent.
 	workdir := s.Opts.Cwd
 	var salvageBranch string
+	var retried bool // it runs in the worktree of an earlier attempt
 	if s.Worktree != nil && s.Opts.WorktreeMode {
+		_, retried = s.retryWorktree[task.ID]
 		created, salvaged, err := s.taskWorktree(ctx, task)
 		if err != nil {
 			release()
@@ -702,7 +704,8 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	specState, blockReason := s.checkSpec(ctx, task, route, workdir)
 	if blockReason != "" {
 		release()
-		if s.Worktree != nil && s.Opts.WorktreeMode {
+		// A retry's worktree can hold work its last attempt left there.
+		if s.Worktree != nil && s.Opts.WorktreeMode && (!retried || s.commitWork(ctx, task.ID, workdir) == "") {
 			if err := s.Worktree.Remove(ctx, task.ID); err != nil {
 				s.logger().Warn("removing the worktree of a task blocked before dispatch failed", "task", task.ID, "err", err)
 			}

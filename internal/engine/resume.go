@@ -289,7 +289,7 @@ func (s *Scheduler) checkWork(ctx context.Context, ad worktreeAdopter, taskID, c
 	if err := os.Remove(filepath.Join(cwd, CIFeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "its work cannot be committed: " + err.Error()
 	}
-	if err := s.Worktree.CommitPending(ctx, taskID); err != nil {
+	if err := s.commitPending(ctx, taskID); err != nil {
 		return "its work cannot be committed: " + err.Error()
 	}
 	if dirty, err := ad.Uncommitted(ctx, taskID); err != nil {
