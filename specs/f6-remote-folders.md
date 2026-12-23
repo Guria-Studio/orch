@@ -530,9 +530,9 @@ Implements decision D18's *Which trash*, *Finding the volume root* and
 `~/.orch/trash` (created 0700); else walk up from the item's parent while
 `st_dev` matches to find the mount point (`/` ends the walk); create
 `<root>/.orch-trash` `01777` when missing and `<uid>/` inside it `0700`;
-before use, `Lstat` checks `.orch-trash` is a real directory, sticky
-world-writable or owned by the uid, and `<uid>/` a real directory owned by
-the uid with mode 0700; anything else is refused with
+before use, `Lstat` checks `.orch-trash` is a real directory owned by root or
+the uid, sticky when its group or others may write to it, and `<uid>/` a real
+directory owned by the uid with mode 0700; anything else is refused with
 `trash.volume_not_writable {volume}`. The device lookup is a seam
 (`statDev func(path string) (uint64, error)`) so tests build a second
 "volume" inside a temp dir. FR-52, NFR-12.
@@ -545,7 +545,7 @@ Done when: these tests pass in `internal/workspace/local/trashvol_test.go` —
 same device → `~/.orch/trash`; another device → `<root>/.orch-trash/<uid>/`
 created with modes 01777 and 0700; the walk-up stops at the device boundary
 and at `/`; an existing `.orch-trash` that is a symlink, or owned by another
-uid and not sticky, is refused; a `<uid>` dir with mode 0755 is refused; a
+uid, is refused; a `<uid>` dir with mode 0755 is refused; a
 read-only volume root is refused with `trash.volume_not_writable`.
 
 - **Model**: claude/opus

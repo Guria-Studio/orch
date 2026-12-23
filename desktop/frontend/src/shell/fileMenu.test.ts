@@ -107,13 +107,13 @@ describe("menuScope", () => {
   it("keeps a local folder's caps and has no remote scope", () => {
     expect(menuScope("/Users/me/app", mac)).toEqual({ caps: mac, remote: null });
   });
-  it("names the server of a remote folder and leaves out Move to Trash, which the server does not serve", () => {
-    const { caps, remote } = menuScope("remote://ab12cd34/srv/app", mac, "dev-box");
+  it("names the server of a remote folder and offers its trash, whatever this Mac's says", () => {
+    const { caps, remote } = menuScope("remote://ab12cd34/srv/app", { ...mac, trash: false }, "dev-box");
     expect(remote).toEqual({ server: "dev-box" });
-    expect(caps.trash).toBe(false);
+    expect(caps.trash).toBe(true);
     const ids = labels(buildMenu({ path: "a.txt", dir: false }, caps, false, remote));
     expect(ids).toContain("new-file");
-    expect(ids).not.toContain("trash");
+    expect(ids).toContain("trash");
     expect(menuScope("remote://ab12cd34/srv/app", mac).remote).toEqual({ server: "ab12cd34" });
   });
 });

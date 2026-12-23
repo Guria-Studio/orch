@@ -11,7 +11,7 @@ import { clampReveal, onReveal, peekReveal, pendingReveal, previewScrollTop, req
 import { Code, Markdown } from "./Code";
 import { ContextMenu } from "./ContextMenu";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { absPath, baseOf, buildMenu, dirOf, importSummary, menuScope, nameProblem, type Caps, type Target } from "./fileMenu";
+import { absPath, baseOf, buildMenu, dirOf, importSummary, menuScope, nameProblem, trashConfirm, type Caps, type Target } from "./fileMenu";
 import { hostOf } from "../hosts";
 import { fmt, useT } from "../i18n";
 import { setPathDrag } from "../composer";
@@ -664,24 +664,19 @@ export function FileTree({ root, selected, onOpen, onOpenBrowser, onMoved, serve
         </span>
       )}
       {menu && <ContextMenu at={menu.at} items={withCut(buildMenu(menu.target, scope.caps, !!clip && clip.root === root, scope.remote), t("files.menu.cut"))} onPick={(id) => void act(id)} onClose={closeMenu} />}
-      {confirm && <ConfirmTrash name={baseOf(confirm.path)} dir={confirm.dir} onConfirm={() => void trash()} onCancel={() => setConfirm(null)} />}
+      {confirm && <ConfirmTrash path={confirm.path} dir={confirm.dir} server={scope.remote?.server} onConfirm={() => void trash()} onCancel={() => setConfirm(null)} />}
     </div>
     </TreeCtx.Provider>
   );
 }
 
-// Asks before a file or folder goes to the Trash.
-function ConfirmTrash({ name, dir, onConfirm, onCancel }: { name: string; dir: boolean; onConfirm: () => void; onCancel: () => void }) {
+// Asks before a file or folder goes to the Trash, or to server's trash.
+function ConfirmTrash({ path, dir, server, onConfirm, onCancel }: { path: string; dir: boolean; server?: string; onConfirm: () => void; onCancel: () => void }) {
   const t = useT();
-  return (
-    <ConfirmDialog
-      title={t("files.trash_confirm.title", { name })}
-      body={dir ? t("files.trash_confirm.folder") : t("files.trash_confirm.file")}
-      action={t("files.menu.trash")}
-      onConfirm={onConfirm}
-      onCancel={onCancel}
-    />
-  );
+  const ask = server
+    ? trashConfirm(path, server)
+    : { title: t("files.trash_confirm.title", { name: baseOf(path) }), body: dir ? t("files.trash_confirm.folder") : t("files.trash_confirm.file"), action: t("files.menu.trash") };
+  return <ConfirmDialog {...ask} onConfirm={onConfirm} onCancel={onCancel} />;
 }
 
 // Asks before a file tab with unsaved changes is closed.

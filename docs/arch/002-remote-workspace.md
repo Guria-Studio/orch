@@ -1116,12 +1116,19 @@ unchanged (C3).
   - **Creating it safely.** `<root>/.orch-trash` is shared by every user of
     the volume, so it is created `01777` (sticky, like `/tmp`) when missing;
     `<uid>/` inside it is created `0700`. Before use, `Lstat` checks that
-    `.orch-trash` is a real directory (not a symlink) and either sticky
-    world-writable or owned by the uid, and that `<uid>/` is a real directory
-    owned by the uid with mode `0700`; anything else is refused.
+    `.orch-trash` is a real directory (not a symlink), owned by root or by
+    the uid, and sticky when its group or others may write to it, and that
+    `<uid>/` is a real directory owned by the uid with mode `0700`; anything
+    else is refused. *Tightened 2026-12-22 (#818):* before, any sticky
+    world-writable `.orch-trash` was accepted, but a directory's owner can
+    rename and remove what is in it whatever the sticky bit says. So on a
+    volume several people delete from, the first one's `.orch-trash` refuses
+    the others until root owns it
+    (`sudo chown root <volume root>/.orch-trash`).
   - **Always a rename.** `rename(2)` within one filesystem, never a copy, so
     the item is either still in place or whole in the trash. Names taken in
-    the destination get " (1)", " (2)"… as today.
+    the destination get " (1)", " (2)"… as today. An item that is itself a
+    mount point is refused.
   - **Refusal.** When the volume root is not writable by the user (or the
     checks above fail, or `rename` still answers `EXDEV`, as across two bind
     mounts of one device), nothing moves and the coded
@@ -1133,7 +1140,13 @@ unchanged (C3).
     restoring find items on every volume from one file; a restore is a
     rename back from `to` to `from` (by hand with `mv` in this release; an
     IDE restore is a later candidate). A line whose `to` no longer exists is
-    skipped when listing.
+    skipped when listing. The index exists before a name is chosen, so an
+    item called `index.jsonl` is numbered like any taken name.
+  - **On the wire** (#818). `files.Trash {root, rel}` and `files.Trashed`,
+    from the daemon's local host; *Discard* of an untracked file in Source
+    Control goes the same way. No capability is negotiated: a daemon of
+    another build answers only the frozen control set (C3), so a connected
+    server always serves its trash.
   Rejected: (a) copy-then-delete across filesystems — a big folder copied for
   minutes before anything is removed, a half-copied trash if it fails; (b)
   refusing every other filesystem (the proposal) — projects on a separate
@@ -1577,7 +1590,7 @@ F5.2–F5.6.
   dir without mounting anything. Tests: same filesystem → `~/.orch/trash`;
   other device → `<root>/.orch-trash/<uid>/` created with the right modes,
   the walk-up stopping at the device boundary and at `/`; an existing
-  `.orch-trash` that is a symlink, or owned by another uid and not sticky →
+  `.orch-trash` that is a symlink, or owned by neither root nor the uid →
   refused; a read-only volume root → `trash.volume_not_writable` and the
   item untouched; `EXDEV` from rename → the same refusal; name collisions;
   the index lists items on both volumes with their original paths and a
