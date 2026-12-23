@@ -155,7 +155,7 @@ type runError struct {
 func (e *runError) Error() string { return e.err.Error() + ": " + strings.TrimSpace(e.stderr) }
 
 func (s *sshTransport) Install(ctx context.Context, bin Binary) (InstallSession, error) {
-	cmd, err := sshx.InstallCommand(sshx.InstallSpec{Key: bin.Key, Version: bin.Version, SHA256: bin.SHA256, Gzip: bin.Gzip})
+	cmd, err := sshx.InstallCommand(sshx.InstallSpec{Key: bin.Key, Version: bin.Version, SHA256: bin.SHA256, Gzip: bin.Gzip, Size: bin.Size})
 	if err != nil {
 		return nil, err
 	}

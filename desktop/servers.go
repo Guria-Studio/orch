@@ -1199,7 +1199,7 @@ const maxInstallOutput = 16 << 10
 // stdin taking the binary. The session prints nothing until it has the whole
 // upload, so it is not an sshx dial, which waits for a first byte.
 func (t *sshTransport) Install(ctx context.Context, bin remote.Binary) (remote.InstallSession, error) {
-	cmd, err := sshx.InstallCommand(sshx.InstallSpec{Key: bin.Key, Version: bin.Version, SHA256: bin.SHA256, Gzip: bin.Gzip})
+	cmd, err := sshx.InstallCommand(sshx.InstallSpec{Key: bin.Key, Version: bin.Version, SHA256: bin.SHA256, Gzip: bin.Gzip, Size: bin.Size})
 	if err != nil {
 		return nil, err
 	}
