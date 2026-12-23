@@ -43,6 +43,33 @@ func TestRedactRemovesSecretsAndPaths(t *testing.T) {
 	}
 }
 
+// Django, Flask, Rails and Stripe name their secret SECRET_KEY, not SECRET:
+// both rules know it, whatever separates it from its value.
+func TestRedactKnowsASecretKey(t *testing.T) {
+	const value = "django-insecure-abc123def456"
+	for _, name := range []string{"SECRET_KEY", "STRIPE_SECRET_KEY", "SECRET_KEY_BASE", "secretKey", "secret-key"} {
+		for _, pair := range [][2]string{
+			{name + "=" + value, name + "=" + Redacted},
+			{name + ": " + value + " was rejected", name + ": " + Redacted + " was rejected"},
+			{name + " = '" + value + "'", name + " = " + Redacted},
+			{`{"` + name + `": "` + value + `"}`, `{"` + name + `": ` + Redacted + `}`},
+		} {
+			if got := Redact(pair[0], ""); got != pair[1] {
+				t.Errorf("Redact(%q) = %q, want %q", pair[0], got, pair[1])
+			}
+			if got := RedactMessage(pair[0]); got != pair[1] {
+				t.Errorf("RedactMessage(%q) = %q, want %q", pair[0], got, pair[1])
+			}
+		}
+	}
+	// The name alone, or a longer word that starts like it, is not a pair.
+	for _, in := range []string{"set SECRET_KEY in .env, then retry", "see secret_keyring: abc123def456"} {
+		if got := Redact(in, ""); got != in {
+			t.Errorf("Redact(%q) = %q, want it unchanged", in, got)
+		}
+	}
+}
+
 // A published report loses the value whatever it looks like; only a message
 // to the operator's own channel (RedactMessage) keeps the readable ones.
 func TestRedactStaysStricterThanRedactMessage(t *testing.T) {

@@ -48,7 +48,7 @@ var secretPatterns = []*regexp.Regexp{
 // reSecretAssignment is `password: x`, `API_KEY=x`, `"token": "x"`: the value
 // goes, the key stays so the report still reads.
 var reSecretAssignment = regexp.MustCompile(
-	`(?i)(["']?[A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)`)
+	`(?i)(["']?[A-Za-z0-9_.-]*(?:password|passwd|secret(?:[_-]?key(?:[_-]?base)?)?|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)`)
 
 // Redact keeps the operator's machine and credentials out of a report: the
 // project root becomes `<project>`, the home directory `~`, and secrets
