@@ -660,14 +660,18 @@ digest and test — goes through the same steps before it leaves:
   and says so (`withheld: it holds a GitHub token`), or loses the credential
   (`[redacted]`). Reasons are cleaned before they are cut, so no part of a token
   is left behind. The home directory is written `~`.
-- **`key = value` pairs.** The value after a name like `password`, `token`,
-  `secret` or `api_key` becomes `[redacted]` when it looks like a credential. For
-  a password that is any value, except a plain word followed by more words after
-  a colon (`wrong password: user admin`). For the others it is 8 characters or
-  more with both letters and digits. Variable names (`STRIPE_API_KEY`) and file
-  paths stay, so `needs secret: STRIPE_API_KEY in .env` arrives as written. A
-  token of letters only, or a password spelled like a variable name, gets
-  through: this is a safety net, not a guarantee.
+- **`key = value` pairs.** The value after a name like `password`, `pwd`, `token`,
+  `secret`, `api_key` or `credentials`, or after a flag like `--token`, becomes
+  `[redacted]` when it looks like a credential. For a password that is any value,
+  except a plain word followed by more words after a colon (`wrong password: user
+  admin`). For the others it is 8 characters or more with both letters and
+  digits. What names something stays: a variable (`STRIPE_API_KEY`), a file with
+  an extension or a path starting with `~/`, `./` or a system directory, and a
+  hyphenated name (`stripe-webhook-v2`). So `needs secret: STRIPE_API_KEY in .env`
+  arrives as written.
+- **What gets through.** A token of letters only, of digits only or under 8
+  characters, a password spelled like a variable or a file, and any format orch
+  does not know. This is a safety net, not a guarantee.
 - **No pings.** `&`, `<` and `>` are escaped for Slack, and Discord is told to
   notify nobody (`allowed_mentions`), so a reason with `<!channel>` or
   `@everyone` in it shows as text.

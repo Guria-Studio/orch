@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent }
 import { Events } from "@wailsio/runtime";
 import { Findings } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { FindingNotice, FindingsEvent } from "../models";
-import { findingsQueue, onFindingsEvent, sentToast, type FindingsStore } from "../findings";
+import { findingsQueue, onFindingsEvent, sentToast, wasRedacted, type FindingsStore } from "../findings";
 import { useT } from "../i18n";
 import { toastError, toasts } from "../toasts";
 
@@ -14,7 +14,8 @@ import { toastError, toasts } from "../toasts";
 // click outside leaves it queued, not asked about again this session. One
 // report at a time. "Send the next ones automatically", unchecked, turns the
 // app's automatic sending on when Send goes through, and sends the rest
-// waiting here too. Later has the focus, so Enter files nothing.
+// waiting here too, except those a secret was redacted from, which stay up to
+// be read. Later has the focus, so Enter files nothing.
 export function FindingsDialog({ store = findingsQueue }: { store?: FindingsStore }) {
   const t = useT();
   const queue = useSyncExternalStore(store.subscribe, store.snapshot);
@@ -46,7 +47,7 @@ export function FindingsDialog({ store = findingsQueue }: { store?: FindingsStor
       try {
         await Findings.SetAutoSend(true);
         // The rest waiting are "the next ones" too: sent as the app would.
-        for (const n of store.snapshot()) {
+        for (const n of store.snapshot().filter((n) => !wasRedacted(n))) {
           toasts.push(sentToast(n, await Findings.Send(...at(n))));
           store.drop(n.key);
         }

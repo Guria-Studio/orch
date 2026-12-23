@@ -231,6 +231,22 @@ func TestFindingsAutoSendSendsWithoutAsking(t *testing.T) {
 	}
 }
 
+// A report something was redacted from came close to a credential, so it is
+// asked about even with the preference on (#1007); the others still go.
+func TestFindingsAutoSendHoldsARedactedReport(t *testing.T) {
+	r := newFindingsRig(t)
+	if err := r.f.SetAutoSend(true); err != nil {
+		t.Fatal(err)
+	}
+	r.q.add("", "app", 3, "deploy fails with token=[redacted]")
+	r.q.add("", "app", 4, "two")
+	r.f.check(r.local(row("app", "My app")))
+	ev := r.take()
+	if len(ev) != 1 || len(ev[0].Ask) != 1 || ev[0].Ask[0].ID != 3 || len(ev[0].Sent) != 1 || ev[0].Sent[0].Finding.ID != 4 || ev[0].Failed != nil {
+		t.Fatalf("events = %+v, want #3 asked about and #4 sent", ev)
+	}
+}
+
 // An automatic send that fails says so once, asks about that finding, and
 // stops sending by itself: the next ticks ask instead of trying gh again,
 // until the person acts (turns the preference on again, or a Send of theirs

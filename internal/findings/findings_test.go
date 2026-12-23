@@ -70,6 +70,78 @@ func TestRedactKnowsASecretKey(t *testing.T) {
 	}
 }
 
+// The shapes a failed command, a config file or a log line gives a credential,
+// in a published report and in a message to the operator's channel.
+func TestRedactKnowsTheUsualShapes(t *testing.T) {
+	basic := "dXNlcjpwYXNz" + "d29yZA=="
+	for _, tt := range [][2]string{
+		{`password := "correct horse"`, `password := [redacted]`},
+		{`if token == 'abc123def456' {`, `if token == [redacted] {`},
+		{`{\"password\":\"hunter2\",\"user\":\"ana\"}`, `{\"password\":[redacted],\"user\":\"ana\"}`},
+		{`{"password":"a\"b c"}`, `{"password":[redacted]}`},
+		{"pwd=hunter2", "pwd=[redacted]"},
+		{"API key: abc123def456", "API key: [redacted]"},
+		{"mysql --password hunter2 --host db", "mysql --password [redacted] --host db"},
+		{"mysql --password correcthorse failed", "mysql --password [redacted] failed"},
+		{"`deploy --token abc123def456` failed", "`deploy --token [redacted]` failed"},
+		{"Authorization: Basic " + basic, "Authorization: Basic [redacted]"},
+		{`{"authorization":"Basic ` + basic + `"}`, `{"authorization":"Basic [redacted]"}`},
+		{"curl -s -u ana:hunter2 https://api.example", "curl -s -u ana:[redacted] https://api.example"},
+		{"curl --user 'ana:hunter2' https://api.example", "curl --user 'ana:[redacted]' https://api.example"},
+		{"DB_PASS=hunter2", "DB_PASS=[redacted]"},
+		{"MYSQL_PWD=hunter2", "MYSQL_PWD=[redacted]"},
+		{"MYSQL_PWD=$hunter2", "MYSQL_PWD=[redacted]"},
+		{"ENCRYPTION_KEY=abc123def456", "ENCRYPTION_KEY=[redacted]"},
+		{"credentials: abc123def456", "credentials: [redacted]"},
+		{"secrets=abc123def456", "secrets=[redacted]"},
+		{"senha: hunter2", "senha: [redacted]"},
+		{"db_senha=hunter2", "db_senha=[redacted]"},
+		{"contraseña: hunter2", "contraseña: [redacted]"},
+		{"clone https://ana:hunter2@git.example/x failed", "clone https://ana:[redacted]@git.example/x failed"},
+		{"postgres://app:s3cr3t@db:5432/app", "postgres://app:[redacted]@db:5432/app"},
+		{"key sk-or-v1-" + strings.Repeat("0a1b", 16), "key [redacted]"},
+	} {
+		if got := Redact(tt[0], ""); got != tt[1] {
+			t.Errorf("Redact(%q)\n got %q\nwant %q", tt[0], got, tt[1])
+		}
+		if got := RedactMessage(tt[0]); got != tt[1] {
+			t.Errorf("RedactMessage(%q)\n got %q\nwant %q", tt[0], got, tt[1])
+		}
+	}
+}
+
+// Text that only looks like one of those shapes stays, in a report too.
+func TestRedactLeavesOrdinaryText(t *testing.T) {
+	t.Setenv("HOME", "/home/you")
+	for _, in := range []string{
+		"tests pass: 12, fail: 1",
+		"max_tokens: 4000 and tokens=481200",
+		"orch run --max-tokens 5 --token-file ./token",
+		"docker run -u 1000:1000 app",
+		"PWD=/srv/app OLDPWD=/srv",
+		"mysql --password --host db",
+		"set `password=`, `api_key:` or `token=` in it",
+		"**Credentials:** they are read once",
+		"password=*** in the log",
+		"a função desenha: um quadro",
+		"basic functionality is missing",
+		"see http://localhost:8080/a?to=x@y.example",
+		"ssh://git@github.com/o/r",
+		"sk-learn-pipeline-with-a-very-long-kebab-name-here",
+		"/home/youssef/x is not ours",
+	} {
+		if got := Redact(in, ""); got != in {
+			t.Errorf("Redact(%q) = %q, want it unchanged", in, got)
+		}
+		if got := RedactMessage(in); got != in {
+			t.Errorf("RedactMessage(%q) = %q, want it unchanged", in, got)
+		}
+	}
+	if got, want := Redact("/home/you/a /home/you: /home/you.bak", ""), "~/a ~: ~.bak"; got != want {
+		t.Errorf("Redact = %q, want %q", got, want)
+	}
+}
+
 // A published report loses the value whatever it looks like; only a message
 // to the operator's own channel (RedactMessage) keeps the readable ones.
 func TestRedactStaysStricterThanRedactMessage(t *testing.T) {

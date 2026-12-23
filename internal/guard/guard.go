@@ -51,7 +51,7 @@ var patterns = []pattern{
 	{RuleSecrets, "an AWS access key", []string{"AKIA", "ASIA"}, regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`)},
 	{RuleSecrets, "a Slack token", []string{"xox"}, regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}`)},
 	{RuleSecrets, "an Anthropic API key", []string{"sk-ant-"}, regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}`)},
-	{RuleSecrets, "an OpenAI API key", []string{"sk-"}, regexp.MustCompile(`\bsk-(proj-)?[A-Za-z0-9_-]{32,}`)},
+	{RuleSecrets, "an OpenAI API key", []string{"sk-"}, regexp.MustCompile(`\bsk-((proj|svcacct|admin)-[A-Za-z0-9_-]{32,}|([A-Za-z0-9]+[_-])*[A-Za-z0-9]{32,})`)},
 	{RuleSecrets, "a Google API key", []string{"AIza"}, regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
 	{RuleSecrets, "a Stripe live key", []string{"k_live_"}, regexp.MustCompile(`\b[sr]k_live_[0-9A-Za-z]{20,}`)},
 	{RuleDebug, "console.log", []string{"console.log("}, regexp.MustCompile(`\bconsole\.log\(`)},

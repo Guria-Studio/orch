@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/Guria-Studio/orch/internal/findings"
 )
 
 // The agents' reports about orch, in the window (docs/DOGFOODING.md, #536).
@@ -31,7 +33,9 @@ import (
 // <n>`, and findings.Dismiss. A server's report is filed by the server's gh.
 //
 // A report asked about and left undecided is not asked about again this
-// session (it stays queued; the next launch asks again). An automatic send
+// session (it stays queued; the next launch asks again). A report with a
+// secret redacted from it is always asked about: what came close to a
+// credential is for a person to read (#1007). An automatic send
 // that fails stops the automatic sends until the person acts — turns the
 // preference on again in Settings, or a Send of theirs goes through — so a
 // missing or signed-out gh is not tried again on every tick.
@@ -116,8 +120,8 @@ func findingKey(serverID, projectID string, id int64) string {
 }
 
 // check reads every project's queue and announces the reports not seen yet
-// this session: sent by themselves with the preference on (and not paused),
-// else asked about.
+// this session: sent by themselves with the preference on (and not paused)
+// unless something was redacted from them, else asked about.
 func (f *Findings) check(sources []findingSource) {
 	var fresh []FindingNotice
 	for _, src := range sources {
@@ -142,7 +146,7 @@ func (f *Findings) check(sources []findingSource) {
 		f.mu.Lock()
 		auto := on && !f.paused
 		f.mu.Unlock()
-		if !auto {
+		if !auto || strings.Contains(n.Title+n.Body, findings.Redacted) {
 			ev.Ask = append(ev.Ask, n)
 			continue
 		}

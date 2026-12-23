@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Guria-Studio/orch/internal/state"
 )
@@ -37,7 +39,9 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}`),
 	regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}`),
 	regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{16,}`),
-	regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`),
+	// With no vendor's word after sk-, 20 characters in a row: a hyphenated
+	// name is not one (sk-learn-pipeline-with-a-long-name).
+	regexp.MustCompile(`\bsk-(?:(?:proj|svcacct|admin|ant)-[A-Za-z0-9_-]{20,}|(?:[A-Za-z0-9]+[_-])*[A-Za-z0-9]{20,}[A-Za-z0-9_-]*)`),
 	regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`),
 	regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}`),
 	regexp.MustCompile(`\bAIza[A-Za-z0-9_-]{30,}`),
@@ -45,35 +49,58 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}`),
 }
 
-// reSecretAssignment is `password: x`, `API_KEY=x`, `"token": "x"`: the value
-// goes, the key stays so the report still reads.
-var reSecretAssignment = regexp.MustCompile(
-	`(?i)(["']?[A-Za-z0-9_.-]*(?:password|passwd|secret(?:[_-]?key(?:[_-]?base)?)?|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)`)
+// reSecretPair is a secret's name and its value, each in a group: `password: x`,
+// `API_KEY=x`, `"token": "x"`, the same with escaped quotes, `pwd := "x"`, and
+// the flag `--token x`. The value goes and the name stays, so the text still
+// reads.
+var reSecretPair = func() *regexp.Regexp {
+	const (
+		name = `(?:password|passwd|pwd|_pass|(?:\b|_)senha|contrase[ñn]a|token|credentials?` +
+			`|secrets?|secret[ _-]?key(?:[_-]?base)?|(?:api|access|private|encryption)[ _-]?key)`
+		pair  = `\\*["']?[A-Za-z0-9_.-]*` + name + `\\*["']?\s*(?::=|=>|=+|:)\s*`
+		flag  = `--[A-Za-z0-9-]*` + name + `[ \t]+`
+		value = `\\+"[^"\n]*"|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|` + "`[^`\\s,;][^`\n]*`|[^\\s,;][^\\s,;`]*"
+	)
+	return regexp.MustCompile(`(?i)(` + pair + `|` + flag + `)(` + value + `)`)
+}()
+
+// secretValues are the other places a password sits: the value goes, what is
+// captured around it stays.
+var secretValues = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(authorization\\*["']?\s*[:=]\s*\\*["']?basic\s+)[A-Za-z0-9+/=_-]+`),
+	regexp.MustCompile(`(\bcurl\b[^\n|;]*?\s(?:-u|--user)[ \t=]*["']?[^\s:"']+:)[^\s"'$][^\s"']*`),
+	regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/@:?#"'<>]*:)[^\s/@?#"'<>]+(@)`),
+}
 
 // Redact keeps the operator's machine and credentials out of a report: the
 // project root becomes `<project>`, the home directory `~`, and secrets
 // Redacted. It cannot know what else is private — client names, code — which
 // is why the operator previews every report before it is sent.
 func Redact(text, projectRoot string) string {
-	return reSecretAssignment.ReplaceAllString(redactKnown(text, projectRoot), "${1}"+Redacted)
+	return redactPairs(redactKnown(text, projectRoot), func(_, _, _ string) bool { return true })
 }
 
 // RedactMessage is Redact for a message to the operator's own channel, which
 // has to stay readable: `needs secret: STRIPE_API_KEY` tells them what to
-// set. Paths and known token formats go as in Redact, and the value of a
-// `key = value` pair only when it looks like a credential (looksSecret).
+// set. Paths and known formats go as in Redact, and the value after a
+// secret's name only when it looks like a credential (looksSecret).
 func RedactMessage(text string) string {
-	text = redactKnown(text, "")
+	return redactPairs(redactKnown(text, ""), looksSecret)
+}
+
+// redactPairs replaces the value of each reSecretPair that isSecret says is
+// one, given the name (its separator included), the value and what follows.
+func redactPairs(text string, isSecret func(name, value, rest string) bool) string {
 	var b strings.Builder
 	for {
-		m := reSecretAssignment.FindStringSubmatchIndex(text)
+		m := reSecretPair.FindStringSubmatchIndex(text)
 		if m == nil {
 			b.WriteString(text)
 			return b.String()
 		}
-		valueAt, end := m[4], m[5]
+		name, valueAt, end := text[m[2]:m[3]], m[4], m[5]
 		b.WriteString(text[:valueAt])
-		if looksSecret(text[m[2]:m[3]], text[valueAt:end], text[end:]) {
+		if !neverSecret(name, text[valueAt:end]) && isSecret(name, text[valueAt:end], text[end:]) {
 			b.WriteString(Redacted)
 			text = text[end:]
 		} else {
@@ -83,53 +110,105 @@ func RedactMessage(text string) string {
 	}
 }
 
+// neverSecret is what follows a secret's name without being its value, in a
+// report too: the next flag of a command, the directory in PWD, and markdown
+// (the end of `password=`) or a mask (***).
+func neverSecret(name, value string) bool {
+	if strings.Trim(value, "`*/") == "" || isFlag(name) && value[0] == '-' {
+		return true
+	}
+	return rePwd.MatchString(name) && strings.ContainsRune("/~.<$", rune(value[0]))
+}
+
+// isFlag reports whether name is `--password ` rather than `password=`.
+func isFlag(name string) bool {
+	return strings.HasPrefix(name, "--") && !strings.ContainsAny(name, ":=")
+}
+
 var (
-	rePasswordKey = regexp.MustCompile(`(?i)password|passwd`)
+	rePwd         = regexp.MustCompile(`(?i)^\W*(?:old)?pwd\W*$`)
+	rePasswordKey = regexp.MustCompile(`(?i)password|passwd|pwd|_pass|senha|contrase[ñn]a`)
 	// reNotSecret is a value that names something: a variable (with an
 	// underscore, so a base32 secret is not one), a file, or a "3/5" count.
+	// Without an extension a file has to start like a path: base64 has
+	// slashes, and may start with one.
 	reNotSecret = regexp.MustCompile(`^\$?\{?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$` +
 		`|^[\w.~@-]*(?:/[\w.@-]+)*/[\w.@-]+\.[A-Za-z]{1,5}(?::\d+)*$` +
 		`|^[\w.-]+\.[A-Za-z]{1,5}(?::\d+)+$` +
+		`|^(?:~|\.\.?|/(?:etc|home|opt|private|root|run|srv|tmp|usr|var|Users))/[\w./@-]+$` +
 		`|^\d+/\d+$`)
-	reWord     = regexp.MustCompile(`^[A-Za-z]+$`)
-	reNextWord = regexp.MustCompile(`^[ \t]+[A-Za-z]`)
+	// reVariable is a variable without an underscore, PGPASSWORD. Only after a
+	// colon: `password=PASSWORD123` is a password.
+	reVariable = regexp.MustCompile(`^[A-Z0-9]*(?:PASS|PWD|KEY|TOKEN|SECRET)[A-Z0-9]*$`)
+	// reResource is a hyphenated name, stripe-webhook-v2: words and short
+	// numbers, never the two mixed in one part.
+	reResource = regexp.MustCompile(`^[a-z]+(?:-(?:[a-z]+|v?\d{1,4}))+$`)
+	reWord     = regexp.MustCompile(`^\p{L}+$`)
+	reNextWord = regexp.MustCompile(`^[ \t]+\p{L}`)
 	reLetter   = regexp.MustCompile(`[A-Za-z]`)
 	reDigit    = regexp.MustCompile(`[0-9]`)
 )
 
-// looksSecret reports whether value, found after key (its separator
+// looksSecret reports whether value, found after name (its separator
 // included) and before rest, is a credential and not the words of a sentence.
 //
 // A password is often a plain word, so any value counts but one: a word after
 // a colon with another word behind it, as in `wrong password: user admin`. A
 // token, secret or key is machine-made, so it takes 8 characters with both
 // letters and digits; a shorter or letters-only one gets through.
-func looksSecret(key, value, rest string) bool {
-	bare := strings.Trim(value, "\"'`()[]{}<>.,:;")
-	if bare == "" || reNotSecret.MatchString(bare) {
+func looksSecret(name, value, rest string) bool {
+	bare := strings.Trim(value, "\\\"'`()[]{}<>.,:;")
+	if strings.HasPrefix(value, ".") { // ./file, ../file
+		bare = value[:strings.Index(value, bare)] + bare
+	}
+	colon := strings.Contains(name, ":") && !strings.Contains(name, "=")
+	if bare == "" || reNotSecret.MatchString(bare) || colon && reVariable.MatchString(bare) {
 		return false
 	}
-	if rePasswordKey.MatchString(key) {
-		quoted := value[0] == '"' || value[0] == '\''
-		sentence := !strings.Contains(key, "=") && !quoted && reWord.MatchString(bare) && reNextWord.MatchString(rest)
-		return !sentence
+	if rePasswordKey.MatchString(name) {
+		quoted := strings.ContainsAny(value[:1], "\\\"'")
+		return !colon || quoted || !reWord.MatchString(bare) || !reNextWord.MatchString(rest)
 	}
-	return len(bare) >= 8 && reLetter.MatchString(bare) && reDigit.MatchString(bare)
+	return len(bare) >= 8 && reLetter.MatchString(bare) && reDigit.MatchString(bare) && !reResource.MatchString(bare)
 }
 
-// redactKnown is the part of Redact that cannot take an ordinary word: paths
-// and the known token formats.
+// redactKnown is the part of Redact that cannot take an ordinary word: paths,
+// the known token formats and secretValues.
 func redactKnown(text, projectRoot string) string {
 	if projectRoot != "" && projectRoot != "/" {
 		text = strings.ReplaceAll(text, projectRoot, "<project>")
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" && home != "/" {
-		text = strings.ReplaceAll(text, home, "~")
+		text = replaceHome(text, home)
 	}
 	for _, re := range secretPatterns {
 		text = re.ReplaceAllString(text, Redacted)
 	}
+	for _, re := range secretValues {
+		text = re.ReplaceAllString(text, "${1}"+Redacted+"${2}")
+	}
 	return text
+}
+
+// replaceHome writes home as `~`, but not where a longer name starts like it:
+// /home/youssef is not inside /home/you. What follows a `.` or a `-` goes too,
+// since /home/you.bak still names the operator.
+func replaceHome(text, home string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(text, home)
+		if i < 0 {
+			b.WriteString(text)
+			return b.String()
+		}
+		b.WriteString(text[:i])
+		text = text[i+len(home):]
+		if next, _ := utf8.DecodeRuneInString(text); next == '_' || unicode.IsLetter(next) || unicode.IsDigit(next) {
+			b.WriteString(home)
+		} else {
+			b.WriteString("~")
+		}
+	}
 }
 
 // Store is the slice of state.Backend sending needs.

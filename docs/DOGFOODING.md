@@ -177,7 +177,9 @@ about orch* turns it off and on again. With it on, the app files every new
 queued report by itself, without the dialog, and a toast gives each issue's
 URL. **Those are public issues on `Guria-Studio/orch` under your `gh`
 login**; for a folder on a server, under the `gh` login on that server,
-which is where the report is sent from. An automatic send that fails says so
+which is where the report is sent from. **A report with a secret redacted from
+it (`[redacted]` in its title or body) is not sent by itself**: it opens in the
+dialog, for you to read what is around it. An automatic send that fails says so
 once, shows that report in the dialog, and stops sending by itself until you
 act — turn the setting on again, or send one yourself — so a missing `gh` is
 not retried on every tick.

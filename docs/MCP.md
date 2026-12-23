@@ -290,8 +290,9 @@ to ingest, so a report never loops back as a task). `type` is `bug`,
   `confirm_new: true`. See [`DOGFOODING.md`](DOGFOODING.md).
 - **Redacted before anyone sees it.** The project root becomes `<project>`,
   the home directory `~`, and token shapes (GitHub, GitLab, OpenAI, Anthropic,
-  AWS, Slack, Google keys, JWTs, bearer values, private key blocks, and
-  `password=`/`api_key:`-style values) `[redacted]`. The operator's preview is
+  AWS, Slack, Google keys, JWTs, bearer and basic authorization, private key
+  blocks, passwords in a URL or `curl -u`, and the value after a name such as
+  `password=`, `api_key:`, `DB_PASS=` or `--token`) `[redacted]`. The operator's preview is
   the rest of the gate: client names or code can only be caught there.
 - **Asked for.** With the opt-in on, every dispatch prompt ends with an
   optional "Feedback about orch itself" block, after the report-back step,
