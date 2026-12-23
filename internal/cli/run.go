@@ -213,17 +213,18 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 }
 
 // reportRunSummary prints the summary of the run that just ended, and posts
-// it to the webhooks when notifications are on (#456). Only a finished run
-// has one: a run stopped before its loop ended wrote no sprint_done.
+// it to the webhooks when notifications are on (#456), with its reasons
+// cleaned: the operator's own output keeps them as they are. Only a finished
+// run has one: a run stopped before its loop ended wrote no sprint_done.
 func reportRunSummary(ctx context.Context, w io.Writer, p *project.Project, notifier *notify.Notifier, runID string) {
 	tf, _ := project.Definitions(p.Paths.TasksJSON())
 	rec, err := receipt.Load(ctx, p.Backend, runID, receipt.Titles(tf.Tasks), pricing.Load(p.Paths.Root))
 	if err != nil || rec == nil || !rec.Finished {
 		return
 	}
-	text := rec.Summary(p.Config.Dashboard.SummaryLanguage, p.Config.GitHub.AutoMerge).Text()
-	_, _ = fmt.Fprint(w, "\n"+text)
-	notifier.RunSummary(ctx, text)
+	lang, autoMerge := p.Config.Dashboard.SummaryLanguage, p.Config.GitHub.AutoMerge
+	_, _ = fmt.Fprint(w, "\n"+rec.Summary(lang, autoMerge).Text())
+	notifier.RunSummary(ctx, rec.SummaryWith(lang, autoMerge, notify.CleanReason).Text())
 }
 
 // noteEstimate prints `orch estimate`'s first line before anything is

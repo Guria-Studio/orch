@@ -90,7 +90,8 @@ func (n *Notifier) Blocked(ctx context.Context, taskID, reason string) {
 }
 
 // RunSummary posts a finished run's summary (receipt.Summary's text), all of
-// it: what was built, why each blocked task stopped and what to do next.
+// it: what was built, why each blocked task stopped and what to do next. The
+// summary cuts its reasons, so its caller words it with CleanReason.
 func (n *Notifier) RunSummary(ctx context.Context, text string) {
 	n.send(ctx, "orch: "+strings.TrimSpace(text))
 }
@@ -167,26 +168,31 @@ func (n *Notifier) Test(ctx context.Context, message string) bool {
 	return n.send(ctx, message)
 }
 
+// CleanReason is a reason's first line made fit for a channel, whole: an agent
+// or a CLI wrote it, so one that holds a known secret is withheld, and the
+// rest goes through findings.RedactMessage. Whoever cuts a reason does it to
+// this: a cut token is one no pattern knows.
+func CleanReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if i := strings.IndexAny(reason, "\n\r"); i >= 0 {
+		reason = reason[:i]
+	}
+	if what := guard.Secret(reason); what != "" {
+		return "withheld: it holds " + what
+	}
+	return findings.RedactMessage(reason)
+}
+
 // firstLine is Python's `(reason or "unknown").strip().splitlines()[0][:200]`,
-// with maxChars for the 200, made fit for a channel: an agent or a CLI wrote
-// it, so a line holding a secret is withheld and the home directory, which
-// names the operator, becomes `~`.
+// with maxChars for the 200, of a reason made fit for a channel (CleanReason).
 //
 // The truncation counts characters, not bytes: Python slices a str, and a
 // reason with an accent or an em dash in it would otherwise be cut mid-rune.
 func firstLine(reason string, maxChars int) string {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
+	if strings.TrimSpace(reason) == "" {
 		return "unknown"
 	}
-	if i := strings.IndexAny(reason, "\n\r"); i >= 0 {
-		reason = reason[:i]
-	}
-	// Before the cut, which could leave half a token no pattern knows.
-	if what := guard.Secret(reason); what != "" {
-		return "withheld: it holds " + what
-	}
-	r := []rune(findings.Redact(reason, ""))
+	r := []rune(CleanReason(reason))
 	if len(r) > maxChars {
 		r = r[:maxChars]
 	}
@@ -229,10 +235,10 @@ func (n *Notifier) payloads() []payload {
 var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 // body is text as the channel takes it. What agents and CLIs wrote is in
-// there, so here, for every message: no secret, no ping, and no longer than
-// the channel accepts.
+// there, so here, for every message: no secret, no home path, no ping, and no
+// longer than the channel accepts.
 func (p payload) body(text string) map[string]any {
-	text = withholdSecrets(text)
+	text = findings.RedactMessage(withholdSecrets(text))
 	if p.maxUnits > 0 {
 		return map[string]any{
 			p.field:            cutToUnits(text, p.maxUnits),

@@ -32,6 +32,13 @@ const maxActions = 3
 // autoMerge is github.auto_merge: a project that merges its own green PRs is
 // not told to merge them.
 func (r *Receipt) Summary(lang string, autoMerge bool) Summary {
+	return r.SummaryWith(lang, autoMerge, func(reason string) string { return reason })
+}
+
+// SummaryWith is Summary with each block reason passed through clean before
+// it is cut, for a summary that leaves the machine: once cut, half a token is
+// one no pattern knows.
+func (r *Receipt) SummaryWith(lang string, autoMerge bool, clean func(reason string) string) Summary {
 	w, ok := words[lang]
 	if !ok {
 		lang, w = "en", words["en"]
@@ -53,7 +60,7 @@ func (r *Receipt) Summary(lang string, autoMerge bool) Summary {
 				why = w["class.other"]
 			}
 		}
-		if reason := shortReason(b.Reason); reason != "" {
+		if reason := shortReason(clean(b.Reason)); reason != "" {
 			why += " — " + reason
 		}
 		line := fmt.Sprintf(w["stopped"], label(b), why)

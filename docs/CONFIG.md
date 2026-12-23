@@ -653,17 +653,31 @@ a log line, not even truncated, which is why a failed POST logs the channel
 (`channel=text`), the host and the reason rather than the URL.
 
 **What a message may carry.** A blocked task's reason is what an agent or a tool
-wrote, so every message goes through the same three steps before it leaves:
+wrote, so every message — blocked, stalled, CI, budget, progress, run summary,
+digest and test — goes through the same steps before it leaves:
 
-- **Secrets.** A reason that holds a credential orch recognises is withheld and
-  says so (`withheld: it holds a GitHub token`); any other line of a message that
-  holds one is replaced the same way. A home path in a reason is written `~`.
+- **Secrets.** A line that holds a credential in a format orch knows is withheld
+  and says so (`withheld: it holds a GitHub token`), or loses the credential
+  (`[redacted]`). Reasons are cleaned before they are cut, so no part of a token
+  is left behind. The home directory is written `~`.
+- **`key = value` pairs.** The value after a name like `password`, `token`,
+  `secret` or `api_key` becomes `[redacted]` when it looks like a credential. For
+  a password that is any value, except a plain word followed by more words after
+  a colon (`wrong password: user admin`). For the others it is 8 characters or
+  more with both letters and digits. Variable names (`STRIPE_API_KEY`) and file
+  paths stay, so `needs secret: STRIPE_API_KEY in .env` arrives as written. A
+  token of letters only, or a password spelled like a variable name, gets
+  through: this is a safety net, not a guarantee.
 - **No pings.** `&`, `<` and `>` are escaped for Slack, and Discord is told to
   notify nobody (`allowed_mentions`), so a reason with `<!channel>` or
   `@everyone` in it shows as text.
 - **Length.** Discord refuses a message over 2,000 characters, so a longer one is
   cut to fit and says so. A progress report drops the detail of blocked tasks
   first, then running ids; its counts, spend, ETA and budget always stay.
+
+The summary a run prints when it ends, `orch report summary` and the dashboard
+are the operator's own views and are not cleaned. A progress report prints the cleaned
+text it sends.
 
 Only the things an operator would otherwise have to go looking for are
 announced:

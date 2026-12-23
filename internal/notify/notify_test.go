@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/Guria-Studio/orch/internal/budget"
 )
 
 // ---- The captured Python payloads ---------------------------------------
@@ -621,6 +623,94 @@ func TestAFailedPostNeverLogsTheWebhookURL(t *testing.T) {
 				if !strings.Contains(log.String(), want) {
 					t.Errorf("the log lacks %q:\n%s", want, log.String())
 				}
+			}
+		})
+	}
+}
+
+// A reason keeps what the operator needs to act on, and loses the value of a
+// credential. `needs secret: NAME` is how orch_ask tells agents to ask for one.
+func TestAReasonLosesCredentialsAndKeepsItsWords(t *testing.T) {
+	aws := "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYzz9"
+	for _, tt := range []struct{ name, reason, want string }{
+		// What an operator has to read.
+		{"the variable to set", "needs secret: STRIPE_API_KEY in .env", ""},
+		{"a variable with digits", "needs secret: `S3_KEY_V2_PROD` in .env", ""},
+		{"a variable reference", "token=${GITHUB_TOKEN_V2} is empty", ""},
+		{"a password's variable", "needs password: DB_PASSWORD in .env", ""},
+		{"prose after the key", "Missing API_KEY: set it in .env", ""},
+		{"a parser error", "Unexpected token: '}' at src/app.ts:14", ""},
+		{"a parser error at a file", "Unexpected token: src/v2/app1.ts:14:3", ""},
+		{"a file", "bad private_key: ./keys/deploy2024.pem not found", ""},
+		{"a password in a sentence", "Wrong password: user admin cannot log in", ""},
+		{"a digest line of a phase", "Reset password: 3/5 — ETA 2026-12-24", ""},
+		{"an empty value", `password="" is not allowed`, ""},
+		// What must not leave.
+		{"a short password", "login failed with password=hunter2", "login failed with password=[redacted]"},
+		{"a password without digits", "password=correcthorse was refused", "password=[redacted] was refused"},
+		{"a password in YAML", "db.password: correcthorse", "db.password: [redacted]"},
+		{"a password with a digit after a colon", "password: hunter2 was refused", "password: [redacted] was refused"},
+		{"a quoted password", "PASSWD='correct horse' failed", "PASSWD=[redacted] failed"},
+		{"a token", "api_key=abc123def456, retrying", "api_key=[redacted], retrying"},
+		{"a token after a colon", "Invalid token: abc123def456", "Invalid token: [redacted]"},
+		{"a quoted token", `secret = "abc123def456" rejected`, `secret = [redacted] rejected`},
+		{"an AWS secret, which has slashes", "aws_secret_access_key=" + aws, "aws_secret_access_key=[redacted]"},
+		{"a base32 secret", "secret=JBSWY3DPEHPK3PXP", "secret=[redacted]"},
+		{"JSON", `body {"token":"abc123def456","password":"correcthorse","user":"ana"}`,
+			`body {"token":[redacted],"password":[redacted],"user":"ana"}`},
+		{"a pair behind a key that is prose", "needs secret: password=correcthorse", "needs secret: password=[redacted]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.want == "" {
+				tt.want = tt.reason
+			}
+			rec := newRecorder(t, 0)
+			n := &Notifier{DiscordWebhook: rec.discordURL()}
+			n.Blocked(context.Background(), "T-1", tt.reason)
+			n.RunSummary(context.Background(), tt.reason)
+			sent := rec.got()
+			if got, want := messageOf(t, sent[0]), ":no_entry: orch: task `T-1` blocked — "+tt.want; got != want {
+				t.Errorf("blocked sent %q\nwant %q", got, want)
+			}
+			if got, want := messageOf(t, sent[1]), "orch: "+tt.want; got != want {
+				t.Errorf("summary sent %q\nwant %q", got, want)
+			}
+		})
+	}
+}
+
+// Every message is cleaned by the one sender, whatever words it: home paths,
+// credential pairs and tokens, on any of its lines.
+func TestEveryMessageIsCleaned(t *testing.T) {
+	t.Setenv("HOME", "/home/you")
+	// Assembled here so no scanner takes this file for a leak.
+	token := "glpat-" + strings.Repeat("A1b2", 5)
+	const text = "see /home/you/app/a.go password=hunter2"
+	dirty := text + " " + token
+	const clean = "see ~/app/a.go password=[redacted] [redacted]"
+	for name, send := range map[string]func(ctx context.Context, n *Notifier){
+		"blocked":    func(ctx context.Context, n *Notifier) { n.Blocked(ctx, "T-1", dirty) },
+		"stalled":    func(ctx context.Context, n *Notifier) { n.Stalled(ctx, time.Minute, dirty) },
+		"ci blocked": func(ctx context.Context, n *Notifier) { n.CIBlocked(ctx, "T-1", dirty, 3) },
+		"summary":    func(ctx context.Context, n *Notifier) { n.RunSummary(ctx, "Run r finished.\n"+dirty+"\nNext:") },
+		"budget":     func(ctx context.Context, n *Notifier) { n.BudgetAlert(ctx, budget.Alert{Provider: dirty}) },
+		"digest and test": func(ctx context.Context, n *Notifier) {
+			n.Test(ctx, DigestText("1 of 2 done.", []Milestone{{Name: dirty, Total: 2}}))
+		},
+		"progress": func(ctx context.Context, n *Notifier) {
+			n.Progress(ctx, Progress{Blocked: []BlockedTask{{ID: "T-1", Reason: dirty}}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := newRecorder(t, 0)
+			send(context.Background(), &Notifier{SlackWebhook: rec.slackURL(), DiscordWebhook: rec.discordURL()})
+			for _, body := range rec.got() {
+				if got := messageOf(t, body); !strings.Contains(got, clean) || strings.Contains(got, "hunter2") || strings.Contains(got, "/home/you") {
+					t.Errorf("sent %q, want it to hold %q", got, clean)
+				}
+			}
+			if len(rec.got()) != 2 {
+				t.Errorf("posted %d times, want 2", len(rec.got()))
 			}
 		})
 	}
