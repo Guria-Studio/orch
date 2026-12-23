@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -178,15 +179,22 @@ func AskOnce(ctx context.Context, once contract.Runner, taskID string, route mod
 		Cwd:        work,
 		Timeout:    timeout,
 	})
-	if err != nil {
-		return "", fmt.Errorf("running %s: %w", backend, err)
+	// A runner that could not record the spend returns that error next to the
+	// outcome. Why the provider was stopped comes first: a caller that saw
+	// only the error would ask again after a timeout (#992).
+	cancelled := !out.Result.Success && ctx.Err() != nil
+	if err != nil && (cancelled || out.TimedOut) {
+		slog.Warn("the provider was stopped, and its runner returned an error too", "task", taskID, "backend", backend, "err", err)
 	}
-	if !out.Result.Success && ctx.Err() != nil {
+	if cancelled {
 		// Whatever the provider said, it was stopped with the caller.
 		return "", fmt.Errorf("running %s: %w", backend, ctx.Err())
 	}
 	if out.TimedOut {
 		return "", &TimeoutError{Backend: backend, After: timeout}
+	}
+	if err != nil {
+		return "", fmt.Errorf("running %s: %w", backend, err)
 	}
 	if !out.Result.Success {
 		return "", fmt.Errorf("%s failed: %s", backend, out.Result.ErrorMessage)

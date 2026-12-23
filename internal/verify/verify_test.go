@@ -395,6 +395,10 @@ func TestVerifyAsksOnceMoreOnlyWhenItMayHelp(t *testing.T) {
 		{"failed, then timed out", func(func()) []reviewStep {
 			return []reviewStep{{took: time.Second, out: failed}, {took: limit, out: timedOut}}
 		}, 2, limit + time.Second, "claude's review timed out after 10m0s"},
+		// The runner hands back what the review did next to the failed write.
+		{"timed out, and its spend could not be recorded", func(func()) []reviewStep {
+			return []reviewStep{{took: limit, out: timedOut, err: errors.New("record spend: database is locked")}}
+		}, 1, limit, "claude's review timed out after 10m0s"},
 		{"failed twice", func(func()) []reviewStep {
 			return []reviewStep{{took: time.Second, out: failed}, {took: time.Second, out: failed}}
 		}, 2, 2 * time.Second, "claude's review failed twice: claude failed: api_error"},
