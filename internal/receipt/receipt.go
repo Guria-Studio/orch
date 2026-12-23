@@ -208,6 +208,13 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 			verifyFailed[e.TaskID] = true
 			reviewSaid[e.TaskID] = findingsReason(e.Extra["findings"])
 			pending(outcome, e.TaskID)
+		case "verify_passed":
+			// The verdict on work an earlier run paid for: this run has no
+			// dispatch or success of its own for it (#1006).
+			if _, ok := outcome[e.TaskID]; !ok {
+				order = append(order, e.TaskID)
+				outcome[e.TaskID] = "success"
+			}
 		case "success", "block", "ci_blocked", "fail", "timeout":
 			if e.EventType == "fail" || e.EventType == "timeout" {
 				r.FailedAttempts++

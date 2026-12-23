@@ -68,6 +68,7 @@ type DispatchReader interface {
 // writes the outcome its orch did not live to record.
 type AttemptStore interface {
 	Attempts(ctx context.Context) ([]state.Attempt, error)
+	Task(ctx context.Context, taskID string) (state.TaskRuntime, error)
 	AppendEvent(ctx context.Context, runID string, e state.Event) error
 }
 
@@ -453,6 +454,10 @@ func (r *Runner) adoptStatuses(ctx context.Context) int {
 	for id := range s.retryQueueIDs() {
 		skip[id] = true
 	}
+	// Done in the database means the agent said so; the work is not verified.
+	for id := range s.unverified {
+		skip[id] = true
+	}
 	if r.CI != nil && r.CI.Backend != nil {
 		rows, err := r.CI.Backend.TasksWithPendingCI(ctx)
 		if err != nil {
@@ -711,7 +716,7 @@ func (r *Runner) reconcile(ctx context.Context, phase string) error {
 	for _, row := range rows {
 		// A row this process owns is not an orphan — it is a child we are
 		// supervising right now.
-		if _, ours := s.InFlight()[row.PID]; ours {
+		if _, ours := s.InFlight()[row.PID]; ours || s.tookOver(row) {
 			continue
 		}
 		alive, known := pidAlive(row.PID)
@@ -724,32 +729,10 @@ func (r *Runner) reconcile(ctx context.Context, phase string) error {
 		}
 
 		orphans++
-		if err := r.recoverOutcome(ctx, row); err != nil {
-			s.logger().Error("recording the outcome of an orphan dispatch failed", "task", row.TaskID, "err", err)
-		}
-		if err := r.Dispatches.ClearDispatch(ctx, row.RunID, row.TaskID); err != nil {
-			s.logger().Error("clearing an orphan dispatch failed",
-				"task", row.TaskID, "pid", row.PID, "err", err)
+		if r.keepForVerify(ctx, row) {
 			continue
 		}
-		// Back to todo so the next tick can pick it up. A task stuck
-		// in-progress behind a dead process is the symptom this exists for.
-		if _, known := s.Queue.Status(row.TaskID); known {
-			if err := s.Queue.MarkTodo(row.TaskID); err != nil {
-				s.logger().Error("resetting an orphan task failed",
-					"task", row.TaskID, "err", err)
-			}
-		}
-		if s.Backend != nil {
-			if err := s.Backend.AppendEngineEvent(ctx, row.RunID, EventReconciled,
-				row.TaskID, row.Backend, map[string]any{
-					"pid":    row.PID,
-					"reason": reason,
-				}); err != nil {
-				s.logger().Error("recording the reconciliation failed",
-					"task", row.TaskID, "err", err)
-			}
-		}
+		r.releaseOrphan(ctx, row, reason)
 	}
 
 	if orphans > 0 {
@@ -757,6 +740,43 @@ func (r *Runner) reconcile(ctx context.Context, phase string) error {
 			"phase", phase, "orphans", orphans, "checked", len(rows))
 	}
 	return nil
+}
+
+// releaseOrphan clears an orphan's row and puts its task back in line.
+func (r *Runner) releaseOrphan(ctx context.Context, row state.Dispatch, reason string) {
+	s := r.Scheduler
+	if err := r.recoverOutcome(ctx, row); err != nil {
+		s.logger().Error("recording the outcome of an orphan dispatch failed", "task", row.TaskID, "err", err)
+	}
+	if err := r.Dispatches.ClearDispatch(ctx, row.RunID, row.TaskID); err != nil {
+		s.logger().Error("clearing an orphan dispatch failed",
+			"task", row.TaskID, "pid", row.PID, "err", err)
+		return
+	}
+	// Back to todo so the next tick can pick it up. A task stuck
+	// in-progress behind a dead process is the symptom this exists for.
+	if _, known := s.Queue.Status(row.TaskID); known {
+		if err := s.Queue.MarkTodo(row.TaskID); err != nil {
+			s.logger().Error("resetting an orphan task failed",
+				"task", row.TaskID, "err", err)
+		}
+	}
+	r.recordReconciled(ctx, row, reason)
+}
+
+func (r *Runner) recordReconciled(ctx context.Context, row state.Dispatch, reason string) {
+	s := r.Scheduler
+	if s.Backend == nil {
+		return
+	}
+	if err := s.Backend.AppendEngineEvent(ctx, row.RunID, EventReconciled,
+		row.TaskID, row.Backend, map[string]any{
+			"pid":    row.PID,
+			"reason": reason,
+		}); err != nil {
+		s.logger().Error("recording the reconciliation failed",
+			"task", row.TaskID, "err", err)
+	}
 }
 
 // recoverOutcome writes the outcome event of an orphan dispatch whose agent
@@ -772,27 +792,15 @@ func (r *Runner) recoverOutcome(ctx context.Context, row state.Dispatch) error {
 	if err != nil || !ok {
 		return err
 	}
-	finished, _ := state.ParseTS(a.FinishedAt) // exitOf parsed it
-	d := Dispatch{Req: providers.Request{TaskID: a.TaskID, Route: model.RouteEntry{Backend: model.Backend(a.Backend), CLIModel: a.Model}}}
-	if a.Effort != "" {
-		d.Req.Route.Effort = &a.Effort
-	}
-	if a.ServiceTier != "" {
-		d.Req.Route.ServiceTier = &a.ServiceTier
-	}
-	o := Outcome{
-		PID: row.PID, Duration: time.Duration(a.DurationS * float64(time.Second)),
-		TimedOut: a.Result == "timeout", Stopped: a.Result == "stopped", Failure: providers.Failure(a.FailureClass),
-		Result: providers.Result{Success: a.Result == "success", CostUSD: a.CostUSD, ErrorMessage: a.Reason,
-			EffectiveModel: a.EffectiveModel, EffectiveEffort: a.EffectiveEffort, EffectiveServiceTier: a.EffectiveServiceTier},
-	}
-	ev := outcomeEvent(row.RunID, d, o, utcSecond(finished), a.Attempt)
+	d, o := exitedDispatch(row, a, model.RouteEntry{})
+	ts := utcSecond(o.StartedAt.Add(o.Duration))
+	ev := outcomeEvent(row.RunID, d, o, ts, a.Attempt)
 	delete(ev.Extra, "exit_code") // not kept on the attempt
 	ev.Extra["recovered"] = true
 	if err := r.Attempts.AppendEvent(ctx, row.RunID, ev); err != nil {
 		return err
 	}
-	if m := mismatchEvent(row.RunID, d, o, utcSecond(finished), a.Attempt); m != nil {
+	if m := mismatchEvent(row.RunID, d, o, ts, a.Attempt); m != nil {
 		return r.Attempts.AppendEvent(ctx, row.RunID, *m)
 	}
 	return nil
