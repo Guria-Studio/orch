@@ -418,7 +418,7 @@ func TestFindingsEndToEndOverARealProject(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = proj.Close() })
 	id, err := proj.Backend.QueueFinding(ctx, state.QueuedFinding{Title: "run ignores --max-tasks",
-		Body: "## Summary\nrun ignores --max-tasks", QueuedAt: time.Now()})
+		Body: "## Summary\nrun ignores --max-tasks with token=abc123def456", QueuedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,11 +440,15 @@ func TestFindingsEndToEndOverARealProject(t *testing.T) {
 		t.Fatalf("events = %+v", events)
 	}
 	a := events[0].Ask[0]
+	// Queued without today's rules: the dialog shows what Send will file.
+	if want := "## Summary\nrun ignores --max-tasks with token=[redacted]"; a.Body != want || !a.Hold {
+		t.Errorf("asked about %+v, want the body %q, held", a, want)
+	}
 	url, err := f.Send(a.ServerID, a.ProjectID, a.ID)
 	if err != nil || url != "https://github.com/Guria-Studio/orch/issues/4242" {
 		t.Fatalf("Send = %q, %v", url, err)
 	}
-	if b := readFile(t, args); !strings.Contains(b, "issue\ncreate\n--repo\nGuria-Studio/orch\n--title\nrun ignores --max-tasks\n") {
+	if b := readFile(t, args); !strings.Contains(b, "issue\ncreate\n--repo\nGuria-Studio/orch\n--title\nrun ignores --max-tasks\n") || !strings.Contains(b, a.Body) {
 		t.Errorf("gh ran with %q", b)
 	}
 	rows, err := proj.Backend.QueuedFindings(ctx)

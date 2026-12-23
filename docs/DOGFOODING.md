@@ -159,7 +159,9 @@ The desktop app (`desktop/`) reads each project's queue on its watch tick
 (every 15 seconds, only while it runs) through the same project API as the
 dashboard's Findings page, for the folders on this Mac and those on a
 connected server. A report it has not shown this session opens a dialog
-with the issue's title and body exactly as `orch findings` previews them,
+with the issue's title and body exactly as `orch findings` previews them
+(cleaned again with the current rules, which is what is sent, whichever orch
+queued the report; a server cleans its own with the rules of the orch it runs),
 and the project (and server) it came from:
 
 - **Send** files it — the Findings page's send, which is `orch findings send
@@ -178,9 +180,9 @@ queued report by itself, without the dialog, and a toast gives each issue's
 URL. **Those are public issues on `Guria-Studio/orch` under your `gh`
 login**; for a folder on a server, under the `gh` login on that server,
 which is where the report is sent from. **A report with a secret redacted from
-it (`[redacted]` in its title or body) is not sent by itself**, nor is one that
-this version of the app would redact something from, queued by an older orch: it
-opens in the dialog, for you to read it. An automatic send that fails says so
+it (`[redacted]` in its title or body) is not sent by itself**, nor is one from
+a server with an older orch that this version of the app would redact something
+from: it opens in the dialog, for you to read it. An automatic send that fails says so
 once, shows that report in the dialog, and stops sending by itself until you
 act — turn the setting on again, or send one yourself — so a missing `gh` is
 not retried on every tick.

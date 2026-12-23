@@ -44,6 +44,21 @@ func TestFindingsAreReviewedBeforeTheyLeave(t *testing.T) {
 		}
 	}
 
+	// Queued before today's rules: both listings show it as it would be filed.
+	old, err := backend.QueueFinding(ctx, state.QueuedFinding{Title: "old", Body: "ran deploy --token abc123def456", QueuedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{}, {"--json"}} {
+		out, err := runOrch(t, "", append([]string{"findings", "--project-root", dir}, args...)...)
+		if err != nil || strings.Contains(out, "abc123def456") || !strings.Contains(out, "ran deploy --token [redacted]") {
+			t.Errorf("findings %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := findings.Dismiss(ctx, backend, old); err != nil {
+		t.Fatal(err)
+	}
+
 	var note bytes.Buffer
 	noteQueuedFindings(ctx, &note, project.New(paths, cfg, backend))
 	if !strings.Contains(note.String(), "2 bug(s)") || !strings.Contains(note.String(), "orch findings") {

@@ -34,7 +34,7 @@ func TestFindingsPageSendsOnlyWhatTheOperatorApproves(t *testing.T) {
 	root := writeProject(t, "spec_root: specs\n", testTasksJSON)
 	backend := state.NewSQLite(db, "demo", root)
 	for _, title := range []string{"first", "second"} {
-		if _, err := backend.QueueFinding(ctx, state.QueuedFinding{Title: title, Body: "body of " + title, QueuedAt: time.Now()}); err != nil {
+		if _, err := backend.QueueFinding(ctx, state.QueuedFinding{Title: title, Body: "body of " + title + ", token=abc123def456", QueuedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -50,7 +50,7 @@ func TestFindingsPageSendsOnlyWhatTheOperatorApproves(t *testing.T) {
 
 	var got findingsPayload
 	decode(t, get(t, s, "/api/findings"), &got)
-	if got.Pending != 2 || len(got.Findings) != 2 || got.Findings[1].Body != "body of first" || !got.CanSend {
+	if got.Pending != 2 || len(got.Findings) != 2 || got.Findings[1].Body != "body of first, token=[redacted]" || !got.CanSend {
 		t.Fatalf("findings = %+v", got)
 	}
 

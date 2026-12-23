@@ -181,9 +181,9 @@ type findingRow struct {
 	QueuedAt string `json:"queued_at"`
 }
 
-// holdsSecret reports whether a secret was redacted from text, or is by
-// today's rules: an older orch, here before an upgrade or on a server, queued
-// it with the ones it had.
+// holdsSecret reports whether a secret was redacted from text, or would be by
+// this app's rules: an older orch on a server shows and files a report with
+// the ones it has.
 func holdsSecret(text string) bool {
 	return strings.Contains(findings.Redact(text, ""), findings.Redacted)
 }
