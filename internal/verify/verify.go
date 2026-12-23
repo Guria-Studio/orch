@@ -32,6 +32,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -67,6 +68,9 @@ type Verifier struct {
 	// ORCH_E2E_VIDEO for the project's Playwright config to read (#520):
 	// on, retain-on-failure (the default), off.
 	E2EVideo string
+	// Off says whether the operator turned a provider off (`orch provider
+	// disable`): it is not asked in another's place. Nil means none is.
+	Off func(ctx context.Context, backend string) bool
 	// Now is the clock the review is timed with; nil is time.Now.
 	Now func() time.Time
 }
@@ -77,10 +81,10 @@ type Verifier struct {
 //
 // A check that cannot run is not the agent's fault and does not fail it: a
 // detected command whose tool is not installed is skipped, so is a configured
-// one sh cannot find (a warning names its config key). A review that cannot
-// complete (no other provider, a provider that is down or over its budget
-// window, an answer that does not parse) is asked once more, unless it timed
-// out (#992), then marked ReviewUnavailable: the work is not failed, and not
+// one sh cannot find (a warning names its config key). A review that fails or
+// does not parse is asked once more, unless it timed out (#992); a provider
+// that cannot review gives way to another installed one (#1002). With none
+// left the result is marked ReviewUnavailable: the work is not failed, and not
 // counted as reviewed either (#539). A gate that blocks on its own breakage
 // teaches people to turn it off.
 func (v Verifier) Verify(ctx context.Context, req contract.VerifyRequest) contract.VerifyResult {
@@ -429,7 +433,8 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 	}
 	diff, err := v.diff(ctx, dir)
 	if err != nil {
-		slog.Warn("verify: reading the diff failed; skipping the review", "task", taskID, "err", err)
+		res.ReviewUnavailable = "the change could not be read for the review"
+		slog.Warn("verify: reading the diff failed; the work is not reviewed", "task", taskID, "err", err)
 		return ""
 	}
 	if strings.TrimSpace(diff) == "" {
@@ -437,43 +442,46 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 	}
 	diff, cut := ci.TruncateDiff(diff, maxDiffBytes)
 	prompt := ci.BuildPromptFor(v.taskBrief(req), withRules(checklist(dir, v.Cfg.Checklist), rules), diff, cut)
-	// A review that fails or does not parse is asked once more; a second
-	// failure is "review unavailable", never an approval (#539). One that
-	// used up its time is not: the second try would take as long again
-	// (#992). Nor is one whose run is over.
 	now := v.Now
 	if now == nil {
 		now = time.Now
 	}
 	start := now()
 	defer func() { res.ReviewDurationS = now().Sub(start).Round(time.Millisecond).Seconds() }()
-	unavailable := func(reason string) string {
-		res.ReviewUnavailable = reason
-		slog.Warn("verify: review unavailable; the work is not reviewed", "task", taskID, "reason", reason)
-		return ""
-	}
+
+	// A provider that cannot review gives way to the next installed one
+	// (#1002), which gets what is left of the time, so that the wait stays
+	// what verify.timeout_s says; with less than half of it left, a review
+	// would be paid for and cut short. The model is the configured reviewer's,
+	// and means nothing to another.
 	var verdict ci.Verdict
-	for try := 1; ; try++ {
-		answer, err := ci.AskOnce(ctx, v.Once, state.ReviewSpendID(taskID, req.Attempt),
-			model.RouteEntry{Backend: reviewer, CLIModel: v.Cfg.ReviewModel}, prompt, timeout)
-		if err == nil {
-			if verdict, err = ci.ParseVerdict(answer); err == nil {
-				break
-			}
-			err = fmt.Errorf("the answer did not parse: %w", err)
-		}
-		var timedOut *ci.TimeoutError
-		switch {
-		case ctx.Err() != nil:
-			return unavailable(fmt.Sprintf("%s's review was interrupted: %v", reviewer, ctx.Err()))
-		case errors.As(err, &timedOut):
-			return unavailable(fmt.Sprintf("%s's review timed out after %s", reviewer, timedOut.After))
-		case try == 2:
-			return unavailable(fmt.Sprintf("%s's review failed twice: %v", reviewer, err))
-		}
-		slog.Warn("verify: the review failed; asking once more", "task", taskID, "reviewer", reviewer, "err", err)
+	var reasons []string
+	asked := []model.Backend{writer}
+	first := v.Cfg.ReviewModel
+	if v.Cfg.Reviewer != "" && model.Backend(v.Cfg.Reviewer) != reviewer {
+		first = ""
 	}
-	res.Reviewer, res.ReviewModel = string(reviewer), v.Cfg.ReviewModel
+	for cliModel, left := first, timeout; ; cliModel, left = "", timeout-now().Sub(start) {
+		var failed *unreviewed
+		verdict, failed = v.ask(ctx, req, model.RouteEntry{Backend: reviewer, CLIModel: cliModel}, prompt, left, len(reasons) == 0)
+		if failed == nil {
+			res.Reviewer, res.ReviewModel = string(reviewer), cliModel
+			break
+		}
+		reasons = append(reasons, failed.reason)
+		asked = append(asked, reviewer)
+		next := model.Backend("")
+		if failed.askAnother && now().Sub(start) <= timeout/2 {
+			next = v.installed(ctx, asked)
+		}
+		if next == "" {
+			res.ReviewUnavailable = strings.Join(reasons, contract.ReviewReasonSep)
+			slog.Warn("verify: review unavailable; the work is not reviewed", "task", taskID, "reason", res.ReviewUnavailable)
+			return ""
+		}
+		slog.Warn("verify: the reviewer cannot review; asking another provider", "task", taskID, "reason", failed.reason, "next", next)
+		reviewer = next
+	}
 	for _, f := range verdict.Findings {
 		res.Findings = append(res.Findings, contract.VerifyFinding(f))
 	}
@@ -482,6 +490,91 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 	}
 	return "orch's local verify had your work reviewed and the review asks for changes. " +
 		"Fix the blocking findings:\n\n" + verdict.Markdown(string(reviewer), nil)
+}
+
+// unreviewed is why a provider gave no review, as contract's
+// ReviewUnavailable words it. askAnother is set when the trouble is the
+// provider's own, so another may do better.
+type unreviewed struct {
+	reason     string
+	askAnother bool
+}
+
+// ask has one provider review. With again set, a review that fails or does not
+// parse is asked once more; a second failure is never an approval (#539). One
+// that used up its time is not: the second try would take as long again
+// (#992). Nor is one whose run is over, or one that said it cannot (#1002).
+func (v Verifier) ask(ctx context.Context, req contract.VerifyRequest, route model.RouteEntry, prompt string, timeout time.Duration, again bool) (ci.Verdict, *unreviewed) {
+	who := string(route.Backend)
+	for try := 1; ; try++ {
+		answer, err := ci.AskOnce(ctx, v.Once, state.ReviewSpendID(req.TaskID, req.Attempt), route, prompt, timeout)
+		if err == nil {
+			var verdict ci.Verdict
+			if verdict, err = ci.ParseVerdict(answer); err == nil {
+				return verdict, nil
+			}
+			err = fmt.Errorf("the answer did not parse: %w", err)
+		}
+		var timedOut *ci.TimeoutError
+		var failed *ci.FailedError
+		switch {
+		case ctx.Err() != nil:
+			return ci.Verdict{}, &unreviewed{reason: fmt.Sprintf("%s's review was interrupted: %v", who, ctx.Err())}
+		case errors.As(err, &timedOut):
+			return ci.Verdict{}, &unreviewed{reason: fmt.Sprintf("%s's review timed out after %s", who, timedOut.After)}
+		}
+		if reason := cannotReview(who, err); reason != "" {
+			return ci.Verdict{}, &unreviewed{reason: reason, askAnother: true}
+		}
+		if !again || try == 2 {
+			times := ""
+			if try == 2 {
+				times = " twice"
+			}
+			// An answer that does not parse was paid for, and one that came
+			// but could not be recorded was too: neither is asked of a third.
+			return ci.Verdict{}, &unreviewed{reason: fmt.Sprintf("%s's review failed%s: %v", who, times, err), askAnother: errors.As(err, &failed)}
+		}
+		slog.Warn("verify: the review failed; asking once more", "task", req.TaskID, "reviewer", who, "err", err)
+	}
+}
+
+// cannotReview is why err will not go away by asking who again, "" when it
+// may. Only the provider's own message is classified, not all it printed: that
+// can quote the change under review.
+func cannotReview(who string, err error) string {
+	var over *contract.OverBudgetError
+	var failed *ci.FailedError
+	switch {
+	case !slices.Contains(ci.ReviewBackends, model.Backend(who)):
+		return "orch cannot run " + who + " read-only, as a review needs"
+	case errors.As(err, &over):
+		return over.Error()
+	case errors.Is(err, exec.ErrNotFound):
+		return who + " is not installed"
+	case errors.As(err, &failed):
+		what := map[providers.Failure]string{
+			providers.FailurePermission:   " refused the review (login or permissions): ",
+			providers.FailureRateLimit:    " is at its usage limit: ",
+			providers.FailureBudget:       " is at its spending cap: ",
+			providers.FailureVersionDrift: " rejected the review's model: ",
+		}[providers.Classify(providers.Result{ErrorMessage: failed.Message})]
+		if what != "" {
+			return who + what + failed.Message
+		}
+	}
+	return ""
+}
+
+// installed is the first installed review backend not in except and not turned
+// off by the operator, "" when there is none.
+func (v Verifier) installed(ctx context.Context, except []model.Backend) model.Backend {
+	for _, b := range ci.ReviewBackends {
+		if !slices.Contains(except, b) && onPath(string(b)) && (v.Off == nil || !v.Off(ctx, string(b))) {
+			return b
+		}
+	}
+	return ""
 }
 
 // reviewer is verify.reviewer, or the first installed review backend that did

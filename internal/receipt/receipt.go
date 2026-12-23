@@ -53,6 +53,9 @@ type Receipt struct {
 	// `ci_blocked` events; a task tried again and never decided is in neither.
 	Done    []TaskRef `json:"done"`
 	Blocked []TaskRef `json:"blocked"`
+	// Unreviewed is the done tasks whose work passed the local verify with
+	// no completed review; nil when there are none (#1002).
+	Unreviewed *Unreviewed `json:"unreviewed,omitempty"`
 
 	Providers        []Provider `json:"providers"`
 	TotalCostUSD     float64    `json:"total_cost_usd"`
@@ -259,6 +262,7 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 			r.Blocked = append(r.Blocked, b)
 		}
 	}
+	r.Unreviewed = unreviewed(mine, r.Done)
 	if !start.IsZero() && !end.IsZero() {
 		r.WallSeconds = end.Sub(start).Seconds()
 	}
@@ -307,6 +311,23 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 	}
 	r.TotalCostUSD, r.EstimatedCostUSD = round4(r.TotalCostUSD), round4(r.EstimatedCostUSD)
 	return r
+}
+
+// unreviewed counts the done tasks whose last verify passed without a review.
+func unreviewed(events []state.Event, done []TaskRef) *Unreviewed {
+	last := map[string]string{}
+	for _, e := range events {
+		if e.EventType == "verify_passed" {
+			last[e.TaskID], _ = e.Extra["review_unavailable"].(string)
+		}
+	}
+	var reasons []string
+	for _, t := range done {
+		if r := last[t.TaskID]; r != "" {
+			reasons = append(reasons, r)
+		}
+	}
+	return CountUnreviewed(reasons)
 }
 
 // pending reopens a task's verdict: it is being tried again.

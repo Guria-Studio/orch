@@ -45,20 +45,33 @@ func TestCheckReviewer(t *testing.T) {
 			detail: []string{"claude's tasks by codex", "codex's tasks by claude"},
 		},
 		// The homelab case: verify.reviewer names a CLI that is not there,
-		// and verify uses it anyway, so every review fails.
+		// and another installed one reviews in its place (#1002).
 		"the configured reviewer is not installed": {
 			cfg: reviewCfg("codex"), writers: []string{"claude"},
 			onPath: installed("claude", "gemini"), status: StatusWarn,
-			detail: []string{"verify.reviewer is codex", "not installed", "claude's tasks fail"},
+			detail: []string{"verify.reviewer is codex", "not installed", "claude's tasks by gemini"},
 			fix:    "gemini",
 		},
-		// #628 review: the configured reviewer's own tasks fall back to
-		// another installed provider, so only the others' reviews fail.
+		// #628 review: the configured reviewer's own tasks have another
+		// installed provider, and the others' have nobody left.
 		"the configured reviewer is not installed but also writes": {
 			cfg: reviewCfg("codex"), writers: []string{"codex", "claude"},
 			onPath: installed("claude"), status: StatusWarn,
-			detail: []string{"reviews of claude's tasks fail", "codex's tasks by claude"},
+			detail: []string{"can review claude's tasks", "merge unreviewed", "codex's tasks by claude"},
 			fix:    "Install codex",
+		},
+		"the configured reviewer cannot run read-only": {
+			cfg: reviewCfg("agy"), writers: []string{"claude"},
+			onPath: installed("claude", "gemini", "agy"), status: StatusWarn,
+			detail: []string{"verify.reviewer is agy", "read-only", "claude's tasks by gemini"},
+			fix:    "Set verify.reviewer to another provider",
+		},
+		// It says what it knows and no more: all of #1002's reviewers were
+		// installed, and none reviewed.
+		"installed is not the same as able to review": {
+			cfg: reviewCfg(""), writers: []string{"claude"},
+			onPath: installed("claude", "codex"), status: StatusOK,
+			detail: []string{"installed reviewer", "budget shows when it is asked"},
 		},
 		"nobody but the writer is installed": {
 			cfg: reviewCfg(""), writers: []string{"claude"},

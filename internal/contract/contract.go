@@ -7,6 +7,7 @@ package contract
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/model"
@@ -91,6 +92,14 @@ type Runner interface {
 	Run(ctx context.Context, d Dispatch) (Outcome, error)
 }
 
+// OverBudgetError is a Runner's refusal to start a provider that is over its
+// budget window.
+type OverBudgetError struct{ Backend, Reason string }
+
+func (e *OverBudgetError) Error() string {
+	return e.Backend + " is over its budget window: " + e.Reason
+}
+
 // VerifyResult is the verdict on one attempt's work.
 type VerifyResult struct {
 	// Failure is what failed, written for the agent's next attempt; empty
@@ -107,7 +116,9 @@ type VerifyResult struct {
 	Findings []VerifyFinding
 	// ReviewUnavailable says why a review that was asked for did not happen
 	// (no other provider, or no answer that parsed after a retry). The work
-	// is not failed for it, and not counted as reviewed either (#539).
+	// is not failed for it, and not counted as reviewed either (#539). One
+	// "<what happened>: <detail>" per provider asked, joined by
+	// ReviewReasonSep; ShortReviewReason leaves the details out.
 	ReviewUnavailable string
 	// ReviewDurationS is how long the review took, every try included and
 	// completed or not; 0 when none was asked for.
@@ -120,6 +131,19 @@ type VerifyResult struct {
 	// Probes are verify.app.probes' results, in order, up to the first
 	// that failed (#520).
 	Probes []VerifyProbe
+}
+
+// ReviewReasonSep joins the providers' reasons in ReviewUnavailable.
+const ReviewReasonSep = "; then "
+
+// ShortReviewReason is a ReviewUnavailable without the details: the part in
+// orch's own words, the same for every task it happens to.
+func ShortReviewReason(reason string) string {
+	parts := strings.Split(reason, ReviewReasonSep)
+	for i, p := range parts {
+		parts[i], _, _ = strings.Cut(p, ": ")
+	}
+	return strings.Join(parts, ReviewReasonSep)
 }
 
 // VerifyProbe is one content check against the task's app: the path, the
