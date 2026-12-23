@@ -213,6 +213,36 @@ func TestGCKeepsAnInstallInProgress(t *testing.T) {
 	}
 }
 
+// An install directory that cannot be listed may be in progress, however old
+// it looks: it is kept. It is empty, so a GC that got it wrong would manage to
+// remove it.
+func TestGCKeepsAnInstallItCannotList(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root lists a directory whatever its mode")
+	}
+	bin := binFixture(t, t.TempDir())
+	dir := filepath.Join(bin, ".install.x1")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * installGrace)
+	if err := os.Chtimes(dir, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // #nosec G302 -- a directory, for the temp dir's cleanup
+	collect(t, bin, noProcess)
+	if _, err := os.Lstat(dir); err != nil {
+		t.Fatalf("an install that cannot be listed was removed: %v", err)
+	}
+	// The versions are collected all the same.
+	if _, err := os.Lstat(filepath.Join(bin, keyA)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("an old version was kept (%v)", err)
+	}
+}
+
 func TestGCRemovesKeyLinkWithoutTouchingTarget(t *testing.T) {
 	bin := binFixture(t, t.TempDir())
 	outside := t.TempDir()
