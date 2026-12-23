@@ -94,6 +94,11 @@ func TestRedactKnowsTheUsualShapes(t *testing.T) {
 		{"ENCRYPTION_KEY=abc123def456", "ENCRYPTION_KEY=[redacted]"},
 		{"credentials: abc123def456", "credentials: [redacted]"},
 		{"secrets=abc123def456", "secrets=[redacted]"},
+		{"secrets => abc123def456", "secrets => [redacted]"},
+		{"Cookie: theme=dark; X-Auth-Token: abc123def456", "Cookie: [redacted] [redacted]"},
+		// A value that only starts like a token goes whole.
+		{"password=AKIAABCDEFGHIJKLMNOP/hunter2", "password=[redacted]"},
+		{`SECRET_KEYS=["AKIAABCDEFGHIJKLMNOP", "abc123def456"]`, "SECRET_KEYS=[redacted]"},
 		{"senha: hunter2", "senha: [redacted]"},
 		{"db_senha=hunter2", "db_senha=[redacted]"},
 		{"contraseña: hunter2", "contraseña: [redacted]"},
@@ -150,8 +155,6 @@ func TestRedactLeavesOrdinaryText(t *testing.T) {
 		"Cookie: the session one is missing",
 		"the cookie: a = b",
 		"git clone https://ana@git.example/x and https://some-long-user-name@git.example/x",
-		"secrets: |",
-		"secrets: |\nother: x",
 		"https://ana2026web@git.example/x",
 		"- name: DB_PASSWORD\n  valueFrom:\n    secretKeyRef: x",
 		"PWD=$HOME PWD=~ PWD=/workspace/orch",
@@ -190,6 +193,8 @@ func TestRedactTwiceIsRedactOnce(t *testing.T) {
 		`{\"password\":\"hunter2\",\"user\":\"ana\"}`, "deploy --password hunter2, then", "https://ana:hunter2@git.example/x",
 		"Cookie: session=abc123def456; theme=dark", "SECRET_KEYS=abc123def456,ghi789jkl012", "password: |\n  hunter2\nuser: ana",
 		"name: DB_PASSWORD\nvalue: hunter2", "Authorization: Basic YWJjMTIzZGVm", "curl -u ana:hunter2 x", "password=hunter2)", "https://abc123def456abc123@git.example/x",
+		`{"password":"hunter2"}`, `[{"token": "abc123def456"}] and more`, `{'password': 'hunter2'}</code>`, `f(password="hunter2")(x)`,
+		"password: |", "password:\n  - hunter2", `Cookie: a="abc123def456"=hunter2`, "secrets => abc123def456",
 	} {
 		once := Redact(in, "")
 		if !strings.Contains(once, Redacted) {

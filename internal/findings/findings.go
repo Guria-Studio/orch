@@ -30,6 +30,11 @@ const Label = "auto-reported"
 // Redacted replaces whatever Redact removes.
 const Redacted = "[redacted]"
 
+// found is Redacted while a text is being cleaned, so that redactPairs tells a
+// value that starts with a token just found, whose rest goes too, from one an
+// earlier cleaning replaced. It is a code point no text has.
+const found = "\uFDD0"
+
 // secretPatterns are the credential shapes an agent's evidence most often
 // carries: provider tokens, cloud keys, bearer and JWT values, private key
 // blocks, and `key = value` pairs whose key names a secret.
@@ -66,7 +71,7 @@ var reSecretPair = func() *regexp.Regexp {
 		pair  = quote + `[A-Za-z0-9_.-]*` + secretName + quote + `\s*(?::=|=>|=+|:)\s*`
 		flag  = `--[A-Za-z0-9-]*` + secretName + `[ \t]+`
 		named = `\bname` + quote + `\s*:\s*` + quote + `[A-Za-z0-9_.-]*` + secretName + quote + `\s*,?\s*` + quote + `value` + quote + `\s*:\s*`
-		list  = quote + `[A-Za-z0-9_.-]*(?:(?:secret|account|api|access|private|encryption)[_-]?keys|passwords|secrets)` + quote + `\s*(?::=|=)\s*`
+		list  = quote + `[A-Za-z0-9_.-]*(?:(?:secret|account|api|access|private|encryption)[_-]?keys|passwords|secrets)` + quote + `\s*(?::=|=>|=+)\s*`
 		// A backtick ends a bare value, unless the value goes on after it.
 		bare   = "[^\\s,;](?:[^\\s,;`]|`+[A-Za-z0-9$@!#%^&+=])*"
 		quoted = `\\+"[^"\n]*"|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|` + "`[^`\\s,;][^`\n]*`"
@@ -87,13 +92,15 @@ var secretValues = []*regexp.Regexp{
 	// ${PASS}, $(cat pass).
 	regexp.MustCompile(`(\bcurl\b(?:\\\n|[^\n|;])*?\s(?:-[A-Za-z]*u|--user\b)(?:[ \t=]|\\\n)*["']?[^\s:"']+:)` +
 		`(?:[^\s"'$]|\$[A-Z0-9_]*[^A-Z0-9_\s"'{(])[^\s"']*`),
-	// A cookie's name=value pairs, right after the header's name: a sentence
-	// about one has none there.
-	regexp.MustCompile(`(?i)(\b(?:set-)?cookie\\*["']?[ \t]*:[ \t]*\\*["']?)[^\s=;,:"'\\]+=(?:"[^"\n]*"|[^\s;"'\\]*)` +
-		`(?:;[ \t]*[^\s=;,"'\\]+(?:=(?:"[^"\n]*"|[^\s;"'\\]*))?)*`),
 	// Up to the last @ before the path: a password may hold one.
 	regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/:?#"'<>]*:)[^\s/?#"'<>]+(@)`),
 }
+
+// reCookie is a cookie's name=value pairs, right after the header's name: a
+// sentence about one has none there. It goes after redactPairs, or it would take
+// the name in `Cookie: a=b; X-Auth-Token: x` and leave the value.
+var reCookie = regexp.MustCompile(`(?i)(\b(?:set-)?cookie\\*["']?[ \t]*:[ \t]*\\*["']?)[^\s=;,:"'\\]+=(?:"[^"\n]*")?[^\s;"'\\]*` +
+	`(?:;[ \t]*[^\s=;,"'\\]+(?:=(?:"[^"\n]*")?[^\s;"'\\]*)?)*`)
 
 // reURLUser is a URL whose user part is long enough to be a token, which it is
 // taken for when it has a digit.
@@ -121,14 +128,15 @@ func RedactMessage(text string) string {
 const maxJudged = 256
 
 // redactPairs replaces the value of each reSecretPair that isSecret says is
-// one, given the name (its separator included), the value and what follows.
+// one, given the name (its separator included), the value and what follows; and
+// then the cookies.
 func redactPairs(text string, isSecret func(name, value, rest string) bool) string {
 	var b strings.Builder
 	for {
 		m := reSecretPair.FindStringSubmatchIndex(text)
 		if m == nil {
 			b.WriteString(text)
-			return b.String()
+			return reCookie.ReplaceAllString(strings.ReplaceAll(b.String(), found, Redacted), "${1}"+Redacted)
 		}
 		if m[2] >= 0 { // a list
 			m = m[:6]
@@ -137,7 +145,11 @@ func redactPairs(text string, isSecret func(name, value, rest string) bool) stri
 		}
 		name, valueAt, end := text[m[2]:m[3]], m[4], m[5]
 		b.WriteString(text[:valueAt])
-		value := text[valueAt:end]
+		if strings.HasPrefix(text[valueAt:], Redacted) {
+			// Cleaned before: what follows it, `}` or `)`, is not the value.
+			end = valueAt + len(Redacted)
+		}
+		value := strings.ReplaceAll(text[valueAt:end], found, Redacted)
 		if len(value) > maxJudged || !neverSecret(name, value) && isSecret(name, value, text[end:]) {
 			b.WriteString(Redacted)
 			text = text[end:]
@@ -151,10 +163,12 @@ func redactPairs(text string, isSecret func(name, value, rest string) bool) stri
 // neverSecret is what follows a secret's name without being its value, in a
 // report too: the next flag of a command, or the next word of a sentence about
 // one (`the --token flag is`); the directory in PWD; a count or an outcome
-// (`first_pass: 12`); and markdown (the end of `password=`), a mask (***) or an empty YAML block.
+// (`first_pass: 12`); and markdown (the end of `password=`) or a mask
+// (***). Not a YAML block's mark, a list's or a quote's: the secret comes after
+// it, and marking the place is what holds the report for the operator.
 func neverSecret(name, value string) bool {
 	switch {
-	case strings.Trim(value, "`*/|>-+") == "":
+	case strings.Trim(value, "`*/") == "":
 		return true
 	case isFlag(name):
 		return value[0] == '-' || !rePasswordKey.MatchString(name) && len(value) < 16 && !reDigit.MatchString(value)
@@ -237,22 +251,22 @@ func redactKnown(text, projectRoot string) string {
 		text = replaceHome(text, home)
 	}
 	for _, re := range secretPatterns {
-		text = re.ReplaceAllString(text, Redacted)
+		text = re.ReplaceAllString(text, found)
 	}
 	text = reSKKey.ReplaceAllStringFunc(text, func(match string) string {
 		if guard.IsSKKey(match) {
-			return Redacted
+			return found
 		}
 		return match
 	})
 	for _, re := range secretValues {
-		text = re.ReplaceAllString(text, "${1}"+Redacted+"${2}")
+		text = re.ReplaceAllString(text, "${1}"+found+"${2}")
 	}
 	text = reURLUser.ReplaceAllStringFunc(text, func(match string) string {
 		if !reDigit.MatchString(match) {
 			return match
 		}
-		return match[:strings.Index(match, "//")+2] + Redacted + "@"
+		return match[:strings.Index(match, "//")+2] + found + "@"
 	})
 	return redactBlocks(text)
 }
@@ -282,7 +296,7 @@ func redactBlocks(text string) string {
 		if end == m[1] {
 			b.WriteString(text[:end])
 		} else {
-			b.WriteString(text[:m[4]] + Redacted)
+			b.WriteString(text[:m[4]] + found)
 		}
 		text = text[end:]
 	}
@@ -324,7 +338,8 @@ type Filer interface {
 // Queued is the whole queue as sending would file it: a report still waiting is
 // cleaned again, since the orch that queued it may have known fewer shapes. What
 // shows a report to the operator reads it here, as Send does, so what they see
-// is what is filed. One already sent or dismissed stays as it was.
+// is what is filed. One already sent or dismissed comes as it was stored, which
+// may not be the text that was filed: Send does not rewrite it.
 func Queued(ctx context.Context, store interface {
 	QueuedFindings(ctx context.Context) ([]state.QueuedFinding, error)
 }) ([]state.QueuedFinding, error) {
