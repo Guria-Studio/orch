@@ -348,14 +348,38 @@ func TestASlowOrFailedDispatchRecordStillSupervises(t *testing.T) {
 	}
 }
 
-// Without a verify the outcome follows the exit at once, and there is no
-// verify to announce.
+// There is no verify to announce when it is off, nor when the agent failed or
+// ran out of time: only a clean exit's work is verified.
 func TestNoVerifyStartWithoutAVerify(t *testing.T) {
-	f, _ := verifyFixture(t, nil, 2)
-	f.s.Verifier = nil
-	f.runOnce(t)
-	if got := f.backend.eventTypes("C-1"); contains(got, EventVerifyStarted) {
-		t.Errorf("events = %v, want no verify_started with the verify off", got)
+	for _, tc := range []struct {
+		name    string
+		setup   func(f *reapFixture)
+		outcome string
+	}{
+		{"verify off", func(f *reapFixture) { f.s.Verifier = nil }, EventSuccess},
+		{"agent failed", func(f *reapFixture) {
+			r := failResponse("api_error")
+			write(t, filepath.Join(f.fakeDir, "C-1.out"), r.out)
+			write(t, filepath.Join(f.fakeDir, "C-1.exit"), r.exitCode)
+		}, EventFail},
+		{"agent timed out", func(f *reapFixture) {
+			write(t, filepath.Join(f.fakeDir, "C-1.sleep"), "120")
+			f.s.Opts.TimeoutMultiplier = 0.3 / 3600 // of the task's one hour: 300 ms
+		}, EventTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &scriptedVerifier{answers: []string{""}}
+			f, _ := verifyFixture(t, v, 2)
+			tc.setup(f)
+			f.runOnce(t)
+			got := f.backend.eventTypes("C-1")
+			if contains(got, EventVerifyStarted) || len(v.reqs) != 0 {
+				t.Errorf("events = %v after %d verifies, want neither a verify nor its start", got, len(v.reqs))
+			}
+			if !contains(got, tc.outcome) {
+				t.Errorf("events = %v, want %s", got, tc.outcome)
+			}
+		})
 	}
 }
 
