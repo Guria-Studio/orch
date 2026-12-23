@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -40,7 +41,7 @@ func (f Finding) String() string {
 type pattern struct {
 	rule, what string
 	hints      []string
-	re         *regexp.Regexp
+	re         interface{ MatchString(string) bool }
 }
 
 // ponytail: known token formats only, no entropy check — entropy flags every
@@ -51,7 +52,7 @@ var patterns = []pattern{
 	{RuleSecrets, "an AWS access key", []string{"AKIA", "ASIA"}, regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`)},
 	{RuleSecrets, "a Slack token", []string{"xox"}, regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}`)},
 	{RuleSecrets, "an Anthropic API key", []string{"sk-ant-"}, regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}`)},
-	{RuleSecrets, "an OpenAI API key", []string{"sk-"}, regexp.MustCompile(`\bsk-(proj-)?[A-Za-z0-9_-]{32,}`)},
+	{RuleSecrets, "an OpenAI API key", []string{"sk-"}, skKeys{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{32,}`)}},
 	{RuleSecrets, "a Google API key", []string{"AIza"}, regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
 	{RuleSecrets, "a Stripe live key", []string{"k_live_"}, regexp.MustCompile(`\b[sr]k_live_[0-9A-Za-z]{20,}`)},
 	{RuleDebug, "console.log", []string{"console.log("}, regexp.MustCompile(`\bconsole\.log\(`)},
@@ -68,6 +69,27 @@ func (p pattern) matches(line string) bool {
 		}
 	}
 	return false
+}
+
+// skKeys is a pattern of runs that start with sk-, less the ones IsSKKey says
+// are a name.
+type skKeys struct{ run *regexp.Regexp }
+
+func (k skKeys) MatchString(line string) bool {
+	return slices.ContainsFunc(k.run.FindAllString(line, -1), IsSKKey)
+}
+
+var (
+	reSKVendor = regexp.MustCompile(`^sk-(proj|svcacct|admin|ant)-`)
+	reSKName   = regexp.MustCompile(`^sk(-[a-z]{1,20})+(-v?[0-9]{1,4}){0,3}$`)
+)
+
+// IsSKKey reports whether match, a run that starts with sk-, is an API key and
+// not a name: sk-learn-pipeline-v2 is plain words, then a version or a date.
+// Anything else is taken for a key, and so is whatever follows a vendor's own
+// prefix.
+func IsSKKey(match string) bool {
+	return reSKVendor.MatchString(match) || !reSKName.MatchString(match)
 }
 
 // Secret is what the first line of text holding a known secret format

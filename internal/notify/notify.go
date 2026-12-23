@@ -272,8 +272,8 @@ func units(text string) int {
 	return n
 }
 
-// cutToUnits is text in at most limit units: whole, or cut at the end of a
-// line (of a character, when the first line alone is too long) with a note.
+// cutToUnits is text in at most limit units: whole, or cut with a note, at the
+// end of a line when that keeps at least half and of a character otherwise.
 func cutToUnits(text string, limit int) string {
 	if units(text) <= limit {
 		return text
@@ -286,7 +286,7 @@ func cutToUnits(text string, limit int) string {
 			break
 		}
 	}
-	if nl := strings.LastIndexByte(text[:end], '\n'); nl > 0 {
+	if nl := strings.LastIndexByte(text[:end], '\n'); nl > end/2 {
 		end = nl
 	}
 	return text[:end] + discordCutNote

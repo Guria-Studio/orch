@@ -559,6 +559,7 @@ func TestALongMessageFitsDiscord(t *testing.T) {
 		"one line of wide emoji":  strings.Repeat("\U0001F680", 1500),
 		"exactly the limit":       strings.Repeat("x", 2000),
 		"one unit over the limit": strings.Repeat("x", 1999) + "\U0001F680",
+		"a short first line":      "title\n" + strings.Repeat("y", 2500),
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := newRecorder(t, 0)
@@ -648,6 +649,13 @@ func TestAReasonLosesCredentialsAndKeepsItsWords(t *testing.T) {
 		{"a file", "bad private_key: ./keys/deploy2024.pem not found", ""},
 		{"a password in a sentence", "Wrong password: user admin cannot log in", ""},
 		{"a digest line of a phase", "Reset password: 3/5 — ETA 2026-12-24", ""},
+		{"an accented sentence", "password: não pode ser vazio", ""},
+		{"a variable without an underscore", "needs password: PGPASSWORD", ""},
+		{"a path without an extension", "private_key: ~/.ssh/id_ed25519 not found", ""},
+		{"a system path", "secret: /etc/ssl/private/app1 is not readable", ""},
+		{"a resource name with digits", "needs secret: stripe-webhook-v2 in the vault", ""},
+		{"a flag that is missing", "run it again with --token STRIPE_API_KEY", ""},
+		{"a name that starts like a key", "sk-learn-pipeline-with-a-very-long-kebab-name-here failed", ""},
 		{"an empty value", `password="" is not allowed`, ""},
 		// What must not leave.
 		{"a short password", "login failed with password=hunter2", "login failed with password=[redacted]"},
@@ -662,6 +670,8 @@ func TestAReasonLosesCredentialsAndKeepsItsWords(t *testing.T) {
 		{"a Django secret key", "SECRET_KEY = 'django-insecure-abc123def456'", "SECRET_KEY = [redacted]"},
 		{"a Stripe secret key", "STRIPE_SECRET_KEY: abc123def456 was refused", "STRIPE_SECRET_KEY: [redacted] was refused"},
 		{"a Rails secret key base", "SECRET_KEY_BASE=abc123def456", "SECRET_KEY_BASE=[redacted]"},
+		{"a password that is a common word in capitals", "password=PASSWORD123", "password=[redacted]"},
+		{"a slash first, as base64 may", "secret: /9fA" + aws, "secret: [redacted]"},
 		{"a base32 secret", "secret=JBSWY3DPEHPK3PXP", "secret=[redacted]"},
 		{"JSON", `body {"token":"abc123def456","password":"correcthorse","user":"ana"}`,
 			`body {"token":[redacted],"password":[redacted],"user":"ana"}`},
