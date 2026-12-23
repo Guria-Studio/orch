@@ -78,6 +78,9 @@ func ReadOnlyArgv(p providers.Provider, req providers.Request) ([]string, error)
 		return nil, fmt.Errorf("orch ci review does not run %s", p.Name())
 	}
 	argv := p.Argv(req)
+	if req.Route.CLIModel == "" {
+		argv = withoutModel(argv)
+	}
 	if rule.grant == nil {
 		return append(argv, rule.instead...), nil
 	}
@@ -88,6 +91,18 @@ func ReadOnlyArgv(p providers.Provider, req providers.Request) ([]string, error)
 	}
 	return nil, fmt.Errorf("the %s argv no longer contains %q, so orch ci review cannot make it read-only",
 		p.Name(), strings.Join(rule.grant, " "))
+}
+
+// withoutModel drops an empty model flag, so the CLI uses its own default. A
+// task's route always names a model; a review's (verify.review_model) is empty
+// unless someone set it, and codex exits at once on `-m ""` (#1002).
+func withoutModel(argv []string) []string {
+	for i := 0; i+1 < len(argv); i++ {
+		if (argv[i] == "-m" || argv[i] == "--model") && argv[i+1] == "" {
+			return slices.Concat(argv[:i], argv[i+2:])
+		}
+	}
+	return argv
 }
 
 // fixedArgv runs a provider with an argv computed beforehand, prompt on stdin.
@@ -127,6 +142,15 @@ type TimeoutError struct {
 func (e *TimeoutError) Error() string {
 	return fmt.Sprintf("%s timed out after %s", e.Backend, e.After)
 }
+
+// FailedError is a provider that ran and failed by itself. Message is what it
+// said.
+type FailedError struct {
+	Backend model.Backend
+	Message string
+}
+
+func (e *FailedError) Error() string { return fmt.Sprintf("%s failed: %s", e.Backend, e.Message) }
 
 // AskOnce is Ask on a whole route, under taskID, through once: an
 // engine.OneShot with its State set the spend is recorded under taskID, with its Gate the budget is
@@ -197,7 +221,7 @@ func AskOnce(ctx context.Context, once contract.Runner, taskID string, route mod
 		return "", fmt.Errorf("running %s: %w", backend, err)
 	}
 	if !out.Result.Success {
-		return "", fmt.Errorf("%s failed: %s", backend, out.Result.ErrorMessage)
+		return "", &FailedError{Backend: backend, Message: out.Result.ErrorMessage}
 	}
 	if strings.TrimSpace(out.Result.Text) == "" {
 		return "", fmt.Errorf("%s ran but gave no answer", backend)

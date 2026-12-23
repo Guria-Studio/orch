@@ -401,7 +401,7 @@ func TestVerifyRecordsHowLongTheReviewTook(t *testing.T) {
 		seconds                           float64
 	}{
 		{"passed", "", "", EventVerifyPassed, 42.5},
-		{"unavailable", "", "codex's review timed out after 10m0s", EventVerifyPassed, 600},
+		{"unavailable", "", "codex's review timed out: no answer in 10m0s", EventVerifyPassed, 600},
 		{"failed", "the review asks for changes", "", EventVerifyFailed, 42.5},
 		{"no review", "", "", EventVerifyPassed, 0},
 	} {

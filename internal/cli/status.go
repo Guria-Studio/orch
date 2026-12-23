@@ -21,6 +21,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/pricing"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/receipt"
 )
 
 // projectJSON is `status --json`'s `project` object.
@@ -350,12 +351,35 @@ func renderStatusTable(cmd *cobra.Command, snap statusSnapshot, plain bool) erro
 			return err
 		}
 	}
+	if line := unreviewedLine(snap.Tasks); line != "" {
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			return err
+		}
+	}
 	for _, line := range budgetWaitLines(snap.Tasks, statusNow()) {
 		if _, err := fmt.Fprintln(out, line); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// unreviewedLine counts the tasks in the table whose work was published after
+// a local verify in which no review completed (#1002); "" when there are none.
+// It reads the evidence, which --json carries per task.
+func unreviewedLine(rows []statusRow) string {
+	var reasons []string
+	for _, r := range rows {
+		if m := r.Evidence; m != nil && m.Verdict == evidence.VerdictReviewUnavailable && m.Review != nil {
+			reasons = append(reasons, m.Review.Unavailable)
+		}
+	}
+	u := receipt.CountUnreviewed(reasons)
+	if u == nil {
+		return ""
+	}
+	return fmt.Sprintf("Not reviewed: %d task(s) passed the local verify with no completed review. Most common reason (%d): %s",
+		u.Tasks, u.WithReason, u.Reason)
 }
 
 // budgetWaitLines is one line per provider whose budget holds tasks in the
