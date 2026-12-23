@@ -35,7 +35,7 @@ func newFindingsCmd(flags *projectFlags) *cobra.Command {
 				return err
 			}
 			defer func() { _ = closeDB() }()
-			rows, err := backend.QueuedFindings(cmd.Context())
+			rows, err := findings.Queued(cmd.Context(), backend)
 			if err != nil {
 				return err
 			}
