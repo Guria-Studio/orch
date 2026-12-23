@@ -25,7 +25,7 @@ const workspace = (tasks: Task[]): Workspace => ({ root, name: "app", project: p
 
 async function mount(tasks: Task[], onPlan = vi.fn()) {
   render(<Tasks workspace={workspace(tasks)} selected="" onSelect={() => {}} onInit={() => {}} onPlan={onPlan} />);
-  await act(async () => {});
+  await act(() => vi.dynamicImportSettled()); // the lazy run panel
   return onPlan;
 }
 
@@ -43,7 +43,7 @@ describe("Tasks of a project on this Mac", () => {
   it("shows the run panel, which starts the run here", async () => {
     await mount([]);
     const panel = screen.getByRole("region", { name: "Run" });
-    expect(within(panel).getByText("Run on this Mac")).toBeTruthy();
+    expect(within(panel).getByText("on this Mac")).toBeTruthy();
     expect(h.projects.AttachRunOutput).toHaveBeenCalledWith(root, 0);
     fireEvent.click(within(panel).getByRole("button", { name: "Start run" }));
     expect(await within(panel).findByRole("button", { name: "Stop run" })).toBeTruthy();
@@ -64,7 +64,7 @@ describe("Tasks of a project on this Mac", () => {
   it("with tasks, keeps Plan in the header", async () => {
     const onPlan = await mount([task]);
     expect(screen.getByText("Do the thing")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Run" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Start run" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Plan/ }));
     expect(onPlan).toHaveBeenCalledWith(root);
   });
@@ -77,11 +77,13 @@ describe("Tasks of a project on this Mac", () => {
     for (const name of ["CI", "Review", "Tests"]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
-  // The kanban's five columns share the panel's width, none narrower than
+  // The kanban's columns share the panel's width, none narrower than
   // min-w-52: no empty gap on a wide screen, the board's own scroll on a
-  // narrow one. A fixed w-64 left both.
+  // narrow one. A fixed w-64 left both. (An empty column is left out, so
+  // the five here each hold a task.)
   it("lays the kanban columns out to share the width, with a minimum", async () => {
-    await mount([task]);
+    const statuses = ["backlog", "todo", "in-progress", "blocked", "done"] as const;
+    await mount(statuses.map((status, i) => ({ ...task, id: `T${i}`, title: i === 1 ? task.title : `Other ${i}`, status })));
     fireEvent.click(screen.getByRole("button", { name: "Kanban" }));
     const column = screen.getByText("Do the thing").closest("section");
     const columns = Array.from(column?.parentElement?.children ?? []);

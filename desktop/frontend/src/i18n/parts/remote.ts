@@ -60,8 +60,12 @@ export const en = {
     "{path} covers too much of the server to add as a folder: the root, your home, a folder that holds it, or a system folder. Add a project folder inside it instead.",
   "code.remote.too_large":
     "What you dropped is over the {cap} limit for uploads to a server. Drop less at a time, or copy it with scp or rsync from a terminal.",
+  "code.trash.is_trash":
+    "Nothing was moved: {path} is part of the server's trash. Delete it from a terminal on the server.",
   "code.trash.volume_not_writable":
     "Nothing was moved: the trash of the volume {volume} on the server is not writable. Delete it from a terminal on the server.",
+  "code.trash.volume_other_owner":
+    'Nothing was moved: the trash of the volume {volume} on the server belongs to another user. An admin can fix it with: sudo chown -h root "{volume}/.orch-trash"',
   "remote.upload.progress": "Uploading {name}: {done} of {total}",
   "remote.upload.cancel": "Cancel upload",
   "remote.servers.title": "Servers",
@@ -169,6 +173,7 @@ export const en = {
   "remote.menu.trash_confirm.body": "It goes to the trash of {server}, not to the trash of this Mac. You can restore it from there.",
   "remote.menu.trash_confirm.action": "Move to trash on {server}",
   "remote.run.title": "Run",
+  "remote.run.load_failed": "The run panel did not load: {error}",
   "remote.run.start": "Start run",
   "remote.run.stop": "Stop run",
   "remote.run.stop_now": "Stop now",
@@ -181,8 +186,6 @@ export const en = {
   "remote.run.finished": "Finished {when}",
   "remote.run.output.empty": "No run output yet.",
   "remote.run.output.skipped": "{bytes} bytes of earlier output were skipped",
-  "remote.run.scope": "Run on {server}",
-  "remote.run.scope_local": "Run on this Mac",
   "remote.offline.marker": "Last data from {since}",
   "remote.offline.page": "Offline: showing the last data from {server} ({since}). You can read it, but not change anything until it reconnects.",
   "remote.chat.reattaching": "Reattaching to the chat on {server}…",
@@ -245,8 +248,12 @@ export const es = {
     "{path} abarca demasiado del servidor para agregarla como carpeta: la raíz, tu carpeta personal, una carpeta que la contiene o una carpeta del sistema. Agregá en su lugar una carpeta de proyecto dentro de ella.",
   "code.remote.too_large":
     "Lo que soltaste supera el límite de {cap} para subir a un servidor. Soltá menos cosas por vez, o copialo con scp o rsync desde una terminal.",
+  "code.trash.is_trash":
+    "No se movió nada: {path} es parte de la papelera del servidor. Eliminalo desde una terminal en el servidor.",
   "code.trash.volume_not_writable":
     "No se movió nada: la papelera del volumen {volume} en el servidor no admite escritura. Eliminalo desde una terminal en el servidor.",
+  "code.trash.volume_other_owner":
+    'No se movió nada: la papelera del volumen {volume} en el servidor es de otro usuario. Un administrador lo resuelve con: sudo chown -h root "{volume}/.orch-trash"',
   "remote.upload.progress": "Subiendo {name}: {done} de {total}",
   "remote.upload.cancel": "Cancelar subida",
   "remote.servers.title": "Servidores",
@@ -354,6 +361,7 @@ export const es = {
   "remote.menu.trash_confirm.body": "Va a la papelera de {server}, no a la de este Mac. Podés restaurarlo desde ahí.",
   "remote.menu.trash_confirm.action": "Mover a la papelera de {server}",
   "remote.run.title": "Ejecución",
+  "remote.run.load_failed": "El panel de ejecución no se cargó: {error}",
   "remote.run.start": "Iniciar ejecución",
   "remote.run.stop": "Detener ejecución",
   "remote.run.stop_now": "Detener ya",
@@ -366,8 +374,6 @@ export const es = {
   "remote.run.finished": "Terminada {when}",
   "remote.run.output.empty": "Todavía no hay salida de la ejecución.",
   "remote.run.output.skipped": "Se omitieron {bytes} bytes de salida anterior",
-  "remote.run.scope": "Ejecución en {server}",
-  "remote.run.scope_local": "Ejecución en este Mac",
   "remote.offline.marker": "Últimos datos de {since}",
   "remote.offline.page": "Sin conexión: se muestran los últimos datos de {server} ({since}). Podés leerlos, pero no cambiar nada hasta que se reconecte.",
   "remote.chat.reattaching": "Reconectando con el chat en {server}…",
@@ -430,8 +436,12 @@ export const pt = {
     "{path} abrange demais do servidor para ser adicionada como pasta: a raiz, a sua pasta pessoal, uma pasta que a contém ou uma pasta do sistema. Adicione em vez disso uma pasta de projeto dentro dela.",
   "code.remote.too_large":
     "O que você soltou passa do limite de {cap} para envio a um servidor. Solte menos coisas por vez, ou copie com scp ou rsync a partir de um terminal.",
+  "code.trash.is_trash":
+    "Nada foi movido: {path} faz parte da lixeira do servidor. Exclua-o em um terminal no servidor.",
   "code.trash.volume_not_writable":
     "Nada foi movido: a lixeira do volume {volume} no servidor não aceita escrita. Exclua pelo terminal no servidor.",
+  "code.trash.volume_other_owner":
+    'Nada foi movido: a lixeira do volume {volume} no servidor é de outro usuário. Um administrador resolve com: sudo chown -h root "{volume}/.orch-trash"',
   "remote.upload.progress": "Enviando {name}: {done} de {total}",
   "remote.upload.cancel": "Cancelar envio",
   "remote.servers.title": "Servidores",
@@ -539,6 +549,7 @@ export const pt = {
   "remote.menu.trash_confirm.body": "Ele vai para a lixeira de {server}, não para a deste Mac. Você pode restaurá-lo de lá.",
   "remote.menu.trash_confirm.action": "Mover para a lixeira de {server}",
   "remote.run.title": "Execução",
+  "remote.run.load_failed": "O painel de execução não carregou: {error}",
   "remote.run.start": "Iniciar execução",
   "remote.run.stop": "Parar execução",
   "remote.run.stop_now": "Parar agora",
@@ -551,8 +562,6 @@ export const pt = {
   "remote.run.finished": "Concluída {when}",
   "remote.run.output.empty": "Ainda não há saída da execução.",
   "remote.run.output.skipped": "{bytes} bytes de saída anterior foram omitidos",
-  "remote.run.scope": "Execução em {server}",
-  "remote.run.scope_local": "Execução neste Mac",
   "remote.offline.marker": "Últimos dados de {since}",
   "remote.offline.page": "Offline: mostrando os últimos dados de {server} ({since}). Você pode ler, mas não alterar nada até reconectar.",
   "remote.chat.reattaching": "Reconectando ao chat em {server}…",

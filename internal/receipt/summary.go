@@ -32,6 +32,13 @@ const maxActions = 3
 // autoMerge is github.auto_merge: a project that merges its own green PRs is
 // not told to merge them.
 func (r *Receipt) Summary(lang string, autoMerge bool) Summary {
+	return r.SummaryWith(lang, autoMerge, func(reason string) string { return reason })
+}
+
+// SummaryWith is Summary with each block reason passed through clean before
+// it is cut, for a summary that leaves the machine: once cut, half a token is
+// one no pattern knows.
+func (r *Receipt) SummaryWith(lang string, autoMerge bool, clean func(reason string) string) Summary {
 	w, ok := words[lang]
 	if !ok {
 		lang, w = "en", words["en"]
@@ -45,6 +52,9 @@ func (r *Receipt) Summary(lang string, autoMerge bool) Summary {
 	if len(r.Done) > 0 {
 		s.Lines = append(s.Lines, fmt.Sprintf(w["built"], names(r.Done)))
 	}
+	if u := r.Unreviewed; u != nil {
+		s.Lines = append(s.Lines, fmt.Sprintf(w["unreviewed"], u.Tasks, len(r.Done), shortReason(clean(u.Reason)), u.WithReason))
+	}
 	for _, b := range r.Blocked {
 		why := w["cause."+b.Cause]
 		if b.Cause == "failure" {
@@ -53,7 +63,7 @@ func (r *Receipt) Summary(lang string, autoMerge bool) Summary {
 				why = w["class.other"]
 			}
 		}
-		if reason := shortReason(b.Reason); reason != "" {
+		if reason := shortReason(clean(b.Reason)); reason != "" {
 			why += " — " + reason
 		}
 		line := fmt.Sprintf(w["stopped"], label(b), why)
@@ -181,6 +191,7 @@ var words = map[string]map[string]string{
 		"finished":            "Run %s finished: %d done, %d blocked.",
 		"unfinished":          "Run %s has not finished: %d done, %d blocked so far.",
 		"built":               "Built: %s.",
+		"unreviewed":          "Not reviewed by a second provider: %d of %d done. Most common reason: %s (%d).",
 		"stopped":             "%s stopped: %s.",
 		"next":                "Next:",
 		"nothing":             "Nothing is waiting on you.",
@@ -216,6 +227,7 @@ var words = map[string]map[string]string{
 		"finished":            "La ejecución %s terminó: %d hechas, %d bloqueadas.",
 		"unfinished":          "La ejecución %s no ha terminado: %d hechas, %d bloqueadas por ahora.",
 		"built":               "Construido: %s.",
+		"unreviewed":          "Sin revisión de un segundo proveedor: %d de %d hechas. Motivo más común: %s (%d).",
 		"stopped":             "%s se detuvo: %s.",
 		"next":                "Siguiente:",
 		"nothing":             "Nada espera por ti.",
@@ -251,6 +263,7 @@ var words = map[string]map[string]string{
 		"finished":            "A execução %s terminou: %d concluídas, %d bloqueadas.",
 		"unfinished":          "A execução %s não terminou: %d concluídas, %d bloqueadas até agora.",
 		"built":               "Construído: %s.",
+		"unreviewed":          "Sem revisão de um segundo provedor: %d de %d concluídas. Motivo mais comum: %s (%d).",
 		"stopped":             "%s parou: %s.",
 		"next":                "Próximos passos:",
 		"nothing":             "Nada está esperando por você.",

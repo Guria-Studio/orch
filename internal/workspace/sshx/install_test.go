@@ -52,6 +52,24 @@ func gz(t *testing.T, b []byte) []byte {
 // installEnv is a temp HOME and a directory put first on PATH for fake tools.
 type installEnv struct {
 	home, fake string
+	// noSha leaves only fake on PATH, holding links to the tools the script
+	// needs and neither sha256sum nor shasum.
+	noSha bool
+}
+
+// withoutSha makes e a server that has no tool to compute a sha256.
+func (e *installEnv) withoutSha(t *testing.T) {
+	t.Helper()
+	e.noSha = true
+	for _, name := range []string{"cat", "chmod", "gunzip", "gzip", "ln", "mkdir", "mktemp", "mv", "rm", "wc"} {
+		p, err := exec.LookPath(name)
+		if err != nil {
+			t.Skipf("no %s here: %v", name, err)
+		}
+		if err := os.Symlink(p, filepath.Join(e.fake, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func newInstallEnv(t *testing.T) *installEnv {
@@ -74,9 +92,13 @@ func (e *installEnv) fakeTool(t *testing.T, name, body string) {
 func (e *installEnv) run(t *testing.T, cmd Command, stdin []byte) (status int, stdout, stderr string) {
 	t.Helper()
 	c := exec.Command("sh", "-c", cmd.String())
+	path := e.fake
+	if !e.noSha {
+		path += string(os.PathListSeparator) + os.Getenv("PATH")
+	}
 	c.Env = []string{
 		"HOME=" + e.home,
-		"PATH=" + e.fake + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"PATH=" + path,
 		"LC_ALL=C",
 	}
 	c.Stdin = bytes.NewReader(stdin)
@@ -171,7 +193,7 @@ func TestInstallGoodUploadInstallsKeyAndFlipsCurrent(t *testing.T) {
 				e.seed(t, "0.9.0-aaaaaaaaaaaa")
 			}
 			key := testVersion + "-" + sha(bin)[:12]
-			err := e.install(t, key, InstallSpec{Version: testVersion, SHA256: sha(bin), Gzip: tc.gzip}, tc.stdin)
+			err := e.install(t, key, InstallSpec{Version: testVersion, SHA256: sha(bin), Gzip: tc.gzip, Size: int64(len(tc.stdin))}, tc.stdin)
 			if err != nil {
 				t.Fatalf("install: %v", err)
 			}
@@ -213,7 +235,7 @@ func TestInstallKeepsAnExistingKey(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "orch"), marker, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.install(t, key, InstallSpec{Version: testVersion, SHA256: sha(bin)}, bin); err != nil {
+	if err := e.install(t, key, InstallSpec{Version: testVersion, SHA256: sha(bin), Size: int64(len(bin))}, bin); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, "orch")); !bytes.Equal(got, marker) {
@@ -239,7 +261,7 @@ func TestInstallCutStdinLeavesNoKeyAndCurrentUnchanged(t *testing.T) {
 			e := newInstallEnv(t)
 			e.seed(t, "0.9.0-aaaaaaaaaaaa")
 			key := testVersion + "-" + sha(bin)[:12]
-			err := e.install(t, key, InstallSpec{Version: testVersion, SHA256: sha(bin), Gzip: tc.gzip},
+			err := e.install(t, key, InstallSpec{Version: testVersion, SHA256: sha(bin), Gzip: tc.gzip, Size: int64(len(tc.stdin))},
 				tc.stdin[:len(tc.stdin)/2])
 			if err == nil {
 				t.Fatal("a cut upload installed")
@@ -251,6 +273,60 @@ func TestInstallCutStdinLeavesNoKeyAndCurrentUnchanged(t *testing.T) {
 				t.Errorf("current -> %q, want it unchanged", c)
 			}
 			e.noStrays(t)
+		})
+	}
+}
+
+// With no sha256sum and no shasum the bytes received are counted instead: a
+// cut upload whose first half still answers --version (fakeOrch does) is
+// refused, and a whole one is installed (#819).
+func TestInstallWithoutAShaToolChecksTheSize(t *testing.T) {
+	bin := fakeOrch(testVersion)
+	key := testVersion + "-" + sha(bin)[:12]
+	for _, tc := range []struct {
+		name  string
+		gzip  bool
+		whole []byte
+		sent  func(b []byte) []byte
+		want  string // the code of the refusal, "" when it installs
+	}{
+		{"plain whole", false, bin, func(b []byte) []byte { return b }, ""},
+		{"gzip whole", true, gz(t, bin), func(b []byte) []byte { return b }, ""},
+		{"plain cut", false, bin, func(b []byte) []byte { return b[:len(b)/2] }, "remote.checksum"},
+		{"plain one byte short", false, bin, func(b []byte) []byte { return b[:len(b)-1] }, "remote.checksum"},
+		{"plain one byte more", false, bin, func(b []byte) []byte { return append(bytes.Clone(b), '\n') }, "remote.checksum"},
+		{"gzip cut", true, gz(t, bin), func(b []byte) []byte { return b[:len(b)/2] }, "remote.checksum"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newInstallEnv(t)
+			e.withoutSha(t)
+			e.seed(t, "0.9.0-aaaaaaaaaaaa")
+			err := e.install(t, key, InstallSpec{Version: testVersion, SHA256: sha(bin), Gzip: tc.gzip, Size: int64(len(tc.whole))}, tc.sent(tc.whole))
+			e.noStrays(t)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("install: %v", err)
+				}
+				if got, err := os.ReadFile(filepath.Join(e.bin(), key, "orch")); err != nil || !bytes.Equal(got, bin) {
+					t.Fatalf("installed binary differs (err %v)", err)
+				}
+				if c := e.current(t); c != key {
+					t.Errorf("current -> %q, want %q", c, key)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("a cut upload installed")
+			}
+			if got := codeOf(t, err); got != tc.want {
+				t.Errorf("code = %s, want %s (%v)", got, tc.want, err)
+			}
+			if _, serr := os.Stat(filepath.Join(e.bin(), key)); !os.IsNotExist(serr) {
+				t.Errorf("key directory exists after a cut upload")
+			}
+			if c := e.current(t); c != "0.9.0-aaaaaaaaaaaa" {
+				t.Errorf("current -> %q, want it unchanged", c)
+			}
 		})
 	}
 }
@@ -268,7 +344,7 @@ func TestInstallReadOnlyBinIsHomeNotWritable(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(e.bin(), 0o700) })
 	bin := fakeOrch(testVersion)
-	err := e.install(t, "k", InstallSpec{Version: testVersion, SHA256: sha(bin)}, bin)
+	err := e.install(t, "k", InstallSpec{Version: testVersion, SHA256: sha(bin), Size: int64(len(bin))}, bin)
 	if got := codeOf(t, err); got != "remote.home_not_writable" {
 		t.Fatalf("code = %s, want remote.home_not_writable (%v)", got, err)
 	}
@@ -281,7 +357,7 @@ func TestInstallNoexecIsNoexec(t *testing.T) {
 	e := newInstallEnv(t)
 	e.fakeTool(t, "chmod", "exit 0\n")
 	bin := fakeOrch(testVersion)
-	err := e.install(t, "k", InstallSpec{Version: testVersion, SHA256: sha(bin)}, bin)
+	err := e.install(t, "k", InstallSpec{Version: testVersion, SHA256: sha(bin), Size: int64(len(bin))}, bin)
 	if got := codeOf(t, err); got != "remote.noexec" {
 		t.Fatalf("code = %s, want remote.noexec (%v)", got, err)
 	}
@@ -294,7 +370,7 @@ func TestInstallNoexecIsNoexec(t *testing.T) {
 func TestInstallWrongChecksumIsChecksum(t *testing.T) {
 	e := newInstallEnv(t)
 	bin := fakeOrch(testVersion)
-	err := e.install(t, "k", InstallSpec{Version: testVersion, SHA256: sha([]byte("other"))}, bin)
+	err := e.install(t, "k", InstallSpec{Version: testVersion, SHA256: sha([]byte("other")), Size: int64(len(bin))}, bin)
 	if got := codeOf(t, err); got != "remote.checksum" {
 		t.Fatalf("code = %s, want remote.checksum (%v)", got, err)
 	}
@@ -307,7 +383,7 @@ func TestInstallWrongChecksumIsChecksum(t *testing.T) {
 func TestInstallWrongVersionIsInstallFailed(t *testing.T) {
 	e := newInstallEnv(t)
 	bin := fakeOrch("9.9.9")
-	err := e.install(t, "k", InstallSpec{Version: testVersion, SHA256: sha(bin)}, bin)
+	err := e.install(t, "k", InstallSpec{Version: testVersion, SHA256: sha(bin), Size: int64(len(bin))}, bin)
 	var c *workspace.Coded
 	if !errors.As(err, &c) || c.Code != "remote.install_failed" || !strings.Contains(c.Params["detail"], "version") {
 		t.Fatalf("got %#v, want remote.install_failed about the version", err)
@@ -319,7 +395,7 @@ func TestInstallNoSpaceFromTheScript(t *testing.T) {
 	e := newInstallEnv(t)
 	e.fakeTool(t, "cat", "echo \"cat: write error: No space left on device\" >&2\nexit 1\n")
 	bin := fakeOrch(testVersion)
-	err := e.install(t, "k", InstallSpec{Version: testVersion, SHA256: sha(bin)}, bin)
+	err := e.install(t, "k", InstallSpec{Version: testVersion, SHA256: sha(bin), Size: int64(len(bin))}, bin)
 	if got := codeOf(t, err); got != "remote.no_space" {
 		t.Fatalf("code = %s, want remote.no_space (%v)", got, err)
 	}
@@ -369,7 +445,7 @@ func TestClassifyInstall(t *testing.T) {
 }
 
 func TestInstallCommandRefusesBadInput(t *testing.T) {
-	good := InstallSpec{Key: "1.2.3-abcdef012345", Version: "1.2.3", SHA256: strings.Repeat("a", 64)}
+	good := InstallSpec{Key: "1.2.3-abcdef012345", Version: "1.2.3", SHA256: strings.Repeat("a", 64), Size: 1}
 	if _, err := InstallCommand(good); err != nil {
 		t.Fatalf("good spec refused: %v", err)
 	}
@@ -380,6 +456,8 @@ func TestInstallCommandRefusesBadInput(t *testing.T) {
 		"empty version":     func(s *InstallSpec) { s.Version = "" },
 		"short sha":         func(s *InstallSpec) { s.SHA256 = "abc" },
 		"sha with a letter": func(s *InstallSpec) { s.SHA256 = strings.Repeat("g", 64) },
+		"no size":           func(s *InstallSpec) { s.Size = 0 },
+		"negative size":     func(s *InstallSpec) { s.Size = -1 },
 	} {
 		s := good
 		mut(&s)

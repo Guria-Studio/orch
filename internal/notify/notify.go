@@ -20,13 +20,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/Guria-Studio/orch/internal/budget"
+	"github.com/Guria-Studio/orch/internal/findings"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/pyfmt"
 )
 
@@ -81,11 +86,12 @@ func (n *Notifier) Enabled() bool {
 // blocked tells the reader nothing they can act on.
 func (n *Notifier) Blocked(ctx context.Context, taskID, reason string) {
 	n.send(ctx, fmt.Sprintf(":no_entry: orch: task `%s` blocked — %s",
-		taskID, firstLine(reason)))
+		taskID, firstLine(reason, reasonMaxChars)))
 }
 
 // RunSummary posts a finished run's summary (receipt.Summary's text), all of
-// it: what was built, why each blocked task stopped and what to do next.
+// it: what was built, why each blocked task stopped and what to do next. The
+// summary cuts its reasons, so its caller words it with CleanReason.
 func (n *Notifier) RunSummary(ctx context.Context, text string) {
 	n.send(ctx, "orch: "+strings.TrimSpace(text))
 }
@@ -105,7 +111,7 @@ func (n *Notifier) CIBlocked(ctx context.Context, taskID, prURL string, attempts
 // stall (#255).
 func (n *Notifier) Stalled(ctx context.Context, stalledFor time.Duration, waitingOn string) {
 	n.send(ctx, fmt.Sprintf(":hourglass: orch: no progress for %s — waiting on %s",
-		stalledFor, firstLine(waitingOn)))
+		stalledFor, firstLine(waitingOn, reasonMaxChars)))
 }
 
 // BudgetAlert announces a provider whose budget window is near its cap, or
@@ -162,54 +168,145 @@ func (n *Notifier) Test(ctx context.Context, message string) bool {
 	return n.send(ctx, message)
 }
 
-// firstLine is Python's `(reason or "unknown").strip().splitlines()[0][:200]`.
-//
-// The truncation counts characters, not bytes: Python slices a str, and a
-// reason with an accent or an em dash in it would otherwise be cut mid-rune.
-func firstLine(reason string) string {
+// CleanReason is a reason's first line made fit for a channel, whole: an agent
+// or a CLI wrote it, so one that holds a known secret is withheld, and the
+// rest goes through findings.RedactMessage. Whoever cuts a reason does it to
+// this: a cut token is one no pattern knows.
+func CleanReason(reason string) string {
 	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return "unknown"
-	}
 	if i := strings.IndexAny(reason, "\n\r"); i >= 0 {
 		reason = reason[:i]
 	}
-	r := []rune(reason)
-	if len(r) > reasonMaxChars {
-		return string(r[:reasonMaxChars])
+	if what := guard.Secret(reason); what != "" {
+		return "withheld: it holds " + what
 	}
-	return reason
+	return findings.RedactMessage(reason)
 }
 
-// payload is one channel's request: its URL and the body shape it wants.
+// firstLine is Python's `(reason or "unknown").strip().splitlines()[0][:200]`,
+// with maxChars for the 200, of a reason made fit for a channel (CleanReason).
+//
+// The truncation counts characters, not bytes: Python slices a str, and a
+// reason with an accent or an em dash in it would otherwise be cut mid-rune.
+func firstLine(reason string, maxChars int) string {
+	if strings.TrimSpace(reason) == "" {
+		return "unknown"
+	}
+	r := []rune(CleanReason(reason))
+	if len(r) > maxChars {
+		r = r[:maxChars]
+	}
+	return string(r)
+}
+
+// discordMaxUnits is the longest `content` Discord accepts, in UTF-16 units:
+// it refuses a longer message whole. discordCutNote ends one cut to fit.
+const (
+	discordMaxUnits = 2000
+	discordCutNote  = "\n… (cut: Discord takes 2,000 characters)"
+)
+
+// payload is one channel's request: its URL, the config key that sets it and
+// the body shape it wants.
 //
 // Slack takes {"text": ...}; Discord takes {"content": ...}.
 type payload struct {
 	url   string
+	key   string
 	field string
+	// maxUnits is the longest message the channel takes, in UTF-16 units; 0
+	// is no limit a message of orch's comes near.
+	maxUnits int
 }
 
 func (n *Notifier) payloads() []payload {
 	var out []payload
 	if n.SlackWebhook != "" {
-		out = append(out, payload{url: n.SlackWebhook, field: "text"})
+		out = append(out, payload{url: n.SlackWebhook, key: "notifications.slack_webhook", field: "text"})
 	}
 	if n.DiscordWebhook != "" {
-		out = append(out, payload{url: n.DiscordWebhook, field: "content"})
+		out = append(out, payload{url: n.DiscordWebhook, key: "notifications.discord_webhook", field: "content", maxUnits: discordMaxUnits})
 	}
 	return out
+}
+
+// slackEscaper is Slack's own three escapes: without them `<!channel>` in a
+// message is a ping. orch writes its links bare, so none needs the brackets.
+var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// body is text as the channel takes it. What agents and CLIs wrote is in
+// there, so here, for every message: no secret, no home path, no ping, and no
+// longer than the channel accepts.
+func (p payload) body(text string) map[string]any {
+	text = findings.RedactMessage(withholdSecrets(text))
+	if p.maxUnits > 0 {
+		return map[string]any{
+			p.field:            cutToUnits(text, p.maxUnits),
+			"allowed_mentions": map[string]any{"parse": []string{}},
+		}
+	}
+	return map[string]any{p.field: slackEscaper.Replace(text)}
+}
+
+// withholdSecrets replaces every line holding a known secret format.
+func withholdSecrets(text string) string {
+	if guard.Secret(text) == "" {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if what := guard.Secret(line); what != "" {
+			lines[i] = "[line withheld: it holds " + what + "]"
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// units is text's length as Discord counts it: UTF-16 units, so an emoji
+// outside the basic plane is two.
+func units(text string) int {
+	n := 0
+	for _, r := range text {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
+// cutToUnits is text in at most limit units: whole, or cut with a note, at the
+// end of a line when that keeps at least half and of a character otherwise.
+func cutToUnits(text string, limit int) string {
+	if units(text) <= limit {
+		return text
+	}
+	room := limit - units(discordCutNote)
+	end := 0
+	for i, r := range text {
+		if room -= utf16.RuneLen(r); room < 0 {
+			end = i
+			break
+		}
+	}
+	if nl := strings.LastIndexByte(text[:end], '\n'); nl > end/2 {
+		end = nl
+	}
+	return text[:end] + discordCutNote
 }
 
 // send POSTs text to every configured channel and reports whether any
 // accepted it. A notifier with no channels returns false without doing
 // anything, which is what makes an unconfigured project free.
 func (n *Notifier) send(ctx context.Context, text string) bool {
+	return n.sendEach(ctx, func(payload) string { return text })
+}
+
+// sendEach is send for a message that is worded for the channel it goes to.
+func (n *Notifier) sendEach(ctx context.Context, word func(p payload) string) bool {
 	if n == nil {
 		return false
 	}
 	anyOK := false
 	for _, p := range n.payloads() {
-		if n.post(ctx, p, text) {
+		if n.post(ctx, p, word(p)) {
 			anyOK = true
 		}
 	}
@@ -217,10 +314,10 @@ func (n *Notifier) send(ctx context.Context, text string) bool {
 }
 
 func (n *Notifier) post(ctx context.Context, p payload, text string) bool {
-	body, err := json.Marshal(map[string]string{p.field: text})
+	body, err := json.Marshal(p.body(text))
 	if err != nil {
-		// A map of strings cannot fail to marshal; this is here so the error
-		// is not silently dropped rather than because it can happen.
+		// Strings cannot fail to marshal; this is here so the error is not
+		// silently dropped rather than because it can happen.
 		n.logger().Warn("notifier: could not encode the payload", "err", err)
 		return false
 	}
@@ -234,17 +331,20 @@ func (n *Notifier) post(ctx context.Context, p payload, text string) bool {
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, p.url, bytes.NewReader(body))
 	if err != nil {
-		n.logger().Warn("notifier: bad webhook URL", "field", p.field, "err", err)
+		// Not err: it quotes the URL, and the parser's reason a piece of it.
+		n.logger().Warn("notifier: bad webhook URL; check it in config.yaml",
+			"channel", p.field, "key", p.key)
 		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := n.client(timeout).Do(req)
 	if err != nil {
-		// Best effort: the run carries on. The URL is not logged in full —
-		// a webhook URL IS the credential, and a log line is a place it
-		// should not end up.
-		n.logger().Warn("notifier: POST failed", "channel", p.field, "err", err)
+		// Best effort: the run carries on. The host and the reason are
+		// logged, never the URL — a webhook URL IS the credential, and a log
+		// line is a place it should not end up.
+		n.logger().Warn("notifier: POST failed",
+			"channel", p.field, "host", req.URL.Host, "err", postError(err, req.URL))
 		return false
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -257,6 +357,24 @@ func (n *Notifier) post(ctx context.Context, p payload, text string) bool {
 			"channel", p.field, "status", resp.StatusCode)
 	}
 	return ok
+}
+
+// postError is why a POST to u failed, without u. net/http wraps every
+// failure in a *url.Error, whose text starts with the whole URL; the path is
+// taken out of what is left too, since a redirect that does not parse is
+// quoted there and may echo it.
+func postError(err error, u *url.URL) string {
+	var wrapped *url.Error
+	for errors.As(err, &wrapped) {
+		err = wrapped.Err
+	}
+	text := err.Error()
+	for _, secret := range []string{u.RequestURI(), u.EscapedPath(), u.Path} {
+		if len(secret) > 1 {
+			text = strings.ReplaceAll(text, secret, "/[redacted]")
+		}
+	}
+	return text
 }
 
 func (n *Notifier) client(timeout time.Duration) *http.Client {

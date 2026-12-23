@@ -477,6 +477,10 @@ dashboard y `orch report usage` las muestran. Escribe `source: provider` bajo un
 proveedor en `budgets.yaml` (o `orch budget set codex --source provider`) para
 pausar al `threshold_pct` de esas ventanas; mientras no haya un reporte vigente
 decide la ventana de tokens. `orch budget show` dice, por proveedor, cuál decide.
+El `budgets.yaml` de un proyecto nuevo ya controla así a claude y codex (85% en
+el preset por defecto, `conservative`); un proveedor que llega a su límite se
+anuncia una vez en la salida de `orch run`, con el comando `orch budget set`
+que lo sube, y `orch status` muestra qué tareas esperan y hasta cuándo.
 
 **Qué modelo corrió de verdad.** `codex exec` no lo dice; el rollout de su
 sesión sí. orch guarda, por intento, el modelo y el esfuerzo con que corrió

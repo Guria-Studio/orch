@@ -112,6 +112,9 @@ describe("App with a connected server", () => {
     render(<App />);
     await screen.findByRole("group", { name: "devbox" });
     fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+    // The lazy page's import, not findBy's one second for it. This import only:
+    // vi.dynamicImportSettled would wait for the editor App prefetches too.
+    await act(async () => void (await import("./shell/Settings")));
     fireEvent.click(await screen.findByRole("button", { name: "Servers" }));
     fireEvent.click(await screen.findByText("Add a folder on devbox"));
     fireEvent.click(await screen.findByLabelText("Add folder: new"));

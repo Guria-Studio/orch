@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { en } from "./en";
 import { es } from "./es";
+import * as missing from "./parts/missing";
+import * as runfeed from "./parts/runfeed";
 import { pt } from "./pt";
 import { applyLanguagePref, fmt, fromCode, getLanguage, getLanguagePref, getLocale, resolveLanguage, setLanguage, t, type Lang, type MessageKey, type Plural } from ".";
 
@@ -11,23 +13,30 @@ const placeholders = (v: string | Plural) => [...new Set(forms(v).join(" ").matc
 
 describe("the dictionaries", () => {
   it("English has no empty message", () => {
-    for (const [key, v] of Object.entries(en)) for (const f of forms(v)) expect([key, f.trim().length > 0]).toEqual([key, true]);
+    for (const [key, v] of Object.entries({ ...en, ...runfeed.en, ...missing.en })) for (const f of forms(v)) expect([key, f.trim().length > 0]).toEqual([key, true]);
   });
 
   // tsc already refuses a missing or extra key; this also catches a
   // translation that dropped or renamed a {placeholder}, or that is empty.
-  describe.each([
-    ["es", es],
-    ["pt", pt],
-  ] as const)("%s", (_, dict) => {
+  // The run feed's and the missing folder's messages load with their views,
+  // outside the dictionary.
+  type Messages = Record<string, string | Plural>;
+  describe.each<[string, Messages, Messages]>([
+    ["es", es, en],
+    ["pt", pt, en],
+    ["runfeed es", runfeed.es, runfeed.en],
+    ["runfeed pt", runfeed.pt, runfeed.en],
+    ["missing es", missing.es, missing.en],
+    ["missing pt", missing.pt, missing.en],
+  ])("%s", (_, dict, source) => {
     it("has exactly English's keys", () => {
-      expect(Object.keys(dict).sort()).toEqual(Object.keys(en).sort());
+      expect(Object.keys(dict).sort()).toEqual(Object.keys(source).sort());
     });
     it("keeps each message's placeholders and plural shape, and leaves none empty", () => {
-      for (const key of Object.keys(en) as MessageKey[]) {
-        const v = dict[key] as string | Plural;
-        expect([key, placeholders(v)]).toEqual([key, placeholders(en[key])]);
-        expect([key, typeof v]).toEqual([key, typeof en[key]]);
+      for (const key of Object.keys(source)) {
+        const v = dict[key];
+        expect([key, placeholders(v)]).toEqual([key, placeholders(source[key])]);
+        expect([key, typeof v]).toEqual([key, typeof source[key]]);
         for (const f of forms(v)) expect([key, f.trim().length > 0]).toEqual([key, true]);
       }
     });

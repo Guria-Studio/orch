@@ -89,6 +89,11 @@ type Options struct {
 	// to init's and start's question). The zero value writes
 	// `report_findings.enabled: false`: a new project is off until asked.
 	ReportFindings bool
+	// ProgressReport is the operator's answer to init's and start's
+	// question about the periodic progress report of `orch run` (#625).
+	// Nil — batch init, `orch start --yes` — writes nothing: the key stays
+	// absent, which is off, and a run with a webhook says how to answer.
+	ProgressReport *bool
 }
 
 // Result is what a scaffold produced, for the caller's banner and for tests
@@ -206,6 +211,7 @@ func Run(opts Options) (Result, error) {
 		w.copyShared(filepath.Join("openspec", "README.md"), "openspec/README.md")
 	}
 	w.reportFindings(opts)
+	w.progressReport(opts)
 	w.verify()
 	w.ensureBlock(reRetryBlock, conflictRetryBlock, "retry.conflict")
 	w.ensureBlock(reKnowledgeBlock, knowledgeBlock, "knowledge")
@@ -673,6 +679,54 @@ func (w *writer) reportFindings(opts Options) {
 		body += "\n" + block[:strings.LastIndex(block, "enabled:")] + "enabled: " + value + "\n"
 	}
 	w.write(rel, []byte(body), 0o600)
+}
+
+// reNotificationsBlock is the top-level `notifications:` line.
+var reNotificationsBlock = regexp.MustCompile(`(?m)^notifications:[ \t]*(#.*)?\n`)
+
+// progressReportBlock is `notifications.progress` as a new project gets it,
+// indented to sit inside the notifications block; %t is the answer.
+const progressReportBlock = `  # Progress report while ` + "`orch run`" + ` works (#625): done/total, running and
+  # blocked tasks, spend, ETA and budget, every every_min minutes to the
+  # webhooks above and to the run's output. ` + "`orch notify progress on|off`" + `
+  # switches it, and a running ` + "`orch run`" + ` follows the change.
+  progress:
+    enabled: %t
+    every_min: 3             # at least 1
+    only_on_change: false    # true skips a report when nothing changed
+`
+
+// progressReport writes the operator's answer about the progress report
+// (#625) at the end of the notifications block, or a new block when the
+// config has none (a template's may not). No answer writes nothing: the key
+// absent is what makes `orch run` name the commands that answer.
+func (w *writer) progressReport(opts Options) {
+	if w.err != nil || opts.ProgressReport == nil {
+		return
+	}
+	rel := filepath.Join(".orchestrator", "config.yaml")
+	raw, err := os.ReadFile(w.path(rel)) // #nosec G304 -- the file this scaffold just wrote
+	if err != nil {
+		w.fail("read %s to set notifications.progress: %w", rel, err)
+		return
+	}
+	body := string(raw)
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	block := fmt.Sprintf(progressReportBlock, *opts.ProgressReport)
+	loc := reNotificationsBlock.FindStringIndex(body)
+	if loc == nil {
+		w.write(rel, []byte(body+"\nnotifications:\n"+block), 0o600)
+		return
+	}
+	// The block ends at the first line that is not indented. Every line
+	// ends in a newline, so each step lands on the start of the next.
+	end := loc[1]
+	for end < len(body) && (body[end] == ' ' || body[end] == '\t') {
+		end += strings.IndexByte(body[end:], '\n') + 1
+	}
+	w.write(rel, []byte(body[:end]+block+body[end:]), 0o600)
 }
 
 // verify gives a new project the packaged `verify:` block — the local

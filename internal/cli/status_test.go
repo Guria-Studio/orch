@@ -66,6 +66,69 @@ func TestStatusShowsTheBudgetDeferral(t *testing.T) {
 	}
 }
 
+// The text table said nothing about a budget wait — only `--json` had
+// defer_reason — so a ready task sat in `todo` with `budget_skip @ <ts>` as
+// its last event and no hint of when or why. The row now says what it waits
+// for and until when, and a line under the table names the fix.
+func TestStatusTextShowsTheBudgetWait(t *testing.T) {
+	ctx := context.Background()
+	db, _, err := state.Open(ctx, filepath.Join(t.TempDir(), "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	backend := state.NewSQLite(db, "p", t.TempDir())
+	now := time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC)
+	statusNow = func() time.Time { return now }
+	t.Cleanup(func() { statusNow = time.Now })
+
+	tasks := []model.Task{
+		{ID: "A", Title: "waits", Status: model.StatusTodo, Model: "claude/opus"},
+		{ID: "B", Title: "waits too", Status: model.StatusTodo, Model: "claude/opus"},
+		{ID: "C", Title: "free", Status: model.StatusTodo, Model: "claude/opus"},
+	}
+	if err := backend.Bootstrap(ctx, tasks); err != nil {
+		t.Fatal(err)
+	}
+	fix := "`orch budget set claude --tokens 10000000`, or edit budgets.yaml"
+	for _, id := range []string{"A", "B"} {
+		if err := backend.AppendEvent(ctx, "run-1", state.Event{
+			EventType: "budget_skip", TaskID: id, Backend: "claude",
+			Extra: map[string]any{
+				"reset_at": "2026-09-12T15:00:00Z", "fix": fix,
+				"reason": "claude over threshold: 4,300,000 tokens used, cap 4,250,000 (85% of 5,000,000)",
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	snap, err := buildSnapshot(ctx, config.Paths{Root: t.TempDir(), ID: "p"}, backend, tasks, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	if err := renderStatusTable(cmd, snap, true); err != nil {
+		t.Fatal(err)
+	}
+	table := out.String()
+	for _, id := range []string{"A", "B"} {
+		if !regexp.MustCompile(`(?m)^` + id + `\s+todo\s+\S+\s+waiting for claude budget until 15:00\s`).MatchString(table) {
+			t.Errorf("row %s does not say what it waits for:\n%s", id, table)
+		}
+	}
+	if !regexp.MustCompile(`(?m)^C\s+todo\s+\S+\s+—\s`).MatchString(table) {
+		t.Errorf("row C waits for nothing:\n%s", table)
+	}
+	want := "Budget: 2 task(s) wait for claude until about 15:00 (in 3h 0m) — claude over threshold: 4,300,000 tokens used, " +
+		"cap 4,250,000 (85% of 5,000,000). To dispatch sooner: " + fix + ".\n"
+	if !strings.HasSuffix(table, want) {
+		t.Errorf("want the table to end with\n %q\ngot\n%s", want, table)
+	}
+}
+
 func TestParseStatusList(t *testing.T) {
 	cases := []struct {
 		name string
@@ -319,6 +382,26 @@ func TestStatusJSONCarriesEachTasksEvidence(t *testing.T) {
 	}
 	if _, ok := rows[1]["evidence"]; ok {
 		t.Errorf("F2.T4 has an evidence key with no manifest: %s", rows[1]["evidence"])
+	}
+}
+
+// TestUnreviewedLine (#1002): the table says how many tasks were published
+// with no completed review, and nothing when all had one.
+func TestUnreviewedLine(t *testing.T) {
+	row := func(verdict, unavailable string) statusRow {
+		return statusRow{Evidence: &evidence.Manifest{Verdict: verdict, Review: &evidence.Review{Unavailable: unavailable}}}
+	}
+	reviewed := []statusRow{{}, row(evidence.VerdictPassed, "")}
+	if got := unreviewedLine(reviewed); got != "" {
+		t.Errorf("line = %q with nothing unreviewed, want none", got)
+	}
+	got := unreviewedLine(append(reviewed,
+		row(evidence.VerdictReviewUnavailable, "gemini's review failed twice: boom"),
+		row(evidence.VerdictReviewUnavailable, "codex is over its budget window: 1 used"),
+		row(evidence.VerdictReviewUnavailable, "codex is over its budget window: 2 used")))
+	want := "Not reviewed: 3 task(s) passed the local verify with no completed review. Most common reason (2): codex is over its budget window"
+	if got != want {
+		t.Errorf("line = %q, want %q", got, want)
 	}
 }
 

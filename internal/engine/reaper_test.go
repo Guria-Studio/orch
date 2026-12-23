@@ -13,6 +13,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/notify"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/worktree"
@@ -59,6 +60,8 @@ func (b *fakeBackend) RecordDispatchAndEvent(_ context.Context, _ string, d Disp
 	})
 	return nil
 }
+
+func (b *fakeBackend) RecordExit(context.Context, string, Dispatch, Outcome, int) error { return nil }
 
 func (b *fakeBackend) RecordFinish(_ context.Context, _ string, d Dispatch, o Outcome, _ int) error {
 	b.mu.Lock()
@@ -1434,6 +1437,22 @@ type recordingNotifier struct {
 	blocked  []string
 	ciBlocks []string
 	stalls   []string
+	progress []string
+	// refuses makes Progress answer as every channel refusing the report.
+	refuses bool
+}
+
+func (n *recordingNotifier) Progress(_ context.Context, p notify.Progress) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.progress = append(n.progress, notify.ProgressText(p))
+	return !n.refuses
+}
+
+func (n *recordingNotifier) progressList() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]string(nil), n.progress...)
 }
 
 func (n *recordingNotifier) Blocked(_ context.Context, taskID, reason string) {

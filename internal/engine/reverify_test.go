@@ -37,9 +37,9 @@ func (v *cmdVerifier) Verify(ctx context.Context, req VerifyRequest) VerifyResul
 	cmd := exec.CommandContext(ctx, "sh", "-c", v.cmd)
 	cmd.Dir = req.Dir
 	out, err := cmd.CombinedOutput()
-	res := VerifyResult{Commands: []VerifyCommand{{Command: v.cmd}}, Reviewer: "gemini"}
+	res := VerifyResult{Commands: []VerifyCommand{{Command: v.cmd}}, Reviewer: "gemini", ReviewDurationS: 42.5}
 	if req.SkipReview {
-		res.Reviewer = ""
+		res.Reviewer, res.ReviewDurationS = "", 0
 	}
 	if err != nil {
 		res.Failure = "`" + v.cmd + "` failed:\n" + string(out)
@@ -198,7 +198,11 @@ func TestLocalLandReverifyPassesAndLands(t *testing.T) {
 	if got := len(v.requests()); got != 2 {
 		t.Errorf("verified %d times, want the verify and the re-verify", got)
 	}
-	if extra := f.backend.eventExtra("C-1", EventVerifyPassed); extra == nil || extra["reviewer"] != "gemini" {
-		t.Errorf("verify_passed extra = %v, want the attempt's reviewer kept", extra)
+	if extra := f.backend.eventExtra("C-1", EventVerifyPassed); extra == nil || extra["reviewer"] != "gemini" || extra["review_duration_s"] != 42.5 {
+		t.Errorf("verify_passed extra = %v, want the attempt's reviewer and its 42.5 s kept", extra)
+	}
+	// The agent exited once: the re-verify does not announce it again (#992).
+	if n := strings.Count(strings.Join(f.backend.eventTypes("C-1"), ","), EventVerifyStarted); n != 1 {
+		t.Errorf("events = %v, want one verify_started", f.backend.eventTypes("C-1"))
 	}
 }

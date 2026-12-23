@@ -20,8 +20,9 @@ import (
 // give one — and keeps every packaged route.
 type ModelLists map[model.Backend][]string
 
-// discoverTimeout bounds each CLI's list; a variable so a test can shorten it.
-var discoverTimeout = 5 * time.Second
+// discoverTimeout bounds a CLI's list; a variable so a test can cut off the
+// one that hangs without racing the ones that answer.
+var discoverTimeout = func(model.Backend) time.Duration { return 5 * time.Second }
 
 // DiscoverModels asks each installed CLI that has a model list (opencode,
 // agy, codex; see providers.ModelLister) for it, all at once, each cut off at
@@ -45,7 +46,7 @@ func DiscoverModels(ctx context.Context, installed func(model.Backend) bool) (li
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got[i] = listModels(ctx, l)
+			got[i] = listModels(ctx, l, discoverTimeout(b))
 		}()
 	}
 	wg.Wait()
@@ -64,9 +65,9 @@ func DiscoverModels(ctx context.Context, installed func(model.Backend) bool) (li
 	return lists, failed
 }
 
-// listModels runs one CLI's model list; nil on any failure.
-func listModels(ctx context.Context, l providers.ModelLister) []string {
-	ctx, cancel := context.WithTimeout(ctx, discoverTimeout)
+// listModels runs one CLI's model list; nil on any failure, or past timeout.
+func listModels(ctx context.Context, l providers.ModelLister, timeout time.Duration) []string {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	argv := l.ModelsArgv()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) // #nosec G204 -- a fixed argv from the adapter

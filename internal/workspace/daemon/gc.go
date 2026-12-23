@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,7 +21,8 @@ import (
 // NFR-12). Once per daemon, after the HELLO of a client of its own build,
 // the daemon keeps its own install key, the one installed before it and
 // current's target, and deletes every other ~/.orch/bin/<key> that no
-// running process uses, plus stray .install.* directories an install left.
+// running process uses, plus stray .install.* directories an install left
+// (nothing written to them for installGrace: another Mac may be installing).
 //
 // Everything goes through ~/.orch/bin opened as an os.Root: a name is never
 // resolved outside it, a symlink is removed as a link and never followed,
@@ -32,6 +34,12 @@ const currentLink = "current"
 // installPrefix starts the name of an install's temporary directory
 // (sshx.InstallScript's mktemp -d ~/.orch/bin/.install.XXXXXX).
 const installPrefix = ".install."
+
+// installGrace is how long nothing must have been written to an install's
+// temporary directory before the GC takes it for a stray one. An install
+// writes all the time it is alive, except while a stalled connection holds
+// its upload back.
+const installGrace = 15 * time.Minute
 
 // versionGC runs the version GC at most once for a daemon.
 type versionGC struct {
@@ -85,8 +93,8 @@ func (d *Daemon) maybeCollectVersions(clientBuild string) {
 }
 
 // collectVersions deletes from bin every install key other than own, the
-// previous one (previousKey) and
-// current's target, and every stray .install.* entry, sparing any a running
+// previous one (previousKey) and current's target, and every stray
+// .install.* entry (one that is not installInProgress), sparing any a running
 // process (exes) runs from. A bin that does not exist is nothing to do. When
 // exes fails nothing is deleted. Entries it does not recognise (dot-files
 // other than .install.*, such as the install's .current.<pid> link) are left
@@ -134,6 +142,10 @@ func collectVersions(bin, own string, exes func() ([]string, error), logf func(s
 		switch {
 		case keep[name]:
 		case strings.HasPrefix(name, installPrefix):
+			if installInProgress(root, fi, time.Now()) {
+				logf("version GC: keeping %s: an install may still be writing it", name)
+				continue
+			}
 			doomed = append(doomed, name)
 		case strings.HasPrefix(name, "."):
 		default:
@@ -162,6 +174,31 @@ func collectVersions(bin, own string, exes func() ([]string, error), logf func(s
 		logf("version GC: removed %s", filepath.Join(bin, name))
 	}
 	return errors.Join(errs...)
+}
+
+// installInProgress reports whether the .install.* entry fi, or a file right
+// in it, was written less than installGrace before now. An install writes its
+// files at the top of its directory, whose own time moves only when one is
+// added or removed. A directory that cannot be listed counts as in progress:
+// the GC deletes only what it knows to be left over.
+func installInProgress(root *os.Root, fi fs.FileInfo, now time.Time) bool {
+	recent := func(fi fs.FileInfo) bool { return now.Sub(fi.ModTime()) < installGrace }
+	if recent(fi) {
+		return true
+	}
+	if !fi.IsDir() {
+		return false
+	}
+	dir, err := root.OpenRoot(fi.Name())
+	if errors.Is(err, fs.ErrNotExist) {
+		return false // finished since the listing; nothing is left to remove
+	}
+	if err != nil {
+		return true
+	}
+	defer func() { _ = dir.Close() }() // read-only use of the handle
+	files, err := readRootDir(dir)
+	return err != nil || slices.ContainsFunc(files, recent)
 }
 
 // previousKey is the newest install among the real directories of entries

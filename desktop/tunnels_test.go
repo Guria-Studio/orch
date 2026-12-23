@@ -208,11 +208,11 @@ func TestPrepareShareRefusals(t *testing.T) {
 		"above 65535":                  {r.root, 65536, "share.invalid_port"},
 		"not listening":                {r.root, 9999, "share.not_listening"},
 		"listening, not the project's": {r.root, 7000, "share.not_listening"},
-		"folder never added":           {outside, 5173, ""},
+		"folder never added":           {outside, 5173, "files.not_added"},
 	} {
 		if _, err := r.PrepareShare(tc.root, tc.port); err == nil {
 			t.Errorf("%s: accepted", name)
-		} else if code, params := codeOf(err); code != tc.code || (code != "" && params["port"] != strconv.Itoa(tc.port)) {
+		} else if code, params := codeOf(err); code != tc.code || (code == "files.not_added" && params["root"] != tc.root) || (code != "files.not_added" && params["port"] != strconv.Itoa(tc.port)) {
 			t.Errorf("%s: code = %q %v, want %q", name, code, params, tc.code)
 		}
 	}

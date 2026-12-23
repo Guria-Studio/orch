@@ -7,6 +7,7 @@ package contract
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/model"
@@ -71,6 +72,9 @@ type Outcome struct {
 	// ever holds a matched secret.
 	GuardBlock    string
 	GuardWarnings []string
+	// NotCommitted is why the agent's work could not be committed, so that it
+	// is neither verified nor published, and its worktree is left as it is.
+	NotCommitted string
 }
 
 // ShouldRetryWithFallback reports whether the reap loop should swap in the
@@ -91,6 +95,14 @@ type Runner interface {
 	Run(ctx context.Context, d Dispatch) (Outcome, error)
 }
 
+// OverBudgetError is a Runner's refusal to start a provider that is over its
+// budget window.
+type OverBudgetError struct{ Backend, Reason string }
+
+func (e *OverBudgetError) Error() string {
+	return e.Backend + " is over its budget window: " + e.Reason
+}
+
 // VerifyResult is the verdict on one attempt's work.
 type VerifyResult struct {
 	// Failure is what failed, written for the agent's next attempt; empty
@@ -108,7 +120,11 @@ type VerifyResult struct {
 	// ReviewUnavailable says why a review that was asked for did not happen
 	// (no other provider, or no answer that parsed after a retry). The work
 	// is not failed for it, and not counted as reviewed either (#539).
+	// DescribeReviewGaps words it; ShortReviewReason leaves the details out.
 	ReviewUnavailable string
+	// ReviewDurationS is how long the review took, every try included and
+	// completed or not; 0 when none was asked for.
+	ReviewDurationS float64
 	// HeadSHA and BaseSHA are the commit verified and where its branch
 	// left the base; Diff is the change between them in numbers. Empty
 	// when git could not say (#520).
@@ -117,6 +133,45 @@ type VerifyResult struct {
 	// Probes are verify.app.probes' results, in order, up to the first
 	// that failed (#520).
 	Probes []VerifyProbe
+}
+
+// ReviewGap is why one provider gave no review.
+type ReviewGap struct {
+	Backend string
+	// What happened, in orch's own words and the same for every task it
+	// happens to: nothing a provider printed, and no ": ".
+	What string
+	// Detail is the rest, the provider's own message included.
+	Detail string
+}
+
+// DescribeReviewGaps is a ReviewUnavailable: everything in orch's words
+// first, then the details. In that order no detail, whatever a provider put in
+// it, passes for orch's words in ShortReviewReason (#1002).
+func DescribeReviewGaps(gaps []ReviewGap) string {
+	var whats, details []string
+	for _, g := range gaps {
+		whats = append(whats, g.What)
+		switch {
+		case g.Detail == "":
+		case len(gaps) == 1:
+			details = append(details, g.Detail)
+		default:
+			details = append(details, g.Backend+": "+g.Detail)
+		}
+	}
+	short := strings.Join(whats, "; then ")
+	if len(details) == 0 {
+		return short
+	}
+	return short + ": " + strings.Join(details, "; ")
+}
+
+// ShortReviewReason is a ReviewUnavailable without the details: the part in
+// orch's own words.
+func ShortReviewReason(reason string) string {
+	short, _, _ := strings.Cut(reason, ": ")
+	return short
 }
 
 // VerifyProbe is one content check against the task's app: the path, the

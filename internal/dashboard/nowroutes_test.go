@@ -128,6 +128,7 @@ func TestAStalledAgentIsShownWhereTheOperatorLooks(t *testing.T) {
 		want   bool
 	}{
 		{"stalled last", []state.Event{event("dispatch", "2026-09-16T10:05:00Z", nil), event("agent_stalled", "2026-09-16T10:20:00Z", nil)}, true},
+		{"exited since, being verified", []state.Event{event("agent_stalled", "2026-09-16T10:20:00Z", nil), event("verify_started", "2026-09-16T10:25:00Z", nil)}, false},
 		{"resumed after", []state.Event{event("agent_stalled", "2026-09-16T10:20:00Z", nil), event("agent_resumed", "2026-09-16T10:25:00Z", nil)}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

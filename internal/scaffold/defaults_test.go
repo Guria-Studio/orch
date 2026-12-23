@@ -42,6 +42,11 @@ var scaffoldOptIns = map[string]string{
 	"knowledge.enabled":           "#451: on in a new project; absent = off",
 	"knowledge.max_in_prompt":     "#451: written as 5; absent loads as 0, which Knowledge.Prompt reads as 5",
 	"knowledge.auto_capture":      "#451: written as true; absent loads as null, which Knowledge.Captures reads as on",
+	// Not an opt-in but a measurement: a new project starts from today's
+	// dispatch size; the loader keeps Python's 200000 for a config without
+	// the key (TestEffectiveConfigMatchesThePythonGoldens pins it), and every
+	// project orch init made writes the key anyway.
+	"typical_dispatch_tokens": "written as 400000 (a claude dispatch weighs ~390k on average); absent loads as Python's 200000",
 }
 
 // leftOutOfScaffold are the keys Defaults() gives a value the scaffold does
@@ -49,31 +54,32 @@ var scaffoldOptIns = map[string]string{
 // the knobs a new project is likely to turn; the rest keep their default and
 // are documented in docs/CONFIG.md.
 var leftOutOfScaffold = map[string]string{ // #nosec G101 -- config key names and why, no credential
-	"budget.per_dispatch_usd":        "commented out: claude gets --max-budget-usd only when the key is written",
-	"retry.max_attempts":             "advanced: the per-class retry rules",
-	"dashboard.profile":              "commented out: operator unless the client view is wanted",
-	"dashboard.summary_language":     "the older name of dashboard.language, which the scaffold writes",
-	"notifications.budget_alerts":    "on, and silent without a webhook",
-	"notifications.budget_alert_pct": "advanced",
-	"publish.interval_s":             "orch publish has its own flags",
-	"publish.to":                     "orch publish has its own flags",
-	"publish.dir":                    "orch publish has its own flags",
-	"publish.git_branch":             "orch publish has its own flags",
-	"sync.issues_label":              "orch sync issues has --label",
-	"portal.documents":               "the planning pipeline's documents; advanced",
-	"merge_queue.reverify":           "only read with merge_queue.enabled, which is off (#522); docs/CONFIG.md",
-	"verify.max_attempts":            "advanced",
-	"verify.timeout_s":               "advanced",
-	"verify.app.ready_timeout_s":     "advanced: the app block itself is commented out",
-	"update.check_clis":              "advanced",
-	"guard.secrets":                  "safe default (block); advanced",
-	"guard.debug":                    "safe default (warn); advanced",
-	"guard.protected":                "safe default (block); advanced",
-	"watch.enabled":                  "advanced",
-	"watch.stall_after_s":            "advanced",
-	"watch.liveness":                 "advanced",
-	"watch.min_cpu_pct":              "advanced",
-	"radar":                          "advanced",
+	"budget.per_dispatch_usd":          "commented out: claude gets --max-budget-usd only when the key is written",
+	"retry.max_attempts":               "advanced: the per-class retry rules",
+	"dashboard.profile":                "commented out: operator unless the client view is wanted",
+	"dashboard.summary_language":       "the older name of dashboard.language, which the scaffold writes",
+	"notifications.budget_alerts":      "on, and silent without a webhook",
+	"notifications.budget_alert_pct":   "advanced",
+	"notifications.progress.every_min": "#625: written with the answer to init's or start's question, never without one",
+	"publish.interval_s":               "orch publish has its own flags",
+	"publish.to":                       "orch publish has its own flags",
+	"publish.dir":                      "orch publish has its own flags",
+	"publish.git_branch":               "orch publish has its own flags",
+	"sync.issues_label":                "orch sync issues has --label",
+	"portal.documents":                 "the planning pipeline's documents; advanced",
+	"merge_queue.reverify":             "only read with merge_queue.enabled, which is off (#522); docs/CONFIG.md",
+	"verify.max_attempts":              "advanced",
+	"verify.timeout_s":                 "advanced",
+	"verify.app.ready_timeout_s":       "advanced: the app block itself is commented out",
+	"update.check_clis":                "advanced",
+	"guard.secrets":                    "safe default (block); advanced",
+	"guard.debug":                      "safe default (warn); advanced",
+	"guard.protected":                  "safe default (block); advanced",
+	"watch.enabled":                    "advanced",
+	"watch.stall_after_s":              "advanced",
+	"watch.liveness":                   "advanced",
+	"watch.min_cpu_pct":                "advanced",
+	"radar":                            "advanced",
 }
 
 // The defaults live twice: config.Defaults(), which a config without a key

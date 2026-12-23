@@ -1,12 +1,20 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { ScrollText } from "lucide-react";
 import { Events } from "@wailsio/runtime";
 import { Projects, Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import type { ProjectRef } from "../api";
 import { causeOf, type CodeParams } from "../coded";
 import { parseRoot } from "../hosts";
 import { codedToast, toasts } from "../toasts";
-import { useT } from "../i18n";
+import { fmt, useLanguage, useT } from "../i18n";
+import "../i18n/runfeed";
+import { buildFeed, runEvents } from "../runFeed";
+import { hostOffset, macOffset, parseLog } from "../runLog";
 import { buttons, guardRun, initRunPanel, noRunYet, runCode, runReducer, viewText, type RunOutputEvent } from "../runs";
+import { summarize, type RunSummary } from "../runSummary";
 import { initialServers, serversReducer, type ServerInfo } from "../servers";
+import { RunFeed } from "./RunFeed";
+import { useRunData } from "./useRunData";
 
 // C12's run panel (FR-36..FR-38): start, stop and follow `orch run` of a
 // project, on its server or on this Mac. The state and the output rules live
@@ -19,6 +27,13 @@ import { initialServers, serversReducer, type ServerInfo } from "../servers";
 // operator here; the panel asks once, "Start the run?", and only its Start
 // calls the panel's own start. Either answer calls onConfirmHandled, so the
 // tab drops the flag and a later Run asks again.
+//
+// What the run did is an activity feed (runFeed.ts: orch.db's events of the
+// run, off the project's dashboard API, with the log's lines that say more),
+// each task a chip that opens it (onOpenTask); the raw log is behind View
+// log. The header says when the run started (its id in the tooltip) and where
+// it stands (runSummary.ts): tasks done, spent against the estimate, time
+// left, tasks a provider's budget holds.
 
 export function RunPanel({
   root,
@@ -26,14 +41,19 @@ export function RunPanel({
   running,
   confirmRun = false,
   onConfirmHandled,
+  project,
+  onOpenTask,
 }: {
   root: string;
   server: string;
   running: boolean;
   confirmRun?: boolean;
   onConfirmHandled?: () => void;
+  project?: ProjectRef; // whose dashboard API the feed and the header read
+  onOpenTask?: (taskId: string) => void;
 }) {
   const t = useT();
+  const lang = useLanguage();
   const [panel, dispatch] = useReducer(runReducer, undefined, () => initRunPanel(root, running));
   const [servers, onServer] = useReducer(serversReducer, initialServers);
   const local = parseRoot(root).host === "local";
@@ -93,16 +113,47 @@ export function RunPanel({
     if (go) void start();
   };
 
-  const text = viewText(panel, (bytes) => t("remote.run.output.skipped", { bytes: String(bytes) }));
+  const [showLog, setShowLog] = useState(false);
+  const data = useRunData(project, panel.running);
+  // The log is re-read only when its bytes (or the language of the gap marker) change.
+  const text = useMemo(() => viewText(panel, (bytes) => t("remote.run.output.skipped", { bytes: String(bytes) })), [panel.view, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lines = useMemo(() => parseLog(text), [text]);
+  const run = data.now?.run ?? null;
+  const events = useMemo(() => runEvents(data.events, run), [data.events, run?.run_id, run?.started_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const startedAt = run?.started_at ? Date.parse(run.started_at) : undefined;
+  const offset = useMemo(() => {
+    const walls = lines.flatMap((l) => (l.kind === "slog" ? [l.wall] : []));
+    return hostOffset(walls, startedAt, Date.now(), macOffset(startedAt));
+  }, [lines, startedAt]);
+  const rows = useMemo(() => buildFeed({ events, lines, offsetMin: offset }), [events, lines, offset, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  const summary = summarize(data.now, data.estimate, events, panel.running);
+  const where = local ? t("runfeed.where_local") : t("runfeed.where", { server: servers.servers.find((s) => s.id === server)?.name || server });
+  const title = summary.startedAt ? t("runfeed.title_started", { time: fmt.time(summary.startedAt) }) : t("remote.run.title");
+  const tip = [summary.runId && t("runfeed.title_tip", { run: summary.runId }), summary.startedAt && fmt.dateTime(summary.startedAt), !local && server].filter(Boolean).join(" · ");
+
   const on = { start, stop, stopNow };
   const label = { start: "remote.run.start", stop: "remote.run.stop", stopNow: "remote.run.stop_now" } as const;
   const btn = "rounded border border-line-strong px-2 py-0.5 hover:bg-white/8";
   return (
     <section aria-label={t("remote.run.title")} className="shrink-0 border-b border-line px-5 py-2 text-xs">
       <div className="flex items-center gap-2">
-        <h3 className="font-medium">{local ? t("remote.run.scope_local") : t("remote.run.scope", { server })}</h3>
-        <span className="text-muted-fg">{t(panel.stopping ? "remote.run.stopping" : panel.running ? "remote.run.state.running" : "remote.run.state.stopped")}</span>
+        <h3 className="font-medium" title={tip || undefined}>
+          {title}
+        </h3>
+        <span className="text-muted-fg">{where}</span>
+        <span className={panel.running && !panel.stopping ? "text-emerald-400" : "text-muted-fg"}>
+          {t(panel.stopping ? "remote.run.stopping" : panel.running ? "remote.run.state.running" : "remote.run.state.stopped")}
+        </span>
         <span className="ml-auto flex gap-1">
+          <button
+            type="button"
+            aria-expanded={showLog}
+            onClick={() => setShowLog((v) => !v)}
+            className="flex items-center gap-1 rounded px-2 py-0.5 text-muted-fg hover:bg-white/8 hover:text-fg"
+          >
+            <ScrollText className="size-3.5" strokeWidth={1.75} aria-hidden />
+            {t(showLog ? "runfeed.hide_log" : "runfeed.view_log")}
+          </button>
           {buttons(panel).map((b) => (
             <button key={b} type="button" className={btn} onClick={() => void on[b]()}>
               {t(label[b])}
@@ -134,9 +185,40 @@ export function RunPanel({
           </span>
         </div>
       )}
-      <pre role="log" className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-2xs">
-        {text || t("remote.run.output.empty")}
-      </pre>
+      {data.now && <Summary s={summary} />}
+      <RunFeed rows={rows} onOpenTask={onOpenTask} />
+      {showLog && (
+        <pre role="log" className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap rounded border border-line bg-sidebar p-1.5 font-mono text-2xs">
+          {text || t("remote.run.output.empty")}
+        </pre>
+      )}
     </section>
+  );
+}
+
+// The header's second line: tasks done as a bar, spent against the estimate,
+// the estimate's time left, the tasks a provider's budget holds.
+function Summary({ s }: { s: RunSummary }) {
+  const t = useT();
+  const progress = t("runfeed.progress", { done: s.done, total: s.total });
+  const left = s.remainingS !== undefined ? fmt.duration(s.remainingS * 1000) : undefined;
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs tabular-nums text-muted-fg">
+      {s.total > 0 && (
+        <span className="flex items-center gap-1.5">
+          <span role="progressbar" aria-label={progress} aria-valuemin={0} aria-valuemax={s.total} aria-valuenow={s.done} className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
+            <span className="block h-full bg-emerald-500" style={{ width: `${(s.done / s.total) * 100}%` }} />
+          </span>
+          <span>{progress}</span>
+        </span>
+      )}
+      <span>
+        {s.estimateUSD !== undefined
+          ? t("runfeed.spent_of", { spent: fmt.usd(s.spentUSD), estimate: fmt.usd(s.estimateUSD) })
+          : t("runfeed.spent", { spent: fmt.usd(s.spentUSD) })}
+      </span>
+      {left && <span>{t("runfeed.left", { time: left })}</span>}
+      {s.waitingBudget > 0 && <span className="text-yellow-400">{t("runfeed.budget_waiting", { count: s.waitingBudget })}</span>}
+    </div>
   );
 }

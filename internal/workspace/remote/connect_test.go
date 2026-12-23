@@ -123,7 +123,7 @@ func (f *fakeTransport) ParseProbe(out []byte) (Probe, error) {
 }
 
 func (f *fakeTransport) Install(_ context.Context, bin Binary) (InstallSession, error) {
-	spec := sshx.InstallSpec{Key: bin.Key, Version: bin.Version, SHA256: bin.SHA256, Gzip: bin.Gzip}
+	spec := sshx.InstallSpec{Key: bin.Key, Version: bin.Version, SHA256: bin.SHA256, Gzip: bin.Gzip, Size: bin.Size}
 	if _, err := sshx.InstallCommand(spec); err != nil {
 		return nil, err
 	}
@@ -432,7 +432,7 @@ func TestAFreshServerInstallsWithRisingProgressThenConnects(t *testing.T) {
 	if !bytes.Equal(up, data) {
 		t.Errorf("uploaded %d bytes, want the binary's %d", len(up), len(data))
 	}
-	if len(specs) != 1 || specs[0] != (sshx.InstallSpec{Key: testKey, Version: testVersion, SHA256: testSHA, Gzip: true}) {
+	if len(specs) != 1 || specs[0] != (sshx.InstallSpec{Key: testKey, Version: testVersion, SHA256: testSHA, Gzip: true, Size: int64(len(data))}) {
 		t.Errorf("install specs = %+v", specs)
 	}
 	if want := []string{probeOnlyKey, testKey, testKey}; strings.Join(keys, ",") != strings.Join(want, ",") {

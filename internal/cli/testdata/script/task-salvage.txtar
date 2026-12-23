@@ -46,6 +46,63 @@ stdout '"id":"T-1"[^}]*"status":"done"'
 exec orch events T-1 --project-root $WORK/sproj
 stdout 'salvage_accepted'
 
+# Work with a secret in it, even one a later commit took out, is not accepted:
+# the guard names it, and the task and the branch stay as they were (#1026).
+exec git checkout -q -b orch/T-2-salvage-20261022T213000Z
+cp $WORK/dotenv .env
+exec git add -A
+exec git commit -q -m 'left uncommitted'
+! exec orch task salvage --id T-2 --accept orch/T-2-salvage-20261022T213000Z --project-root $WORK/sproj
+stderr '\.env: an environment file'
+stderr 'nothing was changed'
+! stderr 'hunter2'
+exec git rm -q .env
+cp $WORK/debug.js debug.js
+exec git add -A
+exec git commit -q -m 'take it out'
+! exec orch task salvage --id T-2 --accept orch/T-2-salvage-20261022T213000Z --project-root $WORK/sproj
+stderr '\.env: an environment file'
+exec git checkout -q main
+exec git branch --list 'orch/T-2-salvage-*'
+stdout .
+exec orch tasks --project-root $WORK/sproj --json
+stdout '"id":"T-2"[^}]*"status":"todo"'
+
+# A secret that only a merge commit brought in, and a later one took out.
+exec git branch -D orch/T-2-salvage-20261022T213000Z
+exec git checkout -q -b side
+exec git commit -q --allow-empty -m 'side'
+exec git checkout -q -b orch/T-2-salvage-20261022T213000Z main
+exec git commit -q --allow-empty -m 'work'
+exec git merge -q --no-ff --no-commit side
+cp $WORK/key.txt key.txt
+exec git add key.txt
+exec git commit -q -m 'merge'
+exec git rm -q key.txt
+cp $WORK/debug.js debug.js
+exec git add debug.js
+exec git commit -q -m 'take it out'
+! exec orch task salvage --id T-2 --accept orch/T-2-salvage-20261022T213000Z --project-root $WORK/sproj
+stderr 'key.txt:1: a private key'
+exec git checkout -q main
+
+# What the guard only warns about is named and accepted.
+exec git branch -D orch/T-2-salvage-20261022T213000Z
+exec git checkout -q -b orch/T-2-salvage-20261022T213000Z
+cp $WORK/debug.js debug.js
+exec git add debug.js
+exec git commit -q -m 'debug'
+exec git checkout -q main
+exec orch task salvage --id T-2 --accept orch/T-2-salvage-20261022T213000Z --project-root $WORK/sproj
+stderr 'debug.js:1: console.log'
+stdout '^T-2: done'
+
+-- key.txt --
+-----BEGIN PRIVATE KEY-----
+-- dotenv --
+PASSWORD=hunter2
+-- debug.js --
+console.log("x")
 -- deliverable.md --
 # Search and filters
 -- sproj/tasks.json --

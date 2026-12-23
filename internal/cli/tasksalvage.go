@@ -12,6 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/worktree"
@@ -63,6 +65,20 @@ func newTaskSalvageCmd(flags *projectFlags) *cobra.Command {
 			if i < 0 {
 				return withExitCode(1, fmt.Errorf("%s has no committed work outside %s for %s; run `orch task salvage --id %s` to list what there is", accept, base, id, id))
 			}
+			blocked, warned, err := guardSalvage(ctx, paths.Root, base, accept, cfg.Guard)
+			if err != nil {
+				return err
+			}
+			if len(warned) > 0 {
+				if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: the pre-PR guard found, in %s:\n%s\n", accept, indent(strings.Join(warned, "\n"))); err != nil {
+					return err
+				}
+			}
+			if len(blocked) > 0 {
+				return withExitCode(1, fmt.Errorf("%s is not accepted, and nothing was changed: the pre-PR guard (guard.* in config.yaml) found\n%s\n"+
+					"pushing the branch would publish it. Take it out of the branch's history, not only its last commit, and accept it again",
+					accept, indent(strings.Join(blocked, "\n"))))
+			}
 			p, err := project.OpenWith(ctx, paths, cfg)
 			if err != nil {
 				return err
@@ -111,6 +127,29 @@ func newTaskSalvageCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().StringVar(&accept, "accept", "", "Branch whose commits become the task's result (one the listing names)")
 	_ = cmd.MarkFlagRequired("id")
 	return cmd
+}
+
+// guardSalvage runs the pre-PR guard (#484) on branch, which no run did: work
+// left uncommitted is salvaged whole, an .env nobody ignored included. Unlike
+// a run's own check it reads each commit for secrets too, since a push
+// publishes them all.
+func guardSalvage(ctx context.Context, root, base, branch string, g config.Guard) (blocked, warned []string, err error) {
+	diff, err := gitOut(ctx, root, "diff", "--no-color", "--no-ext-diff", base+"..."+branch)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading %s for the pre-PR guard: %w", branch, err)
+	}
+	history, err := gitOut(ctx, root, "log", "--patch", "--cc", "--format=", "--no-color", "--no-ext-diff", base+".."+branch)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading %s for the pre-PR guard: %w", branch, err)
+	}
+	found := guard.Scan(diff, g.ProtectedPaths...)
+	for _, f := range guard.Scan(history) {
+		if f.Rule == guard.RuleSecrets && !slices.ContainsFunc(found, func(o guard.Finding) bool { return o.File == f.File && o.What == f.What }) {
+			found = append(found, f)
+		}
+	}
+	blocked, warned = guard.Sort(found, g.Mode)
+	return blocked, warned, nil
 }
 
 type salvageBranch struct {

@@ -33,6 +33,7 @@ var severityByEvent = map[string]string{
 	"id_spoof_detected":  "err",
 	"flock_contention":   "err",
 	"reconciled":         "info",
+	"verify_started":     "info",
 	"verify_failed":      "warn",
 	"verify_passed":      "info",
 	"e2e_report":         "info",
@@ -63,6 +64,7 @@ var iconByEvent = map[string]string{
 	"id_spoof_detected":  "SPOOF",
 	"flock_contention":   "LOCK",
 	"reconciled":         "RECON",
+	"verify_started":     "VERIFY",
 	"verify_failed":      "VERIFY",
 	"verify_passed":      "VERIFY",
 	"e2e_report":         "E2E",
@@ -207,6 +209,11 @@ func eventTail(etype string, extra map[string]any) string {
 			return ""
 		}
 		return " (" + reason + ")"
+	case "verify_started":
+		if d := formatDuration(extra["agent_duration_s"]); d != "" {
+			return " (the agent ran " + d + ")"
+		}
+		return ""
 	case "verify_failed":
 		// sent_back is #463's; an older event was always a send-back.
 		blocked := extra["sent_back"] == false

@@ -308,7 +308,9 @@ confinement there (NFR-5).
   each one's executable path read from the kernel with the
   `kern.procargs2` sysctl, since `comm` is argv[0] and a run started by
   `run.start` sets that to `orch` (#819); an absolute `comm` still counts),
-  plus stray `.install.*` directories.
+  plus stray `.install.*` directories: those nothing was written to, neither
+  the directory nor a file in it, for 15 minutes. A younger one may be
+  another Mac's install in progress and is left for a later GC (#819).
 
 ### C5 — Session streams (Go, `internal/workspace/stream/`, new)
 
@@ -433,8 +435,10 @@ apart, and install orch on a server.
   binary from stdin until EOF (`cat`, so nothing is over-read), into
   `$(mktemp -d ~/.orch/bin/.install.XXXXXX)` (`umask 077`), gunzips it when
   `gz` was probed, checks its sha256 with `sha256sum` or `shasum -a 256` when
-  present, `chmod 0755`, runs `orch --version` and compares it with the
-  expected version (this also catches a `noexec` home), then `mv` of the
+  present (with neither, the bytes received must be as many as were sent,
+  checked before the gunzip and refused as `remote.checksum`: a binary cut
+  short can still answer `--version`, #819), `chmod 0755`, runs
+  `orch --version` and compares it with the expected version (this also catches a `noexec` home), then `mv` of the
   temporary **directory** to `~/.orch/bin/<key>` (one `rename(2)`; a key
   already there is kept) and an atomic flip of `~/.orch/bin/current` (a
   temporary symlink renamed over it). Any failure leaves either the old
@@ -642,7 +646,7 @@ under the user cache dir). No SSH secret is stored anywhere.
 ~/.orch/
   bin/<key>/orch               installed versions (key = <version>-<sha12>)
   bin/current -> <key>         the key the last connected app attached with; first on PATH of what the daemon starts
-  bin/.install.XXXXXX/         an install in progress (removed on failure or by GC)
+  bin/.install.XXXXXX/         an install in progress (removed on failure, or by GC once 15 min old)
   run/ws.sock, run/ws.lock     the daemon's socket (dir 0700) and its flock
   log/workspace.log            daemon log, 1 MiB × 2
   workspace/folders.json       {clients: {<clientId>: [abs paths]}}
@@ -893,8 +897,9 @@ state, since}`, `remote.timeout`, `remote.busy`, `remote.protocol`,
 `remote.linger_needed {user}`,
 `run.already_running {pid, started}`, `run.not_running`,
 `agent.not_logged_in {agent, command}`, `agent.not_installed {agent}`,
-`trash.volume_not_writable {volume}`. The existing `files.*` and `git.*` codes travel
-unchanged (C3).
+`trash.volume_not_writable {volume}`, `trash.volume_other_owner {volume}`,
+`trash.is_trash {path}`.
+The existing `files.*` and `git.*` codes travel unchanged (C3).
 
 ## Decisions
 
@@ -1116,12 +1121,34 @@ unchanged (C3).
   - **Creating it safely.** `<root>/.orch-trash` is shared by every user of
     the volume, so it is created `01777` (sticky, like `/tmp`) when missing;
     `<uid>/` inside it is created `0700`. Before use, `Lstat` checks that
-    `.orch-trash` is a real directory (not a symlink) and either sticky
-    world-writable or owned by the uid, and that `<uid>/` is a real directory
-    owned by the uid with mode `0700`; anything else is refused.
+    `.orch-trash` is a real directory (not a symlink), owned by root or by
+    the uid, and sticky when its group or others may write to it, and that
+    `<uid>/` is a real directory owned by the uid with mode `0700`; anything
+    else is refused. *Tightened 2026-12-22 (#818):* before, any sticky
+    world-writable `.orch-trash` was accepted, but a directory's owner can
+    rename and remove what is in it whatever the sticky bit says. So on a
+    volume several people delete from, the first one's `.orch-trash` refuses
+    the others until root owns it
+    (`sudo chown -h root <volume root>/.orch-trash`); that refusal has its own
+    code, `trash.volume_other_owner {volume}`, whose text says so.
+  - **Out of git.** The volume root can be a repository itself (a container's
+    `/workspace`, a data disk), so `<uid>/` gets a `.gitignore` with `*` when
+    it has none (`O_EXCL`, never through a link): a discarded `secret.env`
+    does not come back as an untracked file or into `git add -A`. It is there
+    before a name is chosen, so a user's `.gitignore` is numbered, and it has
+    no index line, so `Trashed` never lists it.
   - **Always a rename.** `rename(2)` within one filesystem, never a copy, so
     the item is either still in place or whole in the trash. Names taken in
-    the destination get " (1)", " (2)"… as today.
+    the destination get " (1)", " (2)"… as today. An item that is itself a
+    mount point is refused, and so is the trash itself, anything in it and
+    any folder that holds it (`~/.orch` can be an added folder).
+  - **Never over anything.** One lock per process covers the volume checks,
+    the free name and the rename. Against other processes the rename does not
+    replace (`RENAME_NOREPLACE` on Linux, `RENAME_EXCL` on macOS): a name
+    taken meanwhile stays and the next one is tried. A filesystem without the
+    flag gets a plain rename into a directory just made for that item,
+    `item-<random>/<name>`, where there is nothing to replace. The Mac's
+    `~/.Trash` moves the same way.
   - **Refusal.** When the volume root is not writable by the user (or the
     checks above fail, or `rename` still answers `EXDEV`, as across two bind
     mounts of one device), nothing moves and the coded
@@ -1130,10 +1157,18 @@ unchanged (C3).
   - **Index.** Every move appends `{from, to, volume, dev, at}` (absolute
     original path, absolute trash location) to `~/.orch/trash/index.jsonl`,
     written before the rename and marked done after it, so listing and
-    restoring find items on every volume from one file; a restore is a
+    restoring find items on every volume from one file; a done mark that
+    cannot be written is logged by the daemon, not returned, since the item
+    did move; a restore is a
     rename back from `to` to `from` (by hand with `mv` in this release; an
     IDE restore is a later candidate). A line whose `to` no longer exists is
-    skipped when listing.
+    skipped when listing. The index exists before a name is chosen, so an
+    item called `index.jsonl` is numbered like any taken name.
+  - **On the wire** (#818). `files.Trash {root, rel}` and `files.Trashed`,
+    from the daemon's local host; *Discard* of an untracked file in Source
+    Control goes the same way. No capability is negotiated: a daemon of
+    another build answers only the frozen control set (C3), so a connected
+    server always serves its trash.
   Rejected: (a) copy-then-delete across filesystems — a big folder copied for
   minutes before anything is removed, a half-copied trash if it fails; (b)
   refusing every other filesystem (the proposal) — projects on a separate
@@ -1190,7 +1225,7 @@ unchanged (C3).
   the app's own minimum (`-mmacosx-version-min=12.0`,
   `desktop/build/darwin/Taskfile.yml:57`), ships 8.6.
 - The server needs a POSIX `sh`, `uname`, `mkdir`, `cat`, `mv`, `chmod`,
-  `ln`; `gunzip`, `mktemp`, `sha256sum`/`shasum` are used when present
+  `ln`, `wc`; `gunzip`, `mktemp`, `sha256sum`/`shasum` are used when present
   (NFR-13).
 - One Mac at a time (PRD): two Macs on different app versions each ask to
   end the other's sessions on connect; not designed for.
@@ -1572,12 +1607,12 @@ F5.2–F5.6.
   `<volume root>/.orch-trash/<uid>/` elsewhere, the `st_dev` walk-up, the
   `01777`/`0700` creation and ownership checks, rename only, the
   index written before and marked after the rename, `Trashed` listing,
-  `trash.volume_not_writable`. The device lookup is a seam (`statDev func(path
+  `trash.volume_not_writable`, `trash.volume_other_owner`. The device lookup is a seam (`statDev func(path
   string) (uint64, error)`), so tests build a second "volume" inside a temp
   dir without mounting anything. Tests: same filesystem → `~/.orch/trash`;
   other device → `<root>/.orch-trash/<uid>/` created with the right modes,
   the walk-up stopping at the device boundary and at `/`; an existing
-  `.orch-trash` that is a symlink, or owned by another uid and not sticky →
+  `.orch-trash` that is a symlink, or owned by neither root nor the uid →
   refused; a read-only volume root → `trash.volume_not_writable` and the
   item untouched; `EXDEV` from rename → the same refusal; name collisions;
   the index lists items on both volumes with their original paths and a

@@ -99,6 +99,7 @@ type Review struct {
 	Blocking    int       `json:"blocking"`
 	Findings    []Finding `json:"findings"`
 	Unavailable string    `json:"unavailable,omitempty"`
+	DurationS   float64   `json:"duration_s,omitempty"`
 }
 
 // Finding is a review finding without its detail: the detail is for the
@@ -179,7 +180,7 @@ func Build(stateDir string, a Attempt, res contract.VerifyResult) Manifest {
 		m.Probes = append(m.Probes, Probe(p))
 	}
 	if res.Reviewer != "" || res.ReviewUnavailable != "" {
-		r := &Review{Reviewer: res.Reviewer, Model: res.ReviewModel, Findings: []Finding{}, Unavailable: res.ReviewUnavailable}
+		r := &Review{Reviewer: res.Reviewer, Model: res.ReviewModel, Findings: []Finding{}, Unavailable: res.ReviewUnavailable, DurationS: res.ReviewDurationS}
 		for _, f := range res.Findings {
 			if f.Severity == "blocking" {
 				r.Blocking++

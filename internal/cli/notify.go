@@ -24,9 +24,10 @@ const defaultTestMessage = "orch: notifier test — if you see this, the webhook
 // newNotifyCmd ports `orch notify` (orchestrator/orch.py's
 // `_run_notify_subcommand`) — the two side-channel helpers from Sprint G-6.
 //
-// A parent command with two verbs, matching Python's own subparser: `test`
-// proves a webhook before a run depends on it, and `digest` prints the
-// stakeholder summary an operator would cron.
+// A parent command with Python's two verbs: `test` proves a webhook before a
+// run depends on it, and `digest` prints the stakeholder summary an operator
+// would cron. `progress` (Go only, #625) switches the report a live `orch run`
+// sends on its own.
 //
 // **orch has no daemon and never schedules anything.** `digest` prints and
 // exits; `0 9 * * MON orch notify digest --send` is the operator's line to
@@ -42,6 +43,7 @@ func newNotifyCmd(flags *projectFlags) *cobra.Command {
 	}
 	cmd.AddCommand(newNotifyTestCmd(flags))
 	cmd.AddCommand(newNotifyDigestCmd(flags))
+	cmd.AddCommand(newNotifyProgressCmd(flags))
 	return cmd
 }
 

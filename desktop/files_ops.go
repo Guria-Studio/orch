@@ -19,8 +19,8 @@ import (
 // apps, so they stay here. Every path resolves through the same os.Root as
 // List/Read/Import, so nothing leaves the folder (.., an absolute path, a
 // symlink out); none of them overwrites anything. A remote root
-// (remote://<id>/<path>) sends Create, Rename, Duplicate and Paste to its
-// server (files.*), like List and Write do; Trash, Reveal and Open With act on
+// (remote://<id>/<path>) sends Create, Rename, Duplicate, Paste and Trash to
+// its server (files.*), like List and Write do; Reveal and Open With act on
 // this Mac, so they refuse it (localOnly).
 
 // openers are the apps OpenWith knows, by id. "" for app is the system's
@@ -151,9 +151,12 @@ func (f *Files) Transfer(root string, req workspace.TransferRequest) (workspace.
 
 // Trash is bound: moves rel to the Trash (macOS: ~/.Trash, a taken name gets
 // " (1)"...), so it can be put back by hand. It refuses the project's folder.
+// A remote root's goes to its server's trash (FR-52), never to this Mac's.
 func (f *Files) Trash(root, rel string) error {
-	if err := f.localOnly(root, "moving to the Trash"); err != nil {
+	if h, p, remote, err := f.router.folder(root); err != nil {
 		return err
+	} else if remote {
+		return h.Files().Trash(context.Background(), p, rel)
 	}
 	tdir, err := trashDir()
 	if err != nil {

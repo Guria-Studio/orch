@@ -61,8 +61,7 @@ type GitService struct {
 	run func(ctx context.Context, c gitCall) (gitOut, error)
 	now func() time.Time
 	// trash moves an untracked file to the Trash; tests swap it. A host with
-	// no Trash yet leaves it nil: discarding an untracked file says "not
-	// implemented" until Files.Trash lands here.
+	// no Trash leaves it nil: discarding an untracked file is refused.
 	trash func(root, rel string) error
 	// trashReady says whether trash can work at all (the Trash folder exists
 	// or can be made), before a person is shown a dialog for it.
@@ -78,9 +77,10 @@ type GitService struct {
 var _ workspace.Git = (*GitService)(nil)
 
 // GitOptions are what a GitService is built with. Admit is required. Run and
-// Now default to the real runner and clock; Trash and TrashReady are the
-// desktop's for now (Files.Trash is not here yet). Roots is what the task diff
-// asks for the project a task belongs to and its live worktree.
+// Now default to the real runner and clock; Trash and TrashReady are
+// the desktop's own on the Mac, and Files.Trash on a server (host.go). Roots is
+// what the task diff asks for the project a task belongs to and its live
+// worktree.
 type GitOptions struct {
 	Admit      func(ctx context.Context, root string) (*os.Root, error)
 	Roots      Roots

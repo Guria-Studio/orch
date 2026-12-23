@@ -76,7 +76,7 @@ func Defaults() Config {
 			CIPollIntervalS: 30,
 		},
 		GitHub:        GitHub{TestCommand: "pytest", AutoMerge: false},
-		Notifications: Notifications{TimeoutS: 5, BudgetAlerts: true, BudgetAlertPct: 80},
+		Notifications: Notifications{TimeoutS: 5, BudgetAlerts: true, BudgetAlertPct: 80, Progress: ProgressReport{EveryMin: 3}},
 		Presentation: Presentation{StatusLabels: map[string]string{
 			"backlog":     "Planificado",
 			"todo":        "Por hacer",
@@ -163,6 +163,11 @@ func Load(path, projectRoot string) (Result, error) {
 	if b, ok := raw["budget"].(map[string]any); ok {
 		_, cfg.Budget.PerDispatchExplicit = b["per_dispatch_usd"]
 	}
+	if n, ok := raw["notifications"].(map[string]any); ok {
+		if p, ok := n["progress"].(map[string]any); ok {
+			_, cfg.Notifications.Progress.Asked = p["enabled"]
+		}
+	}
 
 	if err := validate(&cfg); err != nil {
 		return res, err
@@ -233,6 +238,13 @@ func validate(cfg *Config) error {
 	if p := cfg.Notifications.BudgetAlertPct; p <= 0 || p > 100 {
 		return fmt.Errorf("notifications.budget_alert_pct: %v is not a percentage "+
 			"of the budget cap in (0, 100]", p)
+	}
+
+	if m := cfg.Notifications.Progress.EveryMin; m < MinProgressEveryMin {
+		return fmt.Errorf("notifications.progress.every_min: %d is below the floor of %d minute(s); "+
+			"a shorter interval floods the channel", m, MinProgressEveryMin)
+	} else if m > MaxProgressEveryMin {
+		return fmt.Errorf("notifications.progress.every_min: %d is above the ceiling of %d minutes (a day)", m, MaxProgressEveryMin)
 	}
 
 	if err := validateBranding(&cfg.Presentation.Branding); err != nil {
@@ -387,8 +399,10 @@ var knownKeys = map[string]bool{
 	"notifications.slack_webhook": true, "notifications.discord_webhook": true,
 	"notifications.timeout_s":     true,
 	"notifications.budget_alerts": true, "notifications.budget_alert_pct": true,
-	"presentation.status_labels.*": true,
-	"presentation.branding.name":   true, "presentation.branding.logo": true,
+	"notifications.progress.enabled": true, "notifications.progress.every_min": true,
+	"notifications.progress.only_on_change": true,
+	"presentation.status_labels.*":          true,
+	"presentation.branding.name":            true, "presentation.branding.logo": true,
 	"presentation.branding.accent_color": true,
 	"presentation.branding.footer":       true,
 	"publish.interval_s":                 true, "publish.to": true,

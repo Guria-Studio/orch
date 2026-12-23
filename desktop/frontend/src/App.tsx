@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { BadgeCheck, Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
-import { remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
+import { NOT_READ, remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
+import { isMissing } from "./knownRoots";
 import { canAct, initialServers, serversAction, type ServerInfo } from "./servers";
 import { restoreTabs } from "./remoteTabs";
 import { remoteLabel } from "./terminalView";
@@ -26,8 +27,9 @@ import { useT } from "./i18n";
 import { IconButton, StatusDot } from "./shell/bits";
 import { ConfirmDiscard, FileView, prefetchEditor } from "./shell/Files";
 import { whenIdle } from "./chunkLoad";
-import { dirtyKeys, dropDraft, moveDraft, moveViewState, subscribeDrafts } from "./editor";
+import { dirtyKeys, draftOf, dropDraft, moveDraft, moveViewState, subscribeDrafts } from "./editor";
 import { InitOrchDialog } from "./shell/InitOrch";
+import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { Toaster } from "./shell/Toaster";
 import { refuseOffline, toast, toastError } from "./toasts";
 import { addFolder, Landing, TaskList } from "./shell/Main";
@@ -38,7 +40,7 @@ import { Home } from "./shell/Home";
 import { middleView } from "./home";
 import { TaskPage } from "./shell/TaskPage";
 import { TaskDiffTab } from "./shell/TaskDiffTab";
-import { TerminalView } from "./shell/Terminal";
+import { prefetchTerminal, TerminalView } from "./shell/Terminal";
 import { usePrefs, type Section } from "./shell/prefs";
 import { OPEN_USAGE_SETTINGS_EVENT } from "./shell/Usage";
 import { usageStore } from "./usageStore";
@@ -78,6 +80,8 @@ const Quality = lazy(() => import("./shell/Quality").then((m) => ({ default: m.Q
 // (F20.1.T2, specs/f20-split-panes.md D21).
 const SkillsView = lazy(() => import("./shell/Skills").then((m) => ({ default: m.SkillsView })));
 const GitDiffView = lazy(() => import("./shell/GitDiff").then((m) => ({ default: m.GitDiffView })));
+// What a tab shows once its folder is not served (#980): rare, so lazy.
+const MissingFolder = lazy(() => import("./shell/MissingFolder").then((m) => ({ default: m.MissingFolder })));
 
 const icon = "size-3.5";
 
@@ -94,7 +98,7 @@ export default function App() {
   // The portfolio is this Mac's merged with that of each server holding one
   // of those folders (through the bridge, /r/<sid>/api/portfolio).
   const folderServerIds = useMemo(() => folderServers(remoteFolders), [remoteFolders]);
-  const { projects, unavailable, refresh } = useProjects(folderServerIds);
+  const { projects, unavailable, read, refresh } = useProjects(folderServerIds);
   const { conversations, dispatch } = useConversations();
   // The middle: a tree of panes in rows and columns (panes.ts), each placed
   // from its rect (paneGeometry.ts, D16). state is the focused pane's, where
@@ -197,14 +201,39 @@ export default function App() {
   const chatProject = conversation ? (list.find((p) => p.root === conversation.root) ?? null) : null; // what an orch_show task row opens
 
   // The folder in use: the current tab's, else the one picked, else the first.
-  const activeRoot =
+  // A tab whose folder is no longer served has none: nothing around it (the
+  // right panel, the status bar, ⌘P) asks about a folder the Go side refuses.
+  const missing = (root: string) => isMissing(root, { workspaces, opened, localRead: read, remoteRead: remoteFolders !== NOT_READ });
+  const live = (root: string) => (missing(root) ? "" : root);
+  const homeRoot = live(pickedRoot) || workspaces[0]?.root || "";
+  const activeRoot = live(
     ((current?.kind === "file" || current?.kind === "diff") && current.root) ||
     (conversation && conversation.root) ||
     (taskProject && taskProject.root) ||
     ((current?.kind === "tasks" || current?.kind === "quality" || current?.kind === "new" || current?.kind === "init") && current.root) ||
-    pickedRoot ||
-    workspaces[0]?.root ||
-    "";
+      homeRoot,
+  );
+  // The folder a tab works in; "" for one that needs none (a terminal goes by
+  // its session). A task tab names its project, so the root of one that is no
+  // longer listed is the last it was seen at.
+  const seenRoots = useRef<Record<string, string>>({});
+  for (const p of list) seenRoots.current[projectBase(p)] = p.root;
+  const rootOfTab = (tab: Tab | null): string => {
+    switch (tab?.kind) {
+      case "chat":
+        return conversations[tab.id]?.root ?? "";
+      case "task":
+      case "taskdiff":
+        return seenRoots.current[tab.project] ?? "";
+      case "file":
+      case "diff":
+      case "tasks":
+      case "quality":
+      case "new":
+        return tab.root;
+    }
+    return "";
+  };
   const nameOf = (root: string) => worktreeLabel(root, opened, workspaces);
   // The browser tab's start page lists this Mac's listening servers: a folder
   // on a server has none of its own there (the status bar says so).
@@ -283,7 +312,7 @@ export default function App() {
   // What the rail's view buttons (and the panel's agents row) open.
   const openView = (v: string) => {
     if (v === "skills") newTab({ kind: v });
-    else open(navTab(v === "quality" || v === "agents" ? v : "tasks", activeRoot));
+    else open(navTab(v === "quality" || v === "agents" ? v : "tasks", activeRoot || homeRoot));
   };
   const railView = current?.kind === "tasks" || current?.kind === "quality" || current?.kind === "agents" || current?.kind === "skills" ? current.kind : current?.kind === "setup" ? "settings" : null;
   // Every folder the window shows, local or on a server, for the panel's snapshot.
@@ -322,7 +351,7 @@ export default function App() {
     sessionsRequest,
   };
   const newConversation = (root?: string, agent?: string, effort?: string, prompt?: string) =>
-    open({ kind: "new", root: root || activeRoot || workspaces[0]?.root || "", agent, effort, prompt });
+    open({ kind: "new", root: root || activeRoot || homeRoot, agent, effort, prompt });
   const newTab = (c: NewTabChoice) =>
     c.kind === "skills"
       ? open({ kind: "skills" })
@@ -342,6 +371,9 @@ export default function App() {
     }
   };
 
+  // xterm.js (the terminal's chunk) loads once startup has settled, so a
+  // terminal opened later draws at once.
+  useEffect(() => whenIdle(prefetchTerminal), []);
   // Monaco (the file editor's chunk) loads once startup has settled, so the
   // first file opened usually finds it there.
   useEffect(() => whenIdle(prefetchEditor), []);
@@ -669,6 +701,28 @@ export default function App() {
   // landing only for the empty middle and Settings while the window has no
   // folder, here or on a server; never over an open tab (home.ts).
   const viewFor = (current: Tab | null) => {
+    const root = rootOfTab(current);
+    const gone = missing(root);
+    // A conversation (or one being written) stays, under a banner; its place
+    // in the tree too, so what is typed there survives the banner's coming and going.
+    const kept = current?.kind === "chat" || current?.kind === "new";
+    const draft = gone && current?.kind === "file" ? draftOf(tabKey(current)) : undefined;
+    const state = gone && (
+      <ErrorBoundary fallback={() => <div className="p-6 text-sm text-muted-fg">{t("code.files.not_added", { root: parseRoot(root).path })}</div>}>
+        <Suspense fallback={null}>
+          <MissingFolder key={root} root={root} lists={projects} servers={servers.servers} banner={kept} draft={draft && { name: (current as { path: string }).path.split("/").pop()!, text: draft.text }} onAdded={projectAdded} onServers={() => manageServers(true)} />
+        </Suspense>
+      </ErrorBoundary>
+    );
+    if (!kept) return state || tabView(current);
+    return (
+      <div className="flex h-full flex-col">
+        {state}
+        <div className="min-h-0 flex-1">{tabView(current)}</div>
+      </div>
+    );
+  };
+  const tabView = (current: Tab | null) => {
     const taskTab = current?.kind === "task" ? current : null;
     const taskProject = taskTab ? projectOf(taskTab.project) : null;
     const task = taskProject?.tasks.find((t) => t.id === taskTab!.task) ?? null;
@@ -747,6 +801,8 @@ export default function App() {
           servers={servers}
           onOpenTask={(project, task) => open({ kind: "task", project, task })}
           onRunRequest={(root) => open({ kind: "tasks", root, confirmRun: true })}
+          // Its agent would have to start again in a folder the Go side refuses.
+          noSend={conversation.dormant && missing(conversation.root)}
         />
       ) : (
         <div className="p-6 text-sm text-muted-fg">{t("shell.conversation_ended")}</div>
@@ -755,7 +811,7 @@ export default function App() {
       main = null; // drawn below, mounted while its tab is open
     } else if (current.kind === "browser") {
       const tab = current;
-      main = <BrowserView tab={tab} root={tab.root || localRoot} onChange={(next) => open(next)} />;
+      main = <BrowserView tab={tab} root={live(tab.root || localRoot)} onChange={(next) => open(next)} />;
     } else if (current.kind === "diff") {
       const d = current;
       main = (
@@ -797,6 +853,7 @@ export default function App() {
           onPlan={(root) => newConversation(root, undefined, undefined, t("tasks.plan.prompt"))}
           confirmRun={current.confirmRun}
           onConfirmHandled={() => setLayout((l) => panes.mapTabs(l, (x) => (x.kind === "tasks" && x.root === current.root ? { ...x, confirmRun: undefined } : x)))}
+          onChanged={() => void refresh()}
         />
       );
     } else if (current.kind === "quality") {

@@ -723,8 +723,14 @@ func TestCreateRunsSetupInsideTheWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setup did not run in the worktree: %v", err)
 	}
-	if want, _ := filepath.EvalSymlinks(path); strings.TrimSpace(string(got)) != want {
-		t.Errorf("setup ran in %q, want %q", strings.TrimSpace(string(got)), want)
+	// pwd prints $PWD, the path as Create spelled it, or the resolved one: the
+	// same directory either way (macOS's temp dir is behind a symlink).
+	ran, err := filepath.EvalSymlinks(strings.TrimSpace(string(got)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := filepath.EvalSymlinks(path); ran != want {
+		t.Errorf("setup ran in %q, want %q", ran, want)
 	}
 }
 
@@ -807,6 +813,36 @@ func TestChangedFilesLeavesOutTheDependencyMerge(t *testing.T) {
 	}
 	if strings.Join(got, "|") != "own.txt|with space.txt" {
 		t.Errorf("ChangedFiles = %q, want only the task's own two files", got)
+	}
+
+	// Another process takes the worktree over and sees the same work (#1006):
+	// the pre-PR guard reads this diff, so an empty one would let it all by.
+	next := NewManager(root, false)
+	if _, _, err := next.Adopt("F1.T2", "asked", nil); err == nil {
+		t.Error("Adopt took work whose definition nobody noted")
+	}
+	if err := m.Define("F1.T2", "asked"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := next.Adopt("F1.T2", "asked something else", nil); err == nil {
+		t.Error("Adopt took work done for another definition")
+	}
+	for times := 1; times <= 2; times++ {
+		if at, n, err := next.Adopt("F1.T2", "asked", nil); err != nil || at != wt || n != times {
+			t.Fatalf("Adopt = %q, %d, %v; want %q, %d", at, n, err, wt, times)
+		}
+	}
+	if got, err := next.ChangedFiles("F1.T2"); err != nil || strings.Join(got, "|") != "own.txt|with space.txt" {
+		t.Errorf("ChangedFiles after Adopt = %q, %v; want the same two files", got, err)
+	}
+	if diff, err := next.Diff("F1.T2"); err != nil || !strings.Contains(diff, "own.txt") || strings.Contains(diff, "dep.txt") {
+		t.Errorf("Diff after Adopt = %q, %v; want the task's own work", diff, err)
+	}
+
+	// Somebody pointed the branch somewhere the work did not start from.
+	runGit(t, wt, "reset", "-q", "--hard", "main")
+	if _, _, err := NewManager(root, false).Adopt("F1.T2", "asked", nil); err == nil {
+		t.Error("Adopt took a branch that no longer holds the commit its work started from")
 	}
 }
 
@@ -1215,5 +1251,296 @@ func TestMergeBaseRerunsSetupWhenALockfileIsRenamed(t *testing.T) {
 	}
 	if lines := strings.Fields(string(b)); len(lines) != 2 {
 		t.Errorf("setup runs = %d, want 2 (Create and the rename)", len(lines))
+	}
+}
+
+// Starting a task over never deletes what a dead run's agent left uncommitted
+// (#1006): it is salvaged with the commits, whatever the project's hooks say
+// of half-done work, and what git cannot commit stops Create instead.
+func TestCreateKeepsUncommittedWork(t *testing.T) {
+	left := func(t *testing.T) (root, wt string) {
+		t.Helper()
+		root = newTestRepo(t)
+		wt, _, err := NewManager(root, false).Create("F1.T1", "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wt, "half.txt"), []byte("half done\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return root, wt
+	}
+	t.Run("salvaged", func(t *testing.T) {
+		root, _ := left(t)
+		hook := filepath.Join(root, ".git", "hooks", "pre-commit")
+		if err := os.MkdirAll(filepath.Dir(hook), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { // #nosec G306 -- a hook has to be executable
+			t.Fatal(err)
+		}
+		wt, salvage, err := NewManager(root, false).Create("F1.T1", "main")
+		if err != nil || salvage == "" {
+			t.Fatalf("Create = %q, %v; want the work on a salvage branch", salvage, err)
+		}
+		if got := runGit(t, root, "show", salvage+":half.txt"); !strings.Contains(got, "half done") {
+			t.Errorf("%s:half.txt = %q, want the uncommitted work", salvage, got)
+		}
+		if pathExists(filepath.Join(wt, "half.txt")) {
+			t.Error("the new worktree starts with the old work in it")
+		}
+	})
+	for name, spoil := range map[string]func(t *testing.T, root, wt string){
+		"the index is locked": func(t *testing.T, root, _ string) {
+			if err := os.WriteFile(filepath.Join(root, ".git", "worktrees", "F1.T1", "index.lock"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"somebody's branch is checked out": func(t *testing.T, _, wt string) { runGit(t, wt, "checkout", "-q", "-b", "mine") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, wt := left(t)
+			spoil(t, root, wt)
+			if _, _, err := NewManager(root, false).Create("F1.T1", "main"); err == nil || !strings.Contains(err.Error(), wt) {
+				t.Errorf("Create err = %v, want a refusal naming %s", err, wt)
+			}
+			if _, err := os.Stat(filepath.Join(wt, "half.txt")); err != nil {
+				t.Errorf("the uncommitted work is gone: %v", err)
+			}
+			if name == "the index is locked" && !pathExists(filepath.Join(root, ".git", "worktrees", "F1.T1", "index.lock")) {
+				t.Error("somebody else's index.lock was deleted")
+			}
+		})
+	}
+}
+
+// #1026: what `git status` leaves out, or git cannot commit as it is, is not
+// deleted silently when a task starts over.
+func TestCreateKeepsWhatGitWouldNotShow(t *testing.T) {
+	put := func(t *testing.T, path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o700); err != nil { // #nosec G306 -- one of them is a hook
+			t.Fatal(err)
+		}
+	}
+	commit := func(t *testing.T, dir string) {
+		t.Helper()
+		runGit(t, dir, "add", "-A")
+		runGit(t, dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "work")
+	}
+	nested := func(t *testing.T, wt string) string {
+		t.Helper()
+		put(t, filepath.Join(wt, "app", "main.txt"), "mine\n")
+		runGit(t, filepath.Join(wt, "app"), "init", "-q")
+		return filepath.Join(wt, "app")
+	}
+	for _, tc := range []struct {
+		name  string
+		leave func(t *testing.T, root, wt string)
+		kept  string // the file the salvage branch holds
+		// refused is what the error names when nothing is deleted instead.
+		refused string
+	}{
+		{name: "status.showUntrackedFiles=no", kept: "half.txt", leave: func(t *testing.T, root, wt string) {
+			runGit(t, root, "config", "status.showUntrackedFiles", "no")
+			put(t, filepath.Join(wt, "half.txt"), "mine\n")
+		}},
+		{name: "commits on a detached HEAD", kept: "half.txt", leave: func(t *testing.T, _, wt string) {
+			runGit(t, wt, "checkout", "-q", "--detach")
+			put(t, filepath.Join(wt, "half.txt"), "mine\n")
+			commit(t, wt)
+		}},
+		{name: "commits on a branch of its own", kept: "half.txt", leave: func(t *testing.T, _, wt string) {
+			runGit(t, wt, "checkout", "-q", "-b", "mine")
+			put(t, filepath.Join(wt, "half.txt"), "mine\n")
+			commit(t, wt)
+		}},
+		{name: "the task's branch renamed", kept: "half.txt", leave: func(t *testing.T, _, wt string) {
+			runGit(t, wt, "branch", "-m", "mine")
+			put(t, filepath.Join(wt, "half.txt"), "mine\n")
+			commit(t, wt)
+		}},
+		{name: "signing fails", kept: "half.txt", leave: func(t *testing.T, root, wt string) {
+			runGit(t, root, "config", "commit.gpgsign", "true")
+			runGit(t, root, "config", "gpg.program", "/usr/bin/false")
+			put(t, filepath.Join(wt, "half.txt"), "mine\n")
+		}},
+		{name: "a hook --no-verify does not skip fails", kept: "half.txt", leave: func(t *testing.T, root, wt string) {
+			put(t, filepath.Join(root, ".git", "hooks", "prepare-commit-msg"), "#!/bin/sh\nexit 1\n")
+			put(t, filepath.Join(wt, "half.txt"), "mine\n")
+		}},
+		{name: "only the feedback file", leave: func(t *testing.T, _, wt string) {
+			put(t, filepath.Join(wt, FeedbackFile), "fix it\n")
+		}},
+		{name: "a repository inside", refused: "app/", leave: func(t *testing.T, _, wt string) { commit(t, nested(t, wt)) }},
+		{name: "a repository inside with no commit", refused: "app/", leave: func(t *testing.T, _, wt string) { nested(t, wt) }},
+		{name: "a repository inside, committed as a pointer", refused: "app/", leave: func(t *testing.T, _, wt string) {
+			commit(t, nested(t, wt))
+			commit(t, wt)
+		}},
+		// The commit works, and still leaves work behind.
+		{name: "a submodule with changes in it", refused: "some of it cannot be committed", leave: func(t *testing.T, _, wt string) {
+			app := nested(t, wt)
+			commit(t, app)
+			put(t, filepath.Join(wt, ".gitmodules"), "[submodule \"app\"]\n\tpath = app\n\turl = ./app\n")
+			commit(t, wt)
+			put(t, filepath.Join(app, "main.txt"), "changed\n")
+			put(t, filepath.Join(wt, "half.txt"), "mine\n")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newTestRepo(t)
+			wt, _, err := NewManager(root, false).Create("F1.T1", "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.leave(t, root, wt)
+			_, salvage, err := NewManager(root, false).Create("F1.T1", "main")
+			if tc.refused != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.refused) || !strings.Contains(err.Error(), wt) {
+					t.Errorf("Create err = %v, want a refusal naming %s and %s", err, tc.refused, wt)
+				}
+				if !pathExists(filepath.Join(wt, "app", "main.txt")) {
+					t.Error("the work is gone")
+				}
+				return
+			}
+			if err != nil || (salvage == "") != (tc.kept == "") {
+				t.Fatalf("Create = %q, %v; want a salvage branch: %v", salvage, err, tc.kept != "")
+			}
+			if tc.kept != "" {
+				if got := runGit(t, root, "show", salvage+":"+tc.kept); got != "mine\n" {
+					t.Errorf("%s:%s = %q, want the work", salvage, tc.kept, got)
+				}
+				if id, ok := SalvageTaskID(salvage); !ok || id != "F1.T1" {
+					t.Errorf("SalvageTaskID(%q) = %q, %v", salvage, id, ok)
+				}
+			}
+		})
+	}
+}
+
+// #1026: git would commit a repository inside the worktree as a pointer, and
+// its files would go with the worktree.
+func TestCommitPendingRefusesARepositoryInside(t *testing.T) {
+	m := NewManager(newTestRepo(t), false)
+	wt, _, err := m.Create("F1.T1", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(wt, "app")
+	runGit(t, wt, "init", "-q", app)
+	runGit(t, app, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")
+	if _, err := m.CommitPending("F1.T1", "work"); err == nil || !strings.Contains(err.Error(), "app/") {
+		t.Errorf("CommitPending err = %v, want it to name app/", err)
+	}
+}
+
+// #1026: only takeovers in a row that ended with no verdict count.
+func TestDefineForgetsTheTakeovers(t *testing.T) {
+	root := newTestRepo(t)
+	m := NewManager(root, false)
+	if _, _, err := m.Create("F1.T1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := m.Define("F1.T1", "asked"); err != nil {
+			t.Fatal(err)
+		}
+		for want := 1; want <= 2; want++ {
+			if _, n, err := NewManager(root, false).Adopt("F1.T1", "asked", nil); err != nil || n != want {
+				t.Errorf("Adopt = %d, %v; want %d", n, err, want)
+			}
+		}
+	}
+}
+
+// #1026: a CI retry rebuilds the worktree from what was pushed, and keeps what
+// was not.
+func TestRecreateKeepsUnpushedWork(t *testing.T) {
+	root := newTestRepo(t)
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	runGit(t, root, "init", "-q", "--bare", remote)
+	runGit(t, root, "remote", "add", "origin", remote)
+	runGit(t, root, "push", "-q", "origin", "main")
+	m := NewManager(root, true)
+	wt, _, err := m.Create("F1.T1", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Push("F1.T1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, "half.txt"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Recreate("F1.T1"); err != nil {
+		t.Fatal(err)
+	}
+	branch := strings.TrimSpace(runGit(t, root, "for-each-ref", "--format=%(refname:short)", "refs/heads/orch/F1.T1"+SalvageMarker+"*"))
+	if branch == "" || runGit(t, root, "show", branch+":half.txt") != "mine\n" {
+		t.Errorf("salvage branch %q does not hold the unpushed work", branch)
+	}
+}
+
+// What a build leaves inside a submodule is not this repository's to commit,
+// and is no reason to refuse the task's work.
+func TestCommitPendingIgnoresABuiltSubmodule(t *testing.T) {
+	m := NewManager(newTestRepo(t), false)
+	wt, _, err := m.Create("F1.T1", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(wt, "app")
+	runGit(t, wt, "init", "-q", app)
+	runGit(t, app, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")
+	for _, f := range []struct{ path, body string }{
+		{filepath.Join(wt, ".gitmodules"), "[submodule \"app\"]\n\tpath = app\n\turl = ./app\n"},
+		{filepath.Join(app, "built.o"), "x"},
+	} {
+		if err := os.WriteFile(f.path, []byte(f.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, wt, "add", ".gitmodules", "app")
+	for _, want := range []bool{true, false} {
+		if got, err := m.CommitPending("F1.T1", "work"); err != nil || got != want {
+			t.Errorf("CommitPending = %v, %v; want %v", got, err, want)
+		}
+	}
+}
+
+// Work that is not on orch/<id> would be left out of what is published. An
+// agent that only looked elsewhere has nothing there.
+func TestCommitPendingWantsTheTasksBranch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		work bool
+		want string // in the error, "" for none
+	}{
+		{"a detached HEAD", []string{"checkout", "-q", "--detach"}, true, "a detached HEAD"},
+		{"a branch of its own", []string{"checkout", "-q", "-b", "mine"}, true, "mine"},
+		{"the branch renamed", []string{"branch", "-m", "mine"}, true, "mine"},
+		{"a detached HEAD with nothing on it", []string{"checkout", "-q", "--detach"}, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(newTestRepo(t), false)
+			wt, _, err := m.Create("F1.T1", "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, wt, tc.args...)
+			if tc.work {
+				runGit(t, wt, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")
+			}
+			_, err = m.CommitPending("F1.T1", "work")
+			if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), "is on "+tc.want+" (") {
+				t.Errorf("CommitPending err = %v, want one naming %q", err, tc.want)
+			}
+		})
 	}
 }

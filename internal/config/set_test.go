@@ -103,6 +103,116 @@ func TestUnsetRemovesTheKey(t *testing.T) {
 	}
 }
 
+// Setting a key changes that line: the blank lines that part the file's
+// blocks stay where they were.
+func TestSetKeepsBlankLines(t *testing.T) {
+	const before = `# notes
+
+spec_root: specs
+
+
+tunnel:
+  enabled: false
+
+  # how long
+
+  url_parse_timeout_s: 20
+
+verify:
+  app:
+    start: |
+      make up
+
+      make seed
+
+notifications:
+  timeout_s: 5
+
+`
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	write(t, path, before)
+	if err := Set(path, "", map[string]string{"tunnel.enabled": "true", "notifications.progress.enabled": "false"}); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir()
+	want := strings.Replace(before, "enabled: false", "enabled: true", 1)
+	want = strings.TrimSuffix(want, "\n") + "  progress:\n    enabled: false\n"
+	if string(body) != want {
+		t.Errorf("got\n%s\nwant\n%s", body, want)
+	}
+}
+
+// A value written over several lines can match a blank line that would change
+// it: the file is then written without its blank lines, and says the same.
+func TestSetNeverChangesAValueOverSeveralLines(t *testing.T) {
+	for name, value := range map[string]string{
+		"plain":         "make up\n\n      make seed",
+		"double quoted": "\"make up\n\n      make seed\"",
+		"single quoted": "'make up\n\n      make seed'",
+		"long":          strings.Repeat("make up ", 12) + "\n\n      " + strings.Repeat("make seed ", 12) + "\n\n      " + strings.Repeat("make up ", 12),
+		"literal":       "|\n      make up\n\n        make seed",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			write(t, path, "tunnel:\n  enabled: false\n\nverify:\n  app:\n    start: "+value+"\n\nspec_root: specs\n")
+			before, err := Load(path, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := Set(path, "", map[string]string{"tunnel.enabled": "true"}); err != nil {
+				t.Fatal(err)
+			}
+			after, err := Load(path, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := after.Config.Verify.App.Start, before.Config.Verify.App.Start; got != want {
+				body, _ := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir()
+				t.Errorf("start = %q, want %q; the file:\n%s", got, want, body)
+			}
+		})
+	}
+}
+
+// A block written as a YAML alias keeps what it stands for: the key is set on
+// a copy, and the block it was an alias of stays as it was.
+func TestSetAndUnsetInsideAnAlias(t *testing.T) {
+	const before = "x-notify: &hooks\n  slack_webhook: http://127.0.0.1:1/hook\n  timeout_s: 9\nnotifications: *hooks\n"
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	write(t, path, before)
+	if err := Set(path, "", map[string]string{"notifications.progress.enabled": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Unset(path, "", []string{"notifications.timeout_s"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Load(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := res.Config.Notifications; n.SlackWebhook == "" || !n.Progress.Enabled || n.TimeoutS != 5 {
+		t.Errorf("notifications = %+v, want the webhook kept, progress on and the default timeout", n)
+	}
+	body, _ := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir()
+	if !strings.HasPrefix(string(body), "x-notify: &hooks\n  slack_webhook: http://127.0.0.1:1/hook\n  timeout_s: 9\nnotifications:\n") {
+		t.Errorf("the block it was an alias of changed:\n%s", body)
+	}
+}
+
+// Unset reaches into an alias too, and only there.
+func TestUnsetInsideAnAlias(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	const block = "x-notify: &hooks\n  slack_webhook: http://127.0.0.1:1/hook\n  timeout_s: 9\n"
+	write(t, path, block+"notifications: *hooks\n")
+	if err := Unset(path, "", []string{"notifications.timeout_s"}); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir()
+	if want := block + "notifications:\n  slack_webhook: http://127.0.0.1:1/hook\n"; string(body) != want {
+		t.Errorf("got\n%s\nwant\n%s", body, want)
+	}
+}
+
 func TestSetCreatesAMissingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := Set(path, "", map[string]string{"verify.enabled": "true"}); err != nil {

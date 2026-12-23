@@ -15,6 +15,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/publish"
 	"github.com/Guria-Studio/orch/internal/publish/cloudfake"
 	"github.com/Guria-Studio/orch/internal/sandbox"
+	"github.com/Guria-Studio/orch/internal/testenv"
 )
 
 // TestMain lets testscript scripts `exec orch ...` in-process — cheaper and
@@ -25,10 +26,18 @@ func TestMain(m *testing.M) {
 	// No test reads a real registry or writes the real ~/.orch cache: the
 	// update checks are off unless a test turns them on with a fake (#448).
 	_ = os.Setenv("ORCH_NO_UPDATE_CHECK", "1")
-	testscript.Main(m, map[string]func(){
+	testscript.Main(withoutCLIs{m}, map[string]func(){
 		"orch": func() { os.Exit(cli.Run("test", os.Args[1:])) },
 	})
 }
+
+// withoutCLIs runs the tests with the machine's AI CLIs off PATH: `orch init`
+// and `orch doctor` ask every CLI they find for its models, version and login
+// (#826). It is m.Run's wrapper, not a line in TestMain, so the `orch` a
+// script execs, whose PATH holds the script's fakes, does not go through it.
+type withoutCLIs struct{ m *testing.M }
+
+func (w withoutCLIs) Run() int { return testenv.Run(w.m) }
 
 // fixtureDir is testdata/parity-project at the repo root — the same real
 // project scripts/parity.sh uses. See its README.md for how it was built.

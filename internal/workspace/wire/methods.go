@@ -36,6 +36,11 @@ const (
 	MethodFilesPaste     = "files.Paste"     // {root, srcRel, dirRel} → CopyResult
 	MethodFilesTransfer  = "files.Transfer"  // {root, req} → TransferResult
 
+	// FR-52: the server's trash (D18). files.Trashed lists it for the whole
+	// server, whichever folder an item came from.
+	MethodFilesTrash   = "files.Trash"   // {root, rel}
+	MethodFilesTrashed = "files.Trashed" // → TrashItem[]
+
 	MethodGitStatus    = "git.Status"    // {root} → GitStatus
 	MethodSearchPaths  = "search.paths"  // {root} → PathList; one bulk, deflated message
 	MethodUploadBegin  = "upload.begin"  // {root, rel, size} → {channel, upload}; DATA up on channel

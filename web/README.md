@@ -24,7 +24,7 @@ components later — the `components.json` at the repo root is already set up.
 
 ## Prerequisites
 
-- Node 20+ (tested on Node 22)
+- Node 22.22.2 or newer 22.x, as CI uses (the tests need it: jsdom 31, vitest 5)
 - pnpm 10+ (`brew install pnpm` or `npm install -g pnpm`)
 
 ## Setup

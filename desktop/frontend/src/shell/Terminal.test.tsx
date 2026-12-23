@@ -1,71 +1,66 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// TerminalView's open / attach / close flow with the pty, the server calls and
-// xterm.js stubbed: which calls a tab makes as it opens and as it closes.
-const h = vi.hoisted(() => {
-  const deferred = <T,>() => {
-    let resolve!: (v: T) => void;
-    let reject!: (e: unknown) => void;
-    const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
-    return { promise, resolve, reject };
-  };
+// A terminal tab while xterm.js (its lazy chunk, TerminalPane.tsx) loads, and
+// when it does not: nothing typed is lost, the shell opens once, with the size
+// xterm measured. The pane is the real one; xterm.js and the pty are stubbed.
+const h = vi.hoisted(() => ({
+  gate: null as null | { open: () => void; fail: (e: Error) => void; wait: Promise<void> },
+  loads: 0,
+  log: [] as string[], // the order things happen in
+  output: "",
+  term: null as null | { type: (d: string) => void },
+  api: { Open: vi.fn(), Close: vi.fn(), Write: vi.fn(), Resize: vi.fn(), Attach: vi.fn(), Detach: vi.fn() },
+  emit: (_: { id: string; data?: string }) => {},
+  toast: vi.fn(),
+  modes: { bracketedPasteMode: false },
+}));
+vi.mock("../toasts", () => ({ toast: h.toast, toastError: vi.fn(), refuseOffline: vi.fn() }));
+// The chunk's load waits for the test's gate.
+vi.mock("../chunkLoad", async (original) => {
+  const real = await original<typeof import("../chunkLoad")>();
   return {
-    deferred,
-    term: null as null | { type: (d: string) => void; key: (e: KeyboardEvent) => boolean; options: Record<string, unknown> },
-    selection: "",
-    setText: vi.fn(),
-    api: { Open: vi.fn(), OpenAgent: vi.fn(), Close: vi.fn(), Write: vi.fn(), Resize: vi.fn() },
-    attach: vi.fn(),
-    detach: vi.fn(),
-    toastError: vi.fn(),
-    toast: vi.fn(),
-    push: vi.fn(),
-    bracketed: false,
-    emit: (_e: { id: string; data?: string }) => {},
+    ...real,
+    onceLoader: <T,>(load: () => Promise<T>) =>
+      real.onceLoader(async () => {
+        h.loads++;
+        await h.gate?.wait;
+        return load();
+      }),
   };
 });
 vi.mock("@wailsio/runtime", () => ({
-  Clipboard: { SetText: h.setText },
-  Events: {
-    On: (_name: string, fn: (ev: { data: unknown }) => void) => {
-      h.emit = (e) => fn({ data: e });
-      return () => {};
-    },
-  },
+  Clipboard: { SetText: vi.fn() },
+  Events: { On: (_: string, fn: (ev: { data: unknown }) => void) => ((h.emit = (e) => fn({ data: e })), () => {}) },
 }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     cols = 80;
     rows = 24;
-    options: Record<string, unknown> = {};
-    get modes() {
-      return { bracketedPasteMode: h.bracketed };
+    options = {};
+    modes = h.modes;
+    private area = document.createElement("textarea");
+    loadAddon(a: { activate: (t: unknown) => void }) {
+      a.activate(this);
     }
-    private onInput: (d: string) => void = () => {};
-    private onKey: (e: KeyboardEvent) => boolean = () => true;
-    constructor(options: Record<string, unknown>) {
-      this.options = options;
-      h.term = { type: (d) => this.onInput(d), key: (e) => this.onKey(e), options };
+    attachCustomKeyEventHandler() {}
+    open(el: HTMLElement) {
+      this.area.setAttribute("aria-label", "xterm");
+      el.append(this.area);
     }
-    attachCustomKeyEventHandler(fn: (e: KeyboardEvent) => boolean) {
-      this.onKey = fn;
+    write(d: Uint8Array | string) {
+      h.output += typeof d === "string" ? d : new TextDecoder().decode(d);
     }
-    hasSelection() {
-      return h.selection !== "";
+    focus() {
+      this.area.focus();
     }
-    getSelection() {
-      return h.selection;
-    }
-    loadAddon() {}
-    open() {}
-    write() {}
-    focus() {}
     dispose() {}
     onData(fn: (d: string) => void) {
-      this.onInput = fn;
+      h.term = { type: fn };
+      // As xterm pastes with bracketed paste off: each line ends in Enter.
+      this.area.addEventListener("paste", (e) => fn(e.clipboardData!.getData("text/plain").replace(/\r?\n/g, "\r")));
       return { dispose: () => {} };
     }
     onResize() {
@@ -73,271 +68,369 @@ vi.mock("@xterm/xterm", () => ({
     }
   },
 }));
-vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class {
+    fit() {
+      const t = this as unknown as { term?: { cols: number; rows: number } };
+      h.log.push("fit");
+      if (t.term) Object.assign(t.term, { cols: 132, rows: 43 });
+    }
+    activate(t: unknown) {
+      (this as unknown as { term: unknown }).term = t;
+    }
+  },
+}));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Terminals: h.api }));
-vi.mock("../remoteTerminals", () => ({ attach: h.attach, detach: h.detach }));
-vi.mock("../toasts", () => ({ toastError: h.toastError, toast: h.toast, refuseOffline: h.push }));
 
-import { qualify } from "../hosts";
-import { initialServers, serversReducer, type ServerInfo } from "../servers";
-import { TerminalView } from "./Terminal";
-import { post } from "../terminalInbox";
-
-const SID = "ab12cd34";
-const ROOT = qualify(SID, "/srv/app");
-const RID = `${SID}:7`;
-const box = (state: ServerInfo["state"]) =>
-  serversReducer(initialServers, { id: SID, name: "box", target: "u@h", state, step: "", progress: 0, lastContact: "", os: "", arch: "", home: "" });
-const flush = () => act(async () => {});
+const RID = "ab12cd34:7";
+// A fresh module per test: the chunk is loaded once for the window's life.
+async function setup(o: { held?: boolean } = {}) {
+  vi.resetModules();
+  if (o.held) hold();
+  const { TerminalView, prefetchTerminal } = await import("./Terminal");
+  const { post, hasInput } = await import("../terminalInbox");
+  return { TerminalView, prefetchTerminal, post, hasInput };
+}
+function hold() {
+  let open!: () => void;
+  let fail!: (e: Error) => void;
+  const wait = new Promise<void>((res, rej) => ((open = res), (fail = rej)));
+  h.gate = { open, fail, wait };
+}
+const settle = () => act(() => vi.dynamicImportSettled());
+const opened = () => act(async () => (h.gate!.open(), await vi.dynamicImportSettled()));
+const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Loading…" });
+const text = (value: string) => fireEvent.input(document.activeElement!, { target: { value } });
+const paste = (value: string) => fireEvent.paste(document.activeElement!, { clipboardData: { getData: () => value } });
+const press = (key: string, o: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement!, { key, ...o });
+/** Open answers when the test says so. */
+const heldOpen = () => {
+  let answer!: (id: string) => void;
+  h.api.Open.mockReturnValue(new Promise((r) => (answer = r)));
+  return () => act(async () => answer("L1"));
+};
+const REFUSED = expect.stringContaining("until the shell is ready");
+const written = () => h.api.Write.mock.calls.map((c) => c[1]).join("");
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  for (const f of [...Object.values(h.api), h.attach, h.detach, h.toastError, h.toast, h.push, h.setText]) f.mockReset();
-  h.bracketed = false;
-  h.selection = "";
-  h.setText.mockResolvedValue(undefined);
-  h.api.Close.mockResolvedValue(undefined);
-  h.api.Write.mockResolvedValue(undefined);
-  h.detach.mockResolvedValue(undefined);
+  Object.assign(h, { gate: null, loads: 0, log: [], output: "" });
+  for (const f of Object.values(h.api)) f.mockReset().mockResolvedValue(undefined);
+  h.toast.mockReset();
+  h.modes.bracketedPasteMode = false;
+  h.api.Open.mockImplementation(async () => {
+    h.log.push("open");
+    h.emit({ id: "L1", data: btoa("$ ") }); // the prompt, before Open has answered
+    return "L1";
+  });
 });
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
-const view = (servers = box("connected")) => <TerminalView root={ROOT} active={false} fontSize={13} servers={servers} />;
+describe("while the chunk loads", () => {
+  it("opens no shell, then one, fitted first, whose first output shows", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    await act(async () => {});
+    expect(h.api.Open).not.toHaveBeenCalled();
+    await opened();
+    expect(h.api.Open.mock.calls).toEqual([["/p", 132, 43]]); // the size the fit measured
+    expect(h.log.slice(0, 2)).toEqual(["fit", "open"]);
+    expect(h.output).toBe("$ ");
+  });
 
-describe("TerminalView of a server's home", () => {
-  it("closing the tab only detaches: the shell stays on the server", async () => {
-    h.attach.mockResolvedValue(undefined);
-    const { unmount } = render(<TerminalView root="" remoteId={RID} active={false} fontSize={13} servers={box("connected")} />);
-    await flush();
+  it("keeps what is typed, in order, and sends it once the shell opens", async () => {
+    const answer = heldOpen();
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    expect(document.activeElement).toBe(box());
+    text("l");
+    text("x");
+    fireEvent.keyDown(box(), { key: "Backspace" });
+    text("s");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    text("one two"); // a paste
+    expect(box().value).toBe("");
+    await opened();
+    h.term!.type("!"); // typed in xterm, the shell not open yet
+    expect(h.api.Write).not.toHaveBeenCalled();
+    paste("three\n"); // a line's end is not an Enter
+    await answer();
+    expect(written()).toBe("lx\x7fs\rone two!three");
+    expect(h.toast).not.toHaveBeenCalled();
+    h.term!.type("k");
+    expect(h.api.Write).toHaveBeenLastCalledWith("L1", "k");
+  });
+
+  it.each(["one\ntwo", "one\r\ntwo", "\none\n\ntwo\n"])("refuses a paste of several lines (%j), with what is typed around it", async (lines) => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    text("rm ");
+    text(lines);
+    expect(h.toast.mock.calls).toEqual([["warning", REFUSED]]);
+    press("Enter");
+    text("x");
+    await opened();
+    expect(h.api.Open).toHaveBeenCalledOnce();
+    expect(h.api.Write).not.toHaveBeenCalled();
+    h.modes.bracketedPasteMode = true; // its prompt is there
+    for (const k of "yz\rls\r") h.term!.type(k); // "x" was typed before: its line goes whole
+    expect(written()).toBe("ls\r");
+  });
+
+  it("refuses one made in xterm too, the shell not open yet", async () => {
+    const answer = heldOpen();
+    const { TerminalView } = await setup();
+    render(<TerminalView root="/p" active fontSize={13} />);
+    await settle();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("xterm");
+    h.term!.type("rm ");
+    paste("one\ntwo");
+    h.term!.type("\r");
+    expect(h.toast.mock.calls).toEqual([["warning", REFUSED]]);
+    await answer();
+    expect(h.api.Write).not.toHaveBeenCalled();
+    paste("one\ntwo"); // open, its prompt not there yet
+    expect(h.toast).toHaveBeenCalledTimes(2);
+    expect(h.api.Write).not.toHaveBeenCalled();
+    h.modes.bracketedPasteMode = true;
+    paste("three\nfour"); // xterm's own from here
+    expect(written()).toBe("three\rfour");
+  });
+
+  it("does not send the Enter that confirms a composition, which WebKit sends after it", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    press("n", { keyCode: 229 });
+    fireEvent.compositionStart(box());
+    fireEvent.input(box(), { target: { value: "日本" }, isComposing: true });
+    fireEvent.compositionEnd(box());
+    expect(press("Enter", { keyCode: 229, isComposing: false })).toBe(false); // nor a new line in the box
+    await opened();
+    expect(written()).toBe("日本");
+  });
+
+  it("waits for a composition to end before xterm takes over", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    text("echo ");
+    fireEvent.compositionStart(box());
+    fireEvent.input(box(), { target: { value: "に" }, isComposing: true });
+    await opened();
+    expect(h.api.Open).not.toHaveBeenCalled();
+    fireEvent.input(box(), { target: { value: "日本" }, isComposing: true });
+    fireEvent.compositionEnd(box());
+    press("Enter", { keyCode: 229 }); // still this box's
+    await vi.waitFor(() => expect(written()).toBe("echo 日本"));
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("xterm");
+  });
+
+  // macOS's bash and sh never turn on bracketed paste.
+  it.each([
+    ["prints a prompt: a second after it", "$ ", 1000],
+    ["prints nothing: ten seconds after it opened", "", 10_000],
+  ])("a shell without bracketed paste that %s, a paste is xterm's own", async (_, prompt, ms) => {
+    h.api.Open.mockImplementation(async () => {
+      if (prompt) h.emit({ id: "L1", data: btoa(prompt) });
+      return "L1";
+    });
+    const { TerminalView } = await setup();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      render(<TerminalView root="/p" active fontSize={13} />);
+      await settle();
+      vi.setSystemTime(Date.now() + ms - 1);
+      paste("one\ntwo");
+      expect(h.api.Write).not.toHaveBeenCalled();
+      expect(h.toast).toHaveBeenCalledOnce();
+      vi.setSystemTime(Date.now() + 1);
+      paste("one\ntwo");
+      expect(written()).toBe("one\rtwo");
+      h.emit({ id: "L1", data: btoa("more") }); // for good: a command's output does not start it over
+      paste("three\nfour");
+      expect(written()).toBe("one\rtwothree\rfour");
+      expect(h.toast).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits a little after a composition, for its Enter to come to this box", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    fireEvent.compositionStart(box());
+    await opened();
+    vi.useFakeTimers();
+    try {
+      fireEvent.compositionEnd(box());
+      act(() => void vi.advanceTimersByTime(49));
+      expect(document.activeElement).toBe(box());
+      act(() => void vi.advanceTimersByTime(1));
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("xterm");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a composition whose end is never told ends when the box loses the focus", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    fireEvent.compositionStart(box());
+    fireEvent.input(box(), { target: { value: "é" }, isComposing: true });
+    await opened();
+    expect(h.api.Open).not.toHaveBeenCalled();
+    act(() => box().blur());
+    await vi.waitFor(() => expect(written()).toBe("é"));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("keeps the keys it handles from the window's shortcuts, and only those", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    const seen: string[] = [];
+    const see = (e: KeyboardEvent) => seen.push(e.key);
+    window.addEventListener("keydown", see);
+    press("Escape");
+    press("c", { ctrlKey: true, keyCode: 67 });
+    press("p", { metaKey: true });
+    window.removeEventListener("keydown", see);
+    expect(seen).toEqual(["p"]);
+  });
+
+  it("takes text composed with an input method once, when it is done", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    fireEvent.compositionStart(box());
+    fireEvent.input(box(), { target: { value: "´" }, isComposing: true });
+    fireEvent.input(box(), { target: { value: "é" }, isComposing: true });
+    fireEvent.compositionEnd(box());
+    await opened();
+    expect(written()).toBe("é");
+  });
+
+  it("hands the focus to xterm", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    await opened();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("xterm");
+  });
+
+  it("leaves the focus where the person took it meanwhile, until the tab is shown again", async () => {
+    const { TerminalView } = await setup({ held: true });
+    const ui = (active: boolean) => (
+      <>
+        <input aria-label="elsewhere" />
+        <TerminalView root="/p" active={active} fontSize={13} />
+      </>
+    );
+    const { rerender } = render(ui(true));
+    screen.getByLabelText("elsewhere").focus();
+    await opened();
+    expect(document.activeElement).toBe(screen.getByLabelText("elsewhere"));
+    rerender(ui(false));
+    rerender(ui(true));
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("xterm");
+  });
+
+  it("a background tab takes no focus", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active={false} fontSize={13} />);
+    expect(document.activeElement).toBe(document.body);
+    await opened();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("a chat's code posted meanwhile is written once the shell is quiet", async () => {
+    const { TerminalView, post } = await setup({ held: true });
+    render(<TerminalView tabId="t1" root="/p" active={false} fontSize={13} />);
+    post("t1", { text: "make test", run: true });
+    await opened();
+    await vi.waitFor(() => expect(written()).toBe("make test\r"));
+  });
+});
+
+describe("closed before the chunk loaded", () => {
+  it("opens no shell afterwards, and forgets the code posted to it", async () => {
+    const { TerminalView, post, hasInput } = await setup({ held: true });
+    const { unmount } = render(<TerminalView tabId="t2" root="/p" active fontSize={13} />);
+    post("t2", { text: "ls", run: false });
     unmount();
-    expect(h.detach).toHaveBeenCalledWith(RID);
+    await opened();
+    expect(h.api.Open).not.toHaveBeenCalled();
+    expect(h.api.Close).not.toHaveBeenCalled();
+    expect(hasInput("t2")).toBe(false);
+  });
+
+  it("ends a shell reopened in a server's folder, as closing its tab does", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="remote://ab12cd34/srv/app" remoteId={RID} active fontSize={13} />).unmount();
+    await opened();
+    expect(h.api.Close.mock.calls).toEqual([[RID]]);
+    expect(h.api.Attach).not.toHaveBeenCalled();
+  });
+
+  it("leaves a server's home shell running", async () => {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="" remoteId={RID} active fontSize={13} />).unmount();
+    await opened();
     expect(h.api.Close).not.toHaveBeenCalled();
   });
 });
 
-describe("TerminalView in a folder on a server", () => {
-  it("opens the shell there and attaches to the id it answers", async () => {
-    h.api.Open.mockResolvedValue(RID);
-    h.attach.mockResolvedValue(undefined);
-    render(view());
-    await flush();
-    expect(h.api.Open).toHaveBeenCalledWith(ROOT, 80, 24);
-    expect(h.attach).toHaveBeenCalledWith(RID, 0);
-    h.term!.type("ls\r");
-    expect(h.api.Write).toHaveBeenCalledWith(RID, "ls\r");
-  });
-
-  it("closing the tab ends the shell, never only detaches", async () => {
-    h.api.Open.mockResolvedValue(RID);
-    h.attach.mockResolvedValue(undefined);
-    const { unmount } = render(view());
-    await flush();
-    unmount();
-    expect(h.api.Close).toHaveBeenCalledWith(RID);
-    expect(h.detach).not.toHaveBeenCalled();
-  });
-
-  it("closed while Open is in flight, ends the shell Open answers and attaches to nothing", async () => {
-    const open = h.deferred<string>();
-    h.api.Open.mockReturnValue(open.promise);
-    const { unmount } = render(view());
-    unmount();
-    open.resolve(RID);
-    await flush();
-    expect(h.api.Close).toHaveBeenCalledWith(RID);
-    expect(h.attach).not.toHaveBeenCalled();
-    expect(h.detach).not.toHaveBeenCalled();
-  });
-
-  it("closed while attaching, ends the shell once the attach is done", async () => {
-    h.api.Open.mockResolvedValue(RID);
-    const attaching = h.deferred<void>();
-    h.attach.mockReturnValue(attaching.promise);
-    const { unmount } = render(view());
-    await flush();
-    expect(h.attach).toHaveBeenCalledWith(RID, 0);
-    unmount();
-    attaching.resolve();
-    await flush();
-    expect(h.api.Close).toHaveBeenCalledWith(RID);
-    expect(h.detach).not.toHaveBeenCalled();
-  });
-
-  it("ends the shell it opened when the attach fails, and says why", async () => {
-    h.api.Open.mockResolvedValue(RID);
-    const err = new Error("remote.offline");
-    h.attach.mockRejectedValue(err);
-    render(view());
-    await flush();
-    expect(h.api.Close).toHaveBeenCalledWith(RID);
-    expect(h.toastError).toHaveBeenCalledWith(err);
-  });
-
-  it("a Close that fails (the server went away) is swallowed", async () => {
-    h.api.Open.mockResolvedValue(RID);
-    h.attach.mockResolvedValue(undefined);
-    // The refusal is made as Close is called, and records whether the view
-    // handles it (a .catch); left unhandled it would fail the run.
-    let handled = false;
-    h.api.Close.mockImplementation(() => {
-      const closing = Promise.reject(new Error("remote.offline"));
-      const own = closing.catch.bind(closing);
-      closing.catch = ((fn) => ((handled = true), own(fn))) as typeof closing.catch;
-      return closing;
-    });
-    const { unmount } = render(view());
-    await flush();
-    unmount();
-    expect(h.api.Close).toHaveBeenCalledWith(RID);
-    expect(handled).toBe(true);
-  });
-
-  it("reopened on launch (a remembered folder terminal), attaches to it and closing the tab ends it", async () => {
-    h.attach.mockResolvedValue(undefined);
-    const { unmount } = render(<TerminalView root={ROOT} remoteId={RID} active={false} fontSize={13} servers={box("connected")} />);
-    await flush();
-    expect(h.api.Open).not.toHaveBeenCalled();
-    expect(h.attach).toHaveBeenCalledWith(RID, 0);
-    unmount();
-    expect(h.api.Close).toHaveBeenCalledWith(RID);
-    expect(h.detach).not.toHaveBeenCalled();
-  });
-
-  it("drops keystrokes while its server is offline, with no remoteId to go by", async () => {
-    h.api.Open.mockResolvedValue(RID);
-    h.attach.mockResolvedValue(undefined);
-    const { rerender, getByRole } = render(view());
-    await flush();
-    rerender(view(box("offline")));
-    expect(getByRole("status").textContent).toContain("box");
-    h.term!.type("rm -rf\r");
-    expect(h.api.Write).not.toHaveBeenCalled();
-    rerender(view(box("connected")));
-    h.term!.type("ls\r");
-    expect(h.api.Write).toHaveBeenCalledWith(RID, "ls\r");
-  });
+it("a chunk that fails to load says so, and Retry opens the terminal without what was typed before", async () => {
+  const { TerminalView } = await setup({ held: true });
+  render(<TerminalView root="/p" active fontSize={13} />);
+  text("rm x");
+  press("Enter");
+  fireEvent.compositionStart(box()); // cut short: it must not hold the next load
+  await act(async () => h.gate!.fail(new Error("chunk gone")));
+  expect(screen.getByRole("alert").textContent).toContain("chunk gone");
+  expect(h.api.Open).not.toHaveBeenCalled();
+  hold();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
+  expect(document.activeElement).toBe(box());
+  text("ls");
+  await opened();
+  expect(h.loads).toBe(2);
+  expect(h.api.Open).toHaveBeenCalledOnce();
+  expect(written()).toBe("ls");
 });
 
-// A chat code block's Send / Run (codeToTerminal.ts): posted to the tab's
-// inbox, written once the shell has opened and gone quiet.
-describe("TerminalView receiving a chat's code", () => {
-  const quiet = () => act(() => new Promise((r) => setTimeout(r, 250)));
-  const local = (tabId: string) => <TerminalView tabId={tabId} root="/p" active={false} fontSize={13} />;
-  const prompt = (id: string) => act(() => h.emit({ id, data: btoa("$ ") }));
-
-  it("Send writes the text without Enter to an open shell", async () => {
-    h.api.Open.mockResolvedValue("L1");
-    render(local("tab-send"));
-    await flush();
-    await prompt("L1");
-    act(() => post("tab-send", { text: "ls -la", run: false }));
-    await quiet();
-    expect(h.api.Write).toHaveBeenCalledWith("L1", "ls -la");
-  });
-
-  it("Run writes the text and Enter", async () => {
-    h.api.Open.mockResolvedValue("L2");
-    render(local("tab-run"));
-    await flush();
-    await prompt("L2");
-    act(() => post("tab-run", { text: "ls -la", run: true }));
-    await quiet();
-    expect(h.api.Write).toHaveBeenCalledWith("L2", "ls -la\r");
-  });
-
-  it("posted before a new terminal opened, waits for its prompt, then writes", async () => {
-    const open = h.deferred<string>();
-    h.api.Open.mockReturnValue(open.promise);
-    post("tab-new", { text: "make test", run: true });
-    render(local("tab-new"));
-    open.resolve("L3");
-    await flush();
-    expect(h.api.Write).not.toHaveBeenCalled();
-    await prompt("L3");
-    await quiet();
-    expect(h.api.Write).toHaveBeenCalledWith("L3", "make test\r");
-  });
-
-  it("wraps it in a bracketed paste when the shell turned that on", async () => {
-    h.api.Open.mockResolvedValue("L4");
-    h.bracketed = true;
-    render(local("tab-bracket"));
-    await flush();
-    await prompt("L4");
-    act(() => post("tab-bracket", { text: "a\nb", run: false }));
-    await quiet();
-    expect(h.api.Write).toHaveBeenCalledWith("L4", "\x1b[200~a\nb\x1b[201~");
-  });
-
-  it("refuses to Send several lines to a shell without bracketed paste, writing nothing", async () => {
-    h.api.Open.mockResolvedValue("L5");
-    render(local("tab-lines"));
-    await flush();
-    await prompt("L5");
-    act(() => post("tab-lines", { text: "a\nb", run: false }));
-    await quiet();
-    expect(h.api.Write).not.toHaveBeenCalled();
-    expect(h.toast).toHaveBeenCalledWith("warning", expect.any(String));
-  });
-
-  it("writes nothing while its server is offline, and says so", async () => {
-    h.api.Open.mockResolvedValue(RID);
-    h.attach.mockResolvedValue(undefined);
-    const { rerender } = render(<TerminalView tabId="tab-off" root={ROOT} active={false} fontSize={13} servers={box("connected")} />);
-    await flush();
-    await prompt(RID);
-    rerender(<TerminalView tabId="tab-off" root={ROOT} active={false} fontSize={13} servers={box("offline")} />);
-    act(() => post("tab-off", { text: "ls", run: true }));
-    await quiet();
-    expect(h.api.Write).not.toHaveBeenCalled();
-    expect(h.push).toHaveBeenCalledWith(expect.objectContaining({ code: "remote.offline" }));
-  });
+it("a refused paste is forgotten when the load fails", async () => {
+  const { TerminalView } = await setup({ held: true });
+  render(<TerminalView root="/p" active fontSize={13} />);
+  text("one\ntwo");
+  await act(async () => h.gate!.fail(new Error("chunk gone")));
+  hold();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
+  text("ls");
+  await opened();
+  expect(written()).toBe("ls");
 });
 
-// ⌘C in the app menu sends a native copy: that xterm's hidden textarea has no
-// selection for, so the view copies xterm's own selection on the key itself.
-describe("TerminalView copying its selection", () => {
-  const keydown = (key: string, mods: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key, code: "KeyC", cancelable: true, ...mods });
-  const local = () => <TerminalView root="/p" active={false} fontSize={13} />;
+it("once loaded, a terminal draws at once: no placeholder, focus in xterm", async () => {
+  const { TerminalView, prefetchTerminal } = await setup();
+  prefetchTerminal();
+  await settle();
+  render(<TerminalView root="/p" active fontSize={13} />);
+  expect(screen.queryByRole("textbox", { name: "Loading…" })).toBeNull();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("xterm");
+  await settle();
+  render(<TerminalView root="/q" active fontSize={13} />);
+  expect(h.loads).toBe(1); // one load for the window
+});
 
-  it("⌘C with text selected copies it, and xterm sends nothing to the shell", async () => {
-    h.api.Open.mockResolvedValue("C1");
-    render(local());
-    await flush();
-    h.selection = "make test";
-    const e = keydown("c", { metaKey: true });
-    expect(h.term!.key(e)).toBe(false);
-    expect(e.defaultPrevented).toBe(true);
-    expect(h.setText).toHaveBeenCalledWith("make test");
-  });
-
-  it("⌘C with nothing selected passes to xterm and copies nothing", async () => {
-    h.api.Open.mockResolvedValue("C2");
-    render(local());
-    await flush();
-    const e = keydown("c", { metaKey: true });
-    expect(h.term!.key(e)).toBe(true);
-    expect(e.defaultPrevented).toBe(false);
-    expect(h.setText).not.toHaveBeenCalled();
-  });
-
-  it("plain c and ⌃C pass to xterm even with text selected", async () => {
-    h.api.Open.mockResolvedValue("C3");
-    render(local());
-    await flush();
-    h.selection = "make test";
-    expect(h.term!.key(keydown("c"))).toBe(true);
-    expect(h.term!.key(keydown("c", { ctrlKey: true }))).toBe(true);
-    expect(h.setText).not.toHaveBeenCalled();
-  });
-
-  it("⌥+drag selects inside a program that tracks the mouse", async () => {
-    h.api.Open.mockResolvedValue("C4");
-    render(local());
-    await flush();
-    expect(h.term!.options.macOptionClickForcesSelection).toBe(true);
-  });
+it("says it is loading only when it takes a while", async () => {
+  vi.useFakeTimers();
+  try {
+    const { TerminalView } = await setup({ held: true });
+    render(<TerminalView root="/p" active fontSize={13} />);
+    expect(screen.queryByText("Loading…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.getByText("Loading…")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });

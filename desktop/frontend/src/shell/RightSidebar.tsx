@@ -14,7 +14,7 @@ import { ProjectActivity, TaskActivity } from "./TaskActivity";
 import { TaskChanges } from "./TaskChanges";
 import { TaskOverview } from "./TaskOverview";
 import { useT, type MessageKey } from "../i18n";
-import { hostOf } from "../hosts";
+import { hostLabel, hostOf } from "../hosts";
 import type { ServersState } from "../servers";
 import { HostBadge } from "./HostBadge";
 
@@ -138,7 +138,7 @@ export function RightSidebar({
         ) : tab === "search" ? (
           <SearchPanel root={root} servers={servers?.servers}scopeLabel={rootName} focusSignal={focusSearch} onOpenFile={onOpenFile} />
         ) : tab === "scm" ? (
-          <SourceControl root={root} status={git.status} error={git.error} offline={git.offline}refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
+          <SourceControl root={root} server={hostOf(root) === "local" ? "" : hostLabel(hostOf(root), servers?.servers ?? [])} status={git.status} error={git.error} offline={git.offline}refresh={git.refresh} onOpenDiff={(p, staged) => onOpenDiff?.(p, staged)} onOpenFile={onOpenFile} />
         ) : tab === "config" ? (
           project && <ProjectSettings project={project} onOpenFile={onOpenFile} />
         ) : !task || !project ? (

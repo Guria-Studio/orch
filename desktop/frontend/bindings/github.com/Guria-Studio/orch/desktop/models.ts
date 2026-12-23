@@ -329,6 +329,12 @@ export interface FindingNotice {
      * Repo is where it would be filed.
      */
     "repo": string;
+
+    /**
+     * Hold is that a secret was redacted from it, or would be by the rules of
+     * this app when an older orch queued it: only a person sends it.
+     */
+    "hold"?: boolean;
 }
 
 /**

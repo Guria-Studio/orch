@@ -119,6 +119,20 @@ func (a managerAdapter) Collisions(ctx context.Context, taskID, baseBranch strin
 	return a.m.Collisions(ctx, taskID, baseBranch, rules, others)
 }
 
+func (a managerAdapter) Define(_ context.Context, taskID, definition string) error {
+	return a.m.Define(taskID, definition)
+}
+
+func (a managerAdapter) Adopt(_ context.Context, taskID, definition string, setupEnv []string) (string, int, error) {
+	return a.m.Adopt(taskID, definition, setupEnv)
+}
+
+func (a managerAdapter) Disown(taskID string) { a.m.Disown(taskID) }
+
+func (a managerAdapter) Uncommitted(_ context.Context, taskID string) (bool, error) {
+	return a.m.Uncommitted(taskID)
+}
+
 func (a managerAdapter) BehindBase(_ context.Context, taskID, baseBranch string) (bool, []string, error) {
 	return a.m.BehindBase(taskID, baseBranch)
 }

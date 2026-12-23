@@ -537,6 +537,15 @@ func TestChatsApproveTheFoldersOwnCommand(t *testing.T) {
 		argv       []string
 	}
 	var asked []ask
+	// The registry runs codex-acp with npx: here a fake one, this test binary
+	// as the agent. The real one downloads the adapter and starts codex (#826).
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	touch(t, filepath.Join(bin, "npx"), fmt.Sprintf("#!/bin/sh\nexec %q\n", exe))
+	t.Setenv("PATH", bin)
 	refuse := workspace.NewCoded("agent.untrusted_command", "not allowed", "agent", "fake")
 	allow := false
 	root, c := chatProject(t, ChatOptions{Approve: func(_ context.Context, dir, agent string, argv []string) error {
@@ -546,9 +555,8 @@ func TestChatsApproveTheFoldersOwnCommand(t *testing.T) {
 		}
 		return refuse
 	}})
-	exe, _ := os.Executable()
 
-	_, err := c.Open(bg, root, "fake", "")
+	_, err = c.Open(bg, root, "fake", "")
 	if code, _ := workspace.CodeOf(err); code != "agent.untrusted_command" {
 		t.Fatalf("Open of an unapproved folder command = %v, want agent.untrusted_command", err)
 	}
@@ -568,7 +576,10 @@ func TestChatsApproveTheFoldersOwnCommand(t *testing.T) {
 
 	// The registry's agents are not the folder's commands.
 	asked = nil
-	_, _ = c.Open(bg, root, "codex-acp", "")
+	if o, err = c.Open(bg, root, "codex-acp", ""); err != nil {
+		t.Fatalf("Open of a registry agent: %v", err)
+	}
+	_ = c.Close(bg, o.ID)
 	if len(asked) != 0 {
 		t.Errorf("a registry agent was asked about: %+v", asked)
 	}

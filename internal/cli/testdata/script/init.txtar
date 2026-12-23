@@ -51,6 +51,8 @@ env PATH=$ORCH_BIN_DIR
 exec orch init blankproj
 stdout 'Next: install an AI CLI'
 exists blankproj/tasks.json
+# Batch asks nothing, so the progress report stays unanswered (#625).
+! grep '\n  progress:' blankproj/.orchestrator/config.yaml
 exec orch validate --project-root blankproj --project-id blankproj
 ! stdout 'added .* route'
 # `orch run` on it says how to get tasks, not only that there are none.
@@ -162,6 +164,10 @@ stdout '✓ orch project initialized at .*fresh-repo$'
 # so it stays off.
 stdout 'Send orch the bugs your agents find in it\? You review each one before it is sent\. \[y/N\]'
 grep 'report_findings:\n  enabled: false' .orchestrator/config.yaml
+# And for the progress report of `orch run` (#625), no by default too: the
+# answer is written into the notifications block.
+stdout 'Send a progress report every 3 minutes while `orch run` works\? It prints in the run''s output, and goes to Slack/Discord once you set a webhook\. \[y/N\]'
+grep '\n  progress:\n    enabled: false\n    every_min: 3' .orchestrator/config.yaml
 # The project is the current directory, not a fresh-repo/fresh-repo inside it.
 exists tasks.json
 ! exists fresh-repo
@@ -185,6 +191,7 @@ exec orch init
 stdout '✓ orch project initialized at .*loud-repo$'
 grep 'report_findings:\n  enabled: true' .orchestrator/config.yaml
 stdout 'report_findings is on'
+grep '\n  progress:\n    enabled: true' .orchestrator/config.yaml
 env PATH=$FULLPATH
 cd $WORK
 
@@ -231,6 +238,7 @@ PATH=$FULLPATH exec git "$@"
  
  
  
+y
 y
 -- decline.txt --
 wizardproj

@@ -78,7 +78,9 @@ agents row sits under the panel's search.
    project's root): new file or folder, copy and paste, copy path, duplicate
    (`name copy.ext`), view, open in the default app, Terminal or VS Code,
    reveal in the Finder, rename, and move to the Trash (`~/.Trash`; nothing is
-   deleted for good). Nothing is overwritten and nothing leaves the project.
+   deleted for good; a server's file goes to that server's trash, see
+   [Remote servers](#remote-servers)). Nothing is overwritten and nothing
+   leaves the project.
    A text file opens in an editor (Monaco, bundled, nothing from a CDN):
    ⌘S saves, and a save is refused when the file changed on disk since it
    was opened (*Reload* or *Overwrite*). A dot marks a tab with unsaved
@@ -118,7 +120,9 @@ agents row sits under the panel's search.
 12. *Settings > Language* switches the app between English, Español and Português (Brazil) at once, no restart; *System* (the default) follows the Mac's preferred languages (es… → Spanish, pt… → Portuguese, anything else → English). The choice is saved in `desktop.json` (`language`); the messages live in `frontend/src/i18n/` (English is the source, a missing translation fails `tsc`).
 13. Conversations survive a restart: each is a JSON file under `orch/conversations/` beside `desktop.json` (its transcript, title, folder, agent and ACP session id; image data is left out), written when a message is sent and when a turn ends (`chat_store.go`). They show in the sidebar at launch with no agent started; the next message starts the agent again and continues its session with ACP `session/load` when the agent advertises `loadSession`, else (or when the load fails) in a new session, and the thread says the earlier context is gone. The **×** beside the tabs deletes the conversation and its file.
 
-14. A project's *Tasks* view has the run panel on top, for a folder on this Mac as for one on a server: *Start run* runs `orch run --project-root <folder>` detached (on this Mac with the app's own orch, see [Which orch the app runs](#which-orch-the-app-runs); it keeps going if the app quits), its output follows below (logs under `~/.orch/workspace/runs/<project-id>/`), and *Stop run* / *Stop now* stop whichever run holds the project's lock, however it was started. *Plan* (the header, and the empty task list) opens a new conversation whose first message asks the agent to follow orch's planning pipeline, the `orch-plan` skill (PRD → architecture → specs → tasks, stopping for you at each gate; `orch install-skills --all` installs the skills). It starts like any other conversation, so a folder's own agent command is asked about first.
+14. A project's *Tasks* view has the run panel on top, for a folder on this Mac as for one on a server: *Start run* runs `orch run --project-root <folder>` detached (on this Mac with the app's own orch, see [Which orch the app runs](#which-orch-the-app-runs); it keeps going if the app quits). Below it, an activity feed says what the run did, newest first: orch.db's events of the run (started, finished with time and cost, failed, blocked, PR opened and waiting on CI, merged, waiting for budget, the calls the agent's CLI denied) and the log lines that add to them (a dependency already merged, waiting on CI), in the app's language, each task a chip that opens it, warnings and errors marked, repeats of the same thing one row naming every task; a line the feed has no words for shows as written, without its date and level. The header says when the run started (its id in the tooltip), tasks done as a bar, what the run spent against the estimate, the time left and the tasks waiting for a provider's budget. *View log* shows the raw output (logs under `~/.orch/workspace/runs/<project-id>/`), and *Stop run* / *Stop now* stop whichever run holds the project's lock, however it was started. *Plan* (the header, and the empty task list) opens a new conversation whose first message asks the agent to follow orch's planning pipeline, the `orch-plan` skill (PRD → architecture → specs → tasks, stopping for you at each gate; `orch install-skills --all` installs the skills). It starts like any other conversation, so a folder's own agent command is asked about first.
+
+    Its cards (and the list's rows) say what the column does not (`frontend/src/taskCard.ts`): a task whose agent finished but whose PR's checks still run shows *Waiting on CI* with a border that does not read as done, and stays in the list without *Show done* (the run log's `waiting on CI`); *CI failed*, *CI passed* and *Merged here* likewise. A blocked task shows why in one line, the whole reason on hover, and *Unblock* (the task page's). Tool calls the CLI refused the latest attempt without asking (the outcome event's `permission_denials`, now in `/api/tasks`) mark the card *Permissions denied*, the calls on hover. For claude, *Allow…* opens a dialog with the calls and the rules orch proposes for them, all checked: one `Bash(<program>:*)` per program a command ran (`cd` and other builtins, and programs that run other commands such as `sudo`, `xargs`, `env` or `bash`, give none), other tools by name, never `Bash(*)` (`doctor.DeniedCallRules`). *Allow* adds the ones left checked to `permissions.allow` in the folder's `.claude/settings.json`, creating it if needed, keeping every other key and rule and adding no duplicate (`claudeperms.go`, through the editor's file seam, so a server's folder is written on the server). Other backends get the marker without *Allow…*. Empty kanban columns are left out.
 
 15. The middle is a tree of panes, as VS Code's *Split Editor* but for as many panes as you need (`frontend/src/paneTree.ts`, geometry in `paneGeometry.ts`, focus in `paneFocus.ts`). ⌘\ (Ctrl+\ off a Mac) always splits: the active tab moves to a new pane on the right (a lone tab stays, and the new pane opens a *New tab* page). The split button at the end of a pane's tabs offers *Split right* and *Split down*. Dragging a tab onto an edge of a pane (a band along its left, right, top or bottom side) splits that pane there with the tab in the new half; dragging it onto a strip moves it. *Move to next pane* (a tab's right-click menu) moves it to the next pane in reading order, wrapping to the first; a terminal keeps its shell when it moves. Splitting toward the same axis as the parent adds a sibling with equal shares, so ⌘\ twice gives three equal panes in a row, never a nested row. Each pane has its own tabs and its own *Close split*: its tabs join the pane they are merged into, after that pane's tabs, and it gives its space to that pane. Closing a pane's last tab does the same. A pane's name is *Tabs* alone, *Left pane* / *Right pane* or *Top pane* / *Bottom pane* when there are two, and *Pane n of N* beyond that. New tabs open in the pane used last (a thin accent line marks it), and a tab that is already open is focused where it is, never opened twice. Each divider between panes is dragged to resize, or focused and moved with ← →; no pane goes below 240 px to make room for a split or a resize.
 
@@ -128,7 +132,7 @@ The shape of the panes (their order and sizes, and which tab is in which pane) i
 
 16. The task graph and each workflow's jobs graph sit on a canvas you can pan and zoom (`frontend/src/shell/graph/`, `frontend/src/canvasView.ts`). Drag the background or a card to pan; the buttons (and the keys) zoom, *Fit* shows the whole drawing, *100 %* returns to actual size, and a minimap in the corner shows where you are and jumps there when clicked. With the canvas focused: ← → ↑ ↓ pan 48 px (⇧ 192 px), `+` / `=` and `-` zoom ×1.2 / ÷1.2 about the centre, `0` is 100 %, `F` fits; Tab onto a card that is out of view pans just enough to show it, and a key typed in a field inside the canvas is left to the field. The wheel: a two-finger swipe pans and a mouse wheel zooms (a pinch zooms too); where the canvas sits in a page that scrolls, the wheel scrolls the page until you click the canvas. ⌘+wheel (Ctrl+wheel off a Mac) is the zoom that always works. Each graph remembers its view (zoom and the point at the centre) per project, so reopening it, or resizing the window, keeps what you were looking at.
 
-17. When an agent queues a report about orch (`orch_report_finding`, in a project with `report_findings.enabled: true`), a dialog shows the issue's title and body exactly as `orch findings` previews them: *Send* files it (`orch findings send ID`, a public issue on `Guria-Studio/orch` under your `gh` login; a server's folder, the server's), *Dismiss* drops it, *Later* leaves it queued and unshown until the next launch (`findings.go`, `frontend/src/shell/FindingsDialog.tsx`). Its checkbox *Send the next ones automatically* (unchecked) turns on automatic sending, an app preference (`findingsAutoSend` in `desktop.json`) that *Settings > General > Reports about orch* turns off again; on, new reports are sent on the watch tick with a toast giving each issue's URL, and a failed send stops it until you act. See [`docs/DOGFOODING.md`](../docs/DOGFOODING.md#in-the-desktop-app).
+17. When an agent queues a report about orch (`orch_report_finding`, in a project with `report_findings.enabled: true`), a dialog shows the issue's title and body exactly as `orch findings` previews them: *Send* files it (`orch findings send ID`, a public issue on `Guria-Studio/orch` under your `gh` login; a server's folder, the server's), *Dismiss* drops it, *Later* leaves it queued and unshown until the next launch (`findings.go`, `frontend/src/shell/FindingsDialog.tsx`). Its checkbox *Send the next ones automatically* (unchecked) turns on automatic sending, an app preference (`findingsAutoSend` in `desktop.json`) that *Settings > General > Reports about orch* turns off again; on, new reports are sent on the watch tick with a toast giving each issue's URL, except one with a secret redacted from it, which the dialog shows, and a failed send stops it until you act. See [`docs/DOGFOODING.md`](../docs/DOGFOODING.md#in-the-desktop-app).
 
 ### Which orch the app runs
 
@@ -304,6 +308,14 @@ task worktree.
   *hidden* row that expands them, and its hint can be dismissed.
 - **×**: a row's × (hover or focus) closes it or removes the folder from the
   list; it never deletes files.
+- **A folder no longer added**: its open tabs stay, and say so with *Add it
+  again*; so does a conversation saved there, which can still be read. A file's
+  unsaved text shows in its tab and is back in the editor once the folder is
+  added again. For a folder on a server that was removed too, the tab points to
+  *Settings > Servers*. A server that is only offline keeps its folders.
+  A folder of this Mac that is still in the list but was not there when the app
+  opened it (its drive was not connected) says it was not found, with *Try
+  again*. Adding a path that matches no folder is refused, and nothing is saved.
 - **Opening**: clicking (or Enter on) a checkout or worktree row makes that
   folder the one in use; *Open terminal* and *Open pull request* are in the
   row's menu (right click, Shift+F10 or the ContextMenu key).
@@ -379,7 +391,20 @@ a message to add a project folder inside it instead. A folder inside your home
 (`~/code/app`) or under `/srv` or `/opt` is fine. *Open terminal* is the one
 thing that starts in the server's home, and only when you choose it.
 
-**What is installed.** Only under `~/.orch` on the server, nothing outside it:
+**Deleting on a server.** *Move to Trash*, and *Discard* of an untracked file in
+Source Control, move the item into a trash on the server, never to this Mac's:
+`~/.orch/trash` when it is on the same disk as the home folder, else
+`.orch-trash/<uid>/` at the root of its own disk. It is always a rename, and
+`~/.orch/trash/index.jsonl` records where each item came from, so you put one
+back with `mv` in a terminal there. When the project is itself the root of its
+disk, `.orch-trash` sits inside it and git ignores what it holds. When that
+disk's root is not yours to write to, the delete is refused and nothing moves;
+the same when its `.orch-trash` belongs to another user, until an admin gives it
+to root (`sudo chown -h root <disk>/.orch-trash`). Nothing in the trash can be moved
+to the trash from the app: emptying it is up to you, in a terminal.
+
+**What is installed.** Only under `~/.orch` on the server, nothing outside it
+but the `.orch-trash` above:
 `~/.orch/bin/<key>/orch` (the binary, with `~/.orch/bin/current` pointing at
 the one in use), `~/.orch/run/` (the daemon's socket and lock),
 `~/.orch/log/workspace.log`, `~/.orch/workspace/` (the folders the app has

@@ -134,11 +134,67 @@ func TestMatchPath(t *testing.T) {
 	}
 }
 
+// Every shape of sk- key is blocked, cut by hyphens or not: with a vendor's
+// word in front, split like a UUID, or one long run. A name made of plain
+// words and short numbers is the only thing that is not one.
+func TestSecretKnowsSKKeys(t *testing.T) {
+	letters := strings.Repeat("abcdefgh", 5)
+	for _, key := range []string{
+		"sk-" + strings.Repeat("aB3d", 12),
+		"sk-" + letters, // one run, too long for a word
+		"sk-proj-" + strings.Repeat("aB3d", 12),
+		"sk-proj-" + strings.Repeat("abcd-", 8) + "abcd", // the prefix says enough
+		"sk-svcacct-" + strings.Repeat("abcd-", 8) + "abcd",
+		"sk-admin-" + strings.Repeat("abcd-", 8) + "abcd",
+		"sk-or-v1-" + strings.Repeat("0a1b", 16),
+		"sk-lf-" + "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+		"sk-helicone-" + "abc12de-fgh34ij-klm56no-pqr78st",
+		"sk-lf-" + strings.Repeat("1234-", 7) + "5678", // digits only
+		"sk-learn_" + strings.Repeat("aB_", 12),
+	} {
+		for _, line := range []string{key, `key = "` + key + `",`, "sk-learn-pipeline-with-a-very-long-kebab-name-here and " + key} {
+			if got := Secret(line); got != "an OpenAI API key" {
+				t.Errorf("Secret(%q) = %q, want it blocked", line, got)
+			}
+		}
+	}
+	for _, name := range []string{"sk-learn-pipeline-with-a-very-long-kebab-name-here", "sk-learn-pipeline-for-the-nightly-build-v2-2026"} {
+		if got := Secret("see " + name + " failed"); got != "" {
+			t.Errorf("Secret(%q) = %q, want none", name, got)
+		}
+	}
+}
+
 func TestSecret(t *testing.T) {
 	if got := Secret("use the key\n" + "AKIA" + strings.Repeat("Q", 16) + " please"); got != "an AWS access key" {
 		t.Errorf("Secret = %q, want an AWS access key", got)
 	}
 	if got := Secret("Stripe, in test mode"); got != "" {
 		t.Errorf("Secret = %q, want none", got)
+	}
+}
+
+// A file renamed as it was has no "+++" line, and no line that was added.
+func TestScanSeesAPureRename(t *testing.T) {
+	const rename = "diff --git a/prod.txt b/app/.env\nsimilarity index 100%\nrename from prod.txt\nrename to app/.env\n"
+	if got := Scan(rename); len(got) != 1 || got[0].Rule != RuleSecrets || got[0].File != "app/.env" {
+		t.Errorf("Scan = %+v, want the environment file", got)
+	}
+	if got := Scan(rename, "prod.txt"); len(got) != 2 || got[0].Rule != RuleProtected {
+		t.Errorf("Scan = %+v, want the protected file too", got)
+	}
+	changed := "diff --git a/a.txt b/.env\nsimilarity index 90%\nrename from a.txt\nrename to .env\n--- a/a.txt\n+++ b/.env\n@@ -1 +1 @@\n-A=1\n+A=2\n"
+	if got := Scan(changed); len(got) != 1 {
+		t.Errorf("Scan = %+v, want the environment file once", got)
+	}
+}
+
+// Git ends a name with a space in it with a tab, and quotes one with anything
+// odder in it: an .env there is one all the same.
+func TestScanFindsAnEnvFileUnderAnOddName(t *testing.T) {
+	for _, name := range []string{"b/my app/.env\t", `"b/caf\303\251/.env"`} {
+		if got := Scan("--- /dev/null\n+++ " + name + "\n@@ -0,0 +1 @@\n+A=1\n"); len(got) != 1 || got[0].Rule != RuleSecrets {
+			t.Errorf("Scan of %q = %+v, want an environment file", name, got)
+		}
 	}
 }

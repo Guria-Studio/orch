@@ -75,6 +75,13 @@ type Decision struct {
 	OK      bool
 	Reason  string
 	ResetAt time.Time
+	// Fix is what to change so the provider dispatches sooner — the exact
+	// `orch budget set` and the file it edits — empty when OK or when
+	// nothing in budgets.yaml can help (the plan itself is out).
+	Fix string
+	// WindowHours is the token window that decided, 0 when the plan's own
+	// quota did (its Reason names the window).
+	WindowHours float64
 }
 
 // CanDispatch is the hot-path check, called before acquiring a provider's
@@ -297,6 +304,7 @@ func (g *Gate) decide(ctx context.Context, provider string, pb ProviderBudget, n
 				Reason: fmt.Sprintf("%s over threshold: the provider reports %s %g%% used, pause at %g%% (account quota, seen %s)",
 					provider, r.worst, r.usedPct, pb.ThresholdPct, state.FormatTS(r.seenAt)),
 				ResetAt: r.resetAt,
+				Fix:     quotaFix(provider, pb, r.usedPct, g.cfg.Path),
 			}, nil
 		}
 	}
@@ -332,6 +340,8 @@ func (g *Gate) decide(ctx context.Context, provider string, pb ProviderBudget, n
 			pb.ThresholdPct,
 			pyfmt.Commas(int64(pb.TokenBudget)),
 		),
-		ResetAt: oldest.Add(time.Duration(pb.WindowHours * float64(time.Hour))),
+		ResetAt:     oldest.Add(time.Duration(pb.WindowHours * float64(time.Hour))),
+		Fix:         tokenFix(provider, pb, w.tokens, g.cfg.UnreportedDispatchTokens, g.cfg.Path),
+		WindowHours: pb.WindowHours,
 	}, nil
 }

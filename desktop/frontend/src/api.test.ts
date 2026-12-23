@@ -140,6 +140,19 @@ describe("loadAll", () => {
     const out = await loadAll(["ok"], deps(get));
     expect(out.unavailable.map((u) => u.root)).toEqual(["/c/site", "remote://ok/srv/plain"]);
   });
+
+  // Only a list that was really read can say a folder is not in it (#980):
+  // the portfolio answers nothing with no folders saved, or when none of those
+  // saved would open (the status says why), but also when the read failed.
+  it.each<[string, Record<string, unknown>, { paths: string[]; error?: string } | null, boolean]>([
+    ["the portfolio answered", { "/api/portfolio": { projects: [], unavailable: null } }, { paths: ["/c/a"] }, true],
+    ["it serves nothing and no folder is saved", {}, { paths: [] }, true],
+    ["it serves nothing because none of those saved opened", {}, { paths: ["/c/a"], error: "matched no directories" }, true],
+    ["it answers nothing and those saved did open", {}, { paths: ["/c/a"] }, false],
+    ["the saved list was not read either", {}, null, false],
+  ])("this Mac's folders count as read when %s: %#", async (_, routes, saved, want) => {
+    expect((await loadAll([], { ...deps(fake(routes)), saved: async () => saved })).read).toBe(want);
+  });
 });
 
 describe("ago", () => {

@@ -1,5 +1,6 @@
 import type { Task, TaskStatus } from "./api";
 import { t, type MessageKey } from "./i18n";
+import { awaitingCI } from "./taskCard";
 // The dashboard's own layered layout, shared rather than copied, so the
 // window's graph and the dashboard's never drift apart.
 import { layoutGraph, NODE_WIDTH } from "../../../web/src/lib/graphLayout";
@@ -22,6 +23,14 @@ export function kanban(tasks: Task[]): Record<TaskStatus, Task[]> {
   const out = Object.fromEntries(COLUMNS.map((c) => [c.status, [] as Task[]])) as Record<TaskStatus, Task[]>;
   for (const t of tasks) (out[t.status] ?? out.backlog).push(t);
   return out;
+}
+
+// The kanban's columns that hold a task, in the board's order: an empty
+// column is left out, as the overview leaves out an empty group, so the
+// ones with work share the width.
+export function visibleColumns(tasks: Task[]): { status: TaskStatus }[] {
+  const cols = kanban(tasks);
+  return COLUMNS.filter((c) => cols[c.status].length > 0);
 }
 
 export type Phase = { phase: number; tasks: Task[]; done: number };
@@ -86,10 +95,11 @@ export function drawGraph(nodes: { id: string; label: string }[], links: { sourc
 }
 
 // The list's tasks: what matches the search (id or title), done ones left
-// out unless asked for; most recently updated first.
+// out unless asked for — but not one still waiting on its PR's CI, which is
+// not finished; most recently updated first.
 export function filterTasks(tasks: Task[], query: string, showDone: boolean): Task[] {
   const q = query.trim().toLowerCase();
   return tasks
-    .filter((t) => (showDone || t.status !== "done") && (!q || t.id.toLowerCase().includes(q) || t.title.toLowerCase().includes(q)))
+    .filter((t) => (showDone || t.status !== "done" || awaitingCI(t)) && (!q || t.id.toLowerCase().includes(q) || t.title.toLowerCase().includes(q)))
     .sort((a, b) => (Date.parse(b.last_updated) || 0) - (Date.parse(a.last_updated) || 0));
 }

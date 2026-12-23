@@ -221,8 +221,8 @@ func TestScaffoldWritesTheBudgetGuardrail(t *testing.T) {
 			if err != nil || cfg == nil || len(cfg.Providers) == 0 {
 				t.Fatalf("preset %q from %s: cfg=%v err=%v", loaded.Config.BudgetsPreset, path, cfg, err)
 			}
-			if cfg.Providers["claude"].ThresholdPct != 90 {
-				t.Errorf("claude threshold = %v, want the aggressive preset's 90", cfg.Providers["claude"].ThresholdPct)
+			if cfg.Providers["claude"].ThresholdPct != 95 {
+				t.Errorf("claude threshold = %v, want the aggressive preset's 95", cfg.Providers["claude"].ThresholdPct)
 			}
 			// The packaged config leaves per_dispatch_usd to its default, so a
 			// new project does not send claude a --max-budget-usd it never chose.
@@ -485,11 +485,18 @@ var defaultsDivergedFromPython = map[string]string{
 		"#438: a new project gets `retry.conflict.max_attempts: 1`; a config without it stays off. " +
 		"#451: a new project gets a `knowledge:` block with the project memory on; a config without it stays off. " +
 		"#550: the `dashboard.kanban` block is gone — the Go loader drops it, so every load of a new project " +
-		"warned about the file init had just written (TestScaffoldConfigMatchesDefaults)",
+		"warned about the file init had just written (TestScaffoldConfigMatchesDefaults). " +
+		"fix/budget-defaults-and-messages: `typical_dispatch_tokens` is 400000, not 200000 — a claude dispatch " +
+		"weighs ~320k at the median and ~390k on average, so the old figure halved every estimate and doctor check",
 	"budgets.yaml": "fix/budget-accounting: the header's selection order named a CLI flag and an environment " +
 		"variable nothing reads, and the calibration note now says that cache tokens count. " +
 		"#543: every preset rations gemini and muse too, so the gate sees every backend's spend. " +
-		"#577: the header says the token window is per project and documents the optional `source: provider`",
+		"#577: the header says the token window is per project and documents the optional `source: provider`. " +
+		"fix/budget-defaults-and-messages: Python's numbers paused claude at 480,000 tokens per 5 hours (60% of " +
+		"800,000), about one of today's dispatches; every preset now gates claude and codex on the plan's own " +
+		"reported quota (`source: provider`: conservative 85%, aggressive 95%, shared 60%) with token windows " +
+		"of 5M/10M/5M (claude) and 1M/2M/1.5M (codex) as the fallback, aggressive doubles the other providers' " +
+		"windows, and the header says what each preset is for",
 	"model_router.yaml": "#367: the header's list of backends left out agy, which the file's own agy/* " +
 		"entries route to. #382: agy 1.4 accepts neither gemini-3.1-pro-high nor gemini-3.7-flash-medium " +
 		"(\"not recognized as a known model\"); agy/pro and agy/flash route to gemini-4-argon-high and " +
@@ -1167,5 +1174,59 @@ func TestInitTurnsKnowledgeOn(t *testing.T) {
 	var absent config.Knowledge
 	if absent.Enabled || absent.Captures() {
 		t.Error("a config without the knowledge block is on")
+	}
+}
+
+// notifications.progress (#625) is written only with an answer: init's
+// wizard or start's question. Without one — batch init, start --yes — the key
+// stays absent, so an `orch run` with a webhook names the commands that
+// answer. Read back through config.Load, blank and from a template with and without a
+// notifications block.
+func TestInitWritesProgressReportOnlyWithAnAnswer(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		name     string
+		template string
+		answer   *bool
+	}{
+		{"blank, not asked", "", nil},
+		{"blank, said yes", "", &yes},
+		{"blank, said no", "", &no},
+		{"template with a notifications block, said yes", "nextjs-saas", &yes},
+		{"template without one, said no", "python-api", &no},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := Options{Template: tc.template, ProgressReport: tc.answer, Now: fixedNow}
+			opts.Root = filepath.Join(t.TempDir(), "proj")
+			res, err := Run(opts)
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			path := filepath.Join(res.Root, ".orchestrator", "config.yaml")
+			loaded, err := config.Load(path, res.Root)
+			if err != nil {
+				t.Fatalf("config.Load: %v", err)
+			}
+			for _, w := range loaded.Warnings {
+				t.Errorf("the scaffolded config warns: %s", w)
+			}
+			p := loaded.Config.Notifications.Progress
+			if tc.answer == nil {
+				if p.Asked {
+					t.Errorf("notifications.progress.enabled written (%v) with no answer", p.Enabled)
+				}
+				return
+			}
+			if !p.Asked || p.Enabled != *tc.answer || p.EveryMin != 3 || p.OnlyOnChange {
+				t.Errorf("notifications.progress = %+v, want the answer %v every 3 min", p, *tc.answer)
+			}
+			body := readFile(t, res, ".orchestrator/config.yaml")
+			if strings.Count(body, "\nnotifications:") != 1 {
+				t.Errorf("want exactly one notifications block:\n%s", body)
+			}
+			if !strings.Contains(body, "orch notify progress") {
+				t.Errorf("the block does not say how to switch it:\n%s", body)
+			}
+		})
 	}
 }

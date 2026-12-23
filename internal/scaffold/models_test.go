@@ -124,17 +124,24 @@ func TestDiscoverModelsFallsBackOnFailure(t *testing.T) {
 	}
 	fakeCLIs(t, map[string]string{
 		"opencode": `printf 'opencode-go/kimi-k3\nopencode-go/hy3\n'`,
-		"agy":      `exec /bin/sleep 30`,
+		"agy":      `exec /bin/sleep 120`,
 		"codex":    `echo 'not logged in'; exit 1`,
 		"claude":   `exit 0`,
 	})
 	prev := discoverTimeout
-	discoverTimeout = 300 * time.Millisecond
+	// Only the hung CLI is on the short timeout: 300ms is less than a script
+	// written a moment ago can take to start on a Mac (#826).
+	discoverTimeout = func(b model.Backend) time.Duration {
+		if b == model.BackendAgy {
+			return 300 * time.Millisecond
+		}
+		return time.Minute
+	}
 	t.Cleanup(func() { discoverTimeout = prev })
 
 	start := time.Now()
 	lists, failed := DiscoverModels(context.Background(), router.OnPath)
-	if d := time.Since(start); d > 5*time.Second {
+	if d := time.Since(start); d > time.Minute {
 		t.Fatalf("discovery took %v; a hung CLI must not hold init", d)
 	}
 	if want := []string{"opencode-go/kimi-k3", "opencode-go/hy3"}; !slices.Equal(lists[model.BackendOpencode], want) {

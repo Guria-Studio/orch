@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	bundle "github.com/Guria-Studio/orch/internal/evidence"
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/notify"
 	"github.com/Guria-Studio/orch/internal/prompt"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
@@ -72,6 +74,10 @@ type InFlight struct {
 	// Evidence is the verified attempt's evidence manifest (#520), made the
 	// task's evidence once the work is pushed; nil with no verify.
 	Evidence *bundle.Manifest
+	// RunID is the run that dispatched the attempt, when that is not this
+	// one: it died while the work was verified, and this run finishes the
+	// attempt (#1006). "" for this run's own.
+	RunID string
 }
 
 // SchedulerOptions configures one run.
@@ -145,6 +151,10 @@ type Scheduler struct {
 	Gate Gate
 	// Budget is consulted before the semaphores. Nil disables the check.
 	Budget BudgetGate
+	// Notices is the operator's terminal (the run's stderr): a capped
+	// provider is announced there once per capped episode, with its fix.
+	// Nil logs it instead.
+	Notices io.Writer
 	// Providers says which backends the operator turned off (`orch provider
 	// disable`); their tasks wait. Nil means every provider is on.
 	Providers ProviderGate
@@ -199,6 +209,10 @@ type Scheduler struct {
 	// `orch status` can tell blocked-by-budget from not-ready-yet. Rewritten
 	// every tick, so it is always current.
 	deferReasons map[string]string
+	// budgetNoticed is, per provider, the reset estimate of the capped
+	// episode already announced on Notices: a provider is announced again
+	// only once that time has passed or it dispatched in between.
+	budgetNoticed map[string]time.Time
 	// dispatched counts every successful spawn, retries included.
 	dispatched int
 	// dispatchedIDs is the tasks this run has started at least once, which
@@ -259,6 +273,11 @@ type Scheduler struct {
 	// stopping holds the children the operator asked to stop, by pid, and
 	// whether to hold their task after (#356).
 	stopping map[int]bool
+	// unverified is the finished work a dead run left behind, by task, until
+	// the ready set reaches it (#1006).
+	unverified map[string]unverifiedWork
+	// takenOver counts them once started, for their inFlight keys.
+	takenOver int
 	// slots numbers the running tasks for ORCH_TASK_SLOT (#343).
 	slots *TaskSlots
 	// now is the clock, injectable so the backoff tests do not wait.
@@ -278,6 +297,10 @@ type Notifier interface {
 	// Stalled announces a live run that has made no progress for a while,
 	// and what it is waiting on (#255).
 	Stalled(ctx context.Context, stalledFor time.Duration, waitingOn string)
+	// Progress posts a live run's periodic progress report
+	// (notifications.progress, #625), and reports whether it got anywhere:
+	// false when every channel refused it.
+	Progress(ctx context.Context, p notify.Progress) bool
 }
 
 // PRRecorder writes a task's pull request URL. Separate from RecordBackend
@@ -297,6 +320,9 @@ type PRRecorder interface {
 type RecordBackend interface {
 	// RecordDispatchAndEvent writes the in-flight row and the dispatch event.
 	RecordDispatchAndEvent(ctx context.Context, runID string, d Dispatch, sp *Spawned, attempt int) error
+	// RecordExit writes the spend row and the attempt when the agent's
+	// process ends, before its work is verified.
+	RecordExit(ctx context.Context, runID string, d Dispatch, o Outcome, attempt int) error
 	// RecordFinish writes the spend row and the outcome event, and clears
 	// the in-flight row.
 	RecordFinish(ctx context.Context, runID string, d Dispatch, o Outcome, attempt int) error
@@ -339,6 +365,7 @@ func NewScheduler(q *TaskQueue, routes map[string]model.RouteEntry, opts Schedul
 		inFlight:       make(map[int]*InFlight),
 		deferred:       make(map[string]bool),
 		deferReasons:   make(map[string]string),
+		budgetNoticed:  make(map[string]time.Time),
 		dispatchedIDs:  make(map[string]bool),
 		done:           make(chan completion, capacity),
 		spentUSD:       make(map[string]float64),
@@ -563,6 +590,13 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		}
 	}
 
+	// (1a) An earlier run paid for the work and died before verifying it
+	// (#1006). No agent runs, so the provider's switch, its budget, and the
+	// room for another agent do not matter.
+	if u, ok := s.unverified[task.ID]; ok {
+		return s.resumeVerify(ctx, task, route, u, lock), nil
+	}
+
 	// (1b) A provider the operator turned off: the task waits, like a capped
 	// budget, and goes once it is back on.
 	if s.Providers != nil && s.providerOff(ctx, task, backend) {
@@ -646,7 +680,9 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// prevent.
 	workdir := s.Opts.Cwd
 	var salvageBranch string
+	var retried bool // it runs in the worktree of an earlier attempt
 	if s.Worktree != nil && s.Opts.WorktreeMode {
+		_, retried = s.retryWorktree[task.ID]
 		created, salvaged, err := s.taskWorktree(ctx, task)
 		if err != nil {
 			release()
@@ -656,6 +692,11 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		}
 		workdir = created
 		salvageBranch = salvaged
+		if ad, ok := s.Worktree.(worktreeAdopter); ok {
+			if err := ad.Define(ctx, task.ID, definitionOf(task)); err != nil {
+				s.logger().Warn("noting what the agent is asked failed; if orch dies, the next run starts the task over", "task", task.ID, "err", err)
+			}
+		}
 	}
 
 	// The spec preflight (#341, #342): the prompt is about to tell the agent
@@ -663,7 +704,8 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	specState, blockReason := s.checkSpec(ctx, task, route, workdir)
 	if blockReason != "" {
 		release()
-		if s.Worktree != nil && s.Opts.WorktreeMode {
+		// A retry's worktree can hold work its last attempt left there.
+		if s.Worktree != nil && s.Opts.WorktreeMode && (!retried || s.commitWork(ctx, task.ID, workdir) == "") {
 			if err := s.Worktree.Remove(ctx, task.ID); err != nil {
 				s.logger().Warn("removing the worktree of a task blocked before dispatch failed", "task", task.ID, "err", err)
 			}
@@ -785,8 +827,13 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	delete(s.deferReasons, task.ID)
 	delete(s.radarSeen, task.ID)
 
-	// One supervisor per child, posting to the reaper when it finishes.
-	go s.supervise(sp.PID, task, d, sp, attempt)
+	// One supervisor per child, posting to the reaper when it finishes. It
+	// starts at once, so a slow database never delays the task's timeout;
+	// recorded only holds back its verify_started, which must not land
+	// before its own dispatch.
+	recorded := make(chan struct{})
+	defer close(recorded)
+	go s.supervise(sp.PID, task, d, sp, attempt, recorded)
 
 	if s.Backend != nil {
 		if err := s.Backend.RecordDispatchAndEvent(ctx, s.Opts.RunID, d, sp, attempt); err != nil {
@@ -979,28 +1026,54 @@ func (s *Scheduler) checkBudget(ctx context.Context, task model.Task, backend st
 		return true
 	}
 	if decision.OK {
-		// Clear any stale marker so `orch status` shows the fresh state.
+		// Clear any stale marker so `orch status` shows the fresh state,
+		// and end the provider's capped episode: the next cap is news.
 		delete(s.deferReasons, task.ID)
+		delete(s.budgetNoticed, backend)
 		return true
 	}
 
+	s.noticeBudget(backend, decision)
 	reason := "blocked-by-budget:" + backend
 	if s.deferReasons[task.ID] == reason {
-		// Still waiting: the event and the log line were written when it
-		// started, and the refill loop asks again every tick.
+		// Still waiting: the event was written when it started, and the
+		// refill loop asks again every tick.
 		return false
 	}
 	s.deferReasons[task.ID] = reason
-	s.logger().Info("deferred: over budget",
+	// Debug, not Info: the operator reads the provider's notice, once,
+	// rather than one line per waiting task.
+	s.logger().Debug("deferred: over budget",
 		"task", task.ID, "backend", backend,
 		"reason", decision.Reason, "resets_at", resetAtText(decision.ResetAt))
 	if s.Backend != nil {
-		if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventBudgetSkip, task.ID, backend,
-			map[string]any{"reset_at": resetAtText(decision.ResetAt), "reason": decision.Reason}); err != nil {
+		extra := map[string]any{"reset_at": resetAtText(decision.ResetAt), "reason": decision.Reason}
+		if decision.Fix != "" {
+			extra["fix"] = decision.Fix
+		}
+		if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventBudgetSkip, task.ID, backend, extra); err != nil {
 			s.logger().Error("recording the budget deferral failed", "task", task.ID, "err", err)
 		}
 	}
 	return false
+}
+
+// noticeBudget tells the operator a provider is capped — once per capped
+// episode, not per task or tick: what is over, when it frees and the fix
+// (budget.Notice). An episode ends when the provider dispatches again or
+// its announced reset passes.
+func (s *Scheduler) noticeBudget(backend string, decision budget.Decision) {
+	now := s.now()
+	if until, ok := s.budgetNoticed[backend]; ok && (until.IsZero() || now.Before(until)) {
+		return
+	}
+	s.budgetNoticed[backend] = decision.ResetAt
+	line := budget.Notice(backend, decision, now)
+	if s.Notices == nil {
+		s.logger().Warn(line)
+		return
+	}
+	_, _ = fmt.Fprintln(s.Notices, line)
 }
 
 // providerOff reports whether backend is turned off, recording the wait once

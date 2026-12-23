@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Projects } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { hostOf, parseRoot, remoteRoots, type RemoteFolder } from "./hosts";
 import { t } from "./i18n";
 
@@ -49,6 +50,9 @@ export type Task = {
   merged_locally?: boolean;
   stalled?: boolean;
   question?: { text: string; options?: string[] };
+  // The tool calls the CLI refused the latest attempt without asking (an
+  // orch older than the field never sends it).
+  permission_denials?: { backend: string; calls: string[]; at: string };
 };
 
 // A task's comment as orch stores it: free-form, usually these keys.
@@ -108,16 +112,21 @@ export function forFolders(loaded: Loaded, folders: readonly RemoteFolder[]): Lo
   return { projects: loaded.projects.filter((p) => keep(p.root)), unavailable: loaded.unavailable.filter((u) => keep(u.root)) };
 }
 
-export type Loaded = { projects: ProjectTasks[]; unavailable: Unavailable[] };
+// read: this Mac's folders are those listed: none, when none is saved or none
+// of those saved opened. Not so when its portfolio could not be read.
+export type Loaded = { projects: ProjectTasks[]; unavailable: Unavailable[]; read?: boolean };
 
 export type LoadDeps = {
   get: <T>(url: string, signal?: AbortSignal) => Promise<T | null>;
   // The signal that ends one server's load: once aborted, the server is skipped.
   deadline: (serverId: string) => AbortSignal;
+  // The saved folders (desktop.json) and why they did not open, asked when the
+  // portfolio serves nothing.
+  saved?: () => PromiseLike<{ paths: readonly string[] | null; error?: string } | null>;
 };
 
 const SERVER_DEADLINE_MS = 8_000;
-const defaultDeps: LoadDeps = { get: getJSON, deadline: () => AbortSignal.timeout(SERVER_DEADLINE_MS) };
+const defaultDeps: LoadDeps = { get: getJSON, deadline: () => AbortSignal.timeout(SERVER_DEADLINE_MS), saved: () => Projects.Status() };
 
 // Rejects when the signal aborts, so a server that ignores it still lets go.
 const aborted = (signal: AbortSignal) =>
@@ -138,7 +147,9 @@ async function loadProjects(server: string | undefined, deps: LoadDeps, signal?:
       return { ...p, tasks: body?.tasks ?? [] };
     }),
   );
-  return { projects, unavailable: portfolio?.unavailable ?? [] };
+  const saved = portfolio || server ? null : await deps.saved?.().then(undefined, () => null);
+  const read = !!portfolio || (!!saved && (!saved.paths?.length || !!saved.error));
+  return { projects, unavailable: portfolio?.unavailable ?? [], read };
 }
 
 // The local portfolio merged with each connected server's. A server that
@@ -154,11 +165,12 @@ export async function loadAll(serverIds: string[] = [], deps: LoadDeps = default
       return Promise.race([loadProjects(sid, deps, signal), aborted(signal)]);
     }),
   ]);
-  const base = local.status === "fulfilled" ? local.value : { projects: [], unavailable: [] };
+  const base: Loaded = local.status === "fulfilled" ? local.value : { projects: [], unavailable: [] };
   const remote = remotes.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
   return {
     projects: [...base.projects, ...remote.flatMap((r) => r.projects)],
     unavailable: [...base.unavailable, ...remote.flatMap((r) => r.unavailable)],
+    read: base.read,
   };
 }
 
@@ -166,13 +178,23 @@ export async function loadAll(serverIds: string[] = [], deps: LoadDeps = default
 export function useProjects(serverIds: string[] = []) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const key = serverIds.join("\n");
-  const refresh = useCallback(async () => setLoaded(await loadAll(key ? key.split("\n") : [])), [key]);
+  // Loads overlap (a poll, a folder just added): one answered after a later one
+  // is dropped, or it would take the new folder away until the next poll.
+  const asked = useRef(0);
+  const shown = useRef(0);
+  const refresh = useCallback(async () => {
+    const mine = ++asked.current;
+    const next = await loadAll(key ? key.split("\n") : []);
+    if (mine < shown.current) return;
+    shown.current = mine;
+    setLoaded(next);
+  }, [key]);
   useEffect(() => {
     void refresh();
     const t = setInterval(refresh, 10_000);
     return () => clearInterval(t);
   }, [refresh]);
-  return { projects: loaded?.projects ?? null, unavailable: loaded?.unavailable ?? [], refresh };
+  return { projects: loaded?.projects ?? null, unavailable: loaded?.unavailable ?? [], read: !!loaded?.read, refresh };
 }
 
 // "3m", "2h", "5d" since an ISO time, compact for narrow columns, in the

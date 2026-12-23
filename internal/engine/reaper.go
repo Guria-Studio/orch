@@ -39,7 +39,9 @@ type completion struct {
 // own children, so a `wait4(-1)` sweep like Python's would race it. The
 // channel is buffered to the concurrency ceiling so a supervisor never blocks
 // on a reaper that is busy.
-func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int) {
+//
+// recorded is closed once the dispatch's own record was written, or failed.
+func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int, recorded <-chan struct{}) {
 	exitCode, reason, timedOut := sp.Wait(d.Timeout)
 	duration := time.Since(sp.StartedAt)
 
@@ -68,6 +70,9 @@ func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned,
 	}
 	s.reportedDoneOutcome(d, &out)
 	s.silentExitOutcome(d, &out)
+	<-recorded
+	s.recordExit(d, attempt, out)
+	s.recordVerifyStart(d, attempt, out)
 	s.verifyOutcome(task, d, attempt, &out, false)
 	s.guardOutcome(d, &out)
 
@@ -108,7 +113,9 @@ func (s *Scheduler) silentExitOutcome(d Dispatch, out *Outcome) {
 	if !s.taskStatusIs(ctx, d.Req.TaskID, model.StatusInProgress) {
 		return
 	}
-	s.commitWork(ctx, d.Req.TaskID, d.Cwd)
+	if out.NotCommitted = s.commitWork(ctx, d.Req.TaskID, d.Cwd); out.NotCommitted != "" {
+		return
+	}
 	changed, err := s.Worktree.ChangedFiles(ctx, d.Req.TaskID)
 	if err != nil || len(changed) > 0 {
 		return
@@ -171,7 +178,11 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 
 	d := entry.Dispatch
 	if s.Backend != nil {
-		if err := s.Backend.RecordFinish(ctx, s.Opts.RunID, d, out, entry.Attempt); err != nil {
+		runID := s.Opts.RunID
+		if entry.RunID != "" {
+			runID = entry.RunID
+		}
+		if err := s.Backend.RecordFinish(ctx, runID, d, out, entry.Attempt); err != nil {
 			// The child is already done and its cost already spent. Losing
 			// the row costs observability, not correctness.
 			s.logger().Error("recording the outcome failed",
@@ -214,12 +225,12 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	failover, failingOver := s.failoverFor(ctx, entry, out)
 	var prOpened bool
 	var noPR string
-	if !stopped && !agentBlocked && !verifyFailed && !guardBlocked && !failingOver && out.Result.Success {
+	if !stopped && !agentBlocked && !verifyFailed && !guardBlocked && !failingOver && out.NotCommitted == "" && out.Result.Success {
 		s.captureLessons(ctx, entry)
 	}
 	var land localLand
 	switch {
-	case sendBack || failingOver:
+	case sendBack || failingOver || out.NotCommitted != "":
 	case s.Opts.LocalMerge && s.Worktree != nil && tidyOut.Result.Success:
 		land = s.landLocally(ctx, entry)
 	default:
@@ -247,6 +258,8 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		return s.failOver(ctx, entry, out, failover)
 	case !out.Result.Success:
 		return s.handleFailure(ctx, entry, out)
+	case out.NotCommitted != "":
+		return s.blockTask(ctx, entry, truncateReason(out.NotCommitted), out)
 	case land.conflict != nil:
 		return s.resolveLandConflict(ctx, entry, land.conflict)
 	case land.block != "":
@@ -295,8 +308,11 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 	id := entry.Task.ID
 
 	// Commit first: without it the branch is empty and Remove then discards
-	// whatever the agent wrote (Sprint F-6, issue #60).
-	s.commitWork(ctx, id, entry.Dispatch.Cwd)
+	// whatever the agent wrote (Sprint F-6, issue #60). When it fails, nothing
+	// is pushed or removed; a retry's Create salvages the worktree, or refuses.
+	if why := s.commitWork(ctx, id, entry.Dispatch.Cwd); why != "" {
+		return false, why
+	}
 
 	// Push only on success — incomplete work does not get published. The
 	// work is committed locally either way. Without auto_pr a push failure
@@ -407,7 +423,9 @@ type localLand struct {
 // ConflictRetries times.
 func (s *Scheduler) landLocally(ctx context.Context, entry *InFlight) localLand {
 	id, base := entry.Task.ID, s.baseBranch()
-	s.commitWork(ctx, id, entry.Dispatch.Cwd)
+	if why := s.commitWork(ctx, id, entry.Dispatch.Cwd); why != "" {
+		return localLand{block: why}
+	}
 	if reason := s.landCollisions(ctx, entry); reason != "" {
 		s.removeWorktree(ctx, id)
 		return localLand{block: reason}
@@ -729,10 +747,16 @@ func (s *Scheduler) DrainWait(ctx context.Context, timeout time.Duration) (int, 
 }
 
 // CleanupWorktrees runs RemoveAll. Call it after DrainWait, never from a
-// signal handler.
+// signal handler. What the drain did not wait out keeps its worktree: its agent
+// is still writing there, or its verify is running, and the next run takes the
+// work over or salvages it.
 func (s *Scheduler) CleanupWorktrees(ctx context.Context) {
 	if s.Worktree == nil {
 		return
+	}
+	for _, e := range s.inFlight {
+		s.logger().Warn("worktree: left in place, its task is still running", "task", e.Task.ID, "worktree", e.Dispatch.Cwd)
+		s.disown(e.Task.ID)
 	}
 	if err := s.Worktree.RemoveAll(ctx); err != nil {
 		s.logger().Error("worktree: cleanup failed", "err", err)

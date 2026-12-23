@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,6 +39,8 @@ type scriptedVerifier struct {
 	// ReviewUnavailable.
 	reqs        []VerifyRequest
 	unavailable string
+	// reviewS comes back as every answer's ReviewDurationS.
+	reviewS float64
 }
 
 func (v *scriptedVerifier) Verify(_ context.Context, req VerifyRequest) VerifyResult {
@@ -48,7 +52,7 @@ func (v *scriptedVerifier) Verify(_ context.Context, req VerifyRequest) VerifyRe
 	v.attempts = append(v.attempts, req.Attempt)
 	v.reqs = append(v.reqs, req)
 	i := min(len(v.dirs), len(v.answers)) - 1
-	res := VerifyResult{Failure: v.answers[i], E2E: v.e2e, Commands: []VerifyCommand{{Command: "go test ./...", DurationS: 1.5}}, Reviewer: "gemini"}
+	res := VerifyResult{Failure: v.answers[i], E2E: v.e2e, Commands: []VerifyCommand{{Command: "go test ./...", DurationS: 1.5}}, Reviewer: "gemini", ReviewDurationS: v.reviewS}
 	if v.unavailable != "" {
 		res.Reviewer, res.ReviewUnavailable = "", v.unavailable
 	}
@@ -56,6 +60,31 @@ func (v *scriptedVerifier) Verify(_ context.Context, req VerifyRequest) VerifyRe
 		res.Findings = v.findings
 	}
 	return res
+}
+
+// blockingVerifier passes everything, once release is closed: a verify that
+// is still going while the test looks. started gets one value per call.
+type blockingVerifier struct {
+	started, release chan struct{}
+}
+
+func newBlockingVerifier() *blockingVerifier {
+	return &blockingVerifier{started: make(chan struct{}, 8), release: make(chan struct{})}
+}
+
+func (v *blockingVerifier) Verify(context.Context, VerifyRequest) VerifyResult {
+	v.started <- struct{}{}
+	<-v.release
+	return VerifyResult{}
+}
+
+func (v *blockingVerifier) waitStarted(t *testing.T) {
+	t.Helper()
+	select {
+	case <-v.started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the verify never started")
+	}
 }
 
 // verifyFixture is a reap fixture over a real repository with a bare
@@ -201,6 +230,203 @@ func TestVerifyBlocksOnceTheSendBacksAreUsedUp(t *testing.T) {
 	reason, _ := f.backend.eventExtra("C-1", EventFail)["reason"].(string)
 	if !strings.Contains(reason, "local verify still failing") || !strings.Contains(reason, "`make test` failed") {
 		t.Errorf("block reason = %q, want the verify failure", reason)
+	}
+}
+
+// TestVerifyStartIsRecordedBeforeTheVerdict is #992: the attempt's outcome is
+// written only after the verify, so while it ran nothing said the agent had
+// finished, and an orch that died there left no trace of it. The event is in
+// the database while the verify is still going.
+func TestVerifyStartIsRecordedBeforeTheVerdict(t *testing.T) {
+	v := newBlockingVerifier()
+	f, _ := verifyFixture(t, v, 2)
+	ctx := context.Background()
+
+	if _, err := f.s.Refill(ctx); err != nil {
+		t.Fatalf("Refill: %v", err)
+	}
+	v.waitStarted(t)
+	if got, want := f.backend.eventTypes("C-1"), []string{EventDispatch, EventVerifyStarted}; !slices.Equal(got, want) {
+		t.Errorf("events during the verify = %v, want %v", got, want)
+	}
+	extra := f.backend.eventExtra("C-1", EventVerifyStarted)
+	close(v.release)
+	if _, err := f.s.DrainWait(ctx, 30*time.Second); err != nil {
+		t.Fatalf("DrainWait: %v", err)
+	}
+
+	out := f.backend.finishes[0]
+	if extra["attempt"] != 1 || extra["agent_duration_s"] != out.Duration.Seconds() ||
+		extra["agent_exited_at"] != utcSecond(out.StartedAt.Add(out.Duration)) {
+		t.Errorf("verify_started = %v, want attempt 1 and the exit the outcome records (%v after %v)", extra, out.Duration, out.StartedAt)
+	}
+}
+
+// slowDispatchBackend holds the dispatch record until proceed is closed, then
+// fails it when err is set: a locked database.
+type slowDispatchBackend struct {
+	*fakeBackend
+	entered, proceed chan struct{}
+	err              error
+}
+
+func (b *slowDispatchBackend) RecordDispatchAndEvent(ctx context.Context, runID string, d Dispatch, sp *Spawned, attempt int) error {
+	close(b.entered)
+	<-b.proceed
+	if b.err != nil {
+		return b.err
+	}
+	return b.fakeBackend.RecordDispatchAndEvent(ctx, runID, d, sp, attempt)
+}
+
+// waitExited waits for the supervisor to have waited for the child; the test
+// must not call Wait itself, which would do the supervisor's job.
+func waitExited(t *testing.T, sp *Spawned) {
+	t.Helper()
+	tick, deadline := time.NewTicker(5*time.Millisecond), time.After(30*time.Second)
+	defer tick.Stop()
+	for !sp.Exited() {
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatal("nobody waited for the child")
+		}
+	}
+}
+
+// TestASlowOrFailedDispatchRecordStillSupervises (#992): the child is waited
+// for while its dispatch is still being written, so a locked database does
+// not stretch the task's timeout; verify_started waits for that record, and a
+// record that fails costs the row, not the task.
+func TestASlowOrFailedDispatchRecordStillSupervises(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		events []string
+	}{
+		{"slow", nil, []string{EventDispatch, EventVerifyStarted}},
+		{"failed", errors.New("database is locked"), []string{EventVerifyStarted}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newBlockingVerifier()
+			f, _ := verifyFixture(t, v, 2)
+			b := &slowDispatchBackend{fakeBackend: f.backend, entered: make(chan struct{}), proceed: make(chan struct{}), err: tc.err}
+			f.s.Backend = b
+			ctx := context.Background()
+
+			refilled := make(chan error, 1)
+			go func() {
+				_, err := f.s.Refill(ctx)
+				refilled <- err
+			}()
+			<-b.entered
+			var sp *Spawned
+			for _, e := range f.s.inFlight { // Refill is parked in the record
+				sp = e.Spawned
+			}
+			waitExited(t, sp)
+			if got := f.backend.eventTypes("C-1"); len(got) != 0 {
+				t.Errorf("events before the dispatch was recorded = %v, want none", got)
+			}
+
+			close(b.proceed)
+			if err := <-refilled; err != nil {
+				t.Fatalf("Refill: %v", err)
+			}
+			v.waitStarted(t)
+			if got := f.backend.eventTypes("C-1"); !slices.Equal(got, tc.events) {
+				t.Errorf("events = %v, want %v", got, tc.events)
+			}
+			close(v.release)
+			if n, err := f.s.DrainWait(ctx, 30*time.Second); err != nil || n != 1 {
+				t.Fatalf("DrainWait = %d, %v; want the task reaped", n, err)
+			}
+			if got := f.backend.eventTypes("C-1"); !contains(got, EventSuccess) {
+				t.Errorf("events = %v, want the outcome", got)
+			}
+		})
+	}
+}
+
+// There is no verify to announce when it is off, nor when the agent failed or
+// ran out of time: only a clean exit's work is verified.
+func TestNoVerifyStartWithoutAVerify(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setup   func(f *reapFixture)
+		outcome string
+	}{
+		{"verify off", func(f *reapFixture) { f.s.Verifier = nil }, EventSuccess},
+		{"agent failed", func(f *reapFixture) {
+			r := failResponse("api_error")
+			write(t, filepath.Join(f.fakeDir, "C-1.out"), r.out)
+			write(t, filepath.Join(f.fakeDir, "C-1.exit"), r.exitCode)
+		}, EventFail},
+		{"agent timed out", func(f *reapFixture) {
+			write(t, filepath.Join(f.fakeDir, "C-1.sleep"), "120")
+			f.s.Opts.TimeoutMultiplier = 0.3 / 3600 // of the task's one hour: 300 ms
+		}, EventTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &scriptedVerifier{answers: []string{""}}
+			f, _ := verifyFixture(t, v, 2)
+			tc.setup(f)
+			f.runOnce(t)
+			got := f.backend.eventTypes("C-1")
+			if contains(got, EventVerifyStarted) || len(v.reqs) != 0 {
+				t.Errorf("events = %v after %d verifies, want neither a verify nor its start", got, len(v.reqs))
+			}
+			if !contains(got, tc.outcome) {
+				t.Errorf("events = %v, want %s", got, tc.outcome)
+			}
+		})
+	}
+}
+
+// TestVerifyStartIsAnEventTheDatabaseTakes: the event types are a closed list
+// and an unknown one is refused at the write.
+func TestVerifyStartIsAnEventTheDatabaseTakes(t *testing.T) {
+	rec := StateRecorder{Backend: openBackend(t)}
+	if err := rec.AppendEngineEvent(context.Background(), "run-1", EventVerifyStarted, "B-020", "claude", map[string]any{"attempt": 1}); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestVerifyRecordsHowLongTheReviewTook (#992): on the verdict's event and in
+// the attempt's evidence, whether the review completed or not; absent when no
+// review was asked for.
+func TestVerifyRecordsHowLongTheReviewTook(t *testing.T) {
+	for _, tc := range []struct {
+		name, failure, unavailable, event string
+		seconds                           float64
+	}{
+		{"passed", "", "", EventVerifyPassed, 42.5},
+		{"unavailable", "", "codex's review timed out: no answer in 10m0s", EventVerifyPassed, 600},
+		{"failed", "the review asks for changes", "", EventVerifyFailed, 42.5},
+		{"no review", "", "", EventVerifyPassed, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _ := verifyFixture(t, &scriptedVerifier{answers: []string{tc.failure}, unavailable: tc.unavailable, reviewS: tc.seconds}, 1)
+			f.runOnce(t)
+
+			extra := f.backend.eventExtra("C-1", tc.event)
+			got, ok := extra["review_duration_s"]
+			if ok != (tc.seconds > 0) || (ok && got != tc.seconds) {
+				t.Errorf("%s review_duration_s = %v (present %v), want %v", tc.event, got, ok, tc.seconds)
+			}
+			path, _ := extra["evidence"].(string)
+			raw, err := os.ReadFile(filepath.Join(f.s.Opts.StateDir, filepath.FromSlash(path))) // #nosec G304 -- a temp dir this test made
+			if err != nil {
+				t.Fatalf("evidence: %v", err)
+			}
+			var m bundle.Manifest
+			if err := json.Unmarshal(raw, &m); err != nil {
+				t.Fatal(err)
+			}
+			if m.Review == nil || m.Review.DurationS != tc.seconds {
+				t.Errorf("evidence review = %+v, want %v seconds", m.Review, tc.seconds)
+			}
+		})
 	}
 }
 
@@ -485,5 +711,72 @@ func TestPushedWorkCommentsItsEvidenceOnThePR(t *testing.T) {
 				t.Errorf("comment = %q", got)
 			}
 		})
+	}
+}
+
+// TestWorkThatCannotBeCommittedIsNotPublished (#1026): a commit that fails used
+// to be only logged, the branch pushed without the work, and the worktree
+// removed with it. Now nothing is verified, pushed or removed, and the block
+// says where the work is and why.
+func TestWorkThatCannotBeCommittedIsNotPublished(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(f *reapFixture, v *scriptedVerifier)
+	}{
+		{"verified", func(f *reapFixture, v *scriptedVerifier) { f.s.Verifier = v }},
+		{"guarded only", func(f *reapFixture, _ *scriptedVerifier) { f.s.Opts.Cfg.Guard.Secrets = "block" }},
+		{"neither", func(*reapFixture, *scriptedVerifier) {}},
+		{"landed locally", func(f *reapFixture, _ *scriptedVerifier) { f.s.Opts.LocalMerge = true }},
+		{"the agent did not report", func(f *reapFixture, _ *scriptedVerifier) { f.backend.status["C-1"] = model.StatusInProgress }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, remote := verifyFixture(t, nil, 1)
+			f.s.Verifier = nil
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), "printf 'new\\n' > feature.txt\n")
+			hook := filepath.Join(f.s.Opts.Cwd, ".git", "hooks", "pre-commit")
+			// Twice, as one commit is tried: a later one that went through would
+			// publish work nobody verified.
+			write(t, hook, "#!/bin/sh\ntest -e \"$0.2\" && exit 0\ntest -e \"$0.1\" && touch \"$0.2\"\ntouch \"$0.1\"\necho lint says no >&2\nexit 1\n")
+			if err := os.Chmod(hook, 0o700); err != nil { // #nosec G302 -- a hook has to be executable
+				t.Fatal(err)
+			}
+			v := &scriptedVerifier{answers: []string{""}}
+			tc.setup(f, v)
+			f.runOnce(t)
+
+			if st, _ := f.s.Queue.Status("C-1"); st != model.StatusBlocked || len(v.reqs) != 0 {
+				t.Errorf("status = %q after %d verifies, want blocked and none", st, len(v.reqs))
+			}
+			wt := filepath.Join(f.s.Opts.Cwd+".worktrees", "C-1")
+			if _, err := os.Stat(filepath.Join(wt, "feature.txt")); err != nil {
+				t.Errorf("the work is gone: %v", err)
+			}
+			if files, ok := remoteBranchFiles(t, remote, "orch/C-1"); ok {
+				t.Errorf("pushed %q, want nothing", files)
+			}
+			reason, _ := f.backend.eventExtra("C-1", EventFail)["reason"].(string)
+			if !strings.Contains(reason, wt) || !strings.Contains(reason, "lint says no") {
+				t.Errorf("reason = %q, want one naming %s and what the hook said", reason, wt)
+			}
+		})
+	}
+}
+
+// TestAFailedAttemptKeepsWorkThatCannotBeCommitted (#1026): the agent failed,
+// so nothing is published; its half-done work is not deleted either.
+func TestAFailedAttemptKeepsWorkThatCannotBeCommitted(t *testing.T) {
+	f, _ := verifyFixture(t, nil, 1)
+	f.s.Verifier = nil
+	write(t, filepath.Join(f.fakeDir, "C-1.out"), failResponse("503 service unavailable").out)
+	write(t, filepath.Join(f.fakeDir, "C-1.exit"), "1")
+	write(t, filepath.Join(f.fakeDir, "C-1.sh"), "printf 'half\\n' > feature.txt\n")
+	hook := filepath.Join(f.s.Opts.Cwd, ".git", "hooks", "pre-commit")
+	write(t, hook, "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(hook, 0o700); err != nil { // #nosec G302 -- a hook has to be executable
+		t.Fatal(err)
+	}
+	f.runOnce(t)
+	if _, err := os.Stat(filepath.Join(f.s.Opts.Cwd+".worktrees", "C-1", "feature.txt")); err != nil {
+		t.Errorf("the work is gone: %v", err)
 	}
 }

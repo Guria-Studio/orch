@@ -1,9 +1,11 @@
 package notify
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"github.com/Guria-Studio/orch/internal/budget"
 )
 
 // ---- The captured Python payloads ---------------------------------------
@@ -44,12 +50,12 @@ func loadCaptured(t *testing.T) []capturedPOST {
 // field the channel uses.
 func messageOf(t *testing.T, body string) string {
 	t.Helper()
-	var m map[string]string
+	var m map[string]any
 	if err := json.Unmarshal([]byte(body), &m); err != nil {
 		t.Fatalf("decoding %q: %v", body, err)
 	}
 	for _, field := range []string{"text", "content"} {
-		if v, ok := m[field]; ok {
+		if v, ok := m[field].(string); ok {
 			return v
 		}
 	}
@@ -191,7 +197,7 @@ func TestFieldNamesMatchTheServices(t *testing.T) {
 	if len(sent) != 2 {
 		t.Fatalf("posted %d times, want 2", len(sent))
 	}
-	var slack, discord map[string]string
+	var slack, discord map[string]any
 	if err := json.Unmarshal([]byte(sent[0]), &slack); err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +267,7 @@ func TestFirstLine(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := firstLine(tt.reason); got != tt.want {
+			if got := firstLine(tt.reason, reasonMaxChars); got != tt.want {
 				t.Errorf("firstLine(%d chars) = %q (%d chars), want %d chars",
 					len([]rune(tt.reason)), truncForMsg(got), len([]rune(got)), len([]rune(tt.want)))
 			}
@@ -451,5 +457,278 @@ func TestRunSummaryIsPostedWhole(t *testing.T) {
 		if !strings.Contains(body, `orch: Run r finished: 1 done, 1 blocked.\n\nNext:\n1. Retry B.`) {
 			t.Errorf("body = %s", body)
 		}
+	}
+}
+
+// ---- What a channel is allowed to receive --------------------------------
+
+// Every message goes through one sender, so what an agent wrote in a reason
+// cannot ping a channel: Slack's markup is escaped, and Discord is told to
+// parse no mention. Links and emoji orch writes itself are neither.
+func TestAMessageCannotPingTheChannel(t *testing.T) {
+	const reason = "<!channel> @everyone a < b && c > d, see https://github.com/o/r/pull/42?a=1&b=2"
+	sends := map[string]func(n *Notifier){
+		"blocked": func(n *Notifier) { n.Blocked(context.Background(), "T-1", reason) },
+		"stalled": func(n *Notifier) { n.Stalled(context.Background(), time.Minute, reason) },
+		"summary": func(n *Notifier) { n.RunSummary(context.Background(), reason) },
+		"digest":  func(n *Notifier) { n.Test(context.Background(), reason) },
+		"progress": func(n *Notifier) {
+			n.Progress(context.Background(), Progress{Blocked: []BlockedTask{{ID: "T-1", Reason: reason}}})
+		},
+	}
+	const escaped = "&lt;!channel&gt; @everyone a &lt; b &amp;&amp; c &gt; d, see https://github.com/o/r/pull/42?a=1&amp;b=2"
+	for name, send := range sends {
+		t.Run(name, func(t *testing.T) {
+			rec := newRecorder(t, 0)
+			send(&Notifier{SlackWebhook: rec.slackURL(), DiscordWebhook: rec.discordURL()})
+			sent := rec.got()
+			if len(sent) != 2 {
+				t.Fatalf("posted %d times, want 2", len(sent))
+			}
+			if got := messageOf(t, sent[0]); !strings.Contains(got, escaped) {
+				t.Errorf("slack got %q, want it to hold %q", got, escaped)
+			}
+			if got := messageOf(t, sent[1]); !strings.Contains(got, reason) {
+				t.Errorf("discord got %q, want the reason as it is", got)
+			}
+			var discord struct {
+				Allowed *struct {
+					Parse []string `json:"parse"`
+				} `json:"allowed_mentions"`
+			}
+			if err := json.Unmarshal([]byte(sent[1]), &discord); err != nil {
+				t.Fatal(err)
+			}
+			if discord.Allowed == nil || discord.Allowed.Parse == nil || len(discord.Allowed.Parse) != 0 {
+				t.Errorf("discord body %s, want allowed_mentions with an empty parse list", sent[1])
+			}
+			if strings.Contains(sent[0], "allowed_mentions") {
+				t.Errorf("slack body %s has a Discord field", sent[0])
+			}
+		})
+	}
+}
+
+// A secret in a reason never leaves the machine: a reason is withheld, and
+// so is the line of any other message that holds one. The home directory,
+// which names the operator, goes too.
+func TestAMessageCarriesNoSecret(t *testing.T) {
+	// Assembled here so no scanner takes this file for a leak.
+	secret := "ghp_" + strings.Repeat("A1b2", 9)
+	t.Setenv("HOME", "/home/you")
+	rec := newRecorder(t, 0)
+	n := &Notifier{SlackWebhook: rec.slackURL()}
+	ctx := context.Background()
+	n.Blocked(ctx, "T-1", "push failed with "+secret)
+	n.Progress(ctx, Progress{Blocked: []BlockedTask{{ID: "T-1", Reason: "push failed with " + secret}, {ID: "T-2", Reason: "no such file: /home/you/project/a.go"}}})
+	n.RunSummary(ctx, "Run r finished.\nT-1 stopped — "+secret+"\nNext: retry")
+
+	want := []string{
+		":no_entry: orch: task `T-1` blocked — withheld: it holds a GitHub token",
+		"  T-1 — withheld: it holds a GitHub token\n  T-2 — no such file: ~/project/a.go\n",
+		"orch: Run r finished.\n[line withheld: it holds a GitHub token]\nNext: retry",
+	}
+	sent := rec.got()
+	if len(sent) != len(want) {
+		t.Fatalf("posted %d times, want %d", len(sent), len(want))
+	}
+	for i, body := range sent {
+		got := messageOf(t, body)
+		if strings.Contains(got, secret) || !strings.Contains(got, want[i]) {
+			t.Errorf("message %d = %q, want it to hold %q and no token", i, got, want[i])
+		}
+	}
+	if text := ProgressText(Progress{Blocked: []BlockedTask{{ID: "T-1", Reason: secret}}}); strings.Contains(text, secret) {
+		t.Errorf("the run's output would hold the token: %q", text)
+	}
+}
+
+// Bytes that are not UTF-8, which a CLI's output may hold, count one each.
+func TestTheDiscordCutCountsInvalidBytes(t *testing.T) {
+	if got := units(cutToUnits(strings.Repeat("\xff", 2500), discordMaxUnits)); got != discordMaxUnits {
+		t.Errorf("cut to %d units, want %d", got, discordMaxUnits)
+	}
+}
+
+// Discord refuses a message over 2,000 UTF-16 units. Any message is cut to
+// it, at a line's end when it has lines; Slack gets all of it.
+func TestALongMessageFitsDiscord(t *testing.T) {
+	lines := strings.Repeat("a line of the summary\n", 200)
+	for name, text := range map[string]string{
+		"many lines":              lines,
+		"one line of wide emoji":  strings.Repeat("\U0001F680", 1500),
+		"exactly the limit":       strings.Repeat("x", 2000),
+		"one unit over the limit": strings.Repeat("x", 1999) + "\U0001F680",
+		"a short first line":      "title\n" + strings.Repeat("y", 2500),
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := newRecorder(t, 0)
+			n := &Notifier{SlackWebhook: rec.slackURL(), DiscordWebhook: rec.discordURL()}
+			n.Test(context.Background(), text)
+			sent := rec.got()
+			if got := messageOf(t, sent[0]); got != text {
+				t.Errorf("slack got %d characters of %d", len([]rune(got)), len([]rune(text)))
+			}
+			got := messageOf(t, sent[1])
+			units := len(utf16.Encode([]rune(got)))
+			if units > 2000 || !utf8.ValidString(got) || strings.ContainsRune(got, utf8.RuneError) {
+				t.Errorf("discord got %d units, valid %v", units, utf8.ValidString(got))
+			}
+			fits := len(utf16.Encode([]rune(text))) <= 2000
+			if fits != (got == text) || fits == strings.HasSuffix(got, discordCutNote) {
+				t.Errorf("fits = %v, yet discord got %q", fits, truncForMsg(got))
+			}
+			if units < 1900 {
+				t.Errorf("cut to %d units, far more than needed", units)
+			}
+		})
+	}
+}
+
+// A webhook URL is the credential: whatever goes wrong with a POST, the log
+// says which channel, which host and why, and never the URL's path. net/http
+// puts the whole URL in its errors, and a redirect's Location in the reason.
+func TestAFailedPostNeverLogsTheWebhookURL(t *testing.T) {
+	const path = "/services/PLACEHOLDER-NOT-A-REAL-HOOK"
+	status := newRecorder(t, http.StatusForbidden)
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://[::1"+r.URL.Path)
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(redirect.Close)
+
+	tests := []struct {
+		name string
+		url  string
+		want []string
+	}{
+		{"nothing listens", "http://127.0.0.1:1" + path, []string{"channel=content", "host=127.0.0.1:1", "refused"}},
+		{"a scheme http does not speak", "gopher://hooks.example" + path, []string{"host=hooks.example", "unsupported protocol scheme"}},
+		{"a URL that does not parse", "http://[::1]:named" + path, []string{"bad webhook URL", "channel=content", "notifications.discord_webhook"}},
+		{"a broken escape in the secret part", "http://hooks.example/%zz" + path, []string{"bad webhook URL"}},
+		{"the channel refuses it", status.srv.URL + path, []string{"status=403"}},
+		{"a redirect that echoes the path", redirect.URL + path, []string{"Location"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var log bytes.Buffer
+			n := &Notifier{DiscordWebhook: tt.url, Timeout: 5 * time.Second,
+				Log: slog.New(slog.NewTextHandler(&log, nil))}
+			if n.Test(context.Background(), "x") {
+				t.Fatal("Test reported success")
+			}
+			if strings.Contains(log.String(), "PLACEHOLDER") || strings.Contains(log.String(), "%zz") {
+				t.Errorf("the log holds the webhook URL's path:\n%s", log.String())
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(log.String(), want) {
+					t.Errorf("the log lacks %q:\n%s", want, log.String())
+				}
+			}
+		})
+	}
+}
+
+// A reason keeps what the operator needs to act on, and loses the value of a
+// credential. `needs secret: NAME` is how orch_ask tells agents to ask for one.
+func TestAReasonLosesCredentialsAndKeepsItsWords(t *testing.T) {
+	aws := "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYzz9"
+	for _, tt := range []struct{ name, reason, want string }{
+		// What an operator has to read.
+		{"the variable to set", "needs secret: STRIPE_API_KEY in .env", ""},
+		{"a variable with digits", "needs secret: `S3_KEY_V2_PROD` in .env", ""},
+		{"a variable reference", "token=${GITHUB_TOKEN_V2} is empty", ""},
+		{"a password's variable", "needs password: DB_PASSWORD in .env", ""},
+		{"a secret key's variable", "needs secret: STRIPE_SECRET_KEY in .env", ""},
+		{"a secret key set from a variable", "SECRET_KEY=${DJANGO_SECRET_KEY} is empty", ""},
+		{"prose after a secret key", "Missing SECRET_KEY: set it in .env", ""},
+		{"prose after a secret key base", "SECRET_KEY_BASE: run `rails secret` to make one", ""},
+		{"prose after the key", "Missing API_KEY: set it in .env", ""},
+		{"a parser error", "Unexpected token: '}' at src/app.ts:14", ""},
+		{"a parser error at a file", "Unexpected token: src/v2/app1.ts:14:3", ""},
+		{"a file", "bad private_key: ./keys/deploy2024.pem not found", ""},
+		{"a password in a sentence", "Wrong password: user admin cannot log in", ""},
+		{"a digest line of a phase", "Reset password: 3/5 — ETA 2026-12-24", ""},
+		{"an accented sentence", "password: não pode ser vazio", ""},
+		{"a variable without an underscore", "needs password: PGPASSWORD", ""},
+		{"a path without an extension", "private_key: ~/.ssh/id_ed25519 not found", ""},
+		{"a system path", "secret: /etc/ssl/private/app1 is not readable", ""},
+		{"a resource name with digits", "needs secret: stripe-webhook-v2 in the vault", ""},
+		{"a flag that is missing", "run it again with --token STRIPE_API_KEY", ""},
+		{"a name that starts like a key", "sk-learn-pipeline-with-a-very-long-kebab-name-here failed", ""},
+		{"an empty value", `password="" is not allowed`, ""},
+		// What must not leave.
+		{"a short password", "login failed with password=hunter2", "login failed with password=[redacted]"},
+		{"a password without digits", "password=correcthorse was refused", "password=[redacted] was refused"},
+		{"a password in YAML", "db.password: correcthorse", "db.password: [redacted]"},
+		{"a password with a digit after a colon", "password: hunter2 was refused", "password: [redacted] was refused"},
+		{"a quoted password", "PASSWD='correct horse' failed", "PASSWD=[redacted] failed"},
+		{"a token", "api_key=abc123def456, retrying", "api_key=[redacted], retrying"},
+		{"a token after a colon", "Invalid token: abc123def456", "Invalid token: [redacted]"},
+		{"a quoted token", `secret = "abc123def456" rejected`, `secret = [redacted] rejected`},
+		{"an AWS secret, which has slashes", "aws_secret_access_key=" + aws, "aws_secret_access_key=[redacted]"},
+		{"a Django secret key", "SECRET_KEY = 'django-insecure-abc123def456'", "SECRET_KEY = [redacted]"},
+		{"a Stripe secret key", "STRIPE_SECRET_KEY: abc123def456 was refused", "STRIPE_SECRET_KEY: [redacted] was refused"},
+		{"a Rails secret key base", "SECRET_KEY_BASE=abc123def456", "SECRET_KEY_BASE=[redacted]"},
+		{"a password that is a common word in capitals", "password=PASSWORD123", "password=[redacted]"},
+		{"a slash first, as base64 may", "secret: /9fA" + aws, "secret: [redacted]"},
+		{"a base32 secret", "secret=JBSWY3DPEHPK3PXP", "secret=[redacted]"},
+		{"JSON", `body {"token":"abc123def456","password":"correcthorse","user":"ana"}`,
+			`body {"token":[redacted],"password":[redacted],"user":"ana"}`},
+		{"a pair behind a key that is prose", "needs secret: password=correcthorse", "needs secret: password=[redacted]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.want == "" {
+				tt.want = tt.reason
+			}
+			rec := newRecorder(t, 0)
+			n := &Notifier{DiscordWebhook: rec.discordURL()}
+			n.Blocked(context.Background(), "T-1", tt.reason)
+			n.RunSummary(context.Background(), tt.reason)
+			sent := rec.got()
+			if got, want := messageOf(t, sent[0]), ":no_entry: orch: task `T-1` blocked — "+tt.want; got != want {
+				t.Errorf("blocked sent %q\nwant %q", got, want)
+			}
+			if got, want := messageOf(t, sent[1]), "orch: "+tt.want; got != want {
+				t.Errorf("summary sent %q\nwant %q", got, want)
+			}
+		})
+	}
+}
+
+// Every message is cleaned by the one sender, whatever words it: home paths,
+// credential pairs and tokens, on any of its lines.
+func TestEveryMessageIsCleaned(t *testing.T) {
+	t.Setenv("HOME", "/home/you")
+	// Assembled here so no scanner takes this file for a leak.
+	token := "glpat-" + strings.Repeat("A1b2", 5)
+	const text = "see /home/you/app/a.go password=hunter2"
+	dirty := text + " " + token
+	const clean = "see ~/app/a.go password=[redacted] [redacted]"
+	for name, send := range map[string]func(ctx context.Context, n *Notifier){
+		"blocked":    func(ctx context.Context, n *Notifier) { n.Blocked(ctx, "T-1", dirty) },
+		"stalled":    func(ctx context.Context, n *Notifier) { n.Stalled(ctx, time.Minute, dirty) },
+		"ci blocked": func(ctx context.Context, n *Notifier) { n.CIBlocked(ctx, "T-1", dirty, 3) },
+		"summary":    func(ctx context.Context, n *Notifier) { n.RunSummary(ctx, "Run r finished.\n"+dirty+"\nNext:") },
+		"budget":     func(ctx context.Context, n *Notifier) { n.BudgetAlert(ctx, budget.Alert{Provider: dirty}) },
+		"digest and test": func(ctx context.Context, n *Notifier) {
+			n.Test(ctx, DigestText("1 of 2 done.", []Milestone{{Name: dirty, Total: 2}}))
+		},
+		"progress": func(ctx context.Context, n *Notifier) {
+			n.Progress(ctx, Progress{Blocked: []BlockedTask{{ID: "T-1", Reason: dirty}}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := newRecorder(t, 0)
+			send(context.Background(), &Notifier{SlackWebhook: rec.slackURL(), DiscordWebhook: rec.discordURL()})
+			for _, body := range rec.got() {
+				if got := messageOf(t, body); !strings.Contains(got, clean) || strings.Contains(got, "hunter2") || strings.Contains(got, "/home/you") {
+					t.Errorf("sent %q, want it to hold %q", got, clean)
+				}
+			}
+			if len(rec.got()) != 2 {
+				t.Errorf("posted %d times, want 2", len(rec.got()))
+			}
+		})
 	}
 }

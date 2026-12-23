@@ -110,8 +110,24 @@ func RecordStart(ctx context.Context, b state.Backend, runID string, d Dispatch,
 	return nil
 }
 
-// RecordFinish writes the spend row and the outcome event, and clears the
-// in-flight row.
+// RecordExit writes what an attempt cost and how its agent ended, as soon as
+// the process is gone: the local verify that follows takes minutes, and an
+// orch that died in it lost both (#1006). Not the outcome event: it says what
+// became of the attempt, which nobody knows yet. RecordFinish writes the same
+// two rows again, and neither is counted twice.
+func RecordExit(ctx context.Context, b state.Backend, runID string, d Dispatch, o Outcome, attempt int) error {
+	if err := b.RecordSpend(ctx, spendRow(d, o, attempt)); err != nil {
+		return fmt.Errorf("record spend for %s: %w", d.Req.TaskID, err)
+	}
+	ts := utcSecond(o.StartedAt.Add(o.Duration))
+	if err := b.RecordAttempt(ctx, attemptRow(runID, d, o, ts, attempt)); err != nil {
+		return fmt.Errorf("record attempt for %s: %w", d.Req.TaskID, err)
+	}
+	return nil
+}
+
+// RecordFinish writes the spend row, the attempt and the outcome event, and
+// clears the in-flight row.
 //
 // Spend is recorded whether or not the dispatch succeeded: a failed run has
 // usually already been paid for, and NFR-OBS-2 promises exactly one spend row
@@ -120,12 +136,14 @@ func RecordStart(ctx context.Context, b state.Backend, runID string, d Dispatch,
 //
 // The spend row goes first. If the process dies between the two writes, the
 // cost is already accounted for; the reverse order would lose real money from
-// the budget guardrail's view.
+// the budget guardrail's view. The attempt goes before the event, so a sweep
+// that finds the in-flight row still there can write the event from it
+// (recoverOutcome).
 func RecordFinish(ctx context.Context, b state.Backend, runID string, d Dispatch, o Outcome, attempt int) error {
 	ts := utcSecond(o.StartedAt.Add(o.Duration))
 
-	if err := b.RecordSpend(ctx, spendRow(d, o, attempt)); err != nil {
-		return fmt.Errorf("record spend for %s: %w", d.Req.TaskID, err)
+	if err := RecordExit(ctx, b, runID, d, o, attempt); err != nil {
+		return err
 	}
 
 	if err := b.AppendEvent(ctx, runID, outcomeEvent(runID, d, o, ts, attempt)); err != nil {
@@ -136,10 +154,6 @@ func RecordFinish(ctx context.Context, b state.Backend, runID string, d Dispatch
 		if err := b.AppendEvent(ctx, runID, *ev); err != nil {
 			return fmt.Errorf("append model_mismatch event for %s: %w", d.Req.TaskID, err)
 		}
-	}
-
-	if err := b.RecordAttempt(ctx, attemptRow(runID, d, o, ts, attempt)); err != nil {
-		return fmt.Errorf("record attempt for %s: %w", d.Req.TaskID, err)
 	}
 
 	if err := b.ClearDispatch(ctx, runID, d.Req.TaskID); err != nil {
@@ -341,6 +355,11 @@ func NewStateRecorder(b state.Backend) StateRecorder { return StateRecorder{Back
 // RecordDispatchAndEvent writes the in-flight row and the `dispatch` event.
 func (r StateRecorder) RecordDispatchAndEvent(ctx context.Context, runID string, d Dispatch, sp *Spawned, attempt int) error {
 	return RecordStart(ctx, r.Backend, runID, d, sp, attempt)
+}
+
+// RecordExit on the adapter writes the spend row and the attempt.
+func (r StateRecorder) RecordExit(ctx context.Context, runID string, d Dispatch, o Outcome, attempt int) error {
+	return RecordExit(ctx, r.Backend, runID, d, o, attempt)
 }
 
 // RecordFinish on the adapter writes the spend row, the outcome event and

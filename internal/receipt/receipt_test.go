@@ -127,6 +127,20 @@ func TestLatestSkipsAnUnfinishedRun(t *testing.T) {
 	}
 }
 
+// A run that died while a finished agent's work was being verified did not do
+// the task: the next run writes the agent's success into it, and then that it
+// took the task over (#1006).
+func TestAReconciledTaskIsNotTheDeadRunsWork(t *testing.T) {
+	r := Build([]state.Event{
+		{RunID: "r", EventType: "dispatch", TaskID: "A", Backend: "claude", TS: "2026-09-10T10:00:00Z"},
+		{RunID: "r", EventType: "success", TaskID: "A", Backend: "claude", TS: "2026-09-10T10:20:00Z"},
+		{RunID: "r", EventType: "reconciled", TaskID: "A", Backend: "claude", TS: "2026-09-10T12:00:00Z"},
+	}, nil, nil, nil, pricing.Table{}, "r")
+	if r == nil || len(r.Done) != 0 || len(r.Blocked) != 0 || r.FailedAttempts != 0 {
+		t.Errorf("receipt = %+v, want the task neither done nor blocked", r)
+	}
+}
+
 // A task blocked and then done in the same run counts once, as done; spend
 // outside the run's window is not the run's.
 func TestOutcomesAndSpendWindow(t *testing.T) {

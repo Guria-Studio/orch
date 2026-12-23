@@ -231,6 +231,88 @@ func TestFindingsAutoSendSendsWithoutAsking(t *testing.T) {
 	}
 }
 
+// A report something was redacted from came close to a credential, so it is
+// asked about even with the preference on (#1007); the others still go.
+func TestFindingsAutoSendHoldsARedactedReport(t *testing.T) {
+	r := newFindingsRig(t)
+	if err := r.f.SetAutoSend(true); err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, q := range []struct{ title, body string }{
+		{"deploy fails with token=[redacted]", "b"},
+		{"t", "it ran `deploy --token [redacted]`"},
+		// Queued by an orch that did not know the shape: judged by today's.
+		{"t", "it ran `deploy --token abc123def456`"},
+		{"curl -u ana:hunter2 fails", "b"},
+		{"a path is not a secret", "in " + home + "/x"},
+	} {
+		r.q.add("", "app", int64(i+3), q.title)
+		r.q.rows["/p/app"][i]["body"] = q.body
+	}
+	r.f.check(r.local(row("app", "My app")))
+	ev := r.take()
+	if len(ev) != 1 || len(ev[0].Ask) != 4 || len(ev[0].Sent) != 1 || ev[0].Sent[0].Finding.ID != 7 || ev[0].Failed != nil {
+		t.Fatalf("events = %+v, want #3 to #6 asked about and #7 sent", ev)
+	}
+	for i, n := range ev[0].Ask {
+		if n.ID != int64(i+3) || !n.Hold {
+			t.Errorf("asked %+v, want #%d marked to hold", n, i+3)
+		}
+	}
+	if ev[0].Sent[0].Finding.Hold {
+		t.Error("#7 was sent and marked to hold")
+	}
+}
+
+// A value orch does not find the end of, or whose shape it only half knows, is
+// still marked where it starts: that mark is what keeps the report from being
+// sent by itself with the rest of the value in it.
+func TestFindingsAutoSendHoldsWhatIsOnlyPartlyRedacted(t *testing.T) {
+	r := newFindingsRig(t)
+	if err := r.f.SetAutoSend(true); err != nil {
+		t.Fatal(err)
+	}
+	bodies := []string{
+		"password: | # note\n  hunter2abc",
+		"password: |\r\n  hunter2abc\r\n",
+		"> password: |\n>   hunter2abc",
+		"password:\n  - hunter2abc",
+		"* password: |\n    hunter2abc",
+		"+ password: |\n    hunter2abc",
+		"1. password: |\n     hunter2abc",
+		"+password: |\n+  hunter2abc",
+		"{password: |\n  hunter2abc}",
+		"password: - hunter2abc",
+		"password: > hunter2abc",
+		"| password: | hunter2abc |",
+		"token: -> hunter2abc",
+		"secrets => hunter2abc",
+	}
+	for i, body := range bodies {
+		r.q.add("", "app", int64(i+3), "t")
+		r.q.rows["/p/app"][i]["body"] = body
+	}
+	r.f.check(r.local(row("app", "My app")))
+	held := map[int64]bool{}
+	for _, ev := range r.take() {
+		for _, s := range ev.Sent {
+			t.Errorf("%q was sent by itself", bodies[s.Finding.ID-3])
+		}
+		for _, n := range ev.Ask {
+			held[n.ID] = n.Hold
+		}
+	}
+	for i, body := range bodies {
+		if !held[int64(i+3)] {
+			t.Errorf("%q was not held", body)
+		}
+	}
+}
+
 // An automatic send that fails says so once, asks about that finding, and
 // stops sending by itself: the next ticks ask instead of trying gh again,
 // until the person acts (turns the preference on again, or a Send of theirs
@@ -381,7 +463,7 @@ func TestFindingsEndToEndOverARealProject(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = proj.Close() })
 	id, err := proj.Backend.QueueFinding(ctx, state.QueuedFinding{Title: "run ignores --max-tasks",
-		Body: "## Summary\nrun ignores --max-tasks", QueuedAt: time.Now()})
+		Body: "## Summary\nrun ignores --max-tasks with token=abc123def456", QueuedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,11 +485,15 @@ func TestFindingsEndToEndOverARealProject(t *testing.T) {
 		t.Fatalf("events = %+v", events)
 	}
 	a := events[0].Ask[0]
+	// Queued without today's rules: the dialog shows what Send will file.
+	if want := "## Summary\nrun ignores --max-tasks with token=[redacted]"; a.Body != want || !a.Hold {
+		t.Errorf("asked about %+v, want the body %q, held", a, want)
+	}
 	url, err := f.Send(a.ServerID, a.ProjectID, a.ID)
 	if err != nil || url != "https://github.com/Guria-Studio/orch/issues/4242" {
 		t.Fatalf("Send = %q, %v", url, err)
 	}
-	if b := readFile(t, args); !strings.Contains(b, "issue\ncreate\n--repo\nGuria-Studio/orch\n--title\nrun ignores --max-tasks\n") {
+	if b := readFile(t, args); !strings.Contains(b, "issue\ncreate\n--repo\nGuria-Studio/orch\n--title\nrun ignores --max-tasks\n") || !strings.Contains(b, a.Body) {
 		t.Errorf("gh ran with %q", b)
 	}
 	rows, err := proj.Backend.QueuedFindings(ctx)

@@ -96,7 +96,8 @@ type Daemon struct {
 	repos workspace.Repos
 
 	mu      sync.Mutex
-	closing bool              // Close ran: no new session opens
+	closing bool              // Close ran, or a shutdown is ending sessions: no new session opens
+	closed  bool              // Close ran: closing stays for good
 	byTerm  map[string]string // local Terminals id -> session id, while it is registered
 	// termsOpening counts the term.open calls between the terminal's start
 	// (admission and the spawn, outside d.mu, #819) and its registration,
@@ -192,6 +193,7 @@ func New(opts Options) (*Daemon, error) {
 	d.portfolio = &portfolio{open: opts.Portfolio, logf: d.logf}
 	hopts := hostOptions(home, folders.roots, d.termExited, d.forgetTerm, d.chatEnded)
 	hopts.Portfolio = d.portfolio.get
+	hopts.Logf = d.logf
 	hopts.OrchBin = runBinary(home, opts.Build) // run.start (handlers_runs.go)
 	d.host = local.New(hopts)
 	d.prs = hopts.PRs
@@ -255,6 +257,7 @@ func (d *Daemon) forgetTerm(term string) {
 func (d *Daemon) Close() error {
 	d.mu.Lock()
 	d.closing = true
+	d.closed = true
 	d.mu.Unlock()
 	var errs []error
 	for _, s := range d.sessions.List() {

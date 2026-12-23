@@ -28,8 +28,10 @@ export function About(): $CancellablePromise<$models.About> {
 
 /**
  * Add is bound: it serves the projects in path (a folder, or a glob of
- * folders) beside the others and saves the list. A path that opens nothing
- * is refused and nothing changes; one already listed is kept once.
+ * folders) beside the others and saves the list. A path that matches no folder
+ * is refused (files.folder_not_found) and nothing changes. One already listed
+ * is kept once; when a folder of it is not served (its drive was not connected
+ * when the app started), the list is opened again.
  */
 export function Add(path: string): $CancellablePromise<void> {
     return $Call.ByID(3800321073, path);
@@ -130,6 +132,15 @@ export function Prefs(): $CancellablePromise<$models.Prefs> {
  */
 export function Remove(path: string): $CancellablePromise<void> {
     return $Call.ByID(1963355310, path);
+}
+
+/**
+ * SavedEntry is bound: what of the saved list covers folder, itself or a glob
+ * that matches it, whether or not the folder is there; "" when nothing does.
+ * Add of that entry is how to try again a folder that was not found.
+ */
+export function SavedEntry(folder: string): $CancellablePromise<string> {
+    return $Call.ByID(227455335, folder);
 }
 
 /**

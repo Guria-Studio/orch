@@ -81,6 +81,10 @@ type ProjectRun struct {
 	autoPR       bool
 	localMerge   bool
 	noPush       bool
+
+	// now and sleep replace the loop's clock in tests; nil is the real one.
+	now   func() time.Time
+	sleep func(time.Duration)
 }
 
 // FromProject wires a run of p: it seeds the database with the DAG, starts
@@ -236,7 +240,7 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 			scheduler.Verifier = opts.Verifier
 		} else if cfg.Verify.Enabled {
 			scheduler.Verifier = verify.Verifier{Cfg: cfg.Verify, Base: cfg.Dispatch.BaseBranch, E2EVideo: cfg.Evidence.Video, RequireTests: cfg.Dispatch.TDD, Rules: cfg.Knowledge.Enabled, SpecRoot: cfg.SpecRoot,
-				Once: OneShot{State: backend, Gate: budgetGate}}
+				Once: OneShot{State: backend, Gate: budgetGate}, Off: providerTurnedOff(backend)}
 		}
 	} else if cfg.Verify.Enabled {
 		_, _ = fmt.Fprintln(r.stderr, "note: verify.enabled needs dispatch.worktree_mode; the work is not verified before it is published")
@@ -266,9 +270,13 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	}
 
 	runner := NewRunner(scheduler)
+	if r.now != nil {
+		runner.now, runner.sleep, scheduler.now = r.now, r.sleep, r.now
+	}
 	// Resume: the same backend answers which dispatches a previous run left
 	// behind, so a crashed orch's rows do not hold tasks in-progress forever.
 	runner.Dispatches = backend
+	runner.Attempts = backend
 	// And adopts statuses a person or a failed write changed in the
 	// database while this run held another view (#255).
 	runner.Statuses = StateRecorder{Backend: backend}
@@ -308,10 +316,48 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	}
 	if budgetGate != nil {
 		scheduler.Budget = budgetGate
+		scheduler.Notices = r.stderr
 		runner.Budget = budgetGate
 		runner.Alerts = newBudgetAlerts(r.notifyCfg, r.Notifier, budgetGate, backend, r.RunID)
 	}
+	runner.Progress = r.progressReporter(scheduler, budgetGate)
 	return runner.Run(ctx)
+}
+
+// progressReporter is the periodic progress report (#625), nil on a run that
+// is not the project's own: `orch bench`'s isolated copy and curate's one
+// task. Built whatever notifications.progress says, off included, so turning
+// it on in config.yaml reaches a run that started with it off. Its reads go
+// through the run's own project, on the loop's goroutine.
+func (r *ProjectRun) progressReporter(s *Scheduler, gate *budget.Gate) *ProgressReporter {
+	if r.opts.Isolated || r.opts.Tasks != nil {
+		return nil
+	}
+	paths := r.Project.Paths
+	var usage BudgetUsage
+	if gate != nil {
+		usage = gate
+	}
+	out := r.opts.Out
+	if out == nil {
+		out = os.Stdout
+	}
+	return &ProgressReporter{
+		Settings: r.Project.Config.Notifications.Progress,
+		Reload:   reloadProgress(paths.ConfigYAML, paths.Root),
+		Build: func(ctx context.Context, now time.Time) (notify.Progress, error) {
+			// The queue's tasks: tasks.json as this run last took it.
+			scope := ProgressScope{Only: r.opts.Only, MaxTasks: r.opts.MaxTasks, Started: s.dispatchedIDs}
+			p, err := ProgressOf(ctx, r.Project, s.Queue.AllTasks(), scope, usage, now)
+			if r.opts.TaskLocks {
+				// Other instances report on the same project; the ETA is this one's.
+				p.Run = r.RunID[:min(8, len(r.RunID))]
+			}
+			return p, err
+		},
+		Notify: r.Notifier,
+		Out:    out,
+	}
 }
 
 // tasksSeeder is the slice of the backend a reload needs.

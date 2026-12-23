@@ -307,6 +307,7 @@ export const pt = {
   "task.ev.timeout": "estourou o tempo",
   "task.ev.block": "bloqueou a tarefa",
   "task.ev.retry": "agendou uma nova tentativa",
+  "task.ev.verify_started": "começou",
   "task.ev.verify_failed": "falhou",
   "task.ev.verify_passed": "passou",
   "task.ev.files_overlap": "avisa que esta tarefa compartilha arquivos com outra em andamento",

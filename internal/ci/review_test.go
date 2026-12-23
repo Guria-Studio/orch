@@ -338,3 +338,25 @@ func TestReadOnlyOpencodeDisablesOrchsMCP(t *testing.T) {
 		t.Errorf("claude's review env = %q, want none", env)
 	}
 }
+
+// TestReadOnlyArgvLeavesOutAnEmptyModel (#1002): review_model is empty by
+// default and means the CLI's own model. Passed on as `-m ""`, codex exited at
+// once and every review of the project was lost.
+func TestReadOnlyArgvLeavesOutAnEmptyModel(t *testing.T) {
+	for _, b := range ReviewBackends {
+		p, err := providers.Get(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []string{"", "some-model"} {
+			argv, err := ReadOnlyArgv(p, providers.Request{TaskID: ReviewTaskID, Route: model.RouteEntry{Backend: b, CLIModel: m}, PromptText: "p"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			flag := slices.Contains(argv, "-m") || slices.Contains(argv, "--model")
+			if flag != (m != "") || (m != "" && !slices.Contains(argv, m)) {
+				t.Errorf("%s with model %q: argv = %q", b, m, argv)
+			}
+		}
+	}
+}

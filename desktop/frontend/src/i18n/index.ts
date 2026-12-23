@@ -2,6 +2,8 @@ import { useSyncExternalStore } from "react";
 import { en } from "./en";
 import { es } from "./es";
 import { pt } from "./pt";
+import type { en as missing } from "./parts/missing";
+import type { en as runfeed } from "./parts/runfeed";
 
 // The app's languages, after the operator SPA's (web/src/i18n): en is the
 // source dictionary, flat dotted keys grouped by the surface that reads them;
@@ -9,8 +11,9 @@ import { pt } from "./pt";
 // `tsc` instead of rendering a key. A plural message is { one, other } and
 // picks by the `count` variable. No i18n dependency.
 export type Plural = { one: string; other: string };
-export type MessageKey = keyof typeof en;
-export type Dictionary = Record<MessageKey, string | Plural>;
+export type Dictionary = Record<keyof typeof en, string | Plural>;
+// The dictionary's keys, and those a lazy chunk adds with it (addMessages).
+export type MessageKey = keyof Dictionary | keyof typeof runfeed | keyof typeof missing;
 export type Vars = Record<string, string | number>;
 
 export type Lang = "en" | "es" | "pt";
@@ -21,7 +24,14 @@ export const LANGUAGE_PREFS: readonly LanguagePref[] = ["system", "en", "es", "p
 /** Each language named in itself, for the selector. */
 export const LANGUAGE_NAMES: Record<Lang, string> = { en: "English", es: "Español", pt: "Português" };
 
-const DICTIONARIES: Record<Lang, Dictionary> = { en, es, pt };
+type Messages = Partial<Record<MessageKey, string | Plural>>;
+const DICTIONARIES: Record<Lang, Messages> = { en: { ...en }, es: { ...es }, pt: { ...pt } };
+
+/** Adds the messages of a surface that loads on demand; until then t shows its keys as they are. */
+export function addMessages(part: Record<Lang, Messages>) {
+  for (const lang of LANGS) Object.assign(DICTIONARIES[lang], part[lang]);
+}
+
 // Spanish is neutral (no region); Portuguese is Brazil's.
 const LOCALES: Record<Lang, string> = { en: "en-US", es: "es", pt: "pt-BR" };
 // Lists keep the app's English style, "a, b and c", with no serial comma.
@@ -113,12 +123,12 @@ export function pluralForm(_lang: Lang, n: number): keyof Plural {
 
 /** Whether key is in the dictionary (a code sent by the Go side may not be). */
 export function hasKey(key: string): key is MessageKey {
-  return Object.prototype.hasOwnProperty.call(en, key);
+  return Object.prototype.hasOwnProperty.call(DICTIONARIES.en, key);
 }
 
 /** Look a message up; `{name}` placeholders take vars, a plural message picks its form by vars.count. */
 export function t(key: MessageKey, vars?: Vars): string {
-  const entry: string | Plural | undefined = DICTIONARIES[current][key] ?? en[key];
+  const entry: string | Plural | undefined = DICTIONARIES[current][key] ?? DICTIONARIES.en[key];
   // A key missing from the dictionary shows itself rather than crashing the page.
   if (entry === undefined) return key;
   let text = typeof entry === "string" ? entry : entry[pluralForm(current, Number(vars?.count ?? 0))];

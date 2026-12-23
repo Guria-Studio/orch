@@ -173,6 +173,9 @@ export const en = {
   "shell.changes.blocked": "Blocked.",
 
   "shell.terminal.exited": "[process exited]",
+  "shell.terminal.load_failed": "The terminal did not load: {error}",
+  "shell.terminal.paste_refused":
+    "Several lines cannot be pasted until the shell is ready, so they were not sent. What you typed meanwhile was dropped too.",
   "shell.md.image": "[image]",
   "shell.md.image_alt": "[image: {alt}]",
 
@@ -395,6 +398,9 @@ export const es = {
   "shell.changes.blocked": "Bloqueada.",
 
   "shell.terminal.exited": "[el proceso terminó]",
+  "shell.terminal.load_failed": "La terminal no se cargó: {error}",
+  "shell.terminal.paste_refused":
+    "No podés pegar varias líneas hasta que el shell esté listo, así que no se enviaron. Lo que escribiste mientras tanto también se descartó.",
   "shell.md.image": "[imagen]",
   "shell.md.image_alt": "[imagen: {alt}]",
 
@@ -617,6 +623,9 @@ export const pt = {
   "shell.changes.blocked": "Bloqueada.",
 
   "shell.terminal.exited": "[o processo terminou]",
+  "shell.terminal.load_failed": "O terminal não carregou: {error}",
+  "shell.terminal.paste_refused":
+    "Não é possível colar várias linhas até o shell estar pronto, então elas não foram enviadas. O que você digitou enquanto isso também foi descartado.",
   "shell.md.image": "[imagem]",
   "shell.md.image_alt": "[imagem: {alt}]",
 

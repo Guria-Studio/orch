@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -63,6 +64,14 @@ type DispatchReader interface {
 	ClearDispatch(ctx context.Context, runID, taskID string) error
 }
 
+// AttemptStore is where the orphan sweep reads how an attempt ended, and
+// writes the outcome its orch did not live to record.
+type AttemptStore interface {
+	Attempts(ctx context.Context) ([]state.Attempt, error)
+	Task(ctx context.Context, taskID string) (state.TaskRuntime, error)
+	AppendEvent(ctx context.Context, runID string, e state.Event) error
+}
+
 // StatusReader reads one task's status from the source of truth.
 type StatusReader interface {
 	TaskStatus(ctx context.Context, taskID string) (model.Status, error)
@@ -76,11 +85,16 @@ type Runner struct {
 	Budget BudgetWindow
 	// Dispatches backs the orphan sweep. Nil disables it.
 	Dispatches DispatchReader
+	// Attempts lets the sweep keep the outcome of an attempt whose agent had
+	// finished when its orch died (#1006). Nil leaves it unrecorded.
+	Attempts AttemptStore
 	// CI watches the pull requests this run opened. Nil disables it, which
 	// is every project not running worktree mode with auto-PR.
 	CI *CIPoller
 	// Alerts announces budget windows near or at their cap. Nil disables it.
 	Alerts *BudgetAlerts
+	// Progress sends the periodic progress report (#625). Nil disables it.
+	Progress *ProgressReporter
 	// Statuses is the database's view of each task, which this run adopts
 	// where it changed behind the run's back. Nil disables it.
 	Statuses StatusReader
@@ -216,6 +230,9 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 			r.lastBudgetAlert = r.now()
 			r.Alerts.Check(ctx, r.lastBudgetAlert, s.budgetWaiting())
 		}
+		// Here for the same reason: a capped sleep is when a heartbeat says
+		// the run is still alive.
+		r.Progress.Check(ctx, r.now())
 
 		// Every provider capped and nothing running: sleep until the window
 		// resets rather than spinning. Only with nothing in flight — a
@@ -435,6 +452,10 @@ func (r *Runner) adoptStatuses(ctx context.Context) int {
 	s := r.Scheduler
 	skip := s.inFlightIDs()
 	for id := range s.retryQueueIDs() {
+		skip[id] = true
+	}
+	// Done in the database means the agent said so; the work is not verified.
+	for id := range s.unverified {
 		skip[id] = true
 	}
 	if r.CI != nil && r.CI.Backend != nil {
@@ -695,7 +716,7 @@ func (r *Runner) reconcile(ctx context.Context, phase string) error {
 	for _, row := range rows {
 		// A row this process owns is not an orphan — it is a child we are
 		// supervising right now.
-		if _, ours := s.InFlight()[row.PID]; ours {
+		if _, ours := s.InFlight()[row.PID]; ours || s.tookOver(row) {
 			continue
 		}
 		alive, known := pidAlive(row.PID)
@@ -708,29 +729,10 @@ func (r *Runner) reconcile(ctx context.Context, phase string) error {
 		}
 
 		orphans++
-		if err := r.Dispatches.ClearDispatch(ctx, row.RunID, row.TaskID); err != nil {
-			s.logger().Error("clearing an orphan dispatch failed",
-				"task", row.TaskID, "pid", row.PID, "err", err)
+		if r.keepForVerify(ctx, row) {
 			continue
 		}
-		// Back to todo so the next tick can pick it up. A task stuck
-		// in-progress behind a dead process is the symptom this exists for.
-		if _, known := s.Queue.Status(row.TaskID); known {
-			if err := s.Queue.MarkTodo(row.TaskID); err != nil {
-				s.logger().Error("resetting an orphan task failed",
-					"task", row.TaskID, "err", err)
-			}
-		}
-		if s.Backend != nil {
-			if err := s.Backend.AppendEngineEvent(ctx, row.RunID, EventReconciled,
-				row.TaskID, row.Backend, map[string]any{
-					"pid":    row.PID,
-					"reason": reason,
-				}); err != nil {
-				s.logger().Error("recording the reconciliation failed",
-					"task", row.TaskID, "err", err)
-			}
-		}
+		r.releaseOrphan(ctx, row, reason)
 	}
 
 	if orphans > 0 {
@@ -738,6 +740,92 @@ func (r *Runner) reconcile(ctx context.Context, phase string) error {
 			"phase", phase, "orphans", orphans, "checked", len(rows))
 	}
 	return nil
+}
+
+// releaseOrphan clears an orphan's row and puts its task back in line.
+func (r *Runner) releaseOrphan(ctx context.Context, row state.Dispatch, reason string) {
+	s := r.Scheduler
+	if err := r.recoverOutcome(ctx, row); err != nil {
+		s.logger().Error("recording the outcome of an orphan dispatch failed", "task", row.TaskID, "err", err)
+	}
+	if err := r.Dispatches.ClearDispatch(ctx, row.RunID, row.TaskID); err != nil {
+		s.logger().Error("clearing an orphan dispatch failed",
+			"task", row.TaskID, "pid", row.PID, "err", err)
+		return
+	}
+	// Back to todo so the next tick can pick it up. A task stuck
+	// in-progress behind a dead process is the symptom this exists for.
+	if _, known := s.Queue.Status(row.TaskID); known {
+		if err := s.Queue.MarkTodo(row.TaskID); err != nil {
+			s.logger().Error("resetting an orphan task failed",
+				"task", row.TaskID, "err", err)
+		}
+	}
+	r.recordReconciled(ctx, row, reason)
+}
+
+func (r *Runner) recordReconciled(ctx context.Context, row state.Dispatch, reason string) {
+	s := r.Scheduler
+	if s.Backend == nil {
+		return
+	}
+	if err := s.Backend.AppendEngineEvent(ctx, row.RunID, EventReconciled,
+		row.TaskID, row.Backend, map[string]any{
+			"pid":    row.PID,
+			"reason": reason,
+		}); err != nil {
+		s.logger().Error("recording the reconciliation failed",
+			"task", row.TaskID, "err", err)
+	}
+}
+
+// recoverOutcome writes the outcome event of an orphan dispatch whose agent
+// had finished: its orch recorded the exit (RecordExit) and died before the
+// outcome, mostly while the work was being verified (#1006). Without it the
+// attempt's spend has no success to go with it, and the route suggestions
+// count it as failed. Writing it twice is one event, by its dedup hash.
+func (r *Runner) recoverOutcome(ctx context.Context, row state.Dispatch) error {
+	if r.Attempts == nil {
+		return nil
+	}
+	a, ok, err := exitOf(ctx, r.Attempts, row)
+	if err != nil || !ok {
+		return err
+	}
+	d, o := exitedDispatch(row, a, model.RouteEntry{})
+	ts := utcSecond(o.StartedAt.Add(o.Duration))
+	ev := outcomeEvent(row.RunID, d, o, ts, a.Attempt)
+	delete(ev.Extra, "exit_code") // not kept on the attempt
+	ev.Extra["recovered"] = true
+	if err := r.Attempts.AppendEvent(ctx, row.RunID, ev); err != nil {
+		return err
+	}
+	if m := mismatchEvent(row.RunID, d, o, ts, a.Attempt); m != nil {
+		return r.Attempts.AppendEvent(ctx, row.RunID, *m)
+	}
+	return nil
+}
+
+// exitOf finds the attempt an in-flight row's agent finished, if it did: the
+// newest with the row's run, task and number that ended after it started. The
+// number starts again at 1 on a CI retry, so it does not settle it alone.
+func exitOf(ctx context.Context, st AttemptStore, row state.Dispatch) (state.Attempt, bool, error) {
+	started, ok := state.ParseTS(row.StartedAt)
+	if !ok {
+		return state.Attempt{}, false, nil
+	}
+	attempts, err := st.Attempts(ctx)
+	if err != nil {
+		return state.Attempt{}, false, err
+	}
+	for _, a := range slices.Backward(attempts) {
+		if a.RunID != row.RunID || a.TaskID != row.TaskID || a.Attempt != row.Attempt {
+			continue
+		}
+		finished, ok := state.ParseTS(a.FinishedAt)
+		return a, ok && !finished.Before(started), nil
+	}
+	return state.Attempt{}, false, nil
 }
 
 // pidAlive reports whether a process exists, and whether the answer is known.

@@ -58,7 +58,7 @@ func (s *Server) handleFindings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	rows, err := s.findings.Store.QueuedFindings(r.Context())
+	rows, err := findings.Queued(r.Context(), s.findings.Store)
 	if err != nil {
 		s.failRead(w, "findings", err)
 		return
