@@ -99,7 +99,22 @@ func TestRedactKnowsTheUsualShapes(t *testing.T) {
 		{"contraseña: hunter2", "contraseña: [redacted]"},
 		{"clone https://ana:hunter2@git.example/x failed", "clone https://ana:[redacted]@git.example/x failed"},
 		{"postgres://app:s3cr3t@db:5432/app", "postgres://app:[redacted]@db:5432/app"},
+		{"clone https://ana:p@ss1w0rd@git.example/x failed", "clone https://ana:[redacted]@git.example/x failed"},
+		{"clone https://ana@corp.example:hunter2@git.example/x", "clone https://ana@corp.example:[redacted]@git.example/x"},
+		{"Server=db;Uid=ana;Pwd=$ecret123;", "Server=db;Uid=ana;Pwd=[redacted];"},
+		{"DRIVER=x;UID=ana;PWD=/hunter2;", "DRIVER=x;UID=ana;PWD=[redacted];"},
+		{"PWD=$ecret123", "PWD=[redacted]"},
+		{"curl -su ana:hunter2 https://api.example", "curl -su ana:[redacted] https://api.example"},
+		{"curl -s \\\n  -u ana:hunter2 \\\n  https://api.example", "curl -s \\\n  -u ana:[redacted] \\\n  https://api.example"},
+		{"curl -u \\\n  ana:hunter2 https://api.example", "curl -u \\\n  ana:[redacted] https://api.example"},
+		{"curl -u ana:$ecret123 https://api.example", "curl -u ana:[redacted] https://api.example"},
+		{"curl -u ana:$Ecret123 https://api.example", "curl -u ana:[redacted] https://api.example"},
+		{"password=ab`cd1234 failed", "password=[redacted] failed"},
+		{"DB_PASS=12345678", "DB_PASS=[redacted]"},
+		{"deploy --token " + strings.Repeat("abcdefgh", 3) + "1", "deploy --token [redacted]"},
 		{"key sk-or-v1-" + strings.Repeat("0a1b", 16), "key [redacted]"},
+		{"key sk-lf-" + "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d", "key [redacted]"},
+		{"key sk-helicone-" + "abc12de-fgh34ij-klm56no", "key [redacted]"},
 	} {
 		if got := Redact(tt[0], ""); got != tt[1] {
 			t.Errorf("Redact(%q)\n got %q\nwant %q", tt[0], got, tt[1])
@@ -119,6 +134,11 @@ func TestRedactLeavesOrdinaryText(t *testing.T) {
 		"orch run --max-tokens 5 --token-file ./token",
 		"docker run -u 1000:1000 app",
 		"PWD=/srv/app OLDPWD=/srv",
+		"PWD=$HOME PWD=~ PWD=/workspace/orch",
+		"first_pass: 12, all_pass: true, lint_pass=ok",
+		"The --token flag is ignored",
+		"curl -u ana:$PASS https://api.example",
+		"curl -u ana:${PASS} https://api.example",
 		"mysql --password --host db",
 		"set `password=`, `api_key:` or `token=` in it",
 		"**Credentials:** they are read once",
@@ -142,10 +162,38 @@ func TestRedactLeavesOrdinaryText(t *testing.T) {
 	}
 }
 
+// PWD of the project itself, which Redact has just written as <project>.
+func TestRedactKeepsTheProjectsPWD(t *testing.T) {
+	if got, want := Redact("PWD=/work/acme/web", "/work/acme"), "PWD=<project>/web"; got != want {
+		t.Errorf("Redact = %q, want %q", got, want)
+	}
+}
+
+// A value is judged by its start only so far: past that it goes whole, tail
+// included, and a line of pairs inside pairs costs no more than its length.
+func TestRedactTakesALongValueWhole(t *testing.T) {
+	long := strings.Repeat("abcdefgh", 200)
+	for _, in := range []string{"token=" + long, "pwd=/" + long, "password=\"" + long + "\"", "deploy --token " + long} {
+		for name, got := range map[string]string{"Redact": Redact(in, ""), "RedactMessage": RedactMessage(in)} {
+			if strings.Contains(got, "abcdefgh") || !strings.HasSuffix(got, Redacted) {
+				t.Errorf("%s left part of a %d character value: %.80q", name, len(long), got)
+			}
+		}
+	}
+	// Half a minute before the limit, 50 ms with it: the bound leaves room for
+	// -race on a loaded machine.
+	start := time.Now()
+	Redact(strings.Repeat("pwd=/", 32<<10/5), "")
+	RedactMessage(strings.Repeat("token:", 32<<10/6))
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("32 KB of pairs inside pairs took %v", took)
+	}
+}
+
 // A published report loses the value whatever it looks like; only a message
 // to the operator's own channel (RedactMessage) keeps the readable ones.
 func TestRedactStaysStricterThanRedactMessage(t *testing.T) {
-	for _, in := range []string{"needs secret: STRIPE_API_KEY in .env", "Missing API_KEY: set it in .env", "Unexpected token: '}' at src/app.ts:14"} {
+	for _, in := range []string{"Uid=ana;pwd=/srv/app", "deploy --token abcdefghijklmnopqrst", "needs secret: STRIPE_API_KEY in .env", "Missing API_KEY: set it in .env", "Unexpected token: '}' at src/app.ts:14"} {
 		if got := Redact(in, ""); !strings.Contains(got, Redacted) {
 			t.Errorf("Redact(%q) = %q, want the value gone", in, got)
 		}

@@ -129,14 +129,14 @@ describe("FindingsDialog", () => {
     ]);
   });
 
-  it("checked and sent, keeps a report something was redacted from up to be read", async () => {
+  it("checked and sent, keeps a report the Go side holds up to be read", async () => {
     render(<FindingsDialog store={createFindingsStore()} />);
-    emit({ ask: [notice(3), notice(4, { body: "deploy --token [redacted] fails" }), notice(5)] });
+    emit({ ask: [notice(3), notice(4, { hold: true, body: "deploy fails" }), notice(5)] });
     fireEvent.click(screen.getByRole("checkbox", { name: "Send the next ones automatically" }));
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await vi.waitFor(() => expect(h.send).toHaveBeenCalledTimes(2));
     expect(h.send.mock.calls.map((c) => c[2])).toEqual([3, 5]);
-    expect(screen.getByText("deploy --token [redacted] fails")).toBeTruthy();
+    expect(screen.getByText("deploy fails")).toBeTruthy();
   });
 
   it("checked then dismissed saves nothing", async () => {

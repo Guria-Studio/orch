@@ -665,13 +665,13 @@ digest and test — goes through the same steps before it leaves:
   `[redacted]` when it looks like a credential. For a password that is any value,
   except a plain word followed by more words after a colon (`wrong password: user
   admin`). For the others it is 8 characters or more with both letters and
-  digits. What names something stays: a variable (`STRIPE_API_KEY`), a file with
+  digits. A value over 256 characters always goes. What names something stays: a variable (`STRIPE_API_KEY`), a file with
   an extension or a path starting with `~/`, `./` or a system directory, and a
   hyphenated name (`stripe-webhook-v2`). So `needs secret: STRIPE_API_KEY in .env`
   arrives as written.
 - **What gets through.** A token of letters only, of digits only or under 8
-  characters, a password spelled like a variable or a file, and any format orch
-  does not know. This is a safety net, not a guarantee.
+  characters, a password spelled like a variable or a file, a `..._pass` of up to
+  three digits (it reads as a count), and any format orch does not know. This is a safety net, not a guarantee.
 - **No pings.** `&`, `<` and `>` are escaped for Slack, and Discord is told to
   notify nobody (`allowed_mentions`), so a reason with `<!channel>` or
   `@everyone` in it shows as text.

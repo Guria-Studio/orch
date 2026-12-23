@@ -41,12 +41,6 @@ export function createFindingsStore(): FindingsStore {
   };
 }
 
-/**
- * Whether a secret was redacted from report n (findings.Redacted in Go): such
- * a report is never sent without a person reading it, here or in the Go side.
- */
-export const wasRedacted = (n: FindingNotice): boolean => (n.title + n.body).includes("[redacted]");
-
 /** The window's queue of reports to ask about. */
 export const findingsQueue = createFindingsStore();
 

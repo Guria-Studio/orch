@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -39,15 +40,15 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}`),
 	regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}`),
 	regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{16,}`),
-	// With no vendor's word after sk-, 20 characters in a row: a hyphenated
-	// name is not one (sk-learn-pipeline-with-a-long-name).
-	regexp.MustCompile(`\bsk-(?:(?:proj|svcacct|admin|ant)-[A-Za-z0-9_-]{20,}|(?:[A-Za-z0-9]+[_-])*[A-Za-z0-9]{20,}[A-Za-z0-9_-]*)`),
 	regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`),
 	regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}`),
 	regexp.MustCompile(`\bAIza[A-Za-z0-9_-]{30,}`),
 	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
 	regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}`),
 }
+
+// reSKKey is an sk- key of any vendor, when guard.IsSKKey says it is one.
+var reSKKey = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)
 
 // reSecretPair is a secret's name and its value, each in a group: `password: x`,
 // `API_KEY=x`, `"token": "x"`, the same with escaped quotes, `pwd := "x"`, and
@@ -57,9 +58,10 @@ var reSecretPair = func() *regexp.Regexp {
 	const (
 		name = `(?:password|passwd|pwd|_pass|(?:\b|_)senha|contrase[ñn]a|token|credentials?` +
 			`|secrets?|secret[ _-]?key(?:[_-]?base)?|(?:api|access|private|encryption)[ _-]?key)`
-		pair  = `\\*["']?[A-Za-z0-9_.-]*` + name + `\\*["']?\s*(?::=|=>|=+|:)\s*`
-		flag  = `--[A-Za-z0-9-]*` + name + `[ \t]+`
-		value = `\\+"[^"\n]*"|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|` + "`[^`\\s,;][^`\n]*`|[^\\s,;][^\\s,;`]*"
+		pair = `\\*["']?[A-Za-z0-9_.-]*` + name + `\\*["']?\s*(?::=|=>|=+|:)\s*`
+		flag = `--[A-Za-z0-9-]*` + name + `[ \t]+`
+		// A backtick ends a bare value, unless the value goes on after it.
+		value = `\\+"[^"\n]*"|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|` + "`[^`\\s,;][^`\n]*`|[^\\s,;](?:[^\\s,;`]|`+[A-Za-z0-9$@!#%^&+=])*"
 	)
 	return regexp.MustCompile(`(?i)(` + pair + `|` + flag + `)(` + value + `)`)
 }()
@@ -68,8 +70,12 @@ var reSecretPair = func() *regexp.Regexp {
 // captured around it stays.
 var secretValues = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(authorization\\*["']?\s*[:=]\s*\\*["']?basic\s+)[A-Za-z0-9+/=_-]+`),
-	regexp.MustCompile(`(\bcurl\b[^\n|;]*?\s(?:-u|--user)[ \t=]*["']?[^\s:"']+:)[^\s"'$][^\s"']*`),
-	regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/@:?#"'<>]*:)[^\s/@?#"'<>]+(@)`),
+	// Over lines that end in \, and not a password that is a variable: $PASS,
+	// ${PASS}, $(cat pass).
+	regexp.MustCompile(`(\bcurl\b(?:\\\n|[^\n|;])*?\s(?:-[A-Za-z]*u|--user\b)(?:[ \t=]|\\\n)*["']?[^\s:"']+:)` +
+		`(?:[^\s"'$]|\$[A-Z0-9_]*[^A-Z0-9_\s"'{(])[^\s"']*`),
+	// Up to the last @ before the path: a password may hold one.
+	regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/:?#"'<>]*:)[^\s/?#"'<>]+(@)`),
 }
 
 // Redact keeps the operator's machine and credentials out of a report: the
@@ -88,6 +94,11 @@ func RedactMessage(text string) string {
 	return redactPairs(redactKnown(text, ""), looksSecret)
 }
 
+// maxJudged is how long a value may be and still be told from a credential by
+// how it reads. A longer one goes whole, which also keeps redactPairs from
+// reading the same text again for every pair inside a pair.
+const maxJudged = 256
+
 // redactPairs replaces the value of each reSecretPair that isSecret says is
 // one, given the name (its separator included), the value and what follows.
 func redactPairs(text string, isSecret func(name, value, rest string) bool) string {
@@ -100,7 +111,8 @@ func redactPairs(text string, isSecret func(name, value, rest string) bool) stri
 		}
 		name, valueAt, end := text[m[2]:m[3]], m[4], m[5]
 		b.WriteString(text[:valueAt])
-		if !neverSecret(name, text[valueAt:end]) && isSecret(name, text[valueAt:end], text[end:]) {
+		value := text[valueAt:end]
+		if len(value) > maxJudged || !neverSecret(name, value) && isSecret(name, value, text[end:]) {
 			b.WriteString(Redacted)
 			text = text[end:]
 		} else {
@@ -111,13 +123,19 @@ func redactPairs(text string, isSecret func(name, value, rest string) bool) stri
 }
 
 // neverSecret is what follows a secret's name without being its value, in a
-// report too: the next flag of a command, the directory in PWD, and markdown
-// (the end of `password=`) or a mask (***).
+// report too: the next flag of a command, or the next word of a sentence about
+// one (`the --token flag is`); the directory in PWD; a count or an outcome
+// (`first_pass: 12`); and markdown (the end of `password=`) or a mask (***).
 func neverSecret(name, value string) bool {
-	if strings.Trim(value, "`*/") == "" || isFlag(name) && value[0] == '-' {
+	switch {
+	case strings.Trim(value, "`*/") == "":
 		return true
+	case isFlag(name):
+		return value[0] == '-' || !rePasswordKey.MatchString(name) && len(value) < 16 && !reDigit.MatchString(value)
+	case rePwd.MatchString(name):
+		return reDirectory.MatchString(value)
 	}
-	return rePwd.MatchString(name) && strings.ContainsRune("/~.<$", rune(value[0]))
+	return rePassCount.MatchString(name) && reOutcome.MatchString(value)
 }
 
 // isFlag reports whether name is `--password ` rather than `password=`.
@@ -125,8 +143,19 @@ func isFlag(name string) bool {
 	return strings.HasPrefix(name, "--") && !strings.ContainsAny(name, ":=")
 }
 
+// systemDirs is where the paths of a report start.
+const systemDirs = `etc|home|opt|private|root|run|srv|tmp|usr|var|Users`
+
 var (
-	rePwd         = regexp.MustCompile(`(?i)^\W*(?:old)?pwd\W*$`)
+	// rePwd is the shell's variable. Pwd= and pwd= are a connection string's.
+	rePwd = regexp.MustCompile(`^\W*(?:OLD)?PWD\W*$`)
+	// reDirectory is what the shell writes there; one it does not know, or
+	// PWD=/hunter2 in a connection string, is taken for a password.
+	reDirectory = regexp.MustCompile(`^(?:~|\.\.?|<project>|\$HOME|/(?:app|builds|github|workspace|Volumes|` + systemDirs + `))(?:/[\w./@-]*)?$`)
+	// rePassCount is `first_pass: `, and `DB_PASS=`, so only a count of three
+	// digits is let through.
+	rePassCount   = regexp.MustCompile(`(?i)_pass\W*$`)
+	reOutcome     = regexp.MustCompile(`(?i)^(?:\d{1,3}|true|false|ok)\W*$`)
 	rePasswordKey = regexp.MustCompile(`(?i)password|passwd|pwd|_pass|senha|contrase[ñn]a`)
 	// reNotSecret is a value that names something: a variable (with an
 	// underscore, so a base32 secret is not one), a file, or a "3/5" count.
@@ -135,7 +164,7 @@ var (
 	reNotSecret = regexp.MustCompile(`^\$?\{?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$` +
 		`|^[\w.~@-]*(?:/[\w.@-]+)*/[\w.@-]+\.[A-Za-z]{1,5}(?::\d+)*$` +
 		`|^[\w.-]+\.[A-Za-z]{1,5}(?::\d+)+$` +
-		`|^(?:~|\.\.?|/(?:etc|home|opt|private|root|run|srv|tmp|usr|var|Users))/[\w./@-]+$` +
+		`|^(?:~|\.\.?|/(?:` + systemDirs + `))/[\w./@-]+$` +
 		`|^\d+/\d+$`)
 	// reVariable is a variable without an underscore, PGPASSWORD. Only after a
 	// colon: `password=PASSWORD123` is a password.
@@ -184,6 +213,12 @@ func redactKnown(text, projectRoot string) string {
 	for _, re := range secretPatterns {
 		text = re.ReplaceAllString(text, Redacted)
 	}
+	text = reSKKey.ReplaceAllStringFunc(text, func(match string) string {
+		if guard.IsSKKey(match) {
+			return Redacted
+		}
+		return match
+	})
 	for _, re := range secretValues {
 		text = re.ReplaceAllString(text, "${1}"+Redacted+"${2}")
 	}

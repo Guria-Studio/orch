@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent }
 import { Events } from "@wailsio/runtime";
 import { Findings } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { FindingNotice, FindingsEvent } from "../models";
-import { findingsQueue, onFindingsEvent, sentToast, wasRedacted, type FindingsStore } from "../findings";
+import { findingsQueue, onFindingsEvent, sentToast, type FindingsStore } from "../findings";
 import { useT } from "../i18n";
 import { toastError, toasts } from "../toasts";
 
@@ -47,7 +47,7 @@ export function FindingsDialog({ store = findingsQueue }: { store?: FindingsStor
       try {
         await Findings.SetAutoSend(true);
         // The rest waiting are "the next ones" too: sent as the app would.
-        for (const n of store.snapshot().filter((n) => !wasRedacted(n))) {
+        for (const n of store.snapshot().filter((n) => !n.hold)) {
           toasts.push(sentToast(n, await Findings.Send(...at(n))));
           store.drop(n.key);
         }

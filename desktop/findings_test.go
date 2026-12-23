@@ -238,12 +238,33 @@ func TestFindingsAutoSendHoldsARedactedReport(t *testing.T) {
 	if err := r.f.SetAutoSend(true); err != nil {
 		t.Fatal(err)
 	}
-	r.q.add("", "app", 3, "deploy fails with token=[redacted]")
-	r.q.add("", "app", 4, "two")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, q := range []struct{ title, body string }{
+		{"deploy fails with token=[redacted]", "b"},
+		{"t", "it ran `deploy --token [redacted]`"},
+		// Queued by an orch that did not know the shape: judged by today's.
+		{"t", "it ran `deploy --token abc123def456`"},
+		{"curl -u ana:hunter2 fails", "b"},
+		{"a path is not a secret", "in " + home + "/x"},
+	} {
+		r.q.add("", "app", int64(i+3), q.title)
+		r.q.rows["/p/app"][i]["body"] = q.body
+	}
 	r.f.check(r.local(row("app", "My app")))
 	ev := r.take()
-	if len(ev) != 1 || len(ev[0].Ask) != 1 || ev[0].Ask[0].ID != 3 || len(ev[0].Sent) != 1 || ev[0].Sent[0].Finding.ID != 4 || ev[0].Failed != nil {
-		t.Fatalf("events = %+v, want #3 asked about and #4 sent", ev)
+	if len(ev) != 1 || len(ev[0].Ask) != 4 || len(ev[0].Sent) != 1 || ev[0].Sent[0].Finding.ID != 7 || ev[0].Failed != nil {
+		t.Fatalf("events = %+v, want #3 to #6 asked about and #7 sent", ev)
+	}
+	for i, n := range ev[0].Ask {
+		if n.ID != int64(i+3) || !n.Hold {
+			t.Errorf("asked %+v, want #%d marked to hold", n, i+3)
+		}
+	}
+	if ev[0].Sent[0].Finding.Hold {
+		t.Error("#7 was sent and marked to hold")
 	}
 }
 

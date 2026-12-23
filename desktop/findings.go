@@ -59,6 +59,9 @@ type FindingNotice struct {
 	QueuedAt string `json:"queuedAt"`
 	// Repo is where it would be filed.
 	Repo string `json:"repo"`
+	// Hold is that a secret was redacted from it, or would be by the rules of
+	// this app when an older orch queued it: only a person sends it.
+	Hold bool `json:"hold,omitempty"`
 }
 
 // FindingSent is a report the app sent by itself, and the issue it became.
@@ -121,7 +124,7 @@ func findingKey(serverID, projectID string, id int64) string {
 
 // check reads every project's queue and announces the reports not seen yet
 // this session: sent by themselves with the preference on (and not paused)
-// unless something was redacted from them, else asked about.
+// unless Hold, else asked about.
 func (f *Findings) check(sources []findingSource) {
 	var fresh []FindingNotice
 	for _, src := range sources {
@@ -146,7 +149,7 @@ func (f *Findings) check(sources []findingSource) {
 		f.mu.Lock()
 		auto := on && !f.paused
 		f.mu.Unlock()
-		if !auto || strings.Contains(n.Title+n.Body, findings.Redacted) {
+		if !auto || n.Hold {
 			ev.Ask = append(ev.Ask, n)
 			continue
 		}
@@ -176,6 +179,13 @@ type findingRow struct {
 	Body     string `json:"body"`
 	TaskID   string `json:"task_id"`
 	QueuedAt string `json:"queued_at"`
+}
+
+// holdsSecret reports whether a secret was redacted from text, or is by
+// today's rules: an older orch, here before an upgrade or on a server, queued
+// it with the ones it had.
+func holdsSecret(text string) bool {
+	return strings.Contains(findings.Redact(text, ""), findings.Redacted)
 }
 
 // queued is project r's reports waiting for the operator; none when its
@@ -208,7 +218,7 @@ func (f *Findings) queued(src findingSource, r portfolioRow) []FindingNotice {
 		}
 		out = append(out, FindingNotice{Key: findingKey(src.serverID, r.ID, q.ID), ServerID: src.serverID, Server: src.server,
 			ProjectID: r.ID, ProjectName: name, ID: q.ID, Title: q.Title, Body: q.Body, TaskID: q.TaskID,
-			QueuedAt: q.QueuedAt, Repo: body.Repo})
+			QueuedAt: q.QueuedAt, Repo: body.Repo, Hold: holdsSecret(q.Title) || holdsSecret(q.Body)})
 	}
 	return out
 }
