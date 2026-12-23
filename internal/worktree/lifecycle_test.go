@@ -812,8 +812,19 @@ func TestChangedFilesLeavesOutTheDependencyMerge(t *testing.T) {
 	// Another process takes the worktree over and sees the same work (#1006):
 	// the pre-PR guard reads this diff, so an empty one would let it all by.
 	next := NewManager(root, false)
-	if at, err := next.Adopt("F1.T2", nil); err != nil || at != wt {
-		t.Fatalf("Adopt = %q, %v; want %q", at, err, wt)
+	if _, _, err := next.Adopt("F1.T2", "asked", nil); err == nil {
+		t.Error("Adopt took work whose definition nobody noted")
+	}
+	if err := m.Define("F1.T2", "asked"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := next.Adopt("F1.T2", "asked something else", nil); err == nil {
+		t.Error("Adopt took work done for another definition")
+	}
+	for times := 1; times <= 2; times++ {
+		if at, n, err := next.Adopt("F1.T2", "asked", nil); err != nil || at != wt || n != times {
+			t.Fatalf("Adopt = %q, %d, %v; want %q, %d", at, n, err, wt, times)
+		}
 	}
 	if got, err := next.ChangedFiles("F1.T2"); err != nil || strings.Join(got, "|") != "own.txt|with space.txt" {
 		t.Errorf("ChangedFiles after Adopt = %q, %v; want the same two files", got, err)
@@ -824,7 +835,7 @@ func TestChangedFilesLeavesOutTheDependencyMerge(t *testing.T) {
 
 	// Somebody pointed the branch somewhere the work did not start from.
 	runGit(t, wt, "reset", "-q", "--hard", "main")
-	if _, err := NewManager(root, false).Adopt("F1.T2", nil); err == nil {
+	if _, _, err := NewManager(root, false).Adopt("F1.T2", "asked", nil); err == nil {
 		t.Error("Adopt took a branch that no longer holds the commit its work started from")
 	}
 }
@@ -1234,5 +1245,65 @@ func TestMergeBaseRerunsSetupWhenALockfileIsRenamed(t *testing.T) {
 	}
 	if lines := strings.Fields(string(b)); len(lines) != 2 {
 		t.Errorf("setup runs = %d, want 2 (Create and the rename)", len(lines))
+	}
+}
+
+// Starting a task over never deletes what a dead run's agent left uncommitted
+// (#1006): it is salvaged with the commits, whatever the project's hooks say
+// of half-done work, and what git cannot commit stops Create instead.
+func TestCreateKeepsUncommittedWork(t *testing.T) {
+	left := func(t *testing.T) (root, wt string) {
+		t.Helper()
+		root = newTestRepo(t)
+		wt, _, err := NewManager(root, false).Create("F1.T1", "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wt, "half.txt"), []byte("half done\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return root, wt
+	}
+	t.Run("salvaged", func(t *testing.T) {
+		root, _ := left(t)
+		hook := filepath.Join(root, ".git", "hooks", "pre-commit")
+		if err := os.MkdirAll(filepath.Dir(hook), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { // #nosec G306 -- a hook has to be executable
+			t.Fatal(err)
+		}
+		wt, salvage, err := NewManager(root, false).Create("F1.T1", "main")
+		if err != nil || salvage == "" {
+			t.Fatalf("Create = %q, %v; want the work on a salvage branch", salvage, err)
+		}
+		if got := runGit(t, root, "show", salvage+":half.txt"); !strings.Contains(got, "half done") {
+			t.Errorf("%s:half.txt = %q, want the uncommitted work", salvage, got)
+		}
+		if pathExists(filepath.Join(wt, "half.txt")) {
+			t.Error("the new worktree starts with the old work in it")
+		}
+	})
+	for name, spoil := range map[string]func(t *testing.T, root, wt string){
+		"the index is locked": func(t *testing.T, root, _ string) {
+			if err := os.WriteFile(filepath.Join(root, ".git", "worktrees", "F1.T1", "index.lock"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"somebody's branch is checked out": func(t *testing.T, _, wt string) { runGit(t, wt, "checkout", "-q", "-b", "mine") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, wt := left(t)
+			spoil(t, root, wt)
+			if _, _, err := NewManager(root, false).Create("F1.T1", "main"); err == nil || !strings.Contains(err.Error(), wt) {
+				t.Errorf("Create err = %v, want a refusal naming %s", err, wt)
+			}
+			if _, err := os.Stat(filepath.Join(wt, "half.txt")); err != nil {
+				t.Errorf("the uncommitted work is gone: %v", err)
+			}
+			if name == "the index is locked" && !pathExists(filepath.Join(root, ".git", "worktrees", "F1.T1", "index.lock")) {
+				t.Error("somebody else's index.lock was deleted")
+			}
+		})
 	}
 }

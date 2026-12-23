@@ -689,6 +689,11 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		}
 		workdir = created
 		salvageBranch = salvaged
+		if ad, ok := s.Worktree.(worktreeAdopter); ok {
+			if err := ad.Define(ctx, task.ID, definitionOf(task)); err != nil {
+				s.logger().Warn("noting what the agent is asked failed; if orch dies, the next run starts the task over", "task", task.ID, "err", err)
+			}
+		}
 	}
 
 	// The spec preflight (#341, #342): the prompt is about to tell the agent

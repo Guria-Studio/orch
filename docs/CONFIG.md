@@ -1154,12 +1154,26 @@ Work left unverified that way is not paid for twice: the next `orch run` with
 `verify.enabled` takes over the worktree and verifies it when the task's turn
 comes, without running an agent (it still counts as a task for `--max-tasks`).
 The outcome completes the dead run's attempt, and the task is done in the run
-that verified it. The task starts over with a new dispatch instead when its
-worktree is gone, is on another branch, holds no work, or was made by an orch
-older than this one or for a CI retry; when its provider has no concurrency cap
-in this run; or when the run does not verify. A status you set after the agent
-finished wins: `todo` starts the task over, `done` and `blocked` leave it alone
-(#1006).
+that verified it. The task starts over with a new dispatch instead when:
+
+- its worktree is gone, is on another branch, holds no work or work that cannot
+  be committed, or was made by an orch older than this one or for a CI retry;
+- its title, description, `specRef`, `files` or `dependencies` changed since its
+  agent was asked. Its status, comments, phase, model and estimate do not
+  matter, and an edit to the text of the spec itself is not noticed;
+- its provider has no concurrency cap in this run, or the run does not verify.
+
+A status you set after the agent finished wins, also while the work waits for a
+slot: `todo` starts the task over, `done` and `blocked` leave it alone. Once the
+verify has started it is like any other: `blocked` keeps the work unpublished,
+and the rest is overwritten by the verdict. After three takeovers that also died
+(a verify that brings orch down, say), the task blocks instead of paying for
+another review, and the worktree is kept.
+
+Starting a task over does not delete work: what a dead run left in the worktree,
+committed or not, goes to an `orch/<id>-salvage-*` branch (`orch task salvage`).
+When git cannot commit it, because of a stale `index.lock` for example, the task
+blocks with the worktree's path and nothing in it is touched (#1006).
 
 **Evidence (#520).** Every verified attempt also leaves a manifest of what
 was checked, at a path that does not change from run to run:

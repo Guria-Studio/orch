@@ -2,8 +2,14 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -20,6 +26,9 @@ type unverifiedWork struct {
 	attempt state.Attempt
 	// stillThere is false once another orch (--task-locks) finished it first.
 	stillThere func(ctx context.Context) bool
+	// decided is true once a person changed the task's status, which then
+	// stands: the work is let go.
+	decided func(ctx context.Context) bool
 	// takeOver tells the dead run's log that this one has the task.
 	takeOver func(ctx context.Context)
 	// giveUp puts the task back in line for a new dispatch, saying why.
@@ -34,7 +43,27 @@ const statusSlack = time.Second
 // process made. managerAdapter has it; with a test double that does not, the
 // task is dispatched again.
 type worktreeAdopter interface {
-	Adopt(ctx context.Context, taskID string, setupEnv []string) (string, error)
+	Define(ctx context.Context, taskID, definition string) error
+	Adopt(ctx context.Context, taskID, definition string, setupEnv []string) (path string, takeovers int, err error)
+	Disown(taskID string)
+	Uncommitted(ctx context.Context, taskID string) (bool, error)
+}
+
+// maxTakeovers is how many runs may take the same work over. Each may pay for
+// a review, and a verify that brings orch down would do it again every time.
+const maxTakeovers = 3
+
+// definitionOf hashes what a task asks of its agent: work done for another
+// definition is not this one's. Status, comments, priority, model and estimate
+// are left out, as they do not change the work. The order of files and
+// dependencies says nothing.
+func definitionOf(t model.Task) string {
+	files, deps := slices.Sorted(slices.Values(t.Files)), slices.Sorted(slices.Values(t.Dependencies))
+	h := sha256.New()
+	for _, part := range [][]string{{t.Title, t.Description, t.SpecRef}, files, deps} {
+		_, _ = fmt.Fprintf(h, "%d%q", len(part), part)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // keepForVerify decides whether an orphan row is finished work to verify, and
@@ -65,20 +94,12 @@ func (r *Runner) keepForVerify(ctx context.Context, row state.Dispatch) bool {
 		}
 		lock.Release()
 	}
-	t, err := r.Attempts.Task(ctx, row.TaskID)
+	t, decided, err := r.decidedSince(ctx, row, a)
 	if err != nil {
 		s.logger().Warn("reading an orphan task's status failed; the task starts over", "task", row.TaskID, "err", err)
 		return false
 	}
-	// The agent leaves the task in progress, or done, and exits. Any later
-	// change is a person's, and stands: done over, or not touched again.
-	finished, _ := state.ParseTS(a.FinishedAt) // exitOf parsed it
-	at, ok := state.ParseTS(t.UpdatedAt)
-	if !ok || at.After(finished.Add(statusSlack)) || (t.Status != model.StatusInProgress && t.Status != model.StatusDone) {
-		r.releaseOrphan(ctx, row, "its orch died before verifying the work, and the task was set to "+string(t.Status)+" since")
-		if t.Status != model.StatusInProgress {
-			s.Queue.Hydrate(map[string]model.Status{row.TaskID: t.Status})
-		}
+	if decided {
 		return true
 	}
 
@@ -109,6 +130,13 @@ func (r *Runner) keepForVerify(ctx context.Context, row state.Dispatch) bool {
 			rows, err := r.Dispatches.InFlightDispatches(ctx)
 			return err != nil || slices.Contains(rows, row)
 		},
+		decided: func(ctx context.Context) bool {
+			_, decided, err := r.decidedSince(ctx, row, a)
+			if err != nil {
+				s.logger().Warn("reading the task's status failed; verifying the work an earlier run left", "task", row.TaskID, "err", err)
+			}
+			return decided
+		},
 		takeOver: func(ctx context.Context) {
 			if err := r.recoverOutcome(ctx, row); err != nil {
 				s.logger().Error("recording the outcome of an orphan dispatch failed", "task", row.TaskID, "err", err)
@@ -117,6 +145,27 @@ func (r *Runner) keepForVerify(ctx context.Context, row state.Dispatch) bool {
 		},
 	}
 	return true
+}
+
+// decidedSince reports whether a person changed the task's status after its
+// agent exited, and if so lets the work go. The agent leaves the task in
+// progress, or done, and exits; any later change is a person's, and stands:
+// done over, or not touched again.
+func (r *Runner) decidedSince(ctx context.Context, row state.Dispatch, a state.Attempt) (state.TaskRuntime, bool, error) {
+	t, err := r.Attempts.Task(ctx, row.TaskID)
+	if err != nil {
+		return t, false, err
+	}
+	finished, _ := state.ParseTS(a.FinishedAt) // exitOf parsed it
+	at, ok := state.ParseTS(t.UpdatedAt)
+	if ok && !at.After(finished.Add(statusSlack)) && (t.Status == model.StatusInProgress || t.Status == model.StatusDone) {
+		return t, false, nil
+	}
+	r.releaseOrphan(ctx, row, "its orch died before verifying the work, and the task was set to "+string(t.Status)+" since")
+	if t.Status != model.StatusInProgress {
+		r.Scheduler.Queue.Hydrate(map[string]model.Status{row.TaskID: t.Status})
+	}
+	return t, true, nil
 }
 
 // tookOver reports whether this run already has row's work: waiting its turn,
@@ -157,13 +206,28 @@ func (s *Scheduler) resumeVerify(ctx context.Context, task model.Task, route mod
 	}
 	delete(s.unverified, task.ID)
 	s.slots.Acquire(task.ID)
-	cwd, why := s.adoptWork(ctx, task.ID)
-	if why != "" {
+	release := func() {
 		s.Sems.Release(backend)
 		s.slots.Release(task.ID)
 		lock.Release()
-		u.giveUp(ctx, why)
+	}
+	// The wait for a slot can be long, and the task a person's meanwhile.
+	if u.decided(ctx) {
+		release()
 		return false
+	}
+	cwd, takeovers, why := s.adoptWork(ctx, task)
+	if why != "" {
+		release()
+		u.giveUp(ctx, why)
+		if takeovers > maxTakeovers {
+			s.blockAtDispatch(ctx, task, route, why)
+		}
+		return false
+	}
+	if takeovers > 1 {
+		s.logger().Warn("taking over this work again: an earlier run that did also died while verifying it",
+			"task", task.ID, "times", takeovers, "of", maxTakeovers)
 	}
 
 	d, out := exitedDispatch(u.row, u.attempt, route)
@@ -194,26 +258,53 @@ func (s *Scheduler) resumeVerify(ctx context.Context, task model.Task, route mod
 	return true
 }
 
-// adoptWork takes over the task's worktree when the agent's work is in it, and
-// otherwise says why not.
-func (s *Scheduler) adoptWork(ctx context.Context, taskID string) (cwd, why string) {
+// adoptWork takes over the task's worktree when the agent's work is in it, all
+// of it committed, and otherwise says why not and leaves the worktree be. It
+// also returns how many runs have taken it over.
+func (s *Scheduler) adoptWork(ctx context.Context, task model.Task) (cwd string, takeovers int, why string) {
 	ad, ok := s.Worktree.(worktreeAdopter)
 	if !ok {
-		return "", "its worktree cannot be taken over"
+		return "", 0, "its worktree cannot be taken over"
 	}
-	cwd, err := ad.Adopt(ctx, taskID, s.taskEnv(taskID))
+	cwd, takeovers, err := ad.Adopt(ctx, task.ID, definitionOf(task), s.taskEnv(task.ID))
 	if err != nil {
-		return "", "its worktree cannot be taken over: " + err.Error()
+		return "", 0, "its worktree cannot be taken over: " + err.Error()
 	}
-	s.commitWork(ctx, taskID, cwd)
+	if takeovers > maxTakeovers {
+		why = fmt.Sprintf("%d runs died while verifying its work, so orch stops trying. The work is in %s: check what the verify does, then set the task to todo to start it over",
+			maxTakeovers+1, cwd)
+	} else {
+		why = s.checkWork(ctx, ad, task.ID, cwd)
+	}
+	if why != "" {
+		ad.Disown(task.ID)
+	}
+	return cwd, takeovers, why
+}
+
+// checkWork commits what is left in an adopted worktree, and says why the work
+// cannot be verified, "" when it can. A file that is not committed would be
+// verified, not pushed, and deleted with the worktree.
+func (s *Scheduler) checkWork(ctx context.Context, ad worktreeAdopter, taskID, cwd string) string {
+	if err := os.Remove(filepath.Join(cwd, CIFeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "its work cannot be committed: " + err.Error()
+	}
+	if err := s.Worktree.CommitPending(ctx, taskID); err != nil {
+		return "its work cannot be committed: " + err.Error()
+	}
+	if dirty, err := ad.Uncommitted(ctx, taskID); err != nil {
+		return "its work cannot be read: " + err.Error()
+	} else if dirty {
+		return "its worktree holds changes that cannot be committed"
+	}
 	changed, err := s.Worktree.ChangedFiles(ctx, taskID)
 	switch {
 	case err != nil:
-		return "", "its work cannot be read: " + err.Error()
+		return "its work cannot be read: " + err.Error()
 	case len(changed) == 0:
-		return "", "its worktree holds no work"
+		return "its worktree holds no work"
 	}
-	return cwd, ""
+	return ""
 }
 
 // exitedDispatch rebuilds a finished attempt from its rows, on the route it

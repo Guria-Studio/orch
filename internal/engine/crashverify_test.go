@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -326,6 +328,16 @@ func TestWorkThatCannotBeVerifiedIsDispatchedAgain(t *testing.T) {
 		"the worktree is on another branch": func(t *testing.T, _ *crashFixture, wt string) {
 			gitRun(t, wt, "checkout", "-q", "-b", "mine")
 		},
+		"the branch was reset to unrelated history": func(t *testing.T, _ *crashFixture, wt string) {
+			tree := strings.TrimSpace(gitOut(t, wt, "rev-parse", "HEAD^{tree}"))
+			gitRun(t, wt, "reset", "-q", "--hard", strings.TrimSpace(gitOut(t, wt, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit-tree", "-m", "x", tree)))
+		},
+		"what its agent was asked is unknown": func(t *testing.T, f *crashFixture, _ string) {
+			if err := os.Remove(filepath.Join(f.s.Opts.Cwd, ".git", "worktrees", "C-1", "orch-definition")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the task was changed": func(_ *testing.T, f *crashFixture, _ string) { f.tasks[0].Description = "do it another way" },
 		"the work was undone": func(t *testing.T, _ *crashFixture, wt string) {
 			gitRun(t, wt, "reset", "-q", "--hard", "HEAD~1")
 		},
@@ -502,6 +514,188 @@ func TestLeftWorkWaitsForItsTurn(t *testing.T) {
 	}
 	if _, err := s.DrainWait(ctx, 30*time.Second); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestAPersonsDecisionWhileTheLeftWorkWaits (#1006): the wait for a slot can be
+// long, and a status set in it stands as one set before the run did. Nothing
+// of the old work is verified, reviewed or pushed.
+func TestAPersonsDecisionWhileTheLeftWorkWaits(t *testing.T) {
+	for _, status := range []model.Status{model.StatusTodo, model.StatusDone, model.StatusBlocked} {
+		t.Run(string(status), func(t *testing.T) {
+			v := newBlockingVerifier()
+			f := newCrashFixture(t, v)
+			f.dieDuringVerify(t, v)
+			ctx := context.Background()
+			next := &scriptedVerifier{answers: []string{"the verify fails", ""}}
+			s, r := f.newRun(t, "run-2", next)
+			for s.Sems.TryAcquire("claude") {
+				continue
+			}
+			if err := r.reconcile(ctx, "startup"); err != nil || len(s.unverified) != 1 {
+				t.Fatalf("reconcile = %v, waiting = %v; want the work waiting", err, s.unverified)
+			}
+			if n, err := s.Refill(ctx); err != nil || n != 0 {
+				t.Fatalf("Refill = %d, %v; want nothing without a slot", n, err)
+			}
+			exit, _ := state.ParseTS(f.attempts(t)[0].FinishedAt)
+			time.Sleep(time.Until(exit.Add(statusSlack + 1100*time.Millisecond)))
+			if err := f.db.Transition(ctx, "C-1", status, state.Note{Author: "me", Body: "decided"}); err != nil {
+				t.Fatal(err)
+			}
+			s.Sems.Release("claude")
+			if n, err := s.Refill(ctx); err != nil || n != 0 || len(next.reqs) != 0 {
+				t.Errorf("Refill = %d, %v with %d verifies; want the old work let go", n, err, len(next.reqs))
+			}
+			if st, _ := s.Queue.Status("C-1"); st != status {
+				t.Errorf("status in the queue = %q, want the person's %q", st, status)
+			}
+			if rt, err := f.db.Task(ctx, "C-1"); err != nil || rt.Status != status {
+				t.Errorf("status in the database = %q, %v; want the person's %q", rt.Status, err, status)
+			}
+			if files, ok := remoteBranchFiles(t, f.remote, "orch/C-1"); ok {
+				t.Errorf("the old work was pushed: %q", files)
+			}
+			if rows, err := f.db.InFlightDispatches(ctx); err != nil || len(rows) != 0 {
+				t.Errorf("in-flight rows = %+v, %v; want none", rows, err)
+			}
+			// todo is the task done over, and the slot it gave back is there.
+			n, err := s.Refill(ctx)
+			if want := map[model.Status]int{model.StatusTodo: 1}[status]; err != nil || n != want {
+				t.Errorf("the next Refill = %d, %v; want %d dispatched", n, err, want)
+			}
+			if _, err := s.DrainWait(ctx, 30*time.Second); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestWorkThatCannotBeCommittedIsNotLost (#1006): it is neither pushed without
+// the file nor deleted by starting over. The task blocks, naming the worktree,
+// and once git works there again, starting over keeps the file on a salvage
+// branch.
+func TestWorkThatCannotBeCommittedIsNotLost(t *testing.T) {
+	v := newBlockingVerifier()
+	f := newCrashFixture(t, v)
+	f.dieDuringVerify(t, v)
+	wt := filepath.Join(f.s.Opts.Cwd+".worktrees", "C-1")
+	write(t, filepath.Join(wt, "late.txt"), "not committed\n")
+	lock := filepath.Join(f.s.Opts.Cwd, ".git", "worktrees", "C-1", "index.lock")
+	write(t, lock, "")
+
+	next := &scriptedVerifier{answers: []string{""}}
+	s, r := f.newRun(t, "run-2", next)
+	ctx := context.Background()
+	if code, err := r.Run(ctx); err != nil {
+		t.Fatalf("Run = %d, %v", code, err)
+	}
+	if st, _ := s.Queue.Status("C-1"); st != model.StatusBlocked || len(next.reqs) != 0 {
+		t.Errorf("status = %q after %d verifies, want blocked and none", st, len(next.reqs))
+	}
+	for _, p := range []string{lock, filepath.Join(wt, "late.txt"), filepath.Join(wt, "feature.txt")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("deleted: %v", err)
+		}
+	}
+	if files, ok := remoteBranchFiles(t, f.remote, "orch/C-1"); ok {
+		t.Errorf("pushed %q, want nothing", files)
+	}
+	if got := f.events(t, EventBlock); len(got) != 1 || !strings.Contains(got[0].Extra["reason"].(string), wt) {
+		t.Errorf("block events = %+v, want one naming %s", got, wt)
+	}
+
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Transition(ctx, "C-1", model.StatusTodo, state.Note{Author: "me"}); err != nil {
+		t.Fatal(err)
+	}
+	f.runID = "run-3"
+	f.nextRun(t, &scriptedVerifier{answers: []string{""}})
+	branch := strings.Trim(gitOut(t, f.s.Opts.Cwd, "branch", "--list", "orch/C-1-salvage-*"), " *+\n")
+	if branch == "" || !strings.Contains(gitOut(t, f.s.Opts.Cwd, "show", branch+":late.txt"), "not committed") {
+		t.Errorf("salvage branch %q does not hold the file", branch)
+	}
+}
+
+// TestAVerifyThatKeepsKillingOrchStops (#1006): each takeover may pay for a
+// review, so after maxTakeovers the task blocks, with the work kept.
+func TestAVerifyThatKeepsKillingOrchStops(t *testing.T) {
+	v := newBlockingVerifier()
+	f := newCrashFixture(t, v)
+	f.dieDuringVerify(t, v)
+	ctx := context.Background()
+	for i := range maxTakeovers {
+		v := newBlockingVerifier()
+		s, r := f.newRun(t, "again-"+string(rune('a'+i)), v)
+		if err := r.reconcile(ctx, "startup"); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := s.Refill(ctx); err != nil || n != 1 {
+			t.Fatalf("takeover %d: Refill = %d, %v; want the verify started", i+1, n, err)
+		}
+		v.waitStarted(t)
+		t.Cleanup(func() {
+			close(v.release)
+			<-s.done
+		})
+	}
+
+	next := &scriptedVerifier{answers: []string{""}}
+	s, r := f.newRun(t, "last", next)
+	if _, err := r.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.Queue.Status("C-1"); st != model.StatusBlocked || len(next.reqs) != 0 {
+		t.Errorf("status = %q after %d more verifies, want blocked and none", st, len(next.reqs))
+	}
+	if rt, err := f.db.Task(ctx, "C-1"); err != nil || rt.Status != model.StatusBlocked {
+		t.Errorf("status in the database = %q, %v; want blocked", rt.Status, err)
+	}
+	if got := f.events(t, EventDispatch); len(got) != 1 {
+		t.Errorf("%d dispatches, want no new one", len(got))
+	}
+	if _, err := os.Stat(filepath.Join(f.s.Opts.Cwd+".worktrees", "C-1", "feature.txt")); err != nil {
+		t.Errorf("the work is gone: %v", err)
+	}
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...) // #nosec G204 -- fixed git subcommands on the test's own repository
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return string(out)
+}
+
+// TestDefinitionOf (#1006): only what changes the agent's work starts it over.
+func TestDefinitionOf(t *testing.T) {
+	base := model.Task{ID: "C-1", Title: "t", Description: "d", SpecRef: "s", Files: []string{"a", "b"}, Dependencies: []string{"x", "y"}}
+	for name, tc := range map[string]struct {
+		change func(*model.Task)
+		same   bool
+	}{
+		"title":         {func(t *model.Task) { t.Title = "u" }, false},
+		"description":   {func(t *model.Task) { t.Description = "u" }, false},
+		"spec":          {func(t *model.Task) { t.SpecRef = "u" }, false},
+		"files":         {func(t *model.Task) { t.Files = []string{"a"} }, false},
+		"dependencies":  {func(t *model.Task) { t.Dependencies = []string{"x"} }, false},
+		"moved between": {func(t *model.Task) { t.Files, t.Dependencies = []string{"a", "b", "x"}, []string{"y"} }, false},
+		"order":         {func(t *model.Task) { t.Files, t.Dependencies = []string{"b", "a"}, []string{"y", "x"} }, true},
+		"bookkeeping": {func(t *model.Task) {
+			t.Status, t.Phase, t.EstimateHours, t.Model, t.Reason = model.StatusDone, 9, 3, "codex/x", "r"
+			t.Comments = []json.RawMessage{[]byte(`{}`)}
+		}, true},
+	} {
+		changed := base
+		tc.change(&changed)
+		if same := definitionOf(changed) == definitionOf(base); same != tc.same {
+			t.Errorf("%s: same = %v, want %v", name, same, tc.same)
+		}
 	}
 }
 
