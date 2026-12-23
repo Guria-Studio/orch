@@ -46,6 +46,9 @@ type Input struct {
 	// TypicalTokens is config.yaml's typical_dispatch_tokens, the no-history
 	// guess for an attempt's input.
 	TypicalTokens int
+	// Elapsed is how many seconds the running tasks have run for, which come
+	// off their duration. Nil for a run that has not started.
+	Elapsed map[string]float64
 }
 
 // Estimate is the answer. Durations are seconds, money is USD.
@@ -107,7 +110,7 @@ func Compute(in Input) Estimate {
 		})
 		dur := firstKnown(own.durations, all.durations, DefaultDuration.Seconds)
 		cost *= out.AttemptsPerTask
-		dur *= out.AttemptsPerTask
+		dur = max(0, dur*out.AttemptsPerTask-in.Elapsed[id])
 		out.CostUSD += cost
 		out.ByBackend[backend] += cost
 		totalS += dur

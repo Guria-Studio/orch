@@ -1436,12 +1436,15 @@ type recordingNotifier struct {
 	ciBlocks []string
 	stalls   []string
 	progress []string
+	// refuses makes Progress answer as every channel refusing the report.
+	refuses bool
 }
 
-func (n *recordingNotifier) Progress(_ context.Context, p notify.Progress) {
+func (n *recordingNotifier) Progress(_ context.Context, p notify.Progress) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.progress = append(n.progress, notify.ProgressText(p))
+	return !n.refuses
 }
 
 func (n *recordingNotifier) progressList() []string {

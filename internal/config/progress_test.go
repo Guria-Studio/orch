@@ -57,6 +57,20 @@ func TestProgressReportIntervalHasAFloor(t *testing.T) {
 	}
 }
 
+// A day is the ceiling: 200000000 minutes overflowed time.Duration, and every
+// tick was due.
+func TestProgressReportIntervalHasACeiling(t *testing.T) {
+	for every, ok := range map[string]bool{"1440": true, "1441": false, "200000000": false} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.yaml")
+		write(t, path, "notifications:\n  progress:\n    every_min: "+every+"\n")
+		_, err := Load(path, dir)
+		if ok != (err == nil) || err != nil && !strings.Contains(err.Error(), "notifications.progress.every_min") {
+			t.Errorf("every_min %s: err = %v, want accepted = %v", every, err, ok)
+		}
+	}
+}
+
 // `orch notify progress on|off` writes the key with Set: it must be settable,
 // and what it writes must read back as an answer.
 func TestProgressReportIsSettable(t *testing.T) {

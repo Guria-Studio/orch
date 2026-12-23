@@ -20,7 +20,7 @@ import (
 // It is all or nothing: an unknown key, a value of the wrong type, or a
 // result that config.Load refuses (a stakeholder profile with no token, say)
 // leaves the file untouched. The file is edited as a YAML tree, so comments,
-// key order and every key it does not touch survive.
+// key order, blank lines and every key it does not touch survive.
 func Set(path, projectRoot string, values map[string]string) error {
 	return edit(path, projectRoot, func(root *yaml.Node) error {
 		for key, raw := range values {
@@ -68,7 +68,8 @@ func IsSecret(key string) bool {
 func edit(path, projectRoot string, change func(root *yaml.Node) error) error {
 	var doc yaml.Node
 	mode := os.FileMode(0o600)
-	if b, err := os.ReadFile(path); err == nil { // #nosec G304 -- the project's own config path
+	b, err := os.ReadFile(path) // #nosec G304 -- the project's own config path
+	if err == nil {
 		if err := yaml.Unmarshal(b, &doc); err != nil {
 			return fmt.Errorf("parse %s: %w", path, err)
 		}
@@ -111,7 +112,7 @@ func edit(path, projectRoot string, change func(root *yaml.Node) error) error {
 		return err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
+	if _, err := tmp.Write(keepBlankLines(b, buf.Bytes())); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -228,7 +229,9 @@ func setPath(m *yaml.Node, parts []string, value *yaml.Node) {
 			m.Content[i+1] = value
 			return
 		}
-		if old.Kind != yaml.MappingNode {
+		if target := old.Alias; old.Kind == yaml.AliasNode && target.Kind == yaml.MappingNode {
+			m.Content[i+1] = copyNode(target)
+		} else if old.Kind != yaml.MappingNode {
 			m.Content[i+1] = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", LineComment: old.LineComment}
 		}
 		setPath(m.Content[i+1], parts[1:], value)
@@ -253,9 +256,91 @@ func unsetPath(m *yaml.Node, parts []string) {
 			m.Content = append(m.Content[:i], m.Content[i+2:]...)
 			return
 		}
+		if target := m.Content[i+1].Alias; target != nil {
+			m.Content[i+1] = copyNode(target)
+		}
 		if m.Content[i+1].Kind == yaml.MappingNode {
 			unsetPath(m.Content[i+1], parts[1:])
 		}
 		return
 	}
+}
+
+// copyNode is n without its anchors: what an alias of it stands for, to change
+// in one place only.
+func copyNode(n *yaml.Node) *yaml.Node {
+	c := *n
+	c.Anchor = ""
+	c.Content = make([]*yaml.Node, len(n.Content))
+	for i, child := range n.Content {
+		c.Content[i] = copyNode(child)
+	}
+	return &c
+}
+
+// keepBlankLines is after, a file the YAML encoder wrote, with the blank lines
+// of before it dropped: each goes back above the line it was above, the two
+// files matched line by line. When that would change what the file says, after
+// is returned as it is.
+func keepBlankLines(before, after []byte) []byte {
+	old, blanks := blankLines(string(before))
+	lines, has := blankLines(string(after))
+
+	// The longest common subsequence of the lines, by what each one sets.
+	same := make([][]int, len(old)+1)
+	for i := range same {
+		same[i] = make([]int, len(lines)+1)
+	}
+	for i := len(old) - 1; i >= 0; i-- {
+		for j := len(lines) - 1; j >= 0; j-- {
+			if same[i][j] = max(same[i+1][j], same[i][j+1]); lineKey(old[i]) == lineKey(lines[j]) {
+				same[i][j] = same[i+1][j+1] + 1
+			}
+		}
+	}
+	for i, j := 0, 0; i < len(old) && j < len(lines); {
+		switch {
+		case lineKey(old[i]) == lineKey(lines[j]):
+			has[j] = max(has[j], blanks[i])
+			i, j = i+1, j+1
+		case same[i+1][j] >= same[i][j+1]:
+			i++
+		default:
+			j++
+		}
+	}
+
+	var b strings.Builder
+	for j, line := range lines {
+		b.WriteString(strings.Repeat("\n", has[j]) + line + "\n")
+	}
+	var want, got any
+	if yaml.Unmarshal(after, &want) != nil || yaml.Unmarshal([]byte(b.String()), &got) != nil || !reflect.DeepEqual(want, got) {
+		return after
+	}
+	return []byte(b.String())
+}
+
+// blankLines is text's lines that are not blank, and how many blank ones are
+// above each.
+func blankLines(text string) (lines []string, above []int) {
+	n := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" {
+			n++
+			continue
+		}
+		lines, above, n = append(lines, line), append(above, n), 0
+	}
+	return lines, above
+}
+
+// lineKey is what tells a line of YAML from another whatever its indentation
+// and value: `enabled:` for `  enabled: true`, a comment or an item whole.
+func lineKey(line string) string {
+	line = strings.TrimSpace(line)
+	if key, _, ok := strings.Cut(line, ": "); ok && !strings.HasPrefix(line, "#") {
+		return key + ":"
+	}
+	return line
 }

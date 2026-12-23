@@ -235,7 +235,7 @@ func noteEstimate(ctx context.Context, w io.Writer, p *project.Project, queue *e
 	for i := range tasks {
 		tasks[i].Status, _ = queue.Status(tasks[i].ID)
 	}
-	e, err := p.EstimateTasks(ctx, tasks, opts.only, opts.maxTasks)
+	e, err := p.EstimateTasks(ctx, tasks, opts.only, opts.maxTasks, nil)
 	if err != nil {
 		return
 	}

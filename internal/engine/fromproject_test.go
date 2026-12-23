@@ -295,6 +295,50 @@ func TestOnlyTheProjectsOwnRunReportsProgress(t *testing.T) {
 	}
 }
 
+// The time a task has run comes off the ETA; past its estimate there is no
+// figure left to give, which is not "nothing left".
+func TestTheProgressETAShrinksWhileATaskRuns(t *testing.T) {
+	ctx := context.Background()
+	p := openFixtureProject(t, `{"tasks":[`+fromProjectTask+`]}`, "")
+	r, err := FromProject(ctx, p, RunOptions{Mode: ModeAuto, Out: &bytes.Buffer{}, Stderr: &bytes.Buffer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reporter := r.progressReporter(&Scheduler{Queue: r.Queue, dispatchedIDs: map[string]bool{}}, nil)
+	if err := p.Backend.Transition(ctx, "T-1", model.StatusInProgress, state.Note{Author: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := p.Backend.Tasks(ctx, state.TaskFilter{IDs: []string{"T-1"}})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows = %v, %v", rows, err)
+	}
+	started, ok := state.ParseTS(rows[0].StartedAt)
+	if !ok {
+		t.Fatalf("started_at = %q", rows[0].StartedAt)
+	}
+	for _, tt := range []struct {
+		ran, want time.Duration
+		overdue   bool
+	}{{0, 10 * time.Minute, false}, {4 * time.Minute, 6 * time.Minute, false}, {15 * time.Minute, 0, true}} {
+		got, err := reporter.Build(ctx, started.Add(tt.ran))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ETA != tt.want || got.Overdue != tt.overdue {
+			t.Errorf("after %v: ETA %v, overdue %v; want %v, %v", tt.ran, got.ETA, got.Overdue, tt.want, tt.overdue)
+		}
+	}
+}
+
+// Under --task-locks several runs report on one project to one channel, so
+// each report names the run whose ETA it gives. A run on its own does not.
+func TestAProgressReportNamesItsRunUnderTaskLocks(t *testing.T) {
+	posts, _ := progressRun(t, progressEveryMinute, RunOptions{TaskLocks: true, RunID: "1a2b3c4d-5e6f-4000-8000-000000000000"}, nil, nil)
+	if len(posts) == 0 || !strings.HasPrefix(posts[0], ":bar_chart: orch progress: 0/2 done (run 1a2b3c4d)\n") {
+		t.Errorf("reports = %q, want them to name the run", posts)
+	}
+}
+
 // With --max-tasks the ETA counts down as tasks finish: the allowance left is
 // what this run may still start, plus what it started and has not finished.
 func TestTheProgressETACountsDownUnderMaxTasks(t *testing.T) {
@@ -319,9 +363,11 @@ func TestTheProgressETACountsDownUnderMaxTasks(t *testing.T) {
 			s.dispatchedIDs[id] = true
 		}
 	}
+	// The run's clock stands still: what a task has run for is another test's.
+	now := time.Now().Truncate(time.Second)
 	wantETA := func(when string, want time.Duration) {
 		t.Helper()
-		got, err := reporter.Build(ctx)
+		got, err := reporter.Build(ctx, now)
 		if err != nil {
 			t.Fatal(err)
 		}

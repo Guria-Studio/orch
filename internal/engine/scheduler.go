@@ -289,8 +289,9 @@ type Notifier interface {
 	// and what it is waiting on (#255).
 	Stalled(ctx context.Context, stalledFor time.Duration, waitingOn string)
 	// Progress posts a live run's periodic progress report
-	// (notifications.progress, #625).
-	Progress(ctx context.Context, p notify.Progress)
+	// (notifications.progress, #625), and reports whether it got anywhere:
+	// false when every channel refused it.
+	Progress(ctx context.Context, p notify.Progress) bool
 }
 
 // PRRecorder writes a task's pull request URL. Separate from RecordBackend

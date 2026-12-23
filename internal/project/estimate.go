@@ -20,14 +20,14 @@ func (p *Project) Estimate(ctx context.Context, only string, maxTasks int) (esti
 	if err != nil {
 		return estimate.Estimate{}, err
 	}
-	return p.EstimateTasks(ctx, tasks, only, maxTasks)
+	return p.EstimateTasks(ctx, tasks, only, maxTasks, nil)
 }
 
 // EstimateTasks is Estimate over tasks the caller already holds, which must
 // carry their runtime status (Tasks, Hydrate): `orch run` estimates the
 // tasks it is about to dispatch, `orch knowledge curate` the one task it
-// builds.
-func (p *Project) EstimateTasks(ctx context.Context, tasks []model.Task, only string, maxTasks int) (estimate.Estimate, error) {
+// builds. elapsed is estimate.Input's, nil before a run starts.
+func (p *Project) EstimateTasks(ctx context.Context, tasks []model.Task, only string, maxTasks int, elapsed map[string]float64) (estimate.Estimate, error) {
 	spend, err := p.Backend.AllSpend(ctx, time.Time{})
 	if err != nil {
 		return estimate.Estimate{}, fmt.Errorf("reading past spend: %w", err)
@@ -41,6 +41,6 @@ func (p *Project) EstimateTasks(ctx context.Context, tasks []model.Task, only st
 	return estimate.Compute(estimate.Input{
 		Tasks: tasks, Routes: rtr, Spend: spend,
 		Prices: pricing.Load(p.Paths.Root), Slots: p.Config.Concurrency.GlobalMax,
-		Only: only, MaxTasks: maxTasks, TypicalTokens: p.Config.TypicalDispatchToken,
+		Only: only, MaxTasks: maxTasks, TypicalTokens: p.Config.TypicalDispatchToken, Elapsed: elapsed,
 	}), nil
 }

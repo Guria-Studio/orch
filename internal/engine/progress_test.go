@@ -29,7 +29,7 @@ type progressBuilds struct {
 	err   error
 }
 
-func (b *progressBuilds) build(context.Context) (notify.Progress, error) {
+func (b *progressBuilds) build(context.Context, time.Time) (notify.Progress, error) {
 	b.calls = append(b.calls, b.clock())
 	return b.next, b.err
 }
@@ -183,6 +183,59 @@ func TestProgressReporterFollowsConfigYAML(t *testing.T) {
 	at(13)
 	if got := len(n.progressList()); got != 3 {
 		t.Errorf("on again with every_min 2: %d reports, want 3", got)
+	}
+}
+
+// A save that is not atomic leaves config.yaml empty, or missing, for a
+// moment. That is not an answer: the report goes on, on its own interval.
+func TestProgressReporterIgnoresAnEmptyOrMissingConfig(t *testing.T) {
+	const on = "notifications:\n  progress:\n    enabled: true\n    every_min: 2\n"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	mtime := time.Now().Add(-time.Hour)
+	writeProgressConfig(t, path, on, mtime)
+	start := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	now := start
+	p, _, n, _ := newTestReporter(config.ProgressReport{Enabled: true, EveryMin: 2, Asked: true}, func() time.Time { return now })
+	p.Reload = reloadProgress(path, dir)
+	at := func(m, want int) {
+		t.Helper()
+		now = start.Add(time.Duration(m) * time.Minute)
+		p.Check(context.Background(), now)
+		if got := len(n.progressList()); got != want {
+			t.Fatalf("minute %d: %d reports, want %d", m, got, want)
+		}
+	}
+	at(0, 0)
+	writeProgressConfig(t, path, "", mtime.Add(time.Minute))
+	at(1, 0)
+	writeProgressConfig(t, path, on, mtime.Add(2*time.Minute))
+	at(2, 1)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	at(3, 1)
+	at(4, 2)
+	writeProgressConfig(t, path, "notifications:\n  progress:\n    enabled: false\n", mtime.Add(3*time.Minute))
+	at(6, 2)
+}
+
+// With only_on_change, a report no channel took is not the last one sent: it
+// goes again at the next interval.
+func TestProgressReporterOnlyOnChangeRetriesARefusedReport(t *testing.T) {
+	start := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	now := start
+	p, _, n, _ := newTestReporter(config.ProgressReport{Enabled: true, EveryMin: 1, OnlyOnChange: true}, func() time.Time { return now })
+	for m, step := range []struct {
+		refuses bool
+		want    int
+	}{{false, 0}, {true, 1}, {false, 2}, {false, 2}} {
+		n.refuses = step.refuses
+		now = start.Add(time.Duration(m) * time.Minute)
+		p.Check(context.Background(), now)
+		if got := len(n.progressList()); got != step.want {
+			t.Fatalf("minute %d: %d reports tried, want %d", m, got, step.want)
+		}
 	}
 }
 
