@@ -32,7 +32,7 @@ const EventMergedLocally = "merged_locally"
 // CIFeedbackFile is where the failing CI logs and the verify's findings are
 // left for the agent, inside its worktree; it is never committed. The name is
 // Python's, and a contract with whatever the agent is told to read.
-const CIFeedbackFile = ".orch-ci-feedback.md"
+const CIFeedbackFile = worktree.FeedbackFile
 
 // ErrNoPR is Accept's answer for a task with no PR to merge.
 var ErrNoPR = errors.New("the task has no PR to merge")

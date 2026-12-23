@@ -92,6 +92,20 @@ func IsSKKey(match string) bool {
 	return reSKVendor.MatchString(match) || !reSKName.MatchString(match)
 }
 
+// Sort words the findings that keep work from being published and the ones to
+// warn about, as mode ("block", "warn", or neither) says for their rule.
+func Sort(found []Finding, mode func(rule string) string) (blocked, warned []string) {
+	for _, f := range found {
+		switch mode(f.Rule) {
+		case "block":
+			blocked = append(blocked, f.String())
+		case "warn":
+			warned = append(warned, f.String())
+		}
+	}
+	return blocked, warned
+}
+
 // Secret is what the first line of text holding a known secret format
 // holds ("an AWS access key"), or "" when none does: the token formats Scan
 // blocks a pull request for, applied to free text.
@@ -115,11 +129,13 @@ func Scan(diff string, protected ...string) []Finding {
 	file, line, prev := "", 0, ""
 	for _, l := range strings.Split(diff, "\n") {
 		header := strings.HasPrefix(prev, "--- ")
-		old := strings.TrimPrefix(strings.TrimPrefix(prev, "--- "), "a/")
+		old := strings.TrimPrefix(strings.Trim(strings.TrimPrefix(prev, "--- "), "\t\""), "a/")
 		prev = l
 		switch {
 		case header && strings.HasPrefix(l, "+++ "):
-			file = strings.TrimPrefix(strings.TrimPrefix(l, "+++ "), "b/")
+			// Git ends a name that holds a space with a tab, and quotes one
+			// that holds anything odder.
+			file = strings.TrimPrefix(strings.Trim(strings.TrimPrefix(l, "+++ "), "\t\""), "b/")
 			if file == "/dev/null" {
 				file = old // deleted
 			}

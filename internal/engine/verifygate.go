@@ -75,11 +75,13 @@ func (s *Scheduler) verifies() bool {
 // is the re-verify after the base moved again: the checks run, the LLM
 // review that already read the agent's diff does not.
 func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out *Outcome, skipReview bool) {
-	if !out.Result.Success || !s.verifies() {
+	if !out.Result.Success || out.NotCommitted != "" || !s.verifies() {
 		return
 	}
 	ctx := context.Background()
-	s.commitWork(ctx, d.Req.TaskID, d.Cwd)
+	if out.NotCommitted = s.commitWork(ctx, d.Req.TaskID, d.Cwd); out.NotCommitted != "" {
+		return
+	}
 	baseMoved := s.Opts.LocalMerge && s.catchUpBase(ctx, d.Req.TaskID)
 	res := s.Verifier.Verify(ctx, VerifyRequest{
 		TaskID: d.Req.TaskID, Attempt: attempt, Writer: d.Req.Route.Backend, Dir: d.Cwd, Env: d.Env,
@@ -107,7 +109,7 @@ func (s *Scheduler) recordExit(d Dispatch, attempt int, out Outcome) {
 // about to verify. From the supervising goroutine, like the review's spend:
 // waiting for the run loop would leave nothing written if orch died first.
 func (s *Scheduler) recordVerifyStart(d Dispatch, attempt int, out Outcome) {
-	if !out.Result.Success || !s.verifies() || s.Backend == nil {
+	if !out.Result.Success || out.NotCommitted != "" || !s.verifies() || s.Backend == nil {
 		return
 	}
 	if err := s.Backend.AppendEngineEvent(context.Background(), s.Opts.RunID, EventVerifyStarted,
@@ -173,7 +175,7 @@ func (s *Scheduler) reverifyBeforeLand(ctx context.Context, c completion, entry 
 	out := c.outcome
 	id := entry.Task.ID
 	if !s.Opts.LocalMerge || !s.verifies() || !out.Result.Success || out.Verify == nil ||
-		out.VerifyFailure != "" || out.GuardBlock != "" {
+		out.VerifyFailure != "" || out.GuardBlock != "" || out.NotCommitted != "" {
 		return false
 	}
 	if _, stopping := s.stopping[c.pid]; stopping || s.taskStatusIs(ctx, id, model.StatusBlocked) {
@@ -315,14 +317,19 @@ func (s *Scheduler) recordE2E(ctx context.Context, entry *InFlight, e *E2ESummar
 }
 
 // commitWork commits what the agent left in its worktree, minus the feedback
-// file it was given: that is for the agent, not the branch.
-func (s *Scheduler) commitWork(ctx context.Context, taskID, workdir string) {
+// file it was given: that is for the agent, not the branch. It returns why it
+// could not, "" when it could: a branch pushed then lacks the work, and the
+// worktree is the only place that has it.
+func (s *Scheduler) commitWork(ctx context.Context, taskID, workdir string) string {
 	if err := os.Remove(filepath.Join(workdir, CIFeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		s.logger().Error("worktree: removing the feedback file failed", "task", taskID, "err", err)
 	}
 	if err := s.Worktree.CommitPending(ctx, taskID); err != nil {
-		s.logger().Error("worktree: commit failed", "task", taskID, "err", err)
+		s.logger().Error("worktree: commit failed; the worktree is left as it is", "task", taskID, "worktree", workdir, "err", err)
+		return "the agent's work could not be committed, so it was not published and its worktree is left as it is (" + workdir + "): " + err.Error() +
+			". Fix that and set the task to todo: it starts over, with this work kept for `orch task salvage`"
 	}
+	return ""
 }
 
 // verifyMax is how many times a task is sent back before it is blocked.
