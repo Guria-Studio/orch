@@ -63,6 +63,9 @@ type Options struct {
 	// registry changes, so it is asked for on every request. nil, or a nil
 	// handler, serves no project (503); the error says why none opened.
 	Portfolio func() (http.Handler, error)
+	// Logf hears what the host cannot answer with (a trash move done but not
+	// marked so in its index); nil is log.Printf. The daemon passes its log.
+	Logf func(format string, args ...any)
 	// PRs lists open pull requests for Files.Overview; F13 wires it. nil:
 	// every PRSummary is {State: "off"}.
 	PRs *PRLister

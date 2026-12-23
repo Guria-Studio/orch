@@ -893,8 +893,8 @@ state, since}`, `remote.timeout`, `remote.busy`, `remote.protocol`,
 `remote.linger_needed {user}`,
 `run.already_running {pid, started}`, `run.not_running`,
 `agent.not_logged_in {agent, command}`, `agent.not_installed {agent}`,
-`trash.volume_not_writable {volume}`. The existing `files.*` and `git.*` codes travel
-unchanged (C3).
+`trash.volume_not_writable {volume}`, `trash.volume_other_owner {volume}`.
+The existing `files.*` and `git.*` codes travel unchanged (C3).
 
 ## Decisions
 
@@ -1124,11 +1124,26 @@ unchanged (C3).
     rename and remove what is in it whatever the sticky bit says. So on a
     volume several people delete from, the first one's `.orch-trash` refuses
     the others until root owns it
-    (`sudo chown root <volume root>/.orch-trash`).
+    (`sudo chown root <volume root>/.orch-trash`); that refusal has its own
+    code, `trash.volume_other_owner {volume}`, whose text says so.
+  - **Out of git.** The volume root can be a repository itself (a container's
+    `/workspace`, a data disk), so `<uid>/` gets a `.gitignore` with `*` when
+    it has none (`O_EXCL`, never through a link): a discarded `secret.env`
+    does not come back as an untracked file or into `git add -A`. It is there
+    before a name is chosen, so a user's `.gitignore` is numbered, and it has
+    no index line, so `Trashed` never lists it.
   - **Always a rename.** `rename(2)` within one filesystem, never a copy, so
     the item is either still in place or whole in the trash. Names taken in
     the destination get " (1)", " (2)"… as today. An item that is itself a
-    mount point is refused.
+    mount point is refused, and so is the trash itself, anything in it and
+    any folder that holds it (`~/.orch` can be an added folder).
+  - **Never over anything.** One lock per process covers the volume checks,
+    the free name and the rename. Against other processes the rename does not
+    replace (`RENAME_NOREPLACE` on Linux, `RENAME_EXCL` on macOS): a name
+    taken meanwhile stays and the next one is tried. A filesystem without the
+    flag gets a plain rename into a directory just made for that item,
+    `item-<random>/<name>`, where there is nothing to replace. The Mac's
+    `~/.Trash` moves the same way.
   - **Refusal.** When the volume root is not writable by the user (or the
     checks above fail, or `rename` still answers `EXDEV`, as across two bind
     mounts of one device), nothing moves and the coded
@@ -1137,7 +1152,9 @@ unchanged (C3).
   - **Index.** Every move appends `{from, to, volume, dev, at}` (absolute
     original path, absolute trash location) to `~/.orch/trash/index.jsonl`,
     written before the rename and marked done after it, so listing and
-    restoring find items on every volume from one file; a restore is a
+    restoring find items on every volume from one file; a done mark that
+    cannot be written is logged by the daemon, not returned, since the item
+    did move; a restore is a
     rename back from `to` to `from` (by hand with `mv` in this release; an
     IDE restore is a later candidate). A line whose `to` no longer exists is
     skipped when listing. The index exists before a name is chosen, so an
@@ -1585,7 +1602,7 @@ F5.2–F5.6.
   `<volume root>/.orch-trash/<uid>/` elsewhere, the `st_dev` walk-up, the
   `01777`/`0700` creation and ownership checks, rename only, the
   index written before and marked after the rename, `Trashed` listing,
-  `trash.volume_not_writable`. The device lookup is a seam (`statDev func(path
+  `trash.volume_not_writable`, `trash.volume_other_owner`. The device lookup is a seam (`statDev func(path
   string) (uint64, error)`), so tests build a second "volume" inside a temp
   dir without mounting anything. Tests: same filesystem → `~/.orch/trash`;
   other device → `<root>/.orch-trash/<uid>/` created with the right modes,

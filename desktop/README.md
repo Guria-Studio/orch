@@ -388,9 +388,12 @@ Source Control, move the item into a trash on the server, never to this Mac's:
 `~/.orch/trash` when it is on the same disk as the home folder, else
 `.orch-trash/<uid>/` at the root of its own disk. It is always a rename, and
 `~/.orch/trash/index.jsonl` records where each item came from, so you put one
-back with `mv` in a terminal there. When that disk's root is not yours to write
-to, or its `.orch-trash` belongs to another user, the delete is refused and
-nothing moves. Emptying the trash is up to you.
+back with `mv` in a terminal there. When the project is itself the root of its
+disk, `.orch-trash` sits inside it and git ignores what it holds. When that
+disk's root is not yours to write to, the delete is refused and nothing moves;
+the same when its `.orch-trash` belongs to another user, until an admin gives it
+to root (`sudo chown root <disk>/.orch-trash`). Nothing in the trash can be moved
+to the trash from the app: emptying it is up to you, in a terminal.
 
 **What is installed.** Only under `~/.orch` on the server, nothing outside it
 but the `.orch-trash` above:

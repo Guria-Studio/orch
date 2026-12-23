@@ -62,6 +62,8 @@ export const en = {
     "What you dropped is over the {cap} limit for uploads to a server. Drop less at a time, or copy it with scp or rsync from a terminal.",
   "code.trash.volume_not_writable":
     "Nothing was moved: the trash of the volume {volume} on the server is not writable. Delete it from a terminal on the server.",
+  "code.trash.volume_other_owner":
+    'Nothing was moved: the trash of the volume {volume} on the server belongs to another user. An admin can fix it with: sudo chown root "{volume}/.orch-trash"',
   "remote.upload.progress": "Uploading {name}: {done} of {total}",
   "remote.upload.cancel": "Cancel upload",
   "remote.servers.title": "Servers",
@@ -246,6 +248,8 @@ export const es = {
     "Lo que soltaste supera el límite de {cap} para subir a un servidor. Soltá menos cosas por vez, o copialo con scp o rsync desde una terminal.",
   "code.trash.volume_not_writable":
     "No se movió nada: la papelera del volumen {volume} en el servidor no admite escritura. Eliminalo desde una terminal en el servidor.",
+  "code.trash.volume_other_owner":
+    'No se movió nada: la papelera del volumen {volume} en el servidor es de otro usuario. Un administrador lo resuelve con: sudo chown root "{volume}/.orch-trash"',
   "remote.upload.progress": "Subiendo {name}: {done} de {total}",
   "remote.upload.cancel": "Cancelar subida",
   "remote.servers.title": "Servidores",
@@ -430,6 +434,8 @@ export const pt = {
     "O que você soltou passa do limite de {cap} para envio a um servidor. Solte menos coisas por vez, ou copie com scp ou rsync a partir de um terminal.",
   "code.trash.volume_not_writable":
     "Nada foi movido: a lixeira do volume {volume} no servidor não aceita escrita. Exclua pelo terminal no servidor.",
+  "code.trash.volume_other_owner":
+    'Nada foi movido: a lixeira do volume {volume} no servidor é de outro usuário. Um administrador resolve com: sudo chown root "{volume}/.orch-trash"',
   "remote.upload.progress": "Enviando {name}: {done} de {total}",
   "remote.upload.cancel": "Cancelar envio",
   "remote.servers.title": "Servidores",

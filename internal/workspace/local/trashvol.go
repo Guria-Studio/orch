@@ -18,7 +18,7 @@ import (
 // with Options.PerVolumeTrash; the Mac's ~/.Trash never goes through it.
 //
 // It never follows a symlink and never creates anything but ~/.orch/trash,
-// <root>/.orch-trash and <root>/.orch-trash/<uid>.
+// <root>/.orch-trash, <root>/.orch-trash/<uid> and the .gitignore in it.
 type trashVolume struct {
 	home    string                            // ~/.orch/trash
 	uid     int                               // numeric uid the <uid>/ dir is named after and owned by
@@ -32,6 +32,17 @@ type trashDest struct {
 	Volume string
 	Dev    uint64
 }
+
+// shared is the volume's .orch-trash, or Dir in the home trash.
+func (d trashDest) shared() string {
+	if up := filepath.Dir(d.Dir); filepath.Base(up) == volumeTrashName {
+		return up
+	}
+	return d.Dir
+}
+
+// volumeTrashName is the shared trash directory in a volume's root.
+const volumeTrashName = ".orch-trash"
 
 func newTrashVolume(home string) trashVolume {
 	return trashVolume{home: home, uid: os.Getuid(), statDev: lstatDev}
@@ -54,6 +65,14 @@ func lstatDev(path string) (uint64, error) {
 func errVolumeNotWritable(volume string) error {
 	return workspace.NewCoded("trash.volume_not_writable",
 		fmt.Sprintf("cannot move to the trash on %s; delete it from a terminal on the server", volume),
+		"volume", volume)
+}
+
+// errVolumeOtherOwner is the coded refusal for a volume whose .orch-trash
+// another ordinary user made (sharedTrashOK), with what an admin can do.
+func errVolumeOtherOwner(volume string) error {
+	return workspace.NewCoded("trash.volume_other_owner",
+		fmt.Sprintf("the trash on %s belongs to another user; an admin can fix it with: sudo chown root %q", volume, filepath.Join(volume, volumeTrashName)),
 		"volume", volume)
 }
 
@@ -124,14 +143,22 @@ func (v trashVolume) volumeRoot(item string, dev uint64) string {
 }
 
 // volumeTrash creates (when missing) and checks <root>/.orch-trash (01777)
-// and <root>/.orch-trash/<uid> (0700). Any failure is
-// trash.volume_not_writable {volume: root}.
+// and <root>/.orch-trash/<uid> (0700) with its .gitignore. Any failure is
+// trash.volume_not_writable {volume: root}, but a .orch-trash of another
+// ordinary user, which is trash.volume_other_owner.
 func (v trashVolume) volumeTrash(root string) (string, error) {
-	shared := filepath.Join(root, ".orch-trash")
+	shared := filepath.Join(root, volumeTrashName)
 	if err := makeDir(shared, os.ModeSticky|0o777); err != nil { // 01777
 		return "", errVolumeNotWritable(root)
 	}
-	if !v.sharedOK(shared) {
+	fi, err := os.Lstat(shared)
+	if err != nil || !fi.IsDir() {
+		return "", errVolumeNotWritable(root)
+	}
+	if owner := ownerOf(fi); !sharedTrashOK(owner, v.uid, fi.Mode()) {
+		if !sharedOwnerOK(owner, v.uid) {
+			return "", errVolumeOtherOwner(root)
+		}
 		return "", errVolumeNotWritable(root)
 	}
 	own := filepath.Join(shared, strconv.Itoa(v.uid))
@@ -141,7 +168,39 @@ func (v trashVolume) volumeTrash(root string) (string, error) {
 	if !v.ownOK(own) {
 		return "", errVolumeNotWritable(root)
 	}
+	if err := ignoreInGit(own); err != nil {
+		return "", errVolumeNotWritable(root)
+	}
 	return own, nil
+}
+
+// ignoreInGit makes dir/.gitignore say "*" when there is none. The volume's
+// root can be a repository itself (a container's /workspace, a data disk):
+// without it a discarded secret.env is an untracked file again and `git add
+// -A` stages it. It is there before a name is chosen, so a user's .gitignore
+// finds the name taken. An entry already there is left as it is, but git reads
+// no .gitignore through a link, so anything but a file is refused.
+func ignoreInGit(dir string) error {
+	p := filepath.Join(dir, ".gitignore")
+	fh, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- the checked <uid>/ trash, O_EXCL and O_NOFOLLOW
+	if errors.Is(err, fs.ErrExist) {
+		fi, err := os.Lstat(p)
+		if err == nil && !fi.Mode().IsRegular() {
+			err = fmt.Errorf("%s is not a file", p)
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fh.WriteString("*\n")
+	if cerr := fh.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(p) // the one made above: an empty one would hide nothing
+	}
+	return err
 }
 
 // makeDir creates p with exactly mode when it does not exist; an existing
@@ -185,26 +244,18 @@ func ownerOf(fi os.FileInfo) int {
 	return -1
 }
 
-// sharedOK: .orch-trash is a real directory nobody else can rename or remove
-// <uid>/ in (sharedTrashOK).
-func (v trashVolume) sharedOK(p string) bool {
-	fi, err := os.Lstat(p)
-	if err != nil || !fi.Mode().IsDir() {
-		return false
-	}
-	return sharedTrashOK(ownerOf(fi), v.uid, fi.Mode())
-}
-
 // sharedTrashOK: a directory of owner with mode keeps uid's entry in it safe.
 // Its owner can rename and remove any entry whatever the sticky bit says, so
 // that is root or uid (#818); anyone else who may write to it needs the
 // sticky bit against them.
 func sharedTrashOK(owner, uid int, mode os.FileMode) bool {
-	if owner != 0 && owner != uid {
+	if !sharedOwnerOK(owner, uid) {
 		return false
 	}
 	return mode.Perm()&0o022 == 0 || mode&os.ModeSticky != 0
 }
+
+func sharedOwnerOK(owner, uid int) bool { return owner == 0 || owner == uid }
 
 // ownOK: <uid>/ is a real directory owned by the uid with mode exactly 0700.
 func (v trashVolume) ownOK(p string) bool {

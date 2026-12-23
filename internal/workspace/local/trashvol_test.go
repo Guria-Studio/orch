@@ -46,6 +46,17 @@ func wantNotWritable(t *testing.T, err error, volume string) {
 	}
 }
 
+func wantOtherOwner(t *testing.T, err error, volume string) {
+	t.Helper()
+	code, params := workspace.CodeOf(err)
+	if code != "trash.volume_other_owner" || params["volume"] != volume {
+		t.Fatalf("err = %v (code %q, params %v), want trash.volume_other_owner {volume: %s}", err, code, params, volume)
+	}
+	if !strings.Contains(err.Error(), "chown root") {
+		t.Errorf("err = %v, want how an admin fixes it", err)
+	}
+}
+
 func TestTrashVolumeSameDeviceUsesHomeTrash(t *testing.T) {
 	base := t.TempDir()
 	home := filepath.Join(base, "home", ".orch", "trash")
@@ -166,7 +177,7 @@ func TestTrashVolumeRefusesSharedDirOfAnotherUidNotSticky(t *testing.T) {
 	v.uid = os.Getuid() + 1
 
 	_, err := v.dest(item)
-	wantNotWritable(t, err, vol)
+	wantOtherOwner(t, err, vol)
 	if entries, _ := os.ReadDir(shared); len(entries) != 0 {
 		t.Errorf("a <uid> dir was created in a foreign .orch-trash: %v", entries)
 	}
@@ -254,7 +265,7 @@ func TestTrashVolumeRefusesAStickySharedDirOfAnotherUid(t *testing.T) {
 	v.uid = os.Getuid() + 1 // the directory is the test user's: another uid's to the resolver
 
 	_, err := v.dest(item)
-	wantNotWritable(t, err, vol)
+	wantOtherOwner(t, err, vol)
 	if entries, _ := os.ReadDir(shared); len(entries) != 0 {
 		t.Errorf("a <uid> dir was created in a foreign .orch-trash: %v", entries)
 	}
@@ -298,4 +309,60 @@ func TestTrashVolumeRefusesAMountPointItself(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(vol, ".orch-trash")); !os.IsNotExist(err) {
 		t.Errorf("a .orch-trash was made in the mount point: %v", err)
 	}
+}
+
+// A .orch-trash that is mine but anyone may rename in is not another user's:
+// the general refusal.
+func TestTrashVolumeRefusesMyLooseSharedDirAsNotWritable(t *testing.T) {
+	base := t.TempDir()
+	vol := filepath.Join(base, "vol")
+	item := filepath.Join(vol, "a.txt")
+	mustFile(t, item)
+	shared := filepath.Join(vol, ".orch-trash")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	_, err := fakeVolume(t, filepath.Join(base, "home", "trash"), vol).dest(item)
+	wantNotWritable(t, err, vol)
+}
+
+// The .gitignore of <uid>/ is written once, never through a link and never
+// over what is there; without a real one nothing is trashed there.
+func TestTrashVolumeIgnoreFile(t *testing.T) {
+	base := t.TempDir()
+	vol := filepath.Join(base, "vol")
+	item := filepath.Join(vol, "a.txt")
+	mustFile(t, item)
+	v := fakeVolume(t, filepath.Join(base, "home", "trash"), vol)
+	d, err := v.dest(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ignore := filepath.Join(d.Dir, ".gitignore")
+	if b, err := os.ReadFile(ignore); err != nil || string(b) != "*\n" {
+		t.Fatalf(".gitignore = %q, %v; want *", b, err)
+	}
+	if err := os.WriteFile(ignore, []byte("*\n# mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.dest(item); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(ignore); string(b) != "*\n# mine\n" {
+		t.Errorf("an existing .gitignore was rewritten: %q", b)
+	}
+	// A dangling link would be created through without O_EXCL and O_NOFOLLOW.
+	target := filepath.Join(base, "target")
+	if err := os.Remove(ignore); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, ignore); err != nil {
+		t.Fatal(err)
+	}
+	_, err = v.dest(item)
+	wantNotWritable(t, err, vol)
+	mustExist(t, target, false)
 }

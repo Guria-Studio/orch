@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,16 +20,20 @@ import (
 )
 
 // Seams for the tests: the rename that moves an item into the trash (an
-// injected EXDEV proves nothing moves) and the volume resolver (a fake second
-// volume under a temp dir).
+// injected EXDEV proves nothing moves), the plain rename of its fallback into
+// a fresh directory, the volume resolver (a fake second volume under a temp
+// dir) and the second resolution of the item's parent.
 var (
-	trashRename    = os.Rename
-	trashVolumeFor = newTrashVolume
+	trashRename       = renameNoReplace
+	trashRenameInto   = os.Rename
+	trashVolumeFor    = newTrashVolume
+	trashEvalSymlinks = filepath.EvalSymlinks
 )
 
-// trashMu serializes the free-name check and the rename of every trash move in
-// this process, so two moves of one name never pick the same destination and
-// the second rename never replaces the first item (never an erase).
+// trashMu serializes the volume's checks, the free-name check and the rename
+// of every trash move in this process, so two moves of one name never pick
+// the same destination. Against another process the rename itself refuses a
+// taken name (moveToTrash).
 var trashMu sync.Mutex
 
 // trashIndexName is the index of the per-volume trash, in Options.TrashDir
@@ -80,11 +85,11 @@ func (f Files) Trash(ctx context.Context, root, rel string) error {
 	}
 	// The parent resolved through the Root above; resolve it again for the
 	// absolute rename so a swapped symlink cannot point it elsewhere.
-	realRoot, err := filepath.EvalSymlinks(root)
+	realRoot, err := trashEvalSymlinks(root)
 	if err != nil {
 		return err
 	}
-	realParent, err := filepath.EvalSymlinks(filepath.Join(realRoot, filepath.FromSlash(path.Dir(src))))
+	realParent, err := trashEvalSymlinks(filepath.Join(realRoot, filepath.FromSlash(path.Dir(src))))
 	if err != nil {
 		return err
 	}
@@ -100,63 +105,152 @@ func (f Files) Trash(ctx context.Context, root, rel string) error {
 	}
 	trashMu.Lock()
 	defer trashMu.Unlock()
-	to, err := freeTrashName(tdir, path.Base(src), info.IsDir())
-	if err != nil {
-		return err
+	_, err = moveToTrash(ctx, tdir, from, info.IsDir(), func(string, string) error { return nil })
+	if errors.Is(err, syscall.EXDEV) {
+		return errors.New("cannot move to the Trash: the project is on another volume than your home folder")
 	}
-	if err := ctx.Err(); err != nil {
-		return err // past here the item moves, and the answer says so
-	}
-	if err := trashRename(from, to); err != nil {
-		if errors.Is(err, syscall.EXDEV) {
-			return errors.New("cannot move to the Trash: the project is on another volume than your home folder")
-		}
-		return err
-	}
-	return nil
+	return err
 }
 
 // trashPerVolume is the server's Trash of the absolute item from (D18).
 func (f Files) trashPerVolume(ctx context.Context, from string, isDir bool) error {
 	if err := ctx.Err(); err != nil {
-		return err // past here the item moves, and the answer says so
+		return err
 	}
 	home := f.opts.TrashDir
+	trashMu.Lock()
+	defer trashMu.Unlock()
 	d, err := trashVolumeFor(home).dest(from)
 	if err != nil {
 		return err
 	}
-	trashMu.Lock()
-	defer trashMu.Unlock()
+	// ~/.orch, or a volume's root, can be an added folder: the index and what
+	// is already in a trash stay where the index says they are.
+	for _, dir := range []string{home, d.shared()} {
+		if touchesTrash(from, dir) {
+			return fmt.Errorf("%s is part of the trash itself; delete it from a terminal on the server", from)
+		}
+	}
 	// The index is there before a name is chosen, so an item called like it
 	// finds the name taken instead of being renamed over it.
 	index := filepath.Join(home, trashIndexName)
 	if err := appendTrashIndex(index, nil); err != nil {
 		return err
 	}
-	to, err := freeTrashName(d.Dir, filepath.Base(from), isDir)
+	mark := func(to, state string) error {
+		return appendTrashIndex(index, &trashRecord{From: from, To: to, Volume: d.Volume, Dev: d.Dev, At: f.trashNow(), State: state})
+	}
+	to, err := moveToTrash(ctx, d.Dir, from, isDir, mark)
+	if errors.Is(err, syscall.EXDEV) {
+		return errVolumeNotWritable(d.Volume)
+	}
 	if err != nil {
 		return err
 	}
-	rec := trashRecord{From: from, To: to, Volume: d.Volume, Dev: d.Dev, At: f.trashNow(), State: "moving"}
-	if err := appendTrashIndex(index, &rec); err != nil {
-		return err
-	}
-	if err := trashRename(from, to); err != nil {
-		rec.State = "failed"
-		_ = appendTrashIndex(index, &rec)
-		if errors.Is(err, syscall.EXDEV) {
-			return errVolumeNotWritable(d.Volume)
-		}
-		return err
-	}
-	rec.State = "done"
-	if err := appendTrashIndex(index, &rec); err != nil {
-		// The item is whole in the trash and its "moving" line already
-		// names it, so Trashed still lists it.
-		return err
+	if err := mark(to, "done"); err != nil {
+		// The item is whole in the trash and its "moving" line already names
+		// it, so Trashed lists it: an error here would say it did not move.
+		f.logf("trash: %s is in %s but its index line could not be marked done: %v", from, to, err)
 	}
 	return nil
+}
+
+func (f Files) logf(format string, args ...any) {
+	if f.opts.Logf != nil {
+		f.opts.Logf(format, args...)
+		return
+	}
+	log.Printf(format, args...)
+}
+
+// touchesTrash: item is the trash directory dir, inside it, or holds it. The
+// comparison is by file identity, so a case-insensitive filesystem or a home
+// behind a symlink spells no way around it.
+func touchesTrash(item, dir string) bool {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false // not there: nothing of it to protect
+	}
+	return isUnder(item, real) || isUnder(real, item)
+}
+
+// isUnder: p is dir or below it. Both are absolute with resolved parents.
+func isUnder(p, dir string) bool {
+	want, err := os.Lstat(dir)
+	if err != nil {
+		return false
+	}
+	for {
+		if fi, err := os.Lstat(p); err == nil && os.SameFile(fi, want) {
+			return true
+		}
+		up := filepath.Dir(p)
+		if up == p {
+			return false
+		}
+		p = up
+	}
+}
+
+// moveToTrash renames the absolute item from into the trash directory dir
+// under a free name and says where it went. The rename never replaces: a name
+// another process took since it was chosen is left alone and the next one is
+// tried. mark is told each destination as "moving" before its rename, where an
+// error stops the move, and as "failed" after one that did not happen. The
+// caller holds trashMu.
+func moveToTrash(ctx context.Context, dir, from string, isDir bool, mark func(to, state string) error) (string, error) {
+	name := filepath.Base(from)
+	try := func(to string, rename func(from, to string) error) error {
+		if err := ctx.Err(); err != nil {
+			return err // past here the item moves, and the answer says so
+		}
+		if err := mark(to, "moving"); err != nil {
+			return err
+		}
+		if err := rename(from, to); err != nil {
+			_ = mark(to, "failed")
+			return err
+		}
+		return nil
+	}
+	for range 100 {
+		to, err := freeTrashName(dir, name, isDir)
+		if err != nil {
+			return "", err
+		}
+		err = try(to, trashRename)
+		if err == nil {
+			return to, nil
+		}
+		if errors.Is(err, syscall.EEXIST) {
+			continue
+		}
+		if !noReplaceUnsupported(err) {
+			return "", err
+		}
+		// No such flag on this filesystem. A plain rename replaces what is at
+		// its destination, so it goes into a directory made here and now
+		// under a random name, where there is nothing to replace.
+		fresh, err := os.MkdirTemp(dir, "item-*")
+		if err != nil {
+			return "", err
+		}
+		to = filepath.Join(fresh, name)
+		if err := try(to, trashRenameInto); err != nil {
+			_ = syscall.Rmdir(fresh) // only ever an empty directory
+			return "", err
+		}
+		return to, nil
+	}
+	return "", fmt.Errorf("no free name in the Trash for %s", name)
+}
+
+// noReplaceUnsupported: the rename was refused for its no-replace flag, not
+// for the item. EINVAL also means a folder moved into itself; the plain
+// rename that follows gives the same answer to that.
+func noReplaceUnsupported(err error) bool {
+	return errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS) ||
+		errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP)
 }
 
 // freeTrashName is the first of name, "stem (1)ext", "stem (2)ext"... not taken
