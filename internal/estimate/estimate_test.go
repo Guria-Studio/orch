@@ -147,6 +147,20 @@ func TestCompute(t *testing.T) {
 	}
 }
 
+// What a running task has run comes off its own duration only: one past its
+// estimate takes nothing from the tasks behind it.
+func TestComputeTakesElapsedOff(t *testing.T) {
+	in := Input{Tasks: []model.Task{task("A", model.StatusInProgress, "sonnet"), task("B", model.StatusTodo, "sonnet"), task("C", model.StatusTodo, "sonnet")},
+		Routes: routes, Slots: 1, Elapsed: map[string]float64{"A": 240}}
+	if got := Compute(in).WallS; got != 1560 {
+		t.Errorf("four minutes in: WallS = %v, want 1560", got)
+	}
+	in.Elapsed["A"] = 900
+	if got := Compute(in).WallS; got != 1200 {
+		t.Errorf("past its estimate: WallS = %v, want the other two's 1200", got)
+	}
+}
+
 // A synthetic spend row (a verify review, an AI summary) is neither a task
 // nor an attempt: it moves neither attempts_per_task nor the per-attempt cost
 // and duration a task is estimated from (#470).

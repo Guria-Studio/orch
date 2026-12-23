@@ -243,6 +243,8 @@ func validate(cfg *Config) error {
 	if m := cfg.Notifications.Progress.EveryMin; m < MinProgressEveryMin {
 		return fmt.Errorf("notifications.progress.every_min: %d is below the floor of %d minute(s); "+
 			"a shorter interval floods the channel", m, MinProgressEveryMin)
+	} else if m > MaxProgressEveryMin {
+		return fmt.Errorf("notifications.progress.every_min: %d is above the ceiling of %d minutes (a day)", m, MaxProgressEveryMin)
 	}
 
 	if err := validateBranding(&cfg.Presentation.Branding); err != nil {

@@ -103,6 +103,70 @@ func TestUnsetRemovesTheKey(t *testing.T) {
 	}
 }
 
+// Setting a key changes that line: the blank lines that part the file's
+// blocks stay where they were.
+func TestSetKeepsBlankLines(t *testing.T) {
+	const before = `# notes
+
+spec_root: specs
+
+
+tunnel:
+  enabled: false
+
+  # how long
+
+  url_parse_timeout_s: 20
+
+verify:
+  app:
+    start: |
+      make up
+
+      make seed
+
+notifications:
+  timeout_s: 5
+
+`
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	write(t, path, before)
+	if err := Set(path, "", map[string]string{"tunnel.enabled": "true", "notifications.progress.enabled": "false"}); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir()
+	want := strings.Replace(before, "enabled: false", "enabled: true", 1)
+	want = strings.TrimSuffix(want, "\n") + "  progress:\n    enabled: false\n"
+	if string(body) != want {
+		t.Errorf("got\n%s\nwant\n%s", body, want)
+	}
+}
+
+// A block written as a YAML alias keeps what it stands for: the key is set on
+// a copy, and the block it was an alias of stays as it was.
+func TestSetAndUnsetInsideAnAlias(t *testing.T) {
+	const before = "x-notify: &hooks\n  slack_webhook: http://127.0.0.1:1/hook\n  timeout_s: 9\nnotifications: *hooks\n"
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	write(t, path, before)
+	if err := Set(path, "", map[string]string{"notifications.progress.enabled": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Unset(path, "", []string{"notifications.timeout_s"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Load(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := res.Config.Notifications; n.SlackWebhook == "" || !n.Progress.Enabled || n.TimeoutS != 5 {
+		t.Errorf("notifications = %+v, want the webhook kept, progress on and the default timeout", n)
+	}
+	body, _ := os.ReadFile(path) // #nosec G304 -- path is under t.TempDir()
+	if !strings.HasPrefix(string(body), "x-notify: &hooks\n  slack_webhook: http://127.0.0.1:1/hook\n  timeout_s: 9\nnotifications:\n") {
+		t.Errorf("the block it was an alias of changed:\n%s", body)
+	}
+}
+
 func TestSetCreatesAMissingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := Set(path, "", map[string]string{"verify.enabled": "true"}); err != nil {

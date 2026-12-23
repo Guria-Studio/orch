@@ -32,6 +32,12 @@ type Progress struct {
 	ETA           time.Duration
 	HasETA        bool
 	ETAConfidence string
+	// Overdue is that all that is left is running and past its estimate, so
+	// there is no figure to give.
+	Overdue bool
+	// Run names the run that sent it, when several share the project
+	// (`orch run --task-locks`) and each sends its own.
+	Run string
 	// Budget is each provider's budget window; empty when the project has
 	// no budgets.yaml.
 	Budget []ProviderBudget
@@ -98,7 +104,11 @@ func fitProgress(p Progress, maxUnits int) string {
 // maxRunning running ids.
 func progressText(p Progress, maxBlocked, maxRunning int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, ":bar_chart: orch progress: %d/%d done\n", p.Done, p.Total)
+	fmt.Fprintf(&b, ":bar_chart: orch progress: %d/%d done", p.Done, p.Total)
+	if p.Run != "" {
+		fmt.Fprintf(&b, " (run %s)", p.Run)
+	}
+	b.WriteString("\n")
 	if len(p.Running) == 0 {
 		b.WriteString("running: none\n")
 	} else {
@@ -146,6 +156,8 @@ func etaText(p Progress) string {
 	switch {
 	case !p.HasETA:
 		return "unknown"
+	case p.Overdue:
+		return "past the estimate for what is running"
 	case p.ETA <= 0:
 		return "nothing left to dispatch"
 	}
@@ -167,7 +179,10 @@ func etaText(p Progress) string {
 }
 
 // Progress posts a progress report to every channel. Best effort, like every
-// message but Test.
-func (n *Notifier) Progress(ctx context.Context, p Progress) {
-	n.sendEach(ctx, func(c payload) string { return fitProgress(p, c.maxUnits) })
+// message but Test; false when there are channels and none took it.
+func (n *Notifier) Progress(ctx context.Context, p Progress) bool {
+	if n == nil || len(n.payloads()) == 0 {
+		return true
+	}
+	return n.sendEach(ctx, func(c payload) string { return fitProgress(p, c.maxUnits) })
 }

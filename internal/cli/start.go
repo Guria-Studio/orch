@@ -340,7 +340,7 @@ func printStartEstimate(ctx context.Context, flags *projectFlags, out io.Writer)
 	if err != nil {
 		return 0, err
 	}
-	e, err := p.EstimateTasks(ctx, tasks, "", 0)
+	e, err := p.EstimateTasks(ctx, tasks, "", 0, nil)
 	if err != nil {
 		return 0, err
 	}

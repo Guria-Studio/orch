@@ -531,6 +531,10 @@ type Notifications struct {
 // for the same reason. Go only.
 const MinProgressEveryMin = 1
 
+// MaxProgressEveryMin is its ceiling, a day: past any run, and far below
+// where the interval overflows and every tick is due.
+const MaxProgressEveryMin = 24 * 60
+
 // ProgressReport is the periodic progress report of a live `orch run`: done
 // and total, what runs, what is blocked and why, spend, ETA and the budget,
 // every EveryMin minutes to the webhooks and the run's output (#625).
