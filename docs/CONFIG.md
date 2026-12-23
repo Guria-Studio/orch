@@ -1140,12 +1140,15 @@ completed or not. The dashboard's Changes tab and `orch report summary` read
 them.
 
 Before either, a `verify_started` event marks the moment the agent exited and
-the verify began, with `agent_exited_at` and `agent_duration_s`. The attempt's
-`success` event is written only after the verify, dated at the agent's exit;
-until then, and if orch stops in the middle, `verify_started` is what says the
-agent had finished (#992). Its `attempt` is the dispatch's number, while on
-`verify_passed` and `verify_failed` it is the verify's round (the task's
-send-backs in this run plus one), so the two can differ for the same work.
+the verify began, with `agent_exited_at` and `agent_duration_s` (#992). What the
+attempt cost is recorded at that moment too, so it counts against the budget
+window while the work is verified, and stays if orch dies in the middle. The
+attempt's `success` event is written only after the verify, dated at the
+agent's exit; if orch died before it, the next `orch run` writes it, with
+`recovered: true` (#1006). The `attempt` of `verify_started` is the dispatch's
+number, while on `verify_passed` and `verify_failed` it is the verify's round
+(the task's send-backs in this run plus one), so the two can differ for the
+same work.
 
 **Evidence (#520).** Every verified attempt also leaves a manifest of what
 was checked, at a path that does not change from run to run:

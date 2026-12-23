@@ -71,6 +71,7 @@ func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned,
 	s.reportedDoneOutcome(d, &out)
 	s.silentExitOutcome(d, &out)
 	<-recorded
+	s.recordExit(d, attempt, out)
 	s.recordVerifyStart(d, attempt, out)
 	s.verifyOutcome(task, d, attempt, &out, false)
 	s.guardOutcome(d, &out)

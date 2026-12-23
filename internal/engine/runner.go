@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -63,6 +64,13 @@ type DispatchReader interface {
 	ClearDispatch(ctx context.Context, runID, taskID string) error
 }
 
+// AttemptStore is where the orphan sweep reads how an attempt ended, and
+// writes the outcome its orch did not live to record.
+type AttemptStore interface {
+	Attempts(ctx context.Context) ([]state.Attempt, error)
+	AppendEvent(ctx context.Context, runID string, e state.Event) error
+}
+
 // StatusReader reads one task's status from the source of truth.
 type StatusReader interface {
 	TaskStatus(ctx context.Context, taskID string) (model.Status, error)
@@ -76,6 +84,9 @@ type Runner struct {
 	Budget BudgetWindow
 	// Dispatches backs the orphan sweep. Nil disables it.
 	Dispatches DispatchReader
+	// Attempts lets the sweep keep the outcome of an attempt whose agent had
+	// finished when its orch died (#1006). Nil leaves it unrecorded.
+	Attempts AttemptStore
 	// CI watches the pull requests this run opened. Nil disables it, which
 	// is every project not running worktree mode with auto-PR.
 	CI *CIPoller
@@ -713,6 +724,9 @@ func (r *Runner) reconcile(ctx context.Context, phase string) error {
 		}
 
 		orphans++
+		if err := r.recoverOutcome(ctx, row); err != nil {
+			s.logger().Error("recording the outcome of an orphan dispatch failed", "task", row.TaskID, "err", err)
+		}
 		if err := r.Dispatches.ClearDispatch(ctx, row.RunID, row.TaskID); err != nil {
 			s.logger().Error("clearing an orphan dispatch failed",
 				"task", row.TaskID, "pid", row.PID, "err", err)
@@ -743,6 +757,67 @@ func (r *Runner) reconcile(ctx context.Context, phase string) error {
 			"phase", phase, "orphans", orphans, "checked", len(rows))
 	}
 	return nil
+}
+
+// recoverOutcome writes the outcome event of an orphan dispatch whose agent
+// had finished: its orch recorded the exit (RecordExit) and died before the
+// outcome, mostly while the work was being verified (#1006). Without it the
+// attempt's spend has no success to go with it, and the route suggestions
+// count it as failed. Writing it twice is one event, by its dedup hash.
+func (r *Runner) recoverOutcome(ctx context.Context, row state.Dispatch) error {
+	if r.Attempts == nil {
+		return nil
+	}
+	a, ok, err := exitOf(ctx, r.Attempts, row)
+	if err != nil || !ok {
+		return err
+	}
+	finished, _ := state.ParseTS(a.FinishedAt) // exitOf parsed it
+	d := Dispatch{Req: providers.Request{TaskID: a.TaskID, Route: model.RouteEntry{Backend: model.Backend(a.Backend), CLIModel: a.Model}}}
+	if a.Effort != "" {
+		d.Req.Route.Effort = &a.Effort
+	}
+	if a.ServiceTier != "" {
+		d.Req.Route.ServiceTier = &a.ServiceTier
+	}
+	o := Outcome{
+		PID: row.PID, Duration: time.Duration(a.DurationS * float64(time.Second)),
+		TimedOut: a.Result == "timeout", Stopped: a.Result == "stopped", Failure: providers.Failure(a.FailureClass),
+		Result: providers.Result{Success: a.Result == "success", CostUSD: a.CostUSD, ErrorMessage: a.Reason,
+			EffectiveModel: a.EffectiveModel, EffectiveEffort: a.EffectiveEffort, EffectiveServiceTier: a.EffectiveServiceTier},
+	}
+	ev := outcomeEvent(row.RunID, d, o, utcSecond(finished), a.Attempt)
+	delete(ev.Extra, "exit_code") // not kept on the attempt
+	ev.Extra["recovered"] = true
+	if err := r.Attempts.AppendEvent(ctx, row.RunID, ev); err != nil {
+		return err
+	}
+	if m := mismatchEvent(row.RunID, d, o, utcSecond(finished), a.Attempt); m != nil {
+		return r.Attempts.AppendEvent(ctx, row.RunID, *m)
+	}
+	return nil
+}
+
+// exitOf finds the attempt an in-flight row's agent finished, if it did: the
+// newest with the row's run, task and number that ended after it started. The
+// number starts again at 1 on a CI retry, so it does not settle it alone.
+func exitOf(ctx context.Context, st AttemptStore, row state.Dispatch) (state.Attempt, bool, error) {
+	started, ok := state.ParseTS(row.StartedAt)
+	if !ok {
+		return state.Attempt{}, false, nil
+	}
+	attempts, err := st.Attempts(ctx)
+	if err != nil {
+		return state.Attempt{}, false, err
+	}
+	for _, a := range slices.Backward(attempts) {
+		if a.RunID != row.RunID || a.TaskID != row.TaskID || a.Attempt != row.Attempt {
+			continue
+		}
+		finished, ok := state.ParseTS(a.FinishedAt)
+		return a, ok && !finished.Before(started), nil
+	}
+	return state.Attempt{}, false, nil
 }
 
 // pidAlive reports whether a process exists, and whether the answer is known.

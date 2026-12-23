@@ -310,6 +310,9 @@ type PRRecorder interface {
 type RecordBackend interface {
 	// RecordDispatchAndEvent writes the in-flight row and the dispatch event.
 	RecordDispatchAndEvent(ctx context.Context, runID string, d Dispatch, sp *Spawned, attempt int) error
+	// RecordExit writes the spend row and the attempt when the agent's
+	// process ends, before its work is verified.
+	RecordExit(ctx context.Context, runID string, d Dispatch, o Outcome, attempt int) error
 	// RecordFinish writes the spend row and the outcome event, and clears
 	// the in-flight row.
 	RecordFinish(ctx context.Context, runID string, d Dispatch, o Outcome, attempt int) error

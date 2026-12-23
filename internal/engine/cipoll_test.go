@@ -230,6 +230,9 @@ func newStrictBackend(initial map[string]model.Status) *strictBackend {
 func (b *strictBackend) RecordDispatchAndEvent(context.Context, string, Dispatch, *Spawned, int) error {
 	return nil
 }
+func (b *strictBackend) RecordExit(context.Context, string, Dispatch, Outcome, int) error {
+	return nil
+}
 func (b *strictBackend) RecordFinish(context.Context, string, Dispatch, Outcome, int) error {
 	return nil
 }
@@ -638,6 +641,9 @@ type transitionErrBackend struct {
 }
 
 func (b *transitionErrBackend) RecordDispatchAndEvent(context.Context, string, Dispatch, *Spawned, int) error {
+	return nil
+}
+func (b *transitionErrBackend) RecordExit(context.Context, string, Dispatch, Outcome, int) error {
 	return nil
 }
 func (b *transitionErrBackend) RecordFinish(context.Context, string, Dispatch, Outcome, int) error {
