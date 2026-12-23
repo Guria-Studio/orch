@@ -201,6 +201,9 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 		case "retry":
 			r.Retries++
 			pending(outcome, e.TaskID)
+		case "reconciled":
+			// The run died before it was done with the task (#1006).
+			pending(outcome, e.TaskID)
 		case "verify_failed":
 			verifyFailed[e.TaskID] = true
 			reviewSaid[e.TaskID] = findingsReason(e.Extra["findings"])

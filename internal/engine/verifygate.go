@@ -91,6 +91,18 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 	out.VerifyBaseMoved = out.VerifyBaseMoved || baseMoved
 }
 
+// recordExit records what the attempt cost and how its agent ended, from the
+// supervising goroutine: the outcome is recorded only once the work is
+// verified, and an orch that died before that lost both (#1006).
+func (s *Scheduler) recordExit(d Dispatch, attempt int, out Outcome) {
+	if s.Backend == nil {
+		return
+	}
+	if err := s.Backend.RecordExit(context.Background(), s.Opts.RunID, d, out, attempt); err != nil {
+		s.logger().Error("recording the agent's exit failed; it is tried again with the outcome", "task", d.Req.TaskID, "err", err)
+	}
+}
+
 // recordVerifyStart records verify_started for an attempt verifyOutcome is
 // about to verify. From the supervising goroutine, like the review's spend:
 // waiting for the run loop would leave nothing written if orch died first.

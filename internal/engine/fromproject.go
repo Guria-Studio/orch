@@ -276,6 +276,7 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	// Resume: the same backend answers which dispatches a previous run left
 	// behind, so a crashed orch's rows do not hold tasks in-progress forever.
 	runner.Dispatches = backend
+	runner.Attempts = backend
 	// And adopts statuses a person or a failed write changed in the
 	// database while this run held another view (#255).
 	runner.Statuses = StateRecorder{Backend: backend}

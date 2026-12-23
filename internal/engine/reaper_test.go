@@ -61,6 +61,8 @@ func (b *fakeBackend) RecordDispatchAndEvent(_ context.Context, _ string, d Disp
 	return nil
 }
 
+func (b *fakeBackend) RecordExit(context.Context, string, Dispatch, Outcome, int) error { return nil }
+
 func (b *fakeBackend) RecordFinish(_ context.Context, _ string, d Dispatch, o Outcome, _ int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

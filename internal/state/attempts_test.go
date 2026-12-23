@@ -47,6 +47,41 @@ func TestAttemptsKeepEveryRetry(t *testing.T) {
 	}
 }
 
+// TestRecordingAnAttemptAgainCompletesIt (#1006): an attempt is recorded when
+// its agent exits and again with the verify's verdict. The second completes the
+// first row, keeping the CI verdict on it; another duration is another attempt.
+func TestRecordingAnAttemptAgainCompletesIt(t *testing.T) {
+	ctx := context.Background()
+	b := seeded(t, "T1")
+	a := Attempt{RunID: "r1", TaskID: "T1", Attempt: 1, Backend: "claude", Result: "success", CostUSD: 0.5, DurationS: 61.234567891, FinishedAt: "2026-11-08T10:00:00+00:00"}
+	record := func() {
+		t.Helper()
+		if err := b.RecordAttempt(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record()
+	if err := b.SetTaskCIStatus(ctx, "T1", "success"); err != nil {
+		t.Fatal(err)
+	}
+	a.Verify, a.Review, a.Reviewer, a.Result, a.Reason = "fail", "blocks", "codex", "stopped", "why"
+	a.Findings = []AttemptFinding{{Severity: "blocking", Title: "leak"}}
+	record()
+	got, err := b.Attempts(ctx)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("attempts = %+v, %v; want one", got, err)
+	}
+	if g := got[0]; g.Verify != "fail" || g.Review != "blocks" || g.Reviewer != "codex" || g.Result != "stopped" || g.Reason != "why" ||
+		len(g.Findings) != 1 || g.CostUSD != 0.5 || g.CI != "success" {
+		t.Errorf("attempt = %+v, want the verdict on the same row, its cost and CI kept", g)
+	}
+	a.DurationS = 62
+	record()
+	if got, err = b.Attempts(ctx); err != nil || len(got) != 2 {
+		t.Errorf("attempts = %+v, %v; want a second one", got, err)
+	}
+}
+
 // TestCIVerdictLandsOnTheLatestAttempt (#538): how CI went is the verdict on
 // the attempt that pushed, so "CI failed after verify" can be counted. A
 // failure that is retried (IncrementCIAttempts) counts as much as a final one.

@@ -71,7 +71,11 @@ type AttemptFinding struct {
 	Title    string `json:"title"`
 }
 
-// RecordAttempt appends one finished attempt.
+// RecordAttempt records one finished attempt: once when its agent exits and
+// again when what follows is known (the verify's verdict, an operator's stop).
+// The second replaces the first (#1006). The two are the same attempt when the
+// run, the task, the number, the exit and the duration all agree; the number
+// alone is not enough, as a CI retry starts again at 1 in the same run.
 func (b *SQLite) RecordAttempt(ctx context.Context, a Attempt) error {
 	findings := a.Findings
 	if findings == nil {
@@ -81,17 +85,37 @@ func (b *SQLite) RecordAttempt(ctx context.Context, a Attempt) error {
 	if err != nil {
 		return fmt.Errorf("encode findings of %q: %w", a.TaskID, err)
 	}
-	_, err = b.db.write.ExecContext(ctx,
-		`INSERT INTO attempts
-		   (project_id, run_id, task_id, attempt, backend, model, tier, result,
-		    failure_class, reason, tokens_in, tokens_out, cost_usd, duration_s,
-		    verify, review, reviewer, findings_json, finished_at,
-		    effort, service_tier, effective_model, effective_effort, effective_service_tier)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		b.projectID, a.RunID, a.TaskID, a.Attempt, a.Backend, a.Model, a.Tier, a.Result,
-		a.FailureClass, a.Reason, a.TokensIn, a.TokensOut, a.CostUSD, a.DurationS,
-		a.Verify, a.Review, a.Reviewer, string(fj), canonicalTS(a.FinishedAt),
-		a.Effort, a.ServiceTier, a.EffectiveModel, a.EffectiveEffort, a.EffectiveServiceTier)
+	finishedAt := canonicalTS(a.FinishedAt)
+	err = b.inTx(ctx, func(tx *sql.Tx) error {
+		if finishedAt != "" {
+			res, err := tx.ExecContext(ctx,
+				`UPDATE attempts
+				    SET result = ?, failure_class = ?, reason = ?,
+				        verify = ?, review = ?, reviewer = ?, findings_json = ?
+				  WHERE project_id = ? AND run_id = ? AND task_id = ? AND attempt = ?
+				    AND finished_at = ? AND duration_s = ?`,
+				a.Result, a.FailureClass, a.Reason, a.Verify, a.Review, a.Reviewer, string(fj),
+				b.projectID, a.RunID, a.TaskID, a.Attempt, finishedAt, a.DurationS)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n > 0 {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO attempts
+			   (project_id, run_id, task_id, attempt, backend, model, tier, result,
+			    failure_class, reason, tokens_in, tokens_out, cost_usd, duration_s,
+			    verify, review, reviewer, findings_json, finished_at,
+			    effort, service_tier, effective_model, effective_effort, effective_service_tier)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			b.projectID, a.RunID, a.TaskID, a.Attempt, a.Backend, a.Model, a.Tier, a.Result,
+			a.FailureClass, a.Reason, a.TokensIn, a.TokensOut, a.CostUSD, a.DurationS,
+			a.Verify, a.Review, a.Reviewer, string(fj), finishedAt,
+			a.Effort, a.ServiceTier, a.EffectiveModel, a.EffectiveEffort, a.EffectiveServiceTier)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("record attempt of %q: %w", a.TaskID, err)
 	}
