@@ -64,6 +64,7 @@ export function Thread({
   servers,
   onOpenTask,
   onRunRequest,
+  noSend,
 }: {
   conversation: Conversation;
   onSend: (text: string, extra?: SendExtra) => Promise<void>;
@@ -75,6 +76,7 @@ export function Thread({
   servers?: ServersState; // a component's actions wait while the conversation's server is offline
   onOpenTask?: (project: string, task: string) => void; // a task row of an orch_show component
   onRunRequest?: (root: string) => void; // an Estimate's Run (F10)
+  noSend?: boolean; // no message can go now; the banner above says why
 }) {
   const t = useT();
   // A component's Adjust puts a draft in the composer, focused, not sent.
@@ -206,6 +208,7 @@ export function Thread({
         imagesAllowed={!!conversation.capabilities?.image}
         imagesReason={t("chat.images.unsupported")}
         initialText={draft}
+        disabled={noSend}
         queue={conversation.queue}
         onQueue={onQueue}
         onSend={async (text, extra) => {
@@ -944,6 +947,7 @@ export function NewThread({
   const header = (
     <div className="relative flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-2xs text-muted-fg">
       <select aria-label={t("chat.new.folder")} value={root} onChange={(e) => onRoot(e.target.value)} className="max-w-56 truncate rounded-md bg-muted/70 px-2 py-1 text-fg outline-none">
+        {!project && <option value={root}>{parseRoot(root).path.split("/").pop()}</option>}
         {workspaces.map((w) => (
           <option key={w.root} value={w.root}>
             {serverOf(w.root) ? `${serverOf(w.root)}: ${w.name}` : w.name}

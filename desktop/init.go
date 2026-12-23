@@ -38,7 +38,7 @@ func (p *Projects) InitOrch(root string) (string, error) {
 	case slices.Contains(projects, root):
 		return "", fmt.Errorf("%s is already an orch project", root)
 	case !slices.Contains(others, root):
-		return "", fmt.Errorf("%s is not one of the folders added to orch", root)
+		return "", errNotAdded(root)
 	}
 
 	// The body lives in the workspace seam: this Mac's orch, run by argv in a

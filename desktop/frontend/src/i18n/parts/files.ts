@@ -80,6 +80,7 @@ export const en = {
   // Why a drag-and-drop move or copy was refused (the Transfer seam, F19).
   "code.files.no_items": "Nothing was chosen to move or copy.",
   "code.files.into_itself": "“{name}” cannot be moved or copied into itself.",
+  "code.files.folder_not_found": "No folder matches “{path}”.",
   "code.files.not_a_folder": "Cannot move or copy into “{path}”: it is not a folder.",
   "code.files.replace_unsupported": "Replace is not available in a folder on a server.",
   "code.files.symlink_not_copied": "“{path}” is a symbolic link and was not copied.",
@@ -196,6 +197,7 @@ export const es = {
 
   "code.files.no_items": "No elegiste nada para mover o copiar.",
   "code.files.into_itself": "“{name}” no se puede mover ni copiar dentro de sí mismo.",
+  "code.files.folder_not_found": "Ninguna carpeta coincide con “{path}”.",
   "code.files.not_a_folder": "No se puede mover ni copiar a “{path}”: no es una carpeta.",
   "code.files.replace_unsupported": "Reemplazar no está disponible en una carpeta de un servidor.",
   "code.files.symlink_not_copied": "“{path}” es un enlace simbólico y no se copió.",
@@ -311,6 +313,7 @@ export const pt = {
 
   "code.files.no_items": "Nada foi escolhido para mover ou copiar.",
   "code.files.into_itself": "“{name}” não pode ser movido nem copiado para dentro de si mesmo.",
+  "code.files.folder_not_found": "Nenhuma pasta corresponde a “{path}”.",
   "code.files.not_a_folder": "Não é possível mover nem copiar para “{path}”: não é uma pasta.",
   "code.files.replace_unsupported": "Substituir não está disponível em uma pasta de um servidor.",
   "code.files.symlink_not_copied": "“{path}” é um link simbólico e não foi copiado.",

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -142,7 +141,7 @@ func (f *Files) open(root string) (*os.Root, error) {
 // never a task worktree. The browser's local-file route uses it.
 func (f *Files) openAdded(root string) (*os.Root, error) {
 	if !slices.Contains(f.projects.folders(), root) {
-		return nil, fmt.Errorf("%s is not one of the folders added to orch", root)
+		return nil, errNotAdded(root)
 	}
 	return os.OpenRoot(root)
 }
