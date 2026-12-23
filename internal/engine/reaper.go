@@ -113,7 +113,9 @@ func (s *Scheduler) silentExitOutcome(d Dispatch, out *Outcome) {
 	if !s.taskStatusIs(ctx, d.Req.TaskID, model.StatusInProgress) {
 		return
 	}
-	s.commitWork(ctx, d.Req.TaskID, d.Cwd)
+	if out.NotCommitted = s.commitWork(ctx, d.Req.TaskID, d.Cwd); out.NotCommitted != "" {
+		return
+	}
 	changed, err := s.Worktree.ChangedFiles(ctx, d.Req.TaskID)
 	if err != nil || len(changed) > 0 {
 		return
@@ -223,12 +225,12 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	failover, failingOver := s.failoverFor(ctx, entry, out)
 	var prOpened bool
 	var noPR string
-	if !stopped && !agentBlocked && !verifyFailed && !guardBlocked && !failingOver && out.Result.Success {
+	if !stopped && !agentBlocked && !verifyFailed && !guardBlocked && !failingOver && out.NotCommitted == "" && out.Result.Success {
 		s.captureLessons(ctx, entry)
 	}
 	var land localLand
 	switch {
-	case sendBack || failingOver:
+	case sendBack || failingOver || out.NotCommitted != "":
 	case s.Opts.LocalMerge && s.Worktree != nil && tidyOut.Result.Success:
 		land = s.landLocally(ctx, entry)
 	default:
@@ -256,6 +258,8 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		return s.failOver(ctx, entry, out, failover)
 	case !out.Result.Success:
 		return s.handleFailure(ctx, entry, out)
+	case out.NotCommitted != "":
+		return s.blockTask(ctx, entry, truncateReason(out.NotCommitted), out)
 	case land.conflict != nil:
 		return s.resolveLandConflict(ctx, entry, land.conflict)
 	case land.block != "":
@@ -304,8 +308,11 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 	id := entry.Task.ID
 
 	// Commit first: without it the branch is empty and Remove then discards
-	// whatever the agent wrote (Sprint F-6, issue #60).
-	s.commitWork(ctx, id, entry.Dispatch.Cwd)
+	// whatever the agent wrote (Sprint F-6, issue #60). When it fails, nothing
+	// is pushed or removed; a retry's Create salvages the worktree, or refuses.
+	if why := s.commitWork(ctx, id, entry.Dispatch.Cwd); why != "" {
+		return false, why
+	}
 
 	// Push only on success — incomplete work does not get published. The
 	// work is committed locally either way. Without auto_pr a push failure
@@ -416,7 +423,9 @@ type localLand struct {
 // ConflictRetries times.
 func (s *Scheduler) landLocally(ctx context.Context, entry *InFlight) localLand {
 	id, base := entry.Task.ID, s.baseBranch()
-	s.commitWork(ctx, id, entry.Dispatch.Cwd)
+	if why := s.commitWork(ctx, id, entry.Dispatch.Cwd); why != "" {
+		return localLand{block: why}
+	}
 	if reason := s.landCollisions(ctx, entry); reason != "" {
 		s.removeWorktree(ctx, id)
 		return localLand{block: reason}

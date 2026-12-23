@@ -72,6 +72,9 @@ type Outcome struct {
 	// ever holds a matched secret.
 	GuardBlock    string
 	GuardWarnings []string
+	// NotCommitted is why the agent's work could not be committed, so that it
+	// is neither verified nor published, and its worktree is left as it is.
+	NotCommitted string
 }
 
 // ShouldRetryWithFallback reports whether the reap loop should swap in the

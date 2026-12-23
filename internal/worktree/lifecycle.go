@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -75,22 +76,28 @@ func (m *Manager) clearLeftoverBranch(taskID, start string) (string, error) {
 	// Commits neither the new start nor any remote has are the only copy of
 	// an earlier attempt's work — one whose task ended blocked before a push
 	// (#391). They are kept under a salvage name instead of deleted.
-	if out, err := m.run(taskID, "git", "rev-list", "--count", branch, "--not", start, "--remotes"); err == nil {
-		if n := strings.TrimSpace(out); n != "" && n != "0" {
-			salvage := branch + SalvageMarker + time.Now().UTC().Format("20060102T150405Z")
-			if _, err := m.run(taskID, "git", "branch", "-m", branch, salvage); err != nil {
-				return "", fmt.Errorf("worktree: keeping the earlier attempt's work on %s: %w", branch, err)
-			}
-			slog.Warn("worktree: kept an earlier attempt's unpushed commits instead of deleting them; review them with `orch task salvage`",
-				"task_id", taskID, "commits", n, "branch", salvage)
-			return salvage, nil
+	out, err := m.run(taskID, "git", "rev-list", "--count", branch, "--not", start, "--remotes")
+	if err != nil {
+		return "", fmt.Errorf("worktree: checking whether %s holds work to keep: %w", branch, err)
+	}
+	if n := strings.TrimSpace(out); n != "0" {
+		salvage := m.salvageName(taskID)
+		if _, err := m.run(taskID, "git", "branch", "-m", branch, salvage); err != nil {
+			return "", fmt.Errorf("worktree: keeping the earlier attempt's work on %s: %w", branch, err)
 		}
+		slog.Warn("worktree: kept an earlier attempt's unpushed commits instead of deleting them; review them with `orch task salvage`",
+			"task_id", taskID, "commits", n, "branch", salvage)
+		return salvage, nil
 	}
 	if err := m.PurgeOrphanBranch(taskID); err != nil {
 		return "", fmt.Errorf("worktree: deleting the leftover branch %s: %w", branch, err)
 	}
 	slog.Info("worktree: deleted a leftover branch from an earlier attempt", "task_id", taskID, "branch", branch)
 	return "", nil
+}
+
+func (m *Manager) salvageName(taskID string) string {
+	return m.BranchName(taskID) + SalvageMarker + time.Now().UTC().Format("20060102T150405Z")
 }
 
 // worktreeUsing returns the path of the worktree in `git worktree list
@@ -155,10 +162,9 @@ func (m *Manager) Create(taskID, baseBranch string, deps ...string) (string, str
 // task's own rather than a sibling's.
 func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, deps ...string) (string, string, error) {
 	wtPath := m.WorktreePath(taskID)
-	if pathExists(wtPath) {
-		if err := m.keepUncommitted(taskID, wtPath); err != nil {
-			return "", "", err
-		}
+	detached, err := m.keepLeftWork(taskID)
+	if err != nil {
+		return "", "", err
 	}
 	var cleanupErr error
 	if pathExists(wtPath) || pathExists(filepath.Join(LegacyDir(m.root), taskID)) {
@@ -183,6 +189,9 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 	salvage, err := m.clearLeftoverBranch(taskID, start)
 	if err != nil {
 		return "", "", errors.Join(err, cleanupErr)
+	}
+	if detached != "" {
+		salvage = detached
 	}
 
 	if _, err := m.run(taskID, "git", "worktree", "add", wtPath, "-b", m.BranchName(taskID), start); err != nil {
@@ -220,20 +229,56 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 	return wtPath, salvage, nil
 }
 
+// keepLeftWork makes sure a branch holds everything in the worktree an earlier
+// attempt left for taskID, before it is removed. It returns the salvage branch
+// it made for commits on a detached HEAD, which no branch had, or "".
+func (m *Manager) keepLeftWork(taskID string) (string, error) {
+	wt := m.WorktreePath(taskID)
+	if !pathExists(wt) || m.verifyWorktree(taskID, wt) != nil {
+		return "", nil // not a worktree any more: git has nothing to commit it to
+	}
+	if err := m.keepUncommitted(taskID, wt); err != nil {
+		return "", err
+	}
+	if _, err := m.run(taskID, "git", "-C", wt, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+		return "", nil
+	}
+	n, err := m.run(taskID, "git", "-C", wt, "rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes")
+	if err != nil {
+		return "", fmt.Errorf("worktree: checking whether %s holds commits no branch has: %w", wt, err)
+	}
+	if strings.TrimSpace(n) == "0" {
+		return "", nil
+	}
+	// Not the name clearLeftoverBranch may take within the same second.
+	salvage := m.salvageName(taskID) + "-detached"
+	if _, err := m.run(taskID, "git", "-C", wt, "branch", salvage, "HEAD"); err != nil {
+		return "", fmt.Errorf("worktree: keeping the commits of %s that no branch has: %w", wt, err)
+	}
+	slog.Warn("worktree: kept an earlier attempt's commits that no branch had; review them with `orch task salvage`",
+		"task_id", taskID, "commits", strings.TrimSpace(n), "branch", salvage)
+	return salvage, nil
+}
+
 // keepUncommitted commits what a dead run's agent left uncommitted, so that
 // clearLeftoverBranch salvages it with the rest instead of Create deleting it
 // (#1006). What cannot be committed (a stale index.lock, somebody's own branch
-// checked out there) is an error, and the worktree stays as it is.
+// checked out there, a repository inside it) is an error, and the work stays
+// where it is.
 func (m *Manager) keepUncommitted(taskID, wt string) error {
-	if m.verifyWorktree(taskID, wt) != nil {
-		return nil // not a worktree any more: git has nothing to commit it to
+	refuse := func(err error) error {
+		return fmt.Errorf("worktree: %s holds uncommitted work that orch will not delete; commit it or remove it, then set the task to todo: %w", wt, err)
+	}
+	// The agent's to read, not work.
+	if err := os.Remove(filepath.Join(wt, FeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return refuse(err)
+	}
+	if err := m.nestedRepos(taskID, wt); err != nil {
+		return refuse(err)
 	}
 	dirty, err := m.uncommitted(taskID, wt)
 	if err != nil || !dirty {
 		return err
-	}
-	refuse := func(err error) error {
-		return fmt.Errorf("worktree: %s holds uncommitted work that orch will not delete; commit it or remove it, then set the task to todo: %w", wt, err)
 	}
 	branch, err := m.run(taskID, "git", "-C", wt, "symbolic-ref", "--short", "HEAD")
 	if err != nil {
@@ -245,9 +290,9 @@ func (m *Manager) keepUncommitted(taskID, wt string) error {
 	if _, err := m.run(taskID, "git", "-C", wt, "add", "-A"); err != nil {
 		return refuse(err)
 	}
-	// --no-verify: half-done work need not pass the project's hooks to be kept.
-	if _, err := m.run(taskID, "git", "-C", wt, "-c", "user.email=orch@local", "-c", "user.name=orch",
-		"commit", "--no-verify", "-m", taskID+": work left uncommitted by an earlier attempt"); err != nil {
+	// Half-done work need not pass the project's hooks, or be signed, to be kept.
+	if _, err := m.run(taskID, "git", "-C", wt, "-c", "user.email=orch@local", "-c", "user.name=orch", "-c", "core.hooksPath=/dev/null",
+		"commit", "--no-gpg-sign", "-m", taskID+": work left uncommitted by an earlier attempt"); err != nil {
 		return refuse(err)
 	}
 	if dirty, err := m.uncommitted(taskID, wt); err != nil || dirty {
@@ -256,9 +301,51 @@ func (m *Manager) keepUncommitted(taskID, wt string) error {
 	return nil
 }
 
+// uncommitted reads the status whatever the user's git config leaves out of it.
 func (m *Manager) uncommitted(taskID, wt string) (bool, error) {
-	out, err := m.run(taskID, "git", "-C", wt, "status", "--porcelain")
+	out, err := m.run(taskID, "git", "-C", wt, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
 	return strings.TrimSpace(out) != "", err
+}
+
+// nestedRepos is an error naming the git repositories inside wt that are not
+// submodules. Git commits such a directory as a bare pointer, without its
+// files, which would then go with the worktree. Ignored ones are left out,
+// like any ignored file.
+func (m *Manager) nestedRepos(taskID, wt string) error {
+	others, err := m.run(taskID, "git", "-C", wt, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return err
+	}
+	var nested []string
+	for _, p := range strings.Split(others, "\x00") {
+		if strings.HasSuffix(p, "/") { // only a repository is not listed file by file
+			nested = append(nested, p)
+		}
+	}
+	// And the ones already committed as a pointer.
+	staged, err := m.run(taskID, "git", "-C", wt, "ls-files", "-z", "--stage")
+	if err != nil {
+		return err
+	}
+	var submodules []string
+	if pathExists(filepath.Join(wt, ".gitmodules")) {
+		// It fails when the file names none.
+		out, _ := m.run(taskID, "git", "-C", wt, "config", "-z", "-f", ".gitmodules", "--get-regexp", `^submodule\..*\.path$`)
+		for _, kv := range strings.Split(out, "\x00") {
+			_, path, _ := strings.Cut(kv, "\n")
+			submodules = append(submodules, path)
+		}
+	}
+	for _, e := range strings.Split(staged, "\x00") {
+		_, p, _ := strings.Cut(e, "\t")
+		if strings.HasPrefix(e, "160000 ") && !slices.Contains(submodules, p) && pathExists(filepath.Join(wt, p, ".git")) {
+			nested = append(nested, p+"/")
+		}
+	}
+	if len(nested) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s inside it is a git repository of its own, so its files cannot be committed; remove its .git, or move it away", strings.Join(nested, ", "))
 }
 
 // Uncommitted says whether taskID's worktree holds changes no commit has.
@@ -304,9 +391,21 @@ func (m *Manager) readNote(taskID, wt, name string) (string, error) {
 }
 
 // Define notes what the agent about to run in taskID's worktree is asked to
-// do, for Adopt to compare.
+// do, for Adopt to compare, and forgets the takeovers of the work before it:
+// only the ones in a row that ended with no verdict count.
 func (m *Manager) Define(taskID, definition string) error {
-	return m.writeNote(taskID, m.WorktreePath(taskID), definitionFile, definition)
+	wt := m.WorktreePath(taskID)
+	if err := m.writeNote(taskID, wt, definitionFile, definition); err != nil {
+		return err
+	}
+	path, err := m.notePath(taskID, wt, takeoversFile)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // Adopt takes over the worktree an orch that died left for taskID, with the
@@ -465,15 +564,20 @@ func (m *Manager) CommitPending(taskID, message string) (bool, error) {
 	if err := m.verifyWorktree(taskID, wt); err != nil {
 		return false, err
 	}
+	if err := m.nestedRepos(taskID, wt); err != nil {
+		return false, fmt.Errorf("worktree: committing the work of %s: %w", taskID, err)
+	}
 
 	if _, err := m.run(taskID, "git", "-C", wt, "add", "-A"); err != nil {
 		return false, err
 	}
-	status, err := m.run(taskID, "git", "-C", wt, "status", "--porcelain")
+	// What is staged, not the status: files a build left inside a submodule
+	// show there and are not this repository's to commit.
+	staged, err := m.run(taskID, "git", "-C", wt, "diff", "--cached", "--name-only")
 	if err != nil {
 		return false, err
 	}
-	if strings.TrimSpace(status) == "" {
+	if strings.TrimSpace(staged) == "" {
 		return false, nil
 	}
 	if _, err := m.run(taskID, "git", "-C", wt,
@@ -586,7 +690,7 @@ func (m *Manager) Diff(taskID string) (string, error) {
 	if wtPath == "" || start == "" {
 		return "", nil
 	}
-	return m.run(taskID, "git", "-C", wtPath, "diff", start, "HEAD")
+	return m.run(taskID, "git", "-C", wtPath, "diff", "--no-color", "--no-ext-diff", start, "HEAD")
 }
 
 // Recreate checks out the already-pushed branch orch/<taskID> into a fresh
@@ -604,7 +708,13 @@ func (m *Manager) Diff(taskID string) (string, error) {
 // re-dispatch always starts from what's actually on origin. If origin has
 // no such branch, the fetch fails and Recreate returns an error instead of
 // falling back to a possibly-stale local branch.
+//
+// Work an earlier attempt left here and never pushed is kept on a salvage
+// branch, as Create does.
 func (m *Manager) Recreate(taskID string) (string, error) {
+	if _, err := m.keepLeftWork(taskID); err != nil {
+		return "", err
+	}
 	// Clean up any stale dir first. Best-effort — Remove already logs a
 	// genuine failure at WARN — but folded into the returned error via
 	// errors.Join below if Recreate goes on to fail anyway (rule 19).
@@ -617,6 +727,9 @@ func (m *Manager) Recreate(taskID string) (string, error) {
 		return "", errors.Join(err, cleanupErr)
 	}
 	if _, err := m.run(taskID, "git", "fetch", "origin", branch); err != nil {
+		return "", errors.Join(err, cleanupErr)
+	}
+	if _, err := m.clearLeftoverBranch(taskID, remoteBranch); err != nil {
 		return "", errors.Join(err, cleanupErr)
 	}
 	if _, err := m.run(taskID, "git", "worktree", "add", "-B", branch, wtPath, remoteBranch); err != nil {
@@ -829,6 +942,10 @@ func overrideEnv(base, vars []string) []string {
 	}
 	return append(out, vars...)
 }
+
+// FeedbackFile is what orch leaves in a worktree for the agent's next attempt
+// to read. It is never committed.
+const FeedbackFile = ".orch-ci-feedback.md"
 
 // SalvageMarker sits between a task's branch name and a timestamp on a branch
 // that keeps an earlier attempt's unpushed work (#391):
