@@ -13,6 +13,7 @@ import (
 	bundle "github.com/Guria-Studio/orch/internal/evidence"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/vcs"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // EventVerifyStarted records that an attempt's agent exited cleanly and orch
@@ -326,8 +327,14 @@ func (s *Scheduler) commitWork(ctx context.Context, taskID, workdir string) stri
 	}
 	if err := s.Worktree.CommitPending(ctx, taskID); err != nil {
 		s.logger().Error("worktree: commit failed; the worktree is left as it is", "task", taskID, "worktree", workdir, "err", err)
-		return "the agent's work could not be committed, so it was not published and its worktree is left as it is (" + workdir + "): " + err.Error() +
-			". Fix that and set the task to todo: it starts over, with this work kept for `orch task salvage`"
+		why := err.Error()
+		// What git or a hook said, without the command that fills a reason.
+		var gitErr *worktree.Error
+		if errors.As(err, &gitErr) && strings.TrimSpace(gitErr.Stderr) != "" {
+			why = strings.TrimSpace(gitErr.Stderr)
+		}
+		return "the agent's work could not be committed, so it was not published. It is in " + workdir +
+			"; fix this and set the task to todo, and it starts over with that work kept for `orch task salvage`: " + why
 	}
 	return ""
 }
