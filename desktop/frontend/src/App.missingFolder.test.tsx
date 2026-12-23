@@ -340,6 +340,7 @@ it("a saved server terminal still attaches: it goes by its session", async () =>
   h.answers["Servers.Tabs"] = () => [{ server: SID, kind: "terminal", session: "t1", title: "far", root: FAR }];
   render(<App />);
   await stateLoaded();
+  await act(async () => void (await import("./shell/TerminalPane"))); // the terminal's lazy chunk
   await waitFor(() => expect(argsOf("Terminals.Attach").map((a) => a[0])).toEqual([`${SID}:t1`]));
   expect(missing()).toBeNull();
 });
