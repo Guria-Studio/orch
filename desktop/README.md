@@ -311,6 +311,9 @@ task worktree.
   unsaved text shows in its tab and is back in the editor once the folder is
   added again. For a folder on a server that was removed too, the tab points to
   *Settings > Servers*. A server that is only offline keeps its folders.
+  A folder of this Mac that is still in the list but was not there when the app
+  opened it (its drive was not connected) says it was not found, with *Try
+  again*. Adding a path that matches no folder is refused, and nothing is saved.
 - **Opening**: clicking (or Enter on) a checkout or worktree row makes that
   folder the one in use; *Open terminal* and *Open pull request* are in the
   row's menu (right click, Shift+F10 or the ContextMenu key).

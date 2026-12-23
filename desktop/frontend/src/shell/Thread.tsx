@@ -76,7 +76,7 @@ export function Thread({
   servers?: ServersState; // a component's actions wait while the conversation's server is offline
   onOpenTask?: (project: string, task: string) => void; // a task row of an orch_show component
   onRunRequest?: (root: string) => void; // an Estimate's Run (F10)
-  noSend?: string; // why no message can go now, shown on the Send button
+  noSend?: boolean; // no message can go now; the banner above says why
 }) {
   const t = useT();
   // A component's Adjust puts a draft in the composer, focused, not sent.
@@ -208,8 +208,7 @@ export function Thread({
         imagesAllowed={!!conversation.capabilities?.image}
         imagesReason={t("chat.images.unsupported")}
         initialText={draft}
-        disabled={!!noSend}
-        disabledReason={noSend}
+        disabled={noSend}
         queue={conversation.queue}
         onQueue={onQueue}
         onSend={async (text, extra) => {

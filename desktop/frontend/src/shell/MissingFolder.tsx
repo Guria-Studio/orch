@@ -13,12 +13,15 @@ import { isTaskWorktreeRoot } from "../worktrees";
 /** What to add for `root` to work again: its project for a task worktree (admitted only through it), else itself. */
 export const folderToAdd = (root: string): string => (isTaskWorktreeRoot(root) ? root.replace(/\/?\.worktrees\/[^/]+\/*$/, "") : root);
 
-// A tab whose folder is no longer added to orch (#980), in place of a view
-// whose every call would be refused. The tab stays open: adding the folder
-// again brings its view back, with a file's unsaved draft, which shows here
+// A tab whose folder orch does not serve (#980), in place of a view whose
+// every call would be refused: it is no longer added, or it is still in the
+// saved list but was not there when the list was opened (its drive was not
+// connected). The tab stays open: adding the folder again, or trying it again,
+// brings its view back, with a file's unsaved draft, which shows here
 // meanwhile. As a banner it sits above a conversation that can still be read.
 export function MissingFolder({
   root,
+  lists,
   servers,
   banner,
   draft,
@@ -26,6 +29,8 @@ export function MissingFolder({
   onServers,
 }: {
   root: string;
+  /** Another value each time the folders are read: what is saved is asked again. */
+  lists?: unknown;
   servers: readonly ServerInfo[];
   banner?: boolean;
   /** The unsaved text of the tab's file. */
@@ -50,11 +55,22 @@ export function MissingFolder({
   const server = servers.find((s) => s.id === host);
   const tone = hostTone(server?.state);
 
+  // What of this Mac's saved list covers the folder: "" is no longer added,
+  // null not known yet, when nothing is said.
+  const [entry, setEntry] = useState<string | null>(local ? null : "");
+  useEffect(() => {
+    if (!local) return;
+    let current = true;
+    const set = (e: string) => void (current && setEntry(e));
+    Projects.SavedEntry(folder).then(set, () => set(""));
+    return () => void (current = false);
+  }, [local, folder, lists]);
+
   const add = async () => {
     setBusy(true);
     setError("");
     try {
-      if (local) await Projects.Add(folder);
+      if (local) await Projects.Add(entry || folder);
       else await Servers.AddFolder(host, path);
       await onAdded(folder);
       // Still here: the folder was already in the saved list, and does not open.
@@ -76,7 +92,12 @@ export function MissingFolder({
             () => void Servers.Connect(host).catch(toastError),
             tone === "connecting",
           ]
-        : [t("missing.hint"), t(busy ? "missing.adding" : "missing.add"), () => void add(), busy];
+        : entry
+          ? [t("missing.not_found_hint"), t("shell.init.try_again"), () => void add(), busy]
+          : [t("missing.hint"), t(busy ? "missing.adding" : "missing.add"), () => void add(), busy];
+
+  if (entry === null) return null;
+  const title = t(entry ? "missing.not_found" : "missing.title");
 
   const button = (
     <button type="button" disabled={waiting} onClick={act} className="shrink-0 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent/90 disabled:opacity-50">
@@ -96,10 +117,10 @@ export function MissingFolder({
 
   if (banner)
     return (
-      <section aria-label={t("missing.title")} className="flex shrink-0 items-center gap-3 border-b border-line bg-card px-4 py-2.5">
+      <section aria-label={title} className="flex shrink-0 items-center gap-3 border-b border-line bg-card px-4 py-2.5">
         <FolderX className="size-4 shrink-0 text-muted-fg" strokeWidth={1.75} />
         <div className="min-w-0 flex-1 space-y-0.5">
-          <h2 className="text-sm font-medium">{t("missing.title")}</h2>
+          <h2 className="text-sm font-medium">{title}</h2>
           {where}
           <p className="text-xs text-muted-fg">{hint}</p>
           {failed}
@@ -108,10 +129,10 @@ export function MissingFolder({
       </section>
     );
   return (
-    <section aria-label={t("missing.title")} className="flex h-full flex-col">
+    <section aria-label={title} className="flex h-full flex-col">
       <div className={`flex flex-col items-center justify-center gap-3 p-8 text-center ${draft ? "shrink-0" : "min-h-0 flex-1"}`}>
         <FolderX className="size-8 text-muted-fg/50" strokeWidth={1.5} />
-        <h2 className="text-base font-semibold">{t("missing.title")}</h2>
+        <h2 className="text-base font-semibold">{title}</h2>
         <div className="max-w-full">{where}</div>
         <p className="max-w-sm text-sm text-muted-fg">{hint}</p>
         {button}

@@ -15,8 +15,10 @@ export type KnownRoots = {
 };
 
 /**
- * True for a folder that is no longer added to orch (#980). A folder on a
- * server that is not connected is still in the saved list, so it is not one.
+ * True for a folder orch does not serve (#980): no longer added, or still in
+ * this Mac's saved list but not found when it was opened (its drive is not
+ * connected); MissingFolder asks which. A folder on a server that is not
+ * connected is still in the saved list, so it is not one.
  */
 export function isMissing(root: string, k: KnownRoots): boolean {
   if (!root || !(hostOf(root) === "local" ? k.localRead : k.remoteRead)) return false;

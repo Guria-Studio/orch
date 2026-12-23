@@ -78,6 +78,7 @@ import { dirtyKeys, draftOf, dropDraft } from "./editor";
 import { toasts } from "./toasts";
 
 const TITLE = "This folder is no longer added to orch";
+const NOT_FOUND = "This folder was not found";
 const server = (state = "connected") => ({ id: SID, name: "devbox", target: "me@devbox", state, step: "", progress: 0, lastContact: "", os: "linux", arch: "amd64", home: "/home/me" });
 const chat = (folder: string, more = {}) => ({ id: "c1", folder, agent: "claude", agentName: "Claude", sessionId: "s", title: "Earlier", createdAt: "2026-12-20T10:00:00Z", items: [{ kind: "user", text: "earlier question", at: 1 }], ...more });
 
@@ -87,17 +88,21 @@ const task = { id: "T1", phase: 1, title: "Parser", description: "", model: "", 
 // What the Go side knows: the folders in desktop.json, here and on the server.
 let local: string[] = [];
 let remote: string[] = [];
+let away: string[] = []; // saved, but not there: its drive is not connected
+let served: string[] = []; // what the portfolio opened
 let portfolioFails = false;
 let asProject = false; // /w/a is an orch project, with one task
 
 beforeEach(() => {
   local = ["/w/a", "/w/b"];
   remote = [];
+  away = [];
+  served = local;
   portfolioFails = false;
   asProject = false;
   localStorage.clear();
   const known = (root: unknown) => {
-    if (![...local, ...remote.map((p) => `remote://${SID}${p}`)].includes(String(root))) throw new Error(`${String(root)} is not one of the folders added to orch`);
+    if (![...served, ...remote.map((p) => `remote://${SID}${p}`)].includes(String(root))) throw new Error(`${String(root)} is not one of the folders added to orch`);
   };
   Object.assign(h.answers, {
     "Servers.List": () => [server()],
@@ -105,9 +110,17 @@ beforeEach(() => {
     "Servers.Tabs": () => [],
     "Servers.AddFolder": (_id: unknown, path: unknown) => void remote.push(String(path)),
     "Projects.Prefs": () => ({ defaultAgent: "", shell: "", fontSize: 0, notificationsOff: false, usageOff: [] }),
-    "Projects.Status": () => ({ paths: local }),
-    "Projects.Add": (path: unknown) => void (local = [...local, String(path)]),
-    "Projects.Remove": (path: unknown) => void (local = local.filter((p) => p !== path)),
+    "Projects.Status": () => ({ paths: local, error: local.length && !served.length ? "matched no directories" : undefined }),
+    "Projects.SavedEntry": (path: unknown) => local.find((p) => p === path) ?? "",
+    "Projects.Add": (path: unknown) => {
+      if (away.includes(String(path))) throw new Error(`no folder matches ${String(path)}`);
+      if (!local.includes(String(path))) local = [...local, String(path)];
+      served = local.filter((p) => !away.includes(p));
+    },
+    "Projects.Remove": (path: unknown) => {
+      local = local.filter((p) => p !== path);
+      served = served.filter((p) => p !== path);
+    },
     "Files.Capabilities": () => ({ reveal: false, trash: false, apps: [] }),
     "Files.List": (root: unknown) => (known(root), [{ name: "main.go", path: "main.go", dir: false }]),
     "Files.Read": (root: unknown) => (known(root), { text: "package main\n", version: "v1", size: 13, binary: false, truncated: false }),
@@ -123,8 +136,8 @@ beforeEach(() => {
     vi.fn(async (url: string) => {
       const list = (roots: string[]) => new Response(JSON.stringify({ projects: [], unavailable: roots.map((root) => ({ root, reason: "no tasks.json" })) }));
       if (url === "/p/a/api/tasks") return new Response(JSON.stringify({ tasks: [task] }));
-      if (url === "/api/portfolio" && asProject && local.includes("/w/a")) return new Response(JSON.stringify({ projects: [project], unavailable: [{ root: "/w/b", reason: "no tasks.json" }] }));
-      if (url === "/api/portfolio" && local.length && !portfolioFails) return list(local);
+      if (url === "/api/portfolio" && asProject && served.includes("/w/a")) return new Response(JSON.stringify({ projects: [project], unavailable: [{ root: "/w/b", reason: "no tasks.json" }] }));
+      if (url === "/api/portfolio" && served.length && !portfolioFails) return list(served);
       if (url === `/r/${SID}/api/portfolio`) return list(remote.map((p) => `remote://${SID}${p}`));
       return new Response("{}", { status: 503 });
     }),
@@ -141,12 +154,13 @@ afterEach(() => {
 
 // The state is a lazy chunk: the test waits for it, not for findBy's second.
 const stateLoaded = () => act(async () => void (await import("./shell/MissingFolder")));
-const missing = () => screen.queryByRole("region", { name: TITLE });
+const missing = () => screen.queryByRole("region", { name: TITLE }) ?? notFound();
+const notFound = () => screen.queryByRole("region", { name: NOT_FOUND });
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const click = (el: Element) => act(async () => void fireEvent.click(el));
 const argsOf = (name: string) => h.calls.filter((c) => `${c.service}.${c.method}` === name).map((c) => c.args);
 // The calls about a folder, less the footer's one quiet read of its branch.
-const callsAbout = (root: string) => h.calls.filter((c) => c.args[0] === root && c.method !== "Checkout").map((c) => `${c.service}.${c.method}`);
+const callsAbout = (root: string) => h.calls.filter((c) => c.args[0] === root && c.method !== "Checkout" && c.method !== "SavedEntry").map((c) => `${c.service}.${c.method}`);
 const composer = () => document.querySelector<HTMLTextAreaElement>("textarea:not([aria-label=editor])")!;
 
 // The window with the saved conversation open, from Home's list.
@@ -255,11 +269,38 @@ describe("a folder removed while a file of it is open", () => {
   });
 
   it("shows it too when it was the last folder", async () => {
-    local = ["/w/a"];
+    local = served = ["/w/a"];
     await openFile();
     await removeFolder("/w/a");
     await click(screen.getByRole("tab", { name: /main\.go/ }));
     expect(missing()).toBeTruthy();
+  });
+});
+
+// The app started with the folder's drive not connected (#980): it is saved,
+// and nothing serves it.
+describe("a folder still in the list that was not found", () => {
+  it.each([
+    ["beside a served one", ["/w/b", "/w/a"]],
+    ["the only one", ["/w/a"]],
+  ])("%s: says so, and works once it is back and tried again", async (_, saved) => {
+    local = saved;
+    away = ["/w/a"];
+    served = saved.filter((p) => p !== "/w/a");
+    remote = ["/srv/far"]; // with no folder at all the window shows its landing
+    await openSavedChat(chat("/w/a"));
+    await waitFor(() => expect(notFound()).toBeTruthy());
+    expect(screen.queryByRole("region", { name: TITLE })).toBeNull();
+    expect(callsAbout("/w/a")).toEqual([]);
+
+    await click(button("Try again")); // the drive is still not there
+    expect(screen.getByRole("alert").textContent).toContain("no folder matches /w/a");
+    expect(notFound()).toBeTruthy();
+
+    away = [];
+    await click(button("Try again"));
+    await waitFor(() => expect(missing()).toBeNull());
+    expect(local).toEqual(saved); // listed once
   });
 });
 

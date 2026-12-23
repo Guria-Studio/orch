@@ -80,7 +80,7 @@ const Quality = lazy(() => import("./shell/Quality").then((m) => ({ default: m.Q
 // (F20.1.T2, specs/f20-split-panes.md D21).
 const SkillsView = lazy(() => import("./shell/Skills").then((m) => ({ default: m.SkillsView })));
 const GitDiffView = lazy(() => import("./shell/GitDiff").then((m) => ({ default: m.GitDiffView })));
-// What a tab shows once its folder is no longer added (#980): rare, so lazy.
+// What a tab shows once its folder is not served (#980): rare, so lazy.
 const MissingFolder = lazy(() => import("./shell/MissingFolder").then((m) => ({ default: m.MissingFolder })));
 
 const icon = "size-3.5";
@@ -201,7 +201,7 @@ export default function App() {
   const chatProject = conversation ? (list.find((p) => p.root === conversation.root) ?? null) : null; // what an orch_show task row opens
 
   // The folder in use: the current tab's, else the one picked, else the first.
-  // A tab whose folder is no longer added has none: nothing around it (the
+  // A tab whose folder is no longer served has none: nothing around it (the
   // right panel, the status bar, ⌘P) asks about a folder the Go side refuses.
   const missing = (root: string) => isMissing(root, { workspaces, opened, localRead: read, remoteRead: remoteFolders !== NOT_READ });
   const live = (root: string) => (missing(root) ? "" : root);
@@ -707,7 +707,7 @@ export default function App() {
     const state = gone && (
       <ErrorBoundary fallback={() => <div className="p-6 text-sm text-muted-fg">{t("code.files.not_added", { root: parseRoot(root).path })}</div>}>
         <Suspense fallback={null}>
-          <MissingFolder key={root} root={root} servers={servers.servers} banner={kept} draft={draft && { name: (current as { path: string }).path.split("/").pop()!, text: draft.text }} onAdded={projectAdded} onServers={() => manageServers(true)} />
+          <MissingFolder key={root} root={root} lists={projects} servers={servers.servers} banner={kept} draft={draft && { name: (current as { path: string }).path.split("/").pop()!, text: draft.text }} onAdded={projectAdded} onServers={() => manageServers(true)} />
         </Suspense>
       </ErrorBoundary>
     );
@@ -799,7 +799,7 @@ export default function App() {
           onOpenTask={(project, task) => open({ kind: "task", project, task })}
           onRunRequest={(root) => open({ kind: "tasks", root, confirmRun: true })}
           // Its agent would have to start again in a folder the Go side refuses.
-          noSend={conversation.dormant && missing(conversation.root) ? t("code.files.not_added", { root: parseRoot(conversation.root).path }) : undefined}
+          noSend={conversation.dormant && missing(conversation.root)}
         />
       ) : (
         <div className="p-6 text-sm text-muted-fg">{t("shell.conversation_ended")}</div>
