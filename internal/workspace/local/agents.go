@@ -79,15 +79,19 @@ func LoginCommand(agent string) string {
 	return spec.login
 }
 
-// installDirs are where the CLIs usually land, relative to HOME or absolute:
-// the fallback when PATH does not have them.
+// installDirs are where the CLIs usually land under HOME: with
+// SystemInstallDirs, the fallback when PATH does not have them.
 var installDirs = []string{
 	".local/bin", ".bun/bin", ".cargo/bin", ".npm-global/bin", ".volta/bin", ".deno/bin", "go/bin", ".opencode/bin",
-	"/opt/homebrew/bin", "/usr/local/bin",
 }
 
+// SystemInstallDirs are the machine's own, looked in after HOME's. A variable
+// so the tests, here and in desktop/, never find the CLIs of the machine they
+// run on (#826); nothing else sets it.
+var SystemInstallDirs = []string{"/opt/homebrew/bin", "/usr/local/bin"}
+
 // findCLI is where a CLI's binary is on this process's PATH (kind "PATH"),
-// else in one of installDirs (kind "install dir"); "", "" when neither.
+// else in one of the install dirs (kind "install dir"); "", "" when neither.
 func findCLI(home, bin string) (path, kind string) { return findCLIWith(exec.LookPath, home, bin) }
 
 // findCLIWith is findCLI with another PATH: lookPath is the agents' own.
@@ -102,10 +106,11 @@ func findCLIWith(lookPath func(string) (string, error), home, bin string) (path,
 }
 
 func inInstallDirs(home, bin string) string {
+	var dirs []string
 	for _, d := range installDirs {
-		if !filepath.IsAbs(d) {
-			d = filepath.Join(home, filepath.FromSlash(d))
-		}
+		dirs = append(dirs, filepath.Join(home, filepath.FromSlash(d)))
+	}
+	for _, d := range append(dirs, SystemInstallDirs...) {
 		p := filepath.Join(d, bin)
 		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
 			return p

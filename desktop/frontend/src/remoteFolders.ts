@@ -15,10 +15,11 @@ export type RemoteFoldersStore = {
   reload: () => Promise<void>;
 };
 
-const NONE: readonly RemoteFolder[] = [];
+/** What the store holds until its first read; a list read and empty is another array. */
+export const NOT_READ: readonly RemoteFolder[] = [];
 
 export function createRemoteFolders(load: () => Promise<RemoteFolder[] | null>): RemoteFoldersStore {
-  let list = NONE;
+  let list = NOT_READ;
   let asked = 0; // a reload answered after a later one is dropped
   const listeners = new Set<() => void>();
   return {

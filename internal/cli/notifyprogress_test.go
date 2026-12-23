@@ -73,6 +73,41 @@ func TestNotifyProgressOnNamesTheChannel(t *testing.T) {
 	if !strings.Contains(out, "to Discord and the output of `orch run`") || strings.Contains(out, "no webhook") {
 		t.Errorf("on with a Discord webhook said %q", out)
 	}
+	// The running run has the webhooks it started with.
+	if !strings.Contains(out, "a webhook set after it started needs a restart") {
+		t.Errorf("on said %q; want it to say a running run does not take a new webhook", out)
+	}
+}
+
+// A dashboard.yaml from before H-2 wins over config.yaml, so off written there
+// changes nothing: say so and fail rather than answer "off".
+func TestNotifyProgressSaysWhenDashboardYAMLWins(t *testing.T) {
+	root, common := newTestProject(t)
+	for _, tt := range []struct{ arg, legacy string }{{"off", "true"}, {"on", "false"}} {
+		legacy := "notifications:\n  progress:\n    enabled: " + tt.legacy + "\n"
+		if err := os.WriteFile(filepath.Join(root, "dashboard.yaml"), []byte(legacy), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		var out string
+		errFile, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stderr := os.Stderr
+		os.Stderr = errFile
+		out = captureStdout(t, func() { code = cli.Run("v-test", append([]string{"notify", "progress", tt.arg}, common...)) })
+		os.Stderr = stderr
+		_ = errFile.Close()
+		body, err := os.ReadFile(errFile.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		errOut := string(body)
+		if code == 0 || strings.Contains(out, "progress reports") || !strings.Contains(errOut, "dashboard.yaml") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want a failure naming dashboard.yaml", tt.arg, code, out, errOut)
+		}
+	}
 }
 
 func TestNotifyProgressRefusesAnotherWord(t *testing.T) {

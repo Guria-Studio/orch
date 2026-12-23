@@ -162,7 +162,8 @@ func TestRunMethodsRunOnAServer(t *testing.T) {
 	if err != nil || !st.Running || st.PID <= 0 {
 		t.Fatalf("StartRun = %+v, %v", st, err)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(st.PID, syscall.SIGKILL) })
+	pid := st.PID // a failed StopRun leaves st.PID 0, and kill(0) is this process group
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 
 	_, err = p.StartRun(root)
 	wantRunCode(t, err, "run.already_running")
@@ -293,7 +294,8 @@ func TestRunMethodsRunALocalProject(t *testing.T) {
 	if err != nil || !st.Running || st.PID <= 0 {
 		t.Fatalf("StartRun = %+v, %v", st, err)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(st.PID, syscall.SIGKILL) })
+	pid := st.PID // as in TestRunMethodsRunOnAServer
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 	if resolves == 0 {
 		t.Error("StartRun did not resolve the app's orch")
 	}

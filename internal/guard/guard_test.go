@@ -134,6 +134,37 @@ func TestMatchPath(t *testing.T) {
 	}
 }
 
+// Every shape of sk- key is blocked, cut by hyphens or not: with a vendor's
+// word in front, split like a UUID, or one long run. A name made of plain
+// words and short numbers is the only thing that is not one.
+func TestSecretKnowsSKKeys(t *testing.T) {
+	letters := strings.Repeat("abcdefgh", 5)
+	for _, key := range []string{
+		"sk-" + strings.Repeat("aB3d", 12),
+		"sk-" + letters, // one run, too long for a word
+		"sk-proj-" + strings.Repeat("aB3d", 12),
+		"sk-proj-" + strings.Repeat("abcd-", 8) + "abcd", // the prefix says enough
+		"sk-svcacct-" + strings.Repeat("abcd-", 8) + "abcd",
+		"sk-admin-" + strings.Repeat("abcd-", 8) + "abcd",
+		"sk-or-v1-" + strings.Repeat("0a1b", 16),
+		"sk-lf-" + "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+		"sk-helicone-" + "abc12de-fgh34ij-klm56no-pqr78st",
+		"sk-lf-" + strings.Repeat("1234-", 7) + "5678", // digits only
+		"sk-learn_" + strings.Repeat("aB_", 12),
+	} {
+		for _, line := range []string{key, `key = "` + key + `",`, "sk-learn-pipeline-with-a-very-long-kebab-name-here and " + key} {
+			if got := Secret(line); got != "an OpenAI API key" {
+				t.Errorf("Secret(%q) = %q, want it blocked", line, got)
+			}
+		}
+	}
+	for _, name := range []string{"sk-learn-pipeline-with-a-very-long-kebab-name-here", "sk-learn-pipeline-for-the-nightly-build-v2-2026"} {
+		if got := Secret("see " + name + " failed"); got != "" {
+			t.Errorf("Secret(%q) = %q, want none", name, got)
+		}
+	}
+}
+
 func TestSecret(t *testing.T) {
 	if got := Secret("use the key\n" + "AKIA" + strings.Repeat("Q", 16) + " please"); got != "an AWS access key" {
 		t.Errorf("Secret = %q, want an AWS access key", got)

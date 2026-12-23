@@ -1,6 +1,8 @@
 package verify
 
 import (
+	"context"
+
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 )
@@ -16,7 +18,10 @@ var (
 )
 
 // Reviewer is v.reviewer.
-func Reviewer(v Verifier, writer model.Backend) model.Backend { return v.reviewer(writer) }
+func Reviewer(v Verifier, writer model.Backend) model.Backend {
+	b, _ := v.reviewer(context.Background(), writer)
+	return b
+}
 
 // Rules is v.rules.
 func Rules(v Verifier, taskID, dir string, changed []string) []knowledge.Lesson {

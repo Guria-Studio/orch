@@ -430,8 +430,9 @@ func TestFileURLRefusals(t *testing.T) {
 			t.Errorf("FileURL(%q) = %q; want a refusal", rel, u)
 		}
 	}
-	if u, err := b.FileURL(filepath.Dir(root), "secret.html"); err == nil {
-		t.Errorf("FileURL for a folder not added = %q", u)
+	u, err := b.FileURL(filepath.Dir(root), "secret.html")
+	if code, params := codeOf(err); code != "files.not_added" || params["root"] != filepath.Dir(root) {
+		t.Errorf("FileURL for a folder not added = %q, %v (code %q); want files.not_added", u, err, code)
 	}
 	if err := b.projects.Remove(root); err != nil {
 		t.Fatal(err)

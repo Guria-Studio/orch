@@ -78,7 +78,9 @@ agents row sits under the panel's search.
    project's root): new file or folder, copy and paste, copy path, duplicate
    (`name copy.ext`), view, open in the default app, Terminal or VS Code,
    reveal in the Finder, rename, and move to the Trash (`~/.Trash`; nothing is
-   deleted for good). Nothing is overwritten and nothing leaves the project.
+   deleted for good; a server's file goes to that server's trash, see
+   [Remote servers](#remote-servers)). Nothing is overwritten and nothing
+   leaves the project.
    A text file opens in an editor (Monaco, bundled, nothing from a CDN):
    ⌘S saves, and a save is refused when the file changed on disk since it
    was opened (*Reload* or *Overwrite*). A dot marks a tab with unsaved
@@ -130,7 +132,7 @@ The shape of the panes (their order and sizes, and which tab is in which pane) i
 
 16. The task graph and each workflow's jobs graph sit on a canvas you can pan and zoom (`frontend/src/shell/graph/`, `frontend/src/canvasView.ts`). Drag the background or a card to pan; the buttons (and the keys) zoom, *Fit* shows the whole drawing, *100 %* returns to actual size, and a minimap in the corner shows where you are and jumps there when clicked. With the canvas focused: ← → ↑ ↓ pan 48 px (⇧ 192 px), `+` / `=` and `-` zoom ×1.2 / ÷1.2 about the centre, `0` is 100 %, `F` fits; Tab onto a card that is out of view pans just enough to show it, and a key typed in a field inside the canvas is left to the field. The wheel: a two-finger swipe pans and a mouse wheel zooms (a pinch zooms too); where the canvas sits in a page that scrolls, the wheel scrolls the page until you click the canvas. ⌘+wheel (Ctrl+wheel off a Mac) is the zoom that always works. Each graph remembers its view (zoom and the point at the centre) per project, so reopening it, or resizing the window, keeps what you were looking at.
 
-17. When an agent queues a report about orch (`orch_report_finding`, in a project with `report_findings.enabled: true`), a dialog shows the issue's title and body exactly as `orch findings` previews them: *Send* files it (`orch findings send ID`, a public issue on `Guria-Studio/orch` under your `gh` login; a server's folder, the server's), *Dismiss* drops it, *Later* leaves it queued and unshown until the next launch (`findings.go`, `frontend/src/shell/FindingsDialog.tsx`). Its checkbox *Send the next ones automatically* (unchecked) turns on automatic sending, an app preference (`findingsAutoSend` in `desktop.json`) that *Settings > General > Reports about orch* turns off again; on, new reports are sent on the watch tick with a toast giving each issue's URL, and a failed send stops it until you act. See [`docs/DOGFOODING.md`](../docs/DOGFOODING.md#in-the-desktop-app).
+17. When an agent queues a report about orch (`orch_report_finding`, in a project with `report_findings.enabled: true`), a dialog shows the issue's title and body exactly as `orch findings` previews them: *Send* files it (`orch findings send ID`, a public issue on `Guria-Studio/orch` under your `gh` login; a server's folder, the server's), *Dismiss* drops it, *Later* leaves it queued and unshown until the next launch (`findings.go`, `frontend/src/shell/FindingsDialog.tsx`). Its checkbox *Send the next ones automatically* (unchecked) turns on automatic sending, an app preference (`findingsAutoSend` in `desktop.json`) that *Settings > General > Reports about orch* turns off again; on, new reports are sent on the watch tick with a toast giving each issue's URL, except one with a secret redacted from it, which the dialog shows, and a failed send stops it until you act. See [`docs/DOGFOODING.md`](../docs/DOGFOODING.md#in-the-desktop-app).
 
 ### Which orch the app runs
 
@@ -306,6 +308,14 @@ task worktree.
   *hidden* row that expands them, and its hint can be dismissed.
 - **×**: a row's × (hover or focus) closes it or removes the folder from the
   list; it never deletes files.
+- **A folder no longer added**: its open tabs stay, and say so with *Add it
+  again*; so does a conversation saved there, which can still be read. A file's
+  unsaved text shows in its tab and is back in the editor once the folder is
+  added again. For a folder on a server that was removed too, the tab points to
+  *Settings > Servers*. A server that is only offline keeps its folders.
+  A folder of this Mac that is still in the list but was not there when the app
+  opened it (its drive was not connected) says it was not found, with *Try
+  again*. Adding a path that matches no folder is refused, and nothing is saved.
 - **Opening**: clicking (or Enter on) a checkout or worktree row makes that
   folder the one in use; *Open terminal* and *Open pull request* are in the
   row's menu (right click, Shift+F10 or the ContextMenu key).
@@ -381,7 +391,20 @@ a message to add a project folder inside it instead. A folder inside your home
 (`~/code/app`) or under `/srv` or `/opt` is fine. *Open terminal* is the one
 thing that starts in the server's home, and only when you choose it.
 
-**What is installed.** Only under `~/.orch` on the server, nothing outside it:
+**Deleting on a server.** *Move to Trash*, and *Discard* of an untracked file in
+Source Control, move the item into a trash on the server, never to this Mac's:
+`~/.orch/trash` when it is on the same disk as the home folder, else
+`.orch-trash/<uid>/` at the root of its own disk. It is always a rename, and
+`~/.orch/trash/index.jsonl` records where each item came from, so you put one
+back with `mv` in a terminal there. When the project is itself the root of its
+disk, `.orch-trash` sits inside it and git ignores what it holds. When that
+disk's root is not yours to write to, the delete is refused and nothing moves;
+the same when its `.orch-trash` belongs to another user, until an admin gives it
+to root (`sudo chown root <disk>/.orch-trash`). Nothing in the trash can be moved
+to the trash from the app: emptying it is up to you, in a terminal.
+
+**What is installed.** Only under `~/.orch` on the server, nothing outside it
+but the `.orch-trash` above:
 `~/.orch/bin/<key>/orch` (the binary, with `~/.orch/bin/current` pointing at
 the one in use), `~/.orch/run/` (the daemon's socket and lock),
 `~/.orch/log/workspace.log`, `~/.orch/workspace/` (the folders the app has

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -93,11 +94,25 @@ func newNotifyProgressCmd(flags *projectFlags) *cobra.Command {
 				if err := config.Set(paths.ConfigYAML, paths.Root, map[string]string{progressKey: strconv.FormatBool(on)}); err != nil {
 					return err
 				}
+				// What the project now says, not what was written: a
+				// dashboard.yaml from before H-2 wins over config.yaml.
+				_, cfg, err := loadProjectConfig(flags)
+				if err != nil {
+					return err
+				}
+				if cfg.Notifications.Progress.Enabled != on {
+					return fmt.Errorf("%s is still %t: %s sets it and wins over config.yaml; change it there",
+						progressKey, !on, filepath.Join(paths.Root, "dashboard.yaml"))
+				}
 				line := "progress reports off: a running `orch run` stops sending them at its next tick."
 				if on {
-					line = progressLine(cfg) + " A running `orch run` starts within one interval."
+					line = progressLine(cfg) + " A running `orch run` starts within one interval"
+					if progressChannels(cfg) != "" {
+						line += "; a webhook set after it started needs a restart"
+					}
+					line += "."
 				}
-				_, err := fmt.Fprintln(out, line)
+				_, err = fmt.Fprintln(out, line)
 				return err
 			}
 			return nil

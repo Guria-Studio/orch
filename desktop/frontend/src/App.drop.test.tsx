@@ -138,6 +138,7 @@ async function open(browsers: number, terminal: boolean) {
   await screen.findAllByTitle("/w/a");
   if (terminal) {
     await key("t", { metaKey: true });
+    await act(async () => void (await import("./shell/TerminalPane"))); // the terminal's lazy chunk
     await waitFor(() => expect(callsOf("Terminals", "Open")).toHaveLength(1));
   }
   for (let i = 0; i < browsers; i++) await key("L", { metaKey: true, shiftKey: true });

@@ -74,6 +74,10 @@ type InFlight struct {
 	// Evidence is the verified attempt's evidence manifest (#520), made the
 	// task's evidence once the work is pushed; nil with no verify.
 	Evidence *bundle.Manifest
+	// RunID is the run that dispatched the attempt, when that is not this
+	// one: it died while the work was verified, and this run finishes the
+	// attempt (#1006). "" for this run's own.
+	RunID string
 }
 
 // SchedulerOptions configures one run.
@@ -269,6 +273,11 @@ type Scheduler struct {
 	// stopping holds the children the operator asked to stop, by pid, and
 	// whether to hold their task after (#356).
 	stopping map[int]bool
+	// unverified is the finished work a dead run left behind, by task, until
+	// the ready set reaches it (#1006).
+	unverified map[string]unverifiedWork
+	// takenOver counts them once started, for their inFlight keys.
+	takenOver int
 	// slots numbers the running tasks for ORCH_TASK_SLOT (#343).
 	slots *TaskSlots
 	// now is the clock, injectable so the backoff tests do not wait.
@@ -289,8 +298,9 @@ type Notifier interface {
 	// and what it is waiting on (#255).
 	Stalled(ctx context.Context, stalledFor time.Duration, waitingOn string)
 	// Progress posts a live run's periodic progress report
-	// (notifications.progress, #625).
-	Progress(ctx context.Context, p notify.Progress)
+	// (notifications.progress, #625), and reports whether it got anywhere:
+	// false when every channel refused it.
+	Progress(ctx context.Context, p notify.Progress) bool
 }
 
 // PRRecorder writes a task's pull request URL. Separate from RecordBackend
@@ -310,6 +320,9 @@ type PRRecorder interface {
 type RecordBackend interface {
 	// RecordDispatchAndEvent writes the in-flight row and the dispatch event.
 	RecordDispatchAndEvent(ctx context.Context, runID string, d Dispatch, sp *Spawned, attempt int) error
+	// RecordExit writes the spend row and the attempt when the agent's
+	// process ends, before its work is verified.
+	RecordExit(ctx context.Context, runID string, d Dispatch, o Outcome, attempt int) error
 	// RecordFinish writes the spend row and the outcome event, and clears
 	// the in-flight row.
 	RecordFinish(ctx context.Context, runID string, d Dispatch, o Outcome, attempt int) error
@@ -577,6 +590,13 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		}
 	}
 
+	// (1a) An earlier run paid for the work and died before verifying it
+	// (#1006). No agent runs, so the provider's switch, its budget, and the
+	// room for another agent do not matter.
+	if u, ok := s.unverified[task.ID]; ok {
+		return s.resumeVerify(ctx, task, route, u, lock), nil
+	}
+
 	// (1b) A provider the operator turned off: the task waits, like a capped
 	// budget, and goes once it is back on.
 	if s.Providers != nil && s.providerOff(ctx, task, backend) {
@@ -670,6 +690,11 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		}
 		workdir = created
 		salvageBranch = salvaged
+		if ad, ok := s.Worktree.(worktreeAdopter); ok {
+			if err := ad.Define(ctx, task.ID, definitionOf(task)); err != nil {
+				s.logger().Warn("noting what the agent is asked failed; if orch dies, the next run starts the task over", "task", task.ID, "err", err)
+			}
+		}
 	}
 
 	// The spec preflight (#341, #342): the prompt is about to tell the agent

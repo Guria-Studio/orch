@@ -49,3 +49,19 @@ func TestOneShotRespectsTheBudgetGate(t *testing.T) {
 		t.Errorf("%d spend rows, want only the one already there", len(rows))
 	}
 }
+
+// TestProviderTurnedOff (#1002): what `orch provider disable` turned off is
+// not asked to review in another's place; back on, it is.
+func TestProviderTurnedOff(t *testing.T) {
+	ctx := context.Background()
+	b := openBackend(t)
+	off := providerTurnedOff(b)
+	for _, disabled := range []bool{true, false} {
+		if err := b.SetProviderState(ctx, "gemini", disabled, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if off(ctx, "gemini") != disabled || off(ctx, "codex") {
+			t.Errorf("gemini off = %v, codex off = %v; want %v and false", off(ctx, "gemini"), off(ctx, "codex"), disabled)
+		}
+	}
+}

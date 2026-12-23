@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/engine"
@@ -63,7 +64,7 @@ func TestProgressReportCountsMatchStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := engine.ProgressOf(ctx, project.New(paths, config.Defaults(), backend), tasks, engine.ProgressScope{}, nil)
+	got, err := engine.ProgressOf(ctx, project.New(paths, config.Defaults(), backend), tasks, engine.ProgressScope{}, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -250,3 +250,116 @@ func TestInProcessWritesAreTheWindowsOnly(t *testing.T) {
 		}
 	}
 }
+
+// Adding a folder that is not there: refused with its code and nothing saved,
+// whatever else is served; one already listed stays listed.
+func TestAddRefusesAPathThatMatchesNoFolder(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(os.Getenv("HOME"), ".config"))
+	dir := t.TempDir()
+	alpha, gone, file := filepath.Join(dir, "alpha"), filepath.Join(dir, "gone"), filepath.Join(dir, "notes.txt")
+	copyProject(t, alpha)
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, saved := range map[string][]string{
+		"the only folder":         nil,
+		"beside a served one":     {alpha},
+		"listed, the only one":    {gone},
+		"listed, beside a served": {alpha, gone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := saveSettings(settingsPath(), Settings{Projects: saved}); err != nil {
+				t.Fatal(err)
+			}
+			p := newProjects(Settings{Projects: saved})
+			defer func() { _ = p.ServiceShutdown() }()
+			for _, path := range []string{gone, filepath.Join(dir, "gone-*"), file, filepath.Join(dir, "[")} {
+				code, params := codeOf(p.Add(path))
+				if code != "files.folder_not_found" || params["path"] != path {
+					t.Errorf("Add(%s) = code %q %v, want files.folder_not_found naming it", path, code, params)
+				}
+			}
+			if st := p.Status(); !slices.Equal(st.Paths, saved) && len(st.Paths)+len(saved) != 0 {
+				t.Errorf("the list is now %v, want %v", st.Paths, saved)
+			}
+			if s, err := loadSettings(settingsPath()); err != nil || !slices.Equal(s.Projects, saved) && len(s.Projects)+len(saved) != 0 {
+				t.Errorf("desktop.json has %v, %v; want %v", s.Projects, err, saved)
+			}
+			if len(saved) > 0 && saved[0] == alpha && !slices.Contains(p.folders(), alpha) {
+				t.Errorf("alpha is no longer served: %v", p.folders())
+			}
+		})
+	}
+}
+
+// A saved folder that was not there when the app started (its drive was not
+// connected) is served once it is back and added again, and is listed once.
+func TestAddServesAListedFolderThatCameBack(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(os.Getenv("HOME"), ".config"))
+	dir := t.TempDir()
+	alpha, drive := filepath.Join(dir, "alpha"), filepath.Join(dir, "drive")
+	copyProject(t, alpha)
+	for name, tc := range map[string]struct {
+		saved []string
+		add   string
+	}{
+		"beside a served one": {[]string{alpha, filepath.Join(drive, "app")}, filepath.Join(drive, "app")},
+		"the only one":        {[]string{filepath.Join(drive, "app")}, filepath.Join(drive, "app")},
+		"through a glob":      {[]string{alpha, filepath.Join(drive, "*")}, filepath.Join(drive, "*")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.RemoveAll(drive); err != nil {
+				t.Fatal(err)
+			}
+			p := newProjects(Settings{Projects: tc.saved})
+			defer func() { _ = p.ServiceShutdown() }()
+			app := filepath.Join(drive, "app")
+			if slices.Contains(p.folders(), app) {
+				t.Fatal("served before the drive is connected")
+			}
+			copyProject(t, app)
+			if err := p.Add(tc.add); err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+			if got := p.folders(); !slices.Contains(got, app) || slices.Contains(tc.saved, alpha) != slices.Contains(got, alpha) {
+				t.Fatalf("served %v", got)
+			}
+			if st := p.Status(); !slices.Equal(st.Paths, tc.saved) || st.Error != "" {
+				t.Errorf("Status = %+v, want %v", st, tc.saved)
+			}
+			// Served already: adding it once more does not open the portfolio again.
+			closed := false
+			p.mu.Lock()
+			closeAll := p.closeAll
+			p.closeAll = func() { closed = true; closeAll() }
+			p.mu.Unlock()
+			if err := p.Add(tc.add); err != nil || closed {
+				t.Errorf("Add of a served folder = %v, reopened %v", err, closed)
+			}
+		})
+	}
+}
+
+// SavedEntry is what of the saved list covers a folder: itself, or a glob.
+func TestSavedEntry(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	p := newProjects(Settings{Projects: []string{"~/code/*", "/gone/a", "/gone/b/", "/gone/["}})
+	defer func() { _ = p.ServiceShutdown() }()
+	for folder, want := range map[string]string{
+		filepath.Join(home, "code", "app"):        "~/code/*",
+		filepath.Join(home, "code", "app", "sub"): "",
+		"/gone/a":   "/gone/a",
+		"/gone/b":   "/gone/b/",
+		"/gone/a/x": "",
+		"/gone":     "",
+		"":          "",
+	} {
+		if got := p.SavedEntry(folder); got != want {
+			t.Errorf("SavedEntry(%q) = %q, want %q", folder, got, want)
+		}
+	}
+}

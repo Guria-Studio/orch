@@ -105,7 +105,7 @@ type Binary struct {
 	Version string // what `orch --version` prints after "orch version "
 	SHA256  string // hex sha256 the install script checks
 	Gzip    bool   // Open's stream is gzipped
-	Size    int64  // bytes Open's stream holds: the progress total
+	Size    int64  // bytes Open's stream holds: the progress total, and what a server with no sha256 tool checks
 	Open    func() (io.ReadCloser, error)
 }
 

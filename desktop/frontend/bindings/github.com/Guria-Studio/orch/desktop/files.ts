@@ -207,6 +207,7 @@ export function Transfer(root: string, req: workspace$0.TransferRequest): $Cance
 /**
  * Trash is bound: moves rel to the Trash (macOS: ~/.Trash, a taken name gets
  * " (1)"...), so it can be put back by hand. It refuses the project's folder.
+ * A remote root's goes to its server's trash (FR-52), never to this Mac's.
  */
 export function Trash(root: string, rel: string): $CancellablePromise<void> {
     return $Call.ByID(2173642097, root, rel);

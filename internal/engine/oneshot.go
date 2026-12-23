@@ -3,8 +3,11 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"slices"
 
 	"github.com/Guria-Studio/orch/internal/budget"
+	"github.com/Guria-Studio/orch/internal/contract"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -23,6 +26,18 @@ type OneShot struct {
 	Gate  *budget.Gate
 }
 
+// providerTurnedOff says whether the operator turned a provider off. It fails
+// open, like the scheduler's own check.
+func providerTurnedOff(g ProviderGate) func(ctx context.Context, backend string) bool {
+	return func(ctx context.Context, backend string) bool {
+		states, err := g.ProviderStates(ctx)
+		if err != nil {
+			slog.Warn("reading the disabled providers failed; taking the provider as on", "backend", backend, "err", err)
+		}
+		return slices.ContainsFunc(states, func(p state.ProviderState) bool { return p.Backend == backend && p.Disabled })
+	}
+}
+
 // Run checks the gate, runs d and records its spend, whether or not the
 // dispatch succeeded: a failed run has usually been paid for already.
 func (o OneShot) Run(ctx context.Context, d Dispatch) (Outcome, error) {
@@ -33,7 +48,7 @@ func (o OneShot) Run(ctx context.Context, d Dispatch) (Outcome, error) {
 			return Outcome{}, fmt.Errorf("budget gate for %s: %w", backend, err)
 		}
 		if !dec.OK {
-			return Outcome{}, fmt.Errorf("%s is over its budget window: %s", backend, dec.Reason)
+			return Outcome{}, &contract.OverBudgetError{Backend: backend, Reason: dec.Reason}
 		}
 	}
 	out, err := Run(ctx, d)

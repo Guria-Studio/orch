@@ -15,8 +15,8 @@ import (
 // params by name. Every one is served by the local host's Files, whose paths
 // go through Admit over the daemon's folder registry, so confinement is the
 // server's. A registered folder that vanished or cannot be read answers
-// remote.not_a_folder {path} (FR-30) instead of a bare OS error. Trash and
-// Upload join with F6.3.
+// remote.not_a_folder {path} (FR-30) instead of a bare OS error. Uploads are
+// handlers_upload.go's.
 
 type filesRootParams struct {
 	Root string `json:"root"`
@@ -90,6 +90,13 @@ func (c *conn) filesHandlers()map[string]wire.Handler {
 		wire.MethodFilesTransfer: filesCall(c, func(ctx context.Context, f workspace.Files, p filesTransferParams) (any, error) {
 			return f.Transfer(context.WithoutCancel(ctx), p.Root, p.Req)
 		}, rootOf[filesTransferParams]),
+		wire.MethodFilesTrash: filesCall(c, func(ctx context.Context, f workspace.Files, p filesRelParams) (any, error) {
+			return gitDone(f.Trash(ctx, p.Root, p.Rel))
+		}, rootOf[filesRelParams]),
+		// The whole server's trash: it names no folder, as sessions.list does not.
+		wire.MethodFilesTrashed: func(ctx context.Context, _ json.RawMessage) (any, error) {
+			return c.d.host.Files().Trashed(ctx)
+		},
 		wire.MethodFilesBranch: filesCall(c, func(ctx context.Context, f workspace.Files, p filesRootParams) (any, error) {
 			return f.Branch(ctx, p.Root)
 		}, rootOf[filesRootParams]),

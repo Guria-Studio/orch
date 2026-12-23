@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/testenv"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/remote"
 	"github.com/Guria-Studio/orch/internal/workspace/sshx"
@@ -88,7 +89,9 @@ func serversEnv(t *testing.T) (*Projects, string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("SHELL", "/bin/sh")
+	// Not /bin/sh: the daemon asks a login shell for its PATH, and on macOS
+	// that puts /usr/local/bin before a test's fake CLI, so the real one ran.
+	t.Setenv("SHELL", testenv.Shell(t))
 	t.Setenv("HISTFILE", "")
 	path := filepath.Join(home, "desktop.json")
 	return &Projects{path: path}, path

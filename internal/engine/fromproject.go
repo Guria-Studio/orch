@@ -240,7 +240,7 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 			scheduler.Verifier = opts.Verifier
 		} else if cfg.Verify.Enabled {
 			scheduler.Verifier = verify.Verifier{Cfg: cfg.Verify, Base: cfg.Dispatch.BaseBranch, E2EVideo: cfg.Evidence.Video, RequireTests: cfg.Dispatch.TDD, Rules: cfg.Knowledge.Enabled, SpecRoot: cfg.SpecRoot,
-				Once: OneShot{State: backend, Gate: budgetGate}}
+				Once: OneShot{State: backend, Gate: budgetGate}, Off: providerTurnedOff(backend)}
 		}
 	} else if cfg.Verify.Enabled {
 		_, _ = fmt.Fprintln(r.stderr, "note: verify.enabled needs dispatch.worktree_mode; the work is not verified before it is published")
@@ -276,6 +276,7 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	// Resume: the same backend answers which dispatches a previous run left
 	// behind, so a crashed orch's rows do not hold tasks in-progress forever.
 	runner.Dispatches = backend
+	runner.Attempts = backend
 	// And adopts statuses a person or a failed write changed in the
 	// database while this run held another view (#255).
 	runner.Statuses = StateRecorder{Backend: backend}
@@ -344,10 +345,15 @@ func (r *ProjectRun) progressReporter(s *Scheduler, gate *budget.Gate) *Progress
 	return &ProgressReporter{
 		Settings: r.Project.Config.Notifications.Progress,
 		Reload:   reloadProgress(paths.ConfigYAML, paths.Root),
-		Build: func(ctx context.Context) (notify.Progress, error) {
+		Build: func(ctx context.Context, now time.Time) (notify.Progress, error) {
 			// The queue's tasks: tasks.json as this run last took it.
 			scope := ProgressScope{Only: r.opts.Only, MaxTasks: r.opts.MaxTasks, Started: s.dispatchedIDs}
-			return ProgressOf(ctx, r.Project, s.Queue.AllTasks(), scope, usage)
+			p, err := ProgressOf(ctx, r.Project, s.Queue.AllTasks(), scope, usage, now)
+			if r.opts.TaskLocks {
+				// Other instances report on the same project; the ETA is this one's.
+				p.Run = r.RunID[:min(8, len(r.RunID))]
+			}
+			return p, err
 		},
 		Notify: r.Notifier,
 		Out:    out,

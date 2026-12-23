@@ -3,6 +3,8 @@ package notify
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +70,24 @@ func TestProgressText(t *testing.T) {
 				"ETA: unknown\n",
 		},
 		{
+			name: "what is left ran past its estimate",
+			p:    Progress{Done: 1, Total: 2, Running: []string{"B"}, HasETA: true, ETAConfidence: "low", Overdue: true},
+			want: ":bar_chart: orch progress: 1/2 done\n" +
+				"running (1): B\n" +
+				"blocked: none\n" +
+				"spend: $0.00\n" +
+				"ETA: past the estimate for what is running\n",
+		},
+		{
+			name: "one of several runs",
+			p:    Progress{Done: 1, Total: 2, Run: "1a2b3c4d"},
+			want: ":bar_chart: orch progress: 1/2 done (run 1a2b3c4d)\n" +
+				"running: none\n" +
+				"blocked: none\n" +
+				"spend: $0.00\n" +
+				"ETA: unknown\n",
+		},
+		{
 			name: "under a minute",
 			p:    Progress{Done: 1, Total: 2, ETA: 30 * time.Second, HasETA: true, ETAConfidence: "medium"},
 			want: ":bar_chart: orch progress: 1/2 done\n" +
@@ -99,6 +119,28 @@ func TestProgressTextCutsALongBlockedList(t *testing.T) {
 	}
 	if want := "  … and 3 more: orch tasks --status blocked\n"; !strings.Contains(got, want) {
 		t.Errorf("want %q in\n%s", want, got)
+	}
+}
+
+// Progress says whether the report got anywhere: a channel that took it is
+// enough, all of them refusing is not, and no channel is nothing refused.
+func TestProgressSaysWhetherItWasTaken(t *testing.T) {
+	ok := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer ok.Close()
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	defer bad.Close()
+	for _, tt := range []struct {
+		name, slack, discord string
+		want                 bool
+	}{
+		{"no channel", "", "", true},
+		{"taken", ok.URL, "", true},
+		{"refused", bad.URL, "", false},
+		{"one of two", bad.URL, ok.URL, true},
+	} {
+		if got := New(tt.slack, tt.discord, 5).Progress(context.Background(), Progress{Total: 1}); got != tt.want {
+			t.Errorf("%s: Progress = %v, want %v", tt.name, got, tt.want)
+		}
 	}
 }
 

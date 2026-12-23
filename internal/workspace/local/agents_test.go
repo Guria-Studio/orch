@@ -33,9 +33,13 @@ func touch(t *testing.T, path, body string) {
 // findCLI is the usage panel's binary lookup, shared with the agent picker:
 // PATH first, then the well-known install dirs, only ever stat'ed.
 func TestFindCLI(t *testing.T) {
-	home, bin := t.TempDir(), t.TempDir()
+	home, bin, system := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("PATH", bin)
+	SystemInstallDirs = []string{system}
+	t.Cleanup(func() { SystemInstallDirs = nil }) // TestMain's
 	touch(t, filepath.Join(bin, "claude"), "#!/bin/sh\n")
+	touch(t, filepath.Join(system, "claude"), "#!/bin/sh\n")
+	touch(t, filepath.Join(system, "opencode"), "#!/bin/sh\n")
 	touch(t, filepath.Join(home, ".local", "bin", "muse"), "#!/bin/sh\n")
 	touch(t, filepath.Join(home, ".local", "bin", "pi"), "not executable")
 	if err := os.Chmod(filepath.Join(home, ".local", "bin", "pi"), 0o644); err != nil {
@@ -45,6 +49,7 @@ func TestFindCLI(t *testing.T) {
 	for _, c := range []struct{ bin, path, kind string }{
 		{"claude", filepath.Join(bin, "claude"), "PATH"},
 		{"muse", filepath.Join(home, ".local", "bin", "muse"), "install dir"},
+		{"opencode", filepath.Join(system, "opencode"), "install dir"},
 		{"pi", "", ""},
 		{"codex", "", ""},
 	} {
@@ -248,15 +253,14 @@ func TestChatsListAgentsOfThisHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The fake CLIs of the host's PATH are found on it. (CLIs in the install
-	// dirs of the machine running the test may be listed too: not asserted.)
+	// The fake CLIs of the host's PATH are found on it.
 	for id, cli := range map[string]string{"claude-acp": "claude", "gemini": "gemini"} {
 		if a, ok := agentByID(got, id); !ok || a.Via != "PATH" || !a.Terminal || a.CLI != cli {
 			t.Errorf("%s = %+v, %v", id, a, ok)
 		}
 	}
 	// codex is only on this process's PATH, never the host's.
-	if a, ok := agentByID(got, "codex-acp"); ok && strings.Contains(a.Via, "PATH") {
+	if a, ok := agentByID(got, "codex-acp"); ok {
 		t.Errorf("codex-acp = %+v: found on the process's PATH, not the host's", a)
 	}
 

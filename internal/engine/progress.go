@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"sort"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 // ProgressReporter sends the periodic progress report of a live run
@@ -30,7 +32,7 @@ type ProgressReporter struct {
 	// reaches a running loop. Nil never reloads.
 	Reload func() (config.ProgressReport, bool, error)
 	// Build reads the project for one report.
-	Build func(ctx context.Context) (notify.Progress, error)
+	Build func(ctx context.Context, now time.Time) (notify.Progress, error)
 	// Notify is where the report goes besides Out. Nil sends nowhere.
 	Notify Notifier
 	// Out is the run's output. Nil prints nothing.
@@ -40,7 +42,7 @@ type ProgressReporter struct {
 	// since is when the current interval started: the last report, or the
 	// moment the report was (re)enabled. Zero while it is off.
 	since time.Time
-	// lastKey is the last report's Key, for OnlyOnChange.
+	// lastKey is the Key of the last report a channel took, for OnlyOnChange.
 	lastKey string
 }
 
@@ -66,7 +68,7 @@ func (p *ProgressReporter) Check(ctx context.Context, now time.Time) {
 	}
 	p.since = now
 
-	progress, err := p.Build(ctx)
+	progress, err := p.Build(ctx, now)
 	if err != nil {
 		p.logger().Warn("progress report: reading the project failed; skipping this one", "err", err)
 		return
@@ -75,21 +77,20 @@ func (p *ProgressReporter) Check(ctx context.Context, now time.Time) {
 	if p.Settings.OnlyOnChange && key == p.lastKey {
 		return
 	}
-	p.lastKey = key
 	text := notify.ProgressText(progress)
 	if p.Out != nil {
 		// The run's output, best effort: a closed terminal is not a reason
 		// to skip the channel.
 		_, _ = io.WriteString(p.Out, text)
 	}
-	if p.Notify != nil {
-		p.Notify.Progress(ctx, progress)
+	if p.Notify == nil || p.Notify.Progress(ctx, progress) {
+		p.lastKey = key
 	}
 }
 
 // reload takes notifications.progress again when config.yaml changed. A file
-// that does not load keeps the value the run had: a half-finished edit must
-// not turn the report on or off.
+// that does not load, is empty or is gone keeps the value the run had: a
+// half-finished edit must not turn the report on or off.
 func (p *ProgressReporter) reload() {
 	if p.Reload == nil {
 		return
@@ -126,12 +127,14 @@ func (p *ProgressReporter) logger() *slog.Logger {
 func reloadProgress(configYAML, root string) func() (config.ProgressReport, bool, error) {
 	var mod time.Time
 	return func() (config.ProgressReport, bool, error) {
-		now := fileModTime(configYAML)
-		if now.Equal(mod) {
+		// Not a file yet, or cut to nothing: a save under way, or a project
+		// with no config.yaml, which started on the defaults it would give.
+		info, err := os.Stat(configYAML)
+		if err != nil || info.Size() == 0 || info.ModTime().Equal(mod) {
 			return config.ProgressReport{}, false, nil
 		}
 		// Before reading, as reloadTasks: a broken file is reported once.
-		mod = now
+		mod = info.ModTime()
 		res, err := config.Load(configYAML, root)
 		if err != nil {
 			return config.ProgressReport{}, false, err
@@ -184,7 +187,7 @@ func (sc ProgressScope) remaining(tasks []model.Task) ([]model.Task, int) {
 // `orch estimate` for what is left of the run (scope), and each
 // provider's budget window when usage is not nil. An ETA or a budget that
 // cannot be read is left out rather than failing the report.
-func ProgressOf(ctx context.Context, p *project.Project, tasks []model.Task, scope ProgressScope, usage BudgetUsage) (notify.Progress, error) {
+func ProgressOf(ctx context.Context, p *project.Project, tasks []model.Task, scope ProgressScope, usage BudgetUsage, now time.Time) (notify.Progress, error) {
 	hydrated, err := project.Hydrate(ctx, p.Backend, tasks)
 	if err != nil {
 		return notify.Progress{}, err
@@ -211,8 +214,9 @@ func ProgressOf(ctx context.Context, p *project.Project, tasks []model.Task, sco
 	out.SpendUSD, out.EstimatedUSD = spend.Reported, spend.Estimated
 
 	left, maxTasks := scope.remaining(hydrated)
-	if e, err := p.EstimateTasks(ctx, left, scope.Only, maxTasks); err == nil {
+	if e, err := p.EstimateTasks(ctx, left, scope.Only, maxTasks, elapsed(ctx, p, now)); err == nil {
 		out.HasETA = true
+		out.Overdue = len(e.Tasks) > 0 && e.WallS == 0
 		out.ETA = time.Duration(e.WallS * float64(time.Second))
 		out.ETAConfidence = e.Confidence
 	}
@@ -226,6 +230,23 @@ func ProgressOf(ctx context.Context, p *project.Project, tasks []model.Task, sco
 		}
 	}
 	return out, nil
+}
+
+// elapsed is how many seconds each task in progress has been so, its CI wait
+// included. One that cannot be read counts as just started.
+func elapsed(ctx context.Context, p *project.Project, now time.Time) map[string]float64 {
+	rows, err := p.Backend.Tasks(ctx, state.TaskFilter{Statuses: []model.Status{model.StatusInProgress}})
+	if err != nil {
+		slog.Warn("progress report: reading when the running tasks started failed; the ETA counts them whole", "err", err)
+		return nil
+	}
+	out := make(map[string]float64, len(rows))
+	for _, row := range rows {
+		if at, ok := state.ParseTS(row.StartedAt); ok {
+			out[row.ID] = max(0, now.Sub(at).Seconds())
+		}
+	}
+	return out
 }
 
 // progressBudget is each provider's window as the report words it, sorted by

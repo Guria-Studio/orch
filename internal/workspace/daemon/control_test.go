@@ -88,6 +88,11 @@ func TestAMismatchedClientGetsSessionsListAndIsRefusedTermOpen(t *testing.T) {
 	if err := old.Call(ctxT(t), wire.MethodSessionsEnd, termIDParams{ID: id}, nil); !isCode(err, "remote.version_mismatch") {
 		t.Errorf("sessions.end from a mismatched client = %v", err)
 	}
+	for _, m := range []string{wire.MethodFilesTrash, wire.MethodFilesTrashed} {
+		if err := old.Call(ctxT(t), m, filesRelParams{Root: f.home, Rel: "x"}, nil); !isCode(err, "remote.version_mismatch") {
+			t.Errorf("%s from a mismatched client = %v, want remote.version_mismatch", m, err)
+		}
+	}
 	if n := len(f.d.sessions.List()); n != 1 {
 		t.Errorf("%d sessions after the refusals, want 1", n)
 	}

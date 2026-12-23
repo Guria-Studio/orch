@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -227,6 +229,7 @@ func TestVerifyPassesAnApprovingReview(t *testing.T) {
 // A reviewer that is down is not the agent's fault: the work passes.
 func TestVerifyPassesWhenTheReviewCannotComplete(t *testing.T) {
 	dir := branchWithWork(t)
+	onlyInstalled(t)
 	fakeReviewer(t, "1", []byte(`{"type":"result","subtype":"error","is_error":true,"terminal_reason":"api_error"}`))
 	v := verify.Verifier{Cfg: config.Verify{Review: true, Reviewer: "claude", TimeoutS: 30}, Base: "main", Once: engine.OneShot{}}
 
@@ -347,6 +350,7 @@ type scriptedReviewer struct {
 	now   time.Time
 	steps []reviewStep
 	calls int
+	asked []contract.Dispatch
 }
 
 type reviewStep struct {
@@ -357,8 +361,9 @@ type reviewStep struct {
 	then func()
 }
 
-func (r *scriptedReviewer) Run(context.Context, contract.Dispatch) (contract.Outcome, error) {
+func (r *scriptedReviewer) Run(_ context.Context, d contract.Dispatch) (contract.Outcome, error) {
 	r.calls++
+	r.asked = append(r.asked, d)
 	if r.calls > len(r.steps) {
 		return contract.Outcome{}, errors.New("asked more often than the script has answers")
 	}
@@ -391,10 +396,18 @@ func TestVerifyAsksOnceMoreOnlyWhenItMayHelp(t *testing.T) {
 		unavailable string
 	}{
 		{"timed out", func(func()) []reviewStep { return []reviewStep{{took: limit, out: timedOut}} }, 1, limit,
-			"claude's review timed out after 10m0s"},
+			"claude's review timed out: no answer in 10m0s"},
 		{"failed, then timed out", func(func()) []reviewStep {
-			return []reviewStep{{took: time.Second, out: failed}, {took: limit, out: timedOut}}
-		}, 2, limit + time.Second, "claude's review timed out after 10m0s"},
+			return []reviewStep{{took: time.Minute, out: failed}, {took: limit - time.Minute, out: timedOut}}
+		}, 2, limit, "claude's review timed out: no answer in 9m0s"},
+		// The first try left no time for a second.
+		{"failed as its time ran out", func(func()) []reviewStep {
+			return []reviewStep{{took: limit, out: failed}, {out: approved}}
+		}, 1, limit, "claude's review failed: claude failed: api_error"},
+		// The runner hands back what the review did next to the failed write.
+		{"timed out, and its spend could not be recorded", func(func()) []reviewStep {
+			return []reviewStep{{took: limit, out: timedOut, err: errors.New("record spend: database is locked")}}
+		}, 1, limit, "claude's review timed out: no answer in 10m0s"},
 		{"failed twice", func(func()) []reviewStep {
 			return []reviewStep{{took: time.Second, out: failed}, {took: time.Second, out: failed}}
 		}, 2, 2 * time.Second, "claude's review failed twice: claude failed: api_error"},
@@ -413,6 +426,7 @@ func TestVerifyAsksOnceMoreOnlyWhenItMayHelp(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := branchWithWork(t)
+			onlyInstalled(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			r := &scriptedReviewer{now: time.Unix(0, 0), steps: tc.steps(cancel)}
@@ -433,6 +447,158 @@ func TestVerifyAsksOnceMoreOnlyWhenItMayHelp(t *testing.T) {
 				t.Errorf("ReviewDurationS = %v, want %v", res.ReviewDurationS, tc.took.Seconds())
 			}
 		})
+	}
+}
+
+// onlyInstalled leaves these provider CLIs on PATH, and none of the machine's
+// own, for a review to fall back on.
+func onlyInstalled(t *testing.T, backends ...string) {
+	t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range backends {
+		write(t, filepath.Join(bin, b), "#!/bin/sh\nexit 1\n")
+		if err := os.Chmod(filepath.Join(bin, b), 0o700); err != nil { // #nosec G302 -- an executable stub in the test's temp dir
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+}
+
+// #1002: a reviewer that cannot review gives way to the next installed
+// provider that did not write the task, asked once, on its own default model
+// and in what is left of the time. No review lasts longer for it, one that was
+// paid for is not bought again elsewhere, and a timeout still ends it.
+func TestVerifyAsksAnotherProviderWhenTheReviewerCannot(t *testing.T) {
+	const limit = 10 * time.Minute
+	said := func(msg string) contract.Outcome {
+		return contract.Outcome{Result: providers.Result{ErrorMessage: msg}}
+	}
+	approved := contract.Outcome{Result: providers.Result{Success: true, Text: `{"verdict":"approve","summary":"fine","findings":[]}`}}
+	garbled := contract.Outcome{Result: providers.Result{Success: true, Text: "looks good to me!"}}
+	timedOut := contract.Outcome{TimedOut: true}
+	overBudget := &contract.OverBudgetError{Backend: "codex", Reason: "250 tokens used, cap 240"}
+	all := []string{"claude", "gemini", "codex", "opencode"}
+
+	for _, tc := range []struct {
+		name      string
+		reviewer  string // default codex; "none" leaves it unset
+		writer    model.Backend
+		installed []string
+		off       string // the providers turned off
+		steps     []reviewStep
+		asked     string
+		// left is what the last provider asked was given.
+		left        time.Duration
+		reviewed    string
+		unavailable string
+	}{
+		{name: "over its budget", steps: []reviewStep{{err: overBudget}, {out: approved}}, asked: "codex gemini", left: limit, reviewed: "gemini"},
+		{name: "not logged in", steps: []reviewStep{{took: time.Minute, out: said("401 Unauthorized")}, {out: approved}},
+			asked: "codex gemini", left: limit - time.Minute, reviewed: "gemini"},
+		{name: "out of quota", steps: []reviewStep{{out: said("429 Too Many Requests")}, {out: approved}}, asked: "codex gemini", left: limit, reviewed: "gemini"},
+		{name: "wrong model", steps: []reviewStep{{out: said("model not found: x")}, {out: approved}}, asked: "codex gemini", left: limit, reviewed: "gemini"},
+		{name: "not installed", steps: []reviewStep{{err: fmt.Errorf("spawn: start codex: %w", exec.ErrNotFound)}, {out: approved}},
+			asked: "codex gemini", left: limit, reviewed: "gemini"},
+		// Two failures in a row are not a hiccup, whatever the message says.
+		{name: "fails twice", steps: []reviewStep{{out: said("boom")}, {out: said("boom")}, {out: approved}},
+			asked: "codex codex gemini", left: limit, reviewed: "gemini"},
+		{name: "one after the other", steps: []reviewStep{{err: overBudget}, {out: said("client no longer supported")}, {out: approved}},
+			asked: "codex gemini opencode", left: limit, reviewed: "opencode"},
+		{name: "cannot run read-only", reviewer: "agy", steps: []reviewStep{{out: approved}}, asked: "gemini", left: limit, reviewed: "gemini"},
+		{name: "the reviewer wrote the task", writer: model.BackendCodex, steps: []reviewStep{{out: approved}}, asked: "claude", left: limit, reviewed: "claude"},
+		{name: "nobody is left", steps: []reviewStep{{err: overBudget}, {out: said("client no longer supported")}, {out: said("403")}},
+			asked: "codex gemini opencode", left: limit,
+			unavailable: "codex is over its budget window; then gemini's review failed; then opencode refused the review (login or permissions): " +
+				"codex: 250 tokens used, cap 240; gemini: gemini failed: client no longer supported; opencode: 403"},
+		{name: "only the writer is left", installed: []string{"claude", "codex"}, steps: []reviewStep{{err: overBudget}}, asked: "codex", left: limit,
+			unavailable: "codex is over its budget window: 250 tokens used, cap 240"},
+		{name: "the operator turned it off", off: "gemini", steps: []reviewStep{{err: overBudget}, {out: approved}},
+			asked: "codex opencode", left: limit, reviewed: "opencode"},
+		{name: "the operator turned the reviewer off", off: "codex", steps: []reviewStep{{out: approved}}, asked: "gemini", left: limit, reviewed: "gemini"},
+		{name: "the reviewer is off and the next one cannot", off: "codex opencode", steps: []reviewStep{{out: said("401")}}, asked: "gemini", left: limit,
+			unavailable: "codex is turned off; then gemini refused the review (login or permissions): gemini: 401"},
+		{name: "the reviewer is off and nobody is left", off: "codex", installed: []string{"claude", "codex"}, unavailable: "codex is turned off"},
+		{name: "the reviewer wrote the task and the next one is off", off: "claude", writer: model.BackendCodex, steps: []reviewStep{{out: approved}},
+			asked: "gemini", left: limit, reviewed: "gemini"},
+		{name: "no reviewer set and the first one is off", reviewer: "none", off: "gemini", steps: []reviewStep{{out: approved}}, asked: "codex", left: limit, reviewed: "codex"},
+		{name: "no reviewer set and all are off", reviewer: "none", off: "gemini codex opencode",
+			unavailable: "no provider other than claude, which wrote the task, is installed and turned on to review it"},
+		{name: "failed late, then given what was left", steps: []reviewStep{{took: limit - time.Second, out: said("boom")}, {took: time.Second, out: timedOut}},
+			asked: "codex codex", left: time.Second, unavailable: "codex's review timed out: no answer in 1s"},
+		{name: "timed out", steps: []reviewStep{{took: limit, out: timedOut}}, asked: "codex", left: limit,
+			unavailable: "codex's review timed out: no answer in 10m0s"},
+		{name: "the other one timed out", steps: []reviewStep{{took: time.Minute, out: said("401")}, {took: limit - time.Minute, out: timedOut}},
+			asked: "codex gemini", left: limit - time.Minute,
+			unavailable: "codex refused the review (login or permissions); then gemini's review timed out: codex: 401; gemini: no answer in 9m0s"},
+		{name: "too late for another", steps: []reviewStep{{took: limit/2 + time.Second, out: said("401")}}, asked: "codex", left: limit,
+			unavailable: "codex refused the review (login or permissions): 401"},
+		{name: "answers nobody can read", steps: []reviewStep{{out: garbled}, {out: garbled}}, asked: "codex codex", left: limit,
+			unavailable: "codex's review failed twice: the answer did not parse: "},
+		{name: "answered, and its spend could not be recorded", steps: []reviewStep{{out: approved, err: errors.New("record spend: locked")}, {out: approved, err: errors.New("record spend: locked")}},
+			asked: "codex codex", left: limit, unavailable: "codex's review failed twice: running codex: record spend: locked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := branchWithWork(t)
+			if tc.installed == nil {
+				tc.installed = all
+			}
+			onlyInstalled(t, tc.installed...)
+			if tc.reviewer == "" {
+				tc.reviewer = "codex"
+			}
+			if tc.reviewer == "none" {
+				tc.reviewer = ""
+			}
+			if tc.writer == "" {
+				tc.writer = model.BackendClaude
+			}
+			r := &scriptedReviewer{now: time.Unix(0, 0), steps: tc.steps}
+			v := verify.Verifier{Cfg: config.Verify{Review: true, Reviewer: tc.reviewer, ReviewModel: "codex-model", TimeoutS: int(limit.Seconds())},
+				Base: "main", Once: r, Now: func() time.Time { return r.now },
+				Off: func(_ context.Context, b string) bool { return slices.Contains(strings.Fields(tc.off), b) }}
+
+			res := v.Verify(context.Background(), engine.VerifyRequest{TaskID: "T-1", Writer: tc.writer, Dir: dir})
+			var asked []string
+			for _, d := range r.asked {
+				b := string(d.Req.Route.Backend)
+				asked = append(asked, b)
+				if want := map[bool]string{true: "codex-model"}[b == "codex"]; d.Req.Route.CLIModel != want {
+					t.Errorf("%s was asked on model %q, want %q", b, d.Req.Route.CLIModel, want)
+				}
+			}
+			if got := strings.Join(asked, " "); got != tc.asked {
+				t.Errorf("asked %q, want %q", got, tc.asked)
+			}
+			if n := len(r.asked); n > 0 && r.asked[n-1].Timeout != tc.left {
+				t.Errorf("the last one was given %v, want %v", r.asked[n-1].Timeout, tc.left)
+			}
+			if res.Reviewer != tc.reviewed || res.Failure != "" || !strings.HasPrefix(res.ReviewUnavailable, tc.unavailable) || (res.ReviewUnavailable == "") != (tc.unavailable == "") {
+				t.Errorf("Reviewer = %q, ReviewUnavailable = %q, Failure = %q; want %q, %q and no failure",
+					res.Reviewer, res.ReviewUnavailable, res.Failure, tc.reviewed, tc.unavailable)
+			}
+			if got := time.Duration(res.ReviewDurationS * float64(time.Second)); got > limit {
+				t.Errorf("the review took %v, more than its %v", got, limit)
+			}
+		})
+	}
+}
+
+// #1002: work whose diff cannot be read is not reviewed, and says so instead
+// of passing for reviewed. git's own message stays in the log.
+func TestVerifySaysWhenTheDiffCannotBeRead(t *testing.T) {
+	dir := branchWithWork(t)
+	r := &scriptedReviewer{}
+	v := verify.Verifier{Cfg: config.Verify{Review: true, Reviewer: "codex", TimeoutS: 30}, Base: "no-such-branch", Once: r}
+	res := v.Verify(context.Background(), engine.VerifyRequest{TaskID: "T-1", Writer: model.BackendClaude, Dir: dir})
+	if res.ReviewUnavailable != "the change could not be read for the review" || res.Failure != "" || r.calls != 0 {
+		t.Errorf("Verify = %+v after %d reviews, want it marked not reviewed", res, r.calls)
 	}
 }
 
@@ -517,6 +683,7 @@ func TestVerifyRecordsTheReviewsSpend(t *testing.T) {
 func TestVerifySkipsAReviewerOverItsBudget(t *testing.T) {
 	ctx := context.Background()
 	dir := branchWithWork(t)
+	onlyInstalled(t)
 	b := openState(t)
 	if err := b.RecordSpend(ctx, state.Spend{TS: time.Now().UTC().Format("2006-01-02T15:04:05Z"), TaskID: "B-1", Backend: "claude", TokensIn: 100, Attempt: 1}); err != nil {
 		t.Fatal(err)
@@ -529,8 +696,8 @@ func TestVerifySkipsAReviewerOverItsBudget(t *testing.T) {
 		Once: engine.OneShot{State: b, Gate: gate}}
 
 	res := v.Verify(ctx, engine.VerifyRequest{TaskID: "T-1", Writer: model.BackendCodex, Dir: dir})
-	if res.Failure != "" || res.Reviewer != "" {
-		t.Errorf("Verify = %+v, want a pass with no review", res)
+	if res.Failure != "" || res.Reviewer != "" || !strings.HasPrefix(res.ReviewUnavailable, "claude is over its budget window: ") {
+		t.Errorf("Verify = %+v, want a pass with no review, for the budget", res)
 	}
 	if rows, err := b.AllSpend(ctx, time.Time{}); err != nil || len(rows) != 1 {
 		t.Errorf("spend = %+v (%v), want only the row already there", rows, err)

@@ -53,6 +53,9 @@ type Receipt struct {
 	// `ci_blocked` events; a task tried again and never decided is in neither.
 	Done    []TaskRef `json:"done"`
 	Blocked []TaskRef `json:"blocked"`
+	// Unreviewed is the done tasks whose work passed the local verify with
+	// no completed review; nil when there are none (#1002).
+	Unreviewed *Unreviewed `json:"unreviewed,omitempty"`
 
 	Providers        []Provider `json:"providers"`
 	TotalCostUSD     float64    `json:"total_cost_usd"`
@@ -201,10 +204,20 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 		case "retry":
 			r.Retries++
 			pending(outcome, e.TaskID)
+		case "reconciled":
+			// The run died before it was done with the task (#1006).
+			pending(outcome, e.TaskID)
 		case "verify_failed":
 			verifyFailed[e.TaskID] = true
 			reviewSaid[e.TaskID] = findingsReason(e.Extra["findings"])
 			pending(outcome, e.TaskID)
+		case "verify_passed":
+			// The verdict on work an earlier run paid for: this run has no
+			// dispatch or success of its own for it (#1006).
+			if _, ok := outcome[e.TaskID]; !ok {
+				order = append(order, e.TaskID)
+				outcome[e.TaskID] = "success"
+			}
 		case "success", "block", "ci_blocked", "fail", "timeout":
 			if e.EventType == "fail" || e.EventType == "timeout" {
 				r.FailedAttempts++
@@ -259,6 +272,7 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 			r.Blocked = append(r.Blocked, b)
 		}
 	}
+	r.Unreviewed = unreviewed(mine, r.Done)
 	if !start.IsZero() && !end.IsZero() {
 		r.WallSeconds = end.Sub(start).Seconds()
 	}
@@ -307,6 +321,23 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 	}
 	r.TotalCostUSD, r.EstimatedCostUSD = round4(r.TotalCostUSD), round4(r.EstimatedCostUSD)
 	return r
+}
+
+// unreviewed counts the done tasks whose last verify passed without a review.
+func unreviewed(events []state.Event, done []TaskRef) *Unreviewed {
+	last := map[string]string{}
+	for _, e := range events {
+		if e.EventType == "verify_passed" {
+			last[e.TaskID], _ = e.Extra["review_unavailable"].(string)
+		}
+	}
+	var reasons []string
+	for _, t := range done {
+		if r := last[t.TaskID]; r != "" {
+			reasons = append(reasons, r)
+		}
+	}
+	return CountUnreviewed(reasons)
 }
 
 // pending reopens a task's verdict: it is being tried again.

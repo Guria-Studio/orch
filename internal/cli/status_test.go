@@ -385,6 +385,26 @@ func TestStatusJSONCarriesEachTasksEvidence(t *testing.T) {
 	}
 }
 
+// TestUnreviewedLine (#1002): the table says how many tasks were published
+// with no completed review, and nothing when all had one.
+func TestUnreviewedLine(t *testing.T) {
+	row := func(verdict, unavailable string) statusRow {
+		return statusRow{Evidence: &evidence.Manifest{Verdict: verdict, Review: &evidence.Review{Unavailable: unavailable}}}
+	}
+	reviewed := []statusRow{{}, row(evidence.VerdictPassed, "")}
+	if got := unreviewedLine(reviewed); got != "" {
+		t.Errorf("line = %q with nothing unreviewed, want none", got)
+	}
+	got := unreviewedLine(append(reviewed,
+		row(evidence.VerdictReviewUnavailable, "gemini's review failed twice: boom"),
+		row(evidence.VerdictReviewUnavailable, "codex is over its budget window: 1 used"),
+		row(evidence.VerdictReviewUnavailable, "codex is over its budget window: 2 used")))
+	want := "Not reviewed: 3 task(s) passed the local verify with no completed review. Most common reason (2): codex is over its budget window"
+	if got != want {
+		t.Errorf("line = %q, want %q", got, want)
+	}
+}
+
 // TestStatusNonTTYFallsBackToPlainFormat is #619's acceptance criterion (a):
 // output not going to a terminal — a bytes.Buffer here, same as a pipe or a
 // redirect — keeps the historic space-padded tabwriter layout, box-drawing

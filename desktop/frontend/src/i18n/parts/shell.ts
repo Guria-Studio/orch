@@ -173,6 +173,7 @@ export const en = {
   "shell.changes.blocked": "Blocked.",
 
   "shell.terminal.exited": "[process exited]",
+  "shell.terminal.load_failed": "The terminal did not load: {error}",
   "shell.md.image": "[image]",
   "shell.md.image_alt": "[image: {alt}]",
 
@@ -395,6 +396,7 @@ export const es = {
   "shell.changes.blocked": "Bloqueada.",
 
   "shell.terminal.exited": "[el proceso terminó]",
+  "shell.terminal.load_failed": "La terminal no se cargó: {error}",
   "shell.md.image": "[imagen]",
   "shell.md.image_alt": "[imagen: {alt}]",
 
@@ -617,6 +619,7 @@ export const pt = {
   "shell.changes.blocked": "Bloqueada.",
 
   "shell.terminal.exited": "[o processo terminou]",
+  "shell.terminal.load_failed": "O terminal não carregou: {error}",
   "shell.md.image": "[imagem]",
   "shell.md.image_alt": "[imagem: {alt}]",
 

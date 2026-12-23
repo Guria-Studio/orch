@@ -26,6 +26,11 @@ Last wins:
 from**, which is the fastest way to answer "why is orch doing that?". A credential
 that is set prints as `(set)`.
 
+`orch config set` and the dashboard's Settings page edit the file in place:
+comments, key order and the keys they do not touch stay, and so do blank lines,
+except in a file where putting them back would change a value written over
+several lines; it is then written without them.
+
 > **Duplicate keys.** YAML allows the same key twice; the last one silently
 > replaces the first, taking its whole subtree with it. orch matches that
 > behaviour — its own packaged config had a duplicate `dashboard:` for
@@ -632,7 +637,7 @@ notifications:
   budget_alert_pct: 80   # share of a provider's cap, not of token_budget
   progress:              # Go only (#625): the report of a live `orch run`
     enabled: false       # never on without consent
-    every_min: 3         # at least 1
+    every_min: 3         # 1 to 1440 (a day)
     only_on_change: false
 ```
 
@@ -644,8 +649,8 @@ notifications:
 | `budget_alerts` | `true` | Announce a provider's budget window near and at its cap during `orch run`. On by default because it only does anything once a webhook is set and `budgets.yaml` exists |
 | `budget_alert_pct` | `80` | When the first budget alert goes out, as a percentage of the provider's **cap** (`threshold_pct` of `token_budget`, the point where the gate starts deferring). Must be in (0, 100]; anything else is refused when the config loads |
 | `progress.enabled` | `false` (absent) | Send a progress report every `every_min` minutes while `orch run` works, to these webhooks and to the run's stdout. **Never on without consent**: `orch init`'s wizard and `orch start` ask once, when they create the project, and write the answer. Absent means "never asked": the report is off, and an `orch run` with a webhook says so in one line on stderr, without asking. An explicit `false` means "said no" and ends that line. `orch notify progress on\|off` switches it |
-| `progress.every_min` | `3` | Minutes between reports. The floor is **1**: anything lower is refused when the config loads (a report is read by a person in a channel, and a shorter interval floods it) |
-| `progress.only_on_change` | `false` | Skip a report when nothing changed since the last one (counts, running and blocked tasks, spend; the ETA and the budget windows move with the clock alone and do not count). Off by default: a fixed heartbeat is how a quiet run is told from a dead one |
+| `progress.every_min` | `3` | Minutes between reports. The floor is **1**: anything lower is refused when the config loads (a report is read by a person in a channel, and a shorter interval floods it). The ceiling is **1440**, a day |
+| `progress.only_on_change` | `false` | Skip a report when nothing changed since the last one a channel took (counts, running and blocked tasks, spend; the ETA and the budget windows move with the clock alone and do not count). Off by default: a fixed heartbeat is how a quiet run is told from a dead one |
 
 **A webhook URL is a credential.** Anyone holding it can post to your channel,
 so it belongs in a config file you do not commit — and orch never writes one to
@@ -660,14 +665,18 @@ digest and test — goes through the same steps before it leaves:
   and says so (`withheld: it holds a GitHub token`), or loses the credential
   (`[redacted]`). Reasons are cleaned before they are cut, so no part of a token
   is left behind. The home directory is written `~`.
-- **`key = value` pairs.** The value after a name like `password`, `token`,
-  `secret` or `api_key` becomes `[redacted]` when it looks like a credential. For
-  a password that is any value, except a plain word followed by more words after
-  a colon (`wrong password: user admin`). For the others it is 8 characters or
-  more with both letters and digits. Variable names (`STRIPE_API_KEY`) and file
-  paths stay, so `needs secret: STRIPE_API_KEY in .env` arrives as written. A
-  token of letters only, or a password spelled like a variable name, gets
-  through: this is a safety net, not a guarantee.
+- **`key = value` pairs.** The value after a name like `password`, `pwd`, `token`,
+  `secret`, `api_key` or `credentials`, or after a flag like `--token`, becomes
+  `[redacted]` when it looks like a credential. For a password that is any value,
+  except a plain word followed by more words after a colon (`wrong password: user
+  admin`). For the others it is 8 characters or more with both letters and
+  digits. A value over 256 characters always goes. What names something stays: a variable (`STRIPE_API_KEY`), a file with
+  an extension or a path starting with `~/`, `./` or a system directory, and a
+  hyphenated name (`stripe-webhook-v2`). So `needs secret: STRIPE_API_KEY in .env`
+  arrives as written.
+- **What gets through.** A token of letters only, of digits only or under 8
+  characters, a password spelled like a variable or a file, a `..._pass` of up to
+  three digits (it reads as a count), and any format orch does not know. This is a safety net, not a guarantee.
 - **No pings.** `&`, `<` and `>` are escaped for Slack, and Discord is told to
   notify nobody (`allowed_mentions`), so a reason with `<!channel>` or
   `@everyone` in it shows as text.
@@ -689,7 +698,7 @@ announced:
 | a live `orch run` made no progress for 30 minutes (Go only, #255), once per stall | `:hourglass: orch: no progress for 30m0s — waiting on CI on F1.T3 (<pr url>)` |
 | a provider's weighted budget window reaches `budget_alert_pct` of its cap (Go only) | `:warning: orch: claude is at 80% of its budget cap (384,000 of 480,000 tokens in its 5h window).` |
 | it reaches the cap and new dispatches to it wait (Go only) | `:octagonal_sign: orch: claude reached its budget cap (481,200 of 480,000 tokens in its 5h window). New claude dispatches wait until about 2026-09-16 14:05 UTC. 2 task(s) waiting.` |
-| every `progress.every_min` minutes of a live `orch run`, when `progress.enabled` (Go only, #625) | `:bar_chart: orch progress: 7/16 done` then `running (2): F2.T1, F2.T3`, `blocked (1):` with `  F1.T4 — <first line of the reason>` per task (ten at most, 120 characters each), `spend: $1.40 billed + ~$0.35 estimated`, `ETA: ~1h20m (low confidence)` and, with `budgets.yaml`, `budget: claude 45% of cap, codex capped` |
+| every `progress.every_min` minutes of a live `orch run`, when `progress.enabled` (Go only, #625) | `:bar_chart: orch progress: 7/16 done` then `running (2): F2.T1, F2.T3`, `blocked (1):` with `  F1.T4 — <first line of the reason>` per task (ten at most, 120 characters each), `spend: $1.40 billed + ~$0.35 estimated`, `ETA: ~1h20m (low confidence)` (`past the estimate for what is running` when only overdue tasks are left) and, with `budgets.yaml`, `budget: claude 45% of cap, codex capped` |
 | an `orch run` loop ends (Go only, #456) | `orch: Run <id> finished: 3 done, 1 blocked.` then the rest of `orch report summary`: what was built, why each blocked task stopped, and the next steps with their commands |
 
 The budget alerts use the same weighted count the gate does (see
@@ -706,14 +715,16 @@ message: a run with it on prints the same text on stdout and posts it every
 `every_min` minutes, built without a model from what `orch status` counts (the
 database's statuses), the blocked tasks' last note, the spend, `orch
 estimate`'s ETA for what is left of the run (`--only`, and what `--max-tasks`
-still allows) and the budget windows. It stops when the
+still allows), less the time the running tasks have already run, and the budget
+windows. It stops when the
 loop does; the run-finished summary is unchanged. **It is switched live**: the
 run stats `config.yaml` on every tick and, when its modification time moves,
 takes `notifications.progress` again — that block only; every other key is
-fixed when the run starts, and a file that does not load keeps the value the
-run had. So `orch notify progress off` (or editing the file, or the
-dashboard's Settings page) stops a running `orch run` at its next tick, and
-turning it on starts the first report one interval later. With no webhook the
+fixed when the run starts, the webhooks included, and a file that does not load,
+is empty or is missing keeps the value the run had. So `orch notify progress off`
+(or `orch config set`, or editing the file) stops a running `orch run` at its
+next tick, and turning it on starts the first report one interval later; the
+dashboard's Settings page does not have this key. With no webhook the
 report goes to stdout only: `orch notify progress on` says so rather than
 failing, and so does a run that starts with the report on, in one `note:` line
 on stderr. **`orch run` never asks**, in a terminal or not: with
@@ -721,6 +732,13 @@ on stderr. **`orch run` never asks**, in a terminal or not: with
 not the terminal; with the key absent or `false` it sends nothing. While the key
 is absent and a webhook is set, a run prints one `note:` line on stderr naming
 `orch notify progress on` and `off`.
+
+**With `orch run --task-locks`, every instance sends its own report** to the same
+channel, and the first line names it (`7/16 done (run 1a2b3c4d)`). The counts and
+the spend are the project's. The ETA is for all the work left (within that
+instance's `--only` and `--max-tasks`) at that instance's pace, as if no other
+were working: it is not the instance's share, so with several at work the real
+end comes sooner.
 
 The report is posted from the dispatch loop, like every message here, so a
 webhook that hangs holds a tick for up to `timeout_s` per channel, once per
@@ -962,7 +980,7 @@ verify:
   commands: []          # [] = what `orch ci setup` detects
   review: true
   reviewer: ""          # "" = another installed provider than the task's; never the task's own
-  review_model: ""
+  review_model: ""      # reviewer's model; "" = its CLI's own default
   checklist: ""         # "" = .orch/review.md, then .github/orch-review.md, then the built-in one
   app:                  # the task's own app, for E2E; empty start = none
     start: ""           # e.g. docker compose up -d --build
@@ -1016,17 +1034,28 @@ a note and verifies nothing.
    the task. A `reviewer` that did write the task never reviews its own work:
    another installed provider does, with a warning. Only a blocking finding
    fails the work. A review that fails or answers something that does not
-   parse is asked once more; one that runs past `timeout_s` is not, since a
-   second try would take as long again (#992). A second failure, a timeout, no
-   other provider, or one over its [budget](#budget-and-budget-presets)
-   window is **review unavailable**: the work is not failed for it, but it is
-   not counted as reviewed either. The `verify_passed` event carries
+   parse is asked once more, in what is left of `timeout_s`; one that ran past
+   it is not (#992). A reviewer that cannot review gives way to the next
+   installed provider that did not write the task (#1002): one over its
+   [budget](#budget-and-budget-presets) window, not logged in, out of quota,
+   without the model or not installed, at once; one that fails twice, then.
+   The next one is asked once, on its CLI's default model, within what is left
+   of `timeout_s` (and not at all with less than half of it left), so the
+   review never waits longer for it. A provider turned off with `orch provider
+   disable` reviews nothing, as it is dispatched nothing: not when orch picks
+   the reviewer, not in another's place, and not as `verify.reviewer`, which
+   gives way to the next one until it is turned back on. An answer that does
+   not parse twice and a timeout end the review instead. With no review
+   completed the work is **review unavailable**: not failed for it, but not
+   counted as reviewed either. The `verify_passed` event carries
    `review_unavailable`, the PR body says the change was not reviewed and why,
-   and `orch metrics` counts the attempt as unavailable, not as a pass. `orch
-   doctor` (`verify.reviewer`) and `orch run`, before the first dispatch, warn
-   when it would be: a `reviewer` that is not installed (verify still asks it
-   for the tasks it did not write, and the review fails twice), or a provider
-   whose tasks only it could review (#624).
+   and `orch metrics` counts the attempt as unavailable, not as a pass. The
+   run's summary and `orch status` say how many tasks that happened to, and
+   the most common reason. `orch doctor` (`verify.reviewer`) and `orch run`,
+   before the first dispatch, warn about what can be known by then: a
+   `reviewer` that is not installed or that orch cannot run read-only, and a
+   provider whose tasks only it could review (#624). A login or a budget that
+   fails, or a provider turned off, is known when the reviewer is asked.
    The review's spend is recorded like
    a task attempt's, under `<task>-verify-<attempt>` (#470), so it counts
    against the reviewer's budget window and shows in `orch report usage` and
@@ -1140,10 +1169,40 @@ completed or not. The dashboard's Changes tab and `orch report summary` read
 them.
 
 Before either, a `verify_started` event marks the moment the agent exited and
-the verify began, with `agent_exited_at` and `agent_duration_s`. The attempt's
-`success` event is written only after the verify, dated at the agent's exit;
-until then, and if orch stops in the middle, `verify_started` is what says the
-agent had finished (#992).
+the verify began, with `agent_exited_at` and `agent_duration_s` (#992). What the
+attempt cost is recorded at that moment too, so it counts against the budget
+window while the work is verified, and stays if orch dies in the middle. The
+attempt's `success` event is written only after the verify, dated at the
+agent's exit; if orch died before it, the next `orch run` writes it, with
+`recovered: true` (#1006). The `attempt` of `verify_started` is the dispatch's
+number, while on `verify_passed` and `verify_failed` it is the verify's round
+(the task's send-backs in this run plus one), so the two can differ for the
+same work.
+
+Work left unverified that way is not paid for twice: the next `orch run` with
+`verify.enabled` takes over the worktree and verifies it when the task's turn
+comes, without running an agent (it still counts as a task for `--max-tasks`).
+The outcome completes the dead run's attempt, and the task is done in the run
+that verified it. The task starts over with a new dispatch instead when:
+
+- its worktree is gone, is on another branch, holds no work or work that cannot
+  be committed, or was made by an orch older than this one or for a CI retry;
+- its title, description, `specRef`, `files` or `dependencies` changed since its
+  agent was asked. Its status, comments, phase, model and estimate do not
+  matter, and an edit to the text of the spec itself is not noticed;
+- its provider has no concurrency cap in this run, or the run does not verify.
+
+A status you set after the agent finished wins, also while the work waits for a
+slot: `todo` starts the task over, `done` and `blocked` leave it alone. Once the
+verify has started it is like any other: `blocked` keeps the work unpublished,
+and the rest is overwritten by the verdict. After three takeovers that also died
+(a verify that brings orch down, say), the task blocks instead of paying for
+another review, and the worktree is kept.
+
+Starting a task over does not delete work: what a dead run left in the worktree,
+committed or not, goes to an `orch/<id>-salvage-*` branch (`orch task salvage`).
+When git cannot commit it, because of a stale `index.lock` for example, the task
+blocks with the worktree's path and nothing in it is touched (#1006).
 
 **Evidence (#520).** Every verified attempt also leaves a manifest of what
 was checked, at a path that does not change from run to run:

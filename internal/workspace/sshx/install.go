@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -23,11 +24,12 @@ import (
 // Placeholders InstallCommand fills in besides KeyPlaceholder. None of them
 // is user data: the version and the sha256 come from the app's own build and
 // are checked (ValidInstallKey's alphabet, 64 hex digits) before they are put
-// in the script; the gzip flag is "1" or "".
+// in the script; the gzip flag is "1" or "" and the size a decimal number.
 const (
 	versionPlaceholder = "{version}"
 	shaPlaceholder     = "{sha}"
 	gzipPlaceholder    = "{gz}"
+	sizePlaceholder    = "{size}"
 )
 
 // InstallScript is the remote command of the install session. Like
@@ -42,7 +44,9 @@ const (
 //     symlink on any exit, so a failure never leaves a half-written binary
 //     where a key would be.
 //  2. cat stdin until EOF into the temp dir (cat reads nothing more than its
-//     input); gunzip it when {gz} is 1 (gunzip).
+//     input). With neither sha256sum nor shasum on PATH, what arrived must be
+//     {size} bytes long (size): an upload that was cut short can still answer
+//     --version. gunzip it when {gz} is 1 (gunzip).
 //  3. sha256 with sha256sum or else `shasum -a 256` when either is on PATH,
 //     compared with {sha} (checksum).
 //  4. chmod 0755 and run `orch --version` (noexec when the shell cannot
@@ -67,15 +71,14 @@ const InstallScript Script = `exec /bin/sh -c '` +
 	`d=$(mktemp -d "$B/.install.XXXXXX") || { d=""; fail home_not_writable; }; ` +
 	`t="${d##*/}"; ` +
 	`cat > "$d/orch.in" || fail write; ` +
+	`s=""; if command -v sha256sum >/dev/null 2>&1; then s="sha256sum"; ` +
+	`elif command -v shasum >/dev/null 2>&1; then s="shasum -a 256"; ` +
+	`else n=$(wc -c < "$d/orch.in") || fail size; [ $n -eq {size} ] || fail size; fi; ` +
 	`if [ "{gz}" = 1 ]; then ` +
 	`gunzip -c < "$d/orch.in" > "$d/orch" || fail gunzip; rm -f "$d/orch.in"; ` +
 	`else mv "$d/orch.in" "$d/orch" || fail write; fi; ` +
-	`h=""; ` +
-	`if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum < "$d/orch") || fail checksum; ` +
-	`elif command -v shasum >/dev/null 2>&1; then h=$(shasum -a 256 < "$d/orch") || fail checksum; ` +
-	`else h=skip; fi; ` +
-	`h="${h%% *}"; ` +
-	`if [ "$h" = skip ]; then :; elif [ "$h" = "{sha}" ]; then :; else fail checksum; fi; ` +
+	`if [ -n "$s" ]; then h=$($s < "$d/orch") || fail checksum; ` +
+	`[ "${h%% *}" = "{sha}" ] || fail checksum; fi; ` +
 	`chmod 0755 "$d/orch" || fail chmod; ` +
 	`o=$("$d/orch" --version 2>/dev/null); r=$?; ` +
 	`if [ "$r" -eq 126 ]; then fail noexec; fi; ` +
@@ -94,20 +97,25 @@ type InstallSpec struct {
 	Version string // what `orch --version` must print after "orch version "
 	SHA256  string // hex sha256 of the uncompressed binary
 	Gzip    bool   // the bytes sent are gzipped (the probe found gunzip)
+	Size    int64  // how many bytes are sent, gzipped when Gzip is set
 }
 
 // shaRe is a sha256 in hex.
 var shaRe = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 // InstallCommand is InstallScript with spec in it. It refuses a key or a
-// version ValidInstallKey would refuse and a sha256 that is not 64 hex
-// digits, so nothing but those fixed alphabets reaches the server's shell.
+// version ValidInstallKey would refuse, a sha256 that is not 64 hex digits
+// and a size that is not positive, so nothing but those fixed alphabets
+// reaches the server's shell.
 func InstallCommand(spec InstallSpec) (Command, error) {
 	if err := ValidInstallKey(spec.Version); err != nil {
 		return Command{}, fmt.Errorf("sshx: not a valid version: %q", spec.Version)
 	}
 	if !shaRe.MatchString(spec.SHA256) {
 		return Command{}, fmt.Errorf("sshx: not a sha256: %q", spec.SHA256)
+	}
+	if spec.Size <= 0 {
+		return Command{}, fmt.Errorf("sshx: not an upload size: %d", spec.Size)
 	}
 	gz := ""
 	if spec.Gzip {
@@ -121,6 +129,7 @@ func InstallCommand(spec InstallSpec) (Command, error) {
 		versionPlaceholder, spec.Version,
 		shaPlaceholder, strings.ToLower(spec.SHA256),
 		gzipPlaceholder, gz,
+		sizePlaceholder, strconv.FormatInt(spec.Size, 10),
 	).Replace(c.text)
 	return c, nil
 }
@@ -152,8 +161,8 @@ var (
 // order: "No space left on device" anywhere is remote.no_space (it wins over
 // the step that hit it); the home_not_writable marker, a read-only file
 // system or an exceeded quota is remote.home_not_writable; the noexec marker
-// is remote.noexec; the checksum marker is remote.checksum; anything else is
-// remote.install_failed {detail}, detail being the last stderr line that is
+// is remote.noexec; the checksum and size markers are remote.checksum;
+// anything else is remote.install_failed {detail}, detail being the last stderr line that is
 // not a marker (cleaned and capped as in ssh.failed) or else the marker's
 // reason in English.
 func ClassifyInstall(status int, stderr []byte, host string) error {
@@ -179,6 +188,9 @@ func ClassifyInstall(status int, stderr []byte, host string) error {
 	case reason == "checksum":
 		return workspace.NewCoded("remote.checksum",
 			"sshx: the uploaded server binary did not match its sha256")
+	case reason == "size":
+		return workspace.NewCoded("remote.checksum",
+			"sshx: the uploaded server binary did not arrive with the size it was sent with")
 	}
 	detail := lastLine(rest)
 	if detail == "" {

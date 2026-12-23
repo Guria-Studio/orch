@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/testenv"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/daemon"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
@@ -40,7 +41,8 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	local.SystemInstallDirs = nil // with testenv.Run: no CLI installed on this machine is found
+	os.Exit(testenv.Run(m))
 }
 
 // realTemp is a temp dir with symlinks resolved (macOS's /var is a link).

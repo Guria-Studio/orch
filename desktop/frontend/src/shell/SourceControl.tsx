@@ -20,6 +20,7 @@ const drafts = new Map<string, string>();
 // a toast; a status that cannot be read says so in the panel.
 export function SourceControl({
   root,
+  server,
   status,
   error,
   offline = null,
@@ -28,6 +29,8 @@ export function SourceControl({
   onOpenFile,
 }: {
   root: string;
+  /** The name of the server root is on; empty for a folder on this Mac. */
+  server?: string;
   status: ScmStatus | null;
   error: string;
   /** Set while the root's server is not connected: the last status is shown, actions refused. */
@@ -239,6 +242,7 @@ export function SourceControl({
       {discard && (
         <DiscardDialog
           facts={discard}
+          server={server}
           warning={needsConfirm(root) ? t("scm.worktree_guard", { branch: branchFor(root) }) : ""}
           onCancel={() => setDiscard(null)}
           onConfirm={async () => {
@@ -350,7 +354,7 @@ function GroupView({
 
 // What discarding will lose, asked before anything is touched. Cancel has the
 // focus, Tab stays inside the dialog and Esc cancels.
-function DiscardDialog({ facts, warning, onCancel, onConfirm }: { facts: DiscardFacts; warning: string; onCancel: () => void; onConfirm: () => Promise<void> }) {
+function DiscardDialog({ facts, server, warning, onCancel, onConfirm }: { facts: DiscardFacts; server?: string; warning: string; onCancel: () => void; onConfirm: () => Promise<void> }) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -396,6 +400,7 @@ function DiscardDialog({ facts, warning, onCancel, onConfirm }: { facts: Discard
             {facts.path}
           </p>
           <p className="text-muted-fg">{discardSummary(facts)}</p>
+          {untracked && server && <p>{t("remote.menu.trash_confirm.body", { server })}</p>}
           {!untracked && facts.status !== "deleted" && (
             <p className="font-mono">
               <span className="text-emerald-400">+{facts.added}</span> <span className="text-red-400">−{facts.deleted}</span>

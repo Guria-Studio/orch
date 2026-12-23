@@ -188,8 +188,10 @@ func (p *Projects) Status() Status {
 }
 
 // Add is bound: it serves the projects in path (a folder, or a glob of
-// folders) beside the others and saves the list. A path that opens nothing
-// is refused and nothing changes; one already listed is kept once.
+// folders) beside the others and saves the list. A path that matches no folder
+// is refused (files.folder_not_found) and nothing changes. One already listed
+// is kept once; when a folder of it is not served (its drive was not connected
+// when the app started), the list is opened again.
 func (p *Projects) Add(path string) error {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -197,18 +199,59 @@ func (p *Projects) Add(path string) error {
 	}
 	p.change.Lock()
 	defer p.change.Unlock()
+	dirs := matchFolders(path)
+	if len(dirs) == 0 {
+		return codedErr("files.folder_not_found", "no folder matches "+path, "path", path)
+	}
 	p.mu.RLock()
 	paths := slices.Clone(p.settings.Projects)
 	p.mu.RUnlock()
-	if slices.Contains(paths, path) {
-		return nil
+	listed := slices.Contains(paths, path)
+	if listed {
+		served := p.folders()
+		if !slices.ContainsFunc(dirs, func(dir string) bool { return !slices.Contains(served, dir) }) {
+			return nil
+		}
+	} else {
+		paths = append(paths, path)
 	}
-	paths = append(paths, path)
 	h, closeAll, err := open(paths)
 	if err != nil {
 		return err
 	}
+	if listed {
+		p.install(h, closeAll, nil)
+		return nil
+	}
 	return p.save(paths, h, closeAll, nil)
+}
+
+// matchFolders is the folders path names, matched as the portfolio does
+// (cli.PortfolioHandler), clean as its rows are.
+func matchFolders(path string) []string {
+	matches, _ := filepath.Glob(expandHome(path)) // a malformed pattern matches nothing
+	var dirs []string
+	for _, m := range matches {
+		if fi, err := os.Stat(m); err == nil && fi.IsDir() {
+			dirs = append(dirs, filepath.Clean(m))
+		}
+	}
+	return dirs
+}
+
+// SavedEntry is bound: what of the saved list covers folder, itself or a glob
+// that matches it, whether or not the folder is there; "" when nothing does.
+// Add of that entry is how to try again a folder that was not found.
+func (p *Projects) SavedEntry(folder string) string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for _, entry := range p.settings.Projects {
+		pattern := filepath.Clean(expandHome(entry))
+		if ok, _ := filepath.Match(pattern, folder); ok || pattern == folder {
+			return entry
+		}
+	}
+	return ""
 }
 
 // Remove is bound: it stops serving path's projects and saves the list. The
