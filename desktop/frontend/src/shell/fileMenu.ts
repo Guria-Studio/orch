@@ -29,13 +29,20 @@ export type MenuItem =
 export type RemoteScope = { server: string } | null;
 
 // The menu's scope for root: null for a folder on this Mac; for a server's,
-// its name (serverName, "" for the id) and the caps without Move to Trash,
-// which the server does not serve yet (the Go side refuses it).
+// its name (serverName, "" for the id) and Move to Trash, whatever this Mac
+// has. Every server connected runs this app's build, so it serves its trash.
 export function menuScope(root: string, caps: Caps, serverName = ""): { caps: Caps; remote: RemoteScope } {
   const { host } = parseRoot(root);
   if (host === "local") return { caps, remote: null };
-  return { caps: { ...caps, trash: false }, remote: { server: serverName || host } };
+  return { caps: { ...caps, trash: true }, remote: { server: serverName || host } };
 }
+
+// What is asked before path goes to server's trash (FR-52).
+export const trashConfirm = (path: string, server: string) => ({
+  title: t("remote.menu.trash_confirm.title", { name: baseOf(path), server }),
+  body: t("remote.menu.trash_confirm.body", { server }),
+  action: t("remote.menu.trash_confirm.action", { server }),
+});
 
 const sep: MenuItem = { kind: "sep" };
 const item = (id: string, label: string, extra: Partial<MenuItem> = {}): MenuItem => ({ kind: "item", id, label, ...extra }) as MenuItem;
@@ -79,16 +86,7 @@ export function buildMenu(target: Target, caps: Caps, canPaste: boolean, remote:
   }
   groups.push(where);
   if (target) {
-    const trash = remote
-      ? item("trash", t("files.menu.trash"), {
-          danger: true,
-          confirm: {
-            title: t("remote.menu.trash_confirm.title", { name: baseOf(target.path), server: remote.server }),
-            body: t("remote.menu.trash_confirm.body", { server: remote.server }),
-            action: t("remote.menu.trash_confirm.action", { server: remote.server }),
-          },
-        })
-      : item("trash", t("files.menu.trash"), { danger: true });
+    const trash = item("trash", t("files.menu.trash"), { danger: true, ...(remote && { confirm: trashConfirm(target.path, remote.server) }) });
     groups.push([item("rename", t("files.menu.rename")), ...(caps.trash ? [trash] : [])]);
   }
   return groups

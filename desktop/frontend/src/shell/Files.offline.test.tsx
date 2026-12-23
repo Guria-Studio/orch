@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   Capabilities: vi.fn(),
   Create: vi.fn(),
   Find: vi.fn(),
+  Trash: vi.fn(),
 }));
 vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Files: api }));
 vi.mock("@wailsio/runtime", () => ({ Clipboard: {}, Events: { On: () => () => {} } }));
@@ -78,5 +79,25 @@ describe("file tree while the server is offline", () => {
     expect(await screen.findByText(/alpha is offline \(offline since 10:42\)/)).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: /name/i })).toBeNull(); // no name field opened
     expect(api.Create).not.toHaveBeenCalled();
+  });
+
+  // FR-52: the same gesture as a local file, and the question names the server.
+  it("moves a file to the server's trash after asking by its name, and not while offline", async () => {
+    api.Trash.mockResolvedValue(undefined);
+    const { rerender } = render(tree("connected"));
+    fireEvent.contextMenu(await screen.findByText("main.go"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to Trash" }));
+
+    expect(await screen.findByText("Move main.go to the trash on alpha?")).toBeTruthy();
+    expect(screen.getByText(/It goes to the trash of alpha, not to the trash of this Mac/)).toBeTruthy();
+    expect(api.Trash).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Move to trash on alpha" }));
+    await waitFor(() => expect(api.Trash).toHaveBeenCalledWith(ROOT, "main.go"));
+
+    rerender(tree("offline"));
+    fireEvent.contextMenu(screen.getByText("main.go"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to Trash" }));
+    expect(await screen.findByText(/alpha is offline/)).toBeTruthy();
+    expect(api.Trash).toHaveBeenCalledTimes(1);
   });
 });

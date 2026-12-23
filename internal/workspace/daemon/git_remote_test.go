@@ -264,3 +264,25 @@ func TestGitCommitHeldPastTheDeadlineTimesOutAndCancelsTheHandler(t *testing.T) 
 		t.Errorf("commits on the server = %s, want 1", n)
 	}
 }
+
+// #818: discarding an untracked file from Source Control moves it to the
+// server's trash.
+func TestGitDiscardOfAnUntrackedFileGoesToTheServersTrash(t *testing.T) {
+	g, dir, rc := gitRemote(t)
+	mustWrite(t, filepath.Join(dir, "new.txt"), []byte("precious\n"))
+	facts, err := g.PrepareDiscard(ctxT(t), dir, "new.txt")
+	if err != nil || facts.SummaryCode != "git.discard.untracked_to_trash" {
+		t.Fatalf("PrepareDiscard = %+v, %v", facts, err)
+	}
+	if err := g.Discard(ctxT(t), dir, "new.txt", facts.Token); err != nil {
+		t.Fatalf("Discard: %v", err)
+	}
+	sameAsGit(t, g, dir, "discarded")
+	items, err := rc.Files().Trashed(ctxT(t))
+	if err != nil || len(items) != 1 {
+		t.Fatalf("Trashed = %+v, %v; want the discarded file", items, err)
+	}
+	if b, err := os.ReadFile(items[0].To); err != nil || string(b) != "precious\n" {
+		t.Errorf("the trashed file = %q, %v", b, err)
+	}
+}

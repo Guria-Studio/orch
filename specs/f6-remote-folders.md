@@ -327,7 +327,9 @@ Implements the copy of the codes F6 introduces (docs/arch/002-remote-workspace.m
 *Coded messages*; NFR-16): `remote.not_a_folder {path}` (the folder no
 longer exists or cannot be read on the server), `remote.too_large {cap}`
 (a drop over the cap, naming it), `trash.volume_not_writable {volume}`
-(nothing moved; delete it from a terminal on the server), and the upload
+(nothing moved; delete it from a terminal on the server),
+`trash.volume_other_owner {volume}` (nothing moved; an admin gives the trash
+of that volume to root), and the upload
 progress and cancel labels, in `desktop/frontend/src/i18n/parts/remote.ts`.
 
 Rules: en, es and pt with the same placeholders.
@@ -530,22 +532,24 @@ Implements decision D18's *Which trash*, *Finding the volume root* and
 `~/.orch/trash` (created 0700); else walk up from the item's parent while
 `st_dev` matches to find the mount point (`/` ends the walk); create
 `<root>/.orch-trash` `01777` when missing and `<uid>/` inside it `0700`;
-before use, `Lstat` checks `.orch-trash` is a real directory, sticky
-world-writable or owned by the uid, and `<uid>/` a real directory owned by
-the uid with mode 0700; anything else is refused with
-`trash.volume_not_writable {volume}`. The device lookup is a seam
+before use, `Lstat` checks `.orch-trash` is a real directory owned by root or
+the uid, sticky when its group or others may write to it, and `<uid>/` a real
+directory owned by the uid with mode 0700; anything else is refused with
+`trash.volume_not_writable {volume}`, or `trash.volume_other_owner {volume}`
+when `.orch-trash` belongs to another ordinary user. `<uid>/` gets a
+`.gitignore` with `*` when it has none. The device lookup is a seam
 (`statDev func(path string) (uint64, error)`) so tests build a second
 "volume" inside a temp dir. FR-52, NFR-12.
 
 Rules: never follow a symlink; never create anything but those two
-directories; the Mac's trash is untouched (this runs only with
+directories and that `.gitignore`; the Mac's trash is untouched (this runs only with
 `PerVolumeTrash`).
 
 Done when: these tests pass in `internal/workspace/local/trashvol_test.go` —
 same device → `~/.orch/trash`; another device → `<root>/.orch-trash/<uid>/`
 created with modes 01777 and 0700; the walk-up stops at the device boundary
 and at `/`; an existing `.orch-trash` that is a symlink, or owned by another
-uid and not sticky, is refused; a `<uid>` dir with mode 0755 is refused; a
+uid, is refused; a `<uid>` dir with mode 0755 is refused; a
 read-only volume root is refused with `trash.volume_not_writable`.
 
 - **Model**: claude/opus
@@ -564,7 +568,8 @@ daemon in `daemon/hostopts.go`, with `TrashDir = ~/.orch/trash`),
 `Files.Trash` keeps its signature, confirmation and refusals (the folder
 itself, `cleanRel`), appends `{from, to, volume, dev, at}` to
 `~/.orch/trash/index.jsonl` before the `rename(2)` and marks it done after;
-names taken in the destination get " (1)", " (2)"…; `EXDEV` or a failed
+names taken in the destination get " (1)", " (2)"…, and the rename never
+replaces one taken meanwhile; `EXDEV` or a failed
 volume check refuses with `trash.volume_not_writable` and moves nothing;
 `Trashed(ctx)` lists the index, skipping lines whose `to` is gone. FR-52.
 

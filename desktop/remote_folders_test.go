@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -352,10 +353,70 @@ func TestRemoteFolderCreateRenameDuplicatePaste(t *testing.T) {
 	}
 }
 
-// Trash, Reveal and Open With on a remote folder say they act on this Mac
+// Trash on a remote folder is the server's: the file goes to ~/.orch/trash
+// there, and this Mac's Trash is never asked for (FR-52, #818). A discard of
+// an untracked file from Source Control does the same.
+func TestRemoteFolderTrashIsTheServers(t *testing.T) {
+	p, _ := serversEnv(t)
+	d := pipeDialer(t)
+	s, ev := startServers(t, p, d, serversOptions{})
+	info, err := s.Add("devbox", "Dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Connect(info.ID); err != nil {
+		t.Fatal(err)
+	}
+	ev.until(t, info.ID, "connected", stateIs("connected"))
+	home, ok := d.Home("devbox")
+	if !ok {
+		t.Fatal("the pipe dialer has no home for devbox")
+	}
+	prev := trashDir
+	trashDir = func() (string, error) {
+		t.Error("this Mac's Trash was asked for")
+		return "", errors.New("not here")
+	}
+	t.Cleanup(func() { trashDir = prev })
+
+	dir := seededDir(t)
+	gitIn(t, dir, "init", "-q")
+	root, err := s.AddFolder(info.ID, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := newRouter(nil, s)
+	f := &Files{projects: p, router: rt}
+	if err := f.Trash(root, "a.txt"); err != nil {
+		t.Fatalf("Trash: %v", err)
+	}
+	g := newGit(p)
+	g.router = rt
+	facts, err := g.PrepareDiscard(root, "b.txt")
+	if err != nil {
+		t.Fatalf("PrepareDiscard: %v", err)
+	}
+	if err := g.Discard(root, "b.txt", facts.Token); err != nil {
+		t.Fatalf("Discard: %v", err)
+	}
+	for name, want := range map[string]string{"a.txt": "hello\n", "b.txt": "bee\n"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still in the folder (%v)", name, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(home, ".orch", "trash", name)); err != nil || string(b) != want {
+			t.Errorf("%s in the server's trash = %q, %v", name, b, err)
+		}
+	}
+	// The folder itself is refused there too.
+	if err := f.Trash(root, ""); err == nil {
+		t.Error("Trash of the folder itself was accepted")
+	}
+}
+
+// Reveal and Open With on a remote folder say they act on this Mac
 // only, instead of files.not_added (the qualified root checked against this
 // Mac's folders), and touch nothing.
-func TestRemoteFolderTrashRevealOpenWithRefuse(t *testing.T) {
+func TestRemoteFolderRevealOpenWithRefuse(t *testing.T) {
 	_, s, f, id := folderServer(t)
 	dir := seededDir(t)
 	root, err := s.AddFolder(id, dir)
@@ -363,7 +424,6 @@ func TestRemoteFolderTrashRevealOpenWithRefuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, err := range map[string]error{
-		"Trash":    f.Trash(root, "a.txt"),
 		"Reveal":   f.Reveal(root, "a.txt"),
 		"OpenWith": f.OpenWith(root, "a.txt", "default"),
 	} {

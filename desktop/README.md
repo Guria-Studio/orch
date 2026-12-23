@@ -78,7 +78,9 @@ agents row sits under the panel's search.
    project's root): new file or folder, copy and paste, copy path, duplicate
    (`name copy.ext`), view, open in the default app, Terminal or VS Code,
    reveal in the Finder, rename, and move to the Trash (`~/.Trash`; nothing is
-   deleted for good). Nothing is overwritten and nothing leaves the project.
+   deleted for good; a server's file goes to that server's trash, see
+   [Remote servers](#remote-servers)). Nothing is overwritten and nothing
+   leaves the project.
    A text file opens in an editor (Monaco, bundled, nothing from a CDN):
    ⌘S saves, and a save is refused when the file changed on disk since it
    was opened (*Reload* or *Overwrite*). A dot marks a tab with unsaved
@@ -381,7 +383,20 @@ a message to add a project folder inside it instead. A folder inside your home
 (`~/code/app`) or under `/srv` or `/opt` is fine. *Open terminal* is the one
 thing that starts in the server's home, and only when you choose it.
 
-**What is installed.** Only under `~/.orch` on the server, nothing outside it:
+**Deleting on a server.** *Move to Trash*, and *Discard* of an untracked file in
+Source Control, move the item into a trash on the server, never to this Mac's:
+`~/.orch/trash` when it is on the same disk as the home folder, else
+`.orch-trash/<uid>/` at the root of its own disk. It is always a rename, and
+`~/.orch/trash/index.jsonl` records where each item came from, so you put one
+back with `mv` in a terminal there. When the project is itself the root of its
+disk, `.orch-trash` sits inside it and git ignores what it holds. When that
+disk's root is not yours to write to, the delete is refused and nothing moves;
+the same when its `.orch-trash` belongs to another user, until an admin gives it
+to root (`sudo chown root <disk>/.orch-trash`). Nothing in the trash can be moved
+to the trash from the app: emptying it is up to you, in a terminal.
+
+**What is installed.** Only under `~/.orch` on the server, nothing outside it
+but the `.orch-trash` above:
 `~/.orch/bin/<key>/orch` (the binary, with `~/.orch/bin/current` pointing at
 the one in use), `~/.orch/run/` (the daemon's socket and lock),
 `~/.orch/log/workspace.log`, `~/.orch/workspace/` (the folders the app has
