@@ -22,7 +22,7 @@ repository root, after `pnpm install` in web/ and in desktop/frontend:
 | BSD-2-Clause | 1 |
 | BSD-3-Clause | 17 |
 | ISC | 14 |
-| MIT | 285 |
+| MIT | 280 |
 | MIT AND Apache-2.0 | 1 |
 | MIT AND ISC AND BSD-3-Clause | 1 |
 | OFL-1.1 | 5 |
@@ -1784,10 +1784,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 | d3-time-format | 4.1.1 | desktop app | Copyright 2010-2026 Mike Bostock |
 | d3-timer | 3.0.2 | desktop app | Copyright 2010-2026 Mike Bostock |
 | internmap | 2.0.3 | desktop app | Copyright 2021 Mike Bostock |
-| lucide-react | 0.454.0 | web/ (dashboard and stakeholder bundles) | Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022. |
-| lucide-react | 1.89.0 | desktop app | Copyright (c) 2026 Lucide Icons and Contributors<br>Copyright (c) 2013-present Cole Bemis |
+| lucide-react | 1.91.0 | desktop app | Copyright (c) 2026 Lucide Icons and Contributors<br>Copyright (c) 2013-present Cole Bemis |
+| lucide-react | 1.92.0 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2026 Lucide Icons and Contributors<br>Copyright (c) 2013-present Cole Bemis |
 
-<details><summary>ISC license text, for: @ungap/structured-clone, lucide-react</summary>
+<details><summary>ISC license text, for: @ungap/structured-clone</summary>
 
 ```text
 ISC License
@@ -1960,10 +1960,9 @@ SOFTWARE.
 | @types/hast | 3.0.5 | desktop app | Copyright (c) Microsoft Corporation. |
 | @types/mdast | 4.0.4 | desktop app | Copyright (c) Microsoft Corporation. |
 | @types/ms | 2.1.0 | desktop app | Copyright (c) Microsoft Corporation. |
-| @types/prop-types | 15.7.15 | desktop app | Copyright (c) Microsoft Corporation. |
 | @types/prop-types | 15.7.15 | web/ (dashboard and stakeholder bundles) | Copyright (c) Microsoft Corporation. |
 | @types/react | 18.3.31 | web/ (dashboard and stakeholder bundles) | Copyright (c) Microsoft Corporation. |
-| @types/react | 18.3.32 | desktop app | Copyright (c) Microsoft Corporation. |
+| @types/react | 19.3.4 | desktop app | Copyright (c) Microsoft Corporation. |
 | @types/react-dom | 18.3.7 | web/ (dashboard and stakeholder bundles) | Copyright (c) Microsoft Corporation. |
 | @types/trusted-types | 2.0.7 | desktop app | Copyright (c) Microsoft Corporation. |
 | @types/trusted-types | 2.0.7 | web/ (dashboard and stakeholder bundles) | Copyright (c) Microsoft Corporation. |
@@ -2026,7 +2025,6 @@ SOFTWARE.
 | github.com/segmentio/encoding | v0.5.4 | desktop app, orch CLI | Copyright (c) 2019 Segment.io, Inc. |
 | github.com/wailsapp/wails/v3 | v3.1.0 | desktop app | Copyright (c) 2018-Present Lea Anthony |
 | gopd | 1.2.0 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2022 Jordan Harband |
-| has-flag | 4.0.0 | web/ (dashboard and stakeholder bundles) | Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com) |
 | has-symbols | 1.1.0 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2016 Jordan Harband |
 | has-tostringtag | 1.0.2 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2021 Inspect JS |
 | hasown | 2.0.4 | web/ (dashboard and stakeholder bundles) | Copyright (c) Jordan Harband and contributors |
@@ -2043,10 +2041,8 @@ SOFTWARE.
 | is-decimal | 2.0.1 | desktop app | Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com> |
 | is-hexadecimal | 2.0.1 | desktop app | Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com> |
 | is-plain-obj | 4.1.0 | desktop app | Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com) |
-| js-tokens | 4.0.0 | desktop app | Copyright (c) 2014, 2015, 2016, 2017, 2018 Simon Lydell |
 | js-tokens | 4.0.0 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2014, 2015, 2016, 2017, 2018 Simon Lydell |
 | longest-streak | 3.1.0 | desktop app | Copyright (c) 2015 Titus Wormer <mailto:tituswormer@gmail.com> |
-| loose-envify | 1.4.0 | desktop app | Copyright (c) 2015 Andres Suarez <zertosh@gmail.com> |
 | loose-envify | 1.4.0 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2015 Andres Suarez <zertosh@gmail.com> |
 | markdown-table | 3.1.0 | desktop app | Copyright (c) Titus Wormer <tituswormer@gmail.com> |
 | marked | 14.0.0 | desktop app | Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)<br>Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)<br>Copyright © 2004, John Gruber |
@@ -2106,11 +2102,11 @@ SOFTWARE.
 | parse-entities | 4.0.2 | desktop app | Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com> |
 | postcss-selector-parser | 6.0.10 | web/ (dashboard and stakeholder bundles) | see the component's license |
 | property-information | 7.2.0 | desktop app | Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com> |
-| react | 18.3.1 | desktop app | Copyright (c) Facebook, Inc. and its affiliates. |
 | react | 18.3.1 | web/ (dashboard and stakeholder bundles) | Copyright (c) Facebook, Inc. and its affiliates. |
-| react-dom | 18.3.1 | desktop app | Copyright (c) Facebook, Inc. and its affiliates. |
+| react | 19.3.1 | desktop app | Copyright (c) Meta Platforms, Inc. and affiliates. |
 | react-dom | 18.3.1 | web/ (dashboard and stakeholder bundles) | Copyright (c) Facebook, Inc. and its affiliates. |
-| react-is | 18.3.1 | desktop app | Copyright (c) Facebook, Inc. and its affiliates. |
+| react-dom | 19.3.1 | desktop app | Copyright (c) Meta Platforms, Inc. and affiliates. |
+| react-is | 19.3.1 | desktop app | Copyright (c) Meta Platforms, Inc. and affiliates. |
 | react-markdown | 10.1.0 | desktop app | Copyright (c) Espen Hovlandsdal |
 | react-redux | 9.3.1 | desktop app | Copyright (c) 2015-present Dan Abramov |
 | react-remove-scroll | 2.7.2 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2017 Anton Korzunov |
@@ -2129,8 +2125,8 @@ SOFTWARE.
 | remark-stringify | 11.0.0 | desktop app | Copyright (c) 2014 Titus Wormer <tituswormer@gmail.com> |
 | remove-accents | 0.5.0 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2015 Marin Atanasov |
 | reselect | 5.2.0 | desktop app | Copyright (c) 2015-2018 Reselect Contributors |
-| scheduler | 0.23.2 | desktop app | Copyright (c) Facebook, Inc. and its affiliates. |
 | scheduler | 0.23.2 | web/ (dashboard and stakeholder bundles) | Copyright (c) Facebook, Inc. and its affiliates. |
+| scheduler | 0.28.0 | desktop app | Copyright (c) Meta Platforms, Inc. and affiliates. |
 | seroval | 1.6.12 | web/ (dashboard and stakeholder bundles) | see the component's license |
 | seroval-plugins | 1.6.12 | web/ (dashboard and stakeholder bundles) | see the component's license |
 | set-cookie-parser | 2.7.3 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2015 Nathan Friedly <nathan@nfriedly.com> (http://nfriedly.com/) |
@@ -2143,8 +2139,7 @@ SOFTWARE.
 | stringify-entities | 4.0.5 | desktop app | Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com> |
 | style-to-object | 2.0.2 | desktop app | Copyright (c) 2017 Menglin "Mark" Xu <mark@remarkablemark.org> |
 | superjson | 2.2.7 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2020 Simon Knott and superjson contributors |
-| supports-color | 7.2.0 | web/ (dashboard and stakeholder bundles) | Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com) |
-| tailwind-merge | 2.6.1 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2021 Dany Castillo |
+| tailwind-merge | 2.6.2 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2021 Dany Castillo |
 | tailwindcss | 4.3.5 | web/ (dashboard and stakeholder bundles) | Copyright (c) Tailwind Labs, Inc. |
 | tailwindcss-animate | 1.0.7 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2020 Jamie Kyle |
 | tiny-invariant | 1.3.3 | desktop app | Copyright (c) 2019 Alexander Reardon |
@@ -2164,7 +2159,7 @@ SOFTWARE.
 | vfile-message | 4.0.4 | desktop app | Copyright (c) Titus Wormer <tituswormer@gmail.com> |
 | zwitch | 2.0.4 | desktop app | Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com> |
 
-<details><summary>MIT license text, for: @corvu/utils, @floating-ui/core, @floating-ui/dom, @floating-ui/react-dom, @floating-ui/utils, @kobalte/core, @kobalte/utils, @radix-ui/react-arrow, @radix-ui/react-collection, @radix-ui/react-compose-refs, @radix-ui/react-context, @radix-ui/react-direction, @radix-ui/react-dismissable-layer, @radix-ui/react-focus-guards, @radix-ui/react-focus-scope, @radix-ui/react-id, @radix-ui/react-popover, @radix-ui/react-popper, @radix-ui/react-portal, @radix-ui/react-presence, @radix-ui/react-primitive, @radix-ui/react-select, @radix-ui/react-slot, @radix-ui/react-tooltip, @radix-ui/react-use-callback-ref, @radix-ui/react-use-controllable-state, @radix-ui/react-use-effect-event, @radix-ui/react-use-layout-effect, @radix-ui/react-use-size, @radix-ui/react-visually-hidden, @radix-ui/utils, @reduxjs/toolkit, @shikijs/core, @shikijs/engine-javascript, @shikijs/engine-oniguruma, @shikijs/langs, @shikijs/primitive, @shikijs/themes, @shikijs/types, @solid-primitives/event-listener, @solid-primitives/keyed, @solid-primitives/map, @solid-primitives/media, @solid-primitives/props, @solid-primitives/refs, @solid-primitives/resize-observer, @solid-primitives/rootless, @solid-primitives/static-store, @solid-primitives/storage, @solid-primitives/transition-group, @solid-primitives/trigger, @solid-primitives/utils, @standard-schema/spec, @standard-schema/utils, @tailwindcss/typography, @tanstack/match-sorter-utils, @tanstack/query-core, @tanstack/query-devtools, @tanstack/react-query, @tanstack/react-query-devtools, @tanstack/react-store, @tanstack/react-table, @tanstack/solid-virtual, @tanstack/store, @tanstack/table-core, @tanstack/virtual-core, call-bind-apply-helpers, clsx, copy-anything, detect-node-es, dunder-proto, es-define-property, es-errors, es-object-atoms, es-set-tostringtag, es-toolkit, escape-string-regexp, get-intrinsic, get-nonce, get-proto, github.com/go-pdf/fpdf, github.com/google/jsonschema-go, github.com/ncruces/go-strftime, github.com/segmentio/asm, github.com/segmentio/encoding, github.com/wailsapp/wails/v3, gopd, has-flag, has-symbols, has-tostringtag, hasown, immer, is-plain-obj, math-intrinsics, oniguruma-parser, oniguruma-to-es, react, react-dom, react-is, react-remove-scroll, react-router, react-style-singleton, regex, regex-recursion, regex-utilities, scheduler, shiki, solid-js, solid-presence, solid-prevent-scroll, solid-transition-group, superjson, supports-color, tailwind-merge, tailwindcss, tailwindcss-animate, tiny-invariant, use-callback-ref, use-sidecar, use-sync-external-store</summary>
+<details><summary>MIT license text, for: @corvu/utils, @floating-ui/core, @floating-ui/dom, @floating-ui/react-dom, @floating-ui/utils, @kobalte/core, @kobalte/utils, @radix-ui/react-arrow, @radix-ui/react-collection, @radix-ui/react-compose-refs, @radix-ui/react-context, @radix-ui/react-direction, @radix-ui/react-dismissable-layer, @radix-ui/react-focus-guards, @radix-ui/react-focus-scope, @radix-ui/react-id, @radix-ui/react-popover, @radix-ui/react-popper, @radix-ui/react-portal, @radix-ui/react-presence, @radix-ui/react-primitive, @radix-ui/react-select, @radix-ui/react-slot, @radix-ui/react-tooltip, @radix-ui/react-use-callback-ref, @radix-ui/react-use-controllable-state, @radix-ui/react-use-effect-event, @radix-ui/react-use-layout-effect, @radix-ui/react-use-size, @radix-ui/react-visually-hidden, @radix-ui/utils, @reduxjs/toolkit, @shikijs/core, @shikijs/engine-javascript, @shikijs/engine-oniguruma, @shikijs/langs, @shikijs/primitive, @shikijs/themes, @shikijs/types, @solid-primitives/event-listener, @solid-primitives/keyed, @solid-primitives/map, @solid-primitives/media, @solid-primitives/props, @solid-primitives/refs, @solid-primitives/resize-observer, @solid-primitives/rootless, @solid-primitives/static-store, @solid-primitives/storage, @solid-primitives/transition-group, @solid-primitives/trigger, @solid-primitives/utils, @standard-schema/spec, @standard-schema/utils, @tailwindcss/typography, @tanstack/match-sorter-utils, @tanstack/query-core, @tanstack/query-devtools, @tanstack/react-query, @tanstack/react-query-devtools, @tanstack/react-store, @tanstack/react-table, @tanstack/solid-virtual, @tanstack/store, @tanstack/table-core, @tanstack/virtual-core, call-bind-apply-helpers, clsx, copy-anything, detect-node-es, dunder-proto, es-define-property, es-errors, es-object-atoms, es-set-tostringtag, es-toolkit, escape-string-regexp, get-intrinsic, get-nonce, get-proto, github.com/go-pdf/fpdf, github.com/google/jsonschema-go, github.com/ncruces/go-strftime, github.com/segmentio/asm, github.com/segmentio/encoding, github.com/wailsapp/wails/v3, gopd, has-symbols, has-tostringtag, hasown, immer, is-plain-obj, math-intrinsics, oniguruma-parser, oniguruma-to-es, react, react-dom, react-is, react-remove-scroll, react-router, react-style-singleton, regex, regex-recursion, regex-utilities, scheduler, shiki, solid-js, solid-presence, solid-prevent-scroll, solid-transition-group, superjson, tailwind-merge, tailwindcss, tailwindcss-animate, tiny-invariant, use-callback-ref, use-sidecar, use-sync-external-store</summary>
 
 ```text
 MIT License
@@ -2735,7 +2730,7 @@ are not used by orch for any modified version.
 |---|---|---|---|
 | @fontsource-variable/geist | 5.3.1 | desktop app | Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font) Geist-Italic[wght].ttf: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font) |
 | @fontsource-variable/geist-mono | 5.3.1 | web/ (dashboard and stakeholder bundles) | Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git) GeistMono-Italic[wght].ttf: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git) |
-| @fontsource-variable/inter | 5.3.1 | web/ (dashboard and stakeholder bundles) | Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) Inter-Italic[opsz,wght].ttf: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) |
+| @fontsource-variable/inter | 5.3.2 | web/ (dashboard and stakeholder bundles) | Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) Inter-Italic[opsz,wght].ttf: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) |
 | @fontsource-variable/source-sans-3 | 5.3.2 | web/ (dashboard and stakeholder bundles) | see the component's license |
 | @fontsource-variable/source-serif-4 | 5.3.2 | web/ (dashboard and stakeholder bundles) | see the component's license |
 
