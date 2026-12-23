@@ -40,8 +40,10 @@ func TestInitOrch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := p.InitOrch(filepath.Join(dir, "other")); err == nil || !strings.Contains(err.Error(), "not one of") {
-		t.Errorf("InitOrch of a folder nobody added: %v", err)
+	other := filepath.Join(dir, "other")
+	_, err = p.InitOrch(other)
+	if code, params := codeOf(err); code != "files.not_added" || params["root"] != other {
+		t.Errorf("InitOrch of a folder nobody added: %v (code %q, params %v), want files.not_added", err, code, params)
 	}
 
 	out, err := p.InitOrch(plain)

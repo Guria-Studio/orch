@@ -306,6 +306,11 @@ task worktree.
   *hidden* row that expands them, and its hint can be dismissed.
 - **×**: a row's × (hover or focus) closes it or removes the folder from the
   list; it never deletes files.
+- **A folder no longer added**: its open tabs stay, and say so with *Add it
+  again*; so does a conversation saved there, which can still be read. A file's
+  unsaved text shows in its tab and is back in the editor once the folder is
+  added again. For a folder on a server that was removed too, the tab points to
+  *Settings > Servers*. A server that is only offline keeps its folders.
 - **Opening**: clicking (or Enter on) a checkout or worktree row makes that
   folder the one in use; *Open terminal* and *Open pull request* are in the
   row's menu (right click, Shift+F10 or the ContextMenu key).
