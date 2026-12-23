@@ -40,6 +40,11 @@ func TestKeptWorkOutlivesItsRun(t *testing.T) {
 		{name: "a repository inside", agent: app, hook: "exit 0\n", file: "app/main.txt"},
 		{name: "a repository inside, committed as a pointer", hook: "exit 0\n", file: "app/main.txt",
 			agent: app + "git add -A && git -c user.email=t@example.com -c user.name=t commit -qm x\n"},
+		{name: "a repository inside, moved away", agent: app + "printf 'mine\\n' > feature.txt\n", hook: "exit 0\n", file: "feature.txt"},
+		{name: "on a detached HEAD", hook: "exit 0\n", file: "feature.txt",
+			agent: "git checkout -q --detach && printf 'mine\\n' > feature.txt && git add -A && git -c user.email=t@example.com -c user.name=t commit -qm x\n"},
+		{name: "on a branch of its own", hook: "exit 0\n", file: "feature.txt",
+			agent: "git checkout -q -b mine && printf 'mine\\n' > feature.txt && git add -A && git -c user.email=t@example.com -c user.name=t commit -qm x\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCrashFixture(t, nil)
@@ -64,10 +69,18 @@ func TestKeptWorkOutlivesItsRun(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(wt, tc.file)); err != nil {
 				t.Fatalf("the run ended and the work is gone: %v", err)
 			}
+			if files, ok := remoteBranchFiles(t, f.remote, "orch/C-1"); ok {
+				t.Errorf("pushed %q, want nothing", files)
+			}
 
 			// The person mends what stopped the commit.
 			for _, p := range []string{hook, filepath.Join(wt, "app", ".git"), filepath.Join(f.fakeDir, "C-1.exit")} {
 				if err := os.RemoveAll(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if strings.Contains(tc.name, "moved") {
+				if err := os.Rename(filepath.Join(wt, "app"), filepath.Join(t.TempDir(), "app")); err != nil {
 					t.Fatal(err)
 				}
 			}

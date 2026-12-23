@@ -75,15 +75,15 @@ exec git commit -q --allow-empty -m 'side'
 exec git checkout -q -b orch/T-2-salvage-20261022T213000Z main
 exec git commit -q --allow-empty -m 'work'
 exec git merge -q --no-ff --no-commit side
-cp $WORK/dotenv .env
-exec git add .env
+cp $WORK/key.txt key.txt
+exec git add key.txt
 exec git commit -q -m 'merge'
-exec git rm -q .env
+exec git rm -q key.txt
 cp $WORK/debug.js debug.js
 exec git add debug.js
 exec git commit -q -m 'take it out'
 ! exec orch task salvage --id T-2 --accept orch/T-2-salvage-20261022T213000Z --project-root $WORK/sproj
-stderr '\.env: an environment file'
+stderr 'key.txt:1: a private key'
 exec git checkout -q main
 
 # What the guard only warns about is named and accepted.
@@ -97,6 +97,8 @@ exec orch task salvage --id T-2 --accept orch/T-2-salvage-20261022T213000Z --pro
 stderr 'debug.js:1: console.log'
 stdout '^T-2: done'
 
+-- key.txt --
+-----BEGIN PRIVATE KEY-----
 -- dotenv --
 PASSWORD=hunter2
 -- debug.js --

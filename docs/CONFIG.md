@@ -1201,11 +1201,13 @@ another review, and the worktree is kept.
 
 Starting a task over does not delete work: what a dead run left in the worktree,
 committed or not, goes to an `orch/<id>-salvage-*` branch (`orch task salvage`).
-So do commits made on a detached HEAD. When git cannot commit the work, because
+So do commits its agent made on a detached HEAD or on a branch of its own. When git cannot commit the work, because
 of a stale `index.lock` or because a directory in it is a git repository of its
 own, the task blocks with the worktree's path and the work stays there (#1006).
 The same goes for an agent that has just finished: work that cannot be committed
-is not verified, pushed or removed, and the task blocks saying why (#1026).
+is not verified, pushed or removed, and the task blocks saying why (#1026). So
+does work committed somewhere other than `orch/<id>`. A commit that fails is
+tried once more, for the pre-commit hooks that fix files and fail.
 
 **Evidence (#520).** Every verified attempt also leaves a manifest of what
 was checked, at a path that does not change from run to run:
