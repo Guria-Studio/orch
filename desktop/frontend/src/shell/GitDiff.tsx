@@ -287,7 +287,7 @@ type ViewProps = {
   staged: boolean;
   busy: boolean;
   onHunk: (hi: number) => void;
-  scroller: React.RefObject<HTMLDivElement>;
+  scroller: React.RefObject<HTMLDivElement | null>;
 };
 
 // A line's text: shiki's tokens when they are ready, else the plain text.
@@ -424,7 +424,7 @@ function Split(p: ViewProps) {
   const right = useRef<HTMLDivElement | null>(null);
   const syncing = useRef(false);
   // The two panes scroll as one, both ways, so the lines stay side by side.
-  const sync = (from: React.MutableRefObject<HTMLDivElement | null>, to: React.MutableRefObject<HTMLDivElement | null>) => () => {
+  const sync = (from: React.RefObject<HTMLDivElement | null>, to: React.RefObject<HTMLDivElement | null>) => () => {
     if (syncing.current || !from.current || !to.current) return;
     syncing.current = true;
     to.current.scrollTop = from.current.scrollTop;
@@ -499,7 +499,7 @@ function Split(p: ViewProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col font-mono text-xs leading-5">
       <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-line-strong">
-        <div ref={(el) => { left.current = el; (p.scroller as React.MutableRefObject<HTMLDivElement | null>).current = el; }} role="region" aria-label={say("scm.diff.old_side")} onScroll={sync(left, right)} className="min-w-0 overflow-auto [scrollbar-width:none]">
+        <div ref={(el) => { left.current = el; p.scroller.current = el; }} role="region" aria-label={say("scm.diff.old_side")} onScroll={sync(left, right)} className="min-w-0 overflow-auto [scrollbar-width:none]">
           <div className="w-max min-w-full">{lrows}</div>
         </div>
         <div ref={right} role="region" aria-label={say("scm.diff.new_side")} onScroll={sync(right, left)} className="min-w-0 overflow-auto">
