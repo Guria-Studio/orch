@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/testenv"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
@@ -44,7 +45,7 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	os.Exit(testenv.Run(m)) // no terminal or chat finds a CLI installed here (#826)
 }
 
 func childServe() int {

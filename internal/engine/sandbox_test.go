@@ -60,7 +60,13 @@ func covered(paths []string, path string) bool {
 func TestSandboxPolicyCoversTheWorktreeAndItsGitDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	repo := t.TempDir()
+	// git answers with the resolved git dir, and macOS's temp dir is behind a
+	// symlink. The policy may name either spelling (Landlock opens each path),
+	// so the test starts from the resolved one.
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	gitIn(t, repo, "init", "-q", "-b", "main")
 	gitIn(t, repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
 	wt := filepath.Join(t.TempDir(), "F1.T1")

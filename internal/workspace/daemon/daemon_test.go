@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/testenv"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
@@ -104,7 +105,7 @@ func startDaemon(t *testing.T, setup ...func(*Daemon)) fixture {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("SHELL", testenv.Shell(t))
 	// On macOS /bin/sh is bash, which writes $HOME/.bash_history when a
 	// shell a test typed into is hung up at shutdown. The daemon does not
 	// wait for that exit, so the file can land while t.TempDir removes home

@@ -207,8 +207,6 @@ func TestInstalledAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// (Only the seeded agents are checked: the absolute install dirs,
-	// /opt/homebrew/bin and /usr/local/bin, can hold others on a dev Mac.)
 	byID := map[string]InstalledAgent{}
 	for _, a := range installedAgents(home, reg) {
 		byID[a.ID] = a

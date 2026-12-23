@@ -178,7 +178,14 @@ func TestRunnerChecksBudgetAlerts(t *testing.T) {
 		map[string]fakeResponse{"C-1": okResponse()},
 		SchedulerOptions{})
 	rec := &recordingAlerts{}
-	f.r.Alerts = &BudgetAlerts{Usage: &stubUsage{snap: window(64000, false)}, Notify: rec, Pct: 80}
+	// The fixture's clock moves 200ms a tick without waiting, so hours of it
+	// pass while a real child runs: one that took a second outlived the 5h
+	// window, and the alert was due again (#826). This window outlives any child.
+	snap := window(64000, false)
+	claude := snap["claude"]
+	claude.WindowHours = 10 * 365 * 24
+	snap["claude"] = claude
+	f.r.Alerts = &BudgetAlerts{Usage: &stubUsage{snap: snap}, Notify: rec, Pct: 80}
 
 	if code := f.runWithin(t, 30*time.Second); code != 0 {
 		t.Errorf("exit code = %d, want 0", code)

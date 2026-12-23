@@ -15,6 +15,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/providers"
+	"github.com/Guria-Studio/orch/internal/testenv"
 )
 
 // ---- Fixtures ------------------------------------------------------------
@@ -807,7 +808,7 @@ func waitForExit(t *testing.T, pid int, within time.Duration) {
 // next run inherit it.
 func TestMain(m *testing.M) {
 	runAsSandboxLauncher()
-	code := m.Run()
+	code := testenv.Run(m) // no dispatch reaches a CLI installed here (#826)
 	if leaked := leakedChildren(); len(leaked) > 0 {
 		fmt.Fprintf(os.Stderr, "engine tests leaked child processes: %v\n", leaked)
 		for _, pid := range leaked {
