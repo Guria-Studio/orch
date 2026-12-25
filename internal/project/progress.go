@@ -41,6 +41,13 @@ func CountStatuses(statuses []model.Status) StatusCounts {
 // block before a question names the command that shows it. "" when there is
 // none.
 func BlockReason(comments []json.RawMessage) string {
+	body, _ := lastMove(comments)
+	return body
+}
+
+// lastMove is the last comment a transition left, and its body; nil and ""
+// when there is none.
+func lastMove(comments []json.RawMessage) (body string, comment json.RawMessage) {
 	for i := len(comments) - 1; i >= 0; i-- {
 		var c struct {
 			Kind string `json:"kind"`
@@ -49,9 +56,9 @@ func BlockReason(comments []json.RawMessage) string {
 		if json.Unmarshal(comments[i], &c) != nil || c.Kind != "" {
 			continue
 		}
-		return c.Body
+		return c.Body, comments[i]
 	}
-	return ""
+	return "", nil
 }
 
 // SpendSum is every spend row of the project priced as `orch status` prices

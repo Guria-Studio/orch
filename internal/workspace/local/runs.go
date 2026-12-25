@@ -143,7 +143,7 @@ func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, erro
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if project.RunLockHeld(stateDir) {
-		pid, started := readLockFile(filepath.Join(stateDir, project.RunLockFile))
+		pid, started := project.ReadRunLock(stateDir)
 		return workspace.RunState{}, ErrRunAlreadyRunning(pid, started)
 	}
 
@@ -211,8 +211,7 @@ func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, erro
 // repeated while the run starts, could make the run's own non-blocking
 // LOCK_EX fail and the run refuse to start.
 func (r *Runs) waitLocked(stateDir string, pid int, exited <-chan struct{}) bool {
-	lockPath := filepath.Join(stateDir, project.RunLockFile)
-	holds := func() bool { p, _ := readLockFile(lockPath); return p == pid }
+	holds := func() bool { p, _ := project.ReadRunLock(stateDir); return p == pid }
 	deadline := time.NewTimer(r.lockWait)
 	defer deadline.Stop()
 	tick := time.NewTicker(r.tick)
@@ -278,38 +277,14 @@ func safeName(s string) bool {
 	return s != "" && s != "." && s != ".." && !strings.ContainsRune(s, filepath.Separator)
 }
 
-// readLockFile is the pid and start time an `orch run` wrote into its lock
-// (internal/engine/runlock.go: "pid=N\nstarted=T\n"); 0 and "" when absent.
 // RunLockPID is the pid of the `orch run` holding the run lock of the project
 // whose state is in stateDir, or 0 when no run holds it (or it wrote no pid).
 func RunLockPID(stateDir string) int {
 	if !project.RunLockHeld(stateDir) {
 		return 0
 	}
-	pid, _ := readLockFile(filepath.Join(stateDir, project.RunLockFile))
+	pid, _ := project.ReadRunLock(stateDir)
 	return pid
-}
-
-func readLockFile(path string) (pid int, started string) {
-	b, err := os.ReadFile(path) // #nosec G304 -- the project's own state dir
-	if err != nil {
-		return 0, ""
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "pid":
-			if n, err := strconv.Atoi(value); err == nil {
-				pid = n
-			}
-		case "started":
-			started = value
-		}
-	}
-	return pid, started
 }
 
 // writeRunJSON replaces dir/run.json with rec, atomically.

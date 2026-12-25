@@ -1,0 +1,235 @@
+package project
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Guria-Studio/orch/internal/budget"
+	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/state"
+)
+
+// What needs a person, decided once: the CLI, the MCP server, the dashboard
+// and the desktop all show this list and none has rules of its own.
+
+// AttentionReason is why something needs a person.
+type AttentionReason string
+
+const (
+	// AttentionRunDied is the run itself: its process is gone, it never said
+	// how it ended, and there is work left.
+	AttentionRunDied AttentionReason = "run_died"
+	// AttentionQuestion is a task blocked on its agent's question.
+	AttentionQuestion AttentionReason = "question"
+	// AttentionBlocked is a task blocked for any other reason.
+	AttentionBlocked AttentionReason = "blocked"
+	// AttentionStalled is an agent that shows no sign of life.
+	AttentionStalled AttentionReason = "stalled"
+	// AttentionLooping is an agent that keeps making the same call.
+	AttentionLooping AttentionReason = "looping"
+	// AttentionCIFailing is a task whose PR failed its CI and that is neither
+	// done nor blocked.
+	AttentionCIFailing AttentionReason = "ci_failing"
+	// AttentionBudgetWait is a task held until its provider's budget resets.
+	// It informs: nobody has to do anything.
+	AttentionBudgetWait AttentionReason = "budget_wait"
+)
+
+// attentionOrder is the reasons from the most urgent to the least.
+var attentionOrder = []AttentionReason{
+	AttentionRunDied, AttentionQuestion, AttentionBlocked, AttentionStalled,
+	AttentionLooping, AttentionCIFailing, AttentionBudgetWait,
+}
+
+const (
+	// AttentionLimit is how many items go on the wire.
+	AttentionLimit = 50
+	// attentionDetailMax is the longest detail, in characters.
+	attentionDetailMax = 200
+)
+
+// AttentionItem is one thing that needs a person.
+type AttentionItem struct {
+	// TaskID and Title are "" for the run's own item: the screens word it.
+	TaskID string          `json:"task_id"`
+	Title  string          `json:"title"`
+	Reason AttentionReason `json:"reason"`
+	// Since is when it began to need them, "" when nothing says. It does not
+	// move while nothing changes: a client compares it to know what is new.
+	Since string `json:"since"`
+	// Detail is one line. It never holds the text of a question.
+	Detail string `json:"detail"`
+}
+
+// AttentionInput is what Attention decides from.
+type AttentionInput struct {
+	// Tasks are hydrated (Hydrate).
+	Tasks []model.Task
+	// CI is each task's ci_status.
+	CI map[string]string
+	// Last is each task's newest event. A sweep or an edit can write one
+	// after the event that matters, so it is only read as what the task is
+	// doing now, or as the reason of a block no comment explains.
+	Last map[string]Event
+	// Run is the latest run, nil when the project never ran.
+	Run *RunInfo
+	Now time.Time
+}
+
+// Attention lists what needs a person, the most urgent first: at most one
+// item per task, and one for a run that died with work left. Within a reason
+// the newest goes first, then by task id. It is pure.
+func Attention(in AttentionInput) []AttentionItem {
+	var items []AttentionItem
+	workLeft := false
+	for _, t := range in.Tasks {
+		switch t.Status {
+		case model.StatusTodo, model.StatusInProgress, model.StatusBlocked:
+			workLeft = true
+		}
+		item := taskAttention(t, in.CI[t.ID], in.Last[t.ID], in.Now)
+		if item.Reason == "" {
+			continue
+		}
+		item.TaskID, item.Title = t.ID, t.Title
+		items = append(items, item)
+	}
+	if workLeft && in.Run != nil && in.Run.State == RunDied {
+		items = append(items, AttentionItem{Reason: AttentionRunDied, Since: since(in.Run.EndedAt)})
+	}
+	slices.SortFunc(items, func(a, b AttentionItem) int {
+		return cmp.Or(
+			cmp.Compare(slices.Index(attentionOrder, a.Reason), slices.Index(attentionOrder, b.Reason)),
+			cmp.Compare(b.Since, a.Since), // one spelling, so text order is time order
+			cmp.Compare(a.TaskID, b.TaskID),
+		)
+	})
+	return items
+}
+
+// taskAttention is the first reason that applies to t, "" when none does.
+func taskAttention(t model.Task, ci string, last Event, now time.Time) AttentionItem {
+	fromLast := func(reason AttentionReason) AttentionItem {
+		why, _ := last.Extra["reason"].(string)
+		return AttentionItem{Reason: reason, Since: since(last.TS), Detail: detailLine(why)}
+	}
+	switch t.Status {
+	case model.StatusDone:
+		return AttentionItem{}
+	case model.StatusBlocked:
+		if _, open := OpenQuestion(t.Status, t.Comments); open {
+			return AttentionItem{Reason: AttentionQuestion, Since: commentedAt(t.Comments[len(t.Comments)-1])}
+		}
+		if why, comment := lastMove(t.Comments); why != "" {
+			return AttentionItem{Reason: AttentionBlocked, Since: commentedAt(comment), Detail: detailLine(why)}
+		}
+		// Blocked in tasks.json, not by a move. An event with no reason, an
+		// edit of the task, does not date the block.
+		if item := fromLast(AttentionBlocked); item.Detail != "" {
+			return item
+		}
+		return AttentionItem{Reason: AttentionBlocked}
+	case model.StatusInProgress:
+		switch last.EventType {
+		case "agent_stalled":
+			return fromLast(AttentionStalled)
+		case "agent_looping":
+			return fromLast(AttentionLooping)
+		}
+	}
+	if ci == "failure" {
+		// Since the move that left it out of blocked: no event says it, and
+		// the newest one moves with every edit.
+		_, comment := lastMove(t.Comments)
+		return AttentionItem{Reason: AttentionCIFailing, Since: commentedAt(comment)}
+	}
+	if t.Status == model.StatusTodo {
+		if w, ok := budget.WaitingOn(last, now); ok {
+			return AttentionItem{Reason: AttentionBudgetWait, Since: since(last.TS), Detail: detailLine(w.Reason)}
+		}
+	}
+	return AttentionItem{}
+}
+
+// commentedAt is when an entry of a task's comments was written.
+func commentedAt(comment json.RawMessage) string {
+	var c struct {
+		At string `json:"at"`
+	}
+	if json.Unmarshal(comment, &c) != nil {
+		return ""
+	}
+	return since(c.At)
+}
+
+// since is ts in the one spelling of a time (state.FormatTS), "" when it
+// cannot be read.
+func since(ts string) string {
+	at, ok := ParseTS(ts)
+	if !ok {
+		return ""
+	}
+	return state.FormatTS(at)
+}
+
+// detailLine is s in one line of at most attentionDetailMax characters.
+func detailLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > attentionDetailMax {
+		return string(r[:attentionDetailMax-1]) + "…"
+	}
+	return s
+}
+
+// NeedsAttention is the list on the wire: at most AttentionLimit items, and
+// how many there are.
+type NeedsAttention struct {
+	Items []AttentionItem `json:"items"`
+	Total int             `json:"total"`
+}
+
+// CapAttention is items as they go on the wire. Its Items is never nil, so
+// never null in JSON.
+func CapAttention(items []AttentionItem) NeedsAttention {
+	out := NeedsAttention{Items: items[:min(len(items), AttentionLimit)], Total: len(items)}
+	if out.Items == nil {
+		out.Items = []AttentionItem{}
+	}
+	return out
+}
+
+// AttentionReader is the slice of the backend ReadAttention needs.
+type AttentionReader interface {
+	StatusReader
+	LastEventByTask(ctx context.Context, taskIDs []string) (map[string]Event, error)
+}
+
+// ReadAttention is Attention over a project's database. tasks are hydrated,
+// run is ReadRun's. It never reads the event log: many projects ask this every
+// few seconds.
+func ReadAttention(ctx context.Context, r AttentionReader, tasks []model.Task, run *RunInfo, now time.Time) ([]AttentionItem, error) {
+	rows, err := Runtime(ctx, r)
+	if err != nil {
+		return nil, fmt.Errorf("read the CI states: %w", err)
+	}
+	ci := make(map[string]string, len(rows))
+	for _, row := range rows {
+		ci[row.ID] = row.CIStatus
+	}
+	open := []string{} // not nil, which would ask for every task's
+	for _, t := range tasks {
+		if t.Status != model.StatusDone {
+			open = append(open, t.ID)
+		}
+	}
+	last, err := r.LastEventByTask(ctx, open)
+	if err != nil {
+		return nil, fmt.Errorf("read the last event of each task: %w", err)
+	}
+	return Attention(AttentionInput{Tasks: tasks, CI: ci, Last: last, Run: run, Now: now}), nil
+}

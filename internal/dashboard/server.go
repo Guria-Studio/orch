@@ -124,6 +124,9 @@ type StateReader interface {
 	// LastEventByTask is the newest event per task id, which is how a blocked
 	// task explains itself. The sprint panel asks only about the blocked ones.
 	LastEventByTask(ctx context.Context, taskIDs []string) (map[string]project.Event, error)
+	// Events is one task's last n events, oldest first: its own history, which
+	// the rest of the project's log does not push out.
+	Events(ctx context.Context, taskID string, n int) ([]project.Event, error)
 
 	// LatestEventID is where a live tail starts, so it carries only what
 	// happens after the client connected.
@@ -132,11 +135,10 @@ type StateReader interface {
 	// a timestamp — see state.EventsSince for why.
 	EventsSince(ctx context.Context, afterID int64, limit int) ([]project.Event, error)
 
-	// RunReader (LatestRun) and InFlightDispatches are what /api/now shows as
-	// the run and the agents working in it; project.LatestRun says whether
-	// the project ever ran.
-	project.RunReader
-	InFlightDispatches(ctx context.Context) ([]project.Dispatch, error)
+	// RunInfoReader (LatestRun, RunEnd and InFlightDispatches) is what
+	// project.ReadRun judges the latest run by, for /api/now and the
+	// portfolio; the dispatches are also the agents /api/now shows at work.
+	project.RunInfoReader
 
 	// Attempts is every finished attempt, for /api/agent-metrics (#538).
 	Attempts(ctx context.Context) ([]project.Attempt, error)
