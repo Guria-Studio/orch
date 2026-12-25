@@ -78,8 +78,9 @@ const lastEventTail = 200
 
 // NOT INDEXED walks the primary key backwards and stops at the limit. Left to
 // choose, SQLite takes one of the project's indexes, reads every row of the
-// project and sorts them in a temporary b-tree. A project's database holds one
-// project, so the filter does not make the walk long.
+// project and sorts them in a temporary b-tree. Projects that share a database
+// (an absolute state.sqlite_path) make the walk longer for one with few events,
+// up to the whole table; the answer is the same.
 const lastEventQuery = `SELECT id, run_id, event_type, task_id, COALESCE(backend, ''), ts,
 		        COALESCE(extra_json, '{}')
 		   FROM events NOT INDEXED
