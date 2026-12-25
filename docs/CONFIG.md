@@ -421,11 +421,15 @@ retry:
     max_attempts: 5
   version_drift:
     max_attempts: 0             # never retry: a rerun reproduces it
-    escalate_model: true
 ```
 
 Classes: `transient`, `timeout`, `rate_limit`, `version_drift`, `ci_failed`.
-Each takes `max_attempts`, `backoff_seconds` and `escalate_model`.
+Each takes `max_attempts` and `backoff_seconds`. None of them changes the
+model: that comes from the route. A route with an `escalation_model` in
+`model_router.yaml` gets one attempt more than `max_attempts`, and a task's
+third attempt runs on the route it names (below `max_attempts: 2` there is no
+third), except after a `version_drift` or once the task has cost
+`budget.per_dispatch_usd`.
 
 Every retry the reaper queues — a retry, an escalation, a rate-limit
 failover, a timed-out agent that was still working — tells the next attempt
@@ -1809,9 +1813,10 @@ run.
 
 ## Keys that are ignored
 
-orch warns once per key and carries on. It does **not** fail: a config written
-by an older version must keep working, which is the whole point of the
-compatibility contract.
+orch carries on. It does **not** fail: a config written by an older version
+must keep working, which is the whole point of the compatibility contract. It
+warns once per key when it loads the file, except about
+`retry.<class>.escalate_model`, which only `orch doctor` reports.
 
 | Key | Why it is gone |
 |---|---|
@@ -1821,6 +1826,7 @@ compatibility contract.
 | `dashboard.tunnel` | The tunnel moved to a top-level `tunnel:` block, where `enabled: true` is all it needs |
 | `tunnel.stop_timeout_s` | The tunnel stops within a fixed grace period |
 | `dashboard.server` | Host and port are CLI flags |
+| `retry.<class>.escalate_model` | It never did anything; a route's `escalation_model` is what changes model. `orch doctor` reports it (`config.retry`), and exits 1 like on any warning |
 
 Anything else unrecognised gets a generic warning naming the path. That is
 usually a typo — `wortree_mode` parses fine as YAML and does nothing.

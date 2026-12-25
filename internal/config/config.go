@@ -391,9 +391,9 @@ type Retry struct {
 type RetryRule struct {
 	MaxAttempts    *int     `yaml:"max_attempts,omitempty"`
 	BackoffSeconds *float64 `yaml:"backoff_seconds,omitempty"`
-	// EscalateModel re-dispatches on the next tier up instead of the same
-	// model. Meaningful for version_drift, where retrying the same CLI with
-	// the same model reproduces the same failure.
+	// EscalateModel is read by nothing but `orch doctor`, which warns that the
+	// key does nothing. It stays so that a file that has it still loads; a
+	// change of model comes from the route's escalation_model.
 	EscalateModel *bool `yaml:"escalate_model,omitempty"`
 }
 
@@ -412,11 +412,6 @@ func (r RetryRule) Backoff(fallback float64) float64 {
 		return fallback
 	}
 	return *r.BackoffSeconds
-}
-
-// Escalate reports whether a retry of this class should step up a model tier.
-func (r RetryRule) Escalate() bool {
-	return r.EscalateModel != nil && *r.EscalateModel
 }
 
 // State points at the SQLite database. `backend` is accepted only as
