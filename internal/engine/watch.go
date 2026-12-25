@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,8 +63,12 @@ type agentWatch struct {
 //   - agent_stalled: no sign of life for stall_after_s. Recorded once, again
 //     only after the agent showed work and then stopped.
 //
+// Only what the current attempt wrote is read (InFlight.LogFrom).
+//
 // agent_stalled and agent_looping are also sent to the notification
-// channels, once per episode.
+// channels, once per episode, from one goroutine per call so that a webhook
+// that does not answer never holds the loop. A repeated call that writes a
+// file or a to-do list sends nothing: it reads the same and is other work.
 //
 // agent_resumed closes either when the log grows again. An agent that has
 // exited is not watched: its task stays in flight while the local verify runs
@@ -86,6 +92,7 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 		}
 	}
 	stallAfter := time.Duration(cfg.StallAfterS) * time.Second
+	var stuck []notify.AgentStuck
 	for pid, e := range s.inFlight {
 		if e.Spawned.Exited() {
 			// The task is in flight until its work is verified, but there
@@ -97,9 +104,12 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 			w = &agentWatch{since: now, lastActive: now}
 			s.watches[pid] = w
 		}
-		tail, size, err := readTail(e.Dispatch.LogPath, watchTail)
+		tail, size, err := readTail(e.Dispatch.LogPath, watchTail, e.LogFrom)
 		if err != nil {
 			continue
+		}
+		if e.LogFrom < 0 {
+			tail = nil // whose calls these are is not known
 		}
 		if size != w.size {
 			if w.stalled || !w.waitingAt.IsZero() {
@@ -117,24 +127,38 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 			w.prev = &cur
 		}
 		if silent := now.Sub(w.since); cfg.StallAfterS > 0 && silent >= stallAfter {
-			s.judgeSilence(ctx, e, w, tail, now, silent, stallAfter)
+			if doing, ok := s.judgeSilence(ctx, e, w, tail, now, silent, stallAfter); ok {
+				stuck = append(stuck, stuckMessage(e, doing, silent, false))
+			}
 		}
 		if call, n := repeatedCall(tail); !w.looped && n >= loopRepeats {
 			w.looped = true
 			s.recordWatch(ctx, e, EventAgentLooping,
 				fmt.Sprintf("it made the same call %d times in its last %d: %s", n, loopWindow, call),
-				map[string]any{"call": call, "repeats": n})
-			s.announceStuck(ctx, e, call, now.Sub(e.StartedAt), true)
+				map[string]any{"call": call.String(), "repeats": n})
+			if !call.writes() {
+				stuck = append(stuck, stuckMessage(e, call.full(), now.Sub(e.StartedAt), true))
+			}
 		}
+	}
+	if notifier := s.Notify; notifier != nil && len(stuck) > 0 {
+		s.sends.Add(1)
+		go func() {
+			defer s.sends.Done()
+			for _, m := range stuck {
+				notifier.AgentStuck(ctx, m)
+			}
+		}()
 	}
 }
 
 // judgeSilence decides what a log silent for stallAfter or more means: the
-// agent is waiting on work that shows (#524), or it is stuck.
-func (s *Scheduler) judgeSilence(ctx context.Context, e *InFlight, w *agentWatch, tail []byte, now time.Time, silent, stallAfter time.Duration) {
+// agent is waiting on work that shows (#524), or it is stuck. It reports
+// whether this is a new stall, and the last call the agent made before it.
+func (s *Scheduler) judgeSilence(ctx context.Context, e *InFlight, w *agentWatch, tail []byte, now time.Time, silent, stallAfter time.Duration) (string, bool) {
 	if idle := now.Sub(w.lastActive); idle >= stallAfter {
 		if w.stalled {
-			return
+			return "", false
 		}
 		w.stalled, w.waitingAt = true, time.Time{}
 		what := fmt.Sprintf("its log has been silent for %s", silent.Round(time.Second))
@@ -144,25 +168,25 @@ func (s *Scheduler) judgeSilence(ctx context.Context, e *InFlight, w *agentWatch
 		s.recordWatch(ctx, e, EventAgentStalled, what, map[string]any{"silent_s": int(silent.Seconds())})
 		last := ""
 		if calls := toolCalls(tail); len(calls) > 0 {
-			last = calls[len(calls)-1]
+			last = calls[len(calls)-1].full()
 		}
-		s.announceStuck(ctx, e, last, silent, false)
-		return
+		return last, true
 	}
 	if !w.waitingAt.IsZero() && now.Sub(w.waitingAt) < stallAfter {
-		return
+		return "", false
 	}
 	w.stalled, w.waitingAt = false, now
 	ev := evidence(*w.base, *w.prev)
 	s.logger().Info("the agent is silent but working: "+ev.String(), "task", e.Task.ID)
 	if s.Backend == nil {
-		return
+		return "", false
 	}
 	extra := ev.extra()
 	extra["attempt"], extra["reason"], extra["silent_s"] = e.Attempt, ev.String(), int(silent.Seconds())
 	if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventAgentWaiting, e.Task.ID, string(e.Route.Backend), extra); err != nil {
 		s.logger().Error("recording the agent watch event failed", "task", e.Task.ID, "err", err)
 	}
+	return "", false
 }
 
 func (s *Scheduler) recordWatch(ctx context.Context, e *InFlight, event, what string, extra map[string]any) {
@@ -176,30 +200,44 @@ func (s *Scheduler) recordWatch(ctx context.Context, e *InFlight, event, what st
 	}
 }
 
-// announceStuck sends the message for a stalled or looping attempt. Its
-// caller has already decided this is a new episode.
-func (s *Scheduler) announceStuck(ctx context.Context, e *InFlight, doing string, lasted time.Duration, looping bool) {
-	if s.Notify == nil {
-		return
-	}
+// stuckMessage is the message for a stalled or looping attempt.
+func stuckMessage(e *InFlight, doing string, lasted time.Duration, looping bool) notify.AgentStuck {
 	model := e.Route.CLIModel
 	if model == "" {
 		model = e.Task.Model
 	}
-	s.Notify.AgentStuck(ctx, notify.AgentStuck{TaskID: e.Task.ID, Model: model, Doing: doing, For: lasted, Looping: looping})
+	return notify.AgentStuck{TaskID: e.Task.ID, Model: model, Doing: doing, For: lasted, Looping: looping}
 }
 
-// toolCalls are the tool calls (tool and target) of the log's last attempt, in
-// order.
-func toolCalls(tail []byte) []string {
-	var calls []string
+// toolCall is one tool call of the log, its target whole.
+type toolCall struct{ tool, target string }
+
+// String is the call cut as the activity shows it: what the event records and
+// what the loop check compares.
+func (c toolCall) String() string { return c.tool + " " + providers.Bound(c.target) }
+
+// full is the call uncut, for a message: cleaning comes before cutting.
+func (c toolCall) full() string { return c.tool + " " + c.target }
+
+// writes says the tool writes a file or a to-do list (Edit, Write, TodoWrite,
+// apply_patch), whose target says nothing about what was written.
+func (c toolCall) writes() bool {
+	name := strings.ToLower(c.tool)
+	return slices.ContainsFunc([]string{"edit", "write", "patch", "todo"}, func(part string) bool {
+		return strings.Contains(name, part)
+	})
+}
+
+// toolCalls are the tool calls of the log's last attempt, in order.
+func toolCalls(tail []byte) []toolCall {
+	var calls []toolCall
 	for _, line := range strings.Split(string(tail), "\n") {
-		for _, st := range providers.ActivityOf([]byte(line)) {
+		for _, st := range providers.FullActivityOf([]byte(line)) {
 			switch st.Kind {
 			case providers.StepStart:
 				calls = calls[:0]
 			case providers.StepTool:
-				calls = append(calls, st.Tool+" "+st.Detail)
+				calls = append(calls, toolCall{st.Tool, st.Detail})
 			}
 		}
 	}
@@ -208,24 +246,27 @@ func toolCalls(tail []byte) []string {
 
 // repeatedCall is the tool call that comes up most often among the last
 // loopWindow calls of the log's last attempt, and how often.
-func repeatedCall(tail []byte) (string, int) {
+func repeatedCall(tail []byte) (toolCall, int) {
 	calls := toolCalls(tail)
 	if len(calls) > loopWindow {
 		calls = calls[len(calls)-loopWindow:]
 	}
 	counts := map[string]int{}
-	best, most := "", 0
+	best, most := toolCall{}, 0
 	for _, c := range calls {
-		if counts[c]++; counts[c] > most {
-			best, most = c, counts[c]
+		key := c.String()
+		if counts[key]++; counts[key] > most {
+			best, most = c, counts[key]
 		}
 	}
 	return best, most
 }
 
-// readTail is the last n bytes of path and its size. A log not written yet
-// is empty, not an error.
-func readTail(path string, n int64) ([]byte, int64, error) {
+// readTail is the last n bytes of path from offset from on, and the file's
+// whole size. When n cuts into what follows from, the line it cuts is dropped:
+// half a line can be half a token. A log not written yet is empty, not an
+// error.
+func readTail(path string, n, from int64) ([]byte, int64, error) {
 	f, err := os.Open(path) // #nosec G304 -- the engine's own log path
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, 0, nil
@@ -238,13 +279,35 @@ func readTail(path string, n int64) ([]byte, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	off := max(info.Size()-n, 0)
-	buf := make([]byte, info.Size()-off)
+	size := info.Size()
+	from = max(from, 0)
+	off := min(max(size-n, from), size)
+	cut := off > from && off < size
+	if cut {
+		off-- // to see whether the tail begins a line
+	}
+	buf := make([]byte, size-off)
 	_, err = f.ReadAt(buf, off)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, 0, err
 	}
-	return buf, info.Size(), nil
+	if cut {
+		_, buf, _ = bytes.Cut(buf, []byte("\n"))
+	}
+	return buf, size, nil
+}
+
+// logSize is where an attempt about to start will begin writing in its task's
+// log, or -1 when that cannot be known.
+func logSize(path string) int64 {
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return 0
+	case err != nil:
+		return -1
+	}
+	return info.Size()
 }
 
 // recordResumed notes that a stalled agent's log grew again. It is not a

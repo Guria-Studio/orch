@@ -240,7 +240,7 @@ func TestStalledMessage(t *testing.T) {
 // The agent watch's two messages (Go only). What the agent was doing is left
 // out when it is not known, and cut like a block reason when it is long.
 func TestAgentStuckMessage(t *testing.T) {
-	const stop = " — stop it with `orch task stop --id F1.T3`"
+	const stop = " — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once)"
 	stall := AgentStuck{TaskID: "F1.T3", Model: "opus", For: 10 * time.Minute}
 	loop := AgentStuck{TaskID: "F1.T3", Model: "opus", For: 25*time.Minute + 400*time.Millisecond, Looping: true}
 	doing := func(a AgentStuck, what string) AgentStuck { a.Doing = what; return a }

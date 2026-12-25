@@ -13,8 +13,7 @@ type Step struct {
 	// Tool is the tool's name in the CLI's own words (claude's `Read`,
 	// opencode's `read`, codex's `shell`); empty unless Kind is StepTool.
 	Tool string `json:"tool,omitempty"`
-	// Detail is what the step was about — the file, the command, the text —
-	// cut to maxStepDetail runes.
+	// Detail is what the step was about — the file, the command, the text.
 	Detail string `json:"detail,omitempty"`
 }
 
@@ -31,13 +30,25 @@ const (
 
 const maxStepDetail = 600
 
-// ActivityOf reads one line of a dispatch log — claude's stream-json, codex's
+// ActivityOf is FullActivityOf with every Detail cut to maxStepDetail runes.
+func ActivityOf(line []byte) []Step {
+	steps := FullActivityOf(line)
+	for i := range steps {
+		steps[i].Detail = Bound(steps[i].Detail)
+	}
+	return steps
+}
+
+// FullActivityOf reads one line of a dispatch log — claude's stream-json, codex's
 // `--json`, opencode's `--format json` — into the steps it records. The
 // formats do not share a `type` value that means different things, so the
 // line says which CLI wrote it; gemini and agy write one object at the end
 // and yield nothing until then. A line that is not a JSON object yields
 // nothing: stderr, or the partial line a tail started in.
-func ActivityOf(line []byte) []Step {
+//
+// Details are whole. Whoever sends one out cleans it first and cuts after: a
+// token cut in half is one no secret pattern knows.
+func FullActivityOf(line []byte) []Step {
 	obj, ok := decodeObject([]byte(strings.TrimSpace(string(line))))
 	if !ok {
 		return nil
@@ -57,7 +68,7 @@ func ActivityOf(line []byte) []Step {
 		return claudeToolErrors(obj)
 	case "result":
 		if pyTruthy(obj["is_error"]) {
-			return []Step{{Kind: StepError, Detail: bound(asString(obj["result"]))}}
+			return []Step{{Kind: StepError, Detail: asString(obj["result"])}}
 		}
 		return []Step{{Kind: StepEnd, Detail: asString(obj["subtype"])}}
 	// codex
@@ -69,7 +80,7 @@ func ActivityOf(line []byte) []Step {
 		return []Step{{Kind: StepEnd}}
 	case "turn.failed":
 		if e, ok := asObject(obj["error"]); ok {
-			return []Step{{Kind: StepError, Detail: bound(asString(e["message"]))}}
+			return []Step{{Kind: StepError, Detail: asString(e["message"])}}
 		}
 	// opencode
 	case "text":
@@ -84,7 +95,7 @@ func ActivityOf(line []byte) []Step {
 		}
 	// codex and opencode both
 	case "error":
-		return []Step{{Kind: StepError, Detail: bound(errorText(obj))}}
+		return []Step{{Kind: StepError, Detail: errorText(obj)}}
 	}
 	return nil
 }
@@ -103,7 +114,7 @@ func claudeSteps(obj map[string]any) []Step {
 			steps = append(steps, textStep(asString(block["text"]))...)
 		case "tool_use":
 			input, _ := asObject(block["input"])
-			steps = append(steps, Step{Kind: StepTool, Tool: asString(block["name"]), Detail: bound(toolTarget(input))})
+			steps = append(steps, Step{Kind: StepTool, Tool: asString(block["name"]), Detail: toolTarget(input)})
 		}
 	}
 	return steps
@@ -124,7 +135,7 @@ func claudeToolErrors(obj map[string]any) []Step {
 		if detail == "" {
 			detail = "tool failed"
 		}
-		steps = append(steps, Step{Kind: StepError, Detail: bound(detail)})
+		steps = append(steps, Step{Kind: StepError, Detail: detail})
 	}
 	return steps
 }
@@ -139,10 +150,10 @@ func codexSteps(started bool, obj map[string]any) []Step {
 	switch asString(item["type"]) {
 	case "command_execution":
 		if started {
-			return []Step{{Kind: StepTool, Tool: "shell", Detail: bound(unwrapShell(asString(item["command"])))}}
+			return []Step{{Kind: StepTool, Tool: "shell", Detail: unwrapShell(asString(item["command"]))}}
 		}
 		if code := toInt(item["exit_code"]); code != 0 {
-			return []Step{{Kind: StepError, Detail: bound(unwrapShell(asString(item["command"])) + " exited " + pyStr(code))}}
+			return []Step{{Kind: StepError, Detail: unwrapShell(asString(item["command"])) + " exited " + pyStr(code)}}
 		}
 	case "agent_message":
 		if !started {
@@ -159,10 +170,10 @@ func codexSteps(started bool, obj map[string]any) []Step {
 				paths = append(paths, asString(change["path"]))
 			}
 		}
-		return []Step{{Kind: StepTool, Tool: "edit", Detail: bound(strings.Join(paths, ", "))}}
+		return []Step{{Kind: StepTool, Tool: "edit", Detail: strings.Join(paths, ", ")}}
 	case "error":
 		if !started {
-			return []Step{{Kind: StepError, Detail: bound(asString(item["message"]))}}
+			return []Step{{Kind: StepError, Detail: asString(item["message"])}}
 		}
 	}
 	return nil
@@ -181,12 +192,12 @@ func museSteps(pt string, obj map[string]any) []Step {
 		result, _ := decodeObject([]byte(asString(payload["text"])))
 		target := toolTarget(result)
 		if asString(facts["outcome"]) == "failure" {
-			return []Step{{Kind: StepError, Detail: bound(strings.TrimSpace(target + ": " + asString(result["output"])))}}
+			return []Step{{Kind: StepError, Detail: strings.TrimSpace(target + ": " + asString(result["output"]))}}
 		}
-		return []Step{{Kind: StepTool, Tool: asString(facts["tool_name"]), Detail: bound(target)}}
+		return []Step{{Kind: StepTool, Tool: asString(facts["tool_name"]), Detail: target}}
 	case strings.HasPrefix(pt, "run.terminal."):
 		if asString(payload["terminal"]) != "completed" {
-			return []Step{{Kind: StepError, Detail: bound(asString(payload["reason"]))}}
+			return []Step{{Kind: StepError, Detail: asString(payload["reason"])}}
 		}
 		return append(textStep(asString(payload["text"])), Step{Kind: StepEnd, Detail: "completed"})
 	}
@@ -201,9 +212,9 @@ func opencodeTool(obj map[string]any) []Step {
 	st, _ := asObject(part["state"])
 	input, _ := asObject(st["input"])
 	if asString(st["status"]) == "error" {
-		return []Step{{Kind: StepError, Detail: bound(asString(part["tool"]) + ": " + asString(st["error"]))}}
+		return []Step{{Kind: StepError, Detail: asString(part["tool"]) + ": " + asString(st["error"])}}
 	}
-	return []Step{{Kind: StepTool, Tool: asString(part["tool"]), Detail: bound(toolTarget(input))}}
+	return []Step{{Kind: StepTool, Tool: asString(part["tool"]), Detail: toolTarget(input)}}
 }
 
 // toolTarget is the one input field that says what a tool call was about,
@@ -222,7 +233,7 @@ func textStep(text string) []Step {
 	if text == "" {
 		return nil
 	}
-	return []Step{{Kind: StepText, Detail: bound(text)}}
+	return []Step{{Kind: StepText, Detail: text}}
 }
 
 // errorText finds the message in codex's `{"message": ...}` and opencode's
@@ -254,7 +265,8 @@ func unwrapShell(cmd string) string {
 	return cmd
 }
 
-func bound(s string) string {
+// Bound cuts a step's detail to what a reader of the activity gets.
+func Bound(s string) string {
 	r := []rune(s)
 	if len(r) <= maxStepDetail {
 		return s

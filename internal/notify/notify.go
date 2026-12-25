@@ -127,7 +127,7 @@ type AgentStuck struct {
 }
 
 // AgentStuck announces an attempt that looks stalled or looping, with the
-// command that stops it. Doing comes from an agent's log, so it is cleaned and
+// command that stops it and what that command does without --hold. Doing comes from an agent's log, so it is cleaned and
 // cut like a block reason.
 func (n *Notifier) AgentStuck(ctx context.Context, a AgentStuck) {
 	icon, how, lead := ":hourglass:", "silent", ", last doing: "
@@ -138,7 +138,7 @@ func (n *Notifier) AgentStuck(ctx context.Context, a AgentStuck) {
 	if strings.TrimSpace(a.Doing) != "" {
 		doing = lead + firstLine(a.Doing, reasonMaxChars)
 	}
-	n.send(ctx, fmt.Sprintf("%s orch: task `%s` (%s) looks stuck: %s for %s%s — stop it with `orch task stop --id %s`",
+	n.send(ctx, fmt.Sprintf("%s orch: task `%s` (%s) looks stuck: %s for %s%s — stop it with `orch task stop --id %s` (without `--hold` the task is dispatched again at once)",
 		icon, a.TaskID, a.Model, how, a.For.Round(time.Second), doing, a.TaskID))
 }
 
