@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // AllEvents returns events across every task, oldest first. n <= 0 means all;
@@ -70,6 +71,64 @@ func (b *SQLite) AllEvents(ctx context.Context, n int) ([]Event, error) {
 		out = out[len(out)-n:]
 	}
 	return out, nil
+}
+
+// lastEventTail is how many of the newest rows by id LastEvent reads.
+const lastEventTail = 200
+
+// NOT INDEXED walks the primary key backwards and stops at the limit. Left to
+// choose, SQLite takes one of the project's indexes, reads every row of the
+// project and sorts them in a temporary b-tree. A project's database holds one
+// project, so the filter does not make the walk long.
+const lastEventQuery = `SELECT id, run_id, event_type, task_id, COALESCE(backend, ''), ts,
+		        COALESCE(extra_json, '{}')
+		   FROM events NOT INDEXED
+		  WHERE project_id = ?
+		  ORDER BY id DESC LIMIT ?`
+
+// LastEvent returns the newest event of the project, false when it has none:
+// the one AllEvents(ctx, 1) answers, without reading the log.
+//
+// It reads the last lastEventTail rows by id and picks the newest by time, the
+// higher id winning a tie. That is its limit: an event whose time is the
+// newest but whose id is more than lastEventTail rows back (a JSONL import in
+// a strange order, a clock that jumped) is not found, and the newest of the
+// tail is answered instead. The times are compared here for the reason
+// AllEvents gives.
+func (b *SQLite) LastEvent(ctx context.Context) (Event, bool, error) {
+	rows, err := b.db.read.QueryContext(ctx, lastEventQuery, b.projectID, lastEventTail)
+	if err != nil {
+		return Event{}, false, fmt.Errorf("query the last event: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var (
+		last  Event
+		at    time.Time
+		extra string
+		found bool
+	)
+	for rows.Next() {
+		var (
+			e   Event
+			raw string
+		)
+		if err := rows.Scan(&e.ID, &e.RunID, &e.EventType, &e.TaskID,
+			&e.Backend, &e.TS, &raw); err != nil {
+			return Event{}, false, fmt.Errorf("scan event row: %w", err)
+		}
+		// Ids come down, so only a later time takes the place.
+		if t, _ := ParseTS(e.TS); !found || t.After(at) {
+			last, at, extra, found = e, t, raw, true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return Event{}, false, fmt.Errorf("iterate the last events: %w", err)
+	}
+	if found {
+		last.Extra = decodeExtra(extra)
+	}
+	return last, found, nil
 }
 
 // RunEnd is what a run's history says about its end.

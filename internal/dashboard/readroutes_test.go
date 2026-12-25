@@ -73,6 +73,9 @@ type fakeState struct {
 	runEndErr error
 	// eventAsks counts the calls of LastEventByTask.
 	eventAsks int
+	// allEventAsks counts the calls of AllEvents.
+	allEventAsks int
+	lastEventErr error
 }
 
 func (f *fakeState) RunEnd(_ context.Context, runID string) (state.RunEnd, error) {
@@ -120,6 +123,7 @@ func (f *fakeState) AllEvents(_ context.Context, n int) ([]state.Event, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastN = n
+	f.allEventAsks++
 	if f.eventsErr != nil {
 		return nil, f.eventsErr
 	}
@@ -127,6 +131,15 @@ func (f *fakeState) AllEvents(_ context.Context, n int) ([]state.Event, error) {
 		return f.events[len(f.events)-n:], nil
 	}
 	return f.events, nil
+}
+
+func (f *fakeState) LastEvent(context.Context) (state.Event, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lastEventErr != nil || len(f.events) == 0 {
+		return state.Event{}, false, f.lastEventErr
+	}
+	return f.events[len(f.events)-1], true, nil
 }
 
 func (f *fakeState) AllSpend(_ context.Context, since time.Time) ([]state.Spend, error) {

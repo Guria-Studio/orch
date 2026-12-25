@@ -77,6 +77,9 @@ type Backend interface {
 	// AllEvents returns events across every task, oldest first. n <= 0 means
 	// every event; n > 0 returns the newest n in chronological order.
 	AllEvents(ctx context.Context, n int) ([]Event, error)
+	// LastEvent returns the newest event of the project, false when it has
+	// none, reading only the end of the log: see the implementation's limit.
+	LastEvent(ctx context.Context) (Event, bool, error)
 	// RunEnd returns how runID ended, as far as its events say.
 	RunEnd(ctx context.Context, runID string) (RunEnd, error)
 

@@ -2,7 +2,10 @@ package state
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -298,5 +301,147 @@ func TestRunEndReadsAnOldSpellingOfATime(t *testing.T) {
 				t.Errorf("LastTS = %q, want %q", got.LastTS, c.want)
 			}
 		})
+	}
+}
+
+// ---- LastEvent -------------------------------------------------------------
+
+// rawEvent inserts a row with its ts as given: AppendEvent would write the one
+// spelling, and an older orch on the same file does not.
+func rawEvent(t *testing.T, b *SQLite, etype, ts string) {
+	t.Helper()
+	if _, err := b.db.write.ExecContext(context.Background(),
+		`INSERT INTO events (project_id, run_id, event_type, task_id, ts)
+		 VALUES (?, 'r', ?, 'T1', ?)`, b.projectID, etype, ts); err != nil {
+		t.Fatalf("raw insert %q: %v", ts, err)
+	}
+}
+
+// sameAsAllEvents fails unless LastEvent answers the one event AllEvents
+// calls the newest, and returns it.
+func sameAsAllEvents(t *testing.T, b *SQLite) Event {
+	t.Helper()
+	ctx := context.Background()
+	all, err := b.AllEvents(ctx, 1)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("AllEvents(1) = %d events, %v", len(all), err)
+	}
+	got, ok, err := b.LastEvent(ctx)
+	if err != nil || !ok {
+		t.Fatalf("LastEvent = ok %v, %v", ok, err)
+	}
+	if !reflect.DeepEqual(got, all[0]) {
+		t.Errorf("LastEvent = %+v, AllEvents(1) = %+v", got, all[0])
+	}
+	return got
+}
+
+// Compared after every insert, so each prefix of the log is an order of its
+// own.
+func TestLastEventIsTheNewestByTime(t *testing.T) {
+	for name, stored := range map[string][]string{
+		"mixed spellings": {
+			"2026-09-04T10:00:00+02:00", "2026-09-04T09:00:00Z",
+			"2026-09-04T08:30:00.123456+00:00", "2026-09-04T08:45:00",
+		},
+		// As text the +02:00 one is the newest; in time it is the oldest.
+		"an offset that reads later": {"2026-09-04T09:00:00Z", "2026-09-04T10:00:00+02:00"},
+		"written late, dated earlier": {
+			"2026-09-04T09:00:00Z", "2026-09-04T11:00:00Z",
+			"2026-09-04T07:00:00Z", "2026-09-04T10:59:59+00:00",
+		},
+		"the same time twice": {
+			"2026-09-04T09:00:00Z", "2026-09-04T09:00:00+00:00",
+			"2026-09-04T11:00:00+02:00", "2026-09-04T08:00:00Z",
+		},
+		"a time nothing can read": {"nonsense", "2026-09-04T09:00:00Z", "", "also nonsense"},
+		"no time can be read":     {"nonsense", "", "also nonsense"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := seeded(t, "T1")
+			for i, ts := range stored {
+				rawEvent(t, b, fmt.Sprintf("e%d", i), ts)
+				sameAsAllEvents(t, b)
+			}
+		})
+	}
+}
+
+func TestLastEventBreaksATieByID(t *testing.T) {
+	b := seeded(t, "T1")
+	for _, etype := range []string{"dispatch", "fail", "block"} {
+		rawEvent(t, b, etype, "2026-09-11T10:00:00Z")
+	}
+	if got := sameAsAllEvents(t, b); got.EventType != "block" {
+		t.Errorf("last event is %q, want block, the higher id", got.EventType)
+	}
+}
+
+func TestLastEventOnAnUntouchedProject(t *testing.T) {
+	got, ok, err := seeded(t, "T1").LastEvent(context.Background())
+	if err != nil || ok {
+		t.Errorf("LastEvent = %+v, %v, %v; want none", got, ok, err)
+	}
+}
+
+func TestLastEventIsScopedToItsProject(t *testing.T) {
+	b := seeded(t, "T1")
+	other := NewSQLite(b.db, "other", "/tmp/other")
+	if err := other.Bootstrap(context.Background(), tasks("Z1")); err != nil {
+		t.Fatalf("bootstrap other: %v", err)
+	}
+	rawEvent(t, other, "theirs", "2026-09-11T12:00:00Z")
+	if got, ok, err := b.LastEvent(context.Background()); err != nil || ok {
+		t.Errorf("LastEvent = %+v, %v, %v; want none of another project's", got, ok, err)
+	}
+	rawEvent(t, b, "ours", "2026-09-11T10:00:00Z")
+	rawEvent(t, other, "theirs", "2026-09-11T13:00:00Z")
+	if got := sameAsAllEvents(t, b); got.EventType != "ours" {
+		t.Errorf("last event is %q, want ours", got.EventType)
+	}
+}
+
+// The stated limit: only the last lastEventTail ids are read, so a newest time
+// written further back than that is not found.
+func TestLastEventStatedLimitIsTheTailByID(t *testing.T) {
+	b := seeded(t, "T1")
+	rawEvent(t, b, "newest-time", "2026-09-11T23:00:00Z")
+	for i := range lastEventTail - 1 {
+		rawEvent(t, b, "filler", FormatTS(time.Date(2026, 9, 11, 10, 0, i, 0, time.UTC)))
+	}
+	// lastEventTail ids back, the newest included: still found.
+	if got := sameAsAllEvents(t, b); got.EventType != "newest-time" {
+		t.Fatalf("last event is %q, want newest-time", got.EventType)
+	}
+	rawEvent(t, b, "last-written", "2026-09-11T11:00:00Z")
+	got, ok, err := b.LastEvent(context.Background())
+	if err != nil || !ok || got.EventType != "last-written" {
+		t.Errorf("LastEvent = %q, %v, %v; want last-written, the newest of the tail", got.EventType, ok, err)
+	}
+}
+
+// The limit saves nothing if SQLite reads the project's events and sorts them.
+func TestLastEventWalksBackFromTheEnd(t *testing.T) {
+	ctx := context.Background()
+	b := seeded(t, "T1")
+	rows, err := b.db.read.QueryContext(ctx, "EXPLAIN QUERY PLAN "+lastEventQuery, b.projectID, lastEventTail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var step string
+		if err := rows.Scan(&id, &parent, &unused, &step); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, step)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(plan, []string{"SCAN events"}) {
+		t.Errorf("plan = %q, want the primary key walked and no TEMP B-TREE", plan)
 	}
 }

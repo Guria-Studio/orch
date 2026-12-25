@@ -70,7 +70,9 @@ type projectView struct {
 	Denied map[string]*deniedPayload
 }
 
-func (s *Server) loadView(ctx context.Context) (projectView, error) {
+// loadTasks is the part of the view that does not come from the events:
+// ProjectName, Phases, Tasks and Summary. The portfolio row needs no more.
+func (s *Server) loadTasks(ctx context.Context) (projectView, error) {
 	var v projectView
 	if s.state == nil {
 		return v, errNoBackend
@@ -84,6 +86,19 @@ func (s *Server) loadView(ctx context.Context) (projectView, error) {
 	if err != nil {
 		return v, err
 	}
+	v.ProjectName = f.Meta.Project
+	v.Phases = f.Phases
+	v.Tasks = tasks
+	v.Summary = graph.Summarize(tasks)
+	return v, nil
+}
+
+func (s *Server) loadView(ctx context.Context) (projectView, error) {
+	v, err := s.loadTasks(ctx)
+	if err != nil {
+		return v, err
+	}
+	tasks := v.Tasks
 	rows, err := project.Runtime(ctx, s.state)
 	if err != nil {
 		return v, fmt.Errorf("reading the tasks' PR and CI state: %w", err)
@@ -99,10 +114,6 @@ func (s *Server) loadView(ctx context.Context) (projectView, error) {
 		return v, fmt.Errorf("reading the event log: %w", err)
 	}
 
-	v.ProjectName = f.Meta.Project
-	v.Phases = f.Phases
-	v.Tasks = tasks
-	v.Summary = graph.Summarize(tasks)
 	v.DownstreamImpact = graph.DownstreamImpact(tasks)
 	v.CriticalPath = graph.CriticalPath(tasks)
 	v.HumanHours = project.HumanHoursByTask(events)

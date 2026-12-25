@@ -105,6 +105,9 @@ type StateReader interface {
 	// means all of it. The log view reads the tail; the per-task figures
 	// (hours spent, last updated) are derived from the whole thing.
 	AllEvents(ctx context.Context, n int) ([]project.Event, error)
+	// LastEvent is the newest event of the project, false when it has none.
+	// The portfolio row asks it, which must not read the log.
+	LastEvent(ctx context.Context) (project.Event, bool, error)
 	// AllSpend is every spend row newer than `since`, across every backend.
 	// The metrics page asks for all of history; the budget summary asks for
 	// today.
