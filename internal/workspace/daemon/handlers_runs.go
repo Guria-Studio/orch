@@ -21,6 +21,9 @@ type runParams struct {
 	Root string `json:"root"`
 	Now  bool   `json:"now,omitempty"`  // run.stop
 	From int64  `json:"from,omitempty"` // run.attach
+	// Trusted is run.start's hash of the commands the person allowed on the
+	// Mac (workspace.RunCommandsHash).
+	Trusted string `json:"trusted,omitempty"`
 }
 
 func (c *conn) runHandlers() map[string]wire.Handler {
@@ -71,14 +74,14 @@ func (c *conn) runAttach(ctx context.Context, params json.RawMessage) (any, erro
 	return runAttachResult{Channel: st.ID(), Start: max(p.From, 0)}, nil
 }
 
-// runStart is run.start {root}: admitted through the folder registry,
+// runStart is run.start {root, trusted}: admitted through the folder registry,
 // refused with run.already_running when the project's lock is held.
 func (c *conn) runStart(ctx context.Context, params json.RawMessage) (any, error) {
 	var p runParams
 	if err := decode(params, &p); err != nil {
 		return nil, err
 	}
-	return c.d.host.Orch().RunStart(ctx, p.Root)
+	return c.d.host.Orch().RunStart(workspace.WithTrustedRun(ctx, p.Trusted), p.Root)
 }
 
 // runStop is run.stop {root, now}: SIGTERM to the run holding the

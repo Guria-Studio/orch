@@ -116,14 +116,19 @@ which `config.Load` merges:
 - `verify.commands[]`, `verify.e2e[]`, `verify.app.start`, `verify.app.stop`,
   and `verify.app.url`, which a shell expands (`internal/verify/verify.go`);
 - with `verify.enabled` and no `verify.commands`, the checks `ci.Detect` finds
-  in the repository (`internal/ci/detect.go`): install, lint, typecheck, test
-  and build of each package;
+  (`internal/ci/detect.go`): install, lint, typecheck, test and build of each
+  package. It looks in each task's worktree, a checkout of the whole repository
+  at `dispatch.base_branch` or at a freshly fetched `origin/<base>`, and not in
+  the project folder: what it will find cannot be known before the run;
 - `dispatch.worktree_setup` (`internal/worktree/lifecycle.go`);
 - `semantic_checks[].run` of a rule of kind `command` whose mode is not `off`
   (`internal/collide/uniquekey.go`);
 - `acp.agents.<id>`, for a route with `backend: acp` (`internal/cli/acp.go`).
 
 `github.test_command` is only written into a CI file and is not in the list.
+Neither is an ACP agent of orch's own registry that a route names without an
+`acp.agents` entry: its command is orch's, with a fixed version. F27.3.T2 writes
+that limit down.
 
 Rules every task here follows:
 
@@ -639,10 +644,14 @@ names, each with its config key:
 - `dispatch.worktree_setup`, when `dispatch.worktree_mode` is on and it is set;
 - when `verify.enabled` and `dispatch.worktree_mode` are both on (the engine
   runs no verify without worktrees, `internal/engine/fromproject.go`):
-  `verify.commands[i]`; or, when there are none, one `verify.detected` entry per
-  command of each package `ci.Detect(root)` finds, in the order install, lint,
-  typecheck, test, build, with `cd <dir> && ` before it when the package is not
-  at the root, as `Verifier.commands` in `internal/verify/verify.go` runs it;
+  `verify.commands[i]`; or, when there are none, always one entry with key
+  `verify.detected` and an empty command, which means "whatever orch detects in
+  each task's worktree", so the list is never empty while verify can run
+  something; after it, as a detail of what is known now, one
+  `verify.detected[i]` entry per command of each package `ci.Detect(root)` finds
+  in the project folder, in the order install, lint, typecheck, test, build,
+  with `cd <dir> && ` before it when the package is not at the root, as
+  `Verifier.commands` in `internal/verify/verify.go` runs it;
   then `verify.app.start`, `verify.app.url` and `verify.app.stop` when
   `verify.app.start` is set, and `verify.e2e[i]`;
 - `semantic_checks[<name>].run` for a rule of kind `collide.KindCommand` whose
@@ -651,7 +660,7 @@ names, each with its config key:
   `["a b"]` and `["a","b"]` do not read the same. Every entry is listed: whether
   a route uses it can change from one task to the next.
 
-Empty strings are left out. A project with no config, or with none of these, has
+Empty strings are left out, except the `verify.detected` entry. A project with no config, or with none of these, has
 an empty list. A config that does not load is an error, and so is a failed
 detection: the caller must not take "I could not read it" for "there is
 nothing". `config.Load` reads a file it cannot open as an empty one, so open
@@ -680,8 +689,12 @@ in `internal/workspace/local/runcommands_test.go` (temp projects with a written
 `config.yaml`): each source above appears with its key and exact text, in the
 order given; `verify.enabled: false` and `worktree_mode: false` leave out what
 they turn off; `verify.commands` replaces the detected checks; a repository with
-a Go module and a package in `web/` lists its detected commands, the second with
-`cd`; a rule with mode `off`, or of another kind, is left out; agents are sorted
+a Go module and a package in `web/` lists `verify.detected` and then its detected
+commands, the second with `cd`; a folder where nothing is detected still lists
+`verify.detected`, also when the base branch is another one and when the project
+is a subfolder of the repository; a folder name with a quote is written as
+`verify` writes it; a rule with mode `off`, or of another kind and with a `run`,
+is left out; an agent with an empty argument list is left out; agents are sorted
 by id; a command set in the project root's `dashboard.yaml` is listed; a project
 with no config has none; a config that is not YAML, and one that cannot be
 opened (a folder with that name), are errors; two calls give
@@ -748,7 +761,10 @@ stays in the run panel's lazy chunk. It follows `shell/AgentTrustPrompt.tsx`:
 `role="alertdialog"`, focus on *Cancel*, Escape and a click outside are
 *Cancel*. It shows the folder, where the commands will run (this Mac, or the
 server's name), how many there are, and all of them, each under its key, in a
-box that scrolls; the list is never cut. Folder, keys and commands go through
+box that scrolls; the list is never cut. The `verify.detected` entry has no
+command: the dialog shows its own sentence for it (`runtrust.detected`: "orch
+also runs the checks it detects in each task's copy of the repository: install,
+lint, typecheck, test and build"). Folder, keys and commands go through
 `visible()` of `src/agentTrust.ts`, so nothing can hide or reorder characters.
 Both ways to start (the *Start run* button and an Estimate's *Run*) go through
 `withRunTrust`.
@@ -766,12 +782,16 @@ project runs*: what is asked, what is in the list, where the answer is kept
 (`trustedRuns` in `desktop.json`; delete the entry with the app closed to forget
 it), servers, and the limits: files the commands call are not checked;
 `orch run` reads the config again when it starts and again in each worktree, so
-a file changed after the question is not covered; hooks of the agents' own
+a file changed after the question is not covered; without `verify.commands` the
+question says that orch runs the checks it detects in each task, because the
+exact ones are only known there, so allowing it allows whatever checks the task's
+copy holds later; an ACP agent of orch's own registry is not in
+the list; hooks of the agents' own
 tools (`.claude/settings.json`), MCP servers and git hooks are not in the list.
 Correct the point of the older section that says orch runs the project's
 commands as written: that is now true only of the CLI in a terminal. Say that a
 project made by `orch init` has `verify.enabled: true`, so it is asked about
-once as soon as it has checks to detect.
+once.
 
 Existing tests that start runs: `newRunsFixture` has no config, so its runs
 start as before. `desktop/testdata/project` sets `acp.agents`, so
