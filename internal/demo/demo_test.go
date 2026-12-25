@@ -57,6 +57,13 @@ func TestBuildSeedsAProjectTheDashboardCanRead(t *testing.T) {
 	if err != nil || len(inFlight) != 3 {
 		t.Errorf("in-flight dispatches: got %d (%v), want 3", len(inFlight), err)
 	}
+	// The process that seeds the demo is the one that serves it, and its three
+	// agents are shown as running.
+	for _, d := range inFlight {
+		if !project.DispatchAlive(d) {
+			t.Errorf("%s: the demo's agent reads as gone", d.TaskID)
+		}
+	}
 	spend, err := b.AllSpend(ctx, now.Add(-30*24*time.Hour))
 	if err != nil || len(spend) == 0 {
 		t.Fatalf("spend: got %d rows (%v)", len(spend), err)

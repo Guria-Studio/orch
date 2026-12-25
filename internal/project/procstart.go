@@ -15,28 +15,27 @@ import (
 const olderRecordSlack = time.Minute
 
 // DispatchAlive reports whether a dispatch row's process is still the
-// dispatch: its PID is alive and, when the start time was recorded, started
-// when the dispatch's did.
+// dispatch: its PID is alive and was not reused (PIDReused).
 func DispatchAlive(d state.Dispatch) bool {
 	return PIDAlive(d.PID) && !PIDReused(d)
 }
 
 // PIDReused reports whether the live process under a dispatch row's PID
 // started at another time than the dispatch's: the PID was reused after a
-// crash. Without a recorded or readable start time it cannot tell, and says
-// no — the PID-only check stands.
+// crash. Without a readable start time it cannot tell, and says no — the
+// PID-only check stands.
 //
-// A start time an older orch recorded cannot be compared (ProcStartComparable).
-// Such a row is reused only when the process is well younger than the
-// dispatch, which the row also dates.
+// Where the row holds no start time that can be compared (ProcStartComparable:
+// on macOS an empty one too), the process is reused only when it is well
+// younger than the dispatch, which the row also dates.
 func PIDReused(row state.Dispatch) bool {
-	if row.ProcStart == "" {
-		return false
-	}
 	if !ProcStartComparable(row.ProcStart) {
 		started, ok := ProcStartTime(row.PID)
 		at, dated := state.ParseTS(row.StartedAt)
 		return ok && dated && started.After(at.Add(olderRecordSlack))
+	}
+	if row.ProcStart == "" {
+		return false
 	}
 	now := ProcStart(row.PID)
 	return now != "" && now != row.ProcStart
