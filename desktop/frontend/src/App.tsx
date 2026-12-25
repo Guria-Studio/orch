@@ -28,6 +28,7 @@ import { IconButton, StatusDot } from "./shell/bits";
 import { ConfirmDiscard, FileView, prefetchEditor } from "./shell/Files";
 import { whenIdle } from "./chunkLoad";
 import { dirtyKeys, draftOf, dropDraft, moveDraft, moveViewState, subscribeDrafts } from "./editor";
+import { draftStore } from "./draftStore";
 import { InitOrchDialog } from "./shell/InitOrch";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { Toaster } from "./shell/Toaster";
@@ -176,7 +177,7 @@ export default function App() {
     for (const t of all) {
       const n = retarget(t);
       if (n === t) continue;
-      moveDraft(tabKey(t), tabKey(n));
+      if (n.kind === "file") moveDraft(tabKey(t), tabKey(n), n);
       moveViewState(tabKey(t), tabKey(n));
     }
     setLayout((l) => panes.rekey(l, retarget));
@@ -380,6 +381,17 @@ export default function App() {
   // shiki's runtime (markdown, code and diff highlighting) the same way, so
   // the first highlighted view does not wait on it.
   useEffect(() => whenIdle(prefetchShiki), []);
+
+  // The files left unsaved when the app last ended open again with their text
+  // (draftStore.ts). A file already open by then starts again, from its draft.
+  const [draftsBack, setDraftsBack] = useState(0);
+  useEffect(() => {
+    void draftStore.restore().then((tabs) => {
+      if (!tabs.length) return;
+      tabs.forEach(open);
+      setDraftsBack((n) => n + 1);
+    });
+  }, []);
 
   // The conversations kept from earlier launches show at once, each under its
   // folder, with no agent started: the next message to one wakes it.
@@ -829,7 +841,7 @@ export default function App() {
       );
     } else if (current.kind === "file") {
       const root = current.root;
-      main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} servers={servers} />;
+      main = <FileView key={draftsBack} root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} servers={servers} />;
     } else if (current.kind === "task") {
       main = taskProject && task ? (
         <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: projectBase(taskProject), task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} servers={servers} />

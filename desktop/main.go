@@ -34,9 +34,10 @@ func main() {
 	runAskpassIfRequested()
 	useLoginShellPath()
 
-	settings, err := loadSettings(settingsPath())
-	if err != nil {
-		log.Printf("orch-desktop: %v; starting with no projects", err)
+	settings, loadErr := loadSettings(settingsPath())
+	if loadErr != nil {
+		log.Printf("orch-desktop: %v; starting with no projects", loadErr)
+		settings = Settings{} // nothing of a half-read file is used
 	}
 	projects := newProjects(settings)
 	chat := newChatService()
@@ -63,6 +64,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// Given to application.New, which comes before the window it shows.
+	var reveal lateReveal
 	app := application.New(application.Options{
 		Name:        "orch",
 		Description: "Run AI coding agents as a team",
@@ -79,6 +82,8 @@ func main() {
 			application.NewService(search),
 			application.NewService(servers),
 			application.NewService(findings),
+			// The unsaved text of file tabs (drafts.go).
+			application.NewService(newDrafts(draftsPath(devBuild), time.Now)),
 			application.NewService(notifier),
 		},
 		// guard.go: only the window's own page reaches the bindings and the
@@ -88,7 +93,11 @@ func main() {
 			// Closing the window keeps orch in the tray: runs go on.
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
+		// A second launch ends here, after asking the first to show its window.
+		SingleInstance: singleInstance(devBuild, reveal.call),
 	})
+	// After application.New (settingsfile.go says why).
+	projects.asideSettings(loadErr, time.Now())
 	chat.emit = func(name string, data any) { app.Event.Emit(name, data) }
 	terminals.emit = chat.emit
 	search.emit = chat.emit
@@ -100,6 +109,7 @@ func main() {
 	findings.emit = chat.emit
 	// Every shared port's tunnel ends with the app (Quit, ⌘Q): none outlives it.
 	app.OnShutdown(shares.shutdown)
+	app.Menu.Set(applicationMenu(devBuild))
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "orch",
@@ -132,6 +142,24 @@ func main() {
 		BackgroundColour: application.NewRGB(10, 10, 10), // the page's --color-bg
 	})
 
+	keeper := &windowKeeper{
+		fullscreen:      window.IsFullscreen,
+		leaveFullscreen: window.UnFullscreen,
+		hide:            func() { window.Hide() },
+		show:            func() { bringToFront(window) },
+	}
+	// A hook, not OnWindowEvent: Wails' own listener for this event destroys
+	// the window, and only a hook runs before it and can cancel it. It cannot
+	// hold a quit back: cleanup (Wails' application.go) drops every window from
+	// the app's list before their closing events are handled, so on a quit
+	// they find no window and this never runs.
+	window.RegisterHook(wevents.Common.WindowClosing, func(e *application.WindowEvent) { keeper.closing(e.Cancel) })
+	window.OnWindowEvent(wevents.Common.WindowFullscreen, func(*application.WindowEvent) { keeper.enteredFullscreen() })
+	window.OnWindowEvent(wevents.Common.WindowUnFullscreen, func(*application.WindowEvent) { keeper.leftFullscreen() })
+	// The Dock needs nothing: Wails shows the hidden window when its icon is
+	// clicked and no window is visible.
+	reveal.set(keeper.reveal)
+
 	// Wails reports a drop with the paths and the drop target's attributes;
 	// the page's file tree turns it into Files.Import.
 	window.OnWindowEvent(wevents.Common.WindowFilesDropped, func(e *application.WindowEvent) {
@@ -148,10 +176,7 @@ func main() {
 		log.Printf("orch-desktop: %v; the tray shows the label only", err)
 	}
 	menu := app.NewMenu()
-	menu.Add("Open orch").OnClick(func(*application.Context) {
-		window.Show()
-		window.Focus()
-	})
+	menu.Add("Open orch").OnClick(func(*application.Context) { keeper.reveal() })
 	menu.AddSeparator()
 	menu.Add("Quit orch").OnClick(func(*application.Context) { app.Quit() })
 	tray.SetMenu(menu)

@@ -3,6 +3,7 @@
 
 import * as Browser from "./browser.js";
 import * as ChatService from "./chatservice.js";
+import * as Drafts from "./drafts.js";
 import * as Files from "./files.js";
 import * as Findings from "./findings.js";
 import * as Git from "./git.js";
@@ -16,6 +17,7 @@ import * as Tunnels from "./tunnels.js";
 export {
     Browser,
     ChatService,
+    Drafts,
     Files,
     Findings,
     Git,
@@ -42,6 +44,7 @@ export type {
     DesktopUpdate,
     DirList,
     DiscardFacts,
+    DraftList,
     Entry,
     FileContent,
     FindingFailure,
@@ -66,8 +69,10 @@ export type {
     RemoteTab,
     RunOutputEvent,
     SavedConversation,
+    SavedDraft,
     SearchEvent,
     ServerInfo,
+    SettingsNotice,
     Share,
     ShareCapability,
     ShareFacts,

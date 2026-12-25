@@ -151,8 +151,8 @@ is taken it adds `-2`, `-3` and so on: it never replaces a file.
 callers (`projects.go`, `settings.go`, `browser.go`, `agenttrust.go`,
 `usage_spend.go`). Before writing it calls `loadSettings(path)`; when the
 existing file does not load it writes nothing and returns `codedErr` with code
-`settings.unreadable` and param `path`, English text "{path} cannot be read, so
-nothing was saved; restart orch to move it aside". Else it writes with
+`settings.unreadable` and param `path`, English text "orch could not read
+{path}, so nothing is saved until you restart orch". Else it writes with
 `writeFileAtomic`. So even when the move at startup failed, nothing is
 overwritten.
 
@@ -164,7 +164,10 @@ it must not touch the first one's file. The projects service gets the bound
 method `SettingsNotice() SettingsNotice`, where `SettingsNotice` has `Path`
 (json `path`), `MovedTo` (json `movedTo`) and `Error` (json `error`): all empty
 when the file loaded; `MovedTo` empty and `Error` set when it could not be
-moved.
+moved. `Error` is only the cause, without the advice to delete the file. A file
+that could not be moved is refused by `saveSettings` until the app starts again,
+even if somebody repairs it meanwhile: the settings in memory do not hold what it
+does.
 
 In the page, new module `src/settingsNotice.ts` with
 `reportSettingsNotice(read, push)`, called once from `src/main.tsx` with
@@ -177,11 +180,12 @@ empty ones. Your file was not deleted: it is at {path}", es "orch no pudo leer
 su configuración y empezó con una vacía. Tu archivo no se borró: está en
 {path}", pt "O orch não conseguiu ler as configurações e começou com uma vazia.
 Seu arquivo não foi apagado: está em {path}";
-`settings.not_moved` en "orch could not read its settings at {path}. Until you
-fix that file, no change is saved", es "orch no pudo leer su configuración en
-{path}. Hasta que arregles ese archivo no se guarda ningún cambio", pt "O orch
-não conseguiu ler as configurações em {path}. Até você corrigir esse arquivo,
-nenhuma alteração é salva"; and `code.settings.unreadable` in the three
+`settings.not_moved` en "orch could not read its settings at {path}. Fix that
+file and restart orch: no change is saved until then", es "orch no pudo leer su
+configuración en {path}. Arregla ese archivo y reinicia orch: hasta entonces no
+se guarda ningún cambio", pt "O orch não conseguiu ler as configurações em
+{path}. Corrija esse arquivo e reinicie o orch: até lá, nenhuma alteração é
+salva"; and `code.settings.unreadable` in the three
 languages.
 
 README: in *Use* item 1, after the sentence about `orch/desktop.json`, say how
@@ -227,15 +231,21 @@ Three changes to how the app lives, each in its own file, wired in
 **Closing hides (`desktop/window.go`).** A struct `windowKeeper` with func
 fields `fullscreen func() bool`, `leaveFullscreen func()`, `hide func()`,
 `show func()`, a mutex and a flag `hideAfterExit`. `closing(cancel func())`
-calls `cancel` first; then, when the window is in full screen, it sets the flag
-and calls `leaveFullscreen`, else it calls `hide` (hiding a full-screen window
-leaves an empty black Space, so it leaves full screen first). `leftFullscreen()`
-hides when the flag is set and clears it. `reveal()` clears the flag and calls
-`show`. In `main.go`, register `closing` with
+calls `cancel` first, then sets the flag, and only then asks `fullscreen`, so
+full screen ending in between still hides the window: when it is in full screen
+it calls `leaveFullscreen`, else `leftFullscreen`, which also clears a hide that
+an earlier close left pending (hiding a full-screen window leaves an empty
+black Space, so it leaves full screen first). `leftFullscreen()` hides
+when the flag is set and clears it. `enteredFullscreen()` calls
+`leaveFullscreen` again when the flag is set: macOS can ignore an exit asked
+for while the window animates into full screen. `reveal()` clears the flag and
+calls `show`; gaining focus does not clear it, because leaving full screen may
+give focus. In `main.go`, register `closing` with
 `window.RegisterHook(wevents.Common.WindowClosing, …)` passing `e.Cancel`, not
 with `OnWindowEvent`: Wails' own listener destroys the window, and only a hook
 runs before it. Register `leftFullscreen` on
-`wevents.Common.WindowUnFullscreen`. `show` un-minimises when `IsMinimised()`,
+`wevents.Common.WindowUnFullscreen` and `enteredFullscreen` on
+`wevents.Common.WindowFullscreen`. `show` un-minimises when `IsMinimised()`,
 then `Show()`, then `Focus()`; the tray's *Open orch* calls `reveal`. The Dock
 needs no code: Wails shows the hidden windows when its icon is clicked and none
 is visible. This hook cannot block a quit: on quit Wails removes the windows
@@ -328,7 +338,14 @@ the edits started from (`editor.ts` `Draft.base`).
 `List() (DraftList, error)`: `DraftList` has `Drafts []SavedDraft` (json
 `drafts`, never null, oldest first) and `MovedTo string` (json `movedTo`). A
 file that does not parse is moved aside with `setAside` (F25.1.T1), its new
-path is `MovedTo`, and the list is empty.
+path is `MovedTo`, and the list is empty. When it cannot be read or moved,
+`List` returns the error and, until the app starts again, `Keep` and `Drop`
+write nothing and `Keep` is `drafts.write_failed`, even if somebody repairs the
+file meanwhile: what is in memory does not hold what the file does. The same
+first read deletes the `.drafts.json-*` files that a crash in the middle of a
+write left (the temporary names of `writeFileAtomic`): they hold unsaved text.
+Writes of the file go one at a time, in the order of the calls, since
+`writeFileAtomic` does not order two writes to one path.
 `Keep(d SavedDraft) error` adds or replaces one draft and writes the file with
 `writeFileAtomic` (0600). An empty `Root` or `Path` is an error. Limits, as
 constants: 2 MiB of text per draft (`drafts.too_large`) and 16 MiB for all
@@ -376,13 +393,17 @@ is not kept, and a later smaller `Keep` makes it kept again; the total limit
 likewise; `holdsSecrets` as a table, and keeping `config/.env.local` returns
 `drafts.secret`, writes nothing (the file on disk never contains the text) and
 `unsaved()` says it is not kept; a file holding `{` is moved aside with its
-content intact and `MovedTo` names it; `newDrafts` creates and reads nothing (a path in a missing
+content intact and `MovedTo` names it; one that cannot be moved is still whole
+after a `Keep` and a `Drop`, also when it was repaired between them; a leftover
+temporary file is gone after the first call and other files of the folder are
+not; of two `Keep` calls for one draft, the second text is the one in the file;
+`newDrafts` creates and reads nothing (a path in a missing
 folder stays missing); `unsaved()` returns while a write is blocked (the write
 function is injected and waits on a channel); the development and release file
 names differ; every `drafts.` code is in the three dictionaries.
 
 - **Model**: claude/sonnet
-- **Estimate**: 3h
+- **Estimate**: 4h
 - **Reason**: A small store with clear limits and a contract fixed here; standard tier.
 - **Dependencies**: F25.1.T2
 - **Files**:

@@ -81,12 +81,16 @@ export function writeOutcome(res: { conflict: boolean; version: string }): DocEv
 }
 
 // Unsaved text by tab key (tabs.ts tabKey), so it outlives the tab's view
-// when another tab is shown, and the tab bar and close can ask. base is the
-// version the edits started from, for the conflict check on save. Listeners
-// hear only when the set of dirty tabs changes, never per keystroke.
-export type Draft = { text: string; base: string };
+// when another tab is shown, and the tab bar and close can ask; draftStore.ts
+// keeps a copy that outlives the app. root and path are the file's (a key
+// cannot be split back: a root can hold a colon). base is the version the
+// edits started from, for the conflict check on save. subscribeDrafts hears
+// only when the set of dirty tabs changes, never per keystroke.
+export type Draft = { root: string; path: string; text: string; base: string };
+export type DraftChange = { type: "keep"; draft: Draft } | { type: "drop"; root: string; path: string };
 const drafts = new Map<string, Draft>();
 const listeners = new Set<() => void>();
+const changeListeners = new Set<(c: DraftChange) => void>();
 let snapshot: ReadonlySet<string> = new Set();
 
 function changed() {
@@ -94,14 +98,36 @@ function changed() {
   listeners.forEach((fn) => fn());
 }
 
+const tell = (c: DraftChange) => changeListeners.forEach((fn) => fn(c));
+
+/** Hears every change of a draft, keystrokes included; returns how to stop. */
+export function onDraftChange(fn: (c: DraftChange) => void): () => void {
+  changeListeners.add(fn);
+  return () => {
+    changeListeners.delete(fn);
+  };
+}
+
 export function keepDraft(key: string, d: Draft) {
   const fresh = !drafts.has(key);
   drafts.set(key, d);
   if (fresh) changed();
+  tell({ type: "keep", draft: d });
 }
 
 export function dropDraft(key: string) {
-  if (drafts.delete(key)) changed();
+  const d = drafts.get(key);
+  if (!d) return;
+  drafts.delete(key);
+  changed();
+  tell({ type: "drop", root: d.root, path: d.path });
+}
+
+/** Puts back a draft kept from an earlier launch: onDraftChange is not told, and one already there stays. */
+export function seedDraft(key: string, d: Draft) {
+  if (drafts.has(key)) return;
+  drafts.set(key, d);
+  changed();
 }
 
 export const draftOf = (key: string): Draft | undefined => drafts.get(key);
@@ -113,8 +139,8 @@ export const openingText = (key: string, fileText: string): string => draftOf(ke
 export const dirtyKeys = (): ReadonlySet<string> => snapshot;
 
 // A remote buffer while its server is not connected (D23, FR-34): the text and
-// the dirty state stay in drafts (nothing here drops them), the view turns
-// read-only, and nothing is cached to disk.
+// the dirty state stay in drafts (nothing here drops them) and in the drafts
+// file on this Mac (draftStore.ts), and the view turns read-only.
 export function bufferLocked(root: string, s: ServersState): boolean {
   return !canAct(root, s).ok;
 }
@@ -137,14 +163,18 @@ export function saveRequest(key: string, root: string, s: ServersState): SaveReq
   return g.ok ? { ok: true, text: d.text, base: d.base } : g;
 }
 
-// Moves the unsaved draft of a tab whose file moved (tab keys change with the
-// path); the dirty set is told, so the tab bar's dot follows.
-export function moveDraft(fromKey: string, toKey: string) {
+// Moves the unsaved draft of a tab whose file moved to `to` (tab keys change
+// with the path); the dirty set is told, so the tab bar's dot follows. The new
+// place is told before the old one goes, so the drafts file always has the text.
+export function moveDraft(fromKey: string, toKey: string, to: { root: string; path: string }) {
   const d = drafts.get(fromKey);
   if (!d || fromKey === toKey) return;
+  const moved = { ...d, root: to.root, path: to.path };
   drafts.delete(fromKey);
-  drafts.set(toKey, d);
+  drafts.set(toKey, moved);
   changed();
+  tell({ type: "keep", draft: moved });
+  tell({ type: "drop", root: d.root, path: d.path });
 }
 
 // Monaco's view state (cursor, selection, scroll, folds) by tab key, kept when

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialServers, serversReducer } from "./servers";
-import { bufferReadOnly, saveRequest, docReducer, dirtyKeys, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, openingText, subscribeDrafts, writeOutcome, type Doc, type LanguageInfo } from "./editor";
+import { bufferReadOnly, saveRequest, docReducer, dirtyKeys, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, moveDraft, onDraftChange, openingText, seedDraft, subscribeDrafts, writeOutcome, type Doc, type DraftChange, type LanguageInfo } from "./editor";
 
 // A slice of what monaco.languages.getLanguages() returns.
 const langs: LanguageInfo[] = [
@@ -93,9 +93,9 @@ describe("docReducer", () => {
 describe("openingText", () => {
   it("is the unsaved draft when there is one, even an emptied one", () => {
     try {
-      keepDraft("file:/r:o.ts", { text: "edited", base: "v1" });
+      keepDraft("file:/r:o.ts", { root: "/r", path: "o.ts", text: "edited", base: "v1" });
       expect(openingText("file:/r:o.ts", "on disk")).toBe("edited");
-      keepDraft("file:/r:o.ts", { text: "", base: "v1" });
+      keepDraft("file:/r:o.ts", { root: "/r", path: "o.ts", text: "", base: "v1" });
       expect(openingText("file:/r:o.ts", "on disk")).toBe("");
     } finally {
       dropDraft("file:/r:o.ts"); // the drafts are one module-wide map
@@ -110,11 +110,11 @@ describe("drafts", () => {
   it("keeps unsaved text by tab and tells only when the set changes", () => {
     let calls = 0;
     const off = subscribeDrafts(() => calls++);
-    keepDraft("file:/r:a.ts", { text: "x", base: "v1" });
-    keepDraft("file:/r:a.ts", { text: "xy", base: "v1" }); // a keystroke: no new notice
+    keepDraft("file:/r:a.ts", { root: "/r", path: "a.ts", text: "x", base: "v1" });
+    keepDraft("file:/r:a.ts", { root: "/r", path: "a.ts", text: "xy", base: "v1" }); // a keystroke: no new notice
     expect(calls).toBe(1);
     expect(dirtyKeys().has("file:/r:a.ts")).toBe(true);
-    expect(draftOf("file:/r:a.ts")).toEqual({ text: "xy", base: "v1" });
+    expect(draftOf("file:/r:a.ts")).toEqual({ root: "/r", path: "a.ts", text: "xy", base: "v1" });
     const before = dirtyKeys();
     dropDraft("file:/r:a.ts");
     dropDraft("file:/r:a.ts");
@@ -126,6 +126,63 @@ describe("drafts", () => {
   });
 });
 
+describe("what onDraftChange tells", () => {
+  const a = { root: "/r", path: "a.ts", text: "x", base: "v1" };
+  const told = (fn: () => void) => {
+    const seen: DraftChange[] = [];
+    const off = onDraftChange((c) => seen.push(c));
+    fn();
+    off();
+    return seen;
+  };
+
+  it("is every keystroke, and one drop with the file's folder and path", () => {
+    const seen = told(() => {
+      keepDraft("file:/r:a.ts", a);
+      keepDraft("file:/r:a.ts", { ...a, text: "xy" });
+      dropDraft("file:/r:a.ts");
+      dropDraft("file:/r:a.ts"); // nothing there any more
+    });
+    expect(seen).toEqual([
+      { type: "keep", draft: a },
+      { type: "keep", draft: { ...a, text: "xy" } },
+      { type: "drop", root: "/r", path: "a.ts" },
+    ]);
+    keepDraft("file:/r:a.ts", a); // off: nobody hears
+    dropDraft("file:/r:a.ts");
+    expect(seen).toHaveLength(3);
+  });
+
+  it("is a keep of the new place, then a drop of the old one, for a move", () => {
+    keepDraft("file:/r:a.ts", a);
+    const seen = told(() => moveDraft("file:/r:a.ts", "file:/r:lib/a.ts", { root: "/r", path: "lib/a.ts" }));
+    const moved = { ...a, path: "lib/a.ts" };
+    expect(seen).toEqual([
+      { type: "keep", draft: moved },
+      { type: "drop", root: "/r", path: "a.ts" },
+    ]);
+    expect(draftOf("file:/r:a.ts")).toBeUndefined();
+    expect(draftOf("file:/r:lib/a.ts")).toEqual(moved);
+    expect([...dirtyKeys()]).toEqual(["file:/r:lib/a.ts"]);
+    expect(told(() => moveDraft("file:/r:none.ts", "file:/r:b.ts", { root: "/r", path: "b.ts" }))).toEqual([]);
+    dropDraft("file:/r:lib/a.ts");
+  });
+
+  it("is nothing for a restored draft, which marks its tab and never replaces one", () => {
+    let dirty = 0;
+    const off = subscribeDrafts(() => dirty++);
+    expect(told(() => seedDraft("file:/r:a.ts", a))).toEqual([]);
+    expect(dirty).toBe(1);
+    expect(dirtyKeys().has("file:/r:a.ts")).toBe(true);
+    expect(draftOf("file:/r:a.ts")).toEqual(a);
+    expect(told(() => seedDraft("file:/r:a.ts", { ...a, text: "older" }))).toEqual([]);
+    expect(draftOf("file:/r:a.ts")).toEqual(a);
+    expect(dirty).toBe(1);
+    off();
+    dropDraft("file:/r:a.ts");
+  });
+});
+
 describe("remote buffers offline (D23)", () => {
   const root = "remote://ab12cd34/srv/app";
   const key = "file:remote://ab12cd34/srv/app:o.ts";
@@ -134,11 +191,11 @@ describe("remote buffers offline (D23)", () => {
   const file = { binary: false, truncated: false };
 
   it("stays dirty with its text through offline and back", () => {
-    keepDraft(key, { text: "edited", base: "v1" });
+    keepDraft(key, { root, path: "o.ts", text: "edited", base: "v1" });
     for (const state of ["reconnecting", "offline", "connected"]) {
       expect(bufferReadOnly(file, root, at(state))).toBe(state !== "connected");
       expect(dirtyKeys().has(key)).toBe(true);
-      expect(draftOf(key)).toEqual({ text: "edited", base: "v1" });
+      expect(draftOf(key)).toEqual({ root, path: "o.ts", text: "edited", base: "v1" });
     }
     dropDraft(key);
   });
@@ -150,13 +207,13 @@ describe("remote buffers offline (D23)", () => {
     expect(bufferReadOnly({ binary: true, truncated: false }, root, at("connected"))).toBe(true);
   });
   it("refuses a save while offline and keeps the draft", () => {
-    keepDraft(key, { text: "edited", base: "v1" });
+    keepDraft(key, { root, path: "o.ts", text: "edited", base: "v1" });
     expect(saveRequest(key, root, at("offline"))).toMatchObject({ ok: false, action: "save", code: "remote.offline" });
     expect(draftOf(key)?.text).toBe("edited");
     dropDraft(key);
   });
   it("saves after reconnect with the old base, so the conflict check runs", () => {
-    keepDraft(key, { text: "edited", base: "v1" });
+    keepDraft(key, { root, path: "o.ts", text: "edited", base: "v1" });
     expect(saveRequest(key, root, at("connected"))).toEqual({ ok: true, text: "edited", base: "v1" });
     // The file changed on the server meanwhile: Files.Write answers a conflict.
     let doc: Doc = { version: "v1", save: { kind: "idle" } };

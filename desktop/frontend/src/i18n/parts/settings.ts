@@ -115,6 +115,10 @@ export const en = {
   "settings.updates.check_hint": "Once a day the app asks GitHub (api.github.com) for orch's releases and, when a newer app is out, shows a link to it in the status bar. Nothing about you or your projects is sent, and nothing is downloaded or installed. ORCH_NO_UPDATE_CHECK=1 also turns it off.",
   "settings.updates.off": "Off",
   "settings.updates.on": "Check",
+
+  "settings.moved_aside": "orch could not read its settings and started with empty ones. Your file was not deleted: it is at {path}",
+  "settings.not_moved": "orch could not read its settings at {path}. Fix that file and restart orch: no change is saved until then",
+  "code.settings.unreadable": "orch could not read {path}, so nothing is saved until you restart orch",
 };
 
 export const es = {
@@ -231,6 +235,10 @@ export const es = {
   "settings.updates.check_hint": "Una vez al día la app le pide a GitHub (api.github.com) las versiones de orch y, cuando hay una app más nueva, muestra un enlace en la barra de estado. No se envía nada sobre ti ni tus proyectos, y no se descarga ni instala nada. ORCH_NO_UPDATE_CHECK=1 también lo apaga.",
   "settings.updates.off": "Desactivado",
   "settings.updates.on": "Comprobar",
+
+  "settings.moved_aside": "orch no pudo leer su configuración y empezó con una vacía. Tu archivo no se borró: está en {path}",
+  "settings.not_moved": "orch no pudo leer su configuración en {path}. Arregla ese archivo y reinicia orch: hasta entonces no se guarda ningún cambio",
+  "code.settings.unreadable": "orch no pudo leer {path}, así que no se guarda nada hasta que reinicies orch",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -347,4 +355,8 @@ export const pt = {
   "settings.updates.check_hint": "Uma vez por dia o app pede ao GitHub (api.github.com) as versões do orch e, quando há um app mais novo, mostra um link na barra de status. Nada sobre você ou seus projetos é enviado, e nada é baixado nem instalado. ORCH_NO_UPDATE_CHECK=1 também desliga.",
   "settings.updates.off": "Desligado",
   "settings.updates.on": "Verificar",
+
+  "settings.moved_aside": "O orch não conseguiu ler as configurações e começou com uma vazia. Seu arquivo não foi apagado: está em {path}",
+  "settings.not_moved": "O orch não conseguiu ler as configurações em {path}. Corrija esse arquivo e reinicie o orch: até lá, nenhuma alteração é salva",
+  "code.settings.unreadable": "O orch não conseguiu ler {path}, então nada é salvo até você reiniciar o orch",
 } satisfies Shape<typeof en>;

@@ -85,15 +85,19 @@ func loadSettings(path string) (Settings, error) {
 	return s, nil
 }
 
+// saveSettings replaces the file at path with s (settingsfile.go). One that
+// is there and does not load, or did not at startup and stayed there, is left
+// alone: it holds what s does not.
 func saveSettings(path string, s Settings) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return err
+	_, refused := refusedSettings.Load(path)
+	if _, err := loadSettings(path); refused || err != nil {
+		return codedErr("settings.unreadable", "orch could not read "+path+", so nothing is saved until you restart orch", "path", path)
 	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o600)
+	return writeFileAtomic(path, append(b, '\n'))
 }
 
 // Projects serves the portfolio of the configured projects and lets the
@@ -108,6 +112,8 @@ type Projects struct {
 	handler  http.Handler
 	closeAll func()
 	err      error
+	// notice is what SettingsNotice answers (settingsfile.go).
+	notice SettingsNotice
 
 	// router sends the run methods of a root to its host and emit sends the
 	// "run-output" events; main wires both after the services exist.
