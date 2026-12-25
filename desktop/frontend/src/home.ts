@@ -1,4 +1,5 @@
-import { projectBase, type ProjectTasks } from "./api";
+import { projectBase, type AttentionReason, type NeedsAttention, type NeedsAttentionItem, type ProjectRun, type ProjectTasks } from "./api";
+import { byUrgency, newestFirst } from "./attention";
 import type { CiConfig } from "./delivery";
 import type { Quota } from "./shell/Usage";
 
@@ -6,7 +7,7 @@ import type { Quota } from "./shell/Usage";
 // in-process: /api/now (internal/dashboard/nowroutes.go), /api/ci and
 // /api/quota. Pure, so the screen only draws.
 
-export type NowRun = { run_id: string; started_at: string; updated_at: string; mode: string; status: string };
+export type NowRun = ProjectRun;
 export type NowDispatch = {
   task_id: string;
   title: string;
@@ -17,6 +18,7 @@ export type NowDispatch = {
   max_attempts: number; // config.yaml's retry.max_attempts; 0 when unset
   started_at: string;
   stalled: boolean; // the agent's log went silent (#533)
+  looping?: boolean; // it keeps making the same call; an older server never says
 };
 // /api/sprint's blockers: a blocked task and its reason.
 export type Blocker = { task_id: string; title: string; phase: number; reason: string; blocked_at: string | null; estimate_hours: number };
@@ -29,10 +31,12 @@ export type Now = {
   slots: { used: number; max: number };
   attention: Blocker[] | null;
   waiting_for_budget: BudgetWaiting[] | null;
+  needs_attention?: NeedsAttention; // absent from an older server, or a failed read
 };
 
-// Whether orch is running the project: "live" only while a run holds the run
-// lock or a dispatch is alive. null until /api/now answers.
+// Whether orch is running the project: "live" while the server judges, from
+// the processes (project.ReadRun), that a run or one of its agents is alive.
+// null until /api/now answers.
 export type Engine = { running: boolean; used: number; max: number };
 export function engine(now: Now | null): Engine | null {
   if (!now) return null;
@@ -57,49 +61,84 @@ type Where = { projectId: string; projectBase: string; projectName: string; task
 
 const time = (iso: string) => Date.parse(iso) || 0;
 
-// What needs a person, across projects, newest first: the blocked tasks with
-// their reason, agents gone silent, PRs whose CI failed on a task not done,
-// and tasks held for a provider's budget. A task is listed once, by the first
-// of those that applies (a reason says more than a CI reading).
-export type AttentionKind = "blocked" | "stalled" | "ci" | "budget";
-export type Attention = Where & { kind: AttentionKind; detail: string; resetAt?: string; at: string };
-export function needsAttention(list: ProjectNow[]): Attention[] {
-  const out: Attention[] = [];
-  for (const { project: p, now } of list) {
-    const tasks = new Map(p.tasks.map((x) => [x.id, x]));
-    const seen = new Set<string>();
-    const add = (kind: AttentionKind, taskId: string, title: string, detail: string, at: string, resetAt?: string) => {
-      if (seen.has(taskId)) return;
-      seen.add(taskId);
-      const tk = tasks.get(taskId);
-      out.push({
-        kind,
-        projectId: p.project_id,
-        projectBase: projectBase(p),
-        projectName: p.project_name || p.project_id,
-        taskId,
-        title: title || tk?.title || taskId,
-        detail,
-        at: at || tk?.last_updated || "",
-        ...(resetAt ? { resetAt } : {}),
-      });
+// What needs a person, across projects. The list is the server's
+// (/api/now's needs_attention): by urgency, then newest first, a budget wait
+// last. A server older than it gets olderServerAttention.
+export type AttentionKind = "run_died" | "question" | "blocked" | "stalled" | "looping" | "ci" | "budget";
+// taskId is "" for a run that died: it opens the folder.
+export type Attention = Where & { projectRoot: string; kind: AttentionKind; detail: string; resetAt?: string; at: string };
+const REASON: Record<AttentionKind, AttentionReason> = {
+  run_died: "run_died",
+  question: "question",
+  blocked: "blocked",
+  stalled: "stalled",
+  looping: "looping",
+  ci: "ci_failing",
+  budget: "budget_wait",
+};
+const KIND = Object.fromEntries(Object.entries(REASON).map(([kind, reason]) => [reason, kind])) as Record<AttentionReason, AttentionKind>;
+
+const at = (p: ProjectTasks) => ({ projectId: p.project_id, projectBase: projectBase(p), projectName: p.project_name || p.project_id, projectRoot: p.root });
+
+function serverAttention(p: ProjectTasks, now: Now, items: NeedsAttentionItem[]): Attention[] {
+  return items.map((i) => {
+    const wait = i.reason === "budget_wait" ? now.waiting_for_budget?.find((w) => w.task_id === i.task_id) : undefined;
+    return {
+      ...at(p),
+      kind: KIND[i.reason],
+      taskId: i.task_id,
+      title: i.title || i.task_id,
+      // A budget wait's detail is its provider, which the list does not say.
+      detail: i.reason === "budget_wait" ? (wait?.provider ?? "") : i.detail,
+      at: i.since,
+      ...(wait?.reset_at ? { resetAt: wait.reset_at } : {}),
     };
-    for (const b of now?.attention ?? []) add("blocked", b.task_id, b.title, b.reason ?? "", b.blocked_at ?? "");
-    for (const d of now?.working ?? []) if (d.stalled) add("stalled", d.task_id, d.title, "", d.started_at);
-    for (const x of p.tasks) if (x.ci_status === "failure" && x.status !== "done") add("ci", x.id, x.title, "", x.last_updated);
-    for (const w of now?.waiting_for_budget ?? []) add("budget", w.task_id, "", w.provider, "", w.reset_at);
-  }
-  return out.sort((a, b) => time(b.at) - time(a.at));
+  });
 }
 
-// The agents at work across projects, newest first. A stalled one is under
-// Needs attention instead.
+// Fallback for older servers: the blocked tasks with their reason, agents gone
+// silent, PRs whose CI failed on a task not done, and tasks held for a
+// provider's budget. A task is listed once, by the first of those that applies
+// (a reason says more than a CI reading).
+function olderServerAttention(p: ProjectTasks, now: Now | null): Attention[] {
+  const out: Attention[] = [];
+  const tasks = new Map(p.tasks.map((x) => [x.id, x]));
+  const seen = new Set<string>();
+  const add = (kind: AttentionKind, taskId: string, title: string, detail: string, since: string, resetAt?: string) => {
+    if (seen.has(taskId)) return;
+    seen.add(taskId);
+    const tk = tasks.get(taskId);
+    out.push({
+      ...at(p),
+      kind,
+      taskId,
+      title: title || tk?.title || taskId,
+      detail,
+      at: since || tk?.last_updated || "",
+      ...(resetAt ? { resetAt } : {}),
+    });
+  };
+  for (const b of now?.attention ?? []) add("blocked", b.task_id, b.title, b.reason ?? "", b.blocked_at ?? "");
+  for (const d of now?.working ?? []) if (d.stalled) add("stalled", d.task_id, d.title, "", d.started_at);
+  for (const x of p.tasks) if (x.ci_status === "failure" && x.status !== "done") add("ci", x.id, x.title, "", x.last_updated);
+  for (const w of now?.waiting_for_budget ?? []) add("budget", w.task_id, "", w.provider, "", w.reset_at);
+  return out;
+}
+
+export function needsAttention(list: ProjectNow[]): Attention[] {
+  const out = list.flatMap(({ project: p, now }) => (now?.needs_attention ? serverAttention(p, now, now.needs_attention.items) : olderServerAttention(p, now)));
+  const served = list.some((x) => x.now?.needs_attention);
+  return out.sort((a, b) => (served ? byUrgency(REASON[a.kind], REASON[b.kind]) : 0) || newestFirst(a.at, b.at));
+}
+
+// The agents at work across projects, newest first. A stalled or looping one
+// is under Needs attention instead.
 export type Working = Where & { provider: string; attempt: number; maxAttempts: number; startedAt: string };
 export function workingNow(list: ProjectNow[]): Working[] {
   return list
     .flatMap(({ project: p, now }) =>
       (now?.working ?? [])
-        .filter((d) => !d.stalled)
+        .filter((d) => !d.stalled && !d.looping)
         .map((d) => ({
           projectId: p.project_id,
           projectBase: projectBase(p),

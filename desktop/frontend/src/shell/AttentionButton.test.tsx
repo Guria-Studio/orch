@@ -7,8 +7,8 @@ import { AttentionButton } from "./AttentionButton";
 afterEach(cleanup);
 
 const items: AttentionItem[] = [
-  { projectBase: "alpha", projectName: "Alpha", projectRoot: "/p/alpha", taskId: "F1.T1", title: "Wire the thing", reason: "question", at: "2026-12-18T10:00:00Z" },
-  { projectBase: "beta", projectName: "Beta", projectRoot: "/p/beta", taskId: "F2.T3", title: "Fix the build", reason: "ci_failing", at: "2026-12-18T11:00:00Z" },
+  { projectBase: "alpha", projectName: "Alpha", projectRoot: "/p/alpha", taskId: "F1.T1", title: "Wire the thing", reason: "question", at: "2026-12-18T10:00:00Z", detail: "" },
+  { projectBase: "beta", projectName: "Beta", projectRoot: "/p/beta", taskId: "F2.T3", title: "Fix the build", reason: "ci_failing", at: "2026-12-18T11:00:00Z", detail: "" },
 ];
 
 function mount(list: AttentionItem[] = items) {
@@ -73,5 +73,66 @@ describe("AttentionButton", () => {
     expect(document.activeElement).toBe(second);
     fireEvent.keyDown(second, { key: "ArrowUp" });
     expect(document.activeElement).toBe(first);
+  });
+});
+
+describe("AttentionButton reasons and a died run", () => {
+  const words = {
+    run_died: "Run died",
+    question: "Question pending",
+    blocked: "Blocked",
+    stalled: "Agent stalled",
+    looping: "Agent looping",
+    ci_failing: "CI failing",
+    budget_wait: "Waiting for budget",
+  } as const;
+  const died: AttentionItem = { projectBase: "gamma", projectName: "Gamma", projectRoot: "/p/gamma", taskId: "", title: "", reason: "run_died", at: "", detail: "" };
+  const open = () => fireEvent.click(screen.getByRole("button", { name: /need/ }));
+
+  it.each(Object.entries(words))("%s has its words", (reason, text) => {
+    mount([{ ...items[0], reason: reason as AttentionItem["reason"] }]);
+    open();
+    expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  it("a died run shows the project alone and calls onOpenProject", () => {
+    const onOpenTask = vi.fn();
+    const onOpenProject = vi.fn();
+    render(<AttentionButton items={[died]} onOpenTask={onOpenTask} onOpenProject={onOpenProject} />);
+    open();
+    expect(screen.getByText("Gamma")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Gamma/ }));
+    expect(onOpenProject).toHaveBeenCalledWith("gamma");
+    expect(onOpenTask).not.toHaveBeenCalled();
+    expect(screen.queryByText("Run died")).toBeNull();
+  });
+
+  it("without onOpenProject a died run is plain text and the arrow keys skip it", () => {
+    mount([items[0], died, items[1]]);
+    open();
+    expect(screen.getByText("Run died")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Gamma/ })).toBeNull();
+    const first = screen.getByRole("button", { name: /Alpha/ });
+    const last = screen.getByRole("button", { name: /Beta/ });
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(last);
+    fireEvent.keyDown(last, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(last);
+  });
+
+  it("focuses the first row that is a button when the died run comes first", () => {
+    mount([died, items[0]]);
+    open();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Alpha/ }));
+  });
+});
+
+describe("AttentionButton with a cut list", () => {
+  it("says there are more than it counts", () => {
+    mount([{ ...items[0], more: true }]);
+    const dot = screen.getByRole("button", { name: "1+ tasks need you" });
+    expect(dot.textContent).toBe("1+!");
   });
 });

@@ -186,6 +186,13 @@ describe("worktreeRows", () => {
     expect(r.agents[0]).toMatchObject({ working: true, attention: "stalled" });
   });
 
+  it("a looping agent's glyph is marked, from the project's list, on a worktree and on the checkout", () => {
+    const project = { tasks: [task({ status: "in-progress" })], needs_attention: { items: [{ task_id: "T7", title: "Seven", reason: "looping", since: "", detail: "" }], total: 1 } };
+    const wp = { root: ROOT, name: "app", project } as unknown as Workspace;
+    expect(rowOf(wp, orchOverview()).agents[0]).toMatchObject({ working: true, attention: "looping" });
+    expect(checkoutRow(wp, overview(), input()).agents[0]).toMatchObject({ attention: "looping" });
+  });
+
   it("a blocked task without a question and a done task give no glyph", () => {
     expect(rowOf(withTasks([task({ status: "blocked" })]), orchOverview()).agents).toEqual([]);
     expect(rowOf(withTasks([task({ status: "done" })]), orchOverview()).agents).toEqual([]);

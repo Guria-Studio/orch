@@ -1,44 +1,67 @@
-import { projectBase, type ProjectTasks, type Task } from "./api";
+import { projectBase, type AttentionReason, type NeedsAttention, type Project, type ProjectTasks, type Task } from "./api";
 
 // docs/arch/005-orca-style-sidebar.md C6 and decision D9. Signatures from F12.1.
-export type AttentionReason = "question" | "stalled" | "ci_failing";
-export type AttentionItem = { projectBase: string; projectName: string; projectRoot: string; taskId: string; title: string; reason: AttentionReason; at: string };
+export type { AttentionReason } from "./api";
+export type AttentionItem = { projectBase: string; projectName: string; projectRoot: string; taskId: string; title: string; reason: AttentionReason; at: string; detail: string; more?: boolean }; // more: urgent items may be missing
+export type OperatorReason = "question" | "stalled" | "looping";
 
-// Why a task needs the operator now: a question it is blocked on, or an
-// in-progress agent whose log went silent (#533). Null for everything else.
-export function needsOperator(t: Task): "question" | "stalled" | null {
-  if (t.status === "blocked" && t.question) return "question";
-  if (t.status === "in-progress" && t.stalled) return "stalled";
-  return null;
-}
+// What needs a person is decided by the server (internal/project/attention.go),
+// whose list each project carries. Its reasons, the most urgent first.
+const URGENCY: AttentionReason[] = ["run_died", "question", "blocked", "stalled", "looping", "ci_failing", "budget_wait"];
+export const byUrgency = (a: AttentionReason, b: AttentionReason): number => URGENCY.indexOf(a) - URGENCY.indexOf(b);
 
 // Unparseable timestamps sort last, so a bad value never throws the order off.
 const millis = (s: string): number => {
   const n = Date.parse(s);
   return Number.isNaN(n) ? Number.NEGATIVE_INFINITY : n;
 };
+export const newestFirst = (a: string, b: string): number => {
+  const [x, y] = [millis(a), millis(b)];
+  return x === y ? 0 : x > y ? -1 : 1;
+};
 
-// Every task across the projects that needs the operator, reason by
-// precedence question > stalled > ci_failing (the rule of src/home.ts), newest first.
+// Whether the server's cut left out items that may be urgent. A budget wait
+// sorts last, so a list holding one lost only waits.
+const mayHideUrgent = (list: NeedsAttention) => list.total > list.items.length && !list.items.some((i) => i.reason === "budget_wait");
+
+// Fallback for older servers, which send no list: the page's own rules for
+// one task, by precedence question > stalled > ci_failing.
+function olderServerReason(t: Task): "question" | "stalled" | "ci_failing" | null {
+  if (t.status === "blocked" && t.question) return "question";
+  if (t.status === "in-progress" && t.stalled) return "stalled";
+  return t.ci_status === "failure" && t.status !== "done" ? "ci_failing" : null;
+}
+
+// Why a task's agent needs the operator now: a question it is blocked on, or an
+// agent that went silent (#533) or repeats itself. Null for everything else.
+export function needsOperator(t: Task, p?: Pick<Project, "needs_attention"> | null): OperatorReason | null {
+  const list = p?.needs_attention;
+  const item = list?.items.find((i) => i.task_id === t.id);
+  // A task the cut may have left out is read by the page's rules.
+  const reason = item ? item.reason : !list || mayHideUrgent(list) ? olderServerReason(t) : null;
+  return reason === "question" || reason === "stalled" || reason === "looping" ? reason : null;
+}
+
+// What needs a person across the projects. A budget wait is left out: it asks
+// nothing of anyone. By urgency then newest first; newest first alone when
+// every project is on an older server, as before.
 export function railAttention(projects: ProjectTasks[]): AttentionItem[] {
   const items: AttentionItem[] = [];
   for (const p of projects) {
+    const where = { projectBase: projectBase(p), projectName: p.project_name, projectRoot: p.root };
+    if (p.needs_attention) {
+      const more = mayHideUrgent(p.needs_attention) ? { more: true } : {};
+      for (const i of p.needs_attention.items) {
+        if (i.reason === "budget_wait") continue;
+        items.push({ ...where, taskId: i.task_id, title: i.title, reason: i.reason, at: i.since, detail: i.detail, ...more });
+      }
+      continue;
+    }
     for (const t of p.tasks) {
-      const reason = needsOperator(t) ?? (t.ci_status === "failure" && t.status !== "done" ? "ci_failing" : null);
-      if (reason === null) continue;
-      items.push({
-        projectBase: projectBase(p),
-        projectName: p.project_name,
-        projectRoot: p.root,
-        taskId: t.id,
-        title: t.title,
-        reason,
-        at: t.last_updated,
-      });
+      const reason = olderServerReason(t);
+      if (reason !== null) items.push({ ...where, taskId: t.id, title: t.title, reason, at: t.last_updated, detail: "" });
     }
   }
-  return items.sort((a, b) => {
-    const [x, y] = [millis(a.at), millis(b.at)];
-    return x === y ? 0 : x > y ? -1 : 1;
-  });
+  const served = projects.some((p) => p.needs_attention);
+  return items.sort((a, b) => (served ? byUrgency(a.reason, b.reason) : 0) || newestFirst(a.at, b.at));
 }

@@ -14,6 +14,7 @@ export type RailProps = {
   onSettings: () => void;
   attention: AttentionItem[];
   onOpenTask: (projectBase: string, taskId: string) => void;
+  onOpenProject?: (projectBase: string) => void; // for a run that died
 };
 
 type Copy = { name: MessageKey; shortcut?: string; Icon: LucideIcon };
@@ -83,7 +84,7 @@ export function Rail(p: RailProps) {
         {view("quality")}
         <div className="relative">
           {view("agents")}
-          <AttentionButton items={p.attention} onOpenTask={p.onOpenTask} />
+          <AttentionButton items={p.attention} onOpenTask={p.onOpenTask} onOpenProject={p.onOpenProject} />
         </div>
         {view("skills")}
       </div>

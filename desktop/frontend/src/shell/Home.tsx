@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, CirclePause, Clock, Hourglass, Play, Server, Sparkles } from "lucide-react";
+import { AlertTriangle, CirclePause, CircleX, Clock, Hourglass, MessageCircleQuestion, Play, Repeat, Server, Sparkles } from "lucide-react";
 import { ago, canInitOrch, projectBase, type Workspace } from "../api";
 import type { Conversation } from "../chat";
 import type { CiResponse } from "../delivery";
@@ -157,7 +157,7 @@ export function Home(props: Props) {
             <ul>
               {attention.map((a) => (
                 <li key={`${a.projectBase}/${a.taskId}`}>
-                  <button type="button" onClick={() => props.onOpenTask(a.projectBase, a.taskId)} className={row} title={a.title}>
+                  <button type="button" onClick={() => (a.taskId ? props.onOpenTask(a.projectBase, a.taskId) : props.onOpenFolder(a.projectRoot))} className={row} title={a.title}>
                     <AttentionIcon kind={a.kind} />
                     <Where project={a.projectName} task={a.taskId} />
                     <AttentionText a={a} />
@@ -340,6 +340,9 @@ function AttentionIcon({ kind }: { kind: Attention["kind"] }) {
   if (kind === "ci") return <AlertTriangle className={`${cls} text-red-400`} />;
   if (kind === "blocked") return <CirclePause className={`${cls} text-red-400`} />;
   if (kind === "stalled") return <Hourglass className={`${cls} text-yellow-400`} />;
+  if (kind === "looping") return <Repeat className={`${cls} text-yellow-400`} />;
+  if (kind === "question") return <MessageCircleQuestion className={`${cls} text-yellow-400`} />;
+  if (kind === "run_died") return <CircleX className={`${cls} text-red-400`} />;
   return <Clock className={`${cls} text-muted-fg`} />;
 }
 
@@ -347,12 +350,13 @@ function AttentionText({ a }: { a: Attention }) {
   const t = useT();
   let text: string;
   if (a.kind === "ci") text = t("home.attention.ci");
-  else if (a.kind === "stalled") text = t("home.attention.stalled");
+  else if (a.kind === "stalled" || a.kind === "looping" || a.kind === "question" || a.kind === "run_died") text = t(`home.attention.${a.kind}`);
   else if (a.kind === "blocked") text = a.detail ? t("home.attention.blocked", { reason: a.detail }) : t("home.attention.blocked_plain");
   else {
     const reset = a.resetAt ? Date.parse(a.resetAt) : NaN;
     const provider = cliName(a.detail);
-    text = Number.isNaN(reset) ? t("home.attention.budget_plain", { provider }) : t("home.attention.budget", { provider, time: until(reset / 1000, Date.now()) });
+    if (!a.detail) text = t("home.attention.budget_unknown");
+    else text = Number.isNaN(reset) ? t("home.attention.budget_plain", { provider }) : t("home.attention.budget", { provider, time: until(reset / 1000, Date.now()) });
   }
   return (
     <span className="max-w-[50%] shrink-0 truncate" title={text}>

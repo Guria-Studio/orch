@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ProjectTasks, Task } from "./api";
+import type { AttentionReason, NeedsAttentionItem, ProjectTasks, Task } from "./api";
 import { needsOperator, railAttention } from "./attention";
 
 function task(over: Partial<Task> & { id: string }): Task {
@@ -101,5 +101,75 @@ describe("railAttention", () => {
       project({ tasks: [task({ id: "T1", status: "todo" }), task({ id: "T2", status: "blocked" }), task({ id: "T3", status: "in-progress" })] }),
     ]);
     expect(items).toEqual([]);
+  });
+});
+
+const item = (task_id: string, reason: AttentionReason, over: Partial<NeedsAttentionItem> = {}): NeedsAttentionItem => ({
+  task_id,
+  title: task_id && `Task ${task_id}`,
+  reason,
+  since: "2026-12-18T10:00:00Z",
+  detail: "",
+  ...over,
+});
+const served = (items: NeedsAttentionItem[], over: Partial<ProjectTasks> & { tasks?: Task[] } = {}): ProjectTasks =>
+  project({ tasks: [], needs_attention: { items, total: items.length }, ...over });
+
+describe("the server's answer", () => {
+  it("is used instead of the page's rules: a task only the page would flag is absent", () => {
+    const p = served([item("T2", "blocked", { detail: "no token" })], {
+      tasks: [task({ id: "T1", status: "in-progress", stalled: true }), task({ id: "T2", status: "blocked" })],
+    });
+    expect(railAttention([p])).toEqual([
+      { projectBase: "/p/orch", projectName: "orch", projectRoot: "/work/orch", taskId: "T2", title: "Task T2", reason: "blocked", at: "2026-12-18T10:00:00Z", detail: "no token" },
+    ]);
+  });
+
+  it("orders two projects by urgency, then newest first", () => {
+    const one = served([item("A", "blocked", { since: "2026-12-18T12:00:00Z" }), item("B", "ci_failing", { since: "2026-12-18T13:00:00Z" })]);
+    const two = served([item("", "run_died", { since: "2026-12-10T00:00:00Z" }), item("C", "blocked", { since: "2026-12-18T14:00:00Z" })], { project_id: "web" });
+    expect(railAttention([one, two]).map((i) => [i.projectBase, i.taskId, i.reason])).toEqual([
+      ["/p/web", "", "run_died"],
+      ["/p/web", "C", "blocked"],
+      ["/p/orch", "A", "blocked"],
+      ["/p/orch", "B", "ci_failing"],
+    ]);
+  });
+
+  it("leaves a budget wait out", () => {
+    expect(railAttention([served([item("A", "budget_wait")])])).toEqual([]);
+  });
+
+  it("an empty list is empty, whatever the tasks say", () => {
+    expect(railAttention([served([], { tasks: [task({ id: "T1", status: "in-progress", stalled: true })] })])).toEqual([]);
+  });
+
+  it("needsOperator answers question, stalled, looping or null from the items", () => {
+    const t = task({ id: "T1", status: "in-progress", stalled: true });
+    expect(needsOperator(t, served([item("T1", "looping")]))).toBe("looping");
+    expect(needsOperator(t, served([item("T1", "question")]))).toBe("question");
+    expect(needsOperator(t, served([item("T1", "stalled")]))).toBe("stalled");
+    expect(needsOperator(t, served([item("T1", "ci_failing")]))).toBeNull();
+    expect(needsOperator(t, served([item("T9", "stalled")]))).toBeNull();
+    expect(needsOperator(t, project({ tasks: [t] }))).toBe("stalled");
+  });
+});
+
+describe("a list the server cut", () => {
+  const cut = (items: NeedsAttentionItem[], tasks: Task[] = []) => project({ tasks, needs_attention: { items, total: items.length + 3 } });
+
+  it("marks its items when what was left out can be urgent", () => {
+    expect(railAttention([cut([item("A", "blocked")])])[0].more).toBe(true);
+  });
+
+  it("does not mark them when it holds a budget wait, so only waits were left out", () => {
+    expect(railAttention([cut([item("A", "blocked"), item("B", "budget_wait")])])[0].more).toBeUndefined();
+    expect(railAttention([served([item("A", "blocked")])])[0].more).toBeUndefined();
+  });
+
+  it("needsOperator reads a task that may have been left out by the page's rules", () => {
+    const t = task({ id: "T1", status: "in-progress", stalled: true });
+    expect(needsOperator(t, cut([item("A", "blocked")]))).toBe("stalled");
+    expect(needsOperator(t, cut([item("A", "budget_wait")]))).toBeNull();
   });
 });

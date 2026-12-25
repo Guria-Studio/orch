@@ -4,10 +4,15 @@ import type { Shape } from "./shape";
 // (docs/arch/005-orca-style-sidebar.md C7, C8).
 export const en = {
   "agentsPanel.attention.name": { one: "{count} task needs you", other: "{count} tasks need you" },
+  "agentsPanel.attention.name_more": "{count}+ tasks need you",
   "agentsPanel.attention.title": "Needs you",
   "agentsPanel.attention.reason.question": "Question pending",
   "agentsPanel.attention.reason.stalled": "Agent stalled",
   "agentsPanel.attention.reason.ci_failing": "CI failing",
+  "agentsPanel.attention.reason.run_died": "Run died",
+  "agentsPanel.attention.reason.blocked": "Blocked",
+  "agentsPanel.attention.reason.looping": "Agent looping",
+  "agentsPanel.attention.reason.budget_wait": "Waiting for budget",
   "agentsPanel.working": "{count} working",
   "agentsPanel.waiting": "{count} waiting",
   "agentsPanel.none": "No agents running",
@@ -16,10 +21,15 @@ export const en = {
 
 export const es = {
   "agentsPanel.attention.name": { one: "{count} tarea te necesita", other: "{count} tareas te necesitan" },
+  "agentsPanel.attention.name_more": "{count}+ tareas te necesitan",
   "agentsPanel.attention.title": "Te necesitan",
   "agentsPanel.attention.reason.question": "Pregunta pendiente",
   "agentsPanel.attention.reason.stalled": "Agente detenido",
   "agentsPanel.attention.reason.ci_failing": "CI fallando",
+  "agentsPanel.attention.reason.run_died": "La ejecución murió",
+  "agentsPanel.attention.reason.blocked": "Bloqueada",
+  "agentsPanel.attention.reason.looping": "Agente en bucle",
+  "agentsPanel.attention.reason.budget_wait": "Esperando presupuesto",
   "agentsPanel.working": "{count} trabajando",
   "agentsPanel.waiting": "{count} esperando",
   "agentsPanel.none": "Ningún agente en ejecución",
@@ -28,10 +38,15 @@ export const es = {
 
 export const pt = {
   "agentsPanel.attention.name": { one: "{count} tarefa precisa de você", other: "{count} tarefas precisam de você" },
+  "agentsPanel.attention.name_more": "{count}+ tarefas precisam de você",
   "agentsPanel.attention.title": "Precisam de você",
   "agentsPanel.attention.reason.question": "Pergunta pendente",
   "agentsPanel.attention.reason.stalled": "Agente parado",
   "agentsPanel.attention.reason.ci_failing": "CI falhando",
+  "agentsPanel.attention.reason.run_died": "A execução morreu",
+  "agentsPanel.attention.reason.blocked": "Bloqueada",
+  "agentsPanel.attention.reason.looping": "Agente em loop",
+  "agentsPanel.attention.reason.budget_wait": "Esperando orçamento",
   "agentsPanel.working": "{count} trabalhando",
   "agentsPanel.waiting": "{count} esperando",
   "agentsPanel.none": "Nenhum agente em execução",
