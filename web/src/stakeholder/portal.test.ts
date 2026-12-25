@@ -54,6 +54,8 @@ describe("phaseName", () => {
   it("drops the plan's phase number, keeps a name without one", () => {
     expect(phaseName("F0 — Foundation")).toBe("Foundation")
     expect(phaseName("F12 - Pagos")).toBe("Pagos")
+    expect(phaseName("F3: Pagos")).toBe("Pagos")
+    expect(phaseName("F3: Pagos: tarjeta")).toBe("Pagos: tarjeta")
     expect(phaseName("Seguridad")).toBe("Seguridad")
   })
 })

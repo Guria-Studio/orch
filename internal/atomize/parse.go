@@ -14,22 +14,56 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Header and bullet regexes, ported verbatim from the _RE_* patterns in
 // orchestrator/atomize.py. The em/en/hyphen dash class and the tolerance
 // for 2-4 space bullet indents are spec requirements (docs/SPEC-FORMAT.md),
-// not incidental to the Python implementation.
+// not incidental to the Python implementation. The colon is Go only; orch
+// writes a dash.
 var (
-	rePhase       = regexp.MustCompile(`^#\s+F(\d+)\s*[—\-–]\s*(.+?)\s*$`)
-	rePackage     = regexp.MustCompile(`^##\s+F(\d+)\.(\d+)\s*[—\-–]\s*(.+?)\s*$`)
-	reTask        = regexp.MustCompile(`^###\s+F(\d+)\.(\d+)\.T(\d+)\s*[—\-–]\s*(.+?)\s*$`)
+	rePhase       = regexp.MustCompile(`^#\s+F(\d+)\s*[—\-–:]\s*(.+?)\s*$`)
+	rePackage     = regexp.MustCompile(`^##\s+F(\d+)\.(\d+)\s*[—\-–:]\s*(.+?)\s*$`)
+	reTask        = regexp.MustCompile(`^###\s+F(\d+)\.(\d+)\.T(\d+)\s*[—\-–:]\s*(.+?)\s*$`)
 	reFieldBullet = regexp.MustCompile(`^\s*[-*]\s+\*\*([^*]+)\*\*\s*:\s*(.*?)\s*$`)
 	reFileBullet  = regexp.MustCompile("^\\s*[-*]\\s+`([^`]+)`\\s*$")
 	reInlineFile  = regexp.MustCompile("`([^`]+)`")
 	reEstimate    = regexp.MustCompile(`^\s*([0-9]+(?:\.[0-9]+)?)\s*([dhm]?)`)
 	reDepSplit    = regexp.MustCompile(`[,;]`)
 )
+
+// What unreadHeader reads: a line of one to three `#` that opens with a
+// phase, package or task id, and the separator somebody may have put after it.
+var (
+	reHeaderLike   = regexp.MustCompile(`^#{1,3}\s*([Ff]\d+(?:\.\d+(?:\.[Tt]\d+)?)?)`)
+	reGluedSep     = regexp.MustCompile(`^[—–\-:.)\]|=]+`)
+	reDetachedSep  = regexp.MustCompile(`^(?:[—–:]+|[\-.)\]|=>/]+(?:\s|$))`)
+	headerByDotsIn = [...]string{"#", "##", "###"}
+)
+
+// unreadHeader reports whether line looks like a header that none of the
+// header patterns matched, and how to write it. The level comes from the id.
+func unreadHeader(line string) (form string, ok bool) {
+	m := reHeaderLike.FindStringSubmatchIndex(line)
+	if m == nil {
+		return "", false
+	}
+	rest := line[m[1]:]
+	// Checked here and not in the pattern, which would backtrack F1.1.T2b
+	// into the id F1.1.
+	if next, _ := utf8.DecodeRuneInString(rest); unicode.IsLetter(next) || unicode.IsDigit(next) {
+		return "", false
+	}
+	id := strings.ToUpper(line[m[2]:m[3]])
+	title := strings.TrimSpace(reGluedSep.ReplaceAllString(rest, ""))
+	title = strings.TrimSpace(reDetachedSep.ReplaceAllString(title, ""))
+	if title == "" {
+		title = "<título>"
+	}
+	return fmt.Sprintf("%s %s — %s", headerByDotsIn[strings.Count(id, ".")], id, title), true
+}
 
 // fieldMap ports _FIELD_MAP: lower-cased ES/EN bullet labels to the
 // ParsedTask field they set.
@@ -211,6 +245,12 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 	// whitespace toggles fence state; a line inside one is dropped
 	// entirely, never reaching the header/task/field matchers below.
 	inFence := false
+	// A header quoted in a ~~~ fence or in an HTML comment is not reported as
+	// unread. Neither hides a header the patterns match, as before.
+	inTilde, inComment := false, false
+	// Warnings and ParsedTask.Line count from the body, as Python did; the
+	// unread-header warning names the line of the file.
+	bodyStart := len(splitLines(text[:len(text)-len(body)]+"x")) - 1
 	for i, line := range splitLines(body) {
 		lineno := i + 1
 
@@ -269,6 +309,25 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 			}
 			taskState = "desc"
 			continue
+		}
+
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case inComment:
+			inComment = !strings.Contains(trimmed, "-->")
+		case strings.HasPrefix(trimmed, "~~~"):
+			inTilde = !inTilde
+		case strings.HasPrefix(trimmed, "<!--"):
+			inComment = !strings.Contains(trimmed, "-->")
+		case !inTilde:
+			if form, ok := unreadHeader(line); ok {
+				// Its fields are its own, not the task's above.
+				flush()
+				result.Warnings = append(result.Warnings, fmt.Sprintf(
+					"%s:%d: encabezado no reconocido '%s'; se ignora con sus campos. Forma correcta: '%s'",
+					name, bodyStart+lineno, strings.TrimRight(line, " \t"), form))
+				continue
+			}
 		}
 
 		if currentTask == nil {

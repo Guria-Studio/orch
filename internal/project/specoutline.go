@@ -19,8 +19,8 @@ type Outline struct {
 }
 
 var (
-	phaseHeader   = regexp.MustCompile(`^#\s+F(\d+)\s*[—–-]\s*(.+?)\s*$`)
-	packageHeader = regexp.MustCompile(`^##\s+F(\d+)\.(\d+)\s*[—–-]\s*(?:Package:\s*)?(.+?)\s*$`)
+	phaseHeader   = regexp.MustCompile(`^#\s+F(\d+)\s*[—–:-]\s*(.+?)\s*$`)
+	packageHeader = regexp.MustCompile(`^##\s+F(\d+)\.(\d+)\s*[—–:-]\s*(?:Package:\s*)?(.+?)\s*$`)
 	packageID     = regexp.MustCompile(`^F(\d+)\.(\d+)\.T\d+$`)
 )
 

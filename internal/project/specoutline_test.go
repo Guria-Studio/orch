@@ -55,6 +55,21 @@ func TestSpecOutline(t *testing.T) {
 	}
 }
 
+// The parser reads a colon after the id, so the outline does too.
+func TestSpecOutlineReadsAColonAsSeparator(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "f3.md"), []byte("# F3: Pagos: tarjeta\n\n## F3.1: Package: cobro\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := SpecOutline(root, "specs", []model.Task{{ID: "F3.1.T1", Phase: 3, SpecRef: "f3.md"}})
+	if err != nil {
+		t.Fatalf("SpecOutline: %v", err)
+	}
+	if got.Phases[3] != "Pagos: tarjeta" || got.Packages["3.1"] != "cobro" {
+		t.Errorf("outline = %+v, want phase \"Pagos: tarjeta\" and package \"cobro\"", got)
+	}
+}
+
 func TestPackageKey(t *testing.T) {
 	for id, want := range map[string]string{"F6.1.T1": "6.1", "F12.3.T10": "12.3", "gh-42": "", "F6.T1": ""} {
 		if got := PackageKey(id); got != want {
