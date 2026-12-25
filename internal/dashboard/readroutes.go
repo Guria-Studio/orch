@@ -137,24 +137,32 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	limit := clampLimit(r.URL.Query().Get("limit"))
 
-	// The tail is taken BEFORE the task filter, like Python. It means
-	// `?task_id=X&limit=200` can return fewer than 200 rows for X — the
-	// window is "the last 200 events", not "the last 200 events of X". Worth
-	// knowing, and worth not silently changing: the log view's scrollback and
-	// the SSE stream that appends to it have to agree on which window they
-	// are in.
-	events, err := s.state.AllEvents(r.Context(), limit)
+	// With a task_id, the last `limit` events OF THAT TASK. Python took the
+	// project's last `limit` first and filtered them, so a run that wrote a lot
+	// hid a task's own history.
+	//
+	// The SSE stream (stream.go) still joins on to it: both go by event id and
+	// filter by the same task, and the stream starts at the newest id when it
+	// opens. So the history followed by the stream is one sequence, with no row
+	// missing and none twice. An event written between the two requests is the
+	// client's to handle: with the stream opened first it is in both, as one
+	// row (raw.id); with the history read first it is in neither.
+	var (
+		events []project.Event
+		err    error
+	)
+	if taskID := r.URL.Query().Get("task_id"); taskID != "" {
+		events, err = s.state.Events(r.Context(), taskID, limit)
+	} else {
+		events, err = s.state.AllEvents(r.Context(), limit)
+	}
 	if err != nil {
 		s.failRead(w, "events", err)
 		return
 	}
 
-	taskID := r.URL.Query().Get("task_id")
 	rows := make([]eventPayload, 0, len(events))
 	for _, e := range events {
-		if taskID != "" && e.TaskID != taskID {
-			continue
-		}
 		rows = append(rows, formatEvent(e))
 	}
 	writeJSON(w, http.StatusOK, eventsPayload{Events: rows, Count: len(rows)})

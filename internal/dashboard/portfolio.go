@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/project"
 )
 
 // portfolioPayload is `/api/portfolio`'s body: one row per project the
@@ -77,6 +77,14 @@ type portfolioProject struct {
 
 	Spend     portfolioSpend `json:"spend"`
 	LastEvent *lastEventRow  `json:"last_event"`
+
+	// Run is /api/now's run without its spent_usd: null when the project has
+	// never run, and no key at all (the outer pointer) when it could not be
+	// read.
+	Run **nowRun `json:"run,omitempty"`
+	// NeedsAttention is /api/now's: what needs a person. Absent when it could
+	// not be read, never an empty list.
+	NeedsAttention *project.NeedsAttention `json:"needs_attention,omitempty"`
 }
 
 // portfolioSpend is an object rather than a bare number because there are two
@@ -168,25 +176,29 @@ func (s *Server) portfolioRow(ctx context.Context, now time.Time) portfolioProje
 		done7d = 0
 	}
 
-	blockedIDs := make([]string, 0)
-	for _, t := range view.Tasks {
-		if t.Status == model.StatusBlocked {
-			blockedIDs = append(blockedIDs, t.ID)
-		}
-	}
-	lastEvents, evErr := s.state.LastEventByTask(ctx, blockedIDs)
-	if evErr != nil {
+	// One read for the blockers' reasons and for the attention list.
+	last := s.readNewestEvents(ctx, view.Tasks)
+	if last.err != nil {
 		s.log.Error("portfolio: blocker reasons unavailable",
-			"project", s.paths.ID, "err", evErr)
-		lastEvents = nil
+			"project", s.paths.ID, "err", last.err)
 	}
 
-	health := sprintHealth(view.Tasks, done7d, lastEvents, now)
+	health := sprintHealth(view.Tasks, done7d, last.events, now)
 	row.VelocityPerDay = health.VelocityPerDay
 	row.ETADays = health.ETADays
 	row.ETADate = health.ETADate
 	row.Confidence = health.Confidence
 	row.Blockers = capBlockers(health.Blockers)
+
+	// No attention list without the run either: it would leave out a run that
+	// died, and nothing would say so.
+	if run, err := project.ReadRun(ctx, s.state, s.paths.StateDir()); err != nil {
+		s.log.Error("portfolio: run unavailable", "project", s.paths.ID, "err", err)
+	} else {
+		wire := runOnTheWire(run)
+		row.Run = &wire
+		row.NeedsAttention = s.needsAttention(ctx, view.Tasks, run, last, now)
+	}
 
 	if spends, err := s.state.AllSpend(ctx, time.Time{}); err != nil {
 		s.log.Error("portfolio: spend unavailable", "project", s.paths.ID, "err", err)

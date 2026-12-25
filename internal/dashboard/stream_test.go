@@ -19,12 +19,12 @@ import (
 // streamServer is a real listener, because that is what a stream needs: an
 // httptest.ResponseRecorder has no flush and no connection to close, so a test
 // against one would only be testing the loop's arithmetic.
-func streamServer(t *testing.T, f *fakeState) *httptest.Server {
+func streamServer(t *testing.T, st StateReader) *httptest.Server {
 	t.Helper()
 	root := writeProject(t, "spec_root: specs\n", testTasksJSON)
 	s, err := New(cfg(ProfileOperator, ""), Options{
 		Static: spaHandler(t),
-		State:  f,
+		State:  st,
 		Paths:  config.Paths{Root: root, ID: "demo", ConfigYAML: filepath.Join(root, "config.yaml")},
 	})
 	if err != nil {
