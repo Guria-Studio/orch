@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -213,7 +214,7 @@ func TestRunStatusIsLiveWhileAnotherRunWorks(t *testing.T) {
 	}
 	other := map[string]string{"run-1": "run-2", "run-2": "run-1"}[latest.RunID]
 	if err := backend.RecordDispatch(ctx, state.Dispatch{
-		RunID: other, TaskID: "F0.T1", Backend: "claude", PID: os.Getpid(), StartedAt: "2026-10-18T10:00:00Z",
+		RunID: other, TaskID: "F0.T1", Backend: "claude", PID: os.Getpid(), StartedAt: state.FormatTS(time.Now()),
 	}); err != nil {
 		t.Fatalf("RecordDispatch: %v", err)
 	}
@@ -252,7 +253,7 @@ func TestRunStatusWorkingIsWhatStillRuns(t *testing.T) {
 			}
 			for id, pid := range map[string]int{"F0.T1": gone - 1, "F0.T2": alive} {
 				if err := backend.RecordDispatch(ctx, state.Dispatch{
-					RunID: "run-1", TaskID: id, Backend: "claude", PID: pid, Attempt: 1, StartedAt: "2026-10-18T10:00:00Z",
+					RunID: "run-1", TaskID: id, Backend: "claude", PID: pid, Attempt: 1, StartedAt: state.FormatTS(time.Now()),
 				}); err != nil {
 					t.Fatalf("RecordDispatch: %v", err)
 				}
