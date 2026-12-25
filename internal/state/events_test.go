@@ -208,3 +208,56 @@ func TestAllSpendIsScopedToItsProject(t *testing.T) {
 		t.Errorf("zulu sees %d of alpha's spend rows", len(got))
 	}
 }
+
+func TestRunEnd(t *testing.T) {
+	ctx := context.Background()
+	b := seeded(t, "T1")
+	other := NewSQLite(b.db, "other", "/tmp/other")
+
+	add := func(b *SQLite, run, etype, task, ts string, pid int) {
+		t.Helper()
+		if err := b.AppendEvent(ctx, run, Event{
+			EventType: etype, TaskID: task, TS: ts, Extra: map[string]any{"pid": pid},
+		}); err != nil {
+			t.Fatalf("AppendEvent %s: %v", etype, err)
+		}
+	}
+	// "both": the newest run_ended wins over a later sprint_done.
+	add(b, "both", "run_ended", "", "2026-09-11T10:00:00Z", 1)
+	add(b, "both", "run_ended", "", "2026-09-11T10:01:00Z", 2)
+	add(b, "both", "sprint_done", "", "2026-09-11T10:02:00Z", 3)
+	// "sprint": sprint_done alone, then a later event that is neither.
+	add(b, "sprint", "sprint_done", "", "2026-09-11T11:00:00Z", 1)
+	add(b, "sprint", "block", "T1", "2026-09-11T11:05:00Z", 2)
+	// "open": neither; the newest by id, not by time, is the last.
+	add(b, "open", "dispatch", "T1", "2026-09-11T12:30:00Z", 1)
+	add(b, "open", "block", "T1", "2026-09-11T12:00:00Z", 2)
+	// Another project's events under the same run ids.
+	add(other, "open", "run_ended", "", "2026-09-11T13:00:00Z", 9)
+	add(other, "sprint", "run_ended", "", "2026-09-11T13:00:00Z", 9)
+
+	for _, c := range []struct{ run, event, ts, last string }{
+		{"both", "run_ended", "2026-09-11T10:01:00Z", "2026-09-11T10:02:00Z"},
+		{"sprint", "sprint_done", "2026-09-11T11:00:00Z", "2026-09-11T11:05:00Z"},
+		{"open", "", "", "2026-09-11T12:00:00Z"},
+		{"absent", "", "", ""},
+	} {
+		got, err := b.RunEnd(ctx, c.run)
+		if err != nil {
+			t.Fatalf("RunEnd(%s): %v", c.run, err)
+		}
+		if got.LastTS != c.last {
+			t.Errorf("%s: LastTS = %q, want %q", c.run, got.LastTS, c.last)
+		}
+		switch {
+		case c.event == "":
+			if got.Event != nil {
+				t.Errorf("%s: Event = %+v, want nil", c.run, got.Event)
+			}
+		case got.Event == nil:
+			t.Errorf("%s: no event, want %s", c.run, c.event)
+		case got.Event.EventType != c.event || got.Event.TS != c.ts || got.Event.RunID != c.run:
+			t.Errorf("%s: Event = %+v, want %s at %s", c.run, got.Event, c.event, c.ts)
+		}
+	}
+}

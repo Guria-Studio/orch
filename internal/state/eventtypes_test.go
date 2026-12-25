@@ -143,6 +143,12 @@ var goOnlyEventTypes = map[string]bool{
 	"salvage_accepted": true,
 	// A task added to or edited in tasks.json through orch (v0.22, #390).
 	"task_added": true, "task_edited": true, "provider_skip": true,
+	// How a run ended (finished, stopped, stuck or failed), its last event:
+	// without it a stopped, stuck or failed run looks like any other.
+	"run_ended": true,
+	// A wait on a provider's budget is over. A type of its own, not a
+	// budget_pause with another field: the dedup hash does not cover extra.
+	"budget_resumed": true,
 }
 
 // The four names the plan's FR-STATE-7 listed are not event types.

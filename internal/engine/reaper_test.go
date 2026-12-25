@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
 	"github.com/Guria-Studio/orch/internal/providers"
+	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
@@ -80,7 +82,54 @@ func (b *fakeBackend) RecordFinish(_ context.Context, _ string, d Dispatch, o Ou
 	return nil
 }
 
+// checkEventFields says whether an event of eventType may carry these fields,
+// by state.EventFields (#D9). The error names the type and the field.
+func checkEventFields(eventType string, extra map[string]any) error {
+	spec, ok := state.EventFields[eventType]
+	if !ok {
+		return fmt.Errorf("event %q has no entry in state.EventFields", eventType)
+	}
+	if !spec.Written {
+		return fmt.Errorf("event %q is written, but state.EventFields says no Go code writes it", eventType)
+	}
+	for field := range extra {
+		if !slices.Contains(spec.Fields, field) {
+			return fmt.Errorf("event %q carries the field %q, which state.EventFields does not list", eventType, field)
+		}
+	}
+	return nil
+}
+
+func TestCheckEventFields(t *testing.T) {
+	if err := checkEventFields(EventBlock, map[string]any{"reason": "r"}); err != nil {
+		t.Errorf("a listed field was refused: %v", err)
+	}
+	for name, c := range map[string]struct {
+		eventType string
+		extra     map[string]any
+		want      []string
+	}{
+		"unlisted field": {EventBlock, map[string]any{"why": 1}, []string{EventBlock, "why"}},
+		"unknown type":   {"no_such", nil, []string{"no_such"}},
+		"never written":  {"resume_adopt", nil, []string{"resume_adopt"}},
+	} {
+		err := checkEventFields(c.eventType, c.extra)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: %q does not name %q", name, err, w)
+			}
+		}
+	}
+}
+
 func (b *fakeBackend) AppendEngineEvent(_ context.Context, _, eventType, taskID, backend string, extra map[string]any) error {
+	if err := checkEventFields(eventType, extra); err != nil {
+		panic(err.Error())
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.events = append(b.events, recordedEvent{

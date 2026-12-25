@@ -665,3 +665,63 @@ func TestAttemptRowOutcomes(t *testing.T) {
 		}
 	}
 }
+
+// TestRecordedEventsMatchTheTable holds the events that do not go through
+// AppendEngineEvent, dispatches and outcomes, to state.EventFields (D9), with
+// every optional field set.
+func TestRecordedEventsMatchTheTable(t *testing.T) {
+	effort, tier := "high", "priority"
+	started := time.Date(2026, 9, 11, 18, 30, 0, 0, time.UTC)
+	full := providers.Result{
+		PermissionDenials:    []string{"Bash"},
+		Quota:                []providers.QuotaWindow{{}},
+		EffectiveModel:       "claude-haiku-4-5",
+		EffectiveEffort:      "low",
+		EffectiveServiceTier: "standard",
+		ErrorMessage:         "boom",
+		ExitCode:             1,
+		CostUSD:              0.5,
+	}
+	ok := full
+	ok.Success = true
+
+	for name, c := range map[string]struct {
+		outcome Outcome
+		want    string
+	}{
+		"success": {Outcome{Result: ok}, EventSuccess},
+		"fail":    {Outcome{Result: full, Failure: providers.FailureIDSpoof}, EventFail},
+		"timeout": {Outcome{Result: full, TimedOut: true, Failure: providers.FailureTimeout}, EventTimeout},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			b := openBackend(t)
+			d := recordDispatch("B-020")
+			d.Req.Route.Effort, d.Req.Route.ServiceTier = &effort, &tier
+			if err := RecordStart(ctx, b, "run-1", d, &Spawned{PID: 4242, StartedAt: started}, 1); err != nil {
+				t.Fatalf("RecordStart: %v", err)
+			}
+			o := c.outcome
+			o.StartedAt, o.Duration = started, time.Minute
+			if err := RecordFinish(ctx, b, "run-1", d, o, 1); err != nil {
+				t.Fatalf("RecordFinish: %v", err)
+			}
+			events, err := b.Events(ctx, "B-020", 0)
+			if err != nil {
+				t.Fatalf("Events: %v", err)
+			}
+			seen := map[string]bool{}
+			for _, ev := range events {
+				seen[ev.EventType] = true
+				if err := checkEventFields(ev.EventType, ev.Extra); err != nil {
+					t.Error(err)
+				}
+			}
+			for _, want := range []string{EventDispatch, c.want} {
+				if !seen[want] {
+					t.Errorf("no %s event was stored: %v", want, seen)
+				}
+			}
+		})
+	}
+}

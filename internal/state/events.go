@@ -72,6 +72,54 @@ func (b *SQLite) AllEvents(ctx context.Context, n int) ([]Event, error) {
 	return out, nil
 }
 
+// RunEnd is what a run's history says about its end.
+type RunEnd struct {
+	// Event is the run's newest run_ended, else its newest sprint_done, else
+	// nil.
+	Event *Event
+	// LastTS is the time of the run's newest event, "" when it has none.
+	LastTS string
+}
+
+// RunEnd reads how a run ended without loading its history: both queries walk
+// idx_events_run_ts, which SQLite would otherwise pass over for the project's
+// index and read every event the project has.
+func (b *SQLite) RunEnd(ctx context.Context, runID string) (RunEnd, error) {
+	var out RunEnd
+	err := b.db.read.QueryRowContext(ctx,
+		`SELECT ts FROM events INDEXED BY idx_events_run_ts
+		  WHERE run_id = ? AND project_id = ?
+		  ORDER BY id DESC LIMIT 1`, runID, b.projectID).Scan(&out.LastTS)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return RunEnd{}, fmt.Errorf("read the last event of run %q: %w", runID, err)
+	}
+
+	var (
+		e     Event
+		extra string
+	)
+	err = b.db.read.QueryRowContext(ctx,
+		`SELECT id, run_id, event_type, task_id, COALESCE(backend, ''), ts,
+		        COALESCE(extra_json, '{}')
+		   FROM events INDEXED BY idx_events_run_ts
+		  WHERE run_id = ? AND project_id = ?
+		    AND event_type IN ('run_ended', 'sprint_done')
+		  ORDER BY event_type = 'run_ended' DESC, id DESC LIMIT 1`, runID, b.projectID).
+		Scan(&e.ID, &e.RunID, &e.EventType, &e.TaskID, &e.Backend, &e.TS, &extra)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return RunEnd{}, fmt.Errorf("read the end of run %q: %w", runID, err)
+	}
+	e.Extra = decodeExtra(extra)
+	out.Event = &e
+	return out, nil
+}
+
 // FirstEventBackend reports whether the project has any event of eventType and
 // the backend of the earliest one, by id: what the onboarding progress reads
 // (#378) — "has this project ever dispatched", and with which CLI.
