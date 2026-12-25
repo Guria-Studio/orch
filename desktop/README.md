@@ -102,6 +102,26 @@ starting a second copy. *Quit orch* in the tray menu or ⌘Q ends it.
    changes and closing it asks; saving inside a task's worktree asks first.
    Binary files and files over 1 MB stay read-only.
 
+   Unsaved text is kept across restarts, also after a crash: while you type,
+   orch copies it (at most twice a second per file) to `orch/drafts.json`
+   beside `desktop.json`, and the next launch opens those files again with
+   your text, still unsaved. Saving or discarding it removes the copy.
+   - The file holds that text **unencrypted**, readable only by your account
+     (mode 0600). Files on servers are included.
+   - Files that usually hold secrets are never copied: `.env` and `.env.*`
+     (except `.env.example`, `.env.sample` and `.env.template`), `*.pem`,
+     `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ecdsa`, `id_ed25519`, `.netrc`
+     and `.npmrc`. orch says so when you edit one: save it before you quit.
+   - The limits are 2 MiB of text per file and 16 MiB for all of them. Past
+     them, or when the copy cannot be written, orch says so too.
+   - A file that changed on disk meanwhile is not overwritten unasked: saving
+     asks, as above. One that cannot be shown any more (gone, binary, over
+     1 MB, its server offline) still shows your text, with the reason above it.
+   - A drafts file that does not load is renamed to
+     `drafts.json.broken-<UTC time>`, never overwritten or deleted, and the
+     window says where it is. If you repair it, put it back as `drafts.json`
+     with orch closed: while it runs, the next copy would replace it.
+
    Move and copy inside the tree (one batch, one call to `Files.Transfer`):
    - **Drag and drop**: drag a row onto a folder to move it there. Hold
      **⌥** while dropping to copy instead. A folder cannot go into itself,
@@ -143,7 +163,7 @@ starting a second copy. *Quit orch* in the tray menu or ⌘Q ends it.
 
 Keyboard focus: ⌘1–⌘9 focus the Nth pane in reading order (top to bottom, left to right; a key past the last pane does nothing), and ⌃⌘ + ← → ↑ ↓ focus the neighbour across that edge, the pane whose side overlaps the focused one the most, nothing at the window's edge. These keys take no other modifier: ⌘⇧4 and ⌥⌘4 are not pane keys. ⌃` still opens a terminal, and ⌃\ keeps its meaning off a Mac.
 
-The shape of the panes (their order and sizes, and which tab is in which pane) is kept across restarts, in the window's local storage under `orch.layout`, with the server terminals in it. On launch only the server terminals are restored, each into its saved pane; a pane that waits for a server not yet connected says *Waiting for <server>* until it is. The other tabs are not restored, as before.
+The shape of the panes (their order and sizes, and which tab is in which pane) is kept across restarts, in the window's local storage under `orch.layout`, with the server terminals in it. On launch the server terminals are restored, each into its saved pane; a pane that waits for a server not yet connected says *Waiting for <server>* until it is. The files that had unsaved changes are opened again too (item 5), in the pane in use. The other tabs are not restored, as before.
 
 16. The task graph and each workflow's jobs graph sit on a canvas you can pan and zoom (`frontend/src/shell/graph/`, `frontend/src/canvasView.ts`). Drag the background or a card to pan; the buttons (and the keys) zoom, *Fit* shows the whole drawing, *100 %* returns to actual size, and a minimap in the corner shows where you are and jumps there when clicked. With the canvas focused: ← → ↑ ↓ pan 48 px (⇧ 192 px), `+` / `=` and `-` zoom ×1.2 / ÷1.2 about the centre, `0` is 100 %, `F` fits; Tab onto a card that is out of view pans just enough to show it, and a key typed in a field inside the canvas is left to the field. The wheel: a two-finger swipe pans and a mouse wheel zooms (a pinch zooms too); where the canvas sits in a page that scrolls, the wheel scrolls the page until you click the canvas. ⌘+wheel (Ctrl+wheel off a Mac) is the zoom that always works. Each graph remembers its view (zoom and the point at the centre) per project, so reopening it, or resizing the window, keeps what you were looking at.
 
@@ -405,6 +425,13 @@ system folder such as `/etc`, `/usr` or `/var`, or a link to any of them — wit
 a message to add a project folder inside it instead. A folder inside your home
 (`~/code/app`) or under `/srv` or `/opt` is fine. *Open terminal* is the one
 thing that starts in the server's home, and only when you choose it.
+
+**Unsaved edits.** While its server is offline an open file keeps your text,
+read-only, and ⌘S works again once the server is back: it asks when the file
+changed there meanwhile. The text is also kept across restarts, on this Mac, in
+the same unencrypted file as a local file's (*Use*, item 5): the next launch
+opens the tab with it even while the server is offline. Nothing of it reaches
+the server until you save.
 
 **Deleting on a server.** *Move to Trash*, and *Discard* of an untracked file in
 Source Control, move the item into a trash on the server, never to this Mac's:

@@ -65,7 +65,7 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
     if (!m) return;
     const d = m.getAlternativeVersionId() !== savedAlt.current;
     setDirty(d);
-    if (d) keepDraft(key, { text: m.getValue(), base: docRef.current.version });
+    if (d) keepDraft(key, { root, path, text: m.getValue(), base: docRef.current.version });
     else dropDraft(key);
   };
 

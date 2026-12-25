@@ -4,7 +4,7 @@ import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, Re
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Entry, FileContent } from "../models";
 import { isImage, isMarkdown, isPDF, langFor } from "../highlight";
-import { draftOf, editable, inTaskWorktree, openingText } from "../editor";
+import { draftOf, dropDraft, editable, inTaskWorktree, openingText } from "../editor";
 import { onceLoader } from "../chunkLoad";
 import { tabKey } from "../tabs";
 import { clampReveal, onReveal, peekReveal, pendingReveal, previewScrollTop, requestReveal, watchReveal } from "../reveal";
@@ -1014,20 +1014,45 @@ function EditorPreview({ root, path, text, toolbar, failed, onRetry }: { root: s
 
 // A text file: in the editor when it was sent whole; markdown opens on its
 // reader with a toggle to the editor; a binary or truncated file is a
-// read-only view, highlighted by shiki.
+// read-only view, highlighted by shiki. Unsaved text always shows in the
+// editor: when the file cannot (it does not read, or is binary or truncated
+// now), an empty one stands for it and a line above says why. Saving then goes
+// by the draft's own version, so the file on disk is not replaced unasked.
 function TextView({ root, path, onOpenFile, servers }: { root: string; path: string; onOpenFile: (path: string) => void; servers?: ServersState }) {
   const [file, setFile] = useState<FileContent | null>(null);
   const [error, setError] = useState("");
+  const [draftOnly, setDraftOnly] = useState<{ error?: string } | null>(null); // the file stands for one that cannot be shown; error: it did not read
   const [source, setSource] = useState(false);
   const t = useT();
   const key = tabKey({ kind: "file", root, path });
   const md = isMarkdown(path);
   // A reveal pending when the file opens means the source (it has the line), not the reader.
   useEffect(() => {
+    let current = true;
     setFile(null);
     setError("");
+    setDraftOnly(null);
     setSource(peekReveal(key) !== undefined);
-    Files.Read(root, path).then(setFile, (err) => setError(unreadable(err, root)));
+    const showDraft = (why: { error?: string }) => {
+      setFile({ text: "", binary: false, truncated: false, size: 0, version: "" });
+      setDraftOnly(why);
+      setSource(true);
+    };
+    Files.Read(root, path).then(
+      (f) => {
+        if (!current) return;
+        const draft = draftOf(key);
+        if (draft && !editable(f)) return showDraft({});
+        if (draft?.text === f.text) dropDraft(key); // saved just before the app ended
+        setFile(f);
+      },
+      (err) => {
+        if (!current) return;
+        if (draftOf(key)) showDraft({ error: errorText(err, root) });
+        else setError(unreadable(err, root));
+      },
+    );
+    return () => void (current = false);
   }, [root, path]);
   // A reveal for a markdown file open on its reader: switch to the source, which takes it.
   useEffect(() => {
@@ -1039,7 +1064,10 @@ function TextView({ root, path, onOpenFile, servers }: { root: string; path: str
     });
     return off;
   }, [md, source, key]);
-  const onDisk = useCallback((text: string, version: string) => setFile((f) => f && { ...f, text, version, size: new Blob([text]).size }), []);
+  const onDisk = useCallback((text: string, version: string) => {
+    setFile((f) => f && { ...f, text, version, size: new Blob([text]).size });
+    setDraftOnly(null);
+  }, []);
   if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
   if (!file) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
   if (file.binary) return <div className="p-6 text-sm text-muted-fg">{t("files.binary", { size: fmt.number(file.size) })}</div>;
@@ -1061,11 +1089,21 @@ function TextView({ root, path, onOpenFile, servers }: { root: string; path: str
     // The text shows at once; Monaco takes its place once its chunk is in.
     const preview = { root, path, text: openingText(tabKey({ kind: "file", root, path }), file.text), toolbar: toggle || undefined };
     return (
-      <ErrorBoundary fallback={(err, reset) => <EditorPreview {...preview} failed={errorText(err, root)} onRetry={reset} />}>
-        <Suspense fallback={<EditorPreview {...preview} />}>
-          <FileEditor root={root} path={path} file={file} toolbar={toggle || undefined} onDisk={onDisk} servers={servers} />
-        </Suspense>
-      </ErrorBoundary>
+      <div className="flex h-full flex-col">
+        {draftOnly && (
+          <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-yellow-500/30 bg-yellow-500/10 px-3 py-1.5 text-xs text-yellow-200">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 select-text">{draftOnly.error ?? t("files.editor.draft_only")}</span>
+          </div>
+        )}
+        <div className="min-h-0 flex-1">
+          <ErrorBoundary fallback={(err, reset) => <EditorPreview {...preview} failed={errorText(err, root)} onRetry={reset} />}>
+            <Suspense fallback={<EditorPreview {...preview} />}>
+              <FileEditor root={root} path={path} file={file} toolbar={toggle || undefined} onDisk={onDisk} servers={servers} />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      </div>
     );
   }
   // The reader shows the unsaved text when there is some.

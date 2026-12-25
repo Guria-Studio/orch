@@ -63,6 +63,7 @@ export const en = {
   "files.editor.save_hint": "⌘S to save",
   "files.editor.read_only": "Read-only",
   "files.editor.not_editable": "The file on disk can no longer be edited here (binary or larger than 1 MB).",
+  "files.editor.draft_only": "The file on disk cannot be shown here. These are your unsaved changes",
   "files.editor.conflict": "This file changed on disk since you opened it. Saving was stopped.",
   "files.editor.conflict_gone": "This file was deleted or moved on disk since you opened it.",
   "files.editor.reload": "Reload (drop my changes)",
@@ -118,6 +119,7 @@ export const en = {
   "files.reconcile.unknown": "Reconnected: could not tell whether “{name}” was moved",
   "files.row.selected": "{name} selected",
 
+  "files.drafts.moved_aside": "orch could not read its copy of your unsaved files. It was not deleted: it is at {path}. If you repair it, put it back with orch closed",
   "code.drafts.too_large": "{path} is too large to keep a safety copy of its unsaved changes. Save it before you quit",
   "code.drafts.full": "There is no room for a safety copy of the unsaved changes to {path}. Save it before you quit",
   "code.drafts.write_failed": "orch could not write a safety copy of the unsaved changes to {path}. Save it before you quit",
@@ -186,6 +188,7 @@ export const es = {
   "files.editor.save_hint": "⌘S para guardar",
   "files.editor.read_only": "Solo lectura",
   "files.editor.not_editable": "El archivo en disco ya no se puede editar aquí (binario o de más de 1 MB).",
+  "files.editor.draft_only": "El archivo en disco no se puede mostrar aquí. Estos son tus cambios sin guardar",
   "files.editor.conflict": "Este archivo cambió en disco desde que lo abriste. No se guardó.",
   "files.editor.conflict_gone": "Este archivo se borró o se movió en disco desde que lo abriste.",
   "files.editor.reload": "Recargar (descartar mis cambios)",
@@ -239,6 +242,7 @@ export const es = {
   "files.reconcile.unknown": "Se reconectó: no se pudo saber si “{name}” se movió",
   "files.row.selected": "{name} seleccionado",
 
+  "files.drafts.moved_aside": "orch no pudo leer su copia de tus archivos sin guardar. No se borró: está en {path}. Si la reparás, volvé a ponerla en su lugar con orch cerrado",
   "code.drafts.too_large": "{path} es demasiado grande para guardar una copia de seguridad de sus cambios sin guardar. Guardalo antes de salir",
   "code.drafts.full": "No queda espacio para guardar una copia de seguridad de los cambios sin guardar de {path}. Guardalo antes de salir",
   "code.drafts.write_failed": "orch no pudo guardar una copia de seguridad de los cambios sin guardar de {path}. Guardalo antes de salir",
@@ -307,6 +311,7 @@ export const pt = {
   "files.editor.save_hint": "⌘S para salvar",
   "files.editor.read_only": "Somente leitura",
   "files.editor.not_editable": "O arquivo no disco não pode mais ser editado aqui (binário ou maior que 1 MB).",
+  "files.editor.draft_only": "O arquivo no disco não pode ser mostrado aqui. Estas são as suas alterações não salvas",
   "files.editor.conflict": "Este arquivo mudou no disco desde que você o abriu. Nada foi salvo.",
   "files.editor.conflict_gone": "Este arquivo foi apagado ou movido no disco desde que você o abriu.",
   "files.editor.reload": "Recarregar (descartar minhas alterações)",
@@ -360,6 +365,7 @@ export const pt = {
   "files.reconcile.unknown": "Reconectado: não foi possível saber se “{name}” foi movido",
   "files.row.selected": "{name} selecionado",
 
+  "files.drafts.moved_aside": "O orch não conseguiu ler a cópia dos seus arquivos não salvos. Ela não foi apagada: está em {path}. Se você a reparar, coloque-a de volta com o orch fechado",
   "code.drafts.too_large": "{path} é grande demais para manter uma cópia de segurança das alterações não salvas. Salve antes de sair",
   "code.drafts.full": "Não há espaço para manter uma cópia de segurança das alterações não salvas de {path}. Salve antes de sair",
   "code.drafts.write_failed": "O orch não conseguiu gravar uma cópia de segurança das alterações não salvas de {path}. Salve antes de sair",

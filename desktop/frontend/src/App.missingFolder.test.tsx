@@ -70,7 +70,7 @@ vi.mock("./shell/FileEditor", async () => {
   return {
     default: ({ root, path, file }: { root: string; path: string; file: { text: string; version: string } }) => {
       const key = `file:${root}:${path}`;
-      return <textarea aria-label="editor" defaultValue={openingText(key, file.text)} onChange={(e) => keepDraft(key, { text: e.target.value, base: file.version })} />;
+      return <textarea aria-label="editor" defaultValue={openingText(key, file.text)} onChange={(e) => keepDraft(key, { root, path, text: e.target.value, base: file.version })} />;
     },
   };
 });
