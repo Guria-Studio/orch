@@ -1487,6 +1487,7 @@ type recordingNotifier struct {
 	ciBlocks []string
 	stalls   []string
 	progress []string
+	stuck    []notify.AgentStuck
 	// refuses makes Progress answer as every channel refusing the report.
 	refuses bool
 }
@@ -1520,6 +1521,18 @@ func (n *recordingNotifier) Stalled(_ context.Context, stalledFor time.Duration,
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.stalls = append(n.stalls, fmt.Sprintf("%s: %s", stalledFor, waitingOn))
+}
+
+func (n *recordingNotifier) AgentStuck(_ context.Context, a notify.AgentStuck) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.stuck = append(n.stuck, a)
+}
+
+func (n *recordingNotifier) stuckList() []notify.AgentStuck {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]notify.AgentStuck(nil), n.stuck...)
 }
 
 func (n *recordingNotifier) stallList() []string {

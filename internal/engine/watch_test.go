@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/notify"
 )
 
 func toolLine(id, cmd string) string {
@@ -189,13 +191,123 @@ func TestWatchFlagsASilentLogOnceUntilItGrows(t *testing.T) {
 	}
 }
 
+// announced is the fixture's scheduler with a notifier that records.
+func announced(f *reapFixture) *recordingNotifier {
+	n := &recordingNotifier{}
+	f.s.Notify = n
+	return n
+}
+
+// wantStuck fails unless what was sent is exactly want.
+func wantStuck(t *testing.T, n *recordingNotifier, want ...notify.AgentStuck) {
+	t.Helper()
+	if got := n.stuckList(); !slices.Equal(got, want) {
+		t.Fatalf("sent %+v\nwant %+v", got, want)
+	}
+}
+
+// A stall sends one message per episode: the same silence is not news twice,
+// and an agent that came back and stopped again is.
+func TestASilentAgentSendsOneMessagePerEpisode(t *testing.T) {
+	f, log := watchFixture(t)
+	n := announced(f)
+	lines := toolLine("a", "make deps") + toolLine("b", "make build")
+	write(t, log, lines)
+	ctx, now := context.Background(), time.Now()
+
+	f.s.WatchAgents(ctx, now)
+	f.s.WatchAgents(ctx, now.Add(9*time.Minute))
+	wantStuck(t, n)
+	f.s.WatchAgents(ctx, now.Add(10*time.Minute))
+	f.s.WatchAgents(ctx, now.Add(25*time.Minute))
+	first := notify.AgentStuck{TaskID: "C-1", Model: "claude/opus", Doing: "Bash make build", For: 10 * time.Minute}
+	wantStuck(t, n, first)
+
+	write(t, log, lines+toolLine("c", "make test"))
+	f.s.WatchAgents(ctx, now.Add(26*time.Minute))
+	wantStuck(t, n, first) // writing again is no message
+	f.s.WatchAgents(ctx, now.Add(36*time.Minute))
+	f.s.WatchAgents(ctx, now.Add(40*time.Minute))
+	second := first
+	second.Doing = "Bash make test"
+	wantStuck(t, n, first, second)
+}
+
+func TestALoopingAgentSendsOneMessagePerAttempt(t *testing.T) {
+	f, log := watchFixture(t)
+	n := announced(f)
+	now := time.Now()
+	e := attemptOf(f)
+	e.StartedAt, e.Route.CLIModel = now.Add(-25*time.Minute), "claude-opus-4-6"
+	calls := strings.Repeat(toolLine("a", "go test ./..."), loopRepeats+1)
+	write(t, log, calls)
+
+	f.s.WatchAgents(context.Background(), now)
+	write(t, log, calls+toolLine("a", "go test ./..."))
+	f.s.WatchAgents(context.Background(), now.Add(watchInterval))
+	wantStuck(t, n, notify.AgentStuck{TaskID: "C-1", Model: "claude-opus-4-6",
+		Doing: "Bash go test ./...", For: 25 * time.Minute, Looping: true})
+}
+
+// A silent log with growing files is work (#524): nobody is told.
+func TestASilentAgentThatShowsWorkSendsNothing(t *testing.T) {
+	f, log := watchFixture(t)
+	n := announced(f)
+	write(t, log, toolLine("a", "python scripts/fetch.py"))
+	data := filepath.Join(attemptOf(f).Dispatch.Cwd, "data.csv")
+	write(t, data, "")
+	ctx, now := context.Background(), time.Now()
+	for i := range 61 {
+		if err := os.Truncate(data, int64(i)<<20); err != nil {
+			t.Fatal(err)
+		}
+		f.s.WatchAgents(ctx, now.Add(time.Duration(i)*watchInterval))
+	}
+	wantStuck(t, n)
+}
+
+func TestWatchOffSendsNothing(t *testing.T) {
+	f, log := watchFixture(t)
+	n := announced(f)
+	f.s.Opts.Cfg.Watch.Enabled = false
+	write(t, log, strings.Repeat(toolLine("a", "go test ./..."), loopRepeats+1))
+	now := time.Now()
+	f.s.WatchAgents(context.Background(), now)
+	f.s.WatchAgents(context.Background(), now.Add(time.Hour))
+	wantStuck(t, n)
+}
+
+// The message does not depend on there being a database to record in.
+func TestWatchSendsWithNoBackend(t *testing.T) {
+	f, log := watchFixture(t)
+	n := announced(f)
+	f.s.Backend = nil
+	now := time.Now()
+	attemptOf(f).StartedAt = now
+	write(t, log, strings.Repeat(toolLine("a", "make build"), loopRepeats))
+	f.s.WatchAgents(context.Background(), now)
+	f.s.WatchAgents(context.Background(), now.Add(10*time.Minute))
+	want := notify.AgentStuck{TaskID: "C-1", Model: "claude/opus", Doing: "Bash make build"}
+	loop, stall := want, want
+	loop.Looping = true
+	stall.For = 10 * time.Minute
+	wantStuck(t, n, loop, stall)
+}
+
 // TestWatchIsQuietOnRealRuns: the providers' captured runs raise nothing.
 func TestWatchIsQuietOnRealRuns(t *testing.T) {
 	logs, err := filepath.Glob("../providers/testdata/*/*/*.jsonl")
 	if err != nil || len(logs) == 0 {
 		t.Fatalf("no captures: %v", err)
 	}
+	f, _ := watchFixture(t)
+	n := announced(f)
 	for _, p := range logs {
+		// The whole watch over the capture, as over a log just written.
+		attemptOf(f).Dispatch.LogPath = p
+		f.s.watches, f.s.lastWatch = nil, time.Time{}
+		f.s.WatchAgents(context.Background(), time.Now())
+
 		raw, err := os.ReadFile(p) // #nosec G304 -- fixed testdata path
 		if err != nil {
 			t.Fatal(err)
@@ -204,6 +316,7 @@ func TestWatchIsQuietOnRealRuns(t *testing.T) {
 			t.Errorf("%s: flagged %q x%d", p, call, n)
 		}
 	}
+	wantStuck(t, n)
 }
 
 // TestWatchOffRecordsNothing.
