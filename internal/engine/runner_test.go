@@ -500,32 +500,61 @@ func TestSleepsUntilTheWindowResets(t *testing.T) {
 // TestBudgetWindowFailureDoesNotStopTheRun: the same fail-open the
 // per-dispatch gate takes. A window that cannot be read is not a reason to
 // stop dispatching.
+//
+// The task waits for its budget meanwhile, or the run would end before it
+// read the window at all.
 func TestBudgetWindowFailureDoesNotStopTheRun(t *testing.T) {
 	f := newRunnerFixture(t,
 		[]model.Task{task("C-1", 1, "claude/opus")},
 		map[string]fakeResponse{"C-1": okResponse()},
 		SchedulerOptions{})
-	f.r.Budget = &stubWindow{cappedErr: errors.New("database is locked")}
+	// Whatever comes with the error is not an answer.
+	w := &stubWindow{capped: true, resetAt: f.now.Add(time.Hour), cappedErr: errors.New("database is locked")}
+	f.r.Budget = w
+	free := f.hold()
 
-	if code := f.runWithin(t, 30*time.Second); code != 0 {
-		t.Errorf("exit code = %d, want 0", code)
+	code, err := f.run(t, func(elapsed time.Duration) {
+		if elapsed >= time.Minute {
+			free()
+		}
+	})
+	if code != 0 || err != nil {
+		t.Errorf("Run = %d, %v; want 0", code, err)
 	}
 	if got, _ := f.s.Queue.Status("C-1"); got != model.StatusDone {
 		t.Errorf("status = %q — an unreadable budget window stopped the work", got)
 	}
+	if n, _ := w.counts(); n == 0 {
+		t.Error("the window was never read, so this proves nothing")
+	}
+	f.noSleepOverATick(t)
+	f.wantRunEvents(t, EventSprintDone, endedFinished)
 }
 
-// TestCappedWithNoResetDoesNotSleepForever.
+// TestCappedWithNoResetDoesNotSleepForever: with no reset to wait for, the
+// loop ticks on until the task's budget frees, and records no pause.
 func TestCappedWithNoResetDoesNotSleepForever(t *testing.T) {
 	f := newRunnerFixture(t,
 		[]model.Task{task("C-1", 1, "claude/opus")},
 		map[string]fakeResponse{"C-1": okResponse()},
 		SchedulerOptions{})
-	f.r.Budget = &stubWindow{capped: true} // zero reset time
+	w := &stubWindow{capped: true} // zero reset time
+	f.r.Budget = w
+	free := f.hold()
 
-	if code := f.runWithin(t, 30*time.Second); code != 0 {
-		t.Errorf("exit code = %d, want 0", code)
+	code, err := f.run(t, func(elapsed time.Duration) {
+		if elapsed >= time.Minute {
+			free()
+		}
+	})
+	if code != 0 || err != nil {
+		t.Errorf("Run = %d, %v; want 0", code, err)
 	}
+	if _, n := w.counts(); n == 0 {
+		t.Error("the reset was never read, so this proves nothing")
+	}
+	f.noSleepOverATick(t)
+	f.wantRunEvents(t, EventSprintDone, endedFinished)
 }
 
 // ---- How a run ends, and its waits (F26.1.T2) ----------------------------
@@ -966,6 +995,46 @@ func TestAStoppedRunSaysWhatStoppedIt(t *testing.T) {
 			})
 		}
 	}
+}
+
+// cancelledRead is a CI backend whose context is cancelled under the nth read
+// of the pending rows, which then fails as a database's does.
+type cancelledRead struct {
+	*fakeCIBackend
+	nth    int
+	cancel func()
+}
+
+func (b *cancelledRead) TasksWithPendingCI(ctx context.Context) ([]state.TaskRuntime, error) {
+	if b.nth--; b.nth == 0 {
+		b.cancel()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return b.fakeCIBackend.TasksWithPendingCI(ctx)
+}
+
+// TestACancelledTickIsNotAFinishedRun: with the context gone, the question
+// "is a PR still waiting on CI" fails and reads as no. That is not the queue
+// emptying.
+func TestACancelledTickIsNotAFinishedRun(t *testing.T) {
+	url := "https://github.com/o/r/pull/1"
+	f := newRunnerFixture(t,
+		[]model.Task{{ID: "C-1", Phase: 1, Title: "t", Model: "claude/opus", Status: model.StatusInProgress, EstimateHours: 1}},
+		nil, SchedulerOptions{})
+	ci := &fakeCIBackend{rows: []state.TaskRuntime{pendingRow("C-1", url, 0)}, counters: map[string]int{}}
+	f.r.CI = &CIPoller{
+		Provider: &fakeVCS{status: map[string]vcs.CIState{url: vcs.CIPending}},
+		// The poll reads first, then the loop asks whether it is done.
+		Backend:      &cancelledRead{fakeCIBackend: ci, nth: 2, cancel: func() { f.cancel() }},
+		PollInterval: time.Minute,
+	}
+
+	if code, err := f.run(t, nil); code != ExitInterrupted || err != nil {
+		t.Errorf("Run = %d, %v; want %d", code, err, ExitInterrupted)
+	}
+	f.wantRunEvents(t, "run_ended / map[detail:context canceled reason:stopped]")
 }
 
 // TestRunEndedComesAfterTheDrain: the agents a stopped run waits for write

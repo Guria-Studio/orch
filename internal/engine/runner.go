@@ -166,9 +166,13 @@ func endedBy(reason string, err error) (runEnd, int, error) {
 // ended, and returns the process exit code.
 //
 // Every way out of the loop comes back here, so there is exactly one
-// run_ended per run and it is the last event the run writes: after the drain,
-// and after the end of a budget wait the run was in. A run whose process is
-// gone without one died.
+// run_ended per run, written after the drain and after the end of a budget
+// wait the run was in. A run whose process is gone without one died.
+//
+// It is the last thing the loop writes, not always the last event under the
+// run's id: a failed run does not wait for its agents, whose events can still
+// land, and a later run that sweeps up after this one records it here. Read
+// the end with the state backend's RunEnd, not off the newest event.
 func (r *Runner) Run(ctx context.Context) (int, error) {
 	end, code, err := r.walk(ctx)
 	r.endBudgetWait(ctx)
@@ -315,6 +319,12 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 				reoffered = true
 				continue
 			}
+			// With the context gone, the reads behind that answer fail and
+			// say "nothing left" whatever is there: a PR still on CI, a task
+			// a person moved. The run was stopped; the select above says so.
+			if ctx.Err() != nil {
+				continue
+			}
 			r.recordSprintDone(ctx)
 			end = runEnd{reason: endFinished}
 			break
@@ -384,7 +394,7 @@ func (r *Runner) drain(ctx context.Context, interrupted bool) (int, error) {
 	return 0, nil
 }
 
-// recordRunEnded writes how the run ended (D2), as the last event it writes.
+// recordRunEnded writes how the run ended (D2). Run says what may follow it.
 //
 // With a context of its own, because the usual stop is a cancelled one. Best
 // effort, like recordSprintDone: a row that cannot be written is logged and

@@ -71,7 +71,7 @@ Participants: operator, orch run (engine Scheduler), state (orch.db), budget, wo
 11. Success: CommitPending → Push → Remove worktree → gh CreatePR → SetTaskPR (ci_status pending).
     Failure: DecideRetry → retry (back to todo, backoff, escalate model on 3rd attempt) or block (+ notify Blocked).
 12. CIPoller: gh pr checks → green: done (with auto_merge, merge first: a transient refusal is retried up to 5 times over ~2.5 min and a PR behind its base is updated with gh pr update-branch, so the task — and its dependents — wait for the merge; out of attempts it is done with the PR open and the gh error in pr_auto_merge_failed) ; red: redispatch with CI logs (.orch-ci-feedback.md) up to ci_max_retries. A PR merged outside orch finishes the task; one closed without merging blocks it (gh pr view --json state). The PR state is read only when CI cannot settle it: at once for a red or conflicting PR, at most every 5 minutes for one pending or unreadable, never for a green one.
-13. Queue empty → sprint_done event, even with every provider capped; SIGINT drains and exits 130. Either way, and when the run is stuck or fails, the last event is run_ended with the reason (finished, stopped, stuck or failed).
+13. Queue empty → sprint_done event, even with every provider capped; SIGINT drains and exits 130. Either way, and when the run is stuck or fails, it records one run_ended with the reason (finished, stopped, stuck or failed).
 
 ## 4. Task lifecycle (internal/model/status.go — legal transitions)
 

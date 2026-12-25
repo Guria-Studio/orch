@@ -421,11 +421,33 @@ retry:
     max_attempts: 5
   version_drift:
     max_attempts: 0             # never retry: a rerun reproduces it
-    escalate_model: true
 ```
 
-Classes: `transient`, `timeout`, `rate_limit`, `version_drift`, `ci_failed`.
-Each takes `max_attempts`, `backoff_seconds` and `escalate_model`.
+The classes are `transient`, `timeout`, `rate_limit`, `version_drift`,
+`ci_failed` and `conflict`, and not all of each block is read:
+
+| Class | What is read |
+|---|---|
+| `transient`, `rate_limit` | `max_attempts` and `backoff_seconds`. A route's `failover` moves a task whose provider is out of quota whatever `max_attempts` says |
+| `version_drift` | `max_attempts`; its retry never waits |
+| `conflict` | `max_attempts` only (below) |
+| `timeout` | Nothing. A timeout is not retried, except that an agent still working when it was killed gets one more attempt with twice the time, once per task and run |
+| `ci_failed` | Nothing; `vcs.ci_max_retries` caps CI retries |
+
+A failure with no class of its own (output orch cannot read, or an unknown
+error) takes the scalars. Permission, budget and id-spoof failures are not
+retried.
+
+No `retry` key changes the model; the route does. A route's `escalation_model`
+(in `model_router.yaml`) takes over in one case: the dispatch of a task's
+second attempt fails as `transient`, `rate_limit` or with no class of its own,
+and the third attempt, its retry, runs on that route. `max_attempts` must be at
+least 2 (with exactly 2, this third attempt is one more than it says), and the
+task must have cost less than `budget.per_dispatch_usd`. Nothing else escalates: not a
+`version_drift` (there `fallback_cli_model` changes the model), not a timeout,
+permission, budget or id-spoof failure, and not a third attempt that is a local
+verify send-back, the answer to a local merge conflict, the longer-timeout
+retry or a `failover`.
 
 Every retry the reaper queues — a retry, an escalation, a rate-limit
 failover, a timed-out agent that was still working — tells the next attempt
@@ -1809,9 +1831,10 @@ run.
 
 ## Keys that are ignored
 
-orch warns once per key and carries on. It does **not** fail: a config written
-by an older version must keep working, which is the whole point of the
-compatibility contract.
+orch carries on. It does **not** fail: a config written by an older version
+must keep working, which is the whole point of the compatibility contract. It
+warns once per key when it loads the file, except about
+`retry.<class>.escalate_model`, which only `orch doctor` reports.
 
 | Key | Why it is gone |
 |---|---|
@@ -1821,6 +1844,7 @@ compatibility contract.
 | `dashboard.tunnel` | The tunnel moved to a top-level `tunnel:` block, where `enabled: true` is all it needs |
 | `tunnel.stop_timeout_s` | The tunnel stops within a fixed grace period |
 | `dashboard.server` | Host and port are CLI flags |
+| `retry.<class>.escalate_model` | It never did anything; the route changes the model (`escalation_model`, `fallback_cli_model`). `orch doctor` reports it (`config.retry`), and exits 1 like on any warning |
 
 Anything else unrecognised gets a generic warning naming the path. That is
 usually a typo — `wortree_mode` parses fine as YAML and does nothing.
