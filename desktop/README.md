@@ -31,6 +31,11 @@ cd desktop && wails3 dev
 restarts the app when a `.go` file changes, regenerating the bindings. The app
 runs as `bin/orch.dev.app`, so notifications work in dev too.
 
+A development build runs beside an installed orch: only one copy of each kind
+runs at a time, and neither stops the other. Both use the same `desktop.json`,
+which each reads when it starts, so what one saves replaces what the other
+saved meanwhile.
+
 If pnpm answers "This project is configured to use yarn because
 ~/package.json has a packageManager field", a `package.json` in a parent
 folder names another package manager and Corepack refuses: remove that field,
@@ -50,6 +55,11 @@ Tasks (⇧⌘T), Quality, Agents and Skills, with Settings (⌘,) at the bottom;
 tooltips name each view and its shortcut, and the current view is highlighted.
 ⌘B hides only the panel beside the rail (the projects), never the rail. The
 agents row sits under the panel's search.
+
+Closing the window (the red button, or ⌘W with no tab open) hides it and orch
+keeps running: *Open orch* in the tray menu or the Dock icon brings the window
+back as you left it. Opening orch again shows that same window instead of
+starting a second copy. *Quit orch* in the tray menu or ⌘Q ends it.
 
 1. Add your projects: **+** in the sidebar (or ⌘O) opens the *Add project*
    menu. Its header picks where (this Mac or a saved server, remembered; an
