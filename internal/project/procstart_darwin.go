@@ -2,13 +2,13 @@ package project
 
 import (
 	"fmt"
-	"regexp"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-// ProcStart is when process pid started, as orch records it (#541): the
+// ProcStart is when process pid started, as run.json records it (#541): the
 // kernel's instant, the same whatever the reader's language and zone. Opaque,
 // only ever compared for equality with itself; "" when it cannot be read.
 func ProcStart(pid int) string {
@@ -19,13 +19,19 @@ func ProcStart(pid int) string {
 	return fmt.Sprintf("kern:%d.%06d", t.Unix(), t.Nanosecond()/1000)
 }
 
-// clockTime is in everything `ps -o lstart=` prints, in any language.
-var clockTime = regexp.MustCompile(`\d\d:\d\d:\d\d`)
+// DispatchProcStart is what the engine writes in a dispatch row's proc_start,
+// and on macOS it is nothing. Keep it so: an orch from before the kernel's
+// instant compares the column with the text of its own `ps`, so it would take
+// a live agent recorded any other way for dead and start a second one on its
+// task. With the column empty it goes by the pid alone, and this one by the
+// time of the dispatch (PIDReused).
+func DispatchProcStart(int) string { return "" }
 
-// ProcStartComparable reports whether a start time recorded earlier can be
-// compared with what ProcStart answers now. An older orch recorded the text of
-// `ps -o lstart=`, which depends on a language and zone nobody wrote down.
-func ProcStartComparable(recorded string) bool { return !clockTime.MatchString(recorded) }
+// ProcStartComparable reports whether a recorded start time can be compared
+// with what ProcStart answers now: only one that ProcStart wrote. An older
+// orch recorded the text of `ps -o lstart=`, which depends on a language and
+// zone nobody wrote down and has no shape common to all of them.
+func ProcStartComparable(recorded string) bool { return strings.Contains(recorded, "kern:") }
 
 // ProcStartTime is when process pid started, as a time, from the kernel. It is
 // an instant: `ps -o lstart=` prints a clock time in the zone of the moment,

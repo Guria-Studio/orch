@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +112,9 @@ func TestRecordStartKeepsTheProcessStartTime(t *testing.T) {
 	if want == "" {
 		t.Skip("this platform cannot tell a process's start time")
 	}
+	if runtime.GOOS == "darwin" {
+		want = "" // project.DispatchProcStart says why
+	}
 	ctx := context.Background()
 	b := openBackend(t)
 	sp := &Spawned{PID: os.Getpid(), StartedAt: time.Now()}
@@ -122,7 +126,7 @@ func TestRecordStartKeepsTheProcessStartTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || rows[0].ProcStart != want {
-		t.Errorf("in-flight rows = %+v, want proc start %q", rows, want)
+		t.Errorf("%d in-flight rows, want one with proc start %q", len(rows), want)
 	}
 }
 

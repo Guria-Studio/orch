@@ -41,6 +41,9 @@ func ProcStart(pid int) string {
 	return strings.TrimSpace(string(out))
 }
 
+// DispatchProcStart is what the engine writes in a dispatch row's proc_start.
+func DispatchProcStart(pid int) string { return ProcStart(pid) }
+
 // ProcStartComparable reports whether a start time recorded earlier can be
 // compared with what ProcStart answers now.
 func ProcStartComparable(string) bool { return true }

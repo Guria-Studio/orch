@@ -95,7 +95,9 @@ func TestNowARunIsLiveOnlyWhileItRuns(t *testing.T) {
 				tasks: []state.TaskRuntime{{ID: "T-1", Status: model.StatusInProgress}},
 				runs:  []state.Run{{RunID: "run-1", StartedAt: "2026-09-16T10:00:00Z", Mode: "run", Status: "live"}},
 				inFlight: []state.Dispatch{
-					{RunID: "run-1", TaskID: "T-1", Backend: "claude", PID: tt.pid, StartedAt: "2026-09-16T10:05:00Z", Attempt: 1},
+					{RunID: "run-1", TaskID: "T-1", Backend: "claude", PID: tt.pid,
+						// Now: a process much younger than its dispatch is a reused pid.
+						StartedAt: time.Now().UTC().Format(time.RFC3339), Attempt: 1},
 				},
 			}
 			root := writeProject(t, "spec_root: specs\n", testTasksJSON)
