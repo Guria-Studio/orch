@@ -117,6 +117,11 @@ export const en = {
   "files.reconcile.not_moved": "Reconnected: “{name}” was not moved",
   "files.reconcile.unknown": "Reconnected: could not tell whether “{name}” was moved",
   "files.row.selected": "{name} selected",
+
+  "code.drafts.too_large": "{path} is too large to keep a safety copy of its unsaved changes. Save it before you quit",
+  "code.drafts.full": "There is no room for a safety copy of the unsaved changes to {path}. Save it before you quit",
+  "code.drafts.write_failed": "orch could not write a safety copy of the unsaved changes to {path}. Save it before you quit",
+  "code.drafts.secret": "{path} may hold secrets, so orch keeps no copy of its unsaved changes. Save it before you quit",
 };
 
 export const es = {
@@ -233,6 +238,11 @@ export const es = {
   "files.reconcile.not_moved": "Se reconectó: “{name}” no se movió",
   "files.reconcile.unknown": "Se reconectó: no se pudo saber si “{name}” se movió",
   "files.row.selected": "{name} seleccionado",
+
+  "code.drafts.too_large": "{path} es demasiado grande para guardar una copia de seguridad de sus cambios sin guardar. Guardalo antes de salir",
+  "code.drafts.full": "No queda espacio para guardar una copia de seguridad de los cambios sin guardar de {path}. Guardalo antes de salir",
+  "code.drafts.write_failed": "orch no pudo guardar una copia de seguridad de los cambios sin guardar de {path}. Guardalo antes de salir",
+  "code.drafts.secret": "{path} puede tener claves, así que orch no guarda una copia de sus cambios sin guardar. Guardalo antes de salir",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -349,4 +359,9 @@ export const pt = {
   "files.reconcile.not_moved": "Reconectado: “{name}” não foi movido",
   "files.reconcile.unknown": "Reconectado: não foi possível saber se “{name}” foi movido",
   "files.row.selected": "{name} selecionado",
+
+  "code.drafts.too_large": "{path} é grande demais para manter uma cópia de segurança das alterações não salvas. Salve antes de sair",
+  "code.drafts.full": "Não há espaço para manter uma cópia de segurança das alterações não salvas de {path}. Salve antes de sair",
+  "code.drafts.write_failed": "O orch não conseguiu gravar uma cópia de segurança das alterações não salvas de {path}. Salve antes de sair",
+  "code.drafts.secret": "{path} pode conter segredos, então o orch não guarda uma cópia das alterações não salvas. Salve antes de sair",
 } satisfies Shape<typeof en>;

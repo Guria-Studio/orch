@@ -82,6 +82,8 @@ func main() {
 			application.NewService(search),
 			application.NewService(servers),
 			application.NewService(findings),
+			// The unsaved text of file tabs (drafts.go).
+			application.NewService(newDrafts(draftsPath(devBuild), time.Now)),
 			application.NewService(notifier),
 		},
 		// guard.go: only the window's own page reaches the bindings and the
