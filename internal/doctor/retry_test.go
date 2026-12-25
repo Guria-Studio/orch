@@ -47,7 +47,8 @@ func TestCheckRetry(t *testing.T) {
 			if want := tc.classes + " escalate_model, a key that does nothing"; got.Detail != want {
 				t.Errorf("detail = %q, want %q", got.Detail, want)
 			}
-			for _, part := range []string{"Delete", "escalation_model", "model_router.yaml", "third attempt"} {
+			for _, part := range []string{"Delete", "model_router.yaml", "escalation_model",
+				"fallback_cli_model after a version_drift"} {
 				if !strings.Contains(got.Remediation, part) {
 					t.Errorf("remediation = %q, want it to say %q", got.Remediation, part)
 				}

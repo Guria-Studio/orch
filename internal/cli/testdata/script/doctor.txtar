@@ -74,7 +74,7 @@ stdout '^Not ready to `orch run`: '
 # retry.<class>.escalate_model does nothing (F26.1.T4): doctor says so, and
 # validate, which scripts gate on, does not.
 ! exec orch doctor --json --project-root escalate --project-id escalate
-stdout '"name":"config\.retry","status":"warn","detail":"retry\.version_drift sets escalate_model, a key that does nothing","remediation":"[^"]*escalation_model[^"]*","section":"config"'
+stdout '"name":"config\.retry","status":"warn","detail":"retry\.version_drift sets escalate_model, a key that does nothing","remediation":"[^"]*fallback_cli_model after a version_drift[^"]*","section":"config"'
 exec orch validate --project-root escalate --project-id escalate
 
 # A tasks.json that does not parse is a config error, not zero tasks.

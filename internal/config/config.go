@@ -393,7 +393,7 @@ type RetryRule struct {
 	BackoffSeconds *float64 `yaml:"backoff_seconds,omitempty"`
 	// EscalateModel is read by nothing but `orch doctor`, which warns that the
 	// key does nothing. It stays so that a file that has it still loads; a
-	// change of model comes from the route's escalation_model.
+	// change of model comes from the route.
 	EscalateModel *bool `yaml:"escalate_model,omitempty"`
 }
 

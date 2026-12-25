@@ -7,7 +7,7 @@ import (
 )
 
 // CheckRetry warns about retry.<class>.escalate_model, which nothing acts on:
-// what changes model is the route's escalation_model. It is here and not in
+// what changes model is the route. It is here and not in
 // `orch validate`, where any warning exits 1 and scripts gate on that.
 func CheckRetry(cfg config.Config) Check {
 	const name = "config.retry"
@@ -40,7 +40,7 @@ func CheckRetry(cfg config.Config) Check {
 		Name:   name,
 		Status: StatusWarn,
 		Detail: strings.Join(set, ", ") + " " + verb + " escalate_model, a key that does nothing",
-		Remediation: "Delete escalate_model; to change model on the third attempt, give the route an " +
-			"escalation_model in model_router.yaml.",
+		Remediation: "Delete escalate_model. A change of model comes from the route in model_router.yaml: " +
+			"escalation_model for some third attempts, fallback_cli_model after a version_drift.",
 	}
 }
