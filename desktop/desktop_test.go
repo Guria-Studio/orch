@@ -149,6 +149,20 @@ func TestProjects(t *testing.T) {
 	if got := ids(); !slices.Equal(got, []string{"alpha", "beta"}) {
 		t.Errorf("portfolio = %v, want alpha and beta", got)
 	}
+	// The portfolio refuses a Host that is not this machine's, and the window
+	// reads it whatever Host Wails gives its requests.
+	for _, host := range []string{"localhost", "wails.localhost", ""} {
+		req := httptest.NewRequest(http.MethodGet, "/api/portfolio", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		assets(http.NotFoundHandler(), p, nil).ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"alpha"`) {
+			t.Errorf("the window's list, Host %q = %d, want 200 with alpha", host, rec.Code)
+		}
+	}
+	if roots, _ := p.portfolioRoots(); !slices.Equal(roots, []string{alpha, beta}) {
+		t.Errorf("folders = %v, want alpha and beta", roots)
+	}
 	if st := p.Status(); !slices.Equal(st.Paths, []string{alpha, beta}) {
 		t.Errorf("Status = %+v; a folder added twice is kept once", st)
 	}
