@@ -3,9 +3,11 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -26,7 +28,8 @@ func TestNowEndpoint(t *testing.T) {
 		lastEvents: map[string]state.Event{
 			"T-3": event("block", "2026-08-30T09:00:00Z", map[string]any{"reason": "waiting on T-2"}),
 		},
-		runs: []state.Run{{RunID: "run-1", StartedAt: "2026-09-16T10:00:00Z", Mode: "run", Status: "live", InFlight: 1}},
+		// Just now: a run older than the process its lock names is over.
+		runs: []state.Run{{RunID: "run-1", StartedAt: state.FormatTS(time.Now()), Mode: "run", Status: "live", InFlight: 1}},
 		inFlight: []state.Dispatch{
 			{RunID: "run-1", TaskID: "T-1", Backend: "claude", StartedAt: "2026-09-16T10:05:00Z", Attempt: 2},
 		},
@@ -76,8 +79,8 @@ func TestNowEndpoint(t *testing.T) {
 
 // TestNowARunIsLiveOnlyWhileItRuns (#533): a run row says live until the
 // next run rewrites it, so a crashed run read as "Run live" on the operator's
-// first screen. Live now means a run holds the run lock, or (with
-// --task-locks, which takes none) a dispatch's process is alive.
+// first screen. Live now means its process is alive: the one the run lock
+// names, or (with --task-locks, which takes none) a dispatch's.
 func TestNowARunIsLiveOnlyWhileItRuns(t *testing.T) {
 	tests := []struct {
 		name string
@@ -93,9 +96,11 @@ func TestNowARunIsLiveOnlyWhileItRuns(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := &fakeState{
 				tasks: []state.TaskRuntime{{ID: "T-1", Status: model.StatusInProgress}},
-				runs:  []state.Run{{RunID: "run-1", StartedAt: "2026-09-16T10:00:00Z", Mode: "run", Status: "live"}},
+				runs:  []state.Run{{RunID: "run-1", StartedAt: state.FormatTS(time.Now()), Mode: "run", Status: "live"}},
 				inFlight: []state.Dispatch{
-					{RunID: "run-1", TaskID: "T-1", Backend: "claude", PID: tt.pid, StartedAt: "2026-09-16T10:05:00Z", Attempt: 1},
+					{RunID: "run-1", TaskID: "T-1", Backend: "claude", PID: tt.pid,
+						// Now: a process much younger than its dispatch is a reused pid.
+						StartedAt: time.Now().UTC().Format(time.RFC3339), Attempt: 1},
 				},
 			}
 			root := writeProject(t, "spec_root: specs\n", testTasksJSON)
@@ -208,8 +213,20 @@ func TestASilentButWorkingAgentIsWaitingOnNow(t *testing.T) {
 	}
 }
 
-// holdRunLock takes the exclusive flock `orch run` holds, for the test.
-func holdRunLock(t *testing.T, stateDir string) {
+// holdRunLock takes the run lock for the test as `orch run` does
+// (internal/engine/runlock.go): the exclusive flock, and who holds it.
+func holdRunLock(t *testing.T, stateDir string) *os.File {
+	t.Helper()
+	f := lockRunFile(t, stateDir)
+	if _, err := fmt.Fprintf(f, "pid=%d\nstarted=%s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// lockRunFile takes the exclusive flock on an empty run lock file. It fails
+// the test when someone else holds one.
+func lockRunFile(t *testing.T, stateDir string) *os.File {
 	t.Helper()
 	if err := os.MkdirAll(stateDir, 0o750); err != nil {
 		t.Fatal(err)
@@ -218,10 +235,262 @@ func holdRunLock(t *testing.T, stateDir string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- a file descriptor fits in an int
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { // #nosec G115 -- a file descriptor fits in an int
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+// wireNow is the part of /api/now these tests read, by its names on the wire.
+type wireNow struct {
+	Run            *wireRun                `json:"run"`
+	Working        []wireDispatch          `json:"working"`
+	NeedsAttention *project.NeedsAttention `json:"needs_attention"`
+}
+
+type wireRun struct {
+	RunID     string   `json:"run_id"`
+	Status    string   `json:"status"`
+	EndReason *string  `json:"end_reason"`
+	EndedAt   *string  `json:"ended_at"`
+	EndDetail *string  `json:"end_detail"`
+	SpentUSD  *float64 `json:"spent_usd"`
+}
+
+type wireDispatch struct {
+	TaskID  string `json:"task_id"`
+	Stalled *bool  `json:"stalled"`
+	Looping *bool  `json:"looping"`
+}
+
+func readNow(t *testing.T, s *Server) wireNow {
+	t.Helper()
+	resp := get(t, s, "/api/now")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/api/now = %d, want 200", resp.StatusCode)
+	}
+	var got wireNow
+	decode(t, resp, &got)
+	return got
+}
+
+const (
+	runStart = "2026-09-16T10:00:00Z"
+	runLast  = "2026-09-16T10:50:00Z"
+	runEnd   = "2026-09-16T11:00:00Z"
+	// goneProcess is a pid no process has.
+	goneProcess = 1 << 30
+)
+
+// ended is a run's end as its events say it.
+func ended(eventType string, extra map[string]any) state.RunEnd {
+	e := event(eventType, runEnd, extra)
+	return state.RunEnd{Event: &e, LastTS: runEnd}
+}
+
+// str is the value of an optional key, "(absent)" when the JSON has no such
+// key, which "" is not.
+func str(s *string) string {
+	if s == nil {
+		return "(absent)"
+	}
+	return *s
+}
+
+// TestNowSaysHowARunEnded: status stays live or ended, and how a run ended
+// goes beside it (D2, D4).
+func TestNowSaysHowARunEnded(t *testing.T) {
+	const absent = "(absent)"
+	tests := []struct {
+		name string
+		pid  int
+		end  state.RunEnd
+		// elsewhere: another run's dispatch is alive.
+		elsewhere                          bool
+		status, reason, endedAt, endDetail string
+	}{
+		{"finished", goneProcess, ended("run_ended", map[string]any{"reason": "finished", "detail": ""}), false,
+			"ended", "finished", runEnd, absent},
+		{"stopped", goneProcess, ended("run_ended", map[string]any{"reason": "stopped", "detail": "signal: interrupt"}), false,
+			"ended", "stopped", runEnd, "signal: interrupt"},
+		{"stuck", goneProcess, ended("run_ended", map[string]any{"reason": "stuck", "detail": "no route for T-1"}), false,
+			"ended", "stuck", runEnd, "no route for T-1"},
+		{"failed", goneProcess, ended("run_ended", map[string]any{"reason": "failed", "detail": "disk full"}), false,
+			"ended", "failed", runEnd, "disk full"},
+		{"an older orch's finished run", 0, ended("sprint_done", nil), false,
+			"ended", "finished", runEnd, absent},
+		{"its process is gone and it never said", goneProcess, state.RunEnd{LastTS: runLast}, false,
+			"ended", "died", runLast, absent},
+		{"nothing says how it ended", 0, state.RunEnd{LastTS: runLast}, false,
+			"ended", absent, absent, absent},
+		{"a reason this orch does not know", goneProcess, ended("run_ended", map[string]any{"reason": "paused", "detail": "later"}), false,
+			"ended", absent, runEnd, "later"},
+		{"finished, with another run's agent at work", goneProcess, ended("run_ended", map[string]any{"reason": "stopped", "detail": "signal"}), true,
+			"live", absent, absent, absent},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeState{
+				runs:    []state.Run{{RunID: "run-1", StartedAt: runStart, UpdatedAt: runStart, Mode: "auto", Status: "live", ParentPID: tt.pid}},
+				runEnds: map[string]state.RunEnd{"run-1": tt.end},
+			}
+			if tt.elsewhere {
+				f.inFlight = []state.Dispatch{{RunID: "run-0", TaskID: "T-1", Backend: "claude", PID: os.Getpid(), Attempt: 1}}
+			}
+			run := readNow(t, newReadServer(t, f)).Run
+			if run == nil {
+				t.Fatal("run = null")
+			}
+			if run.Status != tt.status || str(run.EndReason) != tt.reason || str(run.EndedAt) != tt.endedAt || str(run.EndDetail) != tt.endDetail {
+				t.Errorf("status %q, end_reason %q, ended_at %q, end_detail %q; want %q, %q, %q, %q",
+					run.Status, str(run.EndReason), str(run.EndedAt), str(run.EndDetail), tt.status, tt.reason, tt.endedAt, tt.endDetail)
+			}
+		})
+	}
+}
+
+// A run that died with work left is the first thing the page says.
+func TestNowARunThatDiedNeedsAttention(t *testing.T) {
+	f := &fakeState{
+		runs:    []state.Run{{RunID: "run-1", StartedAt: runStart, Mode: "auto", Status: "live", ParentPID: goneProcess}},
+		runEnds: map[string]state.RunEnd{"run-1": {LastTS: runLast}},
+	}
+	got := readNow(t, newReadServer(t, f)).NeedsAttention
+	if got == nil || got.Total != 2 || len(got.Items) != 2 {
+		t.Fatalf("needs_attention = %+v, want the run and T-3, which tasks.json blocks", got)
+	}
+	if want := (project.AttentionItem{Reason: project.AttentionRunDied, Since: runLast}); got.Items[0] != want {
+		t.Errorf("items[0] = %+v, want %+v", got.Items[0], want)
+	}
+	if got.Items[1].TaskID != "T-3" {
+		t.Errorf("items[1] = %+v, want T-3", got.Items[1])
+	}
+}
+
+// An empty list says that nothing needs a person, so it is a list, not null.
+func TestNowWithNothingToAttendAnswersAnEmptyList(t *testing.T) {
+	s := newReadServer(t, &fakeState{runsErr: state.ErrNoRuns, tasks: []state.TaskRuntime{{ID: "T-3", Status: model.StatusTodo}}})
+	got := readNow(t, s).NeedsAttention
+	if got == nil || got.Items == nil || len(got.Items) != 0 || got.Total != 0 {
+		t.Errorf("needs_attention = %+v, want {items: [], total: 0}", got)
+	}
+}
+
+// TestNowReadsTheRunWithoutItsLock: this page is polled, and the shared flock
+// it used to take for an instant could make a starting run refuse. A held
+// flock with nobody named in the file is no evidence of a run, so a run read
+// as live here would be one read off the flock.
+func TestNowReadsTheRunWithoutItsLock(t *testing.T) {
+	f := &fakeState{runs: []state.Run{{RunID: "run-1", StartedAt: runStart, Mode: "auto", Status: "live"}}}
+	s := newReadServer(t, f)
+	stateDir := s.paths.StateDir()
+
+	holder := lockRunFile(t, stateDir)
+	if run := readNow(t, s).Run; run == nil || run.Status != "ended" {
+		t.Errorf("run = %+v, want ended: only the flock says otherwise", run)
+	}
+	if err := holder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	readNow(t, s)
+	lockRunFile(t, stateDir) // still free to take
+}
+
+// TestNowSaysWhatTheRunSpent: the spend rows dated inside the run, a failed
+// attempt's and a local review's included — no event carries their cost.
+func TestNowSaysWhatTheRunSpent(t *testing.T) {
+	spends := []state.Spend{
+		spend("claude-sonnet-4-6", 10, 10, 100, "2026-09-16T09:59:59Z", "T-1"), // the run before
+		spend("claude-sonnet-4-6", 10, 10, 0.5, runStart, "T-1"),               // a failed attempt
+		spend("claude-sonnet-4-6", 10, 10, 1, "2026-09-16T10:20:00Z", "T-1"),   // the one that worked
+		spend("gpt-5", 1_000_000, 0, 0, runEnd, "T-1"),                         // a review the CLI did not price: $2.50
+		spend("claude-sonnet-4-6", 10, 10, 200, "2026-09-16T11:00:01Z", "T-1"), // after it
+	}
+	finished := map[string]state.RunEnd{"run-1": ended("run_ended", map[string]any{"reason": "finished"})}
+	for _, tt := range []struct {
+		name  string
+		start string
+		ends  map[string]state.RunEnd
+		err   error
+		want  *float64
+	}{
+		{"an ended run", runStart, finished, nil, new(4.0)},
+		{"a run with no known end, up to now", runStart, nil, nil, new(204.0)},
+		{"nothing spent yet", "2026-09-16T12:00:00Z", nil, nil, new(0.0)},
+		{"a failed read", runStart, finished, errBoom, nil},
+		{"a start that cannot be read", "yesterday", finished, nil, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeState{
+				spends: spends, spendErr: tt.err, runEnds: tt.ends,
+				runs: []state.Run{{RunID: "run-1", StartedAt: tt.start, Mode: "auto", Status: "live"}},
+			}
+			run := readNow(t, newReadServer(t, f)).Run
+			if run == nil {
+				t.Fatal("run = null")
+			}
+			if (run.SpentUSD == nil) != (tt.want == nil) || (tt.want != nil && *run.SpentUSD != *tt.want) {
+				t.Errorf("spent_usd = %s, want %s", usd(run.SpentUSD), usd(tt.want))
+			}
+		})
+	}
+}
+
+func usd(v *float64) string {
+	if v == nil {
+		return "(absent)"
+	}
+	return fmt.Sprint(*v)
+}
+
+// TestALoopingAgentIsShownWhereTheOperatorLooks: agent_looping reached the
+// log and no page.
+func TestALoopingAgentIsShownWhereTheOperatorLooks(t *testing.T) {
+	const why = "it made the same call 5 times in its last 20: Read a.go"
+	looping := event("agent_looping", "2026-09-16T10:20:00Z", map[string]any{"reason": why})
+	resumed := event("agent_resumed", "2026-09-16T10:25:00Z", nil)
+	for _, tt := range []struct {
+		name   string
+		events []state.Event
+		want   bool
+	}{
+		{"looping last", []state.Event{looping}, true},
+		{"resumed after", []state.Event{looping, resumed}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for i := range tt.events {
+				tt.events[i].TaskID = "T-1"
+			}
+			f := &fakeState{
+				tasks:      []state.TaskRuntime{{ID: "T-1", Status: model.StatusInProgress}},
+				events:     tt.events,
+				lastEvents: map[string]state.Event{"T-1": tt.events[len(tt.events)-1]},
+				runs:       []state.Run{{RunID: "run-1", StartedAt: runStart, Mode: "auto", Status: "live"}},
+				inFlight:   []state.Dispatch{{RunID: "run-1", TaskID: "T-1", Backend: "claude", StartedAt: runStart, Attempt: 1}},
+			}
+			s := newReadServer(t, f)
+
+			now := readNow(t, s)
+			if len(now.Working) != 1 || now.Working[0].Looping == nil || *now.Working[0].Looping != tt.want {
+				t.Errorf("working = %+v, want T-1 with looping %v", now.Working, tt.want)
+			} else if st := now.Working[0].Stalled; st == nil || *st {
+				t.Error("a looping agent is shown stalled")
+			}
+			item := project.AttentionItem{TaskID: "T-1", Title: "Scaffold", Reason: project.AttentionLooping, Since: looping.TS, Detail: why}
+			if now.NeedsAttention == nil || slices.Contains(now.NeedsAttention.Items, item) != tt.want {
+				t.Errorf("needs_attention = %+v, want T-1 looping in it: %v", now.NeedsAttention, tt.want)
+			}
+
+			var task struct {
+				Looping *bool `json:"looping"`
+			}
+			decode(t, get(t, s, "/api/task/T-1"), &task)
+			if (task.Looping != nil) != tt.want || (tt.want && !*task.Looping) {
+				t.Errorf("the task says looping: %v, want it there only while true (%v)", task.Looping != nil, tt.want)
+			}
+		})
+	}
 }
 
 // A project that has never run answers null and empty lists — the SPA maps
@@ -249,6 +518,7 @@ func TestNowReportsReadFailures(t *testing.T) {
 	for _, f := range []*fakeState{
 		{runsErr: boom},
 		{inFlightErr: boom},
+		{runEndErr: boom, runs: []state.Run{{RunID: "run-1", StartedAt: runStart}}},
 		{tasksErr: boom},
 	} {
 		if resp := get(t, newReadServer(t, f), "/api/now"); resp.StatusCode != http.StatusInternalServerError {

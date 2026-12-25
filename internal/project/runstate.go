@@ -1,0 +1,176 @@
+package project
+
+import (
+	"context"
+	"time"
+)
+
+// The states of a run (RunInfo.State).
+const (
+	RunLive     = "live"
+	RunFinished = "finished"
+	RunStopped  = "stopped"
+	RunStuck    = "stuck"
+	RunFailed   = "failed"
+	// RunDied is a run whose process is gone and that never said how it ended.
+	RunDied = "died"
+	// RunEnded is a run that is over with nothing to say how: one of an older
+	// orch.
+	RunEnded = "ended"
+)
+
+// RunInfo is whether a run is live and, when it is not, how it ended.
+type RunInfo struct {
+	RunID     string
+	StartedAt string
+	UpdatedAt string
+	Mode      string
+	State     string
+	// EndedAt is "" while the run is live, and when nothing says when it ended.
+	EndedAt string
+	Detail  string
+	// OthersLive says an agent of another run is alive: with --task-locks
+	// several runs work on one project, and the newest may end first.
+	OthersLive bool
+}
+
+// RunEvidence is what a run is judged by, besides its row and its events.
+type RunEvidence struct {
+	// LockPID and LockStarted are what the run lock file says (ReadRunLock).
+	LockPID     int
+	LockStarted string
+	// Process reports whether pid is alive and when it started, the zero time
+	// when that cannot be read.
+	Process func(pid int) (alive bool, started time.Time)
+	// Dispatches are the project's in-flight dispatches, of every run.
+	Dispatches []Dispatch
+	// Alive reports whether a dispatch's agent is still running.
+	Alive func(Dispatch) bool
+}
+
+// lockBeforeRun is how long before a run started its lock may have been taken.
+// An older lock is another run's, and so is one taken after the run: an older
+// orch took the lock before it wrote the row.
+const lockBeforeRun = time.Minute
+
+// JudgeRun says what state run is in. It is pure: it asks about processes only
+// through ev, and about the run's own only when no event says how it ended.
+// Where nothing proves a run is over, it is live.
+func JudgeRun(run Run, end RunEnd, ev RunEvidence) RunInfo {
+	info := RunInfo{RunID: run.RunID, StartedAt: run.StartedAt, UpdatedAt: run.UpdatedAt, Mode: run.Mode}
+	for _, d := range ev.Dispatches {
+		if d.RunID != run.RunID && ev.Alive(d) {
+			info.OthersLive = true
+			break
+		}
+	}
+
+	if e := end.Event; e != nil {
+		info.EndedAt = e.TS
+		if e.EventType == "sprint_done" {
+			info.State = RunFinished
+			return info
+		}
+		info.Detail, _ = e.Extra["detail"].(string)
+		switch reason, _ := e.Extra["reason"].(string); reason {
+		case RunFinished, RunStopped, RunStuck, RunFailed:
+			info.State = reason
+		default:
+			info.State = RunEnded
+		}
+		return info
+	}
+
+	startedAt, dated := ParseTS(run.StartedAt)
+	pid := run.ParentPID
+	if pid == 0 {
+		// A row of an older orch: the lock file may name the process.
+		locked, ok := ParseTS(ev.LockStarted)
+		if !ok || !dated ||
+			!locked.Before(startedAt.Add(-lockBeforeRun)) && !locked.After(startedAt.Add(RunLockSkew)) {
+			pid = ev.LockPID
+		}
+	}
+
+	if pid == 0 {
+		info.State = RunEnded
+		for _, d := range ev.Dispatches {
+			if d.RunID == run.RunID && ev.Alive(d) {
+				info.State = RunLive
+				break
+			}
+		}
+		return info
+	}
+
+	alive, procStarted := ev.Process(pid)
+	// A process younger than the run is another one under a reused pid.
+	if alive && (procStarted.IsZero() || !dated || !procStarted.After(startedAt.Add(RunLockSkew))) {
+		info.State = RunLive
+		return info
+	}
+	// Only the Python line wrote this status, with its pid and no end event.
+	if run.Status == "done" {
+		info.State = RunEnded
+		return info
+	}
+	info.State = RunDied
+	info.EndedAt = end.LastTS
+	return info
+}
+
+// RunInfoReader is the slice of the backend ReadRun needs.
+type RunInfoReader interface {
+	RunReader
+	RunEnd(ctx context.Context, runID string) (RunEnd, error)
+	InFlightDispatches(ctx context.Context) ([]Dispatch, error)
+}
+
+// ReadRun is the state of the project's latest run, nil when it never ran.
+// stateDir is where the project's run lock is.
+//
+// It never calls RunLockHeld, and nothing that only looks at a run should:
+// RunLockHeld takes a shared flock for an instant, and a run that asks for its
+// exclusive one in that instant can refuse to start. The lock file is read
+// without a flock, and the run's liveness comes from its pid.
+//
+// The pid is where this can be wrong. It means nothing for a run in a container
+// or on another machine that shares the folder; and on Linux a clock set
+// forward moves the start time of a process, which can make a live run read as
+// younger than itself.
+func ReadRun(ctx context.Context, r RunInfoReader, stateDir string) (*RunInfo, error) {
+	run, ok, err := LatestRun(ctx, r)
+	if err != nil || !ok {
+		return nil, err
+	}
+	end, err := r.RunEnd(ctx, run.RunID)
+	if err != nil {
+		return nil, err
+	}
+	dispatches, err := r.InFlightDispatches(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ev := RunEvidence{Process: probeProcess, Dispatches: dispatches, Alive: DispatchAlive}
+	ev.LockPID, ev.LockStarted = ReadRunLock(stateDir)
+	info := JudgeRun(run, end, ev)
+	if info.State == RunDied {
+		// The run may have written its end and exited after the events were
+		// read; a process that is gone has written all it will.
+		if end, err = r.RunEnd(ctx, run.RunID); err != nil {
+			return nil, err
+		}
+		info = JudgeRun(run, end, ev)
+	}
+	return &info, nil
+}
+
+// probeProcess is RunEvidence.Process on this machine. The start time is asked
+// only of a live pid.
+func probeProcess(pid int) (bool, time.Time) {
+	if !PIDAlive(pid) {
+		return false, time.Time{}
+	}
+	started, _ := ProcStartTime(pid)
+	return true, started
+}

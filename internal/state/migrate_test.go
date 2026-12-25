@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -107,6 +108,11 @@ func TestAnOlderBinaryRefusesANewerSchema(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "upgrade orch") {
 		t.Errorf("err = %v, want a refusal that says to upgrade orch", err)
 	}
+	// `orch doctor` tells this refusal apart from a broken file by its type.
+	var newer *NewerSchemaError
+	if !errors.As(err, &newer) || newer.Version != len(all) || newer.Known != len(older) {
+		t.Errorf("err = %#v, want a NewerSchemaError with version %d and known %d", err, len(all), len(older))
+	}
 	if v, _ := db.SchemaVersion(ctx); v != len(all) {
 		t.Errorf("user_version = %d after an older binary opened it, want %d", v, len(all))
 	}
@@ -163,7 +169,7 @@ func TestLoadMigrationsIsAContiguousRun(t *testing.T) {
 			t.Errorf("migration %s is empty", m.name)
 		}
 	}
-	if got, want := ms[len(ms)-1].version, 17; got != want {
+	if got, want := ms[len(ms)-1].version, 18; got != want {
 		t.Errorf("highest migration is %d, want %d — bump this when 016 ships", got, want)
 	}
 }
@@ -221,15 +227,15 @@ func TestOpenFreshAppliesEveryMigration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
-	if applied != 17 {
-		t.Errorf("applied %d migrations on a fresh DB, want 17", applied)
+	if applied != 18 {
+		t.Errorf("applied %d migrations on a fresh DB, want 18", applied)
 	}
 	v, err := db.SchemaVersion(ctx)
 	if err != nil {
 		t.Fatalf("SchemaVersion: %v", err)
 	}
-	if v != 17 {
-		t.Errorf("user_version = %d, want 17", v)
+	if v != 18 {
+		t.Errorf("user_version = %d, want 18", v)
 	}
 }
 
@@ -275,15 +281,15 @@ func TestOpenPythonWrittenDatabaseAppliesOnlyGoOnlyMigrations(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
-	if applied != 12 {
-		t.Errorf("applied %d migrations to a v0.11.0 (schema 5) database, want 12 (006 to 017, Go-only)", applied)
+	if applied != 13 {
+		t.Errorf("applied %d migrations to a v0.11.0 (schema 5) database, want 13 (006 to 018, Go-only)", applied)
 	}
 	v, err := db.SchemaVersion(ctx)
 	if err != nil {
 		t.Fatalf("SchemaVersion: %v", err)
 	}
-	if v != 17 {
-		t.Errorf("user_version = %d, want 17", v)
+	if v != 18 {
+		t.Errorf("user_version = %d, want 18", v)
 	}
 }
 

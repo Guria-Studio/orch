@@ -31,6 +31,8 @@ type (
 	Spend = state.Spend
 	// Run is one `orch run`'s row.
 	Run = state.Run
+	// RunEnd is what a run's history says about its end.
+	RunEnd = state.RunEnd
 	// Dispatch is an agent process a run started and has not reaped.
 	Dispatch = state.Dispatch
 	// Attempt is one finished attempt at a task, for the agent metrics.

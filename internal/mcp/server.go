@@ -179,9 +179,10 @@ func NewServer(opts Options) (*mcpsdk.Server, error) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name: "orch_run_status",
-		Description: "The latest run: its status, and the tasks it has in flight right now — " +
-			"which provider each went to, which attempt, and since when — plus every task's " +
-			"status counts. Use it to show what is working, not to change anything.",
+		Description: "The latest run: whether it is live or how it ended, and the tasks it has in " +
+			"flight right now — which provider each went to, which attempt, and since when — plus " +
+			"every task's status counts and needs_attention, what waits for a person. Use it to " +
+			"show what is working, not to change anything.",
 	}, s.runStatus)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{

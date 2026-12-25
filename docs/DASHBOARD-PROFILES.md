@@ -186,7 +186,7 @@ One process opens every orch project the glob matches and serves:
 
 | Path | What it is |
 |---|---|
-| `/api/portfolio` | one row per project: counters, velocity, ETA, blocked count and the first three blockers, spend, and the newest event |
+| `/api/portfolio` | one row per project: counters, velocity, ETA, blocked count and the first three blockers, spend, the newest event, the latest run and how it ended (`run`), and what needs a person (`needs_attention`, at most 50 items and the `total`; left out when it could not be read) |
 | `/p/<project_id>/…` | **that project's own dashboard**, unchanged |
 | `/` | the SPA |
 
@@ -210,8 +210,9 @@ the same boundary a single-project operator dashboard has today. "Operator
 only" here means *there is no stakeholder portfolio*, not *authenticated*.
 
 The asymmetry is real and worth stating: a project whose own routes require a
-token still contributes counters to a portfolio row that does not. If that
-matters for your setup, do not bind the portfolio beyond localhost.
+token still contributes counters to a portfolio row that does not, and the
+titles and reasons of its tasks that need a person. If that matters for your
+setup, do not bind the portfolio beyond localhost.
 
 `--token` and `--tunnel` are refused with `--portfolio` rather than ignored: a
 token would suggest a shared one exists, and a tunnel is configured per project

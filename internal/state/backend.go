@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -76,6 +77,8 @@ type Backend interface {
 	// AllEvents returns events across every task, oldest first. n <= 0 means
 	// every event; n > 0 returns the newest n in chronological order.
 	AllEvents(ctx context.Context, n int) ([]Event, error)
+	// RunEnd returns how runID ended, as far as its events say.
+	RunEnd(ctx context.Context, runID string) (RunEnd, error)
 
 	// SpendSince returns one backend's spend rows newer than `since`,
 	// oldest first — the rolling window the budget gate reads.
@@ -584,6 +587,10 @@ func appendComment(existing string, note Note, to model.Status, at string) (stri
 // It seeds the `projects` row too. Python does the same in `create_run`,
 // as a fallback for the case where bootstrap has not run — without it, a
 // first dispatch fails on a foreign key with nothing useful in the message.
+//
+// The row's parent_pid is this process: whoever reads the run asks it whether
+// the run is still alive. A process that re-attaches takes over the pid and
+// changes nothing else.
 func (b *SQLite) StartRun(ctx context.Context, runID, mode string) error {
 	switch mode {
 	case "auto", "semi":
@@ -602,10 +609,11 @@ func (b *SQLite) StartRun(ctx context.Context, runID, mode string) error {
 			return fmt.Errorf("seed project for run %q: %w", runID, err)
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO runs
+			`INSERT INTO runs
 			   (run_id, project_id, started_at, updated_at, mode, parent_pid, status)
-			 VALUES (?, ?, ?, ?, ?, 0, 'live')`,
-			runID, b.projectID, now, now, mode); err != nil {
+			 VALUES (?, ?, ?, ?, ?, ?, 'live')
+			 ON CONFLICT (run_id) DO UPDATE SET parent_pid = excluded.parent_pid`,
+			runID, b.projectID, now, now, mode, os.Getpid()); err != nil {
 			return fmt.Errorf("open run %q: %w", runID, err)
 		}
 		return nil

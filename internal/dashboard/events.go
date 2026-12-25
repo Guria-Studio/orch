@@ -47,6 +47,18 @@ var severityByEvent = map[string]string{
 	"queue_enqueued":     "info",
 	"queue_merged":       "info",
 	"queue_ejected":      "warn",
+	// run_ended's severity depends on its reason: runSeverity.
+	"budget_pause":   "warn",
+	"budget_resumed": "info",
+}
+
+// runSeverity colours a run_ended by why the run ended. A reason a newer orch
+// writes reads as information.
+var runSeverity = map[string]string{
+	"finished": "ok",
+	"stopped":  "warn",
+	"stuck":    "err",
+	"failed":   "err",
 }
 
 // iconByEvent is the short marker at the head of the human line. ASCII on
@@ -78,6 +90,9 @@ var iconByEvent = map[string]string{
 	"queue_enqueued":     "QUEUE",
 	"queue_merged":       "QUEUE",
 	"queue_ejected":      "QUEUE",
+	"run_ended":          "END",
+	"budget_pause":       "BUDGET",
+	"budget_resumed":     "BUDGET",
 }
 
 // eventPayload is one formatted event.
@@ -113,6 +128,11 @@ func formatEvent(e project.Event) eventPayload {
 	}
 
 	severity, ok := severityByEvent[etype]
+	if etype == "run_ended" {
+		if severity, ok = runSeverity[extraString(e.Extra, "reason")]; !ok {
+			severity, ok = "info", true
+		}
+	}
 	if !ok {
 		severity = "muted"
 	}
@@ -140,6 +160,31 @@ func formatEvent(e project.Event) eventPayload {
 //	block    → " (dep X-42 not done)"
 func eventTail(etype string, extra map[string]any) string {
 	switch etype {
+	case "run_ended":
+		reason := extraString(extra, "reason")
+		if reason == "" {
+			return ""
+		}
+		if detail := extraString(extra, "detail"); detail != "" {
+			reason += ": " + detail
+		}
+		return " (" + reason + ")"
+	case "budget_pause":
+		if at := extraString(extra, "reset_at"); at != "" {
+			return " (budget back at " + at + ")"
+		}
+		return ""
+	case "budget_resumed":
+		if d := formatDuration(extra["waited_s"]); d != "" {
+			return " (waited " + d + ")"
+		}
+		return ""
+	case "escalate":
+		from, to := extraString(extra, "from_route"), extraString(extra, "to_route")
+		if from == "" || to == "" {
+			return ""
+		}
+		return " (" + from + " -> " + to + ")"
 	case "dispatch":
 		tail := ""
 		if m := extraString(extra, "cli_model"); m != "" {

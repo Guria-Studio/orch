@@ -1,0 +1,104 @@
+package state
+
+// EventSpec is what orch writes in the extra of one event type.
+type EventSpec struct {
+	// Fields are every key an event of the type may carry; not all of them are
+	// on every row.
+	Fields []string
+	// Written is false for a type the closed set keeps for old databases and no
+	// Go code writes.
+	Written bool
+}
+
+func written(fields ...string) EventSpec { return EventSpec{Fields: fields, Written: true} }
+
+// outcomeFields are the optional fields of an attempt's outcome: success, fail,
+// timeout, and operator_stop when it is one.
+var outcomeFields = []string{
+	"permission_denials", "quota", "effective_model", "effective_effort",
+	"effective_service_tier", "recovered",
+}
+
+func withOutcome(fields ...string) EventSpec {
+	return written(append(fields, outcomeFields...)...)
+}
+
+// EventFields says which fields each event type carries, one entry per type of
+// the closed set. It is documentation with tests: the engine's tests hold what
+// is written to it, and testdata/event-fields.json is its copy for the desktop
+// page. AppendEvent does not refuse a field, because an old binary's rows must
+// still load. A field added to an event is added here.
+var EventFields = map[string]EventSpec{
+	"dispatch":      written("pid", "cli_model", "attempt", "effort", "service_tier"),
+	"success":       withOutcome("attempt", "cost_usd", "duration_s"),
+	"fail":          withOutcome("attempt", "reason", "exit_code", "failure_class"),
+	"timeout":       withOutcome("attempt", "reason", "exit_code", "failure_class"),
+	"operator_stop": withOutcome("hold", "stopped", "exit_code", "pid", "requested_by", "attempt"),
+
+	"retry": written("attempt", "reason", "cli_model", "failure_class"),
+	"escalate": written("attempt", "from_route", "to_route", "from_cli_model",
+		"to_cli_model", "failure_class", "reason"),
+
+	"block":             written("reason"),
+	"provider_skip":     written("reason"),
+	"id_spoof_detected": written("reason"),
+	"budget_skip":       written("reset_at", "reason", "fix"),
+
+	"ci_success":           written("pr_url"),
+	"pr_auto_merged":       written("pr_url"),
+	"ci_no_checks":         written("pr_url"),
+	"ci_redispatch":        written("pr_url"),
+	"queue_enqueued":       written("pr_url"),
+	"queue_merged":         written("pr_url"),
+	"pr_created":           written("pr_url"),
+	"pr_merged":            written("pr_url", "accepted_by", "pid"),
+	"queue_ejected":        written("pr_url", "reason"),
+	"pr_auto_merge_failed": written("pr_url", "attempts", "error"),
+	"ci_blocked":           written("pr_url", "attempts", "reason"),
+	"ci_failure_retry":     written("pr_url", "attempt"),
+	"ci_conflict_retry": written("agent", "attempt", "files", "reason",
+		"pr_url", "local", "caused_by", "verify_failed", "queue"),
+
+	"merged_locally":     written("base", "commit", "accepted_by", "pid"),
+	"issue_closed":       written("issue_url", "commit"),
+	"issue_close_failed": written("issue_url", "commit", "reason"),
+
+	"verify_started": written("attempt", "agent_exited_at", "agent_duration_s"),
+	"verify_passed": written("attempt", "commands", "reviewer", "review_model",
+		"findings", "base_moved", "review_unavailable", "review_duration_s", "evidence"),
+	"verify_failed": written("attempt", "reason", "sent_back",
+		"findings", "base_moved", "review_unavailable", "review_duration_s", "evidence"),
+	"e2e_report": written("attempt", "passed", "failed", "flaky", "skipped", "report"),
+
+	"agent_stalled": written("attempt", "reason", "silent_s"),
+	"agent_looping": written("attempt", "reason", "call", "repeats"),
+	"agent_resumed": written("attempt", "silent_s"),
+	"agent_waiting": written("attempt", "reason", "silent_s", "activity",
+		"files_bytes", "read_bytes", "cpu_s", "window_s"),
+
+	"files_overlap":   written("with", "files", "mode", "reason"),
+	"branch_conflict": written("with", "pr_url", "files", "reason"),
+	"semantic_collision": written("rule", "key", "file", "with", "mode", "reason",
+		"at", "blocked", "with_file", "pr_url"),
+
+	"model_mismatch":   written("attempt", "fields", "declared", "effective", "detail"),
+	"spec_ref_warning": written("spec_ref", "file", "problem"),
+	"knowledge_used":   written("lessons"),
+	"knowledge_edited": written("action", "lesson", "source"),
+	"task_added":       written("source"),
+	"task_edited":      written("source", "fields"),
+	"salvage_accepted": written("branch", "from", "commits", "base"),
+
+	"budget_alert":   written("level", "tokens_used", "cap", "pct_of_cap"),
+	"budget_pause":   written("reset_at", "wait_seconds"),
+	"budget_resumed": written("waited_s"),
+	"reconciled":     written("pid", "reason"),
+	"sprint_done": written("total", "done", "blocked", "todo", "backlog",
+		"in_progress", "dispatched", "mode"),
+	"run_ended": written("reason", "detail"),
+
+	// Python's; kept so an old database still loads.
+	"resume_adopt":     {},
+	"resume_revert":    {},
+	"flock_contention": {},
+}

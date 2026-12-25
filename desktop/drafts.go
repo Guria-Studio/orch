@@ -109,7 +109,8 @@ func holdsSecrets(path string) bool {
 	switch name {
 	case ".env.example", ".env.sample", ".env.template":
 		return false
-	case ".env", "id_rsa", "id_ecdsa", "id_ed25519", ".netrc", ".npmrc":
+	case ".env", ".envrc", "id_rsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk",
+		".netrc", ".npmrc", ".pgpass", ".git-credentials", "credentials":
 		return true
 	}
 	if strings.HasPrefix(name, ".env.") {
@@ -319,7 +320,8 @@ func (d *Drafts) load() {
 		moved, moveErr := setAside(d.path, d.now())
 		if moveErr != nil {
 			log.Printf("orch-desktop: %s (%d bytes) does not parse and cannot be moved aside: %v", d.path, len(b), moveErr)
-			d.broken = errors.Join(fmt.Errorf("reading %s: %w", d.path, err), moveErr)
+			// Nor put in the error: List's reaches the page.
+			d.broken = errors.Join(fmt.Errorf("reading %s: the file does not parse", d.path), moveErr)
 			return
 		}
 		log.Printf("orch-desktop: the drafts file (%d bytes) did not parse; it is now %s", len(b), moved)

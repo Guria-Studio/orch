@@ -29,20 +29,47 @@ export type DraftStore = {
 type Drop = { type: "drop"; file: string; root: string; path: string };
 type Waiting = { type: "keep"; file: string; draft: Draft } | Drop | { type: "flush"; file: ""; done: () => void };
 
+// at: where its text is open by now, "" once it was let go.
+type Copy = { file: string; at: string };
+
 const fileOf = (root: string, path: string) => JSON.stringify([root, path]);
 
 export function createDraftStore({ api, scheduler, report }: { api: DraftsApi; scheduler: Scheduler; report: (input: ToastInput) => unknown }): DraftStore {
   let queue: Waiting[] = [];
-  let sending = false;
+  let sending: Copy | null = null; // the call in flight, with the copy a Keep is making
   let listed: Promise<void> | null = null; // the one call to List
   let started = false; // it was answered, or failed: calls may go
   const pauses = new Map<string, () => void>(); // file → cancels the end of the pause after its Keep
-  const failing = new Set<string>(); // files whose failed Keep was reported
-  const undropped = new Map<string, Drop>(); // failed drops: their text is still in the file, and would come back
+  const failing = new Map<string, string>(); // files whose last Keep failed, which was reported → its code
+  const undropped = new Map<string, Drop>(); // drops that failed or cannot go yet: their text is still in the file
 
+  // Not one of a file with something newer waiting, which it would take.
+  const dropLater = (d: Drop) => {
+    if (!queue.some((w) => w.file === d.file)) undropped.set(d.file, d);
+  };
   const dropAgain = () => {
     queue.push(...undropped.values());
     undropped.clear();
+  };
+
+  // The copies in the drafts file: file → its Copy's `at`. A moved text that
+  // could not be kept in its new place has its only copy under an old name, and
+  // no drop takes that one; unless the new place may hold secrets: then no copy
+  // is to be left.
+  const copies = new Map<string, string>();
+  const onlyCopy = (d: Drop) => {
+    const at = copies.get(d.file);
+    return !!at && failing.has(at) && failing.get(at) !== "drafts.secret";
+  };
+  // The text open at `from` is at `to` now ("": let go). The drops of its
+  // copies go behind the Keep of the new place.
+  const follow = (from: string, to: string) => {
+    const making = sending?.at === from ? sending.file : undefined;
+    const late = queue.filter((w): w is Drop => w.type === "drop" && (copies.get(w.file) === from || w.file === making));
+    queue = queue.filter((w) => !late.some((d) => d === w));
+    for (const [file, at] of copies) if (at === from) copies.set(file, to);
+    if (sending?.at === from) sending.at = to;
+    late.forEach(dropLater);
   };
 
   onDraftChange((c) => {
@@ -56,7 +83,9 @@ export function createDraftStore({ api, scheduler, report }: { api: DraftsApi; s
       if (at < 0) queue.push(next);
       else queue[at] = next;
     } else {
-      queue = [...queue.filter((w) => w.file !== file), { type: "drop", file, root, path }];
+      queue = queue.filter((w) => w.file !== file);
+      follow(file, c.to ? fileOf(c.to.root, c.to.path) : "");
+      queue.push({ type: "drop", file, root, path });
     }
     dropAgain();
     pump();
@@ -82,14 +111,19 @@ export function createDraftStore({ api, scheduler, report }: { api: DraftsApi; s
       w.done();
       return pump();
     }
-    sending = true;
-    void (w.type === "keep" ? keep(w.file, w.draft) : drop(w)).then(() => {
-      sending = false;
+    if (w.type === "drop" && onlyCopy(w)) {
+      dropLater(w);
+      return pump();
+    }
+    const copy = (sending = { file: w.file, at: w.type === "keep" ? w.file : "" });
+    void (w.type === "keep" ? keep(copy, w.draft) : drop(w)).then(() => {
+      sending = null;
       pump();
     });
   }
 
-  async function keep(file: string, d: Draft) {
+  async function keep(copy: Copy, d: Draft) {
+    const { file } = copy;
     pauses.get(file)?.();
     pauses.set(
       file,
@@ -101,10 +135,11 @@ export function createDraftStore({ api, scheduler, report }: { api: DraftsApi; s
     try {
       await api.Keep({ root: d.root, path: d.path, text: d.text, base: d.base, savedAt: "" }); // savedAt is the Go side's to set
       failing.delete(file);
+      copies.set(file, copy.at);
     } catch (err) {
-      if (failing.has(file)) return;
-      failing.add(file);
-      report({ ...errorToast(err), kind: "warning" });
+      const toast = errorToast(err);
+      if (!failing.has(file)) report({ ...toast, kind: "warning" });
+      failing.set(file, toast.code ?? "");
     }
   }
 
@@ -113,9 +148,10 @@ export function createDraftStore({ api, scheduler, report }: { api: DraftsApi; s
   async function drop(d: Drop) {
     try {
       await api.Drop(d.root, d.path);
+      copies.delete(d.file);
     } catch (err) {
       console.warn("orch: dropping a saved draft failed", err);
-      if (!queue.some((w) => w.file === d.file)) undropped.set(d.file, d);
+      dropLater(d);
     }
   }
 
@@ -125,13 +161,15 @@ export function createDraftStore({ api, scheduler, report }: { api: DraftsApi; s
       for (const { root, path, text, base } of saved?.drafts ?? []) {
         // A drop that waits is of text typed since the page loaded, not of this
         // one, which nobody has seen yet.
-        queue = queue.filter((w) => w.type !== "drop" || w.file !== fileOf(root, path));
+        const file = fileOf(root, path);
+        queue = queue.filter((w) => w.type !== "drop" || w.file !== file);
+        copies.set(file, file);
         seedDraft(tabKey({ kind: "file", root, path }), { root, path, text, base });
       }
-      // An error toast: it stays until dismissed, as the settings file's does.
+      // An error toast, as the one below: it stays until dismissed.
       if (saved?.movedTo) report({ kind: "error", text: t("files.drafts.moved_aside", { path: saved.movedTo }) });
     } catch (err) {
-      report({ ...errorToast(err), kind: "warning" });
+      report(errorToast(err, (reason) => t("files.drafts.not_read", { reason })));
     }
     started = true;
     pump();

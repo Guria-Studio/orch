@@ -208,3 +208,95 @@ func TestAllSpendIsScopedToItsProject(t *testing.T) {
 		t.Errorf("zulu sees %d of alpha's spend rows", len(got))
 	}
 }
+
+func TestRunEnd(t *testing.T) {
+	ctx := context.Background()
+	b := seeded(t, "T1")
+	other := NewSQLite(b.db, "other", "/tmp/other")
+
+	add := func(b *SQLite, run, etype, task, ts string, pid int) {
+		t.Helper()
+		if err := b.AppendEvent(ctx, run, Event{
+			EventType: etype, TaskID: task, TS: ts, Extra: map[string]any{"pid": pid},
+		}); err != nil {
+			t.Fatalf("AppendEvent %s: %v", etype, err)
+		}
+	}
+	// "both": the newest run_ended wins over a later sprint_done.
+	add(b, "both", "run_ended", "", "2026-09-11T10:00:00Z", 1)
+	add(b, "both", "run_ended", "", "2026-09-11T10:01:00Z", 2)
+	add(b, "both", "sprint_done", "", "2026-09-11T10:02:00Z", 3)
+	// "sprint": sprint_done alone, then a later event that is neither.
+	add(b, "sprint", "sprint_done", "", "2026-09-11T11:00:00Z", 1)
+	add(b, "sprint", "block", "T1", "2026-09-11T11:05:00Z", 2)
+	// "open": neither; the newest by time, not by id, is the last.
+	add(b, "open", "dispatch", "T1", "2026-09-11T12:30:00Z", 1)
+	add(b, "open", "block", "T1", "2026-09-11T12:00:00Z", 2)
+	// "swept": a later sweep writes reconciled under a dead run's id.
+	add(b, "swept", "dispatch", "T1", "2026-09-11T14:00:00Z", 1)
+	add(b, "swept", "reconciled", "T1", "2026-09-11T15:00:00Z", 2)
+	// Another project's events under the same run ids.
+	add(other, "open", "run_ended", "", "2026-09-11T13:00:00Z", 9)
+	add(other, "sprint", "run_ended", "", "2026-09-11T13:00:00Z", 9)
+
+	for _, c := range []struct{ run, event, ts, last string }{
+		{"both", "run_ended", "2026-09-11T10:01:00Z", "2026-09-11T10:02:00Z"},
+		{"sprint", "sprint_done", "2026-09-11T11:00:00Z", "2026-09-11T11:05:00Z"},
+		{"open", "", "", "2026-09-11T12:30:00Z"},
+		{"swept", "", "", "2026-09-11T14:00:00Z"},
+		{"absent", "", "", ""},
+	} {
+		got, err := b.RunEnd(ctx, c.run)
+		if err != nil {
+			t.Fatalf("RunEnd(%s): %v", c.run, err)
+		}
+		if got.LastTS != c.last {
+			t.Errorf("%s: LastTS = %q, want %q", c.run, got.LastTS, c.last)
+		}
+		switch {
+		case c.event == "":
+			if got.Event != nil {
+				t.Errorf("%s: Event = %+v, want nil", c.run, got.Event)
+			}
+		case got.Event == nil:
+			t.Errorf("%s: no event, want %s", c.run, c.event)
+		case got.Event.EventType != c.event || got.Event.TS != c.ts || got.Event.RunID != c.run:
+			t.Errorf("%s: Event = %+v, want %s at %s", c.run, got.Event, c.event, c.ts)
+		}
+	}
+}
+
+// An older orch on the same file can write a time as +00:00. As text it goes
+// before the same second with a Z, never on the wrong side of another second,
+// and it is read back in the one spelling.
+func TestRunEndReadsAnOldSpellingOfATime(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		stored []string
+		want   string
+	}{
+		"the newest is the old one": {[]string{"2026-09-11T10:00:00Z", "2026-09-11T10:00:01+00:00"}, "2026-09-11T10:00:01Z"},
+		"the newest is the new one": {[]string{"2026-09-11T10:00:01Z", "2026-09-11T10:00:00.900000+00:00"}, "2026-09-11T10:00:01Z"},
+		"the same second twice":     {[]string{"2026-09-11T10:00:00Z", "2026-09-11T10:00:00.900000+00:00"}, "2026-09-11T10:00:00Z"},
+		"only the old one":          {[]string{"2026-09-11T10:00:00.900000+00:00"}, "2026-09-11T10:00:00Z"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := seeded(t, "T1")
+			for i, ts := range c.stored {
+				// Not AppendEvent, which would write the one spelling.
+				if _, err := b.db.write.ExecContext(ctx,
+					`INSERT INTO events (project_id, run_id, event_type, task_id, ts, extra_json, dedup_hash)
+					 VALUES (?, 'run', 'dispatch', 'T1', ?, '{}', ?)`, b.projectID, ts, i); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := b.RunEnd(ctx, "run")
+			if err != nil {
+				t.Fatalf("RunEnd: %v", err)
+			}
+			if got.LastTS != c.want {
+				t.Errorf("LastTS = %q, want %q", got.LastTS, c.want)
+			}
+		})
+	}
+}
