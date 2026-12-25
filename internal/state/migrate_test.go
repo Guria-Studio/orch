@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -106,6 +107,11 @@ func TestAnOlderBinaryRefusesANewerSchema(t *testing.T) {
 	_, err = applyMigrations(ctx, db.write, older)
 	if err == nil || !strings.Contains(err.Error(), "upgrade orch") {
 		t.Errorf("err = %v, want a refusal that says to upgrade orch", err)
+	}
+	// `orch doctor` tells this refusal apart from a broken file by its type.
+	var newer *NewerSchemaError
+	if !errors.As(err, &newer) || newer.Version != len(all) || newer.Known != len(older) {
+		t.Errorf("err = %#v, want a NewerSchemaError with version %d and known %d", err, len(all), len(older))
 	}
 	if v, _ := db.SchemaVersion(ctx); v != len(all) {
 		t.Errorf("user_version = %d after an older binary opened it, want %d", v, len(all))
