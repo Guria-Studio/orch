@@ -84,9 +84,12 @@ Both are Go only and belong to the run, not to a task.
   seconds). One per wait. It is a type of its own because the log's
   de-duplication hash does not cover the extra fields.
 
-`sprint_done` and `budget_pause` keep their names and fields. No migration is
-needed: the end of a run is an event, and its process goes in the existing
-column `runs.parent_pid`, which Go has always written as 0.
+`sprint_done` and `budget_pause` keep their names and fields. One migration is
+needed, 018: an index on `events(project_id, task_id)`. Without it
+`LastEventByTask` reads every event of the project, whatever tasks it is asked
+about, and from F26.3.T1 on that runs for every project with open tasks every
+few seconds. The rest needs none: the end of a run is an event, and its process
+goes in the existing column `runs.parent_pid`, which Go has always written as 0.
 
 **Contract: event fields** (D9). What the Go code writes at 36fbc5ee; square
 brackets mark a field that is not always there.

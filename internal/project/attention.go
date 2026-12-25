@@ -212,8 +212,8 @@ type AttentionReader interface {
 }
 
 // ReadAttention is Attention over a project's database. tasks are hydrated,
-// run is ReadRun's. It never reads the event log: many projects ask this every
-// few seconds.
+// run is ReadRun's. Many projects ask this every few seconds, so of the event
+// log it reads only the open tasks' part, through its index (migration 018).
 func ReadAttention(ctx context.Context, r AttentionReader, tasks []model.Task, run *RunInfo, now time.Time) ([]AttentionItem, error) {
 	rows, err := Runtime(ctx, r)
 	if err != nil {
