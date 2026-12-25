@@ -421,11 +421,33 @@ retry:
     max_attempts: 5
   version_drift:
     max_attempts: 0             # never retry: a rerun reproduces it
-    escalate_model: true
 ```
 
-Classes: `transient`, `timeout`, `rate_limit`, `version_drift`, `ci_failed`.
-Each takes `max_attempts`, `backoff_seconds` and `escalate_model`.
+The classes are `transient`, `timeout`, `rate_limit`, `version_drift`,
+`ci_failed` and `conflict`, and not all of each block is read:
+
+| Class | What is read |
+|---|---|
+| `transient`, `rate_limit` | `max_attempts` and `backoff_seconds`. A route's `failover` moves a task whose provider is out of quota whatever `max_attempts` says |
+| `version_drift` | `max_attempts`; its retry never waits |
+| `conflict` | `max_attempts` only (below) |
+| `timeout` | Nothing. A timeout is not retried, except that an agent still working when it was killed gets one more attempt with twice the time, once per task and run |
+| `ci_failed` | Nothing; `vcs.ci_max_retries` caps CI retries |
+
+A failure with no class of its own (output orch cannot read, or an unknown
+error) takes the scalars. Permission, budget and id-spoof failures are not
+retried.
+
+No `retry` key changes the model; the route does. A route's `escalation_model`
+(in `model_router.yaml`) takes over in one case: the dispatch of a task's
+second attempt fails as `transient`, `rate_limit` or with no class of its own,
+and the third attempt, its retry, runs on that route. `max_attempts` must be at
+least 2 (with exactly 2, this third attempt is one more than it says), and the
+task must have cost less than `budget.per_dispatch_usd`. Nothing else escalates: not a
+`version_drift` (there `fallback_cli_model` changes the model), not a timeout,
+permission, budget or id-spoof failure, and not a third attempt that is a local
+verify send-back, the answer to a local merge conflict, the longer-timeout
+retry or a `failover`.
 
 Every retry the reaper queues — a retry, an escalation, a rate-limit
 failover, a timed-out agent that was still working — tells the next attempt
@@ -658,8 +680,8 @@ a log line, not even truncated, which is why a failed POST logs the channel
 (`channel=text`), the host and the reason rather than the URL.
 
 **What a message may carry.** A blocked task's reason is what an agent or a tool
-wrote, so every message — blocked, stalled, CI, budget, progress, run summary,
-digest and test — goes through the same steps before it leaves:
+wrote, so every message — blocked, stalled, stuck agent, CI, budget, progress,
+run summary, digest and test — goes through the same steps before it leaves:
 
 - **Secrets.** A line that holds a credential in a format orch knows is withheld
   and says so (`withheld: it holds a GitHub token`), or loses the credential
@@ -696,6 +718,8 @@ announced:
 | a task is blocked | `:no_entry: orch: task ``F1.T3`` blocked — <first line of the reason>` |
 | a task is blocked after CI kept failing | `:warning: orch: task ``F1.T3`` blocked after 3 CI attempt(s) (<pr url>)` |
 | a live `orch run` made no progress for 30 minutes (Go only, #255), once per stall | `:hourglass: orch: no progress for 30m0s — waiting on CI on F1.T3 (<pr url>)` |
+| a running agent is silent and shows no work for `watch.stall_after_s` (Go only), once per stall | ``:hourglass: orch: task `F1.T3` (opus) looks stuck: silent for 10m0s, last doing: Bash make build — stop it with `orch task stop --id F1.T3` `` |
+| a running agent repeats one tool call (Go only), once per attempt; the time is how long the attempt has run | ``:repeat: orch: task `F1.T3` (opus) looks stuck: repeating the same call for 25m0s: Bash go test ./... — stop it with `orch task stop --id F1.T3` `` |
 | a provider's weighted budget window reaches `budget_alert_pct` of its cap (Go only) | `:warning: orch: claude is at 80% of its budget cap (384,000 of 480,000 tokens in its 5h window).` |
 | it reaches the cap and new dispatches to it wait (Go only) | `:octagonal_sign: orch: claude reached its budget cap (481,200 of 480,000 tokens in its 5h window). New claude dispatches wait until about 2026-09-16 14:05 UTC. 2 task(s) waiting.` |
 | every `progress.every_min` minutes of a live `orch run`, when `progress.enabled` (Go only, #625) | `:bar_chart: orch progress: 7/16 done` then `running (2): F2.T1, F2.T3`, `blocked (1):` with `  F1.T4 — <first line of the reason>` per task (ten at most, 120 characters each), `spend: $1.40 billed + ~$0.35 estimated`, `ETA: ~1h20m (low confidence)` (`past the estimate for what is running` when only overdue tasks are left) and, with `budgets.yaml`, `budget: claude 45% of cap, codex capped` |
@@ -1499,6 +1523,11 @@ It records these events, which `orch events` and the task page show:
   It reads the CLIs that stream their steps (claude, codex, opencode); gemini
   and agy write one object at the end and are covered by the stall check only.
 
+`agent_stalled` and `agent_looping` are also sent to the webhooks of
+[`notifications`](#notifications), once per episode, with what the agent was
+doing when its log tells; `agent_waiting` and `agent_resumed` send nothing.
+`enabled: false` turns the messages off with the watch.
+
 Neither event stops the attempt: `orch task stop --id ID` does, and
 `timeout` still ends it. Keep `stall_after_s` under the task's timeout or the
 timeout fires first.
@@ -1802,9 +1831,10 @@ run.
 
 ## Keys that are ignored
 
-orch warns once per key and carries on. It does **not** fail: a config written
-by an older version must keep working, which is the whole point of the
-compatibility contract.
+orch carries on. It does **not** fail: a config written by an older version
+must keep working, which is the whole point of the compatibility contract. It
+warns once per key when it loads the file, except about
+`retry.<class>.escalate_model`, which only `orch doctor` reports.
 
 | Key | Why it is gone |
 |---|---|
@@ -1814,6 +1844,7 @@ compatibility contract.
 | `dashboard.tunnel` | The tunnel moved to a top-level `tunnel:` block, where `enabled: true` is all it needs |
 | `tunnel.stop_timeout_s` | The tunnel stops within a fixed grace period |
 | `dashboard.server` | Host and port are CLI flags |
+| `retry.<class>.escalate_model` | It never did anything; the route changes the model (`escalation_model`, `fallback_cli_model`). `orch doctor` reports it (`config.retry`), and exits 1 like on any warning |
 
 Anything else unrecognised gets a generic warning naming the path. That is
 usually a typo — `wortree_mode` parses fine as YAML and does nothing.
