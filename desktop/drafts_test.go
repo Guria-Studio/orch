@@ -8,7 +8,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -226,16 +228,32 @@ func TestADropThatCannotBeWritten(t *testing.T) {
 	}
 }
 
+// The next write of another draft leaves out one whose Drop failed.
+func TestAFailedDropIsNotWrittenBack(t *testing.T) {
+	d, path := testDrafts(t)
+	keepDraft(t, d, "/r", "a", "one")
+	keepDraft(t, d, "/r", "b", "two")
+	d.write = func(string, []byte) error { return errors.New("disk full") }
+	wantDraftError(t, d.Drop("/r", "a"), "drafts.write_failed", "a")
+	d.write = writeFileAtomic
+	keepDraft(t, d, "/r", "b", "three")
+	if got := texts(t, path); !slices.Equal(got, []string{"b=three"}) {
+		t.Errorf("drafts = %v", got)
+	}
+}
+
 func TestHoldsSecrets(t *testing.T) {
 	for path, want := range map[string]bool{
 		".env": true, ".ENV": true, "config/.env.local": true, ".env.production": true,
 		".env.example.local": true,
 		".env.example":       false, ".env.sample": false, "a/.Env.Template": false,
-		".envrc": false, "env": false, "main.env.go": false,
+		".envrc": true, "a/.ENVRC": true, "env": false, "main.env.go": false,
 		"tls/server.pem": true, "a.KEY": true, "cert.p12": true, "cert.pfx": true,
 		"keys.go": false, "a.pem.md": false,
 		"id_rsa": true, "home/id_ecdsa": true, "ID_ED25519": true, "id_rsa.pub": false,
 		".netrc": true, "x/.npmrc": true, "npmrc": false,
+		".pgpass": true, ".git-credentials": true, "id_ed25519_sk": true, "id_ed25519_sk.pub": false,
+		".aws/credentials": true, "Credentials": true, "credentials.go": false,
 		".env/readme.md": false, "secrets.pem/a.txt": false,
 	} {
 		if got := holdsSecrets(path); got != want {
@@ -343,6 +361,29 @@ func TestADraftsFileThatCannotBeMovedIsLeftAlone(t *testing.T) {
 	wantRefused(t, d, path, "{")
 }
 
+// The JSON parse error quotes the file, which holds what somebody typed, and
+// the error of List reaches the page.
+func TestListDoesNotQuoteAFileThatDoesNotParse(t *testing.T) {
+	d, path := testDrafts(t)
+	writeTestFile(t, path, `{"drafts":[]}Z`, 0o600)
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o500); err != nil { // #nosec G302 -- a folder
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // #nosec G302 -- a folder
+	if probe, err := os.CreateTemp(dir, "probe"); err == nil {
+		_ = probe.Close()
+		t.Skip("folder permissions are not enforced here")
+	}
+	_, err := d.List()
+	if err == nil {
+		t.Fatal("List succeeded")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "does not parse") || strings.Contains(msg, "'Z'") {
+		t.Errorf("error = %q", msg)
+	}
+}
+
 func TestADraftsFileThatCannotBeReadIsLeftAlone(t *testing.T) {
 	d, path := testDrafts(t)
 	// A link to itself: neither read nor resolved.
@@ -394,72 +435,67 @@ func TestNewDraftsDoesNoIO(t *testing.T) {
 	}
 }
 
-// heldWrites makes every write of d wait to be released, and says when a Keep
-// has taken its turn in the queue.
-func heldWrites(d *Drafts) (started chan string, release chan struct{}, queued chan struct{}) {
-	started, release, queued = make(chan string), make(chan struct{}), make(chan struct{}, 8)
-	d.write = func(path string, b []byte) error {
-		started <- string(b)
-		<-release
-		return writeFileAtomic(path, b)
-	}
-	now := d.now
-	// Keep reads the clock in the same critical section that queues it.
-	d.now = func() time.Time {
-		queued <- struct{}{}
-		return now()
-	}
-	return started, release, queued
-}
-
-// await fails the test instead of hanging it.
-func await[T any](t *testing.T, ch <-chan T) T {
-	t.Helper()
-	select {
-	case v := <-ch:
-		return v
-	case <-time.After(30 * time.Second):
-		t.Fatal("still waiting")
-		panic("unreachable")
-	}
-}
-
+// synctest.Wait returns once every goroutine of the bubble is blocked: a call
+// that had not waited for its turn would have started its write by then.
 func TestWritesGoInTheOrderOfTheCalls(t *testing.T) {
 	d, path := testDrafts(t)
-	started, release, queued := heldWrites(d)
-	done := make(chan error)
-	keep := func(text string) {
-		go func() { done <- d.Keep(SavedDraft{Root: "/r", Path: "a", Text: text}) }()
-		await(t, queued)
-	}
-	keep("first")
-	await(t, started)
-	keep("second")
-
-	// unsaved runs on the app's main thread: a write in progress does not
-	// hold it.
-	answer := make(chan []UnsavedFile)
-	go func() { answer <- d.unsaved() }()
-	if got := await(t, answer); !slices.Equal(got, []UnsavedFile{{Root: "/r", Path: "a"}}) {
-		t.Errorf("unsaved() while writing = %+v", got)
-	}
-
-	release <- struct{}{}
-	if err := await(t, done); err != nil {
-		t.Fatal(err)
-	}
-	await(t, started)
-	// The first write is done, but the last text is still not in the file.
-	wantUnsaved(t, d, UnsavedFile{Root: "/r", Path: "a"})
-	release <- struct{}{}
-	if err := await(t, done); err != nil {
-		t.Fatal(err)
-	}
-	wantUnsaved(t, d, UnsavedFile{Root: "/r", Path: "a", Kept: true})
-	d.now = draftClock()
+	synctest.Test(t, func(t *testing.T) {
+		var started atomic.Int32
+		hold := make(chan struct{})
+		d.write = func(p string, b []byte) error {
+			started.Add(1)
+			<-hold
+			return writeFileAtomic(p, b)
+		}
+		for _, text := range []string{"first", "second"} {
+			go func() {
+				if err := d.Keep(SavedDraft{Root: "/r", Path: "a", Text: text}); err != nil {
+					t.Error(err)
+				}
+			}()
+			synctest.Wait()
+		}
+		if n := started.Load(); n != 1 {
+			t.Errorf("%d writes started while the first was in progress", n)
+		}
+		// unsaved runs on the app's main thread: a write in progress does not
+		// hold it.
+		wantUnsaved(t, d, UnsavedFile{Root: "/r", Path: "a"})
+		hold <- struct{}{}
+		synctest.Wait()
+		// The first write is done, but the last text is still not in the file.
+		wantUnsaved(t, d, UnsavedFile{Root: "/r", Path: "a"})
+		hold <- struct{}{}
+		synctest.Wait()
+		wantUnsaved(t, d, UnsavedFile{Root: "/r", Path: "a", Kept: true})
+	})
 	if got := texts(t, path); !slices.Equal(got, []string{"a=second"}) {
 		t.Errorf("drafts = %v", got)
 	}
+}
+
+// A List that has its turn between the call of a Drop and the Drop's own turn
+// still finds the draft in the file.
+func TestAListQueuedBeforeADropDoesNotBringTheDraftBack(t *testing.T) {
+	old, path := testDrafts(t)
+	keepDraft(t, old, "/r", "a", "one")
+	d := newDrafts(path, draftClock())
+	synctest.Test(t, func(t *testing.T) {
+		hold := make(chan struct{})
+		d.write = func(p string, b []byte) error {
+			<-hold
+			return writeFileAtomic(p, b)
+		}
+		go func() { _ = d.Keep(SavedDraft{Root: "/r", Path: "b", Text: "x"}) }()
+		synctest.Wait()
+		go func() { _, _ = d.List() }()
+		synctest.Wait()
+		go func() { _ = d.Drop("/r", "a") }()
+		synctest.Wait()
+		close(hold)
+		synctest.Wait()
+	})
+	wantUnsaved(t, d, UnsavedFile{Root: "/r", Path: "b", Kept: true})
 }
 
 func TestDraftsFileNames(t *testing.T) {
