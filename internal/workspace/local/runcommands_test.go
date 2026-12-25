@@ -1,6 +1,8 @@
 package local
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,6 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/contract"
+	"github.com/Guria-Studio/orch/internal/verify"
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
@@ -54,12 +59,13 @@ verify:
 semantic_checks:
   - {name: zeta, kind: command, run: "./scripts/zeta.sh"}
   - {name: off, kind: command, run: "./scripts/off.sh", mode: off}
-  - {name: seq, kind: sequence, paths: ["migrations/*.sql"], key: '^(\d+)'}
+  - {name: seq, kind: sequence, paths: ["migrations/*.sql"], key: '^(\d+)', run: "./scripts/seq.sh"}
   - {name: alpha, kind: command, run: "./scripts/alpha.sh", mode: block}
 acp:
   agents:
     zed: ["zed", "--acp"]
     amp: ["a b", "<x>&"]
+    mute: []
 `
 
 var (
@@ -78,13 +84,15 @@ func TestRunCommands(t *testing.T) {
 		"web/package.json":   `{"scripts":{"lint":"a","typecheck":"b","test":"c","build":"d"}}`,
 		"web/pnpm-lock.yaml": "",
 	}
-	detected := []workspace.RunCommand{}
-	for _, c := range []string{
+	// The entry that stands for what each task's worktree will hold.
+	unknown := rc("verify.detected", "")
+	detected := []workspace.RunCommand{unknown}
+	for i, c := range []string{
 		"go mod download", "go vet ./...", "go test ./...", "go build ./...",
 		"cd 'web' && pnpm install --frozen-lockfile", "cd 'web' && pnpm run lint",
 		"cd 'web' && pnpm run typecheck", "cd 'web' && pnpm run test", "cd 'web' && pnpm run build",
 	} {
-		detected = append(detected, rc("verify.detected", c))
+		detected = append(detected, rc(fmt.Sprintf("verify.detected[%d]", i), c))
 	}
 	verifyAll := []workspace.RunCommand{
 		rc("verify.commands[0]", "make lint"),
@@ -115,6 +123,12 @@ func TestRunCommands(t *testing.T) {
 			want: []workspace.RunCommand{rc("acp.agents.a", `["b"]`)}},
 		{name: "detected checks", files: repo,
 			cfg: "dispatch: {worktree_mode: true}\nverify: {enabled: true}\n", want: detected},
+		{name: "nothing detected in the folder", files: nil,
+			cfg:  "dispatch: {worktree_mode: true}\nverify: {enabled: true}\n",
+			want: []workspace.RunCommand{unknown}},
+		{name: "nothing detected, another base branch", files: nil,
+			cfg:  "dispatch: {worktree_mode: true, base_branch: payload}\nverify: {enabled: true}\n",
+			want: []workspace.RunCommand{unknown}},
 		{name: "app url and stop without a start are not run", files: nil,
 			cfg:  "dispatch: {worktree_mode: true}\nverify: {enabled: true, commands: [x], app: {url: u, stop: s}}\n",
 			want: []workspace.RunCommand{rc("verify.commands[0]", "x")}},
@@ -205,5 +219,45 @@ func TestRunCommandsHashFollowsTheProject(t *testing.T) {
 		if hash(cfg) == a {
 			t.Errorf("changing %s in the config keeps the hash", what)
 		}
+	}
+}
+
+// The checks of the repository's root are not in a subfolder project's own
+// folder, and verify runs them in the task's worktree all the same.
+func TestRunCommandsSubfolderProject(t *testing.T) {
+	repo := runProject(t, "", map[string]string{
+		"Makefile":                       "test:\n\t@true\n",
+		"tool/.orchestrator/config.yaml": "dispatch: {worktree_mode: true}\nverify: {enabled: true}\n",
+	})
+	got, err := RunCommands(filepath.Join(repo, "tool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []workspace.RunCommand{rc("verify.detected", "")}; !reflect.DeepEqual(got, want) {
+		t.Errorf("RunCommands = %q, want %q", got, want)
+	}
+}
+
+// What is listed for a folder with a quote in its name is what the real gate
+// runs there, so the two wordings cannot drift apart.
+func TestRunCommandsQuotesAsVerifyRuns(t *testing.T) {
+	root := runProject(t, "dispatch: {worktree_mode: true}\nverify: {enabled: true, review: false}\n",
+		map[string]string{"it's/Makefile": "test:\n\t@true\n"})
+	res, err := config.Load(filepath.Join(root, ".orchestrator", "config.yaml"), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := verify.Verifier{Cfg: res.Config.Verify}.Verify(context.Background(),
+		contract.VerifyRequest{TaskID: "T-1", Dir: root})
+	if ran.Failure != "" || len(ran.Commands) != 1 {
+		t.Fatalf("verify ran %+v, failure %q", ran.Commands, ran.Failure)
+	}
+	got, err := RunCommands(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []workspace.RunCommand{rc("verify.detected", ""), rc("verify.detected[0]", ran.Commands[0].Command)}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("RunCommands = %q, want %q", got, want)
 	}
 }

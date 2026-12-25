@@ -23,6 +23,12 @@ import (
 // internal/collide and `orch acp run`. It reads files and runs nothing, and
 // does not look at PATH. A project with none has an empty list; what cannot be
 // read is an error, never an empty list.
+//
+// What verify detects without verify.commands is not known before the run: it
+// looks in each task's worktree, a checkout of the whole repository at the base
+// branch, and not in root. Then the list holds a "verify.detected" entry with
+// an empty command (the only one that may), and after it, as a detail, what
+// root holds now.
 func RunCommands(root string) ([]workspace.RunCommand, error) {
 	paths, err := config.ResolvePaths(root, "", "")
 	if err != nil {
@@ -67,8 +73,13 @@ func RunCommands(root string) ([]workspace.RunCommand, error) {
 			if err != nil {
 				return nil, fmt.Errorf("run commands: %w", err)
 			}
-			for _, c := range detected {
-				add("verify.detected", c)
+			// Verify detects in each task's worktree, which may hold what
+			// this folder does not: the entry with no command stands for
+			// that, so the list is never empty while verify can run
+			// something.
+			out = append(out, workspace.RunCommand{Key: "verify.detected"})
+			for i, c := range detected {
+				add(fmt.Sprintf("verify.detected[%d]", i), c)
 			}
 		}
 		if v.App.Start != "" {
@@ -106,9 +117,9 @@ func RunCommands(root string) ([]workspace.RunCommand, error) {
 	return out, nil
 }
 
-// detectedChecks are the checks verify runs without verify.commands, as
-// verify.Verifier.commands words them, for every package: which ones a task's
-// change touches is not known before it.
+// detectedChecks are the checks detected in root now, as
+// verify.Verifier.commands words them, for every package. A task's worktree
+// may hold others, and which ones its change touches is not known before it.
 func detectedChecks(root string) ([]string, error) {
 	st, err := ci.Detect(root)
 	if err != nil {
