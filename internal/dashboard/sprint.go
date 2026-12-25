@@ -133,8 +133,10 @@ func blockers(blocked []model.Task, lastEvents map[string]project.Event) []block
 		// The last note first: orch_block, task-block.sh and the engine's own
 		// block all write the reason there. The last event is only a
 		// fallback, and only a failure event names one — an agent that
-		// blocked itself and exited cleanly leaves "success" behind.
-		reason := lastNoteBody(t.Comments)
+		// blocked itself and exited cleanly leaves "success" behind. Never an
+		// agent's question, whose text stays in the task's own views: the
+		// note project.Ask writes before it says that one is waiting.
+		reason := lastNoteBody(project.WithoutQuestions(t.Comments))
 		if reason == "" {
 			reason = extraString(ev.Extra, "reason")
 		}
@@ -165,7 +167,7 @@ var failureEvents = map[string]bool{
 	"fail": true, "timeout": true, "block": true, "ci_blocked": true, "id_spoof_detected": true,
 }
 
-// lastNoteBody is the body of a task's most recent comment, whoever wrote it.
+// lastNoteBody is the body of the most recent of comments, whoever wrote it.
 func lastNoteBody(comments []json.RawMessage) string {
 	for i := len(comments) - 1; i >= 0; i-- {
 		var c struct {

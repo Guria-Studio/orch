@@ -80,11 +80,12 @@ func (e *RunLockHeldError) Error() string {
 // problem with the state directory itself.
 //
 // A refusal is not believed at once. Besides a run, the lock has short
-// readers: project.RunLockHeld takes a shared flock for an instant, and the
-// dashboard, the desktop's run panel and its keep-awake check call it every
-// few seconds. A reader lets go at once and a run holds the lock for its
-// whole life, so the flock is asked for again every runLockRetry until
-// runLockWait has been waited.
+// readers: project.RunLockHeld takes a shared flock for an instant. The
+// desktop's keep-awake check calls it on a timer, and the welcome page, a start
+// or stop from the desktop and a change of a task's status when they happen;
+// what only shows a run does not (project.ReadRun). A reader lets go at once
+// and a run holds the lock for its whole life, so the flock is asked for again
+// every runLockRetry until runLockWait has been waited.
 func AcquireRunLock(stateDir string) (*RunLock, error) {
 	if err := os.MkdirAll(stateDir, 0o750); err != nil {
 		return nil, fmt.Errorf("run lock: create %s: %w", stateDir, err)

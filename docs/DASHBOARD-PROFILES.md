@@ -209,6 +209,11 @@ token-gated**. The boundary is the listener, bound to `127.0.0.1` by default —
 the same boundary a single-project operator dashboard has today. "Operator
 only" here means *there is no stakeholder portfolio*, not *authenticated*.
 
+Bound to loopback, the portfolio refuses with 403 a request whose `Host` is not
+`127.0.0.1`, `localhost` or `::1`, as each project's own routes do: a page on a
+domain that rebinds to 127.0.0.1 cannot read it through your browser. With
+`--allow-remote` on another address, any `Host` is served.
+
 The asymmetry is real and worth stating: a project whose own routes require a
 token still contributes counters to a portfolio row that does not, and the
 titles and reasons of its tasks that need a person. If that matters for your
