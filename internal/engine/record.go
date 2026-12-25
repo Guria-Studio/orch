@@ -57,8 +57,10 @@ const (
 	// goOnlyEventTypes explains.
 	EventSprintDone = "sprint_done"
 	// EventRunEnded says how a run ended: finished, stopped, stuck or failed,
-	// with one line of detail. Exactly one per run and the last event it
-	// writes, so a run whose process is gone without it died. Go only.
+	// with one line of detail. Exactly one per run, so a run whose process is
+	// gone without it died. An agent the run did not wait for, or a later
+	// run's sweep, can still write under the same run id after it: read it
+	// with the backend's RunEnd, not as the newest event. Go only.
 	EventRunEnded = "run_ended"
 
 	// EventModelMismatch warns that an attempt's CLI ran another model,
