@@ -257,7 +257,7 @@ task has at most one item, the first reason of this table that applies:
 
 | `reason` | What it means | `since` | `detail` |
 |---|---|---|---|
-| `run_died` | The run's process is gone, it never said how it ended, and a task is still todo, in progress or blocked. It is about the run, so `task_id` and `title` are empty. It stays until the next run starts. | the run's last event | empty |
+| `run_died` | The run's process is gone, it never said how it ended, and a task is still todo, in progress or blocked. It is about the run, so `task_id` and `title` are empty. It stays until the next run starts. | the run's last event; the clean-up of another run can still correct it, so tell a new one by `run.run_id` | empty |
 | `question` | The task is blocked on a question of its agent. `orch task answer --id <task>` shows it and answers it. | when it was asked | empty: the text of a question never goes in this answer |
 | `blocked` | The task is blocked for another reason. | when it was blocked | why |
 | `stalled` | The task's agent is running and shows no sign of life. | when orch noticed | what it saw |

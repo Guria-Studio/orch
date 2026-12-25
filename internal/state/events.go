@@ -77,27 +77,39 @@ type RunEnd struct {
 	// Event is the run's newest run_ended, else its newest sprint_done, else
 	// nil.
 	Event *Event
-	// LastTS is the time of the run's newest event, "" when it has none.
-	// reconciled events do not count: a later sweep writes them under the dead
-	// run's id, so their time is the clean-up's and not the death's.
+	// LastTS is the time of the run's newest event, "" when it has none:
+	// newest by time, since a run that takes a dead one's tasks over writes
+	// their outcomes under its id later, dated when each agent exited.
+	// reconciled events do not count: a later sweep writes them too, and their
+	// time is the clean-up's and not the death's.
 	LastTS string
 }
 
 // RunEnd reads how a run ended without loading its history: both queries walk
 // idx_events_run_ts, which SQLite would otherwise pass over for the project's
 // index and read every event the project has.
+//
+// LastTS orders the times as text. That is time order for the Z every write
+// has had since migration 015; the +00:00 an older orch can still write goes
+// before the Z of its own second, and never past another second.
+//
+// One window stays open. An agent's exit is recorded (engine.RecordExit) before
+// the first event dated at or after it. With --task-locks, when a run is killed
+// in between, the run that takes the task over writes an outcome newer than the
+// dead run's own last event, and LastTS moves forward to that exit.
 func (b *SQLite) RunEnd(ctx context.Context, runID string) (RunEnd, error) {
 	var out RunEnd
 	err := b.db.read.QueryRowContext(ctx,
 		`SELECT ts FROM events INDEXED BY idx_events_run_ts
 		  WHERE run_id = ? AND project_id = ? AND event_type <> 'reconciled'
-		  ORDER BY id DESC LIMIT 1`, runID, b.projectID).Scan(&out.LastTS)
+		  ORDER BY ts DESC, id DESC LIMIT 1`, runID, b.projectID).Scan(&out.LastTS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
 	if err != nil {
 		return RunEnd{}, fmt.Errorf("read the last event of run %q: %w", runID, err)
 	}
+	out.LastTS = canonicalTS(out.LastTS)
 
 	var (
 		e     Event

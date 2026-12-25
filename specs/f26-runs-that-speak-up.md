@@ -245,9 +245,11 @@ each stored event with the same function.
 RunEnd struct { Event *Event; LastTS string }` and `(b *SQLite) RunEnd(ctx
 context.Context, runID string) (RunEnd, error)`: `Event` is the run's newest
 `run_ended`, else its newest `sprint_done`, else nil; `LastTS` is the time of
-the run's newest event by id, empty when it has none. A `reconciled` event does
-not count for it: a later sweep writes it under the dead run's id, so its time is
-the clean-up's. It filters by project and
+the run's newest event by time, then by id, empty when it has none: a run that
+takes a dead one's tasks over writes their outcomes under its id later, dated
+when each agent exited. A `reconciled` event does not count for it: a later sweep
+writes it under the dead run's id, so its time is the clean-up's. It filters by
+project and
 run (`idx_events_run_ts` serves it) and never loads the whole log. Add it to
 `Backend` in `internal/state/backend.go`, and to the test doubles the compiler
 then names.
@@ -658,10 +660,12 @@ A task gives at most one item, the first that applies:
    the newest event's.
 3. `stalled` or `looping`: in progress, and its newest event is
    `agent_stalled` or `agent_looping`. `detail` is that event's `reason`,
-   `since` its time. A later event of any kind clears it.
+   `since` its time. A later event of any kind clears it. So editing a running
+   task hides its stall until the agent is stuck again, an accepted limit.
 4. `ci_failing`: `ci_status` is `failure` and the task is neither done nor
-   blocked. (The engine sets that status together with a block, so this is a
-   task somebody unblocked and nobody has run yet.)
+   blocked. It shows when a task orch blocked for its CI is moved by hand
+   straight from blocked to in progress; a move to todo by hand clears
+   `ci_status`, and orch's own retry keeps it `pending`.
 5. `budget_wait`: status todo and `budget.WaitingOn` says so. `detail` is its
    reason. `internal/project` may import `internal/budget`; there is no cycle.
 
@@ -673,7 +677,8 @@ The list goes by urgency, in the order of the contract; within a reason the
 newest `since` first, then the task id, so two equal readings give the same
 list. `detail` is one line of at most 200 characters. A `since` that would come
 from a missing time is empty. `since` must not move while nothing changes:
-the desktop compares it to know what is new.
+the desktop compares it to know what is new, except for `run_died`, which it
+compares by the run's id (F26.4.T3).
 
 **On the wire.** `NeedsAttention { Items []AttentionItem; Total int }` with
 `CapAttention(items []AttentionItem) NeedsAttention` and the constant
@@ -1035,7 +1040,9 @@ a `Notice` gains its target: server id, project id and task id. For each
 project that was in the previous reading:
 
 1. An item is new when its task, reason and `since` were not in the previous
-   reading. `budget_wait` never raises a notice. One new item gives one notice
+   reading. `run_died` is compared by the run's id instead: one run dies once,
+   and another run's clean-up can still correct the time of its death.
+   `budget_wait` never raises a notice. One new item gives one notice
    with the project, the reason in words, the task and its title, and opens
    the task; for `run_died` it opens the project. Two or more in one reading
    give a single notice with their number and the first two titles, and it
@@ -1090,7 +1097,9 @@ with its target; the same item in the next reading gives none; a new `since`
 gives one; a second reason on the same task gives one; three at once give one
 grouped notice; a budget wait gives none; each end reason gives its text; going
 from two tasks in progress to none with the run still live gives none; a died
-run gives one notice, not two; a run that began and ended between two readings
+run gives one notice, not two; a `run_died` item of the same run with another
+`since` gives none, and one of another run gives its own;
+a run that began and ended between two readings
 gives one; a missing field after a present one raises nothing and the next good
 reading compares with the last good one; a target survives the trip through
 `Data` and a malformed one gives none; the click reveals, then emits, and a
