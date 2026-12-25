@@ -566,7 +566,11 @@ lock file without a flock and compares process start times. Move
 `clockTicks` and `lockSkew` (from `runstop.go`) to `internal/project`, exported
 where `local` needs them: `ReadRunLock(stateDir string) (pid int, started
 string)`, `ProcStartTime(pid int) (time.Time, bool)` and `RunLockSkew`. `local`
-calls them and behaves exactly as before; its tests do not change. Do not
+calls them and behaves exactly as before; its tests do not change. A start time
+does not depend on the time zone or the language of the reader: the machine can
+move while the desktop is open, and a run started in a Spanish terminal is read
+by an app opened from Finder. On macOS it comes from the kernel
+(`unix.SysctlKinfoProc`), with no `ps` on each read. Do not
 rename or change `RunLockHeld`; starting and stopping a run still use it.
 
 **The judgement.** New `internal/project/runstate.go` with `RunInfo` and its
@@ -580,11 +584,14 @@ RunEnd, ev RunEvidence) RunInfo`. In this order:
 2. A `sprint_done` event: `finished`, at its time.
 3. The run's pid is `run.ParentPID`. When that is 0 (an older orch wrote the
    row) it is the lock file's pid, unless the lock's time is more than a minute
-   before the run started: that lock is another run's.
+   before the run started or after it by more than `RunLockSkew`: that lock is
+   another run's. An older orch always took the lock before it wrote the row.
 4. With a pid: `live` when the process is alive and did not start after the run
    by more than `RunLockSkew`. When it is alive and its start time cannot be
    read, `live` too: orch does not call a run dead without proof. Otherwise
-   `died`, with `EndedAt` the time of the run's last event.
+   `died`, with `EndedAt` the time of the run's last event; except a row whose
+   status is `done`, which is `ended`: the Python line wrote its pid and that
+   status, and no end event.
 5. With no pid: `live` when a dispatch of this run is alive, else `ended`.
 
 `OthersLive` is true when a dispatch of another run is alive: with
@@ -594,8 +601,10 @@ RunEnd, ev RunEvidence) RunInfo`. In this order:
 string) (*RunInfo, error)` gathers the evidence and calls `JudgeRun`; nil when
 the project never ran. `RunInfoReader` is `RunReader` plus `RunEnd` and
 `InFlightDispatches`. It probes the process only when no event says how the run
-ended, and asks for the start time only of a live pid, because on macOS that
-runs `ps`. It never calls `RunLockHeld`: write that and the reason in its
+ended, and asks for the start time only of a live pid. Its comment names the
+limits: a pid means nothing for a run in a container or on another machine that
+shares the folder, and on Linux a clock set forward moves the start time of a
+process. It never calls `RunLockHeld`: write that and the reason in its
 comment. Add the names the front ends need to the aliases in
 `internal/project/reads.go`.
 
@@ -604,12 +613,15 @@ in `internal/project/runstate_test.go`: a table over `JudgeRun` with each
 reason of `run_ended`, an unknown reason, `sprint_done` alone, a live pid, a
 dead pid, a pid reused by a younger process, a live pid with no readable start
 time, an old row with a lock file that names a live and a dead process, an old
-row with an empty lock file, a lock file older than the run, a run with no pid
+row with an empty lock file, a lock file older than the run, one of a later
+run, a row of the Python line whose process is gone, a run with no pid
 and a live dispatch, and another run's live dispatch; `ReadRun` over a real
 temporary database with this process's pid is `live` and after `run_ended` is
 not; `ReadRun` works while another file handle holds an exclusive flock on the
 lock file, and an exclusive flock taken right after it succeeds; a project that
-never ran answers nil; an ended run does not probe any process;
+never ran answers nil; an ended run does not probe any process; the start time
+of a process is the same instant after `TZ` changes, and a dispatch recorded
+under another `LC_ALL` is still alive;
 and `go vet ./internal/workspace/local` passes with that package's tests
 unchanged.
 
