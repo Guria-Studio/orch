@@ -110,6 +110,14 @@ export function InstalledAgents(): $CancellablePromise<$models.InstalledAgent[] 
 }
 
 /**
+ * Live is bound: the local conversations still running, ordered by id.
+ * Those on servers are not here: the page reattaches them with Attach.
+ */
+export function Live(): $CancellablePromise<$models.LiveChat[] | null> {
+    return $Call.ByID(471349217);
+}
+
+/**
  * Open starts the agent named by spec, "<id>[/<model>]", in projectDir.
  */
 export function Open(projectDir: string, spec: string): $CancellablePromise<$models.Opened> {
@@ -121,6 +129,8 @@ export function Open(projectDir: string, spec: string): $CancellablePromise<$mod
  * its folder, under the same id. Opened.Resumed says whether the agent
  * continues its earlier session (session/load) or starts a new one without
  * the earlier context: it cannot load sessions, or could not load this one.
+ * One that is still running (the page was loaded again) answers as it is, and
+ * nothing starts.
  */
 export function Resume(id: string): $CancellablePromise<$models.Opened> {
     return $Call.ByID(1858111864, id);

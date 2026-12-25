@@ -5,8 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -37,6 +41,8 @@ type ChatService struct {
 	closed   bool
 	opening  sync.WaitGroup
 	sessions map[string]*conversation
+	// resuming holds, by id, what one Resume at a time waits on.
+	resuming map[string]*sync.Mutex
 
 	// dir is where conversations are kept between launches (chat_store.go);
 	// saving guards its files.
@@ -76,6 +82,9 @@ type conversation struct {
 	agent   string // the agent id it was started with
 	name    string // how the agent named itself
 	version string
+	// replaced is set when Resume starts another agent under the same id:
+	// what this one still has to say reaches nobody.
+	replaced *atomic.Bool
 }
 
 // Agent is how the agent named itself and its version.
@@ -168,8 +177,9 @@ func (c *ChatService) open(projectDir, spec, key, resume string) (Opened, error)
 	// The agent runs in local.Chats, which bounds its start by openTimeout;
 	// its events reach the window as they come, from the first one.
 	agent, _ := acp.SplitSpec(spec)
+	replaced := &atomic.Bool{}
 	o, err := c.local.OpenAttached(c.ctx, projectDir, spec, resume, func(ch workspace.ChatChunk) {
-		if c.emit != nil {
+		if c.emit != nil && !replaced.Load() {
 			c.emit("chat", ChatEvent{Session: key, Event: ch.Event})
 		}
 	})
@@ -182,7 +192,7 @@ func (c *ChatService) open(projectDir, spec, key, resume string) (Opened, error)
 		_ = c.local.Close(c.ctx, o.ID)
 		return Opened{}, errors.New("orch is closing")
 	}
-	c.sessions[key] = &conversation{chats: c.local, id: o.ID, dir: projectDir, agent: agent, name: o.Agent, version: o.Version}
+	c.sessions[key] = &conversation{chats: c.local, id: o.ID, dir: projectDir, agent: agent, name: o.Agent, version: o.Version, replaced: replaced}
 	c.mu.Unlock()
 	o.ID = key
 	return o, nil
@@ -196,6 +206,85 @@ func (c *ChatService) session(id string) (*conversation, error) {
 		return nil, fmt.Errorf("no conversation %q; open one first", id)
 	}
 	return s, nil
+}
+
+// LiveChat is a conversation of this Mac still running: what a page that was
+// loaded again takes it back with.
+type LiveChat struct {
+	Chat    Opened `json:"chat"` // as it is now, under the desktop's id
+	Folder  string `json:"folder"`
+	AgentID string `json:"agentId"`
+	Running bool   `json:"running"` // a turn is in progress
+}
+
+// Live is bound: the local conversations still running, ordered by id.
+// Those on servers are not here: the page reattaches them with Attach.
+func (c *ChatService) Live() ([]LiveChat, error) {
+	out := []LiveChat{}
+	for key, s := range c.held() {
+		o, err := s.chats.Opened(s.id)
+		if err != nil {
+			continue // its agent ended on its own
+		}
+		running, err := s.chats.Busy(s.id)
+		if err != nil {
+			continue
+		}
+		o.ID = key
+		out = append(out, LiveChat{Chat: o, Folder: s.dir, AgentID: s.agent, Running: running})
+	}
+	slices.SortFunc(out, func(a, b LiveChat) int { return strings.Compare(a.Chat.ID, b.Chat.ID) })
+	return out, nil
+}
+
+// QuitChat names a conversation a quit would stop in the middle of a turn.
+type QuitChat struct {
+	Agent  string `json:"agent"`
+	Folder string `json:"folder"`
+}
+
+// runningTurns are the local conversations in the middle of a turn, by id. It
+// runs on the app's main thread while quitting: it only takes mutexes and
+// reads flags, and never waits for an agent.
+func (c *ChatService) runningTurns() []QuitChat {
+	held := c.held()
+	out := []QuitChat{}
+	for _, key := range slices.Sorted(maps.Keys(held)) {
+		s := held[key]
+		if busy, err := s.chats.Busy(s.id); err != nil || !busy {
+			continue
+		}
+		agent := s.name
+		if agent == "" {
+			agent = s.agent
+		}
+		out = append(out, QuitChat{Agent: agent, Folder: s.dir})
+	}
+	return out
+}
+
+// resumeLock makes the Resume calls of one conversation take turns, so two
+// at once start one agent; it returns the unlock.
+func (c *ChatService) resumeLock(id string) func() {
+	c.mu.Lock()
+	m := c.resuming[id]
+	if m == nil {
+		if c.resuming == nil {
+			c.resuming = map[string]*sync.Mutex{}
+		}
+		m = &sync.Mutex{}
+		c.resuming[id] = m
+	}
+	c.mu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
+// held is a copy of the local conversations, by the id the page holds.
+func (c *ChatService) held() map[string]*conversation {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return maps.Clone(c.sessions)
 }
 
 // Send starts a turn.

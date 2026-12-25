@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -59,6 +60,13 @@ func fakeAgent() {
 		reply := func(result any) { send(map[string]any{"id": m.ID, "result": result}) }
 		switch m.Method {
 		case "initialize":
+			if starts := os.Getenv("DESKTOP_FAKE_STARTS"); starts != "" {
+				// One line per agent process, for a test to count them.
+				if f, err := os.OpenFile(starts, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil { // #nosec G304 G703 -- the test's own file
+					_, _ = fmt.Fprintln(f, os.Getpid())
+					_ = f.Close()
+				}
+			}
 			if fifo := os.Getenv("DESKTOP_FAKE_HANG_INIT"); fifo != "" {
 				// Never answer; tell the test (through a FIFO, if named) we
 				// are here, and our pid.
@@ -133,6 +141,9 @@ func fakeAgent() {
 		case "session/set_mode":
 			reply(map[string]any{})
 		case "session/prompt":
+			if echo == "die" {
+				os.Exit(3) // an agent that ends on its own, mid-turn
+			}
 			send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
 				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + echo}}}})
 			send(map[string]any{"id": 900, "method": "session/request_permission", "params": map[string]any{
@@ -765,5 +776,68 @@ func TestChatOnAServerAsksBeforeTheFoldersOwnCommand(t *testing.T) {
 	wantRunCode(t, err, "agent.untrusted_command")
 	if _, params := codeOf(err); params["command"] != "desktop-fake-agent --changed" {
 		t.Errorf("command = %q; want the changed one", params["command"])
+	}
+}
+
+// Live lists the conversations still running, ordered by id, and whether a
+// turn runs in each; runningTurns, for the quit question, agrees with it.
+func TestLive(t *testing.T) {
+	fakeOnPath(t)
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	c, ev := storeService(t, t.TempDir(), root)
+	if got, err := c.Live(); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("Live with none = %#v, %v", got, err)
+	}
+	a, err := c.Open(root, "fake/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{a.ID, b.ID}
+	slices.Sort(ids)
+	running := func() map[string]bool {
+		t.Helper()
+		got, err := c.Live()
+		if err != nil || len(got) != 2 || got[0].Chat.ID != ids[0] || got[1].Chat.ID != ids[1] {
+			t.Fatalf("Live = %+v, %v, want %v in that order", got, err, ids)
+		}
+		out := map[string]bool{}
+		for _, l := range got {
+			if l.Folder != root || l.AgentID != "fake" || l.Chat.Agent != "fake" || !l.Chat.Resumed || len(l.Chat.Options) != 1 {
+				t.Errorf("live = %+v", l)
+			}
+			out[l.Chat.ID] = l.Running
+		}
+		return out
+	}
+	if r := running(); r[a.ID] || r[b.ID] || len(c.runningTurns()) != 0 {
+		t.Errorf("idle: running %v, turns %+v", r, c.runningTurns())
+	}
+	if err := c.Send(a.ID, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	p := ev.next(t, "permission")
+	if r := running(); !r[a.ID] || r[b.ID] {
+		t.Errorf("while the card waits: running %v", r)
+	}
+	if got := c.runningTurns(); len(got) != 1 || got[0] != (QuitChat{Agent: "fake", Folder: root}) {
+		t.Errorf("runningTurns = %+v", got)
+	}
+	if err := c.Answer(a.ID, p.Event.Permission.ID, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	ev.next(t, "turn_end")
+	if r := running(); r[a.ID] || r[b.ID] || len(c.runningTurns()) != 0 {
+		t.Errorf("after the turn: running %v, turns %+v", r, c.runningTurns())
+	}
+	if err := c.Close(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Live(); len(got) != 1 || got[0].Chat.ID != b.ID {
+		t.Errorf("Live after closing one = %+v", got)
 	}
 }

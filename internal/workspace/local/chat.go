@@ -349,10 +349,35 @@ func (c *Chats) open(ctx context.Context, dir, spec, resume string, sink func(wo
 	c.sessions[key] = cs
 	c.mu.Unlock()
 	go c.watch(key, cs) // an agent that died already is seen at once
+	return opened(key, s, s.Resumed()), nil
+}
+
+// opened describes conversation id as its session is now.
+func opened(id string, s *chat.Session, resumed bool) workspace.Opened {
 	name, ver := s.Agent()
 	st := s.State()
-	return workspace.Opened{ID: key, Agent: name, Version: ver, Options: st.Options, Capabilities: s.Capabilities(),
-		Commands: s.Commands(), Modes: st.Modes, Model: st.Model, Resumed: s.Resumed()}, nil
+	return workspace.Opened{ID: id, Agent: name, Version: ver, Options: st.Options, Capabilities: s.Capabilities(),
+		Commands: s.Commands(), Modes: st.Modes, Model: st.Model, Resumed: resumed}
+}
+
+// Opened is what opening conversation id answered, as it is now: what a
+// window that lost its page takes it back with. Resumed is true.
+func (c *Chats) Opened(id string) (workspace.Opened, error) {
+	cs, err := c.session(id)
+	if err != nil {
+		return workspace.Opened{}, err
+	}
+	return opened(id, cs.s, true), nil
+}
+
+// Busy reports whether conversation id is in the middle of a turn. It only
+// takes mutexes: it never waits for the agent.
+func (c *Chats) Busy(id string) (bool, error) {
+	cs, err := c.session(id)
+	if err != nil {
+		return false, err
+	}
+	return cs.s.Busy(), nil
 }
 
 // end marks cs closed and ends its sinks after what is queued; it returns

@@ -61,6 +61,7 @@ export type {
     InstallResult,
     InstalledAgent,
     Listener,
+    LiveChat,
     Opened,
     PathList,
     Prefs,

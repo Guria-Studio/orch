@@ -2,10 +2,18 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // storeService is a ChatService that keeps its conversations in dir and
@@ -87,6 +95,8 @@ func TestConversationsSurviveARestart(t *testing.T) {
 		t.Error("listing the saved conversations started an agent")
 	}
 
+	starts := filepath.Join(t.TempDir(), "starts")
+	t.Setenv("DESKTOP_FAKE_STARTS", starts)
 	r, err := c.Resume(o.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -94,8 +104,12 @@ func TestConversationsSurviveARestart(t *testing.T) {
 	if !r.Resumed || r.ID != o.ID || r.Agent != "fake" {
 		t.Errorf("resumed = %+v", r)
 	}
-	if _, err := c.Resume(o.ID); err == nil || !strings.Contains(err.Error(), "already open") {
-		t.Errorf("Resume twice: %v", err)
+	// A page that was reloaded resumes what is still running.
+	if again, err := c.Resume(o.ID); err != nil || !again.Resumed || again.ID != o.ID {
+		t.Errorf("Resume twice = %+v, %v", again, err)
+	}
+	if n := agentStarts(t, starts); n != 1 {
+		t.Errorf("%d agents started, want 1", n)
 	}
 	if u := finishTurn(t, c, ev, o.ID, "again"); !strings.Contains(u, "echo: again") {
 		t.Errorf("first update after the resume = %s", u)
@@ -244,5 +258,130 @@ func TestSavedConversationKeepsServerAndSession(t *testing.T) {
 	out, _ := json.Marshal(sv)
 	if strings.Contains(string(out), `"server"`) || strings.Contains(string(out), `"session":`) {
 		t.Errorf("an old conversation gained %s", out)
+	}
+}
+
+// agentStarts is how many fake agents wrote to DESKTOP_FAKE_STARTS' file.
+func agentStarts(t *testing.T, path string) int {
+	t.Helper()
+	b, err := os.ReadFile(path) // #nosec G304 -- the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(b), "\n")
+}
+
+// Two Resume calls of one conversation at once (a page reloaded while the
+// first was still starting the agent) start one agent, and both get it.
+func TestResumeAtOnceStartsOneAgent(t *testing.T) {
+	fakeOnPath(t)
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	dir := t.TempDir()
+	const id = "00000000000000aa"
+	writeSaved(t, dir, id, root, "s1")
+	starts := filepath.Join(t.TempDir(), "starts")
+	t.Setenv("DESKTOP_FAKE_STARTS", starts)
+	c, ev := storeService(t, dir, root)
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			o, err := c.Resume(id)
+			if err == nil && o.ID != id {
+				err = fmt.Errorf("resumed as %q", o.ID)
+			}
+			errs <- err
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if n := agentStarts(t, starts); n != 1 {
+		t.Errorf("%d agents started, want 1", n)
+	}
+	finishTurn(t, c, ev, id, "hi")
+}
+
+// A conversation whose agent ended on its own is no longer live, and resumes
+// with a new agent under the same id.
+func TestResumeAfterTheAgentExited(t *testing.T) {
+	fakeOnPath(t)
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	c, ev := storeService(t, t.TempDir(), root)
+	o, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Save(o.ID, "t", json.RawMessage("[]")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(o.ID, "die"); err != nil {
+		t.Fatal(err)
+	}
+	ev.next(t, "ended")
+	if got, err := c.Live(); err != nil || len(got) != 0 {
+		t.Errorf("Live after the agent exited = %+v, %v", got, err)
+	}
+	r, err := c.Resume(o.ID)
+	if err != nil || r.Resumed || r.ID != o.ID {
+		t.Fatalf("Resume after the agent exited = %+v, %v", r, err)
+	}
+	finishTurn(t, c, ev, o.ID, "again")
+}
+
+// An agent that ended on its own may still be delivering its last events
+// when the conversation is resumed: its "ended" does not reach the new one.
+func TestResumeDropsTheDeadAgentsLastEvents(t *testing.T) {
+	fakeOnPath(t)
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	c, _ := storeService(t, t.TempDir(), root)
+	held, release := make(chan struct{}), make(chan struct{})
+	var ended atomic.Int32
+	var once sync.Once
+	c.emit = func(_ string, data any) {
+		switch data.(ChatEvent).Event.Kind {
+		case "turn_end":
+			once.Do(func() { close(held); <-release })
+		case "ended":
+			ended.Add(1)
+		}
+	}
+	o, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Save(o.ID, "t", json.RawMessage("[]")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.session(o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(o.ID, "die"); err != nil {
+		t.Fatal(err)
+	}
+	<-held // "ended" is behind this turn_end
+	for deadline := time.After(10 * time.Second); ; {
+		if _, err := c.local.Busy(s.id); errors.Is(err, local.ErrNoChat) {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("the agent did not end")
+		default:
+			runtime.Gosched()
+		}
+	}
+	if _, err := c.Resume(o.ID); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	_ = c.ServiceShutdown() // waits for the dead agent's events
+	if n := ended.Load(); n != 0 {
+		t.Errorf("%d ended events reached the resumed conversation", n)
 	}
 }

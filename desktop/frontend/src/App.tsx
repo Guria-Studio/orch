@@ -12,7 +12,7 @@ import { post as postToTerminal } from "./terminalInbox";
 import { folderServers, forFolders, projectBase, toWorkspaces, useProjects } from "./api";
 import { hostOf } from "./hosts";
 import { useConversations, useQueueRunner } from "./chat";
-import { fromSaved, remoteIdentity, resumePlan, savedItems, saveMark } from "./chatStore";
+import { fromSaved, livePatch, remoteIdentity, resumePlan, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
 import { isImage, prefetchShiki } from "./highlight";
 import { followFolder, navTab, retargetTab, tabKey, type Tab } from "./tabs";
@@ -394,9 +394,26 @@ export default function App() {
   }, []);
 
   // The conversations kept from earlier launches show at once, each under its
-  // folder, with no agent started: the next message to one wakes it.
+  // folder, with no agent started: the next message to one wakes it. Those the
+  // Go side still runs (the page was loaded again) are then taken back.
   useEffect(() => {
-    void ChatService.Saved().then((list) => (list ?? []).forEach((sv) => dispatch({ type: "add", conversation: fromSaved(sv) })), () => {});
+    void ChatService.Saved()
+      .then(async (list) => {
+        const saved = new Set((list ?? []).map((sv) => sv.id));
+        (list ?? []).forEach((sv) => dispatch({ type: "add", conversation: fromSaved(sv) }));
+        for (const l of (await ChatService.Live()) ?? []) {
+          const id = l.chat.id;
+          dispatch({
+            type: "rejoin",
+            id,
+            patch: livePatch(l),
+            note: l.running ? t("chat.thread.rejoined") : undefined,
+            // One with no message sent yet was never saved.
+            added: saved.has(id) ? undefined : { id, projectId: l.folder, root: l.folder, agent: l.agentId, agentId: l.agentId, version: "", options: [], title: "", items: [], busy: false },
+          });
+        }
+      })
+      .catch(() => {});
   }, []);
   // Each conversation is saved when a message is sent and when a turn ends
   // (saveMark), not on every streamed chunk. A save that fails is tried again
