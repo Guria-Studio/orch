@@ -268,6 +268,15 @@ export type DirList = workspace$0.DirList;
 export type DiscardFacts = workspace$0.DiscardFacts;
 
 /**
+ * DraftList is what List answers: the drafts, oldest first, and where the
+ * drafts file went when it did not parse.
+ */
+export interface DraftList {
+    "drafts": SavedDraft[] | null;
+    "movedTo": string;
+}
+
+/**
  * The result types of Files, Git and Search live in internal/workspace (arch
  * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
  * keep the bound methods' signatures, and so the bindings' shapes, as they
@@ -719,6 +728,20 @@ export interface SavedConversation {
      * and never reads it; the window leaves image data out of it.
      */
     "items": json$0.RawMessage;
+}
+
+/**
+ * SavedDraft is the unsaved text of one file. Root is the folder as the page
+ * names it (remote://<server>/<path> for one on a server); Root and Path are
+ * the key. Base is the file version the edits started from, and SavedAt, in
+ * RFC3339 UTC, is set by Keep.
+ */
+export interface SavedDraft {
+    "root": string;
+    "path": string;
+    "text": string;
+    "base": string;
+    "savedAt": string;
 }
 
 /**
