@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/Guria-Studio/orch/internal/state"
@@ -22,7 +23,7 @@ func CheckSQLite(ctx context.Context, dbPath string) Check {
 		return Check{
 			Name: name, Status: StatusError,
 			Detail:      fmt.Sprintf("cannot open %s: %v", dbPath, err),
-			Remediation: fmt.Sprintf("Delete %s or run `orch migrate` to re-create.", dbPath),
+			Remediation: sqliteOpenRemedy(err, dbPath),
 		}
 	}
 	check := sqliteOpenedCheck(ctx, db, applied, dbPath)
@@ -34,6 +35,19 @@ func CheckSQLite(ctx context.Context, dbPath string) Check {
 		check.Detail = fmt.Sprintf("%s (also: close failed: %v)", check.Detail, closeErr)
 	}
 	return check
+}
+
+// sqliteOpenRemedy never costs the reader the file: orch.db is the only copy
+// of the project's runtime state. `orch migrate` is not offered because it
+// opens this same database first, so it fails the same way.
+func sqliteOpenRemedy(err error, dbPath string) string {
+	var newer *state.NewerSchemaError
+	if errors.As(err, &newer) {
+		return "Upgrade orch (`orch upgrade`)."
+	}
+	return fmt.Sprintf("Check the permissions of %s and its folder, and the free disk space; "+
+		"close any orch or other program that has it open. It holds the project's state: "+
+		"copy it, with the -wal and -shm files beside it, before you try anything else.", dbPath)
 }
 
 func sqliteOpenedCheck(ctx context.Context, db *state.DB, applied int, dbPath string) Check {
