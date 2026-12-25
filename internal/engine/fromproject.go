@@ -177,6 +177,12 @@ func FromProject(ctx context.Context, p *project.Project, opts RunOptions) (*Pro
 func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	opts := r.opts
 	paths, cfg, backend := r.Project.Paths, r.Project.Config, r.Project.Backend
+	// Before the run is recorded, whose row would never end. Python's main()
+	// builds the provider only when BOTH are on, for the good reason that
+	// there is no branch to open a PR from without a worktree.
+	if r.autoPR && !r.worktreeMode {
+		return 0, errors.New("vcs.auto_pr needs dispatch.worktree_mode: there is no branch to open a PR from")
+	}
 	if err := backend.StartRun(ctx, r.RunID, string(opts.Mode)); err != nil {
 		return 0, fmt.Errorf("starting the run: %w", err)
 	}
@@ -254,12 +260,6 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 
 	var provider vcs.Provider
 	if r.autoPR {
-		if wtManager == nil {
-			// Python's main() builds the provider only when BOTH are on,
-			// for the good reason that there is no branch to open a PR from
-			// without a worktree.
-			return 0, errors.New("vcs.auto_pr needs dispatch.worktree_mode: there is no branch to open a PR from")
-		}
 		provider = vcs.NewProvider(vcs.Config{
 			Provider: cfg.VCS.Provider,
 			Host:     cfg.VCS.Host,
