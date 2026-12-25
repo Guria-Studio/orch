@@ -159,7 +159,7 @@ describe("what onDraftChange tells", () => {
     const moved = { ...a, path: "lib/a.ts" };
     expect(seen).toEqual([
       { type: "keep", draft: moved },
-      { type: "drop", root: "/r", path: "a.ts" },
+      { type: "drop", root: "/r", path: "a.ts", to: { root: "/r", path: "lib/a.ts" } },
     ]);
     expect(draftOf("file:/r:a.ts")).toBeUndefined();
     expect(draftOf("file:/r:lib/a.ts")).toEqual(moved);
