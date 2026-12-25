@@ -441,9 +441,9 @@ retried.
 No `retry` key changes the model; the route does. A route's `escalation_model`
 (in `model_router.yaml`) takes over in one case: the dispatch of a task's
 second attempt fails as `transient`, `rate_limit` or with no class of its own,
-and the third attempt, its retry, runs on that route (it is one attempt more
-than `max_attempts`, which must be at least 2, and needs the task to have cost
-less than `budget.per_dispatch_usd`). Nothing else escalates: not a
+and the third attempt, its retry, runs on that route. `max_attempts` must be at
+least 2 (with exactly 2, this third attempt is one more than it says), and the
+task must have cost less than `budget.per_dispatch_usd`. Nothing else escalates: not a
 `version_drift` (there `fallback_cli_model` changes the model), not a timeout,
 permission, budget or id-spoof failure, and not a third attempt that is a local
 verify send-back, the answer to a local merge conflict, the longer-timeout
