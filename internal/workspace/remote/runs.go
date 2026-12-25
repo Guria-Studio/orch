@@ -29,6 +29,9 @@ const runDeadline = 30 * time.Second
 type runCallParams struct {
 	Root string `json:"root"`
 	Now  bool   `json:"now,omitempty"`
+	// Trusted is run.start's hash of the commands the person allowed
+	// (workspace.WithTrustedRun on ctx).
+	Trusted string `json:"trusted,omitempty"`
 }
 
 type runAttachParams struct {
@@ -42,10 +45,10 @@ type runAttachAnswer struct {
 	Gap     int64  `json:"gap"`
 }
 
-// RunStart is run.start {root}.
+// RunStart is run.start {root, trusted}.
 func (o orch) RunStart(ctx context.Context, root string) (workspace.RunState, error) {
 	var st workspace.RunState
-	if err := o.c.callWithin(ctx, runDeadline, wire.MethodRunStart, runCallParams{Root: root}, &st); err != nil {
+	if err := o.c.callWithin(ctx, runDeadline, wire.MethodRunStart, runCallParams{Root: root, Trusted: workspace.TrustedRun(ctx)}, &st); err != nil {
 		return workspace.RunState{}, err
 	}
 	return st, nil
