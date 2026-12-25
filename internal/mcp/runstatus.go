@@ -30,8 +30,8 @@ type runStatusRun struct {
 	EndDetail string `json:"end_detail,omitempty"`
 }
 
-// runningTask is one dispatch of the run that is still in flight: the task,
-// the provider it went to, and which attempt it is on.
+// runningTask is one dispatch of the run that is still being worked on: the
+// task, the provider it went to, and which attempt it is on.
 type runningTask struct {
 	TaskID    string `json:"task_id"`
 	Title     string `json:"title"`
@@ -43,7 +43,8 @@ type runningTask struct {
 type runStatusOut struct {
 	// Run is nil when the project has never recorded a run.
 	Run *runStatusRun `json:"run"`
-	// Working is the latest run's dispatches still in flight, in task order.
+	// Working is the latest run's dispatches still being worked on, in task
+	// order.
 	Working []runningTask `json:"working"`
 	// Counts is every task by status, zeroes included, so a caller can
 	// iterate it without a nil check.
@@ -78,13 +79,15 @@ func (s *server) runStatus(ctx context.Context, _ *mcpsdk.CallToolRequest, _ run
 	out.Run = runOnTheWire(*run)
 
 	// In-flight rows span every run; a dispatch left over from an earlier
-	// run is the reconciler's business, not this run's.
+	// run is the reconciler's business, not this run's. A live run owns all of
+	// its rows: one whose agent exited is work it is verifying. Of a run that is
+	// over, only the agents that outlived it still work.
 	flight, err := s.opts.Project.Backend.InFlightDispatches(ctx)
 	if err != nil {
 		return nil, runStatusOut{}, fmt.Errorf("read in-flight dispatches: %w", err)
 	}
 	for _, d := range flight {
-		if d.RunID != run.RunID {
+		if d.RunID != run.RunID || run.State != project.RunLive && !project.DispatchAlive(d) {
 			continue
 		}
 		title := ""

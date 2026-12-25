@@ -233,10 +233,13 @@ the project has no `budgets.yaml` — see [`CONFIG.md`](CONFIG.md).
 ### `orch_run_status`
 
 `{}` — the latest run: `run_id`, `status`, `mode`, `started_at`, `updated_at`,
-and `working`, the dispatches of that run still in flight: `task_id`, `title`,
-`backend`, `attempt`, `started_at`. `counts` is every task by status, zeroes
-included, with `total`. `run` is `null` before any run was recorded. Read-only:
-it is how a chat shows what the run is doing right now without a terminal.
+and `working`, the dispatches of that run still being worked on: `task_id`,
+`title`, `backend`, `attempt`, `started_at`. In a live run those are the tasks
+whose agent runs and the ones whose agent finished and orch is verifying; once
+the run is over, only the tasks whose agent outlived it. `counts` is every task
+by status, zeroes included, with `total`. `run` is `null` before any run was
+recorded. Read-only: it is how a chat shows what the run is doing right now
+without a terminal.
 
 `run.status` is `live` or `ended`. It is `live` while the run's process is
 alive, and also while an agent of another run of the project works (with
