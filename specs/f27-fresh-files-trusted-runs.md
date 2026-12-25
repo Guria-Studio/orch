@@ -478,7 +478,10 @@ today. `App.tsx` does not change. Main entry: marked.
 
 **`TextView`** (`shell/Files.tsx`) registers its file once it is read, while the
 root can be reached (`bufferLocked` of `src/editor.ts` is false, or there is no
-`servers`). `held()` is the version of the `file` it holds. On `"changed"` it
+`servers`). A tab that shows only its saved draft, because its file could not be
+read (a server offline at start, F25), is read again as soon as its root can be
+reached, and then registered; until that read answers it keeps the text and the
+reason above it. `held()` is the version of the `file` it holds. On `"changed"` it
 calls `Files.Read` and gives the answer to `setFile`, with no spinner and
 without remounting the editor. It drops the answer when the held version changed
 while it was reading (a save landed). A read that fails changes nothing; the
@@ -550,8 +553,9 @@ in `src/shell/Files.fresh.test.tsx`: a changed text file is read again without
 the spinner and the editor is not remounted; an answer that arrives after a save
 is dropped; the markdown reader shows the new text; a deleted file keeps its
 text and says so; an image keeps the old picture until the new one loads; a PDF
-is not registered; an offline server's file is not registered; unmounting the
-view unregisters it.
+is not registered; an offline server's file is not registered; a tab that shows a
+saved draft of an offline server's file reads it once the server connects, keeps
+the text and loses the offline reason; unmounting the view unregisters it.
 
 - **Model**: claude/opus
 - **Estimate**: 5h
