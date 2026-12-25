@@ -418,6 +418,49 @@ func TestARepeatedWriteSendsNothing(t *testing.T) {
 	}
 }
 
+// Five edits of one file are ordinary work: they must not use up the one loop
+// an attempt is told about.
+func TestARepeatedWriteDoesNotSilenceALaterLoop(t *testing.T) {
+	edits := strings.Repeat(toolUse("Edit", "a.go"), loopRepeats)
+	cmds := strings.Repeat(toolLine("a", "make test"), loopRepeats)
+	loopCalls := func(f *reapFixture) []string {
+		f.backend.mu.Lock()
+		defer f.backend.mu.Unlock()
+		var calls []string
+		for _, e := range f.backend.events {
+			if e.eventType == EventAgentLooping {
+				calls = append(calls, e.extra["call"].(string))
+			}
+		}
+		return calls
+	}
+	for name, tt := range map[string]struct {
+		looks []string // the log at each look
+		want  []string // the calls of the agent_looping events
+	}{
+		"the edits first": {[]string{edits, edits + cmds, edits + cmds + cmds}, []string{"Edit a.go", "Bash make test"}},
+		"both at once":    {[]string{edits + cmds, edits + cmds + cmds}, []string{"Bash make test"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, log := watchFixture(t)
+			n := announced(f)
+			now := time.Now()
+			attemptOf(f).StartedAt = now
+			for i, lines := range tt.looks {
+				write(t, log, lines)
+				look(f, now.Add(time.Duration(i)*watchInterval))
+			}
+			if got := loopCalls(f); !slices.Equal(got, tt.want) {
+				t.Errorf("agent_looping calls = %q, want %q", got, tt.want)
+			}
+			sent := n.stuckList()
+			if len(sent) != 1 || sent[0].Doing != "Bash make test" || !sent[0].Looping {
+				t.Errorf("sent %+v, want one loop message for the command", sent)
+			}
+		})
+	}
+}
+
 // hook is a webhook that records the text of each message.
 func hook(t *testing.T) (*notify.Notifier, func() []string) {
 	t.Helper()
@@ -528,8 +571,10 @@ func TestWatchIsQuietOnRealRuns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if call, n := repeatedCall(raw); n >= loopRepeats {
-			t.Errorf("%s: flagged %q x%d", p, call, n)
+		for _, writes := range []bool{false, true} {
+			if call, n := repeatedCall(raw, writes); n >= loopRepeats {
+				t.Errorf("%s: flagged %q x%d", p, call, n)
+			}
 		}
 	}
 	f.s.sends.Wait()

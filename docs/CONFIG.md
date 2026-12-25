@@ -1497,7 +1497,8 @@ It records these events, which `orch events` and the task page show:
   task as stalled on Now (under attention, with `orch task stop`), on its
   board card and in the list (#533).
 - **`agent_looping`**: one tool call (the same tool on the same command,
-  file or pattern) fills 5 of the attempt's last 20. Recorded once per attempt.
+  file or pattern) fills 5 of the attempt's last 20. Recorded once per attempt; a repeated
+  write is recorded apart and does not use that up.
   Only the current attempt's part of the log is read.
   It reads the CLIs that stream their steps (claude, codex, opencode); gemini
   and agy write one object at the end and are covered by the stall check only.

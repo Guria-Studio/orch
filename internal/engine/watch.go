@@ -48,12 +48,15 @@ type agentWatch struct {
 	base, prev *liveSample
 	stalled    bool      // reported since the agent last showed work
 	waitingAt  time.Time // when agent_waiting was last recorded; zero when not waiting
-	looped     bool      // reported for this attempt
+	looped     bool      // a loop reported for this attempt
+	// loopedWrite: a repeated write was recorded for it. That is its own
+	// flag, so ordinary edits do not use up the report of a real loop.
+	loopedWrite bool
 }
 
 // WatchAgents reads every running attempt's log, at most every watchInterval,
 // and records agent_looping when the agent keeps making the same tool call
-// (once per attempt) and, when the log has been silent for
+// (once per attempt, a repeated write apart) and, when the log has been silent for
 // watch.stall_after_s, one of:
 //
 //   - agent_waiting: with watch.liveness on, its process group still uses CPU
@@ -131,16 +134,17 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 				stuck = append(stuck, stuckMessage(e, doing, silent, false))
 			}
 		}
-		if call, n := repeatedCall(tail); !w.looped && n >= loopRepeats {
+		if call, n := repeatedCall(tail, false); !w.looped && n >= loopRepeats {
 			w.looped = true
-			s.recordWatch(ctx, e, EventAgentLooping,
-				fmt.Sprintf("it made the same call %d times in its last %d: %s", n, loopWindow, call),
-				map[string]any{"call": call.String(), "repeats": n})
-			if !call.writes() {
-				stuck = append(stuck, stuckMessage(e, call.full(), now.Sub(e.StartedAt), true))
-			}
+			s.recordLoop(ctx, e, call, n)
+			stuck = append(stuck, stuckMessage(e, call.full(), now.Sub(e.StartedAt), true))
+		} else if call, n := repeatedCall(tail, true); !w.looped && !w.loopedWrite && n >= loopRepeats {
+			w.loopedWrite = true
+			s.recordLoop(ctx, e, call, n)
 		}
 	}
+	// Nothing waits for this goroutine when the run ends: a message decided in
+	// the last moments before `orch run` exits can be lost, which is accepted.
 	if notifier := s.Notify; notifier != nil && len(stuck) > 0 {
 		s.sends.Add(1)
 		go func() {
@@ -200,6 +204,13 @@ func (s *Scheduler) recordWatch(ctx context.Context, e *InFlight, event, what st
 	}
 }
 
+// recordLoop records agent_looping for a call made n times.
+func (s *Scheduler) recordLoop(ctx context.Context, e *InFlight, call toolCall, n int) {
+	s.recordWatch(ctx, e, EventAgentLooping,
+		fmt.Sprintf("it made the same call %d times in its last %d: %s", n, loopWindow, call),
+		map[string]any{"call": call.String(), "repeats": n})
+}
+
 // stuckMessage is the message for a stalled or looping attempt.
 func stuckMessage(e *InFlight, doing string, lasted time.Duration, looping bool) notify.AgentStuck {
 	model := e.Route.CLIModel
@@ -245,8 +256,9 @@ func toolCalls(tail []byte) []toolCall {
 }
 
 // repeatedCall is the tool call that comes up most often among the last
-// loopWindow calls of the log's last attempt, and how often.
-func repeatedCall(tail []byte) (toolCall, int) {
+// loopWindow calls of the log's last attempt, and how often; writes picks the
+// calls that write, or the others.
+func repeatedCall(tail []byte, writes bool) (toolCall, int) {
 	calls := toolCalls(tail)
 	if len(calls) > loopWindow {
 		calls = calls[len(calls)-loopWindow:]
@@ -254,6 +266,9 @@ func repeatedCall(tail []byte) (toolCall, int) {
 	counts := map[string]int{}
 	best, most := toolCall{}, 0
 	for _, c := range calls {
+		if c.writes() != writes {
+			continue
+		}
 		key := c.String()
 		if counts[key]++; counts[key] > most {
 			best, most = c, counts[key]
