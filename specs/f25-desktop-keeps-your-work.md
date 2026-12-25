@@ -328,7 +328,14 @@ the edits started from (`editor.ts` `Draft.base`).
 `List() (DraftList, error)`: `DraftList` has `Drafts []SavedDraft` (json
 `drafts`, never null, oldest first) and `MovedTo string` (json `movedTo`). A
 file that does not parse is moved aside with `setAside` (F25.1.T1), its new
-path is `MovedTo`, and the list is empty.
+path is `MovedTo`, and the list is empty. When it cannot be read or moved,
+`List` returns the error and, until the app starts again, `Keep` and `Drop`
+write nothing and `Keep` is `drafts.write_failed`, even if somebody repairs the
+file meanwhile: what is in memory does not hold what the file does. The same
+first read deletes the `.drafts.json-*` files that a crash in the middle of a
+write left (the temporary names of `writeFileAtomic`): they hold unsaved text.
+Writes of the file go one at a time, in the order of the calls, since
+`writeFileAtomic` does not order two writes to one path.
 `Keep(d SavedDraft) error` adds or replaces one draft and writes the file with
 `writeFileAtomic` (0600). An empty `Root` or `Path` is an error. Limits, as
 constants: 2 MiB of text per draft (`drafts.too_large`) and 16 MiB for all
@@ -376,13 +383,17 @@ is not kept, and a later smaller `Keep` makes it kept again; the total limit
 likewise; `holdsSecrets` as a table, and keeping `config/.env.local` returns
 `drafts.secret`, writes nothing (the file on disk never contains the text) and
 `unsaved()` says it is not kept; a file holding `{` is moved aside with its
-content intact and `MovedTo` names it; `newDrafts` creates and reads nothing (a path in a missing
+content intact and `MovedTo` names it; one that cannot be moved is still whole
+after a `Keep` and a `Drop`, also when it was repaired between them; a leftover
+temporary file is gone after the first call and other files of the folder are
+not; of two `Keep` calls for one draft, the second text is the one in the file;
+`newDrafts` creates and reads nothing (a path in a missing
 folder stays missing); `unsaved()` returns while a write is blocked (the write
 function is injected and waits on a channel); the development and release file
 names differ; every `drafts.` code is in the three dictionaries.
 
 - **Model**: claude/sonnet
-- **Estimate**: 3h
+- **Estimate**: 4h
 - **Reason**: A small store with clear limits and a contract fixed here; standard tier.
 - **Dependencies**: F25.1.T2
 - **Files**:
