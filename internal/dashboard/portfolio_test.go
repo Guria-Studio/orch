@@ -621,14 +621,17 @@ func TestPortfolioRowAsksForTheNewestEventsOnce(t *testing.T) {
 	}
 }
 
-func TestPortfolioRowDoesNotQuoteAQuestion(t *testing.T) {
-	const question, option = "Which bank holds the escrow", "the one in Lisbon"
+// An agent's question is for the operator's own views of its task; these three
+// answers also reach whoever reads the portfolio, which asks for no token.
+func TestNoAnswerQuotesAQuestion(t *testing.T) {
+	const question, option, note = "Which bank holds the escrow", "the one in Lisbon", "waiting for the operator's answer"
 	comments := []json.RawMessage{
-		json.RawMessage(`{"author":"claude","at":"` + runStart + `","body":"waiting for the operator's answer"}`),
+		json.RawMessage(`{"author":"claude","at":"` + runStart + `","body":"` + note + `"}`),
 		json.RawMessage(`{"author":"claude","at":"` + runStart + `","kind":"` + state.NoteKindQuestion + `","body":"` + question + `","options":["` + option + `"]}`),
 	}
 	p, row := oneProject(t, &fakeState{tasks: []state.TaskRuntime{{ID: "T-3", Status: model.StatusBlocked, Comments: comments}}})
 	now, _ := getObject(t, p.Handler(), "/p/demo/api/now")
+	sprint, _ := getObject(t, p.Handler(), "/p/demo/api/sprint")
 
 	list, _ := row["needs_attention"].(map[string]any)
 	items, _ := list["items"].([]any)
@@ -638,13 +641,22 @@ func TestPortfolioRowDoesNotQuoteAQuestion(t *testing.T) {
 	if item, _ := items[0].(map[string]any); item["reason"] != "question" || item["detail"] != "" {
 		t.Errorf("item = %v, want a question with no detail", item)
 	}
-	// The three keys with a blocked task's last note have always held the
-	// question on these two pages, which are the operator's own; they stay as
-	// they were. Nothing else may.
-	delete(row, "blockers")
-	delete(now, "attention")
-	delete(now, "pace")
-	for name, body := range map[string]map[string]any{"the row": row, "/api/now": now} {
+	// The reason is the note that goes with the question.
+	pace, _ := now["pace"].(map[string]any)
+	for name, blockers := range map[string]any{
+		"the row's blockers": row["blockers"], "/api/now's attention": now["attention"],
+		"/api/now's pace": pace["blockers"], "/api/sprint's blockers": sprint["blockers"],
+	} {
+		rows, _ := blockers.([]any)
+		if len(rows) != 1 {
+			t.Errorf("%s = %v, want T-3", name, blockers)
+			continue
+		}
+		if b, _ := rows[0].(map[string]any); b["reason"] != note {
+			t.Errorf("%s: reason = %q, want %q", name, b["reason"], note)
+		}
+	}
+	for name, body := range map[string]map[string]any{"the row": row, "/api/now": now, "/api/sprint": sprint} {
 		text, err := json.Marshal(body)
 		if err != nil {
 			t.Fatal(err)
