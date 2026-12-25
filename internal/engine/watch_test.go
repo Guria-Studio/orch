@@ -379,7 +379,7 @@ func TestReadTailNeverStartsMidLine(t *testing.T) {
 		{"from the attempt's start", 64, 4, "two\nthree\n"},
 		{"from a start after a line cut short", 64, 5, "wo\nthree\n"},
 		{"nothing written yet", 64, 14, ""},
-		{"a log shorter than it was", 64, 99, ""},
+		{"a log shorter than it was", 64, 99, "one\ntwo\nthree\n"},
 		{"one line longer than the tail", 3, 0, ""},
 	} {
 		got, size, err := readTail(log, tt.n, tt.from)
@@ -404,6 +404,9 @@ func TestARepeatedWriteSendsNothing(t *testing.T) {
 		"opencode edits":  `{"type":"tool_use","part":{"tool":"edit","state":{"status":"completed","input":{"filePath":"a.go"}}}}` + "\n",
 		"codex edits":     `{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"a.go"}]}}` + "\n",
 		"a patch applied": toolUse("apply_patch", "a.go"),
+		// No field the parser reads: five clicks on five things look alike.
+		"clicks with no known target": toolUse("mcp__playwright__browser_click", ""),
+		"task updates":                toolUse("TaskUpdate", ""),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, log := watchFixture(t)
@@ -440,6 +443,8 @@ func TestARepeatedWriteDoesNotSilenceALaterLoop(t *testing.T) {
 	}{
 		"the edits first": {[]string{edits, edits + cmds, edits + cmds + cmds}, []string{"Edit a.go", "Bash make test"}},
 		"both at once":    {[]string{edits + cmds, edits + cmds + cmds}, []string{"Bash make test"}},
+		"calls with no known target first": {[]string{strings.Repeat(toolUse("TaskUpdate", ""), loopRepeats),
+			strings.Repeat(toolUse("TaskUpdate", ""), loopRepeats) + cmds}, []string{"TaskUpdate ", "Bash make test"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, log := watchFixture(t)
@@ -458,6 +463,22 @@ func TestARepeatedWriteDoesNotSilenceALaterLoop(t *testing.T) {
 				t.Errorf("sent %+v, want one loop message for the command", sent)
 			}
 		})
+	}
+}
+
+// Which tools write is read from the words of their names, not from letters
+// inside them: dispatch holds "patch" and credit holds "edit".
+func TestWhichToolsWrite(t *testing.T) {
+	for tool, want := range map[string]bool{
+		"Edit": true, "Write": true, "MultiEdit": true, "NotebookEdit": true, "TodoWrite": true,
+		"edit": true, "write": true, "patch": true, "multiedit": true, "todowrite": true,
+		"apply_patch": true, "write_file": true, "fs.write": true, "mcp__notes__todo-add": true,
+		"mcp__ci__workflow_dispatch": false, "credit_check": false, "mcp__shop__get_credits": false,
+		"Bash": false, "shell": false, "Read": false,
+	} {
+		if got := (toolCall{tool: tool}).writes(); got != want {
+			t.Errorf("%s: writes = %v, want %v", tool, got, want)
+		}
 	}
 }
 
@@ -571,8 +592,8 @@ func TestWatchIsQuietOnRealRuns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, writes := range []bool{false, true} {
-			if call, n := repeatedCall(raw, writes); n >= loopRepeats {
+		for _, vague := range []bool{false, true} {
+			if call, n := repeatedCall(raw, vague); n >= loopRepeats {
 				t.Errorf("%s: flagged %q x%d", p, call, n)
 			}
 		}

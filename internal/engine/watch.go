@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Guria-Studio/orch/internal/notify"
 	"github.com/Guria-Studio/orch/internal/providers"
@@ -49,14 +50,14 @@ type agentWatch struct {
 	stalled    bool      // reported since the agent last showed work
 	waitingAt  time.Time // when agent_waiting was last recorded; zero when not waiting
 	looped     bool      // a loop reported for this attempt
-	// loopedWrite: a repeated write was recorded for it. That is its own
+	// loopedVague: a repeated vague call was recorded for it. That is its own
 	// flag, so ordinary edits do not use up the report of a real loop.
-	loopedWrite bool
+	loopedVague bool
 }
 
 // WatchAgents reads every running attempt's log, at most every watchInterval,
 // and records agent_looping when the agent keeps making the same tool call
-// (once per attempt, a repeated write apart) and, when the log has been silent for
+// (once per attempt, a repeated vague call apart) and, when the log has been silent for
 // watch.stall_after_s, one of:
 //
 //   - agent_waiting: with watch.liveness on, its process group still uses CPU
@@ -71,7 +72,8 @@ type agentWatch struct {
 // agent_stalled and agent_looping are also sent to the notification
 // channels, once per episode, from one goroutine per call so that a webhook
 // that does not answer never holds the loop. A repeated call that writes a
-// file or a to-do list sends nothing: it reads the same and is other work.
+// file or a to-do list, or that has no known target, sends nothing: it reads
+// the same and may be other work.
 //
 // agent_resumed closes either when the log grows again. An agent that has
 // exited is not watched: its task stays in flight while the local verify runs
@@ -138,8 +140,8 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 			w.looped = true
 			s.recordLoop(ctx, e, call, n)
 			stuck = append(stuck, stuckMessage(e, call.full(), now.Sub(e.StartedAt), true))
-		} else if call, n := repeatedCall(tail, true); !w.looped && !w.loopedWrite && n >= loopRepeats {
-			w.loopedWrite = true
+		} else if call, n := repeatedCall(tail, true); !w.looped && !w.loopedVague && n >= loopRepeats {
+			w.loopedVague = true
 			s.recordLoop(ctx, e, call, n)
 		}
 	}
@@ -231,13 +233,28 @@ func (c toolCall) String() string { return c.tool + " " + providers.Bound(c.targ
 func (c toolCall) full() string { return c.tool + " " + c.target }
 
 // writes says the tool writes a file or a to-do list (Edit, Write, TodoWrite,
-// apply_patch), whose target says nothing about what was written.
+// apply_patch), by the words of its name: letters inside one are not enough,
+// as "patch" in dispatch.
 func (c toolCall) writes() bool {
-	name := strings.ToLower(c.tool)
-	return slices.ContainsFunc([]string{"edit", "write", "patch", "todo"}, func(part string) bool {
-		return strings.Contains(name, part)
+	var words strings.Builder
+	var last rune
+	for _, r := range c.tool {
+		if unicode.IsUpper(r) && unicode.IsLower(last) {
+			words.WriteByte(' ')
+		}
+		words.WriteRune(unicode.ToLower(r))
+		last = r
+	}
+	return slices.ContainsFunc(strings.FieldsFunc(words.String(), func(r rune) bool {
+		return strings.ContainsRune(" _-./", r)
+	}), func(word string) bool {
+		return slices.Contains([]string{"edit", "write", "patch", "todo", "multiedit", "todowrite"}, word)
 	})
 }
+
+// vague says the call's text does not tell one piece of work from another: it
+// writes, or the parser knows no target of it and it is only the tool's name.
+func (c toolCall) vague() bool { return c.target == "" || c.writes() }
 
 // toolCalls are the tool calls of the log's last attempt, in order.
 func toolCalls(tail []byte) []toolCall {
@@ -256,9 +273,9 @@ func toolCalls(tail []byte) []toolCall {
 }
 
 // repeatedCall is the tool call that comes up most often among the last
-// loopWindow calls of the log's last attempt, and how often; writes picks the
-// calls that write, or the others.
-func repeatedCall(tail []byte, writes bool) (toolCall, int) {
+// loopWindow calls of the log's last attempt, and how often; vague picks the
+// vague calls, or the others.
+func repeatedCall(tail []byte, vague bool) (toolCall, int) {
 	calls := toolCalls(tail)
 	if len(calls) > loopWindow {
 		calls = calls[len(calls)-loopWindow:]
@@ -266,7 +283,7 @@ func repeatedCall(tail []byte, writes bool) (toolCall, int) {
 	counts := map[string]int{}
 	best, most := toolCall{}, 0
 	for _, c := range calls {
-		if c.writes() != writes {
+		if c.vague() != vague {
 			continue
 		}
 		key := c.String()
@@ -295,7 +312,9 @@ func readTail(path string, n, from int64) ([]byte, int64, error) {
 		return nil, 0, err
 	}
 	size := info.Size()
-	from = max(from, 0)
+	if from < 0 || from > size { // unknown, or a log that was emptied since
+		from = 0
+	}
 	off := min(max(size-n, from), size)
 	cut := off > from && off < size
 	if cut {
