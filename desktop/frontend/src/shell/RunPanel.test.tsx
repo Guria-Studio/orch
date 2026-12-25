@@ -184,11 +184,11 @@ describe("RunPanel of a project on this Mac", () => {
 describe("RunPanel's activity feed and summary", () => {
   const project = { project_id: "app", server: "ab12cd34" };
   const started = "2026-12-22T15:40:00Z";
-  const api = (events: unknown[] = []) =>
+  const api = (events: unknown[] = [], run: Record<string, unknown> = {}) =>
     vi.fn(async (url: string) => {
       const u = String(url);
       const body = u.startsWith("/r/ab12cd34/p/app/api/now")
-        ? { run: { run_id: "9a2c5b4c-run", started_at: started, status: "live" }, summary: { total: 12, done: 5 }, waiting_for_budget: [{ task_id: "A" }, { task_id: "B" }] }
+        ? { run: { run_id: "9a2c5b4c-run", started_at: started, status: "live", ...run }, summary: { total: 12, done: 5 }, waiting_for_budget: [{ task_id: "A" }, { task_id: "B" }] }
         : u.startsWith("/r/ab12cd34/p/app/api/estimate")
           ? { tasks: ["C", "D"], cost_usd: 3.25, wall_s: 420 }
           : u.startsWith("/r/ab12cd34/p/app/api/events")
@@ -216,12 +216,12 @@ describe("RunPanel's activity feed and summary", () => {
   });
 
   it("sums the run up: progress, spent against the estimate, time left, budget waits", async () => {
-    vi.stubGlobal("fetch", api([success]));
+    vi.stubGlobal("fetch", api([success], { spent_usd: 1.5 }));
     await mountFeed();
     const bar = await screen.findByRole("progressbar");
     expect([bar.getAttribute("aria-valuenow"), bar.getAttribute("aria-valuemax")]).toEqual(["5", "12"]);
     expect(screen.getByText("5/12 tasks done")).toBeTruthy();
-    expect(screen.getByText("$1.20 spent of ≈ $4.45")).toBeTruthy();
+    expect(screen.getByText("$1.50 spent of ≈ $4.75")).toBeTruthy();
     expect(screen.getByText("≈ 7m left")).toBeTruthy();
     expect(screen.getByText("2 tasks waiting for budget")).toBeTruthy();
   });
@@ -251,6 +251,42 @@ describe("RunPanel's activity feed and summary", () => {
     const feed = screen.getByRole("list", { name: "Run activity" });
     expect(await within(feed).findByText("Finished")).toBeTruthy();
     expect(within(feed).getByRole("button", { name: "F1.3.T1" })).toBeTruthy();
+  });
+
+  // The header's state word, beside where the run is.
+  const state = () => screen.getByText("on devbox").nextElementSibling?.textContent;
+  async function mountEnded(run: Record<string, unknown>, running = false) {
+    vi.stubGlobal("fetch", api([], run));
+    render(<RunPanel root={root} server="ab12cd34" running={running} project={project} />);
+    await act(async () => {});
+    await act(async () => {});
+    await screen.findByRole("progressbar");
+  }
+
+  it.each([
+    ["finished", "Finished"],
+    ["stopped", "Stopped"],
+    ["stuck", "Stuck"],
+    ["failed", "Failed"],
+    ["died", "Died"],
+  ])("says a run that ended %s is %s", async (reason, word) => {
+    await mountEnded({ status: "ended", end_reason: reason });
+    expect(state()).toBe(word);
+    expect(screen.queryByTestId("run-end-detail")).toBeNull();
+  });
+
+  it("shows the end's detail below", async () => {
+    await mountEnded({ status: "ended", end_reason: "stuck", end_detail: "T-1: no route" });
+    expect(screen.getByTestId("run-end-detail").textContent).toBe("T-1: no route");
+  });
+
+  it("reads as before with no reason, and while the run goes on", async () => {
+    await mountEnded({ status: "ended" });
+    expect(state()).toBe("Stopped");
+    cleanup();
+    await mountEnded({ status: "ended", end_reason: "failed", end_detail: "boom" }, true);
+    expect(state()).toBe("Running");
+    expect(screen.queryByTestId("run-end-detail")).toBeNull();
   });
 
   it("View log shows the raw output and hides it again", async () => {

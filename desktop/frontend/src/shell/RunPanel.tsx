@@ -6,9 +6,9 @@ import type { ProjectRef } from "../api";
 import { causeOf, type CodeParams } from "../coded";
 import { parseRoot } from "../hosts";
 import { codedToast, toasts } from "../toasts";
-import { fmt, useLanguage, useT } from "../i18n";
+import { fmt, useLanguage, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
-import { buildFeed, runEvents } from "../runFeed";
+import { buildFeed, own, runEvents } from "../runFeed";
 import { hostOffset, macOffset, parseLog } from "../runLog";
 import { buttons, guardRun, initRunPanel, noRunYet, runCode, runReducer, viewText, type RunOutputEvent } from "../runs";
 import { summarize, type RunSummary } from "../runSummary";
@@ -33,7 +33,16 @@ import { useRunData } from "./useRunData";
 // each task a chip that opens it (onOpenTask); the raw log is behind View
 // log. The header says when the run started (its id in the tooltip) and where
 // it stands (runSummary.ts): tasks done, spent against the estimate, time
-// left, tasks a provider's budget holds.
+// left, tasks a provider's budget holds. A stopped run whose end is known says
+// how it ended, with its detail below.
+
+const END: Record<string, { key: MessageKey; fg: string }> = {
+  finished: { key: "runfeed.end.finished", fg: "text-emerald-400" },
+  stopped: { key: "runfeed.end.stopped", fg: "text-muted-fg" },
+  stuck: { key: "runfeed.end.stuck", fg: "text-red-400" },
+  failed: { key: "runfeed.end.failed", fg: "text-red-400" },
+  died: { key: "runfeed.end.died", fg: "text-red-400" },
+};
 
 export function RunPanel({
   root,
@@ -127,6 +136,8 @@ export function RunPanel({
   }, [lines, startedAt]);
   const rows = useMemo(() => buildFeed({ events, lines, offsetMin: offset }), [events, lines, offset, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const summary = summarize(data.now, data.estimate, events, panel.running);
+  const reason = !panel.running && !panel.stopping ? run?.end_reason : undefined;
+  const end = reason ? own(END, reason) : undefined;
   const where = local ? t("runfeed.where_local") : t("runfeed.where", { server: servers.servers.find((s) => s.id === server)?.name || server });
   const title = summary.startedAt ? t("runfeed.title_started", { time: fmt.time(summary.startedAt) }) : t("remote.run.title");
   const tip = [summary.runId && t("runfeed.title_tip", { run: summary.runId }), summary.startedAt && fmt.dateTime(summary.startedAt), !local && server].filter(Boolean).join(" · ");
@@ -141,8 +152,8 @@ export function RunPanel({
           {title}
         </h3>
         <span className="text-muted-fg">{where}</span>
-        <span className={panel.running && !panel.stopping ? "text-emerald-400" : "text-muted-fg"}>
-          {t(panel.stopping ? "remote.run.stopping" : panel.running ? "remote.run.state.running" : "remote.run.state.stopped")}
+        <span className={end?.fg ?? (panel.running && !panel.stopping ? "text-emerald-400" : "text-muted-fg")}>
+          {t(end?.key ?? (panel.stopping ? "remote.run.stopping" : panel.running ? "remote.run.state.running" : "remote.run.state.stopped"))}
         </span>
         <span className="ml-auto flex gap-1">
           <button
@@ -161,6 +172,11 @@ export function RunPanel({
           ))}
         </span>
       </div>
+      {end && run?.end_detail && (
+        <p data-testid="run-end-detail" className="mt-1 truncate font-mono text-3xs text-muted-fg" title={run.end_detail}>
+          {run.end_detail}
+        </p>
+      )}
       {asking && (
         <div
           role="alertdialog"
