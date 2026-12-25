@@ -151,8 +151,8 @@ is taken it adds `-2`, `-3` and so on: it never replaces a file.
 callers (`projects.go`, `settings.go`, `browser.go`, `agenttrust.go`,
 `usage_spend.go`). Before writing it calls `loadSettings(path)`; when the
 existing file does not load it writes nothing and returns `codedErr` with code
-`settings.unreadable` and param `path`, English text "{path} cannot be read, so
-nothing was saved; restart orch to move it aside". Else it writes with
+`settings.unreadable` and param `path`, English text "orch could not read
+{path}, so nothing is saved until you restart orch". Else it writes with
 `writeFileAtomic`. So even when the move at startup failed, nothing is
 overwritten.
 
@@ -164,7 +164,10 @@ it must not touch the first one's file. The projects service gets the bound
 method `SettingsNotice() SettingsNotice`, where `SettingsNotice` has `Path`
 (json `path`), `MovedTo` (json `movedTo`) and `Error` (json `error`): all empty
 when the file loaded; `MovedTo` empty and `Error` set when it could not be
-moved.
+moved. `Error` is only the cause, without the advice to delete the file. A file
+that could not be moved is refused by `saveSettings` until the app starts again,
+even if somebody repairs it meanwhile: the settings in memory do not hold what it
+does.
 
 In the page, new module `src/settingsNotice.ts` with
 `reportSettingsNotice(read, push)`, called once from `src/main.tsx` with
@@ -177,11 +180,12 @@ empty ones. Your file was not deleted: it is at {path}", es "orch no pudo leer
 su configuración y empezó con una vacía. Tu archivo no se borró: está en
 {path}", pt "O orch não conseguiu ler as configurações e começou com uma vazia.
 Seu arquivo não foi apagado: está em {path}";
-`settings.not_moved` en "orch could not read its settings at {path}. Until you
-fix that file, no change is saved", es "orch no pudo leer su configuración en
-{path}. Hasta que arregles ese archivo no se guarda ningún cambio", pt "O orch
-não conseguiu ler as configurações em {path}. Até você corrigir esse arquivo,
-nenhuma alteração é salva"; and `code.settings.unreadable` in the three
+`settings.not_moved` en "orch could not read its settings at {path}. Fix that
+file and restart orch: no change is saved until then", es "orch no pudo leer su
+configuración en {path}. Arregla ese archivo y reinicia orch: hasta entonces no
+se guarda ningún cambio", pt "O orch não conseguiu ler as configurações em
+{path}. Corrija esse arquivo e reinicie o orch: até lá, nenhuma alteração é
+salva"; and `code.settings.unreadable` in the three
 languages.
 
 README: in *Use* item 1, after the sentence about `orch/desktop.json`, say how
