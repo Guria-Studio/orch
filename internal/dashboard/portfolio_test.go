@@ -657,6 +657,51 @@ func TestPortfolioRowDoesNotQuoteAQuestion(t *testing.T) {
 	}
 }
 
+// ---- the last event --------------------------------------------------------
+
+// A row is asked for every few seconds, for every project: it reads the newest
+// event and never the log.
+func TestPortfolioRowReadsItsLastEventAndNotTheLog(t *testing.T) {
+	st := &fakeState{events: []state.Event{
+		event("dispatch", runStart, nil),
+		{EventType: "block", TaskID: "T-3", TS: runLast},
+	}}
+	_, row := oneProject(t, st)
+	if st.allEventAsks != 0 {
+		t.Errorf("a portfolio request made %d AllEvents calls, want none", st.allEventAsks)
+	}
+	want := map[string]any{"event_type": "block", "task_id": "T-3", "ts": runLast}
+	if !reflect.DeepEqual(row["last_event"], want) {
+		t.Errorf("last_event = %v, want %v", row["last_event"], want)
+	}
+}
+
+// A log that will not answer costs the one section that reads it.
+func TestPortfolioRowSurvivesAnUnreadableLog(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		st   *fakeState
+		// hasLast: the row still has its last event.
+		hasLast bool
+	}{
+		{"the last event", &fakeState{lastEventErr: errBoom}, false},
+		{"the whole log", &fakeState{eventsErr: errBoom}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.st.tasks = []state.TaskRuntime{{ID: "T-1", Status: model.StatusDone}}
+			tt.st.events = []state.Event{event("success", runLast, nil)}
+			_, row := oneProject(t, tt.st)
+			if got := row["last_event"]; (got != nil) != tt.hasLast {
+				t.Errorf("last_event = %v, want it there: %v", got, tt.hasLast)
+			}
+			if row["available"] != true || row["total"] != 3.0 || row["done"] != 1.0 || row["blocked"] != 1.0 {
+				t.Errorf("available %v (%v), %v total, %v done, %v blocked; want true, 3, 1 and 1",
+					row["available"], row["reason"], row["total"], row["done"], row["blocked"])
+			}
+		})
+	}
+}
+
 // ---- the name is a name ----------------------------------------------------
 
 // project_name was the id a second time. Two keys carrying one value invite

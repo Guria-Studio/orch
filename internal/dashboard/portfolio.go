@@ -139,7 +139,7 @@ func (s *Server) portfolioRow(ctx context.Context, now time.Time) portfolioProje
 		return row
 	}
 
-	view, err := s.loadView(ctx)
+	view, err := s.loadTasks(ctx)
 	if err != nil {
 		row.Reason = err.Error()
 		return row
@@ -209,10 +209,9 @@ func (s *Server) portfolioRow(ctx context.Context, now time.Time) portfolioProje
 		}
 	}
 
-	if evs, err := s.state.AllEvents(ctx, 1); err != nil {
+	if e, ok, err := s.state.LastEvent(ctx); err != nil {
 		s.log.Error("portfolio: last event unavailable", "project", s.paths.ID, "err", err)
-	} else if len(evs) > 0 {
-		e := evs[len(evs)-1]
+	} else if ok {
 		row.LastEvent = &lastEventRow{EventType: e.EventType, TaskID: e.TaskID, TS: e.TS}
 	}
 	return row
