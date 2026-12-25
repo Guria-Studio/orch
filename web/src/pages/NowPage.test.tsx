@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { Estimate, Now } from "@/hooks/useNow"
+import type { Estimate, Now, NowAttentionItem } from "@/hooks/useNow"
 import type { Onboarding, ReceiptPayload } from "@/hooks/useReceipt"
 import { setLanguage } from "@/i18n"
 import { englishLeaks, visibleText } from "@/i18n/leaks"
@@ -370,6 +370,206 @@ describe("NowPage in Portuguese", () => {
     expect(screen.getByText("Ainda sem histórico: é uma estimativa aproximada")).toBeInTheDocument()
     expect(englishLeaks(visibleText(container), "pt")).toEqual([])
     estimate = undefined
+  })
+})
+
+const item = (reason: NowAttentionItem["reason"], task_id: string, title: string, detail = ""): NowAttentionItem => ({
+  task_id, title, reason, since: "2026-09-16T11:30:00Z", detail,
+})
+
+// One item of each reason, in the server's order (most urgent first).
+function sevenReasons(): Now {
+  return {
+    ...base(),
+    needs_attention: {
+      total: 7,
+      items: [
+        item("run_died", "", ""),
+        item("question", "F4.T1", "Choose the currency"),
+        item("blocked", "F2.T3", "DELETE /items/{id}", "needs a product decision"),
+        item("stalled", "F2.T2", "POST /items"),
+        item("looping", "F4.T2", "Webhook retries"),
+        item("ci_failing", "F4.T3", "Invoice totals"),
+        item("budget_wait", "F3.T1", "Cursor pagination", "blocked-by-budget:codex"),
+      ],
+    },
+  }
+}
+
+const attentionSection = () => screen.getByRole("heading", { name: "Needs your attention" }).closest("section")!
+
+function ended(end: Partial<NonNullable<Now["run"]>>): Now {
+  const now = base()
+  return { ...now, working: [], run: { ...now.run!, status: "ended", updated_at: "2026-09-16T11:00:00Z", ...end } }
+}
+
+describe("NowPage: how the run ended", () => {
+  beforeEach(() => {
+    state.onboarding = { complete: true, items: [] }
+    state.receipt = undefined
+  })
+
+  it.each([
+    ["finished", "Run run-7 finished 2 hours ago"],
+    ["stopped", "Run run-7 was stopped by you 2 hours ago"],
+    ["stuck", "Run run-7 got stuck 2 hours ago"],
+    ["failed", "Run run-7 failed 2 hours ago"],
+    ["died", "Run run-7 died 2 hours ago: its process is gone"],
+  ])("says a %s run in its own words", (end_reason, words) => {
+    state.now = ended({ end_reason, ended_at: "2026-09-16T10:00:00Z" })
+    renderPage()
+    expect(screen.getByText(words)).toBeInTheDocument()
+  })
+
+  it("keeps today's word for an ended run with no reason", () => {
+    state.now = ended({})
+    renderPage()
+    expect(screen.getByText("Last run run-7 ended 1 hour ago")).toBeInTheDocument()
+  })
+
+  it("shows the end's detail under the pill, whole in its title", () => {
+    const end_detail = "no task can start: F2.T3 is blocked and every other one waits for it"
+    state.now = ended({ end_reason: "stuck", ended_at: "2026-09-16T10:00:00Z", end_detail })
+    renderPage()
+    expect(screen.getByText(end_detail)).toHaveAttribute("title", end_detail)
+  })
+})
+
+describe("NowPage: what needs you, from the server's list", () => {
+  beforeEach(() => {
+    state.onboarding = { complete: true, items: [] }
+    state.receipt = undefined
+    state.now = sevenReasons()
+  })
+
+  it("renders the seven reasons in the server's order, each with its action", () => {
+    renderPage()
+    const rows = within(attentionSection()).getAllByRole("listitem")
+    const want = [
+      /The run died/, /Choose the currency/, /needs a product decision/, /Stalled: no output/,
+      /Looping: same call/, /CI failed/, /Waiting for codex's budget window, resets in 2 hours/,
+    ]
+    expect(rows).toHaveLength(want.length)
+    want.forEach((w, i) => expect(rows[i]).toHaveTextContent(w))
+    expect(rows[0]).toHaveTextContent("Starting a run goes on from where it was.")
+    expect(within(rows[2]).getByRole("button", { name: "Unblock" })).toBeInTheDocument()
+    expect(rows[2]).toHaveTextContent("blocked 30 minutes ago")
+    expect(within(rows[3]).getByText("orch task stop --id F2.T2")).toBeInTheDocument()
+    expect(within(rows[4]).getByText("orch task stop --id F4.T2")).toBeInTheDocument()
+    expect(within(rows[5]).getByRole("link", { name: "Invoice totals" })).toHaveAttribute("href", "/work/tasks/F4.T3")
+    expect(within(attentionSection()).getAllByRole("button", { name: "Unblock" })).toHaveLength(1)
+  })
+
+  it("links a question to its task and offers no Unblock", () => {
+    renderPage()
+    const row = within(attentionSection()).getAllByRole("listitem")[1]
+    expect(within(row).getByRole("link", { name: "Choose the currency" })).toHaveAttribute("href", "/work/tasks/F4.T1")
+    expect(within(row).queryByRole("button", { name: "Unblock" })).not.toBeInTheDocument()
+  })
+
+  it("gives a died run no task link", () => {
+    renderPage()
+    const row = within(attentionSection()).getAllByRole("listitem")[0]
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument()
+  })
+
+  it("lists a budget wait and does not count it", () => {
+    renderPage()
+    const section = attentionSection()
+    expect(within(section).getByText("Cursor pagination")).toBeInTheDocument()
+    expect(within(section).getByText("6")).toBeInTheDocument()
+    expect(within(section).queryByText("7")).not.toBeInTheDocument()
+  })
+
+  it("says how many more there are than it lists", () => {
+    const items = Array.from({ length: 50 }, (_, i) => item("ci_failing", `T${i}`, `Task ${i}`))
+    state.now = { ...base(), needs_attention: { items, total: 60 } }
+    renderPage()
+    expect(within(attentionSection()).getByText("and 10 more")).toBeInTheDocument()
+    // base()'s F3.T1 waits for a budget and is one of the ten left out.
+    expect(within(attentionSection()).getByText("59")).toBeInTheDocument()
+  })
+
+  const waits = (n: number, prefix = "W") =>
+    Array.from({ length: n }, (_, i) => ({ task_id: `${prefix}${i}`, provider: "codex", reset_at: "2026-09-16T14:00:00Z", reason: "blocked-by-budget:codex" }))
+
+  it("does not count the budget waits a cut list leaves out", () => {
+    const items = Array.from({ length: 50 }, (_, i) => item("ci_failing", `T${i}`, `Task ${i}`))
+    state.now = { ...base(), needs_attention: { items, total: 60 }, waiting_for_budget: waits(10) }
+    renderPage()
+    expect(within(attentionSection()).getByText("50")).toBeInTheDocument()
+  })
+
+  it("never counts fewer than the urgent items it lists", () => {
+    const items = Array.from({ length: 50 }, (_, i) => item("ci_failing", `T${i}`, `Task ${i}`))
+    state.now = { ...base(), needs_attention: { items, total: 52 }, waiting_for_budget: waits(8) }
+    renderPage()
+    expect(within(attentionSection()).getByText("50")).toBeInTheDocument()
+  })
+
+  it("dates and explains a blocked row by the item, before the older row", () => {
+    state.now = { ...base(), needs_attention: { items: [item("blocked", "F2.T3", "DELETE /items/{id}", "held by hand")], total: 1 } }
+    renderPage()
+    const row = within(attentionSection()).getByRole("listitem")
+    expect(row).toHaveTextContent("blocked 30 minutes ago · held by hand")
+    expect(row).not.toHaveTextContent("needs a product decision")
+  })
+
+  it("falls back to the older row when the item has no time or reason", () => {
+    state.now = { ...base(), needs_attention: { items: [{ ...item("blocked", "F2.T3", "DELETE /items/{id}"), since: "" }], total: 1 } }
+    renderPage()
+    expect(within(attentionSection()).getByRole("listitem")).toHaveTextContent("blocked 3 hours ago · needs a product decision")
+  })
+
+  it("takes an empty list as nothing to do, whatever the older fields say", () => {
+    state.now = { ...base(), needs_attention: { items: [], total: 0 } }
+    renderPage()
+    expect(within(attentionSection()).getByText(/Nothing needs you/)).toBeInTheDocument()
+    expect(within(attentionSection()).queryByRole("listitem")).not.toBeInTheDocument()
+  })
+})
+
+describe("NowPage without needs_attention", () => {
+  beforeEach(() => {
+    state.onboarding = { complete: true, items: [] }
+    state.receipt = undefined
+  })
+
+  const quiet = (): Now => ({ ...base(), attention: [], waiting_for_budget: [] })
+
+  it("does not say nothing needs you when the run died", () => {
+    state.now = { ...quiet(), working: [], run: { ...base().run!, status: "ended", end_reason: "died" } }
+    renderPage()
+    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument()
+  })
+
+  it("does not say nothing needs you while an agent loops", () => {
+    const now = quiet()
+    now.working = [{ ...now.working[0], looping: true }]
+    state.now = now
+    renderPage()
+    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument()
+  })
+})
+
+describe("NowPage in Spanish and Portuguese with the new rows", () => {
+  afterEach(() => setLanguage("en"))
+
+  it.each(["es", "pt"] as const)("leaves no English on the page in %s", (lang) => {
+    state.onboarding = { complete: true, items: [] }
+    state.receipt = undefined
+    setLanguage(lang)
+    for (const end_reason of ["finished", "stopped", "stuck", "failed", "died"]) {
+      const now = sevenReasons()
+      now.run = { ...now.run!, status: "ended", end_reason, ended_at: "2026-09-16T10:00:00Z" }
+      now.needs_attention!.total = 9
+      // A budget wait the waiting list does not name, too.
+      now.waiting_for_budget = end_reason === "died" ? [] : now.waiting_for_budget
+      state.now = now
+      const { container } = renderPage()
+      expect(englishLeaks(visibleText(container), lang)).toEqual([])
+      cleanup()
+    }
   })
 })
 

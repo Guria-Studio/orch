@@ -9,8 +9,28 @@ export interface NowRun {
   started_at: string
   updated_at: string
   mode: string
-  /** "live" or "done", as the run recorded it. */
+  /** "live" or "ended". */
   status: string
+  /** How it ended: finished, stopped, stuck, failed or died. Absent while live and when nothing says. */
+  end_reason?: string
+  ended_at?: string
+  /** One line about the end. */
+  end_detail?: string
+  /** What the run cost so far; absent when it could not be read. */
+  spent_usd?: number
+}
+
+/** Why something needs a person, the most urgent first; budget_wait only informs. */
+export type AttentionReason = "run_died" | "question" | "blocked" | "stalled" | "looping" | "ci_failing" | "budget_wait"
+
+export interface NowAttentionItem {
+  /** "" for the run's own item, as is title. */
+  task_id: string
+  title: string
+  reason: AttentionReason
+  since: string
+  /** One line; never the text of a question. */
+  detail: string
 }
 
 export interface NowDispatch {
@@ -25,6 +45,8 @@ export interface NowDispatch {
   started_at: string
   /** The watch saw the agent's log go silent and it has not written since (#533). */
   stalled: boolean
+  /** The watch saw the agent repeat the same call and nothing has happened since. */
+  looping?: boolean
   /** Silent, but its processes or files show work: what, with the figures (#524). */
   waiting?: NowWaiting
 }
@@ -50,6 +72,8 @@ export interface Now {
   pace: SprintHealth
   attention: SprintBlocker[]
   waiting_for_budget: BudgetWaiting[]
+  /** What needs a person, capped, with the full count. Absent from an older server or a failed read. */
+  needs_attention?: { items: NowAttentionItem[]; total: number }
 }
 
 async function fetchNow(): Promise<Now> {
