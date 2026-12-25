@@ -27,7 +27,7 @@ type Dispatch struct {
 	// Timeout is the wall-clock budget, normally from engine.TimeoutFor.
 	Timeout time.Duration
 	// Env, when non-nil, replaces the inherited environment.
-	Env []string
+	Env Env
 }
 
 // Outcome is everything one completed dispatch produced.
@@ -232,7 +232,7 @@ type VerifyRequest struct {
 	Dir string
 	// Env is the agent's own environment: the task's ORCH_TASK_SLOT and
 	// COMPOSE_PROJECT_NAME, so the checks and the app run as the task's.
-	Env []string
+	Env Env
 	// ArtifactsDir is where this attempt's E2E report and the files its
 	// tests left are kept, under the state directory.
 	ArtifactsDir string
