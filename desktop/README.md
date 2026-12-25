@@ -65,7 +65,7 @@ agents row sits under the panel's search.
    link). One that does not load at start is renamed to
    `desktop.json.broken-<UTC time>` beside it, never overwritten or deleted,
    and the window says where it is; if it cannot be renamed, nothing is saved
-   until you fix it.
+   until you fix it and restart orch.
 2. The projects' API (`orch dashboard --portfolio`'s `/api/…` and
    `/p/<id>/…`) is served inside the app: there is no listener, nothing is
    reachable from outside the window.

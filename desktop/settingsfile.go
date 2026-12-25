@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -17,6 +18,13 @@ import (
 
 // maxLinks bounds a chain of symlinks, as the kernel does.
 const maxLinks = 40
+
+// refusedSettings holds the paths of the settings files that did not load at
+// startup and could not be moved aside; saveSettings writes none of them until
+// the process ends. It is not lifted when the file loads again (permissions
+// fixed, disk freed, repaired by hand): the app is still running on the empty
+// settings it started with, which would replace the good file.
+var refusedSettings sync.Map
 
 // linkTarget is the file path names: path itself, or where its chain of
 // symlinks ends, even when nothing is there yet.
@@ -144,11 +152,18 @@ func (p *Projects) asideSettings(loadErr error, now time.Time) {
 	if loadErr == nil {
 		return
 	}
-	notice := SettingsNotice{Path: p.path, Error: loadErr.Error()}
+	// The cause alone: what loadSettings says around it names the file and
+	// advises deleting it, which after a move would be the new one.
+	cause := errors.Unwrap(loadErr)
+	if cause == nil {
+		cause = loadErr
+	}
+	notice := SettingsNotice{Path: p.path, Error: cause.Error()}
 	moved, err := setAside(p.path, now)
 	if err != nil {
 		log.Printf("orch-desktop: moving the settings file aside: %v", err)
-		notice.Error = errors.Join(loadErr, err).Error()
+		notice.Error = errors.Join(cause, err).Error()
+		refusedSettings.Store(p.path, true)
 	} else {
 		log.Printf("orch-desktop: the unreadable settings file is now %s", moved)
 		notice.MovedTo = moved

@@ -22,7 +22,7 @@ describe("reportSettingsNotice", () => {
     expect(push).toHaveBeenCalledTimes(1);
     expect(push).toHaveBeenCalledWith({
       kind: "error",
-      text: `orch could not read its settings at ${stuck.path}. Until you fix that file, no change is saved`,
+      text: `orch could not read its settings at ${stuck.path}. Fix that file and restart orch: no change is saved until then`,
       detail: stuck.error,
     });
   });

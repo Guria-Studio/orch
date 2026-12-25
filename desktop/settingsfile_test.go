@@ -226,6 +226,11 @@ func TestSettingsNotice(t *testing.T) {
 		if got.Path != path || !strings.HasPrefix(filepath.Base(got.MovedTo), "desktop.json.broken-20260304T050607Z") || got.Error == "" {
 			t.Fatalf("notice = %+v", got)
 		}
+		// The cause alone: loadSettings' advice to delete the file would
+		// now be about the new settings.
+		if strings.Contains(got.Error, "delete") || strings.Contains(got.Error, "desktop.json") {
+			t.Errorf("error = %q, want only the cause", got.Error)
+		}
 		if c := readTestFile(t, got.MovedTo); c != "{" {
 			t.Errorf("moved file holds %q", c)
 		}
@@ -243,6 +248,24 @@ func TestSettingsNotice(t *testing.T) {
 		got := start(t, path).SettingsNotice()
 		if got.Path != path || got.MovedTo != "" || got.Error == "" {
 			t.Errorf("notice = %+v, want the path, no movedTo and an error", got)
+		}
+		if strings.Contains(got.Error, "delete") {
+			t.Errorf("error = %q, want only the cause", got.Error)
+		}
+
+		// Repaired while the app runs, with empty settings in memory: the
+		// file must not be replaced until a restart has read it.
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		repaired := `{"projects":["/kept"]}`
+		writeTestFile(t, path, repaired, 0o600)
+		err := saveSettings(path, Settings{})
+		if code, params := codeOf(err); code != "settings.unreadable" || params["path"] != path {
+			t.Errorf("saveSettings = %v (code %q, params %v), want settings.unreadable", err, code, params)
+		}
+		if c := readTestFile(t, path); c != repaired {
+			t.Errorf("the repaired file holds %q, want %q", c, repaired)
 		}
 	})
 }
@@ -276,6 +299,22 @@ func TestSettingsCodesAreTranslated(t *testing.T) {
 			if !strings.Contains(block, `"code.`+code+`":`) {
 				t.Errorf("%s has no code.%s", lang, code)
 			}
+		}
+	}
+}
+
+// A file that could not be moved stays refused until a restart, so the words
+// must ask for one.
+func TestSettingsNotMovedAsksForARestart(t *testing.T) {
+	part := readTestFile(t, filepath.Join("frontend", "src", "i18n", "parts", "settings.ts"))
+	lines := regexp.MustCompile(`"settings\.not_moved": "(.*)",`).FindAllStringSubmatch(part, -1)
+	restart := []string{"restart orch", "reinicia orch", "reinicie o orch"} // en, es, pt
+	if len(lines) != len(restart) {
+		t.Fatalf("settings.not_moved in %d dictionaries, want %d", len(lines), len(restart))
+	}
+	for i, m := range lines {
+		if !strings.Contains(m[1], restart[i]) {
+			t.Errorf("%q does not say %q", m[1], restart[i])
 		}
 	}
 }

@@ -86,9 +86,11 @@ func loadSettings(path string) (Settings, error) {
 }
 
 // saveSettings replaces the file at path with s (settingsfile.go). One that
-// is there and does not load is left alone: it holds what s does not.
+// is there and does not load, or did not at startup and stayed there, is left
+// alone: it holds what s does not.
 func saveSettings(path string, s Settings) error {
-	if _, err := loadSettings(path); err != nil {
+	_, refused := refusedSettings.Load(path)
+	if _, err := loadSettings(path); refused || err != nil {
 		return codedErr("settings.unreadable", path+" cannot be read, so nothing was saved; restart orch to move it aside", "path", path)
 	}
 	b, err := json.MarshalIndent(s, "", "  ")
