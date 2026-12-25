@@ -663,6 +663,26 @@ export interface Prefs {
 export type PromptBlock = workspace$0.PromptBlock;
 
 /**
+ * QuitAsk is the "quit-asked" event: the page shows the question, calls
+ * Quit.Ack with Round at once and Quit.Answer when the person decides. The
+ * lists are never null. A file with Kept false has no copy of its last text:
+ * quitting loses it.
+ */
+export interface QuitAsk {
+    "round": number;
+    "files": UnsavedFile[] | null;
+    "chats": QuitChat[] | null;
+}
+
+/**
+ * QuitChat names a conversation a quit would stop in the middle of a turn.
+ */
+export interface QuitChat {
+    "agent": string;
+    "folder": string;
+}
+
+/**
  * RemoteFolder is a folder of a server that this Mac added.
  */
 export interface RemoteFolder {
@@ -1121,6 +1141,16 @@ export interface TerminalEvent {
     "offset"?: number;
     "code"?: number | null;
     "reason"?: string;
+}
+
+/**
+ * UnsavedFile is a file with unsaved changes. Kept is false when their last
+ * text is not in the drafts file.
+ */
+export interface UnsavedFile {
+    "root": string;
+    "path": string;
+    "kept": boolean;
 }
 
 /**

@@ -59,6 +59,10 @@ func main() {
 	search := newSearch(files, git)
 	// The agents' reports about orch: asked about, or sent (findings.go).
 	findings := newFindings(projects, projects, bridge)
+	// The unsaved text of file tabs (drafts.go).
+	drafts := newDrafts(draftsPath(devBuild), time.Now)
+	// Quitting asks first when it would interrupt something (quit.go).
+	quitting := newQuitter(drafts.unsaved, chat.runningTurns)
 
 	page, err := fs.Sub(dist, "frontend/dist/app")
 	if err != nil {
@@ -82,8 +86,8 @@ func main() {
 			application.NewService(search),
 			application.NewService(servers),
 			application.NewService(findings),
-			// The unsaved text of file tabs (drafts.go).
-			application.NewService(newDrafts(draftsPath(devBuild), time.Now)),
+			application.NewService(drafts),
+			application.NewService(&Quit{quitter: quitting}),
 			application.NewService(notifier),
 		},
 		// guard.go: only the window's own page reaches the bindings and the
@@ -95,6 +99,7 @@ func main() {
 		},
 		// A second launch ends here, after asking the first to show its window.
 		SingleInstance: singleInstance(devBuild, reveal.call),
+		ShouldQuit:     quitting.shouldQuit,
 	})
 	// After application.New (settingsfile.go says why).
 	projects.asideSettings(loadErr, time.Now())
@@ -107,6 +112,8 @@ func main() {
 	browser.open = app.Browser.OpenURL
 	shares.emit = chat.emit
 	findings.emit = chat.emit
+	quitting.emit = chat.emit
+	quitting.quit = app.Quit
 	// Every shared port's tunnel ends with the app (Quit, ⌘Q): none outlives it.
 	app.OnShutdown(shares.shutdown)
 	app.Menu.Set(applicationMenu(devBuild))
@@ -159,6 +166,7 @@ func main() {
 	// The Dock needs nothing: Wails shows the hidden window when its icon is
 	// clicked and no window is visible.
 	reveal.set(keeper.reveal)
+	quitting.show = keeper.reveal
 
 	// Wails reports a drop with the paths and the drop target's attributes;
 	// the page's file tree turns it into Files.Import.
