@@ -85,7 +85,7 @@ var EventFields = map[string]EventSpec{
 	"spec_ref_warning": written("spec_ref", "file", "problem"),
 	"knowledge_used":   written("lessons"),
 	"knowledge_edited": written("action", "lesson", "source"),
-	"task_added":       written("source", "fields"),
+	"task_added":       written("source"),
 	"task_edited":      written("source", "fields"),
 	"salvage_accepted": written("branch", "from", "commits", "base"),
 

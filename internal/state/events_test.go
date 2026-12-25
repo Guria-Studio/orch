@@ -232,6 +232,9 @@ func TestRunEnd(t *testing.T) {
 	// "open": neither; the newest by id, not by time, is the last.
 	add(b, "open", "dispatch", "T1", "2026-09-11T12:30:00Z", 1)
 	add(b, "open", "block", "T1", "2026-09-11T12:00:00Z", 2)
+	// "swept": a later sweep writes reconciled under a dead run's id.
+	add(b, "swept", "dispatch", "T1", "2026-09-11T14:00:00Z", 1)
+	add(b, "swept", "reconciled", "T1", "2026-09-11T15:00:00Z", 2)
 	// Another project's events under the same run ids.
 	add(other, "open", "run_ended", "", "2026-09-11T13:00:00Z", 9)
 	add(other, "sprint", "run_ended", "", "2026-09-11T13:00:00Z", 9)
@@ -240,6 +243,7 @@ func TestRunEnd(t *testing.T) {
 		{"both", "run_ended", "2026-09-11T10:01:00Z", "2026-09-11T10:02:00Z"},
 		{"sprint", "sprint_done", "2026-09-11T11:00:00Z", "2026-09-11T11:05:00Z"},
 		{"open", "", "", "2026-09-11T12:00:00Z"},
+		{"swept", "", "", "2026-09-11T14:00:00Z"},
 		{"absent", "", "", ""},
 	} {
 		got, err := b.RunEnd(ctx, c.run)

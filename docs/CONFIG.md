@@ -658,8 +658,8 @@ a log line, not even truncated, which is why a failed POST logs the channel
 (`channel=text`), the host and the reason rather than the URL.
 
 **What a message may carry.** A blocked task's reason is what an agent or a tool
-wrote, so every message — blocked, stalled, CI, budget, progress, run summary,
-digest and test — goes through the same steps before it leaves:
+wrote, so every message — blocked, stalled, stuck agent, CI, budget, progress,
+run summary, digest and test — goes through the same steps before it leaves:
 
 - **Secrets.** A line that holds a credential in a format orch knows is withheld
   and says so (`withheld: it holds a GitHub token`), or loses the credential
@@ -696,6 +696,8 @@ announced:
 | a task is blocked | `:no_entry: orch: task ``F1.T3`` blocked — <first line of the reason>` |
 | a task is blocked after CI kept failing | `:warning: orch: task ``F1.T3`` blocked after 3 CI attempt(s) (<pr url>)` |
 | a live `orch run` made no progress for 30 minutes (Go only, #255), once per stall | `:hourglass: orch: no progress for 30m0s — waiting on CI on F1.T3 (<pr url>)` |
+| a running agent is silent and shows no work for `watch.stall_after_s` (Go only), once per stall | ``:hourglass: orch: task `F1.T3` (opus) looks stuck: silent for 10m0s, last doing: Bash make build — stop it with `orch task stop --id F1.T3` `` |
+| a running agent repeats one tool call (Go only), once per attempt; the time is how long the attempt has run | ``:repeat: orch: task `F1.T3` (opus) looks stuck: repeating the same call for 25m0s: Bash go test ./... — stop it with `orch task stop --id F1.T3` `` |
 | a provider's weighted budget window reaches `budget_alert_pct` of its cap (Go only) | `:warning: orch: claude is at 80% of its budget cap (384,000 of 480,000 tokens in its 5h window).` |
 | it reaches the cap and new dispatches to it wait (Go only) | `:octagonal_sign: orch: claude reached its budget cap (481,200 of 480,000 tokens in its 5h window). New claude dispatches wait until about 2026-09-16 14:05 UTC. 2 task(s) waiting.` |
 | every `progress.every_min` minutes of a live `orch run`, when `progress.enabled` (Go only, #625) | `:bar_chart: orch progress: 7/16 done` then `running (2): F2.T1, F2.T3`, `blocked (1):` with `  F1.T4 — <first line of the reason>` per task (ten at most, 120 characters each), `spend: $1.40 billed + ~$0.35 estimated`, `ETA: ~1h20m (low confidence)` (`past the estimate for what is running` when only overdue tasks are left) and, with `budgets.yaml`, `budget: claude 45% of cap, codex capped` |
@@ -1498,6 +1500,11 @@ It records these events, which `orch events` and the task page show:
   file or pattern) fills 5 of the attempt's last 20. Recorded once per attempt.
   It reads the CLIs that stream their steps (claude, codex, opencode); gemini
   and agy write one object at the end and are covered by the stall check only.
+
+`agent_stalled` and `agent_looping` are also sent to the webhooks of
+[`notifications`](#notifications), once per episode, with what the agent was
+doing when its log tells; `agent_waiting` and `agent_resumed` send nothing.
+`enabled: false` turns the messages off with the watch.
 
 Neither event stops the attempt: `orch task stop --id ID` does, and
 `timeout` still ends it. Keep `stall_after_s` under the task's timeout or the

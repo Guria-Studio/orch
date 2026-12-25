@@ -87,6 +87,25 @@ func TestFromProjectRunsTheDAG(t *testing.T) {
 	if err != nil || run.RunID != "run-fp" {
 		t.Errorf("latest run = %+v, %v; want run-fp", run, err)
 	}
+	// How it ended is the last thing in its log (F26.1.T2).
+	events, err := p.Backend.AllEvents(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := 0
+	for _, e := range events {
+		if e.EventType == EventRunEnded {
+			ended++
+		}
+	}
+	if ended != 1 {
+		t.Fatalf("run_ended was written %d times, want 1: %+v", ended, events)
+	}
+	last := events[len(events)-1]
+	if last.EventType != EventRunEnded || last.RunID != "run-fp" || last.TaskID != "" || last.Backend != "" ||
+		last.Extra["reason"] != "finished" || last.Extra["detail"] != "" {
+		t.Errorf("last event = %+v, want run-fp's run_ended with finished and no detail", last)
+	}
 }
 
 // The queue starts from what the database says, not from tasks.json's seed:
@@ -123,8 +142,8 @@ func TestFromProjectRefusesWorktreesWithoutARepository(t *testing.T) {
 	}
 }
 
-// vcs.auto_pr without worktrees has no branch to open a PR from. As before
-// FromProject, the refusal comes once the run has started.
+// vcs.auto_pr without worktrees has no branch to open a PR from. The refusal
+// comes before the run is recorded: its row would never end.
 func TestFromProjectRefusesAutoPRWithoutWorktrees(t *testing.T) {
 	ctx := context.Background()
 	p := openFixtureProject(t, `{"tasks":[`+fromProjectTask+`]}`, "vcs:\n  auto_pr: true\n")
@@ -134,6 +153,9 @@ func TestFromProjectRefusesAutoPRWithoutWorktrees(t *testing.T) {
 	}
 	if _, err := r.Start(ctx); err == nil || !strings.Contains(err.Error(), "vcs.auto_pr needs dispatch.worktree_mode") {
 		t.Errorf("Start err = %v, want the auto_pr refusal", err)
+	}
+	if run, err := p.Backend.LatestRun(ctx); !errors.Is(err, state.ErrNoRuns) {
+		t.Errorf("latest run = %+v, %v; want none for a refused run", run, err)
 	}
 }
 

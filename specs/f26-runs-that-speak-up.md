@@ -96,8 +96,8 @@ brackets mark a field that is not always there.
   reason, exit_code, [failure_class]. All three: [permission_denials, quota,
   effective_model, effective_effort, effective_service_tier, recovered]. A
   failed attempt carries no cost.
-- `operator_stop`: hold, [stopped, exit_code, pid, requested_by], and the
-  optional fields of an outcome when it is one.
+- `operator_stop`: hold, [stopped, exit_code, pid, requested_by], and, when it
+  is an outcome, attempt and an outcome's optional fields.
 - `retry`: attempt, reason, cli_model, failure_class. `escalate`: attempt,
   from_route, to_route, from_cli_model, to_cli_model, failure_class, reason.
 - `block`, `provider_skip`, `id_spoof_detected`: reason. `budget_skip`:
@@ -123,8 +123,8 @@ brackets mark a field that is not always there.
   blocked, [with_file, pr_url].
 - `model_mismatch`: attempt, fields, declared, effective, detail.
   `spec_ref_warning`: spec_ref, file, problem. `knowledge_used`: lessons.
-  `knowledge_edited`: action, lesson, source. `task_added` and `task_edited`:
-  source, [fields]. `salvage_accepted`: branch, from, commits, base.
+  `knowledge_edited`: action, lesson, source. `task_added`: source.
+  `task_edited`: source, [fields]. `salvage_accepted`: branch, from, commits, base.
 - `budget_alert`: level, tokens_used, cap, pct_of_cap. `budget_pause`:
   reset_at, wait_seconds. `reconciled`: pid, reason. `sprint_done`: total, done,
   blocked, todo, backlog, in_progress, dispatched, mode.
@@ -245,7 +245,9 @@ each stored event with the same function.
 RunEnd struct { Event *Event; LastTS string }` and `(b *SQLite) RunEnd(ctx
 context.Context, runID string) (RunEnd, error)`: `Event` is the run's newest
 `run_ended`, else its newest `sprint_done`, else nil; `LastTS` is the time of
-the run's newest event by id, empty when it has none. It filters by project and
+the run's newest event by id, empty when it has none. A `reconciled` event does
+not count for it: a later sweep writes it under the dead run's id, so its time is
+the clean-up's. It filters by project and
 run (`idx_events_run_ts` serves it) and never loads the whole log. Add it to
 `Backend` in `internal/state/backend.go`, and to the test doubles the compiler
 then names.
@@ -397,11 +399,12 @@ TaskID, Model, Doing string; For time.Duration; Looping bool }` and
 doing: <doing>` and `:repeat: orch: task <id> (<model>) looks stuck: repeating
 the same call for 25m0s: <doing>`, with the id in backticks as `Blocked` has
 it, and both end with the command that stops the attempt, `orch task stop --id
-<id>`. The part about what it was doing is left out when it is not known.
+<id>`, and say that without `--hold` the task is dispatched again at once. The part about what it was doing is left out when it is not known.
 `Doing` comes from an agent's log, so it goes through `CleanReason` and
 `firstLine` like a block's reason, and the text through the same redaction,
 escaping and length rules as every other message. The new method adds no way
-around them.
+around them. A call is cleaned before anything cuts it: the activity parser cuts
+at 600 characters, and a token cut in half is one no pattern knows.
 
 **Sending it.** Add `AgentStuck(ctx context.Context, a notify.AgentStuck)` to
 the `Notifier` interface in `internal/engine/scheduler.go` and to its double
@@ -413,7 +416,13 @@ Take the last call with the same parsing as `repeatedCall`, sharing the code
 that lists the calls. `Model` is the route's CLI model, else the task's model.
 The message goes out even when there is no `Backend` to record in, and only
 when `s.Notify` is set. `agent_waiting` and `agent_resumed` send nothing: the
-agent is working. Do not change the log line that starts with `the agent may be
+agent is working. Every attempt of a task appends to one log, so the watch reads
+only what the current attempt wrote: from the size the log had when the attempt
+started. A repeated call that writes a file or a list of to-dos (`Edit`,
+`Write`, `TodoWrite` and their like) shows the same text for different work, so
+it is recorded as before and sends no message. The messages of one look at the
+agents go out from one goroutine, in order: a webhook that does not answer must
+not hold the loop. Do not change the log line that starts with `the agent may be
 stuck: `; the desktop reads it.
 
 **No new key.** `watch.enabled`, `watch.stall_after_s` and a configured webhook
@@ -429,7 +438,10 @@ task, model, silence and last call, and no second one while the silence lasts;
 after it writes again and stops, one more; a looping agent sends one per
 attempt with the repeated call and the time since it started; a silent agent
 that shows work sends none; `watch.enabled: false` sends none; a scheduler with
-no backend still sends;
+no backend still sends; a new attempt that has written nothing is not announced
+for the calls of the one before it, and its own loop is; five edits of one file
+send nothing; a token that the 600-character cut would split does not reach the
+message; a webhook that never answers does not hold the loop;
 in `internal/notify/notify_test.go`: the two texts, with and without what it
 was doing; the method is in the tables of `TestAMessageCannotPingTheChannel`
 and `TestEveryMessageIsCleaned`, so a token in a tool call is withheld and

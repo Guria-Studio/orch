@@ -1,16 +1,22 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/state"
@@ -28,6 +34,10 @@ type runnerFixture struct {
 	slept []time.Duration
 	mu    sync.Mutex
 	now   time.Time
+	// cancel ends the context of the run that run started, and logs is what
+	// that run logged.
+	cancel context.CancelFunc
+	logs   bytes.Buffer
 }
 
 func newRunnerFixture(t *testing.T, tasks []model.Task, responses map[string]fakeResponse, opts SchedulerOptions) *runnerFixture {
@@ -81,6 +91,7 @@ func (f *runnerFixture) runWithin(t *testing.T, d time.Duration) int {
 		if got.err != nil {
 			t.Fatalf("Run: %v", got.err)
 		}
+		f.endedOnce(t)
 		return got.code
 	case <-time.After(d):
 		t.Fatal("the run loop did not finish")
@@ -373,6 +384,24 @@ func (w *stubWindow) EarliestReset(context.Context) (time.Time, error) {
 	return w.resetAt, w.resetErr
 }
 
+func (w *stubWindow) setCapped(capped bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.capped = capped
+}
+
+func (w *stubWindow) setErr(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.cappedErr = err
+}
+
+func (w *stubWindow) moveReset(d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.resetAt = w.resetAt.Add(d)
+}
+
 func (w *stubWindow) counts() (allCapped, reset int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -383,10 +412,12 @@ func (w *stubWindow) counts() (allCapped, reset int) {
 // budget.EarliestReset: it answers with the soonest reset among the providers
 // that are BLOCKED, not with a promise that they all are. Sleeping on it
 // without checking AllCapped would park a run that still had a free provider.
+//
+// The retry waiting out its backoff is the work the window is asked about.
 func TestEarliestResetIsNeverConsultedWithoutAllCapped(t *testing.T) {
 	f := newRunnerFixture(t,
 		[]model.Task{task("C-1", 1, "claude/opus")},
-		map[string]fakeResponse{"C-1": okResponse()},
+		map[string]fakeResponse{"C-1": failResponse("503 service unavailable")},
 		SchedulerOptions{})
 
 	w := &stubWindow{capped: false, resetAt: f.now.Add(time.Hour)}
@@ -419,22 +450,23 @@ func TestSleepsUntilTheWindowResets(t *testing.T) {
 
 	w := &stubWindow{capped: true, resetAt: f.now.Add(2 * time.Minute)}
 	f.r.Budget = w
+	// The task waits for the same window, or there would be nothing to sleep
+	// for.
+	held := &stubBudget{decision: budget.Decision{Reason: "claude over threshold", ResetAt: w.resetAt}}
+	f.s.Budget = held
 
 	// Uncap once the loop has actually parked twice, so the run can end.
 	// Counting only the long sleeps matters: the loop also sleeps a 200ms
 	// tick between passes, and counting those would uncap the window before
 	// a single budget pause had happened — which is what this test is for.
-	go func() {
-		for {
-			if countLongSleeps(f.sleeps()) >= 2 {
-				w.mu.Lock()
-				w.capped = false
-				w.mu.Unlock()
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
+	sleep := f.r.sleep
+	f.r.sleep = func(d time.Duration) {
+		sleep(d)
+		if countLongSleeps(f.sleeps()) >= 2 {
+			w.setCapped(false)
+			held.decision.OK = true
 		}
-	}()
+	}
 
 	if code := f.runWithin(t, 30*time.Second); code != 0 {
 		t.Errorf("exit code = %d, want 0", code)
@@ -494,6 +526,575 @@ func TestCappedWithNoResetDoesNotSleepForever(t *testing.T) {
 	if code := f.runWithin(t, 30*time.Second); code != 0 {
 		t.Errorf("exit code = %d, want 0", code)
 	}
+}
+
+// ---- How a run ends, and its waits (F26.1.T2) ----------------------------
+
+// idleLimit is how long a run may go with nothing running, on the test's
+// clock, before run gives up on it.
+const idleLimit = 6 * time.Hour
+
+// run walks the loop to its end on the test's clock, keeping its log. at, when
+// not nil, runs after every sleep with the time the run has taken. A loop
+// that would idle forever is cancelled and fails the test, instead of
+// spinning.
+func (f *runnerFixture) run(t *testing.T, at func(elapsed time.Duration)) (int, error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.cancel = cancel
+	f.s.Log = slog.New(slog.NewTextHandler(&f.logs, nil))
+	sleep, start, idle := f.r.sleep, f.r.now(), time.Duration(0)
+	f.r.sleep = func(d time.Duration) {
+		sleep(d)
+		if at != nil {
+			at(f.r.now().Sub(start))
+		}
+		// A child runs in real time while the clock leaps: not idling.
+		if len(f.s.InFlight()) > 0 {
+			return
+		}
+		if idle += d; idle > idleLimit && ctx.Err() == nil {
+			t.Errorf("the run idled for %v without ending", idleLimit)
+			cancel()
+		}
+	}
+	return f.r.Run(ctx)
+}
+
+// hold keeps every task waiting for its provider's budget, until free.
+func (f *runnerFixture) hold() (free func()) {
+	held := &stubBudget{decision: budget.Decision{Reason: "claude over threshold"}}
+	f.s.Budget = held
+	return func() { held.decision.OK = true }
+}
+
+// wantRunEvents compares the events that belong to the run rather than to one
+// of its tasks, in order, each as `type task/backend extra`, and that the run
+// ended once.
+func (f *runnerFixture) wantRunEvents(t *testing.T, want ...string) {
+	t.Helper()
+	f.endedOnce(t)
+	f.backend.mu.Lock()
+	defer f.backend.mu.Unlock()
+	var got []string
+	for _, e := range f.backend.events {
+		switch {
+		case e.eventType == EventSprintDone:
+			got = append(got, e.eventType) // its counts have tests of their own
+		case e.taskID == "" || e.taskID == "-":
+			got = append(got, fmt.Sprintf("%s %s/%s %v", e.eventType, e.taskID, e.backend, e.extra))
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the run's events =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+// endedOnce fails unless the run wrote exactly one run_ended, as its last
+// event. runWithin asks it of every run, whatever the test is about.
+func (f *runnerFixture) endedOnce(t *testing.T) {
+	t.Helper()
+	f.backend.mu.Lock()
+	defer f.backend.mu.Unlock()
+	var got []string
+	ended := 0
+	for _, e := range f.backend.events {
+		got = append(got, e.eventType)
+		if e.eventType == EventRunEnded {
+			ended++
+		}
+	}
+	if ended != 1 || got[len(got)-1] != EventRunEnded {
+		t.Errorf("events = %v, want exactly one run_ended, the last", got)
+	}
+}
+
+// The run_ended of a run whose queue emptied, as wantRunEvents spells it.
+const endedFinished = "run_ended / map[detail: reason:finished]"
+
+// noSleepOverATick fails when the loop parked.
+func (f *runnerFixture) noSleepOverATick(t *testing.T) {
+	t.Helper()
+	for _, d := range f.sleeps() {
+		if d > tickInterval {
+			t.Fatalf("the loop slept %v with nothing waiting for a provider", d)
+		}
+	}
+}
+
+// pickyBackend records as fakeBackend does, but refuses an event the way a
+// database does: with err, or when the context is over.
+type pickyBackend struct {
+	*fakeBackend
+	err error
+}
+
+func (b pickyBackend) AppendEngineEvent(ctx context.Context, runID, eventType, taskID, backend string, extra map[string]any) error {
+	if b.err != nil {
+		return b.err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return b.fakeBackend.AppendEngineEvent(ctx, runID, eventType, taskID, backend, extra)
+}
+
+// TestATaskHeldByTheBudgetIsWorkLeft is what lets the loop ask whether the
+// run is over before it waits for a provider: a task only the budget holds is
+// neither finished work nor a stuck run, and one that can never go does not
+// make it one.
+func TestATaskHeldByTheBudgetIsWorkLeft(t *testing.T) {
+	f := newRunnerFixture(t,
+		[]model.Task{task("C-1", 1, "claude/opus"), task("Z-1", 1, "nowhere/model")},
+		nil, SchedulerOptions{})
+	f.hold()
+	ctx := context.Background()
+	if n, err := f.s.Refill(ctx); n != 0 || err != nil {
+		t.Fatalf("Refill = %d, %v; want nothing dispatched", n, err)
+	}
+	if f.r.workIsDone(ctx) {
+		t.Error("the work is done with a task waiting for its provider's budget")
+	}
+	if stuck := f.r.permanentlyStuck(); len(stuck) != 0 {
+		t.Errorf("stuck = %v while C-1 only waits for the budget", stuck)
+	}
+}
+
+// TestAFinishedRunEndsWithEveryProviderCapped (D1): the last task spends the
+// last of the budget, and the run used to sleep until the window reset, with
+// nothing left to do in it. The window is not even read.
+func TestAFinishedRunEndsWithEveryProviderCapped(t *testing.T) {
+	f := newRunnerFixture(t,
+		[]model.Task{task("C-1", 1, "claude/opus")},
+		map[string]fakeResponse{"C-1": okResponse()},
+		SchedulerOptions{})
+	w := &stubWindow{capped: true, resetAt: f.now.Add(24 * time.Hour)}
+	f.r.Budget = w
+
+	if code, err := f.run(t, nil); code != 0 || err != nil {
+		t.Errorf("Run = %d, %v; want 0", code, err)
+	}
+	f.noSleepOverATick(t)
+	if n, _ := w.counts(); n != 0 {
+		t.Errorf("the budget window was read %d times with no work waiting for it", n)
+	}
+	f.wantRunEvents(t, EventSprintDone, endedFinished)
+}
+
+// TestACappedRunStillAdoptsStatuses: a run out of work takes the database's
+// statuses before it gives up, capped or not, and what that makes ready is
+// waited for.
+func TestACappedRunStillAdoptsStatuses(t *testing.T) {
+	f := newRunnerFixture(t,
+		[]model.Task{
+			{ID: "C-1", Phase: 1, Title: "t", Model: "claude/opus", Status: model.StatusBlocked, EstimateHours: 1},
+			task("C-2", 1, "claude/opus", "C-1"),
+		},
+		map[string]fakeResponse{"C-2": okResponse()},
+		SchedulerOptions{})
+	f.r.Statuses = statusMap{"C-1": model.StatusDone}
+	w := &stubWindow{capped: true, resetAt: f.now.Add(24 * time.Hour)}
+	f.r.Budget = w
+	free := f.hold()
+
+	code, err := f.run(t, func(elapsed time.Duration) {
+		// Only once C-2 waits for the budget, which takes C-1's new status.
+		if elapsed >= time.Minute && slices.Contains(f.backend.eventTypes("C-2"), EventBudgetSkip) {
+			w.setCapped(false)
+			free()
+		}
+	})
+	if code != 0 || err != nil {
+		t.Errorf("Run = %d, %v; want 0", code, err)
+	}
+	if got, _ := f.s.Queue.Status("C-2"); got != model.StatusDone {
+		t.Errorf("C-2 = %q, want done: its dependency is done in the database", got)
+	}
+	f.wantRunEvents(t,
+		"budget_pause -/all map[reset_at:2026-09-13T12:00:00Z wait_seconds:86400]",
+		"budget_resumed -/all map[waited_s:60]",
+		EventSprintDone, endedFinished)
+}
+
+// TestACappedSemiRunOffersDeferredTasksOnceMore: the second offer comes
+// before the run gives up, capped or not, and there is only one.
+func TestACappedSemiRunOffersDeferredTasksOnceMore(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		answer Decision // to the second offer
+		want   model.Status
+	}{
+		{"taken", DecisionDispatch, model.StatusDone},
+		{"deferred again", DecisionDefer, model.StatusTodo},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRunnerFixture(t,
+				[]model.Task{task("C-1", 1, "claude/opus")},
+				map[string]fakeResponse{"C-1": okResponse()},
+				SchedulerOptions{Mode: ModeSemi})
+			f.s.Routes["claude/opus"] = route(model.BackendClaude, "opus", true) // critical: the gate is asked
+			asked := 0
+			f.s.Gate = gateFunc(func(model.Task, string) Decision {
+				if asked++; asked == 1 {
+					return DecisionDefer
+				}
+				return tt.answer
+			})
+			f.r.Budget = &stubWindow{capped: true, resetAt: f.now.Add(24 * time.Hour)}
+
+			if code, err := f.run(t, nil); code != 0 || err != nil {
+				t.Errorf("Run = %d, %v; want 0", code, err)
+			}
+			if asked != 2 {
+				t.Errorf("the gate was asked %d times, want 2", asked)
+			}
+			if got, _ := f.s.Queue.Status("C-1"); got != tt.want {
+				t.Errorf("C-1 = %q, want %q", got, tt.want)
+			}
+			f.noSleepOverATick(t)
+			f.wantRunEvents(t, EventSprintDone, endedFinished)
+		})
+	}
+}
+
+const cappedLine = "every provider is capped; waiting for the window to reset"
+
+// TestALongWaitIsTwoEvents (D7): a wait used to write one event per sleep
+// chunk, and hid the history of the project's tasks. The reset estimate moves
+// on every read here, always ahead, which is not news.
+func TestALongWaitIsTwoEvents(t *testing.T) {
+	f := newRunnerFixture(t,
+		[]model.Task{task("C-1", 1, "claude/opus")},
+		map[string]fakeResponse{"C-1": okResponse()},
+		SchedulerOptions{})
+	w := &stubWindow{capped: true, resetAt: f.now.Add(10 * time.Minute)}
+	f.r.Budget = w
+	free := f.hold()
+
+	code, err := f.run(t, func(elapsed time.Duration) {
+		w.moveReset(time.Second)
+		if elapsed == 5*time.Minute {
+			w.setErr(errors.New("database is locked")) // says nothing about the wait
+		} else {
+			w.setErr(nil)
+		}
+		if elapsed >= 9*time.Minute {
+			w.setCapped(false)
+			free()
+		}
+	})
+	if code != 0 || err != nil {
+		t.Errorf("Run = %d, %v; want 0", code, err)
+	}
+	if n := countLongSleeps(f.sleeps()); n < 18 {
+		t.Errorf("the wait took %d chunks, want it in chunks of %v", n, budgetSleepChunk)
+	}
+	f.wantRunEvents(t,
+		"budget_pause -/all map[reset_at:2026-09-12T12:10:00Z wait_seconds:600]",
+		"budget_resumed -/all map[waited_s:540]",
+		EventSprintDone, endedFinished)
+	if n := strings.Count(f.logs.String(), cappedLine); n != 1 {
+		t.Errorf("the wait was logged %d times, want 1", n)
+	}
+	if want := `level=INFO msg="` + cappedLine + `" sleeping=30s resets_at=2026-09-12T12:10:00Z` + "\n"; !strings.Contains(f.logs.String(), want) {
+		t.Errorf("log =\n%s\nwant the line %s", f.logs.String(), want)
+	}
+}
+
+// TestASecondPauseWhenTheResetPassesForALaterOne: the time a wait gave is
+// only wrong once it has passed with another still ahead. Until the provider
+// names one, the loop asks every second and writes nothing.
+func TestASecondPauseWhenTheResetPassesForALaterOne(t *testing.T) {
+	f := newRunnerFixture(t,
+		[]model.Task{task("C-1", 1, "claude/opus")},
+		map[string]fakeResponse{"C-1": okResponse()},
+		SchedulerOptions{})
+	w := &stubWindow{capped: true, resetAt: f.now.Add(time.Minute)}
+	f.r.Budget = w
+	free := f.hold()
+
+	code, err := f.run(t, func(elapsed time.Duration) {
+		switch elapsed {
+		case 70 * time.Second: // ten reads past the first reset
+			w.moveReset(4 * time.Minute)
+		case 5 * time.Minute:
+			w.setCapped(false)
+			free()
+		}
+	})
+	if code != 0 || err != nil {
+		t.Errorf("Run = %d, %v; want 0", code, err)
+	}
+	f.wantRunEvents(t,
+		"budget_pause -/all map[reset_at:2026-09-12T12:01:00Z wait_seconds:60]",
+		"budget_pause -/all map[reset_at:2026-09-12T12:05:00Z wait_seconds:230]",
+		"budget_resumed -/all map[waited_s:300]",
+		EventSprintDone, endedFinished)
+	if n := strings.Count(f.logs.String(), cappedLine); n != 2 {
+		t.Errorf("the wait was logged %d times, want 2", n)
+	}
+}
+
+// TestARetryIsWorkWaitingForAProvider: a retry is waited for even when the
+// ready set does not have its task, as with a CI retry outside --only.
+func TestARetryIsWorkWaitingForAProvider(t *testing.T) {
+	f := newRunnerFixture(t,
+		[]model.Task{task("C-1", 1, "claude/opus")},
+		map[string]fakeResponse{"C-1": okResponse()},
+		SchedulerOptions{Only: "Z-*"})
+	tk, _ := f.s.Queue.Task("C-1")
+	f.s.retryQueue = []RetryItem{{Task: tk, Route: f.s.Routes[tk.Model], Attempt: 2, EarliestAt: f.now}}
+	w := &stubWindow{capped: true, resetAt: f.now.Add(time.Hour)}
+	f.r.Budget = w
+	free := f.hold()
+
+	code, err := f.run(t, func(elapsed time.Duration) {
+		if elapsed >= time.Minute {
+			w.setCapped(false)
+			free()
+		}
+	})
+	if code != 0 || err != nil {
+		t.Errorf("Run = %d, %v; want 0", code, err)
+	}
+	if got, _ := f.s.Queue.Status("C-1"); got != model.StatusDone {
+		t.Errorf("C-1 = %q, want its retry dispatched and done", got)
+	}
+	f.wantRunEvents(t,
+		"budget_pause -/all map[reset_at:2026-09-12T13:00:00Z wait_seconds:3600]",
+		"budget_resumed -/all map[waited_s:60]",
+		EventSprintDone, endedFinished)
+}
+
+// TestAPRWaitingOnCINeedsNoBudget: with only a PR's CI left, a capped window
+// used to hide the stall behind its sleep, and the pause it wrote said the
+// run waited for a provider.
+func TestAPRWaitingOnCINeedsNoBudget(t *testing.T) {
+	url := "https://github.com/o/r/pull/1"
+	f := newRunnerFixture(t,
+		[]model.Task{{ID: "C-1", Phase: 1, Title: "t", Model: "claude/opus", Status: model.StatusInProgress, EstimateHours: 1}},
+		nil, SchedulerOptions{})
+	n := &recordingNotifier{}
+	f.s.Notify = n
+	w := &stubWindow{capped: true, resetAt: f.now.Add(24 * time.Hour)}
+	f.r.Budget = w
+	v := &fakeVCS{status: map[string]vcs.CIState{url: vcs.CIPending}}
+	ci := &fakeCIBackend{rows: []state.TaskRuntime{pendingRow("C-1", url, 0)}, counters: map[string]int{}}
+	f.r.CI = &CIPoller{Provider: v, Backend: ci, PollInterval: time.Minute}
+
+	code, err := f.run(t, func(elapsed time.Duration) {
+		if elapsed > stallThreshold+time.Minute {
+			v.mu.Lock()
+			v.status[url] = vcs.CISuccess
+			v.mu.Unlock()
+		}
+	})
+	if code != 0 || err != nil {
+		t.Errorf("Run = %d, %v; want 0", code, err)
+	}
+	if want := []string{"30m0s: CI on C-1 (" + url + ")"}; !slices.Equal(n.stallList(), want) {
+		t.Errorf("stalls = %v, want %v", n.stallList(), want)
+	}
+	f.noSleepOverATick(t)
+	if n, _ := w.counts(); n != 0 {
+		t.Errorf("the budget window was read %d times with no work waiting for it", n)
+	}
+	f.wantRunEvents(t, EventSprintDone, endedFinished)
+}
+
+// TestAStuckRunSaysSoWhenCapped: a task no window reset can help ends the run
+// as an error, capped or not, and run_ended carries the message.
+func TestAStuckRunSaysSoWhenCapped(t *testing.T) {
+	f := newRunnerFixture(t,
+		[]model.Task{task("C-1", 1, "nowhere/model")}, nil, SchedulerOptions{})
+	f.r.Budget = &stubWindow{capped: true, resetAt: f.now.Add(24 * time.Hour)}
+
+	code, err := f.run(t, nil)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "C-1 (no route for model 'nowhere/model')") {
+		t.Fatalf("Run = %d, %v; want 1 and the stuck task", code, err)
+	}
+	f.noSleepOverATick(t)
+	f.wantRunEvents(t, fmt.Sprintf("run_ended / map[detail:%v reason:stuck]", err))
+}
+
+// TestAStoppedRunSaysWhatStoppedIt: every way a person or a caller stops a
+// run, while it ticks and in the middle of a wait. The backend refuses a
+// cancelled context, as a database does.
+func TestAStoppedRunSaysWhatStoppedIt(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		stop   func(f *runnerFixture)
+		code   int
+		detail string
+	}{
+		{"SIGINT", func(f *runnerFixture) { f.signals <- syscall.SIGINT }, ExitInterrupted, "signal: interrupt"},
+		{"SIGTERM", func(f *runnerFixture) { f.signals <- syscall.SIGTERM }, ExitInterrupted, "signal: terminated"},
+		{"a cancelled context", func(f *runnerFixture) { f.cancel() }, ExitInterrupted, "context canceled"},
+		{"a quit at the gate", func(f *runnerFixture) {
+			f.s.Gate = gateFunc(func(model.Task, string) Decision { return DecisionQuit })
+		}, 0, "the operator quit"},
+	} {
+		for _, waiting := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, waiting=%v", tt.name, waiting), func(t *testing.T) {
+				f := newRunnerFixture(t,
+					[]model.Task{task("C-1", 1, "claude/opus")}, nil, SchedulerOptions{Mode: ModeSemi})
+				f.s.Backend = pickyBackend{fakeBackend: f.backend}
+				f.s.Routes["claude/opus"] = route(model.BackendClaude, "opus", true)
+				f.s.Gate = gateFunc(func(model.Task, string) Decision { return DecisionDispatch })
+				f.hold()
+				f.r.Budget = &stubWindow{capped: waiting, resetAt: f.now.Add(time.Hour)}
+
+				stopped := false
+				code, err := f.run(t, func(elapsed time.Duration) {
+					if elapsed >= 2*time.Minute && !stopped {
+						stopped = true
+						tt.stop(f)
+					}
+				})
+				if code != tt.code || err != nil {
+					t.Errorf("Run = %d, %v; want %d", code, err, tt.code)
+				}
+				want := []string{"run_ended / map[detail:" + tt.detail + " reason:stopped]"}
+				if waiting {
+					want = append([]string{
+						"budget_pause -/all map[reset_at:2026-09-12T13:00:00Z wait_seconds:3600]",
+						"budget_resumed -/all map[waited_s:120]",
+					}, want...)
+				}
+				f.wantRunEvents(t, want...)
+			})
+		}
+	}
+}
+
+// TestRunEndedComesAfterTheDrain: the agents a stopped run waits for write
+// their outcome before the run says it is over. This one goes on until the
+// run was told to stop: a signal lets it finish, a cancelled context ends it.
+func TestRunEndedComesAfterTheDrain(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		stop     func(f *runnerFixture)
+		finishes bool
+		want     []string
+	}{
+		{"a signal", func(f *runnerFixture) { f.signals <- syscall.SIGINT }, true,
+			[]string{EventDispatch, EventSuccess, EventRunEnded}},
+		{"a cancelled context", func(f *runnerFixture) { f.cancel() }, false,
+			[]string{EventDispatch, EventFail, EventRetry, EventRunEnded}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRunnerFixture(t,
+				[]model.Task{task("C-1", 1, "claude/opus")},
+				map[string]fakeResponse{"C-1": okResponse()},
+				SchedulerOptions{})
+			gate := filepath.Join(t.TempDir(), "go")
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), "until [ -e '"+gate+"' ]; do sleep 0.01; done\n")
+			stopped := false
+			code, err := f.run(t, func(time.Duration) {
+				switch {
+				case !stopped:
+					stopped = true
+					tt.stop(f)
+				case tt.finishes:
+					write(t, gate, "")
+				}
+			})
+			if code != ExitInterrupted || err != nil {
+				t.Errorf("Run = %d, %v; want %d", code, err, ExitInterrupted)
+			}
+			var got []string
+			for _, e := range f.backend.events {
+				got = append(got, e.eventType)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("events = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestAFailedRunSaysWhy: a refill that cannot go on is the run's error, at
+// once or in the middle of a wait.
+func TestAFailedRunSaysWhy(t *testing.T) {
+	for _, waiting := range []bool{false, true} {
+		t.Run(fmt.Sprintf("waiting=%v", waiting), func(t *testing.T) {
+			f := newRunnerFixture(t,
+				[]model.Task{task("C-1", 1, "claude/opus")}, nil, SchedulerOptions{UseTaskLocks: true})
+			f.hold()
+			f.r.Budget = &stubWindow{capped: waiting, resetAt: f.now.Add(time.Hour)}
+			locks, broken := filepath.Join(f.s.Opts.StateDir, TaskLocksDir), false
+
+			code, err := f.run(t, func(elapsed time.Duration) {
+				if broken || waiting && elapsed < 2*time.Minute {
+					return
+				}
+				// A file where the lock directory goes.
+				broken = true
+				if err := os.RemoveAll(locks); err != nil {
+					t.Error(err)
+				}
+				write(t, locks, "")
+			})
+			if code != 1 || err == nil || !strings.HasPrefix(err.Error(), "refill: task lock for C-1: ") {
+				t.Fatalf("Run = %d, %v; want 1 and the refill's error", code, err)
+			}
+			want := []string{fmt.Sprintf("run_ended / map[detail:%v reason:failed]", err)}
+			if waiting {
+				want = append([]string{
+					"budget_pause -/all map[reset_at:2026-09-12T13:00:00Z wait_seconds:3600]",
+					"budget_resumed -/all map[waited_s:120]",
+				}, want...)
+			}
+			f.wantRunEvents(t, want...)
+		})
+	}
+}
+
+// TestARunEndsWithoutItsRecord: the end of a run is a side-channel row. A
+// write that fails is logged and the run ends as it was going to; with no
+// backend there is nothing to write.
+func TestARunEndsWithoutItsRecord(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		backend func(f *runnerFixture) RecordBackend
+		logged  bool
+	}{
+		{"a refused write", func(f *runnerFixture) RecordBackend {
+			return pickyBackend{fakeBackend: f.backend, err: errors.New("database is locked")}
+		}, true},
+		{"no backend", func(*runnerFixture) RecordBackend { return nil }, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRunnerFixture(t,
+				[]model.Task{task("C-1", 1, "claude/opus")},
+				map[string]fakeResponse{"C-1": okResponse()},
+				SchedulerOptions{})
+			f.s.Backend = tt.backend(f)
+			w := &stubWindow{capped: true, resetAt: f.now.Add(time.Hour)}
+			f.r.Budget = w
+			free := f.hold()
+			code, err := f.run(t, func(elapsed time.Duration) {
+				if elapsed >= time.Minute {
+					w.setCapped(false)
+					free()
+				}
+			})
+			if code != 0 || err != nil {
+				t.Errorf("Run = %d, %v; want 0", code, err)
+			}
+			if got := strings.Contains(f.logs.String(), "could not record the run_ended event"); got != tt.logged {
+				t.Errorf("the failed write in the log = %v, want %v:\n%s", got, tt.logged, f.logs.String())
+			}
+		})
+	}
+}
+
+// TestTheEndIsOneLine: an error of several lines is one detail.
+func TestTheEndIsOneLine(t *testing.T) {
+	f := newRunnerFixture(t, []model.Task{task("C-1", 1, "claude/opus")}, nil, SchedulerOptions{})
+	f.r.recordRunEnded(context.Background(), runEnd{endFailed, "refill: git said:\n\tfatal: no\n"})
+	f.wantRunEvents(t, "run_ended / map[detail:refill: git said: fatal: no reason:failed]")
 }
 
 // ---- Resume and the orphan sweep ----------------------------------------
