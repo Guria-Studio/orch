@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
@@ -773,4 +778,178 @@ func TestWorktreeSymlinkOutIsRefused(t *testing.T) {
 			t.Errorf("Status followed the symlink out: %+v", c)
 		}
 	}
+}
+
+// fakePortfolio answers /api/portfolio with one project and one other folder,
+// both named after name, and counts the requests.
+type fakePortfolio struct {
+	name  string
+	calls atomic.Int32
+	// failFirst makes the first answer a 500.
+	failFirst bool
+	// entered, when set, gets a value as each request arrives; block, when
+	// set, holds each answer until it is closed.
+	entered chan struct{}
+	block   chan struct{}
+}
+
+func (h *fakePortfolio) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	n := h.calls.Add(1)
+	if h.entered != nil {
+		h.entered <- struct{}{}
+	}
+	if h.block != nil {
+		<-h.block
+	}
+	if h.failFirst && n == 1 {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	row := func(root string) []map[string]string { return []map[string]string{{"root": root}} }
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"projects": row("/" + h.name + "/project"), "unavailable": row("/" + h.name + "/other"),
+	})
+}
+
+func fakeServed(h http.Handler) *Projects {
+	p := &Projects{}
+	p.install(h, nil, nil)
+	return p
+}
+
+func TestPortfolioRootsAsksOnce(t *testing.T) {
+	h := &fakePortfolio{name: "a"}
+	p := fakeServed(h)
+	for range 25 {
+		if _, _, err := p.roots(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		p.folders()
+	}
+	if got := h.calls.Load(); got != 1 {
+		t.Errorf("requests = %d, want 1", got)
+	}
+}
+
+func TestPortfolioRootsConcurrentFirstCalls(t *testing.T) {
+	const callers = 20
+	h := &fakePortfolio{name: "a", entered: make(chan struct{}, callers), block: make(chan struct{})}
+	p := fakeServed(h)
+	var started, done sync.WaitGroup
+	var got [callers][]string
+	started.Add(callers)
+	for i := range callers {
+		done.Go(func() {
+			started.Done()
+			got[i] = p.folders()
+		})
+	}
+	started.Wait()
+	<-h.entered
+	close(h.block)
+	done.Wait()
+	if n := h.calls.Load(); n != 1 {
+		t.Errorf("requests = %d, want 1", n)
+	}
+	for i := range got {
+		if !slices.Equal(got[i], []string{"/a/project", "/a/other"}) {
+			t.Errorf("caller %d got %v", i, got[i])
+		}
+	}
+}
+
+func TestPortfolioRootsReturnsCopies(t *testing.T) {
+	p := fakeServed(&fakePortfolio{name: "a"})
+	projects, others, _ := p.roots(context.Background())
+	_ = append(projects[:0], "/mine")
+	_ = append(others[:0], "/mine")
+	_ = append(p.folders()[:0], "/mine")
+	if got := p.folders(); !slices.Equal(got, []string{"/a/project", "/a/other"}) {
+		t.Errorf("folders after changing a returned list = %v", got)
+	}
+}
+
+func TestPortfolioRootsDoesNotKeepAFailure(t *testing.T) {
+	h := &fakePortfolio{name: "a", failFirst: true}
+	p := fakeServed(h)
+	if got := p.folders(); len(got) != 0 {
+		t.Errorf("folders on a 500 = %v, want none", got)
+	}
+	if got := p.folders(); !slices.Equal(got, []string{"/a/project", "/a/other"}) {
+		t.Errorf("folders on the next call = %v", got)
+	}
+	p.folders()
+	if n := h.calls.Load(); n != 2 {
+		t.Errorf("requests = %d, want 2", n)
+	}
+}
+
+// A request that began under the old handler and ends after the change is
+// not what later calls get.
+func TestPortfolioRootsLateAnswerIsNotKept(t *testing.T) {
+	old := &fakePortfolio{name: "old", entered: make(chan struct{}, 1), block: make(chan struct{})}
+	p := fakeServed(old)
+	done := make(chan []string)
+	go func() { done <- p.folders() }()
+	<-old.entered
+	p.install(&fakePortfolio{name: "new"}, nil, nil)
+	want := []string{"/new/project", "/new/other"}
+	if got := p.folders(); !slices.Equal(got, want) {
+		t.Errorf("folders while the old request runs = %v, want %v", got, want)
+	}
+	close(old.block)
+	<-done
+	if got := p.folders(); !slices.Equal(got, want) {
+		t.Errorf("folders after the old request ended = %v, want %v", got, want)
+	}
+}
+
+// The kept list never outlives the folders it names (real folders).
+func TestAdmittedFoldersFollowEveryChange(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(os.Getenv("HOME"), ".config"))
+	dir := t.TempDir()
+	alpha, beta, stranger := filepath.Join(dir, "alpha"), filepath.Join(dir, "beta"), filepath.Join(dir, "stranger")
+	for _, d := range []string{alpha, beta, stranger} {
+		if err := os.Mkdir(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := newProjects(Settings{})
+	defer func() { _ = p.ServiceShutdown() }()
+	f := &Files{projects: p}
+	listed := func(root string) {
+		t.Helper()
+		if _, err := f.List(root, ""); err != nil {
+			t.Errorf("List %s = %v, want it admitted", filepath.Base(root), err)
+		}
+	}
+	refused := func(root string) {
+		t.Helper()
+		_, err := f.List(root, "")
+		if code, _ := codeOf(err); code != "files.not_added" {
+			t.Errorf("List %s = %v, want files.not_added", filepath.Base(root), err)
+		}
+	}
+
+	if err := p.Add(alpha); err != nil {
+		t.Fatal(err)
+	}
+	listed(alpha)
+	refused(stranger)
+	refused(beta)
+	if err := p.Add(beta); err != nil {
+		t.Fatal(err)
+	}
+	listed(beta)
+	if err := p.Remove(alpha); err != nil {
+		t.Fatal(err)
+	}
+	refused(alpha)
+	listed(beta)
+
+	h, closeAll, err := open([]string{alpha})
+	p.install(h, closeAll, err)
+	listed(alpha)
+	refused(beta)
 }

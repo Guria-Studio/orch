@@ -110,6 +110,7 @@ type Projects struct {
 	mu       sync.RWMutex
 	settings Settings
 	handler  http.Handler
+	served   *servedRoots // handler's folders (files.go)
 	closeAll func()
 	err      error
 	// notice is what SettingsNotice answers (settingsfile.go).
@@ -154,6 +155,7 @@ func (p *Projects) install(h http.Handler, closeAll func(), err error) {
 	p.mu.Lock()
 	old := p.closeAll
 	p.handler, p.closeAll, p.err = h, closeAll, err
+	p.served = &servedRoots{handler: h}
 	p.mu.Unlock()
 	if old != nil {
 		old()
