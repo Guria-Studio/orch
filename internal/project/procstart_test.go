@@ -44,3 +44,20 @@ func TestProcStartTimeDoesNotDependOnTheZone(t *testing.T) {
 		}
 	}
 }
+
+// The engine records a dispatch under its own language and zone, and whoever
+// asks about it has theirs: a desktop opened from Finder has no LC_ALL of the
+// terminal the run started in.
+func TestDispatchAliveDoesNotDependOnTheReadersEnvironment(t *testing.T) {
+	t.Setenv("LC_ALL", "es_ES.UTF-8")
+	t.Setenv("TZ", "Europe/Madrid")
+	d := state.Dispatch{PID: os.Getpid(), ProcStart: ProcStart(os.Getpid())}
+	for _, env := range [][2]string{{"C", "Europe/Madrid"}, {"es_ES.UTF-8", "Asia/Tokyo"}} {
+		t.Setenv("LC_ALL", env[0])
+		t.Setenv("TZ", env[1])
+		if !DispatchAlive(d) {
+			t.Errorf("LC_ALL=%s TZ=%s: a live agent reads as gone (recorded %q, read %q)",
+				env[0], env[1], d.ProcStart, ProcStart(d.PID))
+		}
+	}
+}

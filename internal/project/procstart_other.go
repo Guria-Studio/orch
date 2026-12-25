@@ -11,6 +11,40 @@ import (
 	"time"
 )
 
+// ProcStart is when process pid started, as the OS reports it (#541):
+// /proc/<pid>/stat's starttime (clock ticks since boot) on Linux, `ps -o
+// lstart=` elsewhere. Opaque, only ever compared for equality with itself;
+// "" when it cannot be read.
+func ProcStart(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	if b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		// The command name (field 2) is in parentheses and may hold spaces;
+		// the fields after the last ')' start at field 3, so starttime, field
+		// 22, is the 20th of them.
+		s := string(b)
+		if i := strings.LastIndexByte(s, ')'); i >= 0 {
+			if f := strings.Fields(s[i+1:]); len(f) >= 20 {
+				return f[19]
+			}
+		}
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// #nosec G204 -- ps with a numeric pid.
+	out, err := exec.CommandContext(ctx, "ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// ProcStartComparable reports whether a start time recorded earlier can be
+// compared with what ProcStart answers now.
+func ProcStartComparable(string) bool { return true }
+
 // ProcStartTime is when process pid started, as a time: from /proc on
 // Linux, from `ps -o lstart=` where there is no /proc.
 func ProcStartTime(pid int) (time.Time, bool) {
