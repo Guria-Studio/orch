@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"sync"
 
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
@@ -159,30 +160,84 @@ func (p *Projects) roots(context.Context) (projects, others []string, err error)
 }
 
 // portfolioRoots is the folders the portfolio matched: the orch projects,
-// and the others (not a project, or one that would not open).
+// and the others (not a project, or one that would not open). The handler
+// installed now is asked once and its answer kept (servedRoots). The lists are
+// the caller's own.
 func (p *Projects) portfolioRoots() (projects, others []string) {
 	p.mu.RLock()
-	h := p.handler
+	s := p.served
 	p.mu.RUnlock()
-	if h == nil {
+	return s.roots()
+}
+
+// servedRoots keeps the folders of one portfolio handler. A handler's folders
+// are fixed when it is built and every change of them installs another one
+// (Projects.install) with its own servedRoots, so nothing here expires, and an
+// answer that arrives late stays with the handler it came from.
+type servedRoots struct {
+	handler http.Handler
+
+	mu     sync.Mutex
+	answer *rootsAnswer // the kept one or the one being asked for; nil is none
+}
+
+// rootsAnswer is one request for the folders; its lists are set once done is
+// closed.
+type rootsAnswer struct {
+	done             chan struct{}
+	projects, others []string
+}
+
+// roots asks the handler unless an answer is kept or on its way. A failed
+// request gives no folders, to its caller and to those waiting for it, and is
+// not kept.
+func (s *servedRoots) roots() (projects, others []string) {
+	if s == nil || s.handler == nil {
 		return nil, nil
 	}
+	s.mu.Lock()
+	a := s.answer
+	ask := a == nil
+	if ask {
+		a = &rootsAnswer{done: make(chan struct{})}
+		s.answer = a
+	}
+	s.mu.Unlock()
+	if ask {
+		s.ask(a)
+	}
+	<-a.done
+	return slices.Clone(a.projects), slices.Clone(a.others)
+}
+
+// ask fills a from the handler's /api/portfolio and closes it.
+func (s *servedRoots) ask(a *rootsAnswer) {
+	ok := false
+	// Deferred so that a handler that panics leaves no caller waiting.
+	defer func() {
+		if !ok {
+			s.mu.Lock()
+			s.answer = nil
+			s.mu.Unlock()
+		}
+		close(a.done)
+	}()
 	req := httptest.NewRequest(http.MethodGet, "/api/portfolio", nil)
 	req.Host = "localhost"
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	s.handler.ServeHTTP(rec, req)
 	var body struct {
 		Projects    []struct{ Root string } `json:"projects"`
 		Unavailable []struct{ Root string } `json:"unavailable"`
 	}
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
-		return nil, nil
+		return
 	}
 	for _, r := range body.Projects {
-		projects = append(projects, r.Root)
+		a.projects = append(a.projects, r.Root)
 	}
 	for _, r := range body.Unavailable {
-		others = append(others, r.Root)
+		a.others = append(a.others, r.Root)
 	}
-	return projects, others
+	ok = true
 }
