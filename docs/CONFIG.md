@@ -718,8 +718,8 @@ announced:
 | a task is blocked | `:no_entry: orch: task ``F1.T3`` blocked — <first line of the reason>` |
 | a task is blocked after CI kept failing | `:warning: orch: task ``F1.T3`` blocked after 3 CI attempt(s) (<pr url>)` |
 | a live `orch run` made no progress for 30 minutes (Go only, #255), once per stall | `:hourglass: orch: no progress for 30m0s — waiting on CI on F1.T3 (<pr url>)` |
-| a running agent is silent and shows no work for `watch.stall_after_s` (Go only), once per stall | ``:hourglass: orch: task `F1.T3` (opus) looks stuck: silent for 10m0s, last doing: Bash make build — stop it with `orch task stop --id F1.T3` `` |
-| a running agent repeats one tool call (Go only), once per attempt; the time is how long the attempt has run | ``:repeat: orch: task `F1.T3` (opus) looks stuck: repeating the same call for 25m0s: Bash go test ./... — stop it with `orch task stop --id F1.T3` `` |
+| a running agent is silent and shows no work for `watch.stall_after_s` (Go only), once per stall | ``:hourglass: orch: task `F1.T3` (opus) looks stuck: silent for 10m0s, last doing: Bash make build — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
+| a running agent repeats one tool call that has a target and does not write a file or a to-do list (Go only), once per attempt; the time is how long the attempt has run | ``:repeat: orch: task `F1.T3` (opus) looks stuck: repeating the same call for 25m0s: Bash go test ./... — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
 | a provider's weighted budget window reaches `budget_alert_pct` of its cap (Go only) | `:warning: orch: claude is at 80% of its budget cap (384,000 of 480,000 tokens in its 5h window).` |
 | it reaches the cap and new dispatches to it wait (Go only) | `:octagonal_sign: orch: claude reached its budget cap (481,200 of 480,000 tokens in its 5h window). New claude dispatches wait until about 2026-09-16 14:05 UTC. 2 task(s) waiting.` |
 | every `progress.every_min` minutes of a live `orch run`, when `progress.enabled` (Go only, #625) | `:bar_chart: orch progress: 7/16 done` then `running (2): F2.T1, F2.T3`, `blocked (1):` with `  F1.T4 — <first line of the reason>` per task (ten at most, 120 characters each), `spend: $1.40 billed + ~$0.35 estimated`, `ETA: ~1h20m (low confidence)` (`past the estimate for what is running` when only overdue tasks are left) and, with `budgets.yaml`, `budget: claude 45% of cap, codex capped` |
@@ -1519,13 +1519,18 @@ It records these events, which `orch events` and the task page show:
   task as stalled on Now (under attention, with `orch task stop`), on its
   board card and in the list (#533).
 - **`agent_looping`**: one tool call (the same tool on the same command,
-  file or pattern) fills 5 of the attempt's last 20. Recorded once per attempt.
+  file or pattern) fills 5 of the attempt's last 20. Recorded once per attempt; a repeated
+  write, or call with no known target, is recorded apart and does not use that up.
+  Only the current attempt's part of the log is read.
   It reads the CLIs that stream their steps (claude, codex, opencode); gemini
   and agy write one object at the end and are covered by the stall check only.
 
 `agent_stalled` and `agent_looping` are also sent to the webhooks of
 [`notifications`](#notifications), once per episode, with what the agent was
 doing when its log tells; `agent_waiting` and `agent_resumed` send nothing.
+A repeated call of a tool that writes (`Edit`, `Write`, `TodoWrite` and their
+like), or one whose target orch does not read (it is only the tool's name), is
+recorded and not sent: it reads the same for different work.
 `enabled: false` turns the messages off with the watch.
 
 Neither event stops the attempt: `orch task stop --id ID` does, and

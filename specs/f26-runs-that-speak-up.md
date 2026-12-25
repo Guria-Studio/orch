@@ -399,11 +399,12 @@ TaskID, Model, Doing string; For time.Duration; Looping bool }` and
 doing: <doing>` and `:repeat: orch: task <id> (<model>) looks stuck: repeating
 the same call for 25m0s: <doing>`, with the id in backticks as `Blocked` has
 it, and both end with the command that stops the attempt, `orch task stop --id
-<id>`. The part about what it was doing is left out when it is not known.
+<id>`, and say that without `--hold` the task is dispatched again at once. The part about what it was doing is left out when it is not known.
 `Doing` comes from an agent's log, so it goes through `CleanReason` and
 `firstLine` like a block's reason, and the text through the same redaction,
 escaping and length rules as every other message. The new method adds no way
-around them.
+around them. A call is cleaned before anything cuts it: the activity parser cuts
+at 600 characters, and a token cut in half is one no pattern knows.
 
 **Sending it.** Add `AgentStuck(ctx context.Context, a notify.AgentStuck)` to
 the `Notifier` interface in `internal/engine/scheduler.go` and to its double
@@ -415,7 +416,13 @@ Take the last call with the same parsing as `repeatedCall`, sharing the code
 that lists the calls. `Model` is the route's CLI model, else the task's model.
 The message goes out even when there is no `Backend` to record in, and only
 when `s.Notify` is set. `agent_waiting` and `agent_resumed` send nothing: the
-agent is working. Do not change the log line that starts with `the agent may be
+agent is working. Every attempt of a task appends to one log, so the watch reads
+only what the current attempt wrote: from the size the log had when the attempt
+started. A repeated call that writes a file or a list of to-dos (`Edit`,
+`Write`, `TodoWrite` and their like) shows the same text for different work, so
+it is recorded as before and sends no message. The messages of one look at the
+agents go out from one goroutine, in order: a webhook that does not answer must
+not hold the loop. Do not change the log line that starts with `the agent may be
 stuck: `; the desktop reads it.
 
 **No new key.** `watch.enabled`, `watch.stall_after_s` and a configured webhook
@@ -431,7 +438,10 @@ task, model, silence and last call, and no second one while the silence lasts;
 after it writes again and stops, one more; a looping agent sends one per
 attempt with the repeated call and the time since it started; a silent agent
 that shows work sends none; `watch.enabled: false` sends none; a scheduler with
-no backend still sends;
+no backend still sends; a new attempt that has written nothing is not announced
+for the calls of the one before it, and its own loop is; five edits of one file
+send nothing; a token that the 600-character cut would split does not reach the
+message; a webhook that never answers does not hold the loop;
 in `internal/notify/notify_test.go`: the two texts, with and without what it
 was doing; the method is in the tables of `TestAMessageCannotPingTheChannel`
 and `TestEveryMessageIsCleaned`, so a token in a tool call is withheld and
