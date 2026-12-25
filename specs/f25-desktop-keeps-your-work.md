@@ -231,15 +231,21 @@ Three changes to how the app lives, each in its own file, wired in
 **Closing hides (`desktop/window.go`).** A struct `windowKeeper` with func
 fields `fullscreen func() bool`, `leaveFullscreen func()`, `hide func()`,
 `show func()`, a mutex and a flag `hideAfterExit`. `closing(cancel func())`
-calls `cancel` first; then, when the window is in full screen, it sets the flag
-and calls `leaveFullscreen`, else it calls `hide` (hiding a full-screen window
-leaves an empty black Space, so it leaves full screen first). `leftFullscreen()`
-hides when the flag is set and clears it. `reveal()` clears the flag and calls
-`show`. In `main.go`, register `closing` with
+calls `cancel` first, then sets the flag, and only then asks `fullscreen`, so
+full screen ending in between still hides the window: when it is in full screen
+it calls `leaveFullscreen`, else `leftFullscreen`, which also clears a hide that
+an earlier close left pending (hiding a full-screen window leaves an empty
+black Space, so it leaves full screen first). `leftFullscreen()` hides
+when the flag is set and clears it. `enteredFullscreen()` calls
+`leaveFullscreen` again when the flag is set: macOS can ignore an exit asked
+for while the window animates into full screen. `reveal()` clears the flag and
+calls `show`; gaining focus does not clear it, because leaving full screen may
+give focus. In `main.go`, register `closing` with
 `window.RegisterHook(wevents.Common.WindowClosing, …)` passing `e.Cancel`, not
 with `OnWindowEvent`: Wails' own listener destroys the window, and only a hook
 runs before it. Register `leftFullscreen` on
-`wevents.Common.WindowUnFullscreen`. `show` un-minimises when `IsMinimised()`,
+`wevents.Common.WindowUnFullscreen` and `enteredFullscreen` on
+`wevents.Common.WindowFullscreen`. `show` un-minimises when `IsMinimised()`,
 then `Show()`, then `Focus()`; the tray's *Open orch* calls `reveal`. The Dock
 needs no code: Wails shows the hidden windows when its icon is clicked and none
 is visible. This hook cannot block a quit: on quit Wails removes the windows

@@ -55,6 +55,82 @@ func TestClosingInFullScreenHidesOnceItHasEnded(t *testing.T) {
 	w.want(t, "leaving full screen again", "cancel", "leave full screen", "hide")
 }
 
+// macOS can ignore the exit a close asked for. The next close hides the
+// window, and nothing of the first is left to hide it again: not even when
+// Wails' Dock handler is what shows it, which goes past reveal.
+func TestAnIgnoredExitDoesNotOutliveTheNextClose(t *testing.T) {
+	for name, showAgain := range map[string]func(*fakeWindow, *windowKeeper){
+		"reveal":   func(_ *fakeWindow, k *windowKeeper) { k.reveal() },
+		"the Dock": func(w *fakeWindow, _ *windowKeeper) { w.did("show")() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := &fakeWindow{full: true}
+			k := w.keeper()
+			k.closing(w.did("cancel"))
+			w.full = false // left with no event for it
+			k.closing(w.did("cancel"))
+			showAgain(w, k)
+			want := []string{"cancel", "leave full screen", "cancel", "hide", "show"}
+			w.want(t, "shown again", want...)
+
+			w.full = true
+			k.enteredFullscreen()
+			w.full = false
+			k.leftFullscreen()
+			w.want(t, "in and out of full screen", want...)
+		})
+	}
+}
+
+// Full screen ends on its own while closing asks about it.
+func TestFullScreenEndingDuringACloseHidesOnce(t *testing.T) {
+	for name, answer := range map[string]bool{"just after the answer": true, "just before it": false} {
+		t.Run(name, func(t *testing.T) {
+			w := &fakeWindow{}
+			k := w.keeper()
+			k.fullscreen = func() bool {
+				k.leftFullscreen()
+				return answer
+			}
+			hides := func() (n int) {
+				for _, c := range w.calls {
+					if c == "hide" {
+						n++
+					}
+				}
+				return n
+			}
+			k.closing(w.did("cancel"))
+			if hides() != 1 {
+				t.Errorf("closing asked the window %q, want one hide", w.calls)
+			}
+			k.leftFullscreen() // the next time full screen ends, nobody closed anything
+			if hides() != 1 {
+				t.Errorf("after the next exit the window was asked %q, want one hide", w.calls)
+			}
+		})
+	}
+}
+
+// A close while the window animates into full screen: the exit it asks for is
+// ignored, so it is asked again once the window is in.
+func TestEnteringFullScreenWithAPendingHideLeavesAgain(t *testing.T) {
+	w := &fakeWindow{full: true}
+	k := w.keeper()
+	k.closing(w.did("cancel"))
+	k.enteredFullscreen()
+	w.want(t, "entered with a hide pending", "cancel", "leave full screen", "leave full screen")
+	w.full = false
+	k.leftFullscreen()
+	w.want(t, "once full screen ended", "cancel", "leave full screen", "leave full screen", "hide")
+}
+
+func TestEnteringFullScreenAloneDoesNothing(t *testing.T) {
+	w := &fakeWindow{full: true}
+	w.keeper().enteredFullscreen()
+	w.want(t, "entering full screen")
+}
+
 func TestLeavingFullScreenAloneHidesNothing(t *testing.T) {
 	w := &fakeWindow{}
 	w.keeper().leftFullscreen()

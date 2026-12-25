@@ -34,7 +34,8 @@ runs as `bin/orch.dev.app`, so notifications work in dev too.
 A development build runs beside an installed orch: only one copy of each kind
 runs at a time, and neither stops the other. Both use the same `desktop.json`,
 which each reads when it starts, so what one saves replaces what the other
-saved meanwhile.
+saved meanwhile. Two `wails3 dev` at once, for example from two worktrees, are
+the same kind: the second app shows the first one's window and exits.
 
 If pnpm answers "This project is configured to use yarn because
 ~/package.json has a packageManager field", a `package.json` in a parent
