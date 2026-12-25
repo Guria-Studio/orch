@@ -255,8 +255,12 @@ function NeedsRow({ item, data, now }: { item: NowAttentionItem; data: Now; now:
         </AttentionRow>
       )
     case "blocked": {
-      const b = data.attention.find((b) => b.task_id === id)
-      return <BlockedRow b={b ?? { task_id: id, title, phase: 0, reason: item.detail, blocked_at: item.since || null, estimate_hours: 0 }} now={now} />
+      // The item dates the block itself; the older row dates the task's newest
+      // event, so it only fills what the item leaves empty.
+      const old = data.attention.find((b) => b.task_id === id)
+      const reason = item.detail || old?.reason || ""
+      const blocked_at = item.since || old?.blocked_at || null
+      return <BlockedRow b={{ task_id: id, title, phase: old?.phase ?? 0, reason, blocked_at, estimate_hours: old?.estimate_hours ?? 0 }} now={now} />
     }
     case "stalled":
     case "looping":
@@ -282,10 +286,15 @@ function NeedsRow({ item, data, now }: { item: NowAttentionItem; data: Now; now:
 }
 
 // Budget waits inform, so they are not counted. They sort last: when the list
-// holds one, what was left out of it is budget waits too.
-function needsCount({ items, total }: NonNullable<Now["needs_attention"]>): number {
+// holds one, what was left out of it is budget waits too. Otherwise the waits
+// left out are those waiting_for_budget (uncapped) names and the list does not.
+// One of those may be listed as something else and left out too, so the count
+// never goes below the urgent items shown.
+function needsCount({ items, total }: NonNullable<Now["needs_attention"]>, waiting: BudgetWaiting[]): number {
   const urgent = items.filter((i) => i.reason !== "budget_wait").length
-  return urgent < items.length ? urgent : total
+  if (urgent < items.length || total <= items.length) return urgent
+  const listed = new Set(items.map((i) => i.task_id))
+  return Math.max(urgent, total - waiting.filter((w) => !listed.has(w.task_id)).length)
 }
 
 const END_KEYS: Record<string, MessageKey> = {
@@ -439,9 +448,12 @@ export function NowPage() {
   // Without needs_attention (an older server, a failed read) the page decides
   // from the older lists.
   const stalled = data.working.filter((d) => d.stalled)
-  const attentionCount = needs ? needsCount(needs) : data.attention.length + stalled.length + data.waiting_for_budget.length
+  const attentionCount = needs ? needsCount(needs, data.waiting_for_budget) : data.attention.length + stalled.length + data.waiting_for_budget.length
   const listed = needs ? needs.items.length : attentionCount
   const unlisted = needs ? needs.total - needs.items.length : 0
+  // The older lists know nothing of a died run or a looping agent: with either,
+  // an empty section is no reason to say that all is clear.
+  const unsure = !needs && (data.run?.end_reason === "died" || data.working.some((d) => d.looping))
   const donePct = summary.total > 0 ? (summary.done / summary.total) * 100 : 0
   const slots =
     data.slots.max > 0
@@ -559,7 +571,7 @@ export function NowPage() {
                   </>
                 )}
               </ul>
-            ) : (
+            ) : unsure ? null : (
               <p className="rounded-lg border border-dashed px-3.5 py-5 text-muted-foreground">{t("now.all_clear")}</p>
             )}
           </section>

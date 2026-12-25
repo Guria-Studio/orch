@@ -453,7 +453,7 @@ describe("NowPage: what needs you, from the server's list", () => {
     want.forEach((w, i) => expect(rows[i]).toHaveTextContent(w))
     expect(rows[0]).toHaveTextContent("Starting a run goes on from where it was.")
     expect(within(rows[2]).getByRole("button", { name: "Unblock" })).toBeInTheDocument()
-    expect(rows[2]).toHaveTextContent("blocked 3 hours ago")
+    expect(rows[2]).toHaveTextContent("blocked 30 minutes ago")
     expect(within(rows[3]).getByText("orch task stop --id F2.T2")).toBeInTheDocument()
     expect(within(rows[4]).getByText("orch task stop --id F4.T2")).toBeInTheDocument()
     expect(within(rows[5]).getByRole("link", { name: "Invoice totals" })).toHaveAttribute("href", "/work/tasks/F4.T3")
@@ -486,7 +486,39 @@ describe("NowPage: what needs you, from the server's list", () => {
     state.now = { ...base(), needs_attention: { items, total: 60 } }
     renderPage()
     expect(within(attentionSection()).getByText("and 10 more")).toBeInTheDocument()
-    expect(within(attentionSection()).getByText("60")).toBeInTheDocument()
+    // base()'s F3.T1 waits for a budget and is one of the ten left out.
+    expect(within(attentionSection()).getByText("59")).toBeInTheDocument()
+  })
+
+  const waits = (n: number, prefix = "W") =>
+    Array.from({ length: n }, (_, i) => ({ task_id: `${prefix}${i}`, provider: "codex", reset_at: "2026-09-16T14:00:00Z", reason: "blocked-by-budget:codex" }))
+
+  it("does not count the budget waits a cut list leaves out", () => {
+    const items = Array.from({ length: 50 }, (_, i) => item("ci_failing", `T${i}`, `Task ${i}`))
+    state.now = { ...base(), needs_attention: { items, total: 60 }, waiting_for_budget: waits(10) }
+    renderPage()
+    expect(within(attentionSection()).getByText("50")).toBeInTheDocument()
+  })
+
+  it("never counts fewer than the urgent items it lists", () => {
+    const items = Array.from({ length: 50 }, (_, i) => item("ci_failing", `T${i}`, `Task ${i}`))
+    state.now = { ...base(), needs_attention: { items, total: 52 }, waiting_for_budget: waits(8) }
+    renderPage()
+    expect(within(attentionSection()).getByText("50")).toBeInTheDocument()
+  })
+
+  it("dates and explains a blocked row by the item, before the older row", () => {
+    state.now = { ...base(), needs_attention: { items: [item("blocked", "F2.T3", "DELETE /items/{id}", "held by hand")], total: 1 } }
+    renderPage()
+    const row = within(attentionSection()).getByRole("listitem")
+    expect(row).toHaveTextContent("blocked 30 minutes ago · held by hand")
+    expect(row).not.toHaveTextContent("needs a product decision")
+  })
+
+  it("falls back to the older row when the item has no time or reason", () => {
+    state.now = { ...base(), needs_attention: { items: [{ ...item("blocked", "F2.T3", "DELETE /items/{id}"), since: "" }], total: 1 } }
+    renderPage()
+    expect(within(attentionSection()).getByRole("listitem")).toHaveTextContent("blocked 3 hours ago · needs a product decision")
   })
 
   it("takes an empty list as nothing to do, whatever the older fields say", () => {
@@ -494,6 +526,29 @@ describe("NowPage: what needs you, from the server's list", () => {
     renderPage()
     expect(within(attentionSection()).getByText(/Nothing needs you/)).toBeInTheDocument()
     expect(within(attentionSection()).queryByRole("listitem")).not.toBeInTheDocument()
+  })
+})
+
+describe("NowPage without needs_attention", () => {
+  beforeEach(() => {
+    state.onboarding = { complete: true, items: [] }
+    state.receipt = undefined
+  })
+
+  const quiet = (): Now => ({ ...base(), attention: [], waiting_for_budget: [] })
+
+  it("does not say nothing needs you when the run died", () => {
+    state.now = { ...quiet(), working: [], run: { ...base().run!, status: "ended", end_reason: "died" } }
+    renderPage()
+    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument()
+  })
+
+  it("does not say nothing needs you while an agent loops", () => {
+    const now = quiet()
+    now.working = [{ ...now.working[0], looping: true }]
+    state.now = now
+    renderPage()
+    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument()
   })
 })
 
