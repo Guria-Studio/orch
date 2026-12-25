@@ -68,6 +68,7 @@ export type {
     SavedConversation,
     SearchEvent,
     ServerInfo,
+    SettingsNotice,
     Share,
     ShareCapability,
     ShareFacts,

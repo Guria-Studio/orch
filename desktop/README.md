@@ -60,7 +60,12 @@ agents row sits under the panel's search.
    *Manage projects* lists them, removes one, or takes a glob such as
    `~/code/*` (every project under `~/code`). A folder that is not an orch
    project shows dimmed with the reason. The list is saved in
-   `orch/desktop.json` under your user config directory.
+   `orch/desktop.json` under your user config directory. It is written
+   through a temporary file and a rename, mode 0600 (a symlinked file stays a
+   link). One that does not load at start is renamed to
+   `desktop.json.broken-<UTC time>` beside it, never overwritten or deleted,
+   and the window says where it is; if it cannot be renamed, nothing is saved
+   until you fix it.
 2. The projects' API (`orch dashboard --portfolio`'s `/api/…` and
    `/p/<id>/…`) is served inside the app: there is no listener, nothing is
    reachable from outside the window.

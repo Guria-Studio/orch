@@ -34,9 +34,10 @@ func main() {
 	runAskpassIfRequested()
 	useLoginShellPath()
 
-	settings, err := loadSettings(settingsPath())
-	if err != nil {
-		log.Printf("orch-desktop: %v; starting with no projects", err)
+	settings, loadErr := loadSettings(settingsPath())
+	if loadErr != nil {
+		log.Printf("orch-desktop: %v; starting with no projects", loadErr)
+		settings = Settings{} // nothing of a half-read file is used
 	}
 	projects := newProjects(settings)
 	chat := newChatService()
@@ -89,6 +90,8 @@ func main() {
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 	})
+	// After application.New (settingsfile.go says why).
+	projects.asideSettings(loadErr, time.Now())
 	chat.emit = func(name string, data any) { app.Event.Emit(name, data) }
 	terminals.emit = chat.emit
 	search.emit = chat.emit

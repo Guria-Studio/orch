@@ -167,6 +167,13 @@ export function SetSpendBudget(cli: string, weekly: number): $CancellablePromise
 }
 
 /**
+ * SettingsNotice is bound: the window shows it once, at start.
+ */
+export function SettingsNotice(): $CancellablePromise<$models.SettingsNotice> {
+    return $Call.ByID(2819133287);
+}
+
+/**
  * StartRun is bound: it starts `orch run` for the project at root on its host
  * and answers the run's state (FR-36).
  */

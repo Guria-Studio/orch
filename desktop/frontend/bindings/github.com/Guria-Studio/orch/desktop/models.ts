@@ -805,6 +805,17 @@ export interface ServerInfo {
 }
 
 /**
+ * SettingsNotice says that the settings did not load at this start: all empty
+ * when they did. MovedTo is where the unreadable file is now; it is empty,
+ * with Error set, when it could not be moved.
+ */
+export interface SettingsNotice {
+    "path": string;
+    "movedTo": string;
+    "error": string;
+}
+
+/**
  * Share is one port on the internet (or on its way there).
  */
 export interface Share {
