@@ -264,6 +264,10 @@ func readBaseBranch(root *os.Root) (string, error) {
 		}
 	}
 	res, err := config.Load(filepath.Join(dir, cfgRel), dir)
+	// A base git would read as an option is the same bad ref as any other.
+	if bad := (*config.BaseBranchError)(nil); errors.As(err, &bad) {
+		return "", codedErr("git.bad_ref", bad.Value+" is not a valid branch name or commit", "ref", bad.Value)
+	}
 	if err != nil {
 		return "", codedErr("git.config_invalid", "the project's config is not valid")
 	}
