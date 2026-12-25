@@ -21,6 +21,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/scaffold"
 	"github.com/Guria-Studio/orch/internal/state"
@@ -315,6 +316,9 @@ func seed(ctx context.Context, b state.Backend, tasksJSON string, now time.Time)
 		s.err(b.RecordDispatch(ctx, state.Dispatch{
 			RunID: RunID, TaskID: t.id, Backend: backend(t.model), PID: os.Getpid(),
 			StartedAt: stamp(start), Attempt: attempt,
+			// These rows are dated before this process, so without its start
+			// time they read as a reused pid on macOS.
+			ProcStart: project.ProcStart(os.Getpid()),
 		}))
 		i++
 	}

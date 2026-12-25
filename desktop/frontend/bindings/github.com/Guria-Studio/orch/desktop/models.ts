@@ -527,6 +527,24 @@ export interface Listener {
 }
 
 /**
+ * LiveChat is a conversation of this Mac still running: what a page that was
+ * loaded again takes it back with.
+ */
+export interface LiveChat {
+    /**
+     * as it is now, under the desktop's id
+     */
+    "chat": Opened;
+    "folder": string;
+    "agentId": string;
+
+    /**
+     * a turn is in progress
+     */
+    "running": boolean;
+}
+
+/**
  * Opened describes a new conversation (moved to the workspace seam, F8.1).
  */
 export type Opened = workspace$0.Opened;

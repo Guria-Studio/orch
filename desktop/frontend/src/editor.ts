@@ -87,7 +87,8 @@ export function writeOutcome(res: { conflict: boolean; version: string }): DocEv
 // edits started from, for the conflict check on save. subscribeDrafts hears
 // only when the set of dirty tabs changes, never per keystroke.
 export type Draft = { root: string; path: string; text: string; base: string };
-export type DraftChange = { type: "keep"; draft: Draft } | { type: "drop"; root: string; path: string };
+// A drop with `to` is a move's: the text is not let go, it is at `to` now.
+export type DraftChange = { type: "keep"; draft: Draft } | { type: "drop"; root: string; path: string; to?: { root: string; path: string } };
 const drafts = new Map<string, Draft>();
 const listeners = new Set<() => void>();
 const changeListeners = new Set<(c: DraftChange) => void>();
@@ -174,7 +175,7 @@ export function moveDraft(fromKey: string, toKey: string, to: { root: string; pa
   drafts.set(toKey, moved);
   changed();
   tell({ type: "keep", draft: moved });
-  tell({ type: "drop", root: d.root, path: d.path });
+  tell({ type: "drop", root: d.root, path: d.path, to: { root: to.root, path: to.path } });
 }
 
 // Monaco's view state (cursor, selection, scroll, folds) by tab key, kept when

@@ -230,6 +230,193 @@ describe("sending the drafts", () => {
     expect(s.calls.slice(3)).toEqual(["keep a.ts=1", "drop b.ts"]);
   });
 
+  describe("a move", () => {
+    const move = (from: string, to: string) => editor.moveDraft(key(from), key(to), { root: ROOT, path: to });
+    const flush = (s: ReturnType<typeof setup>) => (void s.store.flush(), settle());
+    // a.ts is in the drafts file, and none is in its pause.
+    const kept = async () => {
+      const s = await started();
+      type("a.ts", "1");
+      await s.answer();
+      await s.tick(500);
+      s.calls.length = 0;
+      return s;
+    };
+    // The same, moved to b.ts, which could not be kept.
+    const refusedMove = async (code = "drafts.full", to = "b.ts") => {
+      const s = await kept();
+      move("a.ts", to);
+      await s.answer(refused(code, to));
+      await s.tick(500);
+      return s;
+    };
+
+    it("leaves the old copy until the new place is kept, whatever is sent in between", async () => {
+      const s = await refusedMove();
+      await flush(s);
+      type("c.ts", "1");
+      await s.answer();
+      type("b.ts", "2");
+      await s.answer(refused("drafts.write_failed", "b.ts"));
+      await flush(s);
+      await s.tick(500);
+      expect(s.calls).toEqual(["keep b.ts=1", "keep c.ts=1", "keep b.ts=2"]);
+      type("b.ts", "3");
+      await s.answer();
+      await s.answer();
+      expect(s.calls.slice(3)).toEqual(["keep b.ts=3", "drop a.ts"]);
+      expect(s.waiting).toEqual([]);
+      expect(s.reports).toHaveLength(1);
+    });
+
+    it("takes the old copy away when the new place may hold secrets", async () => {
+      const s = await refusedMove("drafts.secret", ".env");
+      expect(s.calls).toEqual(["keep .env=1", "drop a.ts"]);
+    });
+
+    it("on from there leaves the old copy if that is still in the file", async () => {
+      const s = await refusedMove("drafts.secret", ".env");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      await s.answer(refused("drafts.write_failed", "a.ts"));
+      warn.mockRestore();
+      move(".env", "c.ts");
+      await s.answer(refused("drafts.full", "c.ts"));
+      await s.answer();
+      await flush(s);
+      expect(s.calls).toEqual(["keep .env=1", "drop a.ts", "keep c.ts=1", "drop .env"]);
+    });
+
+    it("takes the old copy away once the text is let go in the new place", async () => {
+      const s = await refusedMove();
+      editor.dropDraft(key("b.ts"));
+      await s.answer();
+      await s.answer();
+      expect(s.calls).toEqual(["keep b.ts=1", "drop b.ts", "drop a.ts"]);
+    });
+
+    it("followed by another leaves the old copy until the last place is kept", async () => {
+      const s = await refusedMove();
+      move("b.ts", "c.ts");
+      await s.answer(refused("drafts.full", "c.ts"));
+      await s.tick(500);
+      await s.answer(); // b.ts never had a copy: the Go side forgets it at once
+      await flush(s);
+      expect(s.calls).toEqual(["keep b.ts=1", "keep c.ts=1", "drop b.ts"]);
+      type("c.ts", "2");
+      await s.answer();
+      await s.answer();
+      expect(s.calls.slice(3)).toEqual(["keep c.ts=2", "drop a.ts"]);
+    });
+
+    it("followed by another before its Keep went, too", async () => {
+      const s = await kept();
+      type("x.ts", "1"); // in flight
+      move("a.ts", "b.ts");
+      move("b.ts", "c.ts");
+      await s.answer();
+      expect(s.calls).toEqual(["keep x.ts=1", "keep c.ts=1"]);
+      await s.answer(refused("drafts.full", "c.ts"));
+      await s.answer();
+      await flush(s);
+      expect(s.calls.slice(2)).toEqual(["drop b.ts"]);
+    });
+
+    it("of a restored draft leaves its old copy too", async () => {
+      const s = await started(async () => ({ drafts: [saved("a.ts", "A")], movedTo: "" }));
+      move("a.ts", "b.ts");
+      await s.answer(refused("drafts.full", "b.ts"));
+      await flush(s);
+      expect(s.calls).toEqual(["keep b.ts=A"]);
+    });
+
+    it("and back leaves the text in its first place", async () => {
+      const s = await refusedMove();
+      move("b.ts", "a.ts");
+      await s.answer();
+      await s.answer();
+      await flush(s);
+      expect(s.calls).toEqual(["keep b.ts=1", "keep a.ts=1", "drop b.ts"]);
+    });
+
+    it("and back before its Keep went, too", async () => {
+      const s = await kept();
+      type("x.ts", "1"); // in flight
+      move("a.ts", "b.ts");
+      move("b.ts", "a.ts");
+      await s.answer();
+      await s.answer();
+      await s.answer();
+      await flush(s);
+      expect(s.calls).toEqual(["keep x.ts=1", "keep a.ts=1", "drop b.ts"]);
+    });
+
+    it("does not take what is typed in a new file of the old name", async () => {
+      const s = await refusedMove();
+      type("a.ts", "new");
+      await s.answer();
+      type("b.ts", "2");
+      await s.answer();
+      await flush(s);
+      expect(s.calls).toEqual(["keep b.ts=1", "keep a.ts=new", "keep b.ts=2"]);
+    });
+
+    it("leaves the old copy too when a new file of the old name could not be kept and is let go", async () => {
+      const s = await refusedMove();
+      type("a.ts", "new");
+      await s.answer(refused("drafts.full", "a.ts"));
+      editor.dropDraft(key("a.ts"));
+      await flush(s);
+      expect(s.calls).toEqual(["keep b.ts=1", "keep a.ts=new"]);
+      await s.tick(500);
+      type("b.ts", "2");
+      await s.answer();
+      await s.answer();
+      expect(s.calls.slice(2)).toEqual(["keep b.ts=2", "drop a.ts"]);
+    });
+
+    it("made while the text is being kept in its old place leaves that copy", async () => {
+      const s = await kept();
+      type("a.ts", "2"); // in flight
+      move("a.ts", "b.ts");
+      await s.answer();
+      await s.answer(refused("drafts.full", "b.ts"));
+      await flush(s);
+      expect(s.calls).toEqual(["keep a.ts=2", "keep b.ts=2"]);
+    });
+
+    it("followed by another while the text is being kept in its first place leaves that copy", async () => {
+      const s = await started();
+      type("a.ts", "1"); // in flight
+      move("a.ts", "b.ts");
+      move("b.ts", "c.ts");
+      await s.answer();
+      expect(s.calls).toEqual(["keep a.ts=1", "keep c.ts=1"]);
+      await s.answer(refused("drafts.full", "c.ts"));
+      await s.answer();
+      await flush(s);
+      expect(s.calls.slice(2)).toEqual(["drop b.ts"]);
+    });
+
+    it("that swaps two files leaves each text in its place", async () => {
+      const s = await kept();
+      type("b.ts", "2");
+      await s.answer();
+      await s.tick(500);
+      type("x.ts", "1"); // in flight
+      move("a.ts", "tmp.ts");
+      move("b.ts", "a.ts");
+      move("tmp.ts", "b.ts");
+      const file = new Map([["a.ts", "1"], ["b.ts", "2"]]);
+      for (let i = 2; i < s.calls.length || s.waiting.length; i++) await s.answer();
+      for (const c of s.calls) {
+        const [, op, path, text] = /^(keep|drop) ([^=]+)=?(.*)$/.exec(c)!;
+        if (op === "keep") file.set(path, text);
+        else file.delete(path);
+      }
+      expect(Object.fromEntries(file)).toEqual({ "a.ts": "2", "b.ts": "1", "x.ts": "1" });
+    });
+  });
+
   it("does not let a drop that waits take the text typed after it", async () => {
     const s = await started();
     type("b.ts", "1");
@@ -294,13 +481,19 @@ describe("restore", () => {
     expect(s.calls).toEqual(["keep a.ts=2"]);
   });
 
-  it("lets the sends start when List fails, and says why the saved text is not back", async () => {
+  it("lets the sends start when List fails, and says until dismissed that the saved text is not back, and why", async () => {
     const s = setup(() => Promise.reject(new Error("reading the drafts file: denied")));
     type("a.ts", "1");
     expect(await s.store.restore()).toEqual([{ kind: "file", root: ROOT, path: "a.ts" }]);
     await settle();
     expect(s.calls).toEqual(["keep a.ts=1"]);
-    expect(s.reports).toEqual([expect.objectContaining({ kind: "warning", text: "reading the drafts file: denied" })]);
+    expect(s.reports).toEqual([
+      {
+        kind: "error",
+        text: "orch could not read its copy of your unsaved files, so what you had not saved last time was not brought back. The file was left as it is: reading the drafts file: denied",
+        detail: "reading the drafts file: denied",
+      },
+    ]);
   });
 
   it("puts every saved draft back and answers their tabs, the last saved last", async () => {

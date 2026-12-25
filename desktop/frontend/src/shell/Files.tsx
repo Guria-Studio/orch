@@ -856,7 +856,8 @@ function Dir({ entry, root, depth, selected, onOpen, dropped, siblings, first }:
 export function FileView({ root, path, onOpenFile, servers }: { root: string; path: string; onOpenFile: (path: string) => void; servers?: ServersState }) {
   if (isImage(path)) return <ImageView root={root} path={path} />;
   if (isPDF(path)) return <PDFView root={root} path={path} />;
-  return <TextView root={root} path={path} onOpenFile={onOpenFile} servers={servers} />;
+  // One view per file: the next tab's file must not open with the text of the one before.
+  return <TextView key={tabKey({ kind: "file", root, path })} root={root} path={path} onOpenFile={onOpenFile} servers={servers} />;
 }
 
 // A PDF in the webview's own viewer (WebKit's: pages, zoom, text selection).

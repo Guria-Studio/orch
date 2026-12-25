@@ -54,6 +54,7 @@ export type Conversation = {
   capabilities?: Capabilities; // what it accepts in a message (images…)
   queue?: QueueState; // follow-ups typed while a turn runs
   dormant?: boolean; // read from disk at launch: no agent runs for it until the next message (chatStore.ts)
+  turnOver?: boolean; // a turn ended while it was still dormant (a reloaded page)
 };
 
 type Action =
@@ -63,6 +64,9 @@ type Action =
   | { type: "event"; ev: ChatEvent }
   | { type: "set"; id: string; patch: Partial<Conversation> }
   | { type: "note"; id: string; text: string }
+  // A conversation the Go side still runs, taken back after a reload; added
+  // is the one to show when the window has none.
+  | { type: "rejoin"; id: string; patch: Partial<Conversation>; note?: string; added?: Conversation }
   | { type: "remove"; id: string };
 
 type State = Record<string, Conversation>;
@@ -250,7 +254,10 @@ function reduce(state: State, a: Action): State {
     }
     case "event": {
       const c = state[a.ev.session];
-      return c ? { ...state, [c.id]: applyEvent(c, a.ev) } : state;
+      if (!c) return state;
+      const next = applyEvent(c, a.ev);
+      const over = c.dormant && (a.ev.event.kind === "turn_end" || a.ev.event.kind === "ended");
+      return { ...state, [c.id]: over ? { ...next, turnOver: true } : next };
     }
     case "set": {
       const c = state[a.id];
@@ -259,6 +266,16 @@ function reduce(state: State, a: Action): State {
     case "note": {
       const c = state[a.id];
       return c ? { ...state, [a.id]: { ...c, items: [...c.items, { kind: "note", text: a.text }] } } : state;
+    }
+    case "rejoin": {
+      const had = state[a.id];
+      // One woken or started meanwhile is newer than what Live answered.
+      if (had && (!had.dormant || had.busy)) return state;
+      const c = had ?? a.added;
+      if (!c) return state;
+      const items: Item[] = a.note ? [...c.items, { kind: "note", text: a.note }] : c.items;
+      // A turn that ended while Live was on its way is over, whatever it says.
+      return { ...state, [a.id]: { ...c, ...a.patch, busy: !!a.patch.busy && !c.turnOver, items } };
     }
     case "remove": {
       const { [a.id]: _gone, ...rest } = state;

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"runtime"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -1301,10 +1302,14 @@ func TestReconcileSeesAReusedPID(t *testing.T) {
 	if err := f.s.Queue.MarkInFlight("C-1"); err != nil {
 		t.Fatal(err)
 	}
-	d := &stubDispatches{rows: []state.Dispatch{
-		{RunID: "old-run", TaskID: "C-1", PID: os.Getpid(), ProcStart: self + "1", Backend: "claude"},
-		{RunID: "other-run", TaskID: "SOMEONE-ELSES", PID: os.Getpid(), ProcStart: self, Backend: "claude"},
-	}}
+	reused := state.Dispatch{RunID: "old-run", TaskID: "C-1", PID: os.Getpid(), ProcStart: self + "1", Backend: "claude"}
+	same := state.Dispatch{RunID: "other-run", TaskID: "SOMEONE-ELSES", PID: os.Getpid(), ProcStart: self, Backend: "claude"}
+	if runtime.GOOS == "darwin" {
+		// The column is empty there: the time of the dispatch decides.
+		reused.ProcStart, reused.StartedAt = "", state.FormatTS(time.Now().Add(-time.Hour))
+		same.ProcStart, same.StartedAt = "", state.FormatTS(time.Now())
+	}
+	d := &stubDispatches{rows: []state.Dispatch{reused, same}}
 	f.r.Dispatches = d
 
 	if code := f.runWithin(t, 30*time.Second); code != 0 {

@@ -84,9 +84,12 @@ Both are Go only and belong to the run, not to a task.
   seconds). One per wait. It is a type of its own because the log's
   de-duplication hash does not cover the extra fields.
 
-`sprint_done` and `budget_pause` keep their names and fields. No migration is
-needed: the end of a run is an event, and its process goes in the existing
-column `runs.parent_pid`, which Go has always written as 0.
+`sprint_done` and `budget_pause` keep their names and fields. One migration is
+needed, 018: an index on `events(project_id, task_id)`. Without it
+`LastEventByTask` reads every event of the project, whatever tasks it is asked
+about, and from F26.3.T1 on that runs for every project with open tasks every
+few seconds. The rest needs none: the end of a run is an event, and its process
+goes in the existing column `runs.parent_pid`, which Go has always written as 0.
 
 **Contract: event fields** (D9). What the Go code writes at 36fbc5ee; square
 brackets mark a field that is not always there.
@@ -245,9 +248,11 @@ each stored event with the same function.
 RunEnd struct { Event *Event; LastTS string }` and `(b *SQLite) RunEnd(ctx
 context.Context, runID string) (RunEnd, error)`: `Event` is the run's newest
 `run_ended`, else its newest `sprint_done`, else nil; `LastTS` is the time of
-the run's newest event by id, empty when it has none. A `reconciled` event does
-not count for it: a later sweep writes it under the dead run's id, so its time is
-the clean-up's. It filters by project and
+the run's newest event by time, then by id, empty when it has none: a run that
+takes a dead one's tasks over writes their outcomes under its id later, dated
+when each agent exited. A `reconciled` event does not count for it: a later sweep
+writes it under the dead run's id, so its time is the clean-up's. It filters by
+project and
 run (`idx_events_run_ts` serves it) and never loads the whole log. Add it to
 `Backend` in `internal/state/backend.go`, and to the test doubles the compiler
 then names.
@@ -566,7 +571,11 @@ lock file without a flock and compares process start times. Move
 `clockTicks` and `lockSkew` (from `runstop.go`) to `internal/project`, exported
 where `local` needs them: `ReadRunLock(stateDir string) (pid int, started
 string)`, `ProcStartTime(pid int) (time.Time, bool)` and `RunLockSkew`. `local`
-calls them and behaves exactly as before; its tests do not change. Do not
+calls them and behaves exactly as before; its tests do not change. A start time
+does not depend on the time zone or the language of the reader: the machine can
+move while the desktop is open, and a run started in a Spanish terminal is read
+by an app opened from Finder. On macOS it comes from the kernel
+(`unix.SysctlKinfoProc`), with no `ps` on each read. Do not
 rename or change `RunLockHeld`; starting and stopping a run still use it.
 
 **The judgement.** New `internal/project/runstate.go` with `RunInfo` and its
@@ -580,11 +589,14 @@ RunEnd, ev RunEvidence) RunInfo`. In this order:
 2. A `sprint_done` event: `finished`, at its time.
 3. The run's pid is `run.ParentPID`. When that is 0 (an older orch wrote the
    row) it is the lock file's pid, unless the lock's time is more than a minute
-   before the run started: that lock is another run's.
+   before the run started or after it by more than `RunLockSkew`: that lock is
+   another run's. An older orch always took the lock before it wrote the row.
 4. With a pid: `live` when the process is alive and did not start after the run
    by more than `RunLockSkew`. When it is alive and its start time cannot be
    read, `live` too: orch does not call a run dead without proof. Otherwise
-   `died`, with `EndedAt` the time of the run's last event.
+   `died`, with `EndedAt` the time of the run's last event; except a row whose
+   status is `done`, which is `ended`: the Python line wrote its pid and that
+   status, and no end event.
 5. With no pid: `live` when a dispatch of this run is alive, else `ended`.
 
 `OthersLive` is true when a dispatch of another run is alive: with
@@ -594,8 +606,10 @@ RunEnd, ev RunEvidence) RunInfo`. In this order:
 string) (*RunInfo, error)` gathers the evidence and calls `JudgeRun`; nil when
 the project never ran. `RunInfoReader` is `RunReader` plus `RunEnd` and
 `InFlightDispatches`. It probes the process only when no event says how the run
-ended, and asks for the start time only of a live pid, because on macOS that
-runs `ps`. It never calls `RunLockHeld`: write that and the reason in its
+ended, and asks for the start time only of a live pid. Its comment names the
+limits: a pid means nothing for a run in a container or on another machine that
+shares the folder, and on Linux a clock set forward moves the start time of a
+process. It never calls `RunLockHeld`: write that and the reason in its
 comment. Add the names the front ends need to the aliases in
 `internal/project/reads.go`.
 
@@ -604,12 +618,15 @@ in `internal/project/runstate_test.go`: a table over `JudgeRun` with each
 reason of `run_ended`, an unknown reason, `sprint_done` alone, a live pid, a
 dead pid, a pid reused by a younger process, a live pid with no readable start
 time, an old row with a lock file that names a live and a dead process, an old
-row with an empty lock file, a lock file older than the run, a run with no pid
+row with an empty lock file, a lock file older than the run, one of a later
+run, a row of the Python line whose process is gone, a run with no pid
 and a live dispatch, and another run's live dispatch; `ReadRun` over a real
 temporary database with this process's pid is `live` and after `run_ended` is
 not; `ReadRun` works while another file handle holds an exclusive flock on the
 lock file, and an exclusive flock taken right after it succeeds; a project that
-never ran answers nil; an ended run does not probe any process;
+never ran answers nil; an ended run does not probe any process; the start time
+of a process is the same instant after `TZ` changes, and a dispatch recorded
+under another `LC_ALL` is still alive;
 and `go vet ./internal/workspace/local` passes with that package's tests
 unchanged.
 
@@ -646,10 +663,12 @@ A task gives at most one item, the first that applies:
    the newest event's.
 3. `stalled` or `looping`: in progress, and its newest event is
    `agent_stalled` or `agent_looping`. `detail` is that event's `reason`,
-   `since` its time. A later event of any kind clears it.
+   `since` its time. A later event of any kind clears it. So editing a running
+   task hides its stall until the agent is stuck again, an accepted limit.
 4. `ci_failing`: `ci_status` is `failure` and the task is neither done nor
-   blocked. (The engine sets that status together with a block, so this is a
-   task somebody unblocked and nobody has run yet.)
+   blocked. It shows when a task orch blocked for its CI is moved by hand
+   straight from blocked to in progress; a move to todo by hand clears
+   `ci_status`, and orch's own retry keeps it `pending`.
 5. `budget_wait`: status todo and `budget.WaitingOn` says so. `detail` is its
    reason. `internal/project` may import `internal/budget`; there is no cycle.
 
@@ -661,7 +680,8 @@ The list goes by urgency, in the order of the contract; within a reason the
 newest `since` first, then the task id, so two equal readings give the same
 list. `detail` is one line of at most 200 characters. A `since` that would come
 from a missing time is empty. `since` must not move while nothing changes:
-the desktop compares it to know what is new.
+the desktop compares it to know what is new, except for `run_died`, which it
+compares by the run's id (F26.4.T3).
 
 **On the wire.** `NeedsAttention { Items []AttentionItem; Total int }` with
 `CapAttention(items []AttentionItem) NeedsAttention` and the constant
@@ -1023,7 +1043,9 @@ a `Notice` gains its target: server id, project id and task id. For each
 project that was in the previous reading:
 
 1. An item is new when its task, reason and `since` were not in the previous
-   reading. `budget_wait` never raises a notice. One new item gives one notice
+   reading. `run_died` is compared by the run's id instead: one run dies once,
+   and another run's clean-up can still correct the time of its death.
+   `budget_wait` never raises a notice. One new item gives one notice
    with the project, the reason in words, the task and its title, and opens
    the task; for `run_died` it opens the project. Two or more in one reading
    give a single notice with their number and the first two titles, and it
@@ -1078,7 +1100,9 @@ with its target; the same item in the next reading gives none; a new `since`
 gives one; a second reason on the same task gives one; three at once give one
 grouped notice; a budget wait gives none; each end reason gives its text; going
 from two tasks in progress to none with the run still live gives none; a died
-run gives one notice, not two; a run that began and ended between two readings
+run gives one notice, not two; a `run_died` item of the same run with another
+`since` gives none, and one of another run gives its own;
+a run that began and ended between two readings
 gives one; a missing field after a present one raises nothing and the next good
 reading compares with the last good one; a target survives the trip through
 `Data` and a malformed one gives none; the click reveals, then emits, and a

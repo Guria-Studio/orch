@@ -49,7 +49,8 @@ type RunEvidence struct {
 }
 
 // lockBeforeRun is how long before a run started its lock may have been taken.
-// An older lock is another run's.
+// An older lock is another run's, and so is one taken after the run: an older
+// orch took the lock before it wrote the row.
 const lockBeforeRun = time.Minute
 
 // JudgeRun says what state run is in. It is pure: it asks about processes only
@@ -85,7 +86,8 @@ func JudgeRun(run Run, end RunEnd, ev RunEvidence) RunInfo {
 	if pid == 0 {
 		// A row of an older orch: the lock file may name the process.
 		locked, ok := ParseTS(ev.LockStarted)
-		if !ok || !dated || !locked.Before(startedAt.Add(-lockBeforeRun)) {
+		if !ok || !dated ||
+			!locked.Before(startedAt.Add(-lockBeforeRun)) && !locked.After(startedAt.Add(RunLockSkew)) {
 			pid = ev.LockPID
 		}
 	}
@@ -107,6 +109,11 @@ func JudgeRun(run Run, end RunEnd, ev RunEvidence) RunInfo {
 		info.State = RunLive
 		return info
 	}
+	// Only the Python line wrote this status, with its pid and no end event.
+	if run.Status == "done" {
+		info.State = RunEnded
+		return info
+	}
 	info.State = RunDied
 	info.EndedAt = end.LastTS
 	return info
@@ -126,6 +133,11 @@ type RunInfoReader interface {
 // RunLockHeld takes a shared flock for an instant, and a run that asks for its
 // exclusive one in that instant can refuse to start. The lock file is read
 // without a flock, and the run's liveness comes from its pid.
+//
+// The pid is where this can be wrong. It means nothing for a run in a container
+// or on another machine that shares the folder; and on Linux a clock set
+// forward moves the start time of a process, which can make a live run read as
+// younger than itself.
 func ReadRun(ctx context.Context, r RunInfoReader, stateDir string) (*RunInfo, error) {
 	run, ok, err := LatestRun(ctx, r)
 	if err != nil || !ok {
@@ -154,7 +166,7 @@ func ReadRun(ctx context.Context, r RunInfoReader, stateDir string) (*RunInfo, e
 }
 
 // probeProcess is RunEvidence.Process on this machine. The start time is asked
-// only of a live pid: on macOS that runs ps.
+// only of a live pid.
 func probeProcess(pid int) (bool, time.Time) {
 	if !PIDAlive(pid) {
 		return false, time.Time{}

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Conversation, Item } from "./chat";
-import { fromSaved, remoteIdentity, resumePlan, savedItems, saveMark } from "./chatStore";
+import { fromSaved, livePatch, remoteIdentity, resumePlan, savedItems, saveMark } from "./chatStore";
 import { hostOf } from "./hosts";
+import type { LiveChat } from "./models";
 
 const base: Conversation = { id: "00000000000000aa", projectId: "/p", root: "/p", agent: "fake 1.0", agentId: "fake", version: "1.0", options: [], title: "hi", items: [], busy: false };
 const saved = (items: unknown) => ({ id: base.id, folder: "/p", agent: "fake", agentName: "fake 1.0", sessionId: "s1", title: "hi", createdAt: "", updatedAt: "", items });
@@ -106,5 +107,23 @@ describe("fromSaved and shows", () => {
     expect(fromSaved(saved([{ kind: "show", id: "s1", shown: shown(true) }])).items[0]).toMatchObject({ done: { outcome: "cancelled" } });
     const answered = { kind: "show", id: "s1", shown: shown(true), done: { outcome: "chosen", choice: "1" } };
     expect(fromSaved(saved([answered])).items[0]).toEqual(answered);
+  });
+});
+
+describe("livePatch", () => {
+  const live = (running: boolean) =>
+    ({
+      folder: "/p",
+      agentId: "fake",
+      running,
+      chat: { id: base.id, agent: "fake", version: "1.0", options: [], capabilities: { image: true }, commands: [{ name: "web", description: "" }], modes: { currentModeId: "plan", availableModes: [{ id: "plan", name: "Plan" }] }, model: "Model A", resumed: true },
+    }) as unknown as LiveChat;
+
+  it("wakes a conversation whose turn is running", () => {
+    expect(livePatch(live(true))).toMatchObject({ dormant: false, busy: true, agent: "fake 1.0", version: "1.0", options: [], model: "Model A", modes: { currentModeId: "plan" }, capabilities: { image: true }, commands: [{ name: "web" }] });
+  });
+
+  it("wakes an idle one, not busy", () => {
+    expect(livePatch(live(false))).toMatchObject({ dormant: false, busy: false });
   });
 });

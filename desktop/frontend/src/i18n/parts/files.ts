@@ -120,6 +120,7 @@ export const en = {
   "files.row.selected": "{name} selected",
 
   "files.drafts.moved_aside": "orch could not read its copy of your unsaved files. It was not deleted: it is at {path}. If you repair it, put it back with orch closed",
+  "files.drafts.not_read": "orch could not read its copy of your unsaved files, so what you had not saved last time was not brought back. The file was left as it is: {reason}",
   "code.drafts.too_large": "{path} is too large to keep a safety copy of its unsaved changes. Save it before you quit",
   "code.drafts.full": "There is no room for a safety copy of the unsaved changes to {path}. Save it before you quit",
   "code.drafts.write_failed": "orch could not write a safety copy of the unsaved changes to {path}. Save it before you quit",
@@ -243,6 +244,7 @@ export const es = {
   "files.row.selected": "{name} seleccionado",
 
   "files.drafts.moved_aside": "orch no pudo leer su copia de tus archivos sin guardar. No se borró: está en {path}. Si la reparás, volvé a ponerla en su lugar con orch cerrado",
+  "files.drafts.not_read": "orch no pudo leer su copia de tus archivos sin guardar, así que no se recuperó lo que quedó sin guardar la última vez. El archivo quedó como estaba: {reason}",
   "code.drafts.too_large": "{path} es demasiado grande para guardar una copia de seguridad de sus cambios sin guardar. Guardalo antes de salir",
   "code.drafts.full": "No queda espacio para guardar una copia de seguridad de los cambios sin guardar de {path}. Guardalo antes de salir",
   "code.drafts.write_failed": "orch no pudo guardar una copia de seguridad de los cambios sin guardar de {path}. Guardalo antes de salir",
@@ -366,6 +368,7 @@ export const pt = {
   "files.row.selected": "{name} selecionado",
 
   "files.drafts.moved_aside": "O orch não conseguiu ler a cópia dos seus arquivos não salvos. Ela não foi apagada: está em {path}. Se você a reparar, coloque-a de volta com o orch fechado",
+  "files.drafts.not_read": "O orch não conseguiu ler a cópia dos seus arquivos não salvos, então o que não foi salvo da última vez não foi recuperado. O arquivo ficou como estava: {reason}",
   "code.drafts.too_large": "{path} é grande demais para manter uma cópia de segurança das alterações não salvas. Salve antes de sair",
   "code.drafts.full": "Não há espaço para manter uma cópia de segurança das alterações não salvas de {path}. Salve antes de sair",
   "code.drafts.write_failed": "O orch não conseguiu gravar uma cópia de segurança das alterações não salvas de {path}. Salve antes de sair",

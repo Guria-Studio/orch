@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -213,7 +214,7 @@ func TestRunStatusIsLiveWhileAnotherRunWorks(t *testing.T) {
 	}
 	other := map[string]string{"run-1": "run-2", "run-2": "run-1"}[latest.RunID]
 	if err := backend.RecordDispatch(ctx, state.Dispatch{
-		RunID: other, TaskID: "F0.T1", Backend: "claude", PID: os.Getpid(), StartedAt: "2026-10-18T10:00:00Z",
+		RunID: other, TaskID: "F0.T1", Backend: "claude", PID: os.Getpid(), StartedAt: state.FormatTS(time.Now()),
 	}); err != nil {
 		t.Fatalf("RecordDispatch: %v", err)
 	}
@@ -226,5 +227,51 @@ func TestRunStatusIsLiveWhileAnotherRunWorks(t *testing.T) {
 	call(t, cs, "orch_run_status", map[string]any{}, &out)
 	if out.Run["run_id"] != latest.RunID || out.Run["status"] != "live" || out.Run["end_reason"] != "stopped" {
 		t.Errorf("run = %v, want %s live, saying its own end was stopped", out.Run, latest.RunID)
+	}
+}
+
+// Nobody clears the in-flight rows of a run that died: of those, only the
+// agents still alive are working. A live run owns all of its rows, and one
+// whose agent exited is work it is verifying.
+func TestRunStatusWorkingIsWhatStillRuns(t *testing.T) {
+	const gone = 1 << 30
+	alive := os.Getpid()
+	cases := []struct {
+		name string
+		run  int // the pid of the run's orch
+		want []string
+	}{
+		{"the run died", gone, []string{"F0.T2"}},
+		{"the run is live", alive, []string{"F0.T1", "F0.T2"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			root, backend := newTestProject(t)
+			if err := backend.StartRun(ctx, "run-1", "auto"); err != nil {
+				t.Fatalf("StartRun: %v", err)
+			}
+			for id, pid := range map[string]int{"F0.T1": gone - 1, "F0.T2": alive} {
+				if err := backend.RecordDispatch(ctx, state.Dispatch{
+					RunID: "run-1", TaskID: id, Backend: "claude", PID: pid, Attempt: 1, StartedAt: state.FormatTS(time.Now()),
+				}); err != nil {
+					t.Fatalf("RecordDispatch: %v", err)
+				}
+			}
+			cs := connect(t, Options{
+				Project:   project.New(config.Paths{}, config.Config{}, runRow{backend, c.run}),
+				TasksJSON: filepath.Join(root, "tasks.json"),
+				StateDir:  root,
+			})
+			var out runStatusOut
+			call(t, cs, "orch_run_status", map[string]any{}, &out)
+			got := []string{}
+			for _, w := range out.Working {
+				got = append(got, w.TaskID)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("working = %q, want %q", got, c.want)
+			}
+		})
 	}
 }

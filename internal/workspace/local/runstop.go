@@ -125,7 +125,7 @@ func (r *Runs) projectState(ctx context.Context, root string) (stateDir, id stri
 // lock: its start time is the one run.start recorded for it (rec, when
 // non-nil and recorded), or else not after the lock's started time.
 func isTheRun(pid int, started string, rec *RunJSON) bool {
-	if rec != nil && rec.ProcStart != "" {
+	if rec != nil && rec.ProcStart != "" && project.ProcStartComparable(rec.ProcStart) {
 		now := project.ProcStart(pid)
 		return now != "" && now == rec.ProcStart
 	}

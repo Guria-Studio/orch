@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LiveChat, SavedConversation } from "./models";
+
+// The page loaded again while the app kept running (F25.3.T1): the local
+// conversations the Go side still holds are taken back, not started again.
+// Every bound service is a stub, as in App.remoteChat.test.tsx.
+
+const ID = "00000000000000aa";
+
+const h = vi.hoisted(() => {
+  const calls: { service: string; method: string; args: unknown[] }[] = [];
+  const answers: Record<string, (...args: unknown[]) => unknown> = {};
+  const listeners = new Set<(e: { data: unknown }) => void>();
+  const service = (name: string) =>
+    new Proxy(
+      {},
+      {
+        get: (_, method) => {
+          if (typeof method !== "string" || method === "then") return undefined;
+          return async (...args: unknown[]) => {
+            calls.push({ service: name, method, args });
+            return answers[`${name}.${method}`]?.(...args) ?? null;
+          };
+        },
+      },
+    );
+  const module = (prefix: string) =>
+    new Proxy({}, { has: () => true, get: (_, k) => (typeof k === "string" && k !== "then" ? service(prefix + k) : undefined) });
+  return { calls, answers, listeners, module };
+});
+
+vi.mock("../bindings/github.com/Guria-Studio/orch/desktop", () => h.module(""));
+vi.mock("@wailsio/runtime", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  Events: {
+    On: (name: string, f: (e: { data: unknown }) => void) => {
+      if (name !== "chat") return () => {};
+      h.listeners.add(f);
+      return () => void h.listeners.delete(f);
+    },
+    Off: () => {},
+    Emit: () => Promise.resolve(),
+  },
+  Call: { ByName: () => Promise.resolve(null) },
+  Browser: { OpenURL: () => Promise.resolve() },
+  Clipboard: { SetText: () => Promise.resolve(), Text: () => Promise.resolve("") },
+}));
+
+import App from "./App";
+
+const saved: SavedConversation = { id: ID, folder: "/w/a", agent: "claude", agentName: "Claude 1", sessionId: "s1", title: "Earlier", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T10:00:00Z", items: [{ kind: "user", text: "earlier question", at: 1 }] as unknown as SavedConversation["items"] };
+const live = (running: boolean, id = ID) =>
+  ({ folder: "/w/a", agentId: "claude", running, chat: { id, agent: "Claude", version: "1", options: [], capabilities: {}, commands: [], resumed: true } }) as unknown as LiveChat;
+const NOTE = /^The window was reloaded during this turn\./;
+
+beforeEach(() => {
+  localStorage.clear();
+  Object.assign(h.answers, {
+    "Servers.List": () => [],
+    "Servers.Folders": () => [],
+    "Servers.Tabs": () => [],
+    "Projects.Prefs": () => ({ defaultAgent: "", shell: "", fontSize: 0, notificationsOff: false, usageOff: [] }),
+    "Projects.Status": () => ({ paths: ["/w/a"] }),
+    "Projects.SavedEntry": (path: unknown) => path,
+    "Files.Capabilities": () => ({ reveal: false, trash: false, apps: [] }),
+    "Files.Worktrees": () => ({ worktrees: [], truncated: false }),
+    "ChatService.Saved": () => [saved],
+    "ChatService.ConnectedAgents": () => [{ id: "claude", name: "Claude", cli: "claude", via: "PATH", launch: "npx" }],
+    "ChatService.Resume": () => live(false).chat,
+  });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      url === "/api/portfolio"
+        ? new Response(JSON.stringify({ projects: [], unavailable: [{ root: "/w/a", reason: "no tasks.json" }] }))
+        : new Response("{}", { status: 503 }),
+    ),
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  h.calls.length = 0;
+  h.listeners.clear();
+  for (const k of Object.keys(h.answers)) delete h.answers[k];
+});
+
+const argsOf = (name: string) => h.calls.filter((c) => `${c.service}.${c.method}` === name).map((c) => c.args);
+const start = () => act(async () => void render(<App />));
+const show = async (title: string) => fireEvent.click((await screen.findAllByText(title))[0]);
+const composer = () =>
+  waitFor(() => {
+    const el = document.querySelector<HTMLTextAreaElement>("textarea:not([disabled])");
+    if (!el) throw new Error("no composer yet");
+    return el;
+  });
+const say = async (text: string) => {
+  const box = await composer();
+  fireEvent.change(box, { target: { value: text } });
+  await act(async () => fireEvent.keyDown(box, { key: "Enter" }));
+};
+const working = () => screen.queryByRole("button", { name: "Stop" });
+
+describe("after the page was reloaded", () => {
+  it("sends to a saved conversation that is still live, without resuming it", async () => {
+    h.answers["ChatService.Live"] = () => [live(false)];
+    await start();
+    await show("Earlier");
+    await say("and now?");
+    await waitFor(() => expect(argsOf("ChatService.Send")).toEqual([[ID, "and now?"]]));
+    expect(argsOf("ChatService.Resume")).toEqual([]);
+    expect(argsOf("ChatService.Live")).toHaveLength(1);
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("shows a running turn as busy, with a note", async () => {
+    h.answers["ChatService.Live"] = () => [live(true)];
+    await start();
+    await show("Earlier");
+    expect(await screen.findByText(NOTE)).toBeTruthy();
+    expect(working()).toBeTruthy();
+    expect(screen.getByText("earlier question")).toBeTruthy();
+  });
+
+  it("shows a conversation that was never saved under its folder, and sends to it", async () => {
+    h.answers["ChatService.Saved"] = () => [];
+    h.answers["ChatService.Live"] = () => [live(false, "00000000000000bb")];
+    await start();
+    await show("New conversation");
+    await say("first");
+    await waitFor(() => expect(argsOf("ChatService.Send")).toEqual([["00000000000000bb", "first"]]));
+    expect(argsOf("ChatService.Resume")).toEqual([]);
+  });
+
+  it("is not left busy when the turn ended before Live answered", async () => {
+    let answer = (_: LiveChat[]) => {};
+    h.answers["ChatService.Live"] = () => new Promise<LiveChat[]>((r) => (answer = r));
+    await start();
+    await show("Earlier");
+    await act(async () => h.listeners.forEach((f) => f({ data: { session: ID, event: { kind: "turn_end", stopReason: "end_turn" } } })));
+    await act(async () => answer([live(true)]));
+    expect(screen.getByText(NOTE)).toBeTruthy();
+    expect(working()).toBeNull();
+  });
+
+  it("leaves alone a conversation woken before Live answered", async () => {
+    let answer = (_: LiveChat[]) => {};
+    h.answers["ChatService.Live"] = () => new Promise<LiveChat[]>((r) => (answer = r));
+    await start();
+    await show("Earlier");
+    await say("and now?");
+    await waitFor(() => expect(argsOf("ChatService.Send")).toHaveLength(1));
+    await act(async () => answer([live(false)]));
+    expect(working()).toBeTruthy(); // the turn just sent
+  });
+
+  it.each([
+    ["fails", () => Promise.reject(new Error("no"))],
+    ["answers null", () => null],
+  ])("changes nothing when Live %s", async (_, answer) => {
+    h.answers["ChatService.Live"] = answer;
+    await start();
+    await show("Earlier");
+    await say("and now?");
+    await waitFor(() => expect(argsOf("ChatService.Send")).toHaveLength(1));
+    expect(argsOf("ChatService.Resume")).toEqual([[ID]]);
+  });
+});
