@@ -405,7 +405,6 @@
   },
   "task_added": {
     "fields": [
-      "fields",
       "source"
     ],
     "written": true

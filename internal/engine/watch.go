@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/notify"
 	"github.com/Guria-Studio/orch/internal/providers"
 )
 
@@ -59,6 +60,9 @@ type agentWatch struct {
 //     is refreshed every stall_after_s while the wait lasts.
 //   - agent_stalled: no sign of life for stall_after_s. Recorded once, again
 //     only after the agent showed work and then stopped.
+//
+// agent_stalled and agent_looping are also sent to the notification
+// channels, once per episode.
 //
 // agent_resumed closes either when the log grows again. An agent that has
 // exited is not watched: its task stays in flight while the local verify runs
@@ -113,20 +117,21 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 			w.prev = &cur
 		}
 		if silent := now.Sub(w.since); cfg.StallAfterS > 0 && silent >= stallAfter {
-			s.judgeSilence(ctx, e, w, now, silent, stallAfter)
+			s.judgeSilence(ctx, e, w, tail, now, silent, stallAfter)
 		}
 		if call, n := repeatedCall(tail); !w.looped && n >= loopRepeats {
 			w.looped = true
 			s.recordWatch(ctx, e, EventAgentLooping,
 				fmt.Sprintf("it made the same call %d times in its last %d: %s", n, loopWindow, call),
 				map[string]any{"call": call, "repeats": n})
+			s.announceStuck(ctx, e, call, now.Sub(e.StartedAt), true)
 		}
 	}
 }
 
 // judgeSilence decides what a log silent for stallAfter or more means: the
 // agent is waiting on work that shows (#524), or it is stuck.
-func (s *Scheduler) judgeSilence(ctx context.Context, e *InFlight, w *agentWatch, now time.Time, silent, stallAfter time.Duration) {
+func (s *Scheduler) judgeSilence(ctx context.Context, e *InFlight, w *agentWatch, tail []byte, now time.Time, silent, stallAfter time.Duration) {
 	if idle := now.Sub(w.lastActive); idle >= stallAfter {
 		if w.stalled {
 			return
@@ -137,6 +142,11 @@ func (s *Scheduler) judgeSilence(ctx context.Context, e *InFlight, w *agentWatch
 			what += fmt.Sprintf(", and its processes and files for %s", idle.Round(time.Second))
 		}
 		s.recordWatch(ctx, e, EventAgentStalled, what, map[string]any{"silent_s": int(silent.Seconds())})
+		last := ""
+		if calls := toolCalls(tail); len(calls) > 0 {
+			last = calls[len(calls)-1]
+		}
+		s.announceStuck(ctx, e, last, silent, false)
 		return
 	}
 	if !w.waitingAt.IsZero() && now.Sub(w.waitingAt) < stallAfter {
@@ -166,9 +176,22 @@ func (s *Scheduler) recordWatch(ctx context.Context, e *InFlight, event, what st
 	}
 }
 
-// repeatedCall is the tool call that comes up most often among the last
-// loopWindow calls of the log's last attempt, and how often.
-func repeatedCall(tail []byte) (string, int) {
+// announceStuck sends the message for a stalled or looping attempt. Its
+// caller has already decided this is a new episode.
+func (s *Scheduler) announceStuck(ctx context.Context, e *InFlight, doing string, lasted time.Duration, looping bool) {
+	if s.Notify == nil {
+		return
+	}
+	model := e.Route.CLIModel
+	if model == "" {
+		model = e.Task.Model
+	}
+	s.Notify.AgentStuck(ctx, notify.AgentStuck{TaskID: e.Task.ID, Model: model, Doing: doing, For: lasted, Looping: looping})
+}
+
+// toolCalls are the tool calls (tool and target) of the log's last attempt, in
+// order.
+func toolCalls(tail []byte) []string {
 	var calls []string
 	for _, line := range strings.Split(string(tail), "\n") {
 		for _, st := range providers.ActivityOf([]byte(line)) {
@@ -180,6 +203,13 @@ func repeatedCall(tail []byte) (string, int) {
 			}
 		}
 	}
+	return calls
+}
+
+// repeatedCall is the tool call that comes up most often among the last
+// loopWindow calls of the log's last attempt, and how often.
+func repeatedCall(tail []byte) (string, int) {
+	calls := toolCalls(tail)
 	if len(calls) > loopWindow {
 		calls = calls[len(calls)-loopWindow:]
 	}

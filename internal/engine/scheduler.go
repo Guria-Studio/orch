@@ -297,6 +297,9 @@ type Notifier interface {
 	// Stalled announces a live run that has made no progress for a while,
 	// and what it is waiting on (#255).
 	Stalled(ctx context.Context, stalledFor time.Duration, waitingOn string)
+	// AgentStuck announces a running attempt that looks stalled or looping,
+	// once per episode. Nothing is stopped.
+	AgentStuck(ctx context.Context, a notify.AgentStuck)
 	// Progress posts a live run's periodic progress report
 	// (notifications.progress, #625), and reports whether it got anywhere:
 	// false when every channel refused it.

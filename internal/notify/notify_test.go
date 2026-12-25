@@ -237,6 +237,43 @@ func TestStalledMessage(t *testing.T) {
 	}
 }
 
+// The agent watch's two messages (Go only). What the agent was doing is left
+// out when it is not known, and cut like a block reason when it is long.
+func TestAgentStuckMessage(t *testing.T) {
+	const stop = " — stop it with `orch task stop --id F1.T3`"
+	stall := AgentStuck{TaskID: "F1.T3", Model: "opus", For: 10 * time.Minute}
+	loop := AgentStuck{TaskID: "F1.T3", Model: "opus", For: 25*time.Minute + 400*time.Millisecond, Looping: true}
+	doing := func(a AgentStuck, what string) AgentStuck { a.Doing = what; return a }
+	const stalled = ":hourglass: orch: task `F1.T3` (opus) looks stuck: silent for 10m0s"
+	const looping = ":repeat: orch: task `F1.T3` (opus) looks stuck: repeating the same call for 25m0s"
+	for _, tt := range []struct {
+		name string
+		a    AgentStuck
+		want string
+	}{
+		{"stalled", doing(stall, "Bash make build"), stalled + ", last doing: Bash make build" + stop},
+		{"stalled, doing unknown", stall, stalled + stop},
+		{"looping", doing(loop, "Bash go test ./..."), looping + ": Bash go test ./..." + stop},
+		{"looping, doing unknown", doing(loop, "  \n"), looping + stop},
+		{"the first line only", doing(stall, "Bash cat <<EOF\nsecond"), stalled + ", last doing: Bash cat <<EOF" + stop},
+		{"a long call is cut", doing(stall, strings.Repeat("x", 250)), stalled + ", last doing: " + strings.Repeat("x", 200) + stop},
+		{"a known token withholds the call", doing(stall, "Bash push ghp_"+strings.Repeat("A1b2", 9)),
+			stalled + ", last doing: withheld: it holds a GitHub token" + stop},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := newRecorder(t, 0)
+			(&Notifier{DiscordWebhook: rec.discordURL()}).AgentStuck(context.Background(), tt.a)
+			sent := rec.got()
+			if len(sent) != 1 {
+				t.Fatalf("posted %d times, want 1", len(sent))
+			}
+			if got := messageOf(t, sent[0]); got != tt.want {
+				t.Errorf("sent\n  %q\nwant\n  %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // ---- The reason line -----------------------------------------------------
 
 func TestFirstLine(t *testing.T) {
@@ -297,6 +334,7 @@ func TestDisabledNotifierDoesNothing(t *testing.T) {
 		n.Blocked(context.Background(), "T-1", "boom")
 		n.CIBlocked(context.Background(), "T-1", "", 1)
 		n.Stalled(context.Background(), time.Minute, "CI")
+		n.AgentStuck(context.Background(), AgentStuck{TaskID: "T-1"})
 		if n.Test(context.Background(), "x") {
 			t.Error("Test reported success with no channels")
 		}
@@ -312,6 +350,7 @@ func TestDisabledNotifierDoesNothing(t *testing.T) {
 		n.Blocked(context.Background(), "T-1", "boom")
 		n.CIBlocked(context.Background(), "T-1", "", 1)
 		n.Stalled(context.Background(), time.Minute, "CI")
+		n.AgentStuck(context.Background(), AgentStuck{TaskID: "T-1"})
 		if n.Test(context.Background(), "x") {
 			t.Error("Test on nil reported success")
 		}
@@ -471,7 +510,10 @@ func TestAMessageCannotPingTheChannel(t *testing.T) {
 		"blocked": func(n *Notifier) { n.Blocked(context.Background(), "T-1", reason) },
 		"stalled": func(n *Notifier) { n.Stalled(context.Background(), time.Minute, reason) },
 		"summary": func(n *Notifier) { n.RunSummary(context.Background(), reason) },
-		"digest":  func(n *Notifier) { n.Test(context.Background(), reason) },
+		"agent stuck": func(n *Notifier) {
+			n.AgentStuck(context.Background(), AgentStuck{TaskID: "T-1", Doing: reason})
+		},
+		"digest": func(n *Notifier) { n.Test(context.Background(), reason) },
 		"progress": func(n *Notifier) {
 			n.Progress(context.Background(), Progress{Blocked: []BlockedTask{{ID: "T-1", Reason: reason}}})
 		},
@@ -711,6 +753,9 @@ func TestEveryMessageIsCleaned(t *testing.T) {
 		"ci blocked": func(ctx context.Context, n *Notifier) { n.CIBlocked(ctx, "T-1", dirty, 3) },
 		"summary":    func(ctx context.Context, n *Notifier) { n.RunSummary(ctx, "Run r finished.\n"+dirty+"\nNext:") },
 		"budget":     func(ctx context.Context, n *Notifier) { n.BudgetAlert(ctx, budget.Alert{Provider: dirty}) },
+		"agent stuck": func(ctx context.Context, n *Notifier) {
+			n.AgentStuck(ctx, AgentStuck{TaskID: "T-1", Doing: dirty})
+		},
 		"digest and test": func(ctx context.Context, n *Notifier) {
 			n.Test(ctx, DigestText("1 of 2 done.", []Milestone{{Name: dirty, Total: 2}}))
 		},

@@ -114,6 +114,34 @@ func (n *Notifier) Stalled(ctx context.Context, stalledFor time.Duration, waitin
 		stalledFor, firstLine(waitingOn, reasonMaxChars)))
 }
 
+// AgentStuck is a running attempt the agent watch thinks is stuck (Go only).
+type AgentStuck struct {
+	TaskID, Model string
+	// Doing is the tool call the agent last made, or the one it repeats, as
+	// its log has it; "" when not known.
+	Doing string
+	// For is how long it has been silent, or, when Looping, how long the
+	// attempt has run.
+	For     time.Duration
+	Looping bool
+}
+
+// AgentStuck announces an attempt that looks stalled or looping, with the
+// command that stops it. Doing comes from an agent's log, so it is cleaned and
+// cut like a block reason.
+func (n *Notifier) AgentStuck(ctx context.Context, a AgentStuck) {
+	icon, how, lead := ":hourglass:", "silent", ", last doing: "
+	if a.Looping {
+		icon, how, lead = ":repeat:", "repeating the same call", ": "
+	}
+	doing := ""
+	if strings.TrimSpace(a.Doing) != "" {
+		doing = lead + firstLine(a.Doing, reasonMaxChars)
+	}
+	n.send(ctx, fmt.Sprintf("%s orch: task `%s` (%s) looks stuck: %s for %s%s — stop it with `orch task stop --id %s`",
+		icon, a.TaskID, a.Model, how, a.For.Round(time.Second), doing, a.TaskID))
+}
+
 // BudgetAlert announces a provider whose budget window is near its cap, or
 // has reached it and is deferring tasks. The engine decides when; this only
 // words it.

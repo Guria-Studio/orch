@@ -96,8 +96,8 @@ brackets mark a field that is not always there.
   reason, exit_code, [failure_class]. All three: [permission_denials, quota,
   effective_model, effective_effort, effective_service_tier, recovered]. A
   failed attempt carries no cost.
-- `operator_stop`: hold, [stopped, exit_code, pid, requested_by], and the
-  optional fields of an outcome when it is one.
+- `operator_stop`: hold, [stopped, exit_code, pid, requested_by], and, when it
+  is an outcome, attempt and an outcome's optional fields.
 - `retry`: attempt, reason, cli_model, failure_class. `escalate`: attempt,
   from_route, to_route, from_cli_model, to_cli_model, failure_class, reason.
 - `block`, `provider_skip`, `id_spoof_detected`: reason. `budget_skip`:
@@ -123,8 +123,8 @@ brackets mark a field that is not always there.
   blocked, [with_file, pr_url].
 - `model_mismatch`: attempt, fields, declared, effective, detail.
   `spec_ref_warning`: spec_ref, file, problem. `knowledge_used`: lessons.
-  `knowledge_edited`: action, lesson, source. `task_added` and `task_edited`:
-  source, [fields]. `salvage_accepted`: branch, from, commits, base.
+  `knowledge_edited`: action, lesson, source. `task_added`: source.
+  `task_edited`: source, [fields]. `salvage_accepted`: branch, from, commits, base.
 - `budget_alert`: level, tokens_used, cap, pct_of_cap. `budget_pause`:
   reset_at, wait_seconds. `reconciled`: pid, reason. `sprint_done`: total, done,
   blocked, todo, backlog, in_progress, dispatched, mode.
@@ -245,7 +245,9 @@ each stored event with the same function.
 RunEnd struct { Event *Event; LastTS string }` and `(b *SQLite) RunEnd(ctx
 context.Context, runID string) (RunEnd, error)`: `Event` is the run's newest
 `run_ended`, else its newest `sprint_done`, else nil; `LastTS` is the time of
-the run's newest event by id, empty when it has none. It filters by project and
+the run's newest event by id, empty when it has none. A `reconciled` event does
+not count for it: a later sweep writes it under the dead run's id, so its time is
+the clean-up's. It filters by project and
 run (`idx_events_run_ts` serves it) and never loads the whole log. Add it to
 `Backend` in `internal/state/backend.go`, and to the test doubles the compiler
 then names.
