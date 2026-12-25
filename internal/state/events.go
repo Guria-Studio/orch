@@ -78,6 +78,8 @@ type RunEnd struct {
 	// nil.
 	Event *Event
 	// LastTS is the time of the run's newest event, "" when it has none.
+	// reconciled events do not count: a later sweep writes them under the dead
+	// run's id, so their time is the clean-up's and not the death's.
 	LastTS string
 }
 
@@ -88,7 +90,7 @@ func (b *SQLite) RunEnd(ctx context.Context, runID string) (RunEnd, error) {
 	var out RunEnd
 	err := b.db.read.QueryRowContext(ctx,
 		`SELECT ts FROM events INDEXED BY idx_events_run_ts
-		  WHERE run_id = ? AND project_id = ?
+		  WHERE run_id = ? AND project_id = ? AND event_type <> 'reconciled'
 		  ORDER BY id DESC LIMIT 1`, runID, b.projectID).Scan(&out.LastTS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil

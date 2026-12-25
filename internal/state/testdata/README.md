@@ -140,3 +140,14 @@ import `orchestrator.*`, so they run against a `python-legacy` checkout). Nothin
 regenerates them any more, so a Go change that moves one of these files is a
 deliberate divergence from the last Python release, edited in the same PR that
 says why.
+
+## `event-fields.json`
+
+Not a frozen golden, and Python had no part in it: it is the copy of
+`state.EventFields` (`internal/state/eventfields.go`) that a desktop page test
+reads. When the table changes, the file changes with it.
+
+To update it, run
+`go test ./internal/state -run TestEventFieldsFileMatchesTheTable`: on a
+difference the test prints the whole expected JSON. Replace the file's content
+with it.
