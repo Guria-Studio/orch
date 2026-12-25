@@ -205,22 +205,44 @@ func runOnTheWire(run *project.RunInfo) *nowRun {
 }
 
 // runSpend is what run cost: the spend rows dated from its start to its end,
-// or to now when it has no known end. They include what no event says, the
-// cost of a failed attempt and of a local review. nil when it cannot be read.
+// or to now while it is live. They include what no event says, the cost of a
+// failed attempt and of a local review. nil when it cannot be read, or when
+// nothing says since or until when.
 //
-// Its limit is the run receipt's (internal/receipt): a spend row carries no
-// run id, so runs that overlap with --task-locks share their rows.
+// The end is the run receipt's (internal/receipt), so the two give one cost
+// (TestNowAndTheReceiptGiveARunOneCost): when a finished run finished, and any
+// other run's last event, which may be an agent it did not wait for. The limit
+// is the receipt's too: a spend row carries no run id, so runs that overlap
+// with --task-locks share their rows.
 func (s *Server) runSpend(ctx context.Context, run project.RunInfo) *float64 {
-	start, ok := project.ParseTS(run.StartedAt)
-	if !ok { // from no start, it would be everything the project ever spent
-		return nil
-	}
-	spends, err := s.state.AllSpend(ctx, start)
-	if err != nil {
+	unavailable := func(err error) *float64 {
 		s.log.Error("dashboard: what the run spent is unavailable", "project", s.paths.ID, "err", err)
 		return nil
 	}
-	if end, ok := project.ParseTS(run.EndedAt); ok {
+	start, ok := project.ParseTS(run.StartedAt)
+	if !ok {
+		return nil
+	}
+	live := run.State == project.RunLive
+	var end time.Time
+	if !live {
+		endedAt := run.EndedAt
+		if run.State != project.RunFinished {
+			last, err := s.state.RunEnd(ctx, run.RunID)
+			if err != nil {
+				return unavailable(err)
+			}
+			endedAt = last.LastTS
+		}
+		if end, ok = project.ParseTS(endedAt); !ok {
+			return nil
+		}
+	}
+	spends, err := s.state.AllSpend(ctx, start)
+	if err != nil {
+		return unavailable(err)
+	}
+	if !live {
 		spends = slices.DeleteFunc(spends, func(row project.Spend) bool {
 			at, _ := project.ParseTS(row.TS) // AllSpend gives only dated rows
 			return at.After(end)

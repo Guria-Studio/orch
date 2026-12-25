@@ -407,23 +407,24 @@ func TestNowSaysWhatTheRunSpent(t *testing.T) {
 		spend("gpt-5", 1_000_000, 0, 0, runEnd, "T-1"),                         // a review the CLI did not price: $2.50
 		spend("claude-sonnet-4-6", 10, 10, 200, "2026-09-16T11:00:01Z", "T-1"), // after it
 	}
-	finished := map[string]state.RunEnd{"run-1": ended("run_ended", map[string]any{"reason": "finished"})}
+	finished := ended("run_ended", map[string]any{"reason": "finished"})
 	for _, tt := range []struct {
 		name  string
 		start string
-		ends  map[string]state.RunEnd
+		end   state.RunEnd
 		err   error
 		want  *float64
 	}{
 		{"an ended run", runStart, finished, nil, new(4.0)},
-		{"a run with no known end, up to now", runStart, nil, nil, new(204.0)},
-		{"nothing spent yet", "2026-09-16T12:00:00Z", nil, nil, new(0.0)},
+		{"a run nothing says the end of, up to its last event", runStart, state.RunEnd{LastTS: runLast}, nil, new(1.5)},
+		{"a run with no event", runStart, state.RunEnd{}, nil, nil},
+		{"nothing spent", "2026-09-16T12:00:00Z", state.RunEnd{LastTS: "2026-09-16T12:10:00Z"}, nil, new(0.0)},
 		{"a failed read", runStart, finished, errBoom, nil},
 		{"a start that cannot be read", "yesterday", finished, nil, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := &fakeState{
-				spends: spends, spendErr: tt.err, runEnds: tt.ends,
+				spends: spends, spendErr: tt.err, runEnds: map[string]state.RunEnd{"run-1": tt.end},
 				runs: []state.Run{{RunID: "run-1", StartedAt: tt.start, Mode: "auto", Status: "live"}},
 			}
 			run := readNow(t, newReadServer(t, f)).Run
@@ -432,6 +433,89 @@ func TestNowSaysWhatTheRunSpent(t *testing.T) {
 			}
 			if (run.SpentUSD == nil) != (tt.want == nil) || (tt.want != nil && *run.SpentUSD != *tt.want) {
 				t.Errorf("spent_usd = %s, want %s", usd(run.SpentUSD), usd(tt.want))
+			}
+		})
+	}
+}
+
+// A live run is counted up to now, not up to its last event.
+func TestNowCountsALiveRunUpToNow(t *testing.T) {
+	start := time.Now()
+	run := readNow(t, newReadServer(t, &fakeState{
+		spends: []state.Spend{
+			spend("claude-sonnet-4-6", 10, 10, 100, state.FormatTS(start.Add(-time.Hour)), "T-1"),
+			spend("claude-sonnet-4-6", 10, 10, 0.5, state.FormatTS(start), "T-1"),
+			spend("claude-sonnet-4-6", 10, 10, 1, state.FormatTS(start.Add(time.Minute)), "T-1"),
+		},
+		runs:    []state.Run{{RunID: "run-1", StartedAt: state.FormatTS(start), Mode: "auto", Status: "live", ParentPID: os.Getpid()}},
+		runEnds: map[string]state.RunEnd{"run-1": {LastTS: state.FormatTS(start)}},
+	})).Run
+	if run == nil || run.Status != "live" || run.SpentUSD == nil || *run.SpentUSD != 1.5 {
+		t.Errorf("run = %+v, want a live one that spent 1.5", run)
+	}
+}
+
+// aRun is a real database whose latest run is run: StartRun always writes one
+// of this process, which is alive.
+type aRun struct {
+	*state.SQLite
+	run state.Run
+}
+
+func (a aRun) LatestRun(context.Context) (state.Run, error) { return a.run, nil }
+
+// The page shows what the run spent above the same run's receipt.
+func TestNowAndTheReceiptGiveARunOneCost(t *testing.T) {
+	ev := func(eventType, ts string, extra map[string]any) state.Event {
+		e := event(eventType, ts, extra)
+		e.RunID, e.TaskID = "run-1", "T-1"
+		return e
+	}
+	reason := func(r string) map[string]any { return map[string]any{"reason": r} }
+	const after = "2026-09-16T11:30:00Z"
+	dispatch := ev("dispatch", runStart, nil)
+	for _, tt := range []struct {
+		name   string
+		pid    int
+		events []state.Event
+		want   float64
+	}{
+		{"finished", goneProcess, []state.Event{dispatch, ev("sprint_done", runEnd, nil), ev("run_ended", runEnd, reason("finished")), ev("success", after, nil)}, 3},
+		{"stopped, and an agent it did not wait for ended later", goneProcess, []state.Event{dispatch, ev("run_ended", runEnd, reason("stopped")), ev("fail", after, nil)}, 7},
+		{"died", goneProcess, []state.Event{dispatch, ev("success", runLast, nil)}, 1},
+		{"nothing says how it ended", 0, []state.Event{dispatch, ev("success", runLast, nil)}, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			db, _, err := state.Open(ctx, filepath.Join(root, "orch.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			b := state.NewSQLite(db, "demo", root)
+			if err := b.StartRun(ctx, "run-1", "auto"); err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range tt.events {
+				if err := b.AppendEvent(ctx, "run-1", e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for ts, cost := range map[string]float64{"2026-09-16T10:20:00Z": 1, runEnd: 2, after: 4, "2026-09-16T12:00:00Z": 8} {
+				if err := b.RecordSpend(ctx, spend("claude-sonnet-4-6", 10, 10, cost, ts, "T-1")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := newReadServer(t, aRun{b, state.Run{RunID: "run-1", StartedAt: runStart, Mode: "auto", Status: "live", ParentPID: tt.pid}})
+
+			var got receiptPayload
+			decode(t, get(t, s, "/api/receipt?run=run-1"), &got)
+			if got.Receipt == nil || got.Receipt.TotalCostUSD != tt.want {
+				t.Fatalf("receipt = %+v, want a cost of %v", got.Receipt, tt.want)
+			}
+			if run := readNow(t, s).Run; run == nil || run.SpentUSD == nil || *run.SpentUSD != tt.want {
+				t.Errorf("/api/now = %+v, want a cost of %v, as in the receipt", run, tt.want)
 			}
 		})
 	}
