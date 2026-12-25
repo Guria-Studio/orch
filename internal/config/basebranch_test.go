@@ -7,7 +7,8 @@ import (
 )
 
 // dispatch.base_branch reaches git as an argument (`git fetch origin <base>`):
-// a value git would read as an option is refused at load.
+// a value git would read as an option, or as a refspec that moves another
+// branch, is refused at load.
 func TestBaseBranchNotAnOption(t *testing.T) {
 	cases := []struct {
 		name, yaml string
@@ -17,6 +18,7 @@ func TestBaseBranchNotAnOption(t *testing.T) {
 		{"empty", "dispatch: {base_branch: ''}\n", false},
 		{"a long option", "dispatch: {base_branch: '--upload-pack=touch x;git-upload-pack'}\n", true},
 		{"a short option", "dispatch: {base_branch: '-f'}\n", true},
+		{"a refspec", "dispatch: {base_branch: '+main:refs/heads/other'}\n", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

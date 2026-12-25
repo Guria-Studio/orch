@@ -28,7 +28,7 @@ var ErrFileBackend = errors.New(
 type BaseBranchError struct{ Value string }
 
 func (e *BaseBranchError) Error() string {
-	return fmt.Sprintf("dispatch.base_branch: %q starts with -, which git reads as an option, not a branch", e.Value)
+	return fmt.Sprintf("dispatch.base_branch: %q is not a branch name: one never starts with - (git reads an option) nor holds a : (git reads a refspec)", e.Value)
 }
 
 // Result is a loaded config plus everything worth telling the operator once.
@@ -266,8 +266,9 @@ func validate(cfg *Config) error {
 			return fmt.Errorf("%s: %q is not one of block, warn, off", key, *v)
 		}
 	}
-	// git is given it as an argument (`git fetch origin <base>`).
-	if strings.HasPrefix(cfg.Dispatch.BaseBranch, "-") {
+	// git is given it as an argument (`git fetch origin <base>`), where a
+	// refspec such as +main:refs/heads/x would move the person's own branch x.
+	if b := cfg.Dispatch.BaseBranch; strings.HasPrefix(b, "-") || strings.Contains(b, ":") {
 		return &BaseBranchError{Value: cfg.Dispatch.BaseBranch}
 	}
 	if cfg.Dispatch.MinFreeDiskMB < 0 {

@@ -784,7 +784,8 @@ it), servers, and the limits: files the commands call are not checked;
 `orch run` reads the config again when it starts and again in each worktree, so
 a file changed after the question is not covered; without `verify.commands` the
 question says that orch runs the checks it detects in each task, because the
-exact ones are only known there; an ACP agent of orch's own registry is not in
+exact ones are only known there, so allowing it allows whatever checks the task's
+copy holds later; an ACP agent of orch's own registry is not in
 the list; hooks of the agents' own
 tools (`.claude/settings.json`), MCP servers and git hooks are not in the list.
 Correct the point of the older section that says orch runs the project's
