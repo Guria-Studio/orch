@@ -104,21 +104,37 @@ func TestMainOrder(t *testing.T) {
 	}
 }
 
-// Wails' own listener destroys the window, and only a hook runs before it.
-func TestClosingIsAHook(t *testing.T) {
-	found := 0
-	for _, c := range mainCalls(t) {
-		for _, arg := range c.Args {
-			if types.ExprString(arg) != "wevents.Common.WindowClosing" {
+// The window events the keeper needs, and how each is registered: closing with
+// RegisterHook, because Wails' own listener destroys the window and only a hook
+// runs before it.
+func TestWindowEventsReachTheKeeper(t *testing.T) {
+	calls := mainCalls(t)
+	for event, want := range map[string]struct{ register, handler string }{
+		"wevents.Common.WindowClosing":      {"window.RegisterHook", "keeper.closing"},
+		"wevents.Common.WindowFullscreen":   {"window.OnWindowEvent", "keeper.enteredFullscreen"},
+		"wevents.Common.WindowUnFullscreen": {"window.OnWindowEvent", "keeper.leftFullscreen"},
+	} {
+		found := 0
+		for _, c := range calls {
+			if len(c.Args) != 2 || types.ExprString(c.Args[0]) != event {
 				continue
 			}
 			found++
-			if sel, ok := c.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "RegisterHook" {
-				t.Errorf("WindowClosing is given to %s, want RegisterHook", types.ExprString(c.Fun))
+			if got := types.ExprString(c.Fun); got != want.register {
+				t.Errorf("%s is given to %s, want %s", event, got, want.register)
+			}
+			handled := false
+			ast.Inspect(c.Args[1], func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				handled = handled || ok && types.ExprString(call.Fun) == want.handler
+				return true
+			})
+			if !handled {
+				t.Errorf("%s does not call %s", event, want.handler)
 			}
 		}
-	}
-	if found != 1 {
-		t.Errorf("main() registers WindowClosing %d times, want 1", found)
+		if found != 1 {
+			t.Errorf("main() registers %s %d times, want 1", event, found)
+		}
 	}
 }

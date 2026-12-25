@@ -154,6 +154,7 @@ func main() {
 	// the app's list before their closing events are handled, so on a quit
 	// they find no window and this never runs.
 	window.RegisterHook(wevents.Common.WindowClosing, func(e *application.WindowEvent) { keeper.closing(e.Cancel) })
+	window.OnWindowEvent(wevents.Common.WindowFullscreen, func(*application.WindowEvent) { keeper.enteredFullscreen() })
 	window.OnWindowEvent(wevents.Common.WindowUnFullscreen, func(*application.WindowEvent) { keeper.leftFullscreen() })
 	// The Dock needs nothing: Wails shows the hidden window when its icon is
 	// clicked and no window is visible.

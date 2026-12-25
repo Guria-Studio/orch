@@ -21,26 +21,30 @@ type windowKeeper struct {
 	show            func()
 
 	mu sync.Mutex
-	// hideAfterExit is set while a closed window leaves full screen.
+	// hideAfterExit is set from a close until the window hides, which in full
+	// screen is once it has left it. Only reveal gives the hide up: focus does
+	// not, as leaving full screen may itself focus the window.
 	hideAfterExit bool
 }
 
 // closing answers the window's closing event, whose cancel keeps Wails from
 // destroying the window. One in full screen leaves it before it hides:
-// hidden there, it would leave its Space empty and black.
+// hidden there, it would leave its Space empty and black. The hide is noted
+// before asking, so full screen ending meanwhile finds it, and a close outside
+// full screen clears what an earlier one left pending.
 func (k *windowKeeper) closing(cancel func()) {
 	cancel()
-	if !k.fullscreen() {
-		k.hide()
-		return
-	}
 	k.mu.Lock()
 	k.hideAfterExit = true
 	k.mu.Unlock()
-	k.leaveFullscreen()
+	if k.fullscreen() {
+		k.leaveFullscreen()
+		return
+	}
+	k.leftFullscreen()
 }
 
-// leftFullscreen hides the window when closing it is what ended full screen.
+// leftFullscreen hides a closed window, now out of full screen, once.
 func (k *windowKeeper) leftFullscreen() {
 	k.mu.Lock()
 	hide := k.hideAfterExit
@@ -48,6 +52,18 @@ func (k *windowKeeper) leftFullscreen() {
 	k.mu.Unlock()
 	if hide {
 		k.hide()
+	}
+}
+
+// enteredFullscreen asks again for the exit of a window closed while it was
+// still animating into full screen, when macOS ignores the first request. It
+// cannot loop: each entry asks once, and the exit clears the pending hide.
+func (k *windowKeeper) enteredFullscreen() {
+	k.mu.Lock()
+	leave := k.hideAfterExit
+	k.mu.Unlock()
+	if leave {
+		k.leaveFullscreen()
 	}
 }
 
