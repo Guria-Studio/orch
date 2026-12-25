@@ -18,8 +18,8 @@ import (
 // untouched: the page translates them by code.
 //
 // The state these calls answer is the state of the moment of the call. What
-// the page shows as "running" comes from the dashboard (project.RunLockHeld),
-// never from here.
+// the page shows as "running" comes from the dashboard (project.ReadRun), never
+// from here.
 
 // runDeadline bounds run.start and run.stop: run.start waits for the new run
 // to take the project's lock, so it is longer than a plain call, but a

@@ -14,8 +14,8 @@ type Event = { ts: string; task_id?: string; event_type: string; backend: string
 type Step = { kind: "start" | "text" | "tool" | "error" | "end"; tool?: string; detail?: string };
 
 // Events, oldest first: a task's (taskId) or the project's (""). Re-read every
-// `every` ms while live, and whenever stamp changes. The server takes its
-// window of `limit` events before the task filter.
+// `every` ms while live, and whenever stamp changes. They are the last `limit`
+// events of that task, or of the project.
 export function useEvents(project: ProjectRef, taskId: string, live: boolean, stamp: string, limit = 200, every = 5_000): Event[] {
   const base = projectBase(project); // /r/<sid>/p/<id> for a project on a server
   const [events, setEvents] = useState<Event[]>([]);
