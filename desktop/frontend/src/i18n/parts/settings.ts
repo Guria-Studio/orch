@@ -118,7 +118,7 @@ export const en = {
 
   "settings.moved_aside": "orch could not read its settings and started with empty ones. Your file was not deleted: it is at {path}",
   "settings.not_moved": "orch could not read its settings at {path}. Fix that file and restart orch: no change is saved until then",
-  "code.settings.unreadable": "{path} cannot be read, so nothing was saved; restart orch to move it aside",
+  "code.settings.unreadable": "orch could not read {path}, so nothing is saved until you restart orch",
 };
 
 export const es = {
@@ -238,7 +238,7 @@ export const es = {
 
   "settings.moved_aside": "orch no pudo leer su configuración y empezó con una vacía. Tu archivo no se borró: está en {path}",
   "settings.not_moved": "orch no pudo leer su configuración en {path}. Arregla ese archivo y reinicia orch: hasta entonces no se guarda ningún cambio",
-  "code.settings.unreadable": "{path} no se puede leer, así que no se guardó nada; reinicia orch para apartarlo",
+  "code.settings.unreadable": "orch no pudo leer {path}, así que no se guarda nada hasta que reinicies orch",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -358,5 +358,5 @@ export const pt = {
 
   "settings.moved_aside": "O orch não conseguiu ler as configurações e começou com uma vazia. Seu arquivo não foi apagado: está em {path}",
   "settings.not_moved": "O orch não conseguiu ler as configurações em {path}. Corrija esse arquivo e reinicie o orch: até lá, nenhuma alteração é salva",
-  "code.settings.unreadable": "{path} não pode ser lido, então nada foi salvo; reinicie o orch para movê-lo",
+  "code.settings.unreadable": "O orch não conseguiu ler {path}, então nada é salvo até você reiniciar o orch",
 } satisfies Shape<typeof en>;

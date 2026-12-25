@@ -91,7 +91,7 @@ func loadSettings(path string) (Settings, error) {
 func saveSettings(path string, s Settings) error {
 	_, refused := refusedSettings.Load(path)
 	if _, err := loadSettings(path); refused || err != nil {
-		return codedErr("settings.unreadable", path+" cannot be read, so nothing was saved; restart orch to move it aside", "path", path)
+		return codedErr("settings.unreadable", "orch could not read "+path+", so nothing is saved until you restart orch", "path", path)
 	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
