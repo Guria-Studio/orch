@@ -121,7 +121,8 @@ starting a second copy. *Quit orch* in the tray menu or ⌘Q ends it.
    - A drafts file that does not load is renamed to
      `drafts.json.broken-<UTC time>`, never overwritten or deleted, and the
      window says where it is. If you repair it, put it back as `drafts.json`
-     with orch closed: while it runs, the next copy would replace it.
+     with orch closed: while it runs, the next copy would replace it. One that
+     cannot be read or renamed is left as it is, and the window says so.
 
    Move and copy inside the tree (one batch, one call to `Files.Transfer`):
    - **Drag and drop**: drag a row onto a folder to move it there. Hold
