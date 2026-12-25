@@ -58,6 +58,7 @@ func TestJudgeRun(t *testing.T) {
 	cases := []struct {
 		name      string
 		parentPID int
+		status    string
 		end       RunEnd
 		ev        RunEvidence
 		want      RunInfo
@@ -104,6 +105,15 @@ func TestJudgeRun(t *testing.T) {
 				Process: procs{own: older}.probe},
 			want: judged(RunEnded)},
 
+		{name: "old row, lock of a later run", end: open,
+			ev: RunEvidence{LockPID: own, LockStarted: runStart.Add(24 * time.Hour).Format(time.RFC3339),
+				Process: procs{own: runStart.Add(24 * time.Hour)}.probe},
+			want: judged(RunEnded)},
+		{name: "a row of the Python line whose process is gone", parentPID: own, status: "done", end: open,
+			ev: RunEvidence{Process: procs{}.probe}, want: judged(RunEnded)},
+		{name: "a row of the Python line whose pid was reused", parentPID: own, status: "done", end: open,
+			ev: RunEvidence{Process: procs{own: runStart.Add(time.Hour)}.probe}, want: judged(RunEnded)},
+
 		{name: "no pid and a live dispatch", end: open,
 			ev: RunEvidence{Dispatches: []Dispatch{{RunID: "r1", PID: own}}}, want: judged(RunLive)},
 		{name: "no pid and a dead dispatch", end: open,
@@ -127,7 +137,7 @@ func TestJudgeRun(t *testing.T) {
 				}
 			}
 			c.ev.Alive = alive
-			run := Run{RunID: "r1", StartedAt: runStartTS, UpdatedAt: runStartTS, Mode: "auto", ParentPID: c.parentPID}
+			run := Run{RunID: "r1", StartedAt: runStartTS, UpdatedAt: runStartTS, Mode: "auto", ParentPID: c.parentPID, Status: c.status}
 			if got := JudgeRun(run, c.end, c.ev); got != c.want {
 				t.Errorf("JudgeRun = %+v, want %+v", got, c.want)
 			}

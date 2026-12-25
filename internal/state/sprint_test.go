@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -233,6 +235,50 @@ func TestLastEventByTask(t *testing.T) {
 	}
 	if len(none) != 0 {
 		t.Errorf("got %d entries for an empty id list", len(none))
+	}
+}
+
+// What needs a person is asked for every project every few seconds, so the
+// query reads the entries of the tasks it is asked about and nothing else of
+// the project's events (migration 018).
+func TestLastEventByTaskReadsOnlyItsTasks(t *testing.T) {
+	ctx := context.Background()
+	b := seeded(t, "T1", "T2")
+	for name, c := range map[string]struct {
+		ids  []string
+		want string
+	}{
+		"some tasks": {[]string{"T1", "T2"}, "SEARCH events USING COVERING INDEX idx_events_project_task (project_id=? AND task_id=?)"},
+		"every task": {nil, "SEARCH events USING COVERING INDEX idx_events_project_task (project_id=?)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q, args := lastEventByTaskQuery(b.projectID, c.ids)
+			rows, err := b.db.read.QueryContext(ctx, "EXPLAIN QUERY PLAN "+q, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = rows.Close() }()
+			var plan []string
+			for rows.Next() {
+				var id, parent, unused int
+				var step string
+				if err := rows.Scan(&id, &parent, &unused, &step); err != nil {
+					t.Fatal(err)
+				}
+				plan = append(plan, step)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(plan, c.want) {
+				t.Errorf("plan = %q, want %q", plan, c.want)
+			}
+			for _, step := range plan {
+				if strings.Contains(step, "TEMP B-TREE") || strings.Contains(step, "SCAN e") {
+					t.Errorf("plan = %q, want no sort and no scan of the events", plan)
+				}
+			}
+		})
 	}
 }
 
