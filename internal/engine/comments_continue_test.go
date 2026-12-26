@@ -23,12 +23,21 @@ const commentedPR = "https://github.com/o/r/pull/7"
 // a comment on a line.
 func commented(t *testing.T) (*crashFixture, *fakeVCS) {
 	t.Helper()
+	return commentedWhenCI(t, "")
+}
+
+// commentedWhenCI is commented, sent while the row says ci of the PR's CI.
+func commentedWhenCI(t *testing.T, ci string) (*crashFixture, *fakeVCS) {
+	t.Helper()
 	f := newCrashFixture(t, nil)
 	v := &fakeVCS{createdPR: commentedPR, status: map[string]vcs.CIState{commentedPR: vcs.CISuccess}}
 	runPR(t, f, v, config.Guard{})
 	ctx := context.Background()
 	if err := f.db.Transition(ctx, "C-1", model.StatusDone, state.Note{}); err != nil {
 		t.Fatal(err)
+	}
+	if ci != "" {
+		setCI(t, f, ci)
 	}
 	steer := project.Steer{Backend: f.db, Root: f.s.Opts.Cwd, StateDir: f.s.Opts.StateDir,
 		BaseBranch: "main", Provider: v}
@@ -51,6 +60,9 @@ func runPR(t *testing.T, f *crashFixture, v *fakeVCS, g config.Guard, setup ...f
 	s.Opts.Cfg.Guard = g
 	for _, set := range setup {
 		set(s)
+	}
+	if f.pollsCI {
+		r.CI = &CIPoller{Provider: v, Backend: f.db, PollInterval: time.Millisecond}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()

@@ -51,6 +51,13 @@ func (s *Scheduler) commentsWaiting(ctx context.Context, taskID string) bool {
 	return prompt.LatestReview(s.taskComments(ctx, taskID)).Pending
 }
 
+// commentsOwed reports line comments whose work is still to be done over the
+// branch they are on.
+func (s *Scheduler) commentsOwed(ctx context.Context, taskID string) bool {
+	r := prompt.LatestReview(s.taskComments(ctx, taskID))
+	return r.Pending && r.Continue
+}
+
 // goesOnBranch reports that the task's line comments are pending and its work
 // goes on over its branch: a merged or closed PR's starts from the base.
 func (s *Scheduler) goesOnBranch(ctx context.Context, taskID string) bool {
