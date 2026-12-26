@@ -162,3 +162,53 @@ func TestTheNextRunReadsTheWorkBeforeCarryingItOn(t *testing.T) {
 		t.Errorf("the next agent saw work the guard blocks:\n%s", got)
 	}
 }
+
+// Nobody is there at night to merge two branches: the work is kept aside and
+// the task starts from the base, as a fresh worktree does.
+func TestABranchThatDivergedDoesNotBlockTheOwedRetry(t *testing.T) {
+	f, v, seen := handedByASmallRun(t, "echo x > left.txt", config.Guard{})
+	root := f.s.Opts.Cwd
+	gitRun(t, root, "push", "-q", "origin", "HEAD:refs/heads/orch/C-1")
+	runPR(t, f, v, config.Guard{})
+	if got := readSeen(t, seen); strings.Contains(got, "left.txt") {
+		t.Errorf("the agent did not start from the base:\n%s", got)
+	}
+	row, err := f.db.Task(context.Background(), "C-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status == model.StatusBlocked {
+		t.Errorf("the task is blocked: %s", row.Comments)
+	}
+	if got := gitText(t, root, "log", "--format=", "--name-only", "--branches=orch/C-1-salvage*"); !strings.Contains(got, "left.txt") {
+		t.Errorf("the earlier work is not kept on a salvage branch: %q", got)
+	}
+}
+
+// The next run does what the same run would have done: the third attempt's
+// escalation starts from the base, a hand-over goes on over the work.
+func TestAnEscalationOfTheAttemptOwesNoContinuation(t *testing.T) {
+	for cause, want := range map[string]bool{causeAttempt: false, causeFailed: true} {
+		t.Run(cause, func(t *testing.T) {
+			f := newCrashFixture(t, nil)
+			rec := StateRecorder{Backend: f.db}
+			for _, e := range []struct {
+				event string
+				extra map[string]any
+			}{
+				{EventDispatch, map[string]any{}},
+				{EventFail, map[string]any{"reason": "boom"}},
+				{EventEscalate, map[string]any{"cause": cause}},
+				{EventRetry, map[string]any{"reason": "boom"}},
+			} {
+				if err := rec.AppendEngineEvent(context.Background(), f.runID, e.event, "C-1", "claude", e.extra); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, owed, err := f.s.owedRetry(context.Background(), "C-1")
+			if err != nil || owed != want {
+				t.Errorf("owed = %v, %v; want %v", owed, err, want)
+			}
+		})
+	}
+}
