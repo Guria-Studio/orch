@@ -317,4 +317,20 @@ describe("buildFeed: the words that depend on how it happened", () => {
     const [alone] = feed([], line);
     expect([alone.kind, rowText(alone), alone.detail]).toEqual(["agent_looping", "The agent seems to repeat itself", "it made the same call 5 times in its last 8: Bash ls; pwd"]);
   });
+
+  it("a repeated call that may be ordinary work is no warning, in the event and in its log line", () => {
+    const line = "2026/12/22 15:41:00 INFO the agent repeats a call, which may be ordinary work: it made the same call 5 times in its last 20: Edit a.go task=T";
+    const edits = ev("agent_looping", "T", at, { call: "Edit a.go", vague: true });
+    const words = "The agent repeats a call; it may be ordinary work";
+    expect(feed([edits], line).map((r) => [r.source, r.severity, rowText(r), r.detail])).toEqual([["event", "info", words, "Edit a.go"]]);
+    expect(feed([], line).map((r) => [r.kind, r.severity, rowText(r), r.detail])).toEqual([["agent_looping", "info", words, "it made the same call 5 times in its last 20: Edit a.go"]]);
+  });
+
+  it("an agent that moves again is one row, after a silence or a loop", () => {
+    const why = "it no longer repeats the same call: Bash make test";
+    const line = `2026/12/22 15:41:00 INFO the agent is moving again: ${why} task=T`;
+    expect(feed([ev("agent_resumed", "T", at, { reason: why })], line).map((r) => [r.source, rowText(r), r.detail])).toEqual([["event", "The agent is moving again", why]]);
+    expect(feed([], line).map((r) => [r.kind, rowText(r), r.detail])).toEqual([["agent_resumed", "The agent is moving again", why]]);
+    expect(one("agent_resumed", { silent_s: 720 }).detail).toBeUndefined();
+  });
 });

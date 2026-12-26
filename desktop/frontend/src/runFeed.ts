@@ -187,8 +187,13 @@ const EVENTS: Record<string, EventWords> = {
   },
   provider_skip: { severity: "muted", key: "runfeed.ev.provider_skip", vars: provider, detail: reason },
   agent_stalled: { severity: "warn", key: "runfeed.ev.agent_stalled", detail: reason },
-  agent_resumed: { severity: "info", key: "runfeed.ev.agent_resumed" },
-  agent_looping: { severity: "warn", key: "runfeed.ev.agent_looping", detail: field("call") },
+  agent_resumed: { severity: "info", key: "runfeed.ev.agent_resumed", detail: reason },
+  // vague: the call reads the same for different work, as five edits of a file do.
+  agent_looping: {
+    severity: (x) => (x.vague === true ? "info" : "warn"),
+    key: (x) => (x.vague === true ? "runfeed.ev.agent_looping_vague" : "runfeed.ev.agent_looping"),
+    detail: field("call"),
+  },
   agent_waiting: { severity: "muted", key: "runfeed.ev.agent_waiting", detail: reason },
   spec_ref_warning: {
     severity: "warn",
@@ -322,6 +327,22 @@ const LOG: LogWords[] = [
     severity: "warn",
     key: "runfeed.ev.agent_stalled",
     detail: (_, l) => l.msg.slice("the agent may be stuck: ".length).split(";")[0],
+  },
+  {
+    msg: "the agent repeats a call, which may be ordinary work: ",
+    prefix: true,
+    kind: "agent_looping",
+    severity: "info",
+    key: "runfeed.ev.agent_looping_vague",
+    detail: (_, l) => l.msg.slice("the agent repeats a call, which may be ordinary work: ".length),
+  },
+  {
+    msg: "the agent is moving again: ",
+    prefix: true,
+    kind: "agent_resumed",
+    severity: "info",
+    key: "runfeed.ev.agent_resumed",
+    detail: (_, l) => l.msg.slice("the agent is moving again: ".length),
   },
   { msg: "no PR was opened", kind: "no_pr", severity: "warn", key: "runfeed.log.no_pr" },
   { msg: "orch run has made no progress", kind: "no_progress", severity: "warn", key: "runfeed.log.no_progress", detail: (a) => readable(a) },

@@ -59,7 +59,7 @@ type projectView struct {
 	// Stalled is the running tasks whose last event is agent_stalled: the
 	// watch saw their log go silent and nothing has happened since (#533).
 	Stalled map[string]bool
-	// Looping is the running tasks whose last event is agent_looping: the
+	// Looping is the running tasks whose last event is a sure loop: the
 	// watch saw their agent make the same call over and over.
 	Looping map[string]bool
 	// Waiting is the running tasks whose last event is agent_waiting: silent,
@@ -380,9 +380,10 @@ type waitingPayload struct {
 }
 
 // agentWatchStates is the running tasks whose last event is agent_stalled,
-// those whose last is agent_looping and those whose last is agent_waiting. The
-// watch records agent_resumed when the log grows again, and any other event (a
-// retry, a stop, a finish) moves the task on, so the last event is the answer.
+// those whose last is a loop (project.IsLoop) and those whose last is
+// agent_waiting. The watch records agent_resumed when the log grows again or
+// the loop ends, and any other event (a retry, a stop, a finish) moves the task
+// on, so the last event is the answer.
 // events come in timeline order.
 func agentWatchStates(tasks []model.Task, events []project.Event) (stalled, looping map[string]bool, waiting map[string]*waitingPayload) {
 	last := map[string]project.Event{}
@@ -394,12 +395,12 @@ func agentWatchStates(tasks []model.Task, events []project.Event) (stalled, loop
 		if t.Status != model.StatusInProgress {
 			continue
 		}
-		switch e := last[t.ID]; e.EventType {
-		case "agent_stalled":
+		switch e := last[t.ID]; {
+		case e.EventType == "agent_stalled":
 			stalled[t.ID] = true
-		case "agent_looping":
+		case project.IsLoop(e):
 			looping[t.ID] = true
-		case "agent_waiting":
+		case e.EventType == "agent_waiting":
 			w := &waitingPayload{Activity: extraString(e.Extra, "activity"), Evidence: extraString(e.Extra, "reason"), Since: e.TS}
 			w.FilesBytes, _ = extraInt(e.Extra, "files_bytes")
 			w.ReadBytes, _ = extraInt(e.Extra, "read_bytes")

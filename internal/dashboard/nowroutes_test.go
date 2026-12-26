@@ -534,12 +534,15 @@ func TestALoopingAgentIsShownWhereTheOperatorLooks(t *testing.T) {
 	const why = "it made the same call 5 times in its last 20: Read a.go"
 	looping := event("agent_looping", "2026-09-16T10:20:00Z", map[string]any{"reason": why})
 	resumed := event("agent_resumed", "2026-09-16T10:25:00Z", nil)
+	// Edits of one file: on record, and no loop (project.IsLoop).
+	vague := event("agent_looping", "2026-09-16T10:20:00Z", map[string]any{"reason": "it made the same call 5 times in its last 20: Edit a.go", "vague": true})
 	for _, tt := range []struct {
 		name   string
 		events []state.Event
 		want   bool
 	}{
 		{"looping last", []state.Event{looping}, true},
+		{"a call that may be ordinary work", []state.Event{vague}, false},
 		{"resumed after", []state.Event{looping, resumed}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -562,7 +565,8 @@ func TestALoopingAgentIsShownWhereTheOperatorLooks(t *testing.T) {
 				t.Error("a looping agent is shown stalled")
 			}
 			item := project.AttentionItem{TaskID: "T-1", Title: "Scaffold", Reason: project.AttentionLooping, Since: looping.TS, Detail: why}
-			if now.NeedsAttention == nil || slices.Contains(now.NeedsAttention.Items, item) != tt.want {
+			ofT1 := func(i project.AttentionItem) bool { return i.TaskID == "T-1" }
+			if now.NeedsAttention == nil || slices.Contains(now.NeedsAttention.Items, item) != tt.want || slices.ContainsFunc(now.NeedsAttention.Items, ofT1) != tt.want {
 				t.Errorf("needs_attention = %+v, want T-1 looping in it: %v", now.NeedsAttention, tt.want)
 			}
 

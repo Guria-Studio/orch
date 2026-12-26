@@ -91,7 +91,8 @@ type Item = { at: string; who: string; verb: string; body?: string; dot: string;
 function eventItem(e: Event): Item {
   const extra = e.raw?.extra ?? {};
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
-  const t = e.event_type;
+  // A repeated call that may be ordinary work has its own words and is no warning.
+  const t = e.event_type === "agent_looping" && extra.vague === true ? "agent_looping_vague" : e.event_type;
   const who = ["success", "fail", "timeout"].includes(t)
     ? e.backend || tr("tasks.who.agent")
     : t.startsWith("verify_")

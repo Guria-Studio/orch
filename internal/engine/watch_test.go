@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +20,8 @@ import (
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
+	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 func toolLine(id, cmd string) string {
@@ -464,6 +468,195 @@ func TestARepeatedWriteDoesNotSilenceALaterLoop(t *testing.T) {
 			}
 		})
 	}
+}
+
+// aSecondApart records like StateRecorder with each event a second after the
+// one before: the database keeps one event of a type per task and second, and
+// the looks these tests make in no time are 30 s apart in a run.
+type aSecondApart struct {
+	StateRecorder
+	at time.Time
+}
+
+func (r *aSecondApart) AppendEngineEvent(ctx context.Context, runID, eventType, taskID, backend string, extra map[string]any) error {
+	r.at = r.at.Add(time.Second)
+	return r.Backend.AppendEvent(ctx, runID, state.Event{RunID: runID, EventType: eventType, TaskID: taskID, Backend: backend, TS: state.FormatTS(r.at), Extra: extra})
+}
+
+// onRecord is the fixture recording in a real database, and what a person is
+// told of its task there, which is what every page and tool shows.
+func onRecord(t *testing.T, f *reapFixture) (events func() []state.Event, attention func() []project.AttentionItem) {
+	t.Helper()
+	b := openBackend(t)
+	f.s.Backend = &aSecondApart{StateRecorder: StateRecorder{Backend: b}, at: time.Now()}
+	f.s.Opts.RunID = "run-1"
+	ctx := context.Background()
+	running := task("C-1", 1, "claude/opus")
+	running.Status = model.StatusInProgress
+	return func() []state.Event {
+			all, err := b.AllEvents(ctx, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return all
+		}, func() []project.AttentionItem {
+			items, err := project.ReadAttention(ctx, b, []model.Task{running}, nil, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return items
+		}
+}
+
+// typesOf are the events' types, in order.
+func typesOf(events []state.Event) []string {
+	var out []string
+	for _, e := range events {
+		out = append(out, e.EventType)
+	}
+	return out
+}
+
+// Seven edits of one file are seven pieces of work that read the same. They
+// are on record as vague, and nobody is told that the agent is stuck.
+func TestEditsOfOneFileAreNotALoopToAnyone(t *testing.T) {
+	f, log := watchFixture(t)
+	n := announced(f)
+	events, attention := onRecord(t, f)
+	var logs strings.Builder
+	f.s.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	var edits strings.Builder
+	for i := range loopRepeats + 2 {
+		fmt.Fprintf(&edits, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"a.go","old_string":"v%d","new_string":"v%d"}}]}}`+"\n", i, i+1)
+	}
+	write(t, log, edits.String())
+	look(f, time.Now())
+
+	got := events()
+	if len(got) != 1 || got[0].EventType != EventAgentLooping || got[0].Extra["vague"] != true {
+		t.Fatalf("events = %v, want one agent_looping marked vague", typesOf(got))
+	}
+	if items := attention(); len(items) != 0 {
+		t.Errorf("attention = %+v, want nothing for ordinary edits", items)
+	}
+	wantStuck(t, n)
+	if out := logs.String(); !strings.Contains(out, "level=INFO") || !strings.Contains(out, "may be ordinary work") ||
+		strings.Contains(out, "stuck") || strings.Contains(out, "task stop") {
+		t.Errorf("logged %q, want an INFO line that says it may be ordinary work and no advice to stop it", out)
+	}
+}
+
+// A loop is told until its call stops coming up, and one that starts later is
+// told again.
+func TestALoopEndsAndALaterOneIsToldAgain(t *testing.T) {
+	f, log := watchFixture(t)
+	n := announced(f)
+	events, attention := onRecord(t, f)
+	now := time.Now()
+	attemptOf(f).StartedAt = now
+	lines, at := "", now
+	next := func(more string) {
+		lines += more
+		write(t, log, lines)
+		look(f, at)
+		at = at.Add(watchInterval)
+	}
+	others := func(name string, n int) string {
+		var b strings.Builder
+		for i := range n {
+			b.WriteString(toolLine("o", fmt.Sprintf("cat %s%d", name, i)))
+		}
+		return b.String()
+	}
+	wantTypes := func(when string, want ...string) {
+		t.Helper()
+		if got := typesOf(events()); !slices.Equal(got, want) {
+			t.Fatalf("%s: events = %v, want %v", when, got, want)
+		}
+	}
+	looping := func(when string, want bool) {
+		t.Helper()
+		items := attention()
+		if got := len(items) == 1 && items[0].Reason == project.AttentionLooping; got != want || len(items) > 1 {
+			t.Fatalf("%s: attention = %+v, want a looping item: %v", when, items, want)
+		}
+	}
+
+	next(strings.Repeat(toolLine("a", "make test"), loopRepeats))
+	wantTypes("the loop", EventAgentLooping)
+	looping("the loop", true)
+	if vague, there := events()[0].Extra["vague"]; there {
+		t.Errorf("a sure loop is marked vague: %v", vague)
+	}
+
+	// Its call still fills three of the last twenty: not over yet.
+	next(others("a", loopWindow-loopOver-1))
+	wantTypes("the call three times in the window", EventAgentLooping)
+	looping("the call three times in the window", true)
+
+	next(others("b", 1))
+	wantTypes("the call twice in the window", EventAgentLooping, EventAgentResumed)
+	looping("the loop is over", false)
+	ended := events()[1].Extra
+	if why, _ := ended["reason"].(string); !strings.Contains(why, "make test") {
+		t.Errorf("the end's reason = %q, want the call it no longer repeats", why)
+	}
+	if _, there := ended["silent_s"]; there {
+		t.Error("the end of a loop carries silent_s; there was no silence")
+	}
+	next(others("c", 3))
+	wantTypes("the end is told once", EventAgentLooping, EventAgentResumed)
+
+	next(strings.Repeat(toolLine("a", "make test"), loopRepeats))
+	wantTypes("a second loop", EventAgentLooping, EventAgentResumed, EventAgentLooping)
+	looping("a second loop", true)
+	loop := notify.AgentStuck{TaskID: "C-1", Model: "claude/opus", Doing: "Bash make test", Looping: true}
+	second := loop
+	second.For = at.Add(-watchInterval).Sub(now)
+	wantStuck(t, n, loop, second)
+}
+
+// One call with a long output leaves few calls in the part of the log the
+// watch reads: not seeing the loop there does not say it ended.
+func TestALongOutputDoesNotEndALoop(t *testing.T) {
+	f, log := watchFixture(t)
+	loop := strings.Repeat(toolLine("a", "make test"), loopRepeats)
+	write(t, log, loop)
+	now := time.Now()
+	look(f, now)
+	write(t, log, loop+toolLine("b", "cat big.txt")+strings.Repeat("x", watchTail)+"\n"+toolLine("c", "ls"))
+	look(f, now.Add(watchInterval))
+	if got := f.backend.eventTypes("C-1"); !equalStrings(got, []string{EventAgentLooping}) {
+		t.Errorf("events = %v, want the loop alone", got)
+	}
+}
+
+// The newest event is what a page shows, so the one that closes a silence would
+// hide a loop that goes on. The loop is recorded again and sent once.
+func TestALoopThatOutlastsASilenceIsStillShown(t *testing.T) {
+	f, log := watchFixture(t)
+	n := announced(f)
+	events, attention := onRecord(t, f)
+	now := time.Now()
+	attemptOf(f).StartedAt = now
+	loop := strings.Repeat(toolLine("a", "make test"), loopRepeats)
+	write(t, log, loop)
+	look(f, now)
+	look(f, now.Add(10*time.Minute))
+	write(t, log, loop+toolLine("a", "make test"))
+	look(f, now.Add(11*time.Minute))
+
+	want := []string{EventAgentLooping, EventAgentStalled, EventAgentResumed, EventAgentLooping}
+	if got := typesOf(events()); !slices.Equal(got, want) {
+		t.Fatalf("events = %v, want %v", got, want)
+	}
+	if items := attention(); len(items) != 1 || items[0].Reason != project.AttentionLooping {
+		t.Errorf("attention = %+v, want the loop that goes on", items)
+	}
+	told := notify.AgentStuck{TaskID: "C-1", Model: "claude/opus", Doing: "Bash make test"}
+	first, stall := told, told
+	first.Looping, stall.For = true, 10*time.Minute
+	wantStuck(t, n, first, stall)
 }
 
 // Which tools write is read from the words of their names, not from letters

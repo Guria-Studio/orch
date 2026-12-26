@@ -1515,22 +1515,29 @@ It records these events, which `orch events` and the task page show:
   has exited is never stalled or looping, however long its work then takes to
   verify (#992).
 - **`agent_resumed`**: the log of an agent flagged `agent_stalled` or
-  `agent_waiting` grew again. Until it does, the dashboard shows a stalled
-  task as stalled on Now (under attention, with `orch task stop`), on its
-  board card and in the list (#533).
+  `agent_waiting` grew again (the event says how long it was silent), or a loop
+  ended (it says which call is no longer repeated). Until then, the dashboard
+  shows a stalled task as stalled on Now (under attention, with `orch task
+  stop`), on its board card and in the list (#533), and a looping one as
+  looping.
 - **`agent_looping`**: one tool call (the same tool on the same command,
-  file or pattern) fills 5 of the attempt's last 20. Recorded once per attempt; a repeated
-  write, or call with no known target, is recorded apart and does not use that up.
+  file or pattern) fills 5 of the attempt's last 20. Recorded once per loop:
+  it ends when the call fills at most 2 of the last 20, and one that starts
+  later is recorded and sent again. If the agent goes silent during a loop and
+  then goes on with it, the loop is recorded again and not sent.
+  A repeated call of a tool that writes (`Edit`, `Write`, `TodoWrite` and their
+  like), or one whose target orch does not read (it is only the tool's name),
+  reads the same for different work: five edits of one file are not a loop. It
+  is recorded once per attempt with `vague: true`, and it is no alert: nothing
+  shows the task as looping and nothing is sent.
   Only the current attempt's part of the log is read.
   It reads the CLIs that stream their steps (claude, codex, opencode); gemini
   and agy write one object at the end and are covered by the stall check only.
 
 `agent_stalled` and `agent_looping` are also sent to the webhooks of
 [`notifications`](#notifications), once per episode, with what the agent was
-doing when its log tells; `agent_waiting` and `agent_resumed` send nothing.
-A repeated call of a tool that writes (`Edit`, `Write`, `TodoWrite` and their
-like), or one whose target orch does not read (it is only the tool's name), is
-recorded and not sent: it reads the same for different work.
+doing when its log tells; `agent_waiting`, `agent_resumed` and a vague
+`agent_looping` send nothing.
 `enabled: false` turns the messages off with the watch.
 
 Neither event stops the attempt: `orch task stop --id ID` does, and
