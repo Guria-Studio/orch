@@ -39,6 +39,16 @@ describe("apply", () => {
     expect(c.items).toHaveLength(1);
   });
 
+  it("marks the card still waiting when a new agent reuses an answered card's id", () => {
+    const perm = { id: "1", toolCall: { title: "Edit" }, options: [] };
+    const done = (choice: string) => ({ kind: "permission_done", permission: { id: "1", toolCall: null, options: null }, choice });
+    let c = apply(base, { kind: "permission", permission: perm });
+    c = apply(c, done("yes"));
+    c = apply(c, { kind: "permission", permission: perm });
+    c = apply(c, done("no"));
+    expect(c.items).toMatchObject([{ done: true, choice: "yes" }, { done: true, choice: "no" }]);
+  });
+
   it("shows a turn that failed or stopped early", () => {
     expect(apply(base, { kind: "turn_end", error: "agent crashed" }).items).toEqual([{ kind: "error", text: "agent crashed" }]);
     expect(apply(base, { kind: "turn_end", stopReason: "cancelled" }).items).toEqual([{ kind: "note", text: "Turn ended: cancelled" }]);
