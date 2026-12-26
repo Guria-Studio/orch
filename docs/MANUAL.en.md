@@ -833,6 +833,70 @@ pi/qwen:
   task_size: small
 ```
 
+**When the model server is off.** A server that does not answer is not the
+task's failure. `orch run` asks it before dispatching; while it does not answer,
+the tasks of its routes wait, spend no attempt and are not handed to another
+route, the other routes go on, and you get a notification. When it answers
+again they are dispatched, with another notification. An attempt that dies
+because of the server does not count against the task either. You start the
+server, or fix its key; there is nothing to do in orch. The address is the
+route's `server:`; a `pi` route with none takes it from pi's `models.json`, and
+orch reads the address there, never the key. `server: none` turns the check off.
+
+**When a small model cannot do its task.** It gets two tries (a failed local
+verify or a failed attempt), then the task is handed to a stronger route. A
+timeout hands it over at once; a rate limit or a permission error does not. The
+target is the route's `escalation_model`, else `supervision.handover_to`, else
+a Claude Sonnet route, else a Codex one. With none of them the task is blocked,
+and the message says which of the two keys to set. The next agent works on what
+the last one left. The task stays on its new route, even after a restart or
+after you set it back to `todo`. One run hands over at most 3 tasks
+(`supervision.max_handovers`; 0 is no cap): the next one is blocked, nothing
+else starts, the running agents finish, the run ends `stuck` and you are
+notified. A new `orch run` counts from zero.
+
+```yaml
+# config.yaml
+supervision:
+  handover_to: [claude/sonnet, codex/gpt-5.4]
+```
+
+**Sending a task back to its route.** Edit its model, to the small route's key
+even if `tasks.json` still names it:
+
+```bash
+orch task edit --id F1.T3 --model pi/qwen
+```
+
+**A stuck agent.** An agent is stuck when it shows no sign of life for
+`watch.stall_after_s` (10 minutes by default), or loops: it makes the same call
+5 times with no file of its worktree changed in between. Running the tests,
+editing and running them again is not a loop. On a small route orch stops that
+agent and hands the task over, keeping its work, and tells you why and after how
+long. On any other route it only tells you. To only be told for small routes
+too, set `supervision.cut_stuck_small: false`; with `watch.enabled: false` orch
+neither tells nor stops.
+
+**Timeouts and red CI.** A timeout is not retried unless you write
+`retry.timeout.max_attempts` (the first dispatch counts). `retry.ci_failed`
+says how often a red PR goes back to its agent; unwritten, `vcs.ci_max_retries`
+does, and `max_attempts: 0` sends nothing back. A red PR that cannot go back to
+its agent is blocked, so it does not hold the run open.
+
+**Waiting instead of looking.** `orch wait` returns when something needs your
+attention or the run ends, so a script or a chat agent does not have to poll:
+
+```bash
+orch run > run.log 2>&1 &
+orch wait --json
+```
+
+It exits `0` when the run finished with nothing to do, `3` when something needs
+attention (a question, a blocked task, a server that is off, a stuck agent),
+`4` when the run ended any other way and `5` when `--timeout` passed. To wait
+again, pass the `at` of the last result as `--since`, or it returns at once
+with the same item. All flags and exit codes are in [`CLI.md`](CLI.md).
+
 ```bash
 # Every task.model resolves to a router entry?
 orch router validate

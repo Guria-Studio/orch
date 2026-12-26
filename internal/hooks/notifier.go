@@ -19,7 +19,7 @@ type Next interface {
 	ServerDown(ctx context.Context, server string, routes []string, reason string)
 	ServerBack(ctx context.Context, server string, waited time.Duration)
 	HandedOver(ctx context.Context, task, from, to, cause string, after time.Duration)
-	HandoverCapped(ctx context.Context, task string, count int)
+	HandoverCapped(ctx context.Context, task string, count int, handed []string)
 }
 
 // Notifier passes each notification on to Next, first, and then fires the
@@ -104,8 +104,8 @@ func (n *Notifier) AgentStuck(ctx context.Context, a notify.AgentStuck) {
 }
 
 // HandoverCapped is needs_attention.
-func (n *Notifier) HandoverCapped(ctx context.Context, task string, count int) {
-	n.Next.HandoverCapped(ctx, task, count)
+func (n *Notifier) HandoverCapped(ctx context.Context, task string, count int, handed []string) {
+	n.Next.HandoverCapped(ctx, task, count, handed)
 	n.task(NeedsAttention, task, "")
 }
 

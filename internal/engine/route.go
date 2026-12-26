@@ -36,11 +36,26 @@ func (s *Scheduler) currentRoute(ctx context.Context, task model.Task) (key stri
 	}
 	route, ok = s.Routes[h.To]
 	// A target that now takes small tasks only is as gone as a removed one.
-	if ok = ok && !route.SmallTasks(); ok {
+	if ok && !route.SmallTasks() {
 		// Twice: the failover it may move to has settings of its own.
-		route = s.handed(s.routeFor(s.handed(route)))
+		return h.To, s.handed(s.routeFor(s.handed(route))), true, nil
 	}
-	return h.To, route, ok, nil
+
+	// Another is chosen, never the route it left. With none, ok is false and
+	// the key is the gone one.
+	own := s.Routes[task.Model]
+	key, route, ok = s.handoverTarget(ctx, own, task.Model)
+	if !ok {
+		return h.To, model.RouteEntry{}, false, nil
+	}
+	if err := s.recordHandover(ctx, task, route.Backend, key, h.Cause, 0, map[string]any{
+		"from_cli_model": own.CLIModel,
+		"to_cli_model":   route.CLIModel,
+		"reason":         "the route " + pyfmt.Quote(h.To) + " is gone",
+	}); err != nil {
+		return "", model.RouteEntry{}, false, fmt.Errorf("recording the new hand-over of %s: %w", task.ID, err)
+	}
+	return key, route, true, nil
 }
 
 // handed is route as a task handed over to it runs it: no third attempt

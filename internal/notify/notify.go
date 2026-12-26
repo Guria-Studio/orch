@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -189,9 +190,19 @@ func (n *Notifier) HandedOver(ctx context.Context, task, from, to, cause string,
 
 // HandoverCapped announces the run's cap on hand-overs: task stays where it
 // was, blocked, and nothing else starts.
-func (n *Notifier) HandoverCapped(ctx context.Context, task string, count int) {
-	n.send(ctx, fmt.Sprintf(":octagonal_sign: orch: hand-over cap reached (%d in this run): task %s is blocked and the run starts no more tasks",
-		count, quoted(task)))
+func (n *Notifier) HandoverCapped(ctx context.Context, task string, count int, handed []string) {
+	var names []string
+	for _, id := range handed {
+		if name := quoted(id); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	text := fmt.Sprintf(":octagonal_sign: orch: hand-over cap reached (%d in this run): task %s is blocked and the run starts no more tasks",
+		count, quoted(task))
+	if len(names) > 0 {
+		text += ". Handed over: " + strings.Join(names, ", ") + ". A new `orch run` goes on"
+	}
+	n.send(ctx, text)
 }
 
 // quoted is a name in backticks. Names come from files people and agents

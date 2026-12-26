@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -54,11 +55,27 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	stderr := e.Stderr
+	return fmt.Sprintf("worktree: git command failed for %s: %q: %s", e.TaskID, shown(strings.Join(e.Cmd, " ")), shownStderr(e.Stderr))
+}
+
+// userinfo is what comes between a URL's scheme and its host: a user, and
+// often a token. An scp-like git@host:path has no scheme and is not one.
+var userinfo = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s]*@`)
+
+// shown is text about a command as it may be printed: it reaches the task's
+// reason, the log, the dashboard and notices.
+func shown(text string) string {
+	return userinfo.ReplaceAllString(text, "${1}")
+}
+
+// shownStderr is shown, cut to 200 bytes. In that order: a cut through a URL
+// takes the "@" that says it has credentials.
+func shownStderr(stderr string) string {
+	stderr = shown(stderr)
 	if len(stderr) > 200 {
 		stderr = stderr[:200]
 	}
-	return fmt.Sprintf("worktree: git command failed for %s: %q: %s", e.TaskID, strings.Join(e.Cmd, " "), stderr)
+	return stderr
 }
 
 // Manager creates, commits, pushes and removes per-task git worktrees, all
@@ -86,6 +103,8 @@ type Manager struct {
 	// setupEnv is the environment each task's setup ran with, for the
 	// reinstall after a base merge changes a lockfile.
 	setupEnv map[string][]string
+	// handed is the tip of the branch Continue checked out, for SetAside.
+	handed map[string]string
 }
 
 // NewManager builds a Manager rooted at root. pushEnabled mirrors Python's
@@ -104,6 +123,7 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		active:      map[string]string{},
 		start:       map[string]string{},
 		setupEnv:    map[string][]string{},
+		handed:      map[string]string{},
 	}
 }
 
@@ -169,22 +189,30 @@ func (m *Manager) run(taskID string, args ...string) (string, error) {
 	// caller-supplied task IDs/branch names/messages, not arbitrary input.
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Dir = m.root
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A session of its own has no terminal, so nothing under git (ssh, a
+	// credential helper) can stop to ask on one; and the timeout takes the
+	// whole group, or a child still holding the pipes keeps Run waiting.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
-	if err == nil {
+	// ErrWaitDelay comes only after an exit 0: something git's hooks left
+	// running still holds the pipes.
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return stdout.String(), nil
 	}
 
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		return "", &Error{TaskID: taskID, Cmd: args, Stderr: stderr.String()}
+		return "", &Error{TaskID: taskID, Cmd: args, Stderr: shown(stderr.String())}
 	}
-	return "", fmt.Errorf("worktree: run %q for %s: %w", strings.Join(args, " "), taskID, err)
+	return "", fmt.Errorf("worktree: run %q for %s: %w", shown(strings.Join(args, " ")), taskID, err)
 }
 
 // runBestEffort runs args for one of the two cleanup steps (branch purge,
@@ -202,18 +230,15 @@ func (m *Manager) runBestEffort(taskID string, args ...string) error {
 
 // logGitWarning reports a best-effort git command's failure at WARN with
 // enough context to debug it (rule 19: never silently drop an error),
-// truncating stderr the same way *Error.Error() does.
+// showing the command and stderr as *Error.Error() does.
 func logGitWarning(taskID string, args []string, err error) {
 	stderr := err.Error()
 	var wtErr *Error
 	if errors.As(err, &wtErr) {
 		stderr = wtErr.Stderr
-		if len(stderr) > 200 {
-			stderr = stderr[:200]
-		}
 	}
 	slog.Warn("worktree: best-effort git command failed",
-		"task_id", taskID, "cmd", strings.Join(args, " "), "stderr", stderr)
+		"task_id", taskID, "cmd", shown(strings.Join(args, " ")), "stderr", shownStderr(stderr))
 }
 
 func pathExists(path string) bool {

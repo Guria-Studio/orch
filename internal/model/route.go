@@ -103,6 +103,10 @@ type RouteEntry struct {
 // route to hand it to (F29). What the published page says of one goes by it.
 const NoHandoverRoute = "no route to hand it to"
 
+// HandoverCapReached is in the reason of every task blocked because its run
+// had handed over as many as it may, and in how that run ended.
+const HandoverCapReached = "hand-over cap reached"
+
 // SmallTasks reports whether the route takes small tasks only.
 func (e RouteEntry) SmallTasks() bool {
 	return e.TaskSize != nil && *e.TaskSize == TaskSizeSmall

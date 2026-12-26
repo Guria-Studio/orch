@@ -54,6 +54,7 @@ const KIND_ICON: Record<string, LucideIcon> = {
   id_spoof_detected: ShieldAlert,
   spec_ref_warning: FileWarning,
   e2e_report: FlaskConical,
+  branch_salvaged: ArchiveRestore,
   salvage_accepted: ArchiveRestore,
   task_added: SquarePlus,
   task_edited: Pencil,

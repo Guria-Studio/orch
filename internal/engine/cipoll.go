@@ -186,6 +186,9 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 	acted := 0
 	green := map[string]state.TaskRuntime{}
 	for _, row := range pending {
+		if s.commentsWaiting(ctx, row.ID) {
+			continue // line comments came after this row was read
+		}
 		if row.PRURL == "" {
 			// Defensive: a row with no PR has no CI to ask about, and
 			// asking `gh` about an empty URL is an error per tick forever.
@@ -395,6 +398,10 @@ func (p *CIPoller) mergeGreen(ctx context.Context, s *Scheduler, row state.TaskR
 		delete(p.merges, row.ID)
 		return true, false
 	}
+	if s.commentsWaiting(ctx, row.ID) {
+		delete(p.merges, row.ID)
+		return true, false
+	}
 	err := p.Provider.MergePR(row.PRURL, p.Squash, p.MergeWhenPassing)
 	if err == nil {
 		delete(p.merges, row.ID)
@@ -575,7 +582,7 @@ func (p *CIPoller) ciFailed(ctx context.Context, s *Scheduler, row state.TaskRun
 	// never actually start: it would just sit until the process exits. Same
 	// unresolved failure, so it is left pending CI for the next run rather
 	// than spending a retry — or blocking the task — on nothing (#248).
-	if s.Draining() {
+	if s.Draining() || s.capped {
 		return
 	}
 	if row.CIAttempts >= p.maxRetries() {
@@ -638,7 +645,7 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 		return false
 	}
 	if !ok && key != task.Model {
-		p.block(ctx, s, row, goneRoute(key), false)
+		p.block(ctx, s, row, noRoute(goneRoute(key)), false)
 		return false
 	}
 	if !ok {
@@ -691,6 +698,8 @@ func requeueOnPR(ctx context.Context, s *Scheduler, row state.TaskRuntime, task 
 		s.logger().Error("CI re-dispatch: resetting to todo failed", "task", row.ID, "err", err)
 		return false
 	}
+	// The attempts are numbered from 1 again, so a hand-over counts from there.
+	delete(s.attemptBase, row.ID)
 	s.retryQueue = append(s.retryQueue, RetryItem{
 		Task:    task,
 		Route:   route,
@@ -719,7 +728,7 @@ const conflictBlockReason = "the PR conflicts with its base branch, so CI will n
 func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskRuntime) bool {
 	// The same guards as ciFailed: a retry outstanding has not pushed yet,
 	// and one queued while draining would never start.
-	if s.inFlightIDs()[row.ID] || s.retryQueueIDs()[row.ID] || s.Draining() {
+	if s.inFlightIDs()[row.ID] || s.retryQueueIDs()[row.ID] || s.Draining() || s.capped {
 		return false
 	}
 	if _, running := p.reverifying[row.ID]; running {
@@ -779,7 +788,7 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 	}
 	if ok && !routed && key != task.Model {
 		p.dropWorktree(ctx, s, row.ID)
-		p.block(ctx, s, row, goneRoute(key), false)
+		p.block(ctx, s, row, noRoute(goneRoute(key)), false)
 		return true
 	}
 	if !ok || !routed {
@@ -884,7 +893,7 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 	}
 	if ok && !routed && key != task.Model {
 		p.dropWorktree(ctx, s, row.ID)
-		p.block(ctx, s, row, goneRoute(key), false)
+		p.block(ctx, s, row, noRoute(goneRoute(key)), false)
 		return true
 	}
 	if !ok || !routed {
@@ -914,7 +923,7 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 // polls CI again; verified says the local verify passed on it first.
 func (p *CIPoller) pushMerged(ctx context.Context, s *Scheduler, row state.TaskRuntime, base string, verified, queue bool) bool {
 	defer p.dropWorktree(ctx, s, row.ID)
-	if err := p.Worktree.Push(ctx, row.ID); err != nil {
+	if err := s.push(ctx, p.Worktree, row.ID, row.LastBackend); err != nil {
 		s.logger().Warn("conflict retry: pushing the merged base failed; will retry next poll", "task", row.ID, "err", err)
 		return false
 	}

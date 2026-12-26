@@ -338,7 +338,7 @@ func TestDisabledNotifierDoesNothing(t *testing.T) {
 		n.ServerDown(context.Background(), "http://127.0.0.1:1", nil, "down")
 		n.ServerBack(context.Background(), "http://127.0.0.1:1", time.Minute)
 		n.HandedOver(context.Background(), "T-1", "a", "b", "ci", time.Minute)
-		n.HandoverCapped(context.Background(), "T-1", 3)
+		n.HandoverCapped(context.Background(), "T-1", 3, nil)
 		if n.Test(context.Background(), "x") {
 			t.Error("Test reported success with no channels")
 		}
@@ -358,7 +358,7 @@ func TestDisabledNotifierDoesNothing(t *testing.T) {
 		n.ServerDown(context.Background(), "http://127.0.0.1:1", nil, "down")
 		n.ServerBack(context.Background(), "http://127.0.0.1:1", time.Minute)
 		n.HandedOver(context.Background(), "T-1", "a", "b", "ci", time.Minute)
-		n.HandoverCapped(context.Background(), "T-1", 3)
+		n.HandoverCapped(context.Background(), "T-1", 3, nil)
 		if n.Test(context.Background(), "x") {
 			t.Error("Test on nil reported success")
 		}
@@ -852,8 +852,11 @@ func TestHandedOverMessage(t *testing.T) {
 }
 
 func TestHandoverCappedMessage(t *testing.T) {
-	want := ":octagonal_sign: orch: hand-over cap reached (3 in this run): task `F1.T3` is blocked and the run starts no more tasks"
-	if got := sentText(t, func(n *Notifier) { n.HandoverCapped(context.Background(), "F1.T3", 3) }); got != want {
+	want := ":octagonal_sign: orch: hand-over cap reached (3 in this run): task `F1.T3` is blocked and the run starts no more tasks. " +
+		"Handed over: `F1.T1`, `F1.T2`. A new `orch run` goes on"
+	if got := sentText(t, func(n *Notifier) {
+		n.HandoverCapped(context.Background(), "F1.T3", 3, []string{"F1.T1", "F1.T2", "F1.T1"})
+	}); got != want {
 		t.Errorf("sent\n  %q\nwant\n  %q", got, want)
 	}
 }
@@ -878,8 +881,9 @@ func TestSupervisionMessagesCleanWhatTheyName(t *testing.T) {
 			":white_check_mark: orch: model server `unknown` answers again after 1s"},
 		{"handed over", func(n *Notifier) { n.HandedOver(ctx, id, id, id, "failed", time.Second) },
 			":arrow_right: orch: task `F1.T3` goes from `F1.T3` to `F1.T3`: it kept failing after 1s"},
-		{"capped", func(n *Notifier) { n.HandoverCapped(ctx, id, 1) },
-			":octagonal_sign: orch: hand-over cap reached (1 in this run): task `F1.T3` is blocked and the run starts no more tasks"},
+		{"capped", func(n *Notifier) { n.HandoverCapped(ctx, id, 1, []string{id}) },
+			":octagonal_sign: orch: hand-over cap reached (1 in this run): task `F1.T3` is blocked and the run starts no more tasks. " +
+				"Handed over: `F1.T3`. A new `orch run` goes on"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := sentText(t, tt.send); got != tt.want {

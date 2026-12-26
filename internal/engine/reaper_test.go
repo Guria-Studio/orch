@@ -1558,7 +1558,7 @@ func (n *recordingNotifier) ServerBack(context.Context, string, time.Duration) {
 func (n *recordingNotifier) HandedOver(context.Context, string, string, string, string, time.Duration) {
 }
 
-func (n *recordingNotifier) HandoverCapped(context.Context, string, int) {}
+func (n *recordingNotifier) HandoverCapped(context.Context, string, int, []string) {}
 
 func (n *recordingNotifier) stuckList() []notify.AgentStuck {
 	n.mu.Lock()

@@ -124,7 +124,7 @@ func claudeSteps(obj map[string]any) []Step {
 			steps = append(steps, textStep(asString(block["text"]))...)
 		case "tool_use":
 			input, _ := asObject(block["input"])
-			steps = append(steps, Step{Kind: StepTool, Tool: asString(block["name"]), Detail: toolTarget(input)})
+			steps = append(steps, Step{Kind: StepTool, Tool: asString(block["name"]), Detail: callTarget(input)})
 		}
 	}
 	return steps
@@ -200,7 +200,7 @@ func museSteps(pt string, obj map[string]any) []Step {
 	case pt == "tool.result":
 		facts, _ := asObject(payload["correlation_facts"])
 		result, _ := decodeObject([]byte(asString(payload["text"])))
-		target := toolTarget(result)
+		target := callTarget(result)
 		if asString(facts["outcome"]) == "failure" {
 			return []Step{{Kind: StepError, Detail: strings.TrimSpace(target + ": " + asString(result["output"]))}}
 		}
@@ -224,24 +224,34 @@ func opencodeTool(obj map[string]any) []Step {
 	if asString(st["status"]) == "error" {
 		return []Step{{Kind: StepError, Detail: asString(part["tool"]) + ": " + asString(st["error"])}}
 	}
-	return []Step{{Kind: StepTool, Tool: asString(part["tool"]), Detail: toolTarget(input)}}
+	return []Step{{Kind: StepTool, Tool: asString(part["tool"]), Detail: callTarget(input)}}
 }
 
-// piTarget is toolTarget on one line, with what pi's arguments add to tell two
-// calls apart: grep's and find's pattern (their path alone is the same for
-// every search) and the line a read starts at.
+// piTarget is callTarget on one line.
 func piTarget(args map[string]any) string {
-	target := toolTarget(args)
-	if pattern := asString(args["pattern"]); pattern != "" {
+	return strings.Join(strings.Fields(callTarget(args)), " ")
+}
+
+// callTarget is toolTarget with what tells two searches or two reads apart,
+// which the engine takes for one call otherwise (F29.5): a search's pattern
+// (its path alone is the same for every search) and the line a read past the
+// start begins at.
+func callTarget(input map[string]any) string {
+	target := toolTarget(input)
+	if pattern := asString(input["pattern"]); pattern != "" && asString(input["command"]) == "" {
 		target = pattern
-		if path := asString(args["path"]); path != "" {
-			target += " in " + path
+		for _, key := range []string{"file_path", "filePath", "path"} {
+			if path := asString(input[key]); path != "" {
+				target += " in " + path
+				break
+			}
 		}
 	}
-	if offset := toInt(args["offset"]); offset > 1 {
+	// With no target there is nothing to tell apart: it stays unknown.
+	if offset := toInt(input["offset"]); offset > 1 && target != "" {
 		target += ":" + pyStr(offset)
 	}
-	return strings.Join(strings.Fields(target), " ")
+	return target
 }
 
 func piToolError(obj map[string]any) []Step {

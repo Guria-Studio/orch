@@ -269,6 +269,13 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 			end = runEnd{endStopped, stoppedBy}
 			break
 		}
+		// Before any wait: a capped run starts nothing a wait could end in.
+		if s.capped && len(s.InFlight()) == 0 {
+			s.CleanupWorktrees(ctx)
+			detail := s.capDetail()
+			return runEnd{endStuck, detail}, 1, fmt.Errorf("%s: handed over %s; a new `orch run` goes on",
+				detail, strings.Join(s.handedOver, ", "))
+		}
 
 		if !s.Draining() {
 			if r.reloadTasks(ctx) {
