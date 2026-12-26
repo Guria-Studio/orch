@@ -17,6 +17,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/contract"
 	bundle "github.com/Guria-Studio/orch/internal/evidence"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
@@ -831,6 +832,30 @@ func TestVerifyEventKeepsWhatOCRDidNotDo(t *testing.T) {
 	for _, want := range []string{"review_fallback", "ocr is not installed", "second_reviewer", "codex", "not_read", "big.go"} {
 		if !strings.Contains(event, want) {
 			t.Errorf("the verify_passed event lacks %q: %s", want, event)
+		}
+	}
+}
+
+// F31.3: only an attempt on a small route is held to the task's file list.
+func TestVerifyIsGivenTheFileListOfASmallRoute(t *testing.T) {
+	v := &scriptedVerifier{answers: []string{""}}
+	f, _ := verifyFixture(t, v, 2)
+	dir, _, err := f.s.Worktree.Create(context.Background(), "C-1", "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := task("C-1", 1, "claude/opus")
+	tk.Files = []string{"app.go"}
+	small := model.TaskSizeSmall
+	for _, size := range []*string{&small, nil} {
+		out := Outcome{Result: providers.Result{Success: true}}
+		d := Dispatch{Cwd: dir}
+		d.Req.TaskID, d.Req.Route = "C-1", model.RouteEntry{Backend: model.BackendClaude, TaskSize: size}
+		f.s.verifyOutcome(tk, d, 1, &out, false)
+	}
+	if len(v.reqs) != 2 || !slices.Equal(v.reqs[0].ScopeFiles, tk.Files) || v.reqs[1].ScopeFiles != nil {
+		for _, r := range v.reqs {
+			t.Errorf("ScopeFiles = %v", r.ScopeFiles)
 		}
 	}
 }

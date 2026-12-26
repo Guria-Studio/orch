@@ -291,6 +291,9 @@ type VerifyRequest struct {
 	// good pass, by the suite they failed in: the mark ends only with a pass
 	// that shows them as passed.
 	E2EFailedSmoke, E2EFailedFull []string
+	// ScopeFiles is the file list of a task whose attempt ran on a small route
+	// (F31.3): a change outside it fails the verify. Empty on any other.
+	ScopeFiles []string
 	// Title, Description and SpecRef are the task's, for the reviewer to
 	// check the change against (#539).
 	Title, Description, SpecRef string
