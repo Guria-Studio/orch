@@ -77,9 +77,11 @@ func OpencodeEnvWithoutOrchMCP(env []string) ([]string, error) {
 
 // opencodeEnv is OPENCODE_CONFIG_CONTENT with mcp.orch set, on or off, rules
 // added to `permissions`, and everything else the operator's own value holds —
-// permissions, other MCP servers — kept. The rules go after the operator's:
-// opencode applies the last one that matches, whatever an older `permission`
-// key says. A value it cannot read is an error, never dropped.
+// permissions, other MCP servers — kept. The rules go after the operator's,
+// because opencode applies the last one that matches, and they win over an
+// older `permission` key too. They do not win over the permissions of a single
+// agent, in any opencode.json: opencode puts those after all the global ones.
+// A value it cannot read is an error, never dropped.
 func opencodeEnv(env []string, enabled bool, rules ...any) ([]string, error) {
 	cfg := map[string]any{}
 	raw := ""

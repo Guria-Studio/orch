@@ -1857,8 +1857,11 @@ skills are off. The skill files stay on disk, so an agent could still open one b
 its path.
 
 An `OPENCODE_CONFIG_CONTENT` of your own is kept, and orch's rule goes after yours,
-because opencode applies the last one that matches. If its `permissions` is not a
-list, the dispatch fails and says so.
+because opencode applies the last one that matches. The rules of a single agent go
+after all of these, so a skill that `agents.build.permissions` (or the older
+`agent.build.permission`) allows, in your `opencode.json` or the project's, stays
+on. If the `permissions` of your `OPENCODE_CONFIG_CONTENT` is not a list, the
+dispatch fails and says so.
 
 **Where a new project's routes come from (#397).** `orch init` and `orch
 start` begin from orch's packaged routes for the CLIs on PATH, and ask each

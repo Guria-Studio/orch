@@ -121,7 +121,10 @@ read-only opencode gets the same server with `"enabled":false`, which also
 turns off an `orch` server in the user's `opencode.json`. An
 `OPENCODE_CONFIG_CONTENT` already in the operator's environment is kept —
 permissions, other MCP servers — and only `mcp.orch` is set; one orch cannot
-read as a JSON object fails the dispatch with a message saying so.
+read as a JSON object fails the dispatch with a message saying so. On a route
+with `task_size: small` orch also adds a last rule to its `permissions`, which
+turns skills off, and there a `permissions` that is not a list fails too: see
+`task_size` in [`CONFIG.md`](CONFIG.md#model_routeryaml--the-routes).
 
 `orch mcp` speaks JSON-RPC on stdin and stdout and writes nothing else to
 stdout — anything it printed there would be framed as a protocol message.
