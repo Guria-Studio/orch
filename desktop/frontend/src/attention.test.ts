@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AttentionReason, NeedsAttentionItem, ProjectTasks, Task } from "./api";
-import { needsOperator, railAttention } from "./attention";
+import { needsOperator, railAttention, serverDownDetail } from "./attention";
+import { setLanguage, t } from "./i18n";
 
 function task(over: Partial<Task> & { id: string }): Task {
   return {
@@ -191,5 +192,41 @@ describe("a looping task in /api/tasks", () => {
     expect(needsOperator(t, project({ tasks: [t] }))).toBe("looping");
     expect(needsOperator(t, project({ tasks: [t], needs_attention: { items: [], total: 60 } }))).toBe("looping");
     expect(railAttention([project({ tasks: [t] })]).map((i) => i.reason)).toEqual(["looping"]);
+  });
+});
+
+describe("a paused model server", () => {
+  const down = item("T1", "server_down", { detail: "http://a:1 (down): pi/a" });
+
+  it("is listed after a question and before a blocked task, beside the task's own item", () => {
+    const p = served([item("T1", "blocked"), down, item("Q", "question")]);
+    expect(railAttention([p]).map((i) => [i.taskId, i.reason])).toEqual([
+      ["Q", "question"],
+      ["T1", "server_down"],
+      ["T1", "blocked"],
+    ]);
+  });
+
+  it("does not hide what the task's own item asks of the operator", () => {
+    const t = task({ id: "T1", status: "in-progress", stalled: true });
+    expect(needsOperator(t, served([down, item("T1", "stalled")]))).toBe("stalled");
+    expect(needsOperator(t, served([down]))).toBeNull();
+    expect(needsOperator(t, project({ tasks: [t], needs_attention: { items: [down], total: 60 } }))).toBe("stalled");
+  });
+
+  it.each([
+    ["en", "http://a:1 (is not answering): pi/a, pi/b", "rejects the key", "keeps failing"],
+    ["es", "http://a:1 (no responde): pi/a, pi/b", "rechaza la clave", "sigue fallando"],
+    ["pt", "http://a:1 (não responde): pi/a, pi/b", "recusa a chave", "continua falhando"],
+  ] as const)("says the reason in words (%s)", (lang, down, key, failing) => {
+    setLanguage(lang);
+    expect(serverDownDetail("http://a:1 (down): pi/a, pi/b", t)).toBe(down);
+    expect(serverDownDetail("http://a:1 (key): pi/a", t)).toBe(`http://a:1 (${key}): pi/a`);
+    expect(serverDownDetail("http://a:1 (failing): pi/a", t)).toBe(`http://a:1 (${failing}): pi/a`);
+    setLanguage("en");
+  });
+
+  it.each(["http://a:1: pi/a", "http://a:1 (brand_new): pi/a", ""])("shows a text of another shape as it is: %j", (detail) => {
+    expect(serverDownDetail(detail, t)).toBe(detail);
   });
 });

@@ -65,12 +65,13 @@ const time = (iso: string) => Date.parse(iso) || 0;
 // What needs a person, across projects. The list is the server's
 // (needs_attention): by urgency, then newest first, a budget wait last. A
 // server older than it gets olderServerAttention.
-export type AttentionKind = "run_died" | "question" | "blocked" | "stalled" | "looping" | "ci" | "other" | "budget";
+export type AttentionKind = "run_died" | "question" | "server_down" | "blocked" | "stalled" | "looping" | "ci" | "other" | "budget";
 // taskId is "" for a run that died: it opens the folder.
 export type Attention = Where & { projectRoot: string; kind: AttentionKind; detail: string; resetAt?: string; at: string };
 const REASON: Record<AttentionKind, ShownReason> = {
   run_died: "run_died",
   question: "question",
+  server_down: "server_down",
   blocked: "blocked",
   stalled: "stalled",
   looping: "looping",
@@ -163,7 +164,8 @@ export const unfinishedRuns = (list: ProjectNow[]): ProjectTasks[] =>
 // that Needs attention shows is there instead.
 export type Working = Where & { provider: string; attempt: number; maxAttempts: number; startedAt: string };
 export function workingNow(list: ProjectNow[]): Working[] {
-  const shown = new Set(needsAttention(list).map((a) => `${a.projectBase}/${a.taskId}`));
+  // A paused server's item is not about the agent of the task that found it.
+  const shown = new Set(needsAttention(list).flatMap((a) => (a.kind === "server_down" ? [] : [`${a.projectBase}/${a.taskId}`])));
   return list
     .flatMap(({ project: p, now }) =>
       (now?.working ?? [])

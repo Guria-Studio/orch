@@ -24,7 +24,7 @@ export type Project = {
 };
 
 // Why something needs a person (internal/project/attention.go).
-export type AttentionReason = "run_died" | "question" | "blocked" | "stalled" | "looping" | "ci_failing" | "budget_wait";
+export type AttentionReason = "run_died" | "question" | "server_down" | "blocked" | "stalled" | "looping" | "ci_failing" | "budget_wait";
 // task_id and title are "" for the run's own item; since and detail may be "".
 export type NeedsAttentionItem = { task_id: string; title: string; reason: AttentionReason; since: string; detail: string };
 // The server's list, the most urgent first and capped; total counts them all.

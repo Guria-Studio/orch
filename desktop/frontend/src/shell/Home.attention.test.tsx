@@ -37,6 +37,21 @@ describe("Home's attention list", () => {
   });
 });
 
+describe("Home with a paused model server", () => {
+  it("lists it beside the task's own item, with the reason in words in the tooltip", async () => {
+    const item = (reason: string, detail: string) => ({ task_id: "T-1", title: "One", reason, since: "", detail });
+    const now = { run: null, working: [], needs_attention: { items: [item("server_down", "http://a:1 (key): pi/a"), item("blocked", "no token")], total: 2 } };
+    vi.stubGlobal("fetch", async (url: string) => ({ ok: url.endsWith("/now"), json: async () => now }));
+    const errors = vi.spyOn(console, "error");
+    setLanguage("es");
+    render(<Home workspaces={[workspace]} conversations={[]} chatOrder={[]} onInit={vi.fn()} onOpenFolder={vi.fn()} onOpenTask={vi.fn()} onOpenChat={vi.fn()} />);
+    expect(await screen.findByTitle("http://a:1 (rechaza la clave): pi/a")).toHaveProperty("textContent", "servidor del modelo caído");
+    expect(screen.getByText("bloqueada: no token")).toBeTruthy();
+    expect(errors).not.toHaveBeenCalled(); // two rows of one task need two keys
+    errors.mockRestore();
+  });
+});
+
 // The run that ended is told by the system's notice too (desktop/notices.go):
 // Home must not say under it that nothing needs the person.
 describe("Home with nothing on the list, after a run that ended", () => {
