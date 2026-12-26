@@ -34,9 +34,25 @@ describe("RouteList", () => {
     const fetch = serve(answer());
     render(<RouteList project={project("app", "ab12")} onOpenFile={() => {}} />);
     const rows = await screen.findAllByRole("listitem");
-    expect(rows.map((r) => r.textContent)).toEqual(["pi/qwenpiSmall", "claude/sonnetclaudeNormal"]);
+    expect(rows.map((r) => r.textContent)).toEqual(["pi/qwenqwen3-coderpiSmall", "claude/sonnetclaude-sonnetclaudeNormal"]);
     expect(rows.map((r) => r.getAttribute("title"))).toEqual(["qwen3-coder", "claude-sonnet"]);
     expect(fetch).toHaveBeenCalledWith("/r/ab12/p/app/api/router");
+  });
+
+  it("gives a screen reader the model too, without a tab stop on the row", async () => {
+    serve(answer());
+    render(<RouteList project={project("app")} onOpenFile={() => {}} />);
+    const [row] = await screen.findAllByRole("listitem");
+    expect(screen.getByText("qwen3-coder").className).toBe("sr-only");
+    expect(row.hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("wraps a long key instead of cutting it", async () => {
+    serve(answer());
+    render(<RouteList project={project("app")} onOpenFile={() => {}} />);
+    const key = await screen.findByText("pi/qwen");
+    expect(key.classList.contains("break-all")).toBe(true);
+    expect(key.classList.contains("truncate")).toBe(false);
   });
 
   it("says under a small route that its skills stay on", async () => {
@@ -72,11 +88,33 @@ describe("RouteList", () => {
     expect(onOpenFile).toHaveBeenCalledWith(".orchestrator/model_router.yaml");
   });
 
+  it("opens a server project's file by its path inside the remote folder", async () => {
+    serve(answer({ path: "/srv/app/.orchestrator/model_router.yaml" }));
+    const onOpenFile = vi.fn();
+    render(<RouteList project={{ ...project("app", "ab12"), root: "remote://ab12/srv/app" }} onOpenFile={onOpenFile} />);
+    fireEvent.click(await screen.findByRole("button", { name: "model_router.yaml" }));
+    expect(onOpenFile).toHaveBeenCalledWith(".orchestrator/model_router.yaml");
+  });
+
   it("has no button for a file outside the folder", async () => {
     serve(answer({ path: "/Users/me/elsewhere/model_router.yaml" }));
     render(<RouteList project={project("app")} onOpenFile={() => {}} />);
     await screen.findAllByRole("listitem");
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("drops the last project's rows while the next one's answer is pending", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => (url === "/p/old/api/router" ? Promise.resolve(json(answer())) : new Promise<Response>(() => {}))));
+    const { rerender } = render(<RouteList project={project("old")} onOpenFile={() => {}} />);
+    await screen.findAllByRole("listitem");
+    rerender(<RouteList project={project("app")} onOpenFile={() => {}} />);
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  });
+
+  it("says why a read that never got an answer failed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error("connection lost"))));
+    render(<RouteList project={project("app")} onOpenFile={() => {}} />);
+    expect(await screen.findByText("connection lost")).toBeTruthy();
   });
 
   it("does not draw another project's late answer", async () => {
@@ -100,5 +138,32 @@ describe("ProjectSettings", () => {
     render(<ProjectSettings project={project("app")} onOpenFile={() => {}} />);
     expect(await screen.findByText("pi/qwen")).toBeTruthy();
     expect(screen.getByText("Routes")).toBeTruthy();
+  });
+
+  it("opens a server project's config.yaml by its path inside the remote folder", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => json(url.endsWith("/api/router") ? answer() : { path: "/srv/app/.orchestrator/config.yaml", values: {} })),
+    );
+    const onOpenFile = vi.fn();
+    render(<ProjectSettings project={{ ...project("app", "ab12"), root: "remote://ab12/srv/app" }} onOpenFile={onOpenFile} />);
+    fireEvent.click(await screen.findByRole("button", { name: "config.yaml" }));
+    expect(onOpenFile).toHaveBeenCalledWith(".orchestrator/config.yaml");
+  });
+
+  it("reads the routes again on Refresh", async () => {
+    let key = "before";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        json(url.endsWith("/api/router") ? answer({ routes: [{ key, backend: "pi", cli_model: "m" }] }) : { path: "/Users/me/app/.orchestrator/config.yaml", values: {} }),
+      ),
+    );
+    render(<ProjectSettings project={project("app")} onOpenFile={() => {}} />);
+    await screen.findByText("before");
+    key = "after";
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("after")).toBeTruthy();
+    expect(screen.queryByText("before")).toBeNull();
   });
 });

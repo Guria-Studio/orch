@@ -3,12 +3,14 @@ import { FilePen } from "lucide-react";
 import { projectBase, type ProjectTasks } from "../api";
 import { errorText } from "../coded";
 import { relInRoot } from "../composer";
+import { parseRoot } from "../hosts";
 import { useT } from "../i18n";
 import { routeText, type RouterAnswer } from "../routeList";
 
 // The routes of model_router.yaml under the project's settings, with the size
 // of task each one takes. It only shows: the size is changed in the file.
-export function RouteList({ project, onOpenFile }: { project: ProjectTasks; onOpenFile: (path: string) => void }) {
+// A new `reads` reads them again, keeping the rows until the answer is in.
+export function RouteList({ project, onOpenFile, reads = 0 }: { project: ProjectTasks; onOpenFile: (path: string) => void; reads?: number }) {
   const t = useT();
   const url = `${projectBase(project)}/api/router`;
   const [state, setState] = useState<{ url: string; data?: RouterAnswer; error?: string }>({ url });
@@ -27,11 +29,11 @@ export function RouteList({ project, onOpenFile }: { project: ProjectTasks; onOp
     return () => {
       cancelled = true;
     };
-  }, [url]);
+  }, [url, reads]);
 
   // Until this project's answer is in, the last one's is not drawn.
   const { data, error = data?.error } = state.url === url ? state : ({} as typeof state);
-  const rel = data ? relInRoot(project.root, data.path) : null;
+  const rel = data ? relInRoot(parseRoot(project.root).path, data.path) : null;
   return (
     <section>
       <div className="mb-1 flex items-center gap-2">
@@ -50,7 +52,8 @@ export function RouteList({ project, onOpenFile }: { project: ProjectTasks; onOp
             return (
               <li key={r.key} title={r.cli_model} className="px-2 py-1.5">
                 <div className="flex items-center gap-2">
-                  <code className="min-w-0 flex-1 truncate font-mono text-2xs text-fg/90">{r.key}</code>
+                  <code className="min-w-0 flex-1 break-all font-mono text-2xs text-fg/90">{r.key}</code>
+                  <span className="sr-only">{r.cli_model}</span>
                   <span className="shrink-0 text-2xs text-muted-fg">{r.backend}</span>
                   <span className="shrink-0 rounded border border-line-strong px-1 text-3xs text-muted-fg">{size}</span>
                 </div>
