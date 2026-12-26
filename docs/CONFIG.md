@@ -739,7 +739,7 @@ announced:
 | a task is blocked after CI kept failing | `:warning: orch: task ``F1.T3`` blocked after 3 CI attempt(s) (<pr url>)` |
 | a live `orch run` made no progress for 30 minutes (Go only, #255), once per stall | `:hourglass: orch: no progress for 30m0s — waiting on CI on F1.T3 (<pr url>)` |
 | a running agent is silent and shows no work for `watch.stall_after_s` (Go only), once per stall | ``:hourglass: orch: task `F1.T3` (opus) looks stuck: silent for 10m0s, last doing: Bash make build — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
-| a running agent repeats one tool call that has a target and does not write a file or a to-do list (Go only), once per attempt; the time is how long the attempt has run | ``:repeat: orch: task `F1.T3` (opus) looks stuck: repeating the same call for 25m0s: Bash go test ./... — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
+| a running agent repeats one tool call that has a target and does not write a file or a to-do list, with no file of its worktree changed between (Go only), once per attempt; the time is how long the attempt has run | ``:repeat: orch: task `F1.T3` (opus) looks stuck: repeating the same call for 25m0s: Bash go test ./... — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
 | a provider's weighted budget window reaches `budget_alert_pct` of its cap (Go only) | `:warning: orch: claude is at 80% of its budget cap (384,000 of 480,000 tokens in its 5h window).` |
 | it reaches the cap and new dispatches to it wait (Go only) | `:octagonal_sign: orch: claude reached its budget cap (481,200 of 480,000 tokens in its 5h window). New claude dispatches wait until about 2026-09-16 14:05 UTC. 2 task(s) waiting.` |
 | every `progress.every_min` minutes of a live `orch run`, when `progress.enabled` (Go only, #625) | `:bar_chart: orch progress: 7/16 done` then `running (2): F2.T1, F2.T3`, `blocked (1):` with `  F1.T4 — <first line of the reason>` per task (ten at most, 120 characters each), `spend: $1.40 billed + ~$0.35 estimated`, `ETA: ~1h20m (low confidence)` (`past the estimate for what is running` when only overdue tasks are left) and, with `budgets.yaml`, `budget: claude 45% of cap, codex capped` |
@@ -1543,15 +1543,27 @@ It records these events, which `orch events` and the task page show:
   stop`), on its board card and in the list (#533), and a looping one as
   looping.
 - **`agent_looping`**: one tool call (the same tool on the same command,
-  file or pattern) fills 5 of the attempt's last 20. Recorded once per loop:
-  it ends when the call fills at most 2 of the last 20, and one that starts
-  later is recorded and sent again. If the agent goes silent during a loop and
+  file or pattern; a search is its pattern and path, a read past the start of
+  a file its path and line) fills 5 of the attempt's last 20, **with no file
+  changed between them**. orch looks at the attempt's worktree every 30 s, and
+  calls made before the last change it saw are not counted, so running the
+  tests, editing (with a tool or with `sed`) and running them again is not a
+  loop. Tests that write caches or reports inside the worktree change it, so
+  their runs are not a loop either. `.git`, `node_modules`, `.orchestrator`,
+  orch's feedback file and whatever a link points at are not looked at. Nor is
+  anything a loop when orch cannot see the whole worktree (over 100,000
+  entries without `node_modules`, or a part it cannot read). Without worktree
+  mode the whole project is looked at, so another agent's changes count too.
+  Recorded once per loop: it ends when the files change or the call fills at
+  most 2 of the last 20, and one that starts later is recorded and sent
+  again. If the agent goes silent during a loop and
   then goes on with it, the loop is recorded again and not sent.
   A repeated call of a tool that writes (`Edit`, `Write`, `TodoWrite` and their
   like), or one whose target orch does not read (it is only the tool's name),
   reads the same for different work: five edits of one file are not a loop. It
-  is recorded once per attempt with `vague: true`, and it is no alert: nothing
-  shows the task as looping and nothing is sent.
+  is recorded once per attempt with `vague: true`, whether files change or
+  not, and it is no alert: nothing shows the task as looping and nothing is
+  sent.
   Only the current attempt's part of the log is read.
   It reads the CLIs that stream their steps (claude, codex, opencode, muse, pi); gemini
   and agy write one object at the end and are covered by the stall check only.
