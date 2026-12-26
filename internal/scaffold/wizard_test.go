@@ -457,7 +457,7 @@ func TestWizardPicksTheRecipesModels(t *testing.T) {
 	if s.err != nil || s.opts.RecipeExec != "openrouter/qwen/qwen3-coder" || s.opts.RecipeReview != "z-ai/glm-4.6" {
 		t.Errorf("economic: %q %q, %v\n%s", s.opts.RecipeExec, s.opts.RecipeReview, s.err, s.transcript)
 	}
-	for _, want := range []string{"1) openrouter/qwen/qwen3-coder", "opencode models openrouter", "orch approve ocr"} {
+	for _, want := range []string{"1) openrouter/qwen/qwen3-coder", "check: `opencode models`)", "orch approve ocr"} {
 		if !strings.Contains(s.transcript, want) {
 			t.Errorf("economic: no %q:\n%s", want, s.transcript)
 		}

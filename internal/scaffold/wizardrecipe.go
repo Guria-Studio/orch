@@ -43,7 +43,7 @@ func (a *asker) recipe(opts *Options) (declined bool, err error) {
 	say("Recipes: who does the work.")
 	say("  simple    your claude or codex plan does everything; nothing else to set up")
 	say("  economic  small tasks on an OpenRouter model. Needs an OpenRouter key in opencode")
-	say("            (`opencode auth login`; check: `opencode models openrouter`) and in Open Code Review")
+	say("            (`opencode auth login`; check: `opencode models`) and in Open Code Review")
 	say("  own       small tasks on your own model server. Needs the server in pi")
 	say("            (check: `pi --list-models`) and its provider in Open Code Review")
 	if opts.Recipe, err = a.ask("recipe", DefaultRecipe, []string{"simple", "economic", "own"}, nil); err != nil {

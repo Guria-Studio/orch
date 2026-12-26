@@ -145,3 +145,19 @@ func TestCheckOrphanWorktreesPointsAtSalvagedWork(t *testing.T) {
 		t.Errorf("the salvage branch is listed as a branch to delete: %s", c.Detail)
 	}
 }
+
+// The branch local tasks merge into is the project's, not a task's leftover,
+// whatever it is called.
+func TestCheckOrphanWorktreesKeepsTheWorkBranch(t *testing.T) {
+	root := newTestGitRepo(t)
+	runGitDoctor(t, root, "branch", "orch/work")
+
+	if c := CheckOrphanWorktrees(root, "orch/work", ""); c.Status != StatusOK {
+		t.Errorf("c = %+v, want ok", c)
+	}
+	runGitDoctor(t, root, "branch", "orch/F2.T1")
+	c := CheckOrphanWorktrees(root, "orch/work")
+	if c.Status != StatusWarn || strings.Contains(c.Detail, "orch/work") || !strings.Contains(c.Detail, "orch/F2.T1") {
+		t.Errorf("c = %+v, want only the task's branch", c)
+	}
+}
