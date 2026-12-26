@@ -99,6 +99,9 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 	s.fillE2EMark(&req, d.Req.TaskID)
 	if d.Req.Route.SmallTasks() {
 		req.ScopeFiles = task.Files
+		if k, ok := s.Worktree.(baseKeeper); ok {
+			_, req.StartCommit = k.Commits(d.Req.TaskID) // restored by reviewBase above
+		}
 	}
 	res := s.Verifier.Verify(ctx, req)
 	out.VerifyFailure, out.E2E, out.Verify = res.Failure, res.E2E, &res

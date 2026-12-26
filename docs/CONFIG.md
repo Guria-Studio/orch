@@ -2189,14 +2189,18 @@ route it lands on.
 **A small task stays in its files.** With `verify.enabled`, an attempt on a small
 route whose task lists `files` fails the verify when its change touches another
 path; a rename counts as both its names. An entry may be a file, a directory or a
-glob (`**` for any depth); `.`, `./` and `**` are the whole project, and a line or
-an anchor after a path is ignored. A list with only words in it, none a path, is
-not checked. Also allowed: the lockfiles of `package.json`, `go.mod`, `Cargo.toml`
-and `pyproject.toml`, new files whose name says they are tests (`_test.go`,
-`.test.`, `.spec.`, `test_*.py`), and what orch itself leaves in the worktree
-(`.orch-ci-feedback.md`, `.orch-package.diff`, `.orch/knowledge/`,
-`.orchestrator/`). A task with no `files`, and an attempt on any other route, are
-not held to a list.
+glob (`**` for any depth), written from the project's root or the repository's;
+`.`, `./` and `**` are the whole project, and a line or an anchor after a path is
+ignored. A list with only words in it, none a path, is not checked. Also allowed:
+the lockfiles of `package.json`, `go.mod`, `Cargo.toml` and `pyproject.toml`, new
+files whose name says they are tests (`_test.go`, `.test.`, `.spec.`,
+`test_*.py`) or that are added under a `testdata/` or `__snapshots__/` directory,
+and what orch itself leaves in the worktree (`.orch-ci-feedback.md`,
+`.orch-package.diff`, `.orch/knowledge/`, `.orchestrator/`). Only the task's own
+commits count, from where its work started: not what a merge of the base or of a
+dependency brought. Where orch does not know that start, as without a worktree,
+the list is not checked and a warning is logged. A task with no `files`, and an
+attempt on any other route, are not held to a list.
 
 **`server` (F29).** Where the model server of the route answers, so that orch can
 tell a server that is down from a task that failed.

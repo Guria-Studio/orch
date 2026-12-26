@@ -797,7 +797,7 @@ func (m *Manager) mergeDependency(taskID, wtPath, dep string) error {
 	}
 	if _, err := m.run(taskID, "git", "-C", wtPath,
 		"-c", "user.email=orch@local", "-c", "user.name=orch",
-		"merge", "--no-edit", ref,
+		"merge", "--no-ff", "--no-edit", ref,
 	); err != nil {
 		abort := []string{"git", "-C", wtPath, "merge", "--abort"}
 		if abortErr := m.runBestEffort(taskID, abort...); abortErr != nil {

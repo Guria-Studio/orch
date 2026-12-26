@@ -310,6 +310,9 @@ type VerifyRequest struct {
 	// branch adds since merge-base(BaseCommit, HEAD). No ref stands for it,
 	// as the agent can move them all. "" compares against the base by name.
 	BaseCommit string
+	// StartCommit is where the agent's own work starts, "" when unknown: what
+	// ScopeFiles is checked against.
+	StartCommit string
 	// Env is the agent's own environment: the task's ORCH_TASK_SLOT and
 	// COMPOSE_PROJECT_NAME, so the checks and the app run as the task's.
 	Env Env
