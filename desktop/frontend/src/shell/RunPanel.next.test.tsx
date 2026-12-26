@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectTasks, Task } from "../api";
+import { adviceLines } from "../taskSize";
 
 // The line about the tasks a run would start from, under the panel's header.
 const h = vi.hoisted(() => ({
@@ -46,8 +47,8 @@ describe("RunPanel before a run", () => {
     const open = await mount(some);
     expect(line()?.textContent).toBe("To do: 3 (small: 1)");
     expect(screen.getByText("Review first:")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "T1" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "T2" }));
+    expect(screen.queryByRole("button", { name: /^T1/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^T2/ }));
     expect(open).toHaveBeenCalledWith("T2");
   });
 
@@ -59,8 +60,41 @@ describe("RunPanel before a run", () => {
 
   it("shows five of seven advised tasks, then +2", async () => {
     await mount([1, 2, 3, 4, 5, 6, 7].map((n) => task(`T${n}`, { advice })));
-    expect(screen.getAllByRole("button", { name: /^T\d$/ }).map((b) => b.textContent)).toEqual(["T1", "T2", "T3", "T4", "T5"]);
+    expect(screen.getAllByRole("button", { name: /^T\d/ }).map((b) => b.firstChild?.textContent)).toEqual(["T1", "T2", "T3", "T4", "T5"]);
     expect(screen.getByText("+2")).toBeTruthy();
+  });
+
+  it("counts no rest when five or fewer tasks are advised", async () => {
+    await mount([1, 2, 3, 4, 5].map((n) => task(`T${n}`, { advice })));
+    expect(screen.queryByText(/^\+/)).toBeNull();
+  });
+
+  it("says why a task is named, on hover and to a screen reader", async () => {
+    const two = [
+      { kind: "size.files", value: 5, limit: 3 },
+      { kind: "estimate.missing", value: 0, limit: 0 },
+    ];
+    await mount([task("T2", { advice: two })]);
+    const chip = screen.getByRole("button", { name: /^T2/ });
+    const [files, missing] = adviceLines(task("T2", { advice: two }));
+    expect(chip.getAttribute("title")).toBe(`Open T2\n${files}\n${missing}`);
+    expect(within(chip).getByText(`${files} ${missing}`).className).toBe("sr-only");
+  });
+
+  it("follows the tasks while the panel is open", async () => {
+    const panel = (tasks: Task[]) => <RunPanel root={root} server="" running={false} tasks={tasks} />;
+    const { rerender } = render(panel(some));
+    await act(async () => {});
+    rerender(panel([some[0], task("T2", { advice, status: "done" }), some[2]]));
+    expect(line()?.textContent).toBe("To do: 2 (small: 1)");
+    expect(screen.queryByRole("button", { name: /^T2/ })).toBeNull();
+  });
+
+  it("stays while the panel asks to start the run", async () => {
+    render(<RunPanel root={root} server="" running={false} tasks={some} confirmRun />);
+    await act(async () => {});
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(line()).toBeTruthy();
   });
 
   it.each([
@@ -88,7 +122,7 @@ describe("RunPanel before a run", () => {
     render(<Tasks workspace={{ root, name: "app", project }} selected="" onSelect={select} onInit={() => {}} />);
     await act(() => vi.dynamicImportSettled()); // the run panel
     expect(line()?.textContent).toBe("To do: 3 (small: 1)");
-    fireEvent.click(screen.getByRole("button", { name: "T2" }));
+    fireEvent.click(screen.getByRole("button", { name: /^T2/ }));
     expect(select).toHaveBeenCalledWith("T2");
   });
 });

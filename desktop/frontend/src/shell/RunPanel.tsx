@@ -6,6 +6,7 @@ import type { ProjectRef, Task } from "../api";
 import { causeOf, type CodeParams } from "../coded";
 import { hostLabel, hostOf } from "../hosts";
 import { nextRun, type NextRun } from "../nextRun";
+import { adviceLines } from "../taskSize";
 import { codedToast, toasts } from "../toasts";
 import { fmt, useLanguage, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
@@ -261,18 +262,22 @@ function Next({ next, onOpenTask }: { next: NextRun; onOpenTask?: (taskId: strin
       {next.review.length > 0 && (
         <span className="flex flex-wrap items-center gap-1.5">
           <span>{t("runfeed.next.review")}</span>
-          {next.review.slice(0, MAX_REVIEW).map(({ id }) => (
-            <button
-              key={id}
-              type="button"
-              disabled={!onOpenTask}
-              onClick={() => onOpenTask?.(id)}
-              title={t("runfeed.open_task", { task: id })}
-              className="rounded border border-line-strong bg-card px-1 font-mono text-3xs leading-4 text-fg/90 enabled:hover:border-accent/60 enabled:hover:text-fg"
-            >
-              {id}
-            </button>
-          ))}
+          {next.review.slice(0, MAX_REVIEW).map((task) => {
+            const why = adviceLines(task);
+            return (
+              <button
+                key={task.id}
+                type="button"
+                disabled={!onOpenTask}
+                onClick={() => onOpenTask?.(task.id)}
+                title={[t("runfeed.open_task", { task: task.id }), ...why].join("\n")}
+                className="rounded border border-line-strong bg-card px-1 font-mono text-3xs leading-4 text-fg/90 enabled:hover:border-accent/60 enabled:hover:text-fg"
+              >
+                {task.id}
+                <span className="sr-only">{why.join(" ")}</span>
+              </button>
+            );
+          })}
           {more > 0 && <span>+{more}</span>}
         </span>
       )}
