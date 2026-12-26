@@ -537,6 +537,7 @@
       "review_fallback",
       "review_spend",
       "review_unavailable",
+      "scope_unchecked",
       "second_reviewer",
       "sent_back",
       "suite"
@@ -559,6 +560,7 @@
       "review_spend",
       "review_unavailable",
       "reviewer",
+      "scope_unchecked",
       "second_reviewer"
     ],
     "written": true
