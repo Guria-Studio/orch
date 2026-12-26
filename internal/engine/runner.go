@@ -154,7 +154,8 @@ const (
 // runEnd is how a run ended, as run_ended records it.
 type runEnd struct {
 	reason string
-	// detail is what stopped it or its error, "" for a finished run.
+	// detail is what stopped it or its error; a finished run has one only
+	// when it started nothing and has to say why.
 	detail string
 }
 
@@ -288,7 +289,7 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 
 		// --stop-after: what ran is finished. A run with nothing else to do
 		// finished, and says so below.
-		if s.expired() && len(s.InFlight()) == 0 && !r.workIsDone(ctx) {
+		if s.expired() && len(s.InFlight()) == 0 && !r.CI.verifying(ctx, s) && !r.workIsDone(ctx) {
 			end = runEnd{endStopped, detailStopAfter}
 			break
 		}
@@ -356,6 +357,9 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 			}
 			r.recordSprintDone(ctx)
 			end = runEnd{reason: endFinished}
+			if s.Opts.OnlySmall && s.dispatched == 0 && len(s.leftForNormalRun()) > 0 {
+				end.detail = detailNothingSmall
+			}
 			break
 		}
 
@@ -811,7 +815,7 @@ func (r *Runner) adoptStatuses(ctx context.Context) int {
 // CI. A read that fails answers no, so a broken database ends the run the way
 // it did before rather than holding it open blind.
 func (r *Runner) waitingOnCI(ctx context.Context) bool {
-	if r.Scheduler.Draining() || r.Scheduler.expired() {
+	if r.Scheduler.Draining() {
 		return false
 	}
 	s := r.Scheduler

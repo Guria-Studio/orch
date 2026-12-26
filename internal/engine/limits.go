@@ -13,8 +13,12 @@ import (
 // reasonNotSmall is why --small leaves a ready task where it is.
 const reasonNotSmall = "not-a-small-route"
 
-// detailStopAfter is the run_ended detail of a run --stop-after ended.
-const detailStopAfter = "stop-after"
+// The run_ended details of a limited run: what --stop-after ended, and a
+// --small run that found nothing it may start.
+const (
+	detailStopAfter    = "stop-after"
+	detailNothingSmall = "nothing to start: no ready task is on a small route"
+)
 
 // startDeadline counts --stop-after from now, the start of the run.
 func (s *Scheduler) startDeadline() {

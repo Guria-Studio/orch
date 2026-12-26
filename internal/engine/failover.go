@@ -90,7 +90,7 @@ func (s *Scheduler) failOver(ctx context.Context, entry *InFlight, out Outcome, 
 	if s.Worktree != nil && s.Opts.WorktreeMode {
 		s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
 	}
-	reason := fmt.Sprintf("rate-limit failover: %s -> %s (%s)",
+	reason := fmt.Sprintf(failoverReason+"%s -> %s (%s)",
 		entry.Route.Backend, next.Backend, truncateReason(out.Result.ErrorMessage))
 	s.logger().Warn("the provider is out of quota; failing over", "task", entry.Task.ID,
 		"from", string(entry.Route.Backend), "to", string(next.Backend))
