@@ -46,6 +46,11 @@ func TestAnOpenOperationIsSetAsideWhole(t *testing.T) {
 		"ignored only at HEAD":    {"git checkout -qb tmp main; echo notes >> .gitignore; echo m > f; git commit -qam ig; git checkout -q orch/T1; git rebase tmp; echo precious > notes; git branch -qD tmp", []string{"+precious"}},
 		"bisect":                  {"git bisect start; git bisect bad HEAD; git bisect good HEAD~2; echo precious > untracked", []string{"+precious", "TASKWORK"}},
 		"revert conflict":         {"echo 3 > f; git commit -qam three; git revert --no-edit HEAD~1", []string{"three"}},
+		"rebase with autostash":   {"echo k > k; git add k; git commit -qm K; echo PRECIOUS > k; git rebase -q --autostash other", []string{"+PRECIOUS"}},
+		"apply with autostash":    {"echo k > k; git add k; git commit -qm K; echo PRECIOUS > k; git rebase -q --apply --autostash other", []string{"+PRECIOUS"}},
+		"merge with autostash":    {"echo k > k; git add k; git commit -qm K; echo PRECIOUS > k; git merge --autostash other; git bisect start", []string{"+PRECIOUS"}},
+		"rebase of a detached":    {"git checkout -q --detach; echo x > x; git add x; git commit -qm DETX; echo y > y; git add y; git commit -qm DETY; GIT_SEQUENCE_EDITOR=\"perl -pi -e 's/^pick/edit/ if \\$. == 1'\" git rebase -q -i HEAD~2", []string{"DETX", "DETY"}},
+		"bisect of a detached":    {"git checkout -q --detach; echo x > x; git add x; git commit -qm BISX; echo y > y; git add y; git commit -qm BISY; git bisect start; git bisect bad HEAD; git bisect good HEAD~2", []string{"BISX", "BISY"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, repo, wt := openTask(t)
@@ -95,10 +100,49 @@ func TestAStaleLeftoverIsNotOpen(t *testing.T) {
 func TestALeftoverOpenOperationIsNotTouched(t *testing.T) {
 	m, _, wt := openTask(t)
 	sh(t, wt, "git cherry-pick other~1")
-	if _, _, err := m.Create("T1", "main"); err == nil || !strings.Contains(err.Error(), "a cherry-pick is open") {
+	if _, _, err := m.Create("T1", "main"); err == nil || !strings.Contains(err.Error(), "a cherry-pick is open") || !strings.Contains(err.Error(), "finish or abort it") {
 		t.Errorf("err = %v", err)
 	}
 	if op, _ := m.OpenOperation("T1"); op != "cherry-pick" {
 		t.Errorf("op = %q, want it as it was", op)
+	}
+}
+
+// Stopped on a commit with other ignore rules, or older ones, what the task's
+// own rules ignore stays off the salvage branch.
+func TestASetAsideKeepsTheTasksIgnoreRules(t *testing.T) {
+	for name, c := range map[string]struct {
+		script        string
+		held, notHeld []string
+	}{
+		"other rules": {
+			"git checkout -qb tmp main; printf 'config/\\nlogs/\\nmine/\\nnode_modules/\\n' >> .gitignore; git commit -qam gi; git checkout -q --detach; git bisect start; " +
+				"mkdir -p node_modules/p config logs mine; echo SECRET > .env; echo SECRET > config/.env; echo NOISE > node_modules/p/i.js; echo NOISE > logs/a.local; echo KEEP > 'mine/real one.txt'",
+			[]string{"+KEEP"}, []string{"SECRET", "NOISE"},
+		},
+		"older rules": {
+			"git checkout -q --detach HEAD~1; git bisect start; echo SECRET > .env; mkdir config; echo SECRET > config/.env; echo KEEP > real",
+			[]string{"+KEEP"}, []string{"SECRET"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, repo, wt := openTask(t)
+			sh(t, wt, "printf '.env\\nnode_modules/\\n' >> .gitignore; git commit -qam rules")
+			out := sh(t, wt, c.script)
+			if _, _, err := m.SetAsideOpen("T1", "main"); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			held := sh(t, repo, "git log -p -m --branches='orch/T1-salvage*'")
+			for _, want := range c.held {
+				if !strings.Contains(held, want) {
+					t.Errorf("no salvage branch holds %q\n%s", want, out)
+				}
+			}
+			for _, not := range c.notHeld {
+				if strings.Contains(held, "+"+not) {
+					t.Errorf("a salvage branch holds %q", not)
+				}
+			}
+		})
 	}
 }

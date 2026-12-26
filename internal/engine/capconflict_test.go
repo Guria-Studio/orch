@@ -91,3 +91,17 @@ GIT_SEQUENCE_EDITOR="perl -pi -e 's/^pick/edit/ if \$. == 1'" g rebase -q -i HEA
 		t.Errorf("status = %s: %v", f.status(t), f.backend.notes)
 	}
 }
+
+// Work that cannot be set aside blocks the task with that, not with the
+// failure of the attempt.
+func TestAnOpenOperationThatCannotBeSetAsideBlocksSayingSo(t *testing.T) {
+	f, _, _ := landFixture(t, &scriptedVerifier{answers: []string{""}}, false)
+	f.answers(t, okResponse(), `git rev-parse HEAD > "$(git rev-parse --git-dir)/CHERRY_PICK_HEAD"; git init -q sub && echo x > sub/x`)
+	f.runOnce(t)
+	if got := f.status(t); got != model.StatusBlocked {
+		t.Fatalf("status = %s: %v", got, f.backend.notes)
+	}
+	if got := fmt.Sprint(f.backend.notes); !strings.Contains(got, "could not be set aside; finish or abort it, then set the task to todo") {
+		t.Errorf("notes = %s", got)
+	}
+}

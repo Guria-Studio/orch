@@ -343,8 +343,12 @@ func (m *Manager) keepUncommitted(taskID, wt string) error {
 		return refuse(err)
 	}
 	// No attempt of this run's left it: it may be a person's, and stays.
-	if op, err := m.openOperation(taskID, wt); err != nil || op != "" {
-		return refuse(errors.Join(fmt.Errorf("a %s is open in it", op), err))
+	op, err := m.openOperation(taskID, wt)
+	if err != nil {
+		return refuse(err)
+	}
+	if op != "" {
+		return fmt.Errorf("worktree: a %s is open in %s, which orch will not delete; finish or abort it, then set the task to todo", op, wt)
 	}
 	dirty, err := m.uncommitted(taskID, wt)
 	if err != nil || !dirty {

@@ -1719,8 +1719,10 @@ without it, and it stays on the local salvage branch. An attempt that was
 resolving a merge and ends unresolved, failed, stopped or with its model
 server down, is not committed: the next agent gets the merge to resolve. An attempt that ends with a rebase, cherry-pick, revert, bisect
 or am open has failed: its work is set aside on salvage branches, named in a
-note on the task, and the next attempt starts from the base. A run that ends before that attempt aborts the merge: the task then
-runs again from the base, and its finished work stays on a salvage branch,
+note on the task, and the next attempt starts a new worktree: from the PR's branch when the task has an open PR, else
+from the base. What an autostash or a stopped rebase held is kept too; if the work cannot be set aside, the task is
+blocked, saying to finish or abort the operation. A run that ends before that attempt aborts the merge: the task then
+runs again the same way, and its finished work stays on a salvage branch,
 where `orch task salvage --id <id>` lists it and `--accept` takes it without
 paying for another attempt. The task's note says so. Work
 is not published while it adds conflict markers closed with the base branch's

@@ -287,7 +287,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// A conflict attempt that ended unresolved, however it did, is left
 	// mid-merge: committing it would publish its markers. The next agent is
 	// given the merge to solve.
-	midMerge := !setAside && entry.Conflict != nil && !agentBlocked && !out.Result.Success &&
+	midMerge := !setAside && out.NotCommitted == "" && entry.Conflict != nil && !agentBlocked && !out.Result.Success &&
 		s.Worktree != nil && s.Opts.WorktreeMode
 	if midMerge {
 		s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
@@ -300,8 +300,13 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		s.captureLessons(ctx, entry)
 	}
 	var land localLand
-	if cut && out.NotCommitted != "" {
-		uncommitted = entry.cut.reason + "; " + out.NotCommitted
+	// Work that could not be set aside or committed blocks the task with that,
+	// whatever else the attempt did.
+	if out.NotCommitted != "" && (cut || !out.Result.Success) {
+		uncommitted = out.NotCommitted
+		if cut {
+			uncommitted = entry.cut.reason + "; " + uncommitted
+		}
 	}
 	switch {
 	case stillRunning != "":
@@ -930,7 +935,8 @@ func (s *Scheduler) failOpenOperation(d Dispatch, out *Outcome) {
 
 // setOpenAside sets aside the work of an attempt that ended with a git
 // operation open, and reports whether there was one: the worktree is gone, and
-// the next attempt starts from the base. When it cannot be kept, the
+// the next attempt starts a new worktree, from the PR's branch when the task
+// has one, else from the base. When it cannot be kept, the
 // worktree stays and out says why.
 func (s *Scheduler) setOpenAside(ctx context.Context, entry *InFlight, out *Outcome) bool {
 	wt, ok := s.Worktree.(operationWorktree)
@@ -942,6 +948,10 @@ func (s *Scheduler) setOpenAside(ctx context.Context, entry *InFlight, out *Outc
 	if err != nil {
 		out.Result.Success = false
 		out.NotCommitted = err.Error()
+		// Nothing to wait for a server with: the task blocks.
+		if out.Failure == providers.FailureServerDown {
+			out.Failure = providers.FailureOther
+		}
 		s.disown(id)
 		return false
 	}
@@ -979,7 +989,7 @@ type mergingWorktree interface {
 
 // abortQueuedMerges undoes the merges left for an attempt this run will not
 // start: the next run knows nothing of them, and a worktree mid-merge blocks
-// its task. That run does the task again from the base, keeping the finished
+// its task. That run does the task again in a new worktree, keeping the finished
 // work on a salvage branch, so the task's note says how to take it instead.
 // What a failed attempt had resolved, uncommitted, goes with the merge.
 func (s *Scheduler) abortQueuedMerges(ctx context.Context) {
@@ -997,7 +1007,7 @@ func (s *Scheduler) abortQueuedMerges(ctx context.Context) {
 		}
 		if n, ok := s.Backend.(noteAdder); ok && aborted {
 			body := "the run ended before this task's conflict with " + conflict.Base + " was resolved. Its next run starts " +
-				"again from " + conflict.Base + "; the finished work is kept: `orch task salvage --id " + id + "` lists it, and " +
+				"again from the PR's branch if the task has an open PR, else from " + conflict.Base + "; the finished work is kept: `orch task salvage --id " + id + "` lists it, and " +
 				"`--accept <branch>` takes it without paying for another attempt, leaving the conflict to resolve when you merge it."
 			if err := n.AddNote(ctx, id, state.Note{Author: "orch", Body: body}); err != nil {
 				s.logger().Error("recording the note failed", "task", id, "err", err)
