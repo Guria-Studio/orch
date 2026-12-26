@@ -274,10 +274,7 @@ func (p *CIPoller) prSettled(ctx context.Context, s *Scheduler, row state.TaskRu
 	case vcs.PRMerged:
 		delete(p.noChecksSince, row.ID)
 		s.logger().Info("the PR was merged outside orch; finishing the task", "task", row.ID, "pr", row.PRURL)
-		// success: the column has no "merged", and a merge is the change
-		// accepted. The event says it was a person, not CI.
-		p.finishTask(ctx, s, row, CIStatusSuccess, "PR merged: "+row.PRURL)
-		p.emit(ctx, s, EventPRMerged, row, map[string]any{"pr_url": row.PRURL})
+		p.settleMerged(ctx, s, row)
 		return true
 	case vcs.PRClosed:
 		delete(p.noChecksSince, row.ID)
@@ -286,6 +283,32 @@ func (p *CIPoller) prSettled(ctx context.Context, s *Scheduler, row state.TaskRu
 	case vcs.PROpen:
 	}
 	return false
+}
+
+// settleMerged finishes the task of a PR merged outside the run, and records
+// it, unless Accept got there since this sweep read the row.
+func (p *CIPoller) settleMerged(ctx context.Context, s *Scheduler, row state.TaskRuntime) {
+	// success: the column has no "merged", and a merge is the change
+	// accepted. The event says it was a person, not CI.
+	m, ok := p.Backend.(project.MergedMarker)
+	if !ok { // a backend with no comments to check, as the tests' fake
+		p.finishTask(ctx, s, row, CIStatusSuccess, "PR merged: "+row.PRURL)
+		p.emit(ctx, s, EventPRMerged, row, map[string]any{"pr_url": row.PRURL})
+		return
+	}
+	first, err := project.MarkMerged(ctx, m, row.ID, row.PRURL, "")
+	if err != nil {
+		s.logger().Error("recording done failed", "task", row.ID, "err", err)
+	}
+	if err := p.Backend.SetTaskCIStatus(ctx, row.ID, CIStatusSuccess); err != nil {
+		s.logger().Error("recording the CI status failed", "task", row.ID, "status", CIStatusSuccess, "err", err)
+	}
+	if err := s.Queue.MarkDone(row.ID); err != nil {
+		s.logger().Error("mark done failed", "task", row.ID, "err", err)
+	}
+	if first {
+		p.emit(ctx, s, EventPRMerged, row, map[string]any{"pr_url": row.PRURL})
+	}
 }
 
 // prStateEvery bounds how often a PR still waiting on CI is asked whether it

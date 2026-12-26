@@ -22,7 +22,7 @@ repository root, after `pnpm install` in web/ and in desktop/frontend:
 | BSD-2-Clause | 1 |
 | BSD-3-Clause | 17 |
 | ISC | 14 |
-| MIT | 280 |
+| MIT | 279 |
 | MIT AND Apache-2.0 | 1 |
 | MIT AND ISC AND BSD-3-Clause | 1 |
 | OFL-1.1 | 5 |
@@ -1987,7 +1987,6 @@ SOFTWARE.
 | comma-separated-tokens | 2.0.3 | desktop app | Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com> |
 | cookie | 1.1.1 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2012-2014 Roman Shtylman <shtylman@gmail.com><br>Copyright (c) 2015 Douglas Christopher Wilson <doug@somethingdoug.com> |
 | copy-anything | 4.1.5 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2018 Luca Ban - Mesqueeb |
-| cssesc | 3.0.0 | web/ (dashboard and stakeholder bundles) | see the component's license |
 | csstype | 3.2.3 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2017-2018 Fredrik Nicol |
 | csstype | 3.2.4 | desktop app | Copyright (c) 2017-2018 Fredrik Nicol |
 | debug | 4.4.3 | desktop app | Copyright (c) 2014-2017 TJ Holowaychuk <tj@vision-media.ca><br>Copyright (c) 2018-2021 Josh Junon |
@@ -2100,7 +2099,7 @@ SOFTWARE.
 | oniguruma-parser | 0.12.2 | desktop app | Copyright (c) 2025-2026 Steven Levithan |
 | oniguruma-to-es | 4.3.6 | desktop app | Copyright (c) 2024-2026 Steven Levithan |
 | parse-entities | 4.0.2 | desktop app | Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com> |
-| postcss-selector-parser | 6.0.10 | web/ (dashboard and stakeholder bundles) | see the component's license |
+| postcss-selector-parser | 6.1.6 | web/ (dashboard and stakeholder bundles) | see the component's license |
 | property-information | 7.2.0 | desktop app | Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com> |
 | react | 18.3.1 | web/ (dashboard and stakeholder bundles) | Copyright (c) Facebook, Inc. and its affiliates. |
 | react | 19.3.1 | desktop app | Copyright (c) Meta Platforms, Inc. and affiliates. |
@@ -2504,7 +2503,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 </details>
 
-No license file ships inside: @wailsio/runtime, agent-base, cssesc, https-proxy-agent, postcss-selector-parser, react-remove-scroll-bar. Their declared license is MIT; its standard text is at https://spdx.org/licenses/.
+No license file ships inside: @wailsio/runtime, agent-base, https-proxy-agent, postcss-selector-parser, react-remove-scroll-bar. Their declared license is MIT; its standard text is at https://spdx.org/licenses/.
 
 ## MIT AND Apache-2.0
 
@@ -3172,35 +3171,6 @@ This codebase contains a modified portion of code from the TC39 Temporal proposa
     LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
     OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
     SUCH DAMAGE.
-```
-
-</details>
-
-<details><summary>cssesc 3.0.0</summary>
-
-```text
-LICENSE-MIT.txt:
-
-Copyright Mathias Bynens <https://mathiasbynens.be/>
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 </details>
@@ -6119,7 +6089,7 @@ SOFTWARE.
 
 </details>
 
-<details><summary>postcss-selector-parser 6.0.10</summary>
+<details><summary>postcss-selector-parser 6.1.6</summary>
 
 ```text
 LICENSE-MIT:

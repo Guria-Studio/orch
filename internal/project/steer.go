@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
@@ -47,6 +48,10 @@ type Steer struct {
 	// local mode: the project's repository, dispatch.base_branch ("" is
 	// main), and where the squash message's title and spec come from.
 	Root, BaseBranch, TasksJSON string
+	// Guard is config.yaml's guard section: what Accept refuses to merge in
+	// local mode, as `orch task salvage --accept` does, and what it will not
+	// tell the operator to push.
+	Guard config.Guard
 }
 
 // Providers are the backends orch has an adapter for, the names

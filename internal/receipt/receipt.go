@@ -115,6 +115,8 @@ type PR struct {
 	Title    string `json:"title"`
 	URL      string `json:"url"`
 	CIStatus string `json:"ci_status"`
+	// merged: the task already says so, Accept or the poller saw to it.
+	merged bool
 }
 
 // Reader is what Load reads; state.Backend and the dashboard's StateReader
@@ -240,7 +242,7 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 			}
 			seenPR[url] = true
 			status := ci[e.TaskID].CIStatus
-			r.PRs = append(r.PRs, PR{TaskID: e.TaskID, Title: titles[e.TaskID], URL: url, CIStatus: status})
+			r.PRs = append(r.PRs, PR{TaskID: e.TaskID, Title: titles[e.TaskID], URL: url, CIStatus: status, merged: project.MergeNoted(ci[e.TaskID].Comments, url)})
 		case "merged_locally":
 			base, _ := e.Extra["base"].(string)
 			commit, _ := e.Extra["commit"].(string)
@@ -252,6 +254,10 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 	for _, id := range order {
 		switch outcome[id] {
 		case "pending":
+			// Accepted, or finished by hand, while its retry waited.
+			if t := ci[id]; t.Status == model.StatusDone && within(t.UpdatedAt, start, end) {
+				r.Done = append(r.Done, ref(id))
+			}
 		case "success":
 			// An agent that blocks its task exits cleanly, so its outcome
 			// event says success; the task's status, moved inside the run,

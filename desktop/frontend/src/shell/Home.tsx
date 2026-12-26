@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import type { Absence } from "../absence";
 import { AlertTriangle, CirclePause, CircleX, Clock, Hourglass, MessageCircleQuestion, Play, Repeat, Server, Sparkles, Unplug } from "lucide-react";
 import { ago, canInitOrch, projectBase, type Workspace } from "../api";
 import type { Conversation } from "../chat";
@@ -8,10 +9,14 @@ import { attentionHidden, engine, forge, homeConversations, needsAttention, quot
 import { shownModel } from "../handover";
 import { useT } from "../i18n";
 import { ModelName } from "./bits";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { hostTone, needsAnswer, type HostTone, type ServerInfo } from "../servers";
 import { mergeQuotas, type Quota } from "./Usage";
 import { until } from "./usageRings";
 import { cliName } from "./usageSpend";
+
+// Out of the main bundle: it shows only after an absence.
+const AwayCard = lazy(() => import("./Away").then((m) => ({ default: m.AwayCard })));
 
 // The home screen, an IDE's welcome page for the work: each folder's status
 // (is orch running it, where its PRs go), the provider quota once, what needs
@@ -27,6 +32,8 @@ type Props = {
   onOpenFolder: (root: string) => void;
   onOpenTask: (project: string, task: string) => void; // project: its projectBase
   onOpenChat: (id: string) => void;
+  absence?: Absence | null; // the card of what happened while away (absence.ts)
+  onDismissAway?: () => void;
   // The saved servers, with a Connect for an offline one; their management
   // lives in Settings > Servers (onManageServers, onAddServer opens its add
   // dialog).
@@ -100,6 +107,14 @@ export function Home(props: Props) {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8 text-[13px]">
+        {props.absence && (
+          <ErrorBoundary fallback={() => null}>
+            <Suspense fallback={null}>
+              <AwayCard absence={props.absence} workspaces={workspaces} onOpenTask={props.onOpenTask} onDismiss={() => props.onDismissAway?.()} />
+            </Suspense>
+          </ErrorBoundary>
+        )}
+
         <section aria-label={t("home.folders")}>
           <ul className="divide-y divide-line rounded-lg border border-line bg-card">
             {workspaces.map((w) => (
