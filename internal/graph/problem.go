@@ -27,6 +27,9 @@ type Severity string
 const (
 	SeverityError Severity = "error"
 	SeverityWarn  Severity = "warn"
+	// SeverityAdvice is that of an Advice (F28). Go only, and never in what
+	// Validate returns: advice does not change an exit code.
+	SeverityAdvice Severity = "advice"
 )
 
 // Problem is one finding, mirroring `preflight.ValidationError`.

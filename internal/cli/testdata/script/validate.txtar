@@ -55,6 +55,40 @@ stdout 'dep\.cycle'
 ! exec orch validate --json --project-root noid --project-id noid
 stdout '^\{"project":\{"id":"noid".*"errors":\[\{"task_id":null,"field":"id","kind":"schema\.tasks","message":"task is missing a non-empty string id","remediation":null,"severity":"error"\}\].*"exit_code":2\}$'
 
+# F28: advice is not an error and not a warning. A project whose only finding
+# is advice exits 0, with nothing in `errors` or in the summary.
+exec orch validate --json --project-root advice --project-id advice
+! stderr .
+stdout '"errors":\[\],"summary":\{"total":0,"by_kind":\{\},"errors":0,"warnings":0\},"exit_code":0,"advice":\[\{"task_id":"BIG","field":"files","kind":"size.files","message":"names 5 files; a task for a small route names up to 3","remediation":"[^"]+","severity":"advice"\},\{"task_id":"BIG","field":"estimateHours","kind":"size.estimate","message":"is estimated at 1.5h; a task for a small route takes up to 1h","remediation":"[^"]+","severity":"advice"\},\{"task_id":"NOEST","field":"estimateHours","kind":"estimate.missing","message":"has no estimate; its agent gets the default time limit","remediation":"[^"]+","severity":"advice"\}\]\}$'
+
+exec orch validate --project-root advice --project-id advice
+! stderr .
+cmp stdout want/advice
+
+# Nothing to say: no `advice` key, and the two lines there always were. The
+# big task is on a route without `task_size`.
+exec orch validate --json --project-root quiet --project-id quiet
+! stderr .
+stdout '"errors":\[\],"summary":\{"total":0,"by_kind":\{\},"errors":0,"warnings":0\},"exit_code":0\}$'
+! stdout advice
+
+exec orch validate --project-root quiet --project-id quiet
+cmp stdout want/quiet
+
+# Next to a warning, advice leaves the count and the exit code at the
+# warning's, and is printed after its table.
+! exec orch validate --json --project-root warned --project-id warned
+stdout '"summary":\{"total":1,"by_kind":\{"spec.missing":1\},"errors":0,"warnings":1\},"exit_code":1,"advice":\[\{"task_id":"A",'
+
+! exec orch validate --project-root warned --project-id warned
+cmp stdout want/warned
+
+# With no router no route is known to be small, so nothing is said about size.
+# The missing router is still the one error, and still exit 2.
+! exec orch validate --json --project-root norouter --project-id norouter
+stdout '"summary":\{"total":1,"by_kind":\{"router.missing":1\},"errors":1,"warnings":0\},"exit_code":2,"advice":\[\{"task_id":"NOEST",[^\]]*"kind":"estimate.missing",[^\]]*\}\]\}$'
+! stdout 'size\.'
+
 -- broken/tasks.json --
 {"meta":{},"phases":[],"tasks":[
   {"id":"A","phase":0,"title":"A","model":"claude/claude-sonnet-4-6","dependencies":[]}
@@ -94,3 +128,71 @@ claude/claude-sonnet-4-6:
   backend: claude
   cli_model: claude-sonnet-4-6
   tier: standard
+-- advice/tasks.json --
+{"meta":{},"phases":[],"tasks":[
+  {"id":"BIG","phase":0,"title":"Too big","model":"pi/qwen","dependencies":[],"estimateHours":1.5,"files":["a.go","b.go","c.go","d.go","e.go"]},
+  {"id":"NOEST","phase":0,"title":"No estimate","model":"claude/claude-sonnet-4-6","dependencies":[]}
+]}
+-- advice/.orchestrator/model_router.yaml --
+pi/qwen:
+  backend: pi
+  cli_model: ollama/qwen3-coder
+  tier: cheap
+  task_size: small
+claude/claude-sonnet-4-6:
+  backend: claude
+  cli_model: claude-sonnet-4-6
+  tier: standard
+-- want/advice --
+orch validate · project=advice
+0 error(s) · 0 warning(s) · 0 total
+3 advice (exit code unchanged)
+KIND              TASK   FIELD          MESSAGE
+size.files        BIG    files          names 5 files; a task for a small route names up to 3
+size.estimate     BIG    estimateHours  is estimated at 1.5h; a task for a small route takes up to 1h
+estimate.missing  NOEST  estimateHours  has no estimate; its agent gets the default time limit
+-- quiet/tasks.json --
+{"meta":{},"phases":[],"tasks":[
+  {"id":"SMALL","phase":0,"title":"Small","model":"pi/qwen","dependencies":[],"estimateHours":1,"files":["a.go","b.go","c.go"]},
+  {"id":"BIG","phase":0,"title":"Big, on a normal route","model":"claude/claude-sonnet-4-6","dependencies":[],"estimateHours":6,"files":["a.go","b.go","c.go","d.go","e.go"]}
+]}
+-- quiet/.orchestrator/model_router.yaml --
+pi/qwen:
+  backend: pi
+  cli_model: ollama/qwen3-coder
+  tier: cheap
+  task_size: small
+claude/claude-sonnet-4-6:
+  backend: claude
+  cli_model: claude-sonnet-4-6
+  tier: standard
+-- want/quiet --
+orch validate · project=quiet
+0 error(s) · 0 warning(s) · 0 total
+-- warned/tasks.json --
+{"meta":{},"phases":[],"tasks":[
+  {"id":"A","phase":0,"title":"No spec, no estimate","model":"claude/claude-sonnet-4-6","dependencies":[],"specRef":"f9-nowhere.md#A"}
+]}
+-- warned/.orchestrator/model_router.yaml --
+pi/qwen:
+  backend: pi
+  cli_model: ollama/qwen3-coder
+  tier: cheap
+  task_size: small
+claude/claude-sonnet-4-6:
+  backend: claude
+  cli_model: claude-sonnet-4-6
+  tier: standard
+-- want/warned --
+orch validate · project=warned
+0 error(s) · 1 warning(s) · 1 total
+SEVERITY  KIND          TASK  FIELD    MESSAGE
+warn      spec.missing  A     specRef  spec file specs/f9-nowhere.md not found
+1 advice (exit code unchanged)
+KIND              TASK  FIELD          MESSAGE
+estimate.missing  A     estimateHours  has no estimate; its agent gets the default time limit
+-- norouter/tasks.json --
+{"meta":{},"phases":[],"tasks":[
+  {"id":"BIG","phase":0,"title":"Too big","model":"pi/qwen","dependencies":[],"estimateHours":1.5,"files":["a.go","b.go","c.go","d.go","e.go"]},
+  {"id":"NOEST","phase":0,"title":"No estimate","model":"claude/claude-sonnet-4-6","dependencies":[]}
+]}
