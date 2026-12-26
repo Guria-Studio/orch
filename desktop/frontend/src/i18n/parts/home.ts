@@ -41,6 +41,9 @@ export const en = {
   "home.away.resumed": "Model server was not available for a while: {server}",
   "home.away.capped": "The run stopped at the hand-over cap",
   "home.away.run": "The run ended: {reason}",
+  "home.away.cost": "Cost: {cost}",
+  "home.away.unpriced": { one: "Not priced: {count} attempt", other: "Not priced: {count} attempts" },
+  "home.away.incomplete": "Incomplete: some attempts have no recorded cost",
   "home.away.partial": "Older events are not counted",
   "home.away.dismiss": "Dismiss",
 
@@ -103,6 +106,9 @@ export const es = {
   "home.away.resumed": "El servidor del modelo estuvo un rato no disponible: {server}",
   "home.away.capped": "La ejecución paró en el tope de traspasos",
   "home.away.run": "La ejecución terminó: {reason}",
+  "home.away.cost": "Costo: {cost}",
+  "home.away.unpriced": { one: "Sin precio: {count} intento", other: "Sin precio: {count} intentos" },
+  "home.away.incomplete": "Incompleto: algunos intentos no tienen costo registrado",
   "home.away.partial": "Los eventos anteriores no se cuentan",
   "home.away.dismiss": "Descartar",
 
@@ -165,6 +171,9 @@ export const pt = {
   "home.away.resumed": "O servidor do modelo ficou um tempo indisponível: {server}",
   "home.away.capped": "A execução parou no limite de repasses",
   "home.away.run": "A execução terminou: {reason}",
+  "home.away.cost": "Custo: {cost}",
+  "home.away.unpriced": { one: "Sem preço: {count} tentativa", other: "Sem preço: {count} tentativas" },
+  "home.away.incomplete": "Incompleto: algumas tentativas não têm custo registrado",
   "home.away.partial": "Os eventos anteriores não são contados",
   "home.away.dismiss": "Dispensar",
 

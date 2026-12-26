@@ -502,6 +502,10 @@ func TestReapBlocksAfterTheLastAttempt(t *testing.T) {
 	if got := f.backend.eventTypes("C-1"); !equalStrings(got, []string{EventDispatch, EventFail, EventFail}) {
 		t.Errorf("events = %v, want the outcome event then the block event", got)
 	}
+	// The block's row is a verdict on the attempt, not a second one.
+	if last := f.backend.events[len(f.backend.events)-1]; last.extra["verdict"] != true {
+		t.Errorf("block event = %v, want verdict", last.extra)
+	}
 }
 
 // TestTerminalClassIsNotRetried: a permission failure is terminal on the

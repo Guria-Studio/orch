@@ -190,6 +190,10 @@
   "fail": {
     "fields": [
       "attempt",
+      "cache_creation_tokens",
+      "cache_read_tokens",
+      "cli_model",
+      "cost_usd",
       "effective_effort",
       "effective_model",
       "effective_service_tier",
@@ -198,7 +202,11 @@
       "permission_denials",
       "quota",
       "reason",
-      "recovered"
+      "reasoning_tokens",
+      "recovered",
+      "tokens_in",
+      "tokens_out",
+      "verdict"
     ],
     "written": true
   },
@@ -282,6 +290,10 @@
   "operator_stop": {
     "fields": [
       "attempt",
+      "cache_creation_tokens",
+      "cache_read_tokens",
+      "cli_model",
+      "cost_usd",
       "effective_effort",
       "effective_model",
       "effective_service_tier",
@@ -290,9 +302,12 @@
       "permission_denials",
       "pid",
       "quota",
+      "reasoning_tokens",
       "recovered",
       "requested_by",
-      "stopped"
+      "stopped",
+      "tokens_in",
+      "tokens_out"
     ],
     "written": true
   },
@@ -445,6 +460,9 @@
   "success": {
     "fields": [
       "attempt",
+      "cache_creation_tokens",
+      "cache_read_tokens",
+      "cli_model",
       "cost_usd",
       "duration_s",
       "effective_effort",
@@ -452,7 +470,10 @@
       "effective_service_tier",
       "permission_denials",
       "quota",
-      "recovered"
+      "reasoning_tokens",
+      "recovered",
+      "tokens_in",
+      "tokens_out"
     ],
     "written": true
   },
@@ -472,6 +493,10 @@
   "timeout": {
     "fields": [
       "attempt",
+      "cache_creation_tokens",
+      "cache_read_tokens",
+      "cli_model",
+      "cost_usd",
       "effective_effort",
       "effective_model",
       "effective_service_tier",
@@ -480,7 +505,11 @@
       "permission_denials",
       "quota",
       "reason",
-      "recovered"
+      "reasoning_tokens",
+      "recovered",
+      "tokens_in",
+      "tokens_out",
+      "verdict"
     ],
     "written": true
   },

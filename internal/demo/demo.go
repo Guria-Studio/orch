@@ -357,19 +357,21 @@ func (s *seeder) dispatch(t spec, at time.Time, attempt int) {
 }
 
 func (s *seeder) succeed(t spec, at time.Time, dur time.Duration) {
-	cost := s.spend(t, at, dur, 1)
-	s.event("success", t, at, map[string]any{"attempt": 1, "cost_usd": cost, "duration_s": dur.Seconds()})
+	extra := s.spend(t, at, dur, 1)
+	extra["duration_s"] = dur.Seconds()
+	s.event("success", t, at, extra)
 }
 
 func (s *seeder) fail(t spec, at time.Time, dur time.Duration, attempt int, reason string) {
-	s.spend(t, at, dur, attempt)
-	s.event("fail", t, at, map[string]any{"attempt": attempt, "reason": reason, "exit_code": 1, "failure_class": "tests"})
+	extra := s.spend(t, at, dur, attempt)
+	extra["reason"], extra["exit_code"], extra["failure_class"] = reason, 1, "tests"
+	s.event("fail", t, at, extra)
 }
 
 // spend records what each provider really reports: claude a dollar figure,
 // codex tokens only (the dashboard prices them), opencode an estimate,
-// gemini nothing.
-func (s *seeder) spend(t spec, at time.Time, dur time.Duration, attempt int) float64 {
+// gemini nothing. It returns what the attempt's outcome event says of it.
+func (s *seeder) spend(t spec, at time.Time, dur time.Duration, attempt int) map[string]any {
 	in := 18000 + int(t.est*9000)
 	out := 2500 + int(t.est*1400)
 	row := state.Spend{TS: stamp(at), TaskID: t.id, Backend: backend(t.model), Model: cliModel(t.model), DurationS: dur.Seconds(), Attempt: attempt}
@@ -390,7 +392,11 @@ func (s *seeder) spend(t spec, at time.Time, dur time.Duration, attempt int) flo
 		row.TokensIn, row.TokensOut, row.Estimated = in, out, true
 	}
 	s.err(s.b.RecordSpend(s.ctx, row))
-	return row.CostUSD
+	return map[string]any{
+		"attempt": attempt, "cli_model": row.Model, "cost_usd": row.CostUSD,
+		"tokens_in": row.TokensIn, "tokens_out": row.TokensOut, "cache_read_tokens": row.CacheReadTokens,
+		"cache_creation_tokens": row.CacheCreationTokens, "reasoning_tokens": row.ReasoningTokens,
+	}
 }
 
 func backend(key string) string {
