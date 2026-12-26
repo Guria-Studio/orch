@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -54,11 +55,27 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	stderr := e.Stderr
+	return fmt.Sprintf("worktree: git command failed for %s: %q: %s", e.TaskID, shown(strings.Join(e.Cmd, " ")), shownStderr(e.Stderr))
+}
+
+// userinfo is what comes between a URL's scheme and its host: a user, and
+// often a token. An scp-like git@host:path has no scheme and is not one.
+var userinfo = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s]*@`)
+
+// shown is text about a command as it may be printed: it reaches the task's
+// reason, the log, the dashboard and notices.
+func shown(text string) string {
+	return userinfo.ReplaceAllString(text, "${1}")
+}
+
+// shownStderr is shown, cut to 200 bytes. In that order: a cut through a URL
+// takes the "@" that says it has credentials.
+func shownStderr(stderr string) string {
+	stderr = shown(stderr)
 	if len(stderr) > 200 {
 		stderr = stderr[:200]
 	}
-	return fmt.Sprintf("worktree: git command failed for %s: %q: %s", e.TaskID, strings.Join(e.Cmd, " "), stderr)
+	return stderr
 }
 
 // Manager creates, commits, pushes and removes per-task git worktrees, all
@@ -182,9 +199,9 @@ func (m *Manager) run(taskID string, args ...string) (string, error) {
 
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		return "", &Error{TaskID: taskID, Cmd: args, Stderr: stderr.String()}
+		return "", &Error{TaskID: taskID, Cmd: args, Stderr: shown(stderr.String())}
 	}
-	return "", fmt.Errorf("worktree: run %q for %s: %w", strings.Join(args, " "), taskID, err)
+	return "", fmt.Errorf("worktree: run %q for %s: %w", shown(strings.Join(args, " ")), taskID, err)
 }
 
 // runBestEffort runs args for one of the two cleanup steps (branch purge,
@@ -202,18 +219,15 @@ func (m *Manager) runBestEffort(taskID string, args ...string) error {
 
 // logGitWarning reports a best-effort git command's failure at WARN with
 // enough context to debug it (rule 19: never silently drop an error),
-// truncating stderr the same way *Error.Error() does.
+// showing the command and stderr as *Error.Error() does.
 func logGitWarning(taskID string, args []string, err error) {
 	stderr := err.Error()
 	var wtErr *Error
 	if errors.As(err, &wtErr) {
 		stderr = wtErr.Stderr
-		if len(stderr) > 200 {
-			stderr = stderr[:200]
-		}
 	}
 	slog.Warn("worktree: best-effort git command failed",
-		"task_id", taskID, "cmd", strings.Join(args, " "), "stderr", stderr)
+		"task_id", taskID, "cmd", shown(strings.Join(args, " ")), "stderr", shownStderr(stderr))
 }
 
 func pathExists(path string) bool {

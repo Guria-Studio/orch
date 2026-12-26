@@ -387,7 +387,7 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 	// from a branch that never reached the remote would produce a PR that
 	// cannot be reviewed and a task waiting on CI that will never run.
 	if out.Result.Success {
-		if err := s.Worktree.Push(ctx, id); err != nil {
+		if err := s.push(ctx, s.Worktree, id, string(entry.Route.Backend)); err != nil {
 			s.logger().Error("worktree: push failed", "task", id, "err", err)
 			if s.prExpected() {
 				noPR = "the agent exited cleanly but its work was not pushed, so no PR was opened: " + err.Error()

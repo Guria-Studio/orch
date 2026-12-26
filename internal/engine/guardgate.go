@@ -26,8 +26,10 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 	}
 	diff, err := s.Worktree.Diff(ctx, id)
 	if err != nil {
-		s.logger().Warn("reading the task's diff failed; the pre-PR guard did not run", "task", id, "err", err)
-		return
+		// The commits are what a push publishes, and are read all the same.
+		s.logger().Warn("reading the task's net diff failed; the pre-PR guard checks only its commits, for secrets",
+			"task", id, "err", err)
+		diff = ""
 	}
 	found, err := s.scanWork(ctx, d.Cwd, diff)
 	if err != nil {

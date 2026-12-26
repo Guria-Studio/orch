@@ -1467,8 +1467,8 @@ guard:
 The pre-PR guard reads the diff of a task's own work (not what its dependency
 merges brought in) after its agent exits cleanly, after the local
 [`verify`](#verify--new) passes, and before orch pushes it. Worktree mode only. Where the branch is
-pushed, it also reads every commit no remote has yet for secrets: one a later
-commit deletes is still published by the push.
+pushed, it also reads for secrets the commits the task adds to its base that no
+remote has: one a later commit deletes is still published by the push.
 
 - **`secrets`**: private keys, known token formats (GitHub, AWS, Slack,
   Anthropic, OpenAI, Google, Stripe live) on added lines, and any `.env` /

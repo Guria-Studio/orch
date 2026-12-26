@@ -97,6 +97,7 @@ var EventFields = map[string]EventSpec{
 	"task_added":       written("source"),
 	"task_edited":      written("source", "fields"),
 	"salvage_accepted": written("branch", "from", "commits", "base"),
+	"branch_salvaged":  written("branch", "commit", "commits"),
 
 	"budget_alert":   written("level", "tokens_used", "cap", "pct_of_cap"),
 	"budget_pause":   written("reset_at", "wait_seconds"),

@@ -236,6 +236,7 @@ const EVENTS: Record<string, EventWords> = {
     vars: (x) => ({ passed: num(x, "passed") ?? "", failed: num(x, "failed") ?? "" }),
   },
   operator_stop: { severity: "info", key: "runfeed.ev.operator_stop" },
+  branch_salvaged: { severity: "warn", key: "runfeed.ev.branch_salvaged", detail: field("branch") },
   salvage_accepted: { severity: "ok", key: "runfeed.ev.salvage_accepted", detail: field("from") },
   task_added: { severity: "info", key: "runfeed.ev.task_added", detail: field("source") },
   task_edited: { severity: "info", key: "runfeed.ev.task_edited", detail: list("fields") },
