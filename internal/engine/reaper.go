@@ -88,6 +88,7 @@ func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned,
 	<-recorded
 	s.recordExit(d, attempt, out)
 	s.recordVerifyStart(d, attempt, out)
+	s.failOpenOperation(d, &out)
 	s.verifyOutcome(task, d, attempt, &out, false)
 	s.guardOutcome(d, &out)
 
@@ -210,6 +211,9 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		}
 	}
 
+	// Before anything reads or keeps the work.
+	setAside := s.setOpenAside(ctx, entry, &out)
+
 	// The operator's stop wins over what the server did.
 	if !stopped {
 		s.countServer(ctx, entry, out)
@@ -243,13 +247,6 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		s.logger().Warn("the CLI denied tool calls; `orch doctor` says how to allow them if the task needs them",
 			"task", entry.Task.ID, "denied", strings.Join(denied, ", "))
 	}
-	// Before the work is handed over or retried: a git operation the agent
-	// left open is undone, or the task blocks and names it.
-	if wt, ok := s.Worktree.(settlingWorktree); ok && s.Opts.WorktreeMode && out.NotCommitted == "" {
-		if err := wt.Settle(ctx, entry.Task.ID); err != nil {
-			out.NotCommitted = err.Error()
-		}
-	}
 	s.noteExhausted(entry.Route.Backend, out)
 	failover, failingOver := s.failoverFor(ctx, entry, out)
 	var handover string
@@ -267,12 +264,12 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	}
 	// The next agent of a task handed over, or out of time, finds the work
 	// where this one left it (F29).
-	keepWork := !stopped && !agentBlocked && s.Worktree != nil && s.Opts.WorktreeMode &&
+	keepWork := !setAside && !stopped && !agentBlocked && s.Worktree != nil && s.Opts.WorktreeMode &&
 		(handover != "" || !out.Result.Success && out.Failure == providers.FailureTimeout)
 	// A conflict attempt that ended unresolved, however it did, is left
 	// mid-merge: committing it would publish its markers. The next agent is
 	// given the merge to solve.
-	midMerge := entry.Conflict != nil && !agentBlocked && !out.Result.Success &&
+	midMerge := !setAside && entry.Conflict != nil && !agentBlocked && !out.Result.Success &&
 		s.Worktree != nil && s.Opts.WorktreeMode
 	if midMerge {
 		s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
@@ -286,7 +283,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	}
 	var land localLand
 	switch {
-	case midMerge || sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
+	case setAside || midMerge || sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
 	case keepWork:
 		if uncommitted = s.commitWork(ctx, entry.Task.ID, entry.Dispatch.Cwd); uncommitted != "" {
 			break
@@ -867,16 +864,82 @@ func (s *Scheduler) CleanupWorktrees(ctx context.Context) {
 	}
 }
 
-// settlingWorktree is a worktree manager that can undo a git operation left
-// open in a task's worktree.
-type settlingWorktree interface {
-	Settle(ctx context.Context, taskID string) error
+// operationWorktree is a worktree manager that knows a git operation left open
+// in a task's worktree, and sets such work aside.
+type operationWorktree interface {
+	OpenOperation(ctx context.Context, taskID string) (string, error)
+	SetAsideOpen(ctx context.Context, taskID, base string) (string, []string, error)
+}
+
+func openOperationFailure(op string) string {
+	return "the agent left a " + op + " open in its worktree"
+}
+
+// failOpenOperation fails an attempt that ended with a git operation open,
+// whatever its exit code, before anything verifies or commits its work.
+func (s *Scheduler) failOpenOperation(d Dispatch, out *Outcome) {
+	wt, ok := s.Worktree.(operationWorktree)
+	if !ok || !s.Opts.WorktreeMode {
+		return
+	}
+	op, err := wt.OpenOperation(context.Background(), d.Req.TaskID)
+	if err != nil {
+		s.logger().Warn("worktree: looking for an open git operation failed", "task", d.Req.TaskID, "err", err)
+		return
+	}
+	if op != "" && out.Result.Success {
+		out.Result.Success = false
+		out.Result.ErrorMessage = openOperationFailure(op)
+	}
+}
+
+// setOpenAside sets aside the work of an attempt that ended with a git
+// operation open, and reports whether there was one: the worktree is gone, and
+// the next attempt starts from the base. When it cannot be kept, the
+// worktree stays and out says why.
+func (s *Scheduler) setOpenAside(ctx context.Context, entry *InFlight, out *Outcome) bool {
+	wt, ok := s.Worktree.(operationWorktree)
+	if !ok || !s.Opts.WorktreeMode {
+		return false
+	}
+	id := entry.Task.ID
+	op, kept, err := wt.SetAsideOpen(ctx, id, s.baseBranch())
+	if err != nil {
+		out.Result.Success = false
+		out.NotCommitted = err.Error()
+		s.disown(id)
+		return false
+	}
+	if op == "" {
+		return false
+	}
+	out.Result.Success = false
+	out.Result.ErrorMessage = openOperationFailure(op)
+	// The rules of any failed attempt apply. A server that is down has
+	// nothing to wait with: the worktree is gone.
+	if out.Failure == "" || out.Failure == providers.FailureServerDown {
+		out.Failure = providers.FailureOther
+	}
+	s.setAside[id] = true
+	delete(s.retryWorktree, id)
+	delete(s.conflictRetry, id)
+	if len(kept) > 0 {
+		on := "its work was set aside on " + strings.Join(kept, ", ")
+		out.Result.ErrorMessage += "; " + on
+		if n, ok := s.Backend.(noteAdder); ok {
+			body := openOperationFailure(op) + "; " + on + " (`orch task salvage --id " + id + "`)"
+			if err := n.AddNote(ctx, id, state.Note{Author: "orch", Body: body}); err != nil {
+				s.logger().Error("recording the note failed", "task", id, "err", err)
+			}
+		}
+	}
+	return true
 }
 
 // mergingWorktree is a worktree manager that can undo the merge of the base a
 // task's agent was to resolve.
 type mergingWorktree interface {
-	AbortMerge(ctx context.Context, taskID string) (bool, error)
+	AbortMerge(ctx context.Context, taskID, base string) (bool, error)
 }
 
 // abortQueuedMerges undoes the merges left for an attempt this run will not
@@ -893,7 +956,7 @@ func (s *Scheduler) abortQueuedMerges(ctx context.Context) {
 		if s.inFlightIDs()[id] {
 			continue
 		}
-		aborted, err := wt.AbortMerge(ctx, id)
+		aborted, err := wt.AbortMerge(ctx, id, s.baseBranch())
 		if err != nil {
 			s.logger().Warn("worktree: aborting the queued merge failed", "task", id, "err", err)
 		}

@@ -65,18 +65,15 @@ func TestMarkedFollowsNoLink(t *testing.T) {
 }
 
 // The agent edited a file the merge brought in: git will not abort over it.
-func TestAbortMergeThatGitRefusesKeepsTheWorkAndResets(t *testing.T) {
+func TestAbortMergeThatGitRefusesSetsTheWorkAside(t *testing.T) {
 	m, wt := midMerge(t, "\n")
 	if err := os.WriteFile(filepath.Join(wt, "extra.txt"), []byte("base\nmine\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if aborted, err := m.AbortMerge("T-1"); err != nil || !aborted {
+	if aborted, err := m.AbortMerge("T-1", "main"); err != nil || !aborted {
 		t.Fatalf("aborted = %v, %v", aborted, err)
 	}
-	if got := runGit(t, wt, "status", "--porcelain"); got != "" {
-		t.Errorf("status = %q", got)
-	}
-	if got := runGit(t, wt, "log", "--all", "--format=", "-p", "-m"); !strings.Contains(got, "+mine") {
+	if got := runGit(t, m.root, "log", "--all", "--format=", "-p", "-m"); !strings.Contains(got, "+mine") {
 		t.Error("the agent's edit is gone")
 	}
 	if _, _, err := m.Create("T-1", "main"); err != nil {

@@ -55,7 +55,22 @@ func newTaskSalvageCmd(flags *projectFlags) *cobra.Command {
 						return err
 					}
 				}
-				_, err := fmt.Fprintf(out, "Accept one as %s's result, without running its agent again:\n    orch task salvage --id %s --accept %s\n", id, id, found[0].name)
+				suggest := ""
+				for _, b := range found {
+					marked, err := worktree.NewManager(paths.Root, false).MarkedOnBranch(id, strings.TrimPrefix(base, "origin/"), b.name)
+					if err != nil {
+						return fmt.Errorf("reading %s for conflict markers: %w", b.name, err)
+					}
+					if len(marked) == 0 {
+						suggest = b.name
+						break
+					}
+				}
+				if suggest == "" {
+					_, err := fmt.Fprintf(out, "Each holds conflict markers: resolve them on one before accepting it for %s.\n", id)
+					return err
+				}
+				_, err := fmt.Fprintf(out, "Accept one as %s's result, without running its agent again:\n    orch task salvage --id %s --accept %s\n", id, id, suggest)
 				return err
 			}
 
