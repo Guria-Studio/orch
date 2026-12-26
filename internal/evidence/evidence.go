@@ -103,9 +103,11 @@ type Review struct {
 	Fallback string `json:"review_fallback,omitempty"`
 	// NotRead are the files Open Code Review did not read, and Second who else
 	// read the change because of them.
-	NotRead   []contract.UnreadFile `json:"not_read,omitempty"`
-	Second    string                `json:"second_reviewer,omitempty"`
-	DurationS float64               `json:"duration_s,omitempty"`
+	NotRead []contract.UnreadFile `json:"not_read,omitempty"`
+	Second  string                `json:"second_reviewer,omitempty"`
+	// BriefLeftOut are the files left out of Open Code Review's background.
+	BriefLeftOut []contract.UnreadFile `json:"brief_left_out,omitempty"`
+	DurationS    float64               `json:"duration_s,omitempty"`
 }
 
 // Finding is a review finding without its detail: the detail is for the
@@ -191,7 +193,7 @@ func Build(stateDir string, a Attempt, res contract.VerifyResult) Manifest {
 		m.Probes = append(m.Probes, Probe(p))
 	}
 	if res.Reviewer != "" || res.ReviewUnavailable != "" {
-		r := &Review{Reviewer: res.Reviewer, Model: res.ReviewModel, Findings: []Finding{}, Unavailable: res.ReviewUnavailable, Fallback: res.ReviewFallback, NotRead: res.NotRead, Second: res.SecondReviewer, DurationS: res.ReviewDurationS}
+		r := &Review{Reviewer: res.Reviewer, Model: res.ReviewModel, Findings: []Finding{}, Unavailable: res.ReviewUnavailable, Fallback: res.ReviewFallback, NotRead: res.NotRead, Second: res.SecondReviewer, BriefLeftOut: res.BriefLeftOut, DurationS: res.ReviewDurationS}
 		for _, f := range res.Findings {
 			if f.Severity == "blocking" {
 				r.Blocking++

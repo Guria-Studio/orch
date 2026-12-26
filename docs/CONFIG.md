@@ -1238,18 +1238,26 @@ Nothing is sent until you run `orch approve ocr` in the project (see *Personal
 files*). Then, for each task:
 
 - **What it reads.** A temporary copy holding two commits, before and after,
-  without `guard.protected_paths`, any `.env*`, private-key and credential
+  without `guard.protected_paths`, any `.env*` or `*.env`, private-key and credential
   files, `.opencodereview/`, `.gitattributes` and `.gitignore`. Its tools can
   read any other tracked file of the project, changed or not. It does not read
   test files or file types it does not know; the record lists what it skipped
   (`not_read`).
+- **What else it is told.** The task's title and description, its spec's
+  section, the checklist and the project's rules. The last three are read from
+  the commit the task started from, never from the working dir, so a change
+  cannot write its own brief. A symbolic link, a path outside the repository, a
+  protected or secret-looking file and a file the base commit does not have are
+  left out, and the record says which (`brief_left_out`). A checklist that
+  `guard.protected_paths` covers is one of them: the built-in one is used.
 - **What is never sent.** A change that holds a known secret format, on any
   line of the diff or of the task's text, or that touches a protected or
   secret-looking file. No other reviewer is asked either: the work is
   `review_unavailable`.
 - **The second reviewer.** When OCR skips a file that somebody must read (too
   large, a vendored or ignored directory), another provider reviews the change
-  too (`second_reviewer`).
+  too (`second_reviewer`). Its diff is cut at 200,000 bytes: a file OCR skipped
+  that does not fit is recorded as not read, and the work is `review_unavailable`.
 - **The fallback.** Not approved, not installed, too old, the writer's own
   model, a change to `.opencodereview/`, nothing to read, or a run that failed:
   another installed provider reviews, and `review_fallback` says why. After a
@@ -1259,7 +1267,8 @@ files*). Then, for each task:
 
 A run uses `--effort low`. Its cost is not part of orch's spend or budgets. OCR
 keeps each conversation, with code, under `~/.orch/ocr/sessions`; orch removes
-its own after every run.
+its own after every run. What an orch that was killed left there, and its
+temporary copy (`orch-ocr-*`), `orch run` removes once it is a day old.
 
 **Content probes (#520).** Answering is not serving: a panel that returns 200
 with "not built" passes the wait above. `app.probes` reads what the app
@@ -2259,7 +2268,7 @@ flag skips that.
 
 - `orch approve ocr` shows the project's folder, its `origin` and the sentence
   `Open Code Review will send this project's code to <OpenRouter | the provider
-  <name> of your OCR settings> (model <id>).` (the settings are orch's own,
+  <name> of orch's own OCR settings> (model <id>).` (the settings are orch's own,
   `~/.orch/ocr`), from `verify.ocr_provider` and
   `verify.review_model`. The approval is for that folder, with symlinks
   resolved: another clone, or the same one moved, asks again, and so does

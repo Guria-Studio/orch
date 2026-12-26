@@ -190,7 +190,7 @@ or write the file; `docs/CONFIG.md` says it in these words.
 none (a value like any other). Another origin at the same path needs a new approval.
 
 The sentence for OCR: `Open Code Review will send this project's code to <OpenRouter |
-the provider <name> of your OCR settings> (model <id>).` A change of provider or model
+the provider <name> of orch's own OCR settings> (model <id>).` A change of provider or model
 needs a new approval, as does a change of origin.
 
 ### The OCR review
@@ -244,14 +244,21 @@ and system configuration.
 **The run.** First `ocr review --from base --to work --format json --preview`, then the
 same without `--preview` and with `--audience agent`, `--provider`, `--model`,
 `--effort low` and, as `--background`, the task brief, the checklist and the rules, cut to
-20,000 characters. No shell. The environment is only `PATH`, `HOME`, `TMPDIR`, `LANG`,
+20,000 characters. The spec's section, the checklist and the rules are read from the merge
+base's objects, never from the worktree: a symbolic link (or a path through one), a path
+outside the repository, a secret or protected file, and a file only the worktree has are
+left out and recorded (`brief_left_out`), and the review goes on. No shell. The environment is only `PATH`, `HOME`, `TMPDIR`, `LANG`,
 `LC_ALL`, `OPENROUTER_API_KEY`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (and lower
 case), `SSL_CERT_FILE`, `SSL_CERT_DIR`, and as orch sets them `OCR_HOME`,
-`OCR_NO_UPDATE=1`, `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`. stdout is
+`OCR_NO_UPDATE=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`,
+`GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE=/dev/null` (the last two also on every git
+read of a secret scan: a replace ref or a graft would show it other content or history). stdout is
 parsed; **stderr is discarded, never logged or stored**. orch never reads OCR's settings
 or the key. It creates `~/.orch/ocr` with mode 0700, the sandbox never opens it, and each
 run removes its own session from it, by `session_id` (or, for a run that was killed, the
-folder named after its temporary repository).
+folder named after its temporary repository). What an orch killed by SIGKILL left, the
+`orch-ocr-<digits>` temporary folder and its session folder, `orch run` removes once it is
+over a day old; nothing with another name, and no link.
 
 **Coverage.** From the preview, for each file of the change:
 
@@ -263,7 +270,8 @@ folder named after its temporary repository).
 A change with nothing OCR would read goes to the read-only reviewer alone
 (` had no file it reads in this change`), with no paid run. The record lists what OCR did
 not read (`not_read`, file and reason) and who else read the change
-(`second_reviewer`). If the second reviewer was needed and none could, OCR's findings are
+(`second_reviewer`). A file that needed reading and was cut from the second reviewer's diff
+(200,000 bytes) is recorded as not read by it too, and the work is `review_unavailable`. If the second reviewer was needed and none could, OCR's findings are
 kept, a blocking one still sends the task back, and the work is `review_unavailable`.
 
 **Timeout.** `verify.timeout_s` covers the whole review. At the end OCR's process group

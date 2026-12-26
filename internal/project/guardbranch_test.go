@@ -62,3 +62,39 @@ func TestScanWithSecretsOffReadsNoCommits(t *testing.T) {
 		t.Errorf("ScanWithHistory = %v, %v", found, err)
 	}
 }
+
+// A replace ref shows git log other content than a push sends.
+func TestGuardBranchIgnoresReplacedObjects(t *testing.T) {
+	// Assembled at run time so this file does not trip secret scanning.
+	token := "ghp_" + strings.Repeat("A1b2", 9)
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		// #nosec G204 -- fixed git subcommands on a temp repo.
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@t.test", "-c", "user.name=t"}, args...)...)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(file, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "-A")
+		git("commit", "-qm", file)
+	}
+	git("init", "-q")
+	git("symbolic-ref", "HEAD", "refs/heads/main")
+	commit("clean.txt", "clean\n")
+	git("switch", "-qc", "orch/T-1")
+	commit("key.txt", token+"\n")
+	git("replace", git("rev-parse", "HEAD:key.txt"), git("rev-parse", "HEAD:clean.txt"))
+
+	blocked, _, err := GuardBranch(context.Background(), dir, "main", "orch/T-1", config.Guard{Secrets: "block"})
+	if err != nil || len(blocked) == 0 {
+		t.Errorf("blocked = %v, %v, want the token found", blocked, err)
+	}
+}

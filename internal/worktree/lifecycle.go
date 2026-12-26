@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // PurgeOrphanBranch best-effort deletes the local branch for taskID's
@@ -1250,7 +1252,7 @@ func (m *Manager) Diff(taskID string) (string, error) {
 	if wtPath == "" || start == "" {
 		return "", nil
 	}
-	return m.run(taskID, "git", "-C", wtPath, "diff", "--no-color", "--no-ext-diff", "--no-textconv", start, "HEAD")
+	return m.runWith(guard.GitAsStored, taskID, "git", "-C", wtPath, "diff", "--no-color", "--no-ext-diff", "--no-textconv", start, "HEAD")
 }
 
 // Recreate checks out the already-pushed branch orch/<taskID> into a fresh

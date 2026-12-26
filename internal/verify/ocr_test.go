@@ -195,7 +195,7 @@ func TestOCRRun(t *testing.T) {
 	}
 	allowed := []string{"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "OPENROUTER_API_KEY", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
 		"http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "OCR_HOME", "OCR_NO_UPDATE",
-		"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM",
+		"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_NO_REPLACE_OBJECTS", "GIT_GRAFT_FILE",
 		"PWD", "SHLVL", "_", "OLDPWD"} // the shell's own
 	env := r.got("env")
 	for _, line := range strings.Split(strings.TrimSpace(env), "\n") {

@@ -94,7 +94,7 @@ describe("each state", () => {
   it("names another provider as one of the OCR settings, and shows a problem with no button", async () => {
     api.Read.mockResolvedValueOnce(state({ ocr: ocr({ provider: "acme" }) }));
     show();
-    expect(await screen.findByText("Open Code Review will send this project's code to the provider acme of your OCR settings (model acme/one).")).toBeTruthy();
+    expect(await screen.findByText("Open Code Review will send this project's code to the provider acme of orch's own OCR settings (model acme/one).")).toBeTruthy();
     api.Read.mockResolvedValue(state({ ocr: ocr({ model: "", problem: "this project names no model" }) }));
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("this project names no model")).toBeTruthy();
