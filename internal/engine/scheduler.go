@@ -266,6 +266,9 @@ type Scheduler struct {
 	// feedback file saying what failed: the one the poller rebuilt for a CI
 	// retry, or the one a failed local verify kept.
 	retryWorktree map[string]string
+	// setAside are the tasks whose failed attempt's work was not carried on:
+	// no prompt of theirs names the branch that keeps it.
+	setAside map[string]bool
 	// conflictRetry is the merge a conflict retry's agent resolves, by task,
 	// for its prompt (#438).
 	conflictRetry map[string]*prompt.Conflict
@@ -273,6 +276,11 @@ type Scheduler struct {
 	// the attempts it had before it was handed over (F29).
 	tries       map[string]int
 	attemptBase map[string]int
+	// handedOver are the tasks this run took off their small routes, one entry
+	// per hand-over, and capped that it asked for one too many: it starts
+	// nothing more (F29).
+	handedOver []string
+	capped     bool
 	// verifyAttempts counts each task's local verify send-backs.
 	verifyAttempts map[string]int
 	// verifyRejected is what the local verify last rejected, by task, until
@@ -344,7 +352,7 @@ type Notifier interface {
 	// HandedOver announces a task that goes to another route, and why.
 	HandedOver(ctx context.Context, task, from, to, cause string, after time.Duration)
 	// HandoverCapped announces the run's cap on hand-overs.
-	HandoverCapped(ctx context.Context, task string, count int)
+	HandoverCapped(ctx context.Context, task string, count int, handed []string)
 }
 
 // PRRecorder writes a task's pull request URL. Separate from RecordBackend
@@ -416,6 +424,7 @@ func NewScheduler(q *TaskQueue, routes map[string]model.RouteEntry, opts Schedul
 		ciRetryPR:      make(map[string]string),
 		retryWorktree:  make(map[string]string),
 		conflictRetry:  make(map[string]*prompt.Conflict),
+		setAside:       make(map[string]bool),
 		verifyAttempts: make(map[string]int),
 		verifyRejected: make(map[string]string),
 		verifyFindings: make(map[string][]VerifyFinding),
@@ -449,7 +458,7 @@ func (s *Scheduler) Dispatched() int { return s.dispatched }
 // skipped rather than waited on, so a project with 300 ready tasks does not
 // turn one tick into a stall. The next tick retries it.
 func (s *Scheduler) Refill(ctx context.Context) (int, error) {
-	if s.draining {
+	if s.draining || s.capped {
 		return 0, nil
 	}
 
@@ -811,7 +820,9 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 			return false, nil
 		}
 		workdir = created
-		salvageBranch = salvaged
+		if !s.setAside[task.ID] {
+			salvageBranch = salvaged
+		}
 		if ad, ok := s.Worktree.(worktreeAdopter); ok {
 			if err := ad.Define(ctx, task.ID, definitionOf(task)); err != nil {
 				s.logger().Warn("noting what the agent is asked failed; if orch dies, the next run starts the task over", "task", task.ID, "err", err)

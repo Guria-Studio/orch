@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,6 +112,9 @@ func TestLineCommentsGuardTheWholeBranch(t *testing.T) {
 	row, review := reviewOf(t, f)
 	if row.Status != model.StatusBlocked || !review.Continue || !review.Pending {
 		t.Errorf("status = %s, review = %+v", row.Status, review)
+	}
+	if notes := fmt.Sprintf("%s", row.Comments); !strings.Contains(notes, "rewrite the commit") {
+		t.Errorf("the block does not say the commit must be rewritten: %s", notes)
 	}
 }
 

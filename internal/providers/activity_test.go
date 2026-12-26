@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -212,5 +213,106 @@ func TestActivityDetailIsBounded(t *testing.T) {
 	got := ActivityOf([]byte(`{"type":"item.completed","item":{"type":"agent_message","text":"` + long + `"}}`))
 	if len(got) != 1 || len([]rune(got[0].Detail)) > maxStepDetail+1 {
 		t.Fatalf("detail not bounded: %d runes", len([]rune(got[0].Detail)))
+	}
+}
+
+// lineWith is the first line of a capture that holds marker, as an object:
+// the shape a test's own call is put into.
+func lineWith(t *testing.T, marker string, fixture ...string) map[string]any {
+	t.Helper()
+	for _, line := range strings.Split(string(readFixture(t, fixture...)), "\n") {
+		if strings.Contains(line, marker) {
+			var obj map[string]any
+			if err := json.Unmarshal([]byte(line), &obj); err != nil {
+				t.Fatal(err)
+			}
+			return obj
+		}
+	}
+	t.Fatalf("no line with %q in %v", marker, fixture)
+	return nil
+}
+
+// Five equal calls are a loop (F29.5), so two calls that do different work
+// must not read the same: searches of one path for other patterns, and pages
+// of one file. No capture has a search or a paged read, so the call is put
+// into the capture's own tool line (testdata/README.md).
+func TestActivityOfTellsSearchesAndPagesApart(t *testing.T) {
+	claude := func(tool string, input map[string]any) map[string]any {
+		obj := lineWith(t, `"name":"Read"`, "claude", "2.1.301", "stream-success.jsonl")
+		block := obj["message"].(map[string]any)["content"].([]any)[0].(map[string]any)
+		block["name"], block["input"] = tool, input
+		return obj
+	}
+	opencode := func(tool string, input map[string]any) map[string]any {
+		obj := lineWith(t, `"tool":"read"`, "opencode", "1.18.32", "tools.json")
+		part := obj["part"].(map[string]any)
+		part["tool"] = tool
+		part["state"].(map[string]any)["input"] = input
+		return obj
+	}
+	muse := func(tool string, input map[string]any) map[string]any {
+		obj := lineWith(t, `"payload_type":"tool.result"`, "muse", "1.4.12", "success.jsonl")
+		payload := obj["payload"].(map[string]any)
+		payload["correlation_facts"].(map[string]any)["tool_name"] = tool
+		text, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload["text"] = string(text)
+		return obj
+	}
+	for _, cli := range []struct {
+		name                 string
+		line                 func(string, map[string]any) map[string]any
+		search, read, fileAt string
+	}{
+		{"claude", claude, "Grep", "Read", "file_path"},
+		{"opencode", opencode, "grep", "read", "filePath"},
+		{"muse", muse, "grep", "read", "path"},
+	} {
+		t.Run(cli.name, func(t *testing.T) {
+			detail := func(tool string, input map[string]any) string {
+				raw, err := json.Marshal(cli.line(tool, input))
+				if err != nil {
+					t.Fatal(err)
+				}
+				steps := ActivityOf(raw)
+				if len(steps) != 1 || steps[0].Kind != StepTool {
+					t.Fatalf("steps = %#v, want one tool step", steps)
+				}
+				return steps[0].Detail
+			}
+			for _, c := range []struct {
+				tool  string
+				input map[string]any
+				want  string
+			}{
+				{cli.search, map[string]any{"pattern": "TODO", "path": "src"}, "TODO in src"},
+				{cli.search, map[string]any{"pattern": "FIXME", "path": "src"}, "FIXME in src"},
+				{cli.search, map[string]any{"pattern": "TODO"}, "TODO"},
+				{cli.read, map[string]any{cli.fileAt: "a.go"}, "a.go"},
+				{cli.read, map[string]any{cli.fileAt: "a.go", "offset": 201, "limit": 200}, "a.go:201"},
+				{cli.read, map[string]any{cli.fileAt: "a.go", "offset": 401, "limit": 200}, "a.go:401"},
+				// A command that takes a pattern is still its command.
+				{"bash", map[string]any{"command": "find .", "pattern": "x"}, "find ."},
+				// No target stays none: an offset alone names no work.
+				{cli.read, map[string]any{"offset": 201}, ""},
+			} {
+				if got := detail(c.tool, c.input); got != c.want {
+					t.Errorf("%s %v: detail = %q, want %q", c.tool, c.input, got, c.want)
+				}
+			}
+		})
+	}
+}
+
+// codex reads and searches through shell commands alone, so the two rules
+// have nothing to change there: the command is the target, whole.
+func TestActivityOfCodexReadsThroughTheShell(t *testing.T) {
+	for _, step := range activityOf(readFixture(t, "codex", "0.154.0", "tools.jsonl")) {
+		if step.Kind == StepTool && step.Tool != "shell" {
+			t.Errorf("tool %q: codex got a tool of its own, which needs the rules", step.Tool)
+		}
 	}
 }

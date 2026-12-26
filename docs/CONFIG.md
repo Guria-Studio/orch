@@ -742,7 +742,7 @@ announced:
 | a task is blocked after CI kept failing | `:warning: orch: task ``F1.T3`` blocked after 3 CI attempt(s) (<pr url>)` |
 | a live `orch run` made no progress for 30 minutes (Go only, #255), once per stall | `:hourglass: orch: no progress for 30m0s — waiting on CI on F1.T3 (<pr url>)` |
 | a running agent is silent and shows no work for `watch.stall_after_s` (Go only), once per stall | ``:hourglass: orch: task `F1.T3` (opus) looks stuck: silent for 10m0s, last doing: Bash make build — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
-| a running agent repeats one tool call that has a target and does not write a file or a to-do list (Go only), once per attempt; the time is how long the attempt has run | ``:repeat: orch: task `F1.T3` (opus) looks stuck: repeating the same call for 25m0s: Bash go test ./... — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
+| a running agent repeats one tool call that has a target and does not write a file or a to-do list, with no file of its worktree changed between (Go only), once per attempt; the time is how long the attempt has run | ``:repeat: orch: task `F1.T3` (opus) looks stuck: repeating the same call for 25m0s: Bash go test ./... — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
 | a provider's weighted budget window reaches `budget_alert_pct` of its cap (Go only) | `:warning: orch: claude is at 80% of its budget cap (384,000 of 480,000 tokens in its 5h window).` |
 | it reaches the cap and new dispatches to it wait (Go only) | `:octagonal_sign: orch: claude reached its budget cap (481,200 of 480,000 tokens in its 5h window). New claude dispatches wait until about 2026-09-16 14:05 UTC. 2 task(s) waiting.` |
 | every `progress.every_min` minutes of a live `orch run`, when `progress.enabled` (Go only, #625) | `:bar_chart: orch progress: 7/16 done` then `running (2): F2.T1, F2.T3`, `blocked (1):` with `  F1.T4 — <first line of the reason>` per task (ten at most, 120 characters each), `spend: $1.40 billed + ~$0.35 estimated`, `ETA: ~1h20m (low confidence)` (`past the estimate for what is running` when only overdue tasks are left) and, with `budgets.yaml`, `budget: claude 45% of cap, codex capped` |
@@ -1278,7 +1278,7 @@ verify:
 
 Work that fails is not pushed. The task goes back to its agent in the same
 worktree, with the failure in `.orch-ci-feedback.md` and the prompt telling it
-to read that file first. After `max_attempts` send-backs, the task is blocked
+to read that file first. After `max_attempts` send-backs (it counts send-backs, not tries), the task is blocked
 with the failure as its reason. Each failed attempt is a `verify_failed` event
 (`sent_back: false` on the one that blocked the task), with the review's
 findings uncut under `findings` (`severity`, `file`, `line`, `title`, `detail`);
@@ -1542,7 +1542,9 @@ guard:
 
 The pre-PR guard reads the diff of a task's own work (not what its dependency
 merges brought in) after its agent exits cleanly, after the local
-[`verify`](#verify--new) passes, and before orch pushes it. Worktree mode only.
+[`verify`](#verify--new) passes, and before orch pushes it. Worktree mode only. Where the branch is
+pushed, it also reads for secrets the commits the task adds to its base that no
+remote has: one a later commit deletes is still published by the push.
 
 - **`secrets`**: private keys, known token formats (GitHub, AWS, Slack,
   Anthropic, OpenAI, Google, Stripe live) on added lines, and any `.env` /
@@ -1617,15 +1619,27 @@ It records these events, which `orch events` and the task page show:
   stop`), on its board card and in the list (#533), and a looping one as
   looping.
 - **`agent_looping`**: one tool call (the same tool on the same command,
-  file or pattern) fills 5 of the attempt's last 20. Recorded once per loop:
-  it ends when the call fills at most 2 of the last 20, and one that starts
-  later is recorded and sent again. If the agent goes silent during a loop and
+  file or pattern; a search is its pattern and path, a read past the start of
+  a file its path and line) fills 5 of the attempt's last 20, **with no file
+  changed between them**. orch looks at the attempt's worktree every 30 s, and
+  calls made before the last change it saw are not counted, so running the
+  tests, editing (with a tool or with `sed`) and running them again is not a
+  loop. Tests that write caches or reports inside the worktree change it, so
+  their runs are not a loop either. `.git`, `node_modules`, `.orchestrator`,
+  orch's feedback file and whatever a link points at are not looked at. Nor is
+  anything a loop when orch cannot see the whole worktree (over 100,000
+  entries without `node_modules`, or a part it cannot read). Without worktree
+  mode the whole project is looked at, so another agent's changes count too.
+  Recorded once per loop: it ends when the files change or the call fills at
+  most 2 of the last 20, and one that starts later is recorded and sent
+  again. If the agent goes silent during a loop and
   then goes on with it, the loop is recorded again and not sent.
   A repeated call of a tool that writes (`Edit`, `Write`, `TodoWrite` and their
   like), or one whose target orch does not read (it is only the tool's name),
   reads the same for different work: five edits of one file are not a loop. It
-  is recorded once per attempt with `vague: true`, and it is no alert: nothing
-  shows the task as looping and nothing is sent.
+  is recorded once per attempt with `vague: true`, whether files change or
+  not, and it is no alert: nothing shows the task as looping and nothing is
+  sent.
   Only the current attempt's part of the log is read.
   It reads the CLIs that stream their steps (claude, codex, opencode, muse, pi); gemini
   and agy write one object at the end and are covered by the stall check only.
@@ -1644,8 +1658,6 @@ timeout fires first.
 
 What orch does when a [`task_size: small`](#model_routeryaml--the-routes) route
 cannot do its task: hand it to another route. All keys are optional.
-`max_handovers` and `cut_stuck_small` are read and checked but **do not change a
-run yet**.
 
 ```yaml
 supervision:
@@ -1688,10 +1700,22 @@ and a new run starts the count over.
 
 **Where it goes**, the first that applies: the small route's `escalation_model`;
 `handover_to`; a `claude` route whose `cli_model` says `sonnet`, then a `codex`
-one. Among several, the first whose provider is on and within its budget. With
+one, neither with a `server` of its own. Among several, the first whose provider is on and within its budget. With
 none, the task is blocked, saying to set one of the two keys. From then on no
 `failover` of that task goes to a small route. The target has its own attempts
-and time, and the next agent works on what the last one left.
+and time, and the next agent works on what the last one left. Work in which
+the guard finds something it blocks is not carried: the next agent starts
+without it, and it stays on the local salvage branch. An attempt that was
+resolving a merge and failed is not committed: the next agent gets the merge
+to resolve.
+
+**The cap.** One `orch run` hands over at most `max_handovers` tasks. The next
+one is blocked with `hand-over cap reached (<n> in this run)`, and the run starts
+nothing more, not even for a red CI or a conflict: running agents finish, and it
+ends `stuck`, exit 1, waiting for no CI, budget or server. Tasks not started stay
+`todo`, the last lines and the notification name the tasks handed over, and a new
+`orch run` counts from zero. A third-attempt escalation of a normal route does
+not count.
 
 ### `radar` — new (#482)
 

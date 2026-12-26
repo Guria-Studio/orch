@@ -15,11 +15,6 @@ type worktreeContinuer interface {
 	Continue(ctx context.Context, taskID, baseBranch string, setupEnv []string) (string, bool, error)
 }
 
-// reviewNoter is a backend that can write a note on a task without moving it.
-type reviewNoter interface {
-	AddNote(ctx context.Context, taskID string, note state.Note) error
-}
-
 // keepCommentsPR makes a retry that runs in a kept worktree push to the PR
 // the comments are on.
 func (s *Scheduler) keepCommentsPR(ctx context.Context, taskID string) {
@@ -56,6 +51,13 @@ func (s *Scheduler) commentsWaiting(ctx context.Context, taskID string) bool {
 	return prompt.LatestReview(s.taskComments(ctx, taskID)).Pending
 }
 
+// goesOnBranch reports that the task's line comments are pending and its work
+// goes on over its branch: a merged or closed PR's starts from the base.
+func (s *Scheduler) goesOnBranch(ctx context.Context, taskID string) bool {
+	r := prompt.LatestReview(s.taskComments(ctx, taskID))
+	return r.Continue && (r.PR == "" || s.commentsPR(ctx, taskID) != "" || s.VCS == nil)
+}
+
 // commentsPR is the PR a push goes to for a task with line comments pending,
 // when it is still open. A run that did not check the branch out, one that
 // harvests a dead run's work, has no other record of it.
@@ -73,7 +75,7 @@ func (s *Scheduler) commentsPR(ctx context.Context, taskID string) string {
 // notePublished ends the pending batch of line comments, if there is one:
 // work done over it is pushed or landed.
 func (s *Scheduler) notePublished(ctx context.Context, taskID string) {
-	n, ok := s.Backend.(reviewNoter)
+	n, ok := s.Backend.(noteAdder)
 	if !ok || !s.commentsWaiting(ctx, taskID) {
 		return
 	}

@@ -37,7 +37,7 @@ func (s *said) ServerBack(context.Context, string, time.Duration)    { s.note("S
 func (s *said) HandedOver(context.Context, string, string, string, string, time.Duration) {
 	s.note("HandedOver")
 }
-func (s *said) HandoverCapped(context.Context, string, int) { s.note("HandoverCapped") }
+func (s *said) HandoverCapped(context.Context, string, int, []string) { s.note("HandoverCapped") }
 
 func TestEachNotificationIsPassedOnAndThenFired(t *testing.T) {
 	ctx := context.Background()
@@ -69,7 +69,7 @@ func TestEachNotificationIsPassedOnAndThenFired(t *testing.T) {
 			lines: []string{"AgentStuck", "fire needs_attention"}, sent: []Payload{because("stalled")}},
 		"agent looping": {call: func(n *Notifier) { n.AgentStuck(ctx, notify.AgentStuck{TaskID: "T-1", Looping: true}) },
 			lines: []string{"AgentStuck", "fire needs_attention"}, sent: []Payload{because("looping")}},
-		"capped": {call: func(n *Notifier) { n.HandoverCapped(ctx, "T-1", 3) },
+		"capped": {call: func(n *Notifier) { n.HandoverCapped(ctx, "T-1", 3, []string{"T-0"}) },
 			lines: []string{"HandoverCapped", "fire needs_attention"}, sent: []Payload{task}},
 		"handed over": {call: func(n *Notifier) { n.HandedOver(ctx, "T-1", "pi/a", "claude/b", "verify", 1) },
 			lines: []string{"HandedOver", "fire task_handed_over"}, sent: []Payload{handed("verify")}},

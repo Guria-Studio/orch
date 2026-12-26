@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -105,11 +106,13 @@ func (s *Scheduler) handoverTarget(ctx context.Context, from model.RouteEntry, f
 }
 
 // defaultTargets are the routes a small task goes to when none is written:
-// the router's claude sonnet ones, then its codex ones, each by key.
+// the router's claude sonnet ones, then its codex ones, each by key, and none
+// on a server of its own.
 func (s *Scheduler) defaultTargets() []string {
 	var sonnet, codex []string
 	for _, key := range slices.Sorted(maps.Keys(s.Routes)) {
 		switch route := s.Routes[key]; {
+		case serverOf(route) != "": // a server of its own is never a default
 		case route.Backend == model.BackendClaude && strings.Contains(route.CLIModel, "sonnet"):
 			sonnet = append(sonnet, key)
 		case route.Backend == model.BackendCodex:
@@ -129,6 +132,40 @@ func (s *Scheduler) canTake(ctx context.Context, backend model.Backend) bool {
 	}
 	decision, err := s.Budget.CanDispatch(ctx, string(backend))
 	return err != nil || decision.OK
+}
+
+// atCap reports whether the run has made every hand-over it may.
+func (s *Scheduler) atCap() bool {
+	limit := s.Opts.Cfg.Supervision.MaxHandovers
+	return limit > 0 && len(s.handedOver) >= limit
+}
+
+// capDetail is how a capped run and its blocked tasks say what happened.
+func (s *Scheduler) capDetail() string {
+	return fmt.Sprintf("%s (%d in this run)", model.HandoverCapReached, len(s.handedOver))
+}
+
+// capRun blocks the task that would be one hand-over too many, and stops the
+// run from starting anything more.
+func (s *Scheduler) capRun(ctx context.Context, entry *InFlight, out Outcome, to string, backend model.Backend, cause string) error {
+	id, count := entry.Task.ID, len(s.handedOver)
+	if s.Backend != nil {
+		if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventHandoverCapped, id, string(backend), map[string]any{
+			"from_route": entry.Task.Model, "route": to, "cause": cause,
+			"count": count, "after_s": int(out.Duration.Seconds()),
+		}); err != nil {
+			s.logger().Error("recording the hand-over cap failed", "task", id, "err", err)
+		}
+	}
+	// Once a run, though more of its agents may still ask.
+	if !s.capped {
+		s.capped = true
+		s.logger().Warn("hand-over cap reached; the run starts no more tasks", "task", id, "handed_over", s.handedOver)
+		if s.Notify != nil {
+			s.Notify.HandoverCapped(ctx, id, count, slices.Clone(s.handedOver))
+		}
+	}
+	return s.blockTask(ctx, entry, s.capDetail(), out)
 }
 
 // noRoute is why a task with nowhere to go is blocked. reason is cut so that
@@ -165,10 +202,16 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 	why := truncateReason(out.Result.ErrorMessage)
 	if cause == causeVerify {
 		why = verifyBlockReason(out.VerifyFailure)
+		if s.setAside[id] {
+			why = withSetAside(why)
+		}
 	}
 	key, route, ok := s.handoverTarget(ctx, entry.Route, entry.Task.Model)
 	if !ok {
 		return s.blockTask(ctx, entry, noRoute(why), out)
+	}
+	if s.atCap() {
+		return s.capRun(ctx, entry, out, key, route.Backend, cause)
 	}
 	if err := s.recordHandover(ctx, entry.Task, route.Backend, key, cause, int(out.Duration.Seconds()), map[string]any{
 		"attempt":        entry.Attempt + 1,
@@ -179,6 +222,7 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 	}); err != nil {
 		return s.blockTask(ctx, entry, truncateReason("the hand-over could not be recorded: "+err.Error()), out)
 	}
+	s.handedOver = append(s.handedOver, id)
 	s.logger().Warn("handing the task over", "task", id, "from", entry.Task.Model, "to", key, "cause", cause)
 
 	// The target starts from nothing: its own tries, send-backs, time and
@@ -191,7 +235,7 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 	}
 	s.attemptBase[id] = entry.Attempt
 
-	if cause == causeVerify {
+	if cause == causeVerify && !s.setAside[id] {
 		s.keepRejection(id, out)
 		if err := writeFeedback(entry.Dispatch.Cwd, "Local verify failed — please fix", out.VerifyFailure); err != nil {
 			s.logger().Error("writing the verify feedback failed; the next agent runs without it", "task", id, "err", err)

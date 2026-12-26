@@ -65,7 +65,7 @@ func (s Steer) Comments(ctx context.Context, taskID string, batch []state.Review
 		// been finished with since goes along: another window's, or the one
 		// a failed attempt was working on.
 		var earlier []state.ReviewComment
-		if r := prompt.LatestReview(comments); status != model.StatusDone && r.Pending {
+		if r := prompt.LatestReview(comments); r.Pending {
 			earlier = r.Comments
 		}
 		waiting = len(earlier)

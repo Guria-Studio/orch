@@ -582,7 +582,7 @@ func (p *CIPoller) ciFailed(ctx context.Context, s *Scheduler, row state.TaskRun
 	// never actually start: it would just sit until the process exits. Same
 	// unresolved failure, so it is left pending CI for the next run rather
 	// than spending a retry — or blocking the task — on nothing (#248).
-	if s.Draining() {
+	if s.Draining() || s.capped {
 		return
 	}
 	if row.CIAttempts >= p.maxRetries() {
@@ -698,6 +698,8 @@ func requeueOnPR(ctx context.Context, s *Scheduler, row state.TaskRuntime, task 
 		s.logger().Error("CI re-dispatch: resetting to todo failed", "task", row.ID, "err", err)
 		return false
 	}
+	// The attempts are numbered from 1 again, so a hand-over counts from there.
+	delete(s.attemptBase, row.ID)
 	s.retryQueue = append(s.retryQueue, RetryItem{
 		Task:    task,
 		Route:   route,
@@ -726,7 +728,7 @@ const conflictBlockReason = "the PR conflicts with its base branch, so CI will n
 func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskRuntime) bool {
 	// The same guards as ciFailed: a retry outstanding has not pushed yet,
 	// and one queued while draining would never start.
-	if s.inFlightIDs()[row.ID] || s.retryQueueIDs()[row.ID] || s.Draining() {
+	if s.inFlightIDs()[row.ID] || s.retryQueueIDs()[row.ID] || s.Draining() || s.capped {
 		return false
 	}
 	if _, running := p.reverifying[row.ID]; running {
@@ -921,7 +923,7 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 // polls CI again; verified says the local verify passed on it first.
 func (p *CIPoller) pushMerged(ctx context.Context, s *Scheduler, row state.TaskRuntime, base string, verified, queue bool) bool {
 	defer p.dropWorktree(ctx, s, row.ID)
-	if err := p.Worktree.Push(ctx, row.ID); err != nil {
+	if err := s.push(ctx, p.Worktree, row.ID, row.LastBackend); err != nil {
 		s.logger().Warn("conflict retry: pushing the merged base failed; will retry next poll", "task", row.ID, "err", err)
 		return false
 	}

@@ -78,6 +78,10 @@ const (
 	// EventHandoverCapped marks a task not handed to another route because the
 	// run reached supervision.max_handovers. Go only.
 	EventHandoverCapped = "handover_capped"
+
+	// EventBranchSalvaged marks a push that replaced commits on origin, kept
+	// on a salvage branch here. Go only.
+	EventBranchSalvaged = "branch_salvaged"
 )
 
 // RecordStart writes the `dispatch` event and the in-flight row, in that

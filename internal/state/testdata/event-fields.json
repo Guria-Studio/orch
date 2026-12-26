@@ -53,6 +53,14 @@
     ],
     "written": true
   },
+  "branch_salvaged": {
+    "fields": [
+      "branch",
+      "commit",
+      "commits"
+    ],
+    "written": true
+  },
   "budget_alert": {
     "fields": [
       "cap",

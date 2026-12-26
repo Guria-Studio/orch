@@ -91,14 +91,26 @@ func TestCommentsFromTwoWindows(t *testing.T) {
 		t.Errorf("31 waiting = %v, want a refusal", err)
 	}
 
-	// Finished again: what was sent before is behind it.
+	// Finished without the work being published: the batch still waits.
 	if err := steer.Backend.Transition(ctx, "T-1", model.StatusDone, state.Note{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := steer.Comments(ctx, "T-1", []state.ReviewComment{lineNote("third")}); err != nil {
 		t.Fatal(err)
 	}
-	if got := pendingTexts(t, steer.Backend); len(got) != 1 || got[0] != "third" {
+	if got := pendingTexts(t, steer.Backend); len(got) != 3 || got[2] != "third" {
+		t.Errorf("batch = %q, want all three", got)
+	}
+
+	// Published: what was sent before is behind it.
+	if err := steer.Backend.Transition(ctx, "T-1", model.StatusDone,
+		state.Note{Author: "orch", Kind: state.NoteKindReviewPushed, Body: "published"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := steer.Comments(ctx, "T-1", []state.ReviewComment{lineNote("fourth")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingTexts(t, steer.Backend); len(got) != 1 || got[0] != "fourth" {
 		t.Errorf("batch = %q, want only the new one", got)
 	}
 }

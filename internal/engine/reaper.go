@@ -246,7 +246,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	s.noteExhausted(entry.Route.Backend, out)
 	failover, failingOver := s.failoverFor(ctx, entry, out)
 	var handover string
-	if !stopped && !agentBlocked && !guardBlocked && !failingOver && !serverDown && len(needsPerson) == 0 {
+	if !stopped && !agentBlocked && !failingOver && !serverDown && len(needsPerson) == 0 {
 		handover = s.handoverCause(ctx, entry, out, verifyFailed)
 	}
 	sendBack := verifyFailed && handover == "" && len(needsPerson) == 0 && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
@@ -256,6 +256,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		sentOn := sendBack
 		if verifyFailed && handover != "" {
 			_, _, sentOn = s.handoverTarget(ctx, entry.Route, entry.Task.Model)
+			sentOn = sentOn && !s.atCap()
 		}
 		s.recordVerify(ctx, entry, out.Verify, out.VerifyBaseMoved, sentOn)
 	}
@@ -263,6 +264,14 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// where this one left it (F29).
 	keepWork := !stopped && !agentBlocked && s.Worktree != nil && s.Opts.WorktreeMode &&
 		(handover != "" || !out.Result.Success && out.Failure == providers.FailureTimeout)
+	// A conflict attempt that failed is left mid-merge: committing it would
+	// publish its markers. The next agent is given the merge to solve.
+	midMerge := entry.Conflict != nil && !stopped && !agentBlocked && !serverDown && !out.Result.Success &&
+		s.Worktree != nil && s.Opts.WorktreeMode
+	if midMerge {
+		s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
+		s.conflictRetry[entry.Task.ID] = entry.Conflict
+	}
 	var uncommitted string
 	var prOpened bool
 	var noPR string
@@ -271,10 +280,22 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	}
 	var land localLand
 	switch {
-	case sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
+	case midMerge || sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
 	case keepWork:
-		if uncommitted = s.commitWork(ctx, entry.Task.ID, entry.Dispatch.Cwd); uncommitted == "" {
+		if uncommitted = s.commitWork(ctx, entry.Task.ID, entry.Dispatch.Cwd); uncommitted != "" {
+			break
+		}
+		if !s.workToSetAside(ctx, entry.Task.ID, entry.Dispatch.Cwd) {
 			s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
+			break
+		}
+		// The next worktree starts clean, from what was pushed, and the work
+		// stays on a salvage branch.
+		s.setWorkAside(ctx, entry.Task.ID)
+		s.setAside[entry.Task.ID] = true
+		out.Result.ErrorMessage = withSetAside(out.Result.ErrorMessage)
+		if out.VerifyFailure != "" {
+			out.VerifyFailure = setAsideNote
 		}
 	case s.Opts.LocalMerge && s.Worktree != nil && tidyOut.Result.Success:
 		land = s.landLocally(ctx, entry)
@@ -395,14 +416,21 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 	// from a branch that never reached the remote would produce a PR that
 	// cannot be reviewed and a task waiting on CI that will never run.
 	if out.Result.Success {
-		if err := s.Worktree.Push(ctx, id); err != nil {
+		if err := s.push(ctx, s.Worktree, id, string(entry.Route.Backend)); err != nil {
 			s.logger().Error("worktree: push failed", "task", id, "err", err)
 			if s.prExpected() {
 				noPR = "the agent exited cleanly but its work was not pushed, so no PR was opened: " + err.Error()
 			}
 		} else {
 			s.promoteEvidence(entry)
-			if s.prExpected() {
+			// --no-push: what the line comments asked for has not left this
+			// machine, so the PR must not be polled or merged without it.
+			if w, ok := s.Worktree.(interface{ Pushes() bool }); ok && !w.Pushes() && s.commentsWaiting(ctx, id) {
+				if s.prExpected() {
+					noPR = "the work over the line comments is committed on the task's branch here and was not pushed " +
+						"(--no-push), so its PR does not have it"
+				}
+			} else if s.prExpected() {
 				// A CI retry's PR is kept until a push reaches it, so a retry
 				// whose agent failed first still finds it on the next attempt.
 				existing := s.ciRetryPR[id]
@@ -413,7 +441,7 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 				delete(s.ciRetryPR, id)
 				prOpened = noPR == ""
 			}
-			if noPR == "" {
+			if w, ok := s.Worktree.(interface{ Pushes() bool }); noPR == "" && (!ok || w.Pushes()) {
 				s.notePublished(ctx, id)
 			}
 		}

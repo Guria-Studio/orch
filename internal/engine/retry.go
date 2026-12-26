@@ -151,6 +151,12 @@ const (
 // the local verify's last rejection when one is still standing.
 func (s *Scheduler) failureNote(entry *InFlight, out Outcome) string {
 	var b strings.Builder
+	// The log and the message may quote what was set aside.
+	if s.setAside[entry.Task.ID] {
+		fmt.Fprintf(&b, "Attempt %d (%s %s) failed, and %s. You start without it: do not bring it back.\n",
+			entry.Attempt, entry.Route.Backend, entry.Route.CLIModel, setAsideNote)
+		return b.String()
+	}
 	fmt.Fprintf(&b, "Attempt %d (%s %s) failed. Failure class: %s.\nMessage: %s\n",
 		entry.Attempt, entry.Route.Backend, entry.Route.CLIModel, out.Failure, truncateReason(out.Result.ErrorMessage))
 	if tail := logTail(ReadLog(out.LogPath)); tail != "" {
