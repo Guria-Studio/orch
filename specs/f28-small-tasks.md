@@ -58,7 +58,7 @@ agreed; a task does not reopen them):
 - **D4. A small task gets its section of the spec in the prompt**, as written,
   while it fits.
 - **D5. A small route launches its CLI with skills off, where the CLI can.**
-  Where it cannot, orch says so and runs the task.
+  Where it cannot, orch says so and runs the task. Which skills is decision 2.
 - **D6. `orch atomize` reports what it did not read. It does not guess.** What it
   reads, and the tasks it writes, stay the same.
 
@@ -86,12 +86,37 @@ The spec is written with the recommended answer of each one.
 1. **Does advice leave `orch validate` at exit 0?** Any warning gives exit 1
    today, and every task that `orch sync issues` creates has estimate 0.
    Recommended: yes, exit 0. Otherwise scripts that pass today would fail.
-2. **Skills off turns off the project's skills too, and on claude also the
-   `Workflow` tool.** No CLI has a switch for only the person's skills.
-   Recommended: accept it, because what a small task needs is written in the task.
-   On claude, turning skills off alone makes the request *larger* (97,726
-   characters against 88,641 in the test), because the text of its `Workflow` tool
-   grows; without that tool it is 74,184.
+2. **Does a small route turn off every skill, or only the person's?** Agreed was
+   "the person's skills off"; the project's own were not discussed. `pi`, `codex`,
+   `opencode` and `claude` can do either.
+
+   - **(a) Every skill off.** One fixed argument or rule per CLI. It costs the
+     project's skills: of the project, a small task sees only its `CLAUDE.md` or
+     `AGENTS.md`. On claude it also takes the `Workflow` tool, whose text grows
+     when skills are off (97,788 characters if it stays).
+   - **(b) Only the person's off.** The project's skills stay. orch has to read
+     skill folders at each launch, in a different way for each CLI:
+
+   | CLI | How (b) is done | Today | (b) | (a) |
+   |---|---|---|---|---|
+   | `pi` | `--no-skills`, and `--skill` for each skill folder of the project | 67,059 | 6,370 | 5,801 |
+   | `opencode` | deny every skill, then allow each one of the project by its id | 21,643 | 20,356 | 18,951 |
+   | `codex` | the bundled ones off, and each `SKILL.md` of the person off by its path | 55,220 | 54,657 | 53,993 |
+   | `claude` | each skill of the person off by its name, in `skillOverrides` of `--settings` | 90,198 | 88,651 | 74,246 |
+
+   Characters of the first request, measured; compare inside a row only. `pi` and
+   `claude` had 82 personal skills and one of the project, `opencode` three and
+   three, `codex` two and one. Two limits of (b): on `pi` it loads skills that a
+   dispatch does not load today, because pi leaves out those of a folder nobody
+   trusted; on `claude` it does not reach the skills of plugins. claude's short
+   form, `--setting-sources project,local`, is not an option: it also drops the
+   person's permission rules (in the test, a command they deny ran), environment,
+   hooks, plugins, agents and MCP servers.
+
+   Recommended: (a), although it goes further than what was agreed. What a small
+   task needs is written in the task, and a fixed argument cannot miss a folder. A
+   task that needs a skill of the project goes on a route without `task_size`. With
+   (b), F28.3.T2 is written again and `skills_off` gets one more value.
 3. **`gemini`, `agy` and `acp` cannot turn skills off, and `muse` only some.** May
    a small route use them? Recommended: yes, with a visible note in the window and
    in the docs, not a refusal.
@@ -145,9 +170,10 @@ skills in a temporary home, and the request it sent was read.
 | `agy` | `none` | nothing: no documented option | 1.6.4, documentation |
 | `acp` | `none` | nothing: it depends on the agent behind the bridge | code |
 
-`all` covers personal and project skills alike. MCP servers, `CLAUDE.md` and
-`AGENTS.md` stay. codex and opencode leave the files on disk, where an agent could
-still open one by its path.
+`all` covers the person's skills, the project's and those the CLI brings: option (a)
+of decision 2. MCP servers, `CLAUDE.md` and `AGENTS.md` stay, and on claude so do the
+person's permission rules, environment and hooks (measured). The files stay on disk,
+where an agent could still open one by its path.
 
 **What the window reads** (F28.5.T1 writes it). New optional fields, absent when
 there is nothing to say and absent from an older orch:
@@ -357,6 +383,8 @@ Verify: `go test ./internal/prompt/... ./internal/engine/... -race && make lint`
 
 ### F28.3.T2 — A small route launches its CLI with skills off
 
+Every skill, the project's included (option (a) of decision 2).
+
 Add `internal/providers/skills.go` with `SkillsOff` and its three answers (`all`,
 `partial`, `none`), and make each adapter do what the table of the *Contracts*
 section says when `req.Route.SmallTasks()`. `Request` already carries the whole route,
@@ -373,12 +401,17 @@ so it needs no new field. When it is false, `Argv` and `Env` do not change.
   does not add it.
 - gemini, agy and acp: nothing, and a comment in each that says why.
 
+On claude, do not use `--setting-sources`: it leaves out the person's skills and also
+their permission rules, so a command they deny would run.
+
 Do not look for another way in those three, such as editing a settings file of the
 person or a temporary home: orch does not change the person's configuration, and
 their login lives there.
 
-Put the table in `docs/CONFIG.md`, after the part on `task_size`, with what stays on
-(MCP servers, `CLAUDE.md`, `AGENTS.md`) and the CLI versions it was checked on.
+Put the table in `docs/CONFIG.md`, after the part on `task_size`, with these facts: the
+project's own skills are off too, and a task that needs one goes on a route without
+`task_size`; what stays on (MCP servers, `CLAUDE.md`, `AGENTS.md`); and the CLI versions
+it was checked on.
 
 Done when: these tests pass and were seen failing first —
 in `internal/providers/skills_test.go`: for every backend of `model.Backends`, a small
@@ -797,8 +830,9 @@ For the maintainer, on a Mac, in a packaged build. Agents do not open the app. S
 4. Run one small task on a `pi` route. Its prompt, in
    `.orchestrator/state/<project>/prompts/<run>/<task>.txt`, has the task's section and no
    other task's text. The agent does not open the spec file.
-5. Run one on `codex`, `opencode` and `claude`, and ask in the task that the agent list
-   the skills it sees: none. On `muse`, compare the line `Skills: N loaded` of the task's
+5. In a project with a skill of its own, run one on `codex`, `opencode` and `claude`, and
+   ask in the task that the agent list the skills it sees: none, neither yours nor the
+   project's. On `muse`, compare the line `Skills: N loaded` of the task's
    log with that of a normal route. This row of the table was not measured.
 6. Give the same feature to the old `orch-spec` skill and to the new one, in two copies of
    a project with a small route, and compare the two plans with `orch validate`: the new
