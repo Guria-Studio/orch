@@ -35,14 +35,18 @@ recommendation is built.**
 | 1 | orch stops `opencode` at 70% of 2 million tokens a day, about 3 or 4 tasks. What does the Economic recipe write? | 20 million a day for `opencode` in that project, and the recipe says: put a credit limit on the OpenRouter key | **orch cannot check that the key has a limit.** Without one, a day of failing tasks spends up to that cap at the model's price | Keep 2 million: the recipe stops after a few tasks. No cap: only the key limits the spend |
 | 2 | A small task writes a file that is not in its list. Today only the pull request's text names it, and a local work branch has no pull request | The check fails with the names; the task gets its retry and then goes to Sonnet or Codex. Lockfiles and new test files are allowed | Some good work is sent back | Only show it: nothing is stopped |
 | 3 | May the guide explain Colab? | Yes, in a section headed as not tried and as a grey area under Colab's rules, with no tunnel command. Own machine and rented GPU are the documented ways | A reader with Colab units has to find the tunnel step alone | A full Colab walk-through, which would promise what nobody tried |
+| 4 | Should a new project's setup come with the Simple recipe already selected? It was not part of what was agreed | Yes: it writes the same files as today, and says who will review | One more line to read when setting up | Nothing preselected: the person has to pick |
+| 5 | The agreement says each recipe fixes a cheap reviewer. Simple cannot: no AI reviews its own work, so one fixed reviewer covers only the other's tasks | Simple writes no reviewer: as today, another installed CLI reviews at its default model, and with only one installed nobody does | Reviews in Simple are not cheap, and can be missing | A new key with one cheap model per CLI, about 3 more hours; with one CLI there is still no review |
 
 ## Facts
 
 Checked in branch `stage4/spec` at 0f87cec6. Paths are under `internal/` unless said.
 
-1. **`orch init` offers no recipe.** A new project gets the packaged router, `vcs.provider:
-   github`, a review with no reviewer set and `budgets.yaml` as packaged
-   (`scaffold/scaffold.go:445-500`). The IDE runs it with a name and nothing else
+1. **`orch init` offers no recipe.** A new project gets `vcs.provider: github`, the base
+   branch, a review with no reviewer set, `budgets.yaml` as packaged, and a router that
+   is an empty stub plus the routes its sample or template tasks name
+   (`scaffold/scaffold.go:197-240`, `:981-1050`). **No packaged router is copied in.** The IDE
+   runs it with a name and nothing else
    (`workspace/local/init.go`, `desktop/init.go`).
 2. **A CLI says which models it has.** `opencode models` (`providers/models.go:31`) and
    `pi --list-models` (`providers/pi.go:122`); pi lists only providers with a key, with a
@@ -62,8 +66,10 @@ Checked in branch `stage4/spec` at 0f87cec6. Paths are under `internal/` unless 
 7. **The IDE takes only `PATH` and the locale from the login shell**
    (`workspace/local/envprobe.go`): a key exported in `.zshrc` is not there for an app
    opened from Finder.
-8. **The desktop sends new agent reports by itself for every project**, a server's too
-   (`desktop/findings.go:148-155`), when auto-send is on.
+8. **A task is never reviewed by the provider that wrote it.** The reviewer is then the
+   first other installed one of claude, gemini, codex, opencode (`verify/verify.go:592-610`,
+   `ci/run.go:65`), without `review_model` (`verify/verify.go:459-462`); with none, the
+   task is not reviewed.
 9. The metrics of `orch metrics` are already in the IDE (`desktop/frontend/src/delivery.ts`).
    A task's cost counts only when it finishes (`project/metrics.go`), and a model with no
    price is added as 0.
@@ -84,11 +90,11 @@ Checked in branch `stage4/spec` at 0f87cec6. Paths are under `internal/` unless 
 | Review before starting: cost, time, quota, keys | **this spec**; F28 showed only counts |
 | The 2 million cap on an own server; hours limit | **this spec**, F31.1.T1 and F31.2.T3 |
 | Run only the small routes | **this spec**, F31.2.T3 |
-| Cheap reviewer pinned; local work branch for small tasks | **this spec**, F31.1 |
+| Cheap reviewer pinned; local work branch for small tasks | **this spec**, F31.1, in Economic and Own; Simple cannot (decision 5) |
 | Declare the real context; a key on an exposed server | **this spec**, F31.2.T2 |
 | Cost in "While you were away" | **this spec**, F31.3.T3 |
-| Files inside the task's list | **this spec**, F31.3.T5 (decision 2) |
-| Auto-send publishes a shared server's reports | **this spec**, F31.3.T4 |
+| Files inside the task's list | **this spec**, F31.3.T4 (decision 2) |
+| Auto-send publishes a shared server's reports | Fixed and released, `9b8c5761` (#1041) |
 
 **Left out:**
 
@@ -104,18 +110,23 @@ Checked in branch `stage4/spec` at 0f87cec6. Paths are under `internal/` unless 
 
 ## Decided here
 
-- A recipe **holds no model name and no price**. It asks the CLI for its list and the
-  person picks. A dated suggestion is only in the guide. A model that disappears is named
-  before the run (F31.2.T1) and by `doctor`; nothing switches by itself.
+- A recipe **holds no open-model name and no price**. It asks the CLI for its list and the
+  person picks. The planner's route is orch's own packaged one, kept only when the CLI
+  lists it. A dated suggestion is only in the guide. A model that disappears, the
+  reviewer's too, is named before the run (F31.2.T1); nothing switches by itself.
 - A recipe is a one-time write of ordinary keys and routes. No new file records "which
   recipe", so every piece is changed where it already lives.
-- `orch init` in batch with no `--recipe` writes what it writes today, byte for byte. The
-  wizard and the IDE preselect **Simple** for a new project.
-- `orch recipe add` combines two recipes or adds one to an existing project. It never
-  changes `vcs.*`, never overwrites a key or route already written, and changes budgets
-  and concurrency only for a CLI that had no route before.
+- `orch init` in batch with no `--recipe` writes what it writes today, byte for byte.
+- At `orch init` a recipe **is** what init writes: its values replace the packaged or
+  template ones. `orch recipe add` on an existing project follows the second table.
+- **orch cannot approve OCR for the person.** Economic and Own end by saying: run
+  `orch approve ocr`; until then another AI reviews every task and spends its quota.
 - orch never reads, writes, asks for or prints a key. "Is the key there?" is answered by
-  the CLI's model list, and for OCR by whether `OPENROUTER_API_KEY` is set.
+  the CLI's model list. For OCR orch does not ask: its key may be in a variable or in
+  OCR's own settings, which orch never opens. A missing key shows on the task as F30's
+  `review_fallback`, and `ocr llm test` checks it by hand.
+- **"OCR is not ready"** means: `ocr` is not on PATH, is older than F30's minimum, or this
+  project, provider and model are not approved (F30's `approvals.json`). Nothing else.
 - The reviewer's model is never the executor's: a recipe refuses the same id.
 - "GPU sits unused": a server answers, and no task on its routes has run for 10 minutes
   or no run is live.
@@ -124,21 +135,44 @@ Checked in branch `stage4/spec` at 0f87cec6. Paths are under `internal/` unless 
 
 ## Contracts
 
-### What each recipe writes
+### What each recipe writes at `orch init`
 
 | Key | Simple | Economic | Own |
 |---|---|---|---|
+| Planner and closer route | none added | `claude/sonnet`, or a packaged standard `codex` route without claude | same |
 | Small route | none | `opencode`, the picked OpenRouter model, `tier: cheap`, `task_size: small` | `pi`, the picked `provider/model`, same |
-| `verify.reviewer`, `review_model` | `claude`, `haiku`; with only codex, `codex` and no model | `ocr`, a picked model | `ocr`, a picked or typed model |
+| `verify.reviewer`, `review_model` | not written (decision 5) | `ocr`, a picked model | `ocr`, a picked or typed model |
 | `verify.ocr_provider` | — | `openrouter` | the name the person gives |
 | `concurrency.per_provider` | — | `opencode: 3` | `pi: 1` |
-| `budgets.yaml` | — | `opencode` 20000000 (decision 1) | no `pi` entry in any preset |
+| `budgets.yaml`, every preset | — | `opencode` 20000000 (decision 1) | `pi` entry removed |
 | `vcs.provider`, `dispatch.base_branch`, `vcs.pr_base` | — | `local`, `orch/work`, the branch it started from | same |
+| The sample task, if any | — | moved to the small route | same |
 
-Planning and closing stay on the packaged Claude and Codex routes. A route key is
-`<cli>/<last part of the id>`, or `<cli>/<vendor>-<name>` when that key is taken. The
-work branch is created from the current branch and **not checked out**. With no commit
-yet, no branch is made and the recipe says why.
+With neither claude nor codex installed, Economic and Own are refused: a task handed
+over, and a package's closing task, would have nowhere to go. A route key is
+`<cli>/<last part of the id>`; taken by a different entry, `<cli>/<vendor>-<name>`; then
+the same with `-small`. The work branch is created from the current branch and **not
+checked out**. With no commit yet, no branch is made and the recipe says why. The CI
+workflow keeps the branch init read, not `orch/work`.
+
+### What `orch recipe add` does to an existing project
+
+"Packaged value" means a value orch's default or one of its templates writes. Each key
+prints one line: set, or left and why.
+
+| Key | Replaced when | Otherwise |
+|---|---|---|
+| Planner and small routes | added when no route does that job; an existing route is never edited | left |
+| `verify.reviewer`, `review_model`, `ocr_provider` | written only when `reviewer` is absent or empty | left: "OCR will not run" |
+| `verify.enabled`, `verify.review` | never | if false, says OCR will not run |
+| `concurrency.per_provider.opencode`, `.pi` | absent, or a packaged value (2 or 3) | left |
+| `budgets.yaml` `opencode` (Economic), `pi` (Own), each preset on its own | the entry equals that preset's packaged one: raised to 20000000, or removed | left: "this cap still applies" |
+| `vcs.*`, `dispatch.base_branch` | never | prints the lines to set by hand |
+| `tasks.json` | never | — |
+
+A project whose sample task already routes `opencode` keeps that route and task as they
+are. Its `opencode` budget is still packaged, so Economic raises it, and says that the
+old route now shares the higher cap.
 
 ### Commands and API
 
@@ -151,7 +185,10 @@ yet, no branch is made and the recipe says why.
   DAG) and `--stop-after <duration>` (no new dispatch after it; running tasks finish;
   `run_ended` `stopped`, detail `stop-after`). `orch estimate --small` too.
 - `GET /api/preflight?only_small=` : `[{code, route, detail}]`, codes
-  `program_missing`, `model_not_listed`, `ocr_not_ready`, `base_dirty`.
+  `program_missing`, `model_not_listed`, `review_model_not_listed`, `ocr_not_ready`,
+  `base_dirty`. `review_model_not_listed`: `ocr_provider` is `openrouter`, `opencode
+  models` answers, and `openrouter/<review_model>` is not in it; for another provider
+  orch cannot tell.
 - `GET /api/integration`: `{base, pr_base, ahead, files, tasks:[{id,title}], push_cmd,
   pr_cmd, checked_out_dirty}`.
 - `GET /api/open-models`: `{servers:[{server, state, routes, running, pending,
@@ -160,9 +197,8 @@ yet, no branch is made and the recipe says why.
 ## What does not change
 
 A project that writes no new key behaves as today: `orch init` in batch, `orch run`, the
-router, the budgets, the screens. Two visible differences: a run prints a line for a
-missing program or an unlisted model that would have failed it anyway, and auto-send asks
-before sending a server project's report.
+router, the budgets, the screens. One visible difference: a run prints a line for a
+missing program or an unlisted model that would have failed it anyway.
 
 ## Out of this phase
 
@@ -188,15 +224,17 @@ follow. The guide is last.
 
 ### F31.1.T1 — Apply a recipe to a project
 
-A function that takes a recipe and the picked models and writes the rows of *What each
-recipe writes*, for a new or an existing project, with the rules of *Decided here*.
-It reports each key set and each left alone.
+A function that takes a recipe and the picked models and applies the table for a new
+project or the one for an existing project. It reports each key set and each left alone.
 
 Done when: these tests pass and were seen failing first —
-in `internal/recipe/recipe_test.go`: each recipe on a fresh scaffold loads and passes
-`router.Load`, `config.Load` and the budget load; Economic then Own keeps both routes; an
-existing `verify.reviewer`, route, or `vcs.provider` is left; the same id for executor and
-reviewer is refused; a taken key gets the vendor form; `pi` has no cap afterwards.
+in `internal/recipe/recipe_test.go`, on real `scaffold.Run` output: after Economic at
+init the files hold `local`, `orch/work`, 20000000 and the Claude Sonnet route; after Own
+no preset has `pi`; with only codex, the codex route; with neither, refused; Simple writes
+nothing; each loads with `router.Load`, `config.Load` and the budget load;
+on an existing project, row by row: a packaged value replaced, an edited one left, `vcs.*`
+untouched, the project with an `opencode` sample route; Economic then Own keeps both; the
+same id for executor and reviewer refused.
 
 Verify: `go test ./internal/recipe ./internal/scaffold ./internal/config ./internal/budget`
 
@@ -213,11 +251,13 @@ Verify: `go test ./internal/recipe ./internal/scaffold ./internal/config ./inter
 
 The flags and both `recipe` commands of *Commands and API*. The wizard asks the recipe,
 then the models from the list, numbered, and prints what each recipe needs (which key or
-server, and how to check it). An empty list says which command logs in and offers Simple.
+server, and how to check it). For Simple it prints who will review, from the CLIs on
+PATH, before the confirmation; with one CLI, "nobody reviews". Economic and Own end with
+`orch approve ocr` and what happens until then. An empty list says which command logs in and offers Simple.
 
 Done when: these tests pass and were seen failing first —
 in `internal/cli/recipe_test.go`: batch with each recipe; batch with no `--recipe` is
-byte-equal to today's output; a model not in the list is refused; `models --json` with a
+byte-equal to today's output; a model not in the list is refused; the `orch approve ocr` lines; `models --json` with a
 missing CLI;
 in `internal/scaffold/wizard_test.go`: the questions, Simple by default, the empty list.
 
@@ -291,7 +331,9 @@ Verify: `go test ./internal/workspace/... && cd desktop && CGO_ENABLED=0 go test
 
 The *Initialize* dialog gains the three recipes (Simple selected), one line of what each
 needs, pickers filled from the CLI's list (with a search field), the reviewer, and the
-list of what will be written. Loading, no list ("Run `opencode auth login`, then Retry"),
+list of what will be written. Before *Initialize*, Simple says who will review; after
+it, Economic and Own say to approve OCR (F30's approval in the window) and what happens
+until then. Loading, no list ("Run `opencode auth login`, then Retry"),
 and failure states. An old server shows only today's dialog and says why.
 
 | Key | en | es | pt |
@@ -299,12 +341,16 @@ and failure states. An old server shows only today's dialog and says why.
 | `shell.init.recipe.simple` | Simple: Claude or Codex do everything | Simple: Claude o Codex hacen todo | Simples: Claude ou Codex fazem tudo |
 | `shell.init.recipe.economic` | Economic: OpenRouter runs the small tasks | Económica: OpenRouter ejecuta las tareas chicas | Econômica: OpenRouter executa as tarefas pequenas |
 | `shell.init.recipe.own` | Own: your server runs the small tasks | Propia: tu servidor ejecuta las tareas chicas | Própria: seu servidor executa as tarefas pequenas |
+| `shell.init.recipe.reviewed` | Each task is reviewed by another installed CLI, at its default model | Cada tarea la revisa otro CLI instalado, con su modelo por defecto | Cada tarefa é revisada por outro CLI instalado, com o modelo padrão |
+| `shell.init.recipe.unreviewed` | With one AI CLI installed, nobody reviews the tasks | Con un solo CLI de IA instalado, nadie revisa las tareas | Com um só CLI de IA instalado, ninguém revisa as tarefas |
+| `shell.init.recipe.approve` | Approve OCR. Until then another AI reviews and spends its quota | Aprobá OCR. Hasta entonces revisa otra IA y gasta su cuota | Aprove o OCR. Até lá outra IA revisa e gasta a cota dela |
 | `shell.init.recipe.no_models` | No models listed. Log in to the CLI and retry | No hay modelos. Iniciá sesión en el CLI y reintentá | Nenhum modelo. Entre no CLI e tente de novo |
 
 Done when: these tests pass and were seen failing first —
 in `desktop/frontend/src/recipes.test.ts`: the options sent for each recipe, the same
 model refused, each state;
-in `src/shell/InitOrch.test.tsx`: Simple by default, the empty list, the old server.
+in `src/shell/InitOrch.test.tsx`: Simple by default, both review
+sentences, the approval notice, the empty list, the old server.
 
 Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
 
@@ -333,7 +379,8 @@ uncommitted changes and `vcs.provider` is `local`.
 
 Done when: these tests pass and were seen failing first —
 in `internal/preflight/preflight_test.go`: each code, none for a healthy project, a
-failing list, a route with no ready task, no key value in any detail;
+failing list, a route with no ready task, a `review_model` gone and one that cannot be checked, the
+three ways OCR is not ready with no read of OCR's settings, no key value in any detail;
 in `internal/dashboard/preflightroutes_test.go`: the answer, and a stakeholder is refused.
 
 Verify: `go test ./internal/preflight ./internal/dashboard ./internal/cli`
@@ -353,10 +400,9 @@ Verify: `go test ./internal/preflight ./internal/dashboard ./internal/cli`
 
 ### F31.2.T2 — `doctor` checks what a recipe relies on
 
-Three warnings, none of which changes another check: a server that answers the probe with
-no key (F29's probe sends none) and is not a loopback or private address; a small `pi`
-route whose list shows 128K of context ("declare `contextWindow` in `models.json`"); and,
-with `ocr_provider: openrouter`, a `review_model` that `opencode models` does not list.
+Two warnings, neither of which changes another check: a server that answers the probe
+with no key (F29's probe sends none) and is not a loopback or private address; and a small
+`pi` route whose list shows 128K of context ("declare `contextWindow` in `models.json`").
 
 Done when: these tests pass and were seen failing first —
 in `internal/doctor/openmodels_test.go`: each warning and its healthy case; the server is
@@ -365,8 +411,8 @@ printed redacted.
 Verify: `go test ./internal/doctor ./internal/providers`
 
 - **Model**: claude/sonnet
-- **Estimate**: 3h
-- **Reason**: Three small checks.
+- **Estimate**: 2h
+- **Reason**: Two small checks.
 - **Dependencies**: F31.2.T1
 - **Files**:
   - `internal/doctor/openmodels.go`
@@ -443,7 +489,8 @@ still lets the person start. An older orch with no `/api/preflight` shows the re
 | `runfeed.pre.stop_after` | Stop starting tasks after (hours) | No empezar tareas después de (horas) | Não iniciar tarefas depois de (horas) |
 | `runfeed.pre.model` | {route}: no key in this environment, or the model is gone | {route}: falta la clave en este entorno, o el modelo ya no existe | {route}: falta a chave neste ambiente, ou o modelo não existe mais |
 | `runfeed.pre.program` | {route}: the program is not installed | {route}: el programa no está instalado | {route}: o programa não está instalado |
-| `runfeed.pre.ocr` | The reviewer is not ready: tasks will be reviewed by another AI | El revisor no está listo: revisará otra IA | O revisor não está pronto: outra IA vai revisar |
+| `runfeed.pre.ocr` | OCR is not installed, too old or not approved (`orch approve ocr`): another AI will review and spend its quota | OCR no está instalado, es viejo o no está aprobado (`orch approve ocr`): revisará otra IA y gastará su cuota | O OCR não está instalado, é antigo ou não foi aprovado (`orch approve ocr`): outra IA vai revisar e gastar a cota |
+| `runfeed.pre.review_model` | The review model {model} is no longer listed: another AI may review | El modelo revisor {model} ya no figura: puede revisar otra IA | O modelo revisor {model} não está mais na lista: outra IA pode revisar |
 | `runfeed.pre.dirty` | The work branch has uncommitted changes: joining tasks can fail | La rama de trabajo tiene cambios sin commit: la unión puede fallar | O branch de trabalho tem mudanças sem commit: a junção pode falhar |
 | `runfeed.pre.error` | Could not check the run: {error} | No se pudo revisar la ejecución: {error} | Não foi possível verificar a execução: {error} |
 
@@ -524,7 +571,7 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
 
 ### F31.3.T3 — "While you were away" says what it cost
 
-After F29.8.T6: each project's line adds the cost of the attempts finished while away,
+On the card of F29.8.T6 (`shell/Away.tsx`, `absence.ts`): each project's line adds the cost of the attempts finished while away,
 and "not priced" for attempts with tokens and no cost, never 0.
 
 | Key | en | es | pt |
@@ -540,33 +587,15 @@ Verify: `cd desktop/frontend && pnpm typecheck && pnpm test`
 - **Model**: claude/sonnet
 - **Estimate**: 1h
 - **Reason**: Two lines on an existing card.
-- **Dependencies**:
+- **Dependencies**: F29.8.T6
 - **Files**:
   - `desktop/frontend/src/shell/Away.tsx`
   - `desktop/frontend/src/shell/Away.test.tsx`
+  - `desktop/frontend/src/absence.ts`
+  - `desktop/frontend/src/absence.test.tsx`
   - `desktop/frontend/src/i18n/parts/home.ts`
 
-### F31.3.T4 — Auto-send only this Mac's projects
-
-A report of a project on a server is asked about, never sent by itself. The setting's
-text says so.
-
-Done when: these tests pass and were seen failing first —
-in `desktop/findings_test.go`: with auto-send on, a local report is sent and a server's
-is asked.
-
-Verify: `cd desktop && CGO_ENABLED=0 go test -tags purego ./... && cd frontend && pnpm install --frozen-lockfile && pnpm test`
-
-- **Model**: claude/sonnet
-- **Estimate**: 1h
-- **Reason**: One condition and one sentence.
-- **Dependencies**:
-- **Files**:
-  - `desktop/findings.go`
-  - `desktop/findings_test.go`
-  - `desktop/frontend/src/i18n/parts/findings.ts`
-
-### F31.3.T5 — A small task stays in its files
+### F31.3.T4 — A small task stays in its files
 
 Decision 2. For an attempt on a small route with a non-empty file list, the local verify
 fails when the task's diff has another path, naming them. Allowed: lockfiles of
@@ -714,7 +743,8 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
    send code to the provider).
 2. Simple, Economic (an OpenRouter key **with a credit limit**, `opencode auth login`),
    Own (a server with a key, `models.json` with `apiKey` as `$NAME` or `!command` and
-   `contextWindow`), and both together.
+   `contextWindow`), and both together. Economic and Own include `orch approve ocr`, what
+   happens without it, and `ocr llm test`.
 3. How to check each step, with the command and what it prints when it is right.
 4. The work branch and the final PR. Hooks: one that runs at `run_ended` to stop a paid
    machine, and why the machine also needs its own idle stop.
@@ -727,10 +757,14 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
 Every fact about another program cites its documentation or a capture of this repository.
 State no rule of Colab's that its FAQ does not state.
 
-Done when: each command in the guide is one of the command tree or cites another
-program's documentation, and no key appears in it.
+Done when: this test passes and was seen failing first —
+in `internal/cli/guide_test.go`, over `docs/OPEN-MODELS.en.md`: every `orch` line of a
+code block names a command and flags that exist in the command tree (as
+`skills_contract_test.go` does for skills); `findings.Redact` changes nothing in the file;
+`orch approve ocr` and every recipe name appear. Commands of other programs are not
+checked by it: each cites its documentation.
 
-Verify: `rg -c "^## " docs/OPEN-MODELS.en.md`
+Verify: `go test ./internal/cli -run Guide`
 
 - **Model**: claude/sonnet
 - **Estimate**: 4h
@@ -738,14 +772,19 @@ Verify: `rg -c "^## " docs/OPEN-MODELS.en.md`
 - **Dependencies**: F31.1.T2, F31.2.T3, F31.3.T1, F31.4.T4
 - **Files**:
   - `docs/OPEN-MODELS.en.md`
+  - `internal/cli/guide_test.go`
 
 ### F31.5.T2 — The guide in Spanish and Portuguese
 
 The same sections and commands. Link the three from the manuals and `docs/README.md`.
+Code blocks hold no prose, so they are the same in the three.
 
-Done when: the three have the same headings and code blocks.
+Done when: these tests pass and were seen failing first —
+in `internal/cli/guide_test.go`: the checks of F31.5.T1 over the three files; the code
+blocks of `es` and `pt` are byte-equal to those of `en`, in order; the headings have the
+same levels; the manuals and `docs/README.md` link the three.
 
-Verify: `rg -c "^#" docs/OPEN-MODELS.en.md docs/OPEN-MODELS.es.md docs/OPEN-MODELS.pt.md`
+Verify: `go test ./internal/cli -run Guide`
 
 - **Model**: claude/sonnet
 - **Estimate**: 2h
@@ -754,6 +793,7 @@ Verify: `rg -c "^#" docs/OPEN-MODELS.en.md docs/OPEN-MODELS.es.md docs/OPEN-MODE
 - **Files**:
   - `docs/OPEN-MODELS.es.md`
   - `docs/OPEN-MODELS.pt.md`
+  - `internal/cli/guide_test.go`
   - `docs/README.md`
   - `docs/MANUAL.en.md`
   - `docs/MANUAL.es.md`
@@ -765,7 +805,8 @@ For the maintainer, on a Mac, with a packaged build. Agents do not open the app.
 to 4 spend money.
 
 1. `orch init` in batch with no recipe: the files are as before.
-2. Create a project in the IDE with each recipe. Economic: a small task runs, is reviewed,
+2. Create a project in the IDE with each recipe. Economic: run `orch approve ocr`; a small
+   task runs, is reviewed by OCR,
    lands on `orch/work`; your folder did not change. Copy the PR command.
 3. Economic, app opened from Finder, key only in `.zshrc`: the sheet says so before start.
 4. Own with a real server: a task runs; stop the server, the panel says it is down; start
