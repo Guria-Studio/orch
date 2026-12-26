@@ -5,7 +5,6 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/pricing"
 	"github.com/Guria-Studio/orch/internal/project"
-	"github.com/Guria-Studio/orch/internal/state"
 )
 
 // Spend aggregation for the metrics page, ported from the per-model and
@@ -46,15 +45,11 @@ func (b *spendBucket) add(s project.Spend, cost float64) {
 	b.tokensIn += s.TokensIn
 	b.tokensOut += s.TokensOut
 	b.cost += cost
-	// A review is its task's; an AI summary is no task.
-	if task, _, ok := state.ReviewedTask(s.TaskID); ok {
-		s.TaskID = task
-	}
-	if s.TaskID != "" && !state.IsSyntheticSpend(s.TaskID) {
+	if task := project.SpendTask(s.TaskID); task != "" {
 		if b.taskIDs == nil {
 			b.taskIDs = map[string]bool{}
 		}
-		b.taskIDs[s.TaskID] = true
+		b.taskIDs[task] = true
 	}
 }
 
