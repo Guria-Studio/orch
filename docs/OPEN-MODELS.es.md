@@ -143,6 +143,10 @@ Open Code Review will send this project's code to OpenRouter (model deepseek/dee
 programa instalado y gasta su cuota; la tarea dice por qué `ocr` no corrió. orch
 no puede aprobarlo por ti.
 
+`orch run` dice al empezar a dónde envía el código Open Code Review, o que te
+falta ejecutar `orch approve ocr`. `orch doctor` dice qué falta: el programa, la
+clave o la aprobación.
+
 ## Propia
 
 ### 1. Un servidor con clave
@@ -254,6 +258,22 @@ warning: pi/qwen3-coder: pi does not list myserver/qwen3-coder — no key in thi
 Si `orch doctor` dice que a los agentes claude se les negarán las herramientas
 de orch, ejecuta `orch claude-permissions`, que muestra las reglas y pregunta
 antes de escribirlas.
+
+## Solo las tareas pequeñas, o por un tiempo limitado
+
+```sh
+orch run --small
+orch run --stop-after 2h
+```
+
+`--small` empieza solo las tareas cuya ruta tiene `task_size: small`, las del
+modelo abierto. Las demás, y lo que depende de ellas, esperan, y la corrida las
+nombra al terminar. `--stop-after` no empieza nada nuevo pasado ese tiempo; lo
+que ya está corriendo termina. Puedes usar las dos a la vez.
+
+En la aplicación de escritorio, las dos están en la hoja *Antes de la ejecución*
+que se abre antes de iniciar una corrida, como *Solo las tareas chicas* y *No
+empezar tareas después de (horas)*, junto con lo que la detendría.
 
 ## Dónde queda el trabajo, y el pull request
 
