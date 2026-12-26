@@ -64,6 +64,7 @@ type Action =
   | { type: "event"; ev: ChatEvent }
   | { type: "set"; id: string; patch: Partial<Conversation> }
   | { type: "note"; id: string; text: string }
+  | { type: "cut"; id: string; note: string } // noteCut
   // A conversation the Go side still runs, taken back after a reload; added
   // is the one to show when the window has none.
   | { type: "rejoin"; id: string; patch: Partial<Conversation>; note?: string; added?: Conversation }
@@ -147,7 +148,8 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
     }
     case "permission": {
       const p = ev.permission;
-      if (!p) return c;
+      // A server sends one that still waits at every attach.
+      if (!p || (c.server && items.some((it) => it.kind === "permission" && !it.done && it.id === p.id))) return c;
       items.push({ kind: "permission", id: p.id, title: (p.toolCall as any)?.title ?? t("chat.thread.asks_permission"), options: p.options ?? [], done: false });
       return { ...c, items };
     }
@@ -161,7 +163,7 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
       // row of this turn that names orch_show stands for the same call, so
       // it is hidden; an agent whose title does not match keeps its row.
       const shown = (ev as ShowFields).show;
-      if (!shown || typeof shown.id !== "string") return c;
+      if (!shown || typeof shown.id !== "string" || (c.server && items.some((it) => it.kind === "show" && !it.done && it.id === shown.id))) return c;
       for (let i = items.length - 1; i >= 0; i--) {
         const it = items[i];
         if (it.kind === "user") break;
@@ -218,6 +220,21 @@ export function applyEvent(c: Conversation, ev: ChatEvent, now = Date.now()): Co
   return { ...apply(c, ev.event, now), seq };
 }
 
+// c with note after what it shows, where part of its last question's answer
+// may be missing: that turn has no end here, or sure (the caller knows). Once
+// a question.
+export function noteCut(c: Conversation, note: string, sure = false): Conversation {
+  let cut = sure;
+  for (let i = c.items.length - 1; i >= 0; i--) {
+    const it = c.items[i];
+    if (it.kind === "note" && it.text === note) return c;
+    if (it.kind !== "user") continue;
+    cut ||= !it.end;
+    break;
+  }
+  return cut ? { ...c, items: [...c.items, { kind: "note", text: note }] } : c;
+}
+
 // c ready for a full replay: an empty thread, no sequence, the turn state the
 // replay will rebuild.
 export function forReplay(c: Conversation): Conversation {
@@ -267,6 +284,10 @@ export function reduce(state: State, a: Action): State {
       const c = state[a.id];
       return c ? { ...state, [a.id]: { ...c, items: [...c.items, { kind: "note", text: a.text }] } } : state;
     }
+    case "cut": {
+      const c = state[a.id];
+      return c ? { ...state, [a.id]: noteCut(c, a.note) } : state;
+    }
     case "rejoin": {
       const had = state[a.id];
       // One woken or started meanwhile is newer than what Live answered.
@@ -275,15 +296,7 @@ export function reduce(state: State, a: Action): State {
       if (!c) return state;
       // The note only where something may be missing: a turn running, one that
       // ended meanwhile, or a message whose turn nobody saw end.
-      let unended = false; // the last question's turn
-      for (let i = c.items.length - 1; i >= 0; i--) {
-        const it = c.items[i];
-        if (it.kind !== "user") continue;
-        unended = !it.end;
-        break;
-      }
-      const cut = a.patch.busy || c.turnOver || unended;
-      const items: Item[] = a.note && cut ? [...c.items, { kind: "note", text: a.note }] : c.items;
+      const { items } = a.note ? noteCut(c, a.note, a.patch.busy || c.turnOver) : c;
       // A turn that ended while Live was on its way is over, whatever it says.
       return { ...state, [a.id]: { ...c, ...a.patch, busy: !!a.patch.busy && !c.turnOver, items } };
     }

@@ -533,9 +533,11 @@ it is now (agent, version, options, capabilities, commands, modes, model), with
 - `LiveChat` has `Chat Opened` (json `chat`, with the desktop's id), `Folder`
   (json `folder`), `AgentID` (json `agentId`) and `Running bool` (json
   `running`). The bound `Live() ([]LiveChat, error)` lists the local
-  conversations that `local.Chats` still holds, ordered by id, never null.
-  Conversations on servers are not in it: the page reattaches those with
-  `Attach`, as today.
+  conversations that `local.Chats` still holds and those on servers that this
+  process is attached to, ordered by id, never null. It asks no server: the
+  page calls `Attach` again for the state and the pending permission request of
+  one on a server. At a new start nothing is attached, so none is in it; the
+  next message reattaches it.
 - `Resume(id)` of a conversation that is live answers its `Opened` and starts
   nothing. When the service still has the id but its agent ended on its own
   (`local.ErrNoChat`), it forgets the entry and starts the agent again, as for

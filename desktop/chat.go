@@ -57,20 +57,26 @@ type ChatService struct {
 
 	// attached holds the detach of each remote conversation with a live
 	// attachment; remote is what the Go side knows of the remote ones it
-	// opened, for Save.
+	// opened or attached to, for Save and Live.
 	attached map[string]func()
-	remote   map[string]remoteChat
+	remote   map[string]*remoteChat
 	// asked is, by qualified folder and agent id, the folder's own command
 	// its server last refused to start until allowed (untrustedOnServer):
 	// the one TrustAgentCommand may allow there.
 	asked map[[2]string][]string
 }
 
-// remoteChat is what Save keeps of a conversation that runs on a server.
+// remoteChat is what Save keeps of a conversation that runs on a server, and
+// what Live says of it without asking the server.
 type remoteChat struct {
 	dir   string // the qualified folder it runs in
 	agent string // the agent id it was started with
-	name  string // how the agent named itself
+	// opened is what the server answered when it was opened here; of one
+	// attached from its saved file only how the agent named itself.
+	opened Opened
+	// As the messages sent from here and the events attached tell, guarded
+	// by ChatService.mu: a turn is in progress; its agent ended on its own.
+	running, ended bool
 }
 
 // conversation is a local conversation as the service knows it: the key it
@@ -208,8 +214,8 @@ func (c *ChatService) session(id string) (*conversation, error) {
 	return s, nil
 }
 
-// LiveChat is a conversation of this Mac still running: what a page that was
-// loaded again takes it back with.
+// LiveChat is a conversation still running on this Mac, or on a server this
+// process is attached to: what a page that was loaded again takes it back with.
 type LiveChat struct {
 	Chat    Opened `json:"chat"` // as it is now, under the desktop's id
 	Folder  string `json:"folder"`
@@ -217,8 +223,10 @@ type LiveChat struct {
 	Running bool   `json:"running"` // a turn is in progress
 }
 
-// Live is bound: the local conversations still running, ordered by id.
-// Those on servers are not here: the page reattaches them with Attach.
+// Live is bound: the conversations still running, ordered by id: this Mac's,
+// and those on servers with an attachment here (none at a new start). It asks
+// no server: one of those is as this side last knew it, and the page calls
+// Attach again for its state and the requests it waits on.
 func (c *ChatService) Live() ([]LiveChat, error) {
 	out := []LiveChat{}
 	for key, s := range c.held() {
@@ -233,6 +241,15 @@ func (c *ChatService) Live() ([]LiveChat, error) {
 		o.ID = key
 		out = append(out, LiveChat{Chat: o, Folder: s.dir, AgentID: s.agent, Running: running})
 	}
+	c.mu.Lock()
+	for id := range c.attached {
+		if r := c.remote[id]; r != nil && !r.ended {
+			o := r.opened
+			o.ID, o.Resumed = id, true
+			out = append(out, LiveChat{Chat: o, Folder: r.dir, AgentID: r.agent, Running: r.running})
+		}
+	}
+	c.mu.Unlock()
 	slices.SortFunc(out, func(a, b LiveChat) int { return strings.Compare(a.Chat.ID, b.Chat.ID) })
 	return out, nil
 }
@@ -293,7 +310,7 @@ func (c *ChatService) Send(id, prompt string) error {
 		if err != nil {
 			return err
 		}
-		return a.Send(callCtx(), plain, prompt)
+		return c.sending(id, func() error { return a.Send(callCtx(), plain, prompt) })
 	}
 	s, err := c.session(id)
 	if err != nil {
@@ -507,14 +524,57 @@ func (c *ChatService) openRemote(h workspace.Host, dir, path, spec, resume strin
 	}
 	session := o.ID
 	o.ID = qualifyID(server, session)
-	c.mu.Lock()
-	if c.remote == nil {
-		c.remote = map[string]remoteChat{}
-	}
-	c.remote[o.ID] = remoteChat{dir: dir, agent: agent, name: o.Agent}
-	c.mu.Unlock()
+	c.knowRemote(o.ID, &remoteChat{dir: dir, agent: agent, opened: o}, true)
 	c.rememberTab(server, session, o.Agent)
 	return o, nil
+}
+
+// knowRemote keeps r as remote conversation id. One known already is replaced
+// when it was just opened, and kept when it is only attached to again.
+func (c *ChatService) knowRemote(id string, r *remoteChat, opened bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.remote == nil {
+		c.remote = map[string]*remoteChat{}
+	}
+	if opened || c.remote[id] == nil {
+		c.remote[id] = r
+	}
+}
+
+// sending runs send, which starts a turn of remote conversation id, and keeps
+// for Live that the turn runs: until its end is heard, or not at all when the
+// message is refused and none ran before.
+func (c *ChatService) sending(id string, send func() error) error {
+	c.mu.Lock()
+	r := c.remote[id]
+	if r == nil {
+		c.mu.Unlock()
+		return send()
+	}
+	was := r.running
+	r.running = true
+	c.mu.Unlock()
+	err := send()
+	if err != nil && !was {
+		c.mu.Lock()
+		r.running = false
+		c.mu.Unlock()
+	}
+	return err
+}
+
+// heard keeps, for Live, what an event of remote conversation id ends.
+func (c *ChatService) heard(id, kind string) {
+	if kind != chat.KindTurnEnd && kind != chat.KindEnded {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r := c.remote[id]; r != nil {
+		r.running = false
+		r.ended = r.ended || kind == chat.KindEnded
+	}
 }
 
 // closeRemote ends the conversation on its server and forgets it here.
@@ -571,8 +631,10 @@ func (c *ChatService) tabOf(server, session string) (RemoteTab, bool) {
 }
 
 // Attach is bound: sends conversation id's events from sequence from (the
-// backlog the server holds, then live) as "chat" events. Attaching again
-// replaces the earlier attachment. A local conversation already sends its
+// backlog the server holds, its state and what it waits on, then live) as
+// "chat" events. Attaching again replaces the earlier attachment. The server
+// lets an event go once it was sent to the window, whether or not a page was
+// there to show it. A local conversation already sends its
 // events as it runs: attaching it only checks it is open.
 func (c *ChatService) Attach(id string, from int64) error {
 	a, plain, remote, err := c.remoteOf(id)
@@ -583,7 +645,14 @@ func (c *ChatService) Attach(id string, from int64) error {
 	if err != nil {
 		return err
 	}
+	// One not opened here was woken from its saved file.
+	if path, err := c.savedPath(id); err == nil {
+		if sv, err := readSaved(path); err == nil {
+			c.knowRemote(id, &remoteChat{dir: sv.Folder, agent: sv.Agent, opened: Opened{Agent: sv.AgentName}}, false)
+		}
+	}
 	detach, err := a.Attach(callCtx(), plain, from, func(ch workspace.ChatChunk) {
+		c.heard(id, ch.Event.Kind)
 		if c.emit != nil {
 			c.emit("chat", ChatEvent{Session: id, Event: ch.Event, Seq: ch.Seq, Gap: ch.Gap})
 		}

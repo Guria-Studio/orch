@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -848,5 +849,130 @@ func TestLive(t *testing.T) {
 	}
 	if got, _ := c.Live(); len(got) != 1 || got[0].Chat.ID != b.ID {
 		t.Errorf("Live after closing one = %+v", got)
+	}
+}
+
+// A conversation on a server is live while this process is attached to it: a
+// page that was loaded again finds it by Live, with whether a turn runs, and
+// attaching again brings back the permission request it waits on although the
+// first attachment had it (and acked it). In a new process nothing is attached,
+// so Live names none and asks no server; one woken from its file is live again.
+func TestLiveOnAServer(t *testing.T) {
+	fakeOnPath(t)
+	p, s, _, id := searchServers(t)
+	dir := filepath.Join(t.TempDir(), "p")
+	copyProject(t, dir)
+	root, err := s.AddFolder(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.trustAgent(root, "fake", []string{"desktop-fake-agent"}); err != nil {
+		t.Fatal(err)
+	}
+	saved := filepath.Join(t.TempDir(), "conversations")
+	process := func() (*ChatService, events) {
+		c, ev := newChatService(), make(events, 64)
+		c.dir, c.projects, c.servers = saved, p, s
+		c.emit = func(name string, data any) {
+			if name == "chat" {
+				ev <- data.(ChatEvent)
+			}
+		}
+		t.Cleanup(func() { _ = c.ServiceShutdown() })
+		return c, ev
+	}
+	live := func(c *ChatService, want, running bool) {
+		t.Helper()
+		got, err := c.Live()
+		if err != nil || got == nil || len(got) != map[bool]int{true: 1}[want] {
+			t.Fatalf("Live = %+v, %v; want one: %v", got, err, want)
+		}
+		if want && got[0].Running != running {
+			t.Errorf("running = %v, want %v", got[0].Running, running)
+		}
+	}
+
+	c, ev := process()
+	o, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Attach(o.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	live(c, true, false)
+	if got, _ := c.Live(); got[0].Chat.ID != o.ID || got[0].Folder != root || got[0].AgentID != "fake" || got[0].Chat.Agent != "fake" || len(got[0].Chat.Options) != 1 || !got[0].Chat.Resumed {
+		t.Errorf("live = %+v", got[0])
+	}
+	if err := c.Send(o.ID, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	ev.next(t, "permission")
+	live(c, true, true)
+	if err := c.Send(o.ID, "too soon"); err == nil {
+		t.Error("a second message was taken in the middle of a turn")
+	}
+	live(c, true, true) // the refused message ended no turn
+
+	// The page is loaded again.
+	if err := c.Attach(o.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	card := ev.next(t, "permission")
+	if err := c.Answer(o.ID, card.Event.Permission.ID, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	ev.next(t, "turn_end")
+	live(c, true, false)
+	if err := c.Save(o.ID, "hi", json.RawMessage(`[{"kind":"user","text":"hi"}]`)); err != nil {
+		t.Fatal(err)
+	}
+
+	// The app starts again.
+	if err := c.ServiceShutdown(); err != nil {
+		t.Fatal(err)
+	}
+	live(c, false, false)
+	c, ev = process()
+	live(c, false, false)
+	if err := c.Attach(o.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	live(c, true, false)
+	if got, _ := c.Live(); got[0].Folder != root || got[0].AgentID != "fake" || got[0].Chat.Agent != "fake" {
+		t.Errorf("live, from its file = %+v", got[0])
+	}
+	if err := c.SendBlocks(o.ID, []PromptBlock{{Kind: "text", Text: "die"}}); err != nil {
+		t.Fatal(err)
+	}
+	ev.next(t, "ended")
+	live(c, false, false) // its agent ended on its own
+}
+
+// sameIDHost is a server whose agents.open always answers session s-1.
+type sameIDHost struct{ workspace.Host }
+
+type sameIDAgents struct{ workspace.Agents }
+
+func (sameIDHost) Agents() workspace.Agents { return sameIDAgents{} }
+
+func (sameIDAgents) Open(context.Context, string, string, string) (Opened, error) {
+	return Opened{ID: "s-1", Agent: "fake"}, nil
+}
+
+// What opening answers replaces what was known under that id: a session opened
+// again after its agent ended is live. (orch's daemon never repeats an id.)
+func TestOpenOnAServerReplacesAnEndedConversation(t *testing.T) {
+	c := newChatService()
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+	const id = "0badc0de:s-1"
+	c.remote = map[string]*remoteChat{id: {ended: true}}
+	c.attached = map[string]func(){id: func() {}}
+	root := workspace.QualifyRoot("0badc0de", "/srv/app")
+	if o, err := c.openRemote(sameIDHost{}, root, "/srv/app", "fake", ""); err != nil || o.ID != id {
+		t.Fatalf("openRemote = %+v, %v", o, err)
+	}
+	if got, err := c.Live(); err != nil || len(got) != 1 || got[0].Chat.ID != id || got[0].Folder != root {
+		t.Errorf("Live = %+v, %v; want %s", got, err, id)
 	}
 }

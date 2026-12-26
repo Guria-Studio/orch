@@ -53,7 +53,7 @@ import App from "./App";
 const saved: SavedConversation = { id: ID, folder: "/w/a", agent: "claude", agentName: "Claude 1", sessionId: "s1", title: "Earlier", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T10:00:00Z", items: [{ kind: "user", text: "earlier question", at: 1, end: { at: 2, reason: "end_turn" } }] as unknown as SavedConversation["items"] };
 const live = (running: boolean, id = ID) =>
   ({ folder: "/w/a", agentId: "claude", running, chat: { id, agent: "Claude", version: "1", options: [], capabilities: {}, commands: [], resumed: true } }) as unknown as LiveChat;
-const NOTE = /^The window was reloaded during this turn/;
+const NOTE = /^The window was closed or reloaded during this turn/;
 // The same conversation, saved with its turn still open.
 const unanswered = { ...saved, items: [{ kind: "user", text: "earlier question", at: 1 }] as unknown as SavedConversation["items"] };
 
@@ -187,5 +187,107 @@ describe("after the page was reloaded", () => {
     await say("and now?");
     await waitFor(() => expect(argsOf("ChatService.Send")).toHaveLength(1));
     expect(argsOf("ChatService.Resume")).toEqual([[ID]]);
+  });
+});
+
+describe("a conversation on a server", () => {
+  const SID = "ab12cd34";
+  const ROOT = `remote://${SID}/srv/far`;
+  const FAR = `${SID}:s-1`;
+  const server = { id: SID, name: "devbox", target: "me@devbox", state: "connected", step: "", progress: 0, lastContact: "", os: "linux", arch: "amd64", home: "/home/me" };
+  const user = (end?: object) => ({ kind: "user", text: "earlier question", at: 1, ...(end ? { end } : {}) });
+  const far = (...items: object[]) => [{ ...saved, id: FAR, folder: ROOT, server: SID, session: "s-1", items }];
+  const farLive = (running: boolean) => [{ ...live(running, FAR), folder: ROOT }];
+  const chat = (seq: number, event: unknown) => act(async () => h.listeners.forEach((f) => f({ data: { session: FAR, seq, event } })));
+  const permission = { kind: "permission", permission: { id: "p1", toolCall: { title: "Run rm" }, options: [{ optionId: "ok", name: "Allow", kind: "allow_once" }] } };
+  const text = (s: string) => ({ kind: "update", update: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: s } } } });
+  const notes = () => screen.queryAllByText(NOTE).length;
+  const refusal = (code: string) => Promise.reject(Object.assign(new Error(code), { cause: { code, params: {} } }));
+
+  beforeEach(() => {
+    Object.assign(h.answers, {
+      "Servers.List": () => [server],
+      "Servers.Folders": () => [{ server: SID, path: "/srv/far" }],
+      "Servers.Sessions": () => [{ ID: "s-1", Kind: "chat", Title: "", Dir: "/srv/far", Started: "" }],
+      "ChatService.Saved": () => far(user()),
+    });
+  });
+
+  it("still attached is taken back as a local one: Stop, the note and the card it waits on", async () => {
+    h.answers["ChatService.Live"] = () => farLive(true);
+    await start();
+    await show("Earlier");
+    expect(await screen.findByText(NOTE)).toBeTruthy();
+    expect(working()).toBeTruthy();
+    expect(argsOf("ChatService.Attach")).toEqual([[FAR, 0]]);
+    await chat(0, permission); // what attaching again brings
+    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(argsOf("ChatService.Answer")).toEqual([[FAR, "p1", "ok"]]));
+    await chat(4, text("FOUR"));
+    await chat(5, { kind: "turn_end", stopReason: "end_turn" });
+    expect(screen.getByText("FOUR")).toBeTruthy();
+    expect(working()).toBeNull();
+    await say("and now?");
+    await waitFor(() => expect(argsOf("ChatService.Send")).toEqual([[FAR, "and now?"]]));
+    expect(argsOf("ChatService.Attach")).toHaveLength(1);
+    expect(notes()).toBe(1);
+  });
+
+  it("stays live while its link is down, and is woken when its session is gone", async () => {
+    h.answers["ChatService.Live"] = () => farLive(true);
+    h.answers["ChatService.Attach"] = () => refusal("remote.offline");
+    await start();
+    await show("Earlier");
+    await screen.findByText(NOTE);
+    expect(working()).toBeTruthy();
+    cleanup();
+
+    h.answers["ChatService.Attach"] = () => refusal("wire.invalid_params");
+    await start();
+    await show("Earlier");
+    await screen.findByText(NOTE);
+    await waitFor(() => expect(working()).toBeNull());
+    h.answers["ChatService.Attach"] = () => null;
+    await say("and now?");
+    await waitFor(() => expect(argsOf("ChatService.Send")).toHaveLength(1));
+    expect(argsOf("ChatService.Attach")).toHaveLength(3); // at each of the two loads, then to wake it
+    expect(notes()).toBe(1);
+  });
+
+  describe("at a new start", () => {
+    beforeEach(() => {
+      h.answers["ChatService.Live"] = () => [];
+    });
+
+    it("asks its server nothing until the next message", async () => {
+      h.answers["Servers.List"] = () => [{ ...server, state: "offline" }];
+      await start();
+      await show("Earlier");
+      await screen.findByText("earlier question");
+      for (const call of ["ChatService.Attach", "ChatService.State", "ChatService.Resume", "Servers.Sessions", "Servers.Connect"]) expect(argsOf(call)).toEqual([]);
+      expect(notes()).toBe(0);
+    });
+
+    it.each([
+      ["still runs", () => [{ ID: "s-1", Kind: "chat", Title: "", Dir: "/srv/far", Started: "" }], FAR],
+      ["is gone", () => [], `${SID}:s-2`],
+    ])("whose session %s notes a question whose turn never ended", async (_, sessions, to) => {
+      h.answers["Servers.Sessions"] = sessions;
+      h.answers["ChatService.Resume"] = () => ({ ...live(false).chat, id: `${SID}:s-2`, resumed: false });
+      await start();
+      await show("Earlier");
+      await say("and now?");
+      await waitFor(() => expect(argsOf("ChatService.Send")).toEqual([[to, "and now?"]]));
+      expect(notes()).toBe(1);
+    });
+
+    it("notes nothing where the last turn ended", async () => {
+      h.answers["ChatService.Saved"] = () => far(user({ at: 2, reason: "end_turn" }));
+      await start();
+      await show("Earlier");
+      await say("and now?");
+      await waitFor(() => expect(argsOf("ChatService.Send")).toHaveLength(1));
+      expect(notes()).toBe(0);
+    });
   });
 });

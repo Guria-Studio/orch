@@ -527,8 +527,8 @@ export interface Listener {
 }
 
 /**
- * LiveChat is a conversation of this Mac still running: what a page that was
- * loaded again takes it back with.
+ * LiveChat is a conversation still running on this Mac, or on a server this
+ * process is attached to: what a page that was loaded again takes it back with.
  */
 export interface LiveChat {
     /**

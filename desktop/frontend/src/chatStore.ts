@@ -28,10 +28,13 @@ export type ResumePlan =
 
 // Where a reattach of c starts. A conversation that has applied events resumes
 // after the last one. One read from disk has no sequence and starts from 0,
-// over its transcript: the server keeps an event only until a window acks it
-// as shown (remote/chat.go), so from 0 brings what the transcript lacks and
-// nothing it has. Emptying the thread first would lose the acked turns and
-// the person's own messages, which are not in the server's log.
+// over its transcript: the server keeps an event only until it was sent to a
+// window (remote/chat.go acks it then), so from 0 brings what no window was
+// sent. The transcript can lack more than that: it is saved when a message is
+// sent and when a turn ends, so of a turn cut before its end it has only the
+// question, and the thread says so (noteCut in chat.ts). Emptying the thread
+// first would lose the acked turns and the person's own messages, which are
+// not in the server's log.
 export function reattachPlan(c: Pick<Conversation, "seq">): { from: number } {
   return { from: c.seq ?? 0 };
 }
