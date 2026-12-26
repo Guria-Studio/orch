@@ -204,6 +204,14 @@ describe("a paused model server on Home", () => {
   });
 });
 
+describe("workingNow with a hand-over", () => {
+  it("carries the authored model and the hand-over of each agent", () => {
+    const handover = { from: "pi/small", to: "claude/sonnet", cause: "ci", at: "", after_s: 9 };
+    const [row] = workingNow([{ project: project("orch", []), now: now({ working: [dispatch("T-1", { model: "pi/small", handover })] }) }]);
+    expect(row).toMatchObject({ model: "pi/small", handover });
+  });
+});
+
 describe("workingNow", () => {
   it("leaves a looping agent out, as it does a stalled one", () => {
     const rows = workingNow([{ project: project("orch", []), now: now({ working: [dispatch("T-1", { looping: true }), dispatch("T-2")] }) }]);

@@ -5,7 +5,9 @@ import type { Conversation } from "../chat";
 import type { CiResponse } from "../delivery";
 import { serverDownDetail } from "../attention";
 import { attentionHidden, engine, forge, homeConversations, needsAttention, quotaChips, unfinishedRuns, workingNow, type Attention, type Engine, type Now, type ProjectNow } from "../home";
+import { shownModel } from "../handover";
 import { useT } from "../i18n";
+import { ModelName } from "./bits";
 import { hostTone, needsAnswer, type HostTone, type ServerInfo } from "../servers";
 import { mergeQuotas, type Quota } from "./Usage";
 import { until } from "./usageRings";
@@ -191,6 +193,7 @@ export function Home(props: Props) {
                     <Play className="size-3.5 shrink-0 text-emerald-400" />
                     <Where project={d.projectName} task={d.taskId} />
                     <span className="min-w-0 flex-1 truncate">{d.title}</span>
+                    {shownModel(d).note && <ModelName task={d} className="max-w-28 shrink-0 font-mono text-3xs text-muted-fg" />}
                     <span className="shrink-0 text-xs text-muted-fg tabular-nums">
                       {[
                         cliName(d.provider),

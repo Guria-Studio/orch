@@ -1098,6 +1098,7 @@ the screens are as today.
 |---|---|---|---|
 | `tasks.handover.mark` | Handed over | Traspasada | Repassada |
 | `tasks.handover.line` | From {from}: {why}, after {time} | De {from}: {why}, a los {time} | De {from}: {why}, após {time} |
+| `tasks.handover.line_untimed` (no usable `after_s`) | From {from}: {why} | De {from}: {why} | De {from}: {why} |
 | `tasks.handover.why.verify` | checks kept failing | las comprobaciones siguieron fallando | as verificações continuaram falhando |
 | `tasks.handover.why.failed` | the agent kept failing | el agente siguió fallando | o agente continuou falhando |
 | `tasks.handover.why.timeout` | it ran out of time | se le acabó el tiempo | o tempo acabou |

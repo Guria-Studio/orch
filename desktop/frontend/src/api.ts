@@ -41,12 +41,17 @@ export const projectBase = (p: ProjectRef): string => `${p.server ? `/r/${encode
 
 export type TaskStatus = "backlog" | "todo" | "in-progress" | "done" | "blocked";
 
+// The route that has a task now, when it is not the one in tasks.json
+// (dashboard API, "handover"). Absent from an older orch.
+export type Handover = { from: string; to: string; cause: string; at: string; after_s: number };
+
 export type Task = {
   id: string;
   phase: number;
   title: string;
   description: string;
   model: string;
+  handover?: Handover | null;
   status: TaskStatus;
   dependencies: string[];
   files: string[];

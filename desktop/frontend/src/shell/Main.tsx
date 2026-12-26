@@ -3,7 +3,7 @@ import { Folder, Server, X } from "lucide-react";
 import { AddProjectContext, AddProjectMenu } from "./AddProject";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import { ago, projectBase, type ProjectTasks } from "../api";
-import { IconButton, StatusDot } from "./bits";
+import { IconButton, ModelName, StatusDot } from "./bits";
 import { t as tr, useT, type MessageKey } from "../i18n";
 import { errorText } from "../coded";
 import { toastError, toasts } from "../toasts";
@@ -166,7 +166,7 @@ export function TaskList({ projects, running, onSelect }: { projects: ProjectTas
                 <span className="w-16 shrink-0 font-mono text-2xs text-muted-fg">{t.id}</span>
                 <span className="truncate text-[13px]">{t.title}</span>
                 <span className="ml-auto shrink-0 text-2xs text-muted-fg">{p.project_name || p.project_id}</span>
-                {t.model && <span className="max-w-28 shrink-0 truncate font-mono text-3xs text-muted-fg">{t.model}</span>}
+                {t.model && <ModelName task={t} className="max-w-28 shrink-0 font-mono text-3xs text-muted-fg" />}
                 <span className="w-8 shrink-0 text-right text-[10px] tabular-nums text-muted-fg/70">{ago(t.last_updated)}</span>
               </button>
             </li>
