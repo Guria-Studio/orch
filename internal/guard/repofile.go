@@ -2,6 +2,7 @@ package guard
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -25,8 +26,8 @@ type Checkout struct {
 	// Own is the person's own checkout, which a task's worktree was made
 	// from; "" when the folder read is it.
 	Own string
-	// Outside reads a path the person wrote that leaves the repository
-	// without any link of the task's, as `../notes/f1.md`.
+	// Outside reads a path the person wrote that leaves the repository, as
+	// `../notes/f1.md`, from Own when that is set.
 	Outside bool
 }
 
@@ -48,6 +49,17 @@ func ReadRepoFile(dir, name string, from Checkout) ([]byte, error) {
 	written, inside := within(root, path)
 	if !inside && !from.Outside {
 		return refuse("outside the repository")
+	}
+	// Such a path means what it does from the person's checkout: beside a
+	// task's worktree, anything may have been written by the task.
+	if !inside && from.Own != "" {
+		beside := path
+		path = filepath.Join(from.Own, filepath.FromSlash(name))
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) && path != beside {
+			if _, err := os.Lstat(beside); err == nil {
+				return refuse("outside the repository")
+			}
+		}
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
