@@ -10,6 +10,7 @@ import { toastError } from "../toasts";
 import { changedValues, configValues, editedSections, fieldKind, MASKED, type Effective } from "../projectConfig";
 import { postJSON } from "../taskApi";
 import { sharedPort } from "../shares";
+import { RouteList } from "./RouteList";
 import { ShareDialog, SharingStrip, useShares, type ShareDialogState } from "./Shares";
 
 // Two views of the folder itself: its local servers (the status bar's Ports
@@ -250,6 +251,7 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
         </section>
       ))}
       <p className="text-2xs leading-relaxed text-muted-fg">{t("shell.config.rest")}</p>
+      <RouteList project={project} onOpenFile={onOpenFile} />
       <div className="sticky bottom-0 -mx-3 mt-auto flex items-center gap-2 border-t border-line bg-card px-3 py-2">
         <span className="min-w-0 flex-1 text-2xs text-muted-fg">{dirty ? t("shell.config.unsaved", { count: Object.keys(changed).length }) : ""}</span>
         <button type="button" disabled={!dirty || saving} onClick={() => setDraft({})} className={button}>
