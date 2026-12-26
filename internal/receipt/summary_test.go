@@ -214,3 +214,30 @@ func TestSummaryAsksToAnswerAQuestion(t *testing.T) {
 	}
 	t.Errorf("no action answers D: %+v", r.Summary("en", false).Actions)
 }
+
+// A PR that Accept merged while the run was live is not asked to be merged.
+func TestSummarySkipsAMergedPR(t *testing.T) {
+	url := "https://github.com/x/y/pull/7"
+	note, _ := json.Marshal(map[string]string{"author": "operator", "body": "PR merged: " + url})
+	events := []state.Event{
+		{RunID: "r", EventType: "success", TaskID: "A", TS: "2026-09-10T10:00:00Z"},
+		{RunID: "r", EventType: "pr_created", TaskID: "A", TS: "2026-09-10T10:01:00Z", Extra: map[string]any{"pr_url": url}},
+	}
+	tasks := []state.TaskRuntime{{ID: "A", Status: model.StatusDone, CIStatus: "success", Comments: []json.RawMessage{note}}}
+	r := Build(events, nil, tasks, nil, pricing.Table{}, "r")
+	if a := r.Summary("en", false).Actions; len(a) != 0 {
+		t.Errorf("actions = %+v, want none", a)
+	}
+}
+
+// A task accepted while its retry waited is done, not forgotten.
+func TestAcceptedDuringARetryWaitCountsAsDone(t *testing.T) {
+	ev := func(typ, ts string) state.Event {
+		return state.Event{RunID: "r", EventType: typ, TaskID: "A", TS: "2026-09-10T" + ts + "Z"}
+	}
+	events := []state.Event{ev("dispatch", "10:00:00"), ev("fail", "10:01:00"), ev("retry", "10:01:00"), ev("sprint_done", "10:10:00")}
+	tasks := []state.TaskRuntime{{ID: "A", Status: model.StatusDone, UpdatedAt: "2026-09-10T10:05:00Z"}}
+	if r := Build(events, nil, tasks, nil, pricing.Table{}, "r"); len(r.Done) != 1 || len(r.Blocked) != 0 {
+		t.Errorf("done = %v, blocked = %v; want A done", r.Done, r.Blocked)
+	}
+}

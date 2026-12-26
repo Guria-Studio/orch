@@ -34,15 +34,39 @@ stdout '^add the flag$'
 exec orch tasks --project-root $WORK/rproj --json
 stdout '"id":"T-1"[^}]*"status":"done"'
 
+# What the guard blocks is not merged, with the config's defaults.
+exec git checkout -q -b orch/T-2
+cp $WORK/dotenv .env
+exec git add -f .env
+exec git -c user.email=t@t -c user.name=t commit -q -m env
+exec git checkout -q main
+! exec orch task accept --id T-2 --project-root $WORK/rproj
+stderr '\.env: an environment file'
+stderr 'nothing was changed'
+! stderr 'hunter2'
+stderr 'orch task set --id T-2 --status done'
+! exists .env
+
+# The way out it names for work a person wants anyway: merge by hand, then
+# mark the task done.
+exec git merge -q --squash orch/T-2
+exec git -c user.email=t@t -c user.name=t commit -q -m T-2
+exec git branch -D orch/T-2
+exec orch task set --id T-2 --status done --project-root $WORK/rproj
+exec orch tasks --project-root $WORK/rproj --json
+stdout '"id":"T-2"[^}]*"status":"done"'
+
 -- local.yaml --
 dispatch:
   base_branch: main
 vcs:
   provider: local
+-- dotenv --
+PASSWORD=hunter2
 -- flag.txt --
 on
 -- rproj/tasks.json --
-{"tasks":[{"id":"T-1","phase":1,"title":"add the flag","model":"claude/haiku","status":"todo","dependencies":[],"estimateHours":1.0,"files":[],"specRef":"","reason":""}]}
+{"tasks":[{"id":"T-1","phase":1,"title":"add the flag","model":"claude/haiku","status":"todo","dependencies":[],"estimateHours":1.0,"files":[],"specRef":"","reason":""},{"id":"T-2","phase":1,"title":"other","model":"claude/haiku","status":"todo","dependencies":[],"estimateHours":1.0,"files":[],"specRef":"","reason":""}]}
 -- rproj/.orchestrator/config.yaml --
 dispatch:
   base_branch: main

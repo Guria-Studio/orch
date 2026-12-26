@@ -2,6 +2,7 @@ package vcs
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -117,6 +118,38 @@ func (p *GitLabProvider) PRState(string) (PRState, error) {
 	return "", ErrPRStateUnsupported
 }
 
+// PRHead reads the MR's state and head commit (`sha`). Only "merged" and
+// "closed" settle it: any other spelling is taken for open, so a task is
+// never finished on a guess.
+func (p *GitLabProvider) PRHead(prURL string) (PRHead, error) {
+	if err := checkBinary("glab"); err != nil {
+		return PRHead{}, err
+	}
+	iid := iidFromURL(prURL)
+	if iid == "" {
+		return PRHead{}, fmt.Errorf("%q is not a merge request URL", prURL)
+	}
+	out, err := run("glab", p.env(), "mr", "view", iid, "--output", "json")
+	if err != nil {
+		return PRHead{}, fmt.Errorf("glab mr view %s: %w", iid, err)
+	}
+	var view struct {
+		State string `json:"state"`
+		SHA   string `json:"sha"`
+	}
+	if err := json.Unmarshal([]byte(out), &view); err != nil {
+		return PRHead{}, fmt.Errorf("parsing glab mr view output for %s: %w", prURL, err)
+	}
+	head := PRHead{State: PROpen, SHA: view.SHA}
+	switch view.State {
+	case "merged":
+		head.State = PRMerged
+	case "closed":
+		head.State = PRClosed
+	}
+	return head, nil
+}
+
 type gitlabJob struct {
 	ID     json.Number `json:"id"`
 	Status string      `json:"status"`
@@ -175,6 +208,18 @@ func (p *GitLabProvider) CILogs(prURL string) (string, error) {
 }
 
 func (p *GitLabProvider) MergePR(prURL string, squash, auto bool) error {
+	return p.merge(prURL, squash, auto)
+}
+
+// MergeHead is HeadMerger's.
+func (p *GitLabProvider) MergeHead(prURL, sha string) error {
+	if sha == "" {
+		return errNoHead
+	}
+	return p.merge(prURL, true, false, "--sha", sha)
+}
+
+func (p *GitLabProvider) merge(prURL string, squash, auto bool, more ...string) error {
 	if err := checkBinary("glab"); err != nil {
 		return err
 	}
@@ -190,6 +235,7 @@ func (p *GitLabProvider) MergePR(prURL string, squash, auto bool) error {
 	if auto {
 		args = append(args, "--when-pipeline-succeeds")
 	}
+	args = append(args, more...)
 	if _, err := run("glab", p.env(), args...); err != nil {
 		if authErr := checkAuth("glab", p.env()); authErr != nil {
 			return authErr
