@@ -49,6 +49,8 @@ export interface Evidence {
   verified_at: string
   verdict: "passed" | "failed" | "review_unavailable"
   checks: EvidenceCheck[]
+  /** Why a small task's file list was not checked, in orch's words. */
+  scope_unchecked?: string
   /** verify.app.probes: what the app served, path by path. */
   probes?: { path: string; status: number; ok: boolean; detail?: string }[]
   review?: EvidenceReview

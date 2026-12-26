@@ -79,7 +79,7 @@ func newResetCmd(flags *projectFlags) *cobra.Command {
 				return err
 			}
 
-			note := project.Note{Author: "orch-reset", Body: "reset"}
+			note := project.Note{Author: noteAuthor("", "orch-reset"), Body: "reset"}
 			reverted := make([]string, 0, len(candidates))
 			for _, id := range candidates {
 				if err := p.SetStatus(ctx, id, model.StatusTodo, note); err != nil {

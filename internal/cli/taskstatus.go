@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 
@@ -8,6 +9,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/prompt"
 )
 
 // newTaskStatusCmd ports `orch task-status` (orchestrator/orch.py's
@@ -57,7 +59,7 @@ func newTaskStatusCmd(flags *projectFlags) *cobra.Command {
 				return fmt.Errorf("bootstrap: %w", err)
 			}
 
-			err = p.SetStatus(ctx, taskID, status, project.Note{Author: author, Body: note})
+			err = p.SetStatus(ctx, taskID, status, project.Note{Author: statusAuthor(author, status), Body: note})
 			switch {
 			case err == nil:
 				return nil
@@ -70,7 +72,17 @@ func newTaskStatusCmd(flags *projectFlags) *cobra.Command {
 			}
 		},
 	}
-	cmd.Flags().StringVar(&author, "author", "orch", "Comment author")
+	cmd.Flags().StringVar(&author, "author", "", "Comment author (default: orch; to todo, operator, or agent inside a task)")
 	cmd.Flags().StringVar(&note, "note", "", "Free-form comment appended to the task")
 	return cmd
+}
+
+// statusAuthor is task-status's note author. Every status but todo keeps
+// "orch" by default, which is not quoted to dependent tasks
+// (prompt.AgentComment); todo says who asked (noteAuthor).
+func statusAuthor(flag string, to model.Status) string {
+	if to == model.StatusTodo {
+		return noteAuthor(flag, project.OperatorAuthor)
+	}
+	return cmp.Or(flag, prompt.EngineAuthor)
 }

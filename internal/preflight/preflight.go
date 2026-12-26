@@ -100,7 +100,7 @@ func Check(ctx context.Context, src Source) []Problem {
 		dirtyAt string
 	)
 	wg.Go(func() {
-		lists, _ = scaffold.DiscoverModels(ctx, func(b model.Backend) bool { return wanted[b] && listsEveryModel[b] && onPath(b) })
+		lists, _ = scaffold.DiscoverModels(scaffold.WithDir(ctx, src.Root), func(b model.Backend) bool { return wanted[b] && listsEveryModel[b] && onPath(b) })
 	})
 	// The run's and `orch doctor`'s own check of Open Code Review (F30), so
 	// the three say one thing.

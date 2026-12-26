@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -309,7 +310,7 @@ func newTaskSetCmd(flags *projectFlags) *cobra.Command {
 			if err != nil {
 				return withExitCode(1, err)
 			}
-			note := project.Note{Author: "operator", Body: "manual set via orch task set"}
+			note := project.Note{Author: noteAuthor("", project.OperatorAuthor), Body: "manual set via orch task set"}
 			if err := p.SetStatus(ctx, id, st, note); err != nil {
 				return steerErr(id, err)
 			}
@@ -322,4 +323,17 @@ func newTaskSetCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().StringVar(&status, "status", "", "Set the task status (e.g. done, in-progress, blocked)")
 	_ = cmd.MarkFlagRequired("id")
 	return cmd
+}
+
+// noteAuthor is who a status change typed at the CLI is by: flag when given,
+// "agent" inside a task's environment, where an agent typed it, else person.
+// Only a person's move to todo counts as a reset.
+func noteAuthor(flag, person string) string {
+	switch {
+	case flag != "":
+		return flag
+	case os.Getenv("ORCH_TASK_ID") != "":
+		return "agent"
+	}
+	return person
 }

@@ -9,12 +9,12 @@
 set -euo pipefail
 
 TASK_ID="${1:?task-reset.sh <task-id> [author] [note]}"
-AUTHOR="${2:-orch}"
+AUTHOR="${2:-}" # none: orch tells a person's reset from an agent's
 NOTE="${3:-reset}"
 
 PROJECT_ROOT="${PROJECT_ROOT:-.}"
 
 exec orch task-status "$TASK_ID" todo \
-    --author "$AUTHOR" \
+    ${AUTHOR:+--author "$AUTHOR"} \
     --note "$NOTE" \
     --project-root "$PROJECT_ROOT"

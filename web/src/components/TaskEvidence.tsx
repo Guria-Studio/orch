@@ -65,6 +65,7 @@ export function TaskEvidence({ taskId }: { taskId: string }) {
           ))}
         </ul>
       ) : null}
+      {data.scope_unchecked ? <p className="text-xs break-words text-muted-foreground">{data.scope_unchecked}</p> : null}
       {data.review ? <p className="text-xs">{reviewLine(data.review)}</p> : null}
       {data.review ? <UnreadFiles notRead={data.review.not_read} second={data.review.second_reviewer} /> : null}
       {data.diff ? (

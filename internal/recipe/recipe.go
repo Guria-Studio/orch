@@ -148,17 +148,20 @@ func Apply(req Request) (rep Report, err error) {
 		return rep, err
 	}
 	values := planConfig(&rep, req, want, provider, review, p)
-	configYAML := filepath.Join(p.dir, "config.yaml")
+	configPath := filepath.Join(p.dir, "config.yaml")
+	// A file that is a link is written where it leads, and stays a link.
+	configYAML, routerPath := linkTarget(configPath), linkTarget(p.routerPath)
+	tasks := linkTarget(filepath.Join(p.root, "tasks.json"))
 	// Planned before the first write: a budgets.yaml orch cannot edit
 	// refuses the whole recipe.
-	budgetsPath := budget.ResolvePath(p.root, configYAML, p.config.BudgetsConfig)
+	budgetsPath := linkTarget(budget.ResolvePath(p.root, configPath, p.config.BudgetsConfig))
 	budgets, err := planBudgets(&rep, req, want, budgetsPath)
 	if err != nil {
 		return rep, err
 	}
 
 	// Everything was planned; a write that still fails puts the others back.
-	restore, err := keep(p.routerPath, configYAML, budgetsPath, filepath.Join(p.root, "tasks.json"))
+	restore, err := keep(routerPath, configYAML, budgetsPath, tasks)
 	if err != nil {
 		return rep, err
 	}
@@ -169,7 +172,7 @@ func Apply(req Request) (rep Report, err error) {
 	}()
 
 	if routerText != nil {
-		if err := os.WriteFile(p.routerPath, routerText, 0o600); err != nil {
+		if err := replaceFile(routerPath, routerText); err != nil {
 			return rep, fmt.Errorf("write %s: %w", p.routerPath, err)
 		}
 	}
@@ -189,7 +192,7 @@ func Apply(req Request) (rep Report, err error) {
 		}
 	}
 	if req.New && small != "" {
-		if err := moveSample(&rep, p.root, small); err != nil {
+		if err := moveSample(&rep, tasks, small); err != nil {
 			return rep, err
 		}
 	}
@@ -205,31 +208,78 @@ func Apply(req Request) (rep Report, err error) {
 }
 
 // keep remembers the files at paths as they are; restore writes back those
-// that changed since. One that is not there is left alone.
+// that changed since, and removes those that were not there.
 func keep(paths ...string) (restore func() error, err error) {
-	was := map[string][]byte{}
+	was := map[string][]byte{} // nil: not there
 	for _, path := range paths {
 		body, err := os.ReadFile(path) // #nosec G304 -- the project's own files
 		switch {
 		case errors.Is(err, os.ErrNotExist):
+			was[path] = nil
 		case err != nil:
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		default:
-			was[path] = body
+			was[path] = append([]byte{}, body...)
 		}
 	}
 	return func() error {
 		var failed error
 		for path, body := range was {
-			if now, err := os.ReadFile(path); err == nil && bytes.Equal(now, body) { // #nosec G304 -- as above
+			now, err := os.ReadFile(path) // #nosec G304 -- as above
+			switch {
+			case body == nil:
+				if err = os.Remove(path); errors.Is(err, os.ErrNotExist) {
+					err = nil
+				}
+			case err == nil && bytes.Equal(now, body):
 				continue
+			default:
+				err = replaceFile(path, body)
 			}
-			if err := os.WriteFile(path, body, 0o600); err != nil {
+			if err != nil {
 				failed = errors.Join(failed, fmt.Errorf("put %s back as it was: %w", path, err))
 			}
 		}
 		return failed
 	}, nil
+}
+
+// linkTarget is where a write to path lands: through its links, one left
+// dangling included.
+func linkTarget(path string) string {
+	for range 40 {
+		to, err := os.Readlink(path)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(path), to)
+		}
+		path = to
+	}
+	return path
+}
+
+// replaceFile writes body beside path and renames it into place, so that a
+// full disk leaves the old file whole. path is not a link (linkTarget).
+func replaceFile(path string, body []byte) error {
+	mode := os.FileMode(0o600)
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // a no-op once renamed
+	_, err = tmp.Write(body)
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), mode); err != nil { // #nosec G302 -- the mode the file had
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // resolve is the recipe's plan and its reviewer, or why it is refused.
@@ -741,8 +791,7 @@ func joinComments(parts ...string) string {
 }
 
 // moveSample puts init's sample task, if it is all there is, on the small route.
-func moveSample(rep *Report, root, route string) error {
-	path := filepath.Join(root, "tasks.json")
+func moveSample(rep *Report, path, route string) error {
 	tf, err := model.LoadTasksFile(path)
 	if err != nil {
 		return err

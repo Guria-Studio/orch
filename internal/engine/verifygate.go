@@ -236,6 +236,9 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 		}
 	}
 	e2eExtra(extra, *res)
+	if res.ScopeUnchecked != "" {
+		extra["scope_unchecked"] = res.ScopeUnchecked
+	}
 	if res.ReviewFallback != "" {
 		extra["review_fallback"] = res.ReviewFallback
 	}

@@ -75,10 +75,10 @@ var EventFields = map[string]EventSpec{
 
 	"verify_started": written("attempt", "agent_exited_at", "agent_duration_s"),
 	"verify_passed": written("attempt", "commands", "reviewer", "review_model",
-		"review_fallback", "not_read", "second_reviewer", "brief_left_out",
+		"review_fallback", "not_read", "second_reviewer", "brief_left_out", "scope_unchecked",
 		"findings", "base_moved", "review_unavailable", "review_duration_s", "evidence", "e2e_ran", "review_spend"),
 	"verify_failed": written("attempt", "reason", "sent_back",
-		"review_fallback", "not_read", "second_reviewer", "brief_left_out",
+		"review_fallback", "not_read", "second_reviewer", "brief_left_out", "scope_unchecked",
 		"findings", "base_moved", "review_unavailable", "review_duration_s", "evidence",
 		"e2e_failed", "head_sha", "needs_person", "e2e_failed_tests", "suite", "review_spend"),
 	"e2e_report":   written("attempt", "passed", "failed", "flaky", "skipped", "report", "suite"),

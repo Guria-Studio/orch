@@ -161,11 +161,18 @@ func CheckRunReviewer(ctx context.Context, root string, cfg config.Config, write
 	case ctx.Err() != nil:
 	case valid != nil:
 		lacks(approvals.Printable(valid.Error()), "Fix it in .orchestrator/config.yaml.")
-	case OCRApproved(ctx, root, cfg, func(msg string) { detail = append(detail, msg) }):
-		detail = append(detail, approvals.OCRSentence(provider, model))
 	default:
-		lacks("Open Code Review is not approved for this project on this machine, so it is sent nothing",
-			"Run `orch approve ocr`.")
+		unread := ""
+		switch approved := OCRApproved(ctx, root, cfg, func(msg string) { unread = msg }); {
+		case approved:
+			detail = append(detail, approvals.OCRSentence(provider, model))
+		case ctx.Err() != nil: // cut off: nothing is known of it
+		case unread != "":
+			lacks("could not tell whether Open Code Review is approved for this project: "+unread, "")
+		default:
+			lacks("Open Code Review is not approved for this project on this machine, so it is sent nothing",
+				"Run `orch approve ocr`.")
+		}
 	}
 
 	environ := router.EnvFrom(ctx)

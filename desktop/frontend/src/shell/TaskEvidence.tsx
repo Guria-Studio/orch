@@ -175,6 +175,7 @@ export function TaskEvidence({ project, taskId }: { project: ProjectRef; taskId:
           ))}
         </ul>
       )}
+      {data.scope_unchecked && <p className={`${note} break-words`}>{data.scope_unchecked}</p>}
       {review && counts && (
         <p className="text-xs">
           {review.unavailable
