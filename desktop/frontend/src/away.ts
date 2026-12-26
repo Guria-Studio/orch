@@ -16,6 +16,10 @@ export type Away = {
   servers: { server: string; back: boolean }[];
   /** The run stopped at the hand-over cap. */
   capped: boolean;
+  /** What the finished attempts cost, in USD; absent when none has a price. */
+  cost?: number;
+  /** Finished attempts with no price: not part of cost, and not free. */
+  unpriced?: number;
   /** The latest run that ended; reason is run_ended's, "" when it names none. */
   end: { reason: string } | null;
   /** The rows were cut before reaching back to since. */
@@ -36,6 +40,8 @@ export function away(events: readonly RunEvent[], tasks: readonly Pick<Task, "id
   const blocked = new Set<string>();
   const servers = new Map<string, boolean>();
   let capped = false;
+  let cost = 0;
+  let unpriced = 0;
   let end: Away["end"] = null;
   let oldest = Infinity;
 
@@ -50,6 +56,13 @@ export function away(events: readonly RunEvent[], tasks: readonly Pick<Task, "id
     if (status.get(id) === "done" && FINISHING.has(e.event_type)) done.add(id);
     if (status.get(id) === "blocked") blocked.add(id);
     switch (e.event_type) {
+      case "success": {
+        // The event of a finished attempt is the only one that says its cost.
+        const c = e.raw?.extra?.cost_usd;
+        if (typeof c === "number" && c > 0 && Number.isFinite(c)) cost += c;
+        else unpriced++;
+        break;
+      }
       case "escalate": {
         // No cause: a row from before hand-overs. "attempt": the third try.
         const cause = str(e, "cause");
@@ -77,6 +90,8 @@ export function away(events: readonly RunEvent[], tasks: readonly Pick<Task, "id
     blocked: [...blocked],
     servers: [...servers].map(([server, back]) => ({ server, back })),
     capped,
+    ...(cost > 0 && { cost }),
+    ...(unpriced > 0 && { unpriced }),
     end,
     partial: events.length >= EVENTS_LIMIT && !(oldest <= since),
   };
