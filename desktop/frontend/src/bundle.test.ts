@@ -120,3 +120,12 @@ describe("the main bundle and the Quality page", () => {
     expect(quality).toEqual([]);
   });
 });
+
+describe("the main bundle and the quit question", () => {
+  it("listens for it from main.tsx but never reaches its dialog or texts statically", () => {
+    const { seen } = reach("./main.tsx");
+    expect(seen).toContain("./quit.ts");
+    // i18n/parts/quit.ts is reached by index.ts's `import type`, which the build erases.
+    expect(seen.filter((f) => ["./shell/QuitDialog.tsx", "./i18n/quit.ts"].includes(f))).toEqual([]);
+  });
+});

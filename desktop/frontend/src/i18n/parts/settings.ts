@@ -78,7 +78,7 @@ export const en = {
   "settings.confirm.code_run_hint": "Ask, showing what it writes, before Run sends several lines to a terminal. A block with control characters always asks.",
   "settings.confirm.worktree": "First Source Control change in a task's worktree",
   "settings.confirm.worktree_hint": "Ask once per session before staging, committing or discarding in a worktree whose branch orch also commits and pushes.",
-  "settings.confirm.always": "Closing a file with unsaved edits, discarding a change, deleting a file on a server, starting a run from the chat, sharing a port and removing or upgrading a server always ask.",
+  "settings.confirm.always": "Closing a file with unsaved edits, quitting with unsaved files or a conversation at work, discarding a change, deleting a file on a server, starting a run from the chat, sharing a port and removing or upgrading a server always ask.",
 
   "settings.cli.group": "Command line",
   "settings.cli.path": "orch in your terminals",
@@ -198,7 +198,7 @@ export const es = {
   "settings.confirm.code_run_hint": "Preguntar, mostrando lo que escribe, antes de que Ejecutar mande varias líneas a una terminal. Un bloque con caracteres de control siempre pregunta.",
   "settings.confirm.worktree": "Primer cambio de Control de código en el worktree de una tarea",
   "settings.confirm.worktree_hint": "Preguntar una vez por sesión antes de preparar, confirmar o descartar en un worktree cuya rama orch también confirma y sube.",
-  "settings.confirm.always": "Cerrar un archivo con cambios sin guardar, descartar un cambio, borrar un archivo en un servidor, iniciar un run desde el chat, compartir un puerto y quitar o actualizar un servidor siempre preguntan.",
+  "settings.confirm.always": "Cerrar un archivo con cambios sin guardar, salir con archivos sin guardar o una conversación trabajando, descartar un cambio, borrar un archivo en un servidor, iniciar un run desde el chat, compartir un puerto y quitar o actualizar un servidor siempre preguntan.",
 
   "settings.cli.group": "Línea de comandos",
   "settings.cli.path": "orch en tus terminales",
@@ -318,7 +318,7 @@ export const pt = {
   "settings.confirm.code_run_hint": "Perguntar, mostrando o que escreve, antes que Executar mande várias linhas a um terminal. Um bloco com caracteres de controle sempre pergunta.",
   "settings.confirm.worktree": "Primeira mudança de Controle de código no worktree de uma tarefa",
   "settings.confirm.worktree_hint": "Perguntar uma vez por sessão antes de preparar, fazer commit ou descartar num worktree cujo branch o orch também commita e envia.",
-  "settings.confirm.always": "Fechar um arquivo com edições não salvas, descartar uma mudança, apagar um arquivo num servidor, iniciar um run pelo chat, compartilhar uma porta e remover ou atualizar um servidor sempre perguntam.",
+  "settings.confirm.always": "Fechar um arquivo com edições não salvas, sair com arquivos não salvos ou uma conversa em andamento, descartar uma mudança, apagar um arquivo num servidor, iniciar um run pelo chat, compartilhar uma porta e remover ou atualizar um servidor sempre perguntam.",
 
   "settings.cli.group": "Linha de comando",
   "settings.cli.path": "orch nos seus terminais",

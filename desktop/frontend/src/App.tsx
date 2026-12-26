@@ -192,8 +192,6 @@ export default function App() {
     setLayout((l) => panes.rekey(l, retarget));
   };
   // A file tab with unsaved changes asks first (the tab's ×, middle-click, ⌘W).
-  // ponytail: quitting the window does not ask yet; that needs Wails'
-  // ShouldQuit hook on the Go side asking the window.
   const dirty = useSyncExternalStore(subscribeDrafts, dirtyKeys);
   const [closing, setClosing] = useState("");
   const close = (key: string) => (dirty.has(key) ? setClosing(key) : setLayout((l) => panes.close(l, key)));
