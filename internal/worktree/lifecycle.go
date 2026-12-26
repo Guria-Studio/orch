@@ -696,7 +696,7 @@ func (m *Manager) unresolved(taskID, wt string) error {
 	slices.Sort(files)
 	var marked []string
 	for _, file := range slices.Compact(files) {
-		data, err := os.ReadFile(filepath.Join(wt, file)) // #nosec G304 -- a path git listed, in the task's worktree
+		data, err := readRegular(filepath.Join(wt, file))
 		if err != nil || !conflictMarked(string(data)) {
 			continue // deleted, or a submodule: nothing to read
 		}
@@ -729,8 +729,34 @@ func (m *Manager) AbortMerge(taskID string) (bool, error) {
 	if _, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); err != nil {
 		return false, nil
 	}
-	_, err := m.run(taskID, "git", "-C", wt, "merge", "--abort")
-	return err == nil, err
+	if _, err := m.run(taskID, "git", "-C", wt, "merge", "--abort"); err == nil {
+		return true, nil
+	}
+	// Git will not abort over a file the merge brought in and somebody
+	// edited: what is there goes to a salvage branch first.
+	if err := m.nestedRepos(taskID, wt); err != nil {
+		return false, err
+	}
+	if err := m.keepWorktreeState(taskID, wt, "merge", "HEAD"); err != nil {
+		return false, err
+	}
+	if _, err := m.run(taskID, "git", "-C", wt, "reset", "-q", "--hard", "HEAD"); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// readRegular reads a regular file and nothing else: a link an agent made may
+// lead anywhere, to /dev/zero too.
+func readRegular(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("worktree: %s is not a regular file", path)
+	}
+	return os.ReadFile(path) // #nosec G304 -- a path git listed, in the task's worktree
 }
 
 // Marked names the files to which taskID's branch adds a conflict between it
@@ -739,31 +765,48 @@ func (m *Manager) AbortMerge(taskID string) (bool, error) {
 // already has, and markers a task writes under other names, are content.
 func (m *Manager) Marked(taskID, base string) ([]string, error) {
 	wt := m.WorktreePath(taskID)
+	return m.marked(taskID, wt, base, "HEAD", nil, func(file string) ([]byte, error) {
+		return readRegular(filepath.Join(wt, file))
+	})
+}
+
+// MarkedOnBranch is Marked for what is committed on branch, with no worktree.
+func (m *Manager) MarkedOnBranch(taskID, base, branch string) ([]string, error) {
+	return m.marked(taskID, m.root, base, branch, []string{branch}, func(file string) ([]byte, error) {
+		out, err := m.run(taskID, "git", "-C", m.root, "show", branch+":"+file)
+		return []byte(out), err
+	})
+}
+
+// marked is what both read: the files of dir that differ between base's common
+// commit with tip and to (the working tree when to is empty), as read has them.
+func (m *Manager) marked(taskID, dir, base, tip string, to []string, read func(string) ([]byte, error)) ([]string, error) {
 	refs := []string{base}
-	if _, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", "--quiet", "origin/"+base); err == nil {
+	if _, err := m.run(taskID, "git", "-C", dir, "rev-parse", "--verify", "--quiet", "origin/"+base); err == nil {
 		refs = []string{"origin/" + base, base}
 	}
-	from, err := m.run(taskID, "git", "-C", wt, "merge-base", refs[0], "HEAD")
+	from, err := m.run(taskID, "git", "-C", dir, "merge-base", refs[0], tip)
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.run(taskID, "git", "-C", wt, "diff", "--name-only", "-z", "--diff-filter=d", strings.TrimSpace(from))
+	out, err := m.run(taskID, append([]string{"git", "-C", dir, "diff", "--name-only", "-z", "--diff-filter=d",
+		strings.TrimSpace(from)}, to...)...)
 	if err != nil {
 		return nil, err
 	}
 	closes := func(content string) bool {
-		content = "\n" + content + "\n"
+		content = "\n" + strings.ReplaceAll(content, "\r\n", "\n") + "\n"
 		return conflictMarked(content) && (strings.Contains(content, "\n>>>>>>> "+base+"\n") ||
 			strings.Contains(content, "\n>>>>>>> origin/"+base+"\n"))
 	}
 	var marked []string
 	for _, file := range strings.FieldsFunc(out, func(r rune) bool { return r == 0 }) {
-		data, err := os.ReadFile(filepath.Join(wt, file)) // #nosec G304 -- a path git listed, in the task's worktree
+		data, err := read(file)
 		if err != nil || !closes(string(data)) {
-			continue // a submodule, or content
+			continue // a submodule, a link, or content
 		}
 		if !slices.ContainsFunc(refs, func(ref string) bool {
-			was, err := m.run(taskID, "git", "-C", wt, "show", ref+":"+file)
+			was, err := m.run(taskID, "git", "-C", dir, "show", ref+":"+file)
 			return err == nil && closes(was)
 		}) {
 			marked = append(marked, file)

@@ -77,6 +77,16 @@ func newTaskSalvageCmd(flags *projectFlags) *cobra.Command {
 					"pushing the branch would publish it. Take it out of the branch's history, not only its last commit, and accept it again",
 					accept, indent(strings.Join(blocked, "\n"))))
 			}
+			// Accepting is the person's decision; the markers are said, not judged.
+			marked, err := worktree.NewManager(paths.Root, false).MarkedOnBranch(id, strings.TrimPrefix(base, "origin/"), accept)
+			if err != nil {
+				return fmt.Errorf("reading %s for conflict markers: %w", accept, err)
+			}
+			if len(marked) > 0 {
+				if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s holds conflict markers in: %s\n", accept, strings.Join(marked, ", ")); err != nil {
+					return err
+				}
+			}
 			p, err := project.OpenWith(ctx, paths, cfg)
 			if err != nil {
 				return err
