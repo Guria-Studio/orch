@@ -230,6 +230,39 @@ func TestOpencodeSkillRuleGoesLastAndKeepsTheOperatorsConfig(t *testing.T) {
 	}
 }
 
+// The order of what the operator wrote is part of their rules: a small route
+// adds its own at the end of the list and moves nothing, neither the rules nor
+// the keys of the config or of a rule.
+func TestOpencodeSkillRuleLeavesTheOperatorsRulesAsWritten(t *testing.T) {
+	const (
+		head  = `{"zeta":1,"permission":{"edit":{"src/**":"allow","*.env":"deny"}},`
+		rules = `"permissions":[{"resource":"*","effect":"ask","action":"bash"},` +
+			`{"resource":"rm *","effect":"deny","action":"bash"},` +
+			`{"resource":"*","effect":"allow","action":"skill"}`
+		tail = `],"alpha":2`
+	)
+	env, err := OpencodeProvider{}.Env(smallOpencode(), []string{"OPENCODE_CONFIG_CONTENT=" + head + rules + tail + `}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "OPENCODE_CONFIG_CONTENT=" + head + rules +
+		`,{"action":"skill","effect":"deny","resource":"*"}` + tail +
+		`,"mcp":{"orch":{"command":["orch","mcp"],"enabled":true,"type":"local"}}}`
+	if len(env) != 1 || env[0] != want {
+		t.Errorf("env  = %q\nwant = %q", env, want)
+	}
+}
+
+func TestOpencodeSkillRuleInAnEmptyList(t *testing.T) {
+	for _, v := range []string{`[]`, "[ \n ]"} {
+		env, err := OpencodeProvider{}.Env(smallOpencode(), []string{`OPENCODE_CONFIG_CONTENT={"permissions":` + v + `}`})
+		want := []any{map[string]any{"action": "skill", "resource": "*", "effect": "deny"}}
+		if cfg := opencodeConfig(t, env, err); !reflect.DeepEqual(cfg["permissions"], want) {
+			t.Errorf("%q: permissions = %v, want %v", v, cfg["permissions"], want)
+		}
+	}
+}
+
 // A `permissions` orch cannot add its rule to fails the dispatch and says what
 // to fix, as `mcp` does. A normal route adds no rule, so it does not look.
 func TestOpencodeRefusesPermissionsThatAreNotAList(t *testing.T) {

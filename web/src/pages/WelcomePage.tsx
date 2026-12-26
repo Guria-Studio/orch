@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import type { ActivityStep } from "@/hooks/useTaskActivity"
 import { t } from "@/i18n"
 import { apiClient } from "@/lib/api"
+import { PROJECT_BASE } from "@/lib/base"
 import { cn } from "@/lib/utils"
 
 /** `GET /api/welcome` (internal/cli/welcome.go welcomeState). */
@@ -77,7 +78,7 @@ export function WelcomePage() {
     return (
       <div className="mx-auto max-w-xl px-4 pt-24 text-center text-sm">
         <p className="mb-4 text-muted-foreground">{t("welcome.not_here")}</p>
-        <a href="/" className="text-brand underline">{t("welcome.open_dashboard")}</a>
+        <a href={`${PROJECT_BASE}/`} className="text-brand underline">{t("welcome.open_dashboard")}</a>
       </div>
     )
   }

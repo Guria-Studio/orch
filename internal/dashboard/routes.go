@@ -53,17 +53,22 @@ func (s *Server) routes() []route {
 
 // whoamiPayload is `/api/whoami`'s body.
 //
-// One field, and deliberately not more. Python's comment is explicit that this
-// is NOT part of `/api/config`: that endpoint is operator-only and its payload
-// carries budgets, the findings repo and the state backend, none of which a
-// stakeholder session should see. The profile itself is not a secret — the
-// token is — so the SPA reads it to hide operator-only navigation.
+// What the page needs to know which pages to show, and deliberately not more.
+// Python's comment is explicit that this is NOT part of `/api/config`: that
+// endpoint is operator-only and its payload carries budgets, the findings repo
+// and the state backend, none of which a stakeholder session should see. The
+// profile itself is not a secret — the token is — so the SPA reads it to hide
+// operator-only navigation.
 type whoamiPayload struct {
 	Profile string `json:"profile"`
 	// Routes is the stakeholder allow-list, by route name, and only for the
 	// stakeholder profile: the SPA shows exactly the pages whose data route
 	// is on it. Omitted for operator and both, whose SPA surface is ungated.
 	Routes []string `json:"routes,omitempty"`
+	// Portfolio is true at the root of `orch dashboard --portfolio` only
+	// (Portfolio.handleWhoami): there the SPA has a list of projects to show
+	// and no project of its own to ask about.
+	Portfolio bool `json:"portfolio,omitempty"`
 }
 
 // portalViewKey marks a request the tunnel let in on a portal-level token:

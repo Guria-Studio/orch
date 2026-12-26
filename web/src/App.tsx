@@ -1,10 +1,12 @@
-import { Fragment, type ReactNode } from "react"
+import { Fragment, useEffect, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools"
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router"
 import { AppLayout } from "@/components/AppLayout"
 import { useLanguage } from "@/i18n"
 import { ProtectedRoute } from "@/components/ProtectedRoute"
+import { NotJSONError } from "@/lib/api"
+import { PROJECT_BASE } from "@/lib/base"
 import { DESTINATIONS, LEGACY_REDIRECTS } from "@/lib/nav"
 import { BudgetPage } from "@/pages/BudgetPage"
 import { CIPage } from "@/pages/CIPage"
@@ -38,6 +40,8 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 5_000,
       refetchOnWindowFocus: false,
+      // The default three, except for an answer that asking again will not turn into data.
+      retry: (failures, error) => failures < 3 && !(error instanceof NotJSONError),
     },
   },
 })
@@ -79,6 +83,12 @@ function Redirect({ to }: { to: string }) {
   return <Navigate to={`${path}${qs ? `?${qs}` : ""}${hash}`} replace />
 }
 
+/** From a project of a portfolio to the list: outside the router's basename, so another page load. */
+function ToPortfolio() {
+  useEffect(() => window.location.replace("/"), [])
+  return null
+}
+
 function Shell() {
   return (
     <ProtectedRoute>
@@ -94,6 +104,8 @@ export function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/welcome" element={<WelcomePage />} />
+      {/* First, so it wins over the tab's page, which asks this server for a list it does not have. */}
+      {PROJECT_BASE ? <Route path="/now/portfolio" element={<ToPortfolio />} /> : null}
       <Route element={<Shell />}>
         {Object.entries(PAGES).map(([path, element]) => (
           <Route key={path} path={path} element={element} />
@@ -113,9 +125,9 @@ export function AppRoutes() {
   )
 }
 
-// Router basename is `/` (dashboard root) in both dev and prod after we
-// removed the legacy Jinja UI and moved the SPA from `/spa/` to `/`.
-// Passing no basename lets React Router use `/` implicitly.
+// The router starts at `/`, in dev and in prod, except for a project of a
+// portfolio, which starts at `/p/<id>` (lib/base.ts): the routes above are the
+// same, and every link, redirect and navigate() gets the prefix from here.
 
 // Components read strings through the plain t(), so a language switch
 // remounts the routes under a new key; the query cache above keeps its data.
@@ -127,7 +139,7 @@ function LanguageRoot({ children }: { children: ReactNode }) {
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
+      <BrowserRouter basename={PROJECT_BASE || "/"}>
         <LanguageRoot>
           <AppRoutes />
         </LanguageRoot>

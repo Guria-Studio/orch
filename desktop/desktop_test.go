@@ -184,6 +184,50 @@ func TestProjects(t *testing.T) {
 	}
 }
 
+// A folder can have any name: one picked by its own, "app [old]", is that
+// folder and not a glob, and one that is gone when the app starts does not
+// keep the others from being served.
+func TestProjectsInFoldersOfAnyName(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(os.Getenv("HOME"), ".config"))
+	dir := t.TempDir()
+	names := []string{"50% off", "app [old]", "mi app", "{x}"}
+	p := newProjects(Settings{})
+	defer func() { _ = p.ServiceShutdown() }()
+	for _, name := range names {
+		copyProject(t, filepath.Join(dir, name))
+		if err := p.Add(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("Add(%q): %v", name, err)
+		}
+	}
+	served := func(p *Projects) []string {
+		t.Helper()
+		rows, err := readPortfolio(p)
+		if err != nil {
+			t.Fatalf("the portfolio: %v (%s)", err, p.Status().Error)
+		}
+		var ids []string
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+			rec := httptest.NewRecorder()
+			assets(http.NotFoundHandler(), p, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, findingsPath(r.ID), nil))
+			if rec.Code != http.StatusOK {
+				t.Errorf("%s = %d, want 200", findingsPath(r.ID), rec.Code)
+			}
+		}
+		return ids
+	}
+	if got := served(p); !slices.Equal(got, names) {
+		t.Errorf("portfolio = %q, want %q", got, names)
+	}
+
+	again := newProjects(Settings{Projects: append(p.Status().Paths, filepath.Join(dir, "gone[1"))})
+	defer func() { _ = again.ServiceShutdown() }()
+	if got := served(again); !slices.Equal(got, names) {
+		t.Errorf("portfolio at the next start = %q, want %q", got, names)
+	}
+}
+
 // A conversation's agents: the project's own acp.agents first, then the
 // registry; a config that does not load is an error, never the registry.
 func TestAgents(t *testing.T) {

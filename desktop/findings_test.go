@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -439,6 +440,92 @@ func TestWatchHandsReadingsToFindings(t *testing.T) {
 	if len(got) != 2 || got[0].serverID != "" || got[0].rows[0].ID != "app" ||
 		got[1].serverID != "s1" || got[1].server != "Dev box" || got[1].rows[0].ID != "api" {
 		t.Errorf("sources = %+v", got)
+	}
+}
+
+// sharedServer is a watcher over a server two Macs use, feeding a Findings:
+// the server's portfolio has the project of each, with one report queued in
+// both. folders is what this Mac added there.
+func sharedServer(t *testing.T, auto bool, folders ...string) (*watchRig, *findingsRig) {
+	t.Helper()
+	w, r := newWatchRig(srvInfo("s1", "Dev box")), newFindingsRig(t)
+	if err := r.f.SetAutoSend(auto); err != nil {
+		t.Fatal(err)
+	}
+	w.folders = map[string][]string{"s1": folders}
+	w.f.remote["s1"] = []map[string]any{prow("mine", 0, 0, 0), prow("theirs", 0, 0, 0)}
+	r.q.add("/r/s1", "mine", 3, "doctor misses a stale route")
+	r.q.add("/r/s1", "theirs", 3, "doctor misses a stale route")
+	w.w.findings = r.f.check
+	return w, r
+}
+
+// announced is which reports the events sent and asked about, as project#id.
+func announced(events []FindingsEvent) (sent, asked []string) {
+	for _, ev := range events {
+		for _, s := range ev.Sent {
+			sent = append(sent, fmt.Sprintf("%s#%d", s.Finding.ProjectID, s.Finding.ID))
+		}
+		for _, n := range ev.Ask {
+			asked = append(asked, fmt.Sprintf("%s#%d", n.ProjectID, n.ID))
+		}
+	}
+	return sent, asked
+}
+
+// A server's portfolio has the folders of every Mac that uses it: a report
+// queued in another Mac's project is that person's. This app neither files it
+// nor shows it; the same report in a folder added here is this Mac's.
+func TestFindingsLeaveAnotherMacsReportsAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		auto        bool
+		sent, asked []string
+		posts       []string
+	}{
+		{name: "auto-send on", auto: true, sent: []string{"mine#3"}, posts: []string{"/r/s1/p/mine/api/findings/3/send 127.0.0.1:0 localhost:0"}},
+		{name: "auto-send off", asked: []string{"mine#3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, r := sharedServer(t, tc.auto, "/srv/mine")
+			w.w.poll()
+			if sent, asked := announced(r.take()); !slices.Equal(sent, tc.sent) || !slices.Equal(asked, tc.asked) {
+				t.Errorf("sent %q and asked about %q, want %q and %q", sent, asked, tc.sent, tc.asked)
+			}
+			if !slices.Equal(r.q.posts, tc.posts) {
+				t.Errorf("posts = %q, want %q", r.q.posts, tc.posts)
+			}
+		})
+	}
+}
+
+// A folder of a server added while the app runs: its reports waiting since
+// before are announced at the next tick, once.
+func TestFindingsOfAFolderAddedWhileTheAppRuns(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		auto        bool
+		sent, asked []string
+	}{
+		{name: "auto-send on", auto: true, sent: []string{"mine#3"}},
+		{name: "auto-send off", asked: []string{"mine#3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, r := sharedServer(t, tc.auto)
+			w.w.poll()
+			if sent, asked := announced(r.take()); len(sent) != 0 || len(asked) != 0 {
+				t.Errorf("before the folder was added: sent %q and asked about %q, want nothing", sent, asked)
+			}
+			w.folders["s1"] = []string{"/srv/mine"}
+			w.w.poll()
+			if sent, asked := announced(r.take()); !slices.Equal(sent, tc.sent) || !slices.Equal(asked, tc.asked) {
+				t.Errorf("once added: sent %q and asked about %q, want %q and %q", sent, asked, tc.sent, tc.asked)
+			}
+			w.w.poll()
+			if ev := r.take(); len(ev) != 0 {
+				t.Errorf("announced again: %+v", ev)
+			}
+		})
 	}
 }
 

@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label"
 import { useAuth } from "@/hooks/useAuth"
 import { useTunnelCapabilities } from "@/hooks/useTunnelCapabilities"
 import { t } from "@/i18n"
+import { PROJECT_BASE } from "@/lib/base"
 
 export function LoginPage() {
   const [value, setValue] = useState("")
@@ -49,6 +50,12 @@ export function LoginPage() {
           {t("login.enter")}
         </Button>
         <p className="text-center text-xs leading-[18px] text-muted-foreground">{t("login.link_hint")}</p>
+        {/* Back would only return to the page that sent the reader here. */}
+        {PROJECT_BASE ? (
+          <a href="/" className="text-center text-xs text-brand underline">
+            {t("nav.portfolio")}
+          </a>
+        ) : null}
       </form>
       <p className="mt-auto pt-10 text-xs text-muted-foreground">{repo ? `${repo} · ${window.location.origin}` : window.location.origin}</p>
     </div>

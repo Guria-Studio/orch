@@ -2,6 +2,7 @@ import DOMPurify from "dompurify"
 import { marked } from "marked"
 import type { StakeholderDelivery, StakeholderEvidence, StakeholderMilestone, StakeholderQuality, StakeholderSnapshot } from "./types"
 
+import { tokenKey } from "../lib/base"
 import { copy, LOCALES, type Lang } from "./i18n"
 
 export { copy, readerLang, type Lang } from "./i18n"
@@ -128,21 +129,35 @@ export function snapshotURL(search: string, saved: string | null): string {
   return token ? `./data.json?token=${encodeURIComponent(token)}` : "./data.json"
 }
 
-// The key the operator dashboard keeps its token under (hooks/useAuth.ts).
-// Sharing it lets a session opened by the v0.12 dashboard, which moved the
-// token out of the address bar, keep working after the upgrade (#274).
-const TOKEN_KEY = "orch_token"
+// The key the operator dashboard keeps its token under (lib/base.ts). Sharing
+// it lets a session opened by the v0.12 dashboard, which moved the token out of
+// the address bar, keep working after the upgrade (#274). Only the live portal
+// of a project of a portfolio has a prefix, and it is at /p/<id>/stakeholder/:
+// a published site is wherever its host puts it, /p/<x>/ included.
+function portalKey(): string {
+  return tokenKey(/^\/p\/[^/]+(?=\/stakeholder\/)/.exec(window.location.pathname)?.[0] ?? "")
+}
+
+// savedToken is the token this browser keeps for the portal, for data and
+// media on a live dashboard; null when storage is unavailable.
+export function savedToken(): string | null {
+  try {
+    return window.localStorage.getItem(portalKey())
+  } catch {
+    return null
+  }
+}
 
 // rememberLinkToken saves the link's token for visits without it, and
 // returns the one saved. Storage can be unavailable; then only the link works.
 export function rememberLinkToken(search: string): string | null {
   const fromLink = new URLSearchParams(search).get("token")
   try {
-    if (fromLink) window.localStorage.setItem(TOKEN_KEY, fromLink)
-    return window.localStorage.getItem(TOKEN_KEY)
+    if (fromLink) window.localStorage.setItem(portalKey(), fromLink)
   } catch {
     return null
   }
+  return savedToken()
 }
 
 // qualityLine says how delivered work fared against the checks, or "" while

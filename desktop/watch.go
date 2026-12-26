@@ -146,9 +146,6 @@ func (w *watcher) poll() {
 		}
 		got = true
 		all = append(all, rows...)
-		if src != "" {
-			rows = inFolders(rows, src, w.folders(src))
-		}
 		followed += len(rows)
 		for _, n := range changes(w.last[src], rows, w.lang()) {
 			w.notice(n)
@@ -166,6 +163,8 @@ func (w *watcher) poll() {
 				continue
 			}
 			rows, err := readPortfolioAt(w.bridge, "/r/"+srv.ID+"/api/portfolio")
+			// Another Mac's rows go no further: every use below is of this Mac's.
+			rows = inFolders(rows, srv.ID, w.folders(srv.ID))
 			name := srv.Name
 			if name == "" {
 				name = srv.Target

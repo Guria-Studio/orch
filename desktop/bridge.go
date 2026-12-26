@@ -80,7 +80,9 @@ func newBridge(s *Servers) *bridge {
 
 // ServeHTTP carries one /r/<sid>/… request to server sid.
 func (b *bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	sid, rest, ok := splitBridgePath(r.URL.Path)
+	// The path as the page escaped it: the server parses it again, and an id
+	// is a folder's name, with any "%", "?" or "#" in it.
+	sid, rest, ok := splitBridgePath(r.URL.EscapedPath())
 	if !ok {
 		writeCoded(w, http.StatusNotFound, badTarget(r.URL.Path))
 		return

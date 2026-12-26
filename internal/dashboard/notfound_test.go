@@ -118,3 +118,56 @@ func TestTheRuleIsNotGated(t *testing.T) {
 		t.Errorf("unimplemented route with no token = %d, want 404", rec.Code)
 	}
 }
+
+// The portfolio's own front page keeps the rule: a project's route asked for at
+// the root is a 404 in JSON. It answered 200 with the page's HTML, and the page
+// read that as its data and went blank.
+func TestAPortfoliosRootHasNoProjectRoutes(t *testing.T) {
+	p := newPortfolio(t, PortfolioOptions{
+		Projects: []PortfolioProject{{ID: "demo", Server: portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})}},
+	})
+	do := func(method, path, host string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/tasks"},
+		{http.MethodGet, "/api/now"},
+		{http.MethodGet, "/api/"},
+		{http.MethodGet, "/api/portfolio/more"},
+		{http.MethodPost, "/api/tasks"},
+		{http.MethodGet, "/stakeholder/summary"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			rec := do(tc.method, tc.path, "127.0.0.1:7420")
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404 (200 here means it fell through to the SPA)", rec.Code)
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+				t.Fatalf("Content-Type = %q, want application/json", ct)
+			}
+			var body apiNotFoundPayload
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode: %v\n%s", err, rec.Body.String())
+			}
+			if want := (apiNotFoundPayload{Error: "not found", Path: tc.path}); body != want {
+				t.Errorf("body = %+v, want %+v", body, want)
+			}
+		})
+	}
+
+	// Gated like everything the portfolio serves itself (#537).
+	if rec := do(http.MethodGet, "/api/tasks", "evil.example"); rec.Code != http.StatusForbidden {
+		t.Errorf("a foreign Host got %d from /api/tasks, want 403", rec.Code)
+	}
+	// The rule takes neither the page nor a project's own routes.
+	for _, path := range []string{"/", "/work/list", "/p/demo/", "/p/demo/work/list", "/p/demo/api/tasks"} {
+		if rec := do(http.MethodGet, path, "127.0.0.1:7420"); rec.Code != http.StatusOK {
+			t.Errorf("%s = %d, want 200", path, rec.Code)
+		}
+	}
+}

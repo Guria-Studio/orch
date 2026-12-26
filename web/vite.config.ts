@@ -2,7 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
-import { dashboardProxy } from './devProxy'
+import { PROJECT_ROUTES, dashboardProxy } from './devProxy'
 
 // https://vite.dev/config/
 //
@@ -45,6 +45,7 @@ export default defineConfig(() => ({
       // The client portal's snapshot, which the Client view page reads
       '/stakeholder/data.json': dashboardProxy(),
       '/logs/stream': dashboardProxy(),
+      [PROJECT_ROUTES]: dashboardProxy(),
     },
   },
 }))

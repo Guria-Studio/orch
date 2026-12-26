@@ -49,8 +49,9 @@ VITE_API_BASE_URL=http://127.0.0.1:7420
 
 ## The dev proxy and operator writes
 
-`pnpm dev` proxies `/api`, `/stakeholder/data.json` and `/logs/stream` to the
-dashboard on `127.0.0.1:7420` (`vite.config.ts`, `devProxy.ts`), with
+`pnpm dev` proxies `/api`, `/stakeholder/data.json` and `/logs/stream`, and
+under a portfolio the `/p/<id>/api/…` and `/p/<id>/stakeholder/…` of each
+project, to the dashboard on `127.0.0.1:7420` (`vite.config.ts`, `devProxy.ts`), with
 `changeOrigin`, so the dashboard sees `Host: 127.0.0.1:7420`. Its operator
 writes (task edits, stop, note, answer, config, …) also require the browser's
 `Origin` to be the dashboard's own, which `http://localhost:5173` is not. The

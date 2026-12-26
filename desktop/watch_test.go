@@ -204,6 +204,24 @@ func TestWatchTrayCountsRemoteAndLocal(t *testing.T) {
 	}
 }
 
+// On a server that other Macs use too, the tray counts the tasks of the
+// folders this Mac added there.
+func TestWatchTrayLeavesOutAnotherMacsTasks(t *testing.T) {
+	r := newWatchRig(srvInfo("s1", "Dev box"))
+	r.folders = map[string][]string{"s1": {"/srv/mine"}}
+	r.f.local = []map[string]any{prow("a", 1, 0, 0)}
+	r.f.remote["s1"] = []map[string]any{prow("mine", 2, 0, 0), prow("theirs", 4, 0, 0)}
+	r.w.poll()
+	if r.label != "3" {
+		t.Errorf("label = %q, want 3: one here and two in this Mac's folder there", r.label)
+	}
+	r.f.local, r.f.remote["s1"] = nil, []map[string]any{prow("mine", 0, 0, 0), prow("theirs", 4, 0, 0)}
+	r.w.poll()
+	if r.label != "" {
+		t.Errorf("label = %q with only another Mac's tasks running, want none", r.label)
+	}
+}
+
 // With no server connected the loop behaves as before: this machine's
 // portfolio alone, and nothing is read when it cannot be.
 func TestWatchLocalOnlyUnchanged(t *testing.T) {

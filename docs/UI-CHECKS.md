@@ -97,7 +97,7 @@ it, `reading 'done'` pointed straight at `summary.done` on the landing page,
 and from there to a route answering HTML with a 200.
 
 A 404 in that log is not necessarily a bug: the SPA asks for `/api/portfolio`
-on every dashboard and handles the 404. Read what the page did, not only what
+on every dashboard of one project and handles the 404. Read what the page did, not only what
 it logged.
 
 ---

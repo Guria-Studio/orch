@@ -242,9 +242,9 @@ func (p *Projects) Add(path string) error {
 }
 
 // matchFolders is the folders path names, matched as the portfolio does
-// (cli.PortfolioHandler), clean as its rows are.
+// (cli.PortfolioFolders), clean as its rows are.
 func matchFolders(path string) []string {
-	matches, _ := filepath.Glob(expandHome(path)) // a malformed pattern matches nothing
+	matches, _ := cli.PortfolioFolders(expandHome(path)) // a malformed pattern matches nothing
 	var dirs []string
 	for _, m := range matches {
 		if fi, err := os.Stat(m); err == nil && fi.IsDir() {

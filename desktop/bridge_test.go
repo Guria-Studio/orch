@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -211,6 +212,28 @@ func TestBridgeServesPortfolioAndProject(t *testing.T) {
 	}
 	if rec.Header().Get("ETag") == "" {
 		t.Error("the answer carries no ETag")
+	}
+}
+
+// A server's project can be in a folder of any name: the bridge carries the
+// path as the page escaped it, so what a "%", a "?" or a "#" of the id means is
+// not read again on the server.
+func TestBridgeServesAProjectInAFolderOfAnyName(t *testing.T) {
+	env := newBridgeEnv(t)
+	for _, name := range []string{"mi app", "100%", "50%20off", "what?", "R&D", "{x}"} {
+		dir := filepath.Join(env.pipe.home, name)
+		copyProject(t, dir)
+		if _, err := env.s.AddFolder(env.sid, dir); err != nil {
+			t.Fatalf("AddFolder(%q): %v", name, err)
+		}
+		var tasks struct {
+			ID string `json:"project_id"`
+		}
+		path := "/p/" + url.PathEscape(name) + "/api/tasks?x=1"
+		rec := env.do(http.MethodGet, path, nil)
+		if err := json.Unmarshal(rec.Body.Bytes(), &tasks); err != nil || rec.Code != http.StatusOK || tasks.ID != name {
+			t.Errorf("GET %s = %d %.200s; want the tasks of %q", path, rec.Code, rec.Body, name)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/Guria-Studio/orch/internal/cli"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
@@ -136,7 +137,7 @@ func (p *Projects) watchLocalRuns() {
 func localRunPIDs(paths []string, pidOf func(root string) int) []int {
 	var out []int
 	for _, pattern := range paths {
-		roots, err := filepath.Glob(expandHome(pattern))
+		roots, err := cli.PortfolioFolders(expandHome(pattern))
 		if err != nil {
 			continue
 		}

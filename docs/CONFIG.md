@@ -84,6 +84,14 @@ state:
 
 `sqlite_path` empty means `<state dir>/orch.db`.
 
+> **Upgrading, with a `%` and two hex digits in the path** (`50%20off`): an
+> older orch decoded them, so the project in `50%20off` kept its state in the
+> database of the one in `50 off`, if there was such a folder. orch now opens
+> the path as written, where that project has no history: its finished tasks
+> read `todo`. It is the same for a folder above the project, for `sqlite_path`
+> and for `--project-id`. To keep the state, stop orch and copy `orch.db` (and
+> `orch.db-wal`, if there is one) from the decoded path over the new one.
+
 > **`backend: file` is an error.** The JSONL backend was removed. orch refuses
 > to start rather than open an empty database and report a project with no
 > history. Run `orch migrate` to import the JSONL, then drop the key.

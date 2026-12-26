@@ -157,8 +157,8 @@ sent before you have read it.
 
 The desktop app (`desktop/`) reads each project's queue on its watch tick
 (every 15 seconds, only while it runs) through the same project API as the
-dashboard's Findings page, for the folders on this Mac and those on a
-connected server. A report it has not shown this session opens a dialog
+dashboard's Findings page, for the folders on this Mac and those this Mac
+added on a connected server. A report it has not shown this session opens a dialog
 with the issue's title and body exactly as `orch findings` previews them
 (cleaned again with the current rules, which is what is sent, whichever orch
 queued the report; a server cleans its own with the rules of the orch it runs),

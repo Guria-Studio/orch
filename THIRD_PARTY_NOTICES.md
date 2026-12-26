@@ -1784,8 +1784,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 | d3-time-format | 4.1.1 | desktop app | Copyright 2010-2026 Mike Bostock |
 | d3-timer | 3.0.2 | desktop app | Copyright 2010-2026 Mike Bostock |
 | internmap | 2.0.3 | desktop app | Copyright 2021 Mike Bostock |
-| lucide-react | 1.91.0 | desktop app | Copyright (c) 2026 Lucide Icons and Contributors<br>Copyright (c) 2013-present Cole Bemis |
 | lucide-react | 1.92.0 | web/ (dashboard and stakeholder bundles) | Copyright (c) 2026 Lucide Icons and Contributors<br>Copyright (c) 2013-present Cole Bemis |
+| lucide-react | 1.94.0 | desktop app | Copyright (c) 2026 Lucide Icons and Contributors<br>Copyright (c) 2013-present Cole Bemis |
 
 <details><summary>ISC license text, for: @ungap/structured-clone</summary>
 

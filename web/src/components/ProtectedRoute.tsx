@@ -1,6 +1,10 @@
+import { AlertTriangle } from "lucide-react"
 import { Navigate } from "react-router"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useWhoami } from "@/hooks/useWhoami"
+import { NotJSONError } from "@/lib/api"
+import { describeLoadError } from "@/lib/errors"
 import type { ReactNode } from "react"
 
 interface ProtectedRouteProps {
@@ -32,7 +36,7 @@ interface ProtectedRouteProps {
  * told apart here).
  */
 export function ProtectedRoute({ children }: ProtectedRouteProps) {
-  const { data, isLoading } = useWhoami()
+  const { data, isLoading, error } = useWhoami()
 
   // Neither "let them in" nor "show the form" yet — whoami's answer
   // (including whether the request even needs a token) isn't in. A
@@ -46,7 +50,20 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
     )
   }
 
-  // Any failure — 401 (no/wrong token, profile requires one), or
+  // The one failure a token cannot fix: whatever answered is not this
+  // dashboard's API. Still nothing protected on the page, only the reason.
+  if (!data && error instanceof NotJSONError) {
+    return (
+      <div className="mx-auto max-w-xl px-4 pt-24">
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription>{describeLoadError(error)}</AlertDescription>
+        </Alert>
+      </div>
+    )
+  }
+
+  // Any other failure — 401 (no/wrong token, profile requires one), or
   // anything else after useWhoami's own retries are exhausted — means
   // "show the form." Not distinguishing the failure reason here is
   // deliberate: this is the actual access gate, unlike AppLayout's use

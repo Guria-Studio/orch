@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Navigate, NavLink, useLocation, useNavigate } from "react-router"
-import { Languages, LogOut, Monitor, Moon, MoreHorizontal, PanelLeft, Search, Share, Sun } from "lucide-react"
+import { Languages, LayoutGrid, LogOut, Monitor, Moon, MoreHorizontal, PanelLeft, Search, Share, Sun } from "lucide-react"
 import { CommandPalette, ShortcutsDialog } from "@/components/CommandPalette"
 import { SharePanel } from "@/components/SharePanel"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -16,6 +16,8 @@ import { useWhoami } from "@/hooks/useWhoami"
 import { releasesSeen, useReleases } from "@/hooks/useReleases"
 import { TAB_ICONS, findTab, homePath, isPathAllowed, visibleDestinations, type NavDestination } from "@/lib/nav"
 import { apiClient } from "@/lib/api"
+import { PROJECT_BASE } from "@/lib/base"
+import { PortfolioPage } from "@/pages/PortfolioPage"
 import { isMac, useKeyboardShortcuts } from "@/lib/shortcuts"
 import { nextTheme, useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
@@ -219,7 +221,43 @@ function PageHeader({
   )
 }
 
+/**
+ * What surrounds a page: a project's shell, or, at the root of
+ * `orch dashboard --portfolio`, the list of projects on its own.
+ */
 export function AppLayout({ children }: AppLayoutProps) {
+  const { data: whoami } = useWhoami()
+  return whoami?.portfolio ? <PortfolioLayout /> : <ProjectLayout>{children}</ProjectLayout>
+}
+
+/**
+ * The portfolio's own page. There is no project here: nothing asks for one's
+ * data, and there is no menu, because each row is the way to a project's.
+ */
+function PortfolioLayout() {
+  const { pathname } = useLocation()
+  // Every other address is a page of a project.
+  if (pathname !== "/") return <Navigate to="/" replace />
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="sticky top-0 z-30 border-b bg-sidebar text-sidebar-foreground">
+        <div className="flex h-12 items-center gap-2.5 px-4 md:px-6">
+          <img src="/favicon.svg" alt="" className="h-6 w-6 shrink-0" />
+          <span className="flex-1 text-[13px] font-semibold">orch</span>
+          <div className="flex shrink-0 [&>*]:w-8">
+            <LanguageToggle compact />
+            <ThemeToggle compact />
+          </div>
+        </div>
+      </header>
+      <main className="px-4 py-6 md:px-6">
+        <PortfolioPage />
+      </main>
+    </div>
+  )
+}
+
+function ProjectLayout({ children }: AppLayoutProps) {
   const { clearToken } = useAuth()
   const navigate = useNavigate()
   const [collapsed, , toggle] = useSidebarCollapsed()
@@ -243,9 +281,10 @@ export function AppLayout({ children }: AppLayoutProps) {
   const allowedRoutes = whoami?.routes
 
   // G8.5: never even requested for a stakeholder session — portfolio data
-  // (other projects' names, paths, spend) is operator-only.
+  // (other projects' names, paths, spend) is operator-only. Nor under a
+  // portfolio's prefix: the list is at the root, and portfolioLink goes there.
   const { data: portfolioData, error: portfolioError } = usePortfolio({
-    enabled: !isStakeholder,
+    enabled: !isStakeholder && !PROJECT_BASE,
   })
   const portfolioAvailable = isPortfolioNavVisible({
     isStakeholder,
@@ -333,6 +372,20 @@ export function AppLayout({ children }: AppLayoutProps) {
         {compact ? null : <span>{t("nav.logout")}</span>}
       </button>,
     )
+
+  // From a project back to the portfolio's list. Not a router link: the list is
+  // outside this page's prefix, so it is another page load.
+  const portfolioLink = (compact: boolean) =>
+    PROJECT_BASE
+      ? compactable(
+          compact,
+          t("nav.portfolio"),
+          <a href="/" aria-label={compact ? t("nav.portfolio") : undefined} className={cn(sideRow, compact ? "justify-center" : "gap-2.5 px-2.5")}>
+            <LayoutGrid className="h-4 w-4 shrink-0" aria-hidden />
+            {compact ? null : <span>{t("nav.portfolio")}</span>}
+          </a>,
+        )
+      : null
 
   const searchKeys = isMac() ? "⌘K" : "Ctrl K"
   const searchButton = compactable(
@@ -453,6 +506,7 @@ export function AppLayout({ children }: AppLayoutProps) {
 
       <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
         <DialogContent aria-label={t("nav.more")} className="max-w-sm gap-px self-end bg-sidebar p-3 text-sidebar-foreground md:hidden">
+          {portfolioLink(false)}
           {showSystem ? <p className="px-2.5 py-1 text-[11px] font-medium text-sidebar-muted">{t("nav.system")}</p> : null}
           {systemLinks(false, () => setMoreOpen(false))}
           <div className="my-2 border-t" />
@@ -504,7 +558,10 @@ export function AppLayout({ children }: AppLayoutProps) {
           </Tooltip>
         </div>
 
-        <div className="px-2 pb-3">{searchButton}</div>
+        <div className="space-y-1 px-2 pb-3">
+          {portfolioLink(collapsed)}
+          {searchButton}
+        </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-2">
           <nav aria-label={t("nav.main")} className="space-y-px">
