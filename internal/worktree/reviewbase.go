@@ -108,24 +108,35 @@ func (m *Manager) remoteBase(taskID, baseBranch string) string {
 	return fields[0]
 }
 
-// Refresh asks origin for the base again, and moves taskID's there when the
-// task's work has taken that commit in: what others merged is not its change.
+// Refresh asks origin for the base again, and moves taskID's to what the
+// task's work shares with that answer, what others merged and it took in not
+// being its change. It only moves forward, to a descendant of the one it has.
 func (m *Manager) Refresh(taskID, baseBranch string) {
 	sha := m.remoteBase(taskID, baseBranch)
 	if sha == "" {
 		return
 	}
+	m.mu.Lock()
+	m.seen[baseBranch] = sha
+	base := m.base[taskID]
+	m.mu.Unlock()
 	dir, head := m.WorktreePath(taskID), "HEAD"
 	if !pathExists(dir) {
 		dir, head = m.root, "refs/heads/"+m.BranchName(taskID)
 	}
-	_, err := m.run(taskID, "git", "-C", dir, "merge-base", "--is-ancestor", sha, head)
+	out, err := m.run(taskID, "git", "-C", dir, "merge-base", sha, head)
+	shared := strings.TrimSpace(out)
+	if err != nil || base == "" && shared != sha {
+		return
+	}
+	if base != "" {
+		if _, err := m.run(taskID, "git", "-C", dir, "merge-base", "--is-ancestor", base, shared); err != nil {
+			return
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.seen[baseBranch] = sha
-	if err == nil {
-		m.base[taskID] = sha
-	}
+	m.base[taskID] = shared
 }
 
 // Landed records a land orch made, here or in an earlier run.
