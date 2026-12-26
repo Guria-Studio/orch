@@ -412,6 +412,7 @@ export const en = {
   "changes.verify": "Verify and review",
   "changes.verify_none": "The local verify sent nothing back.",
   "changes.verify_sent_back": "Verify sent attempt {attempt} back",
+  "changes.verify_needs_person": "Verify stopped at attempt {attempt}: a test needs your look, so the task waits for you",
   "changes.verify_passed": "Verify passed attempt {attempt}",
   "changes.verify_reviewer": "reviewed by {reviewer}",
   "changes.verify_blocked": "Verify failed attempt {attempt}; no send-back was left, so the task was blocked",

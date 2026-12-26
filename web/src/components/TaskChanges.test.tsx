@@ -210,4 +210,15 @@ describe("TaskChanges", () => {
       unmount()
     }
   })
+
+  it("says a task stopped over a test waits for the person, not that send-backs ran out", async () => {
+    renderChanges(false, needsPerson, blocked)
+    expect(screen.getByText("Verify stopped at attempt 2: a test needs your look, so the task waits for you")).toBeInTheDocument()
+    expect(screen.queryByText(/no send-back was left/)).not.toBeInTheDocument()
+  })
+
+  it("reads an older blocked verdict as before", () => {
+    renderChanges(false, [{ ...events[0], raw: { extra: { attempt: 3, sent_back: false } } }], blocked)
+    expect(screen.getByText("Verify failed attempt 3; no send-back was left, so the task was blocked")).toBeInTheDocument()
+  })
 })

@@ -56,6 +56,8 @@ interface VerifyEntry {
   passed: boolean
   /** False when the attempt had no send-back left and the task was blocked. */
   sentBack: boolean
+  /** The changed or unrun tests it stopped over (F30), for a person to look at. */
+  needsPerson: string[]
   reason: string
   /** True when findings came structured (#463), not parsed out of the reason. */
   structured: boolean
@@ -94,6 +96,7 @@ function verifyEntries(events: FormattedEvent[]): VerifyEntry[] {
         attempt: Number(extra.attempt) || undefined,
         passed: e.event_type === "verify_passed",
         sentBack: extra.sent_back !== false,
+        needsPerson: Array.isArray(extra.needs_person) ? extra.needs_person.filter((f): f is string => typeof f === "string") : [],
         reason,
         structured,
         findings,
@@ -324,9 +327,8 @@ export function TaskChanges({ task, events, canAct }: { task: Task; events: Form
   const findings = verify.at(-1)?.findings ?? []
   const paths = new Set(data?.files.map((f) => f.path))
   // The files of a changed or unrun test, from the latest failed verify, while the task is still blocked.
-  const failedVerify = [...events].reverse().find((e) => e.event_type === "verify_failed")
-  const files = (failedVerify?.raw?.extra as Record<string, unknown> | undefined)?.needs_person
-  const needsPerson = statusKey(task.status) === "blocked" && Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : []
+  const failedVerify = [...verify].reverse().find((v) => !v.passed)
+  const needsPerson = statusKey(task.status) === "blocked" ? (failedVerify?.needsPerson ?? []) : []
   const e2e = [...events].reverse().find((e) => e.event_type === "e2e_report")
   const e2eExtra = (e2e?.raw?.extra ?? {}) as Record<string, unknown>
   const detail = (error as { response?: { data?: { detail?: string } } } | null)?.response?.data?.detail
@@ -355,7 +357,7 @@ export function TaskChanges({ task, events, canAct }: { task: Task; events: Form
                   {v.reviewer ? <span className="text-muted-foreground"> · {t("changes.verify_reviewer", { reviewer: v.reviewer })}</span> : null}
                 </p>
               ) : (
-                <p className="text-status-blocked">{t(v.sentBack ? "changes.verify_sent_back" : "changes.verify_blocked", { attempt })}</p>
+                <p className="text-status-blocked">{t(v.needsPerson.length > 0 ? "changes.verify_needs_person" : v.sentBack ? "changes.verify_sent_back" : "changes.verify_blocked", { attempt })}</p>
               )}
               {v.commands.length > 0 ? (
                 <ul className="font-mono text-muted-foreground">

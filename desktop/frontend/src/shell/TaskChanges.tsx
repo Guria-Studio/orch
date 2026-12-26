@@ -197,7 +197,7 @@ function Verify({ verify, loose, check }: { verify: Verdict[]; loose: Finding[];
                 {v.reviewer && <span className="text-muted-fg"> · {t("delivery.verify.reviewer", { reviewer: v.reviewer })}</span>}
               </p>
             ) : (
-              <p className={v.sentBack ? "text-amber-300" : "text-red-400"}>{t(v.sentBack ? "delivery.verify.sent_back" : "delivery.verify.blocked", { attempt })}</p>
+              <p className={v.sentBack ? "text-amber-300" : "text-red-400"}>{t(v.needsPerson.length > 0 ? "delivery.verify.needs_person" : v.sentBack ? "delivery.verify.sent_back" : "delivery.verify.blocked", { attempt })}</p>
             )}
             {v.fallback && <p className="text-2xs break-words text-muted-fg select-text">{t("delivery.fallback", { reason: v.fallback })}</p>}
             {v.commands.length > 0 && (

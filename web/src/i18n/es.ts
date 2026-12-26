@@ -416,6 +416,7 @@ export const es = {
   "changes.verify": "Verificación y revisión",
   "changes.verify_none": "La verificación local no devolvió nada.",
   "changes.verify_sent_back": "La verificación devolvió el intento {attempt}",
+  "changes.verify_needs_person": "La verificación paró en el intento {attempt}: hay un test que debes mirar, así que la tarea te espera",
   "changes.verify_passed": "La verificación aprobó el intento {attempt}",
   "changes.verify_reviewer": "revisado por {reviewer}",
   "changes.verify_blocked": "La verificación rechazó el intento {attempt}; no quedaban devoluciones y la tarea se bloqueó",

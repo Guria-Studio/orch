@@ -64,6 +64,24 @@ describe("the Changes panel", () => {
   });
 });
 
+describe("the verdict of a verify that stopped for a person", () => {
+  it.each([
+    ["en", "Verify stopped at attempt 1: a test needs your look, so the task waits for you"],
+    ["es", "La verificación paró en el intento 1: hay un test que tenés que mirar, así que la tarea te espera"],
+    ["pt", "A verificação parou na tentativa 1: há um teste que você precisa ver, então a tarefa espera por você"],
+  ] as const)("says in %s that the task waits for the person", async (lang, sentence) => {
+    setLanguage(lang);
+    changes({ sent_back: false, needs_person: ["a.spec.ts"] });
+    await screen.findByText(sentence);
+    expect(document.body.textContent).not.toMatch(/send-back was left/);
+  });
+
+  it("reads as before without the field", async () => {
+    changes({ sent_back: false });
+    await screen.findByText("Verify failed attempt 1; no send-back was left, so the task was blocked");
+  });
+});
+
 // Accept on a task stopped over its tests merges nothing (F30.2.T6): it
 // approves the change and the work is checked again.
 describe("accepting a task that needs a person", () => {

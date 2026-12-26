@@ -416,6 +416,7 @@ export const pt = {
   "changes.verify": "Verificação e revisão",
   "changes.verify_none": "A verificação local não devolveu nada.",
   "changes.verify_sent_back": "A verificação devolveu a tentativa {attempt}",
+  "changes.verify_needs_person": "A verificação parou na tentativa {attempt}: há um teste que você precisa ver, então a tarefa espera por você",
   "changes.verify_passed": "A verificação aprovou a tentativa {attempt}",
   "changes.verify_reviewer": "revisado por {reviewer}",
   "changes.verify_blocked": "A verificação rejeitou a tentativa {attempt}; não restavam devoluções e a tarefa foi bloqueada",
