@@ -100,6 +100,8 @@ type Manager struct {
 	mu     sync.Mutex
 	active map[string]string // task id -> worktree path
 	start  map[string]string // task id -> the commit Create handed the agent
+	// merged is the last clean merge MergeBase committed for a task.
+	merged map[string]baseMerge
 	// setupEnv is the environment each task's setup ran with, for the
 	// reinstall after a base merge changes a lockfile.
 	setupEnv map[string][]string
@@ -122,6 +124,7 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		active:      map[string]string{},
 		start:       map[string]string{},
 		setupEnv:    map[string][]string{},
+		merged:      map[string]baseMerge{},
 	}
 }
 

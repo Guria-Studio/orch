@@ -36,6 +36,8 @@ type WorktreeManager interface {
 	// MergeBase merges the base into taskID's worktree, leaving a conflict
 	// in progress for the agent (#438).
 	MergeBase(ctx context.Context, taskID, baseBranch string) (worktree.MergeResult, error)
+	// UndoMerge takes back a merge of the base nothing was added to.
+	UndoMerge(ctx context.Context, taskID string) error
 	// LandLocally squash-merges the task's branch into the base, here, with
 	// nothing pushed (vcs.provider: local, #455).
 	LandLocally(ctx context.Context, taskID, baseBranch, message string) (worktree.Landing, error)
@@ -99,6 +101,10 @@ func (a managerAdapter) MergeBase(_ context.Context, taskID, baseBranch string) 
 	return a.m.MergeBase(taskID, baseBranch)
 }
 
+func (a managerAdapter) UndoMerge(_ context.Context, taskID string) error {
+	return a.m.UndoMerge(taskID)
+}
+
 func (a managerAdapter) LandLocally(_ context.Context, taskID, baseBranch, message string) (worktree.Landing, error) {
 	return a.m.LandLocally(taskID, baseBranch, message)
 }
@@ -143,12 +149,16 @@ func (a managerAdapter) Marked(_ context.Context, taskID, base string) ([]string
 	return a.m.Marked(taskID, base)
 }
 
-func (a managerAdapter) AbortMerge(_ context.Context, taskID string) (bool, error) {
-	return a.m.AbortMerge(taskID)
+func (a managerAdapter) AbortMerge(_ context.Context, taskID, base string) (bool, error) {
+	return a.m.AbortMerge(taskID, base)
 }
 
-func (a managerAdapter) Settle(_ context.Context, taskID string) error {
-	return a.m.Settle(taskID)
+func (a managerAdapter) OpenOperation(_ context.Context, taskID string) (string, error) {
+	return a.m.OpenOperation(taskID)
+}
+
+func (a managerAdapter) SetAsideOpen(_ context.Context, taskID, base string) (string, []string, error) {
+	return a.m.SetAsideOpen(taskID, base)
 }
 
 func (a managerAdapter) Disown(taskID string) { a.m.Disown(taskID) }

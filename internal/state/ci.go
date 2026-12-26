@@ -182,6 +182,15 @@ func (b *SQLite) IncrementCIAttempts(ctx context.Context, taskID string) (int, e
 	return attempts, nil
 }
 
+// SetCIAttempts writes the retry counter: the hand-over of a red CI starts its
+// target at 0.
+func (b *SQLite) SetCIAttempts(ctx context.Context, taskID string, n int) error {
+	return b.updateTaskRow(ctx, taskID, "set CI attempts",
+		`UPDATE tasks_runtime SET ci_attempts = ?, updated_at = ?
+		  WHERE project_id = ? AND task_id = ?`,
+		n, b.ts(time.Time{}), b.projectID, taskID)
+}
+
 // updateTaskRow runs a single-row UPDATE and turns a rowcount of zero into
 // ErrTaskNotFound.
 //

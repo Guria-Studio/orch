@@ -53,7 +53,7 @@ func (s *Scheduler) currentRoute(ctx context.Context, task model.Task) (key stri
 		"to_cli_model":   route.CLIModel,
 		"reason":         "the route " + pyfmt.Quote(h.To) + " is gone",
 	}
-	// The new target has what is left of the same allowance (ciAllowance).
+	// The block's reason still says what the first route had (ciSpent).
 	if h.Cause == causeCI {
 		extra["pr_url"], extra["ci_attempts"] = h.PRURL, h.CIAttempts
 	}

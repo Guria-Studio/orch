@@ -32,6 +32,8 @@ type recordedEvent struct {
 }
 
 type fakeBackend struct {
+	// appendErr fails the writing of an escalate event.
+	appendErr   error
 	mu          sync.Mutex
 	events      []recordedEvent
 	finishes    []Outcome
@@ -152,6 +154,9 @@ func (b *fakeBackend) AppendEngineEvent(_ context.Context, _, eventType, taskID,
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.appendErr != nil && eventType == EventEscalate {
+		return b.appendErr
+	}
 	b.events = append(b.events, recordedEvent{
 		eventType: eventType, taskID: taskID, backend: backend, extra: extra,
 	})
@@ -847,6 +852,8 @@ func (w *recordingWorktree) Create(_ context.Context, taskID, _ string, setupEnv
 	}
 	return path, w.salvageBranch, nil
 }
+func (w *recordingWorktree) UndoMerge(context.Context, string) error { return nil }
+
 func (w *recordingWorktree) Recreate(_ context.Context, taskID string) (string, error) {
 	w.record("recreate")
 	path := filepath.Join(w.dir, taskID)

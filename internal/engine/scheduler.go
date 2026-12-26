@@ -285,6 +285,8 @@ type Scheduler struct {
 	// nothing more (F29).
 	handedOver []string
 	capped     bool
+	// onStart is the Started of the retry being spawned.
+	onStart func(context.Context)
 	// verifyAttempts counts each task's local verify send-backs.
 	verifyAttempts map[string]int
 	// verifyRejected is what the local verify last rejected, by task, until
@@ -638,7 +640,9 @@ func (s *Scheduler) drainRetryQueue(ctx context.Context) (int, error) {
 			}
 		}
 
+		s.onStart = item.Started
 		ok, err := s.spawnOne(ctx, item.Task, s.routeFor(item.Route), item.Attempt)
+		s.onStart = nil
 		if err != nil {
 			remaining = append(remaining, item)
 			s.retryQueue = remaining
@@ -694,6 +698,16 @@ func (s *Scheduler) askOperator(task model.Task) (stop, dispatch bool) {
 		// conservative reading: do not dispatch, do not stop the run.
 		return false, false
 	}
+}
+
+// dispatchNote begins the note of the move to in progress that a dispatch
+// makes; reclaimStranded reads it back.
+const dispatchNote = "dispatched to "
+
+// setBack reports whether the operator put id off or skipped it at the
+// question: nothing sends it again this run.
+func (s *Scheduler) setBack(id string) bool {
+	return s.deferred[id] || s.deferReasons[id] == "skipped-by-operator"
 }
 
 // spawnOne applies the gating order and starts one child. Port of
@@ -952,7 +966,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// process, and a crashed run leaves no task-level trace to reconcile.
 	if s.Backend != nil {
 		if err := s.Backend.Transition(ctx, task.ID, model.StatusInProgress,
-			"dispatched to "+string(route.Backend)+"/"+route.CLIModel); err != nil {
+			dispatchNote+string(route.Backend)+"/"+route.CLIModel); err != nil {
 			s.logger().Error("recording in-progress failed", "task", task.ID, "err", err)
 		}
 	}
@@ -979,6 +993,12 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// starts at once, so a slow database never delays the task's timeout;
 	// recorded only holds back its verify_started, which must not land
 	// before its own dispatch.
+	// Before the dispatch is recorded: what it writes of "the latest attempt"
+	// means the one before.
+	if s.onStart != nil {
+		s.onStart(ctx)
+	}
+
 	recorded := make(chan struct{})
 	defer close(recorded)
 	go s.supervise(sp.PID, task, d, sp, attempt, server, s.serverDowns[task.ID], logFrom, recorded)

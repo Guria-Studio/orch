@@ -236,8 +236,8 @@ creates, and any task whose estimate is 0. It replaces the 60-second floor such
 a task used to get, which killed it in its first minute. A task with an
 estimate keeps `estimateHours × default_timeout_multiplier`.
 
-A timeout is not retried, since a hung agent would only hang again. The one
-exception: when the agent's log was still growing as the timeout fired (written
+A timeout is not retried unless `retry.timeout.max_attempts` is written, since a
+hung agent would only hang again. The one other exception: when the agent's log was still growing as the timeout fired (written
 in the last quarter of the timeout, at most the last two minutes), the agent
 was working rather than hung, and the task gets one more attempt with twice the
 time. That happens once per task and run.
@@ -443,14 +443,20 @@ The classes are `transient`, `timeout`, `rate_limit`, `version_drift`,
 | `ci_failed` | `max_attempts`, the dispatches after a red CI, instead of `vcs.ci_max_retries` when written, and `backoff_seconds`, the wait before each (0 unwritten). The two zeros differ: `ci_failed.max_attempts: 0` sends nothing back, `vcs.ci_max_retries: 0` still means one |
 
 A red or conflicting PR whose task cannot go back to its agent is blocked, so
-the run can end: at once with no route for it or with worktree mode off; after
-three polls when its worktree cannot be rebuilt, the task cannot be reopened or
-a merge cannot be pushed; after ten when the forge keeps reporting a conflict
-the branch no longer has.
+the run can end. What no later poll could better blocks at once: no route for
+the task, the task gone from `tasks.json`, worktree mode off. A worktree that
+cannot be rebuilt, a task that cannot be reopened or a merge that cannot be
+pushed blocks only after 5 polls in a row and 15 minutes since the first; a
+conflict the forge keeps reporting though the branch holds its base, after 10
+polls in a row and the same 15 minutes. A poll that no longer shows the problem
+starts the count over. The reason says what failed and ends with the `orch task
+set` command that runs the task again.
 
 A task on a `task_size: small` route that is still red after its limit is not
 blocked but handed over, to the same pull request with the CI logs, and the
-target gets the limit again. A limit of 0 blocks. A conflicting PR is not a
+target gets the limit again. What counts against a limit is an agent that
+started, so a run that ends first spends nothing; the task's `ci_attempts` is
+the count of the route it is on now. A limit of 0 blocks. A conflicting PR is not a
 cause: it stays on its route.
 
 A failure with no class of its own (output orch cannot read, or an unknown
@@ -1703,9 +1709,9 @@ and time, and the next agent works on what the last one left. Work in which
 the guard finds something it blocks is not carried: the next agent starts
 without it, and it stays on the local salvage branch. An attempt that was
 resolving a merge and ends unresolved, failed, stopped or with its model
-server down, is not committed: the next agent gets the merge to resolve. A rebase, cherry-pick, revert, bisect or am left open is undone:
-what the worktree held goes to a salvage branch and the task's branch goes on
-as it was before; when that cannot be done the task blocks and names it. A run that ends before that attempt aborts the merge: the task then
+server down, is not committed: the next agent gets the merge to resolve. An attempt that ends with a rebase, cherry-pick, revert, bisect
+or am open has failed: its work is set aside on salvage branches, named in a
+note on the task, and the next attempt starts from the base. A run that ends before that attempt aborts the merge: the task then
 runs again from the base, and its finished work stays on a salvage branch,
 where `orch task salvage --id <id>` lists it and `--accept` takes it without
 paying for another attempt. The task's note says so. Work

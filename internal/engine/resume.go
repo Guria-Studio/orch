@@ -253,6 +253,7 @@ func (s *Scheduler) resumeVerify(ctx context.Context, task model.Task, route mod
 	}
 	go func() {
 		s.recordVerifyStart(d, u.row.Attempt, out)
+		s.failOpenOperation(d, &out)
 		s.verifyOutcome(task, d, u.row.Attempt, &out, false)
 		s.guardOutcome(d, &out)
 		s.done <- completion{pid: key, outcome: out}
