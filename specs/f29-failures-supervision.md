@@ -1180,7 +1180,7 @@ happened. Update `desktop/README.md`: this card, the new mark and the paused ser
 | `home.away.handed` | Handed over: | Traspasadas: | Repassadas: |
 | `home.away.blocked` | Blocked: | Bloqueadas: | Bloqueadas: |
 | `home.away.paused` | Model server not available: {server} | Servidor del modelo no disponible: {server} | Servidor do modelo indisponível: {server} |
-| `home.away.resumed` | Model server was down and came back: {server} | El servidor del modelo cayó y volvió: {server} | O servidor do modelo caiu e voltou: {server} |
+| `home.away.resumed` | Model server was not available for a while: {server} | El servidor del modelo estuvo un rato no disponible: {server} | O servidor do modelo ficou um tempo indisponível: {server} |
 | `home.away.capped` | The run stopped at the hand-over cap | La ejecución paró en el tope de traspasos | A execução parou no limite de repasses |
 | `home.away.run` | The run ended: {reason} | La ejecución terminó: {reason} | A execução terminou: {reason} |
 | `home.away.partial` | Older events are not counted | Los eventos anteriores no se cuentan | Os eventos anteriores não são contados |
