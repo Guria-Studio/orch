@@ -128,7 +128,7 @@ are in `internal/verify/testdata/ocr/README.md`):
   OpenRouter id. `verify.ocr_provider` (default `openrouter`) names a provider in
   **orch's own OCR settings**, so a project cannot point code at an address.
 - orch runs OCR with `OCR_HOME` set to `~/.orch/ocr` (the folder of the approvals file,
-  plus `ocr`), so nobody's `mcp_servers`, address override or global rules reach a run of
+  plus `ocr`; `ocrtool.Home`), so nobody's `mcp_servers`, address override or global rules reach a run of
   orch and the approval's sentence is true. The person sets the key there with a command
   orch shows; orch never opens those settings.
 - critical and high send the task back. medium, low and no severity are recorded as
@@ -202,8 +202,8 @@ Order, inside the existing review step (after commands and E2E):
    prefix. They are the same when equal, or when the writer is `claude` with an alias
    (`sonnet`, `opus`, `haiku`, `fable`) that the review model's name holds beside
    `claude`.
-3. **`ocr` on PATH, 1.15.1 or newer** (`verify.MinOCRVersion`: what orch relies on was
-   seen only there).
+3. **`ocr` on PATH, 1.15.1 or newer** (`ocrtool.MinOCRVersion`: what orch relies on was
+   seen only there). Another program called `ocr` never gets the code.
 4. **The change does not touch `.opencodereview/`.**
 5. **Nothing secret.** The change touches no file of `guard.protected_paths` and no
    secret-looking one (`.env` files other than templates, `.envrc`, private keys,
@@ -217,7 +217,8 @@ A failed step 1 to 4, or a run that cannot be read, is a `ReviewGap` with backen
 and the loop of `verify.go` goes on to another installed provider, without
 `review_model`. The words are orch's own, with no `": "`:
 ` is not approved on this machine, run orch approve ocr`, ` wrote this task`,
-` is not installed`, ` is too old`, ` does not review a change to its own rules`,
+` is not installed`, ` cannot run, the ocr on the PATH is another program`, ` is too old`,
+` does not review a change to its own rules`,
 ` had no file it reads in this change` and
 ` could not run or finish the review, check the key in orch's OCR settings and that its service is up`.
 When another provider then reviews, the gap is still kept, as `review_fallback` in the
@@ -607,14 +608,14 @@ Verify: `go test ./internal/verify ./internal/config ./internal/engine ./interna
   - `internal/verify/ocr.go`
   - `internal/verify/ocrcopy.go`
   - `internal/verify/ocr_test.go`
-  - `internal/verify/ocrcheck.go`
-  - `internal/verify/ocrcheck_test.go`
+  - `internal/ocrtool/home.go`
   - `internal/verify/verify.go`
   - `internal/guard/guard.go`
   - `internal/guard/guard_test.go`
   - `desktop/drafts.go`
   - `internal/sandbox/sandbox.go`
   - `internal/sandbox/sandbox_test.go`
+  - `internal/prompt/prompt.go`
   - `internal/contract/contract.go`
   - `internal/evidence/evidence.go`
   - `internal/evidence/evidence_test.go`
@@ -659,7 +660,7 @@ Verify: `go test ./internal/doctor ./internal/cli`
 In *Personal settings* (Settings, "Review and hooks"), one group for OCR, always there and
 closed to "Set up" / "Not now"; open in a project whose config says `reviewer: ocr`. No
 badge and no notice anywhere else. It says first that OCR is optional. Set up asks the
-window for the state (`Personal.OCRTool`: `verify.CheckOCR`, which runs only
+window for the state (`Personal.OCRTool`: `ocrtool.CheckOCR`, which runs only
 `ocr version` with `OCR_NO_UPDATE=1`, a clean environment and a short limit; 1.15.1 is the
 minimum): not installed, too old, installed, or could not be
 checked. Only a program whose first line begins with `open-code-review` is OCR: another
@@ -695,21 +696,21 @@ says `ocr`. A project on a server gets the commands to run there.
 | `personal.ocr_server` | Run there: | Ejecutá allí: | Execute lá: |
 
 Done when: these tests pass and were seen failing first —
-in `internal/verify/ocrcheck_test.go`, with a fake `ocr`: the version as 1.15.1 prints it,
+in `internal/ocrtool/ocrtool_test.go`, with a fake `ocr`: the version as 1.15.1 prints it,
 older, not installed, another program, an error, no version, a clean environment, a hang;
 in `desktop/personal_test.go`, with a fake `ocr` and `brew`: the state; reading the
 settings runs neither;
 in `desktop/frontend/src/ocr.test.ts`: each state above, and nothing run without a click.
 
-Verify: `go test ./internal/verify && cd desktop && go test ./... && cd frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
+Verify: `go test ./internal/ocrtool && cd desktop && go test ./... && cd frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
 
 - **Model**: claude/sonnet
 - **Estimate**: 3h
 - **Reason**: An optional tool installed and configured only by the person's own clicks.
 - **Dependencies**: F30.4.T12
 - **Files**:
-  - `internal/verify/ocrcheck.go`
-  - `internal/verify/ocrcheck_test.go`
+  - `internal/ocrtool/ocrtool.go`
+  - `internal/ocrtool/ocrtool_test.go`
   - `desktop/personal.go`
   - `desktop/personal_test.go`
   - `desktop/frontend/src/ocr.test.ts`

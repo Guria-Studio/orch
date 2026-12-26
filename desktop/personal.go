@@ -14,7 +14,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/hooks"
-	"github.com/Guria-Studio/orch/internal/verify"
+	"github.com/Guria-Studio/orch/internal/ocrtool"
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
@@ -286,10 +286,10 @@ func (s *Personal) OCRTool(ctx context.Context) PersonalOCRTool {
 	if path, _ := findCLI(home, "ocr"); path != "" {
 		env = append(env, "PATH="+filepath.Dir(path)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
-	c := verify.CheckOCR(ctx, env)
+	c := ocrtool.CheckOCR(ctx, env)
 	brew, _ := findCLI(home, "brew")
 	return PersonalOCRTool{
-		Installed: c.Installed, Version: c.Version, Minimum: verify.MinOCRVersion, TooOld: c.TooOld,
+		Installed: c.Installed, Version: c.Version, Minimum: ocrtool.MinOCRVersion, TooOld: c.TooOld,
 		Problem: approvals.Printable(c.Problem), Other: approvals.Printable(c.Other), Brew: brew != "",
 	}
 }
