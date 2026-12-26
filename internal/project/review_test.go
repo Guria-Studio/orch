@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/prompt"
@@ -23,6 +24,34 @@ type fakeMerger struct {
 	vcs.Provider
 	merged []string
 	err    error
+	// head is the PR's head commit, headErr what reading it answers, state
+	// what the PR is before any merge ("" is open) and queued a forge that
+	// takes the merge without making it yet.
+	head    string
+	headErr error
+	state   vcs.PRState
+	queued  bool
+	// shas are the heads the merges were asked for.
+	shas []string
+}
+
+func (f *fakeMerger) MergeHead(prURL, sha string) error {
+	f.shas = append(f.shas, sha)
+	return f.MergePR(prURL, true, false)
+}
+
+func (f *fakeMerger) PRHead(string) (vcs.PRHead, error) {
+	if f.headErr != nil {
+		return vcs.PRHead{}, f.headErr
+	}
+	h := vcs.PRHead{State: f.state, SHA: f.head}
+	if h.State == "" {
+		h.State = vcs.PROpen
+		if len(f.merged) > 0 && !f.queued && f.err == nil {
+			h.State = vcs.PRMerged
+		}
+	}
+	return h, nil
 }
 
 func (f *fakeMerger) MergePR(prURL string, squash, auto bool) error {
@@ -201,7 +230,8 @@ func localSteer(t *testing.T, file string) (project.Steer, string) {
 		t.Fatal(err)
 	}
 	return project.Steer{Backend: reviewBackend(t, model.StatusDone), StateDir: t.TempDir(), Source: "cli",
-		VCS: vcs.Config{Provider: "local"}, Root: root, BaseBranch: "main", TasksJSON: tasks}, root
+		VCS: vcs.Config{Provider: "local"}, Root: root, BaseBranch: "main", TasksJSON: tasks,
+		Guard: config.Guard{Secrets: "block", Debug: "warn", Protected: "block"}}, root
 }
 
 // TestAcceptLandsLocally: with vcs.provider local and no remote, Accept
