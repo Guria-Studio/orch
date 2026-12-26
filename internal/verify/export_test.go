@@ -3,6 +3,7 @@ package verify
 import (
 	"context"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 )
@@ -18,7 +19,7 @@ var (
 
 // Checklist is checklist's text.
 func Checklist(dir, configured string) string {
-	list, _ := checklist(dir, configured)
+	list, _ := checklist(dir, configured, guard.Checkout{})
 	return list
 }
 
@@ -30,6 +31,6 @@ func Reviewer(v Verifier, writer model.Backend) model.Backend {
 
 // Rules is v.rules.
 func Rules(v Verifier, taskID, dir string, changed []string) []knowledge.Lesson {
-	rules, _ := v.rules(taskID, dir, changed)
+	rules, _ := v.rules(taskID, dir, changed, guard.Checkout{})
 	return rules
 }

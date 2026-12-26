@@ -1315,7 +1315,8 @@ func (m *Manager) Diff(taskID string) (string, error) {
 	if wtPath == "" || start == "" {
 		return "", nil
 	}
-	return m.runWith(guard.GitAsStored, taskID, "git", "-C", wtPath, "diff", "--no-color", "--no-ext-diff", "--no-textconv", start, "HEAD")
+	args := append([]string{"git", "-C", wtPath}, guard.GitAsStoredArgs...)
+	return m.runWith(guard.GitAsStored, taskID, append(args, "diff", "--no-color", "--no-ext-diff", "--no-textconv", start, "HEAD")...)
 }
 
 // Recreate checks out the already-pushed branch orch/<taskID> into a fresh

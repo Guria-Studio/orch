@@ -232,7 +232,7 @@ func readChecklist(wd, name string) ([]byte, error) {
 		path = filepath.Join(wd, path)
 	}
 	if rel, err := filepath.Rel(wd, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return guard.ReadRepoFile(wd, rel)
+		return guard.ReadRepoFile(wd, rel, guard.Checkout{})
 	}
 	return os.ReadFile(path) // #nosec G304 -- the operator's own checklist path
 }

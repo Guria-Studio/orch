@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/state"
 )
@@ -166,7 +167,7 @@ func TestForTaskMatchesFilesSpecAndText(t *testing.T) {
 		}
 	}
 	task := model.Task{ID: "F1.T1", Title: "rate limiting", Files: []string{"internal/auth/login.go"}, SpecRef: "f1-auth.md#T1"}
-	got, err := ForTask(context.Background(), r, root, task, "specs", 5)
+	got, err := ForTask(context.Background(), r, root, task, "specs", 5, guard.Checkout{})
 	if err != nil {
 		t.Fatalf("ForTask: %v", err)
 	}
@@ -178,7 +179,7 @@ func TestForTaskMatchesFilesSpecAndText(t *testing.T) {
 		t.Errorf("ForTask = %v, want %v", titles, want)
 	}
 
-	if got, err := ForTask(context.Background(), r, t.TempDir(), task, "specs", 5); got != nil || err != nil {
+	if got, err := ForTask(context.Background(), r, t.TempDir(), task, "specs", 5, guard.Checkout{}); got != nil || err != nil {
 		t.Errorf("ForTask with no lessons = %v, %v", got, err)
 	}
 	bad := t.TempDir()
@@ -188,7 +189,7 @@ func TestForTaskMatchesFilesSpecAndText(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bad, Dir, "x.md"), []byte("no front matter"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ForTask(context.Background(), r, bad, task, "specs", 5); err == nil || !strings.Contains(err.Error(), "x.md") {
+	if _, err := ForTask(context.Background(), r, bad, task, "specs", 5, guard.Checkout{}); err == nil || !strings.Contains(err.Error(), "x.md") {
 		t.Errorf("ForTask over a broken lesson = %v, want an error naming the file", err)
 	}
 }
@@ -329,7 +330,7 @@ func TestRulesReachTheirAreaOutsideTheCap(t *testing.T) {
 	add(Lesson{Title: "Everywhere", Kind: KindRule, Body: "No area: never auto-selected."})
 
 	task := model.Task{ID: "F1.T1", Title: "controllers", Files: []string{"src/app/src/controllersV2/pay/pay.controller.ts"}}
-	rules, lessons, err := ForTaskWithRules(context.Background(), r, root, task, "specs", 5)
+	rules, lessons, _, err := ForTaskWithRules(context.Background(), r, root, task, "specs", 5, guard.Checkout{})
 	if err != nil {
 		t.Fatalf("ForTaskWithRules: %v", err)
 	}
@@ -361,22 +362,21 @@ func TestOnlyTheOperatorWritesARule(t *testing.T) {
 	}
 }
 
-// A lesson goes into prompts: a link to a file outside the repository is not
-// one.
-func TestLoadSkipsALinkOutOfTheRepository(t *testing.T) {
-	outside := filepath.Join(t.TempDir(), "secrets")
-	if err := os.WriteFile(outside, []byte("---\nkind: rule\ntitle: X\n---\nprivate\n"), 0o600); err != nil {
+// The lessons list is shown to the person and sent nowhere: a folder they keep
+// elsewhere, through a link, is read.
+func TestLoadFollowsALinkOutOfTheRepository(t *testing.T) {
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "x.md"), []byte("---\nkind: rule\ntitle: X\n---\nmine\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	dir := filepath.Join(root, Dir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, ".orch"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(dir, "x.md")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(root, Dir)); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Load(root); err != nil || len(got) != 0 {
+	if got, err := Load(root); err != nil || len(got) != 1 {
 		t.Errorf("Load = %v, %v", got, err)
 	}
 }

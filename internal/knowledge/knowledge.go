@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -72,16 +71,19 @@ type Lesson struct {
 // Load reads every lesson under root's Dir, sorted by id. No directory is
 // no lessons.
 func Load(root string) ([]Lesson, error) {
-	lessons, refused, err := LoadRefusing(root)
-	for _, r := range refused {
-		slog.Warn("knowledge: a lesson is left out", "file", r.File, "reason", r.Why)
-	}
+	lessons, _, err := load(root, func(name string) ([]byte, error) {
+		return os.ReadFile(filepath.Join(root, name)) // #nosec G304 -- a file in the project's own knowledge dir
+	})
 	return lessons, err
 }
 
-// LoadRefusing is Load, and the files of Dir it did not read
-// (guard.ReadRepoFile: a lesson goes into what a provider is sent).
-func LoadRefusing(root string) ([]Lesson, []*guard.Refused, error) {
+// LoadForProvider is Load for lessons that go into what a provider is sent:
+// read as guard.ReadRepoFile does, with the files it did not read.
+func LoadForProvider(root string, from guard.Checkout) ([]Lesson, []*guard.Refused, error) {
+	return load(root, func(name string) ([]byte, error) { return guard.ReadRepoFile(root, name, from) })
+}
+
+func load(root string, read func(name string) ([]byte, error)) ([]Lesson, []*guard.Refused, error) {
 	dir := filepath.Join(root, Dir)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -96,7 +98,7 @@ func LoadRefusing(root string) ([]Lesson, []*guard.Refused, error) {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".md" {
 			continue
 		}
-		raw, err := guard.ReadRepoFile(root, filepath.Join(Dir, e.Name()))
+		raw, err := read(filepath.Join(Dir, e.Name()))
 		var no *guard.Refused
 		if errors.As(err, &no) {
 			refused = append(refused, no)
@@ -422,22 +424,22 @@ func Select(ctx context.Context, r Ranker, lessons []Lesson, paths []string, tex
 
 // ForTask loads root's lessons and selects the ones task's prompt carries: by
 // its files and its spec file, then by its title and description.
-func ForTask(ctx context.Context, r Ranker, root string, task model.Task, specRoot string, n int) ([]Lesson, error) {
-	_, lessons, err := ForTaskWithRules(ctx, r, root, task, specRoot, n)
+func ForTask(ctx context.Context, r Ranker, root string, task model.Task, specRoot string, n int, from guard.Checkout) ([]Lesson, error) {
+	_, lessons, _, err := ForTaskWithRules(ctx, r, root, task, specRoot, n, from)
 	return lessons, err
 }
 
 // ForTaskWithRules is ForTask, and the rules whose area covers the task's
 // files, all of them, outside n (#505).
-func ForTaskWithRules(ctx context.Context, r Ranker, root string, task model.Task, specRoot string, n int) (rules, lessons []Lesson, err error) {
-	all, err := Load(root)
+func ForTaskWithRules(ctx context.Context, r Ranker, root string, task model.Task, specRoot string, n int, from guard.Checkout) (rules, lessons []Lesson, refused []*guard.Refused, err error) {
+	all, refused, err := LoadForProvider(root, from)
 	if err != nil || len(all) == 0 {
-		return nil, nil, err
+		return nil, nil, refused, err
 	}
 	paths := append([]string(nil), task.Files...)
 	if spec, _, _ := strings.Cut(task.SpecRef, "#"); spec != "" {
 		paths = append(paths, path.Join(specRoot, spec))
 	}
 	lessons, err = Select(ctx, r, all, paths, task.Title+"\n"+task.Description, n)
-	return Rules(all, task.Files), lessons, err
+	return Rules(all, task.Files), lessons, refused, err
 }

@@ -83,13 +83,21 @@ func SpecCandidates(specRoot, file string) []string {
 
 // readSpec reads the first candidate for file that exists under dir, and
 // returns its path relative to dir. Not found is (nil, spec_root/file, false,
-// nil). A candidate that may not be read (guard.ReadRepoFile) is passed over,
-// and is the error when no other one is found.
+// nil). Its callers send what it reads to no provider.
 func readSpec(dir, specRoot, file string) ([]byte, string, bool, error) {
+	return readSpecWith(dir, specRoot, file, func(rel string) ([]byte, error) {
+		return os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel))) // #nosec G304 -- a spec path inside the operator's own project or a task worktree.
+	})
+}
+
+// readSpecWith is readSpec through read. A candidate that may not be read
+// (guard.ReadRepoFile) is passed over, and is the error when no other one is
+// found.
+func readSpecWith(dir, specRoot, file string, read func(rel string) ([]byte, error)) ([]byte, string, bool, error) {
 	candidates := SpecCandidates(specRoot, file)
 	var refused error
 	for _, rel := range candidates {
-		data, err := guard.ReadRepoFile(dir, rel)
+		data, err := read(rel)
 		var no *guard.Refused
 		switch {
 		case errors.Is(err, os.ErrNotExist):
@@ -174,12 +182,14 @@ func HasAnchor(markdown, anchor string) bool {
 // would run a task into the next ones, and any other heading only when both do,
 // or a comment in a script would cut the task. An anchor that is not a task has
 // the first reading alone.
-func SpecSection(dir, specRoot, specRef string) (string, error) {
+func SpecSection(dir, specRoot, specRef string, from guard.Checkout) (string, error) {
 	file, anchor, _ := strings.Cut(specRef, "#")
 	if file == "" {
 		return "", nil
 	}
-	data, _, found, err := readSpec(dir, specRoot, file)
+	data, _, found, err := readSpecWith(dir, specRoot, file, func(rel string) ([]byte, error) {
+		return guard.ReadRepoFile(dir, rel, from)
+	})
 	if err != nil || !found {
 		return "", err
 	}
