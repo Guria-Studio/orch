@@ -1,0 +1,53 @@
+findings.json exit=0 status=complete terminal_state=complete
+clean.json exit=0 status=complete terminal_state=complete
+skipped.json exit=0 status=skipped terminal_state=skipped
+no-key.json exit=1 empty stdout
+unreachable.json exit=1 status=failed terminal_state=failed
+outside-read.json exit=0 status=complete terminal_state=complete
+repo-rules.json exit=0 status=skipped terminal_state=skipped
+repo-rules-committed.json exit=0 status=skipped terminal_state=skipped
+repo-rules-commit-only.json exit=0 status=complete terminal_state=complete
+repo-config.json exit=0 status=complete terminal_state=complete
+skipped-empty-diff.json exit=0 status=skipped terminal_state=skipped
+skipped-unknown-ext.json exit=0 status=skipped terminal_state=skipped
+comment-bad-arguments.json exit=0 status=complete terminal_state=complete
+comment-bad-shape.json exit=0 status=complete terminal_state=complete
+unknown-tool.json exit=0 status=complete terminal_state=complete
+task-failed.json exit=1 status=failed terminal_state=failed
+no-tool-call.json exit=1 status=failed terminal_state=failed
+provider-garbage.json exit=1 status=failed terminal_state=failed
+provider-no-choices.json exit=1 status=failed terminal_state=failed
+http-401.json exit=1 status=failed terminal_state=failed
+http-429.json exit=1 status=failed terminal_state=failed
+http-500.json exit=1 status=failed terminal_state=failed
+timeout.json exit=1 status=failed terminal_state=failed
+cancelled.json exit=1 status=failed terminal_state=failed
+partial-provider.json exit=1 status=partial terminal_state=partial
+partial-budget.json exit=0 status=partial terminal_state=partial
+budget-all.json exit=1 status=failed terminal_state=failed
+too-large-complete.json exit=0 status=complete terminal_state=complete
+gitattributes-complete.json exit=0 status=complete terminal_state=complete
+gitignore-complete.json exit=0 status=complete terminal_state=complete
+key-probe-configured.json exit=0 status=skipped terminal_state=skipped
+preview.json exit=0 preview
+preview-gitignore.json exit=0 preview
+preview-gitignore-dropped.json exit=0 preview
+preview-binary.json exit=0 preview
+preview-attributes-removed.json exit=0 preview
+preview-too-large.json exit=0 preview
+preview-directories.json exit=0 preview
+preview-deleted.json exit=0 preview
+probe-nokey (no file) exit=1
+probe-noconfig (no file) exit=1
+probe-keycmd-fail (no file) exit=1
+ocr-home (no file) exit=0
+ocr-home-relative (no file) exit=1
+env-only (no file) exit=1
+outside-workspace (no file) exit=0
+exclude-tools (no file) exit=0
+sigterm-pid (no file) exit=1
+sigterm-group (no file) exit=1
+sigterm-keycmd-group (no file) exit=1
+sigterm-keycmd-pid (no file) exit=still alive after 20s
+slow (no file) exit=0
+effort-low (no file) exit=0

@@ -1,0 +1,336 @@
+{
+  "status": "partial",
+  "llm": {
+    "provider": "fake",
+    "model": "partial-find"
+  },
+  "message": "Review partially complete: 2 finding(s); 12 of 13 selected item(s) failed.",
+  "summary": {
+    "files_reviewed": 13,
+    "comments": 2,
+    "total_tokens": 120600,
+    "input_tokens": 120000,
+    "output_tokens": 600,
+    "elapsed": "1s",
+    "budget_exceeded": true
+  },
+  "tool_calls": {
+    "total": 2,
+    "by_tool": {
+      "code_comment": 2
+    },
+    "failure": 0,
+    "failure_by_tool": {},
+    "failure_details": []
+  },
+  "comments": [
+    {
+      "path": "a/a.go",
+      "content": "found",
+      "existing_code": "func F1() int { return 1 }",
+      "start_line": 2,
+      "end_line": 2,
+      "category": "bug",
+      "severity": "critical"
+    },
+    {
+      "path": "a/a.go",
+      "content": "found",
+      "existing_code": "func F1() int { return 1 }",
+      "start_line": 2,
+      "end_line": 2,
+      "category": "bug",
+      "severity": "critical"
+    }
+  ],
+  "groups": [
+    {
+      "label": "a/a.go",
+      "files": [
+        "a/a.go"
+      ]
+    },
+    {
+      "label": "b/b.go",
+      "files": [
+        "b/b.go"
+      ]
+    },
+    {
+      "label": "c/c.go",
+      "files": [
+        "c/c.go"
+      ]
+    },
+    {
+      "label": "d/d.go",
+      "files": [
+        "d/d.go"
+      ]
+    },
+    {
+      "label": "e/e.go",
+      "files": [
+        "e/e.go"
+      ]
+    },
+    {
+      "label": "f/f.go",
+      "files": [
+        "f/f.go"
+      ]
+    },
+    {
+      "label": "g/g.go",
+      "files": [
+        "g/g.go"
+      ]
+    },
+    {
+      "label": "h/h.go",
+      "files": [
+        "h/h.go"
+      ]
+    },
+    {
+      "label": "i/i.go",
+      "files": [
+        "i/i.go"
+      ]
+    },
+    {
+      "label": "j/j.go",
+      "files": [
+        "j/j.go"
+      ]
+    },
+    {
+      "label": "k/k.go",
+      "files": [
+        "k/k.go"
+      ]
+    },
+    {
+      "label": "l/l.go",
+      "files": [
+        "l/l.go"
+      ]
+    },
+    {
+      "label": "store.go",
+      "files": [
+        "store.go"
+      ]
+    }
+  ],
+  "warnings": [
+    {
+      "file": "c/c.go",
+      "message": "stopped dispatch: used 100500 tokens + group estimate 28692 = projected 129192 exceeds budget 100000",
+      "type": "token_budget_reached"
+    },
+    {
+      "file": "b/b.go",
+      "message": "reached the aggregate token budget before finishing; the grace round did not complete the task",
+      "type": "review_limit_reached"
+    }
+  ],
+  "session_id": "00000000-0000-0000-0000-000000000000",
+  "manifest": {
+    "schema_version": "ocr.run-manifest/v1",
+    "run_id": "00000000-0000-0000-0000-000000000000",
+    "operation": "review",
+    "terminal_state": "partial",
+    "repository": {},
+    "input": {
+      "mode": "range",
+      "requested_from": "main",
+      "requested_head": "work",
+      "resolved_base": "0000000000000000000000000000000000000000",
+      "resolved_head": "0000000000000000000000000000000000000000",
+      "exact_range": "0000000000000000000000000000000000000000..0000000000000000000000000000000000000000",
+      "source_artifact_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "execution": {
+      "ocr_version": "1.15.1",
+      "provider": "fake",
+      "model": "partial-find",
+      "configured_concurrency": 1,
+      "max_tool_request_times": 100,
+      "rule_config_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "runtime_config_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "coverage": {
+      "selected": [
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "l/l.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "k/k.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "a/a.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "d/d.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "g/g.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "c/c.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "e/e.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "f/f.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "store.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "h/h.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "b/b.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "j/j.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "i/i.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "completed": [
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "a/a.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "reused": [],
+      "failed": [
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "l/l.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "k/k.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "d/d.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "g/g.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "c/c.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "e/e.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "f/f.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "store.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "h/h.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "b/b.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "reached the aggregate token budget before finishing"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "j/j.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        },
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "i/i.go",
+          "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+          "classification": "budget",
+          "reason": "aggregate token budget reached before dispatch completed"
+        }
+      ],
+      "waived": [],
+      "excluded": [
+        {
+          "item_id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "path": "removed.txt",
+          "exclude_reason": "unsupported_ext"
+        }
+      ]
+    },
+    "elapsed_ms": 591
+  }
+}

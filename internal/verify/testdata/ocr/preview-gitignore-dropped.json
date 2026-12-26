@@ -1,0 +1,32 @@
+{
+  "files": [
+    {
+      "path": ".gitignore",
+      "status": "deleted",
+      "insertions": 0,
+      "deletions": 1,
+      "will_review": false,
+      "exclude_reason": "deleted"
+    },
+    {
+      "path": "removed.txt",
+      "status": "deleted",
+      "insertions": 0,
+      "deletions": 1,
+      "will_review": false,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "store.go",
+      "status": "modified",
+      "insertions": 8,
+      "deletions": 0,
+      "will_review": true
+    }
+  ],
+  "total_insertions": 8,
+  "total_deletions": 2,
+  "total_files": 3,
+  "reviewable_count": 1,
+  "excluded_count": 2
+}
