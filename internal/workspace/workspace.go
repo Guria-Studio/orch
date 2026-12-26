@@ -37,12 +37,41 @@ type Notice struct {
 	Params map[string]string `json:"params,omitempty"`
 }
 
+// RecipeOptions is a recipe of `orch init` and its choices; an empty one is
+// left to the recipe.
+type RecipeOptions struct {
+	Recipe      string `json:"recipe"`
+	Exec        string `json:"exec"`
+	Review      string `json:"review"`
+	OCRProvider string `json:"ocrProvider"`
+	WorkBranch  string `json:"workBranch"`
+}
+
+// PiModel is one of pi's models.
+type PiModel struct {
+	ID      string `json:"id"`
+	Context string `json:"context"`
+}
+
+// RecipeModels is `orch recipe models --json`: a CLI that is missing or gives
+// no list is absent, with its line in Errors.
+type RecipeModels struct {
+	Opencode []string  `json:"opencode,omitempty"`
+	Pi       []PiModel `json:"pi,omitempty"`
+	Errors   []string  `json:"errors"`
+}
+
 // Orch is a host's orch: its projects' dashboard (served in process, with
 // orch.db opened on the host that holds it, NFR-6), `orch init`, and the runs
 // (C10). Init and the runs answer remote.protocol until F7.2 and F7.3.
 type Orch interface {
 	HTTP(ctx context.Context, r HTTPRequest) (HTTPResponse, error)
 	Init(ctx context.Context, root string) (string, error)
+	// RecipeModels and InitWithRecipe are `orch recipe models` and `orch init
+	// --recipe` (F31.1). A server or an orch from before them answers
+	// init.recipe_unsupported.
+	RecipeModels(ctx context.Context) (RecipeModels, error)
+	InitWithRecipe(ctx context.Context, root string, opts RecipeOptions) (string, error)
 	RunStart(ctx context.Context, root string) (RunState, error)
 	RunStop(ctx context.Context, root string, now bool) (RunState, error)
 	RunAttach(ctx context.Context, root string, from int64, sink func(OutChunk)) (func(), error)
