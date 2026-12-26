@@ -149,13 +149,14 @@ func TestAcceptGuardRefusalGivesAWayOut(t *testing.T) {
 		steer, root := localSteer(t, "flag.go")
 		m := worktree.NewManager(root, false)
 		wt = m.WorktreePath("T-1")
-		writeIn(t, wt, ".env", "A=1\n")
+		steer.Guard.ProtectedPaths = []string{"locked.txt"}
+		writeIn(t, wt, "locked.txt", "A=1\n")
 		writeIn(t, wt, worktree.FeedbackFile, "CI logs\n")
 		_, err = steer.Accept(context.Background(), "T-1")
 		if err == nil {
 			t.Fatal("Accept merged a .env")
 		}
-		for _, w := range []string{"rotate", "guard.*", "orch task set --id T-1 --status done"} {
+		for _, w := range []string{"guard.*", "orch task set --id T-1 --status done"} {
 			if !strings.Contains(err.Error(), w) {
 				t.Errorf("error lacks %q: %v", w, err)
 			}
@@ -171,7 +172,7 @@ func TestAcceptGuardRefusalGivesAWayOut(t *testing.T) {
 		if err != nil || !strings.Contains(ran, "task set --id T-1 --status done --project-root "+root) {
 			t.Fatalf("orch ran %q, %v", ran, err)
 		}
-		gitOut(t, root, "cat-file", "-e", "main:.env")
+		gitOut(t, root, "cat-file", "-e", "main:locked.txt")
 		gitOut(t, root, "cat-file", "-e", "main:flag.go")
 		if files := gitOut(t, root, "ls-tree", "--name-only", "main"); strings.Contains(files, worktree.FeedbackFile) {
 			t.Error("the CI logs were committed")
@@ -196,7 +197,7 @@ func TestAcceptGuardRefusalGivesAWayOut(t *testing.T) {
 		if _, err := os.Stat(wt); err != nil || gitOut(t, root, "branch", "--list", "orch/T-1") == "" {
 			t.Fatal("the worktree or the branch is gone")
 		}
-		gitOut(t, root, "cat-file", "-e", "orch/T-1:.env")
+		gitOut(t, root, "cat-file", "-e", "orch/T-1:locked.txt")
 	})
 }
 
@@ -422,5 +423,40 @@ func TestAcceptSendsAMergeOfTheBase(t *testing.T) {
 	fake.head = gitOut(t, remote, "rev-parse", "orch/T-1")
 	if _, err := steer.Accept(context.Background(), "T-1"); err != nil || len(fake.merged) != 1 {
 		t.Fatalf("Accept = %v, merges %v; want it merged", err, fake.merged)
+	}
+}
+
+// TestAcceptNeverPrintsAMergeForASecret: pasted, it puts the secret on main.
+func TestAcceptNeverPrintsAMergeForASecret(t *testing.T) {
+	for name, c := range map[string]struct{ secret, protected bool }{
+		"a secret":                     {secret: true},
+		"a secret and a protected one": {secret: true, protected: true},
+		"a protected file":             {protected: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			steer, root := localSteer(t, "flag.go")
+			steer.Guard.ProtectedPaths = []string{"locked.txt"}
+			wt := worktree.NewManager(root, false).WorktreePath("T-1")
+			if c.secret {
+				writeIn(t, wt, "key.txt", fakeKey+"\n")
+			}
+			if c.protected {
+				writeIn(t, wt, "locked.txt", "x\n")
+			}
+			_, err := steer.Accept(context.Background(), "T-1")
+			if err == nil || strings.Contains(err.Error(), fakeKey) {
+				t.Fatalf("Accept = %v", err)
+			}
+			msg := err.Error()
+			if got := len(advised(err)) > 0; got == c.secret {
+				t.Errorf("commands printed = %v: %s", got, msg)
+			}
+			if got := strings.Contains(msg, "rotate"); got != c.secret {
+				t.Errorf("says to rotate = %v: %s", got, msg)
+			}
+			if got := strings.Contains(msg, "change guard.*"); got == c.secret {
+				t.Errorf("offers to change guard.* = %v: %s", got, msg)
+			}
+		})
 	}
 }

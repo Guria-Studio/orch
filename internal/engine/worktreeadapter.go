@@ -75,6 +75,10 @@ func (a managerAdapter) CommitPending(_ context.Context, taskID string) error {
 
 func (a managerAdapter) Push(_ context.Context, taskID string) error { return a.m.Push(taskID) }
 
+func (a managerAdapter) PushKeeping(_ context.Context, taskID string) (worktree.Replaced, error) {
+	return a.m.PushKeeping(taskID)
+}
+
 func (a managerAdapter) Remove(_ context.Context, taskID string) error {
 	return a.m.Remove(taskID)
 }

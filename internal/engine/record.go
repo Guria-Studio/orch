@@ -67,6 +67,10 @@ const (
 	// effort or service tier than its route asked for (#580): which fields,
 	// both sides, and a one-line detail. Go only.
 	EventModelMismatch = "model_mismatch"
+
+	// EventBranchSalvaged marks a push that replaced commits on origin, kept
+	// on a salvage branch here. Go only.
+	EventBranchSalvaged = "branch_salvaged"
 )
 
 // RecordStart writes the `dispatch` event and the in-flight row, in that
@@ -409,6 +413,11 @@ func (r StateRecorder) TaskComments(ctx context.Context, taskID string) ([]json.
 		return nil, err
 	}
 	return t.Comments, nil
+}
+
+// AddNote writes a note on a task without moving it.
+func (r StateRecorder) AddNote(ctx context.Context, taskID string, note state.Note) error {
+	return r.Backend.AddNote(ctx, taskID, note)
 }
 
 // TaskPR reads the pull request URL recorded for a task; "" when it has none.
