@@ -152,3 +152,13 @@ func TestOnlySmallWithNothingSmallSaysSo(t *testing.T) {
 		t.Errorf("run_ended detail = %v, want %q", detail, detailNothingSmall)
 	}
 }
+
+// Work committed before any guard read it, as a verify send-back leaves at the
+// end of a run, is read before it is carried on.
+func TestTheNextRunReadsTheWorkBeforeCarryingItOn(t *testing.T) {
+	f, v, seen := handedByASmallRun(t, "echo 'const t = \""+guardFakeToken+"\"' > secret.ts", config.Guard{})
+	runPR(t, f, v, config.Guard{Secrets: "block"})
+	if got := readSeen(t, seen); strings.Contains(got, "secret.ts") {
+		t.Errorf("the next agent saw work the guard blocks:\n%s", got)
+	}
+}
