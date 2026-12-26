@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1684,5 +1685,148 @@ func TestASemanticCollisionThatCannotGoBackIsBlocked(t *testing.T) {
 	reason, _ := f.backend.eventExtra("C-2", EventCIBlocked)["reason"].(string)
 	if !strings.Contains(reason, "database is locked") {
 		t.Errorf("reason = %q", reason)
+	}
+}
+
+// smallRed is redFixture with C-1 on a small route that has a stronger one.
+func smallRed(t *testing.T, attempts, limit int) *ciFixture {
+	t.Helper()
+	f := redFixture(t, attempts)
+	smallRoutes(f.reapFixture)
+	f.poller.CIMaxAttempts = &limit
+	return f
+}
+
+// redAgain polls a PR still red after the last dispatch, and returns what it
+// queued, taking it off the queue.
+func (f *ciFixture) redAgain(t *testing.T) []RetryItem {
+	t.Helper()
+	f.ci.mu.Lock()
+	for i := range f.ci.rows {
+		f.ci.rows[i].CIAttempts = f.ci.counters[f.ci.rows[i].ID]
+	}
+	f.ci.mu.Unlock()
+	f.poll(t)
+	queued := f.s.retryQueue
+	f.s.retryQueue = nil
+	return queued
+}
+
+// restart forgets what the run holds in memory about hand-overs.
+func (f *ciFixture) restart() {
+	f.s.handovers, f.s.handedOver, f.s.ciRetryPR = nil, nil, map[string]string{}
+	f.s.retryQueue = nil
+}
+
+func TestASmallTasksLastRedCIIsHandedOver(t *testing.T) {
+	f := smallRed(t, 2, 2)
+	f.vcs.logs = "boom in TestX"
+	n := &recordingNotifier{}
+	f.s.Notify = n
+	queued := f.redAgain(t)
+	if len(queued) != 1 || queued[0].Route.CLIModel != "claude-sonnet-5" || !queued[0].Ask {
+		t.Fatalf("queued = %d, want one on the target", len(queued))
+	}
+	logs, err := os.ReadFile(filepath.Join(f.wt.dir, "C-1", CIFeedbackFile))
+	if err != nil || !strings.Contains(string(logs), "boom in TestX") {
+		t.Errorf("feedback = %q (%v), want the CI logs", logs, err)
+	}
+	if f.s.ciRetryPR["C-1"] != redPR {
+		t.Errorf("not sent to the same PR")
+	}
+	got := f.handedOver()
+	if len(got) != 1 || got[0]["cause"] != "ci" || got[0]["to_route"] != sonnetKey ||
+		got[0]["from_route"] != "claude/opus" || got[0]["ci_attempts"] != 2 || got[0]["pr_url"] != redPR {
+		t.Errorf("escalate = %v", got)
+	}
+	if status, _ := f.s.Queue.Status("C-1"); status != model.StatusTodo {
+		t.Errorf("status = %s, want todo", status)
+	}
+}
+
+func TestTheHandOverTargetGetsExactlyTheCILimit(t *testing.T) {
+	for name, restart := range map[string]bool{"one run": false, "a restart at each poll": true} {
+		t.Run(name, func(t *testing.T) {
+			f := smallRed(t, 0, 2)
+			var models []string
+			for range 6 {
+				for _, item := range f.redAgain(t) {
+					models = append(models, item.Route.CLIModel)
+				}
+				if restart {
+					f.restart()
+				}
+			}
+			want := []string{"haiku", "haiku", "claude-sonnet-5", "claude-sonnet-5"}
+			if !slices.Equal(models, want) {
+				t.Errorf("dispatched on %v, want %v", models, want)
+			}
+			blockedWith(t, f, "CI failed")
+		})
+	}
+}
+
+// A person's reset clears the PR and its count: the new PR's cap is the limit.
+func TestAHandedTaskWithANewPRHasItsOwnCICount(t *testing.T) {
+	f := smallRed(t, 2, 2)
+	f.redAgain(t)
+	const newPR = "https://github.com/o/r/pull/2"
+	f.ci.mu.Lock()
+	f.ci.rows = []state.TaskRuntime{pendingRow("C-1", newPR, 0)}
+	f.ci.counters["C-1"] = 0
+	f.ci.mu.Unlock()
+	f.vcs.status[newPR] = vcs.CIFailure
+	f.s.retryQueue = nil
+	n := 0
+	for range 5 {
+		n += len(f.redAgain(t))
+	}
+	if n != 2 {
+		t.Errorf("dispatched %d times on the new PR, want 2", n)
+	}
+}
+
+// The route the task was handed to is gone: the one that replaces it has what
+// is left of the same allowance.
+func TestAReplacedCITargetKeepsTheAllowance(t *testing.T) {
+	f := smallRed(t, 2, 2)
+	f.redAgain(t)
+	delete(f.s.Routes, sonnetKey)
+	other := "claude/sonnet-2"
+	f.s.Routes[other] = route(model.BackendClaude, "claude-sonnet-6", false)
+	n := 0
+	for range 5 {
+		n += len(f.redAgain(t))
+	}
+	if n != 1 {
+		t.Errorf("dispatched %d more times, want 1", n)
+	}
+}
+
+func TestACIThatCannotBeHandedOverBlocks(t *testing.T) {
+	for name, tt := range map[string]struct {
+		limit, attempts int
+		arrange         func(*ciFixture)
+		why             string
+	}{
+		"limit 0":   {0, 0, func(*ciFixture) {}, "CI failed"},
+		"no target": {1, 1, func(f *ciFixture) { delete(f.s.Routes, sonnetKey) }, model.NoHandoverRoute},
+		"at the cap": {1, 1, func(f *ciFixture) {
+			f.s.Opts.Cfg.Supervision.MaxHandovers = 1
+			f.s.handedOver = []string{"Z-1"}
+		}, model.HandoverCapReached},
+		"a normal task": {1, 1, func(f *ciFixture) {
+			f.s.Routes["claude/opus"] = route(model.BackendClaude, "opus", false)
+		}, "CI failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := smallRed(t, tt.attempts, tt.limit)
+			tt.arrange(f)
+			f.poll(t)
+			blockedWith(t, f, tt.why)
+			if got := f.handedOver(); len(got) != 0 {
+				t.Errorf("escalate = %v, want none", got)
+			}
+		})
 	}
 }
