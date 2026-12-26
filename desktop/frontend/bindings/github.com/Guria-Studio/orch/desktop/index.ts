@@ -72,6 +72,7 @@ export type {
     PersonalAnswer,
     PersonalHook,
     PersonalOCR,
+    PersonalOCRTool,
     PersonalState,
     Prefs,
     PromptBlock,

@@ -64,6 +64,7 @@ export function SettingsPage({
   servers,
   folders = [],
   root = "",
+  onTerminal,
 }: {
   section: Section;
   onSection: (s: Section) => void;
@@ -76,6 +77,8 @@ export function SettingsPage({
   /** The projects Review and hooks can show, here and on servers, and the one in use. */
   folders?: { root: string; name: string }[];
   root?: string;
+  /** Runs command in a new terminal tab of root. */
+  onTerminal?: (root: string, command: string) => void;
 }) {
   const t = useT();
   const save = async (patch: Partial<Prefs>) => {
@@ -120,7 +123,7 @@ export function SettingsPage({
           )}
           {section === "language" && <LanguageSettings />}
           {section === "agents" && <AgentsSettings prefs={prefs} workspaces={workspaces} save={save} />}
-          {section === "personal" && <PersonalSettings folders={folders} root={root} />}
+          {section === "personal" && <PersonalSettings folders={folders} root={root} onTerminal={onTerminal} />}
           {section === "usage" && <UsageSettings prefs={prefs} save={save} />}
           {section === "statusbar" && <StatusBarSettings prefs={prefs} save={save} />}
           {section === "terminal" && (

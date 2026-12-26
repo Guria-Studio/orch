@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Personal } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { PersonalHook, PersonalOCR, PersonalState } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import type { PersonalHook, PersonalState } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
 import { copyText } from "../clipboard";
 import { fmt, useT } from "../i18n";
 import { errorText } from "../taskApi";
+import { Press, button } from "./Press";
+import { OCRSection } from "./SettingsOCR";
 import { Select, SettingsGroup, SettingsPage, SettingsRow, StatusBadge } from "./settingsRows";
 
 // Settings > Review and hooks: the person's consent. An approval sends back
@@ -17,7 +19,7 @@ const SETTLE = 600;
 type Load = { state: PersonalState | null; loading: boolean; error: string; notice: "changed" | { failed: string } | null };
 const EMPTY: Load = { state: null, loading: true, error: "", notice: null };
 
-export function PersonalSettings({ folders, root }: { folders: { root: string; name: string }[]; root: string }) {
+export function PersonalSettings({ folders, root, onTerminal }: { folders: { root: string; name: string }[]; root: string; onTerminal?: (root: string, command: string) => void }) {
   const t = useT();
   const [picked, setPicked] = useState(root);
   const folder = folders.find((f) => f.root === picked)?.root ?? folders.find((f) => f.root === root)?.root ?? folders[0]?.root ?? "";
@@ -95,10 +97,12 @@ export function PersonalSettings({ folders, root }: { folders: { root: string; n
           {notice === "changed" ? t("personal.changed") : t("personal.failed", { error: notice.failed })}
         </p>
       )}
+      {state && (
+        <OCRSection key={folder} ocr={state.server ? null : (state.ocr ?? null)} server={state.server} held={held} onApprove={(shown) => void approve(() => Personal.ApproveOCR(folder, shown))} onRun={(command) => onTerminal?.(folder, command)} />
+      )}
       {state?.server && <OnServer commands={state.commands ?? []} />}
       {state && !state.server && (
         <>
-          {state.ocr && <OCR ocr={state.ocr} held={held} onApprove={(shown) => void approve(() => Personal.ApproveOCR(folder, shown))} />}
           <SettingsGroup title={t("personal.hooks_title")}>
             {state.ignored && <Line warn>{t("personal.hooks_ignored", { reason: state.ignored })}</Line>}
             {(state.warnings ?? []).map((w, i) => (
@@ -118,22 +122,12 @@ export function PersonalSettings({ folders, root }: { folders: { root: string; n
   );
 }
 
-const button = "h-8 shrink-0 rounded-md border border-line-strong px-3 text-[13px] hover:bg-white/8 disabled:opacity-40";
-
-// One deliberate press: not the second click of a double click, and not a key
-// held down.
 function Approve({ approved, held, onApprove }: { approved: boolean; held: boolean; onApprove: () => void }) {
   const t = useT();
   return (
-    <button
-      type="button"
-      disabled={approved || held}
-      onClick={(e) => e.detail < 2 && onApprove()}
-      onKeyDown={(e) => e.repeat && e.preventDefault()}
-      className={`${button} min-w-28 self-start`}
-    >
+    <Press disabled={approved || held} onPress={onApprove}>
       {t(approved ? "personal.approved" : "personal.approve")}
-    </button>
+    </Press>
   );
 }
 
@@ -143,31 +137,6 @@ const Badge = ({ approved }: { approved: boolean }) => {
 };
 
 const Line = ({ warn, children }: { warn?: boolean; children: ReactNode }) => <p className={`px-4 py-3 text-[13px] break-words select-text ${warn ? "text-amber-300" : "text-muted-fg"}`}>{children}</p>;
-
-function OCR({ ocr, held, onApprove }: { ocr: PersonalOCR; held: boolean; onApprove: (shown: PersonalOCR) => void }) {
-  const t = useT();
-  if (ocr.problem) {
-    return (
-      <SettingsGroup title={t("personal.ocr_title")}>
-        <Line warn>{ocr.problem}</Line>
-      </SettingsGroup>
-    );
-  }
-  const provider = ocr.provider === "openrouter" ? "OpenRouter" : t("personal.ocr_other", { provider: ocr.provider });
-  return (
-    <SettingsGroup title={t("personal.ocr_title")}>
-      <div className="flex flex-col gap-2 px-4 py-3 text-[13px]">
-        <p className="break-words select-text">{t("personal.ocr_sentence", { provider, model: ocr.model })}</p>
-        <p className="text-xs break-all text-muted-fg select-text">{t("personal.folder", { folder: ocr.folder })}</p>
-        <p className="text-xs break-all text-muted-fg select-text">{t("personal.origin", { origin: ocr.origin || t("personal.no_origin") })}</p>
-        <div>
-          <Badge approved={ocr.approved} />
-        </div>
-        <Approve approved={ocr.approved} held={held} onApprove={() => onApprove(ocr)} />
-      </div>
-    </SettingsGroup>
-  );
-}
 
 // What runs, whole: nothing is cut or scrolled away, and it is drawn in the
 // order it is written, whatever the direction of its letters.
