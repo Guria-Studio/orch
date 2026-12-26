@@ -54,9 +54,19 @@ const opencodeConfigVar = "OPENCODE_CONFIG_CONTENT"
 // servers from its own config, never from .mcp.json. The server inherits the
 // agent's environment, ORCH_PROJECT_ROOT included, which names the project
 // from a worktree outside it.
-func (OpencodeProvider) Env(_ Request, env []string) ([]string, error) {
+//
+// A small route (F28) also gets a rule that denies every skill, the project's
+// too: opencode does not list a skill it may not load.
+func (OpencodeProvider) Env(req Request, env []string) ([]string, error) {
+	if req.Route.SmallTasks() {
+		return opencodeEnv(env, true, opencodeNoSkills)
+	}
 	return opencodeEnv(env, true)
 }
+
+// opencodeNoSkills is the entry of opencode's `permissions` that denies every
+// skill.
+var opencodeNoSkills = map[string]any{"action": "skill", "resource": "*", "effect": "deny"}
 
 // OpencodeEnvWithoutOrchMCP turns orch's MCP server off, the dispatch's and
 // one in the user's opencode.json alike, for a run that must not change
@@ -65,10 +75,12 @@ func OpencodeEnvWithoutOrchMCP(env []string) ([]string, error) {
 	return opencodeEnv(env, false)
 }
 
-// opencodeEnv is OPENCODE_CONFIG_CONTENT with mcp.orch set, on or off, and
-// everything else the operator's own value holds — permissions, other MCP
-// servers — kept. A value it cannot read is an error, never dropped.
-func opencodeEnv(env []string, enabled bool) ([]string, error) {
+// opencodeEnv is OPENCODE_CONFIG_CONTENT with mcp.orch set, on or off, rules
+// added to `permissions`, and everything else the operator's own value holds —
+// permissions, other MCP servers — kept. The rules go after the operator's:
+// opencode applies the last one that matches, whatever an older `permission`
+// key says. A value it cannot read is an error, never dropped.
+func opencodeEnv(env []string, enabled bool, rules ...any) ([]string, error) {
 	cfg := map[string]any{}
 	raw := ""
 	for _, kv := range env {
@@ -95,6 +107,17 @@ func opencodeEnv(env []string, enabled bool) ([]string, error) {
 	}
 	mcp["orch"] = map[string]any{"type": "local", "command": []string{"orch", "mcp"}, "enabled": enabled}
 	cfg["mcp"] = mcp
+	if len(rules) > 0 {
+		var permissions []any
+		if v, ok := cfg["permissions"]; ok {
+			list, isList := v.([]any)
+			if !isList {
+				return nil, fmt.Errorf("%s in the environment has a \"permissions\" that is not a list: fix or unset it", opencodeConfigVar)
+			}
+			permissions = list
+		}
+		cfg["permissions"] = append(permissions, rules...)
+	}
 	out, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("encoding %s: %w", opencodeConfigVar, err)

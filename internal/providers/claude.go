@@ -45,6 +45,14 @@ func (ClaudeProvider) PromptDelivery() PromptDelivery { return PromptStdin }
 //     adapter. Python looks for `claude_max_budget_usd` and then
 //     `budget.per_dispatch_usd`; resolving which one wins is the engine's job
 //     now, and this package never sees internal/config.
+//
+// A small route (F28) turns every skill off, the project's too, and with them
+// the Workflow tool, whose description grows when skills are off.
+// --disallowedTools takes a list and would read a bare argument after it as one
+// more tool, so it stays last; the prompt comes on stdin. It adds to the deny
+// rules of the person's settings and of Settings. Not --setting-sources: that
+// drops the person's skills along with their permission rules, and a command
+// they deny would run.
 func (ClaudeProvider) Argv(req Request) []string {
 	argv := []string{
 		"claude",
@@ -65,6 +73,9 @@ func (ClaudeProvider) Argv(req Request) []string {
 	}
 	if req.BudgetUSD != nil {
 		argv = append(argv, "--max-budget-usd", pyfmt.Float(*req.BudgetUSD))
+	}
+	if req.Route.SmallTasks() {
+		argv = append(argv, "--disable-slash-commands", "--disallowedTools", "Workflow")
 	}
 	return argv
 }

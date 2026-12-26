@@ -1829,6 +1829,37 @@ The size belongs to the route, not to the task. When a `failover` or an
 `escalation_model` moves a task to another route, that attempt has the size of the
 route it lands on.
 
+**A small route runs with skills off (F28).** Skills cost a model context on every
+request, and a small task has what it needs in its own text. So a route with
+`task_size: small` launches its CLI with every skill off, where the CLI can do it:
+yours, the ones the CLI brings and **the project's own too**. A task that needs a
+skill of the project goes on a route without `task_size`, where nothing changes.
+
+| Backend | Skills off | What orch adds to the launch | Checked on |
+|---|---|---|---|
+| `pi` | all | `--no-skills` | 1.7.0 |
+| `codex` | all | `-c skills.include_instructions=false` | 0.180.0 |
+| `opencode` | all | a last rule in the `permissions` of `OPENCODE_CONFIG_CONTENT`: `{"action":"skill","resource":"*","effect":"deny"}` | 2.5.1 |
+| `claude` | all | `--disable-slash-commands --disallowedTools Workflow` | 2.1.358 |
+| `muse` | some | `--no-foreign-personal-context`: the skills and personal rules it takes from other CLIs. Its own skills and its built-in ones stay on | 1.5.5, its `--help` only |
+| `gemini` | none | nothing: only its settings files turn skills off, and orch does not edit them | 0.72.0, its documentation |
+| `agy` | none | nothing: it documents no option for it | 1.6.4, its documentation |
+| `acp` | none | nothing: it depends on the agent behind the bridge | — |
+
+The four that say *all* were measured: the CLI ran against a local server, and the
+request it sent had no skill in it. A small route on the other four still runs its
+task, with the skills the table says stay on.
+
+What stays on: the MCP servers, where the CLI has them, and the project's
+`CLAUDE.md` or `AGENTS.md`. On claude, your permission rules, environment and
+hooks stay too; it also loses the `Workflow` tool, whose description grows when
+skills are off. The skill files stay on disk, so an agent could still open one by
+its path.
+
+An `OPENCODE_CONFIG_CONTENT` of your own is kept, and orch's rule goes after yours,
+because opencode applies the last one that matches. If its `permissions` is not a
+list, the dispatch fails and says so.
+
 **Where a new project's routes come from (#397).** `orch init` and `orch
 start` begin from orch's packaged routes for the CLIs on PATH, and ask each
 installed CLI that can list its models which ones it runs now:

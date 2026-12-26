@@ -41,6 +41,9 @@ func (AgyProvider) PromptDelivery() PromptDelivery { return PromptArg }
 // `--effort` is emitted only when the route sets it (issue #87): base-name
 // Gemini models require an effort tier, while suffix-baked ones
 // (`gemini-3.7-flash-high`) reject it.
+//
+// A small route (F28) changes nothing: agy documents no option that turns
+// skills off.
 func (AgyProvider) Argv(req Request) []string {
 	argv := []string{"agy", "--output-format", "json"}
 	if req.Route.Agent != nil && *req.Route.Agent != "" {

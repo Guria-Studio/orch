@@ -35,6 +35,10 @@ func (MuseProvider) PromptDelivery() PromptDelivery { return PromptFile }
 // (Ubuntu's apparmor_restrict_unprivileged_userns, testdata
 // sandbox-denied.jsonl), and would keep the agent from writing the project's
 // orch.db outside the workspace even where it works.
+//
+// A small route (F28) adds --no-foreign-personal-context: the skills and the
+// personal rules muse takes from other CLIs stay out. muse has no flag for its
+// own skills or its built-in ones, so SkillsOff says "partial".
 func (MuseProvider) Argv(req Request) []string {
 	argv := []string{
 		"muse", "exec", "--json",
@@ -50,6 +54,9 @@ func (MuseProvider) Argv(req Request) []string {
 	}
 	if req.Route.Effort != nil && *req.Route.Effort != "" {
 		argv = append(argv, "--reasoning-effort", *req.Route.Effort)
+	}
+	if req.Route.SmallTasks() {
+		argv = append(argv, "--no-foreign-personal-context")
 	}
 	return argv
 }
