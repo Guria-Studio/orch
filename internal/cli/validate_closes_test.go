@@ -39,6 +39,7 @@ func closesProject(t *testing.T, cfg string, lines ...string) []string {
 	}
 	for name, body := range map[string]string{
 		"tasks.json":                      string(raw),
+		"scripts/task-start.sh":           "#!/bin/sh\n",
 		".orchestrator/config.yaml":       cfg,
 		".orchestrator/model_router.yaml": closesRouter,
 	} {
@@ -197,4 +198,24 @@ func TestValidateSampleProjectSaysNothingNew(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+}
+
+// Turning e2e_smoke on half way through says nothing about finished packages,
+// by the status in tasks.json or, as the run leaves it, in the database.
+func TestValidateClosersSkipsFinishedWork(t *testing.T) {
+	args := closesProject(t, smokeOn, "F1.1.T1 pi/x", "F1.1.T2 pi/x", "F1.2.T1 claude/sonnet")
+	if problems, _, _ := e2eFindings(t, args); len(problems) != 2 {
+		t.Fatalf("before: %q, want the phase and package F1.1", problems)
+	}
+	project := args[2:]
+	for _, id := range []string{"F1.1.T1", "F1.1.T2"} {
+		for _, status := range []string{"in-progress", "done"} {
+			if out, err := runOrch(t, "", append([]string{"task-status", id, status}, project...)...); err != nil {
+				t.Fatalf("task-status %s %s: %v\n%s", id, status, err, out)
+			}
+		}
+	}
+	if problems, advice, exit := e2eFindings(t, args); len(problems)+len(advice) != 0 || exit != 0 {
+		t.Errorf("finished: exit %d, problems %q, advice %q", exit, problems, advice)
+	}
 }

@@ -71,7 +71,7 @@ type validatePayload struct {
 //
 // Go only as well: graph.CheckClosers (F30), with verify.e2e_smoke set, the
 // packages and phases with no closing task and the closing tasks whose route
-// does not do.
+// does not do. Finished ones are left out, by the last run's statuses too.
 //
 // Deliberately NOT ported, all Python-only checks with no Go home yet:
 // `preflight.validate_config_shape` (config.yaml key/type shape),
@@ -153,7 +153,7 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 					advice = append(advice, a.Problem())
 				}
 				if cfgErr == nil && cfg.Config.Verify.E2EByMoment() {
-					closers, closerAdvice := graph.CheckClosers(tf.Tasks, route)
+					closers, closerAdvice := graph.CheckClosers(current, route)
 					problems = append(problems, closers...)
 					advice = append(advice, closerAdvice...)
 				}

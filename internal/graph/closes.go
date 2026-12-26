@@ -7,6 +7,11 @@ package graph
 // Phase. A package's closing task depends, directly or through others, on
 // every other task of its package; a phase's, on every other task of its
 // phase. Only an id of that form closes anything.
+//
+// Finished work asks for nothing: a package whose tasks are all done, and a
+// done task with no package, need no closing task and a phase's need not depend
+// on them. A task sent back counts again, with the rest of its package. So the
+// statuses that matter are the current ones: hydrate the tasks first.
 
 import (
 	"cmp"
@@ -29,7 +34,7 @@ var taskIDForm = regexp.MustCompile(`^F(\d+)\.(\d+)\.T\d+$`)
 
 // PackageKey is the "<phase>.<package>" a task id like F6.1.T3 belongs to, or
 // "" for an id outside the atomizer's scheme (a synced issue, a hand-added
-// task). It is what project.PackageKey says, which graph cannot import.
+// task).
 func PackageKey(taskID string) string {
 	m := taskIDForm.FindStringSubmatch(taskID)
 	if m == nil {
@@ -51,19 +56,61 @@ func Closes(tasks []model.Task, id string) (pkg, phase bool) {
 		return false, false
 	}
 	reached := d.reach(at)
-	pkg, phase = true, true
+	pkg = true
+	var members []int
 	for i, t := range tasks {
-		if reached[i] {
-			continue
-		}
-		if PackageKey(t.ID) == key {
+		if !reached[i] && PackageKey(t.ID) == key {
 			pkg = false
 		}
 		if t.Phase == tasks[at].Phase {
-			phase = false
+			members = append(members, i)
 		}
 	}
-	return pkg, phase
+	return pkg, all(reached, asking(members, openTasks(tasks)))
+}
+
+// openTasks is which tasks still ask for a closing task: those of a package
+// with a task not done, and those with no package that are not done.
+func openTasks(tasks []model.Task) []bool {
+	pending := map[string]bool{}
+	for _, t := range tasks {
+		if t.Status != model.StatusDone {
+			pending[PackageKey(t.ID)] = true
+		}
+	}
+	open := make([]bool, len(tasks))
+	for i, t := range tasks {
+		if key := PackageKey(t.ID); key != "" {
+			open[i] = pending[key]
+		} else {
+			open[i] = t.Status != model.StatusDone
+		}
+	}
+	return open
+}
+
+// asking are the members a phase's closing task has to depend on: the open
+// ones, or all of them when the phase is finished.
+func asking(members []int, open []bool) []int {
+	var out []int
+	for _, i := range members {
+		if open[i] {
+			out = append(out, i)
+		}
+	}
+	if out == nil {
+		return members
+	}
+	return out
+}
+
+func all(reached []bool, members []int) bool {
+	for _, i := range members {
+		if !reached[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // Unit is a phase that has packages, or one of those packages.
@@ -75,6 +122,8 @@ type Unit struct {
 	Tasks []string
 	// Closer is the id of its closing task, or "" when it has none.
 	Closer string
+	// Finished: every task in it is done, so it needs no closing task.
+	Finished bool
 }
 
 // Units are the phases that have a package, in order, each followed by its
@@ -100,27 +149,22 @@ func Units(tasks []model.Task) []Unit {
 		}
 	}
 
+	open := openTasks(tasks)
 	unit := func(phase int, key string, members []int) Unit {
-		u := Unit{Phase: phase, Package: key, Tasks: make([]string, len(members))}
-		// A closing task depends on all the others, so it comes after all of
-		// them: only the last one in dependency order can be it.
-		last := members[0]
+		u := Unit{Phase: phase, Package: key, Tasks: make([]string, len(members)), Finished: true}
 		for n, i := range members {
 			u.Tasks[n] = tasks[i].ID
-			if rank[i] > rank[last] {
-				last = i
+			if tasks[i].Status != model.StatusDone {
+				u.Finished = false
 			}
 		}
-		if PackageKey(tasks[last].ID) == "" {
-			return u
+		need := members
+		if key == "" {
+			need = asking(members, open)
 		}
-		reached := d.reach(last)
-		for _, i := range members {
-			if !reached[i] {
-				return u
-			}
+		if c := d.closer(tasks, rank, members, need); c >= 0 {
+			u.Closer = tasks[c].ID
 		}
-		u.Closer = tasks[last].ID
 		return u
 	}
 
@@ -142,8 +186,9 @@ func Units(tasks []model.Task) []Unit {
 	return out
 }
 
-// PhaseComplete reports whether the phase has all its closing tasks: its own
-// and one per package that has a task in it. A phase with no package has none.
+// PhaseComplete reports whether the phase misses no closing task: neither its
+// own nor that of a package with a task in it, finished ones apart. A phase with
+// no package has none, and is not complete.
 func PhaseComplete(tasks []model.Task, phase int) bool {
 	in := map[string]bool{}
 	for _, t := range tasks {
@@ -156,7 +201,7 @@ func PhaseComplete(tasks []model.Task, phase int) bool {
 	complete := false
 	for _, u := range Units(tasks) {
 		if (u.Package == "" && u.Phase == phase) || in[u.Package] {
-			if u.Closer == "" {
+			if u.Closer == "" && !u.Finished {
 				return false
 			}
 			complete = true
@@ -177,6 +222,9 @@ func CheckClosers(tasks []model.Task, route func(key string) (model.RouteEntry, 
 		name := fmt.Sprintf("phase %d", u.Phase)
 		if u.Package != "" {
 			name = "package F" + u.Package
+		}
+		if u.Finished {
+			continue
 		}
 		if u.Closer != "" {
 			closes[u.Closer] = append(closes[u.Closer], name)
@@ -266,6 +314,39 @@ func (d deps) reach(from int) []bool {
 		}
 	}
 	return seen
+}
+
+// closer is the member that depends on every task of need, or -1. Such a task
+// comes after all of them, so only the members from the last one of need on can
+// be it: the latest first, and none that a failed one already depends on.
+func (d deps) closer(tasks []model.Task, rank, members, need []int) int {
+	last := need[0]
+	for _, i := range need {
+		if rank[i] > rank[last] {
+			last = i
+		}
+	}
+	var after []int
+	for _, i := range members {
+		if i == last || rank[i] > rank[last] {
+			after = append(after, i)
+		}
+	}
+	slices.SortStableFunc(after, func(a, b int) int { return cmp.Compare(rank[b], rank[a]) })
+	covered := make([]bool, len(d.on))
+	for _, c := range after {
+		if covered[c] || PackageKey(tasks[c].ID) == "" {
+			continue
+		}
+		reached := d.reach(c)
+		if all(reached, need) {
+			return c
+		}
+		for i, r := range reached {
+			covered[i] = covered[i] || r
+		}
+	}
+	return -1
 }
 
 // ranks numbers the tasks in dependency order: each above everything it depends

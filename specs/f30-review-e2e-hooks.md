@@ -262,6 +262,12 @@ so. Without `e2e_smoke` every task runs `e2e`. The re-verify before a merge and 
 run decide the same way. The `e2e_report` event and the evidence gain `suite`: `smoke`,
 `full`, or absent.
 
+**Finished work asks for nothing**, by the current statuses. A package or phase whose
+tasks are all `done` needs no closing task, so it gets no warning or error and does not
+keep a phase from having all of its own. A phase closer need not depend on the tasks of a
+finished package, nor on a `done` task of another ID form; a `done` task of an unfinished
+package still counts. A task sent back brings the need back.
+
 `orch validate`, only with `e2e_smoke` set: a **warning** for each package or phase with
 no closing task, saying its tasks each run the full suite; an **error** for a closing
 task whose route is `task_size: small` or whose backend is neither `claude` nor `codex`;

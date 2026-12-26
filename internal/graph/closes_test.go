@@ -3,6 +3,7 @@ package graph
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -215,5 +216,72 @@ func BenchmarkCloses(b *testing.B) {
 	}
 	for b.Loop() {
 		Closes(tasks, tasks[999].ID)
+	}
+}
+
+// done marks the tasks with these ids done.
+func done(tasks []model.Task, ids ...string) []model.Task {
+	for i := range tasks {
+		if slices.Contains(ids, tasks[i].ID) {
+			tasks[i].Status = model.StatusDone
+		}
+	}
+	return tasks
+}
+
+// A package or phase whose tasks are all done asks for no closing task, and a
+// phase's closing task need not depend on it.
+func TestFinishedWorkAsksForNothing(t *testing.T) {
+	// Package 1.1 has two loose ends; package 1.2 is a chain apart from it.
+	open := func() []model.Task {
+		return dag("F1.1.T1", "F1.1.T2", "gh-7", "F1.2.T1", "F1.2.T2:F1.2.T1")
+	}
+	cases := []struct {
+		name     string
+		tasks    []model.Task
+		complete bool
+		missing  int  // closer_missing warnings
+		phase    bool // F1.2.T2 closes the phase
+	}{
+		{name: "nothing done", tasks: open(), missing: 2},
+		{name: "the other package and the loose task done", tasks: done(open(), "F1.1.T1", "F1.1.T2", "gh-7"),
+			complete: true, phase: true},
+		{name: "a task of the other package reopened", tasks: done(open(), "F1.1.T2", "gh-7"), missing: 2},
+		{name: "the loose task still to do", tasks: done(open(), "F1.1.T1", "F1.1.T2"), missing: 1},
+		{name: "everything done", tasks: done(open(), "F1.1.T1", "F1.1.T2", "gh-7", "F1.2.T1", "F1.2.T2"),
+			complete: true},
+		// The phase's closer finished, then a task it depends on was sent back:
+		// it is still the phase's closing task.
+		{name: "reopened under a done phase closer",
+			tasks:    done(dag("F1.1.T1", "F1.2.T1:F1.1.T1"), "F1.2.T1"),
+			complete: true},
+	}
+	for _, c := range cases {
+		if got := PhaseComplete(c.tasks, 1); got != c.complete {
+			t.Errorf("%s: PhaseComplete = %v, want %v", c.name, got, c.complete)
+		}
+		problems, _ := CheckClosers(c.tasks, func(string) (model.RouteEntry, bool) { return model.RouteEntry{}, false })
+		if len(problems) != c.missing {
+			t.Errorf("%s: %d warnings, want %d: %q", c.name, len(problems), c.missing, kinds(problems))
+		}
+		if _, phase := Closes(c.tasks, "F1.2.T2"); c.name != "everything done" && phase != c.phase {
+			t.Errorf("%s: F1.2.T2 closes the phase: %v, want %v", c.name, phase, c.phase)
+		}
+	}
+	reopened := done(dag("F1.1.T1", "F1.2.T1:F1.1.T1"), "F1.2.T1")
+	if u := Units(reopened)[0]; u.Closer != "F1.2.T1" {
+		t.Errorf("the phase's closer is %q, want the done F1.2.T1", u.Closer)
+	}
+}
+
+// A closing task whose package and phase are finished is not asked for another
+// route.
+func TestFinishedWorkKeepsItsRoute(t *testing.T) {
+	route := func(string) (model.RouteEntry, bool) {
+		return model.RouteEntry{Backend: model.BackendPi, CLIModel: "x"}, true
+	}
+	problems, advice := CheckClosers(done(dag("F1.1.T1"), "F1.1.T1"), route)
+	if len(problems)+len(advice) != 0 {
+		t.Errorf("findings on finished work: %q %q", kinds(problems), kinds(advice))
 	}
 }

@@ -1123,6 +1123,11 @@ every other task of its package; a phase's, on every other task of its phase.
 There is no new field in `tasks.json`, and a task with an id of another form
 closes nothing.
 
+Finished work asks for nothing: a package or phase whose tasks are all `done`
+(by the last run's statuses) needs no closing task, and a phase's need not
+depend on a finished package, nor on a `done` task with an id of another form.
+A task sent back to the queue brings the need back.
+
 `e2e_smoke` is a list of commands like `e2e`: `orch doctor` and `orch run`
 report a program that is not installed, and the IDE asks before running them
 in a cloned project. A non-empty one also makes `orch validate` check the
