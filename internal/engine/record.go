@@ -129,6 +129,9 @@ func RecordStart(ctx context.Context, b state.Backend, runID string, d Dispatch,
 		extra["service_tier"] = *t
 	}
 	// What the work is reviewed against, for a run that takes it over.
+	if d.OriginID != "" {
+		extra["origin_id"], extra["origin_local"] = d.OriginID, d.OriginLocal
+	}
 	if d.BaseCommit != "" {
 		extra["base_commit"] = d.BaseCommit
 	}

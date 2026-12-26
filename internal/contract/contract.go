@@ -32,6 +32,10 @@ type Dispatch struct {
 	// StartCommit where the agent's own work starts; "" without a worktree.
 	// Both go in the dispatch event: a later run takes them from there.
 	BaseCommit, StartCommit string
+	// OriginID names the address the base was asked at, OriginLocal one on
+	// this machine: recorded so a later run notices another one.
+	OriginID    string
+	OriginLocal bool
 }
 
 // Outcome is everything one completed dispatch produced.

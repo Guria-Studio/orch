@@ -28,7 +28,7 @@ var errOriginDown = errors.New("origin did not answer a moment ago")
 func (m *Manager) Commits(taskID string) (base, start string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.landedOn(m.base[taskID]), m.start[taskID]
+	return m.standing(m.base[taskID]), m.start[taskID]
 }
 
 // RestoreCommits takes what an earlier run recorded at dispatch, where this
@@ -67,7 +67,7 @@ func (m *Manager) noteBase(taskID, baseBranch string, read bool) {
 	m.mu.Lock()
 	if sha != "" {
 		m.seen[baseBranch] = sha
-	} else if sha = m.landedOn(m.base[taskID]); sha == "" {
+	} else if sha = m.standing(m.base[taskID]); sha == "" {
 		sha = m.seen[baseBranch]
 	}
 	m.mu.Unlock()
@@ -102,7 +102,10 @@ func (m *Manager) remoteBase(taskID, baseBranch string) string {
 	}
 	if !has() {
 		if _, err := m.run(taskID, "git", "fetch", "origin", baseBranch); err != nil || !has() {
-			return ""
+			// origin may not be the address that answered any more.
+			if _, err := m.run(taskID, "git", "fetch", "--", m.origin.url, baseBranch); err != nil || !has() {
+				return ""
+			}
 		}
 	}
 	return fields[0]
@@ -139,21 +142,45 @@ func (m *Manager) Refresh(taskID, baseBranch string) {
 	m.base[taskID] = shared
 }
 
-// Landed records a land orch made, here or in an earlier run.
-func (m *Manager) Landed(commit string) {
+// Lands records the lands orch made on baseBranch, here or in earlier runs, and
+// which of all it knows a person has since taken off the branch.
+func (m *Manager) Lands(baseBranch string, commits []string) {
 	m.mu.Lock()
-	for _, known := range m.lands {
-		if known == commit {
-			m.mu.Unlock()
-			return
-		}
+	known := map[string]bool{}
+	for _, c := range m.lands {
+		known[c] = true
 	}
 	m.mu.Unlock()
-	out, err := m.run("", "git", "rev-parse", "--verify", "--quiet", commit+"^")
-	if err != nil {
-		return // not a commit of this clone
+	for _, c := range commits {
+		if known[c] {
+			continue
+		}
+		out, err := m.run("", "git", "rev-parse", "--verify", "--quiet", c+"^")
+		if err == nil {
+			m.landed(strings.TrimSpace(out), c)
+			known[c] = true
+		} // else not a commit of this clone
 	}
-	m.landed(strings.TrimSpace(out), commit)
+	if len(known) == 0 {
+		return
+	}
+	args := []string{"git", "rev-list", "--ignore-missing"}
+	for c := range known {
+		args = append(args, c)
+	}
+	out, err := m.run("", append(args, "--not", "refs/heads/"+baseBranch)...)
+	if err != nil {
+		return
+	}
+	gone := map[string]bool{}
+	for _, c := range strings.Fields(out) {
+		if known[c] {
+			gone[c] = true
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.gone = gone
 }
 
 // landed records a land orch made: commit on top of parent.
@@ -161,15 +188,29 @@ func (m *Manager) landed(parent, commit string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.lands[parent] = commit
+	delete(m.gone, commit)
 }
 
-// landedOn is base moved by the lands orch made on it, one after another, ""
-// for "". What something else put on the branch ends the chain: a task that
-// takes it in is charged with it. m.mu is held.
-func (m *Manager) landedOn(base string) string {
+// standing is base as the branch now has orch's lands: back off those a person
+// removed, then on over those made on it, one after another; "" for "". What
+// something else put on the branch ends the chain: a task that takes it in is
+// charged with it. m.mu is held.
+func (m *Manager) standing(base string) string {
+	for m.gone[base] {
+		parent := ""
+		for p, c := range m.lands {
+			if c == base {
+				parent = p
+			}
+		}
+		if parent == "" {
+			break
+		}
+		base = parent
+	}
 	for range len(m.lands) {
 		next, ok := m.lands[base]
-		if !ok {
+		if !ok || m.gone[next] {
 			break
 		}
 		base = next
@@ -177,9 +218,19 @@ func (m *Manager) landedOn(base string) string {
 	return base
 }
 
-// askOrigin is `git ls-remote --heads origin`, bounded by lsRemoteTimeout. An
+// askOrigin is `git ls-remote --heads` of the address read at the start,
+// bounded by lsRemoteTimeout. An
 // origin that did not answer is not asked again for originRetry.
 func (m *Manager) askOrigin(taskID string, refs ...string) (string, error) {
+	if err := m.trustedOrigin(); err != nil {
+		return "", err
+	}
+	m.originMoved()
+	if m.addressOf(m.origin.url) != m.origin.again {
+		m.warnOnce("worktree: git now rewrites origin's address (url.<base>.insteadOf) otherwise than when the run "+
+			"started; going on with what orch last knew", "origin", shown(m.origin.url))
+		return "", errOriginChanged
+	}
 	m.mu.Lock()
 	until := m.unreachable
 	m.mu.Unlock()
@@ -187,7 +238,7 @@ func (m *Manager) askOrigin(taskID string, refs ...string) (string, error) {
 		return "", errOriginDown
 	}
 	out, err := m.runWithin(min(m.timeout, lsRemoteTimeout), nil, taskID,
-		append([]string{"git", "ls-remote", "--heads", "origin"}, refs...)...)
+		append([]string{"git", "ls-remote", "--heads", "--", m.origin.url}, refs...)...)
 	if err != nil {
 		m.mu.Lock()
 		m.unreachable = m.now().Add(originRetry)
@@ -203,9 +254,6 @@ func (m *Manager) askOrigin(taskID string, refs ...string) (string, error) {
 // when there is no origin or it cannot be asked: nothing then counts as
 // published. Those this clone lacks are among them.
 func (m *Manager) Published(taskID string) []string {
-	if _, err := m.run(taskID, "git", "remote", "get-url", "origin"); err != nil {
-		return nil
-	}
 	out, err := m.askOrigin(taskID)
 	if err != nil {
 		return nil

@@ -132,7 +132,8 @@ func (m *Manager) forgetDeletedBranch(taskID string) {
 		return
 	}
 	heads, err := m.askOrigin(taskID, "refs/heads/"+m.BranchName(taskID))
-	if err != nil || strings.TrimSpace(heads) != "" {
+	// Another origin than the one asked says nothing of this ref.
+	if err != nil || strings.TrimSpace(heads) != "" || m.originMoved() {
 		return
 	}
 	args := []string{"git", "update-ref", "-d", ref}
