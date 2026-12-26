@@ -28,6 +28,9 @@ func TestAConflictQueuedWhenTheRunEndsDoesNotBlockTheNext(t *testing.T) {
 	if err := real.Bootstrap(context.Background(), f.s.Queue.AllTasks()); err != nil {
 		t.Fatal(err)
 	}
+	if err := real.StartRun(context.Background(), f.s.Opts.RunID, "auto"); err != nil {
+		t.Fatal(err)
+	}
 	f.s.Backend = NewStateRecorder(real)
 	if _, err := f.s.Refill(context.Background()); err != nil {
 		t.Fatal(err)
@@ -52,6 +55,7 @@ func TestAConflictQueuedWhenTheRunEndsDoesNotBlockTheNext(t *testing.T) {
 	f.s.capped, f.s.retryQueue = false, nil
 	clear(f.s.retryWorktree)
 	clear(f.s.conflictRetry)
+	clear(f.s.landConflicts)
 	f.s.Worktree = NewWorktreeManager(worktree.NewManager(root, false))
 	q, err := NewTaskQueue(f.s.Queue.AllTasks())
 	if err != nil {
@@ -59,8 +63,12 @@ func TestAConflictQueuedWhenTheRunEndsDoesNotBlockTheNext(t *testing.T) {
 	}
 	f.s.Queue = q
 	f.s.Queue.Hydrate(map[string]model.Status{"C-1": model.StatusTodo})
-	write(t, filepath.Join(f.fakeDir, "C-1.sh"), "true")
+	seen := filepath.Join(f.fakeDir, "seen")
+	write(t, filepath.Join(f.fakeDir, "C-1.sh"), "cat config.txt > '"+seen+"'")
 	f.runOnce(t)
+	if got := readSeen(t, seen); !strings.Contains(got, "port=82") {
+		t.Errorf("the next run did not go on over the branch: %q", got)
+	}
 	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
 		t.Fatalf("status = %s", got)
 	}
