@@ -1,4 +1,7 @@
-package verify
+// Package ocrtool tells what is known of the Open Code Review CLI, `ocr`, on
+// this machine. It is a leaf: the window asks it too, and may import nothing
+// that runs a project's commands.
+package ocrtool
 
 import (
 	"context"
@@ -12,10 +15,11 @@ import (
 	"time"
 )
 
-// MinOCRVersion is the oldest Open Code Review orch uses: before it a file of
-// the repository could read local files into the prompt
-// (GHSA-wwg6-qfxw-xffj).
-const MinOCRVersion = "1.11.1"
+// MinOCRVersion is the oldest Open Code Review orch uses: 1.15.1, the only
+// version whose output was captured (internal/verify/testdata/ocr). The
+// security floor is lower, 1.11.1: before it a file of the repository could
+// read local files into the prompt (GHSA-wwg6-qfxw-xffj).
+const MinOCRVersion = "1.15.1"
 
 const ocrCheckTimeout = 5 * time.Second
 
