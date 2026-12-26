@@ -1,16 +1,19 @@
 import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { visible } from "../agentTrust";
-import { dirtyKeys, draftOf, subscribeDrafts } from "../editor";
+import { dirtyKeys, subscribeDrafts } from "../editor";
 import { useT } from "../i18n";
 import "../i18n/quit";
 import type { UnsavedFile } from "../models";
-import { quitStore, type QuitStore } from "../quit";
+import { quitStore, unsavedFiles, type QuitStore } from "../quit";
 import { tabKey } from "../tabs";
 
 // The question before quitting (quit.ts): the files with unsaved changes,
 // apart those whose text has no copy on disk and would be lost, and the
 // conversations at work, which quitting stops. Cancel has the focus, so Enter
-// does not quit; Escape and a click outside are Cancel too.
+// does not quit; Escape and a click outside are Cancel too. Tab stays inside,
+// and the focus goes back where it was. It sits above the other dialogs (z-50,
+// the file conflict one mounts after this root) and under the toasts (z-60):
+// Go waits for an answer, so nothing may cover it.
 
 // How many files of a list are named.
 const SHOWN = 5;
@@ -44,7 +47,17 @@ export function QuitDialog({ store = quitStore }: { store?: QuitStore }) {
   const q = useSyncExternalStore(store.subscribe, store.snapshot);
   useSyncExternalStore(subscribeDrafts, dirtyKeys); // a file saved meanwhile leaves the list
   const cancel = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const open = !!q;
   const round = q?.round;
+  // A copy can fail, or succeed, while the question shows.
+  useSyncExternalStore(store.subscribeKept, () => (q ? unsavedFiles(q).map((f) => (store.isKept(f) ? "1" : "0")).join("") : ""));
+  // Before the effect below takes the focus.
+  useEffect(() => {
+    if (!open) return;
+    const before = document.activeElement as HTMLElement | null;
+    return () => before?.focus?.();
+  }, [open]);
   // From an effect, so only once the question is on screen: if it cannot be
   // drawn, the Go side quits by itself.
   useEffect(() => {
@@ -53,26 +66,30 @@ export function QuitDialog({ store = quitStore }: { store?: QuitStore }) {
     store.ack(round);
   }, [round, store]);
   if (!q) return null;
-  // Only what the page still has a draft for: a renamed file is listed under
-  // its old name too.
-  const files = (q.files ?? []).filter((f) => draftOf(tabKey({ kind: "file", root: f.root, path: f.path })));
+  const files = unsavedFiles(q);
   const chats = q.chats ?? [];
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       e.preventDefault();
       store.answer(false);
+    } else if (e.key === "Tab") {
+      const els = Array.from(box.current?.querySelectorAll<HTMLElement>("button") ?? []);
+      const i = els.indexOf(document.activeElement as HTMLElement);
+      const next = e.shiftKey ? (i <= 0 ? els.length - 1 : i - 1) : (i + 1) % els.length;
+      e.preventDefault();
+      els[next]?.focus();
     }
   };
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && store.answer(false)}>
+    <div className="fixed inset-0 z-[55] flex items-center justify-center bg-black/60 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && store.answer(false)}>
       {/* tabIndex: a click on its text keeps the focus, and Escape, in here. */}
-      <div role="alertdialog" tabIndex={-1} aria-modal="true" aria-labelledby="quit-title" onKeyDown={onKeyDown} className="w-[480px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl outline-none">
+      <div ref={box} role="alertdialog" tabIndex={-1} aria-modal="true" aria-labelledby="quit-title" aria-describedby="quit-body" onKeyDown={onKeyDown} className="w-[480px] max-w-[92vw] rounded-xl border border-line-strong bg-card p-4 shadow-2xl outline-none">
         <h2 id="quit-title" className="text-sm font-semibold">
           {t("quit.title")}
         </h2>
-        <div className="mt-2 max-h-[60vh] space-y-3 overflow-auto text-xs">
-          <Files id="quit-files" label={t("quit.files")} files={files.filter((f) => f.kept)} />
-          <Files id="quit-lost" label={t("quit.files_lost")} files={files.filter((f) => !f.kept)} warn />
+        <div id="quit-body" className="mt-2 max-h-[60vh] space-y-3 overflow-auto text-xs">
+          <Files id="quit-files" label={t("quit.files")} files={files.filter(store.isKept)} />
+          <Files id="quit-lost" label={t("quit.files_lost")} files={files.filter((f) => !store.isKept(f))} warn />
           {chats.length ? (
             <div role="group" aria-labelledby="quit-chats">
               <p id="quit-chats" className="text-muted-fg">

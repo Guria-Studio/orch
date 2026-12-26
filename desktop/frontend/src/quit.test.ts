@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Drafts: {}, Quit: {} }));
 
-import type { QuitAsk } from "./models";
+import { dropDraft, seedDraft } from "./editor";
+import type { QuitAsk, UnsavedFile } from "./models";
 import { createQuitStore } from "./quit";
+import { tabKey } from "./tabs";
 
 // The question before quitting, without its dialog: what is answered and when.
 
@@ -21,8 +23,10 @@ function setup() {
       return () => {};
     },
   };
-  const store = createQuitStore({ api, flush, scheduler, fail });
-  return { store, api, flush, fail, timers, resolveFlush: () => flushed() };
+  const outcomes: Record<string, boolean> = {};
+  const drafts = { flush, kept: (_: string, path: string) => outcomes[path], subscribe: () => () => {} };
+  const store = createQuitStore({ api, drafts, scheduler, fail });
+  return { store, api, flush, fail, timers, outcomes, resolveFlush: () => flushed() };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -114,5 +118,59 @@ describe("rounds", () => {
     h.resolveFlush();
     await settle();
     expect(h.api.Answer.mock.calls).toEqual([[2, true]]);
+  });
+});
+
+describe("a copy that fails after the yes", () => {
+  const key = tabKey({ kind: "file", root: "/w/a", path: "big.go" });
+  const files: UnsavedFile[] = [{ root: "/w/a", path: "big.go", kept: true }];
+  beforeEach(() => seedDraft(key, { root: "/w/a", path: "big.go", text: "x", base: "v1" }));
+  afterEach(() => dropDraft(key));
+
+  const yes = async (h: ReturnType<typeof setup>, fails: boolean) => {
+    h.store.answer(true);
+    if (fails) h.outcomes["big.go"] = false;
+    h.resolveFlush();
+    await settle();
+  };
+
+  it("shows the same round again instead of answering, and the second yes quits", async () => {
+    const h = setup();
+    h.store.onQuitAsked({ round: 1, files, chats: [] });
+    await yes(h, true);
+    expect(h.api.Answer).not.toHaveBeenCalled();
+    expect(h.store.snapshot()?.round).toBe(1);
+    expect(h.store.isKept(files[0])).toBe(false);
+    await yes(h, true);
+    expect(h.api.Answer.mock.calls).toEqual([[1, true]]);
+  });
+
+  it("asks once more per round only, however the copies go", async () => {
+    const h = setup();
+    h.store.onQuitAsked({ round: 1, files, chats: [] });
+    await yes(h, true);
+    delete h.outcomes["big.go"]; // shown as kept again
+    await yes(h, true);
+    expect(h.api.Answer.mock.calls).toEqual([[1, true]]);
+  });
+
+  it("does not ask again about a file that was already under the warning", async () => {
+    const h = setup();
+    h.outcomes["big.go"] = false;
+    h.store.onQuitAsked({ round: 1, files, chats: [] });
+    await yes(h, true);
+    expect(h.api.Answer.mock.calls).toEqual([[1, true]]);
+  });
+
+  it("asks about the newest round when one arrived while the yes waited", async () => {
+    const h = setup();
+    h.store.onQuitAsked({ round: 1, files, chats: [] });
+    h.store.answer(true);
+    h.store.onQuitAsked({ round: 2, files, chats: [] });
+    h.outcomes["big.go"] = false;
+    h.resolveFlush();
+    await settle();
+    expect(h.api.Answer).not.toHaveBeenCalled();
+    expect(h.store.snapshot()?.round).toBe(2);
   });
 });

@@ -67,8 +67,9 @@ unsaved changes or a conversation on this Mac is in the middle of a turn:
 
 - Unsaved text is kept and is back the next time (see below). Files whose text
   could not be kept are listed apart: save them first or it is lost.
-- Quitting stops a conversation in the middle of a turn; it can be continued
-  next time. Conversations on servers go on, since quitting only detaches from
+- Quitting stops the reply of a conversation in the middle of a turn; you can
+  continue the conversation next time (an agent that cannot resume its session
+  starts without the earlier context, and the thread says so). Conversations on servers go on, since quitting only detaches from
   them, and so does a run started with *Start run*.
 - A window that does not answer does not hold the quit: after 3 seconds
   without showing the question, orch quits.

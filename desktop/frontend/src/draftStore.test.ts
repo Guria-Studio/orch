@@ -606,3 +606,23 @@ describe("flush", () => {
     expect(s.calls[2]).toBe("keep a.ts=3");
   });
 });
+
+describe("kept", () => {
+  it("says how the last Keep of a file went, and tells who listens", async () => {
+    const h = setup();
+    await h.store.restore();
+    const heard = vi.fn();
+    h.store.subscribe(heard);
+    expect(h.store.kept(ROOT, "a")).toBeUndefined();
+    type("a", "one");
+    await h.answer();
+    expect(h.store.kept(ROOT, "a")).toBe(true);
+    type("a", "two");
+    await h.tick(500);
+    await h.answer(refused("drafts.write_failed", "a"));
+    expect(h.store.kept(ROOT, "a")).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(2);
+    editor.dropDraft(key("a"));
+    expect(h.store.kept(ROOT, "a")).toBeUndefined();
+  });
+});

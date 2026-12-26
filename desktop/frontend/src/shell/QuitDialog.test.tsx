@@ -9,7 +9,9 @@ import { setLanguage } from "../i18n";
 import type { QuitAsk, UnsavedFile } from "../models";
 import { createQuitStore } from "../quit";
 import { tabKey } from "../tabs";
+import { showConflictDialog } from "./files/ConflictDialogView";
 import { QuitDialog } from "./QuitDialog";
+import { Toaster } from "./Toaster";
 
 const seeded: string[] = [];
 function file(path: string, kept = true, root = "/w/a"): UnsavedFile {
@@ -22,10 +24,22 @@ const chat = { agent: "claude", folder: "/w/b" };
 
 function open(q: Partial<QuitAsk> = {}) {
   const api = { Ack: vi.fn(async (_: number) => {}), Answer: vi.fn(async (_: number, __: boolean) => {}) };
-  const store = createQuitStore({ api, flush: async () => {}, scheduler: { after: () => () => {} }, fail: () => {} });
+  const outcomes: Record<string, boolean> = {};
+  const heard = new Set<() => void>();
+  const drafts = {
+    flush: async () => {},
+    kept: (_: string, path: string) => outcomes[path],
+    subscribe: (fn: () => void) => (heard.add(fn), () => void heard.delete(fn)),
+  };
+  const outcome = (path: string, ok: boolean) =>
+    act(() => {
+      outcomes[path] = ok;
+      heard.forEach((fn) => fn());
+    });
+  const store = createQuitStore({ api, drafts, scheduler: { after: () => () => {} }, fail: () => {} });
   const view = render(<QuitDialog store={store} />);
   const ask = (next: Partial<QuitAsk>) => act(() => store.onQuitAsked({ round: 1, files: [], chats: [], ...next }));
-  return { api, store, view, ask, show: () => ask(q) };
+  return { api, store, view, ask, outcome, show: () => ask(q) };
 }
 
 afterEach(() => {
@@ -91,7 +105,7 @@ describe("the quit question", () => {
   it("shows no file text with only a conversation at work", () => {
     open({ chats: [chat] }).show();
     const text = screen.getByRole("alertdialog").textContent!;
-    expect(text).toContain("Working right now, quitting stops them:");
+    expect(text).toContain("Working right now. Quitting stops the reply; you can continue the conversation next time:");
     expect(text).toContain("claude");
     expect(text).toContain("/w/b");
     expect(text).not.toContain("Unsaved");
@@ -108,5 +122,55 @@ describe("the quit question", () => {
     expect(screen.getByRole("alertdialog", { name: title })).toBeTruthy();
     expect(screen.getByRole("button", { name: quit })).toBeTruthy();
     expect(screen.getByText(more)).toBeTruthy();
+  });
+});
+
+describe("the quit question over the window", () => {
+  const z = (el: Element) => Number(/(?:^| )z-\[?(\d+)/.exec(el.className)?.[1]);
+
+  it("is above the dialogs, the file conflict one too, and under the toasts", async () => {
+    render(<Toaster />);
+    const h = open();
+    await act(async () => void showConflictDialog([{ item: "a", existing: "a", itemDir: false, existingDir: false } as never], false));
+    h.show();
+    const overlay = screen.getByRole("alertdialog", { name: "Quit orch?" }).parentElement!;
+    const conflict = document.body.lastElementChild!.firstElementChild!;
+    const toasts = document.querySelector('[class*="pointer-events-none fixed"]')!;
+    expect(z(conflict)).toBe(50);
+    expect(z(overlay)).toBeGreaterThan(z(conflict));
+    expect(z(overlay)).toBeLessThan(z(toasts));
+    document.body.innerHTML = "";
+  });
+
+  it("describes itself with what it lists, what is lost included", () => {
+    open({ files: [file(".env", false)] }).show();
+    const id = screen.getByRole("alertdialog").getAttribute("aria-describedby")!;
+    expect(document.getElementById(id)!.textContent).toContain("will be lost");
+  });
+
+  it("keeps Tab inside, and gives the focus back after Cancel", () => {
+    const before = document.body.appendChild(document.createElement("button"));
+    before.focus();
+    open().show();
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    const quit = screen.getByRole("button", { name: "Quit" });
+    fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(quit);
+    fireEvent.keyDown(quit, { key: "Tab" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    expect(document.activeElement).toBe(before);
+    before.remove();
+  });
+
+  it("moves a file under the warning when its copy fails while it shows, and back", () => {
+    const h = open({ files: [file("a.go")] });
+    h.show();
+    const lost = () => screen.queryByRole("group", { name: /could not be kept/ });
+    expect(lost()).toBeNull();
+    h.outcome("a.go", false);
+    expect(within(lost()!).getByText("a.go")).toBeTruthy();
+    h.outcome("a.go", true);
+    expect(lost()).toBeNull();
   });
 });
