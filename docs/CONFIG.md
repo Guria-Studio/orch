@@ -439,7 +439,7 @@ The classes are `transient`, `timeout`, `rate_limit`, `version_drift`,
 | `transient`, `rate_limit` | `max_attempts` and `backoff_seconds`. A route's `failover` moves a task whose provider is out of quota whatever `max_attempts` says |
 | `version_drift` | `max_attempts`; its retry never waits |
 | `conflict` | `max_attempts` only (below) |
-| `timeout` | Nothing. A timeout is not retried, except that an agent still working when it was killed gets one more attempt with twice the time, once per task and run |
+| `timeout` | `max_attempts`, the dispatches of a task whose attempt timed out, the first included (0 and 1 retry nothing), and `backoff_seconds`, by default `retry.backoff_seconds`. Unwritten, a timeout is not retried. Either way an agent still working when it was killed first gets one more attempt with twice the time, once per task and run; that attempt counts. A small route hands its task over instead |
 | `ci_failed` | Nothing; `vcs.ci_max_retries` caps CI retries |
 
 A failure with no class of its own (output orch cannot read, or an unknown
