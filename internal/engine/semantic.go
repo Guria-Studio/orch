@@ -189,8 +189,9 @@ func (p *CIPoller) semanticBlocked(ctx context.Context, s *Scheduler, row state.
 	task, ok := s.Queue.Task(row.ID)
 	_, route, routed, err := s.currentRoute(ctx, task)
 	if err != nil {
-		s.logger().Warn("semantic collision: the task's route is not known; trying again", "task", row.ID, "err", err)
-		return false
+		// Still not to be merged, whether or not this was the last try.
+		p.unsent(ctx, s, row, reason, "its route is not known: "+err.Error())
+		return true
 	}
 	if !ok || !routed {
 		s.logger().Warn("semantic collision: the task or its route is not in this run; blocking", "task", row.ID)
@@ -212,10 +213,12 @@ func (p *CIPoller) semanticBlocked(ctx context.Context, s *Scheduler, row state.
 	if err := writeFeedback(wtPath, "Semantic collision with "+base+" — please fix", collisionFeedback(base, block)); err != nil {
 		s.logger().Error("writing the collision feedback failed; the retry runs without it", "task", row.ID, "err", err)
 	}
-	if !requeueOnPR(ctx, s, row, task, route, wtPath, "semantic collision with the base; sent to the agent") {
+	if err := reopenOnPR(ctx, s, row, task, route, wtPath, "semantic collision with the base; sent to the agent"); err != nil {
 		p.dropWorktree(ctx, s, row.ID)
-		return false
+		p.unsent(ctx, s, row, reason, err.Error())
+		return true
 	}
+	p.sent(row.ID)
 	if len(merge.Conflicts) > 0 {
 		s.conflictRetry[row.ID] = &prompt.Conflict{Base: base, Files: merge.Conflicts, Commits: merge.Commits}
 	}

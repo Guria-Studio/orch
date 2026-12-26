@@ -354,7 +354,7 @@ vcs:
   provider: github       # github | gitlab | local
   host: github.com
   auto_pr: true          # open a PR per finished task
-  ci_max_retries: 1      # CI-triggered re-dispatches before blocking
+  ci_max_retries: 1      # CI re-dispatches before blocking; 0 means 1 (retry.ci_failed.max_attempts: 0 means none)
   ci_poll_interval_s: 30
 ```
 
@@ -442,8 +442,19 @@ The classes are `transient`, `timeout`, `rate_limit`, `version_drift`,
 | `transient`, `rate_limit` | `max_attempts` and `backoff_seconds`. A route's `failover` moves a task whose provider is out of quota whatever `max_attempts` says |
 | `version_drift` | `max_attempts`; its retry never waits |
 | `conflict` | `max_attempts` only (below) |
-| `timeout` | Nothing. A timeout is not retried, except that an agent still working when it was killed gets one more attempt with twice the time, once per task and run |
-| `ci_failed` | Nothing; `vcs.ci_max_retries` caps CI retries |
+| `timeout` | `max_attempts`, the dispatches of a task whose attempt timed out, the first included (0 and 1 retry nothing), and `backoff_seconds`, by default `retry.backoff_seconds`. Unwritten, a timeout is not retried. Either way an agent still working when it was killed first gets one more attempt with twice the time, once per task and run; that attempt counts. A small route hands its task over instead |
+| `ci_failed` | `max_attempts`, the dispatches after a red CI, instead of `vcs.ci_max_retries` when written, and `backoff_seconds`, the wait before each (0 unwritten). The two zeros differ: `ci_failed.max_attempts: 0` sends nothing back, `vcs.ci_max_retries: 0` still means one |
+
+A red or conflicting PR whose task cannot go back to its agent is blocked, so
+the run can end: at once with no route for it or with worktree mode off; after
+three polls when its worktree cannot be rebuilt, the task cannot be reopened or
+a merge cannot be pushed; after ten when the forge keeps reporting a conflict
+the branch no longer has.
+
+A task on a `task_size: small` route that is still red after its limit is not
+blocked but handed over, to the same pull request with the CI logs, and the
+target gets the limit again. A limit of 0 blocks. A conflicting PR is not a
+cause: it stays on its route.
 
 A failure with no class of its own (output orch cannot read, or an unknown
 error) takes the scalars. Permission, budget and id-spoof failures are not
@@ -1075,6 +1086,8 @@ a note and verifies nothing.
    on PATH` — `orch run` prints it as a warning before the first dispatch, and
    the dashboard's Tools page lists it.
 2. **Review.** With `review: true`, after the commands pass, a provider reads
+   (unless [`guard.secrets: block`](#guard--new-484) finds a secret in it, and
+   then nobody does; `warn` and `off` send it anyway)
    the task's diff against the base, read-only, and applies the checklist,
    the same review `orch ci review` runs, plus what the task asked for: its
    title, description and its section of the spec (`specRef`, read from the
@@ -1569,6 +1582,20 @@ work through and lists the findings in the PR body. A finding names the file,
 the line and the kind of thing found, never the matched text. Files outside
 the task's `files` list are already named in the PR body for every task.
 
+The guard runs after the local review, so with `secrets: block` it also decides
+what the reviewer may see: a change it would block for a secret is not sent to
+any reviewer, and neither is one where a key in a known format is on any line of
+the diff that would be sent (removed and context lines too) or in the task's
+title, description or spec section. The project's commands still run, and the work is recorded as
+[review unavailable](#verify--new) with `the change looks like it holds a
+secret, so it was not sent for review`. A key only on a removed or context
+line, or in the task's text, does not block the task: it is just not reviewed.
+The formats are the guard's own, with no list of exceptions, so a made-up key in
+one of them, in a test fixture next to a changed line, costs that task its
+review. With `warn` or `off` the review runs as for
+any change: the diff, secret included, goes to the reviewer. `orch ci review`
+does not check; in CI the code is already on the remote.
+
 ### `watch` — new (#487)
 
 ```yaml
@@ -1706,8 +1733,16 @@ none, the task is blocked, saying to set one of the two keys. From then on no
 and time, and the next agent works on what the last one left. Work in which
 the guard finds something it blocks is not carried: the next agent starts
 without it, and it stays on the local salvage branch. An attempt that was
-resolving a merge and failed is not committed: the next agent gets the merge
-to resolve.
+resolving a merge and ends unresolved, failed, stopped or with its model
+server down, is not committed: the next agent gets the merge to resolve. A rebase, cherry-pick, revert, bisect or am left open is undone:
+what the worktree held goes to a salvage branch and the task's branch goes on
+as it was before; when that cannot be done the task blocks and names it. A run that ends before that attempt aborts the merge: the task then
+runs again from the base, and its finished work stays on a salvage branch,
+where `orch task salvage --id <id>` lists it and `--accept` takes it without
+paying for another attempt. The task's note says so. Work
+is not published while it adds conflict markers closed with the base branch's
+name, committed or not; markers the base already has, or written under other
+names, are content.
 
 **The cap.** One `orch run` hands over at most `max_handovers` tasks. The next
 one is blocked with `hand-over cap reached (<n> in this run)`, and the run starts
