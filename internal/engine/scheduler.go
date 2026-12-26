@@ -1201,6 +1201,9 @@ func (s *Scheduler) taskWorktree(ctx context.Context, task model.Task) (string, 
 		path, err := s.Worktree.Recreate(ctx, task.ID)
 		return path, "", err
 	}
+	if path, ok, err := s.owedWorktree(ctx, task); ok || err != nil {
+		return path, "", err
+	}
 	return s.Worktree.Create(ctx, task.ID, s.baseBranch(), s.taskEnv(task.ID), s.depsToMerge(ctx, task)...)
 }
 
