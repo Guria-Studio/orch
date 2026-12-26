@@ -534,11 +534,25 @@ prefer, [Open Code Review](https://github.com/alibaba/open-code-review), a free
 program (`ocr`) that calls a model of your choice through OpenRouter, can do
 that review instead. You lose nothing by not using it.
 
-**What leaves your computer.** The code of the change, and other files of the
-project that the reviewer opens while reading it, go to the provider (by
-default OpenRouter) under **your** key. OpenRouter charges your account for it,
-and that money is **not** counted in orch's spend or budgets. Give the key a
-credit limit on OpenRouter before you use it.
+**What leaves your computer.** To the provider (by default OpenRouter), under
+**your** key, go:
+
+- the change: your files before and after the task;
+- the task's title and description, its section of the spec, the review
+  checklist and your project's rules (the last three as they were before the
+  task started, so a change cannot write its own instructions);
+- any other file of the project that the reviewer decides to open while it
+  reads, changed or not.
+
+**Left out** of the copy it works on: files listed in `guard.protected_paths`,
+`.env` files, private keys and credential files, `.gitignore`,
+`.gitattributes`, the `.opencodereview/` folder and anything git does not
+track. A change that seems to hold a known secret, or that touches a protected
+or secret-looking file, is not sent at all, to this or any other reviewer, and
+the task is marked as not reviewed.
+
+OpenRouter charges your account, and that money is **not** counted in orch's
+spend or budgets. Give the key a credit limit on OpenRouter before you use it.
 
 **Turn it on**, in this order:
 
@@ -557,7 +571,10 @@ credit limit on OpenRouter before you use it.
 
    These are settings of `ocr` that only orch uses. A key you set for your own
    use of `ocr` is not read.
-3. In the project's `.orchestrator/config.yaml`:
+3. Tell the project to use it. On that same screen press *Use it in this
+   project*, type the *OpenRouter model* and press *Save* (*Stop using it*
+   undoes this; neither approves anything). Or edit the project's
+   `.orchestrator/config.yaml`:
 
    ```yaml
    verify:
@@ -571,7 +588,11 @@ credit limit on OpenRouter before you use it.
    project on a server, run the command there.
 
 **What it does with the result.** Findings marked critical or high send the
-task back to its agent. The rest are shown as minor.
+task back to its agent. The rest are shown as minor. OCR does not read every
+file (test files and types it does not know, for one): the dashboard and the
+desktop app say how many were not read and name them. When it skips a file that
+somebody has to read, such as a very large one, another AI reviews the change
+as well, and the screen says who.
 
 **When it cannot run** (not installed, not approved, no key, the service is
 down, or the model is the one that wrote the task), another installed AI among
@@ -580,8 +601,17 @@ task says why OCR did not run. **This spends your quota with that provider on
 every task** until OCR works again. If nobody can review, the task is not
 failed, but it is marked as not reviewed.
 
-A change that seems to hold a secret, or that touches a protected file, is not
-sent to any reviewer.
+`orch run` and `orch doctor` tell you before any money is spent. A run starts with one of these two
+lines:
+
+```
+note: Open Code Review will send this project's code to OpenRouter (model <id>).
+note: Open Code Review is not approved for this project on this machine, so it is sent nothing: run `orch approve ocr`.
+```
+
+`orch doctor` warns under `verify.reviewer` with what is missing and how
+to fix it: not approved, `ocr is not installed`, another program called `ocr`,
+too old, or `no key is set`. It does not check that the key works.
 
 #### End-to-end tests
 

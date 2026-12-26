@@ -486,7 +486,8 @@ func (r *Runner) holdOpenPRs() {
 			// Not polled: only a person can say what happens to it.
 			told[id] = true
 			s.logger().Warn("not dispatching a task whose pull request is red; `orch task set --id "+id+
-				" --status todo` starts it again", "task", id, "pr", row.PRURL)
+				" --status todo` starts it again, and `--status done` "+
+				"marks it done if you merged the pull request by hand", "task", id, "pr", row.PRURL)
 		}
 		return row.CIStatus == CIStatusPending || row.CIStatus == CIStatusFailure
 	}

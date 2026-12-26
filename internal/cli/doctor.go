@@ -165,7 +165,7 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 			used := usedBackends(tasks, rtr, paths.TasksJSON())
 			checks = append(checks, doctor.CheckPermissions(used, paths.Root, agySettingsPath(), doctor.CodexExecHelp)...)
 			checks = append(checks, doctor.CheckClaudeToolchain(paths.Root, cfg, slices.Contains(used, "claude")))
-			checks = append(checks, doctor.CheckReviewer(cfg, used, cliOnPath))
+			checks = append(checks, doctor.CheckRunReviewer(cmd.Context(), paths.Root, cfg, used, cliOnPath))
 			checks = append(checks, doctor.CheckRetry(cfg))
 			if c, ok := doctor.CheckHandover(cfg, rtr); ok {
 				checks = append(checks, c)
