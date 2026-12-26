@@ -12,6 +12,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -39,9 +40,14 @@ func (a originAddress) named() Origin {
 	return Origin{ID: hex.EncodeToString(sum[:8]), Local: isLocalAddress(a.url)}
 }
 
-// isLocalAddress reports a path or a file:// URL, not ssh's host:path.
+// remoteHelper is git's `<helper>::<address>`, ext:: included: a program on
+// this machine answers for it, whatever the address says.
+var remoteHelper = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*::`)
+
+// isLocalAddress reports a path, a file:// URL or a remote helper, not ssh's
+// host:path.
 func isLocalAddress(url string) bool {
-	if strings.HasPrefix(url, "file://") {
+	if strings.HasPrefix(url, "file://") || remoteHelper.MatchString(url) {
 		return true
 	}
 	if strings.Contains(url, "://") {
@@ -77,7 +83,10 @@ func (m *Manager) readOrigin() originAddress {
 // leadsHere reports a local address whose git directory is this repository's
 // own, a worktree of it included.
 func (m *Manager) leadsHere(url string) bool {
-	path := strings.TrimPrefix(url, "file://")
+	path, isFile := strings.CutPrefix(url, "file://")
+	if i := strings.IndexByte(path, '/'); isFile && i > 0 {
+		path = path[i:] // file://host/path: git reads the path here
+	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(m.root, path)
 	}
@@ -151,6 +160,12 @@ func (m *Manager) trustedOrigin() error {
 	if m.origin.self {
 		m.warnOnce("worktree: origin is this repository itself, so it says nothing of the remote; orch compares with "+
 			"what it last knew", "origin", shown(m.origin.url))
+		return errOriginLocal
+	}
+	if remoteHelper.MatchString(m.origin.url) && m.origin.named().ID != m.ApprovedOrigin {
+		m.warnOnce("worktree: origin is answered by a program on this machine (a `::` address); orch does not ask it "+
+			"and compares with what it last knew. If you set it on purpose, run `orch approve origin` in the project",
+			"origin", shown(m.origin.url))
 		return errOriginLocal
 	}
 	m.mu.Lock()

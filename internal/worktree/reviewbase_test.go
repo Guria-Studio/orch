@@ -220,7 +220,27 @@ func TestAnOriginTurnedLocalIsNotAsked(t *testing.T) {
 	}
 	runGit(t, repo, "remote", "set-url", "origin", origin)
 
-	for url, want := range map[string]bool{"/a/b": true, "../b": true, "file:///a": true, "./a:b": true,
+	// A helper is a program on this machine: not asked without the approval,
+	// history or none.
+	runGit(t, repo, "remote", "set-url", "origin", "ext::git %s "+origin)
+	runGit(t, repo, "config", "protocol.ext.allow", "always")
+	helper := NewManager(repo, true)
+	if got := helper.Published("T1"); got != nil {
+		t.Errorf("a helper was asked: %v", got)
+	}
+	_, id, _ = helper.Origin()
+	helper.ApprovedOrigin = id.ID
+	if got := helper.Published("T1"); len(got) != 1 {
+		t.Errorf("an approved helper: %v", got)
+	}
+	// file:// with a host that leads here is this repository too.
+	runGit(t, repo, "remote", "set-url", "origin", "file://localhost"+repo)
+	if _, _, self := NewManager(repo, true).Origin(); !self {
+		t.Error("file://localhost to this repository is not seen as itself")
+	}
+	runGit(t, repo, "remote", "set-url", "origin", origin)
+
+	for url, want := range map[string]bool{"ext::sh -c x": true, "codecommit::eu://r": true, "ssh://[::1]/r": false, "/a/b": true, "../b": true, "file:///a": true, "./a:b": true,
 		"git@host:o/r": false, "https://host/o/r": false, "ssh://host/r": false} {
 		if isLocalAddress(url) != want {
 			t.Errorf("isLocalAddress(%q) = %v", url, !want)
