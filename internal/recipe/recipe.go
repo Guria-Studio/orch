@@ -93,6 +93,14 @@ type Request struct {
 	Lists scaffold.ModelLists
 }
 
+// workBranch is the branch tasks land on.
+func (r Request) workBranch() string {
+	if r.WorkBranch == "" {
+		return DefaultWorkBranch
+	}
+	return r.WorkBranch
+}
+
 // Key is one key or route the recipe set or left.
 type Key struct {
 	Name string
@@ -158,6 +166,11 @@ func Apply(req Request) (Report, error) {
 			return rep, err
 		}
 	}
+	if req.New {
+		if err := makeWorkBranch(&rep, p.root, req.workBranch()); err != nil {
+			return rep, err
+		}
+	}
 	if budgets.write != nil {
 		if err := budgets.write(); err != nil {
 			return rep, err
@@ -201,6 +214,9 @@ func resolve(req Request) (want plan, provider, review string, err error) {
 	review = req.Review
 	if provider == config.DefaultOCRProvider {
 		review = strings.TrimPrefix(review, provider+"/")
+	}
+	if err := branchProblem(req.workBranch()); err != nil {
+		return want, "", "", err
 	}
 	switch {
 	case req.Exec == "":
@@ -482,16 +498,19 @@ func planConfig(rep *Report, req Request, want plan, provider, review string, p 
 		rep.left(per, fmt.Sprintf("it is %v", now))
 	}
 
-	branch := req.WorkBranch
-	if branch == "" {
-		branch = DefaultWorkBranch
+	branch := req.workBranch()
+	if !req.New {
+		rep.left("vcs.provider", "to have tasks land on a local branch, set by hand: vcs.provider: "+config.VCSProviderLocal)
+		rep.left("dispatch.base_branch", "to have tasks land on a local branch: git branch "+branch+
+			", then set by hand: dispatch.base_branch: "+branch)
+		return values
 	}
-	for _, kv := range [][2]string{{"vcs.provider", config.VCSProviderLocal}, {"dispatch.base_branch", branch}} {
-		if req.New {
-			set(kv[0], kv[1], "")
-		} else {
-			rep.left(kv[0], "to have tasks land on a local branch, set by hand: "+kv[0]+": "+kv[1])
-		}
+	set("vcs.provider", config.VCSProviderLocal, "")
+	set("dispatch.base_branch", branch, "")
+	// The branch the work started from. On the work branch itself there is
+	// nothing to tell, and origin's default stands.
+	if from := currentBranch(p.root); from != "" && from != branch {
+		set("vcs.pr_base", from, "")
 	}
 	return values
 }
