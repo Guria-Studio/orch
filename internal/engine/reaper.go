@@ -857,6 +857,8 @@ func (s *Scheduler) blockTask(ctx context.Context, entry *InFlight, reason strin
 				"exit_code":     out.Result.ExitCode,
 				"attempt":       entry.Attempt,
 				"failure_class": string(out.Failure),
+				// Not an attempt of its own: its cost is on the outcome.
+				"verdict": true,
 			}); err != nil {
 			s.logger().Error("recording the failure failed", "task", entry.Task.ID, "err", err)
 		}
@@ -1047,9 +1049,9 @@ type mergingWorktree interface {
 }
 
 // abortQueuedMerges undoes the merges left for an attempt this run will not
-// start: the next run knows nothing of them, and a worktree mid-merge blocks
-// its task. That run does the task again in a new worktree, keeping the finished
-// work on a salvage branch, so the task's note says how to take it instead.
+// start: a worktree mid-merge blocks its task. The task's note says what the
+// next run does: it goes on over the branch when that is owed (owed.go), and
+// else starts again, keeping the finished work on a salvage branch.
 // What a failed attempt had resolved, uncommitted, goes with the merge.
 func (s *Scheduler) abortQueuedMerges(ctx context.Context) {
 	wt, ok := s.Worktree.(mergingWorktree)
@@ -1068,6 +1070,10 @@ func (s *Scheduler) abortQueuedMerges(ctx context.Context) {
 			body := "the run ended before this task's conflict with " + conflict.Base + " was resolved. Its next run starts " +
 				"again from the PR's branch if the task has an open PR, else from " + conflict.Base + "; the finished work is kept: `orch task salvage --id " + id + "` lists it, and " +
 				"`--accept <branch>` takes it without paying for another attempt, leaving the conflict to resolve when you merge it."
+			if _, owed, err := s.owedRetry(ctx, id); err == nil && owed {
+				body = "the run ended before this task's conflict with " + conflict.Base + " was resolved. Its next run goes on " +
+					"over the task's branch, with the finished work; the conflict comes back when that work is merged."
+			}
 			if err := n.AddNote(ctx, id, state.Note{Author: "orch", Body: body}); err != nil {
 				s.logger().Error("recording the note failed", "task", id, "err", err)
 			}

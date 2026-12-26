@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ScrollText } from "lucide-react";
 import { Events } from "@wailsio/runtime";
 import { Projects, Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { ProjectRef, Task } from "../api";
+import { projectBase, type ProjectRef, type Task } from "../api";
 import { causeOf, type CodeParams } from "../coded";
 import { hostLabel, hostOf } from "../hosts";
-import { nextRun, type NextRun } from "../nextRun";
+import { nextRun, type NextRun, type RunOptions } from "../nextRun";
+import { startRun } from "../runStart";
 import { adviceLines } from "../taskSize";
 import { codedToast, toasts } from "../toasts";
 import { fmt, useLanguage, useT, type MessageKey } from "../i18n";
@@ -47,6 +48,9 @@ import { useRunData } from "./useRunData";
 // ended shows that, its detail below. While no run goes, a line under the
 // header counts the todo tasks a run would start from and names the ones with
 // advice (nextRun.ts); it only informs.
+
+// Its chunk loads at the first Start run (scripts/chunk-budget.mjs).
+const RunReview = lazy(() => import("./RunReview"));
 
 const END: Record<string, { key: MessageKey; fg: string }> = {
   finished: { key: "runfeed.end.finished", fg: "text-emerald-400" },
@@ -118,17 +122,17 @@ export function RunPanel({
   };
 
   const trust = useRunTrust(root);
-  const startRun = async () => {
+  const launch = async (options: RunOptions) => {
     const last = data.now?.run?.run_id;
-    const st = await withRunTrust(() => Projects.StartRun(root), { ask: trust.ask, trust: (hash) => Projects.TrustRunCommands(root, hash) });
+    const st = await withRunTrust(() => startRun(root, options), { ask: trust.ask, trust: (hash) => Projects.TrustRunCommands(root, hash) });
     if (st.running && !st.error && !st.errorCode) dispatch({ type: "started", replaced: last });
     return st;
   };
   const starting = useRef(new Set<string>()); // the roots whose start has not ended, its question included
-  const start = async () => {
+  const start = async (options: RunOptions = { small: false, stop_after_s: 0 }) => {
     if (starting.current.has(root)) return;
     starting.current.add(root);
-    await act(startRun).finally(() => starting.current.delete(root));
+    await act(() => launch(options)).finally(() => starting.current.delete(root));
     await Projects.AttachRunOutput(root, 0).catch(() => {});
   };
   const stop = () => {
@@ -177,7 +181,10 @@ export function RunPanel({
   const title = summary.startedAt ? t("runfeed.title_started", { time: fmt.time(summary.startedAt) }) : t("remote.run.title");
   const tip = [summary.runId && t("runfeed.title_tip", { run: summary.runId }), summary.startedAt && fmt.dateTime(summary.startedAt), !local && server].filter(Boolean).join(" · ");
 
-  const on = { start, stop, stopNow };
+  // The root whose sheet is open. With no project there is nothing to read,
+  // and Start run starts.
+  const [reviewing, setReviewing] = useState("");
+  const on = { start: () => (project ? setReviewing(root) : void start()), stop, stopNow };
   const label = { start: "remote.run.start", stop: "remote.run.stop", stopNow: "remote.run.stop_now" } as const;
   const btn = "rounded border border-line-strong px-2 py-0.5 hover:bg-white/8";
   return (
@@ -213,6 +220,18 @@ export function RunPanel({
         </p>
       )}
       {next && <Next next={next} onOpenTask={onOpenTask} />}
+      {project && reviewing === root && !live && (
+        <Suspense fallback={<></>}>
+          <RunReview
+            base={projectBase(project)}
+            onStart={(options) => {
+              setReviewing("");
+              void start(options);
+            }}
+            onCancel={() => setReviewing("")}
+          />
+        </Suspense>
+      )}
       {asking && (
         <div
           role="alertdialog"
@@ -306,6 +325,8 @@ function Summary({ s }: { s: RunSummary }) {
           ? t("runfeed.spent_of", { spent: fmt.usd(s.spentUSD), estimate: fmt.usd(s.estimateUSD) })
           : t("runfeed.spent", { spent: fmt.usd(s.spentUSD) })}
       </span>
+      {s.unpriced > 0 && <span>{t("runfeed.unpriced", { count: s.unpriced })}</span>}
+      {s.incomplete && <span>{t("runfeed.incomplete")}</span>}
       {left && <span>{t("runfeed.left", { time: left })}</span>}
       {s.waitingBudget > 0 && <span className="text-yellow-400">{t("runfeed.budget_waiting", { count: s.waitingBudget })}</span>}
     </div>

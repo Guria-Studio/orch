@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"time"
 
@@ -65,6 +66,11 @@ const (
 	// with the backend's RunEnd, not as the newest event. Go only.
 	EventRunEnded = "run_ended"
 
+	// EventRunStarted records what a run was started with when it is limited
+	// (--small, --stop-after): what is left of it is not the whole project.
+	// A plain run writes none. Go only.
+	EventRunStarted = "run_started"
+
 	// EventModelMismatch warns that an attempt's CLI ran another model,
 	// effort or service tier than its route asked for (#580): which fields,
 	// both sides, and a one-line detail. Go only.
@@ -123,6 +129,9 @@ func RecordStart(ctx context.Context, b state.Backend, runID string, d Dispatch,
 		extra["service_tier"] = *t
 	}
 	// What the work is reviewed against, for a run that takes it over.
+	if d.OriginID != "" {
+		extra["origin_id"], extra["origin_local"] = d.OriginID, d.OriginLocal
+	}
 	if d.BaseCommit != "" {
 		extra["base_commit"] = d.BaseCommit
 	}
@@ -314,6 +323,10 @@ func outcomeEvent(runID string, d Dispatch, o Outcome, ts string, attempt int) s
 			ev.Extra[k] = v
 		}
 	}
+	// What the attempt cost, as its spend row has it, on every outcome: the
+	// ones that failed are the ones a person must see. cost_usd is what the
+	// provider billed; the tokens let a reader price the rest.
+	maps.Copy(ev.Extra, costFields(spendRow(d, o, attempt)))
 	if o.Stopped {
 		// The run's answer to the operator's request, and the attempt's
 		// outcome in one row: cancelled, not failed.
@@ -329,7 +342,6 @@ func outcomeEvent(runID string, d Dispatch, o Outcome, ts string, attempt int) s
 	case o.Result.Success:
 		ev.EventType = EventSuccess
 		// Python's success event carries cost and duration, not exit_code.
-		ev.Extra["cost_usd"] = o.Result.CostUSD
 		ev.Extra["duration_s"] = o.Duration.Seconds()
 		return ev
 	case o.TimedOut:
@@ -344,6 +356,16 @@ func outcomeEvent(runID string, d Dispatch, o Outcome, ts string, attempt int) s
 		ev.Extra["failure_class"] = string(o.Failure)
 	}
 	return ev
+}
+
+// costFields is one spend row as an event carries it.
+func costFields(s state.Spend) map[string]any {
+	return map[string]any{
+		"cli_model": s.Model, "cost_usd": s.CostUSD,
+		"tokens_in": s.TokensIn, "tokens_out": s.TokensOut,
+		"cache_read_tokens": s.CacheReadTokens, "cache_creation_tokens": s.CacheCreationTokens,
+		"reasoning_tokens": s.ReasoningTokens,
+	}
 }
 
 // reasonLimit is Python's `(result.error_message or "unknown failure")[:500]`.
@@ -452,6 +474,11 @@ func (r StateRecorder) TaskEvents(ctx context.Context, taskID string) ([]project
 // AddNote writes a note on a task without moving it.
 func (r StateRecorder) AddNote(ctx context.Context, taskID string, note state.Note) error {
 	return r.Backend.AddNote(ctx, taskID, note)
+}
+
+// AllSpend reads the spend rows since a time, for a verify event's reviews.
+func (r StateRecorder) AllSpend(ctx context.Context, since time.Time) ([]state.Spend, error) {
+	return r.Backend.AllSpend(ctx, since)
 }
 
 // TaskPR reads the pull request URL recorded for a task; "" when it has none.

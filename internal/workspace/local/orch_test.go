@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/cli"
+	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
@@ -158,5 +160,20 @@ func TestOrchHTTPWithNoPortfolioAnswers503(t *testing.T) {
 		t.Error("RunStart answered before F7.2")
 	} else if code, _ := workspace.CodeOf(err); code != "remote.protocol" {
 		t.Errorf("RunStart = %v, want remote.protocol", err)
+	}
+}
+
+// A server's dashboard looks programs up where the host's runs would (the
+// login environment), not in the daemon's own.
+func TestOrchHTTPCarriesTheHostsEnvironment(t *testing.T) {
+	var got []string
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = router.EnvFrom(r.Context()) })
+	env := []string{"PATH=/login/bin"}
+	host := local.New(local.Options{Home: t.TempDir(), Env: env, Portfolio: func() (http.Handler, error) { return handler, nil }})
+	if _, err := host.Orch().HTTP(context.Background(), workspace.HTTPRequest{Path: "/api/preflight"}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, env) {
+		t.Errorf("environment = %v, want %v", got, env)
 	}
 }

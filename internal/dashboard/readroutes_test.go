@@ -35,6 +35,8 @@ type fakeState struct {
 	attempts   []state.Attempt
 	// quotas answers LatestQuota, which a `source: provider` budget reads.
 	quotas map[string]state.ProviderQuota
+	// providers is what ProviderStates answers.
+	providers []state.ProviderState
 
 	latestErr error
 	sinceErr  error
@@ -245,7 +247,7 @@ func (f *fakeState) LastEventByTask(_ context.Context, taskIDs []string) (map[st
 }
 
 func (f *fakeState) ProviderStates(context.Context) ([]state.ProviderState, error) {
-	return nil, nil
+	return f.providers, nil
 }
 
 func (f *fakeState) FiledFindings(context.Context) ([]state.FiledFinding, error) { return nil, nil }
@@ -530,6 +532,30 @@ func TestGraphNodesAndEdges(t *testing.T) {
 	} // The node card names its model, as the design draws it.
 	if got.Nodes[0].Model == "" {
 		t.Errorf("node %s has no model", got.Nodes[0].ID)
+	}
+}
+
+// The page adds up what attempts cost from their events: the table's price is
+// put on each as it is served.
+func TestEventsPriceTheAttempts(t *testing.T) {
+	s := newReadServer(t, &fakeState{events: []state.Event{
+		{TaskID: "T-1", EventType: "fail", TS: "2026-09-01T10:00:00Z",
+			Extra: map[string]any{"cli_model": "haiku", "cost_usd": 0.0, "tokens_in": 1_000_000.0}},
+		{TaskID: "T-2", EventType: "fail", TS: "2026-09-01T10:01:00Z",
+			Extra: map[string]any{"cli_model": "an-invented-model", "cost_usd": 0.0, "tokens_in": 10.0}},
+	}})
+
+	var got eventsPayload
+	decode(t, get(t, s, "/api/events"), &got)
+	extra := func(i int) map[string]any {
+		m, _ := got.Events[i].Raw["extra"].(map[string]any)
+		return m
+	}
+	if usd, _ := extra(0)["priced_usd"].(float64); usd <= 0 {
+		t.Errorf("priced attempt: extra = %v", extra(0))
+	}
+	if extra(1)["unpriced"] != true {
+		t.Errorf("unpriced attempt: extra = %v", extra(1))
 	}
 }
 

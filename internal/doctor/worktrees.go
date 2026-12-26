@@ -31,7 +31,7 @@ import (
 // None has a Python equivalent to port — internal/worktree (G4.1) postdates
 // preflight.py entirely, so this is new coverage the G4.5 brief asked for
 // directly rather than a port.
-func CheckOrphanWorktrees(root string) Check {
+func CheckOrphanWorktrees(root string, keep ...string) Check {
 	const name = "worktree.orphans"
 
 	registered := map[string]bool{}
@@ -69,7 +69,9 @@ func CheckOrphanWorktrees(root string) Check {
 	}
 	for _, branch := range strings.Split(branchOut, "\n") {
 		branch = strings.TrimSpace(branch)
-		if branch == "" {
+		// keep is the project's own branches, such as the one local tasks
+		// merge into, which a recipe names orch/work.
+		if branch == "" || slices.Contains(keep, branch) {
 			continue
 		}
 		if id, ok := worktree.SalvageTaskID(branch); ok {

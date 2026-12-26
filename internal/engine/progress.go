@@ -146,9 +146,10 @@ func reloadProgress(configYAML, root string) func() (config.ProgressReport, bool
 // ProgressScope is the part of the project a run may still work on, which
 // its ETA is about.
 type ProgressScope struct {
-	// Only and MaxTasks are the run's flags.
-	Only     string
-	MaxTasks int
+	// Only, MaxTasks and OnlySmall are the run's flags.
+	Only      string
+	MaxTasks  int
+	OnlySmall bool
 	// Started is the tasks this run has dispatched at least once, which is
 	// what MaxTasks bounds.
 	Started map[string]bool
@@ -214,7 +215,11 @@ func ProgressOf(ctx context.Context, p *project.Project, tasks []model.Task, sco
 	out.SpendUSD, out.EstimatedUSD = spend.Reported, spend.Estimated
 
 	left, maxTasks := scope.remaining(hydrated)
-	if e, err := p.EstimateTasks(ctx, left, scope.Only, maxTasks, elapsed(ctx, p, now)); err == nil {
+	estimateLeft := p.EstimateTasks
+	if scope.OnlySmall {
+		estimateLeft = p.EstimateSmallTasks
+	}
+	if e, err := estimateLeft(ctx, left, scope.Only, maxTasks, elapsed(ctx, p, now)); err == nil {
 		out.HasETA = true
 		out.Overdue = len(e.Tasks) > 0 && e.WallS == 0
 		out.ETA = time.Duration(e.WallS * float64(time.Second))

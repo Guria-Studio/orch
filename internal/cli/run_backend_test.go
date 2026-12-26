@@ -19,10 +19,12 @@ import (
 type countingBackend struct {
 	state.Backend
 	started int
+	marked  string // ORCH_IN_RUN while the run goes
 }
 
 func (c *countingBackend) StartRun(ctx context.Context, runID, mode string) error {
 	c.started++
+	c.marked = os.Getenv("ORCH_IN_RUN")
 	return c.Backend.StartRun(ctx, runID, mode)
 }
 
@@ -52,6 +54,7 @@ func TestRunProjectUsesThePassedBackend(t *testing.T) {
 		}
 	}
 	t.Setenv(engine.FakeProviderEnv, filepath.Join(root, "fake"))
+	t.Setenv("ORCH_IN_RUN", "")
 
 	flags := &projectFlags{root: root}
 	paths, cfg, err := loadProjectConfig(flags)
@@ -71,6 +74,9 @@ func TestRunProjectUsesThePassedBackend(t *testing.T) {
 		runOptions{mode: string(engine.ModeAuto), isolated: true, project: project.New(paths, cfg, passed)})
 	if err != nil {
 		t.Fatalf("runProject: %v", err)
+	}
+	if passed.marked == "" || os.Getenv("ORCH_IN_RUN") != "" {
+		t.Errorf("ORCH_IN_RUN = %q in the run, %q after", passed.marked, os.Getenv("ORCH_IN_RUN"))
 	}
 	if passed.started != 1 {
 		t.Errorf("the run started %d times through the passed backend, want 1", passed.started)

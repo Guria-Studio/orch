@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
 import type { RunOutputEvent } from "../runs";
@@ -47,6 +47,8 @@ async function pressed() {
   const view = render(page(app));
   await act(() => vi.dynamicImportSettled()); // the lazy run panel
   fireEvent.click(startButton()!);
+  // The sheet's Start is the one that asks the run of its host.
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Before the run" })).getByRole("button", { name: "Start" }));
   return { ...view, start };
 }
 
@@ -102,6 +104,6 @@ describe("Tasks when the project beside it changes", () => {
     expect(toasts.snapshot().visible[0]).toMatchObject({ kind: "error", code: "run.untrusted_commands" });
     expect(question()).toBeNull();
     expect(h.projects.TrustRunCommands).not.toHaveBeenCalled();
-    expect(h.projects.StartRun.mock.calls).toEqual([[app.root]]);
+    expect(h.projects.StartRun.mock.calls).toEqual([[app.root, { small: false, stop_after_s: 0 }]]);
   });
 });

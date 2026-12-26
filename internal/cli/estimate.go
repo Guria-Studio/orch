@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Guria-Studio/orch/internal/estimate"
+	"github.com/Guria-Studio/orch/internal/model"
 )
 
 // newEstimateCmd is `orch estimate`: what the next `orch run` would dispatch,
@@ -16,6 +17,7 @@ func newEstimateCmd(flags *projectFlags) *cobra.Command {
 		asJSON   bool
 		only     string
 		maxTasks int
+		small    bool
 	)
 	cmd := &cobra.Command{
 		Use:   "estimate",
@@ -34,6 +36,12 @@ func newEstimateCmd(flags *projectFlags) *cobra.Command {
 			}
 			defer func() { _ = p.Close() }()
 			e, err := p.Estimate(ctx, only, maxTasks)
+			if small && err == nil {
+				var tasks []model.Task
+				if tasks, err = p.Tasks(ctx); err == nil {
+					e, err = p.EstimateSmallTasks(ctx, tasks, only, maxTasks, nil)
+				}
+			}
 			if err != nil {
 				return withExitCode(1, err)
 			}
@@ -46,6 +54,7 @@ func newEstimateCmd(flags *projectFlags) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the estimate as JSON")
 	cmd.Flags().StringVar(&only, "only", "", "As `orch run --only`: only tasks whose id matches this glob")
+	cmd.Flags().BoolVar(&small, "small", false, "As `orch run --small`: only tasks of a small route")
 	cmd.Flags().IntVar(&maxTasks, "max-tasks", 0, "As `orch run --max-tasks`: at most this many tasks; 0 means no limit")
 	return cmd
 }

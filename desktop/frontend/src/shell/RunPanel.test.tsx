@@ -50,7 +50,7 @@ describe("RunPanel", () => {
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "Start run" }));
     expect(await screen.findByRole("button", { name: "Stop run" })).toBeTruthy();
-    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root, { small: false, stop_after_s: 0 });
     expect(screen.getByText("Running")).toBeTruthy();
   });
 
@@ -90,6 +90,22 @@ describe("RunPanel", () => {
   });
 });
 
+// With a project to read, Start run shows what it would do first (RunReview).
+describe("RunPanel's Start run with a project", () => {
+  it("opens the sheet, and only its Start starts the run", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) })));
+    render(<RunPanel root={root} server="devbox" running={false} project={{ project_id: "app" }} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    const sheet = await screen.findByRole("dialog", { name: "Before the run" });
+    expect(h.projects.StartRun).not.toHaveBeenCalled();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Start" }));
+    await vi.waitFor(() => expect(h.projects.StartRun).toHaveBeenCalledWith(root, { small: false, stop_after_s: 0 }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+});
+
 // An Estimate's Run in the chat opens the tasks tab with confirmRun (arch
 // 004 D9): the panel asks once, and only its Start starts the run.
 describe("RunPanel asked to confirm a run", () => {
@@ -110,7 +126,7 @@ describe("RunPanel asked to confirm a run", () => {
     const dialog = screen.getByRole("alertdialog", { name: "Start the run?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
     await vi.waitFor(() => expect(h.projects.StartRun).toHaveBeenCalledTimes(1));
-    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root, { small: false, stop_after_s: 0 });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(handled).toHaveBeenCalledTimes(1);
   });
@@ -142,7 +158,7 @@ describe("RunPanel of a project on this Mac", () => {
     expect(screen.getByText("on this Mac")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Start run" }));
     expect(await screen.findByRole("button", { name: "Stop run" })).toBeTruthy();
-    expect(h.projects.StartRun).toHaveBeenCalledWith(local);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(local, { small: false, stop_after_s: 0 });
   });
 
   it("reports nothing when no run has written a log yet", async () => {
@@ -207,6 +223,19 @@ describe("RunPanel's activity feed and summary", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  // A `--small` run leaves the normal tasks: the header must not count them.
+  it.each([
+    ["a live run of small tasks", { only_small: true }, "?only_small=true"],
+    ["one that ended", { only_small: true, status: "ended" }, ""],
+    ["a run with no such field", {}, ""],
+  ])("asks what is left of %s", async (_, run, query) => {
+    const fetched = api([], run);
+    vi.stubGlobal("fetch", fetched);
+    await mountFeed();
+    const asked = fetched.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/api/estimate"));
+    expect(asked[asked.length - 1]).toBe(`/r/ab12cd34/p/app/api/estimate${query}`);
   });
 
   it("titles the run by when it started, the run id in its tooltip, the server by name", async () => {
@@ -327,13 +356,18 @@ describe("RunPanel's activity feed and summary", () => {
   it("does not give a run just started the last one's end", async () => {
     const run: Record<string, unknown> = { status: "ended", end_reason: "failed", end_detail: "boom" };
     await mountEnded(run);
-    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    await startFromSheet();
     await screen.findByRole("button", { name: "Stop run" });
     await act(async () => {});
     expect(state()).toBe("Running");
     expect(screen.queryByTestId("run-end-detail")).toBeNull();
   });
 
+  // With a project, Start run opens the sheet first, and its Start starts.
+  const startFromSheet = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Before the run" })).getByRole("button", { name: "Start" }));
+  };
   const button = (name: string) => screen.queryByRole("button", { name });
   const panel = (running: boolean) => <RunPanel root={root} server="ab12cd34" running={running} project={project} />;
   const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -345,9 +379,9 @@ describe("RunPanel's activity feed and summary", () => {
     render(panel(true));
     await pass(100);
     expect([state(), button("Stop run")]).toEqual(["Died", null]);
-    fireEvent.click(button("Start run")!);
+    await startFromSheet();
     await pass(100);
-    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root, { small: false, stop_after_s: 0 });
     expect(state()).toBe("Running");
     expect(button("Stop run")).toBeTruthy();
     fireEvent.click(button("View log")!);

@@ -16,6 +16,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/ocrtool"
+	"github.com/Guria-Studio/orch/internal/router"
 )
 
 // CheckReviewer warns when verify's review cannot happen for some task
@@ -154,17 +155,31 @@ func CheckRunReviewer(ctx context.Context, root string, cfg config.Config, write
 
 	provider, model := cfg.Verify.OCRProvider, cfg.Verify.ReviewModel
 	valid := approvals.ValidOCR(provider, model)
+	// What did not answer before ctx ended is not said to be missing: who set
+	// a deadline asks only for what is known.
 	switch {
+	case ctx.Err() != nil:
 	case valid != nil:
 		lacks(approvals.Printable(valid.Error()), "Fix it in .orchestrator/config.yaml.")
-	case OCRApproved(ctx, root, cfg, func(msg string) { detail = append(detail, msg) }):
-		detail = append(detail, approvals.OCRSentence(provider, model))
 	default:
-		lacks("Open Code Review is not approved for this project on this machine, so it is sent nothing",
-			"Run `orch approve ocr`.")
+		unread := ""
+		switch approved := OCRApproved(ctx, root, cfg, func(msg string) { unread = msg }); {
+		case approved:
+			detail = append(detail, approvals.OCRSentence(provider, model))
+		case ctx.Err() != nil: // cut off: nothing is known of it
+		case unread != "":
+			lacks("could not tell whether Open Code Review is approved for this project: "+unread, "")
+		default:
+			lacks("Open Code Review is not approved for this project on this machine, so it is sent nothing",
+				"Run `orch approve ocr`.")
+		}
 	}
 
-	check := ocrtool.CheckOCR(ctx, os.Environ())
+	environ := router.EnvFrom(ctx)
+	if environ == nil {
+		environ = os.Environ()
+	}
+	check := ocrtool.CheckOCR(ctx, environ)
 	switch {
 	case !check.Installed:
 		lacks("ocr is not installed", "Install it: brew install open-code-review.")
@@ -174,6 +189,7 @@ func CheckRunReviewer(ctx context.Context, root string, cfg config.Config, write
 	case check.TooOld:
 		lacks("ocr "+check.Version+" is too old ("+ocrtool.MinOCRVersion+" or newer)",
 			"Update it: brew upgrade open-code-review.")
+	case check.Problem != "" && ctx.Err() != nil: // it did not answer
 	case check.Problem != "":
 		lacks("ocr could not be checked: "+approvals.Printable(check.Problem), "")
 	case valid == nil:
@@ -183,6 +199,7 @@ func CheckRunReviewer(ctx context.Context, root string, cfg config.Config, write
 			detail = append(detail, "a key is set (whether it works is not checked)")
 		case err == nil && exit == 1:
 			lacks("no key is set", setKey)
+		case ctx.Err() != nil: // it did not answer
 		default:
 			lacks("could not tell whether a key is set", "")
 		}
@@ -216,7 +233,7 @@ func probeOCRKey(ctx context.Context, provider, model string) (int, error) {
 	if _, err := os.Stat(home); errors.Is(err, os.ErrNotExist) {
 		return 1, nil
 	}
-	bin, err := exec.LookPath("ocr")
+	bin, err := router.LookPath(ctx, "ocr")
 	if err != nil {
 		return 0, err
 	}
@@ -233,13 +250,16 @@ func probeOCRKey(ctx context.Context, provider, model string) (int, error) {
 	env := []string{"OCR_HOME=" + home, "OCR_NO_UPDATE=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"}
 	for _, k := range []string{"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "OPENROUTER_API_KEY",
 		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
-		if v, ok := os.LookupEnv(k); ok {
+		if v, ok := lookupEnv(ctx, k); ok {
 			env = append(env, k+"="+v)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, ocrProbeTimeout)
 	defer cancel()
 	run := func(name string, args ...string) error {
+		if found, err := router.LookPath(ctx, name); err == nil {
+			name = found
+		}
 		cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- git, or the ocr on the person's PATH; provider and model passed ValidOCR
 		cmd.Dir, cmd.Env = repo, env
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -271,4 +291,19 @@ func probeOCRKey(ctx context.Context, provider, model string) (int, error) {
 		return exit.ExitCode(), nil
 	}
 	return 0, err
+}
+
+// lookupEnv is os.LookupEnv in ctx's environment (router.WithEnv).
+func lookupEnv(ctx context.Context, name string) (string, bool) {
+	env := router.EnvFrom(ctx)
+	if env == nil {
+		return os.LookupEnv(name)
+	}
+	value, found := "", false
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, name+"="); ok {
+			value, found = v, true
+		}
+	}
+	return value, found
 }

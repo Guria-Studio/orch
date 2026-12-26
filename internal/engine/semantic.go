@@ -175,7 +175,7 @@ func (p *CIPoller) semanticBlocked(ctx context.Context, s *Scheduler, row state.
 	if len(block) == 0 {
 		return false
 	}
-	if s.capped {
+	if s.capped || s.expired() || s.leftRed(ctx, row.ID, nil) {
 		// Not merged, and not sent back to an agent that would never start.
 		return true
 	}

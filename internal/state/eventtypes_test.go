@@ -150,6 +150,8 @@ var goOnlyEventTypes = map[string]bool{
 	// How a run ended (finished, stopped, stuck or failed), its last event:
 	// without it a stopped, stuck or failed run looks like any other.
 	"run_ended": true,
+	// The limits of a run (--small, --stop-after), for what reads what is left.
+	"run_started": true,
 	// A wait on a provider's budget is over. A type of its own, not a
 	// budget_pause with another field: the dedup hash does not cover extra.
 	"budget_resumed": true,

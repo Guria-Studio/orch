@@ -85,6 +85,8 @@ func shownStderr(stderr string) string {
 // underlying git commands are not synchronized against each other beyond
 // what git itself serializes (its own index/ref locks).
 type Manager struct {
+	// ApprovedOrigin names the local origin a person approved, "" for none.
+	ApprovedOrigin string
 	// now stamps a salvage branch's name.
 	now func() time.Time
 
@@ -105,6 +107,13 @@ type Manager struct {
 	base, seen, lands map[string]string
 	// unreachable is until when origin is not asked again.
 	unreachable time.Time
+	// origin is the address read when the Manager was made; localSuspect that
+	// it turned local since earlier dispatches; warned what was said once.
+	origin       originAddress
+	localSuspect bool
+	warned       map[string]bool
+	// gone are lands a person has taken off the branch.
+	gone map[string]bool
 	// merged is the last clean merge MergeBase committed for a task.
 	merged map[string]baseMerge
 	// setupEnv is the environment each task's setup ran with, for the
@@ -121,7 +130,7 @@ func NewManager(root string, pushEnabled bool) *Manager {
 	if err != nil {
 		abs = root
 	}
-	return &Manager{
+	m := &Manager{
 		now:         time.Now,
 		root:        abs,
 		pushEnabled: pushEnabled,
@@ -133,7 +142,11 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		lands:       map[string]string{},
 		setupEnv:    map[string][]string{},
 		merged:      map[string]baseMerge{},
+		warned:      map[string]bool{},
+		gone:        map[string]bool{},
 	}
+	m.origin = m.readOrigin()
+	return m
 }
 
 // dirSuffix names the directory holding a project's task worktrees: it sits

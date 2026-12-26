@@ -162,6 +162,40 @@ func runAllowed(ctx context.Context, root string) error {
 // .orchestrator/, and name no command that ctx does not carry as allowed
 // (runAllowed).
 func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, error) {
+	return r.StartWith(ctx, root, workspace.RunOptions{})
+}
+
+// errRunOptionsUnsupported is run.options_unsupported.
+func errRunOptionsUnsupported() error {
+	return workspace.NewCoded("run.options_unsupported",
+		"nothing was started: this orch is too old to start a run with options: upgrade it")
+}
+
+// runArgs is the argv after `orch`.
+func runArgs(root string, opts workspace.RunOptions) []string {
+	args := []string{"run", "--project-root", root}
+	if opts.Small {
+		args = append(args, "--small")
+	}
+	if opts.StopAfterS > 0 {
+		args = append(args, "--stop-after", strconv.Itoa(opts.StopAfterS)+"s")
+	}
+	return args
+}
+
+// refusedOptions reports that the run whose log this is ended on a flag its
+// orch does not have.
+func refusedOptions(logPath string) bool {
+	b, err := os.ReadFile(logPath) // #nosec G304 -- the log this package just made
+	return err == nil && (strings.Contains(string(b), "unknown flag: --small") ||
+		strings.Contains(string(b), "unknown flag: --stop-after"))
+}
+
+// StartWith is Start with options.
+func (r *Runs) StartWith(ctx context.Context, root string, opts workspace.RunOptions) (workspace.RunState, error) {
+	if opts.StopAfterS < 0 {
+		return workspace.RunState{}, workspace.NewCoded("remote.protocol", "run.start: stop_after_s is negative", "detail", "stop_after_s")
+	}
 	rt, err := Admit(ctx, r.opts.Roots, root)
 	if err != nil {
 		return workspace.RunState{}, err
@@ -209,7 +243,7 @@ func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, erro
 
 	// Argv, never a shell; no context: cancelling the request must not kill
 	// the run.
-	cmd := exec.Command(bin, "run", "--project-root", root) // #nosec G204 -- the host's own orch binary, by argv
+	cmd := exec.Command(bin, runArgs(root, opts)...) // #nosec G204 -- the host's own orch binary, by argv
 	cmd.Args[0] = "orch"
 	cmd.Dir = root
 	cmd.Env = r.env()
@@ -246,6 +280,9 @@ func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, erro
 
 	state := workspace.RunState{Running: true, PID: pid, Started: rec.Started, Log: logPath}
 	if !r.waitLocked(stateDir, pid, exited) {
+		if opts != (workspace.RunOptions{}) && refusedOptions(logPath) {
+			return workspace.RunState{}, errRunOptionsUnsupported()
+		}
 		state.Running = false
 		state.Error = "the run exited before it started; its log says why"
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/graph"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/sandbox"
 	"github.com/Guria-Studio/orch/internal/scaffold"
@@ -128,7 +129,7 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 				return routeBackend(rtr, key)
 			}))
 			// Ask only the CLIs this router uses: each is a process, bounded.
-			lists, _ := scaffold.DiscoverModelsPatiently(cmd.Context(), func(b model.Backend) bool {
+			lists, _ := scaffold.DiscoverModelsPatiently(scaffold.WithDir(cmd.Context(), paths.Root), func(b model.Backend) bool {
 				for _, e := range rtr {
 					if e.Backend == b {
 						return router.OnPath(b)
@@ -137,18 +138,24 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 				return false
 			})
 			checks = append(checks, doctor.CheckModelsAvailable(rtr, lists))
+			checks = append(checks, checkOpenModels(cmd.Context(), rtr)...)
 			backends := doctor.ReferencedBackends(tasks, rtr)
 			checks = append(checks, doctor.CheckBackends(backends)...)
 			checks = append(checks, doctor.CheckCLIVersions(cmd.Context(), backends, cliLatest(cfg))...)
 			checks = append(checks, doctor.CheckBudgetPreset(budget.ResolvePath(paths.Root, paths.ConfigYAML, cfg.BudgetsConfig), cfg.BudgetsPreset, cfg.TypicalDispatchToken,
 				dispatchSizes(cmd.Context(), paths, cfg))...)
-			checks = append(checks, doctor.CheckOrphanWorktrees(paths.Root))
+			checks = append(checks, doctor.CheckOrphanWorktrees(paths.Root, cfg.Dispatch.BaseBranch, cfg.VCS.PRBase))
 			checks = append(checks, doctor.CheckVCSReadiness(paths.Root, doctor.VCSConfig{
 				WorktreeMode: cfg.Dispatch.WorktreeMode,
 				AutoPR:       cfg.VCS.AutoPR,
 				Provider:     cfg.VCS.Provider,
 				Host:         cfg.VCS.Host,
 			})...)
+			if cfg.Dispatch.WorktreeMode {
+				if c, ok := doctor.CheckBaseBranch(paths.Root, cfg.Dispatch.BaseBranch); ok {
+					checks = append(checks, c)
+				}
+			}
 			checks = append(checks, doctor.CheckMCPConfig(paths.Root))
 			checks = append(checks, doctor.CheckCIStack(paths.Root))
 			if cfg.VCS.AutoPR && cfg.VCS.Provider != config.VCSProviderLocal {
@@ -203,6 +210,26 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 		"With --smoke: run CLI on MODEL, one it lists (CLI=MODEL, repeatable); needed for a CLI no orch route runs, whose models' cost orch does not know")
 	cmd.Flags().BoolVar(&keep, "keep", false, "With --smoke: leave the temporary project (its logs and database) in place and print where")
 	return cmd
+}
+
+// checkOpenModels is the two checks of a model of one's own (F31): a server
+// open to anyone, and a small pi route whose context nobody declared.
+func checkOpenModels(ctx context.Context, rtr router.Router) []doctor.Check {
+	var out []doctor.Check
+	if c, ok := (doctor.OpenServers{PiDir: providers.PiAgentDir()}).Check(ctx, rtr); ok {
+		out = append(out, c)
+	}
+	// pi is asked only when a route needs what its list says.
+	if _, needed := doctor.CheckPiContext(rtr, nil); !needed {
+		return out
+	}
+	var list []byte
+	if router.OnPath(model.BackendPi) {
+		// Unread, the check says so.
+		list, _ = scaffold.ModelListOutput(ctx, model.BackendPi)
+	}
+	c, _ := doctor.CheckPiContext(rtr, list)
+	return append(out, c)
 }
 
 func buildDoctorPayload(paths config.Paths, cfg config.Config, checks []doctor.Check) doctorPayload {

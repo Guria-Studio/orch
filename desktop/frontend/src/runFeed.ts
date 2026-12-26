@@ -244,6 +244,7 @@ const EVENTS: Record<string, EventWords> = {
   knowledge_edited: { severity: "info", key: "runfeed.ev.knowledge_edited", detail: (x) => words(str(x, "action"), str(x, "lesson")) },
   knowledge_used: { severity: "muted", key: "runfeed.ev.knowledge_used", detail: list("lessons") },
   sprint_done: { severity: "ok", key: "runfeed.ev.sprint_done" },
+  run_started: { severity: "info", key: "runfeed.ev.run_started" },
   run_ended: { severity: (x) => runEnd(x).severity, key: (x) => runEnd(x).key, detail: field("detail") },
   files_overlap: { severity: "warn", key: "runfeed.ev.files_overlap", detail: field("with") },
   branch_conflict: { severity: "warn", key: "runfeed.ev.branch_conflict", detail: field("with") },

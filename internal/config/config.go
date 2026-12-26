@@ -533,10 +533,13 @@ const VCSProviderLocal = "local"
 // VCS drives PR creation and CI polling through the `gh` / `glab` CLIs, or,
 // with Provider "local", merges finished tasks into the base here.
 type VCS struct {
-	Provider        string `yaml:"provider"`
-	Host            string `yaml:"host"`
-	AutoPR          bool   `yaml:"auto_pr"`
-	CIMaxRetries    int    `yaml:"ci_max_retries"`
+	Provider     string `yaml:"provider"`
+	Host         string `yaml:"host"`
+	AutoPR       bool   `yaml:"auto_pr"`
+	CIMaxRetries int    `yaml:"ci_max_retries"`
+	// PRBase is the branch a local work branch's pull request is opened
+	// against; "" is origin's default branch (F31).
+	PRBase          string `yaml:"pr_base"`
 	CIPollIntervalS int    `yaml:"ci_poll_interval_s"`
 }
 

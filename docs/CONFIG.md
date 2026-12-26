@@ -278,6 +278,10 @@ project, not to pass `-p`/`--project-name`, and not to stop or remove another
 compose project's containers. Off, orch leaves `COMPOSE_PROJECT_NAME` and the
 prompt alone.
 
+Everything `orch run` starts (agents, reviewers, your commands and hooks) gets
+**`ORCH_IN_RUN`**: a `todo` typed from there is not a person's reset (`task-status`
+in `docs/CLI.md`).
+
 Every task, isolated or not, also gets **`ORCH_TASK_ID`** and
 **`ORCH_TASK_SLOT`**: a small integer (1, 2, …) no other task running in the
 same `orch run` holds, the lowest free one, given back when the task finishes.
@@ -375,6 +379,7 @@ vcs:
   auto_pr: true          # open a PR per finished task
   ci_max_retries: 1      # CI re-dispatches before blocking; 0 means 1 (retry.ci_failed.max_attempts: 0 means none)
   ci_poll_interval_s: 30
+  pr_base: ""            # local work branch: what its pull request is opened against; "" = origin's default branch
 ```
 
 Needs `gh` (or `glab`) authenticated. Without it, PRs are skipped with a
@@ -1175,11 +1180,23 @@ branch in the middle of a run is counted in the tasks already running that merge
 it; it ends with those tasks. The guard reads the commits that are neither in that base nor
 on `origin`, and `orch task salvage --accept` and Accept compare against the
 recorded base too. A task whose commits change nothing against the base is
-**review unavailable**, not a pass. An agent that rewrites the repository's git
-configuration (`remote.origin.url`) or orch's database, or commits on the work
-branch itself, can still mislead the comparison. `dispatch.sandbox` (Linux only)
-does not stop any of the three: the git common directory and the database
-directory stay writable to the agent.
+**review unavailable**, not a pass. `origin` is asked at the address it had when the
+run started, after your `url.<base>.insteadOf` rewrites: a change of origin,
+yours too, is taken by the next run. An origin that leads back to this repository is never
+asked. When an earlier run asked a remote and `origin` is now a local path, orch
+does not ask it for any task and says so; if you moved it there on purpose, run
+`orch approve origin` once; it takes effect from the next run. Runs of orch
+before v0.41.0 recorded no origin, so they do not count as an earlier run. A
+`::` address (`ext::`, a remote helper) is a program on this machine: it is not
+asked without that approval. A land you remove from the work branch moves no base any
+more. An agent that writes the rest of the git
+configuration (`core.sshCommand`, a credential helper) can make orch run its
+command, outside the sandbox, and not only mislead the comparison; one that runs
+unsandboxed can also create a real bare repository on this machine, or serve
+one. It can commit on the work branch itself or write orch's database.
+`dispatch.sandbox` (Linux only) does not stop the writes to the git
+configuration, the branch or the database: the git common directory and the
+database directory stay writable to the agent.
 
 **The task's app and E2E.** After the commands pass, `app.start` brings up
 the app of the task's worktree, and verify waits up to `ready_timeout_s` for
@@ -2211,6 +2228,24 @@ The size belongs to the route, not to the task. When a `failover` or an
 `escalation_model` moves a task to another route, that attempt has the size of the
 route it lands on.
 
+**A small task stays in its files.** With `verify.enabled`, an attempt on a small
+route whose task lists `files` fails the verify when its change touches another
+path; a rename counts as both its names. An entry may be a file, a directory or a
+glob (`**` for any depth), written from the project's root or the repository's;
+`.`, `./` and `**` are the whole project, and a line or an anchor after a path is
+ignored. A list with only words in it, none a path, is not checked. Also allowed:
+the lockfiles of `package.json`, `go.mod`, `Cargo.toml` and `pyproject.toml`, new
+files whose name says they are tests (`_test.go`, `.test.`, `.spec.`,
+`test_*.py`) or that are added under a `testdata/` or `__snapshots__/` directory,
+and what orch itself leaves in the worktree (`.orch-ci-feedback.md`,
+`.orch-package.diff`, `.orch/knowledge/`, `.orchestrator/`). Only the task's own
+commits count, from where its work started: not what a merge of the base or of a
+dependency brought, nor what the base orch recorded for the task already has
+(without one, the local base or `origin`'s). Where orch does not know that start
+(no worktree) or a squash or rebase left it out of the branch's history, the list
+is not checked: the verify result says so, on the task and in the app. A task with no `files`, and an
+attempt on any other route, are not held to a list.
+
 **`server` (F29).** Where the model server of the route answers, so that orch can
 tell a server that is down from a task that failed.
 
@@ -2365,6 +2400,37 @@ so afterwards it is a hint, not a gate: `orch doctor`'s `models.available`
 warns about routes whose model their CLI no longer lists, and never fails a
 run.
 
+## Recipes (F31)
+
+A recipe is a one-time write of the keys and routes above; no file records
+which one a project got, so change a piece where it lives.
+
+| Key | `simple` | `economic` | `own` |
+|---|---|---|---|
+| Planner and closer route | none added | `claude/sonnet`, or a packaged standard `codex` route without claude | same |
+| Small route (`tier: cheap`, `task_size: small`) | none | `opencode`, the model you pick | `pi`, the `provider/model` you pick |
+| `verify.reviewer`, `review_model`, `ocr_provider` | not written: another installed CLI reviews, and with only one nobody does | `ocr`, your model, `openrouter` | `ocr`, your model, your provider's name |
+| `concurrency.per_provider` | — | `opencode: 3` | `pi: 1` |
+| `budgets.yaml`, every preset | — | `opencode` 20000000 tokens a day | no `pi` entry |
+| `vcs.provider`, `dispatch.base_branch`, `vcs.pr_base` | — | `local`, `orch/work`, the branch you were on | same |
+| The sample task | — | on the small route | same |
+
+With neither claude nor codex installed, `economic` and `own` are refused, and
+so is the same model to do and to review. With `economic`, put a credit limit
+on the OpenRouter key: orch cannot check that it has one. Open Code Review
+needs its own setup and `orch approve ocr`; until then another AI reviews.
+
+At `orch init` the work branch (`--work-branch`, default `orch/work`) is
+created where you are and **not checked out**: finished tasks land on it and
+your folder stays as it is. One that exists is reused. With no commit, or no git
+repository, no branch is made and init prints the command that makes it.
+
+On an existing project only packaged values are replaced: routes are added,
+never edited; the review keys only when `verify.reviewer` is empty;
+`per_provider` when absent, 2 or 3; a budget entry only where the preset still
+holds the packaged one; `vcs.*`, `dispatch.base_branch` and `tasks.json`
+never (the lines to set by hand are printed).
+
 ---
 
 ## Personal files
@@ -2375,7 +2441,7 @@ what is in them (a `hooks` key in `config.yaml` is an unknown key).
 
 | File | Holds | Written by | Refused when |
 |---|---|---|---|
-| `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks` | not a regular file, not yours, any permission for group or others (it is written 0600) |
+| `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks`, `orch approve origin` | not a regular file, not yours, any permission for group or others (it is written 0600) |
 | `~/.orch/hooks.yaml` | your commands | you, in an editor | not a regular file, not yours, writable by group or others, does not parse |
 
 Both are also refused when `~/.orch` is not yours or is writable by group or
@@ -2398,6 +2464,8 @@ flag skips that.
   http, https, ssh, git and file URLs, `host:path` and local paths are kept
   readable; any other address (a remote helper's `name::address`, one with a
   query) is kept as a digest.
+- `orch approve origin` lets orch ask a local `origin` what the remote has, for
+  this project, until the address changes.
 - `orch approve hooks` shows each hook's events, command and timeout, and
   whether it is approved or new or changed. From a folder inside a project
   that holds your `~/.orch`, it refuses. A hook whose program was removed is

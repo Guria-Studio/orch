@@ -118,11 +118,27 @@ export function InitOrch(root: string): $CancellablePromise<string> {
 }
 
 /**
+ * InitOrchWithRecipe is bound: InitOrch with a recipe (`orch init --recipe`).
+ * An orch too old for them answers init.recipe_unsupported and writes nothing.
+ */
+export function InitOrchWithRecipe(root: string, opts: workspace$0.RecipeOptions): $CancellablePromise<string> {
+    return $Call.ByID(1976987472, root, opts);
+}
+
+/**
  * Prefs is bound: the preferences as saved, with Language read as "system"
  * when it is unset or a value the window does not speak.
  */
 export function Prefs(): $CancellablePromise<$models.Prefs> {
     return $Call.ByID(727457188);
+}
+
+/**
+ * RecipeModels is bound: the models the CLIs of root's host list (`orch recipe
+ * models`), for the recipes' pickers.
+ */
+export function RecipeModels(root: string): $CancellablePromise<workspace$0.RecipeModels> {
+    return $Call.ByID(3538741154, root);
 }
 
 /**
@@ -186,10 +202,11 @@ export function SettingsNotice(): $CancellablePromise<$models.SettingsNotice> {
  * StartRun is bound: it starts `orch run` for the project at root on its host
  * and answers the run's state (FR-36). A project whose files name commands the
  * person has not allowed is refused with run.untrusted_commands, which the
- * window asks about (runtrust.go).
+ * window asks about (runtrust.go). opts limits the run (F31.2); a host too old
+ * for them answers run.options_unsupported and starts nothing.
  */
-export function StartRun(root: string): $CancellablePromise<workspace$0.RunState> {
-    return $Call.ByID(4222857651, root);
+export function StartRun(root: string, opts: workspace$0.RunOptions): $CancellablePromise<workspace$0.RunState> {
+    return $Call.ByID(4222857651, root, opts);
 }
 
 /**

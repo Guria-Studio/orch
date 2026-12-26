@@ -154,3 +154,150 @@ func TestAnUnreachableOriginIsNotAskedForAMinute(t *testing.T) {
 		t.Errorf("after a minute: Published = %v", got)
 	}
 }
+
+// originRepo is a repo with a pushed origin.
+func originRepo(t *testing.T) (repo, origin string) {
+	t.Helper()
+	repo = newTestRepo(t)
+	origin = filepath.Join(t.TempDir(), "origin.git")
+	runGit(t, repo, "init", "-q", "--bare", origin)
+	runGit(t, repo, "remote", "add", "origin", origin)
+	runGit(t, repo, "push", "-q", "origin", "main")
+	return repo, origin
+}
+
+// A person's insteadOf keeps working, one added after the run started is not
+// followed, and an origin changed in the middle of a run blocks nothing.
+func TestOriginIsAskedAtTheAddressOfTheStart(t *testing.T) {
+	repo, origin := originRepo(t)
+	want := strings.TrimSpace(runGit(t, repo, "rev-parse", "main"))
+	runGit(t, repo, "config", "url."+filepath.Dir(origin)+"/.insteadOf", "mine:")
+	runGit(t, repo, "remote", "set-url", "origin", "mine:origin.git")
+	m := NewManager(repo, true)
+	if got := m.Published("T1"); len(got) != 1 || got[0] != want {
+		t.Fatalf("through insteadOf: Published = %v", got)
+	}
+	runGit(t, repo, "remote", "set-url", "origin", t.TempDir())
+	if got := m.Published("T1"); len(got) != 1 || got[0] != want {
+		t.Errorf("after origin changed: Published = %v, want the address of the start", got)
+	}
+	other, _ := originRepo(t)
+	commit(t, other, "o", "o")
+	runGit(t, other, "push", "-q", "origin", "main")
+	theirs := strings.TrimSpace(runGit(t, other, "remote", "get-url", "origin"))
+	runGit(t, repo, "config", "url."+theirs+".insteadOf", origin)
+	if got := m.Published("T1"); got != nil {
+		t.Errorf("a rewrite added during the run was followed: %v", got)
+	}
+}
+
+// An origin that became a local path is not asked, unless a person approved it;
+// one that is this repository never.
+func TestAnOriginTurnedLocalIsNotAsked(t *testing.T) {
+	repo, origin := originRepo(t)
+	m := NewManager(repo, true)
+	m.KnownOrigin(true, "another")
+	if got := m.Published("T1"); got != nil {
+		t.Errorf("Published = %v", got)
+	}
+	_, id, self := m.Origin()
+	if self || !id.Local {
+		t.Errorf("origin = %+v, self %v", id, self)
+	}
+	m.ApprovedOrigin = id.ID
+	m.KnownOrigin(true, "another")
+	if got := m.Published("T1"); len(got) != 1 {
+		t.Errorf("approved: %v", got)
+	}
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	runGit(t, repo, "worktree", "add", "-q", "--detach", wt)
+	for _, here := range []string{repo, wt, "file://" + repo, "."} {
+		runGit(t, repo, "remote", "set-url", "origin", here)
+		if got := NewManager(repo, true).Published("T1"); got != nil {
+			t.Errorf("origin %s: Published = %v", here, got)
+		}
+	}
+	runGit(t, repo, "remote", "set-url", "origin", origin)
+
+	// A helper is a program on this machine: not asked without the approval,
+	// history or none.
+	runGit(t, repo, "remote", "set-url", "origin", "ext::git %s "+origin)
+	runGit(t, repo, "config", "protocol.ext.allow", "always")
+	helper := NewManager(repo, true)
+	if got := helper.Published("T1"); got != nil {
+		t.Errorf("a helper was asked: %v", got)
+	}
+	_, id, _ = helper.Origin()
+	helper.ApprovedOrigin = id.ID
+	if got := helper.Published("T1"); len(got) != 1 {
+		t.Errorf("an approved helper: %v", got)
+	}
+	// file:// with a host that leads here is this repository too.
+	runGit(t, repo, "remote", "set-url", "origin", "file://localhost"+repo)
+	if _, _, self := NewManager(repo, true).Origin(); !self {
+		t.Error("file://localhost to this repository is not seen as itself")
+	}
+	runGit(t, repo, "remote", "set-url", "origin", origin)
+
+	for url, want := range map[string]bool{"ext::sh -c x": true, "codecommit::eu://r": true, "ssh://[::1]/r": false, "/a/b": true, "../b": true, "file:///a": true, "./a:b": true,
+		"git@host:o/r": false, "https://host/o/r": false, "ssh://host/r": false} {
+		if isLocalAddress(url) != want {
+			t.Errorf("isLocalAddress(%q) = %v", url, !want)
+		}
+	}
+}
+
+// A land a person takes off the branch moves no base any more, so what a
+// sibling had already merged of it is that sibling's change again.
+func TestASiblingThatMergedARemovedLandIsChargedWithIt(t *testing.T) {
+	repo := newTestRepo(t)
+	first := strings.TrimSpace(runGit(t, repo, "rev-parse", "main"))
+	m := NewManager(repo, false)
+	a, _, err := m.Create("A", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := m.Create("B", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh(t, a, "echo a > a; git add a; git commit -qm A")
+	sh(t, b, "echo b > b; git add b; git commit -qm B")
+	landed, err := m.LandLocally("A", "main", "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.MergeBase("B", "main"); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "reset", "-q", "--hard", first) // the person removes it
+	m.Lands("main", []string{landed.Commit})
+	base, _ := m.Commits("B")
+	got := strings.Fields(runGit(t, b, "diff", "--name-only", "--merge-base", base))
+	if strings.Join(got, " ") != "a b" {
+		t.Errorf("B's change = %v, want a and b", got)
+	}
+}
+
+// A land a person takes off the branch moves no base any more.
+func TestALandTakenOffTheBranchIsNotFollowed(t *testing.T) {
+	repo := newTestRepo(t)
+	first := strings.TrimSpace(runGit(t, repo, "rev-parse", "main"))
+	commit(t, repo, "a", "a")
+	land := strings.TrimSpace(runGit(t, repo, "rev-parse", "main"))
+	m := NewManager(repo, false)
+	m.RestoreCommits("B", first, "")
+	m.RestoreCommits("C", land, "") // recorded while the land stood
+	m.Lands("main", []string{land})
+	if got, _ := m.Commits("B"); got != land {
+		t.Fatalf("B's base = %s, want %s", got, land)
+	}
+	runGit(t, repo, "reset", "-q", "--hard", first)
+	m.Lands("main", []string{land})
+	for _, id := range []string{"B", "C"} {
+		if got, _ := m.Commits(id); got != first {
+			t.Errorf("%s's base = %s, want %s", id, got, first)
+		}
+	}
+}

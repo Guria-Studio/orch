@@ -12,7 +12,7 @@ const ok = (cost: number): RunEvent => ({ ts: "2026-12-22T15:45:00Z", task_id: "
 
 describe("summarize: the run panel's header", () => {
   it("adds up progress, what this run spent, what is left and who waits for budget", () => {
-    expect(summarize(now, estimate, [ok(0.5), ok(0.7), { ...ok(9), event_type: "fail" }], true)).toEqual({
+    expect(summarize(now, estimate, [ok(0.5), ok(0.7), { ...ok(9), event_type: "dispatch" }], true)).toEqual({
       runId: "r-2",
       startedAt: "2026-12-22T15:40:00Z",
       done: 5,
@@ -21,6 +21,8 @@ describe("summarize: the run panel's header", () => {
       estimateUSD: 4.45,
       remainingS: 420,
       waitingBudget: 2,
+      unpriced: 0,
+      incomplete: false,
     });
   });
 
@@ -33,6 +35,21 @@ describe("summarize: the run panel's header", () => {
     expect(summarize(now, null, [ok(0.25)], true)).toMatchObject({ spentUSD: 0.25, estimateUSD: undefined, remainingS: undefined });
   });
 
+  it("adds every attempt that ended and its reviews, and says what it could not", () => {
+    const row = (event_type: string, extra: Record<string, unknown>) => ({ ...ok(0), event_type, raw: { extra } });
+    const events = [
+      row("fail", { priced_usd: 0.5 }),
+      row("fail", { verdict: true }),
+      row("timeout", { unpriced: true }),
+      row("verify_passed", { review_spend: [{}], priced_usd: 0.25 }),
+    ];
+    expect(summarize(now, null, events, true)).toMatchObject({ spentUSD: 0.75, unpriced: 1, incomplete: false });
+    expect(summarize(now, null, [...events, row("fail", {})], true).incomplete).toBe(true);
+    // The server's figure is from the spend rows: nothing to add about it.
+    const run = { ...now, run: { ...now.run!, spent_usd: 2 } };
+    expect(summarize(run, null, [...events, row("fail", {})], true)).toMatchObject({ spentUSD: 2, unpriced: 0, incomplete: false });
+  });
+
   it("takes the server's figure, which counts a failed attempt", () => {
     const run = { ...now, run: { ...now.run!, spent_usd: 2.5 } };
     const events = [ok(0.5), { ...ok(0), event_type: "fail" }];
@@ -41,6 +58,6 @@ describe("summarize: the run panel's header", () => {
   });
 
   it("is empty until /api/now answers", () => {
-    expect(summarize(null, null, [], false)).toEqual({ done: 0, total: 0, spentUSD: 0, waitingBudget: 0 });
+    expect(summarize(null, null, [], false)).toEqual({ done: 0, total: 0, spentUSD: 0, unpriced: 0, incomplete: false, waitingBudget: 0 });
   });
 });

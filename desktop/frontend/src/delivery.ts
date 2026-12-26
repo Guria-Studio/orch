@@ -217,6 +217,12 @@ export type MetricsRow = {
   ci_failed_after_verify: number;
   ci_fail_rate: number;
   model_mismatches: number;
+  // Whether a route pays off (F31). Absent from an orch older than them.
+  handed_over?: number;
+  cost_per_finished_usd?: number;
+  estimated_per_finished_usd?: number;
+  agent_s_per_finished?: number;
+  unpriced_attempts?: number;
 };
 
 // by_reviewer rows carry only what a review answers for: attempts is the

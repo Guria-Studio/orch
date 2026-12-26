@@ -54,6 +54,9 @@ export const en = {
   "code.remote.bad_target": "{target} is not a valid server or remote folder. For a server, give an ssh alias or host, optionally as user@host or with :port (1-65535), with no spaces or quotes; for a folder, fix the path or pick one that exists on a saved server.",
   "code.remote.linger_needed":
     "To keep your terminals alive after you disconnect, the server needs lingering for {user}. Run loginctl enable-linger {user} on it (as root) and connect again.",
+  "code.run.options_unsupported": "This orch is too old to start a run with options, so nothing was started. Upgrade it.",
+  "code.init.recipe_unsupported": "This orch is too old for recipes. Upgrade it.",
+  "code.init.recipe_value": "Invalid {field}: {value}",
   "code.remote.not_a_folder":
     "The folder {path} no longer exists on the server or cannot be read. Check that it is still there and that you can open it, or remove it from the list and add it again.",
   "code.remote.folder_too_broad":
@@ -242,6 +245,9 @@ export const es = {
   "code.remote.bad_target": "{target} no es un servidor ni una carpeta remota válidos. Para un servidor, poné un alias o host de ssh, opcionalmente como usuario@host o con :puerto (1-65535), sin espacios ni comillas; para una carpeta, corregí la ruta o elegí una que exista en un servidor guardado.",
   "code.remote.linger_needed":
     "Para mantener tus terminales vivas al desconectarte, el servidor necesita lingering para {user}. Ejecutá loginctl enable-linger {user} en él (como root) y conectá de nuevo.",
+  "code.run.options_unsupported": "Este orch es muy viejo para arrancar una corrida con opciones, así que no se arrancó nada. Actualizalo.",
+  "code.init.recipe_unsupported": "Este orch es muy viejo para las recetas. Actualizalo.",
+  "code.init.recipe_value": "{field} no válido: {value}",
   "code.remote.not_a_folder":
     "La carpeta {path} ya no existe en el servidor o no se puede leer. Revisá que siga ahí y que puedas abrirla, o quitala de la lista y agregala de nuevo.",
   "code.remote.folder_too_broad":
@@ -430,6 +436,9 @@ export const pt = {
   "code.remote.bad_target": "{target} não é um servidor nem uma pasta remota válidos. Para um servidor, informe um alias ou host do ssh, opcionalmente como usuário@host ou com :porta (1-65535), sem espaços nem aspas; para uma pasta, corrija o caminho ou escolha uma que exista em um servidor salvo.",
   "code.remote.linger_needed":
     "Para manter seus terminais vivos depois de desconectar, o servidor precisa de lingering para {user}. Execute loginctl enable-linger {user} nele (como root) e conecte de novo.",
+  "code.run.options_unsupported": "Este orch é antigo demais para iniciar uma execução com opções, então nada foi iniciado. Atualize-o.",
+  "code.init.recipe_unsupported": "Este orch é antigo demais para as receitas. Atualize-o.",
+  "code.init.recipe_value": "{field} inválido: {value}",
   "code.remote.not_a_folder":
     "A pasta {path} não existe mais no servidor ou não pode ser lida. Verifique se ela ainda está lá e se você consegue abri-la, ou remova-a da lista e adicione de novo.",
   "code.remote.folder_too_broad":

@@ -5,6 +5,7 @@ import { away, EVENTS_LIMIT, type Away } from "../away";
 import { useT, type MessageKey } from "../i18n";
 import type { RunEvent } from "../runFeed";
 import "../i18n/runfeed";
+import { formatUSD } from "./usageSpend";
 
 // Home's "While you were away" card. What each project says is read once per
 // absence and kept here, so leaving Home and coming back reads nothing again.
@@ -70,7 +71,7 @@ const subscribe = (l: () => void) => {
   return () => void listeners.delete(l);
 };
 
-const hasNews = (a: Away) => a.done.length + a.handed.length + a.blocked.length + a.servers.length > 0 || a.capped || a.end !== null;
+const hasNews = (a: Away) => a.done.length + a.handed.length + a.blocked.length + a.servers.length > 0 || !!a.cost || !!a.unpriced || !!a.incomplete || a.capped || a.end !== null;
 
 // The run panel's words for how a run ended (runfeed.end.*).
 const ENDS = new Set(["finished", "stopped", "stuck", "failed", "died"]);
@@ -132,6 +133,21 @@ export function AwayCard({ absence, workspaces, onOpenTask, onDismiss }: Props) 
                   <span className="break-all">{t(s.back ? "home.away.resumed" : "home.away.paused", { server: s.server })}</span>
                 </Line>
               ))}
+              {!!said.cost && (
+                <Line>
+                  <span>{t("home.away.cost", { cost: formatUSD(said.cost) })}</span>
+                </Line>
+              )}
+              {!!said.unpriced && (
+                <Line>
+                  <span>{t("home.away.unpriced", { count: said.unpriced })}</span>
+                </Line>
+              )}
+              {said.incomplete && (
+                <Line>
+                  <span className="text-muted-fg">{t("home.away.incomplete")}</span>
+                </Line>
+              )}
               {(said.capped || said.end) && (
                 <Line>
                   <span>{said.capped ? t("home.away.capped") : endLine(said.end!)}</span>

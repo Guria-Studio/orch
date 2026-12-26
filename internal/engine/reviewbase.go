@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 type baseKeeper interface {
@@ -18,7 +19,9 @@ type baseKeeper interface {
 	Published(taskID string) []string
 	Forget(taskID string)
 	Refresh(taskID, baseBranch string)
-	Landed(commit string)
+	Lands(baseBranch string, commits []string)
+	Origin() worktree.Origin
+	KnownOrigin(wasRemote bool, lastID string)
 }
 
 func (a managerAdapter) Commits(taskID string) (string, string) { return a.m.Commits(taskID) }
@@ -29,46 +32,78 @@ func (a managerAdapter) ResolveBase(taskID, baseBranch string) { a.m.ResolveBase
 func (a managerAdapter) Published(taskID string) []string      { return a.m.Published(taskID) }
 func (a managerAdapter) Forget(taskID string)                  { a.m.Forget(taskID) }
 func (a managerAdapter) Refresh(taskID, baseBranch string)     { a.m.Refresh(taskID, baseBranch) }
-func (a managerAdapter) Landed(commit string)                  { a.m.Landed(commit) }
+func (a managerAdapter) Lands(baseBranch string, commits []string) {
+	a.m.Lands(baseBranch, commits)
+}
+func (a managerAdapter) Origin() worktree.Origin {
+	_, o, _ := a.m.Origin()
+	return o
+}
+func (a managerAdapter) KnownOrigin(wasRemote bool, lastID string) {
+	a.m.KnownOrigin(wasRemote, lastID)
+}
 
 // DispatchedCommits is project.RecordedCommits on the run's database.
 func (r StateRecorder) DispatchedCommits(ctx context.Context, taskID string) (project.Recorded, error) {
 	return project.RecordedCommits(ctx, r.Backend, taskID)
 }
 
-// LandedCommits are what orch merged into branch, in this run or before.
-func (r StateRecorder) LandedCommits(ctx context.Context, branch string) ([]string, error) {
-	events, err := r.Backend.AllEvents(ctx, 0)
-	if err != nil {
-		return nil, err
-	}
-	var commits []string
-	for _, e := range events {
-		commit, _ := e.Extra["commit"].(string)
-		if e.EventType == EventMergedLocally && e.Extra["base"] == branch && project.IsCommitID(commit) {
-			commits = append(commits, commit)
-		}
-	}
-	return commits, nil
+// History is what the event log says of the base, for this run and the ones
+// before it.
+type History struct {
+	// Lands are what orch merged into the branch.
+	Lands []string
+	// RemoteOrigin is that a dispatch asked an origin that was not on this
+	// machine, OriginID the address of the last one.
+	RemoteOrigin bool
+	OriginID     string
 }
 
-// learnLands tells the manager of orch's lands, which move a task's base: a
-// restart, or an Accept from the dashboard, made some it has not seen.
-func (s *Scheduler) learnLands(ctx context.Context, k baseKeeper) {
+// BaseHistory reads History for branch.
+func (r StateRecorder) BaseHistory(ctx context.Context, branch string) (History, error) {
+	events, err := r.Backend.AllEvents(ctx, 0)
+	if err != nil {
+		return History{}, err
+	}
+	var h History
+	last := ""
+	for _, e := range events {
+		switch e.EventType {
+		case EventMergedLocally:
+			commit, _ := e.Extra["commit"].(string)
+			if e.Extra["base"] == branch && project.IsCommitID(commit) {
+				h.Lands = append(h.Lands, commit)
+			}
+		case EventDispatch:
+			id, _ := e.Extra["origin_id"].(string)
+			if local, ok := e.Extra["origin_local"].(bool); ok && !local {
+				h.RemoteOrigin = true
+			}
+			if id != "" && e.TS >= last {
+				h.OriginID, last = id, e.TS
+			}
+		}
+	}
+	return h, nil
+}
+
+// learnHistory tells the manager of orch's lands, which move a task's base (a
+// restart, or an Accept from the dashboard, made some it has not seen), and of
+// the origin earlier dispatches asked.
+func (s *Scheduler) learnHistory(ctx context.Context, k baseKeeper) {
 	b, ok := s.Backend.(interface {
-		LandedCommits(context.Context, string) ([]string, error)
+		BaseHistory(context.Context, string) (History, error)
 	})
 	if !ok {
 		return
 	}
-	commits, err := b.LandedCommits(ctx, s.baseBranch())
+	h, err := b.BaseHistory(ctx, s.baseBranch())
 	if err != nil {
 		s.logger().Warn("reading what orch merged failed; a task's base may be older, and its change larger", "err", err)
 		return
 	}
-	for _, c := range commits {
-		k.Landed(c)
-	}
+	k.Lands(s.baseBranch(), h.Lands)
+	k.KnownOrigin(h.RemoteOrigin, h.OriginID)
 }
 
 type dispatched interface {
@@ -84,7 +119,7 @@ func (s *Scheduler) takeKeptBase(ctx context.Context, taskID string) {
 	if !ok || !recorded {
 		return
 	}
-	s.learnLands(ctx, k)
+	s.learnHistory(ctx, k)
 	got, err := b.DispatchedCommits(ctx, taskID)
 	switch {
 	case err != nil:
@@ -116,7 +151,7 @@ func (s *Scheduler) reviewBase(ctx context.Context, taskID string) string {
 	if !ok {
 		return ""
 	}
-	s.learnLands(ctx, k)
+	s.learnHistory(ctx, k)
 	if base, _ := k.Commits(taskID); base == "" && !s.restoreBase(ctx, k, taskID) {
 		return ""
 	}
@@ -143,4 +178,14 @@ func (s *Scheduler) restoreBase(ctx context.Context, k baseKeeper, taskID string
 	}
 	k.RestoreCommits(taskID, got.Base, got.Start)
 	return true
+}
+
+// dispatchOrigin names, for the dispatch event, where the base is asked.
+func (s *Scheduler) dispatchOrigin() (id string, local bool) {
+	k, ok := s.Worktree.(baseKeeper)
+	if !ok || !s.Opts.WorktreeMode {
+		return "", false
+	}
+	o := k.Origin()
+	return o.ID, o.Local
 }

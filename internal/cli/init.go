@@ -15,6 +15,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/recipe"
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/scaffold"
 	"github.com/Guria-Studio/orch/internal/templates"
@@ -47,13 +48,15 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 		advanced    bool
 		models      []string
 		noPerms     bool
+		recipeName  string
+		recipeArgs  recipeFlags
 	)
 
 	cmd := &cobra.Command{
 		Use:   "init [PATH]",
 		Short: "Scaffold a new orch project",
 		Long: "Scaffold a new orch project.\n\n" +
-			"With no arguments, asks three questions (project id, template, confirm) and shows " +
+			"With no arguments, asks four questions (project id, template, recipe, confirm) and shows " +
 			"everything it is about to write before writing any of it; --advanced asks the rest.\n" +
 			"The project goes in the current directory, with the default models of the AI CLIs on PATH.\n" +
 			"With a path or any of the flags below, scaffolds directly.\n\n" +
@@ -67,6 +70,12 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 				SDD:      sdd,
 
 				ReportFindings: findings && !noFindings,
+
+				Recipe: recipeName, RecipeExec: recipeArgs.exec, RecipeReview: recipeArgs.review,
+				OCRProvider: recipeArgs.ocrProvider, WorkBranch: recipeArgs.workBranch,
+			}
+			if recipeName == "" && recipeArgs.given() {
+				return withExitCode(2, errors.New("--exec, --review, --ocr-provider and --work-branch need --recipe"))
 			}
 			if len(args) == 1 {
 				opts.Root = args[0]
@@ -74,7 +83,7 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 
 			// Python's `_is_scaffolder_flag_provided`: a path or any of the
 			// flags means batch.
-			batch := opts.Root != "" || template != "" || projectName != "" || force || sdd || noFindings || findings || len(models) > 0
+			batch := opts.Root != "" || template != "" || projectName != "" || force || sdd || noFindings || findings || len(models) > 0 || recipeName != ""
 			// Each installed CLI's current models, before the wizard shows a
 			// tier default: a packaged route its CLI no longer lists is not
 			// one (#397). Bounded per CLI; a failure keeps the packaged routes.
@@ -135,6 +144,12 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 				opts.TierDefaults = scaffold.ChosenTierDefaults(tiers, opts.Chosen)
 			}
 
+			// A refused recipe writes no project.
+			rcp := recipeRequest(opts)
+			if err := recipe.Check(rcp); err != nil {
+				return withExitCode(2, err)
+			}
+
 			res, err := scaffold.Run(opts)
 			if err != nil {
 				var conflict *scaffold.ConflictError
@@ -151,12 +166,29 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 				return fmt.Errorf("scaffolding %s: %w", opts.Root, err)
 			}
 
+			var applied recipe.Report
+			if recipe.Executor(rcp.Recipe) != "" {
+				rcp.Root, rcp.New = res.Root, true
+				if applied, err = recipe.Apply(rcp); err != nil {
+					return fmt.Errorf("the project is initialized, but the %s recipe failed: %w", rcp.Recipe, err)
+				}
+			}
+
 			recordInitTemplate(res.Root, opts.Template)
-			printInitResult(cmd, res, opts, discoveryLine(res.Root, opts.Models, failed))
-			if err := runLocallyWhenNoForge(res.Root, false, func(format string, a ...any) {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), format+"\n", a...)
-			}); err != nil {
-				return fmt.Errorf("the project is initialized, but %w", err)
+			// "First:" names the branch tasks will start from, which a recipe
+			// changes.
+			shown := opts
+			if recipe.Executor(rcp.Recipe) != "" {
+				shown.BaseBranch = rcp.BaseBranch()
+			}
+			printInitResult(cmd, res, shown, discoveryLine(res.Root, opts.Models, failed))
+			// Economic and Own decided where finished tasks go.
+			if recipe.Executor(rcp.Recipe) == "" {
+				if err := runLocallyWhenNoForge(res.Root, false, func(format string, a ...any) {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), format+"\n", a...)
+				}); err != nil {
+					return fmt.Errorf("the project is initialized, but %w", err)
+				}
 			}
 			// orch's rules for the CLIs the project routes to (#400): the
 			// wizard asks, Enter accepts; batch writes them. A failure here
@@ -167,6 +199,9 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 			}
 			if err := grantPermissions(ask, cmd.OutOrStdout(), res.Root, projectBackends(res.Root), noPerms); err != nil {
 				return fmt.Errorf("the project is initialized, but %w", err)
+			}
+			if recipe.Executor(rcp.Recipe) != "" {
+				printRecipeReport(cmd.OutOrStdout(), rcp.Recipe, applied)
 			}
 			return nil
 		},
@@ -188,6 +223,9 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 		"Do not allow orch's agent rules in the settings of the CLIs the project uses; orch claude-permissions / orch agy-permissions add them later")
 	cmd.Flags().StringArrayVar(&models, "model", nil,
 		"Run CLI on MODEL, one it lists (CLI=MODEL, repeatable): for a CLI no orch route runs, e.g. an opencode with only free models; orch does not know their cost, so it never picks one itself")
+	cmd.Flags().StringVar(&recipeName, "recipe", "",
+		"Who does the work: simple (what init writes), economic or own; see `orch recipe --help`")
+	recipeArgs.register(cmd)
 	cmd.Flags().BoolVar(&advanced, "advanced", false,
 		"Also ask the project root, state backend, budget preset, spec root, tier models and openspec layout")
 	return cmd

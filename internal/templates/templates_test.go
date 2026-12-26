@@ -289,6 +289,7 @@ const claudeAliasReason = "models are claude/sonnet and claude/opus, not pinned 
 	"no specRef, since the template ships no specs and validate warned on each (#535)"
 
 var divergedFromPython = map[string]string{
+	"scripts/task-reset.sh": "passed `--author orch` when given none, so a person's reset did not count as one",
 	"specs/README.md": "told users to run `orch --mode auto`; in the Go binary --mode is a flag " +
 		"of `orch run`, so the suggested command failed with an unknown flag",
 	"openspec/README.md":                       "same `orch --mode auto` → `orch run --mode auto` fix as specs/README.md",

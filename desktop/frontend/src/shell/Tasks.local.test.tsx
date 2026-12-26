@@ -46,8 +46,9 @@ describe("Tasks of a project on this Mac", () => {
     expect(within(panel).getByText("on this Mac")).toBeTruthy();
     expect(h.projects.AttachRunOutput).toHaveBeenCalledWith(root, 0);
     fireEvent.click(within(panel).getByRole("button", { name: "Start run" }));
+    fireEvent.click(within(await within(panel).findByRole("dialog", { name: "Before the run" })).getByRole("button", { name: "Start" }));
     expect(await within(panel).findByRole("button", { name: "Stop run" })).toBeTruthy();
-    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root, { small: false, stop_after_s: 0 });
   });
 
   it("with no tasks, points to Plan in the app, the CLI as a second line", async () => {

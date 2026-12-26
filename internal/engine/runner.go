@@ -154,7 +154,8 @@ const (
 // runEnd is how a run ended, as run_ended records it.
 type runEnd struct {
 	reason string
-	// detail is what stopped it or its error, "" for a finished run.
+	// detail is what stopped it or its error; a finished run has one only
+	// when it started nothing and has to say why.
 	detail string
 }
 
@@ -203,6 +204,7 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 	defer stop()
 
 	s.attempts = r.Attempts
+	s.startDeadline()
 
 	// Resume: adopt or clear whatever a previous run left behind before
 	// dispatching anything new, or a crashed orch's rows would hold tasks
@@ -285,6 +287,13 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 				detail, strings.Join(s.handedOver, ", "))
 		}
 
+		// --stop-after: what ran is finished. A run with nothing else to do
+		// finished, and says so below.
+		if s.expired() && len(s.InFlight()) == 0 && !r.CI.verifying(ctx, s) && !r.workIsDone(ctx) {
+			end = runEnd{endStopped, detailStopAfter}
+			break
+		}
+
 		if !s.Draining() {
 			if r.reloadTasks(ctx) {
 				progressed = true
@@ -342,8 +351,15 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 			if ctx.Err() != nil {
 				continue
 			}
+			if left := s.leftForNormalRun(); len(left) > 0 {
+				s.logger().Warn("--small: nothing more to start; these tasks are not small, and what depends on them waits",
+					"tasks", strings.Join(left, ", "))
+			}
 			r.recordSprintDone(ctx)
 			end = runEnd{reason: endFinished}
+			if s.Opts.OnlySmall && s.dispatched == 0 && len(s.leftForNormalRun()) > 0 {
+				end.detail = detailNothingSmall
+			}
 			break
 		}
 
@@ -355,7 +371,7 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 		// below sees it.
 		waiting := false
 		switch {
-		case s.Draining() || len(s.InFlight()) > 0:
+		case s.Draining() || s.expired() || len(s.InFlight()) > 0:
 		case s.probing():
 			// A server's answer is on its way, and it is dated when asked:
 			// after a long sleep it would be stale, and asked again for ever.
@@ -707,7 +723,7 @@ func (r *Runner) workIsDone(ctx context.Context) bool {
 // back is one, however long its provider stays capped.
 func (r *Runner) waitsForProvider() bool {
 	s := r.Scheduler
-	return len(s.RetryQueue()) > 0 ||
+	return s.startableRetries() > 0 ||
 		len(s.startableReady(ReadyOpts{Only: s.Opts.Only, Deferred: s.deferred})) > 0
 }
 
@@ -828,7 +844,7 @@ func (r *Runner) ciRows(ctx context.Context) ([]state.TaskRuntime, error) {
 	}
 	var out []state.TaskRuntime
 	for _, row := range rows {
-		if _, ok := r.Scheduler.Queue.Task(row.ID); ok && row.PRURL != "" && !r.Scheduler.setBack(row.ID) {
+		if _, ok := r.Scheduler.Queue.Task(row.ID); ok && row.PRURL != "" && !r.Scheduler.setBack(row.ID) && !r.Scheduler.notSmall[row.ID] {
 			out = append(out, row)
 		}
 	}
@@ -912,7 +928,7 @@ func (r *Runner) stallSummary(ctx context.Context) string {
 // progress, however slow.
 func (r *Runner) permanentlyStuck(ctx context.Context) []string {
 	s := r.Scheduler
-	if len(s.InFlight()) > 0 || len(s.RetryQueue()) > 0 {
+	if len(s.InFlight()) > 0 || s.startableRetries() > 0 {
 		return nil
 	}
 	ready := s.startableReady(ReadyOpts{Only: s.Opts.Only, Deferred: s.deferred})
@@ -1003,7 +1019,7 @@ func (r *Runner) sleepWhileCapped(ctx context.Context) (bool, error) {
 			"sleeping", chunk, "resets_at", resetAt.UTC().Format(time.RFC3339))
 		r.recordBudgetPause(ctx, resetAt, wait)
 	}
-	r.sleep(chunk)
+	r.sleep(r.Scheduler.untilDeadline(chunk))
 	return true, nil
 }
 

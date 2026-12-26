@@ -79,13 +79,19 @@ const (
 	MethodSearchBatch  = "search.batch"  // notification {id, seq, event}
 
 	// F7.1: orch on the server (C10). orch.http is served by the daemon's
-	// in-process portfolio; orch.init and run.* answer remote.protocol
-	// {detail: "not implemented"} until F7.2 and F7.3.
-	MethodOrchHTTP  = "orch.http"  // workspace.HTTPRequest → workspace.HTTPResponse
-	MethodOrchInit  = "orch.init"  // {root} → {output}
-	MethodRunStart  = "run.start"  // {root, trusted} → workspace.RunState; trusted is the hash of the commands the person allowed (F27.3)
-	MethodRunStop   = "run.stop"   // {root, now} → workspace.RunState
-	MethodRunAttach = "run.attach" // {root, from} → {channel, start, gap}
+	// in-process portfolio, and orch.init by its host's orch.
+	MethodOrchHTTP = "orch.http" // workspace.HTTPRequest → workspace.HTTPResponse
+	MethodOrchInit = "orch.init" // {root} → {output}
+	MethodRunStart = "run.start" // {root, trusted} → workspace.RunState; trusted is the hash of the commands the person allowed (F27.3)
+	// F31.2.T4: a method of its own, so that a daemon without it answers
+	// -32601 and never starts a full run by ignoring an option.
+	MethodRunStartWith = "run.start_with" // {root, trusted, small, stop_after_s} → workspace.RunState
+	MethodRunStop      = "run.stop"       // {root, now} → workspace.RunState
+	MethodRunAttach    = "run.attach"     // {root, from} → {channel, start, gap}
+
+	// F31.1.T4; a daemon without them answers -32601.
+	MethodOrchRecipeModels = "orch.recipe_models" // → workspace.RecipeModels
+	MethodOrchInitRecipe   = "orch.init_recipe"   // {root, …workspace.RecipeOptions} → {output}
 
 	// F8.1: agents on the server (C11). The daemon holds each conversation as
 	// a registry session of kind "chat"; ids on the wire are its session ids.

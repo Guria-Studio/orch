@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
 	"github.com/Guria-Studio/orch/internal/ocrtool"
+	"github.com/Guria-Studio/orch/internal/preflight"
 	"github.com/Guria-Studio/orch/internal/pricing"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/receipt"
@@ -69,6 +71,10 @@ func newRunCmd(flags *projectFlags) *cobra.Command {
 		"auto dispatches everything ready; semi asks before each critical task")
 	cmd.Flags().IntVar(&opts.maxTasks, "max-tasks", 0,
 		"Start at most this many tasks (their retries do not count); 0 means no limit")
+	cmd.Flags().BoolVar(&opts.small, "small", false,
+		"Start only tasks whose route takes small tasks (task_size: small); the others, and what depends on them, wait")
+	cmd.Flags().DurationVar(&opts.stopAfter, "stop-after", 0,
+		"Start nothing more after this long (90m, 6h); what is running finishes")
 	cmd.Flags().StringVar(&opts.only, "only", "",
 		"Only dispatch tasks whose id matches this glob (dependencies still resolve across the whole DAG)")
 	cmd.Flags().BoolVar(&opts.taskLocks, "task-locks", false,
@@ -89,6 +95,8 @@ type runOptions struct {
 	taskLocks    bool
 	worktreeMode bool
 	noPush       bool
+	small        bool
+	stopAfter    time.Duration
 	// runID names the run; empty means a fresh session id. `orch bench`
 	// picks it up front so it can read the run's receipt while it is going.
 	runID string
@@ -128,6 +136,10 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 			"--mode %q: expected %q or %q", opts.mode, engine.ModeAuto, engine.ModeSemi))
 	}
 
+	if opts.stopAfter < 0 {
+		return withExitCode(1, fmt.Errorf("--stop-after %s: expected a length of time, such as 90m or 6h", opts.stopAfter))
+	}
+
 	paths, cfg, err := loadProjectConfig(flags)
 	if err != nil {
 		return withExitCode(1, err)
@@ -139,6 +151,15 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		if err := sandboxAvailable(); err != nil {
 			return withExitCode(1, fmt.Errorf("cannot start: dispatch.sandbox is on but %w — turn it off or run on a kernel with Landlock (see `orch doctor`)", err))
 		}
+	}
+
+	// Everything the run starts is told it is not the person (noteAuthor).
+	// Deferred first of all, so that the hooks still have it at the end.
+	if os.Getenv(inRunEnv) == "" {
+		if err := os.Setenv(inRunEnv, "1"); err != nil {
+			return withExitCode(1, err)
+		}
+		defer func() { _ = os.Unsetenv(inRunEnv) }()
 	}
 
 	// The person's own hooks, for their project's run only: not for `orch
@@ -179,6 +200,8 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		Mode:         engine.Mode(opts.mode),
 		MaxTasks:     opts.maxTasks,
 		Only:         opts.only,
+		OnlySmall:    opts.small,
+		StopAfter:    opts.stopAfter,
 		TaskLocks:    opts.taskLocks,
 		WorktreeMode: opts.worktreeMode,
 		NoPush:       opts.noPush,
@@ -215,6 +238,10 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		noteProgress(os.Stderr, cfg)
 	}
 	noteEstimate(ctx, os.Stderr, p, run.Queue, opts)
+	// Not for a run that is not the project's own (a smoke, a curation).
+	if opts.tasks == nil && !opts.isolated {
+		notePreflight(ctx, os.Stderr, p, run, opts)
+	}
 	used := usedBackends(run.Tasks, run.Router, paths.TasksJSON())
 	warnMissingPermissions(os.Stderr, paths.Root, used)
 	warnMissingToolchain(os.Stderr, paths.Root, cfg, used)
@@ -245,6 +272,12 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	return nil
 }
 
+// ocrApproved is whether Open Code Review is sent this project's code. The
+// run's own wiring says why an approval could not be read.
+func ocrApproved(ctx context.Context, root string, cfg config.Config) bool {
+	return approvals.ValidOCR(cfg.Verify.OCRProvider, cfg.Verify.ReviewModel) == nil && doctor.OCRApproved(ctx, root, cfg, nil)
+}
+
 // noteReviewer is warnReviewer, and for Open Code Review says where the code
 // goes, or how to approve it (F30). Whatever OCR cannot review goes to another
 // provider, so it warns too when there is none.
@@ -254,8 +287,7 @@ func noteReviewer(ctx context.Context, w io.Writer, root string, cfg config.Conf
 		return
 	}
 	v := cfg.Verify
-	// The run's own wiring says why an approval could not be read.
-	approved := approvals.ValidOCR(v.OCRProvider, v.ReviewModel) == nil && doctor.OCRApproved(ctx, root, cfg, nil)
+	approved := ocrApproved(ctx, root, cfg)
 	if approved {
 		_, _ = fmt.Fprintf(w, "note: %s\n", approvals.OCRSentence(v.OCRProvider, v.ReviewModel))
 	} else {
@@ -291,7 +323,11 @@ func noteEstimate(ctx context.Context, w io.Writer, p *project.Project, queue *e
 	for i := range tasks {
 		tasks[i].Status, _ = queue.Status(tasks[i].ID)
 	}
-	e, err := p.EstimateTasks(ctx, tasks, opts.only, opts.maxTasks, nil)
+	estimateOf := p.EstimateTasks
+	if opts.small {
+		estimateOf = p.EstimateSmallTasks
+	}
+	e, err := estimateOf(ctx, tasks, opts.only, opts.maxTasks, nil)
 	if err != nil {
 		return
 	}
@@ -361,4 +397,76 @@ func takeRunLock(opts runOptions, stateDir string) (*engine.RunLock, error) {
 // guardrails, nil when the project has none.
 func newBudgetGate(paths config.Paths, cfg config.Config, spend budget.SpendReader) *budget.Gate {
 	return engine.NewBudgetGate(paths, cfg, spend, os.Stderr)
+}
+
+// notePreflight prints what would stop this run (F31.2.T1) before anything is
+// dispatched. The run goes on. A fake provider needs no CLI, so there is
+// nothing to check under it.
+func notePreflight(ctx context.Context, w io.Writer, p *project.Project, run *engine.ProjectRun, opts runOptions) {
+	if _, fake := engine.FakeProviderDir(); fake {
+		return
+	}
+	tasks := run.Queue.AllTasks()
+	for i := range tasks {
+		tasks[i].Status, _ = run.Queue.Status(tasks[i].ID)
+	}
+	// Without the log a task handed over is checked on its own route.
+	events, err := p.Backend.AllEvents(ctx, 0)
+	if err != nil {
+		events = nil
+	}
+	// Unread, every provider is checked.
+	states, err := p.Backend.ProviderStates(ctx)
+	if err != nil {
+		states = nil
+	}
+	src := preflight.Source{
+		Tasks: tasks, Events: events, Root: p.Paths.Root, Routes: run.Router, Config: p.Config,
+		Only: opts.only, MaxTasks: opts.maxTasks, OnlySmall: opts.small, Providers: states,
+		WorktreeMode: opts.worktreeMode || p.Config.Dispatch.WorktreeMode,
+	}
+	problems := awaitPreflight(w, time.After(preflightSlow), func() []preflight.Problem {
+		return preflight.Check(ctx, src)
+	})
+	// noteReviewer says how to approve; the line here would say it again.
+	if doctor.OCRReviews(p.Config) && !ocrApproved(ctx, p.Paths.Root, p.Config) {
+		problems = slices.DeleteFunc(problems, func(pr preflight.Problem) bool { return pr.Code == preflight.CodeOCRNotReady })
+	}
+	writePreflight(w, problems)
+}
+
+// preflightSlow is how long the check may take before `orch run` says what it
+// is doing: a CLI's list may take 5 s.
+const preflightSlow = time.Second
+
+// awaitPreflight is check, saying once on w that it is still at it when slow
+// fires first.
+func awaitPreflight(w io.Writer, slow <-chan time.Time, check func() []preflight.Problem) []preflight.Problem {
+	done := make(chan []preflight.Problem, 1)
+	go func() { done <- check() }()
+	select {
+	case problems := <-done:
+		return problems
+	case <-slow:
+		_, _ = fmt.Fprintln(w, "checking what this run needs (asking its CLIs for their models)...")
+		return <-done
+	}
+}
+
+// writePreflight prints what would stop the run, each with what to do.
+func writePreflight(w io.Writer, problems []preflight.Problem) {
+	advice := map[string]string{
+		preflight.CodeProgramMissing:       "install it, or give its tasks another route",
+		preflight.CodeModelNotListed:       "no key in this environment, or the model is gone",
+		preflight.CodeReviewModelNotListed: "no key in this environment, or the model is gone",
+		preflight.CodeBaseDirty:            "commit or stash them, or a finished task may not land",
+		preflight.CodeOCRNotReady:          "until then another AI reviews and spends its quota, or nobody does",
+	}
+	for _, p := range problems {
+		detail := p.Detail
+		if p.Route != "" {
+			detail = p.Route + ": " + detail
+		}
+		_, _ = fmt.Fprintf(w, "warning: %s — %s\n", detail, advice[p.Code])
+	}
 }

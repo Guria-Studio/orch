@@ -32,6 +32,10 @@ type Dispatch struct {
 	// StartCommit where the agent's own work starts; "" without a worktree.
 	// Both go in the dispatch event: a later run takes them from there.
 	BaseCommit, StartCommit string
+	// OriginID names the address the base was asked at, OriginLocal one on
+	// this machine: recorded so a later run notices another one.
+	OriginID    string
+	OriginLocal bool
 }
 
 // Outcome is everything one completed dispatch produced.
@@ -125,6 +129,9 @@ type VerifyResult struct {
 	// NotRun are the ones that failed before and a pass did not show as passed;
 	// NeedsPerson then holds their files.
 	E2EFailedTests, NotRun []string
+	// ScopeUnchecked says why a small task's file list was not checked (F31.3),
+	// "" when it was or there is none.
+	ScopeUnchecked string
 	// Failure is what failed, written for the agent's next attempt; empty
 	// when the work passes.
 	Failure string
@@ -298,6 +305,9 @@ type VerifyRequest struct {
 	// good pass, by the suite they failed in: the mark ends only with a pass
 	// that shows them as passed.
 	E2EFailedSmoke, E2EFailedFull []string
+	// ScopeFiles is the file list of a task whose attempt ran on a small route
+	// (F31.3): a change outside it fails the verify. Empty on any other.
+	ScopeFiles []string
 	// Title, Description and SpecRef are the task's, for the reviewer to
 	// check the change against (#539).
 	Title, Description, SpecRef string
@@ -307,6 +317,9 @@ type VerifyRequest struct {
 	// branch adds since merge-base(BaseCommit, HEAD). No ref stands for it,
 	// as the agent can move them all. "" compares against the base by name.
 	BaseCommit string
+	// StartCommit is where the agent's own work starts, "" when unknown: what
+	// ScopeFiles is checked against.
+	StartCommit string
 	// Env is the agent's own environment: the task's ORCH_TASK_SLOT and
 	// COMPOSE_PROJECT_NAME, so the checks and the app run as the task's.
 	Env Env

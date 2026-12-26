@@ -36,6 +36,9 @@ type RunOptions struct {
 	MaxTasks int
 	// Only dispatches only the tasks whose id matches this glob.
 	Only string
+	// OnlySmall and StopAfter are SchedulerOptions'.
+	OnlySmall bool
+	StopAfter time.Duration
 	// TaskLocks takes a per-task lock, for several instances on one project.
 	TaskLocks bool
 	// WorktreeMode turns on dispatch.worktree_mode for this run.
@@ -190,6 +193,13 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	if err := backend.StartRun(ctx, r.RunID, string(opts.Mode)); err != nil {
 		return 0, fmt.Errorf("starting the run: %w", err)
 	}
+	// Best effort: without it the run panel counts the whole project.
+	if opts.OnlySmall || opts.StopAfter > 0 {
+		if err := NewStateRecorder(backend).AppendEngineEvent(ctx, r.RunID, EventRunStarted, "", "",
+			map[string]any{"only_small": opts.OnlySmall, "stop_after_s": int(opts.StopAfter.Seconds())}); err != nil {
+			slog.Warn("could not record the run_started event", "err", err)
+		}
+	}
 
 	scheduler := NewScheduler(r.Queue, r.Router, SchedulerOptions{
 		Mode:              opts.Mode,
@@ -205,6 +215,8 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 		ConflictRetries:   conflictRetries(cfg),
 		Only:              opts.Only,
 		MaxTasks:          opts.MaxTasks,
+		OnlySmall:         opts.OnlySmall,
+		StopAfter:         opts.StopAfter,
 		StateDir:          paths.StateDir(),
 		DBDir:             filepath.Dir(paths.SQLitePath(cfg)),
 		Cwd:               paths.Root,
@@ -247,6 +259,7 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	if r.worktreeMode {
 		wm := worktree.NewManager(paths.Root, !r.noPush)
 		wm.Setup = cfg.Dispatch.WorktreeSetup
+		wm.ApprovedOrigin = approvedOrigin(paths.Root)
 		wtManager = NewWorktreeManager(wm)
 		scheduler.Worktree = wtManager
 		if opts.Verifier != nil {
@@ -357,7 +370,7 @@ func (r *ProjectRun) progressReporter(s *Scheduler, gate *budget.Gate) *Progress
 		Reload:   reloadProgress(paths.ConfigYAML, paths.Root),
 		Build: func(ctx context.Context, now time.Time) (notify.Progress, error) {
 			// The queue's tasks: tasks.json as this run last took it.
-			scope := ProgressScope{Only: r.opts.Only, MaxTasks: r.opts.MaxTasks, Started: s.dispatchedIDs}
+			scope := ProgressScope{Only: r.opts.Only, MaxTasks: r.opts.MaxTasks, OnlySmall: r.opts.OnlySmall, Started: s.dispatchedIDs}
 			p, err := ProgressOf(ctx, r.Project, s.Queue.AllTasks(), scope, usage, now)
 			if r.opts.TaskLocks {
 				// Other instances report on the same project; the ETA is this one's.
@@ -488,4 +501,22 @@ func ocrApproval(root string, warnings io.Writer) func(context.Context, string, 
 		return nil
 	}
 	return approvals.NewReader(path, root, func(msg string) { _, _ = fmt.Fprintln(warnings, "note:", msg) }).OCR
+}
+
+// approvedOrigin is the local origin the person approved for root, "" when
+// there is none or the file cannot be read: it then approves nothing.
+func approvedOrigin(root string) string {
+	path, err := approvals.Path()
+	if err != nil {
+		return ""
+	}
+	key, err := approvals.ProjectKey(root)
+	if err != nil || approvals.Outside(path, key) != nil {
+		return ""
+	}
+	file, err := approvals.Load(path)
+	if err != nil {
+		return ""
+	}
+	return file.Origins[key].ID
 }
