@@ -135,7 +135,7 @@ func newRouterSuggestCmd(flags *projectFlags) *cobra.Command {
 					return withExitCode(2, err)
 				}
 			}
-			_, err = fmt.Fprintf(out, "Updated %d route(s). Review each one's tier: it drives the budget and the semi gate.\n", len(todo))
+			_, err = fmt.Fprintf(out, "Updated %d route(s). Review each one's tier and task_size: the tier drives the budget and the semi gate, the size the prompt and the skills.\n", len(todo))
 			return err
 		},
 	}
