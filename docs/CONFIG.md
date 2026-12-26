@@ -1582,7 +1582,6 @@ timeout fires first.
 
 What orch does when a [`task_size: small`](#model_routeryaml--the-routes) route
 cannot do its task: hand it to another route. All keys are optional.
-`cut_stuck_small` is read and checked but **does not change a run yet**.
 
 ```yaml
 supervision:
