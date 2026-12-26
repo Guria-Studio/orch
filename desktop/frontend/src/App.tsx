@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type LazyExoticComponent, type ReactNode } from "react";
 import { BadgeCheck, Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { NOT_READ, remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
@@ -71,17 +71,33 @@ import { QuickOpen } from "./shell/QuickOpen";
 import { withAgentTrust } from "./agentTrust";
 import type { RemoteTab, TaskWorktree } from "./models";
 
+// A rejected lazy() stays rejected, so a failed one swaps itself for a new one
+// (as Tasks.tsx does): Reload this pane then loads the view again.
+function retryingLazy<P extends object>(load: () => Promise<ComponentType<P>>, swap: (next: LazyExoticComponent<ComponentType<P>>) => void) {
+  const make = (): LazyExoticComponent<ComponentType<P>> =>
+    lazy(() =>
+      load().then(
+        (view) => ({ default: view }),
+        (err: unknown) => {
+          swap(make());
+          throw err;
+        },
+      ),
+    );
+  return make();
+}
+
 // Settings loads when first opened, out of the main bundle
 // (scripts/chunk-budget.mjs; bundle.test.ts keeps it out).
-const SettingsPage = lazy(() => import("./shell/Settings").then((m) => ({ default: m.SettingsPage })));
+let SettingsPage = retryingLazy(() => import("./shell/Settings").then((m) => m.SettingsPage), (next) => { SettingsPage = next; });
 // The Quality page (CI, Review, Tests) too: a folder's verification views,
 // opened from the sidebar, kept out of the main bundle.
-const Quality = lazy(() => import("./shell/Quality").then((m) => ({ default: m.Quality })));
+let Quality = retryingLazy(() => import("./shell/Quality").then((m) => m.Quality), (next) => { Quality = next; });
 // Skills and a file's git diff are tabs, never on screen at first paint: lazy
 // too, to keep the main entry within its budget once the pane tree is in it
 // (F20.1.T2, specs/f20-split-panes.md D21).
-const SkillsView = lazy(() => import("./shell/Skills").then((m) => ({ default: m.SkillsView })));
-const GitDiffView = lazy(() => import("./shell/GitDiff").then((m) => ({ default: m.GitDiffView })));
+let SkillsView = retryingLazy(() => import("./shell/Skills").then((m) => m.SkillsView), (next) => { SkillsView = next; });
+let GitDiffView = retryingLazy(() => import("./shell/GitDiff").then((m) => m.GitDiffView), (next) => { GitDiffView = next; });
 // What a tab shows once its folder is not served (#980): rare, so lazy.
 const MissingFolder = lazy(() => import("./shell/MissingFolder").then((m) => ({ default: m.MissingFolder })));
 

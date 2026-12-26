@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The window's last boundary (F25.3.T2): App throws, the window says so
@@ -31,6 +31,7 @@ const h = vi.hoisted(() => {
 vi.mock("../bindings/github.com/Guria-Studio/orch/desktop", () => h.module(""));
 vi.mock("./App", () => ({
   default: () => {
+    h.app.mounts++;
     if (h.app.broken) throw new Error("the window blew up");
     return <p>the app</p>;
   },
@@ -44,6 +45,7 @@ let drafts: typeof import("./draftStore");
 
 beforeEach(async () => {
   h.app.broken = true;
+  h.app.mounts = 0;
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.resetModules();
@@ -69,7 +71,7 @@ describe("a render error outside every pane", () => {
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toContain("The window could not be shown");
     expect(alert.textContent).toContain("the window blew up");
-    expect(alert.textContent).toContain("Your unsaved changes are kept.");
+    expect(alert.textContent).toContain("The unsaved text of your files is kept.");
 
     h.app.broken = false;
     await drafts.draftStore.restore();
@@ -107,8 +109,9 @@ describe("a render error outside every pane", () => {
   it("shows the message again when the app still throws", async () => {
     await drafts.draftStore.restore();
     render(<Root />);
+    const before = h.app.mounts;
     reload();
-    await new Promise((r) => setTimeout(r, 0));
+    await waitFor(() => expect(h.app.mounts).toBeGreaterThan(before));
     expect(screen.getByRole("alert").textContent).toContain("the window blew up");
   });
 });

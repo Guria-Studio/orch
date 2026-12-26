@@ -21,7 +21,7 @@ const h = vi.hoisted(() => {
     );
   const module = (prefix: string) =>
     new Proxy({}, { has: () => true, get: (_, k) => (typeof k === "string" && k !== "then" ? service(prefix + k) : undefined) });
-  const broken = { tasks: false, file: false, terminal: false, middle: false };
+  const broken = { tasks: false, file: false, terminal: false, middle: false, chunk: false };
   return { answers, module, broken };
 });
 
@@ -53,6 +53,14 @@ vi.mock("./shell/Terminal", () => ({
     return <p>the terminal</p>;
   },
 }));
+// A lazy view whose load fails while broken.chunk is set: reading the export
+// rejects the load, as a chunk that did not arrive does.
+vi.mock("./shell/Settings", () => ({
+  get SettingsPage() {
+    if (h.broken.chunk) throw new Error("chunk failed to load");
+    return () => <p>the settings page</p>;
+  },
+}));
 // What viewFor itself calls, so it throws as it would over a malformed tab:
 // outside any view, for the tasks tab only.
 vi.mock("./home", async (importOriginal) => {
@@ -72,7 +80,7 @@ import App from "./App";
 import { draftOf, dropDraft, keepDraft } from "./editor";
 
 beforeEach(() => {
-  Object.assign(h.broken, { tasks: false, file: false, terminal: false, middle: false });
+  Object.assign(h.broken, { tasks: false, file: false, terminal: false, middle: false, chunk: false });
   localStorage.clear();
   Object.assign(h.answers, {
     "Drafts.List": (): DraftList => ({ drafts: [], movedTo: "" }),
@@ -140,7 +148,7 @@ describe("a render error in a pane", () => {
     expect(pane("Right pane").contains(alert)).toBe(true);
     expect(alert.textContent).toContain("This pane could not be shown");
     expect(alert.textContent).toContain("tasks view blew up");
-    expect(alert.textContent).toContain("Your unsaved changes are kept.");
+    expect(alert.textContent).toContain("The unsaved text of your files is kept.");
     expect(tabs("Left pane")).toHaveLength(1);
     expect(tabs("Right pane")).toHaveLength(1);
     expect(screen.getAllByTitle("/w/a").length).toBeGreaterThan(0); // the sidebar
@@ -148,6 +156,18 @@ describe("a render error in a pane", () => {
     h.broken.tasks = false;
     reloadPane();
     expect(pane("Right pane").textContent).toContain("the tasks view");
+    expect(crashes()).toHaveLength(0);
+  });
+
+  it("of a chunk that did not load: Reload this pane loads it again", async () => {
+    await start();
+    h.broken.chunk = true;
+    await key(",", { metaKey: true });
+    await waitFor(() => expect(crash().textContent).toContain("chunk failed to load"));
+
+    h.broken.chunk = false;
+    await act(async () => void reloadPane());
+    await waitFor(() => expect(document.body.textContent).toContain("the settings page"));
     expect(crashes()).toHaveLength(0);
   });
 

@@ -3,8 +3,8 @@ import { useT } from "../i18n";
 
 // What shows where a render threw (ErrorBoundary). Imported statically, never
 // lazily: a fallback that needs a chunk could fail too. It reads no store.
-// "Kept" is true of both reloads: they stay in this page, where the unsaved
-// text lives (editor.ts).
+// Only files' unsaved text survives both reloads: it lives outside React
+// (editor.ts), unlike what is typed in a conversation or in a form.
 
 type Props = { error: unknown; onReload: () => void };
 

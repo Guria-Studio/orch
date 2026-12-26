@@ -73,7 +73,7 @@ export const en = {
   "shell.crash.reload_pane": "Reload this pane",
   "shell.crash.window": "The window could not be shown",
   "shell.crash.reload_window": "Reload the window",
-  "shell.crash.drafts": "Your unsaved changes are kept.",
+  "shell.crash.drafts": "The unsaved text of your files is kept.",
 
   "shell.panel.files": "Files",
   "shell.panel.scm": "Source Control",
@@ -303,7 +303,7 @@ export const es = {
   "shell.crash.reload_pane": "Recargar este panel",
   "shell.crash.window": "No se pudo mostrar la ventana",
   "shell.crash.reload_window": "Recargar la ventana",
-  "shell.crash.drafts": "Tus cambios sin guardar se conservan.",
+  "shell.crash.drafts": "El texto sin guardar de tus archivos se conserva.",
 
   "shell.panel.files": "Archivos",
   "shell.panel.scm": "Control de código",
@@ -533,7 +533,7 @@ export const pt = {
   "shell.crash.reload_pane": "Recarregar este painel",
   "shell.crash.window": "Não foi possível mostrar a janela",
   "shell.crash.reload_window": "Recarregar a janela",
-  "shell.crash.drafts": "Suas alterações não salvas foram mantidas.",
+  "shell.crash.drafts": "O texto não salvo dos seus arquivos é mantido.",
 
   "shell.panel.files": "Arquivos",
   "shell.panel.scm": "Controle de código",
