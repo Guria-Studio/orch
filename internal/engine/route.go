@@ -48,11 +48,16 @@ func (s *Scheduler) currentRoute(ctx context.Context, task model.Task) (key stri
 	if !ok {
 		return h.To, model.RouteEntry{}, false, nil
 	}
-	if err := s.recordHandover(ctx, task, route.Backend, key, h.Cause, 0, map[string]any{
+	extra := map[string]any{
 		"from_cli_model": own.CLIModel,
 		"to_cli_model":   route.CLIModel,
 		"reason":         "the route " + pyfmt.Quote(h.To) + " is gone",
-	}); err != nil {
+	}
+	// The new target has what is left of the same allowance (ciAllowance).
+	if h.Cause == causeCI {
+		extra["pr_url"], extra["ci_attempts"] = h.PRURL, h.CIAttempts
+	}
+	if err := s.recordHandover(ctx, task, route.Backend, key, h.Cause, 0, extra); err != nil {
 		return "", model.RouteEntry{}, false, fmt.Errorf("recording the new hand-over of %s: %w", task.ID, err)
 	}
 	return key, route, true, nil

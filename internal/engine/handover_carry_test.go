@@ -46,6 +46,8 @@ func conflictDispatch(t *testing.T) (*reapFixture, string) {
 	f, root, _ := landFixture(t, &scriptedVerifier{answers: []string{""}}, true)
 	smallRoutes(f)
 	f.s.Opts.Cfg.Supervision.SmallAttempts = 1
+	// Attempts share a log: each output ends its line.
+	write(t, filepath.Join(f.fakeDir, "C-1"+fakeOutExt), okResponse().out+"\n")
 	write(t, filepath.Join(f.fakeDir, "C-1.sh"), "echo port=82 > config.txt; echo port=81 > '"+root+
 		"/config.txt'; git -C '"+root+"' -c user.email=t@t.test -c user.name=t commit -qam base")
 	f.runOnce(t)

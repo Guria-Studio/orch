@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 )
 
 // PurgeOrphanBranch best-effort deletes the local branch for taskID's
@@ -81,8 +80,11 @@ func (m *Manager) clearLeftoverBranch(taskID, start string) (string, error) {
 		return "", fmt.Errorf("worktree: checking whether %s holds work to keep: %w", branch, err)
 	}
 	if n := strings.TrimSpace(out); n != "0" {
-		salvage := m.salvageName(taskID)
-		if _, err := m.run(taskID, "git", "branch", "-m", branch, salvage); err != nil {
+		salvage, err := m.salvageAs(taskID, "", func(name string) error {
+			_, err := m.run(taskID, "git", "branch", "-m", branch, name)
+			return err
+		})
+		if err != nil {
 			return "", fmt.Errorf("worktree: keeping the earlier attempt's work on %s: %w", branch, err)
 		}
 		slog.Warn("worktree: kept an earlier attempt's unpushed commits instead of deleting them; review them with `orch task salvage`",
@@ -118,8 +120,23 @@ func (m *Manager) forgetDeletedBranch(taskID string) {
 	}
 }
 
-func (m *Manager) salvageName(taskID string) string {
-	return m.BranchName(taskID) + SalvageMarker + time.Now().UTC().Format("20060102T150405Z")
+// salvageAs makes a salvage branch of taskID with create, which must refuse a
+// name that is taken (`branch`, `branch -m`; never -f or -M), and returns its
+// name: orch/<id>-salvage-<time><kind>, then -02, -03… so that names taken
+// within one second still sort in the order they were made.
+func (m *Manager) salvageAs(taskID, kind string, create func(name string) error) (string, error) {
+	base := m.BranchName(taskID) + SalvageMarker + m.now().UTC().Format("20060102T150405Z") + kind
+	name := base
+	for n := 2; ; n++ {
+		err := create(name)
+		if err == nil {
+			return name, nil
+		}
+		if _, missing := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", "refs/heads/"+name); missing != nil || n > 99 {
+			return "", err // it failed for something else
+		}
+		name = fmt.Sprintf("%s-%02d", base, n)
+	}
 }
 
 // worktreeUsing returns the path of the worktree in `git worktree list
@@ -375,6 +392,9 @@ func (m *Manager) keepLeftWork(taskID string) (string, error) {
 	if !pathExists(wt) || m.verifyWorktree(taskID, wt) != nil {
 		return "", nil // not a worktree any more: git has nothing to commit it to
 	}
+	if err := m.settle(taskID, wt); err != nil {
+		return "", err
+	}
 	if err := m.keepUncommitted(taskID, wt); err != nil {
 		return "", err
 	}
@@ -393,9 +413,11 @@ func (m *Manager) keepLeftWork(taskID string) (string, error) {
 	if strings.TrimSpace(n) == "0" {
 		return "", nil
 	}
-	// Not the name clearLeftoverBranch may take within the same second.
-	salvage := m.salvageName(taskID) + "-head"
-	if _, err := m.run(taskID, "git", "-C", wt, "branch", salvage, "HEAD"); err != nil {
+	salvage, err := m.salvageAs(taskID, "-head", func(name string) error {
+		_, err := m.run(taskID, "git", "-C", wt, "branch", name, "HEAD")
+		return err
+	})
+	if err != nil {
 		return "", fmt.Errorf("worktree: keeping the commits of %s that %s lacks: %w", wt, branch, err)
 	}
 	slog.Warn("worktree: kept an earlier attempt's commits that were not on the task's branch; review them with `orch task salvage`",
@@ -416,6 +438,13 @@ func (m *Manager) headBranch(taskID, wt string) string {
 // that gets published: the agent committed on a detached HEAD or on a branch
 // of its own, or left changes there.
 func (m *Manager) onItsBranch(taskID, wt string) error {
+	// A person accepting the work is told, rather than have it undone.
+	if op, err := m.openOperation(taskID, wt); err != nil || op != "" {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("worktree: a %s is open in %s; finish or abort it", op, wt)
+	}
 	branch := m.BranchName(taskID)
 	at := m.headBranch(taskID, wt)
 	if at == branch {
@@ -743,6 +772,9 @@ func (m *Manager) CommitPending(taskID, message string) (bool, error) {
 	if err := m.verifyWorktree(taskID, wt); err != nil {
 		return false, err
 	}
+	if err := m.settle(taskID, wt); err != nil {
+		return false, err
+	}
 	if err := m.onItsBranch(taskID, wt); err != nil {
 		return false, err
 	}
@@ -824,6 +856,59 @@ func conflictMarked(content string) bool {
 	return strings.Contains(content, "\n<<<<<<< ") && strings.Contains(content, "\n>>>>>>> ")
 }
 
+// AbortMerge undoes a merge left in progress in taskID's worktree, and
+// reports whether there was one.
+func (m *Manager) AbortMerge(taskID string) (bool, error) {
+	wt := m.WorktreePath(taskID)
+	if !pathExists(wt) || m.verifyWorktree(taskID, wt) != nil {
+		return false, nil
+	}
+	if _, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); err != nil {
+		return false, nil
+	}
+	_, err := m.run(taskID, "git", "-C", wt, "merge", "--abort")
+	return err == nil, err
+}
+
+// Marked names the files to which taskID's branch adds a conflict between it
+// and base: markers closed with base's own name, which a merge of base writes,
+// in what differs from their common commit, committed or not. Lines base
+// already has, and markers a task writes under other names, are content.
+func (m *Manager) Marked(taskID, base string) ([]string, error) {
+	wt := m.WorktreePath(taskID)
+	refs := []string{base}
+	if _, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", "--quiet", "origin/"+base); err == nil {
+		refs = []string{"origin/" + base, base}
+	}
+	from, err := m.run(taskID, "git", "-C", wt, "merge-base", refs[0], "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.run(taskID, "git", "-C", wt, "diff", "--name-only", "-z", "--diff-filter=d", strings.TrimSpace(from))
+	if err != nil {
+		return nil, err
+	}
+	closes := func(content string) bool {
+		content = "\n" + content + "\n"
+		return conflictMarked(content) && (strings.Contains(content, "\n>>>>>>> "+base+"\n") ||
+			strings.Contains(content, "\n>>>>>>> origin/"+base+"\n"))
+	}
+	var marked []string
+	for _, file := range strings.FieldsFunc(out, func(r rune) bool { return r == 0 }) {
+		data, err := os.ReadFile(filepath.Join(wt, file)) // #nosec G304 -- a path git listed, in the task's worktree
+		if err != nil || !closes(string(data)) {
+			continue // a submodule, or content
+		}
+		if !slices.ContainsFunc(refs, func(ref string) bool {
+			was, err := m.run(taskID, "git", "-C", wt, "show", ref+":"+file)
+			return err == nil && closes(was)
+		}) {
+			marked = append(marked, file)
+		}
+	}
+	return marked, nil
+}
+
 // verifyWorktree confirms wt is still git's registered worktree for taskID,
 // not a directory that outlived `git worktree remove` and got recreated by
 // a still-running agent (#253). `git -C <dir>` has no notion of "this isn't
@@ -899,9 +984,11 @@ func (m *Manager) SetAside(taskID string) error {
 	if tracking := "refs/remotes/origin/" + branch; m.pushEnabled && m.refExists(taskID, tracking) {
 		back = tracking
 	}
-	// Not the name Create or a push may take within the same second.
 	if back == "" || !m.isAncestor(taskID, local, back) {
-		if _, err := m.run(taskID, "git", "branch", "--no-track", m.salvageName(taskID)+"-aside", local); err != nil {
+		if _, err := m.salvageAs(taskID, "-aside", func(name string) error {
+			_, err := m.run(taskID, "git", "branch", "--no-track", name, local)
+			return err
+		}); err != nil {
 			return err
 		}
 	}
@@ -988,9 +1075,11 @@ func (m *Manager) keepReplaced(taskID, url, tip string) (Replaced, error) {
 	if names := strings.Fields(have); len(names) > 0 {
 		return Replaced{Branch: names[0], Commit: tip, Commits: count}, nil
 	}
-	// Not the name Create may take within the same second.
-	name := m.salvageName(taskID) + "-remote"
-	if _, err := m.run(taskID, "git", "branch", "--no-track", name, tip); err != nil {
+	name, err := m.salvageAs(taskID, "-remote", func(name string) error {
+		_, err := m.run(taskID, "git", "branch", "--no-track", name, tip)
+		return err
+	})
+	if err != nil {
 		return Replaced{}, err
 	}
 	slog.Warn("worktree: kept the commits a push replaces on origin; review them with `orch task salvage`",

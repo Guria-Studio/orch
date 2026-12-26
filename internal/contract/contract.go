@@ -282,4 +282,8 @@ type VerifyRequest struct {
 	// re-verify after the base moved (#522) re-checks the combination, and
 	// the agent's diff it would read is the one already reviewed.
 	SkipReview bool
+	// Withhold, when set, is asked before the change is sent to a reviewer,
+	// with what would be sent: the diff, uncut, and what the task asked for.
+	// Anything but "" keeps it from being sent, and is the ReviewUnavailable.
+	Withhold func(ctx context.Context, diff, brief string) string
 }
