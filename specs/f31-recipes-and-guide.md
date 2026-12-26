@@ -27,8 +27,8 @@ expects it in the code.
 
 ## Decisions for the owner
 
-The tasks are written for the recommendation in each row. **If nobody answers, the
-recommendation is built.**
+The tasks are written for the recommendation in each row. **On 2026-12-26 the owner
+chose the recommendation in every row.**
 
 | # | Question | Recommendation | What it costs | With the other answer |
 |---|---|---|---|---|
