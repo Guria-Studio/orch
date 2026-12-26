@@ -131,6 +131,7 @@ export const es = {
   "now.elapsed": "Lleva {elapsed}",
   "now.attention": "Necesita tu atención",
   "now.all_clear": "Nada te necesita. Ninguna tarea está bloqueada, trabada ni esperando presupuesto.",
+  "now.run_unfinished": "Ninguna tarea te espera, pero la corrida se detuvo antes de terminar. Te toca volver a iniciarla.",
   "now.stalled": "Sin salida desde que la vigilancia la marcó. `orch task stop` termina el intento.",
   "now.run_died": "La corrida murió",
   "now.run_died_detail": "Su proceso ya no existe. Al iniciar una corrida se continúa desde donde quedó.",

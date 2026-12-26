@@ -4,9 +4,10 @@
 // disagree.
 //
 // It is computed from the event log and the spend table rather than stored:
-// the `runs` row never records an end (Go writes no `status = 'done'`), and the
-// `sprint_done` event the runner writes when its loop ends is the one reliable
-// "this run finished" signal.
+// the `runs` row never records an end (Go writes no `status = 'done'`). A run
+// is finished here when it has a `sprint_done` event, which the runner writes
+// only when the queue empties. How any run ended is in its `run_ended`, which
+// project.ReadRun reads.
 package receipt
 
 import (

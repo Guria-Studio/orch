@@ -127,6 +127,7 @@ export const en = {
   "now.elapsed": "Running for {elapsed}",
   "now.attention": "Needs your attention",
   "now.all_clear": "Nothing needs you. No task is blocked, stalled or waiting on the budget.",
+  "now.run_unfinished": "No task is waiting for you, but the run stopped before it finished. It is up to you to start it again.",
   "now.stalled": "No output since the watch flagged it. `orch task stop` ends the attempt.",
   "now.run_died": "The run died",
   "now.run_died_detail": "Its process is gone. Starting a run goes on from where it was.",

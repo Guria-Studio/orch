@@ -131,6 +131,7 @@ export const pt = {
   "now.elapsed": "Rodando há {elapsed}",
   "now.attention": "Precisa da sua atenção",
   "now.all_clear": "Nada precisa de você. Nenhuma tarefa está bloqueada, travada ou esperando orçamento.",
+  "now.run_unfinished": "Nenhuma tarefa espera por você, mas a execução parou antes de terminar. Cabe a você iniciá-la de novo.",
   "now.stalled": "Sem saída desde que a vigilância a marcou. `orch task stop` encerra a tentativa.",
   "now.run_died": "A execução morreu",
   "now.run_died_detail": "O processo não existe mais. Iniciar uma execução continua de onde parou.",

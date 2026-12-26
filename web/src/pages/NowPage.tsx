@@ -454,6 +454,8 @@ export function NowPage() {
   // The older lists know nothing of a died run or a looping agent: with either,
   // an empty section is no reason to say that all is clear.
   const unsure = !needs && (data.run?.end_reason === "died" || data.working.some((d) => d.looping))
+  // No task needs a person, yet nothing goes on until one starts a run again.
+  const unfinished = (run?.end_reason === "stuck" || run?.end_reason === "failed") && summary.done < summary.total
   const donePct = summary.total > 0 ? (summary.done / summary.total) * 100 : 0
   const slots =
     data.slots.max > 0
@@ -572,7 +574,7 @@ export function NowPage() {
                 )}
               </ul>
             ) : unsure ? null : (
-              <p className="rounded-lg border border-dashed px-3.5 py-5 text-muted-foreground">{t("now.all_clear")}</p>
+              <p className="rounded-lg border border-dashed px-3.5 py-5 text-muted-foreground">{t(unfinished ? "now.run_unfinished" : "now.all_clear")}</p>
             )}
           </section>
 

@@ -259,7 +259,9 @@ func seed(ctx context.Context, b state.Backend, tasksJSON string, now time.Time)
 		}
 		last = end
 	}
-	// The history run ends the way `orch run` ends one: with sprint_done.
+	// The history run emptied its queue, so it has a sprint_done. `orch run`
+	// writes a run_ended after it; without one, as in an older orch's run, it
+	// still reads as finished.
 	s.err(b.AppendEvent(ctx, HistoryRunID, state.Event{
 		RunID: HistoryRunID, EventType: "sprint_done", TS: stamp(last.Add(10 * time.Minute)),
 		Extra: map[string]any{"total": len(tasks), "done": len(done), "mode": "auto"},
