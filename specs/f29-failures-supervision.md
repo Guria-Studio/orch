@@ -33,7 +33,9 @@ stuck, or nobody is looking. Nine gaps, checked in the code of branch `stage2/sp
 3. **The new route is forgotten.** The escalated route lives in the retry queue, in
    memory. The ready set takes `s.Routes[task.Model]` (`engine/scheduler.go:457`), and so
    do a red CI and a conflicting PR (`engine/cipoll.go:612`, `:743`, `:828`). A new
-   `orch run` sends the task back to the model that could not do it.
+   `orch run` sends the task back to the model that could not do it. A semantic collision
+   (`engine/semantic.go:186`) does the same, and the semi-mode gate
+   (`engine/scheduler.go:467`) judges premium and critical by the authored route.
 4. **pi has no loop detection.** `providers/activity.go:51` reads no pi event, so the
    watch sees no tool call of a pi agent.
 5. **The loop rule counts calls that are not in a row.** `engine/watch.go:328` counts one
@@ -61,16 +63,36 @@ Decisions already taken by the owner:
 - D5. A stage is not done until the IDE shows it.
 
 **What does not change.** A project with no `task_size: small` route and no server
-address behaves as today, except: the loop rule (it warns less), `retry.timeout` and
-`retry.ci_failed` when written, a red PR that now blocks instead of holding the run, and
-an escalation that is now remembered. No database migration.
+behaves as today, except: the loop rule, `retry.timeout` and `retry.ci_failed` when
+written, a red PR that now blocks instead of holding the run, a third-attempt
+escalation that is now remembered, and a timed-out attempt that keeps its worktree. A
+`pi` route gets a server from `models.json` without any change to the project. No
+database migration.
 
 **Out of this phase.** Personal hooks (stage 3). Moving a paused route to another server
 (D2 says wait). Sending a badly written task back to the planner, and checking a task
 before each dispatch: proposals of the discussion, with no decision. A pause kept in the
 database: a new run probes again and finds out. An MCP tool for waiting:
 `orch_run_status` exists and an agent can run the command. A hand-over for agents that
-ask a question or block themselves: that is a person's turn, not a failure.
+ask a question or block themselves: that is a person's turn, not a failure. Making an
+older orch respect a hand-over: on the same database it ignores it and dispatches the
+small route again.
+
+## Decisions (agreed)
+
+- D6. At the cap the run stops: the task is blocked, nothing else starts, running agents
+  finish.
+- D7. A stuck agent on a normal Claude or Codex task is only reported.
+- D8. A small model gets one retry, with the failure shown, before the hand-over.
+  Timeouts and cuts hand over at once.
+- D9. Cutting a small task's stuck agent is on by default
+  (`supervision.cut_stuck_small: true`), after `watch.stall_after_s` of silence.
+- D10. A normal task with `escalation_model` escalates when it does today; the new route
+  is now remembered.
+- D11. "While you were away" is a card on Home after 10 minutes away.
+- D12. The automatic target is only a Claude Sonnet route, else a Codex one. What a
+  person writes in `escalation_model` or `handover_to` is respected if that route is not
+  small.
 
 ## Decisions for the owner
 
@@ -78,15 +100,9 @@ The tasks are written on the recommendations.
 
 | # | Question | Recommendation | Why | With the other answer |
 |---|---|---|---|---|
-| 1 | Cap of hand-overs per run | 3 (`supervision.max_handovers`; 0 is no cap) | If nearly every small task fails, the plan or the model is wrong | Another default: one number in F29.1.T2 |
-| 2 | At the cap, stop the run or only that task? | Stop: block the task, start no more, let running agents finish | "Stops and notifies"; the next hand-overs would spend the paid model | Only block: F29.3.T3 loses the run stop |
-| 3 | A stuck agent on a normal Claude or Codex task | Only notify, as today | These models do think for a long time; a cut wastes paid work | F29.6.T1 drops the size condition |
-| 4 | Where the hand-over goes, and with no Sonnet or Codex route | The route's `escalation_model`, else `supervision.handover_to`, else any normal Claude Sonnet route, then Codex. With none: block and say what to set | Works with no config, ties nobody | Explicit only: F29.3.T2 drops the last step |
-| 5 | Tries of a small model before the hand-over | 2 (`supervision.small_attempts`): the first and one with the failure shown. Timeout and cut: at once | One retry is cheap on a local model; a second timeout is hours | 1: no retry |
-| 6 | Find a pi route's server from pi's `models.json` | Yes, only `baseUrl` | The address is written in one place; tunnel URLs change | No: every route needs `server:` or gets no pause |
-| 7 | Is cutting on by default? | Yes (`supervision.cut_stuck_small: true`), after `watch.stall_after_s` of silence | D3. Risk: one very long answer of a slow remote model looks silent | Off by default: one value |
-| 8 | A normal task with `escalation_model` | Same timing as today (third attempt), now remembered | Changing when paid models escalate was not discussed | Also hand over on verify failure: more work in F29.3.T2 |
-| 9 | "While you were away" | A card on Home after 10 minutes away, from the events | No server change, works on remote servers | A system notification too: one more task |
+| 1 | The number of the cap (`supervision.max_handovers`; 0 is no cap) | 3 | If nearly every small task fails, the plan or the model is wrong | One number in F29.1.T2 |
+| 2 | The default target, with nothing written | Any Claude Sonnet route, then Codex; with none, block and say what to set | Works with no config | Explicit only: F29.3.T2 drops the last step, and most projects block until they set it |
+| 3 | Read a pi route's server from pi's `models.json` (`baseUrl`, `api`, `apiKey`) | Yes | The address is written in one place; tunnel URLs change | No: each route needs `server:` or gets no pause |
 
 ## Contracts
 
@@ -111,7 +127,7 @@ supervision:
 | `retry.ci_failed.max_attempts` | Dispatches after a red CI; 0 sends nothing back | `vcs.ci_max_retries` |
 | `retry.ci_failed.backoff_seconds` | Wait before that dispatch | 0 |
 
-### Route field
+### Route fields
 
 In `model_router.yaml`:
 
@@ -122,19 +138,39 @@ pi/qwen-local:
   tier: cheap
   task_size: small
   server: http://127.0.0.1:8080/v1   # optional
+  server_key_env: LLAMA_API_KEY      # optional: name of the variable with its key
 ```
 
 - `server` is an `http` or `https` URL with no user or password in it, or `none` (never
-  probe). Anything else is a load error that names the route.
-- Without it, a `pi` route takes `providers.<provider>.baseUrl` from
-  `models.json` in `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`), where `<provider>` is
-  `cli_model` up to the first `/`. No other field of that file is read. No file, no such
-  provider, no `baseUrl`, or a value with `$`: the route has no server.
+  probe). Anything else is a load error that names the route. It is the base under which
+  `/models` answers.
+- Without it, a `pi` route takes `providers.<provider>.baseUrl` from `models.json` in
+  `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`), where `<provider>` is `cli_model` up to
+  the first `/`. Only `baseUrl`, `api` and `apiKey` are read. No server: no file, no such
+  provider, no `baseUrl`, a value with `$`, or an `api` that is written and does not start
+  with `openai` (those have no `/models` under the base).
 - Other backends have a server only when `server` says so.
-- **Probe:** `GET <server, without a trailing slash>/models`, 5 s, no credentials. Any
-  status below 500 is up (401 and 404 mean something answers). A connection error, a
-  timeout or a 5xx is down.
-- Wherever orch prints a server, the query string is removed.
+- **The key**, for the probe only, never stored or printed: the variable named by
+  `server_key_env`; else pi's `apiKey` when it is a literal, `$NAME` or `${NAME}`. A
+  `!command` value is not run.
+- **Probe:** `GET <server, without userinfo and trailing slash>/models`, 5 s, no
+  redirects followed, `Authorization: Bearer <key>` when there is a key.
+
+| Answer | Means |
+|---|---|
+| 2xx | up |
+| 401 or 403, with a key sent | up, but rejects the key: pause, saying so |
+| 401 or 403, with no key to send | up: orch cannot tell, and the agent's own failure will (`permission`) |
+| anything else, an error, a timeout | down |
+
+Every probe runs off the run loop.
+
+**Printing a server.** `providers.RedactServer(url)` returns `scheme://host[:port]` and
+nothing else; every event, reason, defer reason, notification, warning, attention detail
+and API field uses it. Text from elsewhere that may hold the URL (Go's `*url.Error`,
+pi's error message, the retry note) goes through `providers.ScrubServer(text, url)`
+first, which puts the redacted form in place of every `http(s)` URL and removes the
+server's userinfo, path and query wherever they appear.
 
 ### Events
 
@@ -143,31 +179,79 @@ unknown rows; it does not write them.
 
 | Type | `task_id` | `extra` |
 |---|---|---|
-| `route_paused` | the task that found it | `route`, `server`, `reason` |
-| `route_resumed` | the same task | `route`, `server`, `waited_s` |
+| `route_paused` | the task that found it | `server` (redacted), `routes` (every router key with that server), `reason` (`down`, `key` or `failing`) |
+| `route_resumed` | the same task | `server`, `routes`, `waited_s` |
 | `handover_capped` | the task not handed over | `from_route`, `route` (the target it would have had, may be empty), `cause`, `count`, `after_s` |
 
-The existing `escalate` is the record of a hand-over. It gains `cause`, `after_s`
-(seconds from the dispatch of the attempt), `doing` (the last tool call, bounded, only
-for a cut) and `ci_attempts` (only for cause `ci`). `cause` is `verify`, `failed`,
-`timeout`, `stalled`, `looping` or `ci`; a row without it is the third-attempt
-escalation.
+The existing `escalate` is the record of a hand-over. It keeps the fields it has today
+(`attempt`, `from_route`, `to_route`, `from_cli_model`, `to_cli_model`, `failure_class`,
+`reason`) and gains `cause`, `after_s` (seconds from the dispatch of the attempt),
+`doing` (the last tool call, bounded, only for a cut), and, only for cause `ci`,
+`ci_attempts` and `pr_url`. `cause` is `verify`, `failed`, `timeout`, `stalled`,
+`looping`, `ci`, or `attempt` for the third-attempt escalation. A row without `cause`
+was written before F29 and is never honoured, so an existing project sees nothing new.
 
 New failure classes of an attempt: `server_down` and `stuck`.
 
 ### The current route of a task
 
 `project.CurrentHandover(task model.Task, events []project.Event) (Handover, bool)`,
-with `Handover{From, To, Cause, At string; AfterS, CIAttempts int}`, over the task's
-events oldest first: the newest `escalate` whose `from_route` equals the task's `model`,
-unless a `task_edited` whose `fields` hold `model` came after it.
+with `Handover{From, To, Cause, PRURL, At string; AfterS, CIAttempts int}`, over the
+task's events oldest first: the newest `escalate` that has a `cause` and whose
+`from_route` equals the task's `model`, unless a `task_edited` whose `fields` hold
+`model` came after it.
 
-So the task goes back to its own route when a person changes or re-sets its model
-(`orch task edit --id X --model Y`, or `tasks.json` by hand). Everything that picks a
-route for a task uses the current one: the ready set, the CI poller, a resumed verify,
-and the check for tasks that can never be dispatched (`engine/runner.go:298`). A
-`To` that is no longer in the router is chosen again as a new hand-over target; with
+A change of model is what cancels a hand-over, and it has to be on record, or `X`, then
+`Y`, then `X` again would revive it. Three writers put a `task_edited` with `fields:
+["model"]` on the log: `orch task edit` and the dashboard (they already do, also when the
+value is the same); `orch atomize --apply`, for each task whose model it changes; and a
+run that loads or reloads `tasks.json` and finds a task's model different from the live
+hand-over's `From`. A hand edit of `tasks.json` undone before any orch command reads it
+leaves no trace and changes nothing.
+
+**Reading.** The engine reads a task's events once, the first time it needs the route,
+and keeps the answer in memory (`permanentlyStuck` asks on every tick, five times a
+second). It updates it when it writes a hand-over, and forgets it when the event cursor
+of `takeStopRequests` (`engine/steer.go`) sees an `escalate` or `task_edited` of that
+task, which covers a second process. The method is on an optional interface, as
+`TaskPRReader` is (`engine/scheduler.go:353`):
+
+```go
+type TaskEventReader interface {
+	TaskEvents(ctx context.Context, taskID string) ([]project.Event, error)
+}
+```
+
+`StateRecorder` implements it with `Backend.Events(ctx, taskID, 0)`. Of the test
+doubles of `RecordBackend` only `fakeBackend` (`engine/reaper_test.go`) needs it; one
+without it has no hand-overs. A read that fails skips the dispatch until the next tick:
+it must not fall back to the small route.
+
+**Who uses it** (every place that picks or judges a route for a dispatch): the ready set
+and the gate (`scheduler.go:457`, `:467`), the CI poller (`cipoll.go:612`, `:743`,
+`:828`), the semantic collision (`semantic.go:186`), the resumed verify (`resume.go:320`)
+and `dispatchBlocker` (`runner.go:718`). Previews that show or sum the authored model
+(`cli/project.go:254`, `cli/permissions.go:33`, `cli/start.go:302`,
+`doctor/backends.go:37`) keep it.
+
+**The gate.** In semi mode `IsCritical` and the prompt get a copy of the task whose
+`model` is the current route key, so a hand-over to a premium route is asked about. A
+hand-over waiting in the retry queue is asked once, before its first dispatch: *defer*
+takes it out of the queue (the ready set offers it again, with the current route), *skip*
+blocks it, *quit* keeps it queued.
+
+A `To` that is no longer in the router is chosen again as a new hand-over target; with
 none, the task is blocked, never sent back to the small route.
+
+### The worktree of a failed attempt
+
+Today it is kept only for a send-back, a failover or a commit that failed
+(`engine/reaper.go:233`); anything else is committed and removed (`reaper.go:236`), and
+the next dispatch starts from the base. After a **hand-over**, a **cut**, a **timeout**
+or a **`server_down`**: commit first (`commitWork`), keep the worktree and set
+`s.retryWorktree[id]`, as `failover.go:88` does, so the next agent works on top. If the
+commit fails, block the task with that reason: nothing is ever created over uncommitted
+work. This lasts for the run; a new run salvages the branch as today.
 
 ### Notifications
 
@@ -175,21 +259,23 @@ Slack and Discord messages are English, like all of `notify`.
 
 | Method | Text |
 |---|---|
-| `ServerDown(server, route)` | `:electric_plug: orch: model server <server> is not answering; tasks of route <route> wait for it` |
+| `ServerDown(server, routes, reason)` | `:electric_plug: orch: model server <server> <problem>; tasks of <routes> wait for it` |
 | `ServerBack(server, waited)` | `:white_check_mark: orch: model server <server> answers again after <waited>` |
 | `HandedOver(task, from, to, cause, after)` | `:arrow_right: orch: task <task> goes from <from> to <to>: <why> after <after>` |
 | `HandoverCapped(task, count)` | `:octagonal_sign: orch: hand-over cap reached (<count> in this run): task <task> is blocked and the run starts no more tasks` |
 
-Names are in backticks, as in the other messages. `<why>` by cause: `its checks kept
+Names are in backticks, as in the other messages. `<server>` is redacted. `<problem>`
+by reason: `is not answering`, `rejects the key`, `keeps failing`. `<why>` by cause: `its checks kept
 failing`, `it kept failing`, `it ran out of time`, `it went silent`, `it was repeating
 the same call`, `its CI kept failing`.
 
 ### Attention
 
-New reason `server_down`: an open task whose newest event is `route_paused`, while the
-run is live. `since` is the event's time and `detail` the server. Order: `run_died`,
-`question`, `server_down`, `blocked`, then as today. An older client shows its generic
-"needs attention".
+New reason `server_down`, one item per server, not per task: a `route_paused` of a
+server with no later `route_resumed` of it, written since the run started, while the run
+is live. `task_id` and `title` are the task of that event, `since` its time, and `detail`
+is `<server> (<reason>): <routes>`. Order: `run_died`, `question`, `server_down`,
+`blocked`, then as today. An older client shows its generic "needs attention".
 
 ### Dashboard API
 
@@ -226,7 +312,9 @@ nothing to the project.
 | 1 | error, or the project never had a run |
 | 2 | invalid project layout |
 
-Attention is checked before the run's end. `--json` prints one object, where
+Attention is checked before the run's end. An agent that loops on it passes `--since`:
+without it an old blocked task answers at once, every time. Tasks are read through
+`project.Open`. `--json` prints one object, where
 `reason` is `attention`, `run_ended` or `timeout`, `run` is the run as `/api/now` words
 it, and `at` is the time of the reading, to pass as the next `--since`:
 
@@ -244,20 +332,22 @@ Without `--json`: one line per item, `<task or "run">  <reason>  <detail>`, or
 - Tests first, seen failing (checklist rule 24). No `time.Sleep` and no wall clock in
   tests: use the scheduler's `now` and a fake probe.
 - Words on screen in `en`, `es` and `pt`.
+- In a fresh worktree the tests of `internal/dashboard`, `internal/publish` and
+  `desktop` need `make web` once: they embed the built bundles.
 - IDE tasks that touch the main entry run `pnpm build && node scripts/chunk-budget.mjs`
   in `desktop/frontend` and state the delta.
 - No new dependency. Never open the app: see the *Manual check*.
 
-**Order.** F29.1 first. The engine tasks share `scheduler.go`, `reaper.go`,
-`cipoll.go` and `docs/CONFIG.md`, so their dependencies chain them. In parallel with
-that chain: pi activity (F29.5.T1), `orch wait` (F29.7) and most of F29.8. When the
-engine chain is busy, a person can take those.
+**Order.** The engine tasks share `scheduler.go`, `reaper.go`, `cipoll.go` and
+`docs/CONFIG.md`, so their dependencies chain them. These can run at once, sharing no
+file: first F29.1.T1, F29.1.T2, F29.1.T3, F29.5.T1 and F29.7.T1; then F29.1.T4,
+F29.2.T1, F29.8.T1 and F29.8.T5; then, beside the engine chain, the rest of F29.8.
 
 ## F29.1 — Package: contracts
 
 ### F29.1.T1 — Events, failure classes and their words in the feed
 
-Add the three event types and the four `escalate` fields of *Events* to the closed set
+Add the three event types and the five `escalate` fields of *Events* to the closed set
 (`state/types.go`), to `state/eventfields.go`, to its copy
 `state/testdata/event-fields.json` and to `goOnlyEventTypes`. Add the constants in
 `engine/record.go`, the failure classes `FailureServerDown` and `FailureStuck` in
@@ -266,11 +356,13 @@ warn, `route_resumed` info, `handover_capped` err; icons `ROUTE`, `ROUTE`, `ESC`
 
 The desktop feed needs an entry for every written type
 (`desktop/frontend/src/eventContract.test.ts`), so it goes here. `escalate` picks its
-key by `cause`; without one it reads as today.
+key by `cause`; without one, or with `attempt`, it reads as today.
 
 | Key | en | es | pt |
 |---|---|---|---|
-| `runfeed.ev.route_paused` | Model server down, waiting | Servidor del modelo caído, esperando | Servidor do modelo fora do ar, aguardando |
+| `runfeed.ev.route_paused` (reason `down`, or none) | Model server down, waiting | Servidor del modelo caído, esperando | Servidor do modelo fora do ar, aguardando |
+| `runfeed.ev.route_paused_key` | Model server rejects the key, waiting | El servidor del modelo rechaza la clave, esperando | O servidor do modelo recusa a chave, aguardando |
+| `runfeed.ev.route_paused_failing` | Model server keeps failing, waiting | El servidor del modelo sigue fallando, esperando | O servidor do modelo continua falhando, aguardando |
 | `runfeed.ev.route_resumed` | Model server is back | El servidor del modelo volvió | O servidor do modelo voltou |
 | `runfeed.ev.handover_capped` | Hand-over cap reached | Tope de traspasos alcanzado | Limite de repasses atingido |
 | `runfeed.ev.escalate_verify` | Handed over: checks kept failing | Traspasada: las comprobaciones siguieron fallando | Repassada: as verificações continuaram falhando |
@@ -286,7 +378,7 @@ the set and the copy matches; in `internal/dashboard/runevents_test.go`: their s
 line; in `desktop/frontend/src/runFeed.test.ts`: an `escalate` with each cause, one
 without, and the three new types; `eventContract.test.ts` passes.
 
-Verify: `go test ./internal/state ./internal/providers ./internal/dashboard` and
+Verify: `make web && go test ./internal/state ./internal/providers ./internal/dashboard` and
 `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test`
 
 - **Model**: claude/sonnet
@@ -309,10 +401,11 @@ Verify: `go test ./internal/state ./internal/providers ./internal/dashboard` and
 ### F29.1.T2 — The `supervision` block and the route's `server`
 
 Add `Config.Supervision` with the keys, defaults and known-key list of *Config keys*; a
-`small_attempts` below 1 is 1, a `max_handovers` below 0 is 0. Add
-`RouteEntry.Server` with the validation of *Route field*. The frozen config goldens in
+`small_attempts` below 1 is 1, a `max_handovers` below 0 is 0. Add `RouteEntry.Server`
+and `ServerKeyEnv` with the validation of *Route fields*. The frozen config goldens in
 `internal/config/testdata/` must not move: follow what the Go-only `watch` block does.
-Document both in `docs/CONFIG.md`, saying that the behaviour arrives with F29.
+Document them in `docs/CONFIG.md`, saying that the behaviour arrives with F29, and in one
+line: a server behind a public tunnel needs a key.
 
 Done when: these tests pass and were seen failing first —
 in `internal/config/config_test.go`: the defaults with no block, each key read, the two
@@ -342,8 +435,8 @@ Nothing sends them yet. Each
 task that does also adds its row to the message table of `docs/CONFIG.md`.
 
 Done when: these tests pass and were seen failing first —
-in `internal/notify/notify_test.go`: the text of each, each `<why>`, and a task id or
-server with a line break is cut to one line.
+in `internal/notify/notify_test.go`: the text of each, each `<why>` and `<problem>`, and
+a task id or server with a line break is cut to one line.
 
 Verify: `go test ./internal/notify ./internal/engine`
 
@@ -358,116 +451,178 @@ Verify: `go test ./internal/notify ./internal/engine`
   - `internal/engine/reaper_test.go`
   - `internal/engine/watch_test.go`
 
+### F29.1.T4 — `validate` and `doctor` check the written targets
+
+`orch validate` gets an error when a small route's `escalation_model` points to a small
+route, and when a key of `supervision.handover_to` is not a route or is small
+(`cli/validate.go`). `orch doctor` gets a check `config.handover` that warns, naming the
+key, when a written target of a small route is neither `claude` nor `codex`. At run time
+such a small or missing target is skipped. Say both in `docs/CONFIG.md`, beside
+`supervision`.
+
+Done when: these tests pass and were seen failing first —
+in `internal/cli/validate_handover_test.go`: each error, and a project with no small
+route is as before; in `internal/doctor/handover_test.go`: the warning, and none for
+claude and codex.
+
+Verify: `go test ./internal/cli ./internal/doctor`
+
+- **Model**: claude/sonnet
+- **Estimate**: 2h
+- **Reason**: Two read-only checks beside others.
+- **Dependencies**: F29.1.T2
+- **Files**:
+  - `internal/cli/validate.go`
+  - `internal/cli/validate_handover_test.go`
+  - `internal/doctor/handover.go`
+  - `internal/doctor/handover_test.go`
+  - `internal/doctor/doctor.go`
+  - `docs/CONFIG.md`
+
 ## F29.2 — Package: pause a route whose server is down
 
-### F29.2.T1 — A route's server and its probe
+### F29.2.T1 — A route's server, its probe and its redaction
 
-New file `internal/providers/server.go`:
-`ServerURL(route model.RouteEntry, piDir string) string` ("" is none) and
-`Probe(ctx, client, url string) error` (nil is up), as in *Route field*.
+New file `internal/providers/server.go`, as in *Route fields*:
+`ServerFor(route model.RouteEntry, piDir string, env func(string) string) (Server, bool)`
+with `Server{URL, Key string}`; `Probe(ctx, client, Server) (ProbeResult, error)` with
+`up`, `badKey`, `down`; `RedactServer(url) string`; `ScrubServer(text, url) string`.
+`Probe` returns errors already scrubbed.
 
 Done when: these tests pass and were seen failing first —
 in `internal/providers/server_test.go`, with a temporary `models.json` and an
 `httptest` server: `server` wins over `models.json`; `none`; pi without file, provider
-or `baseUrl`; a `$` value; another backend with no `server`; 200, 401 and 404 are up,
-502 and 530 and a closed port are down; no `Authorization` header is sent.
+or `baseUrl`; a `$` value; an `api` of `anthropic-messages`; another backend with no
+`server`; the key from each source, and `!command` not run; every row of the probe
+table; a redirect is not followed; and one URL with a key in its userinfo, its path and
+its query, of which `RedactServer`, `ScrubServer` over a `*url.Error` and over a message
+that repeats the parts, and `Probe`'s error show none.
 
 Verify: `go test ./internal/providers`
 
 - **Model**: claude/sonnet
 - **Estimate**: 3h
-- **Reason**: Two pure functions with their cases listed.
+- **Reason**: Four pure functions with their cases listed.
 - **Dependencies**: F29.1.T2
 - **Files**:
   - `internal/providers/server.go`
   - `internal/providers/server_test.go`
 
-### F29.2.T2 — The run pauses the route and waits
+### F29.2.T2 — Gate and resume
 
-New file `engine/pause.go`, one state per server URL, in memory.
+New file `engine/pause.go`, one state per server URL, in memory. The probe and its
+goroutine are injectable (as `p.spawn` in `engine/cipoll.go`).
 
 **Before a dispatch**, beside `providerOff` (`engine/scheduler.go:614`): a route with a
-server is probed (a good answer is kept 10 s). Down: the task is not dispatched, no
-attempt is used, its lock is released, its defer reason is `server-down:<url>`; on the
-first such task, `route_paused` and `ServerDown`.
+server and no good answer in the last 10 s starts a probe off the loop and is not
+dispatched on this tick; no attempt, no event, lock released, defer reason
+`server-check:<redacted>`. When the answer is not up, the server is paused: defer reason
+`server-down:<redacted>`, `route_paused` with every route of that server, and
+`ServerDown`.
 
-**While paused**, the server is probed every 15 s off the loop (as `startReverify` does,
-`engine/cipoll.go`). Two good answers in a row resume it: `route_resumed`, `ServerBack`,
-and the tasks dispatch on the next refill. One bad answer starts the count again. A
-server that goes down again within 10 minutes of resuming writes its event but sends no
+**While paused**, probe every 15 s. Two ups in a row resume it: `route_resumed`,
+`ServerBack`, and the tasks dispatch on the next refill. Anything else starts the count
+again. A server paused again within 10 minutes of resuming writes its event but sends no
 second `ServerDown`.
-
-**After a failed or timed-out attempt** of such a route, `supervise` probes once, off
-the loop. It is `server_down` when the probe fails, or when the error message (not the
-whole output) holds `econnrefused`, `connection refused`, `connection error`,
-`enotfound` or `fetch failed`. Then: no `handleFailure`, no retry note, no hand-over;
-the task goes back in the retry queue with **the same attempt number** and the same
-route, as `finishStopped` does (`engine/steer.go`). If the probe was good, wait 15 s;
-after the third such outcome of one task in one run, treat it as an ordinary failure.
-With the probe failing, the route is paused as
-above, and `route_paused` is written after the attempt's outcome. An attempt that exited
-well is never reclassified, and the operator's stop wins.
 
 A paused route keeps the run open, as a capped provider does; the others go on. The
 30-minute warning names the server. Nothing is stored: after a crash or a new run, the
 first probe finds out. Two processes (`--task-locks`) each probe and notify.
 
-Capture what `pi --mode json` prints against a closed port, save it under
-`providers/testdata/pi/<version>/server-down.jsonl` with its line in the README, and use
-its message in a test. If the agent cannot run pi, say so and write the test with the
-markers above.
-
 Done when: these tests pass and were seen failing first —
 in `internal/engine/pause_test.go`, with a fake probe and clock: down from the start
-dispatches nothing and uses no attempt; two good probes resume; good, bad, good does not;
-a failure with the server down queues the same attempt; a marker with the server up
-waits and, the third time, counts; every route paused keeps the run open; a route with
-no server never probes.
+dispatches nothing and uses no attempt; a slow probe does not block a tick; `badKey`
+pauses with its reason; two ups resume; up, down, up does not; every route paused keeps
+the run open; a route with no server never probes; no event or log line holds the URL's
+path.
 
 Verify: `go test ./internal/engine`
 
 - **Model**: claude/opus
-- **Estimate**: 4h
-- **Reason**: Changes the dispatch gate and the outcome path of the loop.
-- **Dependencies**: F29.1.T1, F29.1.T3, F29.2.T1
+- **Estimate**: 3h
+- **Reason**: A new gate in the dispatch path, with state and a goroutine.
+- **Dependencies**: F29.1.T1, F29.1.T3, F29.1.T4, F29.2.T1
 - **Files**:
   - `internal/engine/pause.go`
   - `internal/engine/pause_test.go`
   - `internal/engine/scheduler.go`
-  - `internal/engine/reaper.go`
   - `internal/engine/runner.go`
   - `internal/engine/fromproject.go`
-  - `internal/providers/testdata/README.md`
+  - `docs/CONFIG.md`
+
+### F29.2.T3 — Classify after a failure
+
+For a failed or timed-out attempt of a route with a server, in `supervise`
+(`engine/reaper.go:44`, already off the loop). The error message only, never the whole
+output, is matched, lower case. The operator's stop wins, and an attempt that exited well
+is never reclassified.
+
+| Case | What orch does |
+|---|---|
+| The probe is not up | `server_down`; pause the server (event written after the attempt's outcome) |
+| Up, and the message holds `econnrefused`, `connection refused`, `connection error`, `enotfound` or `fetch failed` | `server_down` |
+| Up, and the failure is `transient` by a 5xx (`internal server error`, `bad gateway`, `service unavailable`, `gateway timeout`, a 500/502/503/504 status), or the message holds `out of memory` | `server_down` |
+| Else | as today |
+
+A `server_down` attempt is not a failure of the task: no `handleFailure`, no retry note,
+no hand-over, no try counted; it keeps its worktree (*The worktree of a failed attempt*)
+and goes back in the retry queue with **the same attempt number** and route, 15 s later.
+
+Three `server_down` in a row on one server with the probe up pause it with reason
+`failing`. A probe cannot resume that one, since it was already answering: after 10
+minutes it resumes by itself (`route_resumed`), with the count left at two, so one more
+such failure pauses it again. A successful or otherwise-failed attempt on the server sets
+the count to zero.
+
+No capture of pi against a closed port is needed: the markers above are the test input.
+
+Done when: these tests pass and were seen failing first —
+in `internal/engine/pause_classify_test.go`: each row; the same attempt number and the
+worktree kept; a commit that fails blocks; three in a row pause with `failing`, ten
+minutes resume it and one more pauses; a success resets the count; the event holds no
+part of a URL from the message.
+
+Verify: `go test ./internal/engine`
+
+- **Model**: claude/opus
+- **Estimate**: 3h
+- **Reason**: Changes the outcome path of the loop.
+- **Dependencies**: F29.2.T2
+- **Files**:
+  - `internal/engine/pause.go`
+  - `internal/engine/pause_classify_test.go`
+  - `internal/engine/reaper.go`
   - `docs/CONFIG.md`
 
 ## F29.3 — Package: the hand-over
 
 ### F29.3.T1 — A task remembers its route
 
-Write `project.CurrentHandover` as in *The current route of a task*. In the engine, one
-function gives a task's route: the hand-over's `To` without its `EscalationModel`, else
-`Routes[task.Model]`; then `routeFor` for failover (`engine/failover.go:63`). Use it in
-the four places of gap 3, in `permanentlyStuck` and in the resumed verify. The engine
-reads it from the backend at each dispatch (`Events(ctx, taskID, 0)` behind a method of
-the record backend), so a second process sees it too. A read that fails skips the
-dispatch and retries next tick: it must not fall back to the small model.
+Everything in *The current route of a task*: `project.CurrentHandover`, one engine
+function that gives a task's route (the hand-over's `To` without its `EscalationModel`,
+with small routes taken out of its `Failover`, else `Routes[task.Model]`; then `routeFor`,
+`engine/failover.go:63`), the cache, the users listed there, the gate, and the three
+writers of `task_edited`. The third-attempt escalation now writes `cause: attempt`.
 
-With this, today's third-attempt escalation is remembered. That is the only change of
-behaviour of this task. Say it in `docs/CONFIG.md` where `escalation_model` is.
+With this, that escalation is remembered. It is the only change of behaviour of this
+task. Say it in `docs/CONFIG.md` where `escalation_model` is, with how to send a task
+back.
 
 Done when: these tests pass and were seen failing first —
-in `internal/project/handover_test.go`: none, one, two, another `from_route`, a
-`task_edited` with and without `model`; in `internal/engine/route_test.go`: after a
-restart, a red CI, a conflict and a task put back to `todo`, the dispatch is on the new
-route; after editing the model it is on the edited one; a target gone from the router
-never dispatches on the old route.
+in `internal/project/handover_test.go`: none, one, two, no `cause`, another
+`from_route`, a `task_edited` with and without `model`; in
+`internal/engine/route_test.go`: after a restart, a red CI, a conflict, a semantic
+collision and a task put back to `todo`, the dispatch is on the new route; model `X`,
+`Y`, `X` through an edit, an atomize and a reload does not revive it; semi mode asks for
+a premium target in both queues; many ticks read a task's events once; a second writer's
+event is seen; a failed read dispatches nothing.
 
-Verify: `go test ./internal/project ./internal/engine`
+Verify: `go test ./internal/project ./internal/engine ./internal/cli`
 
 - **Model**: claude/opus
-- **Estimate**: 3h
-- **Reason**: One rule that five paths of the engine have to share.
-- **Dependencies**: F29.2.T2
+- **Estimate**: 4h
+- **Reason**: One rule that many paths of the engine have to share.
+- **Dependencies**: F29.2.T3
 - **Files**:
   - `internal/project/handover.go`
   - `internal/project/handover_test.go`
@@ -475,48 +630,64 @@ Verify: `go test ./internal/project ./internal/engine`
   - `internal/engine/route_test.go`
   - `internal/engine/scheduler.go`
   - `internal/engine/cipoll.go`
+  - `internal/engine/semantic.go`
   - `internal/engine/resume.go`
   - `internal/engine/runner.go`
+  - `internal/engine/steer.go`
   - `internal/engine/record.go`
+  - `internal/engine/reaper.go`
+  - `internal/engine/reaper_test.go`
+  - `internal/cli/atomize.go`
   - `docs/CONFIG.md`
 
 ### F29.3.T2 — A small task its model cannot do is handed over
 
-New file `engine/handover.go`. It applies when the attempt's route is small.
+New file `engine/handover.go`. It applies when the attempt's route is small. A **try** is
+a failure that counts against the current route: a failed local verify, or a failed
+attempt of the classes in the third row. It is counted in memory per task, not read from
+the attempt number (conflict and CI dispatches raise that too), set to zero by a
+hand-over, and starts at zero in a new run.
 
 | What happened | Now |
 |---|---|
-| The local verify failed, attempt number below `small_attempts` | Sent back to the same route, as today |
-| The local verify failed, at or past `small_attempts` | Hand-over, cause `verify`, keeping the worktree and the feedback file |
-| `transient`, `parser`, `other`, `version_drift` with no fallback model, below `small_attempts` | Retried on the same route |
-| The same, at or past it | Hand-over, cause `failed` |
-| Timeout | Hand-over at once, cause `timeout`; no longer attempt |
-| `rate_limit` | As today (failover) |
+| The local verify failed, tries below `small_attempts` | Sent back to the same route, as today |
+| The local verify failed, tries at `small_attempts` | Hand-over, cause `verify`, with the feedback file |
+| `transient`, `parser`, `other`, `version_drift` with no fallback model, tries below `small_attempts` | Retried on the same route |
+| The same, tries at it | Hand-over, cause `failed` |
+| Timeout | Hand-over at once, cause `timeout`, before the longer attempt of `ActiveAtTimeout` |
+| `rate_limit` | Never a hand-over. The route's failover if it has one; else retried after the rate-limit backoff up to `retry.rate_limit.max_attempts`, then blocked |
 | `permission`, `budget`, id spoof, blocked by the agent or by the guard, stopped by the operator, `server_down` | As today, no hand-over |
 
 `verify.max_attempts` and `retry.<class>.max_attempts` still lower the number when they
-are lower. `retry.go` gets no new escalation: for a small route the attempt-3 case never
-runs.
+are lower. `DecideRetry` ignores `EscalationModel` when `in.Route.SmallTasks()`, so the
+attempt-3 case never runs for a small route: that key is then only the hand-over's
+target.
 
 **Target**, first that applies: the route's `escalation_model`; the keys of
 `supervision.handover_to`; then the router's keys, sorted, with backend `claude` and a
-`cli_model` holding `sonnet`, then backend `codex`. A small route is never a target.
-Among the candidates of a list, take the first whose provider is neither turned off nor
-over budget; when all are, take the first and let the usual gates wait. No candidate:
-block with `<reason>; no route to hand it to: set escalation_model on the route or
-supervision.handover_to`. A target without login fails as `permission` and blocks, as
-today.
+`cli_model` holding `sonnet`, then backend `codex`. A small route is never a target, and
+the target's failover skips small routes. Among the candidates of a list, take the first
+whose provider is neither turned off nor over budget; when all are, take the first and
+let the usual gates wait. No candidate: block with `<reason>; no route to hand it to: set
+escalation_model on the route or supervision.handover_to`. A target without login fails
+as `permission` and blocks, as today.
 
-**Order of writes:** `escalate` first, then the status, then the queue. A crash before
-the event means one more small attempt; after it, the route is kept. Reset the task's
-verify send-backs and timeout scale, and give the target its own attempts: `DecideRetry`
-counts from the hand-over, while the recorded attempt number goes on. One hand-over per
-task: the target's `escalation_model` is not used. Send `HandedOver`.
+**Order of writes:** `escalate` first, then the status, then the queue. If the
+`escalate` write fails, block the task with `the hand-over could not be recorded: <err>`.
+A crash before the event means one more small attempt; after it, the route is kept. Reset
+the task's tries, verify send-backs and timeout scale, and give the target its own
+attempts: `DecideRetry` counts from the hand-over, while the recorded attempt number goes
+on. One hand-over per task: the target's `escalation_model` is not used. Send
+`HandedOver`. The worktree is kept, as in *The worktree of a failed attempt*, for this
+and for every timeout.
 
 Done when: these tests pass and were seen failing first —
-in `internal/engine/handover_test.go`: each row of the table; the order of the target,
-including a provider turned off and one with no budget; no candidate blocks with the
-message; the target gets its retries; a task of a normal route behaves as before.
+in `internal/engine/handover_test.go`: each row of the table; two conflict dispatches do
+not use a try; the order of the target, including a written small one skipped, a
+provider turned off and one with no budget; no candidate blocks with the message; a
+failed event write blocks; the next agent finds the previous one's file in its worktree
+after `verify`, `failed` and `timeout`, and a failed commit blocks; in `retry_test.go`: a
+small route never escalates by attempt number.
 
 Verify: `go test ./internal/engine`
 
@@ -530,6 +701,7 @@ Verify: `go test ./internal/engine`
   - `internal/engine/reaper.go`
   - `internal/engine/verifygate.go`
   - `internal/engine/retry.go`
+  - `internal/engine/retry_test.go`
   - `docs/CONFIG.md`
 
 ### F29.3.T3 — The cap stops the run
@@ -537,27 +709,35 @@ Verify: `go test ./internal/engine`
 Count in memory the hand-overs from small routes of this `orch run`; the third-attempt
 escalation of a normal route does not count. When the next one would pass
 `max_handovers`: write `handover_capped`, send `HandoverCapped`, block the task with
-`hand-over cap reached (<n> in this run)`, and start nothing more, neither ready tasks
-nor queued retries. Running agents finish and are recorded. With nothing in flight the
-run ends `stuck`, detail `hand-over cap reached (<n> in this run)`, exit 1, without
-waiting for CI. Tasks not started stay `todo`. A new `orch run` counts from zero.
+`hand-over cap reached (<n> in this run)`, and set a flag of its own, `capped`.
+
+While `capped`: `Refill` starts nothing, from the ready set or the retry queue; the CI
+poller and the semantic collision treat it as draining, so no task is reopened that will
+never start (`engine/cipoll.go:555`, `:691`); running agents finish and are recorded. The
+walk checks it before any wait (beside the drain check, `engine/runner.go:266`): with
+nothing in flight, `CleanupWorktrees`, and the run ends `stuck`, detail `hand-over cap
+reached (<n> in this run)`, exit 1, not waiting for CI, budget or a paused server. Tasks
+not started stay `todo`. A new `orch run` counts from zero.
 
 Done when: these tests pass and were seen failing first —
-in `internal/engine/handover_test.go`: cap 3 lets three through and blocks the fourth;
-nothing starts after it; a running agent finishes; the run ends `stuck` with the detail;
-cap 0 never stops.
+in `internal/engine/cap_test.go`: cap 3 lets three through and blocks the fourth;
+nothing starts after it; a red CI and a conflict after it reopen nothing; a running agent
+finishes; the run ends `stuck` with the detail while a PR is pending and while every
+provider is capped; cap 0 never stops.
 
 Verify: `go test ./internal/engine`
 
 - **Model**: claude/opus
-- **Estimate**: 2h
+- **Estimate**: 3h
 - **Reason**: A new way for the run loop to end.
 - **Dependencies**: F29.3.T2
 - **Files**:
   - `internal/engine/handover.go`
-  - `internal/engine/handover_test.go`
+  - `internal/engine/cap_test.go`
   - `internal/engine/scheduler.go`
   - `internal/engine/runner.go`
+  - `internal/engine/cipoll.go`
+  - `internal/engine/semantic.go`
   - `docs/CONFIG.md`
 
 ## F29.4 — Package: retries and red pull requests
@@ -586,8 +766,10 @@ Verify: `go test ./internal/engine`
 
 ### F29.4.T2 — `retry.ci_failed` is read, and a red PR never holds the run
 
-The CI cap is `retry.ci_failed.max_attempts` when written, else `vcs.ci_max_retries`;
-`backoff_seconds` delays the dispatch.
+The CI limit is `retry.ci_failed.max_attempts` when written, 0 included, else
+`maxRetries()` (`engine/cipoll.go:329`), where `vcs.ci_max_retries: 0` keeps meaning 1.
+So the poller needs the written value apart from `MaxRetries`, as a `*int`. A task is
+blocked when `row.CIAttempts >= limit`. `backoff_seconds` delays the dispatch.
 
 When a task cannot go back to its agent, in `ciFailed` and in the two conflict paths
 (`engine/cipoll.go:612`, `:743`, `:828` and `requeueOnPR`): with no route or worktree mode
@@ -598,7 +780,8 @@ on the next polls and block the third time. The reason is
 
 Done when: these tests pass and were seen failing first —
 in `internal/engine/cipoll_test.go`: each cause blocks, and the run ends; two failures
-then a success sends it back; `ci_failed` 0, 2 and unwritten; the backoff.
+then a success sends it back; `ci_failed` 0, 2 and unwritten; `ci_max_retries: 0` is
+still one; the backoff.
 
 Verify: `go test ./internal/engine`
 
@@ -614,15 +797,22 @@ Verify: `go test ./internal/engine`
 
 ### F29.4.T3 — A small task with a red CI is handed over
 
-For a task whose current route is small, when the CI cap is reached: hand over with
-cause `ci` (F29.3.T2, cap included) and send the CI logs to the target on the same PR,
-instead of blocking. The event carries `ci_attempts`, and that task's cap becomes the
-configured one plus `ci_attempts`, so the target gets as many tries. A conflicting PR
-is not a cause: it keeps the current route.
+For a task whose current route is small, when `row.CIAttempts >= limit` and the limit is
+above 0: hand over with cause `ci` (F29.3.T2, cap included) and send the CI logs to the
+target on the same PR, instead of blocking. With limit 0 nothing is sent back, so it
+blocks. The event carries `ci_attempts` (the row's value before the dispatch) and
+`pr_url`. From then on the task's cap is `limit + h.CIAttempts` when the hand-over's
+cause is `ci` and `row.PRURL == h.PRURL`; else `limit`.
+
+It blocks when `row.CIAttempts >= cap`, so the target gets exactly `limit` dispatches. A
+person's reset to `todo` clears the PR and its count (`#255`); the new PR has another
+URL, so the old allowance does not add to it. A conflicting PR is not a cause: it keeps
+the current route.
 
 Done when: these tests pass and were seen failing first —
 in `internal/engine/cipoll_test.go`: a small task's last red CI dispatches the target
-with the logs; a second exhaustion blocks; after a restart the cap is still right; a
+with the logs; the target gets exactly `limit` dispatches, then blocks; after a restart
+the cap is the same; after a reset and a new PR the cap is `limit`; limit 0 blocks; a
 normal task blocks as before.
 
 Verify: `go test ./internal/engine`
@@ -661,25 +851,48 @@ Verify: `go test ./internal/providers`
   - `internal/providers/activity.go`
   - `internal/providers/activity_test.go`
 
-### F29.5.T2 — A loop is the same call with no file changed between
+### F29.5.T2 — A loop is the same call with no change in the worktree
 
-In `engine/watch.go`: count a call only since the last call that writes
-(`toolCall.writes`, `watch.go:268`) within the last 20. Five or more is a loop. So
-`test, edit, test, edit, test` is none, and `test, read, test, read, ...` is one. The
-loop is over on a write, or as today. Vague calls stay as they are. A file changed by a
-shell command is not seen: say so in `docs/CONFIG.md`.
+For every provider: five equal calls with no change in the attempt's worktree between
+them. Two parts.
+
+**The files.** At each watch tick, sample the worktree (`walkFiles`,
+`engine/liveness.go:105`: size, count, newest time); when it changed since the last tick,
+remember the log's size, and from then on count calls only after that offset (`readTail`
+already takes a `from`, `engine/watch.go:347`). Vague calls stay as they are. `loopEnded`
+follows the same rule: a change ends a loop. An edit through the shell counts, because
+the files are what is looked at. Tests that write caches or reports change the worktree,
+so their runs are not a loop: say so in `docs/CONFIG.md`.
+
+**Calls that only look equal.** Two different calls must not share a target, since five
+of them now cut an agent. F29.5.T1 gave pi two rules in `providers/activity.go`: a search
+reads `pattern in path`, and a read past the start reads `path:offset`. Apply both to
+every CLI whose log orch reads and a small route can use: claude, opencode, codex and
+muse (today claude's `Grep` takes `path` before `pattern`, and its paged reads of one
+file share a target). A CLI that reads and searches only through shell commands needs no
+change: say it in the test. Each rule is tested with that CLI's capture under
+`providers/testdata/`; where no capture has such a call, use a line in the capture's
+shape and write in `testdata/README.md` which capture is missing. No AI CLI is run for
+it.
 
 Done when: these tests pass and were seen failing first —
-in `internal/engine/watch_test.go`: the two sequences above, with pi's log too; a write
-ends a loop; an attempt that writes between five test runs is not reported.
+in `internal/providers/activity_test.go`: for each of those CLIs, two searches of one
+path with other patterns differ, and so do two pages of one file;
+in `internal/engine/watch_test.go`: five equal calls with nothing changed is a loop, with
+pi's log too; five pages of a file and five searches are none; `test, edit, test, edit,
+...` is none, with the edit made by a tool and by `sed` in a shell command; a change ends
+a loop; calls from before the change are not counted.
 
-Verify: `go test ./internal/engine`
+Verify: `go test ./internal/providers ./internal/engine`
 
-- **Model**: claude/sonnet
-- **Estimate**: 2h
-- **Reason**: A change in two pure functions.
+- **Model**: claude/opus
+- **Estimate**: 4h
+- **Reason**: The rule that decides what gets cut.
 - **Dependencies**: F29.5.T1, F29.4.T3
 - **Files**:
+  - `internal/providers/activity.go`
+  - `internal/providers/activity_test.go`
+  - `internal/providers/testdata/README.md`
   - `internal/engine/watch.go`
   - `internal/engine/watch_test.go`
   - `docs/CONFIG.md`
@@ -690,28 +903,34 @@ Verify: `go test ./internal/engine`
 
 New file `engine/cut.go`. When the watch finds an attempt of a small route stalled (not
 waiting: the liveness check stays) or looping (not vague), and `cut_stuck_small` and
-`watch.enabled` are on:
+`watch.enabled` are on, it leaves a marker for that process (`cutting[pid]`: cause, last
+call, time) and ends it (`Spawned.terminate`, `engine/steer.go:173`). No probe here:
+`supervise` probes after any failure (F29.2.T3). An exited agent whose work is being
+verified is never cut.
 
-- Server paused or its probe failing: end the process group, and the attempt is
-  `server_down` (F29.2.T2), with no hand-over.
-- Else end it (`Spawned.terminate`, `engine/steer.go`), record the attempt as failed,
-  class `stuck`, reason `cut by orch: silent for <d>` or `cut by orch: repeating
-  <call>`, and hand over with cause `stalled` or `looping`, `after_s` and `doing`. The
-  cap applies. `HandedOver` is sent, not `AgentStuck`.
-- With no target or at the cap, it is still cut, and the task blocked.
+`finish` reads the marker. First that applies:
 
-The operator's stop wins over a cut. A task the agent already marked done stays done.
-An exited agent whose work is being verified is never cut. A normal route is only
-reported, as today. orch dying between the kill and the event leaves a task
-`in-progress` that the next run reconciles, on its small route: one more cut, then the
-hand-over.
+1. The operator asked to stop it: as today.
+2. The task reads `done`: the agent finished, and its work takes the usual road.
+3. The agent called `orch_block`: the task stays blocked with the agent's reason. Read
+   this from the database, since a killed process is not a success.
+4. `server_down`: F29.2.T3, no hand-over.
+5. Else the attempt failed, class `stuck`, reason `cut by orch: silent for <d>` or `cut
+   by orch: repeating <call>`: hand over with cause `stalled` or `looping`, `after_s` and
+   `doing`, keeping the worktree. The cap applies. `HandedOver` is sent, not
+   `AgentStuck`. With no target, at the cap, or when `escalate` cannot be written, block
+   the task and say why.
 
-Say in the `watch` section of `docs/CONFIG.md` when an agent is now stopped.
+A normal route is only reported, as today. orch dying between the kill and the event
+leaves a task `in-progress` that the next run reconciles, on its small route: one more
+cut, then the hand-over. Say in the `watch` section of `docs/CONFIG.md` when an agent is
+now stopped.
 
 Done when: these tests pass and were seen failing first —
 in `internal/engine/cut_test.go`: silent and looping small agents are cut and handed
-over; a waiting one, a vague loop, a normal route and `cut_stuck_small: false` are not;
-server down gives `server_down`; the operator's stop wins; no target blocks.
+over, and the target finds their files; a waiting one, a vague loop, an agent editing
+through the shell, a normal route and `cut_stuck_small: false` are not cut; each step of
+the order above; no target and a failed event write block.
 
 Verify: `go test ./internal/engine`
 
@@ -739,7 +958,8 @@ in the orch skill (`skills/orch/SKILL.md`), one paragraph on using it to supervi
 
 Done when: these tests pass and were seen failing first —
 in `internal/project/wait_test.go`: each exit code; `budget_wait` alone does not wake;
-`--since`; attention before the end; the grace for a run that appears;
+`--since`, and an old blocked task with and without it; attention before the end; the
+grace for a run that appears;
 in a testscript of `internal/cli`: a finished project exits 0 and a blocked one 3, and
 `--json` has the four keys.
 
@@ -760,46 +980,77 @@ Verify: `go test ./internal/project ./internal/cli ./internal/skills`
 
 ## F29.8 — Package: the IDE shows it
 
-### F29.8.T1 — A paused server needs attention
+### F29.8.T1 — A paused server needs attention: orch and the web dashboard
 
-The reason `server_down` of *Attention*, in `project/attention.go`, and its words in the
-web dashboard and the desktop app (list, button and system notice).
+The reason `server_down` of *Attention*. `AttentionReader` (`project/attention.go:217`)
+gains `ServerEvents(ctx) ([]Event, error)`: the project's `route_paused` and
+`route_resumed` rows, oldest first. Implement it in `state/sprint.go` and in
+`newestEvents` (`dashboard/nowroutes.go:222`).
 
-| Key | en | es | pt |
+| Web key | en | es | pt |
 |---|---|---|---|
-| `agentsPanel.attention.reason.server_down` | Model server down | Servidor del modelo caído | Servidor do modelo fora do ar |
-| system notice (`desktop/notices.go`) | %s waits: its model server is down | %s espera: el servidor de su modelo está caído | %s está esperando: o servidor do modelo está fora do ar |
+| `now.server_down` | Model server down: {detail} | Servidor del modelo caído: {detail} | Servidor do modelo fora do ar: {detail} |
 
 Done when: these tests pass and were seen failing first —
-in `internal/project/attention_test.go`: a live run with the event gives the item, a
-dead run or a later `route_resumed` does not; in `desktop/notices_test.go`,
-`desktop/frontend/src/attention.test.ts` and `web/src/pages/NowPage.test.tsx`: the words
-and the order.
+in `internal/project/attention_test.go`: one item for a server with two routes and two
+waiting tasks; a later resume, a dead run or a pause from before the run gives none; in
+`web/src/pages/NowPage.test.tsx`: the words and the order.
 
-Verify: `go test ./internal/project`, `cd desktop && go test ./...`,
-`cd desktop/frontend && pnpm typecheck && pnpm test`, `cd web && pnpm typecheck && pnpm test`
+Verify: `make web && go test ./internal/project ./internal/state ./internal/dashboard`,
+`cd web && pnpm test && pnpm exec tsc -b`
 
 - **Model**: claude/sonnet
 - **Estimate**: 4h
-- **Reason**: One reason through four places that list reasons.
+- **Reason**: One reason, from the query to the web page.
 - **Dependencies**: F29.1.T1
 - **Files**:
   - `internal/project/attention.go`
   - `internal/project/attention_test.go`
+  - `internal/state/sprint.go`
+  - `internal/dashboard/nowroutes.go`
   - `web/src/hooks/useNow.ts`
   - `web/src/pages/NowPage.tsx`
   - `web/src/pages/NowPage.test.tsx`
   - `web/src/i18n/en.ts`
   - `web/src/i18n/es.ts`
   - `web/src/i18n/pt.ts`
+
+### F29.8.T2 — A paused server needs attention: the desktop app
+
+*Main entry.* The reason in the app's lists, its system notice and Home. `home.ts` has
+its own map of kinds (`AttentionKind` and `REASON`, `home.ts:68`) and `shell/Home.tsx` an
+icon and a text per kind (`:350`, `:363`).
+
+| Key | en | es | pt |
+|---|---|---|---|
+| `agentsPanel.attention.reason.server_down` | Model server down | Servidor del modelo caído | Servidor do modelo fora do ar |
+| `home.attention.server_down` | model server down | servidor del modelo caído | servidor do modelo fora do ar |
+| system notice (`desktop/notices.go`) | %s waits: its model server is down | %s espera: el servidor de su modelo está caído | %s está esperando: o servidor do modelo está fora do ar |
+
+Done when: these tests pass and were seen failing first —
+in `desktop/notices_test.go`, `desktop/frontend/src/attention.test.ts` and
+`home.test.ts`: the words, the kind and the order.
+
+Verify: `make web`, `cd desktop && CGO_ENABLED=0 go test -tags purego ./...`,
+`cd desktop/frontend && pnpm typecheck && pnpm test`
+
+- **Model**: claude/sonnet
+- **Estimate**: 3h
+- **Reason**: The same reason through the lists of the app.
+- **Dependencies**: F29.8.T1
+- **Files**:
   - `desktop/notices.go`
   - `desktop/notices_test.go`
   - `desktop/frontend/src/api.ts`
   - `desktop/frontend/src/attention.ts`
   - `desktop/frontend/src/attention.test.ts`
+  - `desktop/frontend/src/home.ts`
+  - `desktop/frontend/src/home.test.ts`
+  - `desktop/frontend/src/shell/Home.tsx`
+  - `desktop/frontend/src/i18n/parts/home.ts`
   - `desktop/frontend/src/i18n/parts/agentsPanel.ts`
 
-### F29.8.T2 — The dashboard says who has the task now
+### F29.8.T3 — The dashboard says who has the task now
 
 The `handover` object of *Dashboard API*, from `project.CurrentHandover`, in the task
 payload (`dashboard/view.go`) and in `working[]` (`dashboard/nowroutes.go:141`, which
@@ -810,12 +1061,12 @@ Done when: these tests pass and were seen failing first —
 in `internal/dashboard/nowroutes_test.go` and `readroutes_test.go`: present after an
 `escalate`, absent without one and after the model is edited.
 
-Verify: `go test ./internal/dashboard`
+Verify: `make web && go test ./internal/dashboard`
 
 - **Model**: claude/sonnet
 - **Estimate**: 2h
 - **Reason**: One optional field from a function that exists.
-- **Dependencies**: F29.3.T1, F29.8.T1
+- **Dependencies**: F29.3.T1, F29.8.T2
 - **Files**:
   - `internal/dashboard/view.go`
   - `internal/dashboard/readroutes_test.go`
@@ -823,10 +1074,10 @@ Verify: `go test ./internal/dashboard`
   - `internal/dashboard/nowroutes_test.go`
   - `desktop/frontend/src/api.ts`
 
-### F29.8.T3 — The model each task has, on screen
+### F29.8.T4 — The model each task has, on screen
 
-*Main entry.* Where the IDE prints `task.model` (`shell/TaskPage.tsx:359` and `:409`,
-`shell/Tasks.tsx:301` and `:383`) and on Home's working agents, show the current route:
+*Main entry.* Where the IDE prints a task's model (`shell/TaskPage.tsx:359` and `:409`,
+`shell/Tasks.tsx:301` and `:383`, `shell/Main.tsx:169`) and on Home's working agents, show the current route:
 `handover.to` when there is one, with a small mark. The task page adds one line. A pure
 `src/handover.ts` chooses the text. A server with an older orch sends no `handover` and
 the screens are as today.
@@ -852,29 +1103,40 @@ Verify: `cd desktop/frontend && pnpm typecheck && pnpm test`
 - **Model**: claude/sonnet
 - **Estimate**: 3h
 - **Reason**: One value in five places.
-- **Dependencies**: F29.8.T2
+- **Dependencies**: F29.8.T3
 - **Files**:
   - `desktop/frontend/src/handover.ts`
   - `desktop/frontend/src/handover.test.ts`
   - `desktop/frontend/src/shell/TaskPage.tsx`
   - `desktop/frontend/src/shell/TaskPage.handover.test.tsx`
   - `desktop/frontend/src/shell/Tasks.tsx`
+  - `desktop/frontend/src/shell/Main.tsx`
   - `desktop/frontend/src/shell/Home.tsx`
   - `desktop/frontend/src/home.ts`
   - `desktop/frontend/src/i18n/parts/tasks.ts`
 
-### F29.8.T4 — What happened while you were away, the count
+### F29.8.T5 — What happened while you were away, the count
 
-A pure `src/away.ts`: `away(events, since)` over the rows of `/api/events?limit=1000`
-(the server allows 1000) gives the tasks finished, handed over (with cause), blocked,
-the servers paused and whether each resumed, the cap, and how the run ended, only rows
-after `since`, each task once. It says when the 1000 rows do not reach back to `since`.
-`src/lastSeen.ts` keeps, per project base, the last time the window was visible
-(`localStorage`, written every 30 s), and gives `since` when the gap is 10 minutes or
-more, also across a restart of the app. A project seen for the first time gives nothing.
+A pure `src/away.ts`: `away(events, tasks, since)` over the rows of
+`/api/events?limit=1000` and the tasks of `/api/tasks`, only rows after `since`, each
+task once:
+
+- Finished: the task's status is `done` now, and after `since` it has one of
+  `success`, `ci_success`, `ci_no_checks`, `pr_merged`, `pr_auto_merged`, `queue_merged`,
+  `merged_locally` or `salvage_accepted`;
+- Handed over: an `escalate` with a `cause` other than `attempt`;
+- Blocked: the task's status is `blocked` now and it has any row after `since`;
+- Paused and resumed: `route_paused` and `route_resumed`, per server;
+- Cap and run end: `handover_capped`, `run_ended`.
+
+It says when the 1000 rows do not reach back to `since`. `src/lastSeen.ts` keeps, per
+project base, the last time the window was visible (`localStorage`, written every 30 s),
+and gives `since` when the gap is 10 minutes or more, also across a restart of the app. A
+project seen for the first time gives nothing.
 
 Done when: these tests pass and were seen failing first —
-in `src/away.test.ts` and `src/lastSeen.test.ts`: each kind, rows before `since`, a
+in `src/away.test.ts` and `src/lastSeen.test.ts`: each kind and each finishing type, a
+`success` of a task still waiting on CI, a blocked status, rows before `since`, a
 repeated task, a truncated read; 9 and 10 minutes, first time, unreadable storage.
 
 Verify: `cd desktop/frontend && pnpm typecheck && pnpm test`
@@ -889,9 +1151,11 @@ Verify: `cd desktop/frontend && pnpm typecheck && pnpm test`
   - `desktop/frontend/src/lastSeen.ts`
   - `desktop/frontend/src/lastSeen.test.ts`
 
-### F29.8.T5 — The "While you were away" card
+### F29.8.T6 — The "While you were away" card
 
-*Main entry.* At the top of Home, one card when some project has something to say: per
+*Main entry.* `shell/Away.tsx` reads, once when `lastSeen` says the person was away,
+`<base>/api/events?limit=1000` and `<base>/api/tasks` of each project Home lists. At the
+top of Home, one card when some project has something to say: per
 project, a line per kind with its tasks, each opening the task (`onOpenTask`), up to
 five and then "+N". *Dismiss* removes it until the next absence. Not there when nothing
 happened. Update `desktop/README.md`: this card, the new mark and the paused server.
@@ -918,7 +1182,7 @@ Verify: `cd desktop/frontend && pnpm typecheck && pnpm test`
 - **Model**: claude/sonnet
 - **Estimate**: 3h
 - **Reason**: One card over two modules.
-- **Dependencies**: F29.8.T3, F29.8.T4
+- **Dependencies**: F29.8.T4, F29.8.T5
 - **Files**:
   - `desktop/frontend/src/shell/Away.tsx`
   - `desktop/frontend/src/shell/Away.test.tsx`
