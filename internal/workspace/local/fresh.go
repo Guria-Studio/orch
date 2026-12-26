@@ -27,8 +27,9 @@ const (
 // one can be shared by an edit that has not happened yet.
 const freshSettle = 2 * time.Second
 
-// freshTimeout bounds one Fresh call; maxFreshEntries is the largest folder it
-// lists. Variables only so tests can lower them.
+// freshTimeout is how long one Fresh call goes on to a next item, and
+// maxFreshEntries the largest folder it lists. Variables only so tests can
+// lower them.
 var (
 	freshTimeout    = 5 * time.Second
 	maxFreshEntries = 5000
@@ -36,10 +37,11 @@ var (
 
 // Fresh says which of req's files and folders of root have another stamp than
 // the one req carries, and nothing of the others. It looks at MaxFreshFiles
-// files and MaxFreshDirs folders at most, files first, for freshTimeout at
-// most; Truncated says that some were not looked at. Only a root that is not
-// admitted fails the call: a missing item is Gone, and one that leaves root or
-// cannot be read is left out.
+// files and MaxFreshDirs folders at most, files first, and starts on none after
+// freshTimeout; a read already started then is not interrupted. Truncated says
+// that some were not looked at, FilesSeen and DirsSeen where it stopped. Only a
+// root that is not admitted fails the call: a missing item is Gone, and one
+// that leaves root or cannot be read is left out.
 func (f Files) Fresh(ctx context.Context, root string, req workspace.FreshRequest) (workspace.FreshResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, freshTimeout)
 	defer cancel()
@@ -62,6 +64,7 @@ func (f Files) Fresh(ctx context.Context, root string, req workspace.FreshReques
 		if stop(i, MaxFreshFiles) {
 			break
 		}
+		res.FilesSeen++
 		if c, ok := f.freshFile(r, it); ok {
 			res.Files = append(res.Files, c)
 		}
@@ -70,6 +73,7 @@ func (f Files) Fresh(ctx context.Context, root string, req workspace.FreshReques
 		if stop(i, MaxFreshDirs) {
 			break
 		}
+		res.DirsSeen++
 		if c, ok := f.freshDir(r, it); ok {
 			res.Dirs = append(res.Dirs, c)
 		}
@@ -105,14 +109,22 @@ func (f Files) freshFile(r *os.Root, it workspace.FreshFile) (c workspace.FreshF
 		return c, false
 	}
 	defer func() { _ = file.Close() }()
-	b, err := io.ReadAll(io.LimitReader(file, MaxRead+1)) // not info.Size(): it may have grown since the stat
-	if err != nil {
-		return c, false
+	c.Version, err = freshVersion(file, info.Size())
+	return c, err == nil
+}
+
+// freshVersion is the version of a file that had size bytes when it was
+// stat'ed, "" when it is over MaxRead. One that was over it then is not read;
+// one that grew over it since is read one byte past it, to know.
+func freshVersion(file io.Reader, size int64) (string, error) {
+	if size > MaxRead {
+		return "", nil
 	}
-	if len(b) <= MaxRead {
-		c.Version = FileVersion(b)
+	b, err := io.ReadAll(io.LimitReader(file, MaxRead+1))
+	if err != nil || len(b) > MaxRead {
+		return "", err
 	}
-	return c, true
+	return FileVersion(b), nil
 }
 
 // freshDir is freshFile for a folder.
