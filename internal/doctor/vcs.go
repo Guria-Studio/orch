@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/Guria-Studio/orch/internal/vcs"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // VCSConfig is the subset of config the VCS readiness check needs — the
@@ -103,6 +104,16 @@ func CheckVCSReadiness(root string, cfg VCSConfig) []Check {
 	}
 
 	return out
+}
+
+// CheckBaseBranch is the error `orch run` would stop on: with worktrees, a
+// base branch no task can start from. There is no check when it can.
+func CheckBaseBranch(root, base string) (Check, bool) {
+	problem := worktree.BaseProblem(root, base)
+	if problem == "" {
+		return Check{}, false
+	}
+	return Check{Name: "vcs.base_branch", Status: StatusError, Detail: problem}, true
 }
 
 func vcsCLIInstallHint(cli string) string {

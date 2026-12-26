@@ -225,6 +225,54 @@ func Probe(ctx context.Context, client *http.Client, server string) error {
 		return errors.New("model server: not an http or https URL")
 	}
 	name := RedactServer(server)
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	c, req, err := modelsRequest(ctx, client, u)
+	if err != nil {
+		return fmt.Errorf("model server %s: the request cannot be built", name)
+	}
+
+	direct := withoutProxy(c.Transport, req)
+	if direct == nil {
+		return ask(c, req, name, server, false)
+	}
+	first, done := context.WithTimeout(ctx, probeTimeout/2)
+	defer done()
+	err = ask(c, req.WithContext(first), name, server, true)
+	if err == nil {
+		return nil
+	}
+	c.Transport = direct
+	if ask(c, req, name, server, false) == nil {
+		return nil
+	}
+	return err
+}
+
+// ServesWithoutKey is whether the server lists its models to a request with no
+// credential: a 2xx. A 401 asks for a key, and the rest do not tell.
+func ServesWithoutKey(ctx context.Context, client *http.Client, server string) bool {
+	u, err := url.Parse(server)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	c, req, err := modelsRequest(ctx, client, u)
+	if err != nil {
+		return false
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close() // only the status counts
+	return resp.Header.Get("Ngrok-Error-Code") == "" && resp.StatusCode >= 200 && resp.StatusCode < 300
+}
+
+// modelsRequest is the GET of u's /models and the client to send it with: no
+// credential, no redirect followed.
+func modelsRequest(ctx context.Context, client *http.Client, u *url.URL) (*http.Client, *http.Request, error) {
 	u.User = nil // the client would send it as Basic auth
 	u.Fragment, u.RawFragment = "", ""
 	if u.RawPath != "" {
@@ -232,11 +280,9 @@ func Probe(ctx context.Context, client *http.Client, server string) error {
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/models"
 
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return fmt.Errorf("model server %s: the request cannot be built", name)
+		return nil, nil, err
 	}
 	if client == nil {
 		client = http.DefaultClient
@@ -244,22 +290,7 @@ func Probe(ctx context.Context, client *http.Client, server string) error {
 	c := *client
 	c.Jar = nil
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-
-	direct := withoutProxy(c.Transport, req)
-	if direct == nil {
-		return ask(&c, req, name, server, false)
-	}
-	first, done := context.WithTimeout(ctx, probeTimeout/2)
-	defer done()
-	err = ask(&c, req.WithContext(first), name, server, true)
-	if err == nil {
-		return nil
-	}
-	c.Transport = direct
-	if ask(&c, req, name, server, false) == nil {
-		return nil
-	}
-	return err
+	return &c, req, nil
 }
 
 // withoutProxy is transport with no proxy, nil when none applies to req.

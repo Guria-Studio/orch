@@ -59,6 +59,46 @@ describe("the card of what happened while away", () => {
     expect(open).toHaveBeenCalledWith("/p/web", "W1");
   });
 
+  const won = (id: string, cost_usd?: number) => ev("success", id, cost_usd === undefined ? {} : { cost_usd });
+
+  it("says what the attempts finished while away cost", async () => {
+    const before = { ...won("T0", 9), ts: "2026-12-26T11:00:00Z" };
+    serve({ app: { events: [before, won("T1", 0.5), won("T2", 0.25), ev("fail", "T3")] } });
+    render(<Card absence={absent("app")} workspaces={[ws("app")]} />);
+    const region = await card();
+    expect(region.textContent).toContain("Cost: $0.75");
+    expect(region.textContent).not.toContain("Not priced");
+  });
+
+  it("counts the attempts it has no price for, and never says 0 for them", async () => {
+    serve({ app: { events: [won("T1", 0), won("T2")] }, web: { events: [won("W1", 0.5), won("W2", 0)] } });
+    render(<Card absence={absent("app", "web")} workspaces={[ws("app"), ws("web")]} />);
+    const region = await card();
+    await flush();
+    const text = region.textContent!;
+    expect(text).toContain("Not priced: 2 attempts");
+    expect(text).toContain("Cost: $0.50Not priced: 1 attempt");
+    expect(text).not.toContain("$0.00");
+  });
+
+  it("says neither when no attempt finished", async () => {
+    serve({ app: handed("T1") });
+    render(<Card absence={absent("app")} workspaces={[ws("app")]} />);
+    expect((await card()).textContent).not.toMatch(/Cost|priced/);
+  });
+
+  it.each([
+    ["es", "Costo: ", "Sin precio: 2 intentos"],
+    ["pt", "Custo: ", "Sem preço: 2 tentativas"],
+  ] as const)("says it in %s", async (lang, cost, unpriced) => {
+    setLanguage(lang);
+    serve({ app: { events: [won("T1", 0.5), won("T2", 0), won("T3", 0)] } });
+    render(<Card absence={absent("app")} workspaces={[ws("app")]} />);
+    const region = await screen.findByRole("region");
+    expect(region.textContent).toContain(cost);
+    expect(region.textContent).toContain(unpriced);
+  });
+
   it("names five tasks and counts the other two", async () => {
     serve({ app: handed("T1", "T2", "T3", "T4", "T5", "T6", "T7") });
     render(<Card absence={absent("app")} workspaces={[ws("app")]} />);

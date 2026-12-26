@@ -56,12 +56,12 @@ func fakeInstalled(t *testing.T, names ...string) {
 // runs. It used to refuse the first Enter ("project id: value required"),
 // scaffold into <cwd>/<id>, and default two tiers to agy, installed or not.
 func TestWizardEnterThroughGivesARunnableProject(t *testing.T) {
-	s := runWizardIn(t, "My Repo", []string{"claude", "codex"}, []string{"", "", ""}, Options{}, false)
+	s := runWizardIn(t, "My Repo", []string{"claude", "codex"}, []string{"", "", "", ""}, Options{}, false)
 	if s.err != nil {
 		t.Fatalf("Wizard: %v\n%s", s.err, s.transcript)
 	}
 	if !s.confirmed {
-		t.Fatalf("three Enters did not reach a confirmed scaffold:\n%s", s.transcript)
+		t.Fatalf("four Enters did not reach a confirmed scaffold:\n%s", s.transcript)
 	}
 	if s.opts.Name != "my-repo" {
 		t.Errorf("Name = %q, want the directory's name as an id", s.opts.Name)
@@ -82,9 +82,9 @@ func TestWizardEnterThroughGivesARunnableProject(t *testing.T) {
 	if strings.Contains(s.transcript, "agy/") {
 		t.Errorf("the wizard offered agy, which is not installed:\n%s", s.transcript)
 	}
-	// Three questions: id, template, the gate.
-	if n := strings.Count(s.transcript, "): ") + strings.Count(s.transcript, "]: "); n != 3 {
-		t.Errorf("asked %d questions, want 3:\n%s", n, s.transcript)
+	// Four questions: id, template, the recipe (F31), the gate.
+	if n := strings.Count(s.transcript, "): ") + strings.Count(s.transcript, "]: "); n != 4 {
+		t.Errorf("asked %d questions, want 4:\n%s", n, s.transcript)
 	}
 	// Not asked at all (#376): it is offered after a task has finished.
 	if strings.Contains(s.transcript, "PUBLIC") {
@@ -95,7 +95,7 @@ func TestWizardEnterThroughGivesARunnableProject(t *testing.T) {
 // The gate is the point of the whole flow: a "no" returns without an error and
 // without options anyone should act on.
 func TestWizardAbortsAtTheGate(t *testing.T) {
-	s := runWizard(t, []string{"", "", "n"}, Options{}, false)
+	s := runWizard(t, []string{"", "", "", "n"}, Options{}, false)
 	if s.err != nil {
 		t.Fatalf("declining must not be an error: %v", s.err)
 	}
@@ -112,7 +112,7 @@ func TestWizardAbortsAtTheGate(t *testing.T) {
 // The summary is what makes the gate a decision rather than a formality — an
 // operator confirming a screen that omits their answers is confirming nothing.
 func TestSummaryShowsEveryChoiceBeforeTheGate(t *testing.T) {
-	answers := []string{"billing-api", "", "python-api", "file", "aggressive", "docs/specs"}
+	answers := []string{"billing-api", "", "python-api", "", "file", "aggressive", "docs/specs"}
 	for range routerTierMapNonEmpty() {
 		answers = append(answers, "")
 	}
@@ -189,6 +189,7 @@ func TestBadAnswersAreReAsked(t *testing.T) {
 		"billing-api", // accepted
 		"nope",        // rejected: not a template
 		"blank",
+		"", // the recipe
 		"n",
 	}
 	s := runWizard(t, answers, Options{}, false)
@@ -227,7 +228,7 @@ func TestExhaustedInputIsAnErrorNotAConfirmation(t *testing.T) {
 
 // An explicit --template is not asked about again.
 func TestExplicitTemplateSkipsThePicker(t *testing.T) {
-	s := runWizard(t, []string{"proj", "y"}, Options{Template: "data-pipeline"}, false)
+	s := runWizard(t, []string{"proj", "", "y"}, Options{Template: "data-pipeline"}, false)
 	if s.err != nil {
 		t.Fatalf("Wizard: %v\n%s", s.err, s.transcript)
 	}
@@ -375,7 +376,7 @@ func TestChoiceHintIsInlinedOnlyWhenItHelps(t *testing.T) {
 // The tier pickers must not put their options on the prompt line, and must
 // still print them above it — the operator needs to see what they can pick.
 func TestTierPickerListsOptionsAboveNotInline(t *testing.T) {
-	answers := []string{"proj", "", "blank", "", "", ""}
+	answers := []string{"proj", "", "blank", "", "", "", ""}
 	tiers := routerTierMapNonEmpty()
 	for range tiers {
 		answers = append(answers, "")
@@ -422,5 +423,80 @@ func TestConfirm(t *testing.T) {
 		if out.String() != "Add them? [Y/n] " {
 			t.Errorf("prompt = %q", out.String())
 		}
+	}
+}
+
+// Simple is preselected, and says who will review before the gate.
+func TestWizardAsksTheRecipe(t *testing.T) {
+	s := runWizard(t, []string{"", "", "", ""}, Options{}, false)
+	if s.err != nil || !s.confirmed || s.opts.Recipe != "simple" {
+		t.Fatalf("recipe %q, %v\n%s", s.opts.Recipe, s.err, s.transcript)
+	}
+	gate := strings.Index(s.transcript, "Proceed with scaffolding?")
+	for _, want := range []string{"recipe [simple/economic/own] (simple)", "another one of claude, codex reviews"} {
+		if at := strings.Index(s.transcript, want); at < 0 || at > gate {
+			t.Errorf("no %q before the gate:\n%s", want, s.transcript)
+		}
+	}
+	// With one CLI there is nobody to review.
+	s = runWizardIn(t, "x", []string{"claude"}, []string{"", "", "", ""}, Options{}, false)
+	if !strings.Contains(s.transcript, "nobody reviews") {
+		t.Errorf("one CLI:\n%s", s.transcript)
+	}
+}
+
+// The models are picked by number from what the CLIs list.
+func TestWizardPicksTheRecipesModels(t *testing.T) {
+	lists := ModelLists{
+		model.BackendOpencode: {"opencode/free", "openrouter/qwen/qwen3-coder", "openrouter/z-ai/glm-4.6"},
+		model.BackendPi:       {"mine/qwen3-coder"},
+	}
+	clis := []string{"claude", "opencode", "pi"}
+
+	s := runWizardIn(t, "x", clis, []string{"", "", "economic", "1", "1", "", ""}, Options{Models: lists}, false)
+	if s.err != nil || s.opts.RecipeExec != "openrouter/qwen/qwen3-coder" || s.opts.RecipeReview != "z-ai/glm-4.6" {
+		t.Errorf("economic: %q %q, %v\n%s", s.opts.RecipeExec, s.opts.RecipeReview, s.err, s.transcript)
+	}
+	for _, want := range []string{"1) openrouter/qwen/qwen3-coder", "opencode models openrouter", "orch approve ocr"} {
+		if !strings.Contains(s.transcript, want) {
+			t.Errorf("economic: no %q:\n%s", want, s.transcript)
+		}
+	}
+
+	// The reviewer may be typed, and is never the executor.
+	s = runWizardIn(t, "x", clis, []string{"", "", "own", "1", "mine", "qwen3-coder", "glm-4.6", "", ""}, Options{Models: lists}, false)
+	if s.err != nil || s.opts.RecipeExec != "mine/qwen3-coder" || s.opts.RecipeReview != "glm-4.6" || s.opts.OCRProvider != "mine" {
+		t.Errorf("own: %+v, %v\n%s", s.opts, s.err, s.transcript)
+	}
+	if !strings.Contains(s.transcript, "pi --list-models") {
+		t.Errorf("own:\n%s", s.transcript)
+	}
+}
+
+// An empty list says which command logs in, and offers Simple.
+func TestWizardOffersSimpleWithNoList(t *testing.T) {
+	s := runWizardIn(t, "x", []string{"claude", "opencode"}, []string{"", "", "economic", "", ""}, Options{}, false)
+	if s.err != nil || !s.confirmed || s.opts.Recipe != "simple" || !strings.Contains(s.transcript, "opencode auth login") {
+		t.Errorf("recipe %q, %v\n%s", s.opts.Recipe, s.err, s.transcript)
+	}
+	s = runWizardIn(t, "x", []string{"claude", "opencode"}, []string{"", "", "economic", "n"}, Options{}, false)
+	if s.err != nil || s.confirmed {
+		t.Errorf("declined: confirmed %v, %v", s.confirmed, s.err)
+	}
+}
+
+// Without claude or codex only Simple can be had.
+func TestWizardWithNoPlannerOffersOnlySimple(t *testing.T) {
+	s := runWizardIn(t, "x", []string{"opencode"}, []string{"", "", ""}, Options{}, false)
+	if s.err != nil || s.opts.Recipe != "simple" || strings.Contains(s.transcript, "[simple/economic/own]") {
+		t.Errorf("recipe %q, %v\n%s", s.opts.Recipe, s.err, s.transcript)
+	}
+}
+
+// A template's config gets the packaged verify block, so review is on there.
+func TestWizardSaysWhatWillReviewATemplate(t *testing.T) {
+	s := runWizard(t, []string{"proj", "", "y"}, Options{Template: "python-api"}, false)
+	if s.err != nil || !strings.Contains(s.transcript, "another one of claude, codex reviews") {
+		t.Errorf("%v\n%s", s.err, s.transcript)
 	}
 }
