@@ -7,9 +7,11 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -412,6 +414,68 @@ func TestPortfolioHandlerSeveralPatterns(t *testing.T) {
 	}
 	if strings.Count(body, `"project_id":"alpha"`) != 1 || strings.Contains(body, "already taken") {
 		t.Errorf("alpha named twice must be opened once: %s", body)
+	}
+}
+
+// A folder can have any name, and the desktop and a server's daemon pass each
+// by its own: "app [old]" names itself, not what it matches as a glob. One
+// that is gone and is no valid glob either does not stop the others.
+func TestPortfolioHandlerServesFoldersOfAnyName(t *testing.T) {
+	names := []string{"demo", "mi app", "{x}", "café", "100%", "50%20off", "R&D", "app [old]", "a[b", "st*r", `a\b`}
+	dir := t.TempDir()
+	var folders []string
+	for _, name := range names {
+		scaffoldProject(t, filepath.Join(dir, name), "spec_root: specs\n")
+		folders = append(folders, filepath.Join(dir, name))
+	}
+	folders = append(folders, filepath.Join(dir, "gone[1"))
+	// What three of the names say as a glob, or decoded: nobody added these.
+	for _, name := range []string{"app o", "star", "50 off"} {
+		scaffoldProject(t, filepath.Join(dir, name), "spec_root: specs\n")
+	}
+
+	h, closeAll, err := PortfolioHandler(context.Background(), folders, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeAll()
+	get := func(path string, into any) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = "localhost"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if err := json.Unmarshal(rec.Body.Bytes(), into); err != nil {
+			t.Errorf("%s = %d %.100s: %v", path, rec.Code, rec.Body, err)
+		}
+		return rec.Code
+	}
+	type row struct {
+		ID string `json:"project_id"`
+	}
+	var pf struct {
+		Projects    []row `json:"projects"`
+		Unavailable []struct{ Root, Reason string }
+	}
+	get("/api/portfolio", &pf)
+	var ids []string
+	for _, p := range pf.Projects {
+		ids = append(ids, p.ID)
+	}
+	want := slices.Sorted(slices.Values(names))
+	if slices.Sort(ids); !slices.Equal(ids, want) || len(pf.Unavailable) != 0 {
+		t.Errorf("projects = %q, unavailable = %q; want %q and none", ids, pf.Unavailable, want)
+	}
+	for _, name := range names {
+		var tasks row
+		path := "/p/" + url.PathEscape(name) + "/api/tasks"
+		if code := get(path, &tasks); code != http.StatusOK || tasks.ID != name {
+			t.Errorf("%s = %d for project %q; want %q", path, code, tasks.ID, name)
+		}
+		db := filepath.Join(dir, name, ".orchestrator", "state", name, "orch.db")
+		if _, err := os.Stat(db); err != nil {
+			t.Errorf("the state of %q is not in its folder: %v", name, err)
+		}
 	}
 }
 

@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -267,13 +269,24 @@ func TestUnknownProjectIs404NotTheSPA(t *testing.T) {
 	p := newPortfolio(t, PortfolioOptions{
 		Projects: []PortfolioProject{{ID: "demo", Server: portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})}},
 	})
-	rec := httptest.NewRecorder()
-	p.Handler().ServeHTTP(rec, localRequest("/p/ghost/api/tasks"))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("unknown project = %d, want 404", rec.Code)
-	}
-	if body := rec.Body.String(); !strings.Contains(body, "ghost") {
-		t.Errorf("the 404 does not name the project: %q", body)
+	for path, name := range map[string]string{
+		"/p/ghost/api/tasks":     "ghost",
+		"/p/ghost":               "ghost",
+		"/p/mi%20app/":           "mi app",
+		"/p/mi%20app":            "mi app",
+		"/p/%7Bproject_id%7D/":   "{project_id}",
+		"/p/demo%2Fapi/tasks":    "demo/api", // one segment, not demo's /api
+		"/p/%2E%2E/api/tasks":    "..",
+		"/p/Demo/api/portfolio/": "Demo",
+	} {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(path))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("unknown project %s = %d, want 404", path, rec.Code)
+		}
+		if body := rec.Body.String(); !strings.Contains(body, strconv.Quote(name)) {
+			t.Errorf("%s: the 404 does not name the project: %q", path, body)
+		}
 	}
 }
 
@@ -290,6 +303,119 @@ func TestProjectRootRedirectsToItsSlash(t *testing.T) {
 	}
 	if got := rec.Header().Get("Location"); got != "/p/demo/" {
 		t.Errorf("Location = %q, want /p/demo/", got)
+	}
+}
+
+// folderNames are project ids as a folder's name makes them (config.
+// DefaultProjectID): a pattern of http.ServeMux, or a path, gives a meaning of
+// its own to something in each but the first.
+var folderNames = []string{
+	"demo", "mi app", "{x}", "a}b{", "{project_id}", "{rest...}", "{$}",
+	"café", "100%", "50%20off", "%zz", "R&D", "a+b,c;d=e@f:g", "app (1)!", "it's",
+	"what?", "c#", `a\b`, "a[b]", "GET x", "日本 語",
+}
+
+// pageEscape is encodeURIComponent, how both pages spell an id in a path
+// (PortfolioPage.tsx, desktop's projectBase): unlike url.PathEscape it escapes
+// $&+,/:;=?@ and leaves !'()* as they are.
+func pageEscape(s string) string {
+	return strings.NewReplacer("+", "%20", "%21", "!", "%27", "'", "%28", "(", "%29", ")", "%2A", "*").Replace(url.QueryEscape(s))
+}
+
+// A project's id is its folder's name, and a folder can have any. The id went
+// raw into a ServeMux pattern: "mi app" panicked ("invalid method") and took
+// every other project with it, and one with "&" or "'", or with an accent and
+// an escaped "/" further on, was listed and answered 404.
+func TestAFolderOfAnyNameIsAProjectOfThePortfolio(t *testing.T) {
+	projects := make([]PortfolioProject, 0, len(folderNames))
+	for _, id := range folderNames {
+		projects = append(projects, PortfolioProject{ID: id, Server: portfolioServer(t, id, ProfileOperator, "", &fakeState{})})
+	}
+	p := newPortfolio(t, PortfolioOptions{Projects: projects})
+
+	rows := getPortfolio(t, p).Projects
+	if len(rows) != len(folderNames) {
+		t.Fatalf("%d rows, want %d", len(rows), len(folderNames))
+	}
+	get := func(target string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(target))
+		return rec
+	}
+	for i, id := range folderNames {
+		t.Run(id, func(t *testing.T) {
+			if rows[i].ProjectID != id || !rows[i].Available {
+				t.Errorf("row = %q, available %v (%s); want %q available", rows[i].ProjectID, rows[i].Available, rows[i].Reason, id)
+			}
+			for _, seg := range []string{pageEscape(id), url.PathEscape(id)} {
+				// Its own route, and it is this project that answers.
+				rec := get("/p/" + seg + "/api/tasks")
+				var tasks struct {
+					ProjectID string `json:"project_id"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &tasks); err != nil || rec.Code != http.StatusOK || tasks.ProjectID != id {
+					t.Errorf("/p/%s/api/tasks = %d %.80s; want the tasks of %q", seg, rec.Code, rec.Body, id)
+				}
+				// Without the slash: a redirect to an address that is this project's.
+				rec = get("/p/" + seg)
+				loc := rec.Header().Get("Location")
+				if rec.Code != http.StatusMovedPermanently || loc != "/p/"+seg+"/" {
+					t.Errorf("/p/%s = %d to %q; want 301 to /p/%s/", seg, rec.Code, loc, seg)
+				} else if rec = get(loc); rec.Code != http.StatusOK {
+					t.Errorf("%s = %d, want the project's page", loc, rec.Code)
+				}
+			}
+		})
+	}
+}
+
+// The project's own handler sees the path as if it had no prefix: decoded, and
+// escaped too when the escaping says something the decoded path does not (a "/"
+// inside a segment). The id's own spelling says nothing about that.
+func TestAProjectSeesItsPathWithoutThePrefix(t *testing.T) {
+	var projects []PortfolioProject
+	for _, id := range folderNames {
+		s := portfolioServer(t, id, ProfileOperator, "", &fakeState{})
+		s.mux = http.NewServeMux()
+		s.mux.HandleFunc("GET /api/task/{id}/diff", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprintf(w, "%s|%s|%s|%s|%s", r.PathValue("id"), r.PathValue("project_id"), r.URL.Path, r.URL.EscapedPath(), r.URL.RawQuery)
+		})
+		projects = append(projects, PortfolioProject{ID: id, Server: s})
+	}
+	p := newPortfolio(t, PortfolioOptions{Projects: projects})
+	for _, id := range folderNames {
+		for _, seg := range []string{pageEscape(id), url.PathEscape(id)} {
+			rec := httptest.NewRecorder()
+			p.Handler().ServeHTTP(rec, localRequest("/p/"+seg+"/api/task/F1%2FT%203/diff?since=3"))
+			if got, want := rec.Body.String(), "F1/T 3||/api/task/F1/T 3/diff|/api/task/F1%2FT%203/diff|since=3"; got != want {
+				t.Errorf("/p/%s/…: the project saw %q, want %q", seg, got, want)
+			}
+		}
+	}
+	// orch.http's caller may send the path unescaped (a desktop older than its
+	// server did): a space or an accent still names the project.
+	req := localRequest("/")
+	req.URL.Path, req.URL.RawPath = "/p/mi app/api/task/T 1/diff", "/p/mi app/api/task/T 1/diff"
+	rec := httptest.NewRecorder()
+	p.Handler().ServeHTTP(rec, req)
+	if got, want := rec.Body.String(), "T 1||/api/task/T 1/diff|/api/task/T%201/diff|"; got != want {
+		t.Errorf("an unescaped path: the project saw %q, want %q", got, want)
+	}
+}
+
+// The live events reach the browser through a listener, a flush at a time.
+func TestTheEventStreamOfAProjectWhoseFolderHasASpace(t *testing.T) {
+	st := &fakeState{}
+	p := newPortfolio(t, PortfolioOptions{
+		Projects: []PortfolioProject{{ID: "mi app", Server: portfolioServer(t, "mi app", ProfileOperator, "", st)}},
+	})
+	srv := httptest.NewServer(p.Handler())
+	t.Cleanup(srv.Close)
+	frames, closeStream := openStream(t, srv, "/p/mi%20app/api/events/stream")
+	defer closeStream()
+	st.appendEvent(state.Event{ID: 1, TaskID: "T-1", EventType: "dispatch", TS: "2026-09-12T11:00:00Z"})
+	if ev, ok := frames.next(3 * time.Second); !ok || ev.TaskID != "T-1" {
+		t.Errorf("frame = %+v, %v; want T-1's dispatch", ev, ok)
 	}
 }
 
@@ -313,8 +439,8 @@ func TestNewPortfolioRefusals(t *testing.T) {
 			opts: PortfolioOptions{Config: cfg(ProfileBoth, testToken), Projects: []PortfolioProject{{ID: "a", Server: server("a")}}},
 		},
 		{
-			// Two directories can resolve to one id, and the second
-			// registration would panic in ServeMux or shadow the first.
+			// Two directories can resolve to one id, and the second would
+			// shadow the first.
 			name: "a duplicate project id",
 			opts: PortfolioOptions{Projects: []PortfolioProject{
 				{ID: "a", Server: server("a")}, {ID: "a", Server: server("a2")},

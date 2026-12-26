@@ -78,6 +78,7 @@ func TestThePortfolioRefusesAForeignHost(t *testing.T) {
 		"/api/portfolio":    http.StatusOK,
 		"/p/demo":           http.StatusMovedPermanently,
 		"/p/ghost/":         http.StatusNotFound,
+		"/p/ghost":          http.StatusNotFound,
 		"/":                 http.StatusOK,
 		"/p/demo/api/tasks": http.StatusOK, // the project's, which has its own gate
 	}
