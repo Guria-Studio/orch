@@ -209,6 +209,7 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 		s.logger().Warn("startup reconcile failed; continuing", "err", err)
 	}
 	r.reclaimStranded(ctx)
+	r.holdOpenPRs()
 
 	// However the run ends.
 	defer r.releaseQueued(context.WithoutCancel(ctx))
@@ -455,46 +456,116 @@ func (r *Runner) releaseQueued(ctx context.Context) {
 	}
 }
 
+// pollsCI reports whether this run reads pull requests' CI.
+func (r *Runner) pollsCI() bool {
+	return r.CI != nil && r.CI.Provider != nil && r.CI.Backend != nil
+}
+
+// holdOpenPRs keeps a todo task off a fresh dispatch while its pull request's
+// CI is not settled: starting from the base would redo the work and push over
+// it. The poller moves it on: a red PR goes back with its logs, a green one
+// finishes. A person's return to todo drops the PR, so theirs is dispatched.
+func (r *Runner) holdOpenPRs() {
+	if !r.pollsCI() || r.Attempts == nil {
+		return
+	}
+	s, told := r.Scheduler, map[string]bool{}
+	s.holdsPR = func(ctx context.Context, id string) bool {
+		row, err := r.Attempts.Task(ctx, id)
+		switch {
+		case errors.Is(err, state.ErrTaskNotFound):
+			return false
+		case err != nil:
+			s.logger().Warn("reading the task's pull request failed; not dispatching it yet", "task", id, "err", err)
+			return true
+		case row.PRURL == "":
+			return false
+		case row.CIStatus == CIStatusFailure && !told[id]:
+			// Not polled: only a person can say what happens to it.
+			told[id] = true
+			s.logger().Warn("not dispatching a task whose pull request is red; `orch task set --id "+id+
+				" --status todo` starts it again", "task", id, "pr", row.PRURL)
+		}
+		return row.CIStatus == CIStatusPending || row.CIStatus == CIStatusFailure
+	}
+}
+
 // reclaimStranded puts back to todo what orch left in progress with nothing
 // behind it: an orch killed while a retry waited, or a release before 0.39,
-// wrote no more. Only the task's move to in progress says who made it, and a
-// task a person moved may be theirs to work on, so it stays and is named.
+// wrote no more. Other waits have no dispatch row either, so a task stays when
+// its pull request is open, when its last attempt finished its work (the push,
+// the PR or the landing may be what was lost), or when a person moved it there:
+// only the move says who made it. Those are named.
 func (r *Runner) reclaimStranded(ctx context.Context) {
 	s := r.Scheduler
 	if s.Backend == nil || r.Attempts == nil {
 		return
 	}
-	busy, err := r.busy(ctx)
+	// Read everything first: reclaim nothing on half an answer.
+	stranded, last, err := r.stranded(ctx)
 	if err != nil {
-		s.logger().Warn("looking for tasks left in progress failed", "err", err)
+		s.logger().Warn("looking for tasks left in progress failed; none is taken back", "err", err)
 		return
 	}
 	var left []string
+	for _, row := range stranded {
+		if row.PRURL != "" && row.CIStatus == CIStatusPending && r.pollsCI() {
+			continue // the poller's
+		}
+		a := last[row.ID]
+		// With --task-locks another orch may be waiting to retry it.
+		if s.Opts.UseTaskLocks || row.PRURL != "" || !dispatchedByOrch(row) ||
+			(a.Result == "success" && a.Verify != "fail") {
+			left = append(left, row.ID)
+			continue
+		}
+		if err := s.Backend.Transition(ctx, row.ID, model.StatusTodo, "left in progress by a run that ended; no agent is on it"); err != nil {
+			s.logger().Error("putting a task back to todo failed", "task", row.ID, "err", err)
+			continue
+		}
+		if err := s.Queue.MarkTodo(row.ID); err != nil {
+			s.logger().Error("resetting a task to todo failed", "task", row.ID, "err", err)
+		}
+	}
+	if len(left) > 0 {
+		s.logger().Warn("in progress with no agent of orch's on them, and left alone; if nobody is working on them "+
+			"or waiting on their pull request, `orch reset --requeue` puts them back to todo", "tasks", strings.Join(left, ", "))
+	}
+}
+
+// stranded are the tasks in progress with no dispatch row, and each one's last
+// attempt.
+func (r *Runner) stranded(ctx context.Context) ([]state.TaskRuntime, map[string]state.Attempt, error) {
+	s := r.Scheduler
+	busy, err := r.busy(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var rows []state.TaskRuntime
 	for _, t := range s.Queue.AllTasks() {
 		if st, _ := s.Queue.Status(t.ID); st != model.StatusInProgress || busy[t.ID] {
 			continue
 		}
 		row, err := r.Attempts.Task(ctx, t.ID)
-		if err != nil || row.Status != model.StatusInProgress {
-			continue
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading %s: %w", t.ID, err)
 		}
-		// With --task-locks another orch may be waiting to retry it.
-		if s.Opts.UseTaskLocks || !dispatchedByOrch(row) {
-			left = append(left, t.ID)
-			continue
-		}
-		if err := s.Backend.Transition(ctx, t.ID, model.StatusTodo, "left in progress by a run that ended; no agent is on it"); err != nil {
-			s.logger().Error("putting a task back to todo failed", "task", t.ID, "err", err)
-			continue
-		}
-		if err := s.Queue.MarkTodo(t.ID); err != nil {
-			s.logger().Error("resetting a task to todo failed", "task", t.ID, "err", err)
+		if row.Status == model.StatusInProgress {
+			rows = append(rows, row)
 		}
 	}
-	if len(left) > 0 {
-		s.logger().Warn("in progress with no agent of orch's on them, and left alone; if nobody is working on them, "+
-			"`orch reset --requeue` puts them back to todo", "tasks", strings.Join(left, ", "))
+	if len(rows) == 0 {
+		return nil, nil, nil
 	}
+	attempts, err := r.Attempts.Attempts(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing attempts: %w", err)
+	}
+	last := map[string]state.Attempt{}
+	for _, a := range attempts { // oldest first
+		last[a.TaskID] = a
+	}
+	return rows, last, nil
 }
 
 // dispatchedByOrch reports whether the task's last move to in progress, which
