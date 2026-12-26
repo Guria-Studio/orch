@@ -584,7 +584,8 @@ badge and no notice anywhere else. It says first that OCR is optional. Set up as
 window for the state (`Personal.OCRTool`: `verify.CheckOCR`, which runs only
 `ocr version` with `OCR_NO_UPDATE=1`, a clean environment and a short limit; 1.11.1 is the
 minimum until F30.1.T1 pins another): not installed, too old, installed, or could not be
-checked. Install (`brew install open-code-review`, shown), the key
+checked. Only a program whose first line begins with `open-code-review` is OCR: another
+`ocr` on the PATH is named with its path, and gets none of these commands. Install (`brew install open-code-review`, shown), the key
 (`ocr config provider`) and the connection test (`ocr llm test`, which says it may cost)
 each run on a click in a new terminal tab; with no Homebrew, the download page. orch never
 asks for, reads or shows the key. Approve is F30.4.T12's and shows only when the config
@@ -603,6 +604,7 @@ says `ocr`. A project on a server gets the commands to run there.
 | `personal.ocr_update` | Update it with: {command} | Actualizala con: {command} | Atualize com: {command} |
 | `personal.ocr_installed` | Installed ({version}). | Instalado ({version}). | Instalado ({version}). |
 | `personal.ocr_unchecked` | Could not check it: {error} | No se pudo comprobar: {error} | Não foi possível verificar: {error} |
+| `personal.ocr_other_program` | another program called ocr is on the PATH ({path}) | en el PATH hay otro programa llamado ocr ({path}) | há outro programa chamado ocr no PATH ({path}) |
 | `personal.ocr_recheck` | Check again | Volver a comprobar | Verificar de novo |
 | `personal.ocr_install` | Install | Instalar | Instalar |
 | `personal.ocr_download` | Download page | Página de descarga | Página de download |
@@ -615,7 +617,7 @@ says `ocr`. A project on a server gets the commands to run there.
 
 Done when: these tests pass and were seen failing first —
 in `internal/verify/ocrcheck_test.go`, with a fake `ocr`: the version as 1.15.1 prints it,
-older, not installed, an error, no version, a clean environment, a hang;
+older, not installed, another program, an error, no version, a clean environment, a hang;
 in `desktop/personal_test.go`, with a fake `ocr` and `brew`: the state; reading the
 settings runs neither;
 in `desktop/frontend/src/ocr.test.ts`: each state above, and nothing run without a click.

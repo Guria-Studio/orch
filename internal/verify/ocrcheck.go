@@ -25,6 +25,8 @@ type OCRCheck struct {
 	// Version is "" when it could not be told.
 	Version string
 	TooOld  bool
+	// Other is the path of an `ocr` that is not Open Code Review.
+	Other string
 	// Problem is why an installed ocr could not be checked.
 	Problem string
 }
@@ -73,6 +75,10 @@ func CheckOCR(ctx context.Context, environ []string) OCRCheck {
 	}
 	// The first line only: what follows is its address.
 	first, _, _ := strings.Cut(string(out), "\n")
+	// Open Code Review says its name first; anything else is another program.
+	if f := strings.Fields(first); len(f) == 0 || f[0] != "open-code-review" {
+		return OCRCheck{Installed: true, Other: bin}
+	}
 	m := semver.FindStringSubmatch(first)
 	if m == nil {
 		return OCRCheck{Installed: true, Problem: "`ocr version` printed no version number"}

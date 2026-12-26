@@ -15,7 +15,7 @@ const opened = vi.hoisted(() => vi.fn());
 vi.mock("@wailsio/runtime", () => ({ Browser: { OpenURL: opened }, Clipboard: { SetText: vi.fn() } }));
 
 const state = (over = {}) => ({ server: false, commands: [], ocr: null, hooks: [], hooksPath: "/h/.orch/hooks.yaml", ignored: "", warnings: [], ...over });
-const tool = (over = {}) => ({ installed: true, version: "1.15.1", minimum: "1.11.1", tooOld: false, problem: "", brew: true, ...over });
+const tool = (over = {}) => ({ installed: true, version: "1.15.1", minimum: "1.11.1", tooOld: false, problem: "", other: "", brew: true, ...over });
 const run = vi.fn();
 const show = (over = {}, found = tool()) => {
   api.Read.mockResolvedValue(state(over));
@@ -87,6 +87,18 @@ describe("Open Code Review in Settings", () => {
     show({}, tool(over));
     await press("Set up");
     expect(await screen.findByText(words)).toBeTruthy();
+  });
+
+  it.each([
+    ["en", "Set up", "Could not check it: another program called ocr is on the PATH (/usr/local/bin/ocr)"],
+    ["es", "Configurar", "No se pudo comprobar: en el PATH hay otro programa llamado ocr (/usr/local/bin/ocr)"],
+    ["pt", "Configurar", "Não foi possível verificar: há outro programa chamado ocr no PATH (/usr/local/bin/ocr)"],
+  ] as const)("names another program called ocr, and runs none of it (%s)", async (lang, open, words) => {
+    setLanguage(lang);
+    show({}, tool({ version: "", other: "/usr/local/bin/ocr" }));
+    await press(open);
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(screen.queryByText(/ocr config provider|ocr llm test|brew/)).toBeNull();
   });
 
   it("says a check that failed, and checks again when asked", async () => {

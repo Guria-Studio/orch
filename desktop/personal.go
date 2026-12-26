@@ -269,6 +269,8 @@ type PersonalOCRTool struct {
 	Version   string `json:"version"`
 	Minimum   string `json:"minimum"`
 	TooOld    bool   `json:"tooOld"`
+	// Other is the path of an `ocr` that is another program.
+	Other string `json:"other"`
 	// Problem is why an installed ocr could not be checked.
 	Problem string `json:"problem"`
 	// Brew: Homebrew is here to install it with.
@@ -288,6 +290,6 @@ func (s *Personal) OCRTool(ctx context.Context) PersonalOCRTool {
 	brew, _ := findCLI(home, "brew")
 	return PersonalOCRTool{
 		Installed: c.Installed, Version: c.Version, Minimum: verify.MinOCRVersion, TooOld: c.TooOld,
-		Problem: approvals.Printable(c.Problem), Brew: brew != "",
+		Problem: approvals.Printable(c.Problem), Other: approvals.Printable(c.Other), Brew: brew != "",
 	}
 }
