@@ -558,7 +558,9 @@ com a **sua** chave, vão:
 - a mudança: os seus arquivos antes e depois da tarefa;
 - o título e a descrição da tarefa, a seção dela na spec, o checklist da revisão
   e as regras do seu projeto (os três últimos como estavam antes de a tarefa
-  começar, para que uma mudança não escreva as próprias instruções);
+  começar, para que uma mudança não escreva as próprias instruções; um caminho
+  que você escreveu e que sai do projeto é lido da sua própria pasta, como está
+  agora);
 - qualquer outro arquivo do projeto que o revisor decida abrir enquanto lê,
   alterado ou não.
 
