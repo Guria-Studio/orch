@@ -67,14 +67,14 @@ reference. If a test outside that list fails for you, that is worth an issue.
 
 - **PRs from branches of this repository** get an automated Gemini review
   against [`.github/review/CHECKLIST.md`](.github/review/CHECKLIST.md) when
-  that workflow is enabled and has quota. Its verdict is advice to the
-  maintainer, not a merge decision; protected paths always need a human. See
+  that workflow is enabled and has quota (it is off since 2026-12-26). Its
+  verdict is advice to the maintainer, not a merge decision; protected paths always need a human. See
   [`docs/CI-REVIEW.md`](docs/CI-REVIEW.md).
 - **PRs from forks** do not get the Gemini review (GitHub gives fork PRs no
   secrets). Their workflows wait for the maintainer's approval before they
   run, and the maintainer reads the PR and merges it by hand. A `fork-review`
-  check (red until the maintainer applies the `maintainer-reviewed` label) is
-  coming but does not run yet: GitHub runs it only from `main`. Details in
+  check stays red until the maintainer applies the `maintainer-reviewed` label;
+  it is required on `main`. Details in
   [`docs/CI-REVIEW.md`](docs/CI-REVIEW.md#pull-requests-from-forks).
 - Fork PRs are never merged automatically.
 
