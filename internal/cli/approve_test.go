@@ -290,3 +290,24 @@ func TestApproveHooksWithNothingToApprove(t *testing.T) {
 	}
 	nothingWritten(t, home)
 }
+
+// From a subfolder of a project that holds HOME, it says so before asking.
+func TestApproveHooksFromASubfolderSaysTheTruth(t *testing.T) {
+	_, _ = approveProject(t, "")
+	project := t.TempDir()
+	sub := filepath.Join(project, "web")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "tasks.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", project)
+	hooksFile(t, project, "hooks:\n  - events: [run_ended]\n    command: [/bin/true]\n")
+	atTerminal(t, true)
+	out, err := runApprove(t, "yes\n", "hooks", "--project-root", sub)
+	if err == nil || !strings.Contains(err.Error(), "inside the project at") || strings.Contains(out, "Type yes") {
+		t.Errorf("err = %v\n%s", err, out)
+	}
+	nothingWritten(t, project)
+}

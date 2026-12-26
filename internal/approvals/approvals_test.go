@@ -526,3 +526,25 @@ func TestOnlyThePlainSpaceCountsAsASpace(t *testing.T) {
 		}
 	}
 }
+
+// From a folder inside a project, what would not count for the project's run
+// is refused before it is written.
+func TestHooksAreNotApprovedFromInsideAProjectThatHoldsTheFile(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "web", "src")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tasks.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, ".orch", "approvals.json")
+	err := ApproveHooks(path, sub, []string{"abc"}, at)
+	real, _ := filepath.EvalSymlinks(root)
+	if err == nil || !strings.Contains(err.Error(), "inside the project at "+real) {
+		t.Errorf("ApproveHooks = %v", err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("written (%v)", err)
+	}
+}

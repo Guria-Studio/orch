@@ -169,6 +169,10 @@ func approveHooks(c *cobra.Command, flags *projectFlags) error {
 		}
 		return nil
 	}
+	// Before asking: what a run would not count is not to be written.
+	if err := approvals.OutsideEnclosing(path, paths.Root); err != nil {
+		return err
+	}
 	file, err := approvals.Load(path)
 	if err != nil {
 		return err

@@ -2140,8 +2140,9 @@ flag skips that.
   readable; any other address (a remote helper's `name::address`, one with a
   query) is kept as a digest.
 - `orch approve hooks` shows each hook's events, command and timeout, and
-  whether it is approved or new or changed. orch does not run hooks yet
-  (F30.3.T2).
+  whether it is approved or new or changed. From a folder inside a project
+  that holds your `~/.orch`, it refuses. `orch run` does not fire hooks yet
+  (F30.3.T3).
 
 ### `hooks.yaml`
 
@@ -2164,6 +2165,25 @@ script named by a relative path, a program found through `PATH`
 (`/usr/bin/env x`), the interpreter a script's `#!` line names, and the files a
 script calls. The hash is taken before the hook runs, not as it runs: a file
 changed in between is not seen.
+
+### How a hook runs
+
+- Without a shell, in your home folder, started by its path, in its own
+  process group.
+- **Environment**: orch's own, secrets included, without `ORCH_TASK_ID`,
+  `ORCH_PROJECT_ID` and `ORCH_PROJECT_ROOT`, plus `ORCH_HOOK_EVENT`. Names
+  that come from the project are only in the JSON.
+- **stdin**: one JSON object, `{"version":1,"event","project","project_root",
+  "run_id","task_id","reason","from","to","server","status"}`. A field is left
+  out when it is empty or has characters outside its set. `reason` is one of
+  `question`, `stalled`, `looping`, `verify`, `timeout`, `ci`, `down`, `key`,
+  `failing`; `status` one of `completed`, `failed`, `interrupted`. No title,
+  note, error or finding is sent.
+- Its output is discarded. At most 4 hooks run at once; more are dropped.
+- At `timeout_s` its process group gets SIGTERM and, 2 seconds later, SIGKILL.
+  What it leaves running after it exits by itself is not stopped.
+- Each hook's last result (event, time, `ok`, `exit <n>`, `timeout` or
+  `not started`) is kept in `~/.orch/hooks-status.json`.
 
 ### What an approval is worth
 
@@ -2274,7 +2294,7 @@ cache (`update-check.json`) and the agent CLIs' latest versions
 (`cli-versions.json`), `install_id` only when telemetry is on
 ([`TELEMETRY.md`](TELEMETRY.md)), `credentials` after `orch cloud login` /
 `orch cloud setup`, your [personal files](#personal-files) (`approvals.json`
-after `orch approve`), and the desktop app's `bin/`, `workspace/` and `run/`.
+after `orch approve`, `hooks-status.json` after a hook runs), and the desktop app's `bin/`, `workspace/` and `run/`.
 Those are not announced on each write; `ORCH_NO_UPDATE_CHECK=1` stops the two
 caches.
 

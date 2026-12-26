@@ -209,17 +209,10 @@ func ApproveOCR(path, key string, e OCR, at time.Time) error {
 }
 
 // ApproveHooks writes the approval of these HookHashes. root is where it is
-// asked from: the hooks are no project's, but a file inside the project there
-// is (a HOME set to a checkout) is refused like for OCR.
+// asked from (OutsideEnclosing).
 func ApproveHooks(path, root string, hashes []string, at time.Time) error {
-	if isProject(root) {
-		key, err := ProjectKey(root)
-		if err != nil {
-			return err
-		}
-		if err := Outside(path, key); err != nil {
-			return err
-		}
+	if err := OutsideEnclosing(path, root); err != nil {
+		return err
 	}
 	return update(path, func(f *File) {
 		if f.Hooks == nil {
@@ -229,6 +222,24 @@ func ApproveHooks(path, root string, hashes []string, at time.Time) error {
 			f.Hooks[h] = at.UTC().Format(time.RFC3339)
 		}
 	})
+}
+
+// OutsideEnclosing is Outside for the project that holds root, which may be a
+// folder inside it: a run of that project would not count a file of the
+// project's. The hooks are no project's, so with no project at or above root
+// there is nothing to be inside of, the home folder included.
+func OutsideEnclosing(path, root string) error {
+	dir, err := ProjectKey(root)
+	if err != nil {
+		return err
+	}
+	for !isProject(dir) {
+		if dir == filepath.Dir(dir) {
+			return nil
+		}
+		dir = filepath.Dir(dir)
+	}
+	return Outside(path, dir)
 }
 
 // isProject reports whether root holds an orch project. The home folder, where
@@ -242,10 +253,22 @@ func isProject(root string) bool {
 	return false
 }
 
-// update changes the file and replaces it in one rename, mode 0600. A file
-// that cannot be trusted is left as it is: overwriting it would take over
-// whatever it holds.
-func update(path string, change func(*File)) (err error) {
+// update changes the file. A file that cannot be trusted is left as it is:
+// overwriting it would take over whatever it holds.
+func update(path string, change func(*File)) error {
+	return Replace(path, func() ([]byte, error) {
+		f, err := Load(path)
+		if err != nil {
+			return nil, err
+		}
+		change(&f)
+		return json.MarshalIndent(f, "", "  ")
+	})
+}
+
+// Replace writes what content returns, and a newline, over the file at path
+// in one rename, mode 0600, in a folder only the person can write.
+func Replace(path string, content func() ([]byte, error)) (err error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -253,27 +276,23 @@ func update(path string, change func(*File)) (err error) {
 	if err := checkDir(dir); err != nil {
 		return err
 	}
-	// Two approvals at once would each write what it read: the second waits.
+	// Two writers at once would each write what it read: the second waits.
 	// The lock is the folder's own, so it leaves no file, and reading never
 	// asks for it.
 	lock, err := os.Open(dir) // #nosec G304 -- the person's own folder
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lock.Close() }()                                    // closing releases it
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- a file descriptor fits in an int
+	defer func() { _ = lock.Close() }() // closing releases it
+	//nolint:gosec // a file descriptor fits in an int
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return fmt.Errorf("lock %s: %w", Printable(dir), err)
 	}
-	f, err := Load(path)
+	data, err := content()
 	if err != nil {
 		return err
 	}
-	change(&f)
-	data, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".approvals-*") // 0600
+	tmp, err := os.CreateTemp(dir, ".orch-*") // 0600
 	if err != nil {
 		return err
 	}
@@ -531,7 +550,7 @@ func Outside(path, key string) error {
 		info, err := os.Stat(dir)
 		switch {
 		case err == nil && os.SameFile(info, project):
-			return fmt.Errorf("%s is inside the project, so it approves nothing", Printable(path))
+			return fmt.Errorf("%s is inside the project at %s, so it approves nothing", Printable(path), Printable(key))
 		case err != nil && !errors.Is(err, fs.ErrNotExist):
 			return err
 		case dir == filepath.Dir(dir):
