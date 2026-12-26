@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,7 +33,8 @@ import (
 
 // Wizard asks the questions and returns the Options they describe.
 //
-// Three by default (#376): the project id, the template and the confirm gate.
+// Four by default (#376, F31): the project id, the template, the recipe and the
+// confirm gate; economic and own also ask their models.
 // Everything else takes the value a new project should have — the current
 // directory, models of the CLIs that are installed — and `advanced` asks
 // about it too: root, state backend, budget preset, spec root, the three tier
@@ -108,7 +110,19 @@ func Wizard(term *WizardIO, args Options, advanced bool) (opts Options, confirme
 	if opts.TierDefaults, err = InstalledTierDefaults(onPath, opts.Models); err != nil {
 		return Options{}, false, err
 	}
-	if opts.Chosen, err = q.chooseModels(opts.Models, opts.Chosen); err != nil {
+	declined, err := q.recipe(&opts)
+	if err != nil {
+		return Options{}, false, err
+	}
+	if declined {
+		term.say("")
+		term.say("Aborted. Nothing written.")
+		return opts, false, nil
+	}
+	// The recipe's CLI has its model already.
+	ask := maps.Clone(opts.Models)
+	delete(ask, recipeCLI(opts.Recipe))
+	if opts.Chosen, err = q.chooseModels(ask, opts.Chosen); err != nil {
 		return Options{}, false, err
 	}
 	opts.TierDefaults = ChosenTierDefaults(opts.TierDefaults, opts.Chosen)
@@ -143,6 +157,7 @@ func Wizard(term *WizardIO, args Options, advanced bool) (opts Options, confirme
 			term.say(fmt.Sprintf("  %-9s model  %s", tier, m))
 		}
 	}
+	sayRecipe(term, opts)
 	if !advanced {
 		term.say("  (`orch init --advanced` also asks the root, state backend, budget preset, spec root and models)")
 	}
@@ -572,20 +587,9 @@ func routerTierMap() map[string][]string {
 // copy of what someone believed the defaults were would be wrong exactly when
 // it matters: after a template's config.yaml is edited.
 func vcsFlagsFor(template string) (worktree, autoPR, autoMerge bool) {
-	var raw []byte
-	if template != "" {
-		if dir, err := templates.Project(template); err == nil {
-			if body, rerr := fs.ReadFile(dir, "config.yaml.tmpl"); rerr == nil {
-				raw = body
-			}
-		}
-	}
-	if raw == nil {
-		body, err := packagedDefault("config.yaml")
-		if err != nil {
-			return true, true, false
-		}
-		raw = body
+	raw, err := configFor(template)
+	if err != nil {
+		return true, true, false
 	}
 
 	var cfg struct {
@@ -603,6 +607,18 @@ func vcsFlagsFor(template string) (worktree, autoPR, autoMerge bool) {
 		return true, true, false
 	}
 	return cfg.Dispatch.WorktreeMode, cfg.VCS.AutoPR, cfg.GitHub.AutoMerge
+}
+
+// configFor is the config.yaml the scaffold of template starts from.
+func configFor(template string) ([]byte, error) {
+	if template != "" {
+		if dir, err := templates.Project(template); err == nil {
+			if body, rerr := fs.ReadFile(dir, "config.yaml.tmpl"); rerr == nil {
+				return body, nil
+			}
+		}
+	}
+	return packagedDefault("config.yaml")
 }
 
 // ---- small helpers ---------------------------------------------------------

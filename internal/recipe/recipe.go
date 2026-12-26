@@ -49,6 +49,9 @@ const (
 		"until then another AI reviews every task and spends its quota."
 )
 
+// planners are the CLIs that take the big tasks.
+var planners = []model.Backend{model.BackendClaude, model.BackendCodex}
+
 // plan is what a recipe writes. The zero value writes nothing: Simple is what
 // `orch init` writes already, with no fixed reviewer (the owner's decision 5).
 type plan struct {
@@ -119,30 +122,9 @@ type target struct {
 // when the recipe is refused.
 func Apply(req Request) (Report, error) {
 	var rep Report
-	want, ok := plans[req.Recipe]
-	if !ok {
-		return rep, fmt.Errorf("no recipe named %q: simple, economic or own", req.Recipe)
-	}
-	if want.executor == "" {
-		return rep, nil
-	}
-	provider := want.ocrProvider
-	if provider == "" {
-		provider = strings.TrimSpace(req.OCRProvider)
-	}
-	review := req.Review
-	if provider == config.DefaultOCRProvider {
-		review = strings.TrimPrefix(review, provider+"/")
-	}
-	switch {
-	case req.Exec == "":
-		return rep, fmt.Errorf("the %s recipe needs the model that does the small tasks", req.Recipe)
-	case review == "":
-		return rep, fmt.Errorf("the %s recipe needs the model that reviews", req.Recipe)
-	case provider == "":
-		return rep, fmt.Errorf("the %s recipe needs the name of the provider in Open Code Review's settings", req.Recipe)
-	case req.Exec == review || req.Exec == provider+"/"+review:
-		return rep, fmt.Errorf("%s would review its own work: give the reviewer another model", req.Exec)
+	want, provider, review, err := resolve(req)
+	if err != nil || want.executor == "" {
+		return rep, err
 	}
 
 	p, err := readTarget(req.Root)
@@ -180,6 +162,90 @@ func Apply(req Request) (Report, error) {
 	}
 	rep.Notes = append(rep.Notes, want.notes...)
 	return rep, nil
+}
+
+// resolve is the recipe's plan and its reviewer, or why it is refused.
+func resolve(req Request) (want plan, provider, review string, err error) {
+	want, ok := plans[req.Recipe]
+	if !ok {
+		return want, "", "", fmt.Errorf("no recipe named %q: simple, economic or own", req.Recipe)
+	}
+	if want.executor == "" {
+		if req.Exec != "" || req.Review != "" || req.OCRProvider != "" || req.WorkBranch != "" {
+			return want, "", "", fmt.Errorf("the %s recipe takes no model, provider or work branch", req.Recipe)
+		}
+		return want, "", "", nil
+	}
+	if !slices.ContainsFunc(planners, req.Installed) {
+		return want, "", "", fmt.Errorf("the %s recipe needs claude or codex: a task handed over, and a package's closing task, would have nowhere to go", req.Recipe)
+	}
+	provider = strings.TrimSpace(req.OCRProvider)
+	if provider == "" {
+		provider = want.ocrProvider
+	}
+	review = req.Review
+	if provider == config.DefaultOCRProvider {
+		review = strings.TrimPrefix(review, provider+"/")
+	}
+	switch {
+	case req.Exec == "":
+		err = fmt.Errorf("the %s recipe needs the model that does the small tasks (--exec)", req.Recipe)
+	case review == "":
+		err = fmt.Errorf("the %s recipe needs the model that reviews (--review)", req.Recipe)
+	case provider == "":
+		err = fmt.Errorf("the %s recipe needs the name of the provider in Open Code Review's settings (--ocr-provider)", req.Recipe)
+	case req.Exec == review || req.Exec == provider+"/"+review:
+		err = fmt.Errorf("%s would review its own work: give the reviewer another model", req.Exec)
+	}
+	return want, provider, review, err
+}
+
+// Check says why req would be refused, writing nothing: what Apply refuses,
+// and a model its CLI does not list in req.Lists.
+func Check(req Request) error {
+	want, provider, review, err := resolve(req)
+	if err != nil || want.executor == "" {
+		return err
+	}
+	cli := string(want.executor)
+	listed := req.Lists[want.executor]
+	if len(listed) == 0 {
+		if !req.Installed(want.executor) {
+			return fmt.Errorf("%s is not installed", cli)
+		}
+		return fmt.Errorf("%s lists no model: %s", cli, LoginHint(want.executor))
+	}
+	models := []string{req.Exec}
+	// OpenRouter's models are the ones opencode lists under it; a server's own
+	// provider in OCR's settings has no list orch can read.
+	if want.executor == model.BackendOpencode && provider == config.DefaultOCRProvider {
+		models = append(models, provider+"/"+review)
+	}
+	for _, m := range models {
+		if !slices.Contains(listed, m) {
+			return fmt.Errorf("%s does not list %s: `%s` shows what it does", cli, m, ListCommand(want.executor))
+		}
+	}
+	return nil
+}
+
+// Executor is the CLI that does the small tasks of a recipe, "" for Simple.
+func Executor(name Name) model.Backend { return plans[name].executor }
+
+// LoginHint is what to do about a CLI that lists no model.
+func LoginHint(b model.Backend) string {
+	if b == model.BackendPi {
+		return "add your server to pi's `models.json`, or log in with `/login` inside pi"
+	}
+	return "log in with `opencode auth login`"
+}
+
+// ListCommand is the command that lists a recipe's models.
+func ListCommand(b model.Backend) string {
+	if b == model.BackendPi {
+		return "pi --list-models"
+	}
+	return "opencode models openrouter"
 }
 
 func readTarget(root string) (target, error) {
@@ -246,10 +312,6 @@ func (p target) lookup(path ...string) (any, bool) {
 
 // planRoutes is the routes to add, and the small route's key.
 func planRoutes(rep *Report, req Request, want plan, p target) (map[string]model.RouteEntry, string, error) {
-	planners := []model.Backend{model.BackendClaude, model.BackendCodex}
-	if !slices.ContainsFunc(planners, req.Installed) {
-		return nil, "", fmt.Errorf("the %s recipe needs claude or codex: a task handed over, and a package's closing task, would have nowhere to go", req.Recipe)
-	}
 	add := map[string]model.RouteEntry{}
 
 	// The planner and closer: a claude or codex route that takes any task.

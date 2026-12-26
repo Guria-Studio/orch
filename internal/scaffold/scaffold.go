@@ -41,6 +41,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// DefaultRecipe is the preselected one (F31, the owner's decision 4).
+const DefaultRecipe = "simple"
+
 // Options are the decisions a scaffold needs. The zero value scaffolds a blank
 // project into the current directory under its own name.
 type Options struct {
@@ -94,6 +97,10 @@ type Options struct {
 	// Nil — batch init, `orch start --yes` — writes nothing: the key stays
 	// absent, which is off, and a run with a webhook says how to answer.
 	ProgressReport *bool
+	// Recipe is F31's, "" for none; the three below are its models and, for
+	// Own, the provider's name in Open Code Review's settings. Run does not
+	// read them: the recipe is applied over what it writes (internal/recipe).
+	Recipe, RecipeExec, RecipeReview, OCRProvider, WorkBranch string
 }
 
 // Result is what a scaffold produced, for the caller's banner and for tests
