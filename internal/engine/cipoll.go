@@ -368,13 +368,68 @@ func (p *CIPoller) maxRetries() int {
 	return p.MaxRetries
 }
 
-// ciLimit is how many times row's task goes back to its agent after a red
-// CI. It is the one place that says it.
-func (p *CIPoller) ciLimit(_ state.TaskRuntime) int {
+// ciLimit is how many times a task's route gets it back after a red CI. It is
+// the one place that says it.
+func (p *CIPoller) ciLimit() int {
 	if p.CIMaxAttempts != nil {
 		return max(*p.CIMaxAttempts, 0)
 	}
 	return p.maxRetries()
+}
+
+// ciAllowance is the count of red CIs at which row's PR is spent: the limit,
+// and on top of it what was gone when a red CI on this same PR handed the task
+// over, so that the target gets exactly the limit.
+func (p *CIPoller) ciAllowance(h *project.Handover, row state.TaskRuntime) int {
+	if h != nil && h.Cause == causeCI && h.PRURL == row.PRURL {
+		return p.ciLimit() + h.CIAttempts
+	}
+	return p.ciLimit()
+}
+
+// ciTarget is where a red CI hands a task over to.
+type ciTarget struct {
+	key   string
+	route model.RouteEntry
+}
+
+// ciSpentOn is what follows when row's red CI has no dispatch left on its
+// route: the route to hand the task to, or nil with sendBack false once the
+// task is blocked or has to wait for the next poll. A small task is handed
+// over; any other is blocked, and so is one whose limit sends nothing back.
+func (p *CIPoller) ciSpentOn(ctx context.Context, s *Scheduler, row state.TaskRuntime) (to *ciTarget, sendBack bool) {
+	task, ok := s.Queue.Task(row.ID)
+	if !ok {
+		p.ciSpent(ctx, s, row)
+		return nil, false
+	}
+	h, err := s.handoverOf(ctx, task)
+	if err == nil && row.CIAttempts < p.ciAllowance(h, row) {
+		return nil, true
+	}
+	var route model.RouteEntry
+	if err == nil {
+		_, route, ok, err = s.currentRoute(ctx, task)
+	}
+	switch {
+	case err != nil:
+		p.unsent(ctx, s, row, ciUnsent, "its route is not known: "+err.Error())
+		return nil, false
+	case p.ciLimit() == 0 || !ok || !route.SmallTasks():
+		p.ciSpent(ctx, s, row)
+		return nil, false
+	}
+	key, target, ok := s.handoverTarget(ctx, route, task.Model)
+	switch {
+	case !ok:
+		p.block(ctx, s, row, noRoute("CI failed"), false)
+	case s.atCap():
+		s.recordCap(ctx, task, key, target.Backend, causeCI, 0)
+		p.block(ctx, s, row, s.capDetail(), false)
+	default:
+		return &ciTarget{key, target}, true
+	}
+	return nil, false
 }
 
 // ciSpent is the one exit of a task whose red CI reached its limit.
@@ -637,9 +692,12 @@ func (p *CIPoller) ciFailed(ctx context.Context, s *Scheduler, row state.TaskRun
 	if s.Draining() || s.capped {
 		return
 	}
-	if row.CIAttempts >= p.ciLimit(row) {
-		p.ciSpent(ctx, s, row)
-		return
+	var to *ciTarget
+	if row.CIAttempts >= p.ciLimit() {
+		var sendBack bool
+		if to, sendBack = p.ciSpentOn(ctx, s, row); !sendBack {
+			return
+		}
 	}
 
 	// The logs are what makes the retry worth anything — without them the
@@ -653,7 +711,7 @@ func (p *CIPoller) ciFailed(ctx context.Context, s *Scheduler, row state.TaskRun
 		logs = "(log retrieval failed)"
 	}
 
-	if !p.redispatch(ctx, s, row, logs) {
+	if !p.redispatch(ctx, s, row, logs, to) {
 		return
 	}
 
@@ -692,13 +750,13 @@ func notRunnable(inPlan bool, key string) string {
 // redispatch puts the task back in the retry queue, with the failing CI logs
 // waiting for it in its worktree. Reports whether it did. When it cannot, the
 // task is blocked: at once if no later poll could do better, else at the
-// third try.
+// third try. With to, the task is handed over to it on the way.
 //
 // The worktree is recreated first, and a failure there skips the whole
 // re-dispatch: the feedback file is the entire point of a CI retry, and
 // sending the agent back in with no idea what broke is worse than leaving the
 // task for a human.
-func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskRuntime, ciLogs string) bool {
+func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskRuntime, ciLogs string, to *ciTarget) bool {
 	never := func(reason string) bool {
 		p.block(ctx, s, row, reason, false)
 		return false
@@ -733,6 +791,27 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 			"task", row.ID, "err", err)
 	}
 
+	if to != nil {
+		// The hand-over comes before the reopening: a run that dies between
+		// the two finds the task on the target.
+		if err := s.recordHandover(ctx, task, to.route.Backend, to.key, causeCI, 0, map[string]any{
+			"attempt":        1,
+			"from_cli_model": route.CLIModel,
+			"to_cli_model":   to.route.CLIModel,
+			"reason":         "CI failed",
+			"ci_attempts":    row.CIAttempts,
+			"pr_url":         row.PRURL,
+		}); err != nil {
+			return never("the hand-over could not be recorded: " + err.Error())
+		}
+		s.startAfresh(task.ID)
+		s.logger().Warn("handing the task over", "task", task.ID, "from", task.Model, "to", to.key, "cause", causeCI)
+		if s.Notify != nil {
+			s.Notify.HandedOver(ctx, task.ID, task.Model, to.key, causeCI, 0)
+		}
+		route = to.route
+	}
+
 	// The backend has to be reopened to `todo` here, not just the in-memory
 	// queue below: the agent already left the task `done` before its PR's CI
 	// ran, and `done` only reopens to `todo`, never straight to
@@ -745,7 +824,8 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 		return false
 	}
 	p.sent(row.ID)
-	s.retryQueue[len(s.retryQueue)-1].EarliestAt = s.now().Add(p.CIBackoff)
+	item := &s.retryQueue[len(s.retryQueue)-1]
+	item.EarliestAt, item.Ask = s.now().Add(p.CIBackoff), to != nil
 	p.emit(ctx, s, EventCIRedispatch, row, map[string]any{"pr_url": row.PRURL})
 	return true
 }

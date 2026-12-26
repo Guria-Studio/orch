@@ -448,6 +448,11 @@ three polls when its worktree cannot be rebuilt, the task cannot be reopened or
 a merge cannot be pushed; after ten when the forge keeps reporting a conflict
 the branch no longer has.
 
+A task on a `task_size: small` route that is still red after its limit is not
+blocked but handed over, to the same pull request with the CI logs, and the
+target gets the limit again. A limit of 0 blocks. A conflicting PR is not a
+cause: it stays on its route.
+
 A failure with no class of its own (output orch cannot read, or an unknown
 error) takes the scalars. Permission, budget and id-spoof failures are not
 retried.
