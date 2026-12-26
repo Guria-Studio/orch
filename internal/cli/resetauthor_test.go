@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/cli"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -32,8 +33,8 @@ func TestOnlyAPersonsTodoIsAReset(t *testing.T) {
 				root, common := newTestProject(t)
 				run := func(args ...string) {
 					t.Helper()
-					if out, err := runOrch(t, "", append(args, common...)...); err != nil {
-						t.Fatalf("orch %v: %v\n%s", args, err, out)
+					if code := cli.Run("test", append(args, common...)); code != 0 {
+						t.Fatalf("orch %v: exit %d", args, code)
 					}
 				}
 				run("task-status", "F2.T2", "in-progress")
