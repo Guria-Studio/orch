@@ -150,7 +150,9 @@ func (s *Scheduler) unresolvedMarkers(ctx context.Context, taskID string) string
 		return ""
 	}
 	return "the task's work adds the conflict markers of an unresolved merge with " + s.baseBranch() +
-		", so it was not published; resolve them in " + strings.Join(files, ", ") + " on the task's branch"
+		", so it was not published; resolve them in " + strings.Join(files, ", ") + " on the task's branch. " +
+		"If they are meant to be there, look at the work and take it with `orch task salvage --id " + taskID +
+		" --accept " + s.Worktree.BranchName(taskID) + "`"
 }
 
 // guardSection names, for the PR body, what the guard warned about.

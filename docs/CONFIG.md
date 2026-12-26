@@ -1664,9 +1664,9 @@ and time, and the next agent works on what the last one left. Work in which
 the guard finds something it blocks is not carried: the next agent starts
 without it, and it stays on the local salvage branch. An attempt that was
 resolving a merge and ends unresolved, failed, stopped or with its model
-server down, is not committed: the next agent gets the merge to resolve. A rebase, cherry-pick, revert, bisect or am left open is undone:
-what the worktree held goes to a salvage branch and the task's branch goes on
-as it was before; when that cannot be done the task blocks and names it. A run that ends before that attempt aborts the merge: the task then
+server down, is not committed: the next agent gets the merge to resolve. An attempt that ends with a rebase, cherry-pick, revert, bisect
+or am open has failed: its work is set aside on salvage branches, named in a
+note on the task, and the next attempt starts from the base. A run that ends before that attempt aborts the merge: the task then
 runs again from the base, and its finished work stays on a salvage branch,
 where `orch task salvage --id <id>` lists it and `--accept` takes it without
 paying for another attempt. The task's note says so. Work
