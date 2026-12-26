@@ -153,6 +153,15 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		}
 	}
 
+	// Everything the run starts is told it is not the person (noteAuthor).
+	// Deferred first of all, so that the hooks still have it at the end.
+	if os.Getenv(inRunEnv) == "" {
+		if err := os.Setenv(inRunEnv, "1"); err != nil {
+			return withExitCode(1, err)
+		}
+		defer func() { _ = os.Unsetenv(inRunEnv) }()
+	}
+
 	// The person's own hooks, for their project's run only: not for `orch
 	// bench`'s copy, curate's one task or doctor's smoke. Deferred first, so
 	// that the lock and the database are let go before the wait for them.

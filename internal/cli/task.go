@@ -325,15 +325,22 @@ func newTaskSetCmd(flags *projectFlags) *cobra.Command {
 	return cmd
 }
 
+// inRunEnv marks what an `orch run` starts: agents, reviewers, the project's
+// commands (verify, app.start, worktree_setup, semantic_checks), hooks and
+// git's own hooks all inherit it.
+const inRunEnv = "ORCH_IN_RUN"
+
 // noteAuthor is who a status change typed at the CLI is by: flag when given,
-// "agent" inside a task's environment, where an agent typed it, else person.
-// Only a person's move to todo counts as a reset.
+// "agent" when what typed it was started by orch (a task's environment, a hook,
+// a run), else person. Only a person's move to todo counts as a reset.
 func noteAuthor(flag, person string) string {
-	switch {
-	case flag != "":
+	if flag != "" {
 		return flag
-	case os.Getenv("ORCH_TASK_ID") != "":
-		return "agent"
+	}
+	for _, mark := range []string{"ORCH_TASK_ID", "ORCH_HOOK_EVENT", inRunEnv} {
+		if os.Getenv(mark) != "" {
+			return "agent"
+		}
 	}
 	return person
 }

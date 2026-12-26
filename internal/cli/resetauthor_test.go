@@ -10,8 +10,8 @@ import (
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
-// However a person says todo, the next run starts the task clean; an agent's
-// own move does not.
+// However a person says todo, the next run starts the task clean; a move typed
+// by what orch started (an agent, a hook, a run's command) does not.
 func TestOnlyAPersonsTodoIsAReset(t *testing.T) {
 	const epoch = "2000-01-01T00:00:00Z"
 	say := map[string][]string{
@@ -21,12 +21,14 @@ func TestOnlyAPersonsTodoIsAReset(t *testing.T) {
 		"app":         nil,
 	}
 	for name, args := range say {
-		for _, inTask := range []string{"", "F2.T2"} {
-			if args == nil && inTask != "" {
+		for _, mark := range []string{"", "ORCH_TASK_ID", "ORCH_HOOK_EVENT", "ORCH_IN_RUN"} {
+			if args == nil && mark != "" {
 				continue // the app's request is a person's
 			}
-			t.Run(name+" in task "+inTask, func(t *testing.T) {
-				t.Setenv("ORCH_TASK_ID", "")
+			t.Run(name+" marked "+mark, func(t *testing.T) {
+				for _, m := range []string{"ORCH_TASK_ID", "ORCH_HOOK_EVENT", "ORCH_IN_RUN"} {
+					t.Setenv(m, "")
+				}
 				root, common := newTestProject(t)
 				run := func(args ...string) {
 					t.Helper()
@@ -35,7 +37,9 @@ func TestOnlyAPersonsTodoIsAReset(t *testing.T) {
 					}
 				}
 				run("task-status", "F2.T2", "in-progress")
-				t.Setenv("ORCH_TASK_ID", inTask)
+				if mark != "" {
+					t.Setenv(mark, "set")
+				}
 
 				ctx := context.Background()
 				paths, err := config.ResolvePaths(root, "parity-project", "")
@@ -64,7 +68,7 @@ func TestOnlyAPersonsTodoIsAReset(t *testing.T) {
 				if rt.Status != model.StatusTodo {
 					t.Fatalf("status = %s", rt.Status)
 				}
-				if got, want := state.ResetSince(rt.Comments, epoch), inTask == ""; got != want {
+				if got, want := state.ResetSince(rt.Comments, epoch), mark == ""; got != want {
 					t.Errorf("reset = %v, want %v: %s", got, want, rt.Comments)
 				}
 			})
