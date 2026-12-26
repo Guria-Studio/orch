@@ -308,6 +308,22 @@ more tests.
 One E2E task per phase, not per screen, because the flows cross screens; a phase
 with no UI gets none (its integration tests are its tasks' own).
 
+## Closing tasks, with E2E by moment
+
+Only when `.orchestrator/config.yaml` has a `verify.e2e_smoke` command; without
+it, plan as if this section were not here.
+
+End every package with a closing task: it depends, directly or through others,
+on every other task of its package. The last one of a phase depends on every
+other task of the phase too. In a phase with screens that is the E2E task above.
+Give it a Claude Sonnet or Codex route without `task_size`, also when it is the
+only task of its package. `orch validate` checks dependencies and route.
+
+Its description, which is all its agent gets, says to have something of its own
+to write (an integration or smoke test), to read the package's changes, to end
+its done note with a line starting `Verdict:` and to block its task when it
+would not accept them.
+
 ## Check before handing off
 
 ```bash

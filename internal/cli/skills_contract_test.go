@@ -623,3 +623,33 @@ func TestOrchSkillSupervisionDoesNotReportAnotherRunAsDone(t *testing.T) {
 		}
 	}
 }
+
+// What the two planning skills say about closing tasks and smoke tests (F30).
+// Sentences are compared whole: a rule that is reversed still keeps its words.
+func TestTheSkillsHoldTheClosingAndSmokeRules(t *testing.T) {
+	for name, wants := range map[string][]string{
+		"orch-spec": {
+			"Only when `.orchestrator/config.yaml` has a `verify.e2e_smoke` command; without it, plan as if this section were not here.",
+			"End every package with a closing task: it depends, directly or through others, on every other task of its package.",
+			"The last one of a phase depends on every other task of the phase too.",
+			"Give it a Claude Sonnet or Codex route without `task_size`, also when it is the only task of its package.",
+			"something of its own to write (an integration or smoke test), to read the package's changes, to end its done note with a line starting `Verdict:` and to block its task when it would not accept them.",
+		},
+		"orch-e2e": {
+			"In a project with `verify.e2e_smoke`, tag 1 to 3 tests per package `@smoke`",
+			"Never edit, skip or `fixme` a test to make a failed check pass.",
+			"When a test looks wrong, block your task and say why.",
+			"`test.fixme()` is only for a new test of a defect this task may not fix: give the reason in it and name it in your done note.",
+		},
+	} {
+		s, ok := skills.Get(name)
+		if !ok {
+			t.Fatalf("%s is not embedded", name)
+		}
+		for _, want := range wants {
+			if !strings.Contains(oneLine(s.Content), want) {
+				t.Errorf("%s does not say %q", name, want)
+			}
+		}
+	}
+}

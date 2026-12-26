@@ -389,11 +389,11 @@ runs `verify.e2e`, no file is written into a worktree, and with no hooks file th
 gets the same notifier. Each engine task has a test that says so. New event and evidence
 fields are left out when empty. No database migration.
 
-**What a new plan gets.** After F30.2.T4, `orch-spec` ends every package of a **new**
-plan with a closing task on Claude Sonnet or Codex, and `orch-e2e` tags 1 to 3 tests per
-package `@smoke`. That is one more task per package, which costs tokens, also in a
-project that does not turn E2E by moment on. Existing specs and `tasks.json` files stay
-as they are.
+**What a new plan gets.** After F30.2.T4, in a project that sets `verify.e2e_smoke`,
+`orch-spec` ends every package of a **new** plan with a closing task on Claude Sonnet or
+Codex, and `orch-e2e` tags 1 to 3 tests per package `@smoke`: one more task per package,
+which costs tokens. Without the key a plan is the one it was. Existing specs and
+`tasks.json` files stay as they are.
 
 ## Out of this phase
 
