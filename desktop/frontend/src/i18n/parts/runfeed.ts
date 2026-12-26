@@ -157,7 +157,7 @@ export const es = {
   "runfeed.incomplete": "Incompleto: algunos intentos no tienen costo registrado",
   "runfeed.pre.title": "Antes de la ejecución",
   "runfeed.pre.loading": "Revisando la ejecución…",
-  "runfeed.pre.small": "Solo las tareas chicas",
+  "runfeed.pre.small": "Solo las tareas pequeñas",
   "runfeed.pre.stop_after": "No empezar tareas después de (horas)",
   "runfeed.pre.model": "{route}: falta la clave en este entorno, o el modelo ya no existe",
   "runfeed.pre.program": "{route}: el programa no está instalado",

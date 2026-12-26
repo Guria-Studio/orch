@@ -135,7 +135,7 @@ func (o orch) Init(ctx context.Context, root string) (string, error) {
 	if err := o.c.conn.Call(ctx, wire.MethodOrchInit, params, &got); err != nil {
 		var rerr *wire.Error
 		if errors.As(err, &rerr) && rerr.Code == wire.CodeMethodNotFound {
-			return "", o.unfilled.Err()
+			return "", o.Err()
 		}
 		return "", err
 	}

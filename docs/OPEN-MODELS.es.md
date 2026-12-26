@@ -272,7 +272,7 @@ nombra al terminar. `--stop-after` no empieza nada nuevo pasado ese tiempo; lo
 que ya está corriendo termina. Puedes usar las dos a la vez.
 
 En la aplicación de escritorio, las dos están en la hoja *Antes de la ejecución*
-que se abre antes de iniciar una corrida, como *Solo las tareas chicas* y *No
+que se abre antes de iniciar una corrida, como *Solo las tareas pequeñas* y *No
 empezar tareas después de (horas)*, junto con lo que la detendría.
 
 ## Dónde queda el trabajo, y el pull request
