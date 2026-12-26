@@ -209,6 +209,8 @@ func TestFailureValuesAreStable(t *testing.T) {
 		FailureTransient:    "transient",
 		FailureParser:       "parser",
 		FailureOther:        "other",
+		FailureServerDown:   "server_down",
+		FailureStuck:        "stuck",
 	}
 	for f, s := range want {
 		if string(f) != s {

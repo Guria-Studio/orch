@@ -105,6 +105,21 @@ const runEnd = (x: Extra) => {
   return (r ? own(RUN_END, r) : undefined) ?? { key: "runfeed.ev.run_ended.unknown" as const, severity: "info" as const };
 };
 
+// "from → to", or only from when there is no route to name.
+const routeChange = (from: string | undefined, to: string | undefined) => words(from, to && "→", to);
+
+// Why a task was handed over (escalate's cause). A row from before F29 has
+// none, and it, "attempt" (the third try) and a newer orch's cause read as an
+// escalation always did.
+const HANDOVER: Record<string, MessageKey> = {
+  verify: "runfeed.ev.escalate_verify",
+  failed: "runfeed.ev.escalate_failed",
+  timeout: "runfeed.ev.escalate_timeout",
+  stalled: "runfeed.ev.escalate_stalled",
+  looping: "runfeed.ev.escalate_looping",
+  ci: "runfeed.ev.escalate_ci",
+};
+
 const EVENTS: Record<string, EventWords> = {
   success: {
     severity: "ok",
@@ -120,13 +135,22 @@ const EVENTS: Record<string, EventWords> = {
   retry: { severity: "warn", key: "runfeed.ev.retry", detail: reason },
   escalate: {
     severity: "warn",
-    key: "runfeed.ev.escalate",
+    key: (x) => own(HANDOVER, str(x, "cause") ?? "") ?? "runfeed.ev.escalate",
     detail: (x) => {
-      const from = str(x, "from_route");
       const to = str(x, "to_route");
-      return to ? words(from, "→", to) : undefined;
+      return to ? routeChange(str(x, "from_route"), to) : undefined;
     },
   },
+  route_paused: {
+    severity: "warn",
+    key: (x) => {
+      const r = str(x, "reason");
+      return r === "key" ? "runfeed.ev.route_paused_key" : r === "failing" ? "runfeed.ev.route_paused_failing" : "runfeed.ev.route_paused";
+    },
+    detail: field("server"),
+  },
+  route_resumed: { severity: "info", key: "runfeed.ev.route_resumed", detail: field("server") },
+  handover_capped: { severity: "err", key: "runfeed.ev.handover_capped", detail: (x) => routeChange(str(x, "from_route"), str(x, "route")) },
   block: { severity: "warn", key: "runfeed.ev.block", detail: reason },
   id_spoof_detected: { severity: "err", key: "runfeed.ev.id_spoof_detected", detail: reason },
   pr_created: { severity: "info", key: "runfeed.ev.pr_created", kind: "ci_wait", detail: prURL },

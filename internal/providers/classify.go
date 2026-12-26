@@ -21,6 +21,9 @@ const (
 	FailureTransient    Failure = "transient"     // 5xx / UnknownError / err_xxxxxxxx
 	FailureParser       Failure = "parser"        // our own Parse could not read the output
 	FailureOther        Failure = "other"         // unknown — conservative default, retry once
+	// Not from Python, and not from Classify: the engine sets them.
+	FailureServerDown Failure = "server_down" // the route's model server did not answer
+	FailureStuck      Failure = "stuck"       // a silent or looping agent, cut
 )
 
 // The marker tables below are copied verbatim from dispatcher.py. Do not

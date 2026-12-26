@@ -334,3 +334,62 @@ describe("buildFeed: the words that depend on how it happened", () => {
     expect(one("agent_resumed", { silent_s: 720 }).detail).toBeUndefined();
   });
 });
+
+describe("buildFeed: failures and hand-overs", () => {
+  const at = "2026-12-22T15:41:00Z";
+  const one = (type: string, extra: Record<string, unknown> = {}) => feed([ev(type, "T", at, extra)], "")[0];
+  const routes = { from_route: "pi/qwen-local", to_route: "claude/sonnet" };
+
+  it.each([
+    ["verify", "Handed over: checks kept failing", "Traspasada: las comprobaciones siguieron fallando", "Repassada: as verificações continuaram falhando"],
+    ["failed", "Handed over: the agent kept failing", "Traspasada: el agente siguió fallando", "Repassada: o agente continuou falhando"],
+    ["timeout", "Handed over: out of time", "Traspasada: se acabó el tiempo", "Repassada: o tempo acabou"],
+    ["stalled", "Cut: silent agent, handed over", "Cortada: agente en silencio, traspasada", "Cortada: agente em silêncio, repassada"],
+    ["looping", "Cut: repeating itself, handed over", "Cortada: en bucle, traspasada", "Cortada: em loop, repassada"],
+    ["ci", "Handed over: CI kept failing", "Traspasada: el CI siguió fallando", "Repassada: o CI continuou falhando"],
+  ])("an escalation for %s says why, with the routes", (cause, en, es, pt) => {
+    for (const [lang, words] of [["en", en], ["es", es], ["pt", pt]] as const) {
+      setLanguage(lang);
+      const r = one("escalate", { ...routes, cause });
+      expect([rowText(r), r.detail, r.severity]).toEqual([words, "pi/qwen-local → claude/sonnet", "warn"]);
+    }
+  });
+
+  // A row from before F29 has no cause; "attempt" is the third-attempt escalation.
+  it.each([undefined, "attempt", "a newer orch's", "toString"])("an escalation with cause %s reads as before", (cause) => {
+    const r = one("escalate", { ...routes, cause, attempt: 3, failure_class: "other", reason: "boom" });
+    expect([rowText(r), r.detail, r.severity]).toEqual(["Escalated to another model", "pi/qwen-local → claude/sonnet", "warn"]);
+  });
+
+  const server = "http://127.0.0.1:8080";
+  it.each([
+    [undefined, "Model server down, waiting", "Servidor del modelo caído, esperando", "Servidor do modelo fora do ar, aguardando"],
+    ["down", "Model server down, waiting", "Servidor del modelo caído, esperando", "Servidor do modelo fora do ar, aguardando"],
+    ["key", "Model server rejects the key, waiting", "El servidor del modelo rechaza la clave, esperando", "O servidor do modelo recusa a chave, aguardando"],
+    ["failing", "Model server keeps failing, waiting", "El servidor del modelo sigue fallando, esperando", "O servidor do modelo continua falhando, aguardando"],
+  ])("a paused route with reason %s names the server", (reason, en, es, pt) => {
+    for (const [lang, words] of [["en", en], ["es", es], ["pt", pt]] as const) {
+      setLanguage(lang);
+      const r = one("route_paused", { server, routes: ["pi/qwen-local"], reason });
+      expect([rowText(r), r.detail, r.severity]).toEqual([words, server, "warn"]);
+    }
+  });
+
+  it("says that a server is back", () => {
+    for (const [lang, words] of [["en", "Model server is back"], ["es", "El servidor del modelo volvió"], ["pt", "O servidor do modelo voltou"]] as const) {
+      setLanguage(lang);
+      const r = one("route_resumed", { server, routes: ["pi/qwen-local"], waited_s: 90 });
+      expect([rowText(r), r.detail, r.severity]).toEqual([words, server, "info"]);
+    }
+  });
+
+  it("says that the hand-over cap was reached, with the routes it knows", () => {
+    for (const [lang, words] of [["en", "Hand-over cap reached"], ["es", "Tope de traspasos alcanzado"], ["pt", "Limite de repasses atingido"]] as const) {
+      setLanguage(lang);
+      const r = one("handover_capped", { from_route: "pi/qwen-local", route: "claude/sonnet", cause: "verify", count: 3, after_s: 60 });
+      expect([rowText(r), r.detail, r.severity]).toEqual([words, "pi/qwen-local → claude/sonnet", "err"]);
+    }
+    // No route could have taken it.
+    expect(one("handover_capped", { from_route: "pi/qwen-local", route: "" }).detail).toBe("pi/qwen-local");
+  });
+});
