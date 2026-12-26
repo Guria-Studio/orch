@@ -5,11 +5,13 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
@@ -17,6 +19,16 @@ func TestAConflictQueuedWhenTheRunEndsDoesNotBlockTheNext(t *testing.T) {
 	f, root, _ := landFixture(t, &scriptedVerifier{answers: []string{""}}, true)
 	write(t, filepath.Join(f.fakeDir, "C-1.sh"), "echo port=82 > config.txt; echo port=81 > '"+root+
 		"/config.txt'; git -C '"+root+"' -c user.email=t@t.test -c user.name=t commit -qam base")
+	db, _, err := state.Open(context.Background(), filepath.Join(t.TempDir(), "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	real := state.NewSQLite(db, "p", root)
+	if err := real.Bootstrap(context.Background(), f.s.Queue.AllTasks()); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Backend = NewStateRecorder(real)
 	if _, err := f.s.Refill(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -28,6 +40,13 @@ func TestAConflictQueuedWhenTheRunEndsDoesNotBlockTheNext(t *testing.T) {
 		t.Fatal("no conflict was queued")
 	}
 	f.s.CleanupWorktrees(context.Background())
+	row, err := real.Task(context.Background(), "C-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%s", row.Comments); !strings.Contains(got, "orch task salvage --id C-1") {
+		t.Errorf("note = %s", got)
+	}
 
 	// The next run has nothing in memory.
 	f.s.capped, f.s.retryQueue = false, nil
@@ -42,10 +61,29 @@ func TestAConflictQueuedWhenTheRunEndsDoesNotBlockTheNext(t *testing.T) {
 	f.s.Queue.Hydrate(map[string]model.Status{"C-1": model.StatusTodo})
 	write(t, filepath.Join(f.fakeDir, "C-1.sh"), "true")
 	f.runOnce(t)
-	if got := f.status(t); got == model.StatusBlocked {
-		t.Fatalf("status = %s: %v", got, f.backend.notes)
+	if got, _ := f.s.Queue.Status("C-1"); got == model.StatusBlocked {
+		t.Fatalf("status = %s", got)
 	}
 	if got := gitText(t, root, "log", "--all", "--format=", "-p"); !strings.Contains(got, "+port=82") {
 		t.Errorf("the first attempt's work is gone:\n%s", got)
+	}
+}
+
+// Stopped at `edit`, the worktree is clean and on a commit the branch has:
+// the next agent is given the branch, not the rebase.
+func TestARebaseLeftOpenIsUndoneBeforeTheRetry(t *testing.T) {
+	f := leavesWork(t, `g(){ git -c user.name=a -c user.email=a@b "$@"; }; echo 1 > one; g add -A; g commit -qm one; echo 2 > two; g add -A; g commit -qm two
+GIT_SEQUENCE_EDITOR="perl -pi -e 's/^pick/edit/ if \$. == 1'" g rebase -q -i HEAD~2`)
+	f.s.Opts.Cfg.Supervision.SmallAttempts = 1
+	f.runOnce(t)
+	wt := f.s.retryWorktree["C-1"]
+	if wt == "" {
+		t.Fatalf("status = %s: %v", f.status(t), f.backend.notes)
+	}
+	if got := gitText(t, wt, "status"); strings.Contains(got, "rebase") || !strings.Contains(got, "On branch orch/C-1") {
+		t.Errorf("status:\n%s", got)
+	}
+	if got := gitText(t, wt, "log", "-1", "--format=%s"); got != "two\n" {
+		t.Errorf("tip = %q", got)
 	}
 }

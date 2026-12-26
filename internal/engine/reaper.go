@@ -243,6 +243,13 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		s.logger().Warn("the CLI denied tool calls; `orch doctor` says how to allow them if the task needs them",
 			"task", entry.Task.ID, "denied", strings.Join(denied, ", "))
 	}
+	// Before the work is handed over or retried: a git operation the agent
+	// left open is undone, or the task blocks and names it.
+	if wt, ok := s.Worktree.(settlingWorktree); ok && s.Opts.WorktreeMode && out.NotCommitted == "" {
+		if err := wt.Settle(ctx, entry.Task.ID); err != nil {
+			out.NotCommitted = err.Error()
+		}
+	}
 	s.noteExhausted(entry.Route.Backend, out)
 	failover, failingOver := s.failoverFor(ctx, entry, out)
 	var handover string
@@ -860,27 +867,43 @@ func (s *Scheduler) CleanupWorktrees(ctx context.Context) {
 	}
 }
 
+// settlingWorktree is a worktree manager that can undo a git operation left
+// open in a task's worktree.
+type settlingWorktree interface {
+	Settle(ctx context.Context, taskID string) error
+}
+
 // mergingWorktree is a worktree manager that can undo the merge of the base a
 // task's agent was to resolve.
 type mergingWorktree interface {
-	AbortMerge(ctx context.Context, taskID string) error
+	AbortMerge(ctx context.Context, taskID string) (bool, error)
 }
 
 // abortQueuedMerges undoes the merges left for an attempt this run will not
 // start: the next run knows nothing of them, and a worktree mid-merge blocks
-// its task. It takes the conflict up again from the task's committed work.
+// its task. That run does the task again from the base, keeping the finished
+// work on a salvage branch, so the task's note says how to take it instead.
 // What a failed attempt had resolved, uncommitted, goes with the merge.
 func (s *Scheduler) abortQueuedMerges(ctx context.Context) {
 	wt, ok := s.Worktree.(mergingWorktree)
 	if !ok {
 		return
 	}
-	for id := range s.conflictRetry {
+	for id, conflict := range s.conflictRetry {
 		if s.inFlightIDs()[id] {
 			continue
 		}
-		if err := wt.AbortMerge(ctx, id); err != nil {
+		aborted, err := wt.AbortMerge(ctx, id)
+		if err != nil {
 			s.logger().Warn("worktree: aborting the queued merge failed", "task", id, "err", err)
+		}
+		if n, ok := s.Backend.(noteAdder); ok && aborted {
+			body := "the run ended before this task's conflict with " + conflict.Base + " was resolved. Its next run starts " +
+				"again from " + conflict.Base + "; the finished work is kept: `orch task salvage --id " + id + "` lists it, and " +
+				"`--accept <branch>` takes it without paying for another attempt, leaving the conflict to resolve when you merge it."
+			if err := n.AddNote(ctx, id, state.Note{Author: "orch", Body: body}); err != nil {
+				s.logger().Error("recording the note failed", "task", id, "err", err)
+			}
 		}
 	}
 }
