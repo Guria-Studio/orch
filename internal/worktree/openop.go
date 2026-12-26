@@ -6,12 +6,16 @@ package worktree
 // and its work is set aside whole.
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -69,6 +73,14 @@ func (m *Manager) openOperation(taskID, wt string) (string, error) {
 	return "", nil
 }
 
+// The files of a worktree's git dir that name commits and go with it: what
+// --autostash put away, which no ref holds, and where a rebase or bisect
+// started.
+var (
+	stashStates = []string{"rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH"}
+	startStates = []string{"rebase-merge/orig-head", "rebase-apply/orig-head", "BISECT_START"}
+)
+
 // waiting reports whether an am or a sequence of picks has steps it has not
 // applied. What cannot be read counts as waiting.
 func waiting(dir string) bool {
@@ -101,7 +113,8 @@ func (m *Manager) SetAsideOpen(taskID, base string) (string, []string, error) {
 	}
 	kept, err := m.setAside(taskID, base, op)
 	if err != nil {
-		return op, nil, fmt.Errorf("worktree: a %s was left open in %s and its work could not be set aside; finish or abort it, then set the task to todo: %w",
+		// What to do first: a task's reason is cut short.
+		return op, nil, fmt.Errorf("worktree: a %s left open could not be set aside; finish or abort it, then set the task to todo (in %s: %w)",
 			op, m.WorktreePath(taskID), err)
 	}
 	return op, kept, nil
@@ -132,18 +145,48 @@ func (m *Manager) setAside(taskID, base, what string) ([]string, error) {
 		return err
 	}
 
+	// unlasting keeps commit unless a ref that outlives the worktree has it:
+	// refs/bisect and refs/rewritten do not.
+	unlasting := func(kind, commit string) error {
+		has, err := m.run(taskID, "git", "-C", wt, "for-each-ref", "--count=1", "--contains", commit, "--format=%(refname)",
+			"refs/heads", "refs/remotes", "refs/tags")
+		if err != nil || strings.TrimSpace(has) != "" {
+			return err
+		}
+		return keep(kind, commit)
+	}
 	head, err := m.run(taskID, "git", "-C", wt, "rev-parse", "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	head = strings.TrimSpace(head)
-	has, err := m.run(taskID, "git", "-C", wt, "for-each-ref", "--count=1", "--contains", head, "--format=%(refname)")
+	if err := unlasting("-head", strings.TrimSpace(head)); err != nil {
+		return nil, err
+	}
+	dir, err := m.gitDir(taskID, wt)
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(has) == "" {
-		if err := keep("-head", head); err != nil {
-			return nil, err
+	for _, states := range []struct {
+		files []string
+		kind  string
+		keep  func(kind, commit string) error
+	}{{stashStates, "-autostash", keep}, {startStates, "-start", unlasting}} {
+		for _, file := range states.files {
+			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(file))) // #nosec G304 -- git's own files in the worktree's git dir
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			commit, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", "--end-of-options",
+				strings.TrimSpace(string(data))+"^{commit}")
+			if err != nil {
+				return nil, fmt.Errorf("reading %s: %w", file, err)
+			}
+			if err := states.keep(states.kind, strings.TrimSpace(commit)); err != nil {
+				return nil, err
+			}
 		}
 	}
 	held, err := m.snapshot(taskID, wt, what)
@@ -212,11 +255,23 @@ func (m *Manager) snapshot(taskID, wt, what string) (string, error) {
 			"git", "-C", wt, "-c", "user.email=orch@local", "-c", "user.name=orch"}, args...)...)
 		return strings.TrimSpace(out), err
 	}
+	rules, err := m.tasksRules(taskID, wt, tmp, git)
+	if err != nil {
+		return "", err
+	}
+	var untracked string
+	if rules != "" {
+		if untracked, err = git("ls-files", "-z", "--others", "--exclude-standard"); err != nil {
+			return "", err
+		}
+	}
 	if _, err := git("add", "-A"); err != nil {
 		return "", err
 	}
-	if err := m.addIgnoredOnlyAtHead(taskID, wt, dir, tmp, git); err != nil {
-		return "", err
+	if rules != "" {
+		if err := m.applyRules(taskID, dir, rules, untracked, git); err != nil {
+			return "", err
+		}
 	}
 	tree, err := git("write-tree")
 	if err != nil {
@@ -230,25 +285,23 @@ func (m *Manager) snapshot(taskID, wt, what string) (string, error) {
 		taskID+": what the worktree held ("+what+")")
 }
 
-// addIgnoredOnlyAtHead adds the files HEAD's .gitignore hides and the task's
-// branch does not: stopped on another commit, they would go with the worktree
-// though nothing the task's work says ignores them.
-func (m *Manager) addIgnoredOnlyAtHead(taskID, wt, gitDir, tmp string, git func(...string) (string, error)) error {
+// tasksRules writes the .gitignore files of the task's branch under tmp and
+// returns that folder, "" when HEAD's are the same or there is no branch.
+func (m *Manager) tasksRules(taskID, wt, tmp string, git func(...string) (string, error)) (string, error) {
 	branch := "refs/heads/" + m.BranchName(taskID)
-	if _, err := git("diff", "--quiet", "HEAD", branch, "--", ":(glob)**/.gitignore"); err == nil {
-		return nil // the same rules, or no branch to ask
+	if _, err := git("rev-parse", "--verify", "--quiet", branch); err != nil {
+		return "", nil
 	}
-	ignored, err := git("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
-	if err != nil {
-		return err
+	if _, err := git("diff", "--quiet", "HEAD", branch, "--", ":(glob)**/.gitignore"); err == nil {
+		return "", nil
 	}
 	rules := filepath.Join(tmp, "rules")
 	if err := os.Mkdir(rules, 0o750); err != nil {
-		return err
+		return "", err
 	}
 	files, err := git("ls-tree", "-r", "-z", "--name-only", branch)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, file := range strings.Split(files, "\x00") {
 		if filepath.Base(file) != ".gitignore" {
@@ -256,25 +309,81 @@ func (m *Manager) addIgnoredOnlyAtHead(taskID, wt, gitDir, tmp string, git func(
 		}
 		content, err := m.run(taskID, "git", "-C", wt, "show", branch+":"+file)
 		if err != nil {
-			return err
+			return "", err
 		}
 		to := filepath.Join(rules, filepath.FromSlash(file))
 		if err := os.MkdirAll(filepath.Dir(to), 0o750); err != nil {
-			return err
+			return "", err
 		}
 		if err := os.WriteFile(to, []byte(content), 0o600); err != nil {
-			return err
+			return "", err
 		}
 	}
-	for _, path := range strings.Split(ignored, "\x00") {
-		if path == "" {
-			continue
+	return rules, nil
+}
+
+// applyRules makes the snapshot follow the task's own ignore rules where
+// HEAD's differ: of the untracked files `add -A` took, those the task ignores
+// come out, and of those HEAD hides, the ones the task does not ignore go in,
+// as they would go with the worktree. File by file: a whole folder could
+// bring a .env or a node_modules along.
+func (m *Manager) applyRules(taskID, gitDir, rules, untracked string, git func(...string) (string, error)) error {
+	hidden, err := git("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+	if err != nil {
+		return err
+	}
+	for _, c := range []struct {
+		paths   string
+		ignored bool // by the task's rules
+		args    []string
+	}{
+		{untracked, true, []string{"rm", "--cached", "--quiet", "--force", "--ignore-unmatch", "--"}},
+		{hidden, false, []string{"add", "-f", "--"}},
+	} {
+		ignored, err := m.ignoredIn(taskID, gitDir, rules, c.paths)
+		if err != nil {
+			return err
 		}
-		if _, err := m.run(taskID, "git", "--git-dir="+gitDir, "--work-tree="+rules, "check-ignore", "-q", "--no-index", "--", path); err != nil {
-			if _, err := git("add", "-f", "--", path); err != nil {
+		var take []string
+		for _, path := range strings.Split(c.paths, "\x00") {
+			if path != "" && ignored[path] == c.ignored {
+				take = append(take, path)
+			}
+		}
+		for batch := range slices.Chunk(take, 200) {
+			args := slices.Clone(c.args)
+			for _, path := range batch {
+				args = append(args, ":(literal)"+path)
+			}
+			if _, err := git(args...); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// ignoredIn says which of the NUL-separated paths the .gitignore files under
+// rules ignore. One process for them all: there may be very many.
+func (m *Manager) ignoredIn(taskID, gitDir, rules, paths string) (map[string]bool, error) {
+	ignored := map[string]bool{}
+	if strings.Trim(paths, "\x00") == "" {
+		return ignored, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
+	defer cancel()
+	args := []string{"-C", rules, "--git-dir=" + gitDir, "--work-tree=" + rules, "check-ignore", "-z", "--stdin", "--no-index"}
+	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git subcommand on the task's own git dir
+	cmd.Stdin = strings.NewReader(strings.TrimRight(paths, "\x00") + "\x00")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) { // 1: none
+		return nil, &Error{TaskID: taskID, Cmd: append([]string{"git"}, args...), Stderr: stderr.String()}
+	}
+	for _, path := range strings.Split(string(out), "\x00") {
+		ignored[path] = true
+	}
+	return ignored, nil
 }
