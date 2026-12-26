@@ -174,3 +174,21 @@ func (b *fakeBackend) transitionNote(taskID string) string {
 	}
 	return note
 }
+
+// A PR's re-verify that passes with the E2E run ends the mark, as any pass
+// does: an honest later change of that test is not blocked for an old failure.
+func TestAReverifyThatRunsTheE2EAndPassesEndsTheMark(t *testing.T) {
+	f, _, _ := conflictFixture(t, false)
+	f.s.Opts.Cfg.Verify.E2ESmoke = []string{"smoke"}
+	f.s.Verifier = &resultVerifier{results: []VerifyResult{{E2ERan: true}}}
+	f.poller.spawn = func(run func()) { run() }
+	f.s.recordVerify(context.Background(), &InFlight{Task: model.Task{ID: "C-2"}}, new(e2eFailure()), false, true)
+
+	if _, err := f.poller.Poll(context.Background(), f.s); err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+
+	if marked, _, _ := f.s.e2eMark("C-2"); marked {
+		t.Errorf("events = %v, want the mark ended", f.backend.eventTypes("C-2"))
+	}
+}

@@ -818,6 +818,9 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 		return false
 	}
 	if res.Failure == "" {
+		if res.E2ERan {
+			p.emit(ctx, s, EventVerifyPassed, row, map[string]any{"attempt": p.conflictAttempts[row.ID] + 1, "commands": res.Commands, "e2e_ran": true})
+		}
 		return p.pushMerged(ctx, s, row, pending.base, true, pending.queue)
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(res.Failure), "\n")
