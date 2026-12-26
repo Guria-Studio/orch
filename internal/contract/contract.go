@@ -28,6 +28,10 @@ type Dispatch struct {
 	Timeout time.Duration
 	// Env, when non-nil, replaces the inherited environment.
 	Env Env
+	// BaseCommit is the base orch read for this attempt's review, and
+	// StartCommit where the agent's own work starts; "" without a worktree.
+	// Both go in the dispatch event: a later run takes them from there.
+	BaseCommit, StartCommit string
 }
 
 // Outcome is everything one completed dispatch produced.
@@ -299,6 +303,10 @@ type VerifyRequest struct {
 	Title, Description, SpecRef string
 	// Dir is the task's worktree, with the work committed.
 	Dir string
+	// BaseCommit is the base as orch read it itself: the change is what the
+	// branch adds since merge-base(BaseCommit, HEAD). No ref stands for it,
+	// as the agent can move them all. "" compares against the base by name.
+	BaseCommit string
 	// Env is the agent's own environment: the task's ORCH_TASK_SLOT and
 	// COMPOSE_PROJECT_NAME, so the checks and the app run as the task's.
 	Env Env

@@ -100,6 +100,10 @@ type Manager struct {
 	mu     sync.Mutex
 	active map[string]string // task id -> worktree path
 	start  map[string]string // task id -> the commit Create handed the agent
+	// base is each task's review base, a commit orch read; seen what origin
+	// last said a branch is at; lands, per branch, the lands orch made.
+	base, seen map[string]string
+	lands      map[string]map[string]string
 	// merged is the last clean merge MergeBase committed for a task.
 	merged map[string]baseMerge
 	// setupEnv is the environment each task's setup ran with, for the
@@ -123,6 +127,9 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		timeout:     defaultTimeout,
 		active:      map[string]string{},
 		start:       map[string]string{},
+		base:        map[string]string{},
+		seen:        map[string]string{},
+		lands:       map[string]map[string]string{},
 		setupEnv:    map[string][]string{},
 		merged:      map[string]baseMerge{},
 	}
@@ -188,7 +195,12 @@ func (m *Manager) run(taskID string, args ...string) (string, error) {
 
 // runWith is run with env added to the command's environment.
 func (m *Manager) runWith(env []string, taskID string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
+	return m.runWithin(m.timeout, env, taskID, args...)
+}
+
+// runWithin is runWith bounded by timeout.
+func (m *Manager) runWithin(timeout time.Duration, env []string, taskID string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	// #nosec G204 -- args are this package's own fixed git subcommands plus

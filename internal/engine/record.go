@@ -122,6 +122,13 @@ func RecordStart(ctx context.Context, b state.Backend, runID string, d Dispatch,
 	if t := d.Req.Route.ServiceTier; t != nil && *t != "" {
 		extra["service_tier"] = *t
 	}
+	// What the work is reviewed against, for a run that takes it over.
+	if d.BaseCommit != "" {
+		extra["base_commit"] = d.BaseCommit
+	}
+	if d.StartCommit != "" {
+		extra["start_commit"] = d.StartCommit
+	}
 	if err := b.AppendEvent(ctx, runID, state.Event{
 		RunID:     runID,
 		EventType: EventDispatch,

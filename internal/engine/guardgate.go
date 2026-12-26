@@ -33,7 +33,7 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 			"task", id, "err", err)
 		diff = ""
 	}
-	found, err := s.scanWork(ctx, d.Cwd, diff)
+	found, err := s.scanWork(ctx, id, d.Cwd, diff)
 	if err != nil {
 		// A push would publish commits nobody read.
 		s.logger().Error("reading the task's commits failed; its work is not pushed", "task", id, "err", err)
@@ -73,7 +73,7 @@ func (s *Scheduler) withholdSecrets(d Dispatch) func(context.Context, string, st
 		if err != nil {
 			own = "" // as the guard does: the commits are still read
 		}
-		found, err := s.scanWork(ctx, d.Cwd, own)
+		found, err := s.scanWork(ctx, id, d.Cwd, own)
 		if err != nil {
 			s.logger().Error("reading the task's commits failed; its work is not sent for review", "task", id, "err", err)
 			return secretWithheld
@@ -87,13 +87,18 @@ func (s *Scheduler) withholdSecrets(d Dispatch) func(context.Context, string, st
 }
 
 // scanWork scans diff, a task's net work, and, where a push would publish
-// them, each commit of dir's branch that no remote has yet.
-func (s *Scheduler) scanWork(ctx context.Context, dir, diff string) ([]guard.Finding, error) {
+// them, each commit of dir's branch that is neither in the base nor on origin.
+// Both are commits orch read itself, as the agent can make any ref.
+func (s *Scheduler) scanWork(ctx context.Context, taskID, dir, diff string) ([]guard.Finding, error) {
 	var revs []string
 	if !s.Opts.LocalMerge && fileExists(filepath.Join(dir, ".git")) {
-		// --ignore-missing: a base branch that is only on the remote is no ref
-		// here, and --remotes already leaves its commits out.
-		revs = []string{"HEAD", "--ignore-missing", "--not", s.baseBranch(), "--remotes"}
+		// --ignore-missing: origin has branches this clone never fetched.
+		revs = []string{"HEAD", "--ignore-missing", "--not"}
+		if base := s.reviewBase(ctx, taskID); base != "" {
+			revs = append(append(revs, base), s.Worktree.(baseKeeper).Published(taskID)...)
+		} else {
+			revs = append(revs, s.baseBranch(), "--remotes")
+		}
 	}
 	return project.ScanWithHistory(ctx, dir, diff, s.Opts.Cfg.Guard, revs...)
 }
@@ -109,7 +114,7 @@ func (s *Scheduler) workToSetAside(ctx context.Context, taskID, dir string) bool
 	diff, err := s.Worktree.Diff(ctx, taskID)
 	var found []guard.Finding
 	if err == nil {
-		found, err = s.scanWork(ctx, dir, diff)
+		found, err = s.scanWork(ctx, taskID, dir, diff)
 	}
 	if err != nil {
 		s.logger().Warn("reading the failed attempt's work failed; it is set aside", "task", taskID, "err", err)

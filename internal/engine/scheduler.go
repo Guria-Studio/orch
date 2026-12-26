@@ -861,6 +861,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	var retried bool // it runs in the worktree of an earlier attempt
 	if s.Worktree != nil && s.Opts.WorktreeMode {
 		_, retried = s.retryWorktree[task.ID]
+		s.takeKeptBase(ctx, task.ID)
 		created, salvaged, err := s.taskWorktree(ctx, task)
 		if err != nil {
 			release()
@@ -975,8 +976,9 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	if s.Opts.Cfg.Dispatch.Sandbox {
 		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath)
 	}
-	logFrom := logSize(d.LogPath) // before the child appends to it
-	server := serverOf(route)     // as the child finds it
+	d.BaseCommit, d.StartCommit = s.dispatchCommits(task.ID) // before the agent can move a ref
+	logFrom := logSize(d.LogPath)                            // before the child appends to it
+	server := serverOf(route)                                // as the child finds it
 	sp, err := Spawn(ctx, sr)
 	if err != nil {
 		release()

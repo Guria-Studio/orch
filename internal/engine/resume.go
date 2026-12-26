@@ -267,6 +267,7 @@ func (s *Scheduler) adoptWork(ctx context.Context, task model.Task) (cwd string,
 	if !ok {
 		return "", 0, "its worktree cannot be taken over"
 	}
+	s.reviewBase(ctx, task.ID) // what its dispatch recorded, over the worktree's note
 	cwd, takeovers, err := ad.Adopt(ctx, task.ID, definitionOf(task), s.taskEnv(task.ID))
 	if err != nil {
 		return "", 0, "its worktree cannot be taken over: " + err.Error()

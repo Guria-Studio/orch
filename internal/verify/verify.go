@@ -51,6 +51,8 @@ type Verifier struct {
 	// Base is the branch tasks start from; the review reads the diff against
 	// it (origin/<Base> when there is one, as the worktree started there).
 	Base string
+	// commit is the request's BaseCommit, set by Verify.
+	commit string
 	// RequireTests sends back a change that touches no test file
 	// (dispatch.tdd).
 	RequireTests bool
@@ -101,6 +103,7 @@ type Verifier struct {
 // counted as reviewed either (#539). A gate that blocks on its own breakage
 // teaches people to turn it off.
 func (v Verifier) Verify(ctx context.Context, req contract.VerifyRequest) contract.VerifyResult {
+	v.commit = req.BaseCommit
 	res := v.check(ctx, req)
 	// What was checked, for the task's evidence (#520), passed or not.
 	res.HeadSHA, res.BaseSHA, res.Diff = v.describe(ctx, req.TaskID, req.Dir)
@@ -493,6 +496,7 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 		return ""
 	}
 	if strings.TrimSpace(diff) == "" {
+		res.ReviewUnavailable = v.emptyChange(ctx, req)
 		return ""
 	}
 	brief, noSpec := v.taskBrief(req)
@@ -739,6 +743,9 @@ func (v Verifier) diff(ctx context.Context, dir string) (string, error) {
 // baseRef is origin/<Base> when the clone has it, as the worktree started
 // there, and <Base> otherwise.
 func (v Verifier) baseRef(ctx context.Context, dir string) string {
+	if v.commit != "" {
+		return v.commit // read by orch itself; no ref stands for it
+	}
 	base := v.Base
 	if base == "" {
 		base = "main"
@@ -832,6 +839,20 @@ func (v Verifier) describe(ctx context.Context, taskID, dir string) (head, base 
 		diff.Top = append(diff.Top, files[i].name)
 	}
 	return head, base, diff
+}
+
+// emptyChange is why there was nothing to review although the task has commits
+// beyond its base, "" when it has none.
+func (v Verifier) emptyChange(ctx context.Context, req contract.VerifyRequest) string {
+	if v.commit == "" {
+		return ""
+	}
+	out, err := run(ctx, req.Dir, nil, "git rev-list --count "+shellQuote(v.commit)+"..HEAD", time.Minute)
+	if err != nil || strings.TrimSpace(out) == "0" {
+		return ""
+	}
+	slog.Warn("verify: the task's commits change nothing against the base; nothing was reviewed", "task", req.TaskID)
+	return "the task has commits, but they change nothing against its base"
 }
 
 // changedFiles is what the task changed against its base, as git prints the

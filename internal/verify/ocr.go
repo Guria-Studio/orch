@@ -101,6 +101,7 @@ func (v Verifier) ocrReview(ctx context.Context, req contract.VerifyRequest, tim
 		return ""
 	}
 	if strings.TrimSpace(diff) == "" {
+		res.ReviewUnavailable = v.emptyChange(ctx, req)
 		return ""
 	}
 	// Asked before any reviewer is chosen, so it is asked once.
