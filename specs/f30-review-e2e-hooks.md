@@ -60,6 +60,13 @@ under `internal/` unless said.
 10. **The IDE already asks before running a cloned project's commands**
     (`desktop/runtrust.go`), from the list of `workspace/local/runcommands.go`, which
     names `verify.e2e` (`:90`) and would not name a new list of commands.
+11. **Accept cannot do this today** (seen in a run of v0.38.0). It never queues the task
+    again. On a forge with no PR it refuses (`ErrNoPR`, `project/review.go:51`) and the
+    task stays blocked. With `vcs.provider: local` it merges the branch, even past the
+    guard. With an open PR it merges the remote head, leaves unpushed commits behind, and
+    the task stays `blocked`. A fix lands **before this stage**: local Accept runs the
+    guard, and a forge Accept refuses when the local branch has commits the PR lacks and
+    marks the task as merged after a merge.
 
 ### Open Code Review
 
@@ -280,20 +287,22 @@ only with a passed verify in which every E2E command of the moment **really ran*
 With the mark on, the next verify looks first, before any command. A file counts when it
 matches `e2e_tests` and exists on the base, or is named `playwright.config.*`, **new ones
 too** (a new `.ts` config takes over from the base's `.js`). It is a hit when it differs
-at HEAD from the base, unless HEAD descends from `head_sha` and the file is as it was
+at HEAD from `merge-base(base, HEAD)`, so a base that moved is not an edit, unless HEAD descends from `head_sha` and the file is as it was
 there. So a merge of the base does not count, and a test the task itself added is free.
 One hit: the task blocks, with `needs_person: [files]` on the `verify_failed`, no
 send-back, and a reason that names the files.
 
-**Accept.** On a task blocked with `needs_person`, `Steer.Accept` merges nothing, with a
-PR or without one. It records `e2e_approved {head_sha, files: {path: blob}}` (a deleted
+**Accept.** On a task blocked with `needs_person`, `Steer.Accept` does not merge and does
+not ask for a PR. It records `e2e_approved {head_sha, files: {path: blob}}` (a deleted
 file has an empty blob) for the commit at the head of `orch/<id>`, and returns the task
-to the queue. The next run **starts no agent**: it rebuilds the worktree from that branch
-(`Worktree.Recreate`, not `Create`, which would move the commits to a salvage branch),
+to the queue. The next run **starts no agent**: it opens a worktree on that local branch
+(a new `Worktree.Reopen`: no fetch, no salvage; `Recreate` resets the branch to origin),
 verifies it, and publishes it as any passed work (push to the open PR, or the local
-merge). The guard lets through only those blobs of those files. When the branch no longer
-heads at `head_sha`, the approval is void and the task is blocked again. So a PR that
-lacks the approved commit is never merged by the accept.
+merge). The guard lets through only those blobs of those files. The approval is **used
+once**, and only while it is newer than every verify, dispatch and send-back of the task:
+after a failed check or a send-back an agent runs again, and the guard looks as before.
+When the branch no longer heads at `head_sha`, the approval is void and the task is
+blocked again.
 
 ### Hooks
 
@@ -477,7 +486,7 @@ Verify: `go test ./internal/verify ./internal/evidence ./internal/contract`
 - **Model**: claude/sonnet
 - **Estimate**: 2h
 - **Reason**: One function with its table written.
-- **Dependencies**: F30.1.T1, F30.2.T3
+- **Dependencies**: F30.1.T1, F30.2.T6
 - **Files**:
   - `internal/verify/ocrreport.go`
   - `internal/verify/ocrreport_test.go`
@@ -638,7 +647,7 @@ Done when: these tests pass and were seen failing first —
 in `internal/verify/e2eguard_test.go`, on a real temporary repository: a base test
 edited, deleted, renamed, `.skip` added: each blocks; `playwright.config` changed, **and a
 new `playwright.config.ts` beside the base's `.js`**, also in a subfolder: block; a test
-the task added and then edited does not; a product file and a merge of the base do not;
+the task added and then edited does not; a product file and a merge of the base do not, nor does a base that moved;
 an edit redone on a branch started again from the base blocks; no `e2e_smoke` does not;
 in `internal/engine/verifygate_test.go`: blocks with no retry; the mark survives a lint
 failure, a new run, a block followed by a send-back that leaves the edit, **and a pass
@@ -669,22 +678,25 @@ Verify: `go test ./internal/verify ./internal/engine ./internal/state ./internal
 
 ### F30.2.T6 — An accepted test change is verified, not redone
 
-The **Accept** paragraph of *A failing E2E test*: `Steer.Accept`, the `e2e_approved`
-event, and a dispatch that verifies the kept commit with no agent, as `resumeVerify`
-does (`engine/resume.go`). The new event goes into the closed set, the feeds and their
+The **Accept** paragraph of *A failing E2E test*, on top of the fix of fact 11:
+`Steer.Accept`, the `e2e_approved` event, `Worktree.Reopen`, and a dispatch that verifies
+the kept commit with no agent, as `resumeVerify` does (`engine/resume.go`). The new event goes into the closed set, the feeds and their
 words: en `E2E test change approved`, es `Cambio de test E2E aprobado`, pt
 `Mudança de teste E2E aprovada`.
 
 Done when: these tests pass and were seen failing first —
-in `internal/project/e2eapprove_test.go`: with a PR nothing is merged; with
-`vcs.provider: local` nothing is merged; the blobs recorded;
+in `internal/project/e2eapprove_test.go`, on a `needs_person` task: with a PR nothing is
+merged; with no PR on a forge it does not refuse; with `vcs.provider: local` nothing is
+merged; the blobs recorded and the task queued;
+in `internal/worktree/lifecycle_test.go`: with no remote, `Reopen` checks out the local
+branch with its unpushed commits and makes no salvage branch;
 in `internal/engine/approved_test.go`, on a real temporary repository: no agent is
 spawned; the published commit holds the approved contents; no salvage branch is made; an
 open PR gets the push and no second PR; a later different content of the same file, and
-another file, block; a branch that moved blocks; a failed check sends back as usual and
-the approval still covers only those blobs.
+another file, block; a branch that moved blocks; after a failed check, and after a send-back, the next run
+starts an agent, the approval is not used again and the same edit left in place blocks.
 
-Verify: `go test ./internal/project ./internal/engine ./internal/verify ./internal/state && cd desktop/frontend && pnpm install --frozen-lockfile && pnpm test`
+Verify: `go test ./internal/project ./internal/worktree ./internal/engine ./internal/verify ./internal/state && cd desktop/frontend && pnpm install --frozen-lockfile && pnpm test`
 
 - **Model**: claude/sonnet
 - **Estimate**: 4h
@@ -697,6 +709,9 @@ Verify: `go test ./internal/project ./internal/engine ./internal/verify ./intern
   - `internal/engine/approved.go`
   - `internal/engine/approved_test.go`
   - `internal/engine/scheduler.go`
+  - `internal/engine/worktreeadapter.go`
+  - `internal/worktree/lifecycle.go`
+  - `internal/worktree/lifecycle_test.go`
   - `internal/verify/e2eguard.go`
   - `internal/contract/contract.go`
   - `internal/engine/verifygate.go`
@@ -932,7 +947,7 @@ Verify: `make web && go test ./internal/dashboard && cd web && pnpm test && pnpm
 - **Model**: claude/sonnet
 - **Estimate**: 1h
 - **Reason**: One label and one button.
-- **Dependencies**: F30.2.T3
+- **Dependencies**: F30.2.T6
 - **Files**:
   - `web/src/lib/evidence.test.ts`
   - `web/src/lib/evidence.ts`
