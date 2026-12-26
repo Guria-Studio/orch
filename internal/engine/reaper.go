@@ -433,34 +433,44 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 		if why := s.unresolvedMarkers(ctx, id); why != "" {
 			return false, why
 		}
+		// A CI retry's PR is kept until a push reaches it, so a retry whose
+		// agent failed first still finds it on the next attempt.
+		existing := s.ciRetryPR[id]
+		if existing == "" {
+			existing = s.commentsPR(ctx, id)
+		}
+		w, asks := s.Worktree.(interface{ Pushes() bool })
+		pushes := !asks || w.Pushes()
 		if err := s.push(ctx, s.Worktree, id, string(entry.Route.Backend)); err != nil {
 			s.logger().Error("worktree: push failed", "task", id, "err", err)
 			if s.prExpected() {
-				noPR = "the agent exited cleanly but its work was not pushed, so no PR was opened: " + err.Error()
+				lost := "no PR was opened"
+				if existing != "" {
+					lost = "its PR does not have it"
+				}
+				noPR = "the agent exited cleanly but its work was not pushed, so " + lost + ": " + err.Error()
 			}
 		} else {
 			s.promoteEvidence(entry)
 			// --no-push: what the line comments asked for has not left this
-			// machine, so the PR must not be polled or merged without it.
-			if w, ok := s.Worktree.(interface{ Pushes() bool }); ok && !w.Pushes() && s.commentsWaiting(ctx, id) {
+			// machine, so their PR must not be polled or merged without it.
+			if !pushes && existing != "" && s.commentsWaiting(ctx, id) {
 				if s.prExpected() {
 					noPR = "the work over the line comments is committed on the task's branch here and was not pushed " +
 						"(--no-push), so its PR does not have it"
 				}
 			} else if s.prExpected() {
-				// A CI retry's PR is kept until a push reaches it, so a retry
-				// whose agent failed first still finds it on the next attempt.
-				existing := s.ciRetryPR[id]
-				if existing == "" {
-					existing = s.commentsPR(ctx, id)
-				}
 				noPR = s.openPR(ctx, entry, existing)
 				delete(s.ciRetryPR, id)
 				prOpened = noPR == ""
 			}
-			if w, ok := s.Worktree.(interface{ Pushes() bool }); noPR == "" && (!ok || w.Pushes()) {
+			if noPR == "" && pushes {
 				s.notePublished(ctx, id)
 			}
+		}
+		// Where nothing is published, work that ended well is all there is.
+		if s.publishesNothing() {
+			s.notePublished(ctx, id)
 		}
 	}
 

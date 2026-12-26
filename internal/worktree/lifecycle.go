@@ -293,15 +293,13 @@ func (m *Manager) checkOut(taskID, wtPath, start string, setupEnv []string) erro
 		slog.Warn("worktree: noting where the task's work starts failed; if orch dies, the next run starts the task over",
 			"task_id", taskID, "error", err)
 	}
-	tip, err := m.Tip(taskID)
-	if err != nil {
+	if _, err := m.run(taskID, "git", "update-ref", handedRef(taskID), "refs/heads/"+branch); err != nil {
 		return errors.Join(err, m.Remove(taskID))
 	}
 	m.mu.Lock()
 	m.active[taskID] = wtPath
 	m.start[taskID] = fork
 	m.setupEnv[taskID] = setupEnv
-	m.handed[taskID] = tip
 	m.mu.Unlock()
 	return nil
 }
@@ -368,6 +366,7 @@ func (m *Manager) Create(taskID, baseBranch string, deps ...string) (string, str
 // ORCH_TASK_SLOT (#343), so a setup that starts containers starts the
 // task's own rather than a sibling's.
 func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, deps ...string) (string, string, error) {
+	m.ForgetHanded(taskID)
 	wtPath := m.WorktreePath(taskID)
 	detached, err := m.keepLeftWork(taskID)
 	if err != nil {
@@ -1000,6 +999,12 @@ func (m *Manager) Push(taskID string) error {
 	return err
 }
 
+// HasRemote reports whether there is an origin to publish to.
+func (m *Manager) HasRemote() bool {
+	_, err := m.run("", "git", "remote", "get-url", "origin")
+	return err == nil
+}
+
 // Pushes reports whether Push sends anything: false under --no-push and with no
 // remote to push to.
 func (m *Manager) Pushes() bool { return m.pushEnabled }
@@ -1012,47 +1017,91 @@ func (m *Manager) PushForward(taskID string) error {
 	}
 	ref := "refs/heads/" + m.BranchName(taskID)
 	if _, err := m.run(taskID, "git", "push", "-u", "origin", ref+":"+ref); err != nil {
-		return fmt.Errorf("worktree: %s was not pushed, and what origin holds there stays; "+
-			"if someone pushed to it, merge it into the branch here and unblock %s: %w", m.BranchName(taskID), taskID, err)
+		return m.refused(taskID, ref, err)
 	}
 	return nil
 }
 
-// SetAside keeps the work of taskID's branch on a salvage branch and takes the
-// branch back to the last tip it pushed or, never pushed, to what Continue
-// handed out. With neither the branch goes, and the next attempt starts from
-// the base. Its worktree is removed.
-func (m *Manager) SetAside(taskID string) error {
-	m.mu.Lock()
-	handed := m.handed[taskID]
-	delete(m.handed, taskID)
-	m.mu.Unlock()
+// refused is why a forward push of ref did not go through.
+func (m *Manager) refused(taskID, ref string, cause error) error {
+	branch := m.BranchName(taskID)
+	tip := ""
+	if heads, err := m.run(taskID, "git", "ls-remote", "--heads", "origin", ref); err == nil {
+		if f := strings.Fields(heads); len(f) == 2 {
+			tip = f[0]
+		}
+	}
+	switch handed := m.handed(taskID); {
+	case tip == "" || m.isAncestor(taskID, tip, ref):
+		return fmt.Errorf("worktree: %s was not pushed: %w", branch, cause)
+	case handed != "" && m.isAncestor(taskID, tip, handed):
+		// Nothing there that the attempt was not given.
+		return fmt.Errorf("worktree: %s was not pushed: the agent rewrote commits that were already published "+
+			"(origin is at %.7s), which stay there; put them back under the branch here and unblock %s: %w", branch, tip, taskID, cause)
+	}
+	return fmt.Errorf("worktree: %s was not pushed, and what origin holds there stays: someone pushed to it; "+
+		"merge it into the branch here and unblock %s: %w", branch, taskID, cause)
+}
+
+// handedRef names the tip Continue handed out for taskID. A ref, so that it
+// outlives the process.
+func handedRef(taskID string) string { return "refs/orch/handed/" + taskID }
+
+// handed is the commit handedRef names, "" when there is none.
+func (m *Manager) handed(taskID string) string {
+	out, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", handedRef(taskID)+"^{commit}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// ForgetHanded drops what was handed out for taskID: its work is published or
+// accepted, or its branch is made afresh.
+func (m *Manager) ForgetHanded(taskID string) {
+	args := []string{"git", "update-ref", "-d", handedRef(taskID)}
+	if err := m.runBestEffort(taskID, args...); err != nil {
+		logGitWarning(taskID, args, err)
+	}
+}
+
+// SetAside takes the work of an attempt off taskID's branch. The branch goes
+// back to what Continue handed out or, when what it pushed is not behind that,
+// to the last pushed tip. With neither the branch goes, and the next attempt
+// starts from the base. Whatever leaves the branch is kept on a salvage
+// branch, whose name is returned, "" when nothing left. The worktree is
+// removed.
+func (m *Manager) SetAside(taskID string) (string, error) {
 	if err := m.Remove(taskID); err != nil && pathExists(m.WorktreePath(taskID)) {
-		return err
+		return "", err
 	}
 	branch := m.BranchName(taskID)
 	local := "refs/heads/" + branch
 	if !m.refExists(taskID, local) {
-		return nil
+		return "", nil
 	}
-	back := handed
-	if tracking := "refs/remotes/origin/" + branch; m.pushEnabled && m.refExists(taskID, tracking) {
+	back := m.handed(taskID)
+	if tracking := "refs/remotes/origin/" + branch; m.pushEnabled && m.refExists(taskID, tracking) &&
+		(back == "" || !m.isAncestor(taskID, tracking, back)) {
 		back = tracking
 	}
+	aside := ""
 	if back == "" || !m.isAncestor(taskID, local, back) {
-		if _, err := m.salvageAs(taskID, "-aside", func(name string) error {
+		name, err := m.salvageAs(taskID, "-aside", func(name string) error {
 			_, err := m.run(taskID, "git", "branch", "--no-track", name, local)
 			return err
-		}); err != nil {
-			return err
+		})
+		if err != nil {
+			return "", err
 		}
+		aside = name
 	}
 	if back == "" {
 		_, err := m.run(taskID, "git", "branch", "-D", branch)
-		return err
+		return aside, err
 	}
 	_, err := m.run(taskID, "git", "branch", "--no-track", "-f", branch, back)
-	return err
+	return aside, err
 }
 
 // Replaced is a tip of a task's branch on origin that a push took off it:
