@@ -70,6 +70,22 @@ func TestSpecOutlineReadsAColonAsSeparator(t *testing.T) {
 	}
 }
 
+// A header quoted in a code fence names nothing, as in the parser.
+func TestSpecOutlineSkipsCodeFences(t *testing.T) {
+	root := t.TempDir()
+	body := "```sh\n# F3: run this first\n## F3.1: and this\n```\n\n# F3 — Pagos\n\n## F3.1 — cobro\n"
+	if err := os.WriteFile(filepath.Join(root, "f3.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := SpecOutline(root, "specs", []model.Task{{ID: "F3.1.T1", Phase: 3, SpecRef: "f3.md"}})
+	if err != nil {
+		t.Fatalf("SpecOutline: %v", err)
+	}
+	if got.Phases[3] != "Pagos" || got.Packages["3.1"] != "cobro" {
+		t.Errorf("outline = %+v, want Pagos and cobro", got)
+	}
+}
+
 func TestPackageKey(t *testing.T) {
 	for id, want := range map[string]string{"F6.1.T1": "6.1", "F12.3.T10": "12.3", "gh-42": "", "F6.T1": ""} {
 		if got := PackageKey(id); got != want {

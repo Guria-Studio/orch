@@ -47,8 +47,17 @@ func SpecOutline(projectRoot, specRoot string, tasks []model.Task) (Outline, err
 		if !found {
 			continue
 		}
+		// A header quoted in a code fence names nothing, as in the parser.
+		inFence := false
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimRight(line, "\r")
+			if strings.HasPrefix(strings.TrimSpace(line), "```") {
+				inFence = !inFence
+				continue
+			}
+			if inFence {
+				continue
+			}
 			if m := phaseHeader.FindStringSubmatch(line); m != nil {
 				n, _ := strconv.Atoi(m[1])
 				if _, ok := out.Phases[n]; !ok {

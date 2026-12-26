@@ -185,9 +185,18 @@ con `specRef = "<file>.md#<id>"`.
   `F1.2`, `F1.2.T3`, sin distinguir mayúsculas) y no matchea ninguna de las
   tres sintaxis emite un warning con archivo, línea y la forma correcta: sin
   separador o con otro (`F1.1.T2. Título`), nivel equivocado (una task en
-  `##`), sin espacio tras el `#`, ID en minúsculas o sin título. Ese header
-  cierra la task anterior, así que sus campos no se mezclan con ella. No se
-  avisa dentro de bloques de código ni de comentarios HTML.
+  `##`), sin espacio tras el `#` o con un espacio no separable, de 1 a 3
+  espacios antes del `#`, ID en minúsculas, mal formado (`F1.1.2`, `F1.T2`;
+  la forma correcta es entonces genérica) o sin título. No se avisa dentro de
+  bloques de código ni de comentarios HTML.
+- Ese header cierra la task anterior, así sus campos no se mezclan con ella,
+  **sólo si no puede ser otra cosa**: un ID de task o de paquete, o un ID de
+  fase seguido de un separador (`—`, `–`, `-`, `:`) o del fin de línea. Un ID
+  de fase seguido de texto (`# F1 score`) sólo emite el warning y la task
+  sigue leyendo. Sin espacio tras el `#` y sin separador (`#f87171`, `#F00`)
+  no es un header: ni warning ni corte.
+- Una task con separador pero sin título (`### F1.1.T2: `) se crea igual, con
+  el título vacío, y emite un warning.
 - No soporta parseo de fields dentro de code blocks (`triple backticks`
   con `- **Campo**` adentro se parsean igual — evitalo).
 - El parser es tolerante: labels desconocidos → warning + skip. NO falla.

@@ -51,6 +51,11 @@ func TestParseAcceptsAColonAsSeparator(t *testing.T) {
 	}
 }
 
+// A doubtful line drops nothing, and its warning does not say it does.
+func doubtfulWarning(line, read, form string) string {
+	return specName + ":" + line + ": " + unreadMark + " '" + read + "'. Forma correcta: '" + form + "'"
+}
+
 func TestParseReportsAnUnreadHeader(t *testing.T) {
 	const task = "### F1.1.T2 — Alta de usuario"
 	cases := []struct{ line, form string }{
@@ -71,13 +76,30 @@ func TestParseReportsAnUnreadHeader(t *testing.T) {
 		{"## F1.1", "## F1.1 — <título>"},
 		{"## F1 — Auth", "# F1 — Auth"},
 		{"# F1 Auth", "# F1 — Auth"},
-		{"#f1", "# F1 — <título>"},
+		{"# F1", "# F1 — <título>"},
+		{"#F1: Auth: more", "# F1 — Auth: more"},
+		{"#\u00a0F1.1.T2 — Alta de usuario", task},
+		{"###\u00a0F1.1.T2 Alta de usuario", task},
+		{"###\u2003F1.1.T2: Alta de usuario", task},
+		{"###\u00a0F1.1.T2 — Alta de usuario", task},
+		{" ### F1.1.T2 — Alta de usuario", task},
+		{"   ### F1.1.T2: Alta de usuario", task},
+		// The id itself is malformed: naming a part of it would name another task.
+		{"### F1.1.T2.1 — Alta", "### F<n>.<pkg>.T<n> — <título>"},
+		{"### F1.1.T2_1 Alta", "### F<n>.<pkg>.T<n> — <título>"},
+		{"### F1.1.2 — Alta", "### F<n>.<pkg>.T<n> — <título>"},
+		{"### F1.T2 — Alta", "### F<n>.<pkg>.T<n> — <título>"},
+		{"## F1.1_b Sesiones", "## F<n>.<pkg> — <título>"},
 	}
 	for _, c := range cases {
 		t.Run(c.line, func(t *testing.T) {
 			// Line 3 of the file.
 			body := "# F1 — Auth\n\n" + c.line + "\n"
-			want := []string{unreadWarning("3", c.line, c.form)}
+			warning := unreadWarning
+			if c.line == "# F1 Auth" {
+				warning = doubtfulWarning
+			}
+			want := []string{warning("3", c.line, c.form)}
 			if got := unread(parseSpec(body)); !reflect.DeepEqual(got, want) {
 				t.Errorf("warnings = %q, want %q", got, want)
 			}
@@ -142,6 +164,69 @@ func TestParseDoesNotReportWhatIsNotAHeader(t *testing.T) {
 	r := parseSpec(head + "#### F1.1.T2 Title\n")
 	if len(r.Tasks) != 1 || r.Tasks[0].Description != "#### F1.1.T2 Title" {
 		t.Errorf("an H4 must stay in the description: %+v", r.Tasks)
+	}
+}
+
+// Only a line that is surely a header ends the task above it: what the old
+// parser read whole keeps every field.
+func TestADoubtfulLineCutsNothing(t *testing.T) {
+	const fields = "- **Modelo**: a\n- **Estimate**: 2h\n- **Dependencies**: F1.1.T0\n- **Files**:\n  - `a.go`\n"
+	for line, reported := range map[string]bool{
+		"#f87171 in both themes.": false,
+		"#F00":                    false,
+		"#f87171) in both.":       false,
+		"#f87171, then.":          false,
+		"#f1":                     false,
+		"##F1 Auth":               false,
+		"# F1 score":              true,
+		"## F5 and Cmd+R":         true,
+		"# f87171 in both themes": true,
+		"# F5.x releases":         true,
+		"## F2. Pagos":            true,
+	} {
+		r := parseSpec("# F1 — Auth\n\n### F1.1.T1 — Uno\n\nUse\n" + line + "\n\n" + fields)
+		if got := len(unread(r)) == 1; got != reported {
+			t.Errorf("%q: warnings = %q, want reported=%v", line, r.Warnings, reported)
+		}
+		if len(r.Tasks) != 1 {
+			t.Errorf("%q: tasks = %+v", line, r.Tasks)
+			continue
+		}
+		got := r.Tasks[0]
+		if got.Model != "a" || got.EstimateHours != 2 || got.Description != "Use\n"+line ||
+			!reflect.DeepEqual(got.Dependencies, []string{"F1.1.T0"}) || !reflect.DeepEqual(got.Files, []string{"a.go"}) {
+			t.Errorf("%q: the task lost part of itself: %+v", line, got)
+		}
+	}
+}
+
+func TestASureHeaderEndsTheTaskAbove(t *testing.T) {
+	for _, line := range []string{
+		"# F2", "# F2 -", "#F2: Pagos", "## F1.2", "##F1.2 Pagos", "### F1.T2 — x", "### F1.1.2 — x",
+		"###\u00a0F1.1.T2 — x", "  ### F1.1.T2 — x",
+	} {
+		r := parseSpec("# F1 — Auth\n\n### F1.1.T1 — Uno\n\n- **Modelo**: a\n\n" + line + "\n\n- **Modelo**: b\n")
+		if len(r.Tasks) != 1 || r.Tasks[0].Model != "a" {
+			t.Errorf("%q: tasks = %+v, want model a", line, r.Tasks)
+		}
+		if len(unread(r)) != 1 {
+			t.Errorf("%q: warnings = %q, want one", line, r.Warnings)
+		}
+	}
+}
+
+// The patterns match these, so the task is created, with an empty title.
+func TestParseReportsATaskWithoutATitle(t *testing.T) {
+	for _, line := range []string{"### F1.1.T2: ", "### F1.1.T2 — ", "### F1.1.T2 -\t"} {
+		r := parseSpec("---\nphase: 1\n---\n" + line + "\n")
+		want := []string{specName + ":4: encabezado sin título '" + strings.TrimRight(line, " \t") +
+			"'. Forma correcta: '### F1.1.T2 — <título>'"}
+		if !reflect.DeepEqual(r.Warnings, want) {
+			t.Errorf("%q: warnings = %q, want %q", line, r.Warnings, want)
+		}
+		if len(r.Tasks) != 1 || r.Tasks[0].Title != "" {
+			t.Errorf("%q: tasks = %+v, want one with no title", line, r.Tasks)
+		}
 	}
 }
 

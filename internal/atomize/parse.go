@@ -36,33 +36,80 @@ var (
 
 // What unreadHeader reads: a line of one to three `#` that opens with a
 // phase, package or task id, and the separator somebody may have put after it.
+// Unlike the patterns above it takes up to three spaces before the `#`, as
+// Markdown does, and Unicode spaces after it: Go's \s is ASCII, and a Mac
+// types a non-breaking space with Option+Space.
 var (
-	reHeaderLike   = regexp.MustCompile(`^#{1,3}\s*([Ff]\d+(?:\.\d+(?:\.[Tt]\d+)?)?)`)
-	reGluedSep     = regexp.MustCompile(`^[—–\-:.)\]|=]+`)
-	reDetachedSep  = regexp.MustCompile(`^(?:[—–:]+|[\-.)\]|=>/]+(?:\s|$))`)
-	headerByDotsIn = [...]string{"#", "##", "###"}
+	reHeaderLike  = regexp.MustCompile(`^ {0,3}(#{1,3})([\s\p{Zs}]*)([Ff]\d+(?:\.\d+(?:\.[Tt]\d+)?)?)`)
+	reGluedSep    = regexp.MustCompile(`^[—–\-:.)\]|=]+`)
+	reDetachedSep = regexp.MustCompile(`^(?:[—–:]+|[\-.)\]|=>/]+(?:\s|$))`)
+	// The separators that make a bare phase id surely a header. Not "." or
+	// ")": "#f87171)" is a colour that ends a parenthesis.
+	rePhaseSep = regexp.MustCompile(`^(?:[—–:]|-(?:\s|$))`)
+	// What shows the id goes on, as in F1.1.T2.1, F1.1.2 or F1.T2.
+	reIDGoesOn = regexp.MustCompile(`^[._\-][\p{L}\p{N}]`)
+	reTaskPart = regexp.MustCompile(`^\.[Tt]\d`)
+	// Indexed by the number of dots in an id, or of `#` less one.
+	headerForms = [...]struct{ hashes, id string }{
+		{"#", "F<n>"}, {"##", "F<n>.<pkg>"}, {"###", "F<n>.<pkg>.T<n>"},
+	}
 )
 
-// unreadHeader reports whether line looks like a header that none of the
-// header patterns matched, and how to write it. The level comes from the id.
-func unreadHeader(line string) (form string, ok bool) {
+const titlePlaceholder = "<título>"
+
+// unreadLine is a line that looks like a header and that no header pattern matched.
+type unreadLine struct {
+	form string // how to write it
+	// sure says it can be nothing but a header, so it ends the task above.
+	// "# F1 score" or "# f87171 is the colour" may be that task's own text.
+	sure bool
+}
+
+// unreadHeader reads line as an unread header. The level comes from the id.
+func unreadHeader(line string) (unreadLine, bool) {
 	m := reHeaderLike.FindStringSubmatchIndex(line)
 	if m == nil {
-		return "", false
+		return unreadLine{}, false
 	}
+	hashes, spaced, id := line[m[2]:m[3]], m[5] > m[4], strings.ToUpper(line[m[6]:m[7]])
 	rest := line[m[1]:]
 	// Checked here and not in the pattern, which would backtrack F1.1.T2b
 	// into the id F1.1.
 	if next, _ := utf8.DecodeRuneInString(rest); unicode.IsLetter(next) || unicode.IsDigit(next) {
-		return "", false
+		return unreadLine{}, false
 	}
-	id := strings.ToUpper(line[m[2]:m[3]])
+	dots := strings.Count(id, ".")
+	goesOn := reIDGoesOn.MatchString(rest)
+	trimmed := strings.TrimSpace(rest)
+
+	sure := true
+	if dots == 0 {
+		switch {
+		case goesOn:
+			sure = reTaskPart.MatchString(rest)
+		case !rePhaseSep.MatchString(trimmed):
+			// "#f87171" and "#F00" are colours, not headers.
+			if !spaced {
+				return unreadLine{}, false
+			}
+			sure = trimmed == ""
+		}
+		if !sure && !spaced {
+			return unreadLine{}, false
+		}
+	}
+
+	if goesOn {
+		// Naming the part of the id that was read would name another task.
+		f := headerForms[len(hashes)-1]
+		return unreadLine{form: f.hashes + " " + f.id + " — " + titlePlaceholder, sure: sure}, true
+	}
 	title := strings.TrimSpace(reGluedSep.ReplaceAllString(rest, ""))
 	title = strings.TrimSpace(reDetachedSep.ReplaceAllString(title, ""))
 	if title == "" {
-		title = "<título>"
+		title = titlePlaceholder
 	}
-	return fmt.Sprintf("%s %s — %s", headerByDotsIn[strings.Count(id, ".")], id, title), true
+	return unreadLine{form: fmt.Sprintf("%s %s — %s", headerForms[dots].hashes, id, title), sure: sure}, true
 }
 
 // fieldMap ports _FIELD_MAP: lower-cased ES/EN bullet labels to the
@@ -294,6 +341,11 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 			tNum, _ := strconv.Atoi(m[3])
 			title := strings.TrimSpace(m[4])
 			tid := fmt.Sprintf("F%d.%d.T%d", tPhase, tPkg, tNum)
+			if title == "" {
+				result.Warnings = append(result.Warnings, fmt.Sprintf(
+					"%s:%d: encabezado sin título '%s'. Forma correcta: '### %s — %s'",
+					name, bodyStart+lineno, strings.TrimRight(line, " \t"), tid, titlePlaceholder))
+			}
 			if currentPhase == nil {
 				p := tPhase
 				currentPhase = &p
@@ -320,13 +372,19 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 		case strings.HasPrefix(trimmed, "<!--"):
 			inComment = !strings.Contains(trimmed, "-->")
 		case !inTilde:
-			if form, ok := unreadHeader(line); ok {
-				// Its fields are its own, not the task's above.
-				flush()
+			if h, ok := unreadHeader(line); ok {
+				ignored := "; se ignora con sus campos"
+				if !h.sure {
+					ignored = ""
+				}
 				result.Warnings = append(result.Warnings, fmt.Sprintf(
-					"%s:%d: encabezado no reconocido '%s'; se ignora con sus campos. Forma correcta: '%s'",
-					name, bodyStart+lineno, strings.TrimRight(line, " \t"), form))
-				continue
+					"%s:%d: encabezado no reconocido '%s'%s. Forma correcta: '%s'",
+					name, bodyStart+lineno, strings.TrimRight(line, " \t"), ignored, h.form))
+				if h.sure {
+					// Its fields are its own, not the task's above.
+					flush()
+					continue
+				}
 			}
 		}
 
