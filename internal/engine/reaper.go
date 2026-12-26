@@ -271,6 +271,12 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	s.slots.Release(entry.Task.ID)
 	entry.Lock.Release()
 
+	// Before the verdict: a block of the engine's own is written over an
+	// agent's question.
+	if w, ok := s.Notify.(attemptWatcher); ok {
+		w.AttemptEnded(ctx, entry.Task.ID, !stopped && !agentBlocked && !out.Result.Success)
+	}
+
 	switch {
 	case stopped:
 		return s.finishStopped(ctx, entry, hold)
@@ -312,6 +318,12 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		return s.blockTask(ctx, entry, truncateReason(noPR), out)
 	}
 	return s.markDone(ctx, entry)
+}
+
+// attemptWatcher is a Notifier that also looks at a task as its attempt ends
+// (hooks.Notifier).
+type attemptWatcher interface {
+	AttemptEnded(ctx context.Context, taskID string, failed bool)
 }
 
 // keepAgentBlock honours a block the sub-agent recorded before exiting

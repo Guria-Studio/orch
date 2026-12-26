@@ -2141,10 +2141,37 @@ flag skips that.
   query) is kept as a digest.
 - `orch approve hooks` shows each hook's events, command and timeout, and
   whether it is approved or new or changed. From a folder inside a project
-  that holds your `~/.orch`, it refuses. `orch run` does not fire hooks yet
-  (F30.3.T3).
+  that holds your `~/.orch`, it refuses. A hook whose program was removed is
+  shown as not there and not asked about.
 
 ### `hooks.yaml`
+
+Anyone can write their own hooks. Each person's live only on their machine and
+are approved there, and a project never brings any.
+
+A complete one, told when a run ends. Write the script, readable and runnable:
+
+```sh
+#!/bin/sh
+# /Users/me/bin/orch-ended: keeps the event orch sends.
+cat >> "$HOME/orch-ended.log"
+```
+
+name it in `~/.orch/hooks.yaml`:
+
+```yaml
+hooks:
+  - events: [run_ended]
+    command: ["/Users/me/bin/orch-ended"]
+```
+
+then `chmod +x /Users/me/bin/orch-ended`, and in a project, at a terminal, run
+`orch approve hooks`, read what it shows and type `yes`. The next `orch run`
+prints `hooks: 1 approved, 0 waiting`, and the log gets one line when it ends.
+One approval counts in all your projects; change the hook or its script and
+approve it again.
+
+More of the format:
 
 ```yaml
 hooks:
@@ -2153,8 +2180,20 @@ hooks:
     timeout_s: 30        # default 30, at most 300
 ```
 
-The events are `needs_attention`, `agent_cut`, `task_handed_over`,
-`server_down`, `server_back` and `run_ended`. An entry is skipped, with a
+| Event | Fires when | `reason` |
+|---|---|---|
+| `needs_attention` | a task is blocked, also on its CI or its agent's question; the run is stalled; an agent looks stuck; the hand-over cap is reached | `question`, `ci`, `stalled`, `looping` or none |
+| `agent_cut` | an attempt cut as `stalled` or `looping` is handed to another route | the cut |
+| `task_handed_over` | a task is handed to another route | the cause |
+| `server_down`, `server_back` | a model server stops or answers again | `down`, `key`, `failing` |
+| `run_ended` | `orch run`'s run returns, however it ended; `status` says how | |
+
+A killed `orch` runs none. The webhooks and notifications are sent first and
+never wait for a hook. `orch run` never waits for one either, except that
+before it exits it gives those still running their timeout. It says how many
+are approved and how many wait, and each is checked again
+before it runs. `orch bench`, `orch knowledge curate` and `orch doctor`'s smoke
+test run none. An entry is skipped, with a
 warning, when `command[0]` is not an absolute path, it names no event, or one
 is unknown. An unknown key makes the file not parse.
 

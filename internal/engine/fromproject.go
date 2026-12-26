@@ -73,6 +73,9 @@ type ProjectRun struct {
 	// Notifier posts to the configured webhooks: a no-op without any, and
 	// always on an isolated run.
 	Notifier *notify.Notifier
+	// Wrap, when set before Start, gives what the scheduler announces to in
+	// place of the Notifier it is given.
+	Wrap func(Notifier) Notifier
 
 	opts         RunOptions
 	stderr       io.Writer
@@ -225,6 +228,9 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 		scheduler.Knowledge = kr
 	}
 	scheduler.Notify = r.Notifier
+	if r.Wrap != nil {
+		scheduler.Notify = r.Wrap(r.Notifier)
+	}
 	if opts.Mode == ModeSemi {
 		scheduler.Gate = TerminalGate{In: opts.In, Out: opts.Out}
 	}
