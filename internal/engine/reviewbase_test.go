@@ -167,3 +167,20 @@ func TestALaterAttemptKeepsTheFirstBase(t *testing.T) {
 		t.Errorf("base = %q, want %q", got, want)
 	}
 }
+
+// What the merge base has is the person's, so a link reviewers and prompts may
+// follow is judged against the recorded commit, not a ref the agent moved.
+func TestThePromptIsReadAgainstTheRecordedBase(t *testing.T) {
+	v := &scriptedVerifier{answers: []string{""}}
+	f, root, _ := landFixture(t, v, false)
+	want := strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	wt, _, err := f.s.Worktree.Create(context.Background(), "C-1", "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, wt, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "mine")
+	gitRun(t, wt, "update-ref", "refs/heads/main", "HEAD")
+	if got := f.s.promptCheckout(context.Background(), "C-1", wt).Base; got != want {
+		t.Errorf("Base = %q, want %q", got, want)
+	}
+}

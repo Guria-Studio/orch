@@ -25,7 +25,7 @@ func (s *Scheduler) lessonsFor(ctx context.Context, task model.Task, workdir str
 	if specRoot == "" {
 		specRoot = prompt.DefaultSpecRoot
 	}
-	rules, lessons, refused, err := knowledge.ForTaskWithRules(ctx, s.Knowledge, workdir, task, specRoot, s.Opts.Cfg.Knowledge.Prompt(), s.promptCheckout(ctx, workdir))
+	rules, lessons, refused, err := knowledge.ForTaskWithRules(ctx, s.Knowledge, workdir, task, specRoot, s.Opts.Cfg.Knowledge.Prompt(), s.promptCheckout(ctx, task.ID, workdir))
 	for _, no := range refused {
 		s.warnRefused(ctx, task.ID, no)
 	}
