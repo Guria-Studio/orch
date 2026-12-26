@@ -373,9 +373,9 @@ func TestExistingProject(t *testing.T) {
 			t.Error("an existing route was edited")
 		}
 		routes := load(t, root).routes
-		// opus already does the job.
-		if _, ok := routes["claude/sonnet"]; ok {
-			t.Error("a planner route added beside one")
+		// A task handed over never goes to opus, so Sonnet is added.
+		if _, ok := routes["claude/sonnet"]; !ok {
+			t.Errorf("no route takes a handed-over task: %v", routes.Keys())
 		}
 		// The key is taken: the vendor tells them apart.
 		if r := routes["opencode/qwen-qwen3-coder"]; !r.SmallTasks() {
@@ -419,4 +419,96 @@ func TestExistingProject(t *testing.T) {
 			t.Error("economic's cap went")
 		}
 	})
+}
+
+// A route a hand-over would pick counts, whatever its key.
+func TestPlannerIsWhatAHandoverTakes(t *testing.T) {
+	for _, route := range []string{
+		"claude/big:\n  backend: claude\n  cli_model: claude-sonnet-5\n  tier: premium\n",
+		"codex/x:\n  backend: codex\n  cli_model: gpt-5\n  tier: standard\n",
+	} {
+		root := project(t)
+		const router = ".orchestrator/model_router.yaml"
+		if err := os.WriteFile(filepath.Join(root, router), []byte(route), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		apply(t, existing(economic(root)))
+		if keys := load(t, root).routes.Keys(); len(keys) != 2 {
+			t.Errorf("routes = %v", keys)
+		}
+	}
+}
+
+func TestOwnKeepsTheCommentsOfTheEntryItRemoves(t *testing.T) {
+	const budgets = ".orchestrator/budgets.yaml"
+	root := project(t)
+	edit(t, root, budgets, "    pi:\n", "    # above pi\n    pi: # beside pi\n")
+	apply(t, existing(own(root)))
+	body := read(t, root, budgets)
+	for _, want := range []string{"# above pi", "# beside pi"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("lost %q", want)
+		}
+	}
+	if _, ok := load(t, root).budgets["conservative"].Providers["pi"]; ok {
+		t.Error("pi's entry stayed")
+	}
+}
+
+func TestBudgetsOrchCannotEditWriteNothing(t *testing.T) {
+	const budgets = ".orchestrator/budgets.yaml"
+	for name, body := range map[string]string{
+		"no presets":      "other: 1\n",
+		"no token_budget": "presets:\n  conservative:\n    opencode:\n      window_hours: 24\n",
+	} {
+		root := project(t)
+		if err := os.WriteFile(filepath.Join(root, budgets), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := files(t, root)
+		if _, err := Apply(economic(root)); err == nil {
+			t.Errorf("%s: applied", name)
+		}
+		for f, was := range files(t, root) {
+			if was != before[f] {
+				t.Errorf("%s: %s was written", name, f)
+			}
+		}
+	}
+}
+
+// A second run leaves every file as it was and says it changed nothing.
+func TestApplyingTwiceChangesNothing(t *testing.T) {
+	simple := func(root string) Request {
+		return Request{Recipe: Simple, Root: root, New: true, Installed: installed()}
+	}
+	for name, req := range map[string]func(string) Request{"simple": simple, "economic": economic, "own": own} {
+		for _, isNew := range []bool{true, false} {
+			root := project(t)
+			// A route of the person's own on the executor's CLI.
+			const router = ".orchestrator/model_router.yaml"
+			mine := read(t, root, router) + "opencode/mine:\n  backend: opencode\n  cli_model: a/b\n  tier: standard\n"
+			if err := os.WriteFile(filepath.Join(root, router), []byte(mine), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r := req(root)
+			r.New = isNew
+			apply(t, r)
+			before := files(t, root)
+			rep := apply(t, r)
+			for f, body := range files(t, root) {
+				if body != before[f] {
+					t.Errorf("%s new=%v: %s changed", name, isNew, f)
+				}
+			}
+			for _, k := range rep.Keys {
+				if k.Set || strings.Contains(k.Note, "edited") {
+					t.Errorf("%s new=%v: second run says %+v", name, isNew, k)
+				}
+			}
+			if strings.Contains(said(rep), "higher cap") {
+				t.Errorf("%s new=%v: no cap was raised:\n%s", name, isNew, said(rep))
+			}
+		}
+	}
 }

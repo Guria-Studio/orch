@@ -140,24 +140,39 @@ func Apply(req Request) (Report, error) {
 		return rep, err
 	}
 	values := planConfig(&rep, req, want, provider, review, p)
+	configYAML := filepath.Join(p.dir, "config.yaml")
+	// Planned before the first write: a budgets.yaml orch cannot edit
+	// refuses the whole recipe.
+	budgets, err := planBudgets(&rep, req, want, budget.ResolvePath(p.root, configYAML, p.config.BudgetsConfig))
+	if err != nil {
+		return rep, err
+	}
 
 	if routerText != nil {
 		if err := os.WriteFile(p.routerPath, routerText, 0o600); err != nil {
 			return rep, fmt.Errorf("write %s: %w", p.routerPath, err)
 		}
 	}
-	configYAML := filepath.Join(p.dir, "config.yaml")
 	if len(values) > 0 {
 		if err := config.Set(configYAML, p.root, values); err != nil {
 			return rep, err
 		}
 	}
-	if err := writeBudgets(&rep, req, want, budget.ResolvePath(p.root, configYAML, p.config.BudgetsConfig)); err != nil {
-		return rep, err
+	if budgets.write != nil {
+		if err := budgets.write(); err != nil {
+			return rep, err
+		}
 	}
 	if req.New && small != "" {
 		if err := moveSample(&rep, p.root, small); err != nil {
 			return rep, err
+		}
+	}
+	if budgets.raised {
+		for _, k := range p.routes.Keys() {
+			if e := p.routes[k]; e.Backend == want.executor && !e.SmallTasks() {
+				rep.Notes = append(rep.Notes, fmt.Sprintf("The route %s now shares %s's higher cap.", k, want.executor))
+			}
 		}
 	}
 	rep.Notes = append(rep.Notes, want.notes...)
@@ -315,12 +330,11 @@ func planRoutes(rep *Report, req Request, want plan, p target) (map[string]model
 	add := map[string]model.RouteEntry{}
 
 	// The planner and closer: a claude or codex route that takes any task.
-	has := slices.ContainsFunc(p.routes.Keys(), func(k string) bool {
-		e := p.routes[k]
-		return slices.Contains(planners, e.Backend) && !e.SmallTasks() && e.Tier != model.TierCheap
+	has := slices.ContainsFunc(router.DefaultHandover(p.routes), func(k string) bool {
+		return !p.routes[k].SmallTasks()
 	})
 	if has && !req.New {
-		rep.left("model_router.yaml planner", "a claude or codex route already takes the big tasks")
+		rep.left("model_router.yaml planner", "a claude sonnet or codex route already takes the big tasks")
 	} else {
 		key, entry, err := plannerRoute(req)
 		if err != nil {
@@ -342,9 +356,6 @@ func planRoutes(rep *Report, req Request, want plan, p target) (map[string]model
 			continue
 		}
 		if !e.SmallTasks() {
-			if want.cap > 0 {
-				rep.Notes = append(rep.Notes, fmt.Sprintf("The route %s now shares %s's higher cap.", k, want.executor))
-			}
 			continue
 		}
 		if !req.New || e.CLIModel == req.Exec {
@@ -427,6 +438,10 @@ func appendRoutes(path string, add map[string]model.RouteEntry) ([]byte, error) 
 func planConfig(rep *Report, req Request, want plan, provider, review string, p target) map[string]string {
 	values := map[string]string{}
 	set := func(key, value, note string) {
+		if now, ok := p.lookup(strings.Split(key, ".")...); ok && fmt.Sprint(now) == value {
+			rep.left(key, "already "+value)
+			return
+		}
 		values[key] = value
 		rep.set(key, note)
 	}
@@ -481,21 +496,28 @@ func planConfig(rep *Report, req Request, want plan, provider, review string, p 
 	return values
 }
 
-// writeBudgets raises or removes the executor's entry, each preset on its own:
+// budgetEdit is what planBudgets found to do; write is nil for nothing.
+type budgetEdit struct {
+	write  func() error
+	raised bool // a preset's cap goes up
+}
+
+// planBudgets raises or removes the executor's entry, each preset on its own:
 // on an existing project only where it still holds the packaged one.
-func writeBudgets(rep *Report, req Request, want plan, path string) error {
+func planBudgets(rep *Report, req Request, want plan, path string) (budgetEdit, error) {
+	var out budgetEdit
 	name := string(want.executor)
 	if _, err := os.Stat(path); err != nil {
 		rep.left("budgets.yaml "+name, "there is no budgets.yaml: nothing caps "+name)
-		return nil
+		return out, nil
 	}
 	packaged, err := packagedBudgets()
 	if err != nil {
-		return err
+		return out, err
 	}
 	var presets []string
 	changed := false
-	change := func(root *yaml.Node) error {
+	change := func(rep *Report, root *yaml.Node) error {
 		all := child(root, "presets")
 		if all == nil || all.Kind != yaml.MappingNode {
 			return fmt.Errorf("%s has no presets", path)
@@ -505,58 +527,72 @@ func writeBudgets(rep *Report, req Request, want plan, path string) error {
 			presets = append(presets, preset)
 			key := "budgets.yaml " + preset + "." + name
 			entry := child(entries, name)
-			switch {
-			case entry == nil:
+			if entry == nil {
 				rep.left(key, "no entry: no cap")
 				continue
-			case !req.New && !reflect.DeepEqual(decodeLast(entry), packaged[preset][name]):
+			}
+			tokens := child(entry, "token_budget")
+			if !want.uncap && tokens != nil && tokens.Value == strconv.Itoa(want.cap) {
+				rep.left(key, fmt.Sprintf("already %d tokens a day", want.cap))
+				continue
+			}
+			if !req.New && !reflect.DeepEqual(decodeLast(entry), packaged[preset][name]) {
 				rep.left(key, "edited: this cap still applies")
 				continue
 			}
-			changed = true
 			if want.uncap {
+				changed = true
 				remove(entries, name)
 				rep.set(key, "removed: your server has no token cap")
 				continue
 			}
-			tokens := child(entry, "token_budget")
 			if tokens == nil || entry.Kind != yaml.MappingNode {
 				return fmt.Errorf("%s: %s has no token_budget", path, key)
 			}
+			if was, err := strconv.Atoi(tokens.Value); err != nil || was < want.cap {
+				out.raised = true
+			}
+			changed = true
 			tokens.Tag, tokens.Value = "!!int", strconv.Itoa(want.cap)
 			rep.set(key, fmt.Sprintf("%d tokens a day", want.cap))
 		}
 		return nil
 	}
-	check := func(written string) error {
-		for _, preset := range presets {
-			if _, err := budget.LoadConfig(written, preset); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	// Nothing to change leaves the file as it is, byte for byte.
 	raw, err := os.ReadFile(path) // #nosec G304 -- the project's own budgets
 	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
+		return out, fmt.Errorf("read %s: %w", path, err)
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("parse %s: %w", path, err)
+		return out, fmt.Errorf("parse %s: %w", path, err)
 	}
 	if len(doc.Content) == 0 {
-		return nil
+		return out, nil
 	}
-	dry := rep.Keys
-	if err := change(doc.Content[0]); err != nil {
-		return err
+	if err := change(rep, doc.Content[0]); err != nil {
+		return out, err
 	}
+	// Nothing to change leaves the file as it is, byte for byte.
 	if !changed {
-		return nil
+		return out, nil
 	}
-	rep.Keys, presets = dry, nil
-	return config.EditYAML(path, change, check)
+	for _, preset := range presets {
+		if _, err := budget.LoadConfig(path, preset); err != nil {
+			return out, err
+		}
+	}
+	out.write = func() error {
+		presets = nil
+		return config.EditYAML(path, func(root *yaml.Node) error { return change(&Report{}, root) }, func(written string) error {
+			for _, preset := range presets {
+				if _, err := budget.LoadConfig(written, preset); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	return out, nil
 }
 
 // packagedBudgets is the packaged budgets.yaml's presets.
@@ -590,13 +626,37 @@ func child(m *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-// remove drops key from the mapping m.
+// remove drops key from the mapping m, keeping the comments it had.
 func remove(m *yaml.Node, key string) {
 	for i := len(m.Content) - 2; i >= 0; i -= 2 {
-		if m.Content[i].Value == key {
-			m.Content = append(m.Content[:i], m.Content[i+2:]...)
+		if m.Content[i].Value != key {
+			continue
+		}
+		kept := comments(m.Content[i], m.Content[i+1])
+		m.Content = append(m.Content[:i], m.Content[i+2:]...)
+		switch {
+		case kept == "":
+		case i < len(m.Content): // above the next entry
+			m.Content[i].HeadComment = joinComments(kept, m.Content[i].HeadComment)
+		case i > 0: // below the one before
+			m.Content[i-2].FootComment = joinComments(m.Content[i-2].FootComment, kept)
+		default:
+			m.HeadComment = joinComments(m.HeadComment, kept)
 		}
 	}
+}
+
+// comments are those of the nodes and of everything in them.
+func comments(nodes ...*yaml.Node) string {
+	out := ""
+	for _, n := range nodes {
+		out = joinComments(out, n.HeadComment, n.LineComment, comments(n.Content...), n.FootComment)
+	}
+	return out
+}
+
+func joinComments(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n")
 }
 
 // moveSample puts init's sample task, if it is all there is, on the small route.
@@ -606,7 +666,7 @@ func moveSample(rep *Report, root, route string) error {
 	if err != nil {
 		return err
 	}
-	if !scaffold.OnlySampleTask(tf.Tasks) {
+	if !scaffold.OnlySampleTask(tf.Tasks) || tf.Tasks[0].Model == route {
 		return nil
 	}
 	tf.Tasks[0].Model = route
