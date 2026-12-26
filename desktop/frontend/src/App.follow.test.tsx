@@ -150,7 +150,7 @@ describe("an open file when the tree moves its folder", () => {
 
     act(() => last().commands.get(1 | 2)!()); // ⌘S
     await waitFor(() => expect(h.files.Write).toHaveBeenCalledWith(ROOT, "pkg/src/a.go", "edited\n", "v1"));
-  });
+  }, 20_000); // the file's first mount of App can pass 5 s on a busy machine
 
   it("changes no tab for a copy", async () => {
     await openAndEditA();

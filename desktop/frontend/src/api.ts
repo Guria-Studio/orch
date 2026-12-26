@@ -17,7 +17,20 @@ export type Project = {
   done: number;
   // The server the project lives on; absent for a local one.
   server?: string;
+  // Both absent from a server older than them, or when it could not read them;
+  // run is null for a project that never ran.
+  needs_attention?: NeedsAttention;
+  run?: ProjectRun | null;
 };
+
+// Why something needs a person (internal/project/attention.go).
+export type AttentionReason = "run_died" | "question" | "blocked" | "stalled" | "looping" | "ci_failing" | "budget_wait";
+// task_id and title are "" for the run's own item; since and detail may be "".
+export type NeedsAttentionItem = { task_id: string; title: string; reason: AttentionReason; since: string; detail: string };
+// The server's list, the most urgent first and capped; total counts them all.
+export type NeedsAttention = { items: NeedsAttentionItem[]; total: number };
+// A project's latest run: status is live or ended, the end_* say how it ended.
+export type ProjectRun = { run_id: string; started_at: string; updated_at: string; mode: string; status: string; end_reason?: string; ended_at?: string; end_detail?: string };
 
 // What projectBase needs of a project: its id and, when remote, its server.
 export type ProjectRef = { project_id: string; server?: string };
@@ -49,6 +62,7 @@ export type Task = {
   max_attempts?: number;
   merged_locally?: boolean;
   stalled?: boolean;
+  looping?: boolean; // its agent keeps making the same call
   question?: { text: string; options?: string[] };
   // The tool calls the CLI refused the latest attempt without asking (an
   // orch older than the field never sends it).
