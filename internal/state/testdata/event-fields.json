@@ -412,6 +412,13 @@
     ],
     "written": true
   },
+  "run_started": {
+    "fields": [
+      "only_small",
+      "stop_after_s"
+    ],
+    "written": true
+  },
   "salvage_accepted": {
     "fields": [
       "base",

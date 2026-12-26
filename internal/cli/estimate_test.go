@@ -81,6 +81,14 @@ func TestRunSmall(t *testing.T) {
 	if !strings.Contains(list, `"tasks":["N-1","D-1"]`) {
 		t.Errorf("after the run:\n%s", list)
 	}
+	// The run says it was limited, for what reads what is left of it.
+	events, err := runOrch(t, "", "events", "--json", "--project-root", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(events, "run_started") || !strings.Contains(events, "only_small") {
+		t.Errorf("events lack the run's limits:\n%s", events)
+	}
 }
 
 func TestRunOptionFlags(t *testing.T) {

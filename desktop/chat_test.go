@@ -30,6 +30,12 @@ func TestMain(m *testing.M) {
 		fakeAgent()
 		return
 	}
+	// The orch of an in-process test server is this binary. Without this,
+	// `init` would run the whole suite again, in the folder being set up.
+	if len(os.Args) > 1 && os.Args[1] == "init" {
+		fmt.Println("fake orch: init")
+		return
+	}
 	os.Exit(runHermetic(m))
 }
 

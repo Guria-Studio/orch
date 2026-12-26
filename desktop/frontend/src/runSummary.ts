@@ -17,6 +17,9 @@ export type RunNow = {
     /** How it ended: finished, stopped, stuck, failed or died; absent while live or unknown. */
     end_reason?: string;
     end_detail?: string;
+    /** `orch run --small` and --stop-after; absent for a plain run and from an older orch. */
+    only_small?: boolean;
+    stop_after_s?: number;
     /** What it cost so far, failed attempts too; absent from an older server. */
     spent_usd?: number;
   } | null;

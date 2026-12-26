@@ -66,6 +66,11 @@ const (
 	// with the backend's RunEnd, not as the newest event. Go only.
 	EventRunEnded = "run_ended"
 
+	// EventRunStarted records what a run was started with when it is limited
+	// (--small, --stop-after): what is left of it is not the whole project.
+	// A plain run writes none. Go only.
+	EventRunStarted = "run_started"
+
 	// EventModelMismatch warns that an attempt's CLI ran another model,
 	// effort or service tier than its route asked for (#580): which fields,
 	// both sides, and a one-line detail. Go only.
