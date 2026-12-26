@@ -733,6 +733,20 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
   - `desktop/frontend/src/delivery.ts`
   - `desktop/frontend/src/i18n/parts/delivery.ts`
 
+Notes from F31.4.T3, as built (commit 2229525a):
+
+- A row's key is `backend/model`, not the router key. All cost and agent time of a task is
+  on the route of its first attempt, so a route that only receives hand-overs has attempts,
+  0 tasks and no cost per finished task. The table must expect such rows.
+- Attempts that ended on a model server's failure (`server_down`) are left out of every
+  figure, their time and cost too.
+- `unpriced_attempts` > 0 means the cost is incomplete or partly at the default price: show
+  "no price" beside it. `estimated_per_finished_usd` is the part of `cost_per_finished_usd`
+  that pricing.yaml priced.
+- A route can show `handed_over` with 0 tasks and 0 attempts (handed over before any counted
+  attempt, or a key the router no longer has).
+- Show cost from the F31 fields, not from `cost_per_done_usd`, which adds recorded cost only.
+
 ## F31.5 — Package: the guide
 
 ### F31.5.T1 — The guide, in English
