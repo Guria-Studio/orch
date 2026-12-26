@@ -1885,8 +1885,19 @@ pi/qwen:
 
 It is an `http` or `https` URL with no user or password in it, or `none` to never
 probe the route; anything else is a load error that names the route. Without it, a
-`pi` route will take its provider's `baseUrl` from pi's `models.json`, and a route
-of another backend has no server.
+`pi` route takes its provider's `baseUrl` from pi's `models.json`, and a route of
+another backend has no server.
+
+orch reads that address, and the provider's `api`, and nothing else of the file:
+never the key. The provider is `cli_model` up to the first `/`. The file is in
+`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`; a changed file is read again while the
+run lives. The route has no server when the file or the provider is not there, or
+`baseUrl` is missing, has a `$`, has a user or password, or is not `http`/`https`;
+when `api` is written and does not start with `openai`; when the file is over 4 MiB;
+or when `PI_CODING_AGENT_DIR` is a relative path, which pi resolves in each task's
+directory. A `baseUrl` written on one model of the provider is not looked at. Write
+`server:` to say another address, or `server: none` and orch neither reads the file
+for that route nor probes it.
 
 A server behind a public tunnel needs a key, set in the agent's own configuration; orch never reads it.
 

@@ -4,14 +4,21 @@ package providers
 // name it without showing what its address may hold.
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/model"
@@ -30,12 +37,163 @@ const (
 var httpURL = regexp.MustCompile("(?i)https?://[^\\s\"<>]+")
 
 // ServerURL is the address of the route's model server, "" when it has none.
-// Only what the route writes counts.
-func ServerURL(route model.RouteEntry) string {
-	if route.Server == nil || *route.Server == model.ServerNone {
+// What the route writes wins, and "none" means there is none. A pi route that
+// writes nothing takes its provider's baseUrl from models.json in piDir, which
+// is PiAgentDir() outside the tests.
+func ServerURL(route model.RouteEntry, piDir string) string {
+	if route.Server != nil {
+		if *route.Server == model.ServerNone {
+			return ""
+		}
+		return *route.Server
+	}
+	if route.Backend != model.BackendPi || piDir == "" {
 		return ""
 	}
-	return *route.Server
+	// cli_model is <provider>/<model>.
+	name, _, found := strings.Cut(route.CLIModel, "/")
+	if !found {
+		return ""
+	}
+	p := piModels.providers(filepath.Join(piDir, "models.json"))[name]
+	// Only the OpenAI apis have /models under the base. A $ is a value pi
+	// would have to fill in, and orch does not.
+	if (p.API != "" && !strings.HasPrefix(p.API, "openai")) || strings.Contains(p.BaseURL, "$") {
+		return ""
+	}
+	// The same addresses `server` accepts.
+	u, err := url.Parse(p.BaseURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	return p.BaseURL
+}
+
+// PiAgentDir is the directory pi reads models.json from, as pi resolves it
+// (getAgentDir and normalizePath of pi's coding-agent): PI_CODING_AGENT_DIR,
+// with "~" and file:// expanded, else ~/.pi/agent. "" when it cannot be told:
+// pi resolves a relative path against the directory it runs in, which is the
+// task's worktree.
+func PiAgentDir() string {
+	dir := os.Getenv("PI_CODING_AGENT_DIR")
+	home, err := os.UserHomeDir()
+	switch {
+	case dir == "":
+		if err != nil {
+			return ""
+		}
+		return filepath.Join(home, ".pi", "agent")
+	case dir == "~" || strings.HasPrefix(dir, "~/"):
+		if err != nil {
+			return ""
+		}
+		return filepath.Join(home, strings.TrimPrefix(dir, "~"))
+	case strings.HasPrefix(dir, "file://"):
+		u, err := url.Parse(dir)
+		if err != nil || u.Host != "" {
+			return ""
+		}
+		dir = u.Path
+	}
+	if !filepath.IsAbs(dir) {
+		return ""
+	}
+	return filepath.Clean(dir)
+}
+
+// piProvider is all orch takes from a provider of pi's models.json. The file
+// also holds keys: nothing else of it is decoded.
+type piProvider struct {
+	BaseURL string `json:"baseUrl"`
+	API     string `json:"api"`
+}
+
+// maxPiModels bounds the file read: a larger one gives no server.
+const maxPiModels = 4 << 20
+
+// piModels remembers what each models.json said, so that asking on every tick
+// costs a stat. A tunnel's address changes while a run lives: a file that is
+// another one, or has another size or time, is read again.
+var piModels = &piCache{files: map[string]piFile{}}
+
+type piCache struct {
+	mu    sync.Mutex
+	files map[string]piFile
+}
+
+type piFile struct {
+	info      os.FileInfo
+	providers map[string]piProvider
+}
+
+func (c *piCache) providers(path string) map[string]piProvider {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Before opening: a directory or a pipe is not read at all.
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxPiModels {
+		delete(c.files, path)
+		return nil
+	}
+	if f, ok := c.files[path]; ok && os.SameFile(f.info, info) &&
+		f.info.Size() == info.Size() && f.info.ModTime().Equal(info.ModTime()) {
+		return f.providers
+	}
+	providers, err := readPiProviders(path)
+	if err != nil {
+		delete(c.files, path) // asked again next time
+		return nil
+	}
+	c.files[path] = piFile{info: info, providers: providers}
+	return providers
+}
+
+// As pi does before parsing: // comments and trailing commas go, what is
+// inside a string stays.
+var (
+	jsonComment = regexp.MustCompile(`"(?:\\.|[^"\\])*"|//[^\n]*`)
+	jsonComma   = regexp.MustCompile(`"(?:\\.|[^"\\])*"|,\s*[}\]]`)
+)
+
+// readPiProviders reads models.json. A decoder's error may quote the file:
+// callers must not print it.
+func readPiProviders(path string) (map[string]piProvider, error) {
+	// O_NONBLOCK: a pipe put there after the stat does not block the open.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // pi's own models.json
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxPiModels+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxPiModels {
+		return nil, errors.New("too large")
+	}
+	data = bytes.TrimPrefix(data, []byte("\ufeff"))
+	data = jsonComment.ReplaceAllFunc(data, func(m []byte) []byte {
+		if m[0] == '"' {
+			return m
+		}
+		return nil
+	})
+	data = jsonComma.ReplaceAllFunc(data, func(m []byte) []byte {
+		if m[0] == '"' {
+			return m
+		}
+		return m[1:]
+	})
+	var file struct {
+		Providers map[string]piProvider `json:"providers"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		return nil, err
+	}
+	return file.Providers, nil
 }
 
 // Probe asks the server for /models; nil is up. A 2xx, a 401 or a 403 is up:

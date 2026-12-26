@@ -7,27 +7,161 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/model"
 )
 
+// writeModels writes a models.json into dir.
+func writeModels(t *testing.T, dir, content string) string {
+	t.Helper()
+	path := filepath.Join(dir, "models.json")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func piRoute(cliModel string) model.RouteEntry {
+	return model.RouteEntry{Backend: model.BackendPi, CLIModel: cliModel}
+}
+
 func TestServerURL(t *testing.T) {
 	written, none := "http://127.0.0.1:8080/v1", model.ServerNone
+	dir := t.TempDir()
+	// Comments, trailing commas and a BOM are what pi accepts too.
+	writeModels(t, dir, "\ufeff"+`{
+  // a comment
+  "providers": {
+    "box": {"baseUrl": "http://box.test:8080/v1", "apiKey": "invented", "models": [{"id": "m",},],},
+    "compat": {"baseUrl": "https://c.test/v1", "api": "openai-completions"},
+    "claude": {"baseUrl": "https://a.test", "api": "anthropic-messages"},
+    "nourl": {"apiKey": "invented"},
+    "env": {"baseUrl": "http://$HOST:8080/v1"},
+    "login": {"baseUrl": "http://someone:`+`invented@box.test/v1"},
+    "ftp": {"baseUrl": "ftp://box.test/v1"},
+    "bare": {"baseUrl": "box.test:8080/v1"},
+  },
+}`)
+	with := func(server *string) model.RouteEntry {
+		r := piRoute("box/m")
+		r.Server = server
+		return r
+	}
 	for _, c := range []struct {
 		name  string
 		route model.RouteEntry
 		want  string
 	}{
-		{"written", model.RouteEntry{Backend: "pi", Server: &written}, written},
-		{"none", model.RouteEntry{Backend: "pi", Server: &none}, ""},
-		{"pi with nothing written", model.RouteEntry{Backend: "pi"}, ""},
-		{"another backend with nothing written", model.RouteEntry{Backend: "claude"}, ""},
+		{"written wins", with(&written), written},
+		{"none wins", with(&none), ""},
+		{"from the file", piRoute("box/m"), "http://box.test:8080/v1"},
+		{"the model keeps its own slashes", piRoute("box/org/m"), "http://box.test:8080/v1"},
+		{"an openai api", piRoute("compat/m"), "https://c.test/v1"},
+		{"another api", piRoute("claude/m"), ""},
+		{"no baseUrl", piRoute("nourl/m"), ""},
+		{"a $ value", piRoute("env/m"), ""},
+		{"a user in the address", piRoute("login/m"), ""},
+		{"not http", piRoute("ftp/m"), ""},
+		{"no scheme", piRoute("bare/m"), ""},
+		{"no such provider", piRoute("other/m"), ""},
+		{"no provider in cli_model", piRoute("box"), ""},
+		{"another backend", model.RouteEntry{Backend: "claude", CLIModel: "box/m"}, ""},
 	} {
-		if got := ServerURL(c.route); got != c.want {
+		if got := ServerURL(c.route, dir); got != c.want {
 			t.Errorf("%s: ServerURL = %q, want %q", c.name, got, c.want)
+		}
+	}
+	if got := ServerURL(piRoute("box/m"), ""); got != "" {
+		t.Errorf("no directory: ServerURL = %q", got)
+	}
+}
+
+func TestServerURLWithNoUsableFile(t *testing.T) {
+	const good = `{"providers":{"box":{"baseUrl":"http://box.test/v1"}}}`
+	for _, c := range []struct {
+		name  string
+		setUp func(t *testing.T, dir string)
+	}{
+		{"no file", func(*testing.T, string) {}},
+		{"not JSON", func(t *testing.T, dir string) { writeModels(t, dir, "{") }},
+		{"a block comment", func(t *testing.T, dir string) { writeModels(t, dir, "/* x */"+good) }},
+		{"a number for an address", func(t *testing.T, dir string) {
+			writeModels(t, dir, `{"providers":{"box":{"baseUrl":1}}}`)
+		}},
+		{"a huge file", func(t *testing.T, dir string) {
+			writeModels(t, dir, good+strings.Repeat(" ", 5<<20))
+		}},
+		{"a directory", func(t *testing.T, dir string) {
+			if err := os.Mkdir(filepath.Join(dir, "models.json"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		// Nothing writes to it: opening it for reading would hang.
+		{"a pipe", func(t *testing.T, dir string) {
+			if err := syscall.Mkfifo(filepath.Join(dir, "models.json"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		dir := t.TempDir()
+		c.setUp(t, dir)
+		if got := ServerURL(piRoute("box/m"), dir); got != "" {
+			t.Errorf("%s: ServerURL = %q, want none", c.name, got)
+		}
+	}
+}
+
+func TestServerURLSeesAChangedFile(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	ask := func(host string, mtime time.Time, want string) {
+		t.Helper()
+		if host != "" {
+			path := writeModels(t, dir, `{"providers":{"box":{"baseUrl":"http://`+host+`/v1"}}}`)
+			if err := os.Chtimes(path, mtime, mtime); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := ServerURL(piRoute("box/m"), dir); got != want {
+			t.Errorf("ServerURL = %q, want %q", got, want)
+		}
+	}
+	ask("a.test", at, "http://a.test/v1")
+	// The same file, size and time is not read again.
+	ask("b.test", at, "http://a.test/v1")
+	ask("c.test", at.Add(time.Second), "http://c.test/v1")
+	ask("longer.test", at.Add(time.Second), "http://longer.test/v1")
+	if err := os.Remove(filepath.Join(dir, "models.json")); err != nil {
+		t.Fatal(err)
+	}
+	ask("", at, "")
+}
+
+func TestPiAgentDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	abs := t.TempDir()
+	for _, c := range []struct{ env, want string }{
+		{"", filepath.Join(home, ".pi", "agent")},
+		{abs, abs},
+		{abs + "/", abs},
+		{"~", home},
+		{"~/elsewhere", filepath.Join(home, "elsewhere")},
+		{"file://" + abs, abs},
+		// pi would resolve these against the directory it runs in, the
+		// task's worktree: orch cannot know which file that is.
+		{"relative/dir", ""},
+		{"~someone/dir", ""},
+	} {
+		t.Setenv("PI_CODING_AGENT_DIR", c.env)
+		if got := PiAgentDir(); got != c.want {
+			t.Errorf("PI_CODING_AGENT_DIR=%q: PiAgentDir = %q, want %q", c.env, got, c.want)
 		}
 	}
 }
