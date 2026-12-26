@@ -514,30 +514,36 @@ skill says so.
 **Order of decision**, in these words or shorter ones:
 
 1. Separate the work by behaviour, and look at how hard each part is.
-2. Give design, integration, security and files that several tasks share to a Claude
-   or Codex route.
+2. Give design, integration and security, and the files that join the slice (shared
+   types, router, registry, entry point), to a Claude or Codex route without
+   `task_size`. Filling a stub in a file the skeleton left does not make that file
+   shared.
 3. Give the mechanical, well-defined work to a route with `task_size: small`, when
-   `.orchestrator/model_router.yaml` has one.
+   `.orchestrator/model_router.yaml` has one. If it cannot be cut into pieces that each
+   pass their own `Verify` within a small task's limits, give it whole to a route
+   without `task_size`.
 4. Size each task by its route: a small route takes small tasks, a route without the
    field takes normal ones. Never guess from the model's name, its price, its `tier`
    or whether its weights are open.
-5. After `orch atomize --apply`, run `orch validate` and split what it names.
+5. `orch-tasks` applies the spec and runs `orch validate`: split here each task it
+   calls too big.
 
 **The two layers:**
 
 | | Every task | Small route | Any other route |
 |---|---|---|---|
-| Verification | one `Verify:` command in the description | the same | the same |
+| Verification | one `Verify:` command in the description; with nothing to test, say so | the same | the same |
 | End | when it passes, finish: no more tests | the same | the same |
-| Signatures, paths, an example to imitate | present | complete | brief |
-| What the agent reads | its section first | only its section | more if it needs it |
+| Signatures, paths, an example to imitate | present | complete | only what it cannot find itself |
+| Of the spec, what the agent reads | its section first | only its section | more if it needs it |
 | Files to write | exact paths | up to 3, tests included | no new limit |
 | Reading in all | — | about 15,000 tokens | no new limit |
 | Estimate | never empty | 0.5–1 h | 1–4 h, never above 8 h |
 
 Say why normal tasks do not shrink: each one pays for its own start, reading, check
-and merge. Say what a small section must hold, since the agent sees nothing else: no
-"as above" and no rule that is only in the text of the phase; repeat it in the task.
+and merge. Say what a small section must hold, since the agent gets it and nothing else
+of the spec: keep it under 8,000 characters (a longer one is not put in the prompt), with
+no "as above" and no rule that is only in the text of the phase; repeat it in the task.
 
 Add one small task as an example, in a fence of its own after the first one:
 

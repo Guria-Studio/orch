@@ -75,6 +75,9 @@ validation yet; F1.2 and F1.3 replace those stubs.
 Done when: these tests pass in `src/api/session.test.ts` — the seeded user's
 credentials answer 200 with a session; any other credentials answer 401.
 
+Verify: `pnpm vitest run src/api/session.test.ts`. When it passes, finish; add no
+more tests.
+
 - **Model**: claude/sonnet
 - **Estimate**: 3h
 - **Reason**: Wiring across every layer; standard tier is enough.
@@ -97,6 +100,9 @@ Done when: these tests pass in `src/auth/types.test.ts` — an empty email is
 rejected; an expired session is rejected; a valid user and session are
 accepted.
 
+Verify: `pnpm vitest run src/auth/types.test.ts`. When it passes, finish; add no
+more tests.
+
 - **Model**: claude/sonnet
 - **Estimate**: 2h
 - **Reason**: Plain validation; standard tier is enough.
@@ -115,6 +121,9 @@ check. Wrong credentials answer 401 with no hint of which part was wrong.
 Done when: these tests pass in `src/api/session.test.ts` — the right password
 answers 200 with a session; a wrong password answers 401; an unknown email
 answers 401 with the same body as a wrong password.
+
+Verify: `pnpm vitest run src/api/session.test.ts`. When it passes, finish; add no
+more tests.
 
 - **Model**: claude/sonnet
 - **Estimate**: 4h
@@ -165,15 +174,21 @@ Everything between the task header and its first field bullet is the
 ### Order of decision
 
 1. Separate the work by behaviour, and look at how hard each part is.
-2. Give design, integration, security and files that several tasks share to a
-   Claude or Codex route.
+2. Give design, integration and security, and the files that join the slice
+   (shared types, router, registry, entry point), to a Claude or Codex route
+   without `task_size`. Filling a stub in a file the skeleton left does not make
+   that file shared.
+   Pick the cheapest model that gets it right (`tier: premium` for design or
+   security; a tier is a price, not a size) and say why in `Reason`.
 3. Give the mechanical, well-defined work to a route with `task_size: small`,
-   when `.orchestrator/model_router.yaml` has one.
+   when `.orchestrator/model_router.yaml` has one. If it cannot be cut into
+   pieces that each pass their own `Verify` within a small task's limits, give
+   it whole to a route without `task_size`.
 4. Size each task by its route: a small route takes small tasks, a route without
    the field takes normal ones. Never guess from the model's name, its price,
    its `tier` or whether its weights are open.
-5. After `orch atomize --apply` (the `orch-tasks` skill), run `orch validate`
-   and split what it names.
+5. `orch-tasks` applies the spec and runs `orch validate`: split here each task
+   it calls too big.
 
 ### Two layers
 
@@ -182,10 +197,10 @@ starting point, not a law.
 
 | | Every task | Small route | Any other route |
 |---|---|---|---|
-| Verification | one `Verify:` command in the description | the same | the same |
+| Verification | one `Verify:` command in the description; with nothing to test, say so | the same | the same |
 | End | when it passes, finish: no more tests | the same | the same |
-| Signatures, paths, an example to imitate | present | complete | brief |
-| What the agent reads | its section first | only its section | more if it needs it |
+| Signatures, paths, an example to imitate | present | complete | only what it cannot find itself |
+| Of the spec, what the agent reads | its section first | only its section | more if it needs it |
 | Files to write | exact paths | up to 3, tests included | no new limit |
 | Reading in all | — | about 15,000 tokens | no new limit |
 | Estimate | never empty | 0.5–1 h | 1–4 h, never above 8 h |
@@ -193,9 +208,10 @@ starting point, not a law.
 Normal tasks do not shrink to the small size: each one pays for its own start,
 reading, check and merge.
 
-A small task's agent sees nothing else of the spec (a section of up to 8,000
-characters goes inside its prompt), so the section must hold everything: no "as
-above" and no rule that is only in the text of the phase. Repeat it in the task.
+A small task's agent gets its section of the spec and nothing else of it, so
+keep the section under 8,000 characters (a longer one is not put in the prompt)
+and make it hold everything: no "as above" and no rule that is only in the text
+of the phase. Repeat it in the task.
 
 A small task, for a route `pi/local-small` with `task_size: small`:
 
@@ -234,9 +250,9 @@ more tests.
   endpoints.
 - **One task = one agent session = one PR.** Split anything bigger than its
   route takes along the architecture's interfaces.
-- **The description is the whole brief.** What to build, which contract to
-  honour (cite the architecture section), and a *Done when* an agent can check
-  by running something. "Implement auth" is not a task.
+- **"Implement auth" is not a task.** Say what to build, which contract to
+  honour (cite the architecture section) and a *Done when* an agent can check by
+  running something.
 - **Done when is a list of tests.** Name each behaviour that proves the task —
   one test per behaviour, edge cases included — and the test file they go in,
   and list that file under **Files**. With `dispatch.tdd` on, the agent writes
@@ -249,16 +265,12 @@ more tests.
   `orch validate` rejects unknown ids and cycles.
 - **Two tasks that can run at the same time never share a file.** If they
   must, make one depend on the other.
-- **Pick the cheapest model that will get it right.** Each route in
-  `model_router.yaml` has a `tier` (`premium`, `standard`, `cheap`): premium
-  for design-heavy or security-sensitive work. A tier is a price and says
-  nothing about size. Say why in `Reason`.
 - **Never renumber a task that has been atomized.** `orch atomize` merges by
   id: a renumbered task becomes a new task *plus* an orphan of the old one,
   with its status and history left behind. Append new ids instead
   (`F1.1.T4`), even out of order.
-- **Nothing field-like inside code fences.** The parser skips fenced blocks
-  entirely — a task written inside one is not imported.
+- **Nothing field-like inside code fences.** The parser skips ``` fences (not
+  `~~~`) entirely — a task written inside one is not imported.
 
 
 ## End-to-end tests for a phase with screens
@@ -281,6 +293,9 @@ Done when: these tests pass in `tests/e2e/checkout.spec.ts` — a cart shows
 its items and total; paying with a valid card shows the receipt; a declined
 card shows the decline and keeps the cart.
 
+Verify: `pnpm playwright test tests/e2e/checkout.spec.ts`. When it passes, finish; add no
+more tests.
+
 - **Model**: claude/sonnet
 - **Estimate**: 3h
 - **Reason**: Browser exploration and flaky-free specs need a capable model.
@@ -290,9 +305,9 @@ card shows the decline and keeps the cart.
   - `playwright.config.ts`
 ```
 
-One E2E task per phase, not per screen: the flows cross screens, and one agent
-holding the whole phase writes fewer, steadier tests. A phase with no UI (an
-API, a CLI) gets none — its integration tests are its tasks' own.
+One E2E task per phase, not per screen, because the flows cross screens; a phase
+with no UI gets none (its integration tests are its tasks' own).
+
 ## Check before handing off
 
 ```bash

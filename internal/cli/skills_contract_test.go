@@ -448,42 +448,94 @@ func TestTheOrchSpecSmallExampleFitsASmallRoute(t *testing.T) {
 }
 
 // What orch-spec says about a small route has to be what orch does (F28): the
-// field, the limits `orch validate` advises on, and the order in which a plan is
-// cut.
+// field and the limits `orch validate` advises on. The steps and the rows are
+// compared whole, because a rule that is reversed or gone still leaves the text
+// around it.
 func TestOrchSpecSizesATaskByItsRoute(t *testing.T) {
 	s, ok := skills.Get("orch-spec")
 	if !ok {
 		t.Fatal("orch-spec is not embedded")
 	}
-	for _, want := range []string{
-		"task_size: small",
-		fmt.Sprintf("| up to %d, tests included |", graph.SmallMaxFiles),
-		fmt.Sprintf("| 0.5–%d h |", graph.SmallMaxHours),
-	} {
-		if !strings.Contains(s.Content, want) {
-			t.Errorf("orch-spec does not say %q", want)
-		}
-	}
-
-	_, order, ok := strings.Cut(s.Content, "### Order of decision")
+	_, rest, ok := strings.Cut(s.Content, "### Order of decision")
 	if !ok {
 		t.Fatal("orch-spec has no order of decision")
 	}
-	// Where a line wraps is not part of a step.
-	order = strings.Join(strings.Fields(order), " ")
-	at := 0
-	for _, step := range []string{
-		"1. Separate the work by behaviour",
-		"2. Give design, integration, security",
-		"3. Give the mechanical, well-defined work to a route with `task_size: small`",
-		"4. Size each task by its route",
-		"5. After `orch atomize --apply`",
-	} {
-		i := strings.Index(order[at:], step)
-		if i == -1 {
-			t.Fatalf("step %q is missing or out of order", step)
+	order, rest, ok := strings.Cut(rest, "### Two layers")
+	if !ok {
+		t.Fatal("orch-spec has no two layers after the order of decision")
+	}
+	wantOrder := strings.Join([]string{
+		"1. Separate the work by behaviour, and look at how hard each part is.",
+		"2. Give design, integration and security, and the files that join the slice (shared types, router, registry, entry point), to a Claude or Codex route without `task_size`. Filling a stub in a file the skeleton left does not make that file shared.",
+		"Pick the cheapest model that gets it right (`tier: premium` for design or security; a tier is a price, not a size) and say why in `Reason`.",
+		"3. Give the mechanical, well-defined work to a route with `task_size: small`, when `.orchestrator/model_router.yaml` has one. If it cannot be cut into pieces that each pass their own `Verify` within a small task's limits, give it whole to a route without `task_size`.",
+		"4. Size each task by its route: a small route takes small tasks, a route without the field takes normal ones. Never guess from the model's name, its price, its `tier` or whether its weights are open.",
+		"5. `orch-tasks` applies the spec and runs `orch validate`: split here each task it calls too big.",
+	}, " ")
+	// Where a line wraps is not part of a rule.
+	if got := oneLine(order); got != wantOrder {
+		t.Errorf("order of decision =\n%s\nwant\n%s", got, wantOrder)
+	}
+
+	var rows []string
+	for _, line := range strings.Split(rest, "\n") {
+		if strings.HasPrefix(line, "|") {
+			rows = append(rows, oneLine(line))
 		}
-		at += i + len(step)
+	}
+	wantRows := []string{
+		"| | Every task | Small route | Any other route |",
+		"|---|---|---|---|",
+		"| Verification | one `Verify:` command in the description; with nothing to test, say so | the same | the same |",
+		"| End | when it passes, finish: no more tests | the same | the same |",
+		"| Signatures, paths, an example to imitate | present | complete | only what it cannot find itself |",
+		"| Of the spec, what the agent reads | its section first | only its section | more if it needs it |",
+		fmt.Sprintf("| Files to write | exact paths | up to %d, tests included | no new limit |", graph.SmallMaxFiles),
+		"| Reading in all | — | about 15,000 tokens | no new limit |",
+		fmt.Sprintf("| Estimate | never empty | 0.5–%d h | 1–4 h, never above 8 h |", graph.SmallMaxHours),
+	}
+	if !reflect.DeepEqual(rows, wantRows) {
+		t.Errorf("table =\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(wantRows, "\n"))
+	}
+
+	for _, want := range []string{"Normal tasks do not shrink", `no "as above"`} {
+		if !strings.Contains(oneLine(s.Content), want) {
+			t.Errorf("orch-spec does not say %q", want)
+		}
+	}
+}
+
+// The examples are what a planner copies, so each of their tasks carries the
+// `Verify:` command the rules ask for.
+func TestEveryOrchSpecExampleTaskHasItsVerifyCommand(t *testing.T) {
+	s, ok := skills.Get("orch-spec")
+	if !ok {
+		t.Fatal("orch-spec is not embedded")
+	}
+	want := map[string]string{
+		"F1.1.T1": "pnpm vitest run src/api/session.test.ts",
+		"F1.2.T1": "pnpm vitest run src/auth/types.test.ts",
+		"F1.3.T1": "pnpm vitest run src/api/session.test.ts",
+		"F3.1.T1": "pnpm vitest run src/format/price.test.ts",
+		"F2.9.T1": "pnpm playwright test tests/e2e/checkout.spec.ts",
+	}
+	rest, found := s.Content, 0
+	for {
+		example, ok := fencedBlock(rest, "markdown")
+		if !ok {
+			break
+		}
+		_, rest, _ = strings.Cut(rest, "```markdown\n"+example)
+		for _, task := range atomize.ParseText(example, "example.md", ".", "").Tasks {
+			found++
+			line := "\n\nVerify: `" + want[task.ID] + "`. When it passes, finish; add no"
+			if !strings.Contains(task.Description, line) || !strings.HasSuffix(oneLine(task.Description), "add no more tests.") {
+				t.Errorf("%s: description does not end with its Verify paragraph:\n%s", task.ID, task.Description)
+			}
+		}
+	}
+	if found != len(want) {
+		t.Errorf("found %d example tasks, want %d", found, len(want))
 	}
 }
 
@@ -494,7 +546,12 @@ func TestOrchTasksSaysHowToFixAdvice(t *testing.T) {
 	if !ok {
 		t.Fatal("orch-tasks is not embedded")
 	}
-	if !strings.Contains(s.Content, "orch task edit --id F1.1.T1 --files") {
-		t.Error("orch-tasks does not name `orch task edit --files`")
+	for _, want := range []string{"still exit 0", "shorten its list too", "orch task edit --id F1.1.T1 --files"} {
+		if !strings.Contains(oneLine(s.Content), want) {
+			t.Errorf("orch-tasks does not say %q", want)
+		}
 	}
 }
+
+// oneLine is s with every run of spaces and newlines as one space.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
