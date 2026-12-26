@@ -40,9 +40,15 @@ export function visible(s: string): string {
 }
 
 export type TrustStore = {
-  /** Shows q; resolves with the person's answer. A newer question answers the older one no. */
+  /** Shows q; resolves with the person's answer. A newer question answers the older one no, and so does no window. */
   ask: (q: TrustAsk) => Promise<boolean>;
   answer: (allow: boolean) => void;
+  /**
+   * The prompt is on screen until the returned function is called. After that
+   * (the window crashed) every answer is no until another prompt is: the start
+   * that asks is the old window's, and its agent would show in none.
+   */
+  mounted: () => () => void;
   snapshot: () => TrustAsk | null;
   subscribe: (listener: () => void) => () => void;
 };
@@ -52,8 +58,17 @@ export function createTrustStore(): TrustStore {
   const listeners = new Set<() => void>();
   const changed = () => listeners.forEach((l) => l());
   let shown: TrustAsk | null = null;
+  let gone = false; // not before the first prompt: that one shows what was asked by then
+  const answer = (allow: boolean) => {
+    const c = current;
+    current = null;
+    shown = null;
+    changed();
+    c?.resolve(allow);
+  };
   return {
     ask(q) {
+      if (gone) return Promise.resolve(false);
       current?.resolve(false);
       return new Promise<boolean>((resolve) => {
         current = { ...q, resolve };
@@ -61,12 +76,13 @@ export function createTrustStore(): TrustStore {
         changed();
       });
     },
-    answer(allow) {
-      const c = current;
-      current = null;
-      shown = null;
-      changed();
-      c?.resolve(allow);
+    answer,
+    mounted() {
+      gone = false;
+      return () => {
+        gone = true;
+        answer(false);
+      };
     },
     snapshot: () => shown,
     subscribe(listener) {

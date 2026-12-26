@@ -253,13 +253,40 @@ describe("noteCut, for an answer that was cut", () => {
   });
 });
 
-// A server sends what still waits for an answer at every attach, beside the
-// events of its log.
-it("shows a waiting request once however often it is sent", () => {
-  const permission = { kind: "permission", permission: { id: "p1", toolCall: { title: "Run rm" }, options: [] } } as any;
-  const show = { kind: "show", show: { id: "s1", component: "options", wait: true, data: {} } } as any;
-  let c = [permission, show, permission, show].reduce((c, ev) => apply(c, ev), { ...base, server: "devbox", items: [] } as Conversation);
-  expect(c.items.map((it) => it.kind)).toEqual(["permission", "show"]);
-  c = apply(apply(c, { kind: "permission_done", permission: { id: "p1" }, choice: "ok" } as any), permission);
-  expect(c.items.map((it) => it.kind)).toEqual(["permission", "show", "permission"]); // ids repeat with each agent process
+describe("requests on a server", () => {
+  const far: Conversation = { ...base, server: "devbox" };
+  const permission = { kind: "permission", permission: { id: "1", toolCall: { title: "Run rm" }, options: [] } };
+  const card = (wait: boolean) => ({ kind: "show", show: { id: "1", component: wait ? "options" : "estimate", wait, data: {} } });
+  const fold = async (items: Conversation["items"], ...evs: [number, object][]) => {
+    const { applyEvent } = await import("./chat");
+    return evs.reduce((c, [seq, event]) => applyEvent(c, { session: far.id, seq, event } as any), { ...far, items } as Conversation).items;
+  };
+
+  // The server sends what still waits at every attach, beside its log (no sequence).
+  it("shows one that still waits once, however often it is sent", async () => {
+    expect((await fold([], [4, permission], [0, permission])).map((it) => it.kind)).toEqual(["permission"]);
+    expect((await fold([], [0, permission], [0, permission])).map((it) => it.kind)).toEqual(["permission"]);
+    expect((await fold([], [4, card(true)], [0, card(true)])).map((it) => it.kind)).toEqual(["show"]);
+  });
+
+  // Ids are a counter of each agent process, and the thread outlives one.
+  it("shows a new session's, though an older one has its id, and settles that one", async () => {
+    const estimate = { kind: "show" as const, id: "1", shown: card(false).show as any };
+    expect(await fold([estimate], [1, card(true)], [2, { ...card(true), kind: "show_done", outcome: "chosen", choice: "a" }])).toEqual([
+      estimate,
+      { kind: "show", id: "1", shown: card(true).show, done: { outcome: "chosen", choice: "a" } },
+    ]);
+    expect((await fold([estimate], [0, card(true)])).length).toBe(2); // sent again to a page that never had it
+    const old = await fold([], [1, permission], [2, card(true)]);
+    const now = await fold(old, [1, permission], [2, card(true)], [3, { ...permission, kind: "permission_done", choice: "ok" }], [4, { ...card(true), kind: "show_done", outcome: "chosen" }]);
+    expect(now.map((it) => "done" in it && !!it.done)).toEqual([false, false, true, true]);
+  });
+});
+
+it("a message that was not taken has an end, so no answer to it is missed later", async () => {
+  const { reduce, noteCut } = await import("./chat");
+  let state = reduce({ [base.id]: base }, { type: "say", id: base.id, text: "q" });
+  state = reduce(state, { type: "refused", id: base.id });
+  expect(state[base.id]).toMatchObject({ busy: false, items: [{ kind: "user", text: "q", end: { reason: "error" } }] });
+  expect(noteCut(state[base.id], "cut").items).toHaveLength(1);
 });

@@ -16,9 +16,7 @@ export function AgentTrustPrompt({ store = trustPrompt }: { store?: TrustStore }
   useEffect(() => {
     if (q) cancel.current?.focus();
   }, [q]);
-  // The window crashed: the start that waits for the answer is the old one's,
-  // and its agent would show in none.
-  useEffect(() => () => store.answer(false), [store]);
+  useEffect(() => store.mounted(), [store]);
   if (!q) return null;
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") {

@@ -502,7 +502,7 @@ export default function App() {
         // transcript and its tab move there, and the old one's saved file and
         // remembered tab go (Close; its session is gone already).
         dispatch({ type: "remove", id });
-        dispatch({ type: "add", conversation: { ...c, id: to, ...remoteIdentity(c.root, to) } });
+        dispatch({ type: "add", conversation: { ...c, id: to, seq: undefined, ...remoteIdentity(c.root, to) } }); // its events count from 1 again
         dispatch({ type: "cut", id: to, note: t("chat.thread.rejoined") });
         if (everyTab.some((x) => x.kind === "chat" && x.id === id)) setLayout((l) => panes.replace(l, `chat:${id}`, { kind: "chat", id: to }));
         void ChatService.Close(id).catch(() => {});
@@ -537,7 +537,9 @@ export default function App() {
       if (extra) await ChatService.SendBlocks(id, extra.blocks);
       else await ChatService.Send(id, text);
     } catch (err) {
-      dispatch({ type: "set", id, patch: { busy: false } });
+      // With no answer the turn may run there: its end is still to come.
+      const unanswered = ["remote.offline", "remote.timeout"].includes(causeOf(err)?.code ?? "");
+      dispatch(unanswered ? { type: "set", id, patch: { busy: false } } : { type: "refused", id });
       throw err;
     }
   };

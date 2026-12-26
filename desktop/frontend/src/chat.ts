@@ -65,6 +65,7 @@ type Action =
   | { type: "set"; id: string; patch: Partial<Conversation> }
   | { type: "note"; id: string; text: string }
   | { type: "cut"; id: string; note: string } // noteCut
+  | { type: "refused"; id: string } // the message just said was not taken
   // A conversation the Go side still runs, taken back after a reload; added
   // is the one to show when the window has none.
   | { type: "rejoin"; id: string; patch: Partial<Conversation>; note?: string; added?: Conversation }
@@ -97,6 +98,17 @@ export const stateOf = (c: Conversation): SessionState => ({ options: c.options,
 export function withState(c: Conversation, raw: unknown): Conversation {
   const st = normalizeState(raw);
   return { ...c, options: st.options, modes: st.modes, usage: st.usage, model: st.model };
+}
+
+// The last request id (a permission's, or a show's that waits) still without
+// an answer, -1 for none. Ids are a counter of each agent process, which the
+// thread outlives: an older one, or a show that never waits, can have the same.
+function waiting(items: Item[], kind: "permission" | "show", id?: string): number {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if ((it.kind === "permission" || (it.kind === "show" && it.shown.wait)) && it.kind === kind && it.id === id && !it.done) return i;
+  }
+  return -1;
 }
 
 // apply folds one event into the conversation's items.
@@ -148,13 +160,12 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
     }
     case "permission": {
       const p = ev.permission;
-      // A server sends one that still waits at every attach.
-      if (!p || (c.server && items.some((it) => it.kind === "permission" && !it.done && it.id === p.id))) return c;
+      if (!p) return c;
       items.push({ kind: "permission", id: p.id, title: (p.toolCall as any)?.title ?? t("chat.thread.asks_permission"), options: p.options ?? [], done: false });
       return { ...c, items };
     }
     case "permission_done": {
-      const i = items.findIndex((it) => it.kind === "permission" && !it.done && it.id === ev.permission?.id); // ids repeat with each agent process
+      const i = waiting(items, "permission", ev.permission?.id);
       if (i >= 0) items[i] = { ...(items[i] as Extract<Item, { kind: "permission" }>), done: true, choice: ev.choice };
       return { ...c, items };
     }
@@ -163,7 +174,7 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
       // row of this turn that names orch_show stands for the same call, so
       // it is hidden; an agent whose title does not match keeps its row.
       const shown = (ev as ShowFields).show;
-      if (!shown || typeof shown.id !== "string" || (c.server && items.some((it) => it.kind === "show" && !it.done && it.id === shown.id))) return c;
+      if (!shown || typeof shown.id !== "string") return c;
       for (let i = items.length - 1; i >= 0; i--) {
         const it = items[i];
         if (it.kind === "user") break;
@@ -177,7 +188,7 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
     }
     case "show_done": {
       const e = ev as ShowFields & { choice?: string };
-      const i = items.findIndex((it) => it.kind === "show" && it.id === e.show?.id);
+      const i = waiting(items, "show", e.show?.id);
       if (i < 0) return c;
       items[i] = { ...(items[i] as Extract<Item, { kind: "show" }>), done: { outcome: e.outcome || "cancelled", ...(e.choice ? { choice: e.choice } : {}) } };
       return { ...c, items };
@@ -211,11 +222,18 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
 // applyEvent folds one "chat" event into c, once. A remote conversation's
 // events carry the server's sequence: one at or below the last applied is a
 // replay of what c already shows (a reattach overlaps what was delivered), and
-// is dropped. A local event has no sequence. (ev.gap, the events the server
+// is dropped. A local event has no sequence, nor has what a server sends beside
+// its log at every attach: the state, and the requests that still wait, which
+// are dropped where c shows them already. (ev.gap, the events the server
 // could not deliver, is not surfaced yet: it needs a message in en/es/pt.)
 export function applyEvent(c: Conversation, ev: ChatEvent, now = Date.now()): Conversation {
   const seq = ev.seq ?? 0;
-  if (seq <= 0) return apply(c, ev.event, now);
+  if (seq <= 0) {
+    const { kind, permission } = ev.event;
+    const id = kind === "permission" ? permission?.id : (ev.event as ShowFields).show?.id;
+    if (c.server && (kind === "permission" || kind === "show") && waiting(c.items, kind, id) >= 0) return c;
+    return apply(c, ev.event, now);
+  }
   if (seq <= (c.seq ?? 0)) return c;
   return { ...apply(c, ev.event, now), seq };
 }
@@ -287,6 +305,14 @@ export function reduce(state: State, a: Action): State {
     case "cut": {
       const c = state[a.id];
       return c ? { ...state, [a.id]: noteCut(c, a.note) } : state;
+    }
+    case "refused": {
+      const c = state[a.id];
+      if (!c) return state;
+      const i = c.items.length - 1;
+      const it = c.items[i];
+      const items: Item[] = it?.kind === "user" && !it.end ? [...c.items.slice(0, i), { ...it, end: { at: Date.now(), reason: "error" } }] : c.items;
+      return { ...state, [a.id]: { ...c, busy: false, items } };
     }
     case "rejoin": {
       const had = state[a.id];

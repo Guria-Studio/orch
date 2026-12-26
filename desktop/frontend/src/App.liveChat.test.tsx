@@ -49,6 +49,7 @@ vi.mock("@wailsio/runtime", async (importOriginal) => ({
 }));
 
 import App from "./App";
+import "./shell/show/bodies"; // the cards' lazy chunk: loaded here, not inside a test's limit
 
 const saved: SavedConversation = { id: ID, folder: "/w/a", agent: "claude", agentName: "Claude 1", sessionId: "s1", title: "Earlier", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-20T10:00:00Z", items: [{ kind: "user", text: "earlier question", at: 1, end: { at: 2, reason: "end_turn" } }] as unknown as SavedConversation["items"] };
 const live = (running: boolean, id = ID) =>
@@ -254,6 +255,24 @@ describe("a conversation on a server", () => {
     expect(notes()).toBe(1);
   });
 
+  it("starts a new session's sequence anew, so its answer shows", async () => {
+    let gone = () => {};
+    h.answers["ChatService.Live"] = () => farLive(true);
+    h.answers["ChatService.Attach"] = (id) => (id === FAR ? new Promise((_, no) => (gone = () => no(new Error("gone")))) : null);
+    h.answers["Servers.Sessions"] = () => [];
+    h.answers["ChatService.Resume"] = () => ({ ...live(false).chat, id: `${SID}:s-2`, resumed: false });
+    await start();
+    await show("Earlier");
+    await chat(40, text("FORTY"));
+    await act(async () => gone());
+    await say("and now?");
+    await waitFor(() => expect(argsOf("ChatService.Send")).toEqual([[`${SID}:s-2`, "and now?"]]));
+    for (const [seq, event] of [[1, text("ANSWER")], [2, { kind: "turn_end", stopReason: "end_turn" }]] as const)
+      await act(async () => h.listeners.forEach((f) => f({ data: { session: `${SID}:s-2`, seq, event } })));
+    expect(screen.getByText("ANSWER")).toBeTruthy();
+    expect(working()).toBeNull();
+  });
+
   describe("at a new start", () => {
     beforeEach(() => {
       h.answers["ChatService.Live"] = () => [];
@@ -279,6 +298,43 @@ describe("a conversation on a server", () => {
       await say("and now?");
       await waitFor(() => expect(argsOf("ChatService.Send")).toEqual([[to, "and now?"]]));
       expect(notes()).toBe(1);
+    });
+
+    // The transcript moves to the new session, whose agent counts its ids from 1 again.
+    it("shows the Options of a new session after a card of the old one", async () => {
+      h.answers["Servers.Sessions"] = () => [];
+      h.answers["ChatService.Resume"] = () => ({ ...live(false).chat, id: `${SID}:s-2`, resumed: false });
+      h.answers["ChatService.Saved"] = () => far(user({ at: 2, reason: "end_turn" }), { kind: "show", id: "1", shown: { id: "1", component: "estimate", v: 1, data: {} } });
+      await start();
+      await show("Earlier");
+      await say("and now?");
+      await waitFor(() => expect(argsOf("ChatService.Send")).toHaveLength(1));
+      const choices = [{ id: "a", label: "Plan A" }, { id: "b", label: "Plan B" }];
+      const event = { kind: "show", show: { id: "1", component: "options", v: 1, wait: true, data: { question: "Which plan?", choices } } };
+      await act(async () => h.listeners.forEach((f) => f({ data: { session: `${SID}:s-2`, seq: 1, event } })));
+      expect(await screen.findByText("Plan A")).toBeTruthy();
+    });
+
+    it.each([
+      ["refused", new Error("refused"), 0],
+      ["did not answer for", Object.assign(new Error("slow"), { cause: { code: "remote.timeout", params: {} } }), 1],
+    ])("after a message the server %s", async (_, error, noted) => {
+      h.answers["ChatService.Saved"] = () => far(user({ at: 2, reason: "end_turn" }));
+      h.answers["ChatService.Send"] = () => Promise.reject(error);
+      await start();
+      await show("Earlier");
+      await say("and now?");
+      await waitFor(() => expect(JSON.stringify(argsOf("ChatService.Save").slice(-1))).toContain("and now?"));
+      await act(async () => {});
+      const items = argsOf("ChatService.Save").slice(-1)[0][2] as object[];
+      cleanup();
+      h.answers["ChatService.Saved"] = () => far(...items);
+      h.answers["ChatService.Send"] = () => null;
+      await start();
+      await show("Earlier");
+      await say("again");
+      await waitFor(() => expect(argsOf("ChatService.Send")).toHaveLength(2));
+      expect(notes()).toBe(noted);
     });
 
     it("notes nothing where the last turn ended", async () => {
