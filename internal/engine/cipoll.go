@@ -90,6 +90,8 @@ type CIBackend interface {
 type CIWorktree interface {
 	Recreate(ctx context.Context, taskID string) (string, error)
 	MergeBase(ctx context.Context, taskID, baseBranch string) (worktree.MergeResult, error)
+	// UndoMerge takes back a merge of the base nothing was added to.
+	UndoMerge(ctx context.Context, taskID string) error
 	Push(ctx context.Context, taskID string) error
 	Remove(ctx context.Context, taskID string) error
 }
@@ -1175,6 +1177,10 @@ func (p *CIPoller) pushMerged(ctx context.Context, s *Scheduler, row state.TaskR
 
 // dropWorktree removes a worktree the poller rebuilt and no agent will use.
 func (p *CIPoller) dropWorktree(ctx context.Context, s *Scheduler, taskID string) {
+	// Or the next Recreate keeps orch's own merge on a salvage branch.
+	if err := p.Worktree.UndoMerge(ctx, taskID); err != nil {
+		s.logger().Warn("undoing the merge of the base failed", "task", taskID, "err", err)
+	}
 	if err := p.Worktree.Remove(ctx, taskID); err != nil {
 		s.logger().Warn("conflict retry: removing the worktree failed", "task", taskID, "err", err)
 	}

@@ -848,6 +848,8 @@ func (w *recordingWorktree) Create(_ context.Context, taskID, _ string, setupEnv
 	}
 	return path, w.salvageBranch, nil
 }
+func (w *recordingWorktree) UndoMerge(context.Context, string) error { return nil }
+
 func (w *recordingWorktree) Recreate(_ context.Context, taskID string) (string, error) {
 	w.record("recreate")
 	path := filepath.Join(w.dir, taskID)

@@ -212,6 +212,8 @@ func (w *fakeCIWorktree) Remove(_ context.Context, taskID string) error {
 	return nil
 }
 
+func (w *fakeCIWorktree) UndoMerge(context.Context, string) error { return nil }
+
 func (w *fakeCIWorktree) Recreate(_ context.Context, taskID string) (string, error) {
 	w.recreated = append(w.recreated, taskID)
 	if w.recreateErr != nil {
@@ -1731,11 +1733,15 @@ func TestASemanticCollisionThatCannotGoBackIsBlocked(t *testing.T) {
 	if got, _ := f.s.Queue.Status("C-2"); got != model.StatusBlocked {
 		t.Errorf("status = %q, want blocked", got)
 	}
-	// The last poll's cause: the reopening, or git refusing a second salvage
-	// branch within one second.
 	reason, _ := f.backend.eventExtra("C-2", EventCIBlocked)["reason"].(string)
 	if !strings.Contains(reason, "orch task set --id C-2") {
 		t.Errorf("reason = %q", reason)
+	}
+	// A try that failed leaves only orch's own merge: nothing to keep.
+	// #nosec G204 -- fixed arguments.
+	out, err := exec.Command("git", "-C", f.s.Opts.Cwd, "branch", "--list", "orch/C-2-salvage-*").Output()
+	if err != nil || len(out) != 0 {
+		t.Errorf("salvage branches: %s (%v)", out, err)
 	}
 }
 
