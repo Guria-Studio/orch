@@ -1159,13 +1159,16 @@ check only the areas the change touches:
 
 **The base** of a task's change is a commit orch reads itself, not a ref: every
 worktree shares one repository, so an agent can point `main` or `origin/main` at
-its own work. It is what `origin` answers when orch fetches or merges the base;
+its own work. It is what `origin` answers when orch fetches or merges the base,
+and again before verify, moving to it once the task has taken it in;
 with no push (`vcs.provider: local`), the work branch as it was at the task's
 first dispatch, moved only by orch's own lands, until a person moves the task
 back to todo. So what someone else commits or accepts during a run is not charged
 to tasks dispatched after it; a task already dispatched that merges it in is.
 Offline, or when `origin` does not answer in 20 s, orch says so and goes on with
-what it last knew. The guard reads the commits that are neither in that base nor
+what it last knew. With `vcs: local`, a person's own commit on the work
+branch in the middle of a run is counted in the tasks already running that merge
+it; it ends with those tasks. The guard reads the commits that are neither in that base nor
 on `origin`, and `orch task salvage --accept` and Accept compare against the
 recorded base too. A task whose commits change nothing against the base is
 **review unavailable**, not a pass. An agent that rewrites `remote.origin.url` or

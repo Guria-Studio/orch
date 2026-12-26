@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The local base of a task is what the branch was at its first dispatch, moved
@@ -26,8 +27,11 @@ func TestTheLocalBaseFollowsOnlyOrchsOwnLands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if base, _ := m.Commits("B"); base != first {
-		t.Errorf("before the merge, B's base = %s, want %s", base, first)
+	// Moved over the land before B takes it in, which changes nothing: B's
+	// change is measured from what it shares with the base.
+	early, _ := m.Commits("B")
+	if got := strings.TrimSpace(runGit(t, b, "diff", "--name-only", "--merge-base", early)); early == first || got != "b" {
+		t.Errorf("before the merge, B's base = %s and its change = %q, want the land and b alone", early, got)
 	}
 	if _, err := m.MergeBase("B", "main"); err != nil {
 		t.Fatal(err)
@@ -126,5 +130,27 @@ func TestTheRemoteBaseIsAskedOfTheRemote(t *testing.T) {
 	}
 	if got := m.Published("T1"); len(got) != 1 || got[0] != want {
 		t.Errorf("Published = %v, want %s", got, want)
+	}
+}
+
+// A network that is down is asked once a minute, not at every question.
+func TestAnUnreachableOriginIsNotAskedForAMinute(t *testing.T) {
+	repo := newTestRepo(t)
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	runGit(t, repo, "remote", "add", "origin", origin)
+	m := NewManager(repo, true)
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	if got := m.Published("T1"); got != nil {
+		t.Fatalf("Published = %v", got)
+	}
+	runGit(t, repo, "init", "-q", "--bare", origin)
+	runGit(t, repo, "push", "-q", "origin", "main")
+	if got := m.Published("T1"); got != nil {
+		t.Errorf("asked again at once: %v", got)
+	}
+	now = now.Add(time.Minute)
+	if got := m.Published("T1"); len(got) != 1 {
+		t.Errorf("after a minute: Published = %v", got)
 	}
 }

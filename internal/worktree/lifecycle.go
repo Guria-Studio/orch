@@ -131,7 +131,7 @@ func (m *Manager) forgetDeletedBranch(taskID string) {
 	if _, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", ref); err != nil {
 		return
 	}
-	heads, err := m.run(taskID, "git", "ls-remote", "--heads", "origin", "refs/heads/"+m.BranchName(taskID))
+	heads, err := m.askOrigin(taskID, "refs/heads/"+m.BranchName(taskID))
 	if err != nil || strings.TrimSpace(heads) != "" {
 		return
 	}
