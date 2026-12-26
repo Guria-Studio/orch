@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
@@ -165,5 +166,111 @@ func TestALaterAttemptKeepsTheFirstBase(t *testing.T) {
 	f.runOnce(t)
 	if got := seenBase(t, v); got != want {
 		t.Errorf("base = %q, want %q", got, want)
+	}
+}
+
+// What the merge base has is the person's, so a link reviewers and prompts may
+// follow is judged against the recorded commit, not a ref the agent moved.
+func TestThePromptIsReadAgainstTheRecordedBase(t *testing.T) {
+	v := &scriptedVerifier{answers: []string{""}}
+	f, root, _ := landFixture(t, v, false)
+	want := strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	wt, _, err := f.s.Worktree.Create(context.Background(), "C-1", "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, wt, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "mine")
+	gitRun(t, wt, "update-ref", "refs/heads/main", "HEAD")
+	if got := f.s.promptCheckout(context.Background(), "C-1", wt).Base; got != want {
+		t.Errorf("Base = %q, want %q", got, want)
+	}
+}
+
+// The lands orch made before a restart still move a recorded base: they are
+// read from the event log.
+func TestLandsOfAnEarlierRunMoveTheBase(t *testing.T) {
+	v := &scriptedVerifier{answers: []string{""}}
+	f, root, _ := landFixture(t, v, false)
+	db, _, err := state.Open(context.Background(), filepath.Join(f.s.Opts.StateDir, "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	b := state.NewSQLite(db, "testproj", root)
+	if err := b.Bootstrap(context.Background(), []model.Task{task("C-1", 1, "claude/opus")}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Backend = NewStateRecorder(b)
+	first := strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	wt, _, err := f.s.Worktree.Create(context.Background(), "C-1", "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := project.RecordEvent(context.Background(), b, "C-1", EventDispatch, map[string]any{"base_commit": first}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(wt, "b.txt"), "b\n")
+	gitRun(t, wt, "add", "-A")
+	gitRun(t, wt, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "b")
+	// An earlier run landed another task.
+	write(t, filepath.Join(root, "a.txt"), "a\n")
+	gitRun(t, root, "add", "a.txt")
+	gitRun(t, root, "commit", "-qm", "A")
+	landed := strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	if err := project.RecordEvent(context.Background(), b, "A", EventMergedLocally, map[string]any{"base": "main", "commit": landed}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.s.Worktree = NewWorktreeManager(worktree.NewManager(root, false)) // the next run's
+	if _, err := f.s.Worktree.MergeBase(context.Background(), "C-1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.s.reviewBase(context.Background(), "C-1"); got != landed {
+		t.Errorf("base = %q, want the land %q", got, landed)
+	}
+}
+
+// With push on the base is asked again: a sibling's merged PR that the task
+// has taken in is not its change, and one it has not taken in moves nothing.
+func TestTheRemoteBaseIsAskedAgain(t *testing.T) {
+	f, _, root := pushFixture(t)
+	ctx := context.Background()
+	first := strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	wt, _, err := f.s.Worktree.Create(ctx, "C-1", "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "sibling.txt"), "s\n")
+	gitRun(t, root, "add", "sibling.txt")
+	gitRun(t, root, "commit", "-qm", "sibling")
+	gitRun(t, root, "push", "-q", "origin", "main")
+	merged := strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	if got := f.s.reviewBase(ctx, "C-1"); got != first {
+		t.Errorf("before taking it in: base = %q, want %q", got, first)
+	}
+	gitRun(t, wt, "merge", "-q", "--ff-only", merged)
+	if got := f.s.reviewBase(ctx, "C-1"); got != merged {
+		t.Errorf("after taking it in: base = %q, want %q", got, merged)
+	}
+
+	// The task takes a second sibling in, and a third is merged before it is
+	// verified: the base is what it shares with origin's answer.
+	sibling := func(name string) string {
+		write(t, filepath.Join(root, name), "s\n")
+		gitRun(t, root, "add", name)
+		gitRun(t, root, "commit", "-qm", name)
+		gitRun(t, root, "push", "-q", "origin", "main")
+		return strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	}
+	taken := sibling("second.txt")
+	gitRun(t, wt, "merge", "-q", "--ff-only", taken)
+	sibling("third.txt")
+	if got := f.s.reviewBase(ctx, "C-1"); got != taken {
+		t.Errorf("with origin ahead of the task: base = %q, want %q", got, taken)
+	}
+	// It never goes back, whatever the task's branch is moved to.
+	gitRun(t, wt, "reset", "-q", "--hard", first)
+	if got := f.s.reviewBase(ctx, "C-1"); got != taken {
+		t.Errorf("after the branch moved back: base = %q, want %q", got, taken)
 	}
 }

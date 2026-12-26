@@ -1403,7 +1403,7 @@ func (s *Scheduler) smallTaskSection(ctx context.Context, task model.Task, route
 	if specRoot == "" {
 		specRoot = prompt.DefaultSpecRoot
 	}
-	section, err := project.SpecSection(workdir, specRoot, task.SpecRef, s.promptCheckout(ctx, workdir))
+	section, err := project.SpecSection(workdir, specRoot, task.SpecRef, s.promptCheckout(ctx, task.ID, workdir))
 	var no *guard.Refused
 	if errors.As(err, &no) {
 		s.warnRefused(ctx, task.ID, no)
@@ -1416,11 +1416,15 @@ func (s *Scheduler) smallTaskSection(ctx context.Context, task model.Task, route
 	return section
 }
 
-// promptCheckout says whose the files of workdir are for a task's prompt:
-// the person's, but for what an earlier attempt changed. A path the person
-// wrote that leaves the repository is read as they wrote it.
-func (s *Scheduler) promptCheckout(ctx context.Context, workdir string) guard.Checkout {
-	base := project.BaseRef(workdir, s.baseBranch())
+// promptCheckout says whose the files of workdir are for taskID's prompt: the
+// person's, but for what an earlier attempt changed, against the commit
+// recorded for the task; a ref only when none is, as the agent can move one.
+// A path the person wrote that leaves the repository is read as they wrote it.
+func (s *Scheduler) promptCheckout(ctx context.Context, taskID, workdir string) guard.Checkout {
+	base := s.reviewBase(ctx, taskID)
+	if base == "" {
+		base = project.BaseRef(workdir, s.baseBranch())
+	}
 	if base == "" {
 		base = s.baseBranch()
 	}

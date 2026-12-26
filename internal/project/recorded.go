@@ -12,6 +12,9 @@ import (
 // a git command line.
 var commitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
+// IsCommitID reports whether v is a full commit id.
+func IsCommitID(v string) bool { return commitID.MatchString(v) }
+
 // RecordedReader is the slice of the backend RecordedCommits needs.
 type RecordedReader interface {
 	Task(ctx context.Context, id string) (state.TaskRuntime, error)
