@@ -1267,12 +1267,23 @@ files*). Then, for each task:
   test files or file types it does not know; the record lists what it skipped
   (`not_read`).
 - **What else it is told.** The task's title and description, its spec's
-  section, the checklist and the project's rules. The last three are read from
-  the commit the task started from, never from the working dir, so a change
-  cannot write its own brief. A symbolic link, a path outside the repository, a
-  protected or secret-looking file and a file the base commit does not have are
-  left out, and the record says which (`brief_left_out`). A checklist that
-  `guard.protected_paths` covers is one of them: the built-in one is used.
+  section, the checklist and the project's rules. OCR reads the last three from
+  the commit the task started from (the merge base of its branch and the base),
+  so a change cannot write its own brief. It leaves out what that commit does
+  not hold (a file not committed included), a protected or secret-looking file,
+  and any symbolic link in the repository, on the file or on a folder above it,
+  even one that stays inside: the read-only reviewer follows that one and OCR
+  does not. The exception to the commit is a path you wrote that leaves the
+  repository (`verify.checklist: ../x`, `spec_root: ../shared`, a `specRef`):
+  it is read from your own checkout as it is now, unless it is a secret file.
+  The record says what was left out (`brief_left_out`); a checklist left out
+  gives way to the next default one, else the built-in one.
+- **What the other reviewers read.** The read-only reviewer, also OCR's
+  fallback and second reviewer, reads those three from the task's working dir,
+  uncommitted files included, and a path outside the repository from your own
+  checkout. It follows the symbolic links described above under `spec_root`,
+  and refuses `.git`, secret files and a link out of the repository that the
+  task made. `guard.protected_paths` does not stop it reading them.
 - **What is never sent.** A change that holds a known secret format, on any
   line of the diff or of the task's text, or that touches a protected or
   secret-looking file. No other reviewer is asked either: the work is

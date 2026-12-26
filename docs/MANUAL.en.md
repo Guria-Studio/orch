@@ -540,7 +540,8 @@ that review instead. You lose nothing by not using it.
 - the change: your files before and after the task;
 - the task's title and description, its section of the spec, the review
   checklist and your project's rules (the last three as they were before the
-  task started, so a change cannot write its own instructions);
+  task started, so a change cannot write its own instructions; a path you wrote
+  that leaves the project is read from your own folder, as it is now);
 - any other file of the project that the reviewer decides to open while it
   reads, changed or not.
 
