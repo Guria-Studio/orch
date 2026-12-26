@@ -157,9 +157,10 @@ func (p *CIPoller) processQueue(ctx context.Context, s *Scheduler, pending []sta
 		merge, err = p.Worktree.MergeBase(ctx, id, base)
 	}
 	if err != nil {
-		s.logger().Warn("merge queue: bringing the head up to date failed; trying again next poll", "task", id, "err", err)
 		p.dropWorktree(ctx, s, id)
-		return 0
+		acted := p.unsent(ctx, s, row, "the merge queue could not bring the PR up to date with its base", err.Error())
+		p.ejectIfSentBack(ctx, s, row)
+		return boolInt(acted)
 	}
 	switch {
 	case len(merge.Conflicts) > 0:
@@ -174,7 +175,9 @@ func (p *CIPoller) processQueue(ctx context.Context, s *Scheduler, pending []sta
 		p.ejectIfSentBack(ctx, s, row)
 		return boolInt(acted)
 	case merge.Moved:
-		return boolInt(p.pushMerged(ctx, s, row, base, false, true))
+		acted := p.pushMerged(ctx, s, row, base, false, true)
+		p.ejectIfSentBack(ctx, s, row) // a push refused for the last time blocks
+		return boolInt(acted)
 	}
 	p.dropWorktree(ctx, s, id)
 	acted, merged := p.mergeGreen(ctx, s, row)
