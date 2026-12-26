@@ -211,17 +211,17 @@ cron job. Start the run (`orch run > run.log 2>&1 &`), then call `orch wait --js
 prints nothing until something needs attention or the run ends, and it writes
 nothing.
 
-First check that `run.run_id` is the run you just started (its
-`run.started_at` is not before you started it). If it is not, read `run.log`,
-the output of `orch run`: it may have refused to start, or not have started
-yet.
+First check that `run` is the one you just started (`run.started_at` is not
+before you started it). If it is not your run, do not act on the exit code: if
+`run.log` shows that `orch run` refused, tell the user what it says; if it has
+not started yet, call `orch wait` again.
 
-Then act on the exit code, and call it again:
+Then act on the exit code:
 
 | Exit | Means | Do |
 | --- | --- | --- |
 | 0 | the run finished, nothing needs attention | tell the user; stop calling |
-| 3 | something needs attention (`needs_attention.items`) | handle it or ask the user, then call again with `--since` |
+| 3 | something needs attention (`needs_attention.items`) | handle it or ask the user; if `run.status` is `ended`, start `orch run` again, then call `orch wait` with `--since` (handling alone resumes nothing) |
 | 4 | the run is over and not clean: it did not finish (`run.end_reason`: stopped, stuck, failed, died, or none), or tasks still need attention (`needs_attention.items`, all of them, whatever `--since`) | tell the user; stop calling until a run is started again |
 | 5 | `--timeout` passed | call again |
 | 1, 2, 130 | error or never ran, not an orch project, interrupted | read the message; do not loop |
