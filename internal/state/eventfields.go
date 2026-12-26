@@ -36,8 +36,15 @@ var EventFields = map[string]EventSpec{
 	"operator_stop": withOutcome("hold", "stopped", "exit_code", "pid", "requested_by", "attempt"),
 
 	"retry": written("attempt", "reason", "cli_model", "failure_class"),
+	// The record of a hand-over. A row without cause was written before F29:
+	// cause and what follows it are not on old rows, and ci_attempts and
+	// pr_url only come with cause "ci".
 	"escalate": written("attempt", "from_route", "to_route", "from_cli_model",
-		"to_cli_model", "failure_class", "reason"),
+		"to_cli_model", "failure_class", "reason", "cause", "after_s", "doing",
+		"ci_attempts", "pr_url"),
+	"route_paused":    written("server", "routes", "reason"),
+	"route_resumed":   written("server", "routes", "waited_s"),
+	"handover_capped": written("from_route", "route", "cause", "count", "after_s"),
 
 	"block":             written("reason"),
 	"provider_skip":     written("reason"),

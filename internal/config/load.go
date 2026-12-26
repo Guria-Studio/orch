@@ -99,9 +99,14 @@ func Defaults() Config {
 		Portal:  Portal{Documents: append([]string(nil), DefaultPortalDocuments...)},
 		Verify: Verify{Review: true, OCRProvider: DefaultOCRProvider, MaxAttempts: 2, TimeoutS: 600, App: VerifyApp{ReadyTimeoutS: 120},
 			E2ETests: []string{"tests/e2e/**", "e2e/**", "**/*.e2e.*", "**/playwright.config.*"}},
-		Update:     Update{CheckCLIs: true},
-		Guard:      Guard{Secrets: "block", Debug: "warn", Protected: "block"},
-		Watch:      Watch{Enabled: true, StallAfterS: 600, Liveness: true, MinCPUPct: 2},
+		Update: Update{CheckCLIs: true},
+		Guard:  Guard{Secrets: "block", Debug: "warn", Protected: "block"},
+		Watch:  Watch{Enabled: true, StallAfterS: 600, Liveness: true, MinCPUPct: 2},
+		Supervision: Supervision{
+			SmallAttempts: 2,
+			MaxHandovers:  defaultMaxHandovers,
+			CutStuckSmall: true,
+		},
 		Radar:      "warn",
 		MergeQueue: MergeQueue{Reverify: "when_base_moved"},
 	}
@@ -288,6 +293,8 @@ func validate(cfg *Config) error {
 	if cfg.Dispatch.UnestimatedTimeoutM < 0 {
 		return fmt.Errorf("dispatch.unestimated_timeout_m: %d is negative; 0 means 60 minutes", cfg.Dispatch.UnestimatedTimeoutM)
 	}
+	cfg.Supervision.SmallAttempts = max(cfg.Supervision.SmallAttempts, 1)
+	cfg.Supervision.MaxHandovers = max(cfg.Supervision.MaxHandovers, 0)
 	switch cfg.Radar = strings.ToLower(strings.TrimSpace(cfg.Radar)); cfg.Radar {
 	case "warn", "serialize", "off":
 	default:
@@ -449,6 +456,8 @@ var knownKeys = map[string]bool{
 	"gate.critical_paths": true,
 	"watch.enabled":       true, "watch.stall_after_s": true,
 	"watch.liveness": true, "watch.data_dirs": true, "watch.min_cpu_pct": true,
+	"supervision.handover_to": true, "supervision.small_attempts": true,
+	"supervision.max_handovers": true, "supervision.cut_stuck_small": true,
 	"radar": true, "semantic_checks": true,
 	"merge_queue.enabled": true, "merge_queue.reverify": true,
 }

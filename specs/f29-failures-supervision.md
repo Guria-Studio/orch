@@ -94,15 +94,14 @@ small route again.
   person writes in `escalation_model` or `handover_to` is respected if that route is not
   small.
 
-## Decisions for the owner
+## Decisions accepted by the owner (2026-12-26)
 
-The tasks are written on the recommendations.
-
-| # | Question | Recommendation | Why | With the other answer |
-|---|---|---|---|---|
-| 1 | The number of the cap (`supervision.max_handovers`; 0 is no cap) | 3 | If nearly every small task fails, the plan or the model is wrong | One number in F29.1.T2 |
-| 2 | The default target, with nothing written | Any Claude Sonnet route, then Codex; with none, block and say what to set | Works with no config | Explicit only: F29.3.T2 drops the last step, and most projects block until they set it |
-| 3 | Read a pi route's server address (`baseUrl`) from pi's `models.json` | Yes | The address is written in one place; tunnel URLs change | No: each route needs `server:` or gets no pause |
+- D13. The cap (`supervision.max_handovers`) is 3; 0 is no cap. If nearly every small
+  task fails, the plan or the model is wrong.
+- D14. With nothing written, the hand-over goes to a Claude Sonnet route, else a Codex
+  one; with neither, the task is blocked and orch says what to set.
+- D15. A pi route's server address (`baseUrl`) is read from pi's `models.json`, never
+  the key: the address is written in one place, and tunnel URLs change.
 
 ## Contracts
 
@@ -155,8 +154,10 @@ pi/qwen-local:
 
 | Answer | Means |
 |---|---|
+| any answer with the header `Ngrok-Error-Code` | down: ngrok answered, not the server |
 | 2xx, 401 or 403 | up: something answered |
-| anything else, an error, a timeout | down |
+| 404, 405 or 501 | up: something answered and has no `/models` |
+| anything else (5xx, a redirect), an error, a timeout | down |
 
 A probe cannot tell whether the server accepts the agent's key. A rejected one shows
 when the agent runs (F29.2.T3).
@@ -361,14 +362,14 @@ key by `cause`; without one, or with `attempt`, it reads as today.
 | `runfeed.ev.route_paused` (reason `down`, or none) | Model server down, waiting | Servidor del modelo caído, esperando | Servidor do modelo fora do ar, aguardando |
 | `runfeed.ev.route_paused_key` | Model server rejects the key, waiting | El servidor del modelo rechaza la clave, esperando | O servidor do modelo recusa a chave, aguardando |
 | `runfeed.ev.route_paused_failing` | Model server keeps failing, waiting | El servidor del modelo sigue fallando, esperando | O servidor do modelo continua falhando, aguardando |
-| `runfeed.ev.route_resumed` | Model server is back | El servidor del modelo volvió | O servidor do modelo voltou |
+| `runfeed.ev.route_resumed` | Going on with the model server | Se retoma el servidor del modelo | Retomando o servidor do modelo |
 | `runfeed.ev.handover_capped` | Hand-over cap reached | Tope de traspasos alcanzado | Limite de repasses atingido |
 | `runfeed.ev.escalate_verify` | Handed over: checks kept failing | Traspasada: las comprobaciones siguieron fallando | Repassada: as verificações continuaram falhando |
 | `runfeed.ev.escalate_failed` | Handed over: the agent kept failing | Traspasada: el agente siguió fallando | Repassada: o agente continuou falhando |
 | `runfeed.ev.escalate_timeout` | Handed over: out of time | Traspasada: se acabó el tiempo | Repassada: o tempo acabou |
 | `runfeed.ev.escalate_stalled` | Cut: silent agent, handed over | Cortada: agente en silencio, traspasada | Cortada: agente em silêncio, repassada |
 | `runfeed.ev.escalate_looping` | Cut: repeating itself, handed over | Cortada: en bucle, traspasada | Cortada: em loop, repassada |
-| `runfeed.ev.escalate_ci` | Handed over: CI kept failing | Traspasada: el CI siguió fallando | Repassada: o CI continuou falhando |
+| `runfeed.ev.escalate_ci` | Handed over: CI kept failing | Traspasada: la CI siguió fallando | Repassada: a CI continuou falhando |
 
 Done when: these tests pass and were seen failing first —
 in `internal/state/eventtypes_test.go` and `eventfields_test.go`: the three types are in
@@ -1000,7 +1001,7 @@ gains `ServerEvents(ctx) ([]Event, error)`: the project's `route_paused` and
 
 | Web key | en | es | pt |
 |---|---|---|---|
-| `now.server_down` | Model server down: {detail} | Servidor del modelo caído: {detail} | Servidor do modelo fora do ar: {detail} |
+| `now.server_down` | Model server not available: {detail} | Servidor del modelo no disponible: {detail} | Servidor do modelo indisponível: {detail} |
 
 Done when: these tests pass and were seen failing first —
 in `internal/project/attention_test.go`: one item for a server with two routes and two
@@ -1034,9 +1035,9 @@ icon and a text per kind (`:350`, `:363`).
 
 | Key | en | es | pt |
 |---|---|---|---|
-| `agentsPanel.attention.reason.server_down` | Model server down | Servidor del modelo caído | Servidor do modelo fora do ar |
-| `home.attention.server_down` | model server down | servidor del modelo caído | servidor do modelo fora do ar |
-| system notice (`desktop/notices.go`) | %s waits: its model server is down | %s espera: el servidor de su modelo está caído | %s está esperando: o servidor do modelo está fora do ar |
+| `agentsPanel.attention.reason.server_down` | Model server not available | Servidor del modelo no disponible | Servidor do modelo indisponível |
+| `home.attention.server_down` | model server not available | servidor del modelo no disponible | servidor do modelo indisponível |
+| system notice (`desktop/notices.go`) | %s waits: its model server is not available | %s espera: el servidor de su modelo no está disponible | %s está esperando: o servidor do modelo não está disponível |
 
 Done when: these tests pass and were seen failing first —
 in `desktop/notices_test.go`, `desktop/frontend/src/attention.test.ts` and
@@ -1097,12 +1098,13 @@ the screens are as today.
 |---|---|---|---|
 | `tasks.handover.mark` | Handed over | Traspasada | Repassada |
 | `tasks.handover.line` | From {from}: {why}, after {time} | De {from}: {why}, a los {time} | De {from}: {why}, após {time} |
+| `tasks.handover.line_untimed` (no usable `after_s`) | From {from}: {why} | De {from}: {why} | De {from}: {why} |
 | `tasks.handover.why.verify` | checks kept failing | las comprobaciones siguieron fallando | as verificações continuaram falhando |
 | `tasks.handover.why.failed` | the agent kept failing | el agente siguió fallando | o agente continuou falhando |
 | `tasks.handover.why.timeout` | it ran out of time | se le acabó el tiempo | o tempo acabou |
 | `tasks.handover.why.stalled` | cut while silent | cortada por silencio | cortada por silêncio |
 | `tasks.handover.why.looping` | cut while repeating itself | cortada en bucle | cortada em loop |
-| `tasks.handover.why.ci` | CI kept failing | el CI siguió fallando | o CI continuou falhando |
+| `tasks.handover.why.ci` | CI kept failing | la CI siguió fallando | a CI continuou falhando |
 | `tasks.handover.why.other` | it could not do it | no pudo con ella | não conseguiu fazê-la |
 
 Done when: these tests pass and were seen failing first —
@@ -1177,8 +1179,8 @@ happened. Update `desktop/README.md`: this card, the new mark and the paused ser
 | `home.away.done` | Finished: {count} | Terminadas: {count} | Concluídas: {count} |
 | `home.away.handed` | Handed over: | Traspasadas: | Repassadas: |
 | `home.away.blocked` | Blocked: | Bloqueadas: | Bloqueadas: |
-| `home.away.paused` | Model server down: {server} | Servidor del modelo caído: {server} | Servidor do modelo fora do ar: {server} |
-| `home.away.resumed` | Model server was down and came back: {server} | El servidor del modelo cayó y volvió: {server} | O servidor do modelo caiu e voltou: {server} |
+| `home.away.paused` | Model server not available: {server} | Servidor del modelo no disponible: {server} | Servidor do modelo indisponível: {server} |
+| `home.away.resumed` | Model server was not available for a while: {server} | El servidor del modelo estuvo un rato no disponible: {server} | O servidor do modelo ficou um tempo indisponível: {server} |
 | `home.away.capped` | The run stopped at the hand-over cap | La ejecución paró en el tope de traspasos | A execução parou no limite de repasses |
 | `home.away.run` | The run ended: {reason} | La ejecución terminó: {reason} | A execução terminou: {reason} |
 | `home.away.partial` | Older events are not counted | Los eventos anteriores no se cuentan | Os eventos anteriores não são contados |
@@ -1200,6 +1202,67 @@ Verify: `cd desktop/frontend && pnpm typecheck && pnpm test`
   - `desktop/frontend/src/shell/Home.tsx`
   - `desktop/frontend/src/i18n/parts/home.ts`
   - `desktop/README.md`
+
+### F29.8.T7 — The words of a hand-over and a stopped server where a task is told
+
+The web page of a task, the receipt and the published page have no words for what F29
+adds. Add them; no event and no field changes.
+
+In `web/src/pages/TaskPage.tsx`, an `escalate`, a `route_paused`, a `route_resumed` and a
+`handover_capped` of the task have their own words in its history. An `escalate` with no
+`cause`, with `attempt` or with an unknown one reads `task.ev.escalate`; the others read
+`task.ev.escalate_<cause>`. The line under the words: `from_route → route` for `escalate`
+and `handover_capped`, the `server` for the two of a route. A raw `reason` code (`down`,
+`key`, `failing`) is never shown.
+
+| Web key | en | es | pt |
+|---|---|---|---|
+| `task.ev.escalate` | moved the task to another model | pasó la tarea a otro modelo | passou a tarefa para outro modelo |
+| `task.ev.escalate_verify` | handed the task over: its checks kept failing | traspasó la tarea: sus controles siguieron fallando | repassou a tarefa: as verificações continuaram falhando |
+| `task.ev.escalate_failed` | handed the task over: it kept failing | traspasó la tarea: siguió fallando | repassou a tarefa: continuou falhando |
+| `task.ev.escalate_timeout` | handed the task over: it ran out of time | traspasó la tarea: se quedó sin tiempo | repassou a tarefa: o tempo acabou |
+| `task.ev.escalate_stalled` | handed the task over: its agent went silent | traspasó la tarea: su agente dejó de responder | repassou a tarefa: o agente parou de responder |
+| `task.ev.escalate_looping` | handed the task over: its agent repeated the same call | traspasó la tarea: su agente repetía la misma llamada | repassou a tarefa: o agente repetia a mesma chamada |
+| `task.ev.escalate_ci` | handed the task over: CI kept failing | traspasó la tarea: la CI siguió fallando | repassou a tarefa: a CI continuou falhando |
+| `task.ev.route_paused` | says the model server is not available; its tasks wait | avisa que el servidor del modelo no está disponible; sus tareas esperan | avisa que o servidor do modelo não está disponível; as tarefas esperam |
+| `task.ev.route_resumed` | resumed the tasks of the model server | retomó las tareas del servidor del modelo | retomou as tarefas do servidor do modelo |
+| `task.ev.handover_capped` | reached the cap of hand-overs; blocked the task | llegó al tope de traspasos; bloqueó la tarea | chegou ao limite de repasses; bloqueou a tarefa |
+
+In `internal/receipt/summary.go` and in `internal/publish/snapshot/translate.go`, the
+classes `server_down` and `stuck`. The published page is read by a client: it names no
+server, no route and no model.
+
+| Where | en | es | pt |
+|---|---|---|---|
+| receipt, `class.server_down` | its model server was not available | el servidor de su modelo no estaba disponible | o servidor do modelo não estava disponível |
+| receipt, `class.stuck` | its agent was stuck and was stopped | su agente quedó trabado y se lo detuvo | o agente travou e foi interrompido |
+| snapshot, `FailureServerDown` | The AI model was not available. | El modelo de IA no estaba disponible. | O modelo de IA não estava disponível. |
+| snapshot, `FailureStuck` | The agent stopped making progress and was stopped. | El agente dejó de avanzar y se lo detuvo. | O agente parou de avançar e foi interrompido. |
+
+Done when: these tests pass and were seen failing first —
+in `web/src/pages/TaskPage.test.tsx`: each cause, an `escalate` written before F29, an
+unknown cause, a paused route that shows its server and not `down`; in
+`internal/receipt/summary_test.go` and `internal/publish/snapshot/translate_test.go`:
+both classes in the three languages, and that every failure class of `providers` has
+words in both tables.
+
+Verify: `go test ./internal/receipt ./internal/publish/...`,
+`cd web && pnpm test && pnpm exec tsc -b`
+
+- **Model**: claude/sonnet
+- **Estimate**: 2h
+- **Reason**: Words in three places that already have a table each.
+- **Dependencies**: F29.1.T1, F29.8.T1
+- **Files**:
+  - `web/src/pages/TaskPage.tsx`
+  - `web/src/pages/TaskPage.test.tsx`
+  - `web/src/i18n/en.ts`
+  - `web/src/i18n/es.ts`
+  - `web/src/i18n/pt.ts`
+  - `internal/receipt/summary.go`
+  - `internal/receipt/summary_test.go`
+  - `internal/publish/snapshot/translate.go`
+  - `internal/publish/snapshot/translate_test.go`
 
 ## F29.9 — Package: the manuals
 

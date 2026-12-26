@@ -184,6 +184,34 @@ describe("needsAttention with the server's list", () => {
   });
 });
 
+describe("a paused model server on Home", () => {
+  const down = item("T-1", "server_down", { detail: "http://a:1 (down): pi/a" });
+
+  it("has its own kind, after a question and before a blocked task, with the server's detail", () => {
+    const n = now({ needs_attention: answer([item("T-1", "blocked"), down, item("T-2", "question")]) });
+    const items = needsAttention([{ project: project("orch", []), now: n }]);
+    expect(items.map((i) => [i.taskId, i.kind])).toEqual([
+      ["T-2", "question"],
+      ["T-1", "server_down"],
+      ["T-1", "blocked"],
+    ]);
+    expect(items[1].detail).toBe("http://a:1 (down): pi/a");
+  });
+
+  it("does not hide the stalled agent that found it from the ones at work", () => {
+    const n = now({ needs_attention: answer([down]), working: [dispatch("T-1", { stalled: true })] });
+    expect(workingNow([{ project: project("orch", []), now: n }]).map((r) => r.taskId)).toEqual(["T-1"]);
+  });
+});
+
+describe("workingNow with a hand-over", () => {
+  it("carries the authored model and the hand-over of each agent", () => {
+    const handover = { from: "pi/small", to: "claude/sonnet", cause: "ci", at: "", after_s: 9 };
+    const [row] = workingNow([{ project: project("orch", []), now: now({ working: [dispatch("T-1", { model: "pi/small", handover })] }) }]);
+    expect(row).toMatchObject({ model: "pi/small", handover });
+  });
+});
+
 describe("workingNow", () => {
   it("leaves a looping agent out, as it does a stalled one", () => {
     const rows = workingNow([{ project: project("orch", []), now: now({ working: [dispatch("T-1", { looping: true }), dispatch("T-2")] }) }]);

@@ -66,6 +66,7 @@ type Config struct {
 	Guard                Guard          `yaml:"guard"`
 	Gate                 Gate           `yaml:"gate"`
 	Watch                Watch          `yaml:"watch"`
+	Supervision          Supervision    `yaml:"supervision"`
 	ACP                  ACP            `yaml:"acp"`
 	// Radar is the conflict radar (#482): what orch does when a task about to
 	// dispatch declares files a running task also declares — warn records a
@@ -145,6 +146,25 @@ type Watch struct {
 	// the agent's processes working; an idle CLI uses less.
 	MinCPUPct float64 `yaml:"min_cpu_pct"`
 }
+
+// Supervision is what orch does when a task_size: small route fails at its
+// task (F29): who takes the task over and how often. Read by Go only; the
+// behaviour arrives with the rest of F29.
+type Supervision struct {
+	// HandoverTo are route keys, tried in order.
+	HandoverTo []string `yaml:"handover_to"`
+	// SmallAttempts is how many times a small route is dispatched before the
+	// hand-over; at least 1.
+	SmallAttempts int `yaml:"small_attempts"`
+	// MaxHandovers caps the hand-overs of one orch run; 0 is no cap.
+	MaxHandovers int `yaml:"max_handovers"`
+	// CutStuckSmall stops a small task's stuck agent. It needs watch.enabled.
+	CutStuckSmall bool `yaml:"cut_stuck_small"`
+}
+
+// defaultMaxHandovers is supervision.max_handovers when config.yaml does not
+// write it.
+const defaultMaxHandovers = 3
 
 // Update is about the agent CLIs orch dispatches to (#448): whether `orch
 // doctor`, `orch run` and the dashboard's Tools page compare each one with its

@@ -1625,6 +1625,38 @@ Neither event stops the attempt: `orch task stop --id ID` does, and
 `timeout` still ends it. Keep `stall_after_s` under the task's timeout or the
 timeout fires first.
 
+### `supervision` — new (F29)
+
+What orch does when a [`task_size: small`](#model_routeryaml--the-routes) route
+cannot do its task: hand it to another route. orch reads and checks these keys
+now; **the behaviour arrives with F29**, so none of them changes a run yet. All
+are optional.
+
+```yaml
+supervision:
+  handover_to: []        # default; route keys, tried in order
+  small_attempts: 2      # default; minimum 1
+  max_handovers: 3       # default; per orch run; 0 means no cap
+  cut_stuck_small: true  # default; needs watch.enabled
+```
+
+| Key | What it will do |
+|---|---|
+| `handover_to` | The route keys of `model_router.yaml` a small task goes to when its own model cannot do it, tried in order |
+| `small_attempts` | How many times a small route is dispatched for a task before the hand-over. A value below 1 is read as 1 |
+| `max_handovers` | How many hand-overs one `orch run` makes. At the cap the task is blocked and the run starts no more tasks. 0 means no cap, and a value below 0 is read as 0 |
+| `cut_stuck_small` | Stops a small task's agent that is stuck, and hands the task over. It needs [`watch.enabled`](#watch--new-487) |
+
+A target is a route key: one in `handover_to`, or a small route's
+`escalation_model`. These two checks do run now, on projects with a small route:
+
+- `orch validate` reports an **error** when a small route's `escalation_model`
+  is a small route, and when a key of `handover_to` is not a route or is small.
+- `orch doctor` warns (`config.handover`), naming the key, when a written target
+  is neither a `claude` nor a `codex` route.
+
+At run time a target that is small or is not a route will be skipped.
+
 ### `radar` — new (#482)
 
 ```yaml
@@ -1847,7 +1879,7 @@ default_timeout_multiplier: 1.5  # timeout = estimateHours × this
 `.orchestrator/model_router.yaml` maps each `tasks.json` model key to a
 backend CLI, its `cli_model`, a `tier` (premium | standard | cheap), and
 optionally `fallback_cli_model`, `escalation_model`, `failover`, `effort`,
-`service_tier` and `task_size`. The field list is in the packaged file's header
+`service_tier`, `task_size` and `server`. The field list is in the packaged file's header
 (`internal/scaffold/defaults/model_router.yaml`); `orch router` maintains it.
 
 **`effort` per backend (#576).** The reasoning effort the route's CLI runs at;
@@ -1909,6 +1941,43 @@ handle. A route without it takes normal tasks and works as before.
 The size belongs to the route, not to the task. When a `failover` or an
 `escalation_model` moves a task to another route, that attempt has the size of the
 route it lands on.
+
+**`server` (F29).** Where the model server of the route answers, so that orch can
+tell a server that is down from a task that failed. orch checks the value now;
+**the behaviour arrives with F29**, which will probe `<server>/models` and hold
+the route's tasks while nothing answers.
+
+```yaml
+pi/qwen:
+  backend: pi
+  cli_model: llamacpp/qwen3-coder
+  tier: cheap
+  task_size: small
+  server: http://127.0.0.1:8080/v1   # optional
+```
+
+It is an `http` or `https` URL with no user or password in it, or `none` to never
+probe the route; anything else is a load error that names the route. Without it, a
+`pi` route takes its provider's `baseUrl` from pi's `models.json`, and a route of
+another backend has no server.
+
+orch reads that address, and the provider's `api`, and nothing else of the file:
+never the key. The provider is `cli_model` up to the first `/`. The file is in
+`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`; a changed file is read again while the
+run lives. The route has no server when the file or the provider is not there, or
+`baseUrl` is missing, has a `$`, has a user or password, or is not `http`/`https`;
+when `api` is written and does not start with `openai`; when the file is over 4 MiB;
+or when `PI_CODING_AGENT_DIR` is a relative path, which pi resolves in each task's
+directory. A `baseUrl` written on one model of the provider is not looked at. Write
+`server:` to say another address, or `server: none` and orch neither reads the file
+for that route nor probes it.
+
+A server with no `/models` (404, 405 or 501) counts as answering, so a tunnel
+that answers 404 for a server that is gone is not seen as down; ngrok says so in
+a header, and that one is. Other 4xx, a 5xx, a redirect or no answer is down.
+`server: none` turns the check off.
+
+A server behind a public tunnel needs a key, set in the agent's own configuration; orch never reads it.
 
 **A small task's prompt carries its section of the spec (F28).** On a small route
 the prompt has the task's own section of the spec, whole, up to 8,000 characters,

@@ -663,3 +663,23 @@ func TestNowAgainstTheDemoProject(t *testing.T) {
 		t.Errorf("attention = %d, want the demo's 2 blocked tasks", len(got.Attention))
 	}
 }
+
+// The route's own reader of the log hands the paused servers on.
+func TestNowListsAPausedServer(t *testing.T) {
+	now := state.FormatTS(time.Now())
+	paused := event("route_paused", now, map[string]any{
+		"server": "http://127.0.0.1:8080", "routes": []any{"pi/a"}, "reason": "down",
+	})
+	paused.TaskID, paused.RunID = "T-1", "run-1"
+	f := &fakeState{
+		tasks:        []state.TaskRuntime{{ID: "T-1", Status: model.StatusTodo}},
+		serverEvents: []state.Event{paused},
+		runs:         []state.Run{{RunID: "run-1", StartedAt: now, Mode: "auto", Status: "live", ParentPID: os.Getpid()}},
+	}
+	got := readNow(t, newReadServer(t, f)).NeedsAttention
+	want := project.AttentionItem{TaskID: "T-1", Title: "Scaffold", Reason: project.AttentionServerDown, Since: now,
+		Detail: "http://127.0.0.1:8080 (down): pi/a"}
+	if got == nil || !slices.Contains(got.Items, want) {
+		t.Errorf("needs_attention = %+v, want %+v in it", got, want)
+	}
+}

@@ -104,6 +104,9 @@ type Backend interface {
 	// LastEventByTask returns the newest event per task id. A nil list means
 	// every task; an empty one means none, and asks nothing of the database.
 	LastEventByTask(ctx context.Context, taskIDs []string) (map[string]Event, error)
+	// ServerEvents returns the route_paused and route_resumed rows from since
+	// on, oldest first.
+	ServerEvents(ctx context.Context, since time.Time) ([]Event, error)
 	// LatestEventID is the id of the newest event, or 0 for a project with
 	// none — where a live tail starts.
 	LatestEventID(ctx context.Context) (int64, error)

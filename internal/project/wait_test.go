@@ -365,3 +365,24 @@ func setUserVersion(t *testing.T, path, version string) {
 		t.Fatal(err)
 	}
 }
+
+// A paused server needs a person, and the next wait with the "at" of this one
+// does not wake for the same pause again.
+func TestWaitWakesOnceForAPausedServer(t *testing.T) {
+	const s = time.Second
+	run := &project.RunInfo{RunID: "r1", StartedAt: waitTS(-60), State: project.RunLive}
+	paused := []project.Event{{EventType: "route_paused", RunID: "r1", TaskID: "T1", TS: waitTS(-5),
+		Extra: map[string]any{"server": "http://127.0.0.1:8080", "routes": []any{"pi/a"}, "reason": "down"}}}
+	reading := project.WaitReading{Run: run, Attention: project.Attention(project.AttentionInput{Run: run, ServerEvents: paused, Now: waitStart})}
+	opts := project.WaitOptions{Interval: 10 * s}
+
+	first, _, err := project.NewWaiter(opts, waitStart).Look(reading, waitStart)
+	if err != nil || first == nil || first.Exit != project.WaitExitAttention || first.NeedsAttention.Total != 1 {
+		t.Fatalf("first wait = %+v, %v; want the paused server and exit %d", first, err, project.WaitExitAttention)
+	}
+	opts.Since, _ = project.ParseTS(first.At)
+	again, sleep, err := project.NewWaiter(opts, waitStart).Look(reading, waitStart.Add(60*s))
+	if err != nil || again != nil || sleep != 10*s {
+		t.Errorf("second wait = %+v, sleep %v, %v; want to keep waiting", again, sleep, err)
+	}
+}

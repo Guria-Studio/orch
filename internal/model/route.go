@@ -38,6 +38,9 @@ const (
 // TaskSizeSmall is the one value of a route's task_size (F28).
 const TaskSizeSmall = "small"
 
+// ServerNone is the value of a route's server that says never to probe (F29).
+const ServerNone = "none"
+
 // RouteEntry is one row from model_router.yaml, ported from RouteEntry in
 // orchestrator/models.py. Field names/tags mirror the YAML keys the Python
 // router reads (see orchestrator/model_router.yaml's header comment) so
@@ -78,6 +81,10 @@ type RouteEntry struct {
 	// size. It is not Tier, which is about price: a cheap model can be able.
 	// Only a person writes it; orch never infers it from a model's name.
 	TaskSize *string `yaml:"task_size,omitempty"`
+	// Server is the base URL under which the route's model server answers
+	// /models (F29), or ServerNone to never probe it. Nil is nothing written.
+	// The URL may carry a key in its path or query: do not print it.
+	Server *string `yaml:"server,omitempty"`
 
 	// Failover names other ROUTE KEYS, in order, that a dispatch moves to
 	// when this route's provider runs out of quota (#439): a rate-limit

@@ -8,3 +8,6 @@ packages:
 # imports a vendored copy instead, so this only fixes the declared dependency.
 overrides:
   dompurify: ^3.5.0
+  # @tailwindcss/typography pins postcss-selector-parser 6.0.10, which takes
+  # quadratic time parsing selectors; fixed in 6.1.6.
+  postcss-selector-parser: ^6.1.6

@@ -150,6 +150,20 @@ func TestLoadRejectsMalformedFiles(t *testing.T) {
 			"entry 'pi/qwen' field `task_size` must be 'small' (leave it out for the normal size), got 'big'"},
 		{"a quoted empty task_size", "pi/qwen:\n  backend: pi\n  cli_model: m\n  tier: cheap\n  task_size: \"\"\n",
 			"entry 'pi/qwen' field `task_size` must be 'small' (leave it out for the normal size), got ''"},
+		{"a server that is not http", serverRoute("ftp://x"),
+			serverRule},
+		{"a server with a password", serverRoute("http://u:p@x"),
+			serverRule},
+		{"a server with no scheme", serverRoute("x:8080"),
+			serverRule},
+		{"a server with no host", serverRoute("http://:8080/v1"),
+			serverRule},
+		{"a server with a port that is not a number", serverRoute("http://x:port/v1"),
+			serverRule},
+		{"a quoted empty server", serverRoute(`""`),
+			serverRule},
+		{"a server that says None", serverRoute("None"),
+			serverRule},
 		{
 			// FR-D-8. A dangling escalation would be discovered at attempt 3
 			// of a failing task, which is the worst possible moment.
@@ -1066,6 +1080,58 @@ func TestPackagedClaudeRoutesFollowTheCLIAliases(t *testing.T) {
 	for _, tier := range []model.Tier{model.TierPremium, model.TierStandard, model.TierCheap} {
 		if tiers[tier] == "" {
 			t.Errorf("no packaged claude route of tier %s", tier)
+		}
+	}
+}
+
+// serverRoute is a router with one pi route whose server is written as value.
+func serverRoute(value string) string {
+	return "pi/qwen:\n  backend: pi\n  cli_model: m\n  tier: cheap\n  server: " + value + "\n"
+}
+
+const serverRule = "entry 'pi/qwen' field `server` must be an http or https URL with no user or password in it, or 'none'"
+
+// F29: a route may say where its model server answers, or that it is never to
+// be probed.
+func TestServer(t *testing.T) {
+	cases := []struct{ name, yaml, want string }{
+		{"a URL", serverRoute("http://127.0.0.1:8080/v1"), "http://127.0.0.1:8080/v1"},
+		{"an https URL", serverRoute("https://models.example/v1/"), "https://models.example/v1/"},
+		{"an IPv6 address", serverRoute("http://[::1]:8080/v1"), "http://[::1]:8080/v1"},
+		{"none", serverRoute("none"), "none"},
+		{"no value", serverRoute(""), ""},
+		{"no field", "pi/qwen:\n  backend: pi\n  cli_model: m\n  tier: cheap\n", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := loadString(t, c.yaml)["pi/qwen"]
+			got := ""
+			if e.Server != nil {
+				got = *e.Server
+			}
+			if got != c.want || (e.Server != nil) != (c.want != "") {
+				t.Errorf("server = %q (set: %v), want %q", got, e.Server != nil, c.want)
+			}
+		})
+	}
+}
+
+// A refused server may hold a password or a key, and the error is printed in
+// terminals and logs: it names the route and the rule, never the value.
+func TestServerErrorDoesNotPrintTheAddress(t *testing.T) {
+	const secret = "not-a-real-" + "key"
+	for _, value := range []string{
+		"http://user:" + secret + "@host/v1",
+		"ftp://host/v1?key=" + secret,
+		"host/" + secret,
+		"http://host:" + secret + "/v1",
+	} {
+		_, err := Parse("model_router.yaml", []byte(serverRoute(value)))
+		if err == nil {
+			t.Fatal("loaded a server that should have been rejected")
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Error("the error prints what is in the address")
 		}
 	}
 }

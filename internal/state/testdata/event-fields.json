@@ -154,10 +154,15 @@
   },
   "escalate": {
     "fields": [
+      "after_s",
       "attempt",
+      "cause",
+      "ci_attempts",
+      "doing",
       "failure_class",
       "from_cli_model",
       "from_route",
+      "pr_url",
       "reason",
       "to_cli_model",
       "to_route"
@@ -191,6 +196,16 @@
   "flock_contention": {
     "fields": [],
     "written": false
+  },
+  "handover_capped": {
+    "fields": [
+      "after_s",
+      "cause",
+      "count",
+      "from_route",
+      "route"
+    ],
+    "written": true
   },
   "id_spoof_detected": {
     "fields": [
@@ -337,6 +352,22 @@
       "cli_model",
       "failure_class",
       "reason"
+    ],
+    "written": true
+  },
+  "route_paused": {
+    "fields": [
+      "reason",
+      "routes",
+      "server"
+    ],
+    "written": true
+  },
+  "route_resumed": {
+    "fields": [
+      "routes",
+      "server",
+      "waited_s"
     ],
     "written": true
   },

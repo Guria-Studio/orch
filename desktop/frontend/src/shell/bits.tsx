@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
-import type { TaskStatus } from "../api";
+import { ArrowRightLeft } from "lucide-react";
+import type { Handover, TaskStatus } from "../api";
 import { statusLabel } from "../board";
-import { useLanguage } from "../i18n";
+import { shownModel } from "../handover";
+import { useLanguage, useT } from "../i18n";
 
 // Status colours after Orca's sidebar: working yellow, done emerald,
 // blocked red, waiting grey.
@@ -18,6 +20,23 @@ export function StatusDot({ status }: { status: TaskStatus }) {
   return (
     <span className="flex size-3 shrink-0 items-center justify-center" title={statusLabel(status)}>
       <span className={`size-2 rounded-full ${dot[status] ?? dot.todo}`} />
+    </span>
+  );
+}
+
+// A task's current model, marked when it was handed over. The mark does not
+// shrink: in a narrow place the model's name is what gets cut.
+export function ModelName({ task, className = "" }: { task: { model: string; handover?: Handover | null }; className?: string }) {
+  const t = useT();
+  const { model, note } = shownModel(task);
+  return (
+    <span className={`flex min-w-0 items-center gap-1 ${className}`}>
+      {note && (
+        <span role="img" aria-label={t("tasks.handover.mark")} title={note} className="flex shrink-0 text-accent-soft">
+          <ArrowRightLeft className="size-3" />
+        </span>
+      )}
+      <span className="truncate">{model || "—"}</span>
     </span>
   );
 }

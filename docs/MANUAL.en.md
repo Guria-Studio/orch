@@ -608,7 +608,11 @@ from there: **Accept** squash-merges the task's PR (`orch task accept`),
 (`vcs.provider: local`) there is no PR: Accept commits what the task left in
 its worktree and squash-merges `orch/<id>` into the base here, as the run
 does, then marks the task done; if the work conflicts with the base nothing
-changes and the error names the files, for you to send it back. A client
+changes and the error names the files, for you to send it back. Accept merges
+nothing while the task's agent is running, nor anything it cannot account for: in local mode, work in which the pre-PR guard
+finds something set to `block`; with a forge, a branch holding commits the PR
+does not have, or a PR whose head cannot be read. The task is done only once
+the merge happened, not when it was only queued. A client
 session does not get the tab unless `api_task_diff` is in
 `dashboard.stakeholder_routes`.
 

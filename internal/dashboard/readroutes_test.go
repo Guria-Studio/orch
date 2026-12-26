@@ -69,8 +69,9 @@ type fakeState struct {
 	inFlight    []state.Dispatch
 	inFlightErr error
 	// runEnds is how each run ended, by run id; a run not in it has no events.
-	runEnds   map[string]state.RunEnd
-	runEndErr error
+	runEnds      map[string]state.RunEnd
+	runEndErr    error
+	serverEvents []state.Event
 	// eventAsks counts the calls of LastEventByTask.
 	eventAsks int
 	// allEventAsks counts the calls of AllEvents.
@@ -100,6 +101,8 @@ func (f *fakeState) Events(_ context.Context, taskID string, n int) ([]state.Eve
 	}
 	return out, nil
 }
+
+func (f *fakeState) Runs(context.Context) ([]state.Run, error) { return f.runs, nil }
 
 func (f *fakeState) LatestRun(context.Context) (state.Run, error) {
 	if f.runsErr != nil {
@@ -223,6 +226,10 @@ func (f *fakeState) appendEvent(e state.Event) {
 
 func (f *fakeState) CountDoneLastNDays(_ context.Context, _ int) (int, error) {
 	return f.done7d, f.done7dErr
+}
+
+func (f *fakeState) ServerEvents(context.Context, time.Time) ([]state.Event, error) {
+	return f.serverEvents, nil
 }
 
 func (f *fakeState) LastEventByTask(_ context.Context, taskIDs []string) (map[string]state.Event, error) {

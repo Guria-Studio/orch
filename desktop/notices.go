@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -55,11 +56,12 @@ var noticeTexts = map[string]noticeText{
 		many:     "%s: %d things need you",
 		runDied:  "The run died with work left",
 		reasons: map[project.AttentionReason]string{
-			project.AttentionQuestion:  "%s asks a question",
-			project.AttentionBlocked:   "%s is blocked",
-			project.AttentionStalled:   "The agent of %s stalled",
-			project.AttentionLooping:   "The agent of %s is looping",
-			project.AttentionCIFailing: "The CI of %s is failing",
+			project.AttentionQuestion:   "%s asks a question",
+			project.AttentionServerDown: "%s waits: its model server is not available",
+			project.AttentionBlocked:    "%s is blocked",
+			project.AttentionStalled:    "The agent of %s stalled",
+			project.AttentionLooping:    "The agent of %s is looping",
+			project.AttentionCIFailing:  "The CI of %s is failing",
 		},
 		other:   "%s needs attention",
 		blocked: "%d blocked task(s)",
@@ -79,11 +81,12 @@ var noticeTexts = map[string]noticeText{
 		many:     "%s: %d cosas te necesitan",
 		runDied:  "La ejecución murió con trabajo pendiente",
 		reasons: map[project.AttentionReason]string{
-			project.AttentionQuestion:  "%s hace una pregunta",
-			project.AttentionBlocked:   "%s está bloqueada",
-			project.AttentionStalled:   "El agente de %s está detenido",
-			project.AttentionLooping:   "El agente de %s está en bucle",
-			project.AttentionCIFailing: "El CI de %s está fallando",
+			project.AttentionQuestion:   "%s hace una pregunta",
+			project.AttentionServerDown: "%s espera: el servidor de su modelo no está disponible",
+			project.AttentionBlocked:    "%s está bloqueada",
+			project.AttentionStalled:    "El agente de %s está detenido",
+			project.AttentionLooping:    "El agente de %s está en bucle",
+			project.AttentionCIFailing:  "La CI de %s está fallando",
 		},
 		other:   "%s requiere atención",
 		blocked: "Tareas bloqueadas: %d",
@@ -103,11 +106,12 @@ var noticeTexts = map[string]noticeText{
 		many:     "%s: %d coisas precisam de você",
 		runDied:  "A execução morreu com trabalho pendente",
 		reasons: map[project.AttentionReason]string{
-			project.AttentionQuestion:  "%s faz uma pergunta",
-			project.AttentionBlocked:   "%s está bloqueada",
-			project.AttentionStalled:   "O agente de %s está parado",
-			project.AttentionLooping:   "O agente de %s está em loop",
-			project.AttentionCIFailing: "O CI de %s está falhando",
+			project.AttentionQuestion:   "%s faz uma pergunta",
+			project.AttentionServerDown: "%s está esperando: o servidor do modelo não está disponível",
+			project.AttentionBlocked:    "%s está bloqueada",
+			project.AttentionStalled:    "O agente de %s está parado",
+			project.AttentionLooping:    "O agente de %s está em loop",
+			project.AttentionCIFailing:  "A CI de %s está falhando",
 		},
 		other:   "%s precisa de atenção",
 		blocked: "Tarefas bloqueadas: %d",
@@ -233,9 +237,14 @@ func changes(prev, cur []portfolioRow, lang string) []Notice {
 // newItems are r's items that were not in b, the reading before it, and that
 // ask something of the person.
 func newItems(b, r portfolioRow) []project.AttentionItem {
-	// What tells an item from another. The words may change under it.
+	// What tells an item from another. The words may change under it, but for
+	// the server a paused server's detail begins with: one task may find two.
 	key := func(i project.AttentionItem) project.AttentionItem {
-		return project.AttentionItem{TaskID: i.TaskID, Reason: i.Reason, Since: i.Since}
+		k := project.AttentionItem{TaskID: i.TaskID, Reason: i.Reason, Since: i.Since}
+		if i.Reason == project.AttentionServerDown {
+			k.Detail, _, _ = strings.Cut(i.Detail, " ")
+		}
+		return k
 	}
 	had := map[project.AttentionItem]bool{}
 	newest := ""
@@ -283,10 +292,14 @@ func (t noticeText) item(i project.AttentionItem) string {
 	return what + ": " + i.Title
 }
 
-// short names an item among others.
+// short names an item among others. A paused server's title is that of the task
+// that found it, which may be in the list on its own: it is named by the words.
 func (t noticeText) short(i project.AttentionItem) string {
 	if i.Reason == project.AttentionRunDied {
 		return t.runDied
+	}
+	if i.Reason == project.AttentionServerDown {
+		return fmt.Sprintf(t.reasons[i.Reason], i.TaskID)
 	}
 	return cmp.Or(i.Title, i.TaskID)
 }

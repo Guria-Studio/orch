@@ -220,6 +220,7 @@ func (s *Server) runSpend(ctx context.Context, run project.RunInfo) *float64 {
 // could not be read. As a project.AttentionReader it gives that answer again,
 // so a page that needs it for more than the attention asks for it once.
 type newestEvents struct {
+	state StateReader
 	project.StatusReader
 	events map[string]project.Event
 	err    error
@@ -237,7 +238,11 @@ func (s *Server) readNewestEvents(ctx context.Context, tasks []model.Task) newes
 		}
 	}
 	events, err := s.state.LastEventByTask(ctx, open)
-	return newestEvents{StatusReader: s.state, events: events, err: err}
+	return newestEvents{state: s.state, StatusReader: s.state, events: events, err: err}
+}
+
+func (n newestEvents) ServerEvents(ctx context.Context, since time.Time) ([]project.Event, error) {
+	return n.state.ServerEvents(ctx, since)
 }
 
 // needsAttention is what needs a person, as it goes on the wire. nil when it

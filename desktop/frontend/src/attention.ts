@@ -1,3 +1,4 @@
+import type { MessageKey } from "./i18n";
 import { projectBase, type AttentionReason, type NeedsAttention, type Project, type ProjectTasks, type Task } from "./api";
 
 // docs/arch/005-orca-style-sidebar.md C6 and decision D9. Signatures from F12.1.
@@ -10,9 +11,16 @@ export type ShownReason = AttentionReason | "other";
 // What needs a person is decided by the server (internal/project/attention.go),
 // whose list each project carries. Its reasons, the most urgent first; one
 // this app does not know goes last among the urgent ones.
-const URGENCY: ShownReason[] = ["run_died", "question", "blocked", "stalled", "looping", "ci_failing", "other", "budget_wait"];
+const URGENCY: ShownReason[] = ["run_died", "question", "server_down", "blocked", "stalled", "looping", "ci_failing", "other", "budget_wait"];
 export const byUrgency = (a: ShownReason, b: ShownReason): number => URGENCY.indexOf(a) - URGENCY.indexOf(b);
 export const shownReason = (r: string): ShownReason => URGENCY.find((known) => known === r) ?? "other";
+
+// A server_down detail is "<server> (<reason>): <routes>": the reason is a code,
+// said here in words, the web page's. A text of another shape is shown as it is.
+export function serverDownDetail(detail: string, t: (key: MessageKey) => string): string {
+  const m = /^(\S+) \((down|key|failing)\): (.*)$/.exec(detail);
+  return m ? `${m[1]} (${t(`agentsPanel.attention.server_reason.${m[2] as "down" | "key" | "failing"}`)}): ${m[3]}` : detail;
+}
 
 // Unparseable timestamps sort last, so a bad value never throws the order off.
 const millis = (s: string): number => {
@@ -41,7 +49,8 @@ function olderServerReason(t: Task): OperatorReason | "ci_failing" | null {
 // agent that went silent (#533) or repeats itself. Null for everything else.
 export function needsOperator(t: Task, p?: Pick<Project, "needs_attention"> | null): OperatorReason | null {
   const list = p?.needs_attention;
-  const item = list?.items.find((i) => i.task_id === t.id);
+  // A paused server's item names the task that found it, and asks nothing of its agent.
+  const item = list?.items.find((i) => i.task_id === t.id && i.reason !== "server_down");
   // A task the cut may have left out is read by the page's rules.
   const reason = item ? item.reason : !list || mayHideUrgent(list) ? olderServerReason(t) : null;
   return reason === "question" || reason === "stalled" || reason === "looping" ? reason : null;

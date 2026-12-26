@@ -2,13 +2,18 @@ package receipt
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/pricing"
+	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -213,4 +218,107 @@ func TestSummaryAsksToAnswerAQuestion(t *testing.T) {
 		}
 	}
 	t.Errorf("no action answers D: %+v", r.Summary("en", false).Actions)
+}
+
+// failureClasses is every providers.Failure constant, read from that
+// package's source: a list copied here would not grow with the next class.
+func failureClasses(t *testing.T) []providers.Failure {
+	t.Helper()
+	files, err := filepath.Glob("../providers/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []providers.Failure
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			spec, ok := n.(*ast.ValueSpec)
+			if !ok {
+				return true
+			}
+			if typ, ok := spec.Type.(*ast.Ident); !ok || typ.Name != "Failure" {
+				return true
+			}
+			for _, v := range spec.Values {
+				lit, ok := v.(*ast.BasicLit)
+				if !ok {
+					t.Fatalf("%s: a Failure constant that is not a string literal", path)
+				}
+				s, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, providers.Failure(s))
+			}
+			return true
+		})
+	}
+	if len(out) == 0 {
+		t.Fatal("no providers.Failure constant found")
+	}
+	return out
+}
+
+func TestSummaryWordsEveryFailureClass(t *testing.T) {
+	for _, class := range failureClasses(t) {
+		for _, lang := range []string{"en", "es", "pt"} {
+			if words[lang]["class."+string(class)] == "" {
+				t.Errorf("%s: no words for failure class %q", lang, class)
+			}
+		}
+	}
+}
+
+func TestSummarySaysAStoppedServerAndAStuckAgent(t *testing.T) {
+	cases := []struct {
+		lang  string
+		class providers.Failure
+		want  string
+	}{
+		{"en", providers.FailureServerDown, "B stopped: its model server was not available."},
+		{"es", providers.FailureServerDown, "B se detuvo: el servidor de su modelo no estaba disponible."},
+		{"pt", providers.FailureServerDown, "B parou: o servidor do modelo não estava disponível."},
+		{"en", providers.FailureStuck, "B stopped: its agent was stuck and was stopped."},
+		{"es", providers.FailureStuck, "B se detuvo: su agente quedó trabado y se lo detuvo."},
+		{"pt", providers.FailureStuck, "B parou: o agente travou e foi interrompido."},
+	}
+	for _, c := range cases {
+		r := &Receipt{RunID: "r", Finished: true, Blocked: []TaskRef{{TaskID: "B", Cause: "failure", FailureClass: string(c.class)}}}
+		if got := r.Summary(c.lang, false).Text(); !strings.Contains(got, c.want+"\n") {
+			t.Errorf("%s %s: summary = %q, want the line %q", c.lang, c.class, got, c.want)
+		}
+	}
+}
+
+// A PR that Accept merged while the run was live is not asked to be merged.
+func TestSummarySkipsAMergedPR(t *testing.T) {
+	url := "https://github.com/x/y/pull/7"
+	note, _ := json.Marshal(map[string]string{"author": "operator", "body": "PR merged: " + url})
+	events := []state.Event{
+		{RunID: "r", EventType: "success", TaskID: "A", TS: "2026-09-10T10:00:00Z"},
+		{RunID: "r", EventType: "pr_created", TaskID: "A", TS: "2026-09-10T10:01:00Z", Extra: map[string]any{"pr_url": url}},
+	}
+	tasks := []state.TaskRuntime{{ID: "A", Status: model.StatusDone, CIStatus: "success", Comments: []json.RawMessage{note}}}
+	r := Build(events, nil, tasks, nil, pricing.Table{}, "r")
+	if a := r.Summary("en", false).Actions; len(a) != 0 {
+		t.Errorf("actions = %+v, want none", a)
+	}
+}
+
+// A task accepted while its retry waited is done, not forgotten.
+func TestAcceptedDuringARetryWaitCountsAsDone(t *testing.T) {
+	ev := func(typ, ts string) state.Event {
+		return state.Event{RunID: "r", EventType: typ, TaskID: "A", TS: "2026-09-10T" + ts + "Z"}
+	}
+	events := []state.Event{ev("dispatch", "10:00:00"), ev("fail", "10:01:00"), ev("retry", "10:01:00"), ev("sprint_done", "10:10:00")}
+	tasks := []state.TaskRuntime{{ID: "A", Status: model.StatusDone, UpdatedAt: "2026-09-10T10:05:00Z"}}
+	if r := Build(events, nil, tasks, nil, pricing.Table{}, "r"); len(r.Done) != 1 || len(r.Blocked) != 0 {
+		t.Errorf("done = %v, blocked = %v; want A done", r.Done, r.Blocked)
+	}
 }

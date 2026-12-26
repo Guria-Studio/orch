@@ -375,3 +375,51 @@ func TestLastEventByTaskIsScopedToItsProject(t *testing.T) {
 		t.Errorf("zulu sees %d of alpha's events", len(got))
 	}
 }
+
+// A pause written in the second the run started is one of its pauses, and the
+// rows before it are not read: the index by time finds where to begin.
+func TestServerEventsSince(t *testing.T) {
+	ctx := context.Background()
+	b := seeded(t, "T1", "T2", "T3")
+	for _, r := range []struct{ task, ts string }{
+		{"T1", "2026-09-11T09:59:59Z"}, {"T2", "2026-09-11T10:00:00Z"}, {"T3", "2026-09-11T10:00:01Z"},
+	} {
+		if err := b.AppendEvent(ctx, "run-1", Event{EventType: "route_paused", TaskID: r.task, TS: r.ts}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	since := time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC)
+	got, err := b.ServerEvents(ctx, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, e := range got {
+		ids = append(ids, e.TaskID)
+	}
+	if !slices.Equal(ids, []string{"T2", "T3"}) {
+		t.Errorf("read %q, want T2 and T3", ids)
+	}
+
+	q, args := serverEventsQuery(b.projectID, since)
+	rows, err := b.db.read.QueryContext(ctx, "EXPLAIN QUERY PLAN "+q, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var step string
+		if err := rows.Scan(&id, &parent, &unused, &step); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, step)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if all := strings.Join(plan, "; "); !strings.Contains(all, "idx_events_project_ts (project_id=? AND ts>?)") {
+		t.Errorf("plan = %s, want a search of idx_events_project_ts from the run's start", all)
+	}
+}
