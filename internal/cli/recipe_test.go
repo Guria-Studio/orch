@@ -150,7 +150,7 @@ func TestInitRefusesARecipe(t *testing.T) {
 			[]string{"--recipe", "own", "--exec", "mine/gone", "--review", "glm", "--ocr-provider", "lab"}, "does not list"},
 		"not installed": {[]string{"claude"}, economicFlags, "opencode is not installed"},
 		// "-empty" is a CLI that lists nothing.
-		"no list": {[]string{"claude", "opencode-empty"}, economicFlags, "opencode auth login"},
+		"no list":                {[]string{"claude", "opencode-empty"}, economicFlags, "opencode auth login"},
 		"no claude nor codex":    {[]string{"opencode"}, economicFlags, "claude or codex"},
 		"an unknown recipe":      {[]string{"claude"}, []string{"--recipe", "cheap"}, "simple, economic or own"},
 		"a model with no recipe": {[]string{"claude"}, []string{"--exec", "x/y"}, "--recipe"},
