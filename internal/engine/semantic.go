@@ -205,9 +205,8 @@ func (p *CIPoller) semanticBlocked(ctx context.Context, s *Scheduler, row state.
 		merge, err = p.Worktree.MergeBase(ctx, row.ID, base)
 	}
 	if err != nil {
-		s.logger().Warn("semantic collision: merging the base for the agent failed; blocking", "task", row.ID, "err", err)
 		p.dropWorktree(ctx, s, row.ID)
-		p.block(ctx, s, row, reason, false)
+		p.unsent(ctx, s, row, reason, "merging the base for the agent failed: "+err.Error())
 		return true
 	}
 	if err := writeFeedback(wtPath, "Semantic collision with "+base+" — please fix", collisionFeedback(base, block)); err != nil {

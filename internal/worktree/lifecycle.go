@@ -1009,6 +1009,35 @@ func (m *Manager) Recreate(taskID string) (string, error) {
 	return wtPath, nil
 }
 
+// baseMerge is the head of a task's branch around a merge of the base.
+type baseMerge struct{ before, after string }
+
+// UndoMerge takes back the merge MergeBase committed, while it is still the
+// head of the task's branch: what is left is what the branch already had, so
+// no salvage branch is made for orch's own merge. Anything committed on top
+// stays, merge and all.
+func (m *Manager) UndoMerge(taskID string) error {
+	m.mu.Lock()
+	merge, ok := m.merged[taskID]
+	delete(m.merged, taskID)
+	m.mu.Unlock()
+	wt := m.WorktreePath(taskID)
+	if !ok || !pathExists(wt) || m.headBranch(taskID, wt) != m.BranchName(taskID) {
+		return nil
+	}
+	head, err := m.run(taskID, "git", "-C", wt, "rev-parse", "HEAD")
+	if err != nil {
+		return fmt.Errorf("worktree: reading the head of %s: %w", taskID, err)
+	}
+	if strings.TrimSpace(head) != merge.after {
+		return nil
+	}
+	if _, err := m.run(taskID, "git", "-C", wt, "reset", "--quiet", "--keep", merge.before); err != nil {
+		return fmt.Errorf("worktree: undoing the merge of the base into %s: %w", taskID, err)
+	}
+	return nil
+}
+
 // MergeResult is what merging the base into a task's worktree left there.
 type MergeResult struct {
 	// Moved reports whether the merge brought anything in: false when the
@@ -1052,6 +1081,9 @@ func (m *Manager) MergeBase(taskID, baseBranch string) (MergeResult, error) {
 		}
 		if after != before {
 			m.reinstallIfLockfileChanged(taskID, wt, before, after)
+			m.mu.Lock()
+			m.merged[taskID] = baseMerge{strings.TrimSpace(before), strings.TrimSpace(after)}
+			m.mu.Unlock()
 		}
 		return MergeResult{Moved: after != before}, nil
 	}

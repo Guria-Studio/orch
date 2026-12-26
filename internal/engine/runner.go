@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -207,6 +208,10 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 	if err := r.reconcile(ctx, "startup"); err != nil {
 		s.logger().Warn("startup reconcile failed; continuing", "err", err)
 	}
+	r.reclaimStranded(ctx)
+
+	// However the run ends.
+	defer r.releaseQueued(context.WithoutCancel(ctx))
 
 	r.startStopRequests(ctx)
 
@@ -408,6 +413,101 @@ func (r *Runner) drain(ctx context.Context, interrupted bool) (int, error) {
 		return ExitInterrupted, nil
 	}
 	return 0, nil
+}
+
+// busy is the tasks with a dispatch row: an agent, or work not recorded yet.
+func (r *Runner) busy(ctx context.Context) (map[string]bool, error) {
+	ids := map[string]bool{}
+	if r.Dispatches == nil {
+		return ids, nil
+	}
+	rows, err := r.Dispatches.InFlightDispatches(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing in-flight dispatches: %w", err)
+	}
+	for _, row := range rows {
+		ids[row.TaskID] = true
+	}
+	return ids, nil
+}
+
+// releaseQueued puts the retries a run ends without starting back to todo. The
+// database still has a failed attempt's task in progress, which no later run
+// would dispatch; its branch, hand-over and pull request stay as they are.
+func (r *Runner) releaseQueued(ctx context.Context) {
+	s := r.Scheduler
+	if s.Backend == nil || len(s.RetryQueue()) == 0 {
+		return
+	}
+	busy, err := r.busy(ctx)
+	if err != nil {
+		s.logger().Error("releasing the queued retries failed; `orch reset` puts them back", "err", err)
+		return
+	}
+	for _, item := range s.RetryQueue() {
+		id := item.Task.ID
+		if busy[id] || !s.taskStatusIs(ctx, id, model.StatusInProgress) {
+			continue
+		}
+		if err := s.Backend.Transition(ctx, id, model.StatusTodo, "the run ended before this retry started"); err != nil {
+			s.logger().Error("releasing a queued retry failed; `orch reset` puts it back", "task", id, "err", err)
+		}
+	}
+}
+
+// reclaimStranded puts back to todo what orch left in progress with nothing
+// behind it: an orch killed while a retry waited, or a release before 0.39,
+// wrote no more. Only the task's move to in progress says who made it, and a
+// task a person moved may be theirs to work on, so it stays and is named.
+func (r *Runner) reclaimStranded(ctx context.Context) {
+	s := r.Scheduler
+	if s.Backend == nil || r.Attempts == nil {
+		return
+	}
+	busy, err := r.busy(ctx)
+	if err != nil {
+		s.logger().Warn("looking for tasks left in progress failed", "err", err)
+		return
+	}
+	var left []string
+	for _, t := range s.Queue.AllTasks() {
+		if st, _ := s.Queue.Status(t.ID); st != model.StatusInProgress || busy[t.ID] {
+			continue
+		}
+		row, err := r.Attempts.Task(ctx, t.ID)
+		if err != nil || row.Status != model.StatusInProgress {
+			continue
+		}
+		// With --task-locks another orch may be waiting to retry it.
+		if s.Opts.UseTaskLocks || !dispatchedByOrch(row) {
+			left = append(left, t.ID)
+			continue
+		}
+		if err := s.Backend.Transition(ctx, t.ID, model.StatusTodo, "left in progress by a run that ended; no agent is on it"); err != nil {
+			s.logger().Error("putting a task back to todo failed", "task", t.ID, "err", err)
+			continue
+		}
+		if err := s.Queue.MarkTodo(t.ID); err != nil {
+			s.logger().Error("resetting a task to todo failed", "task", t.ID, "err", err)
+		}
+	}
+	if len(left) > 0 {
+		s.logger().Warn("in progress with no agent of orch's on them, and left alone; if nobody is working on them, "+
+			"`orch reset --requeue` puts them back to todo", "tasks", strings.Join(left, ", "))
+	}
+}
+
+// dispatchedByOrch reports whether the task's last move to in progress, which
+// started_at dates, was orch's own dispatch.
+func dispatchedByOrch(row state.TaskRuntime) bool {
+	for _, raw := range row.Comments {
+		var c struct{ Author, Body, At string }
+		if json.Unmarshal(raw, &c) == nil && c.At == row.StartedAt &&
+			c.Author == "orch" && strings.HasPrefix(c.Body, dispatchNote) {
+			return true
+		}
+	}
+	return false
 }
 
 // recordRunEnded writes how the run ended (D2). Run says what may follow it.
@@ -630,7 +730,7 @@ func (r *Runner) ciRows(ctx context.Context) ([]state.TaskRuntime, error) {
 	}
 	var out []state.TaskRuntime
 	for _, row := range rows {
-		if _, ok := r.Scheduler.Queue.Task(row.ID); ok && row.PRURL != "" {
+		if _, ok := r.Scheduler.Queue.Task(row.ID); ok && row.PRURL != "" && !r.Scheduler.setBack(row.ID) {
 			out = append(out, row)
 		}
 	}

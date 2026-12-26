@@ -186,7 +186,12 @@ func (s *Scheduler) startAfresh(id string) {
 // noRoute is why a task with nowhere to go is blocked. reason is cut so that
 // what to set survives the length a reason is kept at.
 func noRoute(reason string) string {
-	tail := "; " + model.NoHandoverRoute + ": set escalation_model on the route or supervision.handover_to"
+	return keepTail(reason, "; "+model.NoHandoverRoute+": set escalation_model on the route or supervision.handover_to")
+}
+
+// keepTail appends tail to reason, cut so that tail survives the length a
+// reason is kept at.
+func keepTail(reason, tail string) string {
 	if r := []rune(reason); len(r)+len([]rune(tail)) > reasonLimit {
 		reason = string(r[:reasonLimit-len([]rune(tail))])
 	}
