@@ -252,4 +252,25 @@ func TestTheRemoteBaseIsAskedAgain(t *testing.T) {
 	if got := f.s.reviewBase(ctx, "C-1"); got != merged {
 		t.Errorf("after taking it in: base = %q, want %q", got, merged)
 	}
+
+	// The task takes a second sibling in, and a third is merged before it is
+	// verified: the base is what it shares with origin's answer.
+	sibling := func(name string) string {
+		write(t, filepath.Join(root, name), "s\n")
+		gitRun(t, root, "add", name)
+		gitRun(t, root, "commit", "-qm", name)
+		gitRun(t, root, "push", "-q", "origin", "main")
+		return strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	}
+	taken := sibling("second.txt")
+	gitRun(t, wt, "merge", "-q", "--ff-only", taken)
+	sibling("third.txt")
+	if got := f.s.reviewBase(ctx, "C-1"); got != taken {
+		t.Errorf("with origin ahead of the task: base = %q, want %q", got, taken)
+	}
+	// It never goes back, whatever the task's branch is moved to.
+	gitRun(t, wt, "reset", "-q", "--hard", first)
+	if got := f.s.reviewBase(ctx, "C-1"); got != taken {
+		t.Errorf("after the branch moved back: base = %q, want %q", got, taken)
+	}
 }
