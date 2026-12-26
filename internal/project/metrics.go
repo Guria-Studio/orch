@@ -320,3 +320,15 @@ func finish(r *MetricsRow) *MetricsRow {
 	}
 	return r
 }
+
+// SpendTask is the task a spend row is part of: a review's row is its task's,
+// and an AI summary's is no task's ("").
+func SpendTask(id string) string {
+	if task, _, ok := state.ReviewedTask(id); ok {
+		return task
+	}
+	if state.IsSyntheticSpend(id) {
+		return ""
+	}
+	return id
+}
