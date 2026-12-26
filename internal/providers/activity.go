@@ -18,7 +18,7 @@ type Step struct {
 }
 
 // The kinds of Step. StepStart opens an attempt (claude's `init`, codex's
-// `thread.started`; opencode has none), so a reader of a log that several
+// `thread.started`, pi's `session`; opencode has none), so a reader of a log that several
 // attempts appended to can show the last one alone.
 const (
 	StepStart = "start"
@@ -40,8 +40,8 @@ func ActivityOf(line []byte) []Step {
 }
 
 // FullActivityOf reads one line of a dispatch log — claude's stream-json, codex's
-// `--json`, opencode's `--format json` — into the steps it records. The
-// formats do not share a `type` value that means different things, so the
+// `--json`, opencode's `--format json`, pi's `--mode json` — into the steps
+// it records. The formats do not share a `type` value that means different things, so the
 // line says which CLI wrote it; gemini and agy write one object at the end
 // and yield nothing until then. A line that is not a JSON object yields
 // nothing: stderr, or the partial line a tail started in.
@@ -92,6 +92,16 @@ func FullActivityOf(line []byte) []Step {
 	case "step_finish":
 		if part, ok := asObject(obj["part"]); ok && asString(part["reason"]) == "stop" {
 			return []Step{{Kind: StepEnd, Detail: "stop"}}
+		}
+	// pi. A call shows when it starts; its updates and a good end are nothing.
+	case "session":
+		return []Step{{Kind: StepStart}}
+	case "tool_execution_start":
+		args, _ := asObject(obj["args"])
+		return []Step{{Kind: StepTool, Tool: asString(obj["toolName"]), Detail: piTarget(args)}}
+	case "tool_execution_end":
+		if pyTruthy(obj["isError"]) {
+			return piToolError(obj)
 		}
 	// codex and opencode both
 	case "error":
@@ -215,6 +225,32 @@ func opencodeTool(obj map[string]any) []Step {
 		return []Step{{Kind: StepError, Detail: asString(part["tool"]) + ": " + asString(st["error"])}}
 	}
 	return []Step{{Kind: StepTool, Tool: asString(part["tool"]), Detail: toolTarget(input)}}
+}
+
+// piTarget is toolTarget on one line, with what pi's arguments add to tell two
+// calls apart: grep's and find's pattern (their path alone is the same for
+// every search) and the line a read starts at.
+func piTarget(args map[string]any) string {
+	target := toolTarget(args)
+	if pattern := asString(args["pattern"]); pattern != "" {
+		target = pattern
+		if path := asString(args["path"]); path != "" {
+			target += " in " + path
+		}
+	}
+	if offset := toInt(args["offset"]); offset > 1 {
+		target += ":" + pyStr(offset)
+	}
+	return strings.Join(strings.Fields(target), " ")
+}
+
+func piToolError(obj map[string]any) []Step {
+	result, _ := asObject(obj["result"])
+	detail := piText(result)
+	if detail == "" {
+		detail = "tool failed"
+	}
+	return []Step{{Kind: StepError, Detail: asString(obj["toolName"]) + ": " + detail}}
 }
 
 // toolTarget is the one input field that says what a tool call was about,

@@ -130,6 +130,18 @@ func TestActivityOf(t *testing.T) {
 			},
 		},
 		{
+			// The read failed; tool_execution_update is not a second call.
+			name:    "pi 0.73.1 success",
+			fixture: []string{"pi", "0.73.1", "success.jsonl"},
+			want: []Step{
+				{Kind: StepStart},
+				{Kind: StepTool, Tool: "read", Detail: "README.md"},
+				{Kind: StepError, Detail: "read: ENOENT: no such file or directory, access '/work/app/README.md'"},
+				{Kind: StepTool, Tool: "write", Detail: "README.md"},
+				{Kind: StepTool, Tool: "bash", Detail: `scripts/task-finish.sh F0.T1 "Added Getting started section to README.md: project overview + install/run steps." "pi/gpt-5.4-nano"`},
+			},
+		},
+		{
 			name:    "codex 0.154.0 unknown model",
 			fixture: []string{"codex", "0.154.0", "unknown-model.jsonl"},
 			want: []Step{
@@ -158,6 +170,28 @@ func TestActivityOf(t *testing.T) {
 				if got[i] != tt.want[i] {
 					t.Errorf("step %d = %#v, want %#v", i, got[i], tt.want[i])
 				}
+			}
+		})
+	}
+}
+
+// The engine takes two calls with one target for the same call, so pi's
+// target keeps what tells them apart, on one line.
+func TestActivityOfPiTargets(t *testing.T) {
+	tests := []struct{ name, tool, args, want string }{
+		{"command of several lines", "bash", `{"command":"cat <<EOF > a\n  x\nEOF"}`, "cat <<EOF > a x EOF"},
+		{"another part of a file", "read", `{"path":"a.go","offset":201,"limit":200}`, "a.go:201"},
+		{"grep in a directory", "grep", `{"pattern":"TODO","path":"src"}`, "TODO in src"},
+		{"find with no directory", "find", `{"pattern":"*.go"}`, "*.go"},
+		{"ls", "ls", `{"path":"src"}`, "src"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// The start line alone: a call that still runs is seen.
+			got := ActivityOf([]byte(`{"type":"tool_execution_start","toolName":"` + tt.tool + `","args":` + tt.args + `}`))
+			want := Step{Kind: StepTool, Tool: tt.tool, Detail: tt.want}
+			if len(got) != 1 || got[0] != want {
+				t.Errorf("got %#v, want %#v", got, want)
 			}
 		})
 	}
