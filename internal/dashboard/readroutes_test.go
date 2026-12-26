@@ -535,6 +535,30 @@ func TestGraphNodesAndEdges(t *testing.T) {
 	}
 }
 
+// The page adds up what attempts cost from their events: the table's price is
+// put on each as it is served.
+func TestEventsPriceTheAttempts(t *testing.T) {
+	s := newReadServer(t, &fakeState{events: []state.Event{
+		{TaskID: "T-1", EventType: "fail", TS: "2026-09-01T10:00:00Z",
+			Extra: map[string]any{"cli_model": "haiku", "cost_usd": 0.0, "tokens_in": 1_000_000.0}},
+		{TaskID: "T-2", EventType: "fail", TS: "2026-09-01T10:01:00Z",
+			Extra: map[string]any{"cli_model": "an-invented-model", "cost_usd": 0.0, "tokens_in": 10.0}},
+	}})
+
+	var got eventsPayload
+	decode(t, get(t, s, "/api/events"), &got)
+	extra := func(i int) map[string]any {
+		m, _ := got.Events[i].Raw["extra"].(map[string]any)
+		return m
+	}
+	if usd, _ := extra(0)["priced_usd"].(float64); usd <= 0 {
+		t.Errorf("priced attempt: extra = %v", extra(0))
+	}
+	if extra(1)["unpriced"] != true {
+		t.Errorf("unpriced attempt: extra = %v", extra(1))
+	}
+}
+
 func TestEventsFormatsAndLimits(t *testing.T) {
 	f := &fakeState{events: []state.Event{
 		{TaskID: "T-1", EventType: "dispatch", TS: "2026-09-01T10:00:00Z", Backend: "claude",

@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/pricing"
+	"github.com/Guria-Studio/orch/internal/project"
 )
 
 // `/api/events/stream` — the live tail, ported from `_stream` + `tail_events`
@@ -108,6 +111,10 @@ func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) {
 		}
 
 		wrote := false
+		var prices pricing.Table
+		if len(events) > 0 {
+			prices = s.pricing()
+		}
 		for _, e := range events {
 			lastID = e.ID
 			if taskID != "" && e.TaskID != taskID {
@@ -116,7 +123,7 @@ func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) {
 				// same rows forever on a project where another task is busy.
 				continue
 			}
-			if err := writeSSE(w, "event", formatEvent(e)); err != nil {
+			if err := writeSSE(w, "event", formatEvent(project.PriceAttempt(e, prices))); err != nil {
 				return
 			}
 			wrote = true

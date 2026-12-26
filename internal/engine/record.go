@@ -307,6 +307,17 @@ func outcomeEvent(runID string, d Dispatch, o Outcome, ts string, attempt int) s
 			ev.Extra[k] = v
 		}
 	}
+	// What the attempt cost, as its spend row has it, on every outcome: the
+	// ones that failed are the ones a person must see. cost_usd is what the
+	// provider billed; the tokens let a reader price the rest.
+	cost := spendRow(d, o, attempt)
+	ev.Extra["cli_model"] = cost.Model
+	ev.Extra["cost_usd"] = cost.CostUSD
+	ev.Extra["tokens_in"] = cost.TokensIn
+	ev.Extra["tokens_out"] = cost.TokensOut
+	ev.Extra["cache_read_tokens"] = cost.CacheReadTokens
+	ev.Extra["cache_creation_tokens"] = cost.CacheCreationTokens
+	ev.Extra["reasoning_tokens"] = cost.ReasoningTokens
 	if o.Stopped {
 		// The run's answer to the operator's request, and the attempt's
 		// outcome in one row: cancelled, not failed.
@@ -322,7 +333,6 @@ func outcomeEvent(runID string, d Dispatch, o Outcome, ts string, attempt int) s
 	case o.Result.Success:
 		ev.EventType = EventSuccess
 		// Python's success event carries cost and duration, not exit_code.
-		ev.Extra["cost_usd"] = o.Result.CostUSD
 		ev.Extra["duration_s"] = o.Duration.Seconds()
 		return ev
 	case o.TimedOut:

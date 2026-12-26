@@ -17,6 +17,8 @@ func written(fields ...string) EventSpec { return EventSpec{Fields: fields, Writ
 var outcomeFields = []string{
 	"permission_denials", "quota", "effective_model", "effective_effort",
 	"effective_service_tier", "recovered",
+	"cli_model", "cost_usd", "tokens_in", "tokens_out", "cache_read_tokens",
+	"cache_creation_tokens", "reasoning_tokens",
 }
 
 func withOutcome(fields ...string) EventSpec {
@@ -29,10 +31,11 @@ func withOutcome(fields ...string) EventSpec {
 // page. AppendEvent does not refuse a field, because an old binary's rows must
 // still load. A field added to an event is added here.
 var EventFields = map[string]EventSpec{
-	"dispatch":      written("pid", "cli_model", "attempt", "effort", "service_tier"),
-	"success":       withOutcome("attempt", "cost_usd", "duration_s"),
-	"fail":          withOutcome("attempt", "reason", "exit_code", "failure_class"),
-	"timeout":       withOutcome("attempt", "reason", "exit_code", "failure_class"),
+	"dispatch": written("pid", "cli_model", "attempt", "effort", "service_tier"),
+	"success":  withOutcome("attempt", "duration_s"),
+	// verdict: the row that says the task is blocked, beside the outcome.
+	"fail":          withOutcome("attempt", "reason", "exit_code", "failure_class", "verdict"),
+	"timeout":       withOutcome("attempt", "reason", "exit_code", "failure_class", "verdict"),
 	"operator_stop": withOutcome("hold", "stopped", "exit_code", "pid", "requested_by", "attempt"),
 
 	"retry": written("attempt", "reason", "cli_model", "failure_class"),

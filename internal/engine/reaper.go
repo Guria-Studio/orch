@@ -851,6 +851,8 @@ func (s *Scheduler) blockTask(ctx context.Context, entry *InFlight, reason strin
 				"exit_code":     out.Result.ExitCode,
 				"attempt":       entry.Attempt,
 				"failure_class": string(out.Failure),
+				// Not an attempt of its own: its cost is on the outcome.
+				"verdict": true,
 			}); err != nil {
 			s.logger().Error("recording the failure failed", "task", entry.Task.ID, "err", err)
 		}
