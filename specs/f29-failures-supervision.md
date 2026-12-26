@@ -599,6 +599,11 @@ try again. For `failing` the count is left at two, so one more such failure paus
 again; `key` pauses again at the first. A successful or otherwise-failed attempt on the
 server sets the count to zero.
 
+A `route_paused` that only repeats a `key` pause carries `since`, when that pause began,
+and the attention item keeps that time, so `orch wait --since` wakes for it once. The
+30-minute stall warning does not fire while a key is wrong, each retry counting as
+progress: `ServerDown` has already told the person.
+
 No capture of pi against a closed port is needed: the markers above are the test input.
 
 Done when: these tests pass and were seen failing first —

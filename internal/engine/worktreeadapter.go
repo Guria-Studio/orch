@@ -79,6 +79,10 @@ func (a managerAdapter) Remove(_ context.Context, taskID string) error {
 	return a.m.Remove(taskID)
 }
 
+func (a managerAdapter) Continue(_ context.Context, taskID, baseBranch string, setupEnv []string) (string, bool, error) {
+	return a.m.Continue(taskID, baseBranch, setupEnv)
+}
+
 func (a managerAdapter) Recreate(_ context.Context, taskID string) (string, error) {
 	return a.m.Recreate(taskID)
 }

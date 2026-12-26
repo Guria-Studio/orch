@@ -42,7 +42,7 @@ var EventFields = map[string]EventSpec{
 	"escalate": written("attempt", "from_route", "to_route", "from_cli_model",
 		"to_cli_model", "failure_class", "reason", "cause", "after_s", "doing",
 		"ci_attempts", "pr_url"),
-	"route_paused":    written("server", "routes", "reason"),
+	"route_paused":    written("server", "routes", "reason", "since"),
 	"route_resumed":   written("server", "routes", "waited_s"),
 	"handover_capped": written("from_route", "route", "cause", "count", "after_s"),
 

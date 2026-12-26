@@ -13,6 +13,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/providers"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 func upstream(t *testing.T, message string) fakeResponse {
@@ -485,5 +486,46 @@ func TestAToolsOutputDoesNotReachTheServerMatch(t *testing.T) {
 				t.Errorf("classified %s %q from the message %q", out.Failure, out.ServerPause, out.Result.ErrorMessage)
 			}
 		})
+	}
+}
+
+// A retry with a key that is still wrong is the same pause: it says when that
+// one began, so `orch wait --since` does not wake for it again.
+func TestAKeyStillWrongKeepsTheTimeItsPauseBegan(t *testing.T) {
+	f := classifyFixture(t, upstream(t, "401 Unauthorized"))
+	began := state.FormatTS(f.s.now())
+	for i := range 3 {
+		wait := time.Duration(0)
+		if i > 0 {
+			wait = serverTimedResume
+		}
+		f.attempt(t, wait)
+	}
+	paused := f.eventsOf(EventRoutePaused)
+	if len(paused) != 3 {
+		t.Fatalf("%d pauses, want 3", len(paused))
+	}
+	for i, e := range paused[1:] {
+		if e.extra["since"] != began {
+			t.Errorf("pause %d began %v, want %s", i+2, e.extra["since"], began)
+		}
+	}
+
+	// The route comes back; a key that goes wrong later is a new pause.
+	f.answer(t, "C-1", okResponse())
+	f.attempt(t, serverTimedResume)
+	q, err := NewTaskQueue([]model.Task{task("C-1", 1, "local/a")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Queue = q
+	f.backend.mu.Lock()
+	f.backend.status["C-1"] = model.StatusTodo
+	f.backend.mu.Unlock()
+	f.answer(t, "C-1", upstream(t, "401 Unauthorized"))
+	f.attempt(t, time.Second)
+	paused = f.eventsOf(EventRoutePaused)
+	if len(paused) != 4 || paused[3].extra["since"] != nil {
+		t.Errorf("pauses = %d, the last began %v, want a new one", len(paused), paused[len(paused)-1].extra["since"])
 	}
 }

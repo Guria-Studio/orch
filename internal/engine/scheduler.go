@@ -269,6 +269,10 @@ type Scheduler struct {
 	// conflictRetry is the merge a conflict retry's agent resolves, by task,
 	// for its prompt (#438).
 	conflictRetry map[string]*prompt.Conflict
+	// tries counts each task's failures on its small route, and attemptBase
+	// the attempts it had before it was handed over (F29).
+	tries       map[string]int
+	attemptBase map[string]int
 	// verifyAttempts counts each task's local verify send-backs.
 	verifyAttempts map[string]int
 	// verifyRejected is what the local verify last rejected, by task, until
@@ -499,7 +503,7 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 		}
 		if !ok {
 			if key != task.Model {
-				s.blockAtDispatch(ctx, task, s.Routes[task.Model], goneRoute(key))
+				s.blockAtDispatch(ctx, task, s.Routes[task.Model], noRoute(goneRoute(key)))
 				continue
 			}
 			// Validated at startup (FR-D-6); this is the safety net, and it
@@ -573,6 +577,8 @@ func (s *Scheduler) finishedElsewhere(ctx context.Context, taskID string) bool {
 	delete(s.lastFailure, taskID)
 	delete(s.conflictRetry, taskID)
 	delete(s.deferReasons, taskID)
+	delete(s.tries, taskID)
+	delete(s.attemptBase, taskID)
 	return true
 }
 
@@ -834,6 +840,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// instructions — Python renders it at the same point, for the same
 	// reason.
 	rules, lessons := s.lessonsFor(ctx, task, workdir)
+	trail := s.taskComments(ctx, task.ID)
 	// The prompt names the route the task runs on.
 	prompted := task
 	prompted.Model = s.keyOf(ctx, task)
@@ -847,7 +854,8 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		ReportFindings: s.Opts.Cfg.ReportFindings.Enabled,
 		ComposeProject: s.composeProject(task.ID),
 		Spec:           specState,
-		OperatorNotes:  s.operatorNotes(ctx, task.ID),
+		OperatorNotes:  prompt.OperatorNotes(trail),
+		ReviewComments: prompt.ReviewComments(trail),
 		TDD:            s.Opts.Cfg.Dispatch.TDD,
 		FeedbackFile:   feedbackFileIn(workdir),
 		LastFailure:    s.lastFailure[task.ID],
@@ -1099,10 +1107,14 @@ func (s *Scheduler) completedDeps(ctx context.Context, task model.Task) []model.
 func (s *Scheduler) taskWorktree(ctx context.Context, task model.Task) (string, string, error) {
 	path, ok := s.retryWorktree[task.ID]
 	delete(s.retryWorktree, task.ID)
-	switch {
-	case ok && fileExists(path):
+	if ok && fileExists(path) {
+		s.keepCommentsPR(ctx, task.ID)
 		return path, "", nil
-	case s.ciRetryPR[task.ID] != "":
+	}
+	if path, ok, err := s.continueWorktree(ctx, task); ok || err != nil {
+		return path, "", err
+	}
+	if s.ciRetryPR[task.ID] != "" {
 		path, err := s.Worktree.Recreate(ctx, task.ID)
 		return path, "", err
 	}
@@ -1126,7 +1138,9 @@ func feedbackFileIn(workdir string) string {
 	return ""
 }
 
-func (s *Scheduler) operatorNotes(ctx context.Context, taskID string) []string {
+// taskComments is this task's trail, where the operator left what the prompt
+// carries to its agent.
+func (s *Scheduler) taskComments(ctx context.Context, taskID string) []json.RawMessage {
 	if s.Comments == nil {
 		return nil
 	}
@@ -1135,7 +1149,7 @@ func (s *Scheduler) operatorNotes(ctx context.Context, taskID string) []string {
 		s.logger().Warn("reading the operator's notes for the prompt", "task", taskID, "err", err)
 		return nil
 	}
-	return prompt.OperatorNotes(comments)
+	return comments
 }
 
 // checkBudget consults the guardrail, and fails OPEN.

@@ -96,6 +96,28 @@ func (m *Manager) clearLeftoverBranch(taskID, start string) (string, error) {
 	return "", nil
 }
 
+// forgetDeletedBranch drops the remote-tracking ref of a task branch origin no
+// longer has (a forge deletes a merged one): --force-with-lease would expect
+// it there and refuse the next attempt's push. Origin not answering changes
+// nothing.
+func (m *Manager) forgetDeletedBranch(taskID string) {
+	ref := "refs/remotes/origin/" + m.BranchName(taskID)
+	if !m.pushEnabled {
+		return
+	}
+	if _, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", ref); err != nil {
+		return
+	}
+	heads, err := m.run(taskID, "git", "ls-remote", "--heads", "origin", "refs/heads/"+m.BranchName(taskID))
+	if err != nil || strings.TrimSpace(heads) != "" {
+		return
+	}
+	args := []string{"git", "update-ref", "-d", ref}
+	if err := m.runBestEffort(taskID, args...); err != nil {
+		logGitWarning(taskID, args, err)
+	}
+}
+
 func (m *Manager) salvageName(taskID string) string {
 	return m.BranchName(taskID) + SalvageMarker + time.Now().UTC().Format("20060102T150405Z")
 }
@@ -134,6 +156,114 @@ func (m *Manager) startPoint(taskID, baseBranch string) string {
 		return baseBranch
 	}
 	return "origin/" + baseBranch
+}
+
+// HasBranch reports whether a branch of taskID is left, here or on origin.
+// Origin not answering counts what was last fetched from it, and is an error
+// when that is nothing.
+func (m *Manager) HasBranch(taskID string) (bool, error) {
+	branch := m.BranchName(taskID)
+	if m.refExists(taskID, "refs/heads/"+branch) {
+		return true, nil
+	}
+	if _, err := m.run(taskID, "git", "remote", "get-url", "origin"); err != nil {
+		return false, nil // no origin
+	}
+	heads, err := m.run(taskID, "git", "ls-remote", "--heads", "origin", "refs/heads/"+branch)
+	if err != nil {
+		if m.refExists(taskID, "refs/remotes/origin/"+branch) {
+			return true, nil
+		}
+		return false, err
+	}
+	return strings.TrimSpace(heads) != "", nil
+}
+
+func (m *Manager) refExists(taskID, ref string) bool {
+	_, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", ref)
+	return err == nil
+}
+
+func (m *Manager) isAncestor(taskID, a, b string) bool {
+	_, err := m.run(taskID, "git", "merge-base", "--is-ancestor", a, b)
+	return err == nil
+}
+
+// Continue is Create over the branch an earlier attempt left, here or on
+// origin, whichever has the newer commits: false when neither is there. When
+// each has commits the other lacks nothing is moved and it is an error. The
+// task's diff is the whole branch from where it left the base, so the pre-PR
+// guard reads all of it.
+func (m *Manager) Continue(taskID, baseBranch string, setupEnv []string) (string, bool, error) {
+	branch := m.BranchName(taskID)
+	local, wtPath := "refs/heads/"+branch, m.WorktreePath(taskID)
+	if _, err := m.keepLeftWork(taskID); err != nil {
+		return "", false, err
+	}
+	if pathExists(wtPath) || pathExists(filepath.Join(LegacyDir(m.root), taskID)) {
+		if err := m.Remove(taskID); err != nil && pathExists(wtPath) {
+			return "", false, fmt.Errorf("worktree: stale worktree at %s could not be removed: %w", wtPath, err)
+		}
+	}
+	prune := []string{"git", "worktree", "prune"}
+	if err := m.runBestEffort(taskID, prune...); err != nil {
+		logGitWarning(taskID, prune, err)
+	}
+	if _, err := m.worktreesDir(); err != nil {
+		return "", false, err
+	}
+	start := m.startPoint(taskID, baseBranch)
+	remote := ""
+	if m.pushEnabled {
+		tracking := "refs/remotes/origin/" + branch
+		// Only while the branch here has all of it: it may be the only copy.
+		if m.isAncestor(taskID, tracking, local) {
+			m.forgetDeletedBranch(taskID)
+		}
+		if heads, err := m.run(taskID, "git", "ls-remote", "--heads", "origin", local); err == nil && strings.TrimSpace(heads) != "" {
+			if _, err := m.run(taskID, "git", "fetch", "origin", "+"+local+":"+tracking); err != nil {
+				return "", false, err
+			}
+			remote = tracking
+		} else if err != nil && m.refExists(taskID, tracking) {
+			slog.Warn("worktree: origin did not answer; going on from what was last fetched", "task_id", taskID, "error", err)
+			remote = tracking
+		} else if err != nil && !m.refExists(taskID, local) {
+			return "", false, err
+		}
+	}
+	switch have := m.refExists(taskID, local); {
+	case !have && remote == "":
+		return "", false, nil
+	case !have || remote != "" && m.isAncestor(taskID, local, remote):
+		if _, err := m.run(taskID, "git", "branch", "--no-track", "-f", branch, remote); err != nil {
+			return "", false, err
+		}
+	case remote != "" && !m.isAncestor(taskID, remote, local):
+		return "", false, fmt.Errorf("worktree: %s here and on origin have diverged, each with commits the other lacks: "+
+			"both are kept as they are; merge one into the other, then unblock %s", branch, taskID)
+	}
+	if _, err := m.run(taskID, "git", "worktree", "add", wtPath, branch); err != nil {
+		return "", false, err
+	}
+	if err := m.runSetup(taskID, wtPath, setupEnv); err != nil {
+		return "", false, errors.Join(err, m.Remove(taskID))
+	}
+	fork, err := m.run(taskID, "git", "merge-base", start, local)
+	if err != nil {
+		return "", false, errors.Join(err, m.Remove(taskID))
+	}
+	fork = strings.TrimSpace(fork)
+	if err := m.writeNote(taskID, wtPath, startFile, fork); err != nil {
+		slog.Warn("worktree: noting where the task's work starts failed; if orch dies, the next run starts the task over",
+			"task_id", taskID, "error", err)
+	}
+	m.mu.Lock()
+	m.active[taskID] = wtPath
+	m.start[taskID] = fork
+	m.setupEnv[taskID] = setupEnv
+	m.mu.Unlock()
+	return wtPath, true, nil
 }
 
 // Create makes an isolated worktree for taskID branched off baseBranch, with
@@ -190,6 +320,8 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 	if err != nil {
 		return "", "", errors.Join(err, cleanupErr)
 	}
+	// After the check above: the ref is what says its commits were pushed.
+	m.forgetDeletedBranch(taskID)
 	if detached != "" {
 		salvage = detached
 	}

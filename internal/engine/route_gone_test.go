@@ -42,8 +42,8 @@ func TestAHandedOverTaskNeverReachesASmallRoute(t *testing.T) {
 
 	sonnet.TaskSize = strp(model.TaskSizeSmall)
 	f.s.Routes["claude/s"] = sonnet
-	if _, _, ok, _ := f.s.currentRoute(context.Background(), tk); ok {
-		t.Error("a target that is small now is still used")
+	if key, got, ok, _ := f.s.currentRoute(context.Background(), tk); !ok || key != "codex/x" || got.SmallTasks() {
+		t.Errorf("target = %q, %v: a target that is small now must be chosen again", key, ok)
 	}
 }
 
@@ -52,7 +52,7 @@ func TestARedCIWithAGoneTargetBlocks(t *testing.T) {
 	const pr = "https://github.com/o/r/pull/1"
 	f := newCIFixture(t, pendingRow("C-1", pr, 0))
 	f.vcs.status[pr] = vcs.CIFailure
-	f.reapFixture.backend.events = append(f.reapFixture.backend.events, recordedEvent{eventType: EventEscalate, taskID: "C-1",
+	f.backend.events = append(f.backend.events, recordedEvent{eventType: EventEscalate, taskID: "C-1",
 		extra: map[string]any{"from_route": "claude/opus", "to_route": "claude/gone", "cause": causeAttempt}})
 
 	if _, err := f.poller.Poll(context.Background(), f.s); err != nil {

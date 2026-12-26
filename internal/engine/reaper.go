@@ -227,7 +227,6 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	if out.Verify != nil {
 		needsPerson, e2eFailed, notRun = out.Verify.NeedsPerson, out.Verify.E2EFailed, out.Verify.NotRun
 	}
-	sendBack := verifyFailed && len(needsPerson) == 0 && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
 	// Work the pre-PR guard refused is blocked, not sent back: a secret the
 	// agent already committed stays in the branch's history.
 	guardBlocked := !stopped && !agentBlocked && !verifyFailed && out.Result.Success && out.GuardBlock != ""
@@ -236,11 +235,6 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		entry.ReviewUnavailable = out.Verify.ReviewUnavailable
 	}
 	entry.VerifyNote = verifyNote(out.Verify)
-	// An E2E failure is recorded also when the agent blocked itself: it is
-	// what marks the task.
-	if !stopped && (!agentBlocked || e2eFailed) && out.Result.Success {
-		s.recordVerify(ctx, entry, out.Verify, out.VerifyBaseMoved, sendBack)
-	}
 	tidyOut := out
 	if agentBlocked || verifyFailed || guardBlocked {
 		tidyOut.Result.Success = false
@@ -251,6 +245,25 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	}
 	s.noteExhausted(entry.Route.Backend, out)
 	failover, failingOver := s.failoverFor(ctx, entry, out)
+	var handover string
+	if !stopped && !agentBlocked && !guardBlocked && !failingOver && !serverDown && len(needsPerson) == 0 {
+		handover = s.handoverCause(ctx, entry, out, verifyFailed)
+	}
+	sendBack := verifyFailed && handover == "" && len(needsPerson) == 0 && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
+	// An E2E failure is recorded also when the agent blocked itself: it is
+	// what marks the task.
+	if !stopped && (!agentBlocked || e2eFailed) && out.Result.Success {
+		sentOn := sendBack
+		if verifyFailed && handover != "" {
+			_, _, sentOn = s.handoverTarget(ctx, entry.Route, entry.Task.Model)
+		}
+		s.recordVerify(ctx, entry, out.Verify, out.VerifyBaseMoved, sentOn)
+	}
+	// The next agent of a task handed over, or out of time, finds the work
+	// where this one left it (F29).
+	keepWork := !stopped && !agentBlocked && s.Worktree != nil && s.Opts.WorktreeMode &&
+		(handover != "" || !out.Result.Success && out.Failure == providers.FailureTimeout)
+	var uncommitted string
 	var prOpened bool
 	var noPR string
 	if !stopped && !agentBlocked && !verifyFailed && !guardBlocked && !failingOver && out.NotCommitted == "" && out.Result.Success {
@@ -259,6 +272,10 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	var land localLand
 	switch {
 	case sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
+	case keepWork:
+		if uncommitted = s.commitWork(ctx, entry.Task.ID, entry.Dispatch.Cwd); uncommitted == "" {
+			s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
+		}
 	case s.Opts.LocalMerge && s.Worktree != nil && tidyOut.Result.Success:
 		land = s.landLocally(ctx, entry)
 	default:
@@ -270,6 +287,10 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	s.Sems.Release(string(entry.Route.Backend))
 	s.slots.Release(entry.Task.ID)
 	entry.Lock.Release()
+
+	if land.landed {
+		s.notePublished(ctx, entry.Task.ID)
+	}
 
 	// Before the verdict: a block of the engine's own is written over an
 	// agent's question.
@@ -284,6 +305,10 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		return s.keepAgentBlock(ctx, entry)
 	case serverDown:
 		return s.waitForServer(ctx, entry, out)
+	case uncommitted != "":
+		return s.blockTask(ctx, entry, truncateReason(uncommitted), out)
+	case handover != "":
+		return s.handOver(ctx, entry, out, handover)
 	case sendBack:
 		return s.sendBack(ctx, entry, out)
 	case verifyFailed && len(needsPerson) > 0:
@@ -346,10 +371,13 @@ func (s *Scheduler) keepAgentBlock(ctx context.Context, entry *InFlight) error {
 // finished, so the caller must not mark it done yet — and, when a PR was
 // expected (auto_pr on) but none was opened, why not.
 func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outcome) (prOpened bool, noPR string) {
+	id := entry.Task.ID
 	if s.Worktree == nil {
+		if out.Result.Success {
+			s.notePublished(ctx, id) // the work is where the person reads it
+		}
 		return false, ""
 	}
-	id := entry.Task.ID
 
 	// Commit first: without it the branch is empty and Remove then discards
 	// whatever the agent wrote (Sprint F-6, issue #60). When it fails, nothing
@@ -377,9 +405,16 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 			if s.prExpected() {
 				// A CI retry's PR is kept until a push reaches it, so a retry
 				// whose agent failed first still finds it on the next attempt.
-				noPR = s.openPR(ctx, entry, s.ciRetryPR[id])
+				existing := s.ciRetryPR[id]
+				if existing == "" {
+					existing = s.commentsPR(ctx, id)
+				}
+				noPR = s.openPR(ctx, entry, existing)
 				delete(s.ciRetryPR, id)
 				prOpened = noPR == ""
+			}
+			if noPR == "" {
+				s.notePublished(ctx, id)
 			}
 		}
 	}
@@ -612,10 +647,16 @@ func (s *Scheduler) handleFailure(ctx context.Context, entry *InFlight, out Outc
 		}, out)
 	}
 
+	// The attempts of the route the task is on: from its hand-over, and on a
+	// small route the tries, which other dispatches do not use (F29).
+	attempt := entry.Attempt - s.attemptBase[entry.Task.ID]
+	if entry.Route.SmallTasks() && countsAsTry(entry.Route, out.Failure) {
+		attempt = s.tries[entry.Task.ID]
+	}
 	decision := DecideRetry(RetryInput{
 		Task:     entry.Task,
 		Route:    entry.Route,
-		Attempt:  entry.Attempt,
+		Attempt:  attempt,
 		Failure:  out.Failure,
 		Reason:   reason,
 		SpentUSD: s.spentUSD[entry.Task.ID],
@@ -626,6 +667,7 @@ func (s *Scheduler) handleFailure(ctx context.Context, entry *InFlight, out Outc
 	if !decision.Retry {
 		return s.blockTask(ctx, entry, reason, out)
 	}
+	decision.Attempt = entry.Attempt + 1
 	return s.queueRetry(ctx, entry, decision, out)
 }
 

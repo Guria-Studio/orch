@@ -69,6 +69,13 @@ type Note struct {
 	// the SAME PR (#276). Everyone else resetting a task means the old PR is
 	// no longer its work, and the move clears it (#255).
 	KeepPR bool
+	// HoldCI stops the polling of a kept PR's CI on this move, so nothing
+	// merges its head before new work is pushed.
+	HoldCI bool
+	// Continue says the next attempt goes on over the task's branch; PR is
+	// the pull request open on it. Written with a batch of review comments.
+	Continue bool
+	PR       string
 	// Kind marks a comment that is not a transition's trail. Empty for
 	// every transition; NoteKindOperator for an operator's note to the
 	// task's agent (#356), which the prompt renders and the dependency
@@ -78,6 +85,27 @@ type Note struct {
 	// kept as a list so neither they nor the question have to be parsed out
 	// of the body.
 	Options []string
+	// Review are the line comments of a NoteKindReview note.
+	Review []ReviewComment
+}
+
+// NoteKindReview is the `kind` of a batch of the operator's comments on lines
+// of a task's change: the prompt has a block for the newest one, and a
+// client's view of the task leaves them out, since they quote code.
+const NoteKindReview = "review_comments"
+
+// NoteKindReviewPushed is what a run notes once work done over the newest
+// batch is published: pushed to its PR, or landed. Until then it is pending.
+const NoteKindReviewPushed = "review_pushed"
+
+// ReviewComment is one comment on one line of a diff.
+type ReviewComment struct {
+	Path string `json:"path"`
+	// Line is the new file's number, or with Side "old" the removed one's.
+	Line int    `json:"line"`
+	Side string `json:"side"`
+	Code string `json:"code,omitempty"`
+	Text string `json:"text"`
 }
 
 // NoteKindOperator is the `kind` of a note the operator wrote for a task's

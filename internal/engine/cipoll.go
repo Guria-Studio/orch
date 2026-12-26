@@ -186,6 +186,9 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 	acted := 0
 	green := map[string]state.TaskRuntime{}
 	for _, row := range pending {
+		if s.commentsWaiting(ctx, row.ID) {
+			continue // line comments came after this row was read
+		}
 		if row.PRURL == "" {
 			// Defensive: a row with no PR has no CI to ask about, and
 			// asking `gh` about an empty URL is an error per tick forever.
@@ -392,6 +395,10 @@ func (p *CIPoller) mergeGreen(ctx context.Context, s *Scheduler, row state.TaskR
 		return false, false
 	}
 	if p.semanticBlocked(ctx, s, row) {
+		delete(p.merges, row.ID)
+		return true, false
+	}
+	if s.commentsWaiting(ctx, row.ID) {
 		delete(p.merges, row.ID)
 		return true, false
 	}
@@ -638,7 +645,7 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 		return false
 	}
 	if !ok && key != task.Model {
-		p.block(ctx, s, row, goneRoute(key), false)
+		p.block(ctx, s, row, noRoute(goneRoute(key)), false)
 		return false
 	}
 	if !ok {
@@ -779,7 +786,7 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 	}
 	if ok && !routed && key != task.Model {
 		p.dropWorktree(ctx, s, row.ID)
-		p.block(ctx, s, row, goneRoute(key), false)
+		p.block(ctx, s, row, noRoute(goneRoute(key)), false)
 		return true
 	}
 	if !ok || !routed {
@@ -884,7 +891,7 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 	}
 	if ok && !routed && key != task.Model {
 		p.dropWorktree(ctx, s, row.ID)
-		p.block(ctx, s, row, goneRoute(key), false)
+		p.block(ctx, s, row, noRoute(goneRoute(key)), false)
 		return true
 	}
 	if !ok || !routed {

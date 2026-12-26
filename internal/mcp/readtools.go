@@ -169,6 +169,8 @@ type taskContextOut struct {
 	// and their answers to its questions, oldest first — what the prompt
 	// renders under "Operator notes" (prompt.OperatorNotes), untruncated.
 	OperatorNotes []string `json:"operator_notes"`
+	// ReviewComments are the line comments that wait for this task's agent.
+	ReviewComments []project.LineComment `json:"review_comments"`
 }
 
 type contextOut struct {
@@ -248,6 +250,7 @@ func (s *server) taskContext(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 		PendingDependencies: []string{},
 		LegalTransitions:    transitionNames(t.Status),
 		OperatorNotes:       nonNil(prompt.OperatorNotes(t.Comments)),
+		ReviewComments:      append([]project.LineComment{}, prompt.ReviewComments(t.Comments)...),
 	}
 	if t.SpecRef != "" {
 		tc.SpecRefPath = specRoot + "/" + t.SpecRef

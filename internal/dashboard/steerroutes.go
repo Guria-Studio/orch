@@ -19,12 +19,15 @@ func (s *Server) steerRoutes() []route {
 	return []route{
 		{pattern: "POST /api/task/{id}/stop", name: "api_task_stop", handler: s.handleTaskStop},
 		{pattern: "POST /api/task/{id}/note", name: "api_task_note", handler: s.handleTaskNote},
+		{pattern: "POST /api/task/{id}/comments", name: "api_task_comments", handler: s.handleTaskComments},
 		{pattern: "POST /api/task/{id}/answer", name: "api_task_answer", handler: s.handleTaskAnswer},
 	}
 }
 
 // steerRequestLimit bounds a request body: a note, or a task's definition.
-const steerRequestLimit = 64 << 10
+// A full batch of line comments in a script of three bytes a character is
+// near 120 KiB.
+const steerRequestLimit = 256 << 10
 
 type steerBody struct {
 	Hold bool   `json:"hold"`
@@ -33,6 +36,8 @@ type steerBody struct {
 	Retry bool `json:"retry"`
 	// Answer answers the question the task's agent asked with orch_ask.
 	Answer string `json:"answer"`
+	// Comments are on lines of the task's change.
+	Comments []project.LineComment `json:"comments"`
 }
 
 // steerGate answers whether the handler may go on, and the body it sent.
@@ -74,7 +79,8 @@ func (s *Server) steerFailed(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, project.ErrTaskNotFound):
 		writeJSON(w, http.StatusNotFound, errorPayload{Detail: err.Error()})
-	case errors.Is(err, project.ErrIllegalTransition), errors.Is(err, project.ErrRunOwnsTask), errors.Is(err, project.ErrNoOpenQuestion):
+	case errors.Is(err, project.ErrIllegalTransition), errors.Is(err, project.ErrRunOwnsTask), errors.Is(err, project.ErrNoOpenQuestion),
+		errors.Is(err, project.ErrTooManyComments):
 		writeJSON(w, http.StatusConflict, errorPayload{Detail: err.Error()})
 	default:
 		s.log.Error("dashboard steer failed", "err", err)
@@ -127,6 +133,21 @@ func (s *Server) handleTaskAnswer(w http.ResponseWriter, r *http.Request) {
 	steer := *s.steer
 	steer.Source = "dashboard"
 	res, err := steer.Answer(r.Context(), r.PathValue("id"), body.Answer)
+	if err != nil {
+		s.steerFailed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleTaskComments(w http.ResponseWriter, r *http.Request) {
+	body, ok := s.steerGate(w, r)
+	if !ok {
+		return
+	}
+	steer := *s.steer
+	steer.Source = "dashboard"
+	res, err := steer.Comments(r.Context(), r.PathValue("id"), body.Comments)
 	if err != nil {
 		s.steerFailed(w, err)
 		return
