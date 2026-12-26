@@ -1552,6 +1552,28 @@ Neither event stops the attempt: `orch task stop --id ID` does, and
 `timeout` still ends it. Keep `stall_after_s` under the task's timeout or the
 timeout fires first.
 
+### `supervision` — new (F29)
+
+What orch does when a [`task_size: small`](#model_routeryaml--the-routes) route
+cannot do its task: hand it to another route. orch reads and checks these keys
+now; **the behaviour arrives with F29**, so none of them changes a run yet. All
+are optional.
+
+```yaml
+supervision:
+  handover_to: []        # default; route keys, tried in order
+  small_attempts: 2      # default; minimum 1
+  max_handovers: 3       # default; per orch run; 0 means no cap
+  cut_stuck_small: true  # default; needs watch.enabled
+```
+
+| Key | What it will do |
+|---|---|
+| `handover_to` | The route keys of `model_router.yaml` a small task goes to when its own model cannot do it, tried in order |
+| `small_attempts` | How many times a small route is dispatched for a task before the hand-over. A value below 1 is read as 1 |
+| `max_handovers` | How many hand-overs one `orch run` makes. At the cap the task is blocked and the run starts no more tasks. 0 means no cap, and a value below 0 is read as 0 |
+| `cut_stuck_small` | Stops a small task's agent that is stuck, and hands the task over. It needs [`watch.enabled`](#watch--new-487) |
+
 ### `radar` — new (#482)
 
 ```yaml
@@ -1774,7 +1796,7 @@ default_timeout_multiplier: 1.5  # timeout = estimateHours × this
 `.orchestrator/model_router.yaml` maps each `tasks.json` model key to a
 backend CLI, its `cli_model`, a `tier` (premium | standard | cheap), and
 optionally `fallback_cli_model`, `escalation_model`, `failover`, `effort`,
-`service_tier` and `task_size`. The field list is in the packaged file's header
+`service_tier`, `task_size` and `server`. The field list is in the packaged file's header
 (`internal/scaffold/defaults/model_router.yaml`); `orch router` maintains it.
 
 **`effort` per backend (#576).** The reasoning effort the route's CLI runs at;
@@ -1836,6 +1858,27 @@ handle. A route without it takes normal tasks and works as before.
 The size belongs to the route, not to the task. When a `failover` or an
 `escalation_model` moves a task to another route, that attempt has the size of the
 route it lands on.
+
+**`server` (F29).** Where the model server of the route answers, so that orch can
+tell a server that is down from a task that failed. orch checks the value now;
+**the behaviour arrives with F29**, which will probe `<server>/models` and hold
+the route's tasks while nothing answers.
+
+```yaml
+pi/qwen:
+  backend: pi
+  cli_model: llamacpp/qwen3-coder
+  tier: cheap
+  task_size: small
+  server: http://127.0.0.1:8080/v1   # optional
+```
+
+It is an `http` or `https` URL with no user or password in it, or `none` to never
+probe the route; anything else is a load error that names the route. Without it, a
+`pi` route will take its provider's `baseUrl` from pi's `models.json`, and a route
+of another backend has no server.
+
+A server behind a public tunnel needs a key, set in the agent's own configuration; orch never reads it.
 
 **A small task's prompt carries its section of the spec (F28).** On a small route
 the prompt has the task's own section of the spec, whole, up to 8,000 characters,
