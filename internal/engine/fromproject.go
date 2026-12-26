@@ -36,6 +36,9 @@ type RunOptions struct {
 	MaxTasks int
 	// Only dispatches only the tasks whose id matches this glob.
 	Only string
+	// OnlySmall and StopAfter are SchedulerOptions'.
+	OnlySmall bool
+	StopAfter time.Duration
 	// TaskLocks takes a per-task lock, for several instances on one project.
 	TaskLocks bool
 	// WorktreeMode turns on dispatch.worktree_mode for this run.
@@ -205,6 +208,8 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 		ConflictRetries:   conflictRetries(cfg),
 		Only:              opts.Only,
 		MaxTasks:          opts.MaxTasks,
+		OnlySmall:         opts.OnlySmall,
+		StopAfter:         opts.StopAfter,
 		StateDir:          paths.StateDir(),
 		DBDir:             filepath.Dir(paths.SQLitePath(cfg)),
 		Cwd:               paths.Root,

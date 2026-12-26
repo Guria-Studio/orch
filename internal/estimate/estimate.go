@@ -43,6 +43,8 @@ type Input struct {
 	// Only and MaxTasks are `orch run`'s flags, with the same meaning.
 	Only     string
 	MaxTasks int
+	// Skip is the tasks the run does not start: what depends on them waits.
+	Skip map[string]bool
 	// TypicalTokens is config.yaml's typical_dispatch_tokens, the no-history
 	// guess for an attempt's input.
 	TypicalTokens int
@@ -149,7 +151,7 @@ func runSet(in Input) []string {
 		case model.StatusDone:
 			done[t.ID] = true
 		case model.StatusTodo, model.StatusInProgress:
-			if in.Only == "" || matchGlob(in.Only, t.ID) {
+			if !in.Skip[t.ID] && (in.Only == "" || matchGlob(in.Only, t.ID)) {
 				pending = append(pending, t)
 			}
 		}

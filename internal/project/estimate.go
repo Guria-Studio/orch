@@ -28,6 +28,35 @@ func (p *Project) Estimate(ctx context.Context, only string, maxTasks int) (esti
 // tasks it is about to dispatch, `orch knowledge curate` the one task it
 // builds. elapsed is estimate.Input's, nil before a run starts.
 func (p *Project) EstimateTasks(ctx context.Context, tasks []model.Task, only string, maxTasks int, elapsed map[string]float64) (estimate.Estimate, error) {
+	return p.estimate(ctx, tasks, only, maxTasks, elapsed, false)
+}
+
+// EstimateSmallTasks is EstimateTasks for `orch run --small`.
+func (p *Project) EstimateSmallTasks(ctx context.Context, tasks []model.Task, only string, maxTasks int, elapsed map[string]float64) (estimate.Estimate, error) {
+	return p.estimate(ctx, tasks, only, maxTasks, elapsed, true)
+}
+
+// NotSmall is the tasks whose route is not a small one now, a hand-over
+// included: those `orch run --small` does not start.
+func NotSmall(tasks []model.Task, routes router.Router, events []Event) map[string]bool {
+	byTask := map[string][]Event{}
+	for _, e := range events {
+		byTask[e.TaskID] = append(byTask[e.TaskID], e)
+	}
+	out := map[string]bool{}
+	for _, t := range tasks {
+		key := t.Model
+		if h, ok := CurrentHandover(t, byTask[t.ID]); ok {
+			key = h.To
+		}
+		if !routes[key].SmallTasks() {
+			out[t.ID] = true
+		}
+	}
+	return out
+}
+
+func (p *Project) estimate(ctx context.Context, tasks []model.Task, only string, maxTasks int, elapsed map[string]float64, small bool) (estimate.Estimate, error) {
 	spend, err := p.Backend.AllSpend(ctx, time.Time{})
 	if err != nil {
 		return estimate.Estimate{}, fmt.Errorf("reading past spend: %w", err)
@@ -38,7 +67,16 @@ func (p *Project) EstimateTasks(ctx context.Context, tasks []model.Task, only st
 	if err != nil {
 		rtr = router.Router{}
 	}
+	var skip map[string]bool
+	if small {
+		events, err := p.Backend.AllEvents(ctx, 0)
+		if err != nil {
+			return estimate.Estimate{}, fmt.Errorf("reading the hand-overs: %w", err)
+		}
+		skip = NotSmall(tasks, rtr, events)
+	}
 	return estimate.Compute(estimate.Input{
+		Skip:  skip,
 		Tasks: tasks, Routes: rtr, Spend: spend,
 		Prices: pricing.Load(p.Paths.Root), Slots: p.Config.Concurrency.GlobalMax,
 		Only: only, MaxTasks: maxTasks, TypicalTokens: p.Config.TypicalDispatchToken, Elapsed: elapsed,
