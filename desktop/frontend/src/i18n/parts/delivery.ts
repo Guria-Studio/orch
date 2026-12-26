@@ -25,6 +25,8 @@ export const en = {
   "delivery.level_medium": "Medium",
   "delivery.level_low": "Low",
   "delivery.fallback": "Another reviewer was used: {reason}",
+  "delivery.not_read": { one: "{count} file was not read by Open Code Review.", other: "{count} files were not read by Open Code Review." },
+  "delivery.second_reviewer": "{reviewer} also reviewed the change.",
 
   "ci.loading": "Reading the pipeline…",
   "ci.failed": "Couldn't read the pipeline: {error}",
@@ -119,6 +121,8 @@ export const es = {
   "delivery.level_medium": "Medio",
   "delivery.level_low": "Bajo",
   "delivery.fallback": "Se usó otro revisor: {reason}",
+  "delivery.not_read": { one: "Open Code Review no leyó {count} archivo.", other: "Open Code Review no leyó {count} archivos." },
+  "delivery.second_reviewer": "{reviewer} también revisó el cambio.",
 
   "ci.loading": "Leyendo el pipeline…",
   "ci.failed": "No se pudo leer el pipeline: {error}",
@@ -213,6 +217,8 @@ export const pt = {
   "delivery.level_medium": "Médio",
   "delivery.level_low": "Baixo",
   "delivery.fallback": "Outro revisor foi usado: {reason}",
+  "delivery.not_read": { one: "O Open Code Review não leu {count} arquivo.", other: "O Open Code Review não leu {count} arquivos." },
+  "delivery.second_reviewer": "{reviewer} também revisou a mudança.",
 
   "ci.loading": "Lendo o pipeline…",
   "ci.failed": "Não foi possível ler o pipeline: {error}",

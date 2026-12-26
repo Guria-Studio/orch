@@ -270,8 +270,10 @@ over a day old; nothing with another name, and no link.
 A change with nothing OCR would read goes to the read-only reviewer alone
 (` had no file it reads in this change`), with no paid run. The record lists what OCR did
 not read (`not_read`, file and reason) and who else read the change
-(`second_reviewer`). A file that needed reading and was cut from the second reviewer's diff
-(200,000 bytes) is recorded as not read by it too, and the work is `review_unavailable`. If the second reviewer was needed and none could, OCR's findings are
+(`second_reviewer`), and the task's review shows both, in the desktop app and the dashboard.
+A file that needed reading and was cut from the second reviewer's diff (200,000 bytes) is
+recorded as not read by it too, and the work is `review_unavailable`.
+If the second reviewer was needed and none could, OCR's findings are
 kept, a blocking one still sends the task back, and the work is `review_unavailable`.
 
 **Timeout.** `verify.timeout_s` covers the whole review. At the end OCR's process group
@@ -736,8 +738,7 @@ Verify: `go test ./internal/ocrtool && cd desktop && go test ./... && cd fronten
 
 ### F30.1.T6 — IDE: use Open Code Review in a project
 
-Waits for the engine: until F30.1.T4, `reviewer: ocr` does nothing. In the group of
-F30.1.T5, "Use it in this project" saves `verify.reviewer: ocr` and `verify.review_model`
+In the group of F30.1.T5, for a folder with an orch project on this Mac, "Use it in this project" saves `verify.reviewer: ocr` and `verify.review_model`
 through `PATCH /api/config` (`config.Set`), with the model typed by the person, none
 preselected, after saying what it sends and that it costs; "Stop using it" unsets both, so
 the project is reviewed as before. Saving approves nothing: Approve follows.

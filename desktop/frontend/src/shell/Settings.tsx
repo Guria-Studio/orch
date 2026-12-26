@@ -1,3 +1,4 @@
+import type { ProjectTasks } from "../api";
 import { useCallback, useEffect, useState, type ComponentProps } from "react";
 import { Bell, Bot, Folder, Gauge, Info, Keyboard, Languages, Server, ShieldCheck, SlidersHorizontal, SquareTerminal, PanelBottom } from "lucide-react";
 import { Projects } from "../../bindings/github.com/Guria-Studio/orch/desktop";
@@ -75,7 +76,7 @@ export function SettingsPage({
   /** What the Servers section shows and reports to (the window's list of servers). */
   servers: ComponentProps<typeof ServersSection>;
   /** The projects Review and hooks can show, here and on servers, and the one in use. */
-  folders?: { root: string; name: string }[];
+  folders?: { root: string; name: string; project?: ProjectTasks | null }[];
   root?: string;
   /** Runs command in a new terminal tab of root. */
   onTerminal?: (root: string, command: string) => void;

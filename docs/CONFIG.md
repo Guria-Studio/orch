@@ -239,8 +239,8 @@ creates, and any task whose estimate is 0. It replaces the 60-second floor such
 a task used to get, which killed it in its first minute. A task with an
 estimate keeps `estimateHours × default_timeout_multiplier`.
 
-A timeout is not retried, since a hung agent would only hang again. The one
-exception: when the agent's log was still growing as the timeout fired (written
+A timeout is not retried unless `retry.timeout.max_attempts` is written, since a
+hung agent would only hang again. The one other exception: when the agent's log was still growing as the timeout fired (written
 in the last quarter of the timeout, at most the last two minutes), the agent
 was working rather than hung, and the task gets one more attempt with twice the
 time. That happens once per task and run.
@@ -446,14 +446,20 @@ The classes are `transient`, `timeout`, `rate_limit`, `version_drift`,
 | `ci_failed` | `max_attempts`, the dispatches after a red CI, instead of `vcs.ci_max_retries` when written, and `backoff_seconds`, the wait before each (0 unwritten). The two zeros differ: `ci_failed.max_attempts: 0` sends nothing back, `vcs.ci_max_retries: 0` still means one |
 
 A red or conflicting PR whose task cannot go back to its agent is blocked, so
-the run can end: at once with no route for it or with worktree mode off; after
-three polls when its worktree cannot be rebuilt, the task cannot be reopened or
-a merge cannot be pushed; after ten when the forge keeps reporting a conflict
-the branch no longer has.
+the run can end. What no later poll could better blocks at once: no route for
+the task, the task gone from `tasks.json`, worktree mode off. A worktree that
+cannot be rebuilt, a task that cannot be reopened or a merge that cannot be
+pushed blocks only after 5 polls in a row and 15 minutes since the first; a
+conflict the forge keeps reporting though the branch holds its base, after 10
+polls in a row and the same 15 minutes. A poll that no longer shows the problem
+starts the count over. The reason says what failed and ends with the `orch task
+set` command that runs the task again.
 
 A task on a `task_size: small` route that is still red after its limit is not
 blocked but handed over, to the same pull request with the CI logs, and the
-target gets the limit again. A limit of 0 blocks. A conflicting PR is not a
+target gets the limit again. What counts against a limit is an agent that
+started, so a run that ends first spends nothing; the task's `ci_attempts` is
+the count of the route it is on now. A limit of 0 blocks. A conflicting PR is not a
 cause: it stays on its route.
 
 A failure with no class of its own (output orch cannot read, or an unknown
@@ -752,6 +758,8 @@ announced:
 | a task is blocked | `:no_entry: orch: task ``F1.T3`` blocked — <first line of the reason>` |
 | a task is blocked after CI kept failing | `:warning: orch: task ``F1.T3`` blocked after 3 CI attempt(s) (<pr url>)` |
 | a live `orch run` made no progress for 30 minutes (Go only, #255), once per stall | `:hourglass: orch: no progress for 30m0s — waiting on CI on F1.T3 (<pr url>)` |
+| a small task is handed to another route (F29): a failed verify or attempts, a timeout, a red CI, or its agent cut as stuck | ``:arrow_right: orch: task `F1.T3` goes from `pi/qwen` to `claude/sonnet`: it went silent after 12m0s``; a cut agent gets no "looks stuck" |
+| the hand-over limit is reached (F29), once a run | ``:octagonal_sign: orch: hand-over cap reached (3 in this run): task `F1.T9` is blocked and the run starts no more tasks. Handed over: `F1.T3`, `F1.T5`, `F1.T7`. A new `orch run` goes on`` |
 | a running agent is silent and shows no work for `watch.stall_after_s` (Go only), once per stall | ``:hourglass: orch: task `F1.T3` (opus) looks stuck: silent for 10m0s, last doing: Bash make build — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
 | a running agent repeats one tool call that has a target and does not write a file or a to-do list, with no file of its worktree changed between (Go only), once per attempt; the time is how long the attempt has run | ``:repeat: orch: task `F1.T3` (opus) looks stuck: repeating the same call for 25m0s: Bash go test ./... — stop it with `orch task stop --id F1.T3` (without `--hold` the task is dispatched again at once) `` |
 | a provider's weighted budget window reaches `budget_alert_pct` of its cap (Go only) | `:warning: orch: claude is at 80% of its budget cap (384,000 of 480,000 tokens in its 5h window).` |
@@ -1668,8 +1676,8 @@ call an agent stuck: one downloading data or running a long build writes
 nothing for an hour. So with `liveness` on (#524), while the log is silent the
 watch also looks at:
 
-- **the agent's processes**: its process group (the CLI and everything it
-  started) using more than `min_cpu_pct` of one core, or moving more than
+- **the agent's processes**: its process group and whatever its processes
+  started in groups of their own (pi starts every command so) using more than `min_cpu_pct` of one core, or moving more than
   1 MB per 30 s through reads and writes, sockets included. Linux reads
   `/proc`; macOS asks `ps`, which gives CPU but not I/O.
 - **its files**: anything in the task's worktree (or the project, without
@@ -1724,7 +1732,8 @@ It records these events, which `orch events` and the task page show:
   sent.
   Only the current attempt's part of the log is read.
   It reads the CLIs that stream their steps (claude, codex, opencode, muse, pi); gemini
-  and agy write one object at the end and are covered by the stall check only.
+  and agy write one object at the end, and an ACP agent's calls are not read: the
+  stall check alone covers them.
 
 `agent_stalled` and `agent_looping` are also sent to the webhooks of
 [`notifications`](#notifications), once per episode, with what the agent was
@@ -1732,9 +1741,58 @@ doing when its log tells; `agent_waiting`, `agent_resumed` and a vague
 `agent_looping` send nothing.
 `enabled: false` turns the messages off with the watch.
 
-Neither event stops the attempt: `orch task stop --id ID` does, and
-`timeout` still ends it. Keep `stall_after_s` under the task's timeout or the
-timeout fires first.
+**When an agent is stopped.** Only on a
+[`task_size: small`](#model_routeryaml--the-routes) route, and with
+[`supervision.cut_stuck_small`](#supervision--new-f29) on (the default): orch
+ends a stalled agent, or a looping one, and hands its task over, keeping its
+work. The attempt fails with class `stuck` and the reason `cut by orch: silent
+for …` or `cut by orch: repeating …`; the `escalate` event carries the cause
+(`stalled` or `looping`) and the last call in `doing`, and you get the
+hand-over message in place of "looks stuck". With no route to hand to, at
+`max_handovers`, or when the hand-over cannot be recorded, the task is blocked.
+A task marked done or blocked while the agent ran stays so, and a model server
+that is down is waited for.
+
+**When an agent is not cut.** orch would rather wait for the timeout than stop
+an agent that is working:
+
+- **Before the model's first output** in the attempt (text, thought or a tool
+  call), however long the silence: a model still reading the prompt looks like
+  this, and `timeout` ends it. agy, and a gemini CLI without `stream-json`, write
+  nothing until they finish, so their agents are never cut for silence.
+- **A slow local model.** On a route with its own `server` the model computes in
+  the server's process, so its agent looks idle. It is cut for silence only
+  after **twice** `stall_after_s` (20 minutes by default); the `agent_stalled`
+  event at the first says so (`cut_after_s`). With a slower GPU than that,
+  raise `stall_after_s`, or set `cut_stuck_small: false`.
+- **With `watch.liveness: false`**, never for silence: the log alone does not
+  tell a stuck agent from a busy one. A loop is still cut.
+- **While it shows work** (`agent_waiting`), and not until its processes and
+  files have been looked at twice, 30 seconds or more apart.
+- A loop only by a `vague` repeat, or with files changing between the calls, is
+  not cut.
+- **An ACP agent, for a loop**: orch does not read its calls. Silence still cuts
+  it.
+- With `watch.enabled: false` or `cut_stuck_small: false`, never.
+
+**An agent whose command only waits is cut.** An `ssh` command, a container, a
+remote job or a download outside the worktree does its work where the watch does
+not look, so the agent looks silent. For such a project raise
+`watch.stall_after_s`, add the download's directory to `watch.data_dirs`, or set
+`cut_stuck_small: false`.
+
+A cut ends everything the agent started: its process group, and what runs in
+groups of its own; what ignores SIGTERM gets SIGKILL after 10 seconds, and the
+task is not handed over while one of them is alive (if SIGKILL does not end it,
+the task is blocked, naming the process). A process whose parents had all exited
+before the cut is not found. If the cut left git's `index.lock` in the task's
+worktree, orch removes it (only there, and only one written during the attempt)
+and hands the work over.
+
+On any other route neither a stall nor a loop stops the attempt: `orch task stop
+--id ID` does, and `timeout` still ends it. Keep `stall_after_s` under the
+task's timeout (half of it on a route with a `server`) or the timeout fires
+first.
 
 ### `supervision` — new (F29)
 
@@ -1757,7 +1815,7 @@ supervision:
 | `cut_stuck_small` | Stops a small task's agent that is stuck, and hands the task over. It needs [`watch.enabled`](#watch--new-487) |
 
 A target is a route key: one in `handover_to`, or a small route's
-`escalation_model`. These two checks do run now, on projects with a small route:
+`escalation_model`. Two checks cover them, on projects with a small route:
 
 - `orch validate` reports an **error** when a small route's `escalation_model`
   is a small route, and when a key of `handover_to` is not a route or is small.
@@ -1766,8 +1824,8 @@ A target is a route key: one in `handover_to`, or a small route's
 
 At run time a target that is small or is not a route is skipped.
 
-**When a task is handed over.** Only an attempt on a small route does it, once
-per task. A *try* is a failure that counts against that route: a failed local
+**When a task is handed over.** Only a task on a small route is, once per
+task. A *try* is a failure that counts against that route: a failed local
 verify, or a `transient`, `parser`, `other` or `version_drift` failure (the last
 once no `fallback_cli_model` is left). Conflict and CI dispatches are not tries,
 and a new run starts the count over.
@@ -1777,6 +1835,8 @@ and a new run starts the count over.
 | A try below `small_attempts` | The same route again |
 | The try that reaches it | Hand-over. `verify.max_attempts` (send-backs) and `retry.<class>.max_attempts` lower the number when they allow fewer |
 | A timeout | Hand-over at once, with no longer attempt first |
+| A stalled or looping agent | Cut and handed over at once ([`watch`](#watch--new-487)), with `cut_stuck_small` |
+| A PR still red after `retry.ci_failed.max_attempts` (else `vcs.ci_max_retries`) | Hand-over on the same PR, and the target gets the limit again. A limit of 0 blocks. A conflicting PR is not a cause |
 | `rate_limit` | No hand-over: the route's `failover`, else the usual retries and then blocked |
 | `permission`, `budget`, id spoof, blocked by the agent or the guard, stopped by you, `server_down` | As on any route, no hand-over |
 
@@ -1789,10 +1849,12 @@ and time, and the next agent works on what the last one left. Work in which
 the guard finds something it blocks is not carried: the next agent starts
 without it, and it stays on the local salvage branch. An attempt that was
 resolving a merge and ends unresolved, failed, stopped or with its model
-server down, is not committed: the next agent gets the merge to resolve. A rebase, cherry-pick, revert, bisect or am left open is undone:
-what the worktree held goes to a salvage branch and the task's branch goes on
-as it was before; when that cannot be done the task blocks and names it. A run that ends before that attempt aborts the merge: the task then
-runs again from the base, and its finished work stays on a salvage branch,
+server down, is not committed: the next agent gets the merge to resolve. An attempt that ends with a rebase, cherry-pick, revert, bisect
+or am open has failed: its work is set aside on salvage branches, named in a
+note on the task, and the next attempt starts a new worktree: from the PR's branch when the task has an open PR, else
+from the base. What an autostash or a stopped rebase held is kept too; if the work cannot be set aside, the task is
+blocked, saying to finish or abort the operation. A run that ends before that attempt aborts the merge: the task then
+runs again the same way, and its finished work stays on a salvage branch,
 where `orch task salvage --id <id>` lists it and `--accept` takes it without
 paying for another attempt. The task's note says so. Work
 is not published while it adds conflict markers closed with the base branch's
@@ -2123,15 +2185,17 @@ When the address in the file changes while a run lives, the new one is asked, a
 pause of the old one ends with `route_resumed`, and an attempt already running is
 judged by the address it started with.
 
-A server with no `/models` (404, 405 or 501) counts as answering, so a tunnel
-that answers 404 for a server that is gone is not seen as down; ngrok says so in
-a header, and that one is. Other 4xx, a 5xx, a redirect or no answer is down.
-`server: none` turns the check off.
+Down is: no answer (refused, timeout, DNS, TLS), ngrok's error header, or a 502,
+503, 504, 520 to 527 or 530, which a proxy or tunnel gives with nothing behind it.
+Any other status is up, so a tunnel that answers 404 for a server that is gone is
+not seen as down. When the environment's proxy applies and the server is down
+through it, it is asked again without (pi may not use the proxy), within the same
+5 s; either answer counts. `server: none` turns the check off.
 
 **The pause.** Before a dispatch, `orch run` asks `GET <server>/models` (5 s, no
 redirects, no key) unless the server answered well in the last 10 s; the task
-waits for the answer, off the run loop. A 2xx, a 401 or a 403 is up, as is the
-case above. Anything else pauses every route with that address (a final slash makes no difference):
+waits for the answer, off the run loop. A server that is down, as above, pauses
+every route with that address (a final slash makes no difference):
 their tasks wait, spending no attempt, and are not handed to another route; the
 other routes go on. The run stays open, records `route_paused` and notifies. It
 asks again every 15 s, and two good answers in a row resume the routes

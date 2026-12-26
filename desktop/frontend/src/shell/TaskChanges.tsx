@@ -6,6 +6,7 @@ import type { ProjectRef, ProjectTasks, Task } from "../api";
 import { tokenLines } from "../gitHighlight";
 import { langFor } from "../highlight";
 import { useT } from "../i18n";
+import { UnreadFiles } from "./UnreadFiles";
 import { needsPerson, placeFindings, verdicts, type Finding, type Verdict } from "../delivery";
 import { foldRuns, highlightPlan, splitPath, type Fold } from "../scm";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
@@ -200,6 +201,7 @@ function Verify({ verify, loose, check }: { verify: Verdict[]; loose: Finding[];
               <p className={v.sentBack ? "text-amber-300" : "text-red-400"}>{t(v.needsPerson.length > 0 ? "delivery.verify.needs_person" : v.sentBack ? "delivery.verify.sent_back" : "delivery.verify.blocked", { attempt })}</p>
             )}
             {v.fallback && <p className="text-2xs break-words text-muted-fg select-text">{t("delivery.fallback", { reason: v.fallback })}</p>}
+            <UnreadFiles notRead={v.notRead} second={v.second} />
             {v.commands.length > 0 && (
               <ul className="font-mono text-2xs text-muted-fg">
                 {v.commands.map((c, j) => (

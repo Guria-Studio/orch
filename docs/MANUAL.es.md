@@ -397,8 +397,9 @@ poller de CI. Un check de CI verde la marca `done` (y también la fusiona, si
 moverse se reintenta durante un par de minutos, y un PR atrasado respecto de su
 base se actualiza primero, así las dependientes parten de una base que tiene el
 código; un merge que nunca entra se informa con el error del propio gh en el
-evento `pr_auto_merge_failed` y en la nota de la tarea); uno rojo recibe un
-reintento con los logs del fallo adjuntos y después pasa a `blocked`. Un rojo
+evento `pr_auto_merge_failed` y en la nota de la tarea); uno rojo vuelve a su
+agente con los logs del fallo, una vez por defecto, y después pasa a `blocked`
+— o, en una ruta pequeña, a una más fuerte (*Timeouts y CI en rojo*, en §9). Un rojo
 causado por GitHub al no arrancar nunca el job (billing de Actions, el límite
 de gasto) se bloquea de inmediato con esa razón, sin gastar el reintento. Un PR
 que choca con su base se pone al día sobre el trabajo guardado de la tarea:
@@ -534,6 +535,162 @@ la corrida lista las fusiones. `orch doctor` no pide remote ni `gh`.
 <url>`, `git push -u origin main` y pon `vcs.provider: github` (y
 `gh auth login`). A partir del siguiente `orch run`, cada tarea abre un PR como
 siempre.
+
+### Revisión, tests E2E y tus propios hooks
+
+Las dos primeras son parte de la verificación local, el control que orch hace
+del trabajo de una tarea antes de publicarlo. Necesita `verify.enabled: true`
+(lo que escribe `orch init`) y `dispatch.worktree_mode: true`. Cada clave está
+descrita en [`CONFIG.md`](CONFIG.md#verify--new).
+
+#### Revisión con Open Code Review (opcional)
+
+Cada tarea ya la revisa una IA distinta de la que la escribió. Si lo prefieres,
+esa revisión puede hacerla [Open Code Review](https://github.com/alibaba/open-code-review),
+un programa libre (`ocr`) que llama a un modelo de tu elección a través de
+OpenRouter. Si no lo usas no pierdes nada.
+
+**Qué sale de tu computadora.** El código del cambio, y otros archivos del
+proyecto que el revisor abre mientras lo lee, van al proveedor (por defecto
+OpenRouter) con **tu** clave. OpenRouter lo cobra en tu cuenta, y ese dinero
+**no** entra en el gasto ni en los presupuestos de orch. Ponle a la clave un
+límite de crédito en OpenRouter antes de usarla.
+
+**Para activarlo**, en este orden:
+
+1. Instala `ocr` 1.15.1 o más nuevo. En la aplicación de escritorio, abre
+   *Ajustes > Revisión y hooks* y pulsa *Configurar*: con Homebrew hay un botón
+   *Instalar*; si no, un enlace a la página de descarga. A mano: `brew install
+   open-code-review`, o un binario de la página de releases del proyecto.
+2. Dale tu clave. La misma pantalla tiene *Configurar la clave*, que abre una
+   terminal donde la escribes (orch nunca la ve), y *Probar la conexión*, que
+   envía un mensaje corto y puede costar una fracción de centavo. A mano:
+
+   ```sh
+   mkdir -p -m 700 "$HOME/.orch/ocr"
+   OCR_HOME="$HOME/.orch/ocr" ocr config provider
+   ```
+
+   Es una configuración de `ocr` que solo usa orch. No lee la clave que hayas
+   puesto para tu propio uso de `ocr`.
+3. En `.orchestrator/config.yaml` del proyecto:
+
+   ```yaml
+   verify:
+     reviewer: ocr
+     review_model: deepseek/deepseek-v3.2   # un id de modelo de OpenRouter
+   ```
+
+4. Apruébalo: *Aprobar* en esa pantalla, o `orch approve ocr` en la carpeta del
+   proyecto (escribe `yes`). Hasta entonces no se envía nada. La aprobación es
+   tuya y solo para esa carpeta; otro modelo, proveedor u `origin` vuelve a
+   pedirla. Para un proyecto en un servidor, ejecuta el comando allí.
+
+**Qué hace con el resultado.** Los hallazgos críticos o altos devuelven la
+tarea a su agente. El resto se muestra como menor.
+
+**Cuando no puede correr** (no está instalado, no está aprobado, no hay clave,
+el servicio está caído, o el modelo es el mismo que escribió la tarea), revisa
+otra IA instalada entre claude, gemini, codex y opencode, que no sea la que
+escribió, y la tarea dice por qué OCR no corrió. **Eso gasta tu cuota con ese
+proveedor en cada tarea** hasta que OCR vuelva a funcionar. Si nadie puede
+revisar, la tarea no falla, pero queda marcada como no revisada.
+
+Un cambio que parece llevar un secreto, o que toca un archivo protegido, no se
+envía a ningún revisor.
+
+#### Tests de punta a punta
+
+Un test de punta a punta (E2E) maneja tu aplicación terminada, como lo haría
+una persona. Sin más configuración, cada tarea corre los comandos de
+`verify.e2e`. Con `verify.e2e_smoke`, corren según el momento:
+
+```yaml
+verify:
+  e2e_smoke: ["npx playwright test --grep @smoke"]   # unos pocos tests rápidos
+  e2e: ["npx playwright test"]                       # la suite completa
+  e2e_report: e2e-report.json                        # el informe JSON de Playwright
+```
+
+- Al cerrar un **paquete** (el `F1.2` de una tarea `F1.2.T3`): los tests smoke.
+- Al cerrar una **fase**: la suite completa.
+- El resto de las tareas: sin E2E.
+
+Un paquete o una fase se cierra con una *tarea de cierre*, que depende de todas
+las demás. `orch validate` avisa de cada una a la que le falta, y **mientras a
+una fase le falte alguna, todas sus tareas siguen corriendo la suite `e2e`
+completa**. Cuesta tiempo y, cuando un test falla, otro intento del agente.
+
+Antes de que el código llegue a `main`, correr la suite completa es trabajo de
+**la CI de tu proyecto**. orch no comprueba que esa CI exista ni que corra
+tests E2E.
+
+Si un comando no está instalado, orch lo salta con un aviso, y la tarea puede
+pasar sin él: mira `orch doctor`. La página Tests del dashboard dice en cada
+ejecución si fueron los flujos smoke o la suite completa.
+
+**Cuando un agente cambia un test que acababa de fallar** (con `e2e_smoke`
+definido), la tarea se detiene y te espera, porque un test editado para que pase no demuestra nada. El motivo
+en la tarea nombra los archivos. Mira el cambio y después:
+
+- **Aceptar** (en el dashboard, en la aplicación de escritorio o con `orch task
+  accept --id ID`) si el cambio en el test está bien. No fusiona nada: la tarea
+  vuelve a la cola, y el próximo `orch run` verifica el mismo trabajo sin
+  correr ningún agente y lo publica si pasa. Tu sí vale solo para el contenido
+  de esos archivos tal como lo viste, una vez.
+- **Devolver** si está mal, con una nota que lo diga. El agente vuelve a
+  trabajar. Si el test sigue cambiado, la tarea se detiene otra vez.
+
+orch no lo ve todo: un archivo auxiliar fuera de tus carpetas de tests, o un
+cambio en el script que ejecuta un comando, pasan inadvertidos. Sin
+`e2e_report` tampoco sabe qué tests corrieron.
+
+#### Comentarios en líneas de un cambio
+
+En la aplicación de escritorio, abre los cambios de una tarea, pulsa *Comentar
+esta línea* en las líneas que quieras y después *Enviar comentarios*. La
+**misma tarea** se reabre y su agente recibe tus comentarios en el próximo
+`orch run`. También vale sobre trabajo ya fusionado:
+
+- Sin fusionar todavía: el siguiente intento continúa sobre la rama de la tarea
+  y su PR abierto. Aceptar espera a que ese trabajo se publique.
+- Ya fusionado: el siguiente intento parte de la rama base y agrega un commit
+  nuevo. Los tests smoke y el veredicto final del paquete eran sobre el código
+  anterior: **devuelve tú su tarea de cierre**.
+
+Un envío admite hasta 30 comentarios de 1000 caracteres. Una tarea en ejecución
+no admite ninguno (detenla primero), y un comentario que contenga un secreto se
+rechaza. La pestaña *Entrega* de la página *Calidad* muestra lo que entregó
+cada paquete: hallazgos, E2E, costo y el veredicto del agente de cierre.
+
+#### Tus propios hooks
+
+Un hook ejecuta un comando tuyo cuando pasa algo, por ejemplo para avisarte de
+que una tarea te necesita. Los hooks viven solo en **tu**
+`~/.orch/hooks.yaml`; un proyecto no puede traer los suyos.
+
+```yaml
+hooks:
+  - events: [needs_attention, run_ended]
+    command: ["/usr/local/bin/my-notify", "--quiet"]
+```
+
+El comando lleva la ruta completa y corre sin shell. Los eventos son
+`needs_attention`, `agent_cut`, `task_handed_over`, `server_down`,
+`server_back` y `run_ended`.
+
+Un hook nuevo o cambiado **no corre hasta que lo apruebes**: `orch approve
+hooks` (escribe `yes`), o *Ajustes > Revisión y hooks* en la aplicación de
+escritorio. Lee lo que muestra: el comando corre como tú, con tu entorno y sus
+secretos. orch no le envía código, títulos ni notas, solo qué evento ocurrió y
+sobre qué. Si no puede correr, `orch run` dice cuántos hooks esperan, y el
+último resultado de cada uno se ve en esa pantalla y queda en
+`~/.orch/hooks-status.json`. Un archivo de hooks que otros puedan escribir, o
+que no se pueda leer como YAML válido, se ignora con un aviso. Ver
+[`CONFIG.md`](CONFIG.md#hooksyaml).
+
+Estas aprobaciones evitan accidentes y la configuración de un proyecto clonado.
+No detienen a un agente hostil que corra con tu mismo usuario.
 
 ---
 
@@ -894,18 +1051,45 @@ orch task edit --id F1.T3 --model pi/qwen
 **Un agente atascado.** Un agente está atascado cuando no da señales de vida
 durante `watch.stall_after_s` (10 minutos por defecto), o está en bucle: hace la
 misma llamada 5 veces sin que cambie ningún archivo de su worktree entre ellas.
-Correr los tests, editar y volver a correrlos no es un bucle. En una ruta
-pequeña orch detiene a ese agente y traspasa la tarea, conservando su trabajo, y
-te dice por qué y después de cuánto. En cualquier otra ruta solo te avisa. Para
-que en las pequeñas también solo avise, pon
-`supervision.cut_stuck_small: false`; con `watch.enabled: false` orch ni avisa
-ni detiene.
+Correr los tests, editar y volver a correrlos no es un bucle.
+
+- En una ruta pequeña orch detiene a ese agente y traspasa la tarea,
+  conservando su trabajo. Tu webhook recibe `task F1.T3 goes from pi/qwen to
+  claude/sonnet: it went silent after 12m0s` (o `it was repeating the same
+  call`) en vez de "looks stuck", y `orch events F1.T3` muestra `cut by orch: …`
+  con lo que estaba haciendo el agente.
+- orch no detiene a un agente antes de que su modelo haya escrito algo, ni por
+  silencio con `watch.liveness: false`. En una ruta con `server` propio (un
+  modelo local calcula allí, así que el agente parece parado) espera el doble de
+  `stall_after_s`. En ambos casos el timeout igual termina el intento.
+- Un agente cuyo comando solo espera (ssh, un contenedor, un trabajo remoto, una
+  descarga fuera de su worktree) parece en silencio y se corta: en un proyecto
+  así, sube `watch.stall_after_s` o apaga `cut_stuck_small`.
+- La tarea queda bloqueada, diciendo por qué, cuando no hay ruta a la que
+  pasarla, cuando se llegó al límite de traspasos, o cuando su trabajo no se
+  puede commitear (el agente dejó a medias un merge suyo; el worktree se
+  conserva).
+- Una tarea marcada como hecha o bloqueada mientras corría el agente se queda así,
+  y una cuyo servidor de modelos está apagado lo espera.
+- En cualquier otra ruta orch solo te avisa. Para que en las pequeñas también
+  solo avise, pon `supervision.cut_stuck_small: false`; con
+  `watch.enabled: false` orch ni avisa ni detiene.
 
 **Timeouts y CI en rojo.** Un timeout no se reintenta salvo que escribas
-`retry.timeout.max_attempts` (el primer despacho cuenta). `retry.ci_failed` dice
-cuántas veces un PR en rojo vuelve a su agente; sin escribirlo lo dice
-`vcs.ci_max_retries`, y con `max_attempts: 0` no se devuelve nada. Un PR en rojo
-que no puede volver a su agente queda bloqueado, así no deja la corrida abierta.
+`retry.timeout.max_attempts` (el primer despacho cuenta).
+
+- Un PR con el CI en rojo vuelve a su agente con los logs del fallo, una vez por
+  defecto. `retry.ci_failed.max_attempts` dice cuántas veces; sin escribirlo lo
+  dice `vcs.ci_max_retries`. Con `ci_failed.max_attempts: 0` no se devuelve
+  nada, mientras que `ci_max_retries: 0` sigue siendo una vez.
+- Si después sigue en rojo, la tarea queda bloqueada. En una ruta pequeña en vez
+  de eso se traspasa, sobre el mismo PR y con los logs del CI, y la ruta más
+  fuerte tiene la misma cantidad de intentos. Con límite 0 queda bloqueada, sin
+  traspaso.
+- Un PR que choca con su base no es motivo de traspaso: la tarea sigue en su
+  ruta.
+- Un PR en rojo o en conflicto que no puede volver a su agente queda bloqueado,
+  así no deja la corrida abierta.
 
 **Esperar en vez de mirar.** `orch wait` vuelve cuando algo necesita tu atención
 o termina la corrida, así un script o un agente de chat no tiene que consultar

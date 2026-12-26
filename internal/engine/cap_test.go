@@ -10,6 +10,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/collide"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
 )
 
@@ -158,9 +159,15 @@ func TestTheCapLetsThreeThroughAndStopsTheRun(t *testing.T) {
 	code, err := f.run(t)
 	blocked := f.wantCapped(t, 3, code, err)
 
-	// The fifth never started, and stays todo.
-	if status, _ := f.s.Queue.Status("C-5"); blocked != "C-5" && status != model.StatusTodo {
-		t.Errorf("C-5 = %s, want todo", status)
+	// The fifth stays todo, unless a slot was free for it before the cap: then
+	// it failed too, and nothing takes it over.
+	started := slices.ContainsFunc(f.events(EventDispatch), func(e recordedEvent) bool { return e.taskID == "C-5" })
+	want := model.StatusTodo
+	if started {
+		want = model.StatusBlocked
+	}
+	if status, _ := f.s.Queue.Status("C-5"); blocked != "C-5" && status != want {
+		t.Errorf("C-5 = %s, want %s (started: %v)", status, want, started)
 	}
 	// Another run can take every task.
 	for _, id := range f.ids {
@@ -318,4 +325,48 @@ func TestACappedRunReopensNothing(t *testing.T) {
 			t.Errorf("%d queued", n)
 		}
 	})
+}
+
+// A retry waiting out its backoff when the cap ends the run is left for the
+// next one, which is what the run's message promises.
+func TestACappedRunLeavesItsQueuedRetryForTheNextRun(t *testing.T) {
+	ctx := context.Background()
+	f := cappedFixture(t, 2, 1, SchedulerOptions{})
+	f.s.Opts.Cfg.Retry.Transient.MaxAttempts = nil
+	f.s.Opts.Cfg.Supervision.SmallAttempts = 1
+	f.s.Routes["claude/big"] = route(model.BackendClaude, "big", false)
+	bad := failResponse("500 internal server error")
+	write(t, filepath.Join(f.fakeDir, "N-1"+fakeOutExt), bad.out+"\n")
+	write(t, filepath.Join(f.fakeDir, "N-1"+fakeExitExt), bad.exitCode)
+	write(t, filepath.Join(f.fakeDir, "N-1.sh"), "sleep 1") // fails after the cap
+	tasks := append(f.s.Queue.AllTasks(), task("N-1", 1, "claude/big"))
+	q, err := NewTaskQueue(tasks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Queue = q
+	db, _, err := state.Open(ctx, filepath.Join(t.TempDir(), "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	real := state.NewSQLite(db, "p", t.TempDir())
+	if err := real.Bootstrap(ctx, tasks); err != nil {
+		t.Fatal(err)
+	}
+	rec := NewStateRecorder(real)
+	f.s.Backend = rec
+	f.r.Dispatches, f.r.Attempts, f.r.Statuses = real, real, rec
+
+	if _, err := f.run(t); err == nil {
+		t.Fatal("the run did not reach its cap")
+	}
+	if len(f.s.RetryQueue()) == 0 {
+		t.Fatal("nothing was queued when the run ended")
+	}
+	for _, item := range f.s.RetryQueue() {
+		if st, err := rec.TaskStatus(ctx, item.Task.ID); err != nil || st != model.StatusTodo {
+			t.Errorf("%s is %q (%v) after the capped run, want todo", item.Task.ID, st, err)
+		}
+	}
 }

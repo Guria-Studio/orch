@@ -17,33 +17,63 @@ import (
 // on every Linux orch builds for; reading sysconf would need cgo.
 const clockTicks = 100
 
-// readProcGroup sums /proc over the processes whose group is pgid: the
-// agent's CLI, its shells and whatever they run. A process another user owns
-// has no readable io file and counts for CPU only.
-func readProcGroup(pgid int) (procStats, error) {
+// listProcs is every process of the machine, read from /proc.
+func listProcs() ([]procInfo, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return procStats{}, fmt.Errorf("read /proc: %w", err)
+		return nil, fmt.Errorf("read /proc: %w", err)
 	}
-	st := procStats{HasCPU: true, HasIO: true}
+	var out []procInfo
 	for _, e := range entries {
-		if _, err := strconv.Atoi(e.Name()); err != nil {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
 			continue
 		}
-		dir := filepath.Join("/proc", e.Name())
-		raw, err := os.ReadFile(filepath.Join(dir, "stat")) // #nosec G304 -- a /proc path
+		raw, err := os.ReadFile(filepath.Join("/proc", e.Name(), "stat")) // #nosec G304 -- a /proc path
 		if err != nil {
 			continue // exited between the listing and the read
 		}
-		group, state, ticks, ok := parseProcStat(raw)
-		if !ok || group != pgid {
-			continue
+		if p, ok := parseProcEntry(pid, raw); ok {
+			out = append(out, p)
 		}
-		if state != 'Z' {
+	}
+	return out, nil
+}
+
+// parseProcEntry is what orch keeps of a /proc/<pid>/stat line.
+func parseProcEntry(pid int, raw []byte) (procInfo, bool) {
+	pgid, state, ticks, ok := parseProcStat(raw)
+	if !ok {
+		return procInfo{}, false
+	}
+	// As in parseProcStat, f[0] is field 3: ppid is field 4, starttime 22.
+	f := strings.Fields(string(raw[bytes.LastIndexByte(raw, ')')+1:]))
+	if len(f) < 20 {
+		return procInfo{}, false
+	}
+	ppid, err := strconv.Atoi(f[1])
+	if err != nil {
+		return procInfo{}, false
+	}
+	return procInfo{PID: pid, PPID: ppid, PGID: pgid, Start: f[19], Zombie: state == 'Z',
+		CPU: time.Duration(ticks) * time.Second / clockTicks}, true
+}
+
+// readProcGroup sums /proc over the processes of the agent started as pgid
+// (agentProcs): its CLI, its shells and whatever they run. A process another
+// user owns has no readable io file and counts for CPU only.
+func readProcGroup(pgid int) (procStats, error) {
+	all, err := listProcs()
+	if err != nil {
+		return procStats{}, err
+	}
+	st := procStats{HasCPU: true, HasIO: true}
+	for _, p := range agentProcs(all, pgid) {
+		if !p.Zombie {
 			st.Procs++
 		}
-		st.CPU += time.Duration(ticks) * time.Second / clockTicks
-		if io, err := os.ReadFile(filepath.Join(dir, "io")); err == nil { // #nosec G304 -- a /proc path
+		st.CPU += p.CPU
+		if io, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(p.PID), "io")); err == nil { // #nosec G304 -- a /proc path
 			r, w := parseProcIO(io)
 			st.Read += r
 			st.Written += w
