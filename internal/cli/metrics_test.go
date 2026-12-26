@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/state"
 )
@@ -95,5 +96,29 @@ func TestMetricsListsReviewersAfterTheTable(t *testing.T) {
 		"codex                        1         0% of 1    0/0                     100% of 1\n"
 	if rest != want {
 		t.Errorf("reviewers table =\n%q\nwant\n%q", rest, want)
+	}
+}
+
+// F31: what a finished task of each route cost, in a table of its own.
+func TestMetricsSaysWhatAFinishedTaskCost(t *testing.T) {
+	m := project.ComputeMetrics([]state.Attempt{
+		{TaskID: "X-1", Backend: "pi", Model: "open", Result: "fail", CostUSD: 1, DurationS: 60},
+		{TaskID: "X-1", Backend: "claude", Model: "sonnet", Result: "success", CostUSD: 2, DurationS: 30},
+		{TaskID: "X-2", Backend: "codex", Model: "mini", Result: "fail"},
+	}, []state.TaskRuntime{{ID: "X-1", Status: model.StatusDone}})
+	var out bytes.Buffer
+	if err := writeMetrics(&out, m); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"ROUTE                HANDED OVER  COST/FINISHED  AGENT TIME/FINISHED  UNPRICED ATTEMPTS\n",
+		"total                1            $3.00          1m30s                1\n",
+		"route claude/sonnet  0            -              -                    0\n",
+		"route codex/mini     0            -              -                    1\n",
+		"route pi/open        1            $3.00          1m30s                0\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no line %q in:\n%s", want, out.String())
+		}
 	}
 }

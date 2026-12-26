@@ -148,3 +148,59 @@ func TestComputeMetricsLeavesOutAServersFailures(t *testing.T) {
 		t.Errorf("total = %+v, want one task done at its first attempt", got)
 	}
 }
+
+// F31: does a route pay off. Its tasks are those whose first attempt ran on
+// it, and everything spent on them is its cost, wherever it ran.
+func TestComputeMetricsSaysWhatAFinishedTaskOfARouteCost(t *testing.T) {
+	on := func(task, backend, model, result string, cost, seconds float64) state.Attempt {
+		return state.Attempt{TaskID: task, Backend: backend, Model: model, Result: result, CostUSD: cost, DurationS: seconds}
+	}
+	attempts := []state.Attempt{
+		// T1: finished on the open model.
+		on("T1", "pi", "open", "success", 1, 10),
+		// T2: handed over, finished on the other route.
+		on("T2", "pi", "open", "fail", 2, 20),
+		on("T2", "claude", "sonnet", "success", 3, 30),
+		// T3: blocked, and its cost still counts.
+		on("T3", "pi", "open", "fail", 4, 40),
+		// T4: planned on sonnet, which finishes nothing.
+		on("T4", "claude", "sonnet", "fail", 5, 50),
+		on("T4", "claude", "sonnet", "timeout", 0, 60),
+		// A server's failure is left out, as everywhere.
+		{TaskID: "T1", Backend: "pi", Model: "open", Result: "fail", FailureClass: "server_down", DurationS: 1000},
+	}
+	tasks := []state.TaskRuntime{
+		{ID: "T1", Status: model.StatusDone},
+		{ID: "T2", Status: model.StatusDone},
+		{ID: "T3", Status: model.StatusBlocked},
+		{ID: "T4", Status: model.StatusTodo},
+	}
+	m := ComputeMetrics(attempts, tasks)
+
+	type figures struct {
+		handed         int
+		cost, seconds  float64
+		unpriced, done int
+	}
+	of := func(r MetricsRow) figures {
+		return figures{r.HandedOver, r.CostPerFinished, r.AgentSPerFinished, r.UnpricedAttempts, r.DoneTasks}
+	}
+	if len(m.ByRoute) != 2 {
+		t.Fatalf("routes = %+v", m.ByRoute)
+	}
+	// pi/open: (1+2+3+4) and (10+20+30+40) over its two finished tasks.
+	if got, want := of(m.ByRoute[1]), (figures{1, 5, 50, 0, 2}); got != want {
+		t.Errorf("pi/open = %+v, want %+v", got, want)
+	}
+	// claude/sonnet: nothing finished, so nothing to divide by.
+	if got, want := of(m.ByRoute[0]), (figures{0, 0, 0, 1, 0}); got != want {
+		t.Errorf("claude/sonnet = %+v, want %+v", got, want)
+	}
+	if got, want := of(m.Total), (figures{1, 7.5, 105, 1, 2}); got != want {
+		t.Errorf("total = %+v, want %+v", got, want)
+	}
+	// The old figure still counts finished tasks only.
+	if got := m.ByRoute[1].CostPerDone; got != 3 {
+		t.Errorf("cost_per_done_usd = %v, want 3", got)
+	}
+}

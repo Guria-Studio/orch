@@ -60,9 +60,21 @@ type MetricsRow struct {
 	// ModelMismatches are attempts whose CLI reported running another
 	// model, effort or service tier than their route asked for (#580).
 	ModelMismatches int `json:"model_mismatches"`
+	// Whether a route pays off (F31), over its tasks as the task figures
+	// have them. HandedOver are those that also ran on another route.
+	// CostPerFinished and AgentSPerFinished are every attempt of every one of
+	// its tasks, finished or not, over the finished ones; 0 with none.
+	// UnpricedAttempts are those of its tasks' attempts with no cost
+	// recorded, which the cost adds as 0.
+	HandedOver        int     `json:"handed_over"`
+	CostPerFinished   float64 `json:"cost_per_finished_usd"`
+	AgentSPerFinished float64 `json:"agent_s_per_finished"`
+	UnpricedAttempts  int     `json:"unpriced_attempts"`
 
 	retries int
 	cost    float64
+	// spent and agentS are of every task's attempts, finished or not.
+	spent, agentS float64
 }
 
 // ComputeMetrics derives the figures from every attempt, oldest first, and
@@ -98,8 +110,20 @@ func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime) Metrics
 	for _, id := range order {
 		as := byTask[id]
 		taskRows := []*MetricsRow{total, group(routes, routeOf(as[0])), group(tiers, as[0].Tier)}
+		handed := slices.ContainsFunc(as, func(a state.Attempt) bool { return routeOf(a) != routeOf(as[0]) })
 		for _, r := range taskRows {
 			r.Tasks++
+			if handed {
+				r.HandedOver++
+			}
+			for _, a := range as {
+				r.spent += a.CostUSD
+				r.agentS += a.DurationS
+				// Zero is "not recorded", not free (pricing.ResolveCost).
+				if a.CostUSD <= 0 {
+					r.UnpricedAttempts++
+				}
+			}
 			if done[id] {
 				r.DoneTasks++
 				r.retries += len(as) - 1
@@ -194,6 +218,8 @@ func finish(r *MetricsRow) *MetricsRow {
 		r.FirstAttemptRate = float64(r.FirstAttempt) / float64(r.DoneTasks)
 		r.RetriesPerDone = float64(r.retries) / float64(r.DoneTasks)
 		r.CostPerDone = r.cost / float64(r.DoneTasks)
+		r.CostPerFinished = r.spent / float64(r.DoneTasks)
+		r.AgentSPerFinished = r.agentS / float64(r.DoneTasks)
 	}
 	if r.Verified > 0 {
 		r.SendBackRate = float64(r.SentBack) / float64(r.Verified)
