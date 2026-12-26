@@ -140,6 +140,28 @@ allow them in *System Settings > Notifications > orch*.
    changes and closing it asks; saving inside a task's worktree asks first.
    Binary files and files over 1 MB stay read-only.
 
+   The file tab you are looking at follows the disk too, within about two
+   seconds while the window is visible; a tab behind another is read again when
+   you go back to it.
+   - Without unsaved changes, it shows the new text in place: the cursor, the
+     scroll and the folds stay, and the undo history starts again. A fold whose
+     lines moved, because text was added or removed above it, opens. The
+     markdown reader, the read-only view of a large file and images follow the
+     file in the same way.
+   - With unsaved changes, your text is never touched: a banner says that the
+     file changed. *Reload* drops your changes and takes the file's; *Keep
+     mine* leaves your text, still unsaved, and the next ⌘S replaces the version
+     that was on disk when you chose. If the file changes again, the banner
+     comes back. *Compare*, there and when a save is refused, reads the file
+     again and shows it, read-only, beside your text of that moment; after it,
+     *Keep mine* accepts the version that was shown.
+   - A file that was deleted or moved keeps its text on screen and says so;
+     *Save it again* writes it back. Unsaved changes stay, as always; without
+     them, the text is gone once you leave the tab.
+   - A PDF does not follow the disk, since the viewer would lose your page:
+     close its tab and open it again.
+   - A file on a server is not followed while the server is offline.
+
    Unsaved text is kept across restarts, also after a crash: while you type,
    orch copies it (at most twice a second per file) to `orch/drafts.json`
    beside `desktop.json`, and the next launch opens those files again with
@@ -550,8 +572,8 @@ thing that starts in the server's home, and only when you choose it.
 read-only, and ⌘S works again once the server is back: it asks when the file
 changed there meanwhile. The text is also kept across restarts, on this Mac, in
 the same unencrypted file as a local file's (*Use*, item 5): the next launch
-opens the tab with it even while the server is offline. Nothing of it reaches
-the server until you save.
+opens the tab with it even while the server is offline, and reads the file once
+the server is connected. Nothing of it reaches the server until you save.
 
 **Deleting on a server.** *Move to Trash*, and *Discard* of an untracked file in
 Source Control, move the item into a trash on the server, never to this Mac's:

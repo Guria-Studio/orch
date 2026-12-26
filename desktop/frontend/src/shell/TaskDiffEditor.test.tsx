@@ -14,9 +14,25 @@ const fake = vi.hoisted(() => {
   // no result until then, and onDidUpdateDiff fires once one is ready. The
   // test emits it with emitDiff.
   const state: { result: { quitEarly: boolean } | null; listeners: (() => void)[] } = { result: null, listeners: [] };
-  type Uri = { scheme: string; path: string };
-  type Model = { text: string; uri: Uri; dispose: () => void };
-  const model = (text: string, uri: Uri): Model => ({ text, uri, dispose: () => log.push(`model.dispose ${uri.scheme}:${uri.path}`) });
+  type Uri = { scheme: string; path: string; query?: string };
+  // Monaco's registry: one live model per URI.
+  const live = new Map<string, Model>();
+  type Model = { text: string; uri: Uri; disposed: boolean; dispose: () => void };
+  const idOf = (u: Uri) => `${u.scheme}:${u.path}?${u.query ?? ""}`;
+  const model = (text: string, uri: Uri): Model => {
+    const m: Model = {
+      text,
+      uri,
+      disposed: false,
+      dispose: () => {
+        m.disposed = true;
+        if (live.get(idOf(uri)) === m) live.delete(idOf(uri));
+        log.push(`model.dispose ${uri.scheme}:${uri.path}`);
+      },
+    };
+    live.set(idOf(uri), m);
+    return m;
+  };
   const box = (label: string, text: string, readOnly: boolean) => {
     const el = document.createElement("textarea");
     el.setAttribute("aria-label", label);
@@ -28,7 +44,7 @@ const fake = vi.hoisted(() => {
     Uri: { from: (u: Uri) => u },
     languages: { getLanguages: () => [] },
     editor: {
-      getModel: () => null,
+      getModel: (u: Uri) => live.get(idOf(u)) ?? null,
       createModel: (text: string, _lang: string, uri: Uri) => model(text, uri),
       createDiffEditor: (host: HTMLElement, o: Record<string, unknown>) => (options.push(o), {
         setModel: (m: { original: Model; modified: Model } | null) => {
@@ -51,7 +67,7 @@ const fake = vi.hoisted(() => {
       }),
     },
   };
-  return { log, options, state, monaco };
+  return { log, options, state, monaco, live };
 });
 vi.mock("./monacoSetup", () => ({ monaco: fake.monaco, THEME: "t" }));
 
@@ -64,6 +80,7 @@ afterEach(() => {
   cleanup();
   fake.log.length = 0;
   fake.options.length = 0;
+  fake.live.clear();
   fake.state.result = null;
   fake.state.listeners.length = 0;
 });
@@ -138,6 +155,34 @@ describe("TaskDiffEditor", () => {
     expect(screen.getByText(timeout)).toBeTruthy();
     emitDiff(false);
     expect(screen.queryByText(timeout)).toBeNull();
+  });
+
+  const uris = () => [...fake.live.values()].map((m) => m.uri);
+
+  it("does not dispose the models of another editor of the same path under another scope", () => {
+    render(<TaskDiffEditor path="a.txt" sides={sides("old", "new")} />);
+    const task = [...fake.live.values()];
+    const second = render(<TaskDiffEditor path="a.txt" scope="file:/r:a.txt" sides={sides("disk", "mine")} />);
+
+    expect(task.map((m) => m.disposed)).toEqual([false, false]);
+    expect(fake.live.size).toBe(4);
+    second.unmount();
+    expect(task.map((m) => m.disposed)).toEqual([false, false]);
+  });
+
+  it("names its models as before without a scope", () => {
+    render(<TaskDiffEditor path="a/b.txt" sides={sides("old", "new")} />);
+
+    expect(uris()).toEqual([
+      { scheme: "orch-diff", path: "/base/a/b.txt" },
+      { scheme: "orch-diff", path: "/head/a/b.txt" },
+    ]);
+  });
+
+  it("names each side for a screen reader when told to", () => {
+    render(<TaskDiffEditor path="a.txt" sides={sides("old", "new")} labels={["On disk", "Your text"]} />);
+
+    expect(fake.options[0]).toMatchObject({ originalAriaLabel: "On disk", modifiedAriaLabel: "Your text" });
   });
 
   it("stops listening to the diff editor on unmount", () => {

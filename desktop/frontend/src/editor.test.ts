@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialServers, serversReducer } from "./servers";
-import { bufferReadOnly, saveRequest, docReducer, dirtyKeys, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, moveDraft, onDraftChange, openingText, seedDraft, subscribeDrafts, writeOutcome, type Doc, type DraftChange, type LanguageInfo } from "./editor";
+import { bufferReadOnly, saveRequest, diskEvent, docReducer, dirtyKeys, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, languageFor, moveDraft, onDraftChange, openingText, seedDraft, subscribeDrafts, writeOutcome, type Doc, type DraftChange, type LanguageInfo } from "./editor";
 
 // A slice of what monaco.languages.getLanguages() returns.
 const langs: LanguageInfo[] = [
@@ -87,6 +87,32 @@ describe("docReducer", () => {
   it("reloading clears a conflict with the disk's version", () => {
     const c = docReducer(loaded, writeOutcome({ conflict: true, version: "v9" }));
     expect(docReducer(c, { type: "loaded", version: "v9" })).toEqual({ version: "v9", save: { kind: "idle" } });
+  });
+});
+
+describe("diskEvent", () => {
+  const doc = (save: Doc["save"] = { kind: "idle" }): Doc => ({ version: "v1", save });
+  const conflict: Doc["save"] = { kind: "conflict", disk: "v2" };
+  const error: Doc["save"] = { kind: "error", message: "disk full" };
+  const at = (version: string, gone = false) => ({ version, gone });
+  it.each<[string, Doc, { version: string; gone: boolean }, boolean, ReturnType<typeof diskEvent>]>([
+    ["another version, clean", doc(), at("v2"), false, "reload"],
+    ["another version, dirty", doc(), at("v2"), true, "changed"],
+    ["the same version, clean", doc(), at("v1"), false, "none"],
+    ["the same version, dirty", doc(), at("v1"), true, "none"],
+    ["an unknown version, clean", doc(), at(""), false, "none"],
+    ["an unknown version, dirty", doc(), at(""), true, "none"],
+    ["gone, clean", doc(), at("v1", true), false, "gone"],
+    ["gone, dirty", doc(), at("v2", true), true, "gone"],
+    ["gone, of an unknown version", doc(), at("", true), true, "gone"],
+    ["another version while saving", doc({ kind: "saving" }), at("v2"), true, "none"],
+    ["another version while saving, clean", doc({ kind: "saving" }), at("v2"), false, "none"],
+    ["gone while saving", doc({ kind: "saving" }), at("v1", true), true, "none"],
+    ["another version under a conflict", doc(conflict), at("v2"), true, "none"],
+    ["gone under a conflict", doc(conflict), at("v2", true), false, "none"],
+    ["another version after a save that failed", doc(error), at("v2"), true, "changed"],
+  ])("%s", (_, d, disk, dirty, want) => {
+    expect(diskEvent(d, disk, dirty)).toBe(want);
   });
 });
 

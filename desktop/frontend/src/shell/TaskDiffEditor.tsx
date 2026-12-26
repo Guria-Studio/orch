@@ -13,19 +13,22 @@ import { monaco, THEME } from "./monacoSetup";
 const SCHEME = "orch-diff";
 const MAX_COMPUTATION_MS = 5000; // a diff that takes longer falls back to a plain one
 
-const uriOf = (side: "base" | "head", path: string) => monaco.Uri.from({ scheme: SCHEME, path: `/${side}/${path}` });
+// scope keeps the models of two diffs of one path apart (a file tab's compare
+// beside a task's diff); without it the URI is the side and the path.
+const uriOf = (side: "base" | "head", path: string, scope?: string) => monaco.Uri.from({ scheme: SCHEME, path: `/${side}/${path}`, query: scope });
 
-export default function TaskDiffEditor({ path, sides }: { path: string; sides: TaskDiffSides }) {
+export default function TaskDiffEditor({ path, sides, scope, labels }: { path: string; sides: TaskDiffSides; scope?: string; labels?: readonly [left: string, right: string] }) {
   useLanguage();
   const host = useRef<HTMLDivElement>(null);
+  const [left, right] = labels ?? [];
   // Set when Monaco reports it gave up on the diff (maxComputationTime).
   const [notice, setNotice] = useState<CodedNotice | null>(null);
 
   useEffect(() => {
     if (!host.current) return;
     const lang = languageFor(path, monaco.languages.getLanguages());
-    const baseUri = uriOf("base", path);
-    const headUri = uriOf("head", path);
+    const baseUri = uriOf("base", path, scope);
+    const headUri = uriOf("head", path, scope);
     monaco.editor.getModel(baseUri)?.dispose();
     monaco.editor.getModel(headUri)?.dispose();
     // A side that does not exist (an added or deleted file) is an empty text.
@@ -38,6 +41,8 @@ export default function TaskDiffEditor({ path, sides }: { path: string; sides: T
       theme: THEME,
       readOnly: true,
       originalEditable: false,
+      originalAriaLabel: left,
+      modifiedAriaLabel: right,
       renderSideBySide: true,
       // Monaco turns inline below a width breakpoint unless told not to; the
       // task diff is side by side whatever the pane's width (FR-25).
@@ -65,7 +70,7 @@ export default function TaskDiffEditor({ path, sides }: { path: string; sides: T
       original.dispose();
       modified.dispose();
     };
-  }, [path, sides]);
+  }, [path, sides, scope, left, right]);
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
