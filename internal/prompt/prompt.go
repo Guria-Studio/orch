@@ -12,7 +12,7 @@
 // and a dispatch that carried one would spend most of its context window before
 // the agent read a word of the task. The one exception is a small task (F28,
 // Options.Small): its prompt carries its own section of the spec, never the
-// rest of the file, while the section fits in descriptionMax. A model that only
+// rest of the file, while the section fits in DescriptionMax. A model that only
 // executes would otherwise read the whole file to find those few lines.
 //
 // The prompt carries no phase, estimate or model reason. Those are the
@@ -75,18 +75,18 @@ const DefaultSpecRoot = "specs"
 // 250 characters and the golden would not match.
 const depCommentMaxChars = 500
 
-// descriptionMax caps the task description in the prompt, in characters
+// DescriptionMax caps the task description in the prompt, in characters
 // (#542). A description is whatever tasks.json says — after `orch sync
 // issues`, an issue body word for word — and the whole of it is a call to
 // orch_get_task away. It is also the most a small task's section of the spec
 // may take (F28): a longer one is read in its file, never cut.
-const descriptionMax = 8000
+const DescriptionMax = 8000
 
-// promptMax is the budget of the whole prompt, in characters (#542). Every
+// PromptMax is the budget of the whole prompt, in characters (#542). Every
 // block has a cap of its own, but their number does not: sixty dependencies
 // at 500 characters each would bury the task. Over budget, Render drops what
 // the agent can read back itself, least needed first — see Render.
-const promptMax = 24000
+const PromptMax = 24000
 
 // Options are everything about a prompt that is not the task.
 type Options struct {
@@ -225,10 +225,10 @@ func Render(task model.Task, completedDeps []model.Task, specRef string, opts Op
 
 	description, shown := task.Description, utf8.RuneCountInString(task.Description)
 	var descriptionCut []string
-	if shown > descriptionMax {
+	if shown > DescriptionMax {
 		descriptionCut = append(descriptionCut, fmt.Sprintf(
-			"description of %s is %d characters; the prompt carries the first %d", task.ID, shown, descriptionMax))
-		shown = descriptionMax
+			"description of %s is %d characters; the prompt carries the first %d", task.ID, shown, DescriptionMax))
+		shown = DescriptionMax
 		description = cutDescription(task.Description, shown, task.ID)
 	}
 
@@ -240,13 +240,13 @@ func Render(task model.Task, completedDeps []model.Task, specRef string, opts Op
 	}
 	if section != "" {
 		carried := withSection(task.Description, section)
-		if utf8.RuneCountInString(carried) <= descriptionMax {
+		if utf8.RuneCountInString(carried) <= DescriptionMax {
 			form, block = specInside, carried
 		} else {
 			form = specPointed
 			warnings = append(warnings, fmt.Sprintf(
 				"spec section of %s is %s; the prompt carries at most %d, so the agent is sent to that section of the file",
-				task.ID, sectionSize(section, carried), descriptionMax))
+				task.ID, sectionSize(section, carried), DescriptionMax))
 		}
 	}
 	if form != specInside {
@@ -282,19 +282,19 @@ func Render(task model.Task, completedDeps []model.Task, specRef string, opts Op
 	// them), then a small task's section, which is in its file. Rules, the
 	// operator's notes and the protocol always stay; the description is cut
 	// only when nothing else is left to drop.
-	over := func() int { return utf8.RuneCountInString(body) - promptMax }
+	over := func() int { return utf8.RuneCountInString(body) - PromptMax }
 	if over() > 0 && vars["knowledge_block"] != "" {
 		vars["knowledge_block"] = ""
 		body = expand(template, vars)
 		warnings = append(warnings, fmt.Sprintf(
-			"prompt of %s is over its %d-character budget: the project lessons were left out", task.ID, promptMax))
+			"prompt of %s is over its %d-character budget: the project lessons were left out", task.ID, PromptMax))
 	}
 	if over() > 0 && vars["deps_block"] != "" {
 		vars["deps_block"] = fmt.Sprintf("Completed dependencies: %d, their notes left out to keep this prompt in budget;\n"+
 			"orch_context (task_id %q) returns them.\n", len(completedDeps), task.ID)
 		body = expand(template, vars)
 		warnings = append(warnings, fmt.Sprintf(
-			"prompt of %s is over its %d-character budget: the dependency notes were left out", task.ID, promptMax))
+			"prompt of %s is over its %d-character budget: the dependency notes were left out", task.ID, PromptMax))
 	}
 	if over() > 0 && form == specInside {
 		vars["description"] = fence("description", description+"\n")
@@ -302,14 +302,14 @@ func Render(task model.Task, completedDeps []model.Task, specRef string, opts Op
 		body = expand(template, vars)
 		warnings = append(append(warnings, fmt.Sprintf(
 			"prompt of %s is over its %d-character budget: its spec section (%d characters) was left out, and the agent is sent to that section of the file",
-			task.ID, promptMax, utf8.RuneCountInString(section))), descriptionCut...)
+			task.ID, PromptMax, utf8.RuneCountInString(section))), descriptionCut...)
 	}
 	if n := over(); n > 0 {
 		keep := max(shown-n-utf8.RuneCountInString(fmt.Sprintf(cutNote, task.ID)), 0)
 		vars["description"] = fence("description", cutDescription(task.Description, keep, task.ID)+"\n")
 		body = expand(template, vars)
 		warnings = append(warnings, fmt.Sprintf(
-			"prompt of %s is over its %d-character budget: the description was cut to %d characters", task.ID, promptMax, keep))
+			"prompt of %s is over its %d-character budget: the description was cut to %d characters", task.ID, PromptMax, keep))
 	}
 	return body, warnings
 }
@@ -884,7 +884,7 @@ func truncateRunes(s string, n int) string {
 //   - **What others wrote is fenced** (#542): the description, the
 //     dependencies' notes, the rules and the lessons each sit inside <tag>
 //     lines under a header saying they are data, not instructions, and the
-//     whole prompt has a budget (promptMax).
+//     whole prompt has a budget (PromptMax).
 //   - **The two lines about the spec have other forms for a small task**
 //     (F28), which are in specLines. Any other prompt has the ones the
 //     goldens pin.

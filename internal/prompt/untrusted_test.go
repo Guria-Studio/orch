@@ -67,11 +67,11 @@ func TestUntrustedSectionsAreFenced(t *testing.T) {
 
 // The description is capped, and the operator hears that it was.
 func TestDescriptionIsCapped(t *testing.T) {
-	long := strings.Repeat("ñ", descriptionMax+500)
+	long := strings.Repeat("ñ", DescriptionMax+500)
 	body, warnings := Render(model.Task{ID: "T1", Description: long}, nil, "s.md", Options{ProjectRoot: "/p"})
 	desc := between(t, body, "description")
-	if n := utf8.RuneCountInString(desc); n > descriptionMax+200 {
-		t.Errorf("description carried %d characters, cap %d", n, descriptionMax)
+	if n := utf8.RuneCountInString(desc); n > DescriptionMax+200 {
+		t.Errorf("description carried %d characters, cap %d", n, DescriptionMax)
 	}
 	if !strings.Contains(desc, `orch_get_task task_id "T1"`) {
 		t.Errorf("a cut description does not say where the rest is: %q", desc[len(desc)-200:])
@@ -93,12 +93,12 @@ func TestPromptHasATotalBudget(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		lessons = append(lessons, knowledge.Lesson{Title: fmt.Sprintf("lesson %d", i), Body: strings.Repeat("y", 600)})
 	}
-	task := model.Task{ID: "T1", Description: strings.Repeat("d", descriptionMax)}
+	task := model.Task{ID: "T1", Description: strings.Repeat("d", DescriptionMax)}
 	body, warnings := Render(task, deps, "s.md", Options{ProjectRoot: "/p", Knowledge: lessons,
 		Rules: []knowledge.Lesson{{Title: "keep me", Body: "a rule"}}})
 
-	if n := utf8.RuneCountInString(body); n > promptMax {
-		t.Errorf("prompt is %d characters, budget %d", n, promptMax)
+	if n := utf8.RuneCountInString(body); n > PromptMax {
+		t.Errorf("prompt is %d characters, budget %d", n, PromptMax)
 	}
 	if strings.Contains(body, "lesson 0") {
 		t.Error("lessons survived a prompt over budget")
@@ -109,7 +109,7 @@ func TestPromptHasATotalBudget(t *testing.T) {
 	if strings.Contains(body, "  - D0: ") || !strings.Contains(body, `orch_context`) {
 		t.Errorf("dependency notes were not replaced by where to read them:\n%s", body)
 	}
-	if !strings.Contains(body, strings.Repeat("d", descriptionMax)) {
+	if !strings.Contains(body, strings.Repeat("d", DescriptionMax)) {
 		t.Error("the description was cut while there was context left to drop")
 	}
 	if !strings.Contains(strings.Join(warnings, "\n"), "budget") {

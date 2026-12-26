@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/atomize"
 	"github.com/Guria-Studio/orch/internal/graph"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/prompt"
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/skills"
 )
@@ -501,6 +503,53 @@ func TestOrchSpecSizesATaskByItsRoute(t *testing.T) {
 	for _, want := range []string{"Normal tasks do not shrink", `no "as above"`} {
 		if !strings.Contains(oneLine(s.Content), want) {
 			t.Errorf("orch-spec does not say %q", want)
+		}
+	}
+}
+
+// The limits of a small task (F28) are copied by hand into the docs and the
+// skill, each in its language's way of writing a thousand. The table of
+// orch-spec has its own test above.
+func TestTheDocsSayTheSmallTaskLimitsOrchHas(t *testing.T) {
+	files, hours := graph.SmallMaxFiles, graph.SmallMaxHours
+	thousands := func(n int, sep string) string { return fmt.Sprintf("%d%s%03d", n/1000, sep, n%1000) }
+	section, whole := thousands(prompt.DescriptionMax, ","), thousands(prompt.PromptMax, ",")
+	dotted := thousands(prompt.DescriptionMax, ".")
+
+	for path, wants := range map[string][]string{
+		"internal/skills/orch-spec/SKILL.md": {"keep the section under " + section + " characters"},
+		"docs/CONFIG.md":                     {"whole, up to " + section + " characters", "over its limit of " + whole},
+		"docs/CLI.md": {
+			fmt.Sprintf("`size.files` (more than %d files)", files),
+			fmt.Sprintf("`size.estimate` (over %d h)", hours),
+		},
+		"docs/PREFLIGHT.md": {
+			fmt.Sprintf("names more than %d files", files),
+			fmt.Sprintf("the estimate is over %d h", hours),
+		},
+		"docs/MANUAL.en.md": {
+			fmt.Sprintf("more than %d files or estimates over %d h", files, hours),
+			"up to " + section + " characters",
+		},
+		"docs/MANUAL.es.md": {
+			fmt.Sprintf("más de %d archivos o tiene una estimación de más de %d h", files, hours),
+			"hasta " + dotted + " caracteres",
+		},
+		"docs/MANUAL.pt.md": {
+			fmt.Sprintf("mais de %d arquivos ou tem estimativa acima de %d h", files, hours),
+			"até " + dotted + " caracteres",
+		},
+	} {
+		data, err := os.ReadFile(filepath.Join("..", "..", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Where a line wraps is not part of the sentence.
+		text := oneLine(string(data))
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not say %q", path, want)
+			}
 		}
 	}
 }

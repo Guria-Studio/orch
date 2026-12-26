@@ -147,11 +147,11 @@ func TestLongSectionStaysInItsFile(t *testing.T) {
 		inside      bool
 		warning     string
 	}{
-		{"exactly at the limit", "", descriptionMax, true, ""},
-		{"one character over", "", descriptionMax + 1, false, "8001 characters"},
-		{"at the limit with an edited description", edited, descriptionMax - joint - len(edited), true, ""},
-		{"over it only with the edited description", edited, descriptionMax - joint - len(edited) + 1, false,
-			fmt.Sprintf("%d characters (8001 with", descriptionMax-joint-len(edited)+1)},
+		{"exactly at the limit", "", DescriptionMax, true, ""},
+		{"one character over", "", DescriptionMax + 1, false, "8001 characters"},
+		{"at the limit with an edited description", edited, DescriptionMax - joint - len(edited), true, ""},
+		{"over it only with the edited description", edited, DescriptionMax - joint - len(edited) + 1, false,
+			fmt.Sprintf("%d characters (8001 with", DescriptionMax-joint-len(edited)+1)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -181,7 +181,7 @@ func TestLongSectionStaysInItsFile(t *testing.T) {
 // operator hears both things.
 func TestLongSectionAndLongDescription(t *testing.T) {
 	task := smallTask()
-	task.Description = strings.Repeat("d", descriptionMax+1)
+	task.Description = strings.Repeat("d", DescriptionMax+1)
 	normal, normalWarnings := Render(task, nil, smallRef, Options{ProjectRoot: "/p"})
 	body, warnings := Render(task, nil, smallRef, Options{ProjectRoot: "/p", Small: true, Section: smallSpec})
 	wantForm(t, body, pointedLines)
@@ -254,8 +254,8 @@ func TestSmallPromptOverItsBudget(t *testing.T) {
 			body, warnings := Render(task, deps, smallRef, Options{ProjectRoot: "/p", Small: true, Section: spec,
 				Knowledge: lessons, LastFailure: strings.Repeat("f", tt.failure)})
 
-			if n := utf8.RuneCountInString(body); n > promptMax {
-				t.Errorf("the prompt is %d characters, budget %d", n, promptMax)
+			if n := utf8.RuneCountInString(body); n > PromptMax {
+				t.Errorf("the prompt is %d characters, budget %d", n, PromptMax)
 			}
 			if strings.Contains(body, "a lesson") || strings.Contains(body, "  - D0: ") {
 				t.Error("the lessons or the dependency notes are still there")
