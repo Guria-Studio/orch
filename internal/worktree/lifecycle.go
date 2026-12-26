@@ -687,6 +687,59 @@ func conflictMarked(content string) bool {
 	return strings.Contains(content, "\n<<<<<<< ") && strings.Contains(content, "\n>>>>>>> ")
 }
 
+// AbortMerge undoes a merge left in progress in taskID's worktree, and does
+// nothing when there is none.
+func (m *Manager) AbortMerge(taskID string) error {
+	wt := m.WorktreePath(taskID)
+	if !pathExists(wt) || m.verifyWorktree(taskID, wt) != nil {
+		return nil
+	}
+	if _, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); err != nil {
+		return nil
+	}
+	_, err := m.run(taskID, "git", "-C", wt, "merge", "--abort")
+	return err
+}
+
+// Marked names the files to which taskID's branch adds a conflict between it
+// and base: markers closed with base's own name, which a merge of base writes,
+// in what differs from their common commit, committed or not. Lines base
+// already has, and markers a task writes under other names, are content.
+func (m *Manager) Marked(taskID, base string) ([]string, error) {
+	wt := m.WorktreePath(taskID)
+	refs := []string{base}
+	if _, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", "--quiet", "origin/"+base); err == nil {
+		refs = []string{"origin/" + base, base}
+	}
+	from, err := m.run(taskID, "git", "-C", wt, "merge-base", refs[0], "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.run(taskID, "git", "-C", wt, "diff", "--name-only", "-z", "--diff-filter=d", strings.TrimSpace(from))
+	if err != nil {
+		return nil, err
+	}
+	closes := func(content string) bool {
+		content = "\n" + content + "\n"
+		return conflictMarked(content) && (strings.Contains(content, "\n>>>>>>> "+base+"\n") ||
+			strings.Contains(content, "\n>>>>>>> origin/"+base+"\n"))
+	}
+	var marked []string
+	for _, file := range strings.FieldsFunc(out, func(r rune) bool { return r == 0 }) {
+		data, err := os.ReadFile(filepath.Join(wt, file)) // #nosec G304 -- a path git listed, in the task's worktree
+		if err != nil || !closes(string(data)) {
+			continue // a submodule, or content
+		}
+		if !slices.ContainsFunc(refs, func(ref string) bool {
+			was, err := m.run(taskID, "git", "-C", wt, "show", ref+":"+file)
+			return err == nil && closes(was)
+		}) {
+			marked = append(marked, file)
+		}
+	}
+	return marked, nil
+}
+
 // verifyWorktree confirms wt is still git's registered worktree for taskID,
 // not a directory that outlived `git worktree remove` and got recreated by
 // a still-running agent (#253). `git -C <dir>` has no notion of "this isn't

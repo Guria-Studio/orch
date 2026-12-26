@@ -228,6 +228,6 @@ func logGitWarning(taskID string, args []string, err error) {
 }
 
 func pathExists(path string) bool {
-	_, err := os.Stat(path)
+	_, err := os.Stat(path) // #nosec G703 -- a path the manager builds, not a request's
 	return err == nil
 }

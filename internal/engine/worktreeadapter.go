@@ -131,6 +131,14 @@ func (a managerAdapter) Adopt(_ context.Context, taskID, definition string, setu
 	return a.m.Adopt(taskID, definition, setupEnv)
 }
 
+func (a managerAdapter) Marked(_ context.Context, taskID, base string) ([]string, error) {
+	return a.m.Marked(taskID, base)
+}
+
+func (a managerAdapter) AbortMerge(_ context.Context, taskID string) error {
+	return a.m.AbortMerge(taskID)
+}
+
 func (a managerAdapter) Disown(taskID string) { a.m.Disown(taskID) }
 
 func (a managerAdapter) Uncommitted(_ context.Context, taskID string) (bool, error) {

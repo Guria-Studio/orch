@@ -94,6 +94,31 @@ func withSetAside(reason string) string {
 	return reason + tail
 }
 
+// markedWorktree is a worktree manager that can name the files where a task's
+// branch adds conflict markers against base.
+type markedWorktree interface {
+	Marked(ctx context.Context, taskID, base string) ([]string, error)
+}
+
+// unresolvedMarkers is why a task's branch must not be published: it adds the
+// markers of an unresolved merge of its base, "" when it does not. An agent
+// that commits the merge itself leaves nothing unmerged.
+func (s *Scheduler) unresolvedMarkers(ctx context.Context, taskID string) string {
+	wt, ok := s.Worktree.(markedWorktree)
+	if !ok {
+		return ""
+	}
+	files, err := wt.Marked(ctx, taskID, s.baseBranch())
+	if err != nil {
+		return "the task's work could not be checked for conflict markers, so it was not published: " + err.Error()
+	}
+	if len(files) == 0 {
+		return ""
+	}
+	return "the task's work adds the conflict markers of an unresolved merge with " + s.baseBranch() +
+		", so it was not published; resolve them in " + strings.Join(files, ", ") + " on the task's branch"
+}
+
 // guardSection names, for the PR body, what the guard warned about.
 func guardSection(warnings []string) string {
 	if len(warnings) == 0 {
