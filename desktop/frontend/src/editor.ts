@@ -80,6 +80,17 @@ export function writeOutcome(res: { conflict: boolean; version: string }): DocEv
   return res.conflict ? { type: "conflict", disk: res.version } : { type: "saved", version: res.version };
 }
 
+// What the file on disk means for its open document. A save that runs, or its
+// conflict on screen, comes first: its own answer decides. "" is a version
+// nobody knows (a file too large to compare). dirty: the text is not saved, so
+// it stays, whatever the disk has.
+export function diskEvent(doc: Doc, disk: { version: string; gone: boolean }, dirty: boolean): "none" | "reload" | "changed" | "gone" {
+  if (doc.save.kind === "saving" || doc.save.kind === "conflict") return "none";
+  if (disk.gone) return "gone";
+  if (!disk.version || disk.version === doc.version) return "none";
+  return dirty ? "changed" : "reload";
+}
+
 // Unsaved text by tab key (tabs.ts tabKey), so it outlives the tab's view
 // when another tab is shown, and the tab bar and close can ask; draftStore.ts
 // keeps a copy that outlives the app. root and path are the file's (a key

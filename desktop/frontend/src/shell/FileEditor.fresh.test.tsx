@@ -1,0 +1,611 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { FileContent, FreshRequest, WriteResult } from "../models";
+
+// An open file that changes on disk under the editor. The fake Monaco's model
+// has what decides here: a text, a version id that an undo brings back, and
+// setValue, which tells its listeners at once, forgets the undos and sends the
+// cursor to the top, as the real one's does.
+const fake = vi.hoisted(() => {
+  const make = (uri: string, opened: string) => {
+    let id = 1;
+    let alt = 1;
+    let past: { text: string; alt: number }[] = [];
+    const listeners = new Set<() => void>();
+    const tell = () => listeners.forEach((fn) => fn());
+    const m = {
+      uri,
+      text: opened,
+      line: 1,
+      sets: [] as string[],
+      getValue: () => m.text,
+      setValue(next: string) {
+        m.text = next;
+        m.sets.push(next);
+        m.line = 1;
+        past = [];
+        alt = ++id;
+        tell();
+      },
+      type(next: string) {
+        past.push({ text: m.text, alt });
+        m.text = next;
+        alt = ++id;
+        tell();
+      },
+      undo() {
+        const was = past.pop()!;
+        id++;
+        m.text = was.text;
+        alt = was.alt;
+        tell();
+      },
+      getLineCount: () => m.text.split("\n").length,
+      getLineLength: () => 10,
+      getAlternativeVersionId: () => alt,
+      onDidChangeContent: (fn: () => void) => (listeners.add(fn), { dispose: () => void listeners.delete(fn) }),
+      dispose() {},
+    };
+    return m;
+  };
+  return { make, models: [] as ReturnType<typeof make>[], save: () => {} };
+});
+vi.mock("./monacoSetup", () => ({
+  THEME: "t",
+  monaco: {
+    Uri: { file: (p: string) => p },
+    KeyMod: { CtrlCmd: 1 },
+    KeyCode: { KeyS: 2 },
+    languages: { getLanguages: () => [] },
+    editor: {
+      getModel: () => null,
+      createModel: (text: string, _lang: string, uri: string) => {
+        const m = fake.make(uri, text);
+        fake.models.push(m);
+        return m;
+      },
+      create: (_host: unknown, { model }: { model: ReturnType<typeof fake.make> }) => ({
+        addCommand: (_key: number, fn: () => void) => void (fake.save = fn),
+        updateOptions() {},
+        setSelection() {},
+        revealLineInCenter() {},
+        saveViewState: () => ({ line: model.line }),
+        restoreViewState: (v: { line: number }) => void (model.line = v.line),
+        focus() {},
+        dispose() {},
+      }),
+    },
+  },
+}));
+const api = vi.hoisted(() => ({ Read: vi.fn(), Write: vi.fn(), Fresh: vi.fn() }));
+vi.mock("../../bindings/github.com/Guria-Studio/orch/desktop", () => ({ Files: api }));
+vi.mock("@wailsio/runtime", () => ({ Clipboard: {}, Events: { On: () => () => {} } }));
+
+import { dirtyKeys, draftOf, dropDraft, keepDraft, keepViewState, onDraftChange, type DraftChange } from "../editor";
+import { toasts } from "../toasts";
+import FileEditor from "./FileEditor";
+import { FileView } from "./Files";
+
+const ROOT = "/r";
+const PATH = "a.ts";
+const KEY = `file:${ROOT}:${PATH}`;
+const CHANGED = "This file changed on disk. Your unsaved changes are still here.";
+const GONE = "This file was deleted or moved on disk. Its text is still here.";
+const CONFLICT = "This file changed on disk since you opened it. Saving was stopped.";
+const RELOAD = "Reload (drop my changes)";
+const content = (text: string, version = `v:${text}`): FileContent => ({ text, version, size: text.length, binary: false, truncated: false });
+const model = () => fake.models[fake.models.length - 1];
+const type = (text: string) => act(() => model().type(text));
+const undo = () => act(() => model().undo());
+const pressSave = () => act(async () => fake.save());
+const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+const banners = () => screen.queryAllByRole("alert").map((b) => b.querySelector("span")!.textContent);
+const buttons = () => screen.queryAllByRole("button").map((b) => b.textContent);
+const dot = () => screen.queryByLabelText("Unsaved changes") !== null;
+
+// A call that answers when it is told to.
+function deferred<T>() {
+  let ok = (_: T) => {};
+  let no = (_: unknown) => {};
+  const promise = new Promise<T>((resolve, reject) => ((ok = resolve), (no = reject)));
+  return { promise, answer: (v: T) => act(async () => ok(v)), fail: (e: unknown) => act(async () => no(e)) };
+}
+
+let told: DraftChange[] = [];
+let offTold = () => {};
+beforeEach(async () => {
+  told = [];
+  offTold = onDraftChange((c) => told.push(c));
+  await import("./FileEditor");
+});
+afterEach(() => {
+  cleanup();
+  offTold();
+  for (const k of dirtyKeys()) dropDraft(k);
+  keepViewState(KEY, { line: 1 });
+  fake.models.length = 0;
+  vi.resetAllMocks();
+  vi.useRealTimers();
+  toasts.clear();
+});
+
+describe("FileEditor over a file that changes", () => {
+  // What TextView does: it holds the file, and takes what a save says at once.
+  type Disk = { file: FileContent; gone: boolean };
+  let put: (d: Disk) => void;
+  function Host({ start, path }: { start: Disk; path: string }) {
+    const [d, set] = useState(start);
+    put = set;
+    return <FileEditor root={ROOT} path={path} file={d.file} gone={d.gone} onDisk={(text, version) => set({ file: { ...d.file, text, version }, gone: false })} />;
+  }
+  const mount = (file = content("one", "v1"), path = PATH) => render(<Host start={{ file, gone: false }} path={path} />);
+  const disk = (file: FileContent, gone = false) => act(async () => put({ file, gone }));
+
+  it("puts the new text in a clean tab once, where the view was, with no draft and no dot", async () => {
+    mount();
+    model().line = 40;
+    const dots = new MutationObserver(() => {});
+    dots.observe(document.body, { childList: true, subtree: true });
+
+    await disk(content("two", "v2"));
+
+    const drawn = dots.takeRecords().flatMap((r) => [...r.addedNodes]);
+    dots.disconnect();
+    expect(drawn).toEqual([]);
+    expect(model().sets).toEqual(["two"]);
+    expect(model().line).toBe(40);
+    expect(told).toEqual([]);
+    expect(dot()).toBe(false);
+    expect(banners()).toEqual([]);
+    type("two!");
+    expect(draftOf(KEY)?.base).toBe("v2");
+    undo();
+    expect(draftOf(KEY)).toBeUndefined(); // back to the disk's text
+  });
+
+  it("leaves unsaved text alone and says so", async () => {
+    mount();
+    type("mine");
+
+    await disk(content("two", "v2"));
+
+    expect(model().text).toBe("mine");
+    expect(model().sets).toEqual([]);
+    expect(banners()).toEqual([CHANGED]);
+    expect(buttons()).toEqual([RELOAD, "Keep mine"]);
+    expect(draftOf(KEY)).toMatchObject({ text: "mine", base: "v1" });
+  });
+
+  it("takes a key typed before the editor heard of the change as unsaved text", async () => {
+    mount();
+    await act(async () => {
+      put({ file: content("two", "v2"), gone: false });
+      model().type("mine"); // the change is known and not yet drawn
+    });
+    expect(model().text).toBe("mine");
+    expect(banners()).toEqual([CHANGED]);
+  });
+
+  it("saves over the version that Keep mine accepted, and brings the banner back for the next one", async () => {
+    mount();
+    type("mine");
+    await disk(content("two", "v2"));
+
+    await press("Keep mine");
+    expect(banners()).toEqual([]);
+    expect(dot()).toBe(true);
+    expect(draftOf(KEY)).toMatchObject({ text: "mine", base: "v2" });
+
+    await disk(content("three", "v3"));
+    expect(banners()).toEqual([CHANGED]);
+    expect(model().text).toBe("mine");
+    await press("Keep mine");
+    api.Write.mockResolvedValue({ conflict: false, version: "v4" });
+    await pressSave();
+    expect(api.Write.mock.calls).toEqual([[ROOT, PATH, "mine", "v3"]]);
+    expect(dot()).toBe(false);
+  });
+
+  it("still holds unsaved text after Keep mine and an undo back to the text it opened with", async () => {
+    mount();
+    type("mine");
+    await disk(content("two", "v2"));
+    await press("Keep mine");
+
+    undo();
+
+    expect(model().text).toBe("one"); // not what the disk has
+    expect(dot()).toBe(true);
+    expect(draftOf(KEY)).toMatchObject({ text: "one", base: "v2" });
+  });
+
+  it("keeps the banner when an undo leaves the tab clean on the old text", async () => {
+    mount();
+    type("mine");
+    await disk(content("two", "v2"));
+    undo();
+    expect(model().text).toBe("one");
+    expect(banners()).toEqual([CHANGED]);
+  });
+
+  it("takes the banner away when the file is again the version the text is based on", async () => {
+    mount();
+    type("mine");
+    await disk(content("two", "v2"));
+    await disk(content("one", "v1"));
+    expect(banners()).toEqual([]);
+    expect(model().text).toBe("mine");
+  });
+
+  it("takes the disk's text with Reload and drops the draft", async () => {
+    mount();
+    type("mine");
+    model().line = 7;
+    await disk(content("two", "v2"));
+    api.Read.mockResolvedValue(content("two", "v2"));
+
+    await press(RELOAD);
+
+    expect(model().text).toBe("two");
+    expect(model().line).toBe(7);
+    expect(draftOf(KEY)).toBeUndefined();
+    expect(told[told.length - 1].type).toBe("drop");
+    expect(dot()).toBe(false);
+    expect(banners()).toEqual([]);
+  });
+
+  it("keeps what is typed while Reload reads, also when it was pressed twice", async () => {
+    mount();
+    type("mine");
+    await disk(content("two", "v2"));
+    const [first, second, third] = [deferred<FileContent>(), deferred<FileContent>(), deferred<FileContent>()];
+    api.Read.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
+    await press(RELOAD);
+    await press(RELOAD);
+    await first.answer(content("two", "v2"));
+    expect(model().text).toBe("two");
+    type("two and more");
+    await second.answer(content("two", "v2"));
+    expect(model().text).toBe("two and more");
+    expect(draftOf(KEY)).toMatchObject({ text: "two and more", base: "v2" });
+
+    await disk(content("three", "v3"));
+    await press(RELOAD);
+    type("typed since");
+    await third.answer(content("three", "v3"));
+    expect(model().text).toBe("typed since");
+    expect(banners()).toEqual([CHANGED]);
+  });
+
+  it("does not put an older read over a save that landed while Reload read", async () => {
+    mount();
+    type("mine");
+    await disk(content("two", "v2"));
+    const read = deferred<FileContent>();
+    api.Read.mockReturnValueOnce(read.promise);
+    api.Write.mockResolvedValue({ conflict: false, version: "v3" });
+    await press(RELOAD);
+    await press("Keep mine");
+    await pressSave();
+    await read.answer(content("two", "v2"));
+    expect(model().text).toBe("mine");
+    expect(dot()).toBe(false);
+    expect(banners()).toEqual([]);
+  });
+
+  it("goes on saving when a Reload asked before the save fails", async () => {
+    mount();
+    type("mine");
+    await disk(content("two", "v2"));
+    const read = deferred<FileContent>();
+    api.Read.mockReturnValueOnce(read.promise);
+    api.Write.mockReturnValue(deferred<WriteResult>().promise);
+    await press(RELOAD);
+    await pressSave();
+    await read.fail(new Error("connection reset"));
+    await pressSave();
+    expect(api.Write).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a file is gone, and Save it again writes it as a new one", async () => {
+    mount();
+    await disk(content("one", "v1"), true);
+    expect(banners()).toEqual([GONE]);
+    expect(buttons()).toEqual(["Save it again"]);
+    expect(model().text).toBe("one");
+
+    api.Write.mockResolvedValue({ conflict: false, version: "v2" });
+    await press("Save it again");
+    expect(api.Write.mock.calls).toEqual([[ROOT, PATH, "one", ""]]);
+    expect(banners()).toEqual([]);
+  });
+
+  it("takes the gone banner away when the file is back as it was, and says when it is not", async () => {
+    mount();
+    type("mine");
+    await disk(content("one", "v1"), true);
+    await disk(content("one", "v1"));
+    expect(banners()).toEqual([]);
+    await disk(content("one", "v1"), true);
+    await disk(content("two", "v2"));
+    expect(banners()).toEqual([CHANGED]);
+    expect(model().text).toBe("mine");
+  });
+
+  it("asks first in a task's worktree, and then still saves a gone file as a new one", async () => {
+    mount(content("one", "v1"), "orch.worktrees/t1/a.ts");
+    await disk(content("one", "v1"), true);
+    await press("Save it again");
+    expect(api.Write).not.toHaveBeenCalled();
+    expect(banners()).toHaveLength(1); // the question alone
+    api.Write.mockResolvedValue({ conflict: false, version: "v2" });
+    await press("Save anyway");
+    expect(api.Write.mock.calls).toEqual([[ROOT, "orch.worktrees/t1/a.ts", "one", ""]]);
+  });
+
+  it("shows the banner at once for a draft of an older version", () => {
+    keepDraft(KEY, { root: ROOT, path: PATH, text: "mine", base: "v0" });
+    mount();
+    expect(banners()).toEqual([CHANGED]);
+    expect(model().text).toBe("mine");
+    expect(draftOf(KEY)).toMatchObject({ text: "mine", base: "v0" });
+  });
+
+  it("does not call unsaved a text that the disk has by now", async () => {
+    mount();
+    type("two");
+    await disk(content("two", "v2"));
+    expect(banners()).toEqual([]);
+    expect(dot()).toBe(false);
+    expect(draftOf(KEY)).toBeUndefined();
+  });
+
+  it("says nothing of a change while it saves, until the save ends", async () => {
+    mount();
+    type("mine");
+    const write = deferred<WriteResult>();
+    api.Write.mockReturnValue(write.promise);
+    await pressSave();
+    await disk(content("two", "v2"));
+    expect(banners()).toEqual([]);
+    expect(model().text).toBe("mine");
+
+    await write.fail(new Error("connection reset"));
+    expect(banners()).toEqual([CHANGED]);
+    expect(model().text).toBe("mine");
+  });
+
+  it("does not replace the text while it saves, though the tab is clean", async () => {
+    mount();
+    const write = deferred<WriteResult>();
+    api.Write.mockReturnValue(write.promise);
+    await pressSave();
+    await disk(content("two", "v2"));
+    expect(model().sets).toEqual([]);
+    await write.answer({ conflict: true, version: "v2" });
+    expect(banners()).toEqual([CONFLICT]);
+    expect(model().sets).toEqual([]);
+  });
+
+  it("does not take its own save for a change, also with keys typed while it saved", async () => {
+    mount();
+    type("mine");
+    const write = deferred<WriteResult>();
+    api.Write.mockReturnValue(write.promise);
+    await pressSave();
+    type("mine and more");
+    await write.answer({ conflict: false, version: "v2" });
+    expect(banners()).toEqual([]);
+    expect(model().sets).toEqual([]);
+    expect(draftOf(KEY)).toMatchObject({ text: "mine and more", base: "v2" });
+  });
+
+  it("writes once for two saves asked in the same moment", async () => {
+    mount();
+    type("mine");
+    const write = deferred<WriteResult>();
+    api.Write.mockReturnValue(write.promise);
+    await act(async () => {
+      fake.save();
+      fake.save();
+    });
+    expect(api.Write).toHaveBeenCalledTimes(1);
+    await write.answer({ conflict: false, version: "v2" });
+    expect(banners()).toEqual([]);
+  });
+
+  it("shows only the save's conflict while there is one", async () => {
+    mount();
+    type("mine");
+    await disk(content("two", "v2"));
+    api.Write.mockResolvedValueOnce({ conflict: true, version: "v2" });
+    await pressSave();
+    expect(banners()).toEqual([CONFLICT]);
+    await disk(content("three", "v3"));
+    expect(banners()).toEqual([CONFLICT]);
+    await disk(content("three", "v3"), true);
+    expect(banners()).toEqual([CONFLICT]);
+
+    // Overwrite goes by the version the conflict showed: v3, which nobody saw, is refused.
+    api.Write.mockResolvedValueOnce({ conflict: true, version: "v3" });
+    await press("Overwrite");
+    expect(api.Write.mock.calls[1]).toEqual([ROOT, PATH, "mine", "v2"]);
+    expect(banners()).toEqual([CONFLICT]);
+    expect(model().text).toBe("mine");
+  });
+
+  it("goes by a save that lands after the tab was left", async () => {
+    mount();
+    type("mine");
+    const [first, second] = [deferred<WriteResult>(), deferred<WriteResult>()];
+    api.Write.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await pressSave();
+    cleanup();
+    await first.answer({ conflict: false, version: "v2" });
+    expect(draftOf(KEY)).toBeUndefined();
+
+    mount(content("mine", "v2"));
+    type("more");
+    await pressSave();
+    type("more, typed on");
+    cleanup();
+    await second.answer({ conflict: false, version: "v3" });
+    expect(draftOf(KEY)).toMatchObject({ text: "more, typed on", base: "v3" });
+  });
+});
+
+// The view, the editor and the window's poller over one file in memory.
+describe("a file tab over a disk that moves", () => {
+  let text: string | null; // null: deleted
+  let stamp = 0;
+  const write = (next: string | null) => {
+    text = next;
+    stamp++;
+  };
+  const pass = (ms = 2_000) => act(() => vi.advanceTimersByTimeAsync(ms).then(() => {}));
+  // The next call works at once and answers when released.
+  const slow = (fn: ReturnType<typeof vi.fn>) => {
+    const real = fn.getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+    const gate = deferred<void>();
+    fn.mockImplementationOnce(async (...args: unknown[]) => {
+      const res = await real(...args);
+      await gate.promise;
+      return res;
+    });
+    return () => gate.answer();
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    write("one");
+    api.Read.mockImplementation(async () => {
+      if (text === null) throw new Error("open a.ts: no such file");
+      return content(text);
+    });
+    api.Write.mockImplementation(async (_root: string, _path: string, next: string, expected: string) => {
+      const now = text === null ? "" : `v:${text}`;
+      if (now !== expected) return { conflict: true, version: now };
+      write(next);
+      return { conflict: false, version: `v:${next}` };
+    });
+    api.Fresh.mockImplementation(async (_root: string, req: FreshRequest) => ({
+      dirs: [],
+      truncated: false,
+      files: (req.files ?? []).flatMap((f) => {
+        if (text === null) return [{ path: f.path, stamp: "", version: "", gone: true }];
+        return f.stamp === `${stamp}` ? [] : [{ path: f.path, stamp: `${stamp}`, version: `v:${text}`, gone: false }];
+      }),
+    }));
+  });
+  const open = async () => {
+    const view = render(<FileView root={ROOT} path={PATH} onOpenFile={() => {}} />);
+    await pass(0);
+    await pass();
+    return view;
+  };
+
+  it("follows an agent's edits, and stops at the first key", async () => {
+    await open();
+    write("two");
+    await pass();
+    expect(model().text).toBe("two");
+    type("mine");
+    write("three");
+    await pass();
+    expect(model().text).toBe("mine");
+    expect(banners()).toEqual([CHANGED]);
+    expect(fake.models).toHaveLength(1);
+  });
+
+  it("does not take its own text on disk for a change before the save has answered", async () => {
+    await open();
+    type("mine");
+    const release = slow(api.Write);
+    await pressSave();
+    await pass(4_000); // the poller sees the new file, and it is read
+    expect(api.Read).toHaveBeenCalledTimes(2);
+    expect(banners()).toEqual([]);
+    await release();
+    await pass(4_000);
+    expect(banners()).toEqual([]);
+    expect(model().text).toBe("mine");
+    expect(model().sets).toEqual([]);
+    expect(dot()).toBe(false);
+  });
+
+  it("shows a change made after the save landed, though the save's answer comes after it was read", async () => {
+    await open();
+    type("mine");
+    const release = slow(api.Write);
+    await pressSave();
+    write("theirs");
+    await pass(6_000); // read, and its stamp kept
+    await release();
+    await pass(4_000);
+    expect(model().text).toBe("theirs");
+    expect(dot()).toBe(false);
+  });
+
+  it("says that a file is gone though a read from before answers after", async () => {
+    await open();
+    const release = slow(api.Read);
+    write("two");
+    await pass(); // told, and reading
+    write(null);
+    await pass(4_000);
+    expect(banners()).toEqual([GONE]);
+    await release();
+    expect(banners()).toEqual([GONE]);
+    write("two");
+    await pass(4_000);
+    expect(banners()).toEqual([]);
+    expect(model().text).toBe("two");
+  });
+
+  it("writes a deleted file again and goes on following it", async () => {
+    await open();
+    type("mine");
+    write(null);
+    await pass(4_000);
+    const seen: string[] = [];
+    const drawn = new MutationObserver((all) => seen.push(...all.flatMap((r) => [...r.addedNodes]).map((n) => n.textContent ?? "")));
+    drawn.observe(document.body, { childList: true, subtree: true });
+    await press("Save it again");
+    drawn.disconnect();
+    expect(seen.filter((x) => x.includes(GONE))).toEqual([]); // no banner flashes by
+    expect(text).toBe("mine");
+    await pass(4_000);
+    expect(banners()).toEqual([]);
+    expect(dot()).toBe(false);
+    write("theirs");
+    await pass(4_000);
+    expect(model().text).toBe("theirs");
+  });
+
+  it("does not write over a file that came back before Save it again", async () => {
+    await open();
+    write(null);
+    await pass(4_000);
+    write("theirs");
+    await press("Save it again");
+    expect(text).toBe("theirs");
+    expect(banners()).toEqual([CONFLICT]);
+    expect(model().text).toBe("one");
+  });
+
+  it("keeps the unsaved text and its base when the tab is left while a read runs", async () => {
+    const view = await open();
+    type("mine");
+    const release = slow(api.Read);
+    write("two");
+    await pass();
+    view.unmount();
+    await release();
+    expect(draftOf(KEY)).toMatchObject({ text: "mine", base: "v:one" });
+    await open();
+    expect(model().text).toBe("mine");
+    expect(banners()).toEqual([CHANGED]);
+  });
+});

@@ -1,8 +1,8 @@
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, LoaderCircle } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { FileContent } from "../models";
-import { docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, keepViewState, languageFor, openingText, viewStateOf, watchViewState, writeOutcome } from "../editor";
+import { diskEvent, docReducer, draftOf, dropDraft, editable, inTaskWorktree, keepDraft, keepViewState, languageFor, openingText, viewStateOf, watchViewState, writeOutcome, type Doc, type DocEvent } from "../editor";
 import { tabKey } from "../tabs";
 import { hostOf, modelUri } from "../hosts";
 import { clampReveal, onReveal, takeReveal, type Reveal } from "../reveal";
@@ -27,11 +27,15 @@ const saveFailed = (t: ToastInput): ToastInput => ({ ...t, text: tr("files.edito
 // the dot and closing asks. In a task's worktree, the first save asks first.
 // A save or reload that fails is a toast; the conflict and the worktree
 // question stay in the editor, with their buttons.
+// file is what the disk has, as TextView last read it, and gone that it was
+// deleted: a clean tab takes a new text in place, and unsaved text is left
+// alone, under a banner that says what happened (diskEvent). Only Reload ever
+// replaces unsaved text.
 // onDisk: the text and version now on disk, after a save or a reload.
 // Loaded lazily (Files.tsx), so Monaco is its own chunk.
 // ponytail: the model (and its undo history) is disposed when another tab is
 // shown; keeping models while their tab is open would keep undo across tabs.
-export default function FileEditor({ root, path, file, toolbar, onDisk, servers }: { root: string; path: string; file: FileContent; toolbar?: ReactNode; onDisk: (text: string, version: string) => void; servers?: ServersState }) {
+export default function FileEditor({ root, path, file, gone = false, toolbar, onDisk, servers }: { root: string; path: string; file: FileContent; gone?: boolean; toolbar?: ReactNode; onDisk: (text: string, version: string) => void; servers?: ServersState }) {
   const t = useT();
   const key = tabKey({ kind: "file", root, path });
   const host = useRef<HTMLDivElement>(null);
@@ -47,11 +51,13 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
   useEffect(() => editor.current?.updateOptions({ readOnly: locked }), [locked]);
   const savedAlt = useRef(-1); // the model's alternative version id when it matched the disk
   const [dirty, setDirty] = useState(false);
-  const [doc, dispatch] = useReducer(docReducer, undefined, () => ({ version: draftOf(key)?.base ?? file.version, save: { kind: "idle" as const } }));
+  const [doc, setDoc] = useState<Doc>(() => ({ version: draftOf(key)?.base ?? file.version, save: { kind: "idle" } }));
+  // The document as of now: a key, a poll or a second ⌘S can come before the next render.
   const docRef = useRef(doc);
-  docRef.current = doc;
+  const dispatch = (e: DocEvent) => setDoc((docRef.current = docReducer(docRef.current, e)));
+  const [notice, setNotice] = useState<"changed" | "gone" | null>(null); // what happened on disk under this text
   const worktree = inTaskWorktree(root, path);
-  const [guard, setGuard] = useState(false); // asking before the first save in a worktree
+  const [guard, setGuard] = useState<{ expected?: string } | null>(null); // asking before the first save in a worktree
   const allowed = useRef(false);
   const onDiskRef = useRef(onDisk);
   onDiskRef.current = onDisk;
@@ -60,9 +66,10 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
   // is clean again); the draft keeps the text current, for the markdown
   // reader and for when this tab is shown again. Its listeners hear only
   // when a tab turns dirty or clean.
+  const setting = useRef(false); // the disk's text is being put in the model: that is no edit
   const check = () => {
     const m = model.current;
-    if (!m) return;
+    if (!m || setting.current) return;
     const d = m.getAlternativeVersionId() !== savedAlt.current;
     setDirty(d);
     if (d) keepDraft(key, { root, path, text: m.getValue(), base: docRef.current.version });
@@ -79,19 +86,25 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
     if (!m || docRef.current.save.kind === "saving") return;
     const refused = offlineRef.current;
     if (refused && !refused.ok) return fail(saveFailed(codedToast("warning", refused.code, refused.params, `${refused.params.server} is offline`)));
-    if (worktree && !allowed.current) return setGuard(true);
+    if (worktree && !allowed.current) return setGuard({ expected });
     const alt = m.getAlternativeVersionId();
     const text = m.getValue();
+    const base = docRef.current.version;
     dispatch({ type: "save" });
     try {
-      const res = await Files.Write(root, path, text, expected ?? docRef.current.version);
+      const res = await Files.Write(root, path, text, expected ?? base);
       const ev = writeOutcome(res);
       dispatch(ev);
       if (ev.type === "saved") {
-        docRef.current = { version: ev.version, save: { kind: "idle" } };
         savedAlt.current = alt;
         check(); // still dirty when typed on while it saved, now on the new version
         onDiskRef.current(text, ev.version);
+        // The tab was left while it saved: its draft must not come back as older than its own save.
+        const left = model.current ? undefined : draftOf(key);
+        if (left?.base === base) {
+          if (left.text === text) dropDraft(key);
+          else keepDraft(key, { ...left, base: ev.version });
+        }
       }
     } catch (err) {
       fail(saveFailed(failure(err, root)));
@@ -100,23 +113,52 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
   const saveRef = useRef(save);
   saveRef.current = save;
 
-  // Drops the edits and loads what is on disk now.
+  // Puts the disk's text in the editor, with the cursor, selection, scroll and
+  // folds where they were. The undo history starts again: a step back from here
+  // would be to a text the disk no longer has.
+  const load = (m: monaco.editor.ITextModel, c: FileContent) => {
+    const view = editor.current?.saveViewState?.();
+    setting.current = true;
+    try {
+      m.setValue(c.text);
+    } finally {
+      setting.current = false;
+    }
+    if (view) editor.current?.restoreViewState(view);
+    savedAlt.current = m.getAlternativeVersionId();
+    dispatch({ type: "loaded", version: c.version });
+    check(); // clean: the draft goes
+    setNotice(null);
+  };
+
+  // Drops the edits and loads what is on disk now. What was typed or saved
+  // after the button was pressed is not among those edits: the answer is
+  // dropped then, and the banner, if there is still a reason for it, stays.
   const reload = async () => {
+    const m = model.current;
+    if (!m) return;
+    const alt = m.getAlternativeVersionId();
+    const { version } = docRef.current;
+    const saving = () => docRef.current.save.kind === "saving";
     try {
       const c = await Files.Read(root, path);
-      const m = model.current;
-      if (!m) return;
+      if (model.current !== m || saving() || m.getAlternativeVersionId() !== alt || docRef.current.version !== version) return;
       if (!editable(c)) return fail({ kind: "error", text: t("files.editor.not_editable") });
-      m.setValue(c.text);
-      savedAlt.current = m.getAlternativeVersionId();
-      dispatch({ type: "loaded", version: c.version });
-      docRef.current = { version: c.version, save: { kind: "idle" } };
-      dropDraft(key);
-      check();
+      load(m, c);
       onDiskRef.current(c.text, c.version);
     } catch (err) {
-      fail(failure(err, root));
+      if (saving()) toasts.push(failure(err, root)); // that save goes on
+      else fail(failure(err, root));
     }
+  };
+
+  // The text stays, unsaved, now on top of the version on disk, which the next
+  // save replaces. No undo leads to that version, so none makes the tab clean.
+  const keepMine = () => {
+    dispatch({ type: "loaded", version: file.version });
+    savedAlt.current = -1;
+    check();
+    setNotice(null);
   };
 
   useEffect(() => {
@@ -172,11 +214,26 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
       m.dispose();
       model.current = null;
     };
-    // The file is read once per mount (TextView); a new one remounts this.
+    // A new text of the file is the next effect's; another file remounts this.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
   const s = doc.save;
+  // What the disk has against what is here: at mount (a draft may be older),
+  // when TextView says something new, and once a save has ended. A save tells
+  // TextView its version in the same step, so file is never older than doc
+  // here. Whether the text is unsaved is asked of the model: a key may have
+  // come after the last render. A text the disk has by now is not unsaved.
+  useEffect(() => {
+    const m = model.current;
+    if (!m) return;
+    const unsaved = m.getAlternativeVersionId() !== savedAlt.current && m.getValue() !== file.text;
+    const event = diskEvent(docRef.current, { version: file.version, gone }, unsaved);
+    if (event === "reload") load(m, file);
+    else setNotice(event === "none" ? null : event);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, gone, s.kind]);
+
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-3 text-2xs text-muted-fg">
@@ -195,14 +252,26 @@ export default function FileEditor({ root, path, file, toolbar, onDisk, servers 
       )}
       {guard && (
         <Banner tone="warn" text={t("files.editor.worktree")}>
-          <BannerButton onClick={() => { setGuard(false); allowed.current = true; void save(); }}>{t("files.editor.save_anyway")}</BannerButton>
-          <BannerButton onClick={() => setGuard(false)}>{t("common.cancel")}</BannerButton>
+          <BannerButton onClick={() => { setGuard(null); allowed.current = true; void save(guard.expected); }}>{t("files.editor.save_anyway")}</BannerButton>
+          <BannerButton onClick={() => setGuard(null)}>{t("common.cancel")}</BannerButton>
         </Banner>
       )}
       {s.kind === "conflict" && (
         <Banner tone="warn" text={s.disk ? t("files.editor.conflict") : t("files.editor.conflict_gone")}>
           <BannerButton onClick={() => void reload()} disabled={!s.disk}>{t("files.editor.reload")}</BannerButton>
           <BannerButton onClick={() => void save(s.disk)}>{s.disk ? t("files.editor.overwrite") : t("files.editor.recreate")}</BannerButton>
+        </Banner>
+      )}
+      {notice && s.kind === "idle" && !guard && (
+        <Banner tone="warn" text={t(`files.editor.${notice}`)}>
+          {notice === "gone" ? (
+            <BannerButton onClick={() => void save("")}>{t("files.editor.recreate")}</BannerButton>
+          ) : (
+            <>
+              <BannerButton onClick={() => void reload()}>{t("files.editor.reload")}</BannerButton>
+              <BannerButton onClick={keepMine}>{t("files.editor.keep_mine")}</BannerButton>
+            </>
+          )}
         </Banner>
       )}
       <div ref={host} className="min-h-0 flex-1" />

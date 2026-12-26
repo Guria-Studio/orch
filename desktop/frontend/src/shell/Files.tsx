@@ -4,7 +4,7 @@ import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, Re
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { Entry, FileContent } from "../models";
 import { isImage, isMarkdown, isPDF, langFor } from "../highlight";
-import { draftOf, dropDraft, editable, inTaskWorktree, openingText } from "../editor";
+import { bufferLocked, draftOf, dropDraft, editable, inTaskWorktree, openingText } from "../editor";
 import { onceLoader } from "../chunkLoad";
 import { tabKey } from "../tabs";
 import { clampReveal, onReveal, peekReveal, pendingReveal, previewScrollTop, requestReveal, watchReveal } from "../reveal";
@@ -884,13 +884,85 @@ function Dir({ entry, root, depth, selected, onOpen, dropped, siblings, first }:
 // A file, read-only: markdown as a reader (or its source), code highlighted
 // with line numbers.
 export function FileView({ root, path, onOpenFile, servers }: { root: string; path: string; onOpenFile: (path: string) => void; servers?: ServersState }) {
-  if (isImage(path)) return <ImageView root={root} path={path} />;
+  if (isImage(path)) return <ImageView root={root} path={path} reachable={!servers || !bufferLocked(root, servers)} />;
   if (isPDF(path)) return <PDFView root={root} path={path} />;
   // One view per file: the next tab's file must not open with the text of the one before.
   return <TextView key={tabKey({ kind: "file", root, path })} root={root} path={path} onOpenFile={onOpenFile} servers={servers} />;
 }
 
+type Shown<T> = {
+  root: string;
+  path: string;
+  reachable: boolean; // on this Mac, or on a server that is connected
+  shown: boolean; // the first read has answered, so there is something to keep fresh
+  unread?: boolean; // that read failed, and what is shown stands for the file
+  held: () => string; // the version shown now, "" when it has none; it may not throw (fileWatch.ts)
+  read: () => PromiseLike<T>;
+  take: (t: T) => void;
+  failed?: (err: unknown) => void; // the read of an unread file whose root is back
+  gone?: (gone: boolean) => void;
+};
+
+// Keeps what a tab shows of a file as the disk has it, while its root can be
+// reached: when fileWatch.ts says that it changed, it is read again, one read
+// at a time, and what is shown stays until the answer. A read that fails
+// changes nothing: the poller says "changed" again until held() is the version
+// on disk. Returns how to register again.
+//
+// The poller goes by the stamp alone when held() is "" (an image, a file over
+// 1 MiB), and that has two limits, both accepted: a change between the first
+// read and the first stamp, two seconds later at most, shows with the next
+// one, and so does a change whose read failed.
+function useFresh<T>(s: Shown<T>): () => void {
+  const { root, path, reachable, shown, unread = false } = s;
+  const now = useRef(s);
+  now.current = s;
+  const away = useRef(false); // the root was out of reach since the last read
+  const [turn, setTurn] = useState(0);
+  const again = useCallback(() => setTurn((n) => n + 1), []);
+  useEffect(() => {
+    if (!reachable) return void (away.current = true);
+    const back = away.current;
+    if (!shown || (unread && !back)) return;
+    away.current = false;
+    let live = true;
+    // An answer is of no use once a save has moved the version shown.
+    const load = () => {
+      const had = now.current.held();
+      return now.current.read().then((t) => live && now.current.held() === had && now.current.take(t));
+    };
+    if (back && !now.current.held()) {
+      // Nothing tells whether it changed while the root was away: it is read before it is followed.
+      load().then(again, (err) => live && (unread ? now.current.failed?.(err) : again()));
+      return () => void (live = false);
+    }
+    let reading = false;
+    let told = false; // again, while it was reading
+    const refresh = () => {
+      if (reading) return void (told = true);
+      reading = true;
+      const done = () => {
+        reading = false;
+        if (live && told) refresh();
+      };
+      told = false;
+      load().then(done, done);
+    };
+    now.current.gone?.(false); // a new registration hears it anew
+    const stop = fileWatch.watchFile(root, path, () => now.current.held(), (what) => {
+      now.current.gone?.(what === "gone");
+      if (what === "changed") refresh();
+    });
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [root, path, reachable, shown, unread, turn, again]);
+  return again;
+}
+
 // A PDF in the webview's own viewer (WebKit's: pages, zoom, text selection).
+// It does not follow the disk: a new URL would lose the page it is on.
 // ponytail: the data URL becomes a blob URL, which WebKit frames where it may
 // refuse a data: one; pdf.js only if a platform's webview cannot show PDFs.
 function PDFView({ root, path }: { root: string; path: string }) {
@@ -922,7 +994,8 @@ function PDFView({ root, path }: { root: string; path: string }) {
 
 // An image on a checkerboard (so transparency shows), fit to the pane;
 // click for its actual size. An SVG is an <img> too: its scripts never run.
-function ImageView({ root, path }: { root: string; path: string }) {
+// One that changes on disk stays until the new one is in, at the same zoom.
+function ImageView({ root, path, reachable }: { root: string; path: string; reachable: boolean }) {
   const [src, setSrc] = useState("");
   const [error, setError] = useState("");
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
@@ -932,8 +1005,14 @@ function ImageView({ root, path }: { root: string; path: string }) {
     setSrc("");
     setError("");
     setSize(null);
-    Files.Image(root, path).then(setSrc, (err) => setError(unreadable(err, root)));
+    let current = true;
+    Files.Image(root, path).then(
+      (data) => current && setSrc(data),
+      (err) => current && setError(unreadable(err, root)),
+    );
+    return () => void (current = false);
   }, [root, path]);
+  useFresh({ root, path, reachable, shown: !!src, held: () => "", read: () => Files.Image(root, path), take: setSrc });
   if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
   if (!src) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
   return (
@@ -1043,20 +1122,46 @@ function EditorPreview({ root, path, text, toolbar, failed, onRetry }: { root: s
   );
 }
 
+// A line above a file's text about the file on disk.
+function Notice({ text }: { text: string }) {
+  return (
+    <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-yellow-500/30 bg-yellow-500/10 px-3 py-1.5 text-xs text-yellow-200">
+      <AlertTriangle className="size-3.5 shrink-0" />
+      <span className="min-w-0 flex-1 select-text">{text}</span>
+    </div>
+  );
+}
+
 // A text file: in the editor when it was sent whole; markdown opens on its
 // reader with a toggle to the editor; a binary or truncated file is a
 // read-only view, highlighted by shiki. Unsaved text always shows in the
 // editor: when the file cannot (it does not read, or is binary or truncated
 // now), an empty one stands for it and a line above says why. Saving then goes
 // by the draft's own version, so the file on disk is not replaced unasked.
+// The file is the disk's as it changes (useFresh); what that means for the
+// text in the editor is the editor's to say. One that did not read because its
+// server was away is read once the server is back.
 function TextView({ root, path, onOpenFile, servers }: { root: string; path: string; onOpenFile: (path: string) => void; servers?: ServersState }) {
   const [file, setFile] = useState<FileContent | null>(null);
   const [error, setError] = useState("");
   const [draftOnly, setDraftOnly] = useState<{ error?: string } | null>(null); // the file stands for one that cannot be shown; error: it did not read
   const [source, setSource] = useState(false);
+  const [gone, setGone] = useState(false); // deleted since it was read
+  // The version last read or saved, known before the next render: the poller can ask in between.
+  const held = useRef("");
   const t = useT();
   const key = tabKey({ kind: "file", root, path });
   const md = isMarkdown(path);
+  const showDraft = (why: { error?: string }) => {
+    setFile({ text: "", binary: false, truncated: false, size: 0, version: "" });
+    setDraftOnly(why);
+    setSource(true);
+  };
+  const take = (f: FileContent) => {
+    held.current = f.version;
+    setDraftOnly(null);
+    setFile(f);
+  };
   // A reveal pending when the file opens means the source (it has the line), not the reader.
   useEffect(() => {
     let current = true;
@@ -1064,18 +1169,11 @@ function TextView({ root, path, onOpenFile, servers }: { root: string; path: str
     setError("");
     setDraftOnly(null);
     setSource(peekReveal(key) !== undefined);
-    const showDraft = (why: { error?: string }) => {
-      setFile({ text: "", binary: false, truncated: false, size: 0, version: "" });
-      setDraftOnly(why);
-      setSource(true);
-    };
     Files.Read(root, path).then(
       (f) => {
         if (!current) return;
-        const draft = draftOf(key);
-        if (draft && !editable(f)) return showDraft({});
-        if (draft?.text === f.text) dropDraft(key); // saved just before the app ended
-        setFile(f);
+        if (editable(f) && draftOf(key)?.text === f.text) dropDraft(key); // saved just before the app ended
+        take(f);
       },
       (err) => {
         if (!current) return;
@@ -1095,10 +1193,32 @@ function TextView({ root, path, onOpenFile, servers }: { root: string; path: str
     });
     return off;
   }, [md, source, key]);
-  const onDisk = useCallback((text: string, version: string) => {
-    setFile((f) => f && { ...f, text, version, size: new Blob([text]).size });
-    setDraftOnly(null);
-  }, []);
+  const follow = useFresh({
+    root,
+    path,
+    reachable: !servers || !bufferLocked(root, servers),
+    shown: !!file,
+    unread: draftOnly?.error !== undefined,
+    held: () => held.current,
+    read: () => Files.Read(root, path),
+    take,
+    failed: (err) => setDraftOnly({ error: errorText(err, root) }),
+    gone: setGone,
+  });
+  const onDisk = useCallback(
+    (text: string, version: string) => {
+      held.current = version;
+      setFile((f) => f && { ...f, text, version, size: new Blob([text]).size });
+      setDraftOnly(null);
+      setGone(false);
+      // The stamp the poller keeps may be of a change that came after this
+      // save and was read before its answer: it would not ask again by itself.
+      follow();
+    },
+    [follow],
+  );
+  // Asked here and not when the read answers: a key may have come since.
+  if (file && !editable(file) && draftOf(key)) showDraft({});
   if (error) return <div className="p-6 text-sm text-red-400 select-text">{error}</div>;
   if (!file) return <div className="p-6"><LoaderCircle className="size-4 animate-spin text-muted-fg" /></div>;
   if (file.binary) return <div className="p-6 text-sm text-muted-fg">{t("files.binary", { size: fmt.number(file.size) })}</div>;
@@ -1121,16 +1241,11 @@ function TextView({ root, path, onOpenFile, servers }: { root: string; path: str
     const preview = { root, path, text: openingText(tabKey({ kind: "file", root, path }), file.text), toolbar: toggle || undefined };
     return (
       <div className="flex h-full flex-col">
-        {draftOnly && (
-          <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-yellow-500/30 bg-yellow-500/10 px-3 py-1.5 text-xs text-yellow-200">
-            <AlertTriangle className="size-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 select-text">{draftOnly.error ?? t("files.editor.draft_only")}</span>
-          </div>
-        )}
+        {draftOnly && !gone && <Notice text={draftOnly.error ?? t("files.editor.draft_only")} />}
         <div className="min-h-0 flex-1">
           <ErrorBoundary fallback={(err, reset) => <EditorPreview {...preview} failed={errorText(err, root)} onRetry={reset} />}>
             <Suspense fallback={<EditorPreview {...preview} />}>
-              <FileEditor root={root} path={path} file={file} toolbar={toggle || undefined} onDisk={onDisk} servers={servers} />
+              <FileEditor root={root} path={path} file={file} gone={gone} toolbar={toggle || undefined} onDisk={onDisk} servers={servers} />
             </Suspense>
           </ErrorBoundary>
         </div>
@@ -1140,18 +1255,21 @@ function TextView({ root, path, onOpenFile, servers }: { root: string; path: str
   // The reader shows the unsaved text when there is some.
   const text = (md && !source && draftOf(tabKey({ kind: "file", root, path }))?.text) || file.text;
   return (
-    <div className="relative h-full overflow-auto select-text">
-      {md && <div className="sticky top-0 z-10 flex justify-end px-4 pt-3">{toggle}</div>}
-      {md && !source ? (
-        <div className="mx-auto max-w-3xl px-8 pb-10">
-          <Markdown text={text} file={path} onOpenFile={onOpenFile} />
-        </div>
-      ) : (
-        <div className="py-3 pr-6">
-          <Code code={file.text.replace(/\n$/, "")} lang={md ? "markdown" : langFor(path)} numbered />
-        </div>
-      )}
-      {file.truncated && <div className="px-4 py-2 text-xs text-muted-fg">{t("files.truncated", { size: fmt.number(file.size) })} {t("files.editor.read_only")}.</div>}
+    <div className="flex h-full flex-col">
+      {gone && <Notice text={t("files.editor.gone")} />}
+      <div className="relative min-h-0 flex-1 overflow-auto select-text">
+        {md && <div className="sticky top-0 z-10 flex justify-end px-4 pt-3">{toggle}</div>}
+        {md && !source ? (
+          <div className="mx-auto max-w-3xl px-8 pb-10">
+            <Markdown text={text} file={path} onOpenFile={onOpenFile} />
+          </div>
+        ) : (
+          <div className="py-3 pr-6">
+            <Code code={file.text.replace(/\n$/, "")} lang={md ? "markdown" : langFor(path)} numbered />
+          </div>
+        )}
+        {file.truncated && <div className="px-4 py-2 text-xs text-muted-fg">{t("files.truncated", { size: fmt.number(file.size) })} {t("files.editor.read_only")}.</div>}
+      </div>
     </div>
   );
 }
