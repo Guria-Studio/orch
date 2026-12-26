@@ -1829,6 +1829,15 @@ The size belongs to the route, not to the task. When a `failover` or an
 `escalation_model` moves a task to another route, that attempt has the size of the
 route it lands on.
 
+**A small task's prompt carries its section of the spec (F28).** On a small route
+the prompt has the task's own section of the spec, whole, up to 8,000 characters,
+and tells the agent not to open the file. A longer section stays in its file, and
+so does one that would take the whole prompt over its limit of 24,000: the agent
+is then told to read only that section. If you edited the task's description after
+`orch atomize`, the description goes in front of the section, and nothing tells
+the agent which of the two is right. So to change something in a task, or to take
+it out, edit the spec too; otherwise the prompt has both versions, or the old one.
+
 **A small route runs with skills off (F28).** Skills cost a model context on every
 request, and a small task has what it needs in its own text. So a route with
 `task_size: small` launches its CLI with every skill off, where the CLI can do it:
