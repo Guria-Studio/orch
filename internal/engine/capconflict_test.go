@@ -55,6 +55,7 @@ func TestAConflictQueuedWhenTheRunEndsDoesNotBlockTheNext(t *testing.T) {
 	f.s.capped, f.s.retryQueue = false, nil
 	clear(f.s.retryWorktree)
 	clear(f.s.conflictRetry)
+	clear(f.s.landConflicts)
 	f.s.Worktree = NewWorktreeManager(worktree.NewManager(root, false))
 	q, err := NewTaskQueue(f.s.Queue.AllTasks())
 	if err != nil {
