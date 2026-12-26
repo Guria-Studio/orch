@@ -902,11 +902,15 @@ Correr los tests, editar y volver a correrlos no es un bucle.
   claude/sonnet: it went silent after 12m0s` (o `it was repeating the same
   call`) en vez de "looks stuck", y `orch events F1.T3` muestra `cut by orch: …`
   con lo que estaba haciendo el agente.
+- orch no detiene a un agente antes de que su modelo haya escrito algo, ni por
+  silencio con `watch.liveness: false`. En una ruta con `server` propio (un
+  modelo local calcula allí, así que el agente parece parado) espera el doble de
+  `stall_after_s`. En ambos casos el timeout igual termina el intento.
 - La tarea queda bloqueada, diciendo por qué, cuando no hay ruta a la que
   pasarla, cuando se llegó al límite de traspasos, o cuando su trabajo no se
   puede commitear (el agente dejó a medias un merge suyo; el worktree se
   conserva).
-- Una tarea que el agente ya había marcado como hecha o bloqueada se queda así,
+- Una tarea marcada como hecha o bloqueada mientras corría el agente se queda así,
   y una cuyo servidor de modelos está apagado lo espera.
 - En cualquier otra ruta orch solo te avisa. Para que en las pequeñas también
   solo avise, pon `supervision.cut_stuck_small: false`; con

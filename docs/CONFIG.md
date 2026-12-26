@@ -1523,8 +1523,8 @@ call an agent stuck: one downloading data or running a long build writes
 nothing for an hour. So with `liveness` on (#524), while the log is silent the
 watch also looks at:
 
-- **the agent's processes**: its process group (the CLI and everything it
-  started) using more than `min_cpu_pct` of one core, or moving more than
+- **the agent's processes**: its process group and whatever its processes
+  started in groups of their own (pi starts every command so) using more than `min_cpu_pct` of one core, or moving more than
   1 MB per 30 s through reads and writes, sockets included. Linux reads
   `/proc`; macOS asks `ps`, which gives CPU but not I/O.
 - **its files**: anything in the task's worktree (or the project, without
@@ -1590,18 +1590,47 @@ doing when its log tells; `agent_waiting`, `agent_resumed` and a vague
 **When an agent is stopped.** Only on a
 [`task_size: small`](#model_routeryaml--the-routes) route, and with
 [`supervision.cut_stuck_small`](#supervision--new-f29) on (the default): orch
-ends a stalled agent, or a looping one (never a `vague` repeat, never one that
-is waiting), and hands its task over, keeping its work. The attempt fails with
-class `stuck` and the reason `cut by orch: silent for …` or `cut by orch:
-repeating …`; the `escalate` event carries the cause (`stalled` or `looping`)
-and the last call in `doing`, and you get the hand-over message in place of
-"looks stuck". With no route to hand to, at `max_handovers`, or when the
-hand-over cannot be recorded, the task is blocked. A task the agent had marked
-done or blocked stays so, and a model server that is down is waited for.
+ends a stalled agent, or a looping one, and hands its task over, keeping its
+work. The attempt fails with class `stuck` and the reason `cut by orch: silent
+for …` or `cut by orch: repeating …`; the `escalate` event carries the cause
+(`stalled` or `looping`) and the last call in `doing`, and you get the
+hand-over message in place of "looks stuck". With no route to hand to, at
+`max_handovers`, or when the hand-over cannot be recorded, the task is blocked.
+A task marked done or blocked while the agent ran stays so, and a model server
+that is down is waited for.
 
-On any other route neither event stops the attempt: `orch task stop --id ID`
-does, and `timeout` still ends it. Keep `stall_after_s` under the task's timeout
-or the timeout fires first.
+**When an agent is not cut.** orch would rather wait for the timeout than stop
+an agent that is working:
+
+- **Before the model's first output** in the attempt (text, thought or a tool
+  call), however long the silence: a model still reading the prompt looks like
+  this, and `timeout` ends it. agy, and a gemini CLI without `stream-json`, write
+  nothing until they finish, so their agents are never cut for silence.
+- **A slow local model.** On a route with its own `server` the model computes in
+  the server's process, so its agent looks idle. It is cut for silence only
+  after **twice** `stall_after_s` (20 minutes by default); the `agent_stalled`
+  event at the first says so (`cut_after_s`). With a slower GPU than that,
+  raise `stall_after_s`, or set `cut_stuck_small: false`.
+- **With `watch.liveness: false`**, never for silence: the log alone does not
+  tell a stuck agent from a busy one. A loop is still cut.
+- **While it shows work** (`agent_waiting`), and not until its processes and
+  files have been looked at twice, 30 seconds or more apart.
+- A loop only by a `vague` repeat, or with files changing between the calls, is
+  not cut.
+- With `watch.enabled: false` or `cut_stuck_small: false`, never.
+
+A cut ends everything the agent started: its process group, and what runs in
+groups of its own; what ignores SIGTERM gets SIGKILL after 10 seconds, and the
+task is not handed over while one of them is alive (if SIGKILL does not end it,
+the task is blocked, naming the process). A process whose parents had all exited
+before the cut is not found. If the cut left git's `index.lock` in the task's
+worktree, orch removes it (only there, and only one written during the attempt)
+and hands the work over.
+
+On any other route neither a stall nor a loop stops the attempt: `orch task stop
+--id ID` does, and `timeout` still ends it. Keep `stall_after_s` under the
+task's timeout (half of it on a route with a `server`) or the timeout fires
+first.
 
 ### `supervision` — new (F29)
 

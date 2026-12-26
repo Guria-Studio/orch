@@ -879,10 +879,14 @@ editing and running them again is not a loop.
   went silent after 12m0s` (or `it was repeating the same call`) instead of
   "looks stuck", and `orch events F1.T3` shows `cut by orch: …` with what the
   agent was doing.
+- orch does not stop an agent before its model has written anything, nor for
+  silence with `watch.liveness: false`. On a route with its own `server` (a local
+  model computes there, so the agent looks idle) it waits twice
+  `stall_after_s`. In both cases the timeout still ends the attempt.
 - The task is blocked instead, saying why, when there is no route to hand it
   to, at the hand-over limit, or when its work cannot be committed (the agent
   left a merge of its own half done; the worktree is kept).
-- A task the agent had already marked done or blocked stays so, and one whose
+- A task marked done or blocked while the agent ran stays so, and one whose
   model server is off waits for it.
 - On any other route orch only tells you. To only be told for small routes too,
   set `supervision.cut_stuck_small: false`; with `watch.enabled: false` orch
