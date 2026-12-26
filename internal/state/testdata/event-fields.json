@@ -439,6 +439,7 @@
       "attempt",
       "base_moved",
       "e2e_failed",
+      "e2e_failed_tests",
       "evidence",
       "findings",
       "head_sha",
@@ -446,7 +447,8 @@
       "reason",
       "review_duration_s",
       "review_unavailable",
-      "sent_back"
+      "sent_back",
+      "suite"
     ],
     "written": true
   },

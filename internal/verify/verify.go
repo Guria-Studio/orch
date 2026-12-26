@@ -234,6 +234,9 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 	rep, err := collectE2E(report, req.Dir, req.ArtifactsDir, req.TaskID, appURL)
 	if err != nil {
 		slog.Warn("verify: the E2E report could not be read; keeping the command's verdict", "task", req.TaskID, "err", err)
+		if res.E2ERan {
+			v.checkFailedRan(ctx, req, suite, nil, &res)
+		}
 		return res
 	}
 	res.E2E = &contract.E2ESummary{
@@ -244,6 +247,12 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 	if res.Failure != "" && (rep.Stats.Failed > 0 || len(rep.Errors) > 0) {
 		// The report says it better than the command's output.
 		res.Failure = "orch's local verify ran the E2E tests. " + rep.failureSummary()
+	}
+	if res.E2EFailed {
+		res.E2EFailedTests = rep.failedTests()
+	}
+	if res.E2ERan {
+		v.checkFailedRan(ctx, req, suite, rep, &res)
 	}
 	return res
 }

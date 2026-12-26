@@ -790,7 +790,7 @@ func (p *CIPoller) startReverify(ctx context.Context, s *Scheduler, row state.Ta
 		SkipReview:   true,
 	}
 	req.ClosesPackage, req.ClosesPhase = s.e2eMoment(row.ID)
-	req.E2EMarked, req.E2EFailedHead, _ = s.e2eMark(row.ID)
+	s.fillE2EMark(&req, row.ID)
 	pending := &pendingReverify{result: make(chan VerifyResult, 1), wtPath: wtPath, base: base}
 	if p.reverifying == nil {
 		p.reverifying = map[string]*pendingReverify{}

@@ -202,10 +202,10 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// has send-backs left its worktree is kept as it is, for the retry.
 	verifyFailed := !stopped && !agentBlocked && out.Result.Success && out.VerifyFailure != ""
 	// An E2E test changed after it failed is a person's to judge.
-	var needsPerson []string
+	var needsPerson, notRun []string
 	var e2eFailed bool
 	if out.Verify != nil {
-		needsPerson, e2eFailed = out.Verify.NeedsPerson, out.Verify.E2EFailed
+		needsPerson, e2eFailed, notRun = out.Verify.NeedsPerson, out.Verify.E2EFailed, out.Verify.NotRun
 	}
 	sendBack := verifyFailed && len(needsPerson) == 0 && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
 	// Work the pre-PR guard refused is blocked, not sent back: a secret the
@@ -259,7 +259,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	case sendBack:
 		return s.sendBack(ctx, entry, out)
 	case verifyFailed && len(needsPerson) > 0:
-		return s.blockTask(ctx, entry, s.needsPersonReason(entry.Task.ID, needsPerson), out)
+		return s.blockTask(ctx, entry, s.needsPersonReason(entry.Task.ID, needsPerson, notRun), out)
 	case verifyFailed:
 		return s.blockTask(ctx, entry, verifyBlockReason(out.VerifyFailure), out)
 	case guardBlocked:

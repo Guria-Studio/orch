@@ -1168,9 +1168,19 @@ the task for you, with no send-back, and the reason says which test failed,
 which files changed, and what to do: if the change is right, commit it on the
 base and set the task to todo; if not, set it to todo and the agent starts over.
 
+With `e2e_report`, a passing run also has to show as passed (a retry counts,
+a skip does not) every test that failed since the last good pass, told apart by
+file, titles and project: `test.only` elsewhere, a removed test or a report
+that cannot be read blocks the task for you, unless the base changed that file
+since. A test that failed in the full suite and is missing from a smoke run
+keeps the mark without blocking. 50 failed tests are recorded per suite; more
+are not looked for. Only the last report written is read, so several commands
+writing one report file hide each other's tests. **Without `e2e_report` orch
+cannot see which tests ran.**
+
 What it does not see: a change that is not committed (a file git ignores), a
 helper or fixture outside `e2e_tests`, the `package.json` script a command runs,
-a new test file that carries `test.only` (Playwright's `forbidOnly` covers it),
+a new `test.only` when there is no report,
 and a base ref the agent moved in the worktree.
 
 `ocr_provider` (default `openrouter`) will name the provider of your Open Code

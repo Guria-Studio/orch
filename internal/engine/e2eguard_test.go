@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -190,5 +191,71 @@ func TestAReverifyThatRunsTheE2EAndPassesEndsTheMark(t *testing.T) {
 
 	if marked, _, _ := f.s.e2eMark("C-2"); marked {
 		t.Errorf("events = %v, want the mark ended", f.backend.eventTypes("C-2"))
+	}
+}
+
+// The tests that failed are kept since the last good pass, by the suite they
+// failed in, and no more than the cap of them.
+func TestTheFailedTestsAreKeptUntilAGoodPass(t *testing.T) {
+	f, _ := verifyFixture(t, &resultVerifier{}, 5)
+	f.s.Opts.Cfg.Verify.E2ESmoke = []string{"smoke"}
+	record := func(res VerifyResult) {
+		f.s.recordVerify(context.Background(), &InFlight{Task: model.Task{ID: "C-1"}}, &res, false, true)
+	}
+	failed := func(suite string, tests ...string) VerifyResult {
+		res := e2eFailure()
+		res.E2EFailedTests, res.E2E = tests, &E2ESummary{Suite: suite}
+		return res
+	}
+	want := func(smoke, full []string) {
+		t.Helper()
+		var req VerifyRequest
+		f.s.fillE2EMark(&req, "C-1")
+		if !slices.Equal(req.E2EFailedSmoke, smoke) || !slices.Equal(req.E2EFailedFull, full) {
+			t.Errorf("smoke = %q, full = %q; want %q, %q", req.E2EFailedSmoke, req.E2EFailedFull, smoke, full)
+		}
+	}
+
+	record(failed("smoke", "a"))
+	record(failed("full", "b"))
+	record(failed("smoke", "a", "c"))
+	want([]string{"a", "c"}, []string{"b"})
+	record(VerifyResult{E2ERan: true})
+	want(nil, nil)
+
+	many := make([]string, 80)
+	for i := range many {
+		many[i] = fmt.Sprintf("t%02d", i)
+	}
+	record(failed("smoke", many...))
+	want(many[:maxFailedTests], nil)
+
+	// As the database gives the event back.
+	record(VerifyResult{E2ERan: true})
+	record(e2eFailure())
+	if err := f.backend.AppendEngineEvent(context.Background(), "", EventVerifyFailed, "C-1", "claude",
+		map[string]any{"e2e_failed": true, "suite": "full", "e2e_failed_tests": []any{"d"}}); err != nil {
+		t.Fatal(err)
+	}
+	want(nil, []string{"d"})
+}
+
+// A test that did not run is told as such, with the names.
+func TestAFailedTestThatDidNotRunBlocksSayingSo(t *testing.T) {
+	v := &resultVerifier{results: []VerifyResult{{Failure: "did not run", HeadSHA: "bbb",
+		NeedsPerson: []string{"tests/shop.spec.ts"}, NotRun: []string{"tests/shop.spec.ts › pays"}}}}
+	f, _ := verifyFixture(t, v, 5)
+	f.s.Opts.Cfg.Verify.E2ESmoke = []string{"smoke"}
+
+	f.runOnce(t)
+
+	reason := f.backend.transitionNote("C-1")
+	for _, want := range []string{"did not run", "tests/shop.spec.ts › pays", "orch task set --id C-1 --status todo"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("reason = %q, want %q in it", reason, want)
+		}
+	}
+	if strings.Contains(reason, "changed after it failed") {
+		t.Errorf("reason = %q, says a file changed", reason)
 	}
 }

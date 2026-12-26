@@ -110,6 +110,10 @@ type VerifyResult struct {
 	// failure: the work is not sent back. All zero without verify.e2e_smoke.
 	E2EFailed, E2ERan bool
 	NeedsPerson       []string
+	// E2EFailedTests are the failing tests the report names, "file › title".
+	// NotRun are the ones that failed before and a pass did not show as passed;
+	// NeedsPerson then holds their files.
+	E2EFailedTests, NotRun []string
 	// Failure is what failed, written for the agent's next attempt; empty
 	// when the work passes.
 	Failure string
@@ -225,6 +229,9 @@ type E2ESummary struct {
 	Suite string
 }
 
+// MaxFailedTests is how many failed E2E tests are recorded of a run.
+const MaxFailedTests = 50
+
 // The suites an E2E run can be of (verify.e2e_smoke).
 const (
 	SuiteSmoke = "smoke"
@@ -249,6 +256,10 @@ type VerifyRequest struct {
 	// at, "" when unknown. Both are zero without verify.e2e_smoke.
 	E2EMarked     bool
 	E2EFailedHead string
+	// E2EFailedSmoke and E2EFailedFull are the tests that failed since the last
+	// good pass, by the suite they failed in: the mark ends only with a pass
+	// that shows them as passed.
+	E2EFailedSmoke, E2EFailedFull []string
 	// Title, Description and SpecRef are the task's, for the reviewer to
 	// check the change against (#539).
 	Title, Description, SpecRef string

@@ -85,16 +85,16 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 	}
 	baseMoved := s.Opts.LocalMerge && s.catchUpBase(ctx, d.Req.TaskID)
 	closesPackage, closesPhase := s.e2eMoment(d.Req.TaskID)
-	marked, failedHead, _ := s.e2eMark(d.Req.TaskID)
-	res := s.Verifier.Verify(ctx, VerifyRequest{
+	req := VerifyRequest{
 		TaskID: d.Req.TaskID, Attempt: attempt, Writer: d.Req.Route.Backend, Dir: d.Cwd, Env: d.Env,
 		Title: task.Title, Description: task.Description, SpecRef: task.SpecRef,
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, d.Req.TaskID, attempt),
 		SkipReview:   skipReview,
 
 		ClosesPackage: closesPackage, ClosesPhase: closesPhase,
-		E2EMarked: marked, E2EFailedHead: failedHead,
-	})
+	}
+	s.fillE2EMark(&req, d.Req.TaskID)
+	res := s.Verifier.Verify(ctx, req)
 	out.VerifyFailure, out.E2E, out.Verify = res.Failure, res.E2E, &res
 	out.VerifyBaseMoved = out.VerifyBaseMoved || baseMoved
 }
@@ -224,12 +224,7 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 			"attempt": s.verifyAttempts[id] + 1, "reason": truncateReason(res.Failure), "sent_back": sentBack,
 		}
 	}
-	if res.E2EFailed {
-		extra["e2e_failed"], extra["head_sha"] = true, res.HeadSHA
-	}
-	if len(res.NeedsPerson) > 0 {
-		extra["needs_person"] = res.NeedsPerson
-	}
+	e2eExtra(extra, *res)
 	if res.E2ERan && res.Failure == "" {
 		extra["e2e_ran"] = true
 	}
