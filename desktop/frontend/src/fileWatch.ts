@@ -6,8 +6,9 @@ import type { FreshRequest, FreshResult } from "./models";
 import { realScheduler, type Scheduler } from "./toasts";
 
 export const FRESH_POLL_MS = 2_000;
-/** How long a root whose call failed is left alone. */
+/** How long a root whose call failed is left alone: doubled for each failure in a row, up to the most. */
 export const FRESH_RETRY_MS = 10_000;
+export const FRESH_RETRY_MAX_MS = 300_000;
 /** The most files and folders of one call, the same as in Go (local.MaxFreshFiles, MaxFreshDirs). */
 export const FRESH_FILES = 32;
 export const FRESH_DIRS = 256;
@@ -30,25 +31,24 @@ type Sent<S> = Map<string, { item: Item<S>; epoch: number }>;
 // A trailing "~" says only that the stamp is young; the file is the same.
 const bare = (stamp: string) => stamp.replace(/~$/, "");
 
-// Moves the first n entries to the end.
-function rotate<V>(map: Map<string, V>, n: number) {
-  for (const [key, value] of [...map].slice(0, n)) {
-    map.delete(key);
-    map.set(key, value);
+// The items a call looked at go to the end, so the next call starts after them
+// and each gets its turn. By one when it looked at none, so that an item that
+// takes all of a call's time cannot hold the rest.
+function moveOn<S>(map: Map<string, Item<S>>, sent: Sent<S>, seen: number) {
+  for (const [path, { item }] of [...sent].slice(0, seen || 1)) {
+    if (map.get(path) !== item) continue;
+    map.delete(path);
+    map.set(path, item);
   }
-}
-
-// The next items of a call. Past the cap, they go to the end, so each gets its turn.
-function take<S>(map: Map<string, Item<S>>, cap: number): [string, Item<S>][] {
-  const picked = [...map].slice(0, cap);
-  if (map.size > cap) rotate(map, cap);
-  return picked;
 }
 
 export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh; scheduler: Scheduler; visibility: Visibility }) {
   const roots = new Map<string, Root>();
   // Roots whose call has not answered; kept apart from roots, so registering again does not ask twice.
   const inFlight = new Set<string>();
+  // Failed calls in a row per root, also kept apart: a call that hangs on the
+  // other side holds a connection's slot, so registering again must not ask sooner.
+  const failures = new Map<string, number>();
   let timer: (() => void) | undefined;
   let unwatchVisibility: (() => void) | undefined;
 
@@ -58,12 +58,12 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
     const files: Sent<FileSub> = new Map();
     const dirs: Sent<DirSub> = new Map();
     const req: FreshRequest = {
-      files: take(root.files, FRESH_FILES).map(([path, item]) => {
+      files: [...root.files].slice(0, FRESH_FILES).map(([path, item]) => {
         files.set(path, { item, epoch: item.epoch });
         const [first] = item.subs;
         return { path, version: first.held(), stamp: item.stamp };
       }),
-      dirs: take(root.dirs, FRESH_DIRS).map(([path, item]) => {
+      dirs: [...root.dirs].slice(0, FRESH_DIRS).map(([path, item]) => {
         dirs.set(path, { item, epoch: item.epoch });
         return { path, stamp: item.stamp };
       }),
@@ -78,6 +78,7 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
     call.then(
       (res) => {
         inFlight.delete(key);
+        failures.delete(key);
         answered(key, files, dirs, res);
       },
       () => {
@@ -129,20 +130,20 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
       if (item.epoch === sent.epoch) item.stamp = change.stamp;
       for (const sub of [...item.subs]) sub.onChanged();
     }
-    // Out of time: the same order again would leave out the same last items.
     const root = roots.get(key);
-    if (res?.truncated && root) {
-      if (root.files.size <= FRESH_FILES) rotate(root.files, Math.ceil(files.size / 2));
-      if (root.dirs.size <= FRESH_DIRS) rotate(root.dirs, Math.ceil(dirs.size / 2));
-    }
+    if (!root) return;
+    moveOn(root.files, files, res?.filesSeen);
+    moveOn(root.dirs, dirs, res?.dirsSeen);
   };
 
   // No toast: an older server has no such call, and a lost one says so itself.
   const failed = (key: string) => {
+    const before = failures.get(key) ?? 0;
+    failures.set(key, before + 1);
     const root = roots.get(key);
     if (!root || !visibility.visible()) return;
     // The wait only ends here: the next tick asks.
-    root.retry = scheduler.after(FRESH_RETRY_MS, () => (root.retry = undefined));
+    root.retry = scheduler.after(Math.min(FRESH_RETRY_MS * 2 ** before, FRESH_RETRY_MAX_MS), () => (root.retry = undefined));
   };
 
   const askAll = () => {

@@ -35,6 +35,8 @@ beforeEach(() => {
   api.Fresh.mockImplementation(async (_root: string, req: FreshRequest) => ({
     files: [],
     truncated: false,
+    filesSeen: 0,
+    dirsSeen: req.dirs?.length ?? 0,
     dirs: (req.dirs ?? []).flatMap((d) => {
       const stamp = JSON.stringify(listings[d.path]);
       return stamp === d.stamp ? [] : [{ path: d.path, stamp, gone: false }];
@@ -84,7 +86,7 @@ describe("the file tree follows the disk", () => {
 
   it("does not ask about a folded folder", async () => {
     await open("/work/folded");
-    expect(asked()).toEqual(["", "lib"]);
+    expect(asked().sort()).toEqual(["", "lib"]);
 
     await toggle("lib");
     await pass(2_000);
