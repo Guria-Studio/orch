@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api";
 import type { RunOutputEvent } from "../runs";
@@ -47,6 +47,8 @@ async function pressed() {
   const view = render(page(app));
   await act(() => vi.dynamicImportSettled()); // the lazy run panel
   fireEvent.click(startButton()!);
+  // The sheet's Start is the one that asks the run of its host.
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Before the run" })).getByRole("button", { name: "Start" }));
   return { ...view, start };
 }
 
