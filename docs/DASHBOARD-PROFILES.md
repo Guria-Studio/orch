@@ -179,7 +179,7 @@ What the stakeholder never sees, in either the HTML or the JSON:
 ## The portfolio view — one process, N projects (G8.5)
 
 ```bash
-orch dashboard --portfolio '~/projects/*'
+orch dashboard --portfolio "$HOME/projects/*"
 ```
 
 One process opens every orch project the glob matches and serves:
@@ -191,9 +191,10 @@ One process opens every orch project the glob matches and serves:
 | `/` | the SPA |
 
 **Quote the glob.** The shell expands `~/projects/*` before orch sees it;
-quoting is what hands the pattern to orch. A pattern that matches nothing is an
-error that says so. A pattern that is itself the name of a folder
-(`'~/projects/app [old]'`) is that folder, not a glob.
+quoting is what hands the pattern to orch. Write `$HOME`, in double quotes: a
+quoted `~` stays a `~`, which orch does not expand. A pattern that matches
+nothing is an error that says so. A pattern that is itself the name of a folder
+(`"$HOME/projects/app [old]"`) is that folder, not a glob.
 
 A project's id is its folder's name, whatever it holds: in the address it is
 percent-encoded, so the folder `mi app` is at `/p/mi%20app/`.
