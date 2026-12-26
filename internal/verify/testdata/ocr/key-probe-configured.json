@@ -1,0 +1,59 @@
+{
+  "status": "skipped",
+  "llm": {
+    "provider": "openrouter",
+    "model": "deepseek/deepseek-v3.2"
+  },
+  "message": "Review skipped: no items were selected.",
+  "summary": {
+    "files_reviewed": 0,
+    "comments": 0,
+    "total_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "elapsed": "0s"
+  },
+  "tool_calls": {
+    "total": 0,
+    "by_tool": {},
+    "failure": 0,
+    "failure_by_tool": {},
+    "failure_details": []
+  },
+  "comments": [],
+  "session_id": "00000000-0000-0000-0000-000000000000",
+  "manifest": {
+    "schema_version": "ocr.run-manifest/v1",
+    "run_id": "00000000-0000-0000-0000-000000000000",
+    "operation": "review",
+    "terminal_state": "skipped",
+    "repository": {},
+    "input": {
+      "mode": "range",
+      "requested_from": "work",
+      "requested_head": "work",
+      "resolved_base": "0000000000000000000000000000000000000000",
+      "resolved_head": "0000000000000000000000000000000000000000",
+      "exact_range": "0000000000000000000000000000000000000000..0000000000000000000000000000000000000000",
+      "source_artifact_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "execution": {
+      "ocr_version": "1.15.1",
+      "provider": "openrouter",
+      "model": "deepseek/deepseek-v3.2",
+      "configured_concurrency": 8,
+      "max_tool_request_times": 100,
+      "rule_config_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "runtime_config_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "coverage": {
+      "selected": [],
+      "completed": [],
+      "reused": [],
+      "failed": [],
+      "waived": [],
+      "excluded": []
+    },
+    "elapsed_ms": 63
+  }
+}

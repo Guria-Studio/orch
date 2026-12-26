@@ -885,6 +885,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		ReviewComments: prompt.ReviewComments(trail),
 		TDD:            s.Opts.Cfg.Dispatch.TDD,
 		FeedbackFile:   feedbackFileIn(workdir),
+		PackageDiff:    s.packageDiff(ctx, task, workdir),
 		LastFailure:    s.lastFailure[task.ID],
 		Conflict:       s.conflictRetry[task.ID],
 		SalvageBranch:  salvageBranch,

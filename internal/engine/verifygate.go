@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,6 +89,7 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 		Title: task.Title, Description: task.Description, SpecRef: task.SpecRef,
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, d.Req.TaskID, attempt),
 		SkipReview:   skipReview,
+		Withhold:     s.withholdSecrets(d),
 
 		ClosesPackage: closesPackage, ClosesPhase: closesPhase,
 	}
@@ -330,13 +330,13 @@ func (s *Scheduler) recordE2E(ctx context.Context, entry *InFlight, e *E2ESummar
 	}
 }
 
-// commitWork commits what the agent left in its worktree, minus the feedback
-// file it was given: that is for the agent, not the branch. It returns why it
+// commitWork commits what the agent left in its worktree, minus the files it
+// was given (the feedback, a package's diff): those are not the branch's. It returns why it
 // could not, "" when it could: a branch pushed then lacks the work, and the
 // worktree is the only place that has it.
 func (s *Scheduler) commitWork(ctx context.Context, taskID, workdir string) string {
-	if err := os.Remove(filepath.Join(workdir, CIFeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		s.logger().Error("worktree: removing the feedback file failed", "task", taskID, "err", err)
+	if err := worktree.RemoveAgentFiles(workdir); err != nil {
+		s.logger().Error("worktree: removing orch's files for the agent failed", "task", taskID, "err", err)
 	}
 	if err := s.commitPending(ctx, taskID); err != nil {
 		s.logger().Error("worktree: commit failed; the worktree is left as it is", "task", taskID, "worktree", workdir, "err", err)

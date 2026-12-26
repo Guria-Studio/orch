@@ -1,0 +1,1 @@
+Error: resolve LLM endpoint: resolve OCR config file: provider "openrouter" is not configured in providers section because the config file does not exist

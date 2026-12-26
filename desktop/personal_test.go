@@ -252,3 +252,50 @@ func TestOnlyAFolderThisMacAddedAndNeverATask(t *testing.T) {
 		t.Fatalf("a task's agent approved: %v", err)
 	}
 }
+
+// fakeTools gives the window a PATH that holds only these scripts, and no
+// install folders, so no real ocr or brew is ever found or run.
+func fakeTools(t *testing.T, scripts map[string]string) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range scripts {
+		write(t, filepath.Join(dir, name), "#!/bin/sh\n"+body+"\n", 0o700)
+	}
+	t.Setenv("PATH", dir)
+	saved := installDirs
+	installDirs = nil
+	t.Cleanup(func() { installDirs = saved })
+}
+
+func TestOCRToolSaysWhatIsInstalled(t *testing.T) {
+	s, root, _ := personalEnv(t, ocrConfig)
+	ran := filepath.Join(t.TempDir(), "ran")
+	brew := "echo brew >> " + ran
+
+	fakeTools(t, nil)
+	if got := s.OCRTool(context.Background()); got.Installed || got.Brew || got.Minimum != "1.15.1" {
+		t.Fatalf("nothing there: %+v", got)
+	}
+	fakeTools(t, map[string]string{"brew": brew, "ocr": "echo \"$*\" >> " + ran + "; echo open-code-review 1.10.0 darwin/arm64"})
+	// Reading the settings runs neither.
+	read(t, s, root)
+	if fileThere(ran) {
+		t.Fatal("reading ran a command")
+	}
+	got := s.OCRTool(context.Background())
+	if !got.Installed || !got.Brew || !got.TooOld || got.Version != "1.10.0" {
+		t.Fatalf("got %+v", got)
+	}
+	if b, err := os.ReadFile(ran); err != nil || string(b) != "version\n" { // #nosec G304 -- the test's own file
+		t.Fatalf("ran %q, %v", b, err)
+	}
+}
+
+func TestOCRToolSaysAnotherProgram(t *testing.T) {
+	s, _, _ := personalEnv(t, ocrConfig)
+	fakeTools(t, map[string]string{"ocr": "echo ocr 2.3.4"})
+	got := s.OCRTool(context.Background())
+	if got.Other != filepath.Join(os.Getenv("PATH"), "ocr") || got.Version != "" {
+		t.Fatalf("got %+v", got)
+	}
+}

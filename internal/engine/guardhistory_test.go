@@ -55,7 +55,7 @@ func TestASecretACommitLaterDeletesIsNotPublished(t *testing.T) {
 			t.Errorf("base only on the remote %v: status = %q, want blocked", baseOnRemote, got)
 		}
 		notes := strings.Join(f.backend.notes, "\n")
-		if !strings.Contains(notes, "secret.ts") || !strings.Contains(notes, "history") || strings.Contains(notes, guardFakeToken) {
+		if !strings.Contains(notes, "secret.ts") || !strings.Contains(notes, "rewrite the commit") || strings.Contains(notes, guardFakeToken) {
 			t.Errorf("reason = %q, want the file, what to do and no secret", notes)
 		}
 	}

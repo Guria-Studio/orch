@@ -609,6 +609,31 @@ export interface PersonalOCR {
 }
 
 /**
+ * PersonalOCRTool is what this Mac has of Open Code Review.
+ */
+export interface PersonalOCRTool {
+    "installed": boolean;
+    "version": string;
+    "minimum": string;
+    "tooOld": boolean;
+
+    /**
+     * Other is the path of an `ocr` that is another program.
+     */
+    "other": string;
+
+    /**
+     * Problem is why an installed ocr could not be checked.
+     */
+    "problem": string;
+
+    /**
+     * Brew: Homebrew is here to install it with.
+     */
+    "brew": boolean;
+}
+
+/**
  * PersonalState is what the section shows for one folder.
  */
 export interface PersonalState {

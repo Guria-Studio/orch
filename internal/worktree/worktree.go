@@ -28,11 +28,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/vcs"
 )
 
 // defaultTimeout bounds every git command this package runs. Python has no
@@ -58,14 +59,10 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("worktree: git command failed for %s: %q: %s", e.TaskID, shown(strings.Join(e.Cmd, " ")), shownStderr(e.Stderr))
 }
 
-// userinfo is what comes between a URL's scheme and its host: a user, and
-// often a token. An scp-like git@host:path has no scheme and is not one.
-var userinfo = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s]*@`)
-
 // shown is text about a command as it may be printed: it reaches the task's
 // reason, the log, the dashboard and notices.
 func shown(text string) string {
-	return userinfo.ReplaceAllString(text, "${1}")
+	return vcs.HideUserinfo(text, "")
 }
 
 // shownStderr is shown, cut to 200 bytes. In that order: a cut through a URL
@@ -88,6 +85,9 @@ func shownStderr(stderr string) string {
 // underlying git commands are not synchronized against each other beyond
 // what git itself serializes (its own index/ref locks).
 type Manager struct {
+	// now stamps a salvage branch's name.
+	now func() time.Time
+
 	root        string
 	pushEnabled bool
 	timeout     time.Duration
@@ -117,6 +117,7 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		abs = root
 	}
 	return &Manager{
+		now:         time.Now,
 		root:        abs,
 		pushEnabled: pushEnabled,
 		timeout:     defaultTimeout,
@@ -242,6 +243,6 @@ func logGitWarning(taskID string, args []string, err error) {
 }
 
 func pathExists(path string) bool {
-	_, err := os.Stat(path)
+	_, err := os.Stat(path) // #nosec G703 -- a path the manager builds, not a request's
 	return err == nil
 }

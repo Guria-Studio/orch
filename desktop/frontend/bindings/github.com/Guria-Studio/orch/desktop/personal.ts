@@ -35,6 +35,15 @@ export function ApproveOCR(root: string, shown: $models.PersonalOCR): $Cancellab
 }
 
 /**
+ * OCRTool is bound: whether ocr is installed and new enough, and whether
+ * there is a Homebrew. It runs `ocr version` and nothing else: installing,
+ * the key and the connection test are commands the person runs in a terminal.
+ */
+export function OCRTool(): $CancellablePromise<$models.PersonalOCRTool> {
+    return $Call.ByID(2401371446);
+}
+
+/**
  * Read is bound: the state of root. It writes nothing.
  */
 export function Read(root: string): $CancellablePromise<$models.PersonalState> {
