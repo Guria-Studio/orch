@@ -29,8 +29,9 @@ type Settings struct {
 	// Remote is this Mac's servers and what it opened on them (settings.go);
 	// absent from an older file, which loads with it empty.
 	Remote
-	// Trust is the folders' own agent commands the person allowed
-	// (agenttrust.go); absent from an older file, which trusts none.
+	// Trust is the folders' own agent commands (agenttrust.go) and run
+	// commands (runtrust.go) the person allowed; absent from an older file,
+	// which trusts none.
 	Trust
 }
 
@@ -85,15 +86,19 @@ func loadSettings(path string) (Settings, error) {
 	return s, nil
 }
 
+// saveSettings replaces the file at path with s (settingsfile.go). One that
+// is there and does not load, or did not at startup and stayed there, is left
+// alone: it holds what s does not.
 func saveSettings(path string, s Settings) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return err
+	_, refused := refusedSettings.Load(path)
+	if _, err := loadSettings(path); refused || err != nil {
+		return codedErr("settings.unreadable", "orch could not read "+path+", so nothing is saved until you restart orch", "path", path)
 	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o600)
+	return writeFileAtomic(path, append(b, '\n'))
 }
 
 // Projects serves the portfolio of the configured projects and lets the
@@ -106,14 +111,23 @@ type Projects struct {
 	mu       sync.RWMutex
 	settings Settings
 	handler  http.Handler
+	served   *servedRoots // handler's folders (files.go)
 	closeAll func()
 	err      error
+	// notice is what SettingsNotice answers (settingsfile.go).
+	notice SettingsNotice
+	// noticeLang is the language the page shows, "" until it says it
+	// (SetNoticeLanguage).
+	noticeLang string
 
 	// router sends the run methods of a root to its host and emit sends the
 	// "run-output" events; main wires both after the services exist.
 	router   *router
 	emit     func(name string, data any)
 	attaches runAttaches
+	// askedRuns is, by root as the page names it, the hash of the commands
+	// its last refused run was shown with (runtrust.go); guarded by mu.
+	askedRuns map[string]string
 	// repos is what Clone and CreateNew run on this Mac (newproject.go);
 	// nil is defaultRepos. Tests swap it.
 	repos workspace.Repos
@@ -148,6 +162,7 @@ func (p *Projects) install(h http.Handler, closeAll func(), err error) {
 	p.mu.Lock()
 	old := p.closeAll
 	p.handler, p.closeAll, p.err = h, closeAll, err
+	p.served = &servedRoots{handler: h}
 	p.mu.Unlock()
 	if old != nil {
 		old()
@@ -227,9 +242,9 @@ func (p *Projects) Add(path string) error {
 }
 
 // matchFolders is the folders path names, matched as the portfolio does
-// (cli.PortfolioHandler), clean as its rows are.
+// (cli.PortfolioFolders), clean as its rows are.
 func matchFolders(path string) []string {
-	matches, _ := filepath.Glob(expandHome(path)) // a malformed pattern matches nothing
+	matches, _ := cli.PortfolioFolders(expandHome(path)) // a malformed pattern matches nothing
 	var dirs []string
 	for _, m := range matches {
 		if fi, err := os.Stat(m); err == nil && fi.IsDir() {

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type LazyExoticComponent, type ReactNode } from "react";
 import { BadgeCheck, Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { NOT_READ, remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
@@ -12,7 +12,7 @@ import { post as postToTerminal } from "./terminalInbox";
 import { folderServers, forFolders, projectBase, toWorkspaces, useProjects } from "./api";
 import { hostOf } from "./hosts";
 import { useConversations, useQueueRunner } from "./chat";
-import { fromSaved, remoteIdentity, resumePlan, savedItems, saveMark } from "./chatStore";
+import { fromSaved, livePatch, remoteIdentity, resumePlan, savedItems, saveMark } from "./chatStore";
 import type { SendExtra } from "./composer";
 import { isImage, prefetchShiki } from "./highlight";
 import { followFolder, navTab, retargetTab, tabKey, type Tab } from "./tabs";
@@ -28,9 +28,12 @@ import { IconButton, StatusDot } from "./shell/bits";
 import { ConfirmDiscard, FileView, prefetchEditor } from "./shell/Files";
 import { whenIdle } from "./chunkLoad";
 import { dirtyKeys, draftOf, dropDraft, moveDraft, moveViewState, subscribeDrafts } from "./editor";
+import { draftStore } from "./draftStore";
 import { InitOrchDialog } from "./shell/InitOrch";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
+import { PaneCrash } from "./shell/Crash";
 import { Toaster } from "./shell/Toaster";
+import { causeOf } from "./coded";
 import { refuseOffline, toast, toastError } from "./toasts";
 import { addFolder, Landing, TaskList } from "./shell/Main";
 import { AddProjectContext, AddProjectFlow, type AddProjectCtx, type RepoDone } from "./shell/AddProject";
@@ -57,29 +60,46 @@ import { homeTitle, useServers, type SessionsRequest } from "./shell/Servers";
 import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabItem } from "./shell/TabBar";
 import { Tasks } from "./shell/Tasks";
+import { useNotices } from "./shell/useNotices";
 import { NewThread, Thread } from "./shell/Thread";
 import { AgentLogo } from "./shell/AgentPicker";
 import { brandFor } from "./agentBrand";
 import { OPEN_AGENT_SETTINGS_EVENT, rememberOptions, splitSpec } from "./agentPicker";
 import { normalizeState } from "./sessionOptions";
 import { openedWith, worktreeLabel, type Opened } from "./worktrees";
-import { globalShortcut, isFocusShortcut, isOpenShortcut, shortcutTab, type OpenShortcut } from "./shortcuts";
+import { globalShortcut, isFocusShortcut, isOpenShortcut, modalOpen, shortcutTab, type OpenShortcut } from "./shortcuts";
 import { markAllStale } from "./quickOpen";
 import { QuickOpen } from "./shell/QuickOpen";
 import { withAgentTrust } from "./agentTrust";
 import type { RemoteTab, TaskWorktree } from "./models";
 
+// A rejected lazy() stays rejected, so a failed one swaps itself for a new one
+// (as Tasks.tsx does): Reload this pane then loads the view again.
+function retryingLazy<P extends object>(load: () => Promise<ComponentType<P>>, swap: (next: LazyExoticComponent<ComponentType<P>>) => void) {
+  const make = (): LazyExoticComponent<ComponentType<P>> =>
+    lazy(() =>
+      load().then(
+        (view) => ({ default: view }),
+        (err: unknown) => {
+          swap(make());
+          throw err;
+        },
+      ),
+    );
+  return make();
+}
+
 // Settings loads when first opened, out of the main bundle
 // (scripts/chunk-budget.mjs; bundle.test.ts keeps it out).
-const SettingsPage = lazy(() => import("./shell/Settings").then((m) => ({ default: m.SettingsPage })));
+let SettingsPage = retryingLazy(() => import("./shell/Settings").then((m) => m.SettingsPage), (next) => { SettingsPage = next; });
 // The Quality page (CI, Review, Tests) too: a folder's verification views,
 // opened from the sidebar, kept out of the main bundle.
-const Quality = lazy(() => import("./shell/Quality").then((m) => ({ default: m.Quality })));
+let Quality = retryingLazy(() => import("./shell/Quality").then((m) => m.Quality), (next) => { Quality = next; });
 // Skills and a file's git diff are tabs, never on screen at first paint: lazy
 // too, to keep the main entry within its budget once the pane tree is in it
 // (F20.1.T2, specs/f20-split-panes.md D21).
-const SkillsView = lazy(() => import("./shell/Skills").then((m) => ({ default: m.SkillsView })));
-const GitDiffView = lazy(() => import("./shell/GitDiff").then((m) => ({ default: m.GitDiffView })));
+let SkillsView = retryingLazy(() => import("./shell/Skills").then((m) => m.SkillsView), (next) => { SkillsView = next; });
+let GitDiffView = retryingLazy(() => import("./shell/GitDiff").then((m) => m.GitDiffView), (next) => { GitDiffView = next; });
 // What a tab shows once its folder is not served (#980): rare, so lazy.
 const MissingFolder = lazy(() => import("./shell/MissingFolder").then((m) => ({ default: m.MissingFolder })));
 
@@ -88,6 +108,14 @@ const icon = "size-3.5";
 // A pane's rect (fractions of the middle) as absolute-position percentages.
 const pct = (f: number) => `${+(f * 100).toFixed(4)}%`;
 const at = (r: Rect) => ({ left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) });
+
+// Calls render while it is itself rendered, so that what render throws reaches
+// the boundary around it, which a call in App's own render would go past.
+function PaneBody({ render }: { render: () => ReactNode }) {
+  return render();
+}
+
+const paneCrash = (error: unknown, reset: () => void) => <PaneCrash error={error} onReload={reset} />;
 
 // The window, after Orca's layout: the sidebar (folders → conversations),
 // the middle as tabs (files, conversations after T3 Code, tasks), the right
@@ -176,14 +204,12 @@ export default function App() {
     for (const t of all) {
       const n = retarget(t);
       if (n === t) continue;
-      moveDraft(tabKey(t), tabKey(n));
+      if (n.kind === "file") moveDraft(tabKey(t), tabKey(n), n);
       moveViewState(tabKey(t), tabKey(n));
     }
     setLayout((l) => panes.rekey(l, retarget));
   };
   // A file tab with unsaved changes asks first (the tab's ×, middle-click, ⌘W).
-  // ponytail: quitting the window does not ask yet; that needs Wails'
-  // ShouldQuit hook on the Go side asking the window.
   const dirty = useSyncExternalStore(subscribeDrafts, dirtyKeys);
   const [closing, setClosing] = useState("");
   const close = (key: string) => (dirty.has(key) ? setClosing(key) : setLayout((l) => panes.close(l, key)));
@@ -194,6 +220,16 @@ export default function App() {
   };
 
   const projectOf = (base: string) => list.find((p) => projectBase(p) === base) ?? null; // a task tab names its project by projectBase
+  const openTask = (project: string, id: string) => open({ kind: "task", project, task: id });
+  const openTasks = (root: string) => {
+    setPickedRoot(root);
+    open({ kind: "tasks", root });
+  };
+  const openProject = (base: string) => {
+    const p = projectOf(base);
+    if (p) openTasks(p.root);
+  };
+  useNotices(list, openTask, openProject);
   const taskTab = current?.kind === "task" ? current : null;
   const taskProject = taskTab ? projectOf(taskTab.project) : null;
   const task = taskProject?.tasks.find((t) => t.id === taskTab!.task) ?? null;
@@ -381,10 +417,45 @@ export default function App() {
   // the first highlighted view does not wait on it.
   useEffect(() => whenIdle(prefetchShiki), []);
 
-  // The conversations kept from earlier launches show at once, each under its
-  // folder, with no agent started: the next message to one wakes it.
+  // The files left unsaved when the app last ended open again with their text
+  // (draftStore.ts). A file already open by then starts again, from its draft.
+  const [draftsBack, setDraftsBack] = useState(0);
   useEffect(() => {
-    void ChatService.Saved().then((list) => (list ?? []).forEach((sv) => dispatch({ type: "add", conversation: fromSaved(sv) })), () => {});
+    void draftStore.restore().then((tabs) => {
+      if (!tabs.length) return;
+      tabs.forEach(open);
+      setDraftsBack((n) => n + 1);
+    });
+  }, []);
+
+  // The conversations kept from earlier launches show at once, each under its
+  // folder, with no agent started: the next message to one wakes it. Those the
+  // Go side still runs, or is attached to on a server (the page was loaded
+  // again), are then taken back; at a new start no server is asked.
+  useEffect(() => {
+    void ChatService.Saved()
+      .then(async (list) => {
+        const saved = new Set((list ?? []).map((sv) => sv.id));
+        (list ?? []).forEach((sv) => dispatch({ type: "add", conversation: fromSaved(sv) }));
+        for (const l of (await ChatService.Live()) ?? []) {
+          const id = l.chat.id;
+          dispatch({
+            type: "rejoin",
+            id,
+            patch: livePatch(l),
+            note: t("chat.thread.rejoined"), // added only where the turn may be cut
+            // One with no message sent yet was never saved.
+            added: saved.has(id) ? undefined : { id, projectId: l.folder, root: l.folder, ...remoteIdentity(l.folder, id), agent: l.agentId, agentId: l.agentId, version: "", options: [], title: "", items: [], busy: false },
+          });
+          // Live's answer has no usage: the context ring needs the state.
+          if (hostOf(l.folder) === "local") void ChatService.State(id).then((st) => dispatch({ type: "set", id, patch: normalizeState(st) }), () => {});
+          // A server sends it to a new attachment, with the permission request
+          // that waits. While its link is down the old attachment holds; with
+          // the session gone, the next message wakes it as at a new start.
+          else void ChatService.Attach(id, 0).catch((err) => causeOf(err)?.code !== "remote.offline" && dispatch({ type: "set", id, patch: { dormant: true, busy: false } }));
+        }
+      })
+      .catch(() => {});
   }, []);
   // Each conversation is saved when a message is sent and when a turn ends
   // (saveMark), not on every streamed chunk. A save that fails is tried again
@@ -408,6 +479,8 @@ export default function App() {
   // so, the transcript staying above. One on a server whose session still
   // runs there is reattached instead (resumePlan, FR-50); one whose session
   // is gone gets a new session there, under a new id the conversation moves to.
+  // Either way a turn whose end was not saved is noted as cut: its answer went
+  // to the window that closed.
   const wake = async (id: string): Promise<string> => {
     const c = conversations[id];
     dispatch({ type: "set", id, patch: { busy: true } }); // a second message meanwhile queues
@@ -416,6 +489,7 @@ export default function App() {
       const plan = c ? resumePlan(c, servers, live) : { action: "local" as const };
       if (plan.action === "offline") throw Object.assign(new Error(`${plan.params.server} is offline`), { cause: { code: plan.code, params: plan.params } });
       if (plan.action === "attach") {
+        dispatch({ type: "cut", id, note: t("chat.thread.rejoined") });
         await ChatService.Attach(plan.id, plan.from);
         const st = normalizeState(await ChatService.State(id).catch(() => ({})));
         dispatch({ type: "set", id, patch: { dormant: false, ...st } });
@@ -428,7 +502,8 @@ export default function App() {
         // transcript and its tab move there, and the old one's saved file and
         // remembered tab go (Close; its session is gone already).
         dispatch({ type: "remove", id });
-        dispatch({ type: "add", conversation: { ...c, id: to, ...remoteIdentity(c.root, to) } });
+        dispatch({ type: "add", conversation: { ...c, id: to, seq: undefined, ...remoteIdentity(c.root, to) } }); // its events count from 1 again
+        dispatch({ type: "cut", id: to, note: t("chat.thread.rejoined") });
         if (everyTab.some((x) => x.kind === "chat" && x.id === id)) setLayout((l) => panes.replace(l, `chat:${id}`, { kind: "chat", id: to }));
         void ChatService.Close(id).catch(() => {});
       }
@@ -462,7 +537,9 @@ export default function App() {
       if (extra) await ChatService.SendBlocks(id, extra.blocks);
       else await ChatService.Send(id, text);
     } catch (err) {
-      dispatch({ type: "set", id, patch: { busy: false } });
+      // With no answer the turn may run there: its end is still to come.
+      const unanswered = ["remote.offline", "remote.timeout"].includes(causeOf(err)?.code ?? "");
+      dispatch(unanswered ? { type: "set", id, patch: { busy: false } } : { type: "refused", id });
       throw err;
     }
   };
@@ -546,6 +623,7 @@ export default function App() {
       if (!which) return;
       e.preventDefault();
       e.stopPropagation();
+      if (modalOpen()) return;
       if (which === "quickOpen") setQuickOpen(true);
       else if (which === "splitEditor") splitShortcut.current();
       else if (isFocusShortcut(which))
@@ -598,6 +676,11 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey) return;
       const k = e.key.toLowerCase();
+      if (modalOpen()) {
+        // Taken all the same: left to the File menu's Close (menu.go), ⌘W hides the window with the question in it.
+        if (k === "w") e.preventDefault();
+        return;
+      }
       if (k === "o") {
         // The "Add project" menu, from the sidebar (shown for it); ↵ then browses.
         setLeftOpen(true);
@@ -760,10 +843,7 @@ export default function App() {
           conversations={Object.values(conversations)}
           chatOrder={chatOrder}
           onInit={setInitRoot}
-          onOpenFolder={(root) => {
-            setPickedRoot(root);
-            open({ kind: "tasks", root });
-          }}
+          onOpenFolder={openTasks}
           onOpenTask={(project, task) => open({ kind: "task", project, task })}
           onOpenChat={(id) => open({ kind: "chat", id })}
           servers={servers.servers}
@@ -829,7 +909,7 @@ export default function App() {
       );
     } else if (current.kind === "file") {
       const root = current.root;
-      main = <FileView root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} servers={servers} />;
+      main = <FileView key={draftsBack} root={root} path={current.path} onOpenFile={(path) => open({ kind: "file", root, path })} servers={servers} />;
     } else if (current.kind === "task") {
       main = taskProject && task ? (
         <TaskPage project={taskProject} task={task} onOpenTask={(id) => open({ kind: "task", project: projectBase(taskProject), task: id })} onChanged={() => void refresh()} onOpenWorktree={onOpenWorktree} onOpenTerminal={onOpenTerminal} onOpenTaskDiff={(project, id) => open({ kind: "taskdiff", project, task: id })} servers={servers} />
@@ -887,7 +967,8 @@ export default function App() {
             onView={openView}
             onSettings={setup}
             attention={railAttention(list)}
-            onOpenTask={(project, task) => open({ kind: "task", project, task })}
+            onOpenTask={openTask}
+            onOpenProject={openProject}
           />
           {leftOpen && (
             <Sidebar
@@ -987,7 +1068,12 @@ export default function App() {
                       )}
                     </div>
                     <div className="relative min-h-0 flex-1">
-                      {waiting ? <div className="flex h-full items-center justify-center text-sm text-muted-fg">{t("shell.split.waiting", { server: waiting })}</div> : viewFor(cur)}
+                      {waiting ? <div className="flex h-full items-center justify-center text-sm text-muted-fg">{t("shell.split.waiting", { server: waiting })}</div> : (
+                        // resetKey, not key: a key would remount the conversation view at each tab switch.
+                        <ErrorBoundary resetKey={cur ? tabKey(cur) : ""} fallback={paneCrash}>
+                          <PaneBody render={() => viewFor(cur)} />
+                        </ErrorBoundary>
+                      )}
                     </div>
                   </section>
                 );
@@ -1018,7 +1104,9 @@ export default function App() {
                       onPointerDownCapture={() => focusPane(leaf)}
                       onFocusCapture={() => focusPane(leaf)}
                     >
-                      <TerminalView tabId={tab.id} root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={shown && layout.focus === leaf} fontSize={prefs.fontSize || 12} />
+                      <ErrorBoundary fallback={paneCrash}>
+                        <TerminalView tabId={tab.id} root={tab.root} agent={tab.agent} remoteId={tab.remote} servers={servers} active={shown && layout.focus === leaf} fontSize={prefs.fontSize || 12} />
+                      </ErrorBoundary>
                     </div>
                   </div>
                 );

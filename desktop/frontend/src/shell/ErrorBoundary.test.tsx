@@ -69,4 +69,35 @@ describe("ErrorBoundary", () => {
     expect(screen.getByText("the view")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("renders the children again when resetKey changes, and keeps the fallback while it stays", () => {
+    broken = true;
+    const view = (resetKey: string) => (
+      <ErrorBoundary resetKey={resetKey} fallback={fallback}>
+        <Child />
+      </ErrorBoundary>
+    );
+    const { rerender } = render(view("a"));
+    expect(screen.getByRole("alert")).toBeTruthy();
+
+    broken = false;
+    rerender(view("a"));
+    expect(screen.getByRole("alert")).toBeTruthy();
+
+    rerender(view("b"));
+    expect(screen.getByText("the view")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("tries once, not for ever, when the new resetKey's children throw too", () => {
+    broken = true;
+    const view = (resetKey: string) => (
+      <ErrorBoundary resetKey={resetKey} fallback={fallback}>
+        <Child />
+      </ErrorBoundary>
+    );
+    const { rerender } = render(view("a"));
+    rerender(view("b"));
+    expect(screen.getByRole("alert").textContent).toContain("chunk failed to load");
+  });
 });

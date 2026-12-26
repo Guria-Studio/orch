@@ -1,4 +1,4 @@
-import type { Task, Workspace } from "./api";
+import type { ProjectTasks, Task, Workspace } from "./api";
 import { needsOperator } from "./attention";
 import type { Conversation } from "./chat";
 import type { FolderOverview } from "./models";
@@ -31,9 +31,9 @@ function chatAgents(convs: Conversation[]): AgentGlyph[] {
 }
 
 // The glyph of a task whose agent is working or waiting on the person: in
-// progress (working, stalled flagged) or blocked on a question. Null otherwise.
-function taskGlyph(t: Task): AgentGlyph | null {
-  const attention = needsOperator(t);
+// progress (working, stalled or looping flagged) or waiting on a question. Null otherwise.
+function taskGlyph(t: Task, p: ProjectTasks | null): AgentGlyph | null {
+  const attention = needsOperator(t, p);
   const working = t.status === "in-progress";
   if (!working && attention === null) return null;
   return {
@@ -77,7 +77,7 @@ export function checkoutRow(w: Workspace, o: FolderOverview | undefined, input: 
   const onWorktree = new Set((o?.worktrees ?? []).map((t) => t.taskId));
   const tasks = (w.project?.tasks ?? [])
     .filter((t) => !onWorktree.has(t.id))
-    .map(taskGlyph)
+    .map((t) => taskGlyph(t, w.project))
     .filter((g): g is AgentGlyph => g !== null)
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const agents = [...tasks, ...chatAgents(convs)];
@@ -110,7 +110,7 @@ export function worktreeRows(w: Workspace, o: FolderOverview | undefined, input:
   return (o.worktrees ?? []).map((wt) => {
     const task = tasks.get(wt.taskId);
     const convs = input.conversations.filter((c) => c.root === wt.root);
-    const glyph = task ? taskGlyph(task) : null;
+    const glyph = task ? taskGlyph(task, w.project) : null;
     const agents = [...(glyph ? [glyph] : []), ...chatAgents(convs)];
 
     const forge = branchPRs(o, wt.branch);

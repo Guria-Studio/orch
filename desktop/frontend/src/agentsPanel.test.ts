@@ -68,6 +68,16 @@ describe("agentCounters", () => {
     expect(counters).toEqual({ working: 0, waiting: 0 });
   });
 
+  it("a looping agent counts waiting, as the server says", () => {
+    const counters = agentCounters([
+      project({
+        tasks: [task({ id: "A", status: "in-progress" })],
+        needs_attention: { items: [{ task_id: "A", title: "Task A", reason: "looping", since: "", detail: "" }], total: 1 },
+      }),
+    ]);
+    expect(counters).toEqual({ working: 0, waiting: 1 });
+  });
+
   it("counts span every project", () => {
     const counters = agentCounters([
       project({ project_id: "one", tasks: [task({ id: "A", status: "in-progress" })] }),

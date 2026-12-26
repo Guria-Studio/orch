@@ -2,6 +2,7 @@ package providers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -67,7 +68,11 @@ func OpencodeEnvWithoutOrchMCP(env []string) ([]string, error) {
 
 // opencodeEnv is OPENCODE_CONFIG_CONTENT with mcp.orch set, on or off, and
 // everything else the operator's own value holds — permissions, other MCP
-// servers — kept. A value it cannot read is an error, never dropped.
+// servers — kept as written, byte for byte. A value it cannot read is an
+// error, never dropped.
+//
+// cfg only checks the value. Encoding it again would sort its keys, and in
+// opencode's `permission` the last pattern that matches wins.
 func opencodeEnv(env []string, enabled bool) ([]string, error) {
 	cfg := map[string]any{}
 	raw := ""
@@ -84,22 +89,62 @@ func opencodeEnv(env []string, enabled bool) ([]string, error) {
 			}
 			return nil, fmt.Errorf("%s in the environment is not a JSON object orch can add its MCP server to (%s): fix or unset it", opencodeConfigVar, reason)
 		}
+	} else {
+		raw = "{}"
 	}
-	mcp := map[string]any{}
 	if v, ok := cfg["mcp"]; ok {
-		m, isObject := v.(map[string]any)
-		if !isObject {
+		if _, isObject := v.(map[string]any); !isObject {
 			return nil, fmt.Errorf("%s in the environment has an \"mcp\" that is not an object: fix or unset it", opencodeConfigVar)
 		}
-		mcp = m
 	}
-	mcp["orch"] = map[string]any{"type": "local", "command": []string{"orch", "mcp"}, "enabled": enabled}
-	cfg["mcp"] = mcp
-	out, err := json.Marshal(cfg)
+	orch, err := json.Marshal(map[string]any{"type": "local", "command": []string{"orch", "mcp"}, "enabled": enabled})
 	if err != nil {
 		return nil, fmt.Errorf("encoding %s: %w", opencodeConfigVar, err)
 	}
-	return []string{opencodeConfigVar + "=" + string(out)}, nil
+	before, mcp, after, err := cutJSONKey(raw, "mcp")
+	if err != nil {
+		return nil, fmt.Errorf("encoding %s: %w", opencodeConfigVar, err)
+	}
+	if mcp == "" {
+		mcp = "{}"
+	}
+	mcpBefore, _, mcpAfter, err := cutJSONKey(mcp, "orch")
+	if err != nil {
+		return nil, fmt.Errorf("encoding %s: %w", opencodeConfigVar, err)
+	}
+	return []string{opencodeConfigVar + "=" + before + mcpBefore + string(orch) + mcpAfter + after}, nil
+}
+
+// cutJSONKey cuts obj, the text of a valid JSON object, around key's value:
+// before + a new value + after is obj with that value and every other byte as
+// it was. Without the key, value is "" and before ends in the key, added last.
+// Of a key written twice it is the last one, the one a reader keeps. key goes
+// in as it is: a plain word.
+func cutJSONKey(obj, key string) (before, value, after string, err error) {
+	dec := json.NewDecoder(strings.NewReader(obj))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return "", "", "", errors.New("not a JSON object")
+	}
+	start, end := int64(0), int64(0)
+	last, comma := dec.InputOffset(), ""
+	for dec.More() {
+		name, err := dec.Token()
+		if err != nil {
+			return "", "", "", err
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return "", "", "", err
+		}
+		last, comma = dec.InputOffset(), ","
+		if name == key {
+			start, end = last-int64(len(v)), last
+		}
+	}
+	if end == 0 {
+		return obj[:last] + comma + `"` + key + `":`, "", obj[last:], nil
+	}
+	return obj[:start], obj[start:end], obj[end:], nil
 }
 
 // opencodeFailureReasons are the terminal `step_finish` reasons that mean the

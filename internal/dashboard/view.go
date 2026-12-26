@@ -59,6 +59,9 @@ type projectView struct {
 	// Stalled is the running tasks whose last event is agent_stalled: the
 	// watch saw their log go silent and nothing has happened since (#533).
 	Stalled map[string]bool
+	// Looping is the running tasks whose last event is a sure loop: the
+	// watch saw their agent make the same call over and over.
+	Looping map[string]bool
 	// Waiting is the running tasks whose last event is agent_waiting: silent,
 	// but their processes or files show work (#524).
 	Waiting map[string]*waitingPayload
@@ -67,7 +70,9 @@ type projectView struct {
 	Denied map[string]*deniedPayload
 }
 
-func (s *Server) loadView(ctx context.Context) (projectView, error) {
+// loadTasks is the part of the view that does not come from the events:
+// ProjectName, Phases, Tasks and Summary. The portfolio row needs no more.
+func (s *Server) loadTasks(ctx context.Context) (projectView, error) {
 	var v projectView
 	if s.state == nil {
 		return v, errNoBackend
@@ -81,6 +86,19 @@ func (s *Server) loadView(ctx context.Context) (projectView, error) {
 	if err != nil {
 		return v, err
 	}
+	v.ProjectName = f.Meta.Project
+	v.Phases = f.Phases
+	v.Tasks = tasks
+	v.Summary = graph.Summarize(tasks)
+	return v, nil
+}
+
+func (s *Server) loadView(ctx context.Context) (projectView, error) {
+	v, err := s.loadTasks(ctx)
+	if err != nil {
+		return v, err
+	}
+	tasks := v.Tasks
 	rows, err := project.Runtime(ctx, s.state)
 	if err != nil {
 		return v, fmt.Errorf("reading the tasks' PR and CI state: %w", err)
@@ -96,10 +114,6 @@ func (s *Server) loadView(ctx context.Context) (projectView, error) {
 		return v, fmt.Errorf("reading the event log: %w", err)
 	}
 
-	v.ProjectName = f.Meta.Project
-	v.Phases = f.Phases
-	v.Tasks = tasks
-	v.Summary = graph.Summarize(tasks)
 	v.DownstreamImpact = graph.DownstreamImpact(tasks)
 	v.CriticalPath = graph.CriticalPath(tasks)
 	v.HumanHours = project.HumanHoursByTask(events)
@@ -110,7 +124,7 @@ func (s *Server) loadView(ctx context.Context) (projectView, error) {
 			v.MergedLocally[e.TaskID] = true
 		}
 	}
-	v.Stalled, v.Waiting = agentWatchStates(tasks, events)
+	v.Stalled, v.Looping, v.Waiting = agentWatchStates(tasks, events)
 	v.Denied = permissionDenials(events)
 
 	v.Parallelizable = map[string]bool{}
@@ -151,6 +165,8 @@ type taskPayload struct {
 	// Stalled: running, and its agent has been silent since the watch said so
 	// (#533).
 	Stalled bool `json:"stalled,omitempty"`
+	// Looping: running, and its agent keeps making the same call.
+	Looping bool `json:"looping,omitempty"`
 	// Question is what the task's agent asked the operator with orch_ask,
 	// while the task is blocked on it.
 	Question *project.Question `json:"question,omitempty"`
@@ -190,6 +206,7 @@ func (v projectView) task(t model.Task) taskPayload {
 		CIAttempts:    v.PRs[t.ID].CIAttempts,
 		MergedLocally: v.MergedLocally[t.ID],
 		Stalled:       v.Stalled[t.ID],
+		Looping:       v.Looping[t.ID],
 	}
 	p.PermissionDenials = v.Denied[t.ID]
 	if q, ok := project.OpenQuestion(t.Status, t.Comments); ok {
@@ -363,24 +380,27 @@ type waitingPayload struct {
 }
 
 // agentWatchStates is the running tasks whose last event is agent_stalled,
-// and those whose last is agent_waiting. The watch records agent_resumed when
-// the log grows again, and any other event (a retry, a stop, a finish) moves
-// the task on, so the last event is the answer. events come in timeline
-// order.
-func agentWatchStates(tasks []model.Task, events []project.Event) (map[string]bool, map[string]*waitingPayload) {
+// those whose last is a loop (project.IsLoop) and those whose last is
+// agent_waiting. The watch records agent_resumed when the log grows again or
+// the loop ends, and any other event (a retry, a stop, a finish) moves the task
+// on, so the last event is the answer.
+// events come in timeline order.
+func agentWatchStates(tasks []model.Task, events []project.Event) (stalled, looping map[string]bool, waiting map[string]*waitingPayload) {
 	last := map[string]project.Event{}
 	for _, e := range events {
 		last[e.TaskID] = e
 	}
-	stalled, waiting := map[string]bool{}, map[string]*waitingPayload{}
+	stalled, looping, waiting = map[string]bool{}, map[string]bool{}, map[string]*waitingPayload{}
 	for _, t := range tasks {
 		if t.Status != model.StatusInProgress {
 			continue
 		}
-		switch e := last[t.ID]; e.EventType {
-		case "agent_stalled":
+		switch e := last[t.ID]; {
+		case e.EventType == "agent_stalled":
 			stalled[t.ID] = true
-		case "agent_waiting":
+		case project.IsLoop(e):
+			looping[t.ID] = true
+		case e.EventType == "agent_waiting":
 			w := &waitingPayload{Activity: extraString(e.Extra, "activity"), Evidence: extraString(e.Extra, "reason"), Since: e.TS}
 			w.FilesBytes, _ = extraInt(e.Extra, "files_bytes")
 			w.ReadBytes, _ = extraInt(e.Extra, "read_bytes")
@@ -389,7 +409,7 @@ func agentWatchStates(tasks []model.Task, events []project.Event) (map[string]bo
 			waiting[t.ID] = w
 		}
 	}
-	return stalled, waiting
+	return stalled, looping, waiting
 }
 
 // clientView is whether r is a client's session: the stakeholder profile,

@@ -9,7 +9,8 @@ import { logTime, type LogLine } from "./runLog";
 // fail, block, PR opened, CI, merges, budget waits…) are the backbone; the
 // run's log (runLog.ts) adds what only the log says (a dependency already
 // merged, waiting on CI for N tasks, a stuck agent, any warning). A log line
-// an event of the same kind and task already says is left out; a log line it
+// an event of the same kind and task (or, both, of no task) already says is
+// left out; a log line it
 // has no words for shows its own message, its attributes readable, never
 // dropped. Consecutive rows that say the same thing are one row naming every
 // task. Pure: the component translates (rowText) and draws.
@@ -56,13 +57,53 @@ export function runEvents(events: readonly RunEvent[], run: Run | null | undefin
 
 // ---- events --------------------------------------------------------------------
 
+/** map[k], never a name every object has ("toString"). */
+export const own = <T>(map: Record<string, T>, k: string): T | undefined => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : undefined);
+
 type Extra = Record<string, unknown>;
 const str = (x: Extra, k: string) => (typeof x[k] === "string" && (x[k] as string).trim() ? (x[k] as string) : undefined);
 const num = (x: Extra, k: string) => (typeof x[k] === "number" && Number.isFinite(x[k]) ? (x[k] as number) : undefined);
 
-type EventWords = { severity: Severity; key: MessageKey; kind?: string; vars?: (e: RunEvent, x: Extra) => Vars; detail?: (x: Extra) => string | undefined };
-const reason = (x: Extra) => str(x, "reason") ?? str(x, "error") ?? str(x, "detail");
-const provider = (e: RunEvent, x: Extra) => ({ provider: e.backend || str(x, "provider") || "?" });
+// How long a wait lasted, in words; undefined when waited_s is no duration.
+const waited = (x: Extra) => fmt.duration((num(x, "waited_s") ?? NaN) * 1000);
+
+// A reset time in the person's clock, with its day when that is not from's;
+// undefined when there is none.
+function resetTime(iso: string | undefined, from: number | null): string | undefined {
+  const at = iso ? when(iso) : NaN;
+  if (!Number.isFinite(at)) return undefined;
+  return from !== null && new Date(at).toDateString() !== new Date(from).toDateString() ? fmt.dateTime(at) : fmt.time(at);
+}
+
+// Every provider out of budget: the engine's budget_pause and its log line.
+const pause = (time: string | undefined): { key: MessageKey; vars?: Vars } =>
+  time ? { key: "runfeed.ev.budget_pause", vars: { time } } : { key: "runfeed.ev.budget_pause_unknown" };
+
+/** An entry's part that depends on the event: its extra, then the event. */
+type Per<T> = T | ((x: Extra, e: RunEvent) => T);
+const per = <T extends string>(p: Per<T>, x: Extra, e: RunEvent): T => (typeof p === "function" ? p(x, e) : p);
+
+type EventWords = { severity: Per<Severity>; key: Per<MessageKey>; kind?: string; vars?: (x: Extra, e: RunEvent) => Vars; detail?: (x: Extra) => string | undefined };
+
+// One field each, the engine's (internal/state/eventfields.go); eventContract.test.ts checks it.
+const field = (k: string) => (x: Extra) => str(x, k);
+const reason = field("reason");
+const prURL = field("pr_url");
+const list = (k: string) => (x: Extra) => (Array.isArray(x[k]) ? (x[k] as unknown[]).filter((v) => typeof v === "string").join(", ") : "") || undefined;
+const words = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" ") || undefined;
+const provider = (_: Extra, e: RunEvent) => ({ provider: e.backend || "?" });
+
+// run_ended's words and weight by its reason; a newer orch's reads as news.
+const RUN_END: Record<string, { key: MessageKey; severity: Severity }> = {
+  finished: { key: "runfeed.ev.run_ended.finished", severity: "ok" },
+  stopped: { key: "runfeed.ev.run_ended.stopped", severity: "warn" },
+  stuck: { key: "runfeed.ev.run_ended.stuck", severity: "err" },
+  failed: { key: "runfeed.ev.run_ended.failed", severity: "err" },
+};
+const runEnd = (x: Extra) => {
+  const r = str(x, "reason");
+  return (r ? own(RUN_END, r) : undefined) ?? { key: "runfeed.ev.run_ended.unknown" as const, severity: "info" as const };
+};
 
 const EVENTS: Record<string, EventWords> = {
   success: {
@@ -77,48 +118,133 @@ const EVENTS: Record<string, EventWords> = {
   fail: { severity: "err", key: "runfeed.ev.fail", detail: reason },
   timeout: { severity: "err", key: "runfeed.ev.timeout", detail: reason },
   retry: { severity: "warn", key: "runfeed.ev.retry", detail: reason },
-  escalate: { severity: "warn", key: "runfeed.ev.escalate", detail: (x) => str(x, "to") ?? str(x, "model") },
-  block: { severity: "warn", key: "runfeed.ev.block", detail: (x) => reason(x) ?? str(x, "blocked_dep") },
-  pr_created: { severity: "info", key: "runfeed.ev.pr_created", kind: "ci_wait", detail: (x) => str(x, "pr_url") },
+  escalate: {
+    severity: "warn",
+    key: "runfeed.ev.escalate",
+    detail: (x) => {
+      const from = str(x, "from_route");
+      const to = str(x, "to_route");
+      return to ? words(from, "→", to) : undefined;
+    },
+  },
+  block: { severity: "warn", key: "runfeed.ev.block", detail: reason },
+  id_spoof_detected: { severity: "err", key: "runfeed.ev.id_spoof_detected", detail: reason },
+  pr_created: { severity: "info", key: "runfeed.ev.pr_created", kind: "ci_wait", detail: prURL },
   ci_success: { severity: "ok", key: "runfeed.ev.ci_success" },
   ci_blocked: { severity: "err", key: "runfeed.ev.ci_blocked", detail: reason },
-  ci_failure_retry: { severity: "warn", key: "runfeed.ev.ci_failure_retry", detail: reason },
+  ci_failure_retry: {
+    severity: "warn",
+    key: (x) => (num(x, "attempt") ? "runfeed.ev.ci_failure_retry_n" : "runfeed.ev.ci_failure_retry"),
+    vars: (x) => ({ attempt: num(x, "attempt") ?? "" }),
+  },
   ci_redispatch: { severity: "info", key: "runfeed.ev.ci_redispatch" },
   ci_no_checks: { severity: "warn", key: "runfeed.ev.ci_no_checks" },
-  ci_conflict_retry: { severity: "warn", key: "runfeed.ev.ci_conflict_retry" },
-  pr_merged: { severity: "ok", key: "runfeed.ev.pr_merged", detail: (x) => str(x, "pr_url") },
-  pr_auto_merged: { severity: "ok", key: "runfeed.ev.pr_merged", kind: "pr_merged", detail: (x) => str(x, "pr_url") },
-  queue_merged: { severity: "ok", key: "runfeed.ev.pr_merged", kind: "pr_merged", detail: (x) => str(x, "pr_url") },
-  pr_auto_merge_failed: { severity: "warn", key: "runfeed.ev.pr_auto_merge_failed", detail: reason },
-  merged_locally: { severity: "ok", key: "runfeed.ev.merged_locally", detail: (x) => str(x, "commit") },
-  budget_pause: { severity: "warn", key: "runfeed.ev.budget_pause", vars: provider },
-  budget_skip: { severity: "warn", key: "runfeed.ev.budget_skip", vars: provider },
+  ci_conflict_retry: {
+    severity: "warn",
+    // agent false: orch brought the branch up to date and pushed it itself.
+    // local: the merge into the base here, with no PR.
+    key: (x) =>
+      x.agent === false
+        ? "runfeed.ev.ci_conflict_resolved"
+        : x.verify_failed === true
+          ? "runfeed.ev.ci_conflict_verify"
+          : x.local === true
+            ? "runfeed.ev.ci_conflict_local"
+            : "runfeed.ev.ci_conflict_retry",
+    detail: reason,
+  },
+  pr_merged: { severity: "ok", key: "runfeed.ev.pr_merged", detail: prURL },
+  pr_auto_merged: { severity: "ok", key: "runfeed.ev.pr_merged", kind: "pr_merged", detail: prURL },
+  queue_merged: { severity: "ok", key: "runfeed.ev.pr_merged", kind: "pr_merged", detail: prURL },
+  pr_auto_merge_failed: { severity: "warn", key: "runfeed.ev.pr_auto_merge_failed", detail: field("error") },
+  merged_locally: { severity: "ok", key: "runfeed.ev.merged_locally", detail: field("commit") },
+  budget_pause: {
+    severity: "warn",
+    key: (x, e) => pause(resetTime(str(x, "reset_at"), when(e.ts))).key,
+    vars: (x, e) => pause(resetTime(str(x, "reset_at"), when(e.ts))).vars ?? {},
+  },
+  budget_resumed: {
+    severity: "info",
+    key: (x) => (waited(x) ? "runfeed.ev.budget_resumed" : "runfeed.ev.budget_resumed_unknown"),
+    vars: (x) => ({ time: waited(x) ?? "" }),
+  },
+  budget_skip: {
+    severity: "warn",
+    key: (x, e) => (resetTime(str(x, "reset_at"), when(e.ts)) ? "runfeed.ev.budget_skip_until" : "runfeed.ev.budget_skip"),
+    vars: (x, e) => ({ ...provider(x, e), time: resetTime(str(x, "reset_at"), when(e.ts)) ?? "" }),
+  },
+  budget_alert: {
+    severity: "warn",
+    key: (x) => {
+      const level = str(x, "level");
+      return level === "capped" ? "runfeed.ev.budget_alert_capped" : level === "near" ? "runfeed.ev.budget_alert_near" : "runfeed.ev.budget_alert";
+    },
+    vars: provider,
+    detail: (x) => {
+      const pct = str(x, "level") === "near" ? num(x, "pct_of_cap") : undefined;
+      return pct ? fmt.percent(pct / 100) : undefined;
+    },
+  },
   provider_skip: { severity: "muted", key: "runfeed.ev.provider_skip", vars: provider, detail: reason },
-  agent_stalled: { severity: "warn", key: "runfeed.ev.agent_stalled" },
-  agent_resumed: { severity: "info", key: "runfeed.ev.agent_resumed" },
-  agent_looping: { severity: "warn", key: "runfeed.ev.agent_looping", detail: (x) => str(x, "call") },
+  agent_stalled: { severity: "warn", key: "runfeed.ev.agent_stalled", detail: reason },
+  agent_resumed: { severity: "info", key: "runfeed.ev.agent_resumed", detail: reason },
+  // vague: the call reads the same for different work, as five edits of a file do.
+  agent_looping: {
+    severity: (x) => (x.vague === true ? "info" : "warn"),
+    key: (x) => (x.vague === true ? "runfeed.ev.agent_looping_vague" : "runfeed.ev.agent_looping"),
+    detail: field("call"),
+  },
   agent_waiting: { severity: "muted", key: "runfeed.ev.agent_waiting", detail: reason },
+  spec_ref_warning: {
+    severity: "warn",
+    key: (x) => {
+      const p = str(x, "problem");
+      return p === "file_missing" ? "runfeed.ev.spec_ref_file" : p === "anchor_missing" ? "runfeed.ev.spec_ref_anchor" : "runfeed.ev.spec_ref_warning";
+    },
+    detail: field("file"),
+  },
   verify_started: { severity: "info", key: "runfeed.ev.verify_started" },
   verify_failed: { severity: "warn", key: "runfeed.ev.verify_failed", detail: reason },
   verify_passed: { severity: "ok", key: "runfeed.ev.verify_passed" },
+  e2e_report: {
+    severity: (x) => (num(x, "failed") ? "warn" : "info"),
+    key: (x) => (num(x, "passed") !== undefined && num(x, "failed") !== undefined ? "runfeed.ev.e2e_report" : "runfeed.ev.e2e_report_unknown"),
+    vars: (x) => ({ passed: num(x, "passed") ?? "", failed: num(x, "failed") ?? "" }),
+  },
   operator_stop: { severity: "info", key: "runfeed.ev.operator_stop" },
+  salvage_accepted: { severity: "ok", key: "runfeed.ev.salvage_accepted", detail: field("from") },
+  task_added: { severity: "info", key: "runfeed.ev.task_added", detail: field("source") },
+  task_edited: { severity: "info", key: "runfeed.ev.task_edited", detail: list("fields") },
+  knowledge_edited: { severity: "info", key: "runfeed.ev.knowledge_edited", detail: (x) => words(str(x, "action"), str(x, "lesson")) },
+  knowledge_used: { severity: "muted", key: "runfeed.ev.knowledge_used", detail: list("lessons") },
   sprint_done: { severity: "ok", key: "runfeed.ev.sprint_done" },
-  files_overlap: { severity: "warn", key: "runfeed.ev.files_overlap", detail: (x) => str(x, "with") },
-  branch_conflict: { severity: "warn", key: "runfeed.ev.branch_conflict", detail: (x) => str(x, "with") },
+  run_ended: { severity: (x) => runEnd(x).severity, key: (x) => runEnd(x).key, detail: field("detail") },
+  files_overlap: { severity: "warn", key: "runfeed.ev.files_overlap", detail: field("with") },
+  branch_conflict: { severity: "warn", key: "runfeed.ev.branch_conflict", detail: field("with") },
   semantic_collision: { severity: "warn", key: "runfeed.ev.semantic_collision", detail: reason },
   queue_enqueued: { severity: "info", key: "runfeed.ev.queue_enqueued" },
   queue_ejected: { severity: "warn", key: "runfeed.ev.queue_ejected", detail: reason },
-  model_mismatch: { severity: "warn", key: "runfeed.ev.model_mismatch", detail: (x) => str(x, "detail") },
+  model_mismatch: { severity: "warn", key: "runfeed.ev.model_mismatch", detail: field("detail") },
   issue_closed: { severity: "ok", key: "runfeed.ev.issue_closed" },
   issue_close_failed: { severity: "warn", key: "runfeed.ev.issue_close_failed", detail: reason },
-  reconciled: { severity: "muted", key: "runfeed.ev.reconciled" },
+  reconciled: { severity: "muted", key: "runfeed.ev.reconciled", detail: reason },
   resume_adopt: { severity: "info", key: "runfeed.ev.resume_adopt" },
 };
+
+// A type the map does not know may say why in any of these.
+const anyReason = (x: Extra) => str(x, "reason") ?? str(x, "error") ?? str(x, "detail");
+
+// The events that are an attempt's outcome: they carry the calls its CLI refused (engine/record.go).
+const OUTCOMES = new Set(["success", "fail", "timeout", "operator_stop"]);
+
+// "-" is the run's own event, "?" the dashboard's word for no task, and
+// budget:<provider> the id an alert is filed under.
+const isTask = (id: string) => id !== "-" && id !== "?" && !id.startsWith("budget:");
 
 function eventRows(e: RunEvent): FeedRow[] {
   const x: Extra = e.raw?.extra ?? {};
   const at = when(e.ts);
-  const base = { at: Number.isFinite(at) ? at : null, tasks: e.task_id && e.task_id !== "?" ? [e.task_id] : [], count: 1, source: "event" as const };
+  const base = { at: Number.isFinite(at) ? at : null, tasks: e.task_id && isTask(e.task_id) ? [e.task_id] : [], count: 1, source: "event" as const };
   const out: FeedRow[] = [];
   if (e.event_type === "dispatch") {
     const model = str(x, "cli_model") ?? e.backend ?? "?";
@@ -130,15 +256,15 @@ function eventRows(e: RunEvent): FeedRow[] {
       text: attempt > 1 ? { key: "runfeed.ev.dispatch_attempt", vars: { attempt, model } } : { key: "runfeed.ev.dispatch", vars: { model } },
     });
   } else {
-    const w = EVENTS[e.event_type];
+    const w = own(EVENTS, e.event_type);
     out.push(
       w
-        ? { ...base, severity: w.severity, kind: w.kind ?? e.event_type, text: { key: w.key, vars: w.vars?.(e, x) }, detail: w.detail?.(x) }
-        : { ...base, severity: "muted", kind: e.event_type, text: { text: e.event_type.replace(/_/g, " ") }, detail: reason(x) },
+        ? { ...base, severity: per(w.severity, x, e), kind: w.kind ?? e.event_type, text: { key: per(w.key, x, e), vars: w.vars?.(x, e) }, detail: w.detail?.(x) }
+        : { ...base, severity: "muted", kind: e.event_type, text: { text: e.event_type.replace(/_/g, " ") }, detail: anyReason(x) },
     );
   }
-  // An attempt's outcome carries the calls its CLI refused (engine/record.go).
-  const denied = Array.isArray(x.permission_denials) ? x.permission_denials.filter((d): d is string => typeof d === "string") : [];
+  const refused = OUTCOMES.has(e.event_type) ? x.permission_denials : undefined;
+  const denied = Array.isArray(refused) ? refused.filter((d): d is string => typeof d === "string") : [];
   if (denied.length > 0) out.push({ ...base, severity: "warn", kind: "denied", text: { key: "runfeed.denied" }, detail: denied.join(", ") });
   return out;
 }
@@ -156,12 +282,21 @@ type LogWords = {
   groupKey?: MessageKey;
   vars?: (a: Record<string, string>) => Vars;
   detail?: (a: Record<string, string>, l: Slog) => string | undefined;
+  /** The words, when the line's attributes and time pick them; key is then unused. */
+  words?: (a: Record<string, string>, at: number | null) => { key: MessageKey; vars?: Vars };
 };
 
 // The engine's log messages the feed has words for (internal/engine). A kind
 // shared with an event (ci_wait, denied, merged_locally…) is left out when the
 // run's events say it for the same task.
 const LOG: LogWords[] = [
+  {
+    msg: "every provider is capped; waiting for the window to reset",
+    kind: "budget_pause",
+    severity: "warn",
+    key: "runfeed.ev.budget_pause_unknown",
+    words: (a, at) => pause(resetTime(a.resets_at, at)),
+  },
   {
     msg: "not merging a dependency's branch: its PR is merged, so its work is in the base",
     kind: "dep_merged",
@@ -176,6 +311,15 @@ const LOG: LogWords[] = [
   { msg: "the CI retry pushed to its PR; waiting on CI again", kind: "ci_wait_again", severity: "info", key: "runfeed.log.ci_wait_again", detail: (a) => a.pr },
   { msg: "the PR was merged outside orch; finishing the task", kind: "pr_merged", severity: "ok", key: "runfeed.log.merged_outside", detail: (a) => a.pr },
   { msg: "merged locally", kind: "merged_locally", severity: "ok", key: "runfeed.ev.merged_locally", detail: (a) => a.commit },
+  // Before the stall's, whose message it starts with too.
+  {
+    msg: "the agent may be stuck: it made the same call ",
+    prefix: true,
+    kind: "agent_looping",
+    severity: "warn",
+    key: "runfeed.ev.agent_looping",
+    detail: (_, l) => l.msg.slice("the agent may be stuck: ".length).split("; `")[0],
+  },
   {
     msg: "the agent may be stuck: ",
     prefix: true,
@@ -183,6 +327,22 @@ const LOG: LogWords[] = [
     severity: "warn",
     key: "runfeed.ev.agent_stalled",
     detail: (_, l) => l.msg.slice("the agent may be stuck: ".length).split(";")[0],
+  },
+  {
+    msg: "the agent repeats a call, which may be ordinary work: ",
+    prefix: true,
+    kind: "agent_looping",
+    severity: "info",
+    key: "runfeed.ev.agent_looping_vague",
+    detail: (_, l) => l.msg.slice("the agent repeats a call, which may be ordinary work: ".length),
+  },
+  {
+    msg: "the agent is moving again: ",
+    prefix: true,
+    kind: "agent_resumed",
+    severity: "info",
+    key: "runfeed.ev.agent_resumed",
+    detail: (_, l) => l.msg.slice("the agent is moving again: ".length),
   },
   { msg: "no PR was opened", kind: "no_pr", severity: "warn", key: "runfeed.log.no_pr" },
   { msg: "orch run has made no progress", kind: "no_progress", severity: "warn", key: "runfeed.log.no_progress", detail: (a) => readable(a) },
@@ -215,7 +375,7 @@ function logRow(l: LogLine, at: number | null): FeedRow | null {
   const tasks = a.task ? [a.task] : [];
   const w = LOG.find((x) => (x.prefix ? l.msg.startsWith(x.msg) : l.msg === x.msg) && (!x.when || x.when(a)));
   if (w) {
-    return { at, severity: w.severity, kind: w.kind, tasks, text: { key: w.key, vars: w.vars?.(a), groupKey: w.groupKey }, detail: w.detail?.(a, l), raw: l.raw, count: 1, source: "log" };
+    return { at, severity: w.severity, kind: w.kind, tasks, text: w.words?.(a, at) ?? { key: w.key, vars: w.vars?.(a), groupKey: w.groupKey }, detail: w.detail?.(a, l), raw: l.raw, count: 1, source: "log" };
   }
   return {
     at,
@@ -258,13 +418,15 @@ export function groupRows(rows: readonly FeedRow[]): FeedRow[] {
  */
 export function buildFeed({ events, lines, offsetMin }: { events: readonly RunEvent[]; lines: readonly LogLine[]; offsetMin: number }): FeedRow[] {
   const fromEvents = events.flatMap(eventRows);
-  const said = new Set(fromEvents.flatMap((r) => r.tasks.map((x) => `${r.kind}|${x}`)));
+  // A row naming no task is keyed by its kind alone.
+  const keys = (r: FeedRow) => (r.tasks.length > 0 ? r.tasks.map((x) => `${r.kind}|${x}`) : [r.kind]);
+  const said = new Set(fromEvents.flatMap(keys));
   const fromLog: FeedRow[] = [];
   let at: number | null = null;
   for (const l of lines) {
     if (l.kind === "slog") at = logTime(l.wall, offsetMin);
     const r = logRow(l, at);
-    if (r && !(r.tasks.length === 1 && said.has(`${r.kind}|${r.tasks[0]}`))) fromLog.push(r);
+    if (r && !(r.tasks.length <= 1 && said.has(keys(r)[0]))) fromLog.push(r);
   }
   const all = [...fromLog, ...fromEvents].map((r, i) => [r, i] as const);
   all.sort((a, b) => (a[0].at ?? -Infinity) - (b[0].at ?? -Infinity) || a[1] - b[1]);

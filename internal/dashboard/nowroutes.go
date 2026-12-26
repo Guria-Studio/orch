@@ -1,7 +1,9 @@
 package dashboard
 
 import (
+	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/budget"
@@ -32,8 +34,7 @@ type nowPayload struct {
 	// Project is tasks.json's meta.project.
 	Project string `json:"project"`
 	// Run is the most recent run, live or ended; null when the project has
-	// never run. "live" only while a run holds the run lock or a dispatch's
-	// process is alive: a run that crashed reads "ended" (#533).
+	// never run.
 	Run     *nowRun        `json:"run"`
 	Working []nowDispatch  `json:"working"`
 	Slots   nowSlots       `json:"slots"`
@@ -42,14 +43,17 @@ type nowPayload struct {
 	// Attention is the blocked tasks with their reason, /api/sprint's blockers.
 	Attention        []blockerRow     `json:"attention"`
 	WaitingForBudget []budget.Waiting `json:"waiting_for_budget"`
+	// NeedsAttention is what needs a person, the most urgent first
+	// (project.Attention). Absent when it could not be read.
+	NeedsAttention *project.NeedsAttention `json:"needs_attention,omitempty"`
 }
 
+// nowRun is a run on the wire, here and in a portfolio row.
 type nowRun struct {
-	RunID     string `json:"run_id"`
-	StartedAt string `json:"started_at"`
-	UpdatedAt string `json:"updated_at"`
-	Mode      string `json:"mode"`
-	Status    string `json:"status"`
+	project.RunWire
+	// SpentUSD is what the run cost so far (runSpend), in /api/now only; absent
+	// when it could not be read.
+	SpentUSD *float64 `json:"spent_usd,omitempty"`
 }
 
 // nowDispatch is one agent at work: the dispatch row joined with its task.
@@ -68,6 +72,9 @@ type nowDispatch struct {
 	// Stalled: the watch saw the agent's log go silent and it has not
 	// written since (#533). The page counts it as needing attention.
 	Stalled bool `json:"stalled"`
+	// Looping: the watch saw the agent make the same call over and over, and
+	// nothing has happened since.
+	Looping bool `json:"looping"`
 	// Waiting: the agent is silent but its processes or files show work, and
 	// what (#524). Absent otherwise. Not attention: it is working.
 	Waiting *waitingPayload `json:"waiting,omitempty"`
@@ -100,22 +107,19 @@ func (s *Server) handleNow(w http.ResponseWriter, r *http.Request) {
 		WaitingForBudget: []budget.Waiting{},
 	}
 
-	run, ran, err := project.LatestRun(ctx, s.state)
-	switch {
-	case err != nil:
+	run, err := project.ReadRun(ctx, s.state, s.paths.StateDir())
+	if err != nil {
 		s.failRead(w, "now", err)
 		return
-	case ran:
-		out.Run = &nowRun{RunID: run.RunID, StartedAt: run.StartedAt, UpdatedAt: run.UpdatedAt, Mode: run.Mode, Status: run.Status}
+	}
+	if run != nil {
+		out.Run = &nowRun{RunWire: run.OnTheWire(), SpentUSD: s.runSpend(ctx, *run)}
 	}
 
 	dispatches, err := s.state.InFlightDispatches(ctx)
 	if err != nil {
 		s.failRead(w, "now", err)
 		return
-	}
-	if out.Run != nil && out.Run.Status == runStatusLive && !runAlive(s.paths.StateDir(), dispatches) {
-		out.Run.Status = runStatusEnded
 	}
 	// A config.yaml that does not load leaves the caps at 0 ("not set"): they
 	// are denominators on a status page, and orch run names the broken file.
@@ -136,29 +140,26 @@ func (s *Server) handleNow(w http.ResponseWriter, r *http.Request) {
 			TaskID: d.TaskID, Title: titleOr(t), Phase: t.Phase,
 			Provider: d.Backend, Model: t.Model,
 			Attempt: d.Attempt, MaxAttempts: limits.Retry.MaxAttempts,
-			StartedAt: d.StartedAt, Stalled: view.Stalled[d.TaskID], Waiting: view.Waiting[d.TaskID],
+			StartedAt: d.StartedAt, Stalled: view.Stalled[d.TaskID], Looping: view.Looping[d.TaskID],
+			Waiting: view.Waiting[d.TaskID],
 		})
 	}
 	out.Slots = nowSlots{Used: len(dispatches), Max: limits.Concurrency.GlobalMax}
 
-	blockedIDs := make([]string, 0)
-	for _, t := range view.Tasks {
-		if t.Status == model.StatusBlocked {
-			blockedIDs = append(blockedIDs, t.ID)
-		}
-	}
 	done7d, err := s.state.CountDoneLastNDays(ctx, velocityWindowDays)
 	if err != nil {
 		s.failRead(w, "now", err)
 		return
 	}
-	lastEvents, err := s.state.LastEventByTask(ctx, blockedIDs)
-	if err != nil {
-		s.failRead(w, "now", err)
+	last := s.readNewestEvents(ctx, view.Tasks)
+	if last.err != nil {
+		s.failRead(w, "now", last.err)
 		return
 	}
-	out.Pace = sprintHealth(view.Tasks, done7d, lastEvents, time.Now())
+	now := time.Now()
+	out.Pace = sprintHealth(view.Tasks, done7d, last.events, now)
 	out.Attention = out.Pace.Blockers
+	out.NeedsAttention = s.needsAttention(ctx, view.Tasks, run, last, now)
 
 	if out.WaitingForBudget, err = s.waitingForBudget(r); err != nil {
 		s.failRead(w, "now", err)
@@ -167,24 +168,87 @@ func (s *Server) handleNow(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// The run statuses /api/now answers. A run row says live until the next run
-// rewrites it, so the dashboard checks: live only while the run is (#533).
-const (
-	runStatusLive  = "live"
-	runStatusEnded = "ended"
-)
-
-// runAlive reports whether an `orch run` is acting on the project: one holds
-// the run lock, or (with --task-locks, which takes none) a dispatch's process
-// is alive.
-func runAlive(stateDir string, dispatches []project.Dispatch) bool {
-	if project.RunLockHeld(stateDir) {
-		return true
+// runSpend is what run cost: the spend rows dated from its start to its end,
+// or to now while it is live. They include what no event says, the cost of a
+// failed attempt and of a local review. nil when it cannot be read, or when
+// nothing says since or until when.
+//
+// The end is the run receipt's (internal/receipt), so the two give one cost
+// (TestNowAndTheReceiptGiveARunOneCost): when a finished run finished, and any
+// other run's last event, which may be an agent it did not wait for. The limit
+// is the receipt's too: a spend row carries no run id, so runs that overlap
+// with --task-locks share their rows.
+func (s *Server) runSpend(ctx context.Context, run project.RunInfo) *float64 {
+	unavailable := func(err error) *float64 {
+		s.log.Error("dashboard: what the run spent is unavailable", "project", s.paths.ID, "err", err)
+		return nil
 	}
-	for _, d := range dispatches {
-		if project.DispatchAlive(d) {
-			return true
+	start, ok := project.ParseTS(run.StartedAt)
+	if !ok {
+		return nil
+	}
+	live := run.State == project.RunLive
+	var end time.Time
+	if !live {
+		endedAt := run.EndedAt
+		if run.State != project.RunFinished {
+			last, err := s.state.RunEnd(ctx, run.RunID)
+			if err != nil {
+				return unavailable(err)
+			}
+			endedAt = last.LastTS
+		}
+		if end, ok = project.ParseTS(endedAt); !ok {
+			return nil
 		}
 	}
-	return false
+	spends, err := s.state.AllSpend(ctx, start)
+	if err != nil {
+		return unavailable(err)
+	}
+	if !live {
+		spends = slices.DeleteFunc(spends, func(row project.Spend) bool {
+			at, _ := project.ParseTS(row.TS) // AllSpend gives only dated rows
+			return at.After(end)
+		})
+	}
+	total := totalCost(spends, s.pricing())
+	return &total
+}
+
+// newestEvents is the newest event of each task that is not done, or why it
+// could not be read. As a project.AttentionReader it gives that answer again,
+// so a page that needs it for more than the attention asks for it once.
+type newestEvents struct {
+	project.StatusReader
+	events map[string]project.Event
+	err    error
+}
+
+func (n newestEvents) LastEventByTask(context.Context, []string) (map[string]project.Event, error) {
+	return n.events, n.err
+}
+
+func (s *Server) readNewestEvents(ctx context.Context, tasks []model.Task) newestEvents {
+	open := []string{} // not nil, which would ask for every task's
+	for _, t := range tasks {
+		if t.Status != model.StatusDone {
+			open = append(open, t.ID)
+		}
+	}
+	events, err := s.state.LastEventByTask(ctx, open)
+	return newestEvents{StatusReader: s.state, events: events, err: err}
+}
+
+// needsAttention is what needs a person, as it goes on the wire. nil when it
+// cannot be read: the key is then left out, as an older server does, because
+// an empty list says that nothing needs anyone.
+func (s *Server) needsAttention(ctx context.Context, tasks []model.Task, run *project.RunInfo, last newestEvents, now time.Time) *project.NeedsAttention {
+	items, err := project.ReadAttention(ctx, last, tasks, run, now)
+	if err != nil {
+		s.log.Error("dashboard: what needs attention is unavailable", "project", s.paths.ID, "err", err)
+		return nil
+	}
+	list := project.CapAttention(items)
+	return &list
 }

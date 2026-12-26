@@ -198,7 +198,8 @@ func newDashboardCmd(flags *projectFlags) *cobra.Command {
 			// The project's own options are the portfolio's too
 			// (projectDashboardOptions); only what belongs to this one
 			// process is added here.
-			opts := projectDashboardOptions(p, flags, dashboard.SPAHandler(spa), portal)
+			opts := projectDashboardOptions(p, dashboard.SPAHandler(spa), portal)
+			opts.Curate = projectCurate(flags, backend)
 			opts.Tunnel = tunnelOpts
 			opts.Version = cmd.Root().Version
 			// Cancelled when the dashboard returns, which kills a plan in
@@ -468,9 +469,9 @@ func startTunnelFromCLI(ctx context.Context, cmd *cobra.Command, server *dashboa
 // wherever it is served: `orch dashboard` for its project, and every project
 // of a portfolio (`orch dashboard --portfolio`, the desktop app). One function
 // so the two cannot drift again — the portfolio had only Steer and Editor, so
-// its Knowledge page and curation answered 404, its Findings page showed an
-// empty queue that could not send, its Tools page never said a CLI was behind
-// and its client portal had no data.json.
+// its Knowledge page answered 404, its Findings page showed an empty queue
+// that could not send, its Tools page never said a CLI was behind and its
+// client portal had no data.json.
 //
 // The access model is the server's, not this function's: every write here
 // goes through the server's operator gate (operator profile, loopback, same
@@ -479,11 +480,14 @@ func startTunnelFromCLI(ctx context.Context, cmd *cobra.Command, server *dashboa
 //
 // Left to the caller, because they belong to one process rather than to a
 // project: Tunnel (a tunnel forwards to one listener), Flow (it runs this
-// orch binary, which the desktop app is not), Version and Logger.
+// orch binary, which the desktop app is not), Curate (projectCurate), Version
+// and Logger.
 //
-// flags is how Curate finds the project again: the command's own, or flags
-// naming this project for a portfolio.
-func projectDashboardOptions(p *project.Project, flags *projectFlags, static http.Handler, portal fs.FS) dashboard.Options {
+// Nothing here may run the project. The desktop app and its daemon serve these
+// options for folders whose commands nobody may have allowed yet, and the only
+// place that asks is their run.start (local.Runs.Start); Flow and Curate both
+// start a run without it (TestOnlyOneWayToStartARun, in desktop/).
+func projectDashboardOptions(p *project.Project, static http.Handler, portal fs.FS) dashboard.Options {
 	paths, cfg, backend := p.Paths, p.Config, p.Backend
 	return dashboard.Options{
 		Paths:  paths,
@@ -510,24 +514,28 @@ func projectDashboardOptions(p *project.Project, flags *projectFlags, static htt
 		Knowledge: &knowledge.Editor{Root: paths.Root, Events: backend, Source: "dashboard"},
 		// The same Filer `orch findings send` files through.
 		Findings: &dashboard.FindingsDesk{Store: backend, Filer: newFindingsFiler()},
-		// The Knowledge page's Curate now: `orch knowledge curate`
-		// itself, through the dashboard's own database.
-		Curate: func(ctx context.Context, out io.Writer, confirm func(taskID string) bool) error {
-			return curateKnowledge(ctx, flags, curateRequest{Out: out, State: backend,
-				Confirm: func(id, _ string) (bool, error) { return confirm(id), nil }})
-		},
+	}
+}
+
+// projectCurate is the Knowledge page's Curate now: `orch knowledge curate`
+// itself, through the dashboard's own database. Only `orch dashboard` in the
+// project offers it: it is a run (runProject, in this process), with the
+// worktree_setup and the semantic checks the project's config names.
+func projectCurate(flags *projectFlags, backend project.Backend) func(context.Context, io.Writer, func(taskID string) bool) error {
+	return func(ctx context.Context, out io.Writer, confirm func(taskID string) bool) error {
+		return curateKnowledge(ctx, flags, curateRequest{Out: out, State: backend,
+			Confirm: func(id, _ string) (bool, error) { return confirm(id), nil }})
 	}
 }
 
 // withoutOperatorActions takes away what `orch dashboard --portfolio` has
 // never given a project: the task writes (note, stop, answer, accept, edit)
-// and, beside them, the two actions that reach past the project's files — a
-// curation, which dispatches an agent, and sending a finding, which files a
-// GitHub issue. What stays is every read, and the edits `orch dashboard
-// --portfolio` already accepted through the operator gate (config, budgets),
-// now joined by lessons and dismissing a finding.
+// and, beside them, sending a finding, which files a GitHub issue. What stays
+// is every read, and the edits `orch dashboard --portfolio` already accepted
+// through the operator gate (config, budgets), now joined by lessons and
+// dismissing a finding.
 func withoutOperatorActions(opts *dashboard.Options) {
-	opts.Steer, opts.Editor, opts.Curate = nil, nil, nil
+	opts.Steer, opts.Editor = nil, nil
 	if opts.Findings != nil {
 		opts.Findings = &dashboard.FindingsDesk{Store: opts.Findings.Store}
 	}

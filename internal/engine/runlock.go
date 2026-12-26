@@ -18,6 +18,19 @@ import (
 // run` holds for as long as it runs.
 const RunLockFile = project.RunLockFile
 
+// A refused flock is asked for again every runLockRetry until runLockWait has
+// been waited; see AcquireRunLock.
+const (
+	runLockRetry = 20 * time.Millisecond
+	runLockWait  = 500 * time.Millisecond
+)
+
+// The two outside calls of the retry, replaced by tests.
+var (
+	runLockFlock = syscall.Flock
+	runLockSleep = time.Sleep
+)
+
 // RunLock is the exclusive, per-project lock `orch run` holds (#344).
 //
 // Two runs on one project raced over the same tasks: each adopted the other's
@@ -65,6 +78,14 @@ func (e *RunLockHeldError) Error() string {
 // AcquireRunLock takes the run lock in stateDir, or returns a
 // *RunLockHeldError naming the run that holds it. Any other error is a
 // problem with the state directory itself.
+//
+// A refusal is not believed at once. Besides a run, the lock has short
+// readers: project.RunLockHeld takes a shared flock for an instant. The
+// desktop's keep-awake check calls it on a timer, and the welcome page, a start
+// or stop from the desktop and a change of a task's status when they happen;
+// what only shows a run does not (project.ReadRun). A reader lets go at once
+// and a run holds the lock for its whole life, so the flock is asked for again
+// every runLockRetry until runLockWait has been waited.
 func AcquireRunLock(stateDir string) (*RunLock, error) {
 	if err := os.MkdirAll(stateDir, 0o750); err != nil {
 		return nil, fmt.Errorf("run lock: create %s: %w", stateDir, err)
@@ -75,7 +96,7 @@ func AcquireRunLock(stateDir string) (*RunLock, error) {
 		return nil, fmt.Errorf("run lock: open %s: %w", path, err)
 	}
 
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := flockRunLock(int(f.Fd())); err != nil {
 		held := readRunLock(f)
 		if cerr := f.Close(); cerr != nil {
 			slog.Debug("run lock: closing the file after a refused flock", "path", path, "err", cerr)
@@ -100,6 +121,20 @@ func AcquireRunLock(stateDir string) (*RunLock, error) {
 		slog.Warn("run lock: could not record this run's pid", "path", path, "err", err)
 	}
 	return &RunLock{f: f, path: path}, nil
+}
+
+// flockRunLock asks for the exclusive flock, again after each EWOULDBLOCK
+// until runLockWait has been waited. It returns the last error.
+func flockRunLock(fd int) error {
+	var waited time.Duration
+	for {
+		err := runLockFlock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) || waited >= runLockWait {
+			return err
+		}
+		runLockSleep(runLockRetry)
+		waited += runLockRetry
+	}
 }
 
 // readRunLock parses what a holder wrote into the lock file.

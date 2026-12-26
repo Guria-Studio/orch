@@ -124,14 +124,15 @@ func TestLocalRunPIDs(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	code := t.TempDir()
 	a, b, plain := filepath.Join(code, "a"), filepath.Join(code, "b"), filepath.Join(code, "plain")
-	for _, d := range []string{filepath.Join(a, ".orchestrator"), filepath.Join(b, ".orchestrator"), plain} {
+	old := filepath.Join(t.TempDir(), "app [old]") // a folder's name, not a glob
+	for _, d := range []string{filepath.Join(a, ".orchestrator"), filepath.Join(b, ".orchestrator"), plain, filepath.Join(old, ".orchestrator")} {
 		if err := os.MkdirAll(d, 0o750); err != nil {
 			t.Fatal(err)
 		}
 	}
-	running := map[string]int{a: 321}
-	got := localRunPIDs([]string{filepath.Join(code, "*")}, func(root string) int { return running[root] })
-	if !reflect.DeepEqual(got, []int{321}) {
-		t.Errorf("localRunPIDs = %v, want [321]", got)
+	running := map[string]int{a: 321, old: 654}
+	got := localRunPIDs([]string{filepath.Join(code, "*"), old}, func(root string) int { return running[root] })
+	if !reflect.DeepEqual(got, []int{321, 654}) {
+		t.Errorf("localRunPIDs = %v, want [321 654]", got)
 	}
 }

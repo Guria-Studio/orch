@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/contract"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/sandbox"
@@ -98,7 +99,7 @@ type SpawnRequest struct {
 	Cwd string
 	// Env, when non-nil, replaces the inherited environment. Spawn always
 	// sets PWD to Cwd on top of it — see the note in Spawn.
-	Env []string
+	Env contract.Env
 	// Sandbox, when non-nil, runs the CLI under orch's Landlock launcher
 	// confined to it (dispatch.sandbox, #481); nil runs it unconfined.
 	Sandbox *sandbox.Policy

@@ -220,6 +220,23 @@ func TestBlockerReasonComesFromTheLastNote(t *testing.T) {
 	}
 }
 
+// What the operator writes on a blocked task is not why it blocked: the reason
+// is the block's own note, here and in every report.
+func TestBlockerReasonIsNotTheOperatorsNote(t *testing.T) {
+	blocked := task("F6.1.T2", 6, model.StatusBlocked, 3, "Campaign plan")
+	block := json.RawMessage(`{"author":"claude/sonnet","body":"the budget is missing\n","at":"2026-09-13T10:05:00Z"}`)
+	for kind, note := range map[string]string{
+		"operator_note":   `{"author":"operator","kind":"operator_note","body":"use the staging account","at":"2026-09-13T11:00:00Z"}`,
+		"operator_answer": `{"author":"operator","kind":"operator_answer","body":"Paddle","at":"2026-09-13T11:00:00Z"}`,
+	} {
+		blocked.Comments = []json.RawMessage{block, json.RawMessage(note)}
+		got := sprintHealth([]model.Task{blocked}, 7, nil, frozenNow).Blockers
+		if len(got) != 1 || got[0].Reason != "the budget is missing" {
+			t.Errorf("%s: blockers = %+v, want the block's reason", kind, got)
+		}
+	}
+}
+
 func eqFloatPtr(a, b *float64) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil

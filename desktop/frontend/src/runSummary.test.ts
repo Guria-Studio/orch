@@ -33,6 +33,13 @@ describe("summarize: the run panel's header", () => {
     expect(summarize(now, null, [ok(0.25)], true)).toMatchObject({ spentUSD: 0.25, estimateUSD: undefined, remainingS: undefined });
   });
 
+  it("takes the server's figure, which counts a failed attempt", () => {
+    const run = { ...now, run: { ...now.run!, spent_usd: 2.5 } };
+    const events = [ok(0.5), { ...ok(0), event_type: "fail" }];
+    expect(summarize(run, estimate, events, true)).toMatchObject({ spentUSD: 2.5, estimateUSD: 5.75 });
+    expect(summarize(now, estimate, events, true)).toMatchObject({ spentUSD: 0.5, estimateUSD: 3.75 });
+  });
+
   it("is empty until /api/now answers", () => {
     expect(summarize(null, null, [], false)).toEqual({ done: 0, total: 0, spentUSD: 0, waitingBudget: 0 });
   });

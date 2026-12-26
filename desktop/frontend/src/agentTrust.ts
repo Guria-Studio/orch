@@ -20,13 +20,15 @@ export type TrustAsk = { folder: string; agent: string; command: string; files?:
 
 /**
  * s for display: each character that does not print (controls, newlines,
- * zero-width and bidi formatting characters such as U+202E, spaces other
- * than U+0020, private-use, lone surrogates, unassigned) written as an
- * escape, the way desktop/agenttrust.go writes a command: \n, \x1b, \u202e.
+ * zero-width and bidi formatting characters such as U+202E, variation
+ * selectors and the others Unicode has programs ignore, the empty Braille
+ * pattern, spaces other than U+0020, private-use, lone surrogates,
+ * unassigned) written as an escape, the way desktop/agenttrust.go writes a
+ * command: \n, \x1b, \u202e.
  * A folder's name or an agent id cannot hide or reorder what the prompt says.
  */
 export function visible(s: string): string {
-  return s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Cn}]|[^\S ]/gu, (c) => {
+  return s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Cn}\p{Default_Ignorable_Code_Point}\u2800]|[^\S ]/gu, (c) => {
     if (c === "\n") return "\\n";
     if (c === "\t") return "\\t";
     if (c === "\r") return "\\r";
@@ -38,9 +40,15 @@ export function visible(s: string): string {
 }
 
 export type TrustStore = {
-  /** Shows q; resolves with the person's answer. A newer question answers the older one no. */
+  /** Shows q; resolves with the person's answer. A newer question answers the older one no, and so does no window. */
   ask: (q: TrustAsk) => Promise<boolean>;
   answer: (allow: boolean) => void;
+  /**
+   * The prompt is on screen until the returned function is called. After that
+   * (the window crashed) every answer is no until another prompt is: the start
+   * that asks is the old window's, and its agent would show in none.
+   */
+  mounted: () => () => void;
   snapshot: () => TrustAsk | null;
   subscribe: (listener: () => void) => () => void;
 };
@@ -50,8 +58,17 @@ export function createTrustStore(): TrustStore {
   const listeners = new Set<() => void>();
   const changed = () => listeners.forEach((l) => l());
   let shown: TrustAsk | null = null;
+  let gone = false; // not before the first prompt: that one shows what was asked by then
+  const answer = (allow: boolean) => {
+    const c = current;
+    current = null;
+    shown = null;
+    changed();
+    c?.resolve(allow);
+  };
   return {
     ask(q) {
+      if (gone) return Promise.resolve(false);
       current?.resolve(false);
       return new Promise<boolean>((resolve) => {
         current = { ...q, resolve };
@@ -59,12 +76,13 @@ export function createTrustStore(): TrustStore {
         changed();
       });
     },
-    answer(allow) {
-      const c = current;
-      current = null;
-      shown = null;
-      changed();
-      c?.resolve(allow);
+    answer,
+    mounted() {
+      gone = false;
+      return () => {
+        gone = true;
+        answer(false);
+      };
     },
     snapshot: () => shown,
     subscribe(listener) {

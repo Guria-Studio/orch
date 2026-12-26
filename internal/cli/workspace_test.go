@@ -2,9 +2,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -205,6 +210,142 @@ func TestWorkspaceServeOutsideAnInstallHasNoBuild(t *testing.T) {
 			t.Errorf("Build of a daemon run from %q = %q, want \"\"", exe, got)
 		}
 	}
+}
+
+// workspaceConn is a client of the daemon `orch workspace serve` runs for
+// home, and stop, which ends that daemon.
+func workspaceConn(t *testing.T, home string) (c *wire.Conn, stop func()) {
+	t.Helper()
+	d, err := daemon.New(workspaceDaemonOptions(home, "", "test", "", t.Logf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, server := net.Pipe()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute) // a hang guard, not a timing assertion
+	served := make(chan struct{})
+	go func() { defer close(served); _ = d.ServeConn(ctx, server) }() // the test closes the pipe: it ends with an error
+	c, _, err = remote.Handshake(ctx, client, wire.ClientHello{Proto: wire.ProtoV1, Orch: "test", Client: "c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, sync.OnceFunc(func() {
+		_ = c.Close()
+		cancel()
+		<-served
+		if err := d.Close(); err != nil {
+			t.Errorf("daemon Close: %v", err)
+		}
+	})
+}
+
+// portfolioRows is /api/portfolio through orch.http: the projects' ids and,
+// by folder, why one is unavailable. Each project's own route answers too.
+func portfolioRows(t *testing.T, c *wire.Conn) (ids []string, unavailable map[string]string) {
+	t.Helper()
+	get := func(path string, into any) {
+		t.Helper()
+		var resp workspace.HTTPResponse
+		if err := c.Call(t.Context(), wire.MethodOrchHTTP, workspace.HTTPRequest{Method: http.MethodGet, Path: path}, &resp); err != nil {
+			t.Fatalf("orch.http %s: %v", path, err)
+		}
+		if resp.Status != http.StatusOK {
+			t.Fatalf("orch.http %s = %d %s", path, resp.Status, resp.Body)
+		}
+		if err := json.Unmarshal(resp.Body, into); err != nil {
+			t.Fatalf("orch.http %s: %v: %s", path, err, resp.Body)
+		}
+	}
+	var pf struct {
+		Projects []struct {
+			ID string `json:"project_id"`
+		} `json:"projects"`
+		Unavailable []struct{ Root, Reason string }
+	}
+	get("/api/portfolio", &pf)
+	for _, p := range pf.Projects {
+		var tasks struct {
+			ID string `json:"project_id"`
+		}
+		if get("/p/"+url.PathEscape(p.ID)+"/api/tasks", &tasks); tasks.ID != p.ID {
+			t.Errorf("the tasks of %q are of %q", p.ID, tasks.ID)
+		}
+		ids = append(ids, p.ID)
+	}
+	unavailable = map[string]string{}
+	for _, u := range pf.Unavailable {
+		unavailable[u.Root] = u.Reason
+	}
+	return ids, unavailable
+}
+
+// The registry is written before the portfolio is opened and read by every
+// later start, so a folder that panicked there stayed: one Mac adding "mi app"
+// kept the daemon from starting again for every Mac of the server.
+func TestAFolderAddedOnAServerNeverStopsItsDaemon(t *testing.T) {
+	home, code := t.TempDir(), t.TempDir()
+	folder := func(name string) string { return filepath.Join(code, name) }
+	for _, name := range []string{"demo", "mi app", "{x}", "a[b"} {
+		scaffoldProject(t, folder(name), "spec_root: specs\n")
+	}
+	scaffoldProject(t, folder("broken"), "spec_root: [\n")
+
+	// What the first Mac left: a folder whose config does not load and one
+	// that is gone, beside a good one.
+	registry := filepath.Join(home, ".orch", "workspace", "folders.json")
+	if err := os.MkdirAll(filepath.Dir(registry), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(map[string]any{"clients": map[string][]string{
+		"mac-a": {folder("demo"), folder("broken"), folder("gone")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registry, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(c *wire.Conn, want ...string) {
+		t.Helper()
+		ids, unavailable := portfolioRows(t, c)
+		if !slices.Equal(ids, want) {
+			t.Errorf("projects = %q, want %q", ids, want)
+		}
+		if why := unavailable[folder("broken")]; len(unavailable) != 1 || !strings.Contains(why, "config load failed") {
+			t.Errorf("unavailable = %q, want broken alone, and why", unavailable)
+		}
+	}
+	c, stop := workspaceConn(t, home)
+	defer func() { stop() }()
+	check(c, "demo")
+
+	// A second Mac adds more, one at a time: each did its own harm (two panics
+	// in the routes, and a glob that does not parse). After each, the daemon
+	// starts again over the same registry.
+	want, added := []string{"demo"}, []string{}
+	for _, name := range []string{"mi app", "{x}", "a[b"} {
+		added, want = append(added, folder(name)), append(want, name)
+		slices.Sort(want)
+		var got struct{ Admitted []string }
+		// Not fatal: what stays in the registry matters most at the next start.
+		if err := c.Call(t.Context(), wire.MethodFoldersSync, map[string]any{"client": "mac-b", "folders": added}, &got); err != nil {
+			t.Errorf("folders.sync with %q: %v", name, err)
+		} else if !slices.Equal(got.Admitted, added) {
+			t.Errorf("admitted = %q, want %q", got.Admitted, added)
+		} else {
+			check(c, want...)
+		}
+		stop()
+		c, stop = workspaceConn(t, home)
+		check(c, want...)
+	}
+
+	// Gone, a[b is no longer a folder's name but a glob that does not parse.
+	if err := os.RemoveAll(folder("a[b")); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	c, stop = workspaceConn(t, home)
+	check(c, "demo", "mi app", "{x}")
 }
 
 func TestWorkspaceAttachWithNoDaemonNamesTheSocket(t *testing.T) {

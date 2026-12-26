@@ -19,6 +19,16 @@ export const Chat = "chat";
 export const Findings = "findings";
 
 /**
+ * Name of the custom event "open-target".
+ */
+export const OpenTarget = "open-target";
+
+/**
+ * Name of the custom event "quit-asked".
+ */
+export const QuitAsked = "quit-asked";
+
+/**
  * Name of the custom event "run-output".
  */
 export const RunOutput = "run-output";

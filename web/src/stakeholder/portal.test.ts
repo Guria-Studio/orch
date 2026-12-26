@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { currentPhase, deliveriesSince, formatDay, langOf, parseRoute, phaseName, phaseState, qualityLine, relativeTime, rememberLinkToken, renderMarkdown, snapshotURL, statusLine, evidenceLine, mediaURL } from "@/stakeholder/portal"
+import { currentPhase, deliveriesSince, formatDay, langOf, parseRoute, phaseName, phaseState, qualityLine, relativeTime, rememberLinkToken, renderMarkdown, savedToken, snapshotURL, statusLine, evidenceLine, mediaURL } from "@/stakeholder/portal"
 import type { StakeholderMilestone, StakeholderSnapshot } from "@/stakeholder/types"
 
 function milestone(phase: number, name: string, done: number, total: number, extra: Partial<StakeholderMilestone> = {}): StakeholderMilestone {
@@ -54,6 +54,8 @@ describe("phaseName", () => {
   it("drops the plan's phase number, keeps a name without one", () => {
     expect(phaseName("F0 — Foundation")).toBe("Foundation")
     expect(phaseName("F12 - Pagos")).toBe("Pagos")
+    expect(phaseName("F3: Pagos")).toBe("Pagos")
+    expect(phaseName("F3: Pagos: tarjeta")).toBe("Pagos: tarjeta")
     expect(phaseName("Seguridad")).toBe("Seguridad")
   })
 })
@@ -142,6 +144,27 @@ describe("rememberLinkToken", () => {
   it("returns a token saved by the operator dashboard", () => {
     window.localStorage.setItem("orch_token", "from-v012")
     expect(rememberLinkToken("?utm_source=mail")).toBe("from-v012")
+  })
+
+  // The live portal of a project of a portfolio shares the project's key, and
+  // no other project's. A published site is wherever its host puts it: its key
+  // does not change, /p/<x>/ included.
+  it.each([
+    ["/p/mi%20app/stakeholder/", "orch_token/p/mi%20app"],
+    ["/stakeholder/", "orch_token"],
+    ["/", "orch_token"],
+    ["/acme/status/", "orch_token"],
+    ["/p/acme/", "orch_token"],
+    ["/p/acme/index.html", "orch_token"],
+  ])("at %s keeps it under %s", (path, key) => {
+    window.history.replaceState(null, "", path)
+    try {
+      expect(rememberLinkToken("?token=abc")).toBe("abc")
+      expect({ ...window.localStorage }).toEqual({ [key]: "abc" })
+      expect(savedToken()).toBe("abc")
+    } finally {
+      window.history.replaceState(null, "", "/")
+    }
   })
 
   it("answers nothing when storage is unavailable", () => {

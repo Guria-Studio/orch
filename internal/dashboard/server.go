@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -105,6 +106,9 @@ type StateReader interface {
 	// means all of it. The log view reads the tail; the per-task figures
 	// (hours spent, last updated) are derived from the whole thing.
 	AllEvents(ctx context.Context, n int) ([]project.Event, error)
+	// LastEvent is the newest event of the project, false when it has none.
+	// The portfolio row asks it, which must not read the log.
+	LastEvent(ctx context.Context) (project.Event, bool, error)
 	// AllSpend is every spend row newer than `since`, across every backend.
 	// The metrics page asks for all of history; the budget summary asks for
 	// today.
@@ -124,6 +128,9 @@ type StateReader interface {
 	// LastEventByTask is the newest event per task id, which is how a blocked
 	// task explains itself. The sprint panel asks only about the blocked ones.
 	LastEventByTask(ctx context.Context, taskIDs []string) (map[string]project.Event, error)
+	// Events is one task's last n events, oldest first: its own history, which
+	// the rest of the project's log does not push out.
+	Events(ctx context.Context, taskID string, n int) ([]project.Event, error)
 
 	// LatestEventID is where a live tail starts, so it carries only what
 	// happens after the client connected.
@@ -132,11 +139,10 @@ type StateReader interface {
 	// a timestamp — see state.EventsSince for why.
 	EventsSince(ctx context.Context, afterID int64, limit int) ([]project.Event, error)
 
-	// RunReader (LatestRun) and InFlightDispatches are what /api/now shows as
-	// the run and the agents working in it; project.LatestRun says whether
-	// the project ever ran.
-	project.RunReader
-	InFlightDispatches(ctx context.Context) ([]project.Dispatch, error)
+	// RunInfoReader (LatestRun, RunEnd and InFlightDispatches) is what
+	// project.ReadRun judges the latest run by, for /api/now and the
+	// portfolio; the dispatches are also the agents /api/now shows at work.
+	project.RunInfoReader
 
 	// Attempts is every finished attempt, for /api/agent-metrics (#538).
 	Attempts(ctx context.Context) ([]project.Attempt, error)
@@ -503,6 +509,14 @@ func (s *Server) registerRoutes() {
 		}
 		s.mux.HandleFunc(prefix, handleAPINotFound)
 	}
+	// /p/<id> is a portfolio's prefix, and the SPA takes it from the address
+	// (web/src/lib/base.ts). There is none on this server, so a tab or a
+	// bookmark a portfolio left on this port opens the project instead of
+	// asking for /p/<id>/api/…. A 302: the browser would keep a 301 for the
+	// next portfolio.
+	s.mux.HandleFunc("GET /p/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, (&url.URL{Path: "/", RawQuery: r.URL.RawQuery}).String(), http.StatusFound)
+	})
 	// Last, and ungated. `http.ServeMux` resolves by pattern specificity, not
 	// registration order, so "/api/whoami" wins over "/" wherever this line
 	// sits — but keeping it last is how a reader sees that everything above

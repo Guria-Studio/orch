@@ -42,8 +42,11 @@ func newEventsCmd(flags *projectFlags) *cobra.Command {
 			"With a TASK_ID, that task's events, exactly as Python's `orch\n" +
 			"events TASK_ID` prints them. Without one, every task's — and the\n" +
 			"run-level rows that belong to no task, which is the only way to\n" +
-			"see them: `sprint_done` carries the counts a finished run ended\n" +
-			"with and its task_id is empty by design.\n\n" +
+			"see them: `run_ended` says why a run ended, and `sprint_done`,\n" +
+			"just before it, carries the counts of a run whose queue emptied;\n" +
+			"their task_id is empty by design. `budget_pause` and\n" +
+			"`budget_resumed`, whose task is `-`, are the start and the end of\n" +
+			"a run's wait for a budget window.\n\n" +
 			"The no-argument form is new in Go; Python's TASK_ID is required.",
 		// Python's own parser makes TASK_ID required, and this stays
 		// compatible with that: every invocation Python accepts prints what
@@ -116,7 +119,7 @@ func newEventsCmd(flags *projectFlags) *cobra.Command {
 				var line string
 				if taskID == "" {
 					line = fmt.Sprintf("%s\t%s\t%s\t%s\t%s\n",
-						e.TS, taskColumn(e.TaskID), e.EventType, e.Backend, shortRunID(e.RunID))
+						e.TS, taskColumn(e.TaskID), eventColumn(e), e.Backend, shortRunID(e.RunID))
 				} else {
 					line = fmt.Sprintf("%s\t%s\t%s\t%s\n",
 						e.TS, e.EventType, e.Backend, shortRunID(e.RunID))
@@ -151,12 +154,21 @@ func forTask(taskID string) string {
 	return fmt.Sprintf(" for %q", taskID)
 }
 
+// eventColumn is an event's name in the project-wide table. A run_ended is the
+// same name however the run ended, so its reason goes beside it.
+func eventColumn(e project.Event) string {
+	if reason, _ := e.Extra["reason"].(string); e.EventType == "run_ended" && reason != "" {
+		return e.EventType + " (" + reason + ")"
+	}
+	return e.EventType
+}
+
 // taskColumn renders a run-level row's empty task id.
 //
-// `sprint_done` belongs to the run, not to a task, and an empty cell in a
-// tab-aligned table reads as a rendering bug rather than as a fact. The em
-// dash is the same "there is nothing here" the dashboard's own tables use for
-// a missing ETA.
+// `run_ended` and `sprint_done` belong to the run, not to a task, and an empty
+// cell in a tab-aligned table reads as a rendering bug rather than as a fact.
+// The em dash is the same "there is nothing here" the dashboard's own tables
+// use for a missing ETA.
 func taskColumn(taskID string) string {
 	if taskID == "" {
 		return "—"

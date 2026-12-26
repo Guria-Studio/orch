@@ -1,6 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react"
-
-export const TOKEN_KEY = "orch_token"
+import { TOKEN_KEY } from "@/lib/base"
 
 type Listener = () => void
 const listeners = new Set<Listener>()

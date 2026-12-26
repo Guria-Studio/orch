@@ -4,16 +4,18 @@ import { Events } from "@wailsio/runtime";
 import { Projects, Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { ProjectRef } from "../api";
 import { causeOf, type CodeParams } from "../coded";
-import { parseRoot } from "../hosts";
+import { hostLabel, hostOf } from "../hosts";
 import { codedToast, toasts } from "../toasts";
-import { fmt, useLanguage, useT } from "../i18n";
+import { fmt, useLanguage, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
-import { buildFeed, runEvents } from "../runFeed";
+import { buildFeed, own, runEvents } from "../runFeed";
 import { hostOffset, macOffset, parseLog } from "../runLog";
 import { buttons, guardRun, initRunPanel, noRunYet, runCode, runReducer, viewText, type RunOutputEvent } from "../runs";
 import { summarize, type RunSummary } from "../runSummary";
 import { initialServers, serversReducer, type ServerInfo } from "../servers";
+import { withRunTrust } from "../runTrust";
 import { RunFeed } from "./RunFeed";
+import { RunTrustPrompt, useRunTrust } from "./RunTrustPrompt";
 import { useRunData } from "./useRunData";
 
 // C12's run panel (FR-36..FR-38): start, stop and follow `orch run` of a
@@ -28,12 +30,27 @@ import { useRunData } from "./useRunData";
 // calls the panel's own start. Either answer calls onConfirmHandled, so the
 // tab drops the flag and a later Run asks again.
 //
+// Either way to start goes through start, one at a time for a project, and
+// there one whose files name commands nobody allowed yet is asked about first
+// (runTrust.ts).
+//
 // What the run did is an activity feed (runFeed.ts: orch.db's events of the
 // run, off the project's dashboard API, with the log's lines that say more),
 // each task a chip that opens it (onOpenTask); the raw log is behind View
 // log. The header says when the run started (its id in the tooltip) and where
 // it stands (runSummary.ts): tasks done, spent against the estimate, time
-// left, tasks a provider's budget holds.
+// left, tasks a provider's budget holds. Whether the run goes on, for the
+// header and the buttons alike, is the server's word (run.status), or the count
+// of tasks in progress without it (runs.ts); a run that is over and says how it
+// ended shows that, its detail below.
+
+const END: Record<string, { key: MessageKey; fg: string }> = {
+  finished: { key: "runfeed.end.finished", fg: "text-emerald-400" },
+  stopped: { key: "runfeed.end.stopped", fg: "text-muted-fg" },
+  stuck: { key: "runfeed.end.stuck", fg: "text-red-400" },
+  failed: { key: "runfeed.end.failed", fg: "text-red-400" },
+  died: { key: "runfeed.end.died", fg: "text-red-400" },
+};
 
 export function RunPanel({
   root,
@@ -56,13 +73,15 @@ export function RunPanel({
   const lang = useLanguage();
   const [panel, dispatch] = useReducer(runReducer, undefined, () => initRunPanel(root, running));
   const [servers, onServer] = useReducer(serversReducer, initialServers);
-  const local = parseRoot(root).host === "local";
+  const local = hostOf(root) === "local";
   // The toast's code stays the Go side's, for Details; only its wording changes.
   const fail = (code: string | null | undefined, params: CodeParams, fallback: string) =>
     toasts.push({ ...codedToast("error", runCode(code, root), params, fallback), code: code || undefined });
   const failed = (e: unknown) => {
     const c = causeOf(e);
-    fail(c?.code, c?.params ?? null, String((e as Error | null)?.message ?? e));
+    // A refused run's commands (runTrust.ts) are for its question: a toast's
+    // Details would show the whole list, with nothing escaped.
+    fail(c?.code, c?.params ? { ...c.params, commands: undefined } : null, String((e as Error | null)?.message ?? e));
   };
 
   useEffect(() => {
@@ -71,7 +90,7 @@ export function RunPanel({
     return off;
   }, []);
 
-  // The dashboard's run state wins, so a run started elsewhere shows as running.
+  // The count of tasks in progress, so a run started elsewhere shows as running.
   useEffect(() => dispatch({ type: "dashboard", running }), [running]);
 
   useEffect(() => {
@@ -92,7 +111,20 @@ export function RunPanel({
     }
   };
 
-  const start = () => act(() => Projects.StartRun(root)).then(() => Projects.AttachRunOutput(root, 0)).catch(() => {});
+  const trust = useRunTrust(root);
+  const startRun = async () => {
+    const last = data.now?.run?.run_id;
+    const st = await withRunTrust(() => Projects.StartRun(root), { ask: trust.ask, trust: (hash) => Projects.TrustRunCommands(root, hash) });
+    if (st.running && !st.error && !st.errorCode) dispatch({ type: "started", replaced: last });
+    return st;
+  };
+  const starting = useRef(new Set<string>()); // the roots whose start has not ended, its question included
+  const start = async () => {
+    if (starting.current.has(root)) return;
+    starting.current.add(root);
+    await act(startRun).finally(() => starting.current.delete(root));
+    await Projects.AttachRunOutput(root, 0).catch(() => {});
+  };
   const stop = () => {
     dispatch({ type: "stop" });
     return act(() => Projects.StopRun(root, false));
@@ -114,11 +146,13 @@ export function RunPanel({
   };
 
   const [showLog, setShowLog] = useState(false);
-  const data = useRunData(project, panel.running);
+  // The count too: a change in it is read at once, whatever the server last said.
+  const data = useRunData(project, running || panel.running);
   // The log is re-read only when its bytes (or the language of the gap marker) change.
   const text = useMemo(() => viewText(panel, (bytes) => t("remote.run.output.skipped", { bytes: String(bytes) })), [panel.view, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const lines = useMemo(() => parseLog(text), [text]);
   const run = data.now?.run ?? null;
+  useEffect(() => dispatch({ type: "server", runId: run?.run_id, live: run?.status ? run.status === "live" : null }), [run?.run_id, run?.status]);
   const events = useMemo(() => runEvents(data.events, run), [data.events, run?.run_id, run?.started_at]); // eslint-disable-line react-hooks/exhaustive-deps
   const startedAt = run?.started_at ? Date.parse(run.started_at) : undefined;
   const offset = useMemo(() => {
@@ -126,8 +160,13 @@ export function RunPanel({
     return hostOffset(walls, startedAt, Date.now(), macOffset(startedAt));
   }, [lines, startedAt]);
   const rows = useMemo(() => buildFeed({ events, lines, offsetMin: offset }), [events, lines, offset, lang]); // eslint-disable-line react-hooks/exhaustive-deps
-  const summary = summarize(data.now, data.estimate, events, panel.running);
-  const where = local ? t("runfeed.where_local") : t("runfeed.where", { server: servers.servers.find((s) => s.id === server)?.name || server });
+  const live = panel.running;
+  const summary = summarize(data.now, data.estimate, events, live);
+  // A run row read before this panel started a run says nothing of the new one.
+  const said = run && run.run_id !== panel.replaced ? run : null;
+  const reason = live ? undefined : said?.end_reason;
+  const end = reason ? own(END, reason) : undefined;
+  const whereIs = (at: string) => (hostOf(at) === "local" ? t("runfeed.where_local") : t("runfeed.where", { server: hostLabel(hostOf(at), servers.servers) }));
   const title = summary.startedAt ? t("runfeed.title_started", { time: fmt.time(summary.startedAt) }) : t("remote.run.title");
   const tip = [summary.runId && t("runfeed.title_tip", { run: summary.runId }), summary.startedAt && fmt.dateTime(summary.startedAt), !local && server].filter(Boolean).join(" · ");
 
@@ -140,9 +179,9 @@ export function RunPanel({
         <h3 className="font-medium" title={tip || undefined}>
           {title}
         </h3>
-        <span className="text-muted-fg">{where}</span>
-        <span className={panel.running && !panel.stopping ? "text-emerald-400" : "text-muted-fg"}>
-          {t(panel.stopping ? "remote.run.stopping" : panel.running ? "remote.run.state.running" : "remote.run.state.stopped")}
+        <span className="text-muted-fg">{whereIs(root)}</span>
+        <span className={end?.fg ?? (live && !panel.stopping ? "text-emerald-400" : "text-muted-fg")}>
+          {t(end?.key ?? (!live ? "remote.run.state.stopped" : panel.stopping ? "remote.run.stopping" : "remote.run.state.running"))}
         </span>
         <span className="ml-auto flex gap-1">
           <button
@@ -161,6 +200,11 @@ export function RunPanel({
           ))}
         </span>
       </div>
+      {end && said?.end_detail && (
+        <p data-testid="run-end-detail" className="mt-1 truncate font-mono text-3xs text-muted-fg" title={said.end_detail}>
+          {said.end_detail}
+        </p>
+      )}
       {asking && (
         <div
           role="alertdialog"
@@ -185,6 +229,7 @@ export function RunPanel({
           </span>
         </div>
       )}
+      {trust.question && <RunTrustPrompt question={trust.question} where={whereIs(trust.question.folder)} onAnswer={trust.answer} />}
       {data.now && <Summary s={summary} />}
       <RunFeed rows={rows} onOpenTask={onOpenTask} />
       {showLog && (

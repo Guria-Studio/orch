@@ -56,6 +56,64 @@ func TestOperatorReadsAreGatedOffLoopback(t *testing.T) {
 	})
 }
 
+// The portfolio's own routes are no project's, so no project's gate judged
+// them: a page on a rebinding domain could read every project's row.
+func TestThePortfolioRefusesAForeignHost(t *testing.T) {
+	portfolio := func(host string) *Portfolio {
+		c := cfg(ProfileOperator, "")
+		c.Host = host
+		return newPortfolio(t, PortfolioOptions{
+			Config:   c,
+			Projects: []PortfolioProject{{ID: "demo", Server: portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})}},
+		})
+	}
+	code := func(p *Portfolio, path, host string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	own := map[string]int{
+		"/api/portfolio":      http.StatusOK,
+		"/p/demo":             http.StatusMovedPermanently,
+		"/p/demo/stakeholder": http.StatusMovedPermanently,
+		"/p/ghost/":           http.StatusNotFound,
+		"/p/ghost":            http.StatusNotFound,
+		"/":                   http.StatusOK,
+		"/login":              http.StatusFound,
+		"/welcome":            http.StatusFound,
+		"/p/demo/api/tasks":   http.StatusOK, // the project's, which has its own gate
+	}
+
+	for _, bind := range []string{"", "127.0.0.1", "localhost", "::1"} {
+		p := portfolio(bind)
+		for path, want := range own {
+			// The browser at the printed address or at localhost, the desktop
+			// app in process, and a server's daemon through the bridge.
+			for _, host := range []string{"127.0.0.1:7420", "localhost:7420", "[::1]:7420", "localhost", "localhost:0"} {
+				if got := code(p, path, host); got != want {
+					t.Errorf("bound to %q, %s for Host %q = %d, want %d", bind, path, host, got, want)
+				}
+			}
+			for _, host := range []string{"attacker.example:7420", "attacker.example", "127.0.0.1.attacker.example:7420", ""} {
+				if got := code(p, path, host); got != http.StatusForbidden {
+					t.Errorf("bound to %q, %s for Host %q = %d, want 403", bind, path, host, got)
+				}
+			}
+		}
+	}
+
+	// --allow-remote: the operator said that whoever reaches the port may
+	// read it, under whatever name the machine has there.
+	remote := portfolio("0.0.0.0")
+	for _, path := range []string{"/api/portfolio", "/"} {
+		if got := code(remote, path, "box.lan:7420"); got != http.StatusOK {
+			t.Errorf("--allow-remote: %s = %d, want 200", path, got)
+		}
+	}
+}
+
 // A non-loopback bind with no token would serve the operator surface to the
 // network: the server refuses to start (#537).
 func TestANonLoopbackBindNeedsAToken(t *testing.T) {

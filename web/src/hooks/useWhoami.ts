@@ -7,6 +7,9 @@ interface Whoami {
   profile: DashboardProfile
   // The stakeholder allow-list by route name; only sent for that profile.
   routes?: string[]
+  // Only at the root of `orch dashboard --portfolio`, where there is a list of
+  // projects and no project to ask about.
+  portfolio?: boolean
 }
 
 async function fetchWhoami(): Promise<Whoami> {

@@ -215,6 +215,8 @@ var eventTypes = map[string]bool{
 	// A GitHub issue closed by orch once its last task landed locally, or
 	// the close that failed (#525).
 	"issue_closed": true, "issue_close_failed": true,
+	// How a run ended, and a wait on a provider's budget being over.
+	"run_ended": true, "budget_resumed": true,
 }
 
 // OrphanRows reports rows whose project_id has no row in `projects`, keyed by

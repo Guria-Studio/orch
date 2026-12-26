@@ -132,8 +132,11 @@ answers 401 with the same body as a wrong password.
 | Package | `## F<n>.<pkg> — <title>` | grouping only |
 | Task | `### F<n>.<pkg>.T<n> — <title>` | one task, id `F<n>.<pkg>.T<n>` |
 
-Integers without padding (`F1`, never `F01`). The separator may be `—`, `–`
-or `-`.
+Integers without padding (`F1`, never `F01`). The separator may be `—`, `–`,
+`-` or `:`; write `—`. A header that opens with one of these ids and cannot be
+read (no separator, the wrong number of `#`) is a warning of `orch atomize`:
+its task is left out, so fix it before `--apply`. So is a task with no title,
+which is still created.
 
 ### Fields
 

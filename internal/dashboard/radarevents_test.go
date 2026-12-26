@@ -30,6 +30,30 @@ func TestAgentWaitingReadsInTheLog(t *testing.T) {
 	}
 }
 
+// A loop reads as a warning with its call. A repeated call that may be ordinary
+// work does not, and neither does a loop's end, which had no silence.
+func TestLoopsReadInTheLog(t *testing.T) {
+	const over = "it no longer repeats the same call: Bash make test"
+	for name, tt := range map[string]struct {
+		etype, human, severity string
+		extra                  map[string]any
+	}{
+		"a loop": {"agent_looping", "agent_looping (Bash make test)", "warn", map[string]any{"call": "Bash make test"}},
+		"a vague one": {"agent_looping", "agent_looping (Edit a.go; may be ordinary work)", "info",
+			map[string]any{"call": "Edit a.go", "vague": true}},
+		"a loop's end":        {"agent_resumed", "agent_resumed (" + over + ")", "info", map[string]any{"reason": over}},
+		"a silence's end":     {"agent_resumed", "agent_resumed (silent 12m 00s)", "info", map[string]any{"silent_s": float64(720)}},
+		"an end that is bare": {"agent_resumed", "agent_resumed", "info", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := formatEvent(state.Event{EventType: tt.etype, TaskID: "B", TS: "2026-10-22T20:00:00Z", Extra: tt.extra})
+			if want := "[20:00:00] WATCH B " + tt.human; got.Human != want || got.Severity != tt.severity {
+				t.Errorf("got %q %q, want %q %s", got.Human, got.Severity, want, tt.severity)
+			}
+		})
+	}
+}
+
 // semantic_collision (#522) reads as a warning with the rule's reason.
 func TestSemanticCollisionReadsInTheLog(t *testing.T) {
 	got := formatEvent(state.Event{EventType: "semantic_collision", TaskID: "B", TS: "2026-10-22T20:00:00Z",

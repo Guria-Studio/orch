@@ -123,6 +123,9 @@ type Runner struct {
 	requestCursor int64
 	// lastBudgetAlert is when the budget alerts last read the windows.
 	lastBudgetAlert time.Time
+	// waitBegan is when the wait for a provider's window this run is in
+	// began, zero outside one, and waitReset the reset it last recorded.
+	waitBegan, waitReset time.Time
 
 	// tick, sleep and now are the loop's clock, injectable so the tests do
 	// not spend a real minute proving a sixty-second sweep.
@@ -139,19 +142,59 @@ func NewRunner(s *Scheduler) *Runner {
 	}
 }
 
-// Run walks the loop until there is nothing left to do, and returns the
-// process exit code.
+// Why a run ended: the reason of its run_ended event.
+const (
+	endFinished = "finished" // the queue emptied
+	endStopped  = "stopped"  // a signal, a cancelled context, or a quit at the gate
+	endStuck    = "stuck"    // only tasks that can never be dispatched are left
+	endFailed   = "failed"   // any other error
+)
+
+// runEnd is how a run ended, as run_ended records it.
+type runEnd struct {
+	reason string
+	// detail is what stopped it or its error, "" for a finished run.
+	detail string
+}
+
+// endedBy is walk's return for a run that err ended.
+func endedBy(reason string, err error) (runEnd, int, error) {
+	return runEnd{reason, err.Error()}, 1, err
+}
+
+// Run walks the loop until there is nothing left to do, records how the run
+// ended, and returns the process exit code.
 //
-// Port of orch.py's `while True:` in main(). The order inside a tick is the
-// Python's and matters: reap first so finished children free their slots
-// before the refill that wants them, then refill, then the budget sleep, then
-// the termination test.
+// Every way out of the loop comes back here, so there is exactly one
+// run_ended per run, written after the drain and after the end of a budget
+// wait the run was in. A run whose process is gone without one died.
+//
+// It is the last thing the loop writes, not always the last event under the
+// run's id: a failed run does not wait for its agents, whose events can still
+// land, and a later run that sweeps up after this one records it here. Read
+// the end with the state backend's RunEnd, not off the newest event.
+func (r *Runner) Run(ctx context.Context) (int, error) {
+	end, code, err := r.walk(ctx)
+	r.endBudgetWait(ctx)
+	r.recordRunEnded(ctx, end)
+	return code, err
+}
+
+// walk is the loop. It returns how the run ended with the exit code.
+//
+// Port of orch.py's `while True:` in main(). The order inside a tick matters:
+// reap first so finished children free their slots before the refill that
+// wants them, then refill, then whether the run is stuck or done, and only
+// then the budget sleep. Python sleeps before it asks, so a run that had
+// finished with every provider capped stayed open until a window reset (D1).
+// Asking first is safe with a capped provider: a task held by the budget is
+// still startable, which is neither done nor stuck.
 //
 // A signal drains rather than exits: children already running are given time
 // to finish, because killing an agent mid-edit leaves a worktree in a state
 // nobody asked for. A second signal escalates to SIGKILL on every process
 // group. That is what makes Ctrl-C twice mean "I meant it".
-func (r *Runner) Run(ctx context.Context) (int, error) {
+func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 	s := r.Scheduler
 
 	signals, stop := r.signalSource()
@@ -171,10 +214,20 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 	interrupted := false
 	reoffered := false
 
+	var end runEnd
+	// stoppedBy is what told the run to stop. A drain that neither a signal
+	// nor the context asked for is a quit at the semi-mode gate, which only
+	// starts it.
+	stoppedBy := "the operator quit"
+
 	for {
 		select {
 		case <-ctx.Done():
-			return r.drain(ctx, true)
+			if !s.Draining() {
+				stoppedBy = context.Cause(ctx).Error()
+			}
+			code, err := r.drain(ctx, true)
+			return runEnd{endStopped, stoppedBy}, code, err
 		case sig := <-signals:
 			if s.Draining() {
 				// Second signal: stop being polite.
@@ -186,13 +239,14 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 					"signal", sig)
 				s.StartDraining()
 				interrupted = true
+				stoppedBy = "signal: " + sig.String()
 			}
 		default:
 		}
 
 		reaped, err := s.Reap(ctx)
 		if err != nil {
-			return 1, fmt.Errorf("reap: %w", err)
+			return endedBy(endFailed, fmt.Errorf("reap: %w", err))
 		}
 		// After the reap, so a child that finished on its own is finished
 		// as what it was, not as stopped.
@@ -210,6 +264,7 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 		progressed := reaped+ciActed > 0
 
 		if s.Draining() && len(s.InFlight()) == 0 {
+			end = runEnd{endStopped, stoppedBy}
 			break
 		}
 
@@ -219,7 +274,7 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 			}
 			started, err := s.Refill(ctx)
 			if err != nil {
-				return 1, fmt.Errorf("refill: %w", err)
+				return endedBy(endFailed, fmt.Errorf("refill: %w", err))
 			}
 			progressed = progressed || started > 0
 		}
@@ -234,19 +289,6 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 		// the run is still alive.
 		r.Progress.Check(ctx, r.now())
 
-		// Every provider capped and nothing running: sleep until the window
-		// resets rather than spinning. Only with nothing in flight — a
-		// running child needs the short tick to be noticed when it exits.
-		if !s.Draining() && len(s.InFlight()) == 0 {
-			slept, err := r.sleepWhileCapped(ctx)
-			if err != nil {
-				s.logger().Warn("budget window check failed; continuing", "err", err)
-			}
-			if slept {
-				continue
-			}
-		}
-
 		// A ready task that can never be dispatched would otherwise spin the
 		// loop forever at one tick per pass, silently. Python does exactly
 		// that: its terminate condition is "nothing in flight, nothing
@@ -254,10 +296,10 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 		// backend this binary cannot drive — keeps the ready set non-empty
 		// and the loop never ends and never says why.
 		if stuck := r.permanentlyStuck(); len(stuck) > 0 {
-			return 1, fmt.Errorf(
+			return endedBy(endStuck, fmt.Errorf(
 				"nothing can be dispatched and nothing is running: %s. "+
 					"Check the model_router.yaml entries and the concurrency caps for these tasks",
-				strings.Join(stuck, ", "))
+				strings.Join(stuck, ", ")))
 		}
 
 		if r.workIsDone(ctx) {
@@ -277,8 +319,38 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 				reoffered = true
 				continue
 			}
+			// With the context gone, the reads behind that answer fail and
+			// say "nothing left" whatever is there: a PR still on CI, a task
+			// a person moved. The run was stopped; the select above says so.
+			if ctx.Err() != nil {
+				continue
+			}
 			r.recordSprintDone(ctx)
+			end = runEnd{reason: endFinished}
 			break
+		}
+
+		// Every provider capped, nothing running, and work that waits for
+		// one: sleep until the window resets rather than spinning. Only with
+		// nothing in flight — a running child needs the short tick to be
+		// noticed when it exits. And only for work a budget holds back: a
+		// run left with a PR waiting on CI ticks on, so the stall check
+		// below sees it.
+		waiting := false
+		if !s.Draining() && len(s.InFlight()) == 0 && r.waitsForProvider() {
+			slept, err := r.sleepWhileCapped(ctx)
+			if slept {
+				continue
+			}
+			if err != nil {
+				s.logger().Warn("budget window check failed; continuing", "err", err)
+				// Not an answer: a wait the run is in goes on until a read
+				// says otherwise, or something is dispatched.
+				waiting = true
+			}
+		}
+		if !waiting {
+			r.endBudgetWait(ctx)
 		}
 
 		if r.now().Sub(lastReconcile) >= reconcileInterval {
@@ -294,7 +366,7 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 	}
 
 	code, err := r.drain(ctx, interrupted)
-	return code, err
+	return end, code, err
 }
 
 // drain waits out whatever is still running, cleans up the worktrees, and
@@ -322,7 +394,25 @@ func (r *Runner) drain(ctx context.Context, interrupted bool) (int, error) {
 	return 0, nil
 }
 
-// recordSprintDone writes the one run-level event this loop emits (F4.7).
+// recordRunEnded writes how the run ended (D2). Run says what may follow it.
+//
+// With a context of its own, because the usual stop is a cancelled one. Best
+// effort, like recordSprintDone: a row that cannot be written is logged and
+// the exit code is unchanged.
+func (r *Runner) recordRunEnded(ctx context.Context, end runEnd) {
+	s := r.Scheduler
+	if s.Backend == nil {
+		return
+	}
+	// One line, whatever an error carried.
+	detail := strings.Join(strings.Fields(end.detail), " ")
+	if err := s.Backend.AppendEngineEvent(context.WithoutCancel(ctx), s.Opts.RunID, EventRunEnded, "", "",
+		map[string]any{"reason": end.reason, "detail": detail}); err != nil {
+		s.logger().Warn("could not record the run_ended event", "err", err)
+	}
+}
+
+// recordSprintDone writes the event of a queue that emptied (F4.7).
 //
 // It marks the queue emptying — nothing running, nothing ready, no retry
 // waiting — which is the only exit from this loop that means the run finished
@@ -392,17 +482,19 @@ func (r *Runner) recordSprintDone(ctx context.Context) {
 // those tasks or dispatched their dependents until someone ran `orch run`
 // again (#239).
 func (r *Runner) workIsDone(ctx context.Context) bool {
-	s := r.Scheduler
-	if len(s.InFlight()) > 0 || len(s.RetryQueue()) > 0 {
-		return false
-	}
-	if len(s.startableReady(ReadyOpts{
-		Only:     s.Opts.Only,
-		Deferred: s.deferred,
-	})) > 0 {
+	if len(r.Scheduler.InFlight()) > 0 || r.waitsForProvider() {
 		return false
 	}
 	return !r.waitingOnCI(ctx)
+}
+
+// waitsForProvider reports whether this run holds work a provider would take:
+// a retry in the queue, or a ready task it may start. A task the budget holds
+// back is one, however long its provider stays capped.
+func (r *Runner) waitsForProvider() bool {
+	s := r.Scheduler
+	return len(s.RetryQueue()) > 0 ||
+		len(s.startableReady(ReadyOpts{Only: s.Opts.Only, Deferred: s.deferred})) > 0
 }
 
 // reloadTasks takes tasks.json again when it changed, before the refill
@@ -645,6 +737,10 @@ func dispatchBlocker(task model.Task, s *Scheduler) string {
 // blocked, not with a promise that they all are. Sleeping on it without the
 // AllCapped check would park a run that still had a free provider to
 // dispatch to — its own doc comment in internal/budget says so.
+//
+// It sleeps one chunk at a time, but a wait is news when it begins (D7), and
+// again only when the reset it gave has passed with a later one ahead: an
+// estimate that moves while it is still ahead is the same wait.
 func (r *Runner) sleepWhileCapped(ctx context.Context) (bool, error) {
 	if r.Budget == nil {
 		return false, nil
@@ -664,17 +760,47 @@ func (r *Runner) sleepWhileCapped(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	wait := resetAt.Sub(r.now())
+	now := r.now()
+	wait := resetAt.Sub(now)
 	if wait < time.Second {
 		wait = time.Second
 	}
 	chunk := min(wait, budgetSleepChunk)
 
-	r.Scheduler.logger().Info("every provider is capped; waiting for the window to reset",
-		"sleeping", chunk, "resets_at", resetAt.UTC().Format(time.RFC3339))
-	r.recordBudgetPause(ctx, resetAt, wait)
+	began := r.waitBegan.IsZero()
+	if began {
+		// Round(0) keeps the wall clock only: the monotonic one stops while
+		// the machine is suspended, which a night's wait may well be.
+		r.waitBegan = now.Round(0)
+	}
+	if began || !now.Before(r.waitReset) && resetAt.After(now) {
+		r.waitReset = resetAt
+		r.Scheduler.logger().Info("every provider is capped; waiting for the window to reset",
+			"sleeping", chunk, "resets_at", resetAt.UTC().Format(time.RFC3339))
+		r.recordBudgetPause(ctx, resetAt, wait)
+	}
 	r.sleep(chunk)
 	return true, nil
+}
+
+// endBudgetWait records that the wait the run was in is over and how long it
+// took, once. Outside a wait it does nothing.
+func (r *Runner) endBudgetWait(ctx context.Context) {
+	if r.waitBegan.IsZero() {
+		return
+	}
+	waited := r.now().Sub(r.waitBegan)
+	r.waitBegan, r.waitReset = time.Time{}, time.Time{}
+	s := r.Scheduler
+	if s.Backend == nil {
+		return
+	}
+	// Against "-", as the pause is, and past a cancelled context, which may
+	// be what ended the wait.
+	if err := s.Backend.AppendEngineEvent(context.WithoutCancel(ctx), s.Opts.RunID, EventBudgetResumed, "-", "all",
+		map[string]any{"waited_s": int(waited.Seconds())}); err != nil {
+		s.logger().Error("recording the end of the budget pause failed", "err", err)
+	}
 }
 
 func (r *Runner) recordBudgetPause(ctx context.Context, resetAt time.Time, wait time.Duration) {

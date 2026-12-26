@@ -629,3 +629,25 @@ func TestRealAgent(t *testing.T) {
 		t.Errorf("note.txt = %q, %v", b, err)
 	}
 }
+
+// Busy is true from Send until the turn's end.
+func TestBusy(t *testing.T) {
+	s, rec := open(t)
+	if s.Busy() {
+		t.Error("Busy before any turn")
+	}
+	if err := s.Send("go"); err != nil {
+		t.Fatal(err)
+	}
+	p := rec.next(t, KindPermission)
+	if !s.Busy() {
+		t.Error("not Busy while a permission card waits")
+	}
+	if err := s.Answer(p.Permission.ID, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	rec.next(t, KindTurnEnd)
+	if s.Busy() {
+		t.Error("Busy after the turn ended")
+	}
+}

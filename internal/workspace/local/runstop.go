@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -43,14 +41,12 @@ func (r *Runs) Stop(ctx context.Context, root string, now bool) (workspace.RunSt
 	if err != nil {
 		return workspace.RunState{}, err
 	}
-	lockPath := filepath.Join(stateDir, project.RunLockFile)
-
 	r.mu.Lock() // as Start: a stop and a start never interleave
 	defer r.mu.Unlock()
 	if !project.RunLockHeld(stateDir) {
 		return workspace.RunState{}, ErrRunNotRunning("no orch run holds this project's lock")
 	}
-	pid, started := readLockFile(lockPath)
+	pid, started := project.ReadRunLock(stateDir)
 	if pid <= 1 || pid == os.Getpid() {
 		return workspace.RunState{}, ErrRunNotRunning("the run lock names no process to signal")
 	}
@@ -125,16 +121,11 @@ func (r *Runs) projectState(ctx context.Context, root string) (stateDir, id stri
 	return paths.StateDir(), paths.ID, nil
 }
 
-// lockSkew is how far a process may seem to have started after the time it
-// wrote into the lock: that time is whole seconds (RFC 3339), and Linux's
-// boot time is too.
-const lockSkew = 2 * time.Second
-
 // isTheRun reports whether the live process pid is the run that took the
 // lock: its start time is the one run.start recorded for it (rec, when
 // non-nil and recorded), or else not after the lock's started time.
 func isTheRun(pid int, started string, rec *RunJSON) bool {
-	if rec != nil && rec.ProcStart != "" {
+	if rec != nil && rec.ProcStart != "" && project.ProcStartComparable(rec.ProcStart) {
 		now := project.ProcStart(pid)
 		return now != "" && now == rec.ProcStart
 	}
@@ -142,66 +133,6 @@ func isTheRun(pid int, started string, rec *RunJSON) bool {
 	if err != nil {
 		return false
 	}
-	t, ok := procStartTime(pid)
-	return ok && !t.After(locked.Add(lockSkew))
-}
-
-// procStartTime is when process pid started, as a time: from /proc on
-// Linux, from `ps -o lstart=` on macOS.
-func procStartTime(pid int) (time.Time, bool) {
-	if pid <= 0 {
-		return time.Time{}, false
-	}
-	if b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
-		return linuxStartTime(string(b))
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "ps", "-o", "lstart=", "-p", strconv.Itoa(pid)) // #nosec G204 -- ps with a numeric pid
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	out, err := cmd.Output()
-	if err != nil {
-		return time.Time{}, false
-	}
-	// "Mon Dec  1 10:00:00 2026", local time; fields drop the day's padding.
-	t, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(strings.Fields(string(out)), " "), time.Local)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return t, true
-}
-
-// clockTicks is Linux's USER_HZ, the unit of /proc/<pid>/stat's starttime:
-// 100 on every architecture orch targets.
-const clockTicks = 100
-
-// linuxStartTime is the start time in a /proc/<pid>/stat line: starttime
-// (field 22, ticks since boot) after /proc/stat's btime.
-func linuxStartTime(stat string) (time.Time, bool) {
-	i := strings.LastIndexByte(stat, ')')
-	if i < 0 {
-		return time.Time{}, false
-	}
-	f := strings.Fields(stat[i+1:])
-	if len(f) < 20 {
-		return time.Time{}, false
-	}
-	ticks, err := strconv.ParseInt(f[19], 10, 64)
-	if err != nil {
-		return time.Time{}, false
-	}
-	b, err := os.ReadFile("/proc/stat")
-	if err != nil {
-		return time.Time{}, false
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(line, "btime "); ok {
-			boot, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-			if err != nil {
-				return time.Time{}, false
-			}
-			return time.Unix(boot, 0).Add(time.Duration(ticks) * time.Second / clockTicks), true
-		}
-	}
-	return time.Time{}, false
+	t, ok := project.ProcStartTime(pid)
+	return ok && !t.After(locked.Add(project.RunLockSkew))
 }

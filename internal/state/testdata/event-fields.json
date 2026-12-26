@@ -1,0 +1,471 @@
+{
+  "agent_looping": {
+    "fields": [
+      "attempt",
+      "call",
+      "reason",
+      "repeats",
+      "vague"
+    ],
+    "written": true
+  },
+  "agent_resumed": {
+    "fields": [
+      "attempt",
+      "reason",
+      "silent_s"
+    ],
+    "written": true
+  },
+  "agent_stalled": {
+    "fields": [
+      "attempt",
+      "reason",
+      "silent_s"
+    ],
+    "written": true
+  },
+  "agent_waiting": {
+    "fields": [
+      "activity",
+      "attempt",
+      "cpu_s",
+      "files_bytes",
+      "read_bytes",
+      "reason",
+      "silent_s",
+      "window_s"
+    ],
+    "written": true
+  },
+  "block": {
+    "fields": [
+      "reason"
+    ],
+    "written": true
+  },
+  "branch_conflict": {
+    "fields": [
+      "files",
+      "pr_url",
+      "reason",
+      "with"
+    ],
+    "written": true
+  },
+  "budget_alert": {
+    "fields": [
+      "cap",
+      "level",
+      "pct_of_cap",
+      "tokens_used"
+    ],
+    "written": true
+  },
+  "budget_pause": {
+    "fields": [
+      "reset_at",
+      "wait_seconds"
+    ],
+    "written": true
+  },
+  "budget_resumed": {
+    "fields": [
+      "waited_s"
+    ],
+    "written": true
+  },
+  "budget_skip": {
+    "fields": [
+      "fix",
+      "reason",
+      "reset_at"
+    ],
+    "written": true
+  },
+  "ci_blocked": {
+    "fields": [
+      "attempts",
+      "pr_url",
+      "reason"
+    ],
+    "written": true
+  },
+  "ci_conflict_retry": {
+    "fields": [
+      "agent",
+      "attempt",
+      "caused_by",
+      "files",
+      "local",
+      "pr_url",
+      "queue",
+      "reason",
+      "verify_failed"
+    ],
+    "written": true
+  },
+  "ci_failure_retry": {
+    "fields": [
+      "attempt",
+      "pr_url"
+    ],
+    "written": true
+  },
+  "ci_no_checks": {
+    "fields": [
+      "pr_url"
+    ],
+    "written": true
+  },
+  "ci_redispatch": {
+    "fields": [
+      "pr_url"
+    ],
+    "written": true
+  },
+  "ci_success": {
+    "fields": [
+      "pr_url"
+    ],
+    "written": true
+  },
+  "dispatch": {
+    "fields": [
+      "attempt",
+      "cli_model",
+      "effort",
+      "pid",
+      "service_tier"
+    ],
+    "written": true
+  },
+  "e2e_report": {
+    "fields": [
+      "attempt",
+      "failed",
+      "flaky",
+      "passed",
+      "report",
+      "skipped"
+    ],
+    "written": true
+  },
+  "escalate": {
+    "fields": [
+      "attempt",
+      "failure_class",
+      "from_cli_model",
+      "from_route",
+      "reason",
+      "to_cli_model",
+      "to_route"
+    ],
+    "written": true
+  },
+  "fail": {
+    "fields": [
+      "attempt",
+      "effective_effort",
+      "effective_model",
+      "effective_service_tier",
+      "exit_code",
+      "failure_class",
+      "permission_denials",
+      "quota",
+      "reason",
+      "recovered"
+    ],
+    "written": true
+  },
+  "files_overlap": {
+    "fields": [
+      "files",
+      "mode",
+      "reason",
+      "with"
+    ],
+    "written": true
+  },
+  "flock_contention": {
+    "fields": [],
+    "written": false
+  },
+  "id_spoof_detected": {
+    "fields": [
+      "reason"
+    ],
+    "written": true
+  },
+  "issue_close_failed": {
+    "fields": [
+      "commit",
+      "issue_url",
+      "reason"
+    ],
+    "written": true
+  },
+  "issue_closed": {
+    "fields": [
+      "commit",
+      "issue_url"
+    ],
+    "written": true
+  },
+  "knowledge_edited": {
+    "fields": [
+      "action",
+      "lesson",
+      "source"
+    ],
+    "written": true
+  },
+  "knowledge_used": {
+    "fields": [
+      "lessons"
+    ],
+    "written": true
+  },
+  "merged_locally": {
+    "fields": [
+      "accepted_by",
+      "base",
+      "commit",
+      "pid"
+    ],
+    "written": true
+  },
+  "model_mismatch": {
+    "fields": [
+      "attempt",
+      "declared",
+      "detail",
+      "effective",
+      "fields"
+    ],
+    "written": true
+  },
+  "operator_stop": {
+    "fields": [
+      "attempt",
+      "effective_effort",
+      "effective_model",
+      "effective_service_tier",
+      "exit_code",
+      "hold",
+      "permission_denials",
+      "pid",
+      "quota",
+      "recovered",
+      "requested_by",
+      "stopped"
+    ],
+    "written": true
+  },
+  "pr_auto_merge_failed": {
+    "fields": [
+      "attempts",
+      "error",
+      "pr_url"
+    ],
+    "written": true
+  },
+  "pr_auto_merged": {
+    "fields": [
+      "pr_url"
+    ],
+    "written": true
+  },
+  "pr_created": {
+    "fields": [
+      "pr_url"
+    ],
+    "written": true
+  },
+  "pr_merged": {
+    "fields": [
+      "accepted_by",
+      "pid",
+      "pr_url"
+    ],
+    "written": true
+  },
+  "provider_skip": {
+    "fields": [
+      "reason"
+    ],
+    "written": true
+  },
+  "queue_ejected": {
+    "fields": [
+      "pr_url",
+      "reason"
+    ],
+    "written": true
+  },
+  "queue_enqueued": {
+    "fields": [
+      "pr_url"
+    ],
+    "written": true
+  },
+  "queue_merged": {
+    "fields": [
+      "pr_url"
+    ],
+    "written": true
+  },
+  "reconciled": {
+    "fields": [
+      "pid",
+      "reason"
+    ],
+    "written": true
+  },
+  "resume_adopt": {
+    "fields": [],
+    "written": false
+  },
+  "resume_revert": {
+    "fields": [],
+    "written": false
+  },
+  "retry": {
+    "fields": [
+      "attempt",
+      "cli_model",
+      "failure_class",
+      "reason"
+    ],
+    "written": true
+  },
+  "run_ended": {
+    "fields": [
+      "detail",
+      "reason"
+    ],
+    "written": true
+  },
+  "salvage_accepted": {
+    "fields": [
+      "base",
+      "branch",
+      "commits",
+      "from"
+    ],
+    "written": true
+  },
+  "semantic_collision": {
+    "fields": [
+      "at",
+      "blocked",
+      "file",
+      "key",
+      "mode",
+      "pr_url",
+      "reason",
+      "rule",
+      "with",
+      "with_file"
+    ],
+    "written": true
+  },
+  "spec_ref_warning": {
+    "fields": [
+      "file",
+      "problem",
+      "spec_ref"
+    ],
+    "written": true
+  },
+  "sprint_done": {
+    "fields": [
+      "backlog",
+      "blocked",
+      "dispatched",
+      "done",
+      "in_progress",
+      "mode",
+      "todo",
+      "total"
+    ],
+    "written": true
+  },
+  "success": {
+    "fields": [
+      "attempt",
+      "cost_usd",
+      "duration_s",
+      "effective_effort",
+      "effective_model",
+      "effective_service_tier",
+      "permission_denials",
+      "quota",
+      "recovered"
+    ],
+    "written": true
+  },
+  "task_added": {
+    "fields": [
+      "source"
+    ],
+    "written": true
+  },
+  "task_edited": {
+    "fields": [
+      "fields",
+      "source"
+    ],
+    "written": true
+  },
+  "timeout": {
+    "fields": [
+      "attempt",
+      "effective_effort",
+      "effective_model",
+      "effective_service_tier",
+      "exit_code",
+      "failure_class",
+      "permission_denials",
+      "quota",
+      "reason",
+      "recovered"
+    ],
+    "written": true
+  },
+  "verify_failed": {
+    "fields": [
+      "attempt",
+      "base_moved",
+      "evidence",
+      "findings",
+      "reason",
+      "review_duration_s",
+      "review_unavailable",
+      "sent_back"
+    ],
+    "written": true
+  },
+  "verify_passed": {
+    "fields": [
+      "attempt",
+      "base_moved",
+      "commands",
+      "evidence",
+      "findings",
+      "review_duration_s",
+      "review_model",
+      "review_unavailable",
+      "reviewer"
+    ],
+    "written": true
+  },
+  "verify_started": {
+    "fields": [
+      "agent_duration_s",
+      "agent_exited_at",
+      "attempt"
+    ],
+    "written": true
+  }
+}

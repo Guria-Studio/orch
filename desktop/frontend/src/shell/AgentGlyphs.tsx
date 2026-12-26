@@ -9,8 +9,7 @@ function glyphName(a: AgentGlyph, t: ReturnType<typeof useT>): string {
   if (a.kind !== "task") return a.label || t("rows.agent_fallback");
   const agent = a.brand ? brandFor(a.brand).name : t("rows.agent_fallback");
   const task = a.taskId ?? a.label;
-  const key = a.attention === "question" ? "rows.task.question" : a.attention === "stalled" ? "rows.task.stalled" : "rows.task.working";
-  return t(key, { agent, task });
+  return t(a.attention ? `rows.task.${a.attention}` : "rows.task.working", { agent, task });
 }
 
 // The agents working on a row, each as its logo (docs/arch/005 C12). A working

@@ -11,9 +11,10 @@ import (
 	"testing/fstest"
 )
 
-// A project with more blocked tasks than at the last reading needs a person;
-// one whose running tasks all finished is news; the first reading is only a
-// baseline, so opening the app does not announce what was already true.
+// From a server with no attention list, a project with more blocked tasks than
+// at the last reading needs a person, and one with no task running says nothing
+// of its run. The first reading is only a baseline, so opening the app does not
+// announce what was already true.
 func TestChanges(t *testing.T) {
 	prev := []portfolioRow{
 		{ID: "a", Name: "Alpha", Blocked: 1, InProgress: 2, Done: 3},
@@ -26,15 +27,12 @@ func TestChanges(t *testing.T) {
 		{ID: "c", Blocked: 1},
 		{ID: "new", Blocked: 5},
 	}
-	got := changes(prev, cur)
-	want := []Notice{
-		{Title: "Alpha needs you", Body: "2 blocked task(s)"},
-		{Title: "b", Body: "Run finished: 1 task(s) done"},
-	}
+	got := changes(prev, cur, "en")
+	want := []Notice{{Title: "Alpha needs you", Body: "2 blocked task(s)", Target: OpenTarget{Project: "a"}}}
 	if !slices.Equal(got, want) {
 		t.Errorf("changes = %+v\nwant %+v", got, want)
 	}
-	if n := changes(nil, cur); n != nil {
+	if n := changes(nil, cur, "en"); n != nil {
 		t.Errorf("first reading = %+v, want no notices", n)
 	}
 }
@@ -149,6 +147,20 @@ func TestProjects(t *testing.T) {
 	if got := ids(); !slices.Equal(got, []string{"alpha", "beta"}) {
 		t.Errorf("portfolio = %v, want alpha and beta", got)
 	}
+	// The portfolio refuses a Host that is not this machine's, and the window
+	// reads it whatever Host Wails gives its requests.
+	for _, host := range []string{"localhost", "wails.localhost", ""} {
+		req := httptest.NewRequest(http.MethodGet, "/api/portfolio", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		assets(http.NotFoundHandler(), p, nil).ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"alpha"`) {
+			t.Errorf("the window's list, Host %q = %d, want 200 with alpha", host, rec.Code)
+		}
+	}
+	if roots, _ := p.portfolioRoots(); !slices.Equal(roots, []string{alpha, beta}) {
+		t.Errorf("folders = %v, want alpha and beta", roots)
+	}
 	if st := p.Status(); !slices.Equal(st.Paths, []string{alpha, beta}) {
 		t.Errorf("Status = %+v; a folder added twice is kept once", st)
 	}
@@ -169,6 +181,50 @@ func TestProjects(t *testing.T) {
 	}
 	if got := ids(); got != nil {
 		t.Errorf("portfolio with no folders = %v, want none", got)
+	}
+}
+
+// A folder can have any name: one picked by its own, "app [old]", is that
+// folder and not a glob, and one that is gone when the app starts does not
+// keep the others from being served.
+func TestProjectsInFoldersOfAnyName(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(os.Getenv("HOME"), ".config"))
+	dir := t.TempDir()
+	names := []string{"50% off", "app [old]", "mi app", "{x}"}
+	p := newProjects(Settings{})
+	defer func() { _ = p.ServiceShutdown() }()
+	for _, name := range names {
+		copyProject(t, filepath.Join(dir, name))
+		if err := p.Add(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("Add(%q): %v", name, err)
+		}
+	}
+	served := func(p *Projects) []string {
+		t.Helper()
+		rows, err := readPortfolio(p)
+		if err != nil {
+			t.Fatalf("the portfolio: %v (%s)", err, p.Status().Error)
+		}
+		var ids []string
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+			rec := httptest.NewRecorder()
+			assets(http.NotFoundHandler(), p, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, findingsPath(r.ID), nil))
+			if rec.Code != http.StatusOK {
+				t.Errorf("%s = %d, want 200", findingsPath(r.ID), rec.Code)
+			}
+		}
+		return ids
+	}
+	if got := served(p); !slices.Equal(got, names) {
+		t.Errorf("portfolio = %q, want %q", got, names)
+	}
+
+	again := newProjects(Settings{Projects: append(p.Status().Paths, filepath.Join(dir, "gone[1"))})
+	defer func() { _ = again.ServiceShutdown() }()
+	if got := served(again); !slices.Equal(got, names) {
+		t.Errorf("portfolio at the next start = %q, want %q", got, names)
 	}
 }
 

@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -65,6 +68,37 @@ type fakeState struct {
 	runsErr     error
 	inFlight    []state.Dispatch
 	inFlightErr error
+	// runEnds is how each run ended, by run id; a run not in it has no events.
+	runEnds   map[string]state.RunEnd
+	runEndErr error
+	// eventAsks counts the calls of LastEventByTask.
+	eventAsks int
+	// allEventAsks counts the calls of AllEvents.
+	allEventAsks int
+	lastEventErr error
+}
+
+func (f *fakeState) RunEnd(_ context.Context, runID string) (state.RunEnd, error) {
+	return f.runEnds[runID], f.runEndErr
+}
+
+func (f *fakeState) Events(_ context.Context, taskID string, n int) ([]state.Event, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastN = n
+	if f.eventsErr != nil {
+		return nil, f.eventsErr
+	}
+	var out []state.Event
+	for _, e := range f.events {
+		if e.TaskID == taskID {
+			out = append(out, e)
+		}
+	}
+	if n > 0 && n < len(out) {
+		out = out[len(out)-n:]
+	}
+	return out, nil
 }
 
 func (f *fakeState) LatestRun(context.Context) (state.Run, error) {
@@ -89,6 +123,7 @@ func (f *fakeState) AllEvents(_ context.Context, n int) ([]state.Event, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastN = n
+	f.allEventAsks++
 	if f.eventsErr != nil {
 		return nil, f.eventsErr
 	}
@@ -96,6 +131,15 @@ func (f *fakeState) AllEvents(_ context.Context, n int) ([]state.Event, error) {
 		return f.events[len(f.events)-n:], nil
 	}
 	return f.events, nil
+}
+
+func (f *fakeState) LastEvent(context.Context) (state.Event, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lastEventErr != nil || len(f.events) == 0 {
+		return state.Event{}, false, f.lastEventErr
+	}
+	return f.events[len(f.events)-1], true, nil
 }
 
 func (f *fakeState) AllSpend(_ context.Context, since time.Time) ([]state.Spend, error) {
@@ -183,6 +227,7 @@ func (f *fakeState) CountDoneLastNDays(_ context.Context, _ int) (int, error) {
 
 func (f *fakeState) LastEventByTask(_ context.Context, taskIDs []string) (map[string]state.Event, error) {
 	f.askedForEvents = taskIDs
+	f.eventAsks++
 	if f.lastEventsErr != nil {
 		return nil, f.lastEventsErr
 	}
@@ -516,16 +561,156 @@ func TestEventsFormatsAndLimits(t *testing.T) {
 		}
 	}
 
-	// task_id narrows AFTER the tail is taken, so the window is "the last N
-	// events", not "the last N of this task".
+	// task_id narrows BEFORE the tail is taken: the window is "the last N of
+	// this task", not "the last N events".
 	var filtered eventsPayload
 	decode(t, get(t, s, "/api/events?task_id=T-1&limit=2"), &filtered)
 	if f.lastN != 2 {
 		t.Errorf("limit did not reach the backend: asked for %d", f.lastN)
 	}
-	if filtered.Count != 1 {
-		t.Errorf("count = %d, want 1 — the last 2 events hold one T-1 row", filtered.Count)
+	if filtered.Count != 2 {
+		t.Errorf("count = %d, want both rows of T-1", filtered.Count)
 	}
+}
+
+// A long run writes hundreds of events that belong to no task, and they used
+// to push a task's own out of the window (D7).
+func TestATasksEventsAreNotHiddenByTheRuns(t *testing.T) {
+	f := &fakeState{events: []state.Event{
+		{ID: 1, TaskID: "T-1", EventType: "dispatch", TS: "2026-09-01T10:00:00Z"},
+		{ID: 2, TaskID: "T-1", EventType: "block", TS: "2026-09-01T10:10:00Z"},
+	}}
+	for i := range 500 {
+		f.events = append(f.events, state.Event{ID: int64(3 + i), TaskID: "-", EventType: "budget_pause", TS: "2026-09-01T11:00:00Z"})
+	}
+	s := newReadServer(t, f)
+	ids := func(path string) []float64 {
+		var got eventsPayload
+		decode(t, get(t, s, path), &got)
+		if got.Count != len(got.Events) {
+			t.Errorf("%s: count = %d for %d events", path, got.Count, len(got.Events))
+		}
+		return rowIDs(got.Events)
+	}
+
+	if got := ids("/api/events?task_id=T-1"); !slices.Equal(got, []float64{1, 2}) {
+		t.Errorf("T-1's events = %v, want 1 and 2", got)
+	}
+	if got := ids("/api/events?task_id=T-1&limit=1"); !slices.Equal(got, []float64{2}) {
+		t.Errorf("T-1's last event = %v, want 2", got)
+	}
+	if got := ids("/api/events?task_id=T-9"); len(got) != 0 {
+		t.Errorf("a task with no events has %v", got)
+	}
+	// Without task_id, the project's last events, as before.
+	if got := ids("/api/events?limit=3"); !slices.Equal(got, []float64{500, 501, 502}) {
+		t.Errorf("the project's last 3 = %v, want 500 to 502", got)
+	}
+}
+
+// rowIDs is each row's event id.
+func rowIDs(rows []eventPayload) []float64 {
+	out := make([]float64, 0, len(rows))
+	for _, r := range rows {
+		id, _ := r.Raw["id"].(float64)
+		out = append(out, id)
+	}
+	return out
+}
+
+// A page shows a task's history and appends the stream to it. Over a real
+// database, whose ids are what joins the two.
+func TestATasksHistoryAndItsStreamAreOneSequence(t *testing.T) {
+	const history, stream = "/api/events?task_id=T-1", "/api/events/stream?task_id=T-1"
+	setup := func(t *testing.T) (srv *httptest.Server, write func(tasks ...string), read func() []eventPayload) {
+		t.Helper()
+		ctx := context.Background()
+		root := t.TempDir()
+		db, _, err := state.Open(ctx, filepath.Join(root, "orch.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		b := state.NewSQLite(db, "demo", root)
+		if err := b.StartRun(ctx, "run-1", "auto"); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+		write = func(tasks ...string) {
+			t.Helper()
+			for _, id := range tasks {
+				at = at.Add(time.Second)
+				if err := b.AppendEvent(ctx, "run-1", state.Event{RunID: "run-1", TaskID: id, EventType: "retry", TS: state.FormatTS(at)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		srv = streamServer(t, b)
+		read = func() []eventPayload {
+			t.Helper()
+			resp, err := srv.Client().Get(srv.URL + history)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got eventsPayload
+			decode(t, resp, &got)
+			return got.Events
+		}
+		return srv, write, read
+	}
+	// until reads frames up to the event with the id last: the stream goes by
+	// id, so nothing older can follow it.
+	until := func(t *testing.T, frames *frameReader, last float64) []eventPayload {
+		t.Helper()
+		var out []eventPayload
+		for {
+			ev, ok := frames.next(5 * time.Second)
+			if !ok {
+				t.Fatalf("the stream gave %v and not %v", rowIDs(out), last)
+			}
+			out = append(out, ev)
+			if ev.Raw["id"] == last {
+				return out
+			}
+		}
+	}
+
+	t.Run("the history, then the stream", func(t *testing.T) {
+		srv, write, read := setup(t)
+		write("T-1", "T-2", "T-1")
+		rows := read()
+		frames, closeStream := openStream(t, srv, stream)
+		defer closeStream()
+		write("T-2", "T-1", "T-1")
+
+		rows = append(rows, until(t, frames, 6)...)
+		if got := rowIDs(rows); !slices.Equal(got, []float64{1, 3, 5, 6}) {
+			t.Errorf("T-1's events = %v, want 1, 3, 5 and 6 once each", got)
+		}
+	})
+
+	// An event written between the two is lost to neither when the stream is
+	// open first: it is in both, as one row.
+	t.Run("an event between the stream and the history", func(t *testing.T) {
+		srv, write, read := setup(t)
+		write("T-1", "T-2")
+		frames, closeStream := openStream(t, srv, stream)
+		defer closeStream()
+		write("T-2", "T-1")
+		rows := read()
+		write("T-2", "T-1")
+		live := until(t, frames, 6)
+
+		if got := rowIDs(rows); !slices.Equal(got, []float64{1, 4}) {
+			t.Fatalf("history = %v, want 1 and 4", got)
+		}
+		if got := rowIDs(live); !slices.Equal(got, []float64{4, 6}) {
+			t.Fatalf("stream = %v, want 4 and 6", got)
+		}
+		if !reflect.DeepEqual(rows[1], live[0]) {
+			t.Errorf("event 4 is %+v in the history and %+v in the stream", rows[1], live[0])
+		}
+	})
 }
 
 func TestEventsLimitIsClampedNotRefused(t *testing.T) {
@@ -571,6 +756,7 @@ func TestReadFailuresAre500WithoutThePath(t *testing.T) {
 		{"/api/task/T-1", &fakeState{tasksErr: boom}},
 		{"/api/graph", &fakeState{tasksErr: boom}},
 		{"/api/events", &fakeState{eventsErr: boom}},
+		{"/api/events?task_id=T-1", &fakeState{eventsErr: boom}},
 	} {
 		resp := get(t, newReadServer(t, tc.state), tc.path)
 		if resp.StatusCode != http.StatusInternalServerError {

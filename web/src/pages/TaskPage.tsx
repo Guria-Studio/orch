@@ -109,7 +109,9 @@ interface TimelineItem {
 function eventItem(e: FormattedEvent): TimelineItem {
   const extra = (e.raw?.extra ?? {}) as Record<string, unknown>
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined)
-  const key = `task.ev.${e.event_type}` as MessageKey
+  // A repeated call that may be ordinary work has its own words and is no warning.
+  const type = e.event_type === "agent_looping" && extra.vague === true ? "agent_looping_vague" : e.event_type
+  const key = `task.ev.${type}` as MessageKey
   const known = t(key) !== key
   const who = AGENT_EVENTS.has(e.event_type)
     ? e.backend || "agent"
@@ -127,7 +129,7 @@ function eventItem(e: FormattedEvent): TimelineItem {
       ? t(key, { attempt: String(extra.attempt ?? ""), model: String(extra.cli_model ?? e.backend ?? "") })
       : e.event_type.replaceAll("_", " "),
     body: str(extra.reason) ?? str(extra.error) ?? str(extra.detail) ?? str(extra.note),
-    dot: DOT[e.event_type] ?? "bg-status-running",
+    dot: DOT[type] ?? "bg-status-running",
     muted: who === "orch",
     operator: false,
     comment: false,

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -60,7 +61,7 @@ type tuiUsage struct {
 // with no I/O, so the layout is tested without a terminal.
 type tuiView struct {
 	Project    string
-	RunStatus  string // the latest run's status; empty if the project never ran
+	RunStatus  string // live, or how the latest run ended; empty if the project never ran
 	Rows       []tuiRow
 	Usage      []tuiUsage
 	Filter     model.Status
@@ -325,12 +326,13 @@ func loadTUIView(ctx context.Context, paths config.Paths, backend project.Backen
 		})
 	}
 
-	run, ran, err := project.LatestRun(ctx, backend)
-	switch {
-	case err != nil:
+	run, err := project.ReadRun(ctx, backend, paths.StateDir())
+	if err != nil {
 		return v, fmt.Errorf("read latest run: %w", err)
-	case ran:
-		v.RunStatus = run.Status
+	}
+	if run != nil {
+		wire := run.OnTheWire()
+		v.RunStatus = cmp.Or(wire.EndReason, wire.Status)
 	}
 	return v, nil
 }

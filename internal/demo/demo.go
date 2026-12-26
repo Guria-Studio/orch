@@ -21,6 +21,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/scaffold"
 	"github.com/Guria-Studio/orch/internal/state"
@@ -258,7 +259,9 @@ func seed(ctx context.Context, b state.Backend, tasksJSON string, now time.Time)
 		}
 		last = end
 	}
-	// The history run ends the way `orch run` ends one: with sprint_done.
+	// The history run emptied its queue, so it has a sprint_done. `orch run`
+	// writes a run_ended after it; without one, as in an older orch's run, it
+	// still reads as finished.
 	s.err(b.AppendEvent(ctx, HistoryRunID, state.Event{
 		RunID: HistoryRunID, EventType: "sprint_done", TS: stamp(last.Add(10 * time.Minute)),
 		Extra: map[string]any{"total": len(tasks), "done": len(done), "mode": "auto"},
@@ -315,6 +318,9 @@ func seed(ctx context.Context, b state.Backend, tasksJSON string, now time.Time)
 		s.err(b.RecordDispatch(ctx, state.Dispatch{
 			RunID: RunID, TaskID: t.id, Backend: backend(t.model), PID: os.Getpid(),
 			StartedAt: stamp(start), Attempt: attempt,
+			// These rows are dated before this process, so without its start
+			// time they read as a reused pid on macOS.
+			ProcStart: project.ProcStart(os.Getpid()),
 		}))
 		i++
 	}

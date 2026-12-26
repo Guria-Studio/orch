@@ -179,20 +179,41 @@ What the stakeholder never sees, in either the HTML or the JSON:
 ## The portfolio view — one process, N projects (G8.5)
 
 ```bash
-orch dashboard --portfolio '~/projects/*'
+orch dashboard --portfolio "$HOME/projects/*"
 ```
 
 One process opens every orch project the glob matches and serves:
 
 | Path | What it is |
 |---|---|
-| `/api/portfolio` | one row per project: counters, velocity, ETA, blocked count and the first three blockers, spend, and the newest event |
+| `/api/portfolio` | one row per project: counters, velocity, ETA, blocked count and the first three blockers, spend, the newest event, the latest run and how it ended (`run`), and what needs a person (`needs_attention`, at most 50 items and the `total`; left out when it could not be read) |
 | `/p/<project_id>/…` | **that project's own dashboard**, unchanged |
-| `/` | the SPA |
+| `/` | the list of projects, one row each; a row opens that project's dashboard |
+| `/api/whoami` | `{"profile":"operator","portfolio":true}`, which is how the page knows it is on this server |
+
+There is no project at the root, so the page there has no menu and reads only
+the two `/api/` addresses above; any other page address goes back to the list.
+Everything a project's page asks for or links to stays under its
+`/p/<project_id>/`, a reload included, and its **Portfolio** link (in the
+sidebar, under **More** on a phone, and on its login page) goes back to the
+list. The browser keeps one token for each project, so opening a second project
+that needs one does not close the first.
+
+Some of what `orch dashboard` does in a project is left out of a portfolio:
+planning and running, sharing through a tunnel, curating the knowledge, sending
+a finding, and every change to a task or a provider. There is no **Plan** tab
+and no **Share** button; the other buttons are off, or answer that it is not
+available in a portfolio. Open that project on its own with `orch dashboard`
+for those.
 
 **Quote the glob.** The shell expands `~/projects/*` before orch sees it;
-quoting is what hands the pattern to orch. A pattern that matches nothing is an
-error that says so.
+quoting is what hands the pattern to orch. Write `$HOME`, in double quotes: a
+quoted `~` stays a `~`, which orch does not expand. A pattern that matches
+nothing is an error that says so. A pattern that is itself the name of a folder
+(`"$HOME/projects/app [old]"`) is that folder, not a glob.
+
+A project's id is its folder's name, whatever it holds: in the address it is
+percent-encoded, so the folder `mi app` is at `/p/mi%20app/`.
 
 ### Each project keeps its own access model
 
@@ -209,9 +230,15 @@ token-gated**. The boundary is the listener, bound to `127.0.0.1` by default —
 the same boundary a single-project operator dashboard has today. "Operator
 only" here means *there is no stakeholder portfolio*, not *authenticated*.
 
+Bound to loopback, the portfolio refuses with 403 a request whose `Host` is not
+`127.0.0.1`, `localhost` or `::1`, as each project's own routes do: a page on a
+domain that rebinds to 127.0.0.1 cannot read it through your browser. With
+`--allow-remote` on another address, any `Host` is served.
+
 The asymmetry is real and worth stating: a project whose own routes require a
-token still contributes counters to a portfolio row that does not. If that
-matters for your setup, do not bind the portfolio beyond localhost.
+token still contributes counters to a portfolio row that does not, and the
+titles and reasons of its tasks that need a person. If that matters for your
+setup, do not bind the portfolio beyond localhost.
 
 `--token` and `--tunnel` are refused with `--portfolio` rather than ignored: a
 token would suggest a shared one exists, and a tunnel is configured per project
@@ -278,8 +305,16 @@ passes the HTML string through and a non-empty string is truthy). A 404 is what
 every one of those clients already handles; their error branches exist and were
 unreachable while the server answered 200.
 
+The root of a portfolio follows the same rule: `/api/tasks` there is a 404, as
+there is no project to list the tasks of.
+
 Everything outside those two prefixes still reaches the SPA, so a hard refresh
-on a client-side route like `/work/kanban` keeps working.
+on a client-side route like `/work/kanban` keeps working. The exception is
+`/p/…` on a single project's dashboard, which redirects to `/`: a tab left open
+from a portfolio on the same port opens the project that is there now.
+
+If something in between answers a page of HTML anyway (a proxy, another server
+on the port), the SPA shows an error that says so.
 
 ### Binding beyond localhost needs `--allow-remote`
 

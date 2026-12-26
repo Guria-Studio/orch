@@ -935,8 +935,8 @@ func TestPythonWrittenDatabaseIsReadableAndWritable(t *testing.T) {
 	// 2, not 0: 006 and 007 (Go-only, no Python counterpart) still apply on top
 	// of a v0.11.0 (schema 5) fixture — see migrate_test.go's
 	// TestOpenPythonWrittenDatabaseAppliesOnlyGoOnlyMigrations.
-	if applied != 12 {
-		t.Fatalf("applied %d migrations to a Python database, want 12", applied)
+	if applied != 13 {
+		t.Fatalf("applied %d migrations to a Python database, want 13", applied)
 	}
 
 	b := NewSQLite(db, "billing-api", "/tmp/billing-api")
@@ -1069,6 +1069,47 @@ func TestStartRunIsIdempotentAndValidatesMode(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "auto, semi") {
 		t.Errorf("the error does not list the legal modes: %v", err)
+	}
+}
+
+// The run's row names the process that runs it, so whoever reads it can ask
+// whether that process is alive; a process that re-attaches takes the row.
+func TestStartRunRecordsTheProcess(t *testing.T) {
+	ctx := context.Background()
+	b := seeded(t, "T1")
+	read := func() (pid int, rest string) {
+		t.Helper()
+		if err := b.db.read.QueryRowContext(ctx,
+			`SELECT parent_pid, started_at || '|' || updated_at || '|' || mode || '|' || status
+			   FROM runs WHERE run_id = 'run-1'`).Scan(&pid, &rest); err != nil {
+			t.Fatalf("read the run: %v", err)
+		}
+		return pid, rest
+	}
+
+	if err := b.StartRun(ctx, "run-1", "auto"); err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	pid, before := read()
+	if pid != os.Getpid() {
+		t.Errorf("parent_pid = %d, want this process's %d", pid, os.Getpid())
+	}
+
+	if _, err := b.db.write.ExecContext(ctx,
+		`UPDATE runs SET parent_pid = 1 WHERE run_id = 'run-1'`); err != nil {
+		t.Fatalf("set another pid: %v", err)
+	}
+	later := b.now().Add(time.Hour)
+	b.now = func() time.Time { return later }
+	if err := b.StartRun(ctx, "run-1", "semi"); err != nil {
+		t.Fatalf("second StartRun: %v", err)
+	}
+	pid, after := read()
+	if pid != os.Getpid() {
+		t.Errorf("parent_pid after re-attaching = %d, want %d", pid, os.Getpid())
+	}
+	if after != before {
+		t.Errorf("re-attaching changed more than the pid: %q, was %q", after, before)
 	}
 }
 

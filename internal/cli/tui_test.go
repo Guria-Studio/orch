@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -184,6 +185,50 @@ func TestLoadTUIView(t *testing.T) {
 	}
 	if len(v.Rows) != 2 || v.Rows[0].ID != "A" || v.Rows[1].Phase != 2 || v.RunStatus != "" {
 		t.Errorf("view = %+v", v)
+	}
+}
+
+// The run's row says live for ever: the header says what the other surfaces
+// say, that it is live or how it ended.
+func TestTUISaysHowTheRunEnded(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	db, _, err := state.Open(ctx, filepath.Join(t.TempDir(), "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	backend := state.NewSQLite(db, "p", root)
+	header := func() string {
+		v, err := loadTUIView(ctx, config.Paths{Root: root, ID: "p"}, backend, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.Width, v.Height = 200, 10
+		line, _, _ := strings.Cut(renderTUI(v), "\n")
+		return line
+	}
+	if h := header(); !strings.Contains(h, " never run ") {
+		t.Errorf("header = %q, want never run", h)
+	}
+	if err := backend.StartRun(ctx, "run-1", "auto"); err != nil {
+		t.Fatal(err)
+	}
+	if h := header(); !strings.Contains(h, " run live ") {
+		t.Errorf("header = %q, want run live: this process is the run's", h)
+	}
+	for i, c := range []struct {
+		reason any
+		want   string
+	}{{"stopped", " run stopped "}, {"stuck", " run stuck "}, {nil, " run ended "}} {
+		if err := backend.AppendEvent(ctx, "run-1", state.Event{
+			EventType: "run_ended", TS: fmt.Sprintf("2026-10-18T11:00:0%dZ", i), Extra: map[string]any{"reason": c.reason},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if h := header(); !strings.Contains(h, c.want) {
+			t.Errorf("ended %v: header = %q, want%s", c.reason, h, c.want)
+		}
 	}
 }
 

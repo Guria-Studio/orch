@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ProjectTasks, Task } from "./api";
+import type { AttentionReason, NeedsAttentionItem, ProjectTasks, Task } from "./api";
 import type { CiConfig } from "./delivery";
-import { engine, forge, homeConversations, middleView, needsAttention, quotaChips, workingNow, type Now, type NowDispatch } from "./home";
+import { attentionHidden, engine, forge, homeConversations, middleView, needsAttention, quotaChips, workingNow, type Now, type NowDispatch } from "./home";
 
 const task = (id: string, extra: Partial<Task> = {}): Task => ({
   id,
@@ -128,7 +128,68 @@ describe("needsAttention", () => {
   });
 });
 
+const item = (task_id: string, reason: AttentionReason, over: Partial<NeedsAttentionItem> = {}): NeedsAttentionItem => ({
+  task_id,
+  title: task_id && `title ${task_id}`,
+  reason,
+  since: "2026-12-02T10:00:00Z",
+  detail: "",
+  ...over,
+});
+const answer = (items: NeedsAttentionItem[]) => ({ items, total: items.length });
+
+describe("needsAttention with the server's list", () => {
+  it("gives each of the seven reasons its kind, in urgency order", () => {
+    const reasons: AttentionReason[] = ["run_died", "question", "blocked", "stalled", "looping", "ci_failing", "budget_wait"];
+    const items = needsAttention([{ project: project("orch", []), now: now({ needs_attention: answer(reasons.map((r, i) => item(r === "run_died" ? "" : `T-${i}`, r))) }) }]);
+    expect(items.map((i) => i.kind)).toEqual(["run_died", "question", "blocked", "stalled", "looping", "ci", "budget"]);
+  });
+
+  it("does not add what the page's rules would", () => {
+    const p = project("orch", [task("T-1", { status: "in-progress", ci_status: "failure" })]);
+    const n = now({ needs_attention: answer([]), working: [dispatch("T-1", { stalled: true })] });
+    expect(needsAttention([{ project: p, now: n }])).toEqual([]);
+  });
+
+  it("takes a budget wait's provider and reset time from waiting_for_budget, and lists it last", () => {
+    const n = now({
+      needs_attention: answer([item("T-19", "budget_wait", { since: "2026-12-02T23:00:00Z", detail: "cap" })]),
+      waiting_for_budget: [{ task_id: "T-19", provider: "claude", reset_at: "2026-12-02T15:00:00Z", reason: "cap" }],
+    });
+    const other = now({ needs_attention: answer([item("W-1", "blocked", { detail: "no token" })]) });
+    const items = needsAttention([
+      { project: project("orch", []), now: n },
+      { project: project("web", []), now: other },
+    ]);
+    expect(items.map((i) => i.taskId)).toEqual(["W-1", "T-19"]);
+    expect(items[0]).toMatchObject({ kind: "blocked", detail: "no token" });
+    expect(items[1]).toMatchObject({ kind: "budget", detail: "claude", resetAt: "2026-12-02T15:00:00Z" });
+  });
+
+  it("a died run has no task and carries the folder to open", () => {
+    const n = now({ needs_attention: answer([item("", "run_died")]) });
+    expect(needsAttention([{ project: project("orch", []), now: n }])).toEqual([expect.objectContaining({ kind: "run_died", taskId: "", title: "", projectRoot: "/code/orch" })]);
+  });
+
+  it("uses the page's rules for a project whose answer has no list", () => {
+    const old = project("old", [task("O-1", { status: "todo", ci_status: "failure" })]);
+    const items = needsAttention([
+      { project: old, now: now() },
+      { project: project("orch", []), now: now({ needs_attention: answer([item("T-1", "question")]) }) },
+    ]);
+    expect(items.map((i) => [i.projectId, i.kind])).toEqual([
+      ["orch", "question"],
+      ["old", "ci"],
+    ]);
+  });
+});
+
 describe("workingNow", () => {
+  it("leaves a looping agent out, as it does a stalled one", () => {
+    const rows = workingNow([{ project: project("orch", []), now: now({ working: [dispatch("T-1", { looping: true }), dispatch("T-2")] }) }]);
+    expect(rows.map((r) => r.taskId)).toEqual(["T-2"]);
+  });
+
   it("lists the agents at work across projects, newest first, leaving the stalled ones to attention", () => {
     const rows = workingNow([
       { project: project("orch", []), now: now({ working: [dispatch("T-14", { attempt: 2, started_at: "2026-12-02T10:00:00Z" }), dispatch("T-18", { stalled: true })] }) },
@@ -190,5 +251,39 @@ describe("middleView", () => {
       expect(view({ tab })).toBe("tab");
       expect(view({ tab, folders: 2 })).toBe("tab");
     }
+  });
+});
+
+describe("Home's list against the rail's", () => {
+  const listed = (items: NeedsAttentionItem[], total = items.length): ProjectTasks => ({ ...project("orch", []), needs_attention: { items, total } });
+
+  it("uses the portfolio's list while /api/now has not answered, or answered without one", () => {
+    const p = listed([item("T-1", "question")]);
+    for (const n of [null, now()]) expect(needsAttention([{ project: p, now: n }]).map((i) => i.kind)).toEqual(["question"]);
+  });
+
+  it("lists a looping agent by the page's rules, and so not in Working", () => {
+    const list = [{ project: project("orch", []), now: now({ working: [dispatch("T-1", { looping: true })] }) }];
+    expect(needsAttention(list).map((i) => [i.kind, i.taskId])).toEqual([["looping", "T-1"]]);
+    expect(workingNow(list)).toEqual([]);
+  });
+
+  it("keeps in Working a stalled or looping agent the cut list does not show", () => {
+    const n = now({
+      needs_attention: { items: [item("T-1", "stalled")], total: 2 },
+      working: [dispatch("T-1", { stalled: true }), dispatch("T-2", { looping: true })],
+    });
+    expect(workingNow([{ project: project("orch", []), now: n }]).map((r) => r.taskId)).toEqual(["T-2"]);
+  });
+
+  it("counts what the server left out", () => {
+    expect(attentionHidden([{ project: listed([item("A", "blocked")], 5), now: null }])).toBe(4);
+    expect(attentionHidden([{ project: listed([item("A", "blocked")], 5), now: now({ needs_attention: answer([]) }) }])).toBe(0);
+    expect(attentionHidden([{ project: project("orch", []), now: now() }])).toBe(0);
+  });
+
+  it("words a reason it does not know as other, above a budget wait", () => {
+    const n = now({ needs_attention: answer([item("B", "budget_wait"), item("N", "brand_new" as AttentionReason), item("C", "ci_failing")]) });
+    expect(needsAttention([{ project: project("orch", []), now: n }]).map((i) => i.kind)).toEqual(["ci", "other", "budget"]);
   });
 });

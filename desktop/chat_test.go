@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -59,6 +62,21 @@ func fakeAgent() {
 		reply := func(result any) { send(map[string]any{"id": m.ID, "result": result}) }
 		switch m.Method {
 		case "initialize":
+			if starts := os.Getenv("DESKTOP_FAKE_STARTS"); starts != "" {
+				// One line per agent process, for a test to count them.
+				if f, err := os.OpenFile(starts, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil { // #nosec G304 G703 -- the test's own file
+					_, _ = fmt.Fprintln(f, os.Getpid())
+					_ = f.Close()
+				}
+			}
+			if gate := os.Getenv("DESKTOP_FAKE_GATE"); gate != "" {
+				// A slow start: say through one FIFO we are here, and answer
+				// once the test closes the other.
+				if f, err := os.OpenFile(gate+".here", os.O_WRONLY, 0); err == nil { // #nosec G304 G703 -- the FIFOs the test made
+					_ = f.Close()
+				}
+				_, _ = os.ReadFile(gate + ".go") // #nosec G304 G703
+			}
 			if fifo := os.Getenv("DESKTOP_FAKE_HANG_INIT"); fifo != "" {
 				// Never answer; tell the test (through a FIFO, if named) we
 				// are here, and our pid.
@@ -91,13 +109,13 @@ func fakeAgent() {
 				} `json:"params"`
 			}
 			_ = json.Unmarshal(in.Bytes(), &p)
-			if p.Params.SessionID != "s1" {
+			if p.Params.SessionID != "s1" || os.Getenv("DESKTOP_FAKE_REFUSE_LOAD") != "" {
 				send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32002, "message": "no session " + p.Params.SessionID}})
 				continue
 			}
 			reply(nil)
 		case "session/new":
-			res := map[string]any{"sessionId": "s1", "configOptions": []any{
+			res := map[string]any{"sessionId": cmp.Or(os.Getenv("DESKTOP_FAKE_NEW_SESSION"), "s1"), "configOptions": []any{
 				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
 					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
 			}}
@@ -133,6 +151,9 @@ func fakeAgent() {
 		case "session/set_mode":
 			reply(map[string]any{})
 		case "session/prompt":
+			if echo == "die" {
+				os.Exit(3) // an agent that ends on its own, mid-turn
+			}
 			send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s1",
 				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "echo: " + echo}}}})
 			send(map[string]any{"id": 900, "method": "session/request_permission", "params": map[string]any{
@@ -765,5 +786,193 @@ func TestChatOnAServerAsksBeforeTheFoldersOwnCommand(t *testing.T) {
 	wantRunCode(t, err, "agent.untrusted_command")
 	if _, params := codeOf(err); params["command"] != "desktop-fake-agent --changed" {
 		t.Errorf("command = %q; want the changed one", params["command"])
+	}
+}
+
+// Live lists the conversations still running, ordered by id, and whether a
+// turn runs in each; runningTurns, for the quit question, agrees with it.
+func TestLive(t *testing.T) {
+	fakeOnPath(t)
+	root := filepath.Join(t.TempDir(), "p")
+	copyProject(t, root)
+	c, ev := storeService(t, t.TempDir(), root)
+	if got, err := c.Live(); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("Live with none = %#v, %v", got, err)
+	}
+	a, err := c.Open(root, "fake/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{a.ID, b.ID}
+	slices.Sort(ids)
+	running := func() map[string]bool {
+		t.Helper()
+		got, err := c.Live()
+		if err != nil || len(got) != 2 || got[0].Chat.ID != ids[0] || got[1].Chat.ID != ids[1] {
+			t.Fatalf("Live = %+v, %v, want %v in that order", got, err, ids)
+		}
+		out := map[string]bool{}
+		for _, l := range got {
+			if l.Folder != root || l.AgentID != "fake" || l.Chat.Agent != "fake" || !l.Chat.Resumed || len(l.Chat.Options) != 1 {
+				t.Errorf("live = %+v", l)
+			}
+			out[l.Chat.ID] = l.Running
+		}
+		return out
+	}
+	if r := running(); r[a.ID] || r[b.ID] || len(c.runningTurns()) != 0 {
+		t.Errorf("idle: running %v, turns %+v", r, c.runningTurns())
+	}
+	if err := c.Send(a.ID, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	p := ev.next(t, "permission")
+	if r := running(); !r[a.ID] || r[b.ID] {
+		t.Errorf("while the card waits: running %v", r)
+	}
+	if got := c.runningTurns(); len(got) != 1 || got[0] != (QuitChat{Agent: "fake", Folder: root}) {
+		t.Errorf("runningTurns = %+v", got)
+	}
+	if err := c.Answer(a.ID, p.Event.Permission.ID, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	ev.next(t, "turn_end")
+	if r := running(); r[a.ID] || r[b.ID] || len(c.runningTurns()) != 0 {
+		t.Errorf("after the turn: running %v, turns %+v", r, c.runningTurns())
+	}
+	if err := c.Close(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Live(); len(got) != 1 || got[0].Chat.ID != b.ID {
+		t.Errorf("Live after closing one = %+v", got)
+	}
+}
+
+// A conversation on a server is live while this process is attached to it: a
+// page that was loaded again finds it by Live, with whether a turn runs, and
+// attaching again brings back the permission request it waits on although the
+// first attachment had it (and acked it). In a new process nothing is attached,
+// so Live names none and asks no server; one woken from its file is live again.
+func TestLiveOnAServer(t *testing.T) {
+	fakeOnPath(t)
+	p, s, _, id := searchServers(t)
+	dir := filepath.Join(t.TempDir(), "p")
+	copyProject(t, dir)
+	root, err := s.AddFolder(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.trustAgent(root, "fake", []string{"desktop-fake-agent"}); err != nil {
+		t.Fatal(err)
+	}
+	saved := filepath.Join(t.TempDir(), "conversations")
+	process := func() (*ChatService, events) {
+		c, ev := newChatService(), make(events, 64)
+		c.dir, c.projects, c.servers = saved, p, s
+		c.emit = func(name string, data any) {
+			if name == "chat" {
+				ev <- data.(ChatEvent)
+			}
+		}
+		t.Cleanup(func() { _ = c.ServiceShutdown() })
+		return c, ev
+	}
+	live := func(c *ChatService, want, running bool) {
+		t.Helper()
+		got, err := c.Live()
+		if err != nil || got == nil || len(got) != map[bool]int{true: 1}[want] {
+			t.Fatalf("Live = %+v, %v; want one: %v", got, err, want)
+		}
+		if want && got[0].Running != running {
+			t.Errorf("running = %v, want %v", got[0].Running, running)
+		}
+	}
+
+	c, ev := process()
+	o, err := c.Open(root, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Attach(o.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	live(c, true, false)
+	if got, _ := c.Live(); got[0].Chat.ID != o.ID || got[0].Folder != root || got[0].AgentID != "fake" || got[0].Chat.Agent != "fake" || len(got[0].Chat.Options) != 1 || !got[0].Chat.Resumed {
+		t.Errorf("live = %+v", got[0])
+	}
+	if err := c.Send(o.ID, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	ev.next(t, "permission")
+	live(c, true, true)
+	if err := c.Send(o.ID, "too soon"); err == nil {
+		t.Error("a second message was taken in the middle of a turn")
+	}
+	live(c, true, true) // the refused message ended no turn
+
+	// The page is loaded again.
+	if err := c.Attach(o.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	card := ev.next(t, "permission")
+	if err := c.Answer(o.ID, card.Event.Permission.ID, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	ev.next(t, "turn_end")
+	live(c, true, false)
+	if err := c.Save(o.ID, "hi", json.RawMessage(`[{"kind":"user","text":"hi"}]`)); err != nil {
+		t.Fatal(err)
+	}
+
+	// The app starts again.
+	if err := c.ServiceShutdown(); err != nil {
+		t.Fatal(err)
+	}
+	live(c, false, false)
+	c, ev = process()
+	live(c, false, false)
+	if err := c.Attach(o.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	live(c, true, false)
+	if got, _ := c.Live(); got[0].Folder != root || got[0].AgentID != "fake" || got[0].Chat.Agent != "fake" {
+		t.Errorf("live, from its file = %+v", got[0])
+	}
+	if err := c.SendBlocks(o.ID, []PromptBlock{{Kind: "text", Text: "die"}}); err != nil {
+		t.Fatal(err)
+	}
+	ev.next(t, "ended")
+	live(c, false, false) // its agent ended on its own
+}
+
+// sameIDHost is a server whose agents.open always answers session s-1.
+type sameIDHost struct{ workspace.Host }
+
+type sameIDAgents struct{ workspace.Agents }
+
+func (sameIDHost) Agents() workspace.Agents { return sameIDAgents{} }
+
+func (sameIDAgents) Open(context.Context, string, string, string) (Opened, error) {
+	return Opened{ID: "s-1", Agent: "fake"}, nil
+}
+
+// What opening answers replaces what was known under that id: a session opened
+// again after its agent ended is live. (orch's daemon never repeats an id.)
+func TestOpenOnAServerReplacesAnEndedConversation(t *testing.T) {
+	c := newChatService()
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+	const id = "0badc0de:s-1"
+	c.remote = map[string]*remoteChat{id: {ended: true}}
+	c.attached = map[string]func(){id: func() {}}
+	root := workspace.QualifyRoot("0badc0de", "/srv/app")
+	if o, err := c.openRemote(sameIDHost{}, root, "/srv/app", "fake", ""); err != nil || o.ID != id {
+		t.Fatalf("openRemote = %+v, %v", o, err)
+	}
+	if got, err := c.Live(); err != nil || len(got) != 1 || got[0].Chat.ID != id || got[0].Folder != root {
+		t.Errorf("Live = %+v, %v; want %s", got, err, id)
 	}
 }

@@ -1034,7 +1034,7 @@ none of them is required to start. [`CLI.md`](CLI.md) has every flag.
 
 | Command | What it is for |
 |---|---|
-| `orch dashboard --portfolio "~/clients/*"` | Every client project in one dashboard, so you see which one needs you without switching folders. |
+| `orch dashboard --portfolio "$HOME/clients/*"` | Every client project in one dashboard, so you see which one needs you without switching folders. |
 | `orch cloud setup` + `orch publish --to cloud` | Hosts each client page on a Cloudflare Worker in your own account, with a stable link that works while your machine is off ([`CLOUD.md`](CLOUD.md)). |
 | `orch report pdf` | The client page as a one-page A4 PDF, to attach to an email or an invoice. |
 | `orch notify digest` | The executive summary and each phase's progress, printed or sent to Slack/Discord (`--send`); cron it for a weekly update. |

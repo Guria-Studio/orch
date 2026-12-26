@@ -3,14 +3,21 @@ package dashboard
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -262,13 +269,24 @@ func TestUnknownProjectIs404NotTheSPA(t *testing.T) {
 	p := newPortfolio(t, PortfolioOptions{
 		Projects: []PortfolioProject{{ID: "demo", Server: portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})}},
 	})
-	rec := httptest.NewRecorder()
-	p.Handler().ServeHTTP(rec, localRequest("/p/ghost/api/tasks"))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("unknown project = %d, want 404", rec.Code)
-	}
-	if body := rec.Body.String(); !strings.Contains(body, "ghost") {
-		t.Errorf("the 404 does not name the project: %q", body)
+	for path, name := range map[string]string{
+		"/p/ghost/api/tasks":     "ghost",
+		"/p/ghost":               "ghost",
+		"/p/mi%20app/":           "mi app",
+		"/p/mi%20app":            "mi app",
+		"/p/%7Bproject_id%7D/":   "{project_id}",
+		"/p/demo%2Fapi/tasks":    "demo/api", // one segment, not demo's /api
+		"/p/%2E%2E/api/tasks":    "..",
+		"/p/Demo/api/portfolio/": "Demo",
+	} {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(path))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("unknown project %s = %d, want 404", path, rec.Code)
+		}
+		if body := rec.Body.String(); !strings.Contains(body, strconv.Quote(name)) {
+			t.Errorf("%s: the 404 does not name the project: %q", path, body)
+		}
 	}
 }
 
@@ -285,6 +303,227 @@ func TestProjectRootRedirectsToItsSlash(t *testing.T) {
 	}
 	if got := rec.Header().Get("Location"); got != "/p/demo/" {
 		t.Errorf("Location = %q, want /p/demo/", got)
+	}
+}
+
+// A link carries its token in the query: a redirect that drops it sends the
+// reader to a login. And the portal's address without its slash is redirected
+// here: the project's own mux did it with the prefix already off, to a
+// /stakeholder/ of the root that does not exist.
+func TestThePortfoliosRedirectsKeepThePrefixAndTheQuery(t *testing.T) {
+	var projects []PortfolioProject
+	for _, id := range []string{"demo", "R&D 100%"} {
+		projects = append(projects, PortfolioProject{ID: id, Server: portfolioServer(t, id, ProfileOperator, "", &fakeState{})})
+	}
+	p := newPortfolio(t, PortfolioOptions{Projects: projects})
+	for path, want := range map[string]string{
+		"/p/demo?token=abc":                         "/p/demo/?token=abc",
+		"/p/demo?token=a%2Fb%2Bc&x=//evil.example/": "/p/demo/?token=a%2Fb%2Bc&x=//evil.example/",
+		"/p/R%26D%20100%25?token=abc":               "/p/R%26D%20100%25/?token=abc",
+		"/p/demo/stakeholder":                       "/p/demo/stakeholder/",
+		"/p/demo/stakeholder?token=abc":             "/p/demo/stakeholder/?token=abc",
+		"/p/R&D%20100%25/stakeholder?token=abc":     "/p/R&D%20100%25/stakeholder/?token=abc",
+	} {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(path))
+		if got := rec.Header().Get("Location"); rec.Code != http.StatusMovedPermanently || got != want {
+			t.Errorf("%s = %d to %q, want 301 to %q", path, rec.Code, got, want)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	p.Handler().ServeHTTP(rec, localRequest("/p/ghost/stakeholder"))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"ghost"`) {
+		t.Errorf("/p/ghost/stakeholder = %d %q, want a 404 that names the project", rec.Code, rec.Body)
+	}
+}
+
+// The page draws these two outside its layout, before it asks what server it
+// is on: a form for a token the portfolio does not have, and "This dashboard
+// already has a project". A project's own login is still the page.
+func TestThePortfolioHasNoLoginAndNoWelcome(t *testing.T) {
+	p := newPortfolio(t, PortfolioOptions{
+		Projects: []PortfolioProject{{ID: "demo", Server: portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})}},
+	})
+	for _, path := range []string{"/login", "/login?token=abc", "/welcome"} {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(path))
+		// Not a 301: the browser would keep it for a dashboard of one project.
+		if got := rec.Header().Get("Location"); rec.Code != http.StatusFound || got != "/" {
+			t.Errorf("%s = %d to %q, want 302 to /", path, rec.Code, got)
+		}
+	}
+	rec := httptest.NewRecorder()
+	p.Handler().ServeHTTP(rec, localRequest("/p/demo/login"))
+	if rec.Code != http.StatusOK {
+		t.Errorf("/p/demo/login = %d, want the project's page", rec.Code)
+	}
+}
+
+// folderNames are project ids as a folder's name makes them (config.
+// DefaultProjectID): a pattern of http.ServeMux, or a path, gives a meaning of
+// its own to something in each but the first.
+var folderNames = []string{
+	"demo", "mi app", "{x}", "a}b{", "{project_id}", "{rest...}", "{$}",
+	"café", "100%", "50%20off", "%zz", "R&D", "a+b,c;d=e@f:g", "app (1)!", "it's",
+	"what?", "c#", `a\b`, "a[b]", "GET x", "日本 語",
+}
+
+// pageEscape is encodeURIComponent, how both pages spell an id in a path
+// (PortfolioPage.tsx, desktop's projectBase): unlike url.PathEscape it escapes
+// $&+,/:;=?@ and leaves !'()* as they are.
+func pageEscape(s string) string {
+	return strings.NewReplacer("+", "%20", "%21", "!", "%27", "'", "%28", "(", "%29", ")", "%2A", "*").Replace(url.QueryEscape(s))
+}
+
+// A project's id is its folder's name, and a folder can have any. The id went
+// raw into a ServeMux pattern: "mi app" panicked ("invalid method") and took
+// every other project with it, and one with "&" or "'", or with an accent and
+// an escaped "/" further on, was listed and answered 404.
+func TestAFolderOfAnyNameIsAProjectOfThePortfolio(t *testing.T) {
+	projects := make([]PortfolioProject, 0, len(folderNames))
+	for _, id := range folderNames {
+		projects = append(projects, PortfolioProject{ID: id, Server: portfolioServer(t, id, ProfileOperator, "", &fakeState{})})
+	}
+	p := newPortfolio(t, PortfolioOptions{Projects: projects})
+
+	rows := getPortfolio(t, p).Projects
+	if len(rows) != len(folderNames) {
+		t.Fatalf("%d rows, want %d", len(rows), len(folderNames))
+	}
+	get := func(target string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(target))
+		return rec
+	}
+	for i, id := range folderNames {
+		t.Run(id, func(t *testing.T) {
+			if rows[i].ProjectID != id || !rows[i].Available {
+				t.Errorf("row = %q, available %v (%s); want %q available", rows[i].ProjectID, rows[i].Available, rows[i].Reason, id)
+			}
+			for _, seg := range []string{pageEscape(id), url.PathEscape(id)} {
+				// Its own route, and it is this project that answers.
+				rec := get("/p/" + seg + "/api/tasks")
+				var tasks struct {
+					ProjectID string `json:"project_id"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &tasks); err != nil || rec.Code != http.StatusOK || tasks.ProjectID != id {
+					t.Errorf("/p/%s/api/tasks = %d %.80s; want the tasks of %q", seg, rec.Code, rec.Body, id)
+				}
+				// Without the slash: a redirect to an address that is this project's.
+				rec = get("/p/" + seg)
+				loc := rec.Header().Get("Location")
+				if rec.Code != http.StatusMovedPermanently || loc != "/p/"+seg+"/" {
+					t.Errorf("/p/%s = %d to %q; want 301 to /p/%s/", seg, rec.Code, loc, seg)
+				} else if rec = get(loc); rec.Code != http.StatusOK {
+					t.Errorf("%s = %d, want the project's page", loc, rec.Code)
+				}
+			}
+		})
+	}
+}
+
+// The project's own handler sees the path as if it had no prefix: decoded, and
+// escaped too when the escaping says something the decoded path does not (a "/"
+// inside a segment). The id's own spelling says nothing about that.
+func TestAProjectSeesItsPathWithoutThePrefix(t *testing.T) {
+	var projects []PortfolioProject
+	for _, id := range folderNames {
+		s := portfolioServer(t, id, ProfileOperator, "", &fakeState{})
+		s.mux = http.NewServeMux()
+		s.mux.HandleFunc("GET /api/task/{id}/diff", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprintf(w, "%s|%s|%s|%s|%s", r.PathValue("id"), r.PathValue("project_id"), r.URL.Path, r.URL.EscapedPath(), r.URL.RawQuery)
+		})
+		projects = append(projects, PortfolioProject{ID: id, Server: s})
+	}
+	p := newPortfolio(t, PortfolioOptions{Projects: projects})
+	for _, id := range folderNames {
+		for _, seg := range []string{pageEscape(id), url.PathEscape(id)} {
+			rec := httptest.NewRecorder()
+			p.Handler().ServeHTTP(rec, localRequest("/p/"+seg+"/api/task/F1%2FT%203/diff?since=3"))
+			if got, want := rec.Body.String(), "F1/T 3||/api/task/F1/T 3/diff|/api/task/F1%2FT%203/diff|since=3"; got != want {
+				t.Errorf("/p/%s/…: the project saw %q, want %q", seg, got, want)
+			}
+		}
+	}
+	// orch.http's caller may send the path unescaped (a desktop older than its
+	// server did): a space or an accent still names the project.
+	req := localRequest("/")
+	req.URL.Path, req.URL.RawPath = "/p/mi app/api/task/T 1/diff", "/p/mi app/api/task/T 1/diff"
+	rec := httptest.NewRecorder()
+	p.Handler().ServeHTTP(rec, req)
+	if got, want := rec.Body.String(), "T 1||/api/task/T 1/diff|/api/task/T%201/diff|"; got != want {
+		t.Errorf("an unescaped path: the project saw %q, want %q", got, want)
+	}
+}
+
+// The "p" of /p/ can come escaped too: ServeMux matches it all the same. What
+// the project sees is what follows its own segment, and never another one's.
+func TestAnEscapedPrefixIsStillThePrefix(t *testing.T) {
+	s := portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})
+	s.mux = http.NewServeMux()
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, "%s|%s", r.URL.Path, r.URL.EscapedPath())
+	})
+	p := newPortfolio(t, PortfolioOptions{Projects: []PortfolioProject{{ID: "demo", Server: s}}})
+	for path, want := range map[string]string{
+		"/%70/demo/a%2Fb":        "/a/b|/a%2Fb",
+		"/p/%64emo/a%2Fb":        "/a/b|/a%2Fb",
+		"/%70/demo/%2F%64emo":    "//demo|/%2F%64emo",
+		"/%70/demo/":             "/|/",
+		"/p/demo/%2F":            "//|/%2F",
+		"/%70/%64emo/x/%2E%2E/y": "/x/../y|/x/%2E%2E/y",
+	} {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(path))
+		if got := rec.Body.String(); rec.Code != http.StatusOK || got != want {
+			t.Errorf("%s = %d %q to %q; the project should see %q", path, rec.Code, got, rec.Header().Get("Location"), want)
+		}
+	}
+	// Whatever is asked, nothing panics and no redirect leaves this server. A
+	// CONNECT is the odd one: ServeMux does not clean its path.
+	for _, first := range []string{"p", "%70", "%50", "P"} {
+		for _, id := range []string{"demo", "%64emo", "ghost", "", ".", "%2F", "demo%2F"} {
+			for _, rest := range []string{"", "/", "//", "/%2F", "/..", "/%2E%2E/", "/?a=/b", "?a=//b/", "/stakeholder"} {
+				for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodConnect} {
+					req := localRequest("/")
+					req.Method = method
+					u, err := url.Parse("/" + first + "/" + id + rest)
+					if err != nil {
+						t.Fatal(err)
+					}
+					req.URL = u
+					rec := httptest.NewRecorder()
+					func() {
+						defer func() {
+							if e := recover(); e != nil {
+								t.Errorf("%s %s panicked: %v", method, u, e)
+							}
+						}()
+						p.Handler().ServeHTTP(rec, req)
+					}()
+					if loc, err := url.Parse(rec.Header().Get("Location")); err != nil || loc.Host != "" {
+						t.Errorf("%s %s redirects to %q", method, u, rec.Header().Get("Location"))
+					}
+				}
+			}
+		}
+	}
+}
+
+// The live events reach the browser through a listener, a flush at a time.
+func TestTheEventStreamOfAProjectWhoseFolderHasASpace(t *testing.T) {
+	st := &fakeState{}
+	p := newPortfolio(t, PortfolioOptions{
+		Projects: []PortfolioProject{{ID: "mi app", Server: portfolioServer(t, "mi app", ProfileOperator, "", st)}},
+	})
+	srv := httptest.NewServer(p.Handler())
+	t.Cleanup(srv.Close)
+	frames, closeStream := openStream(t, srv, "/p/mi%20app/api/events/stream")
+	defer closeStream()
+	st.appendEvent(state.Event{ID: 1, TaskID: "T-1", EventType: "dispatch", TS: "2026-09-12T11:00:00Z"})
+	if ev, ok := frames.next(3 * time.Second); !ok || ev.TaskID != "T-1" {
+		t.Errorf("frame = %+v, %v; want T-1's dispatch", ev, ok)
 	}
 }
 
@@ -308,8 +547,8 @@ func TestNewPortfolioRefusals(t *testing.T) {
 			opts: PortfolioOptions{Config: cfg(ProfileBoth, testToken), Projects: []PortfolioProject{{ID: "a", Server: server("a")}}},
 		},
 		{
-			// Two directories can resolve to one id, and the second
-			// registration would panic in ServeMux or shadow the first.
+			// Two directories can resolve to one id, and the second would
+			// shadow the first.
 			name: "a duplicate project id",
 			opts: PortfolioOptions{Projects: []PortfolioProject{
 				{ID: "a", Server: server("a")}, {ID: "a", Server: server("a2")},
@@ -439,6 +678,276 @@ func TestAFailedVelocityReadKeepsTheBlockers(t *testing.T) {
 	}
 }
 
+// ---- the run, and what needs a person ---------------------------------------
+
+// getObject is a JSON object answered at path, by key: these tests tell a key
+// that is absent from one that is null.
+func getObject(t *testing.T, h http.Handler, path string) (map[string]any, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, localRequest(path))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s = %d, want 200: %s", path, rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	return out, rec.Body.String()
+}
+
+// oneProject is a portfolio of one project, and its row by key.
+func oneProject(t *testing.T, st StateReader) (*Portfolio, map[string]any) {
+	t.Helper()
+	p := newPortfolio(t, PortfolioOptions{
+		Projects: []PortfolioProject{{ID: "demo", Server: portfolioServer(t, "demo", ProfileOperator, "", st)}},
+	})
+	return p, portfolioRowOf(t, p)
+}
+
+func portfolioRowOf(t *testing.T, p *Portfolio) map[string]any {
+	t.Helper()
+	body, _ := getObject(t, p.Handler(), "/api/portfolio")
+	rows, _ := body["projects"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("%d rows, want 1", len(rows))
+	}
+	row, _ := rows[0].(map[string]any)
+	return row
+}
+
+// A row and the project's own page answer with the same run and the same
+// list, whatever state the run is in.
+func TestPortfolioRowAnswersWhatTheProjectDoes(t *testing.T) {
+	run := []state.Run{{RunID: "run-1", StartedAt: runStart, UpdatedAt: runStart, Mode: "auto", Status: "live", ParentPID: goneProcess}}
+	for _, tt := range []struct {
+		name  string
+		runs  []state.Run
+		end   state.RunEnd
+		flown []state.Dispatch
+		// want is end_reason, or the status of a run that has none.
+		want  string
+		items int
+	}{
+		{"never ran", nil, state.RunEnd{}, nil, "", 3},
+		{"finished", run, ended("run_ended", map[string]any{"reason": "finished"}), nil, "finished", 3},
+		{"failed", run, ended("run_ended", map[string]any{"reason": "failed", "detail": "disk full"}), nil, "failed", 3},
+		{"died", run, state.RunEnd{LastTS: runLast}, nil, "died", 4},
+		{"live", run, ended("run_ended", map[string]any{"reason": "finished"}),
+			[]state.Dispatch{{RunID: "run-0", TaskID: "T-1", Backend: "claude", PID: os.Getpid()}}, "live", 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p, row := oneProject(t, &fakeState{
+				tasks: []state.TaskRuntime{
+					{ID: "T-1", Status: model.StatusInProgress},
+					{ID: "T-2", Status: model.StatusTodo},
+					{ID: "T-3", Status: model.StatusBlocked},
+				},
+				lastEvents: map[string]state.Event{
+					"T-1": event("agent_stalled", runLast, map[string]any{"reason": "silent for 10m0s"}),
+					// Far ahead: the two answers have two clocks here.
+					"T-2": event("budget_skip", runLast, map[string]any{"reason": "over its cap", "reset_at": "2999-01-01T00:00:00Z"}),
+					"T-3": event("block", runLast, map[string]any{"reason": "no API key"}),
+				},
+				runs: tt.runs, runEnds: map[string]state.RunEnd{"run-1": tt.end}, inFlight: tt.flown,
+				spends: []state.Spend{spend("claude-sonnet-4-6", 10, 10, 1, runStart, "T-1")},
+			})
+			now, _ := getObject(t, p.Handler(), "/p/demo/api/now")
+
+			for _, key := range []string{"run", "needs_attention"} {
+				if _, ok := row[key]; !ok {
+					t.Fatalf("the row has no %q", key)
+				}
+			}
+			nowRun, ran := now["run"].(map[string]any)
+			if ran != (tt.want != "") {
+				t.Fatalf("/api/now run = %v", now["run"])
+			}
+			if ran {
+				if _, ok := nowRun["spent_usd"]; !ok {
+					t.Error("/api/now does not say what the run spent")
+				}
+				delete(nowRun, "spent_usd") // the one key a row leaves out
+				got := nowRun["end_reason"]
+				if got == nil {
+					got = nowRun["status"]
+				}
+				if got != tt.want {
+					t.Errorf("run = %v, want %s", nowRun, tt.want)
+				}
+			}
+			if !reflect.DeepEqual(row["run"], now["run"]) {
+				t.Errorf("run: portfolio %v, project %v", row["run"], now["run"])
+			}
+			if !reflect.DeepEqual(row["needs_attention"], now["needs_attention"]) {
+				t.Errorf("needs_attention: portfolio %v, project %v", row["needs_attention"], now["needs_attention"])
+			}
+			list, _ := row["needs_attention"].(map[string]any)
+			if items, _ := list["items"].([]any); len(items) != tt.items || list["total"] != float64(tt.items) {
+				t.Errorf("needs_attention = %v, want %d items", list, tt.items)
+			}
+		})
+	}
+}
+
+func TestPortfolioRowCapsWhatNeedsAttention(t *testing.T) {
+	var tasks []string
+	for i := range 60 {
+		tasks = append(tasks, fmt.Sprintf(`{"id":"T-%d","phase":0,"title":"Task %d","model":"claude/sonnet","status":"blocked","dependencies":[],"estimateHours":1.0}`, i, i))
+	}
+	root := writeProject(t, "spec_root: specs\n", `{"meta":{"project":"demo"},"tasks":[`+strings.Join(tasks, ",")+`]}`)
+	s, err := New(cfg(ProfileOperator, ""), Options{
+		Static: spaHandler(t),
+		State:  &fakeState{},
+		Paths:  config.Paths{Root: root, ID: "demo", ConfigYAML: filepath.Join(root, "config.yaml")},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	row := portfolioRowOf(t, newPortfolio(t, PortfolioOptions{Projects: []PortfolioProject{{ID: "demo", Server: s}}}))
+	list, _ := row["needs_attention"].(map[string]any)
+	if items, _ := list["items"].([]any); len(items) != 50 || list["total"] != 60.0 {
+		t.Errorf("needs_attention = %d items of %v, want 50 of 60", len(items), list["total"])
+	}
+}
+
+// A list that could not be read has no key, which reads as an older server:
+// an empty one would say that nothing needs a person.
+func TestPortfolioRowLeavesOutWhatItCouldNotRead(t *testing.T) {
+	run := []state.Run{{RunID: "run-1", StartedAt: runStart, ParentPID: goneProcess}}
+	for _, tt := range []struct {
+		name string
+		st   *fakeState
+		// hasRun: the row still has its run.
+		hasRun bool
+	}{
+		{"the newest events", &fakeState{runs: run, lastEventsErr: errBoom}, true},
+		// The list would lack a run that died, which is good news by omission.
+		{"the run", &fakeState{runs: run, runEndErr: errBoom}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.st.tasks = []state.TaskRuntime{{ID: "T-1", Status: model.StatusDone}}
+			_, row := oneProject(t, tt.st)
+			if got, ok := row["needs_attention"]; ok {
+				t.Errorf("needs_attention = %v, want no such key", got)
+			}
+			if got, ok := row["run"]; ok != tt.hasRun {
+				t.Errorf("run = %v (there: %v), want it there: %v", got, ok, tt.hasRun)
+			}
+			if row["available"] != true || row["total"] != 3.0 || row["done"] != 1.0 || row["blocked"] != 1.0 {
+				t.Errorf("available %v, %v total, %v done, %v blocked; want true, 3, 1 and 1",
+					row["available"], row["total"], row["done"], row["blocked"])
+			}
+			if blockers, _ := row["blockers"].([]any); len(blockers) != 1 {
+				t.Errorf("blockers = %v, want T-3", row["blockers"])
+			}
+		})
+	}
+}
+
+// Many projects answer this every few seconds, so the newest events are asked
+// for once, and not for the tasks that are done.
+func TestPortfolioRowAsksForTheNewestEventsOnce(t *testing.T) {
+	st := &fakeState{tasks: []state.TaskRuntime{{ID: "T-1", Status: model.StatusDone}}}
+	oneProject(t, st)
+	if st.eventAsks != 1 || !slices.Equal(st.askedForEvents, []string{"T-2", "T-3"}) {
+		t.Errorf("asked %d times, last for %q; want once for T-2 and T-3", st.eventAsks, st.askedForEvents)
+	}
+}
+
+// An agent's question is for the operator's own views of its task; these three
+// answers also reach whoever reads the portfolio, which asks for no token.
+func TestNoAnswerQuotesAQuestion(t *testing.T) {
+	const question, option, note = "Which bank holds the escrow", "the one in Lisbon", "waiting for the operator's answer"
+	comments := []json.RawMessage{
+		json.RawMessage(`{"author":"claude","at":"` + runStart + `","body":"` + note + `"}`),
+		json.RawMessage(`{"author":"claude","at":"` + runStart + `","kind":"` + state.NoteKindQuestion + `","body":"` + question + `","options":["` + option + `"]}`),
+	}
+	p, row := oneProject(t, &fakeState{tasks: []state.TaskRuntime{{ID: "T-3", Status: model.StatusBlocked, Comments: comments}}})
+	now, _ := getObject(t, p.Handler(), "/p/demo/api/now")
+	sprint, _ := getObject(t, p.Handler(), "/p/demo/api/sprint")
+
+	list, _ := row["needs_attention"].(map[string]any)
+	items, _ := list["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("needs_attention = %v, want the question", list)
+	}
+	if item, _ := items[0].(map[string]any); item["reason"] != "question" || item["detail"] != "" {
+		t.Errorf("item = %v, want a question with no detail", item)
+	}
+	// The reason is the note that goes with the question.
+	pace, _ := now["pace"].(map[string]any)
+	for name, blockers := range map[string]any{
+		"the row's blockers": row["blockers"], "/api/now's attention": now["attention"],
+		"/api/now's pace": pace["blockers"], "/api/sprint's blockers": sprint["blockers"],
+	} {
+		rows, _ := blockers.([]any)
+		if len(rows) != 1 {
+			t.Errorf("%s = %v, want T-3", name, blockers)
+			continue
+		}
+		if b, _ := rows[0].(map[string]any); b["reason"] != note {
+			t.Errorf("%s: reason = %q, want %q", name, b["reason"], note)
+		}
+	}
+	for name, body := range map[string]map[string]any{"the row": row, "/api/now": now, "/api/sprint": sprint} {
+		text, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{question, option} {
+			if strings.Contains(string(text), secret) {
+				t.Errorf("%s quotes %q: %s", name, secret, text)
+			}
+		}
+	}
+}
+
+// ---- the last event --------------------------------------------------------
+
+// A row is asked for every few seconds, for every project: it reads the newest
+// event and never the log.
+func TestPortfolioRowReadsItsLastEventAndNotTheLog(t *testing.T) {
+	st := &fakeState{events: []state.Event{
+		event("dispatch", runStart, nil),
+		{EventType: "block", TaskID: "T-3", TS: runLast},
+	}}
+	_, row := oneProject(t, st)
+	if st.allEventAsks != 0 {
+		t.Errorf("a portfolio request made %d AllEvents calls, want none", st.allEventAsks)
+	}
+	want := map[string]any{"event_type": "block", "task_id": "T-3", "ts": runLast}
+	if !reflect.DeepEqual(row["last_event"], want) {
+		t.Errorf("last_event = %v, want %v", row["last_event"], want)
+	}
+}
+
+// A log that will not answer costs the one section that reads it.
+func TestPortfolioRowSurvivesAnUnreadableLog(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		st   *fakeState
+		// hasLast: the row still has its last event.
+		hasLast bool
+	}{
+		{"the last event", &fakeState{lastEventErr: errBoom}, false},
+		{"the whole log", &fakeState{eventsErr: errBoom}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.st.tasks = []state.TaskRuntime{{ID: "T-1", Status: model.StatusDone}}
+			tt.st.events = []state.Event{event("success", runLast, nil)}
+			_, row := oneProject(t, tt.st)
+			if got := row["last_event"]; (got != nil) != tt.hasLast {
+				t.Errorf("last_event = %v, want it there: %v", got, tt.hasLast)
+			}
+			if row["available"] != true || row["total"] != 3.0 || row["done"] != 1.0 || row["blocked"] != 1.0 {
+				t.Errorf("available %v (%v), %v total, %v done, %v blocked; want true, 3, 1 and 1",
+					row["available"], row["reason"], row["total"], row["done"], row["blocked"])
+			}
+		})
+	}
+}
+
 // ---- the name is a name ----------------------------------------------------
 
 // project_name was the id a second time. Two keys carrying one value invite
@@ -477,5 +986,50 @@ func TestProjectNameFallsBackToTheID(t *testing.T) {
 
 	if got := getPortfolio(t, p).Projects[0].ProjectName; got != "nameless" {
 		t.Errorf("project_name = %q, want the id as the fallback", got)
+	}
+}
+
+// The page at the portfolio's root asks what it is on before anything else, as
+// it does on a project's: the answer is what keeps it from asking for a project
+// that is not there. A project's own answer does not change under the prefix.
+func TestThePortfolioSaysWhatItIs(t *testing.T) {
+	p := newPortfolio(t, PortfolioOptions{
+		Projects: []PortfolioProject{{ID: "demo", Server: portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})}},
+	})
+	for path, want := range map[string]string{
+		"/api/whoami":        `{"profile":"operator","portfolio":true}`,
+		"/p/demo/api/whoami": `{"profile":"operator"}`,
+	} {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(path))
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+			t.Errorf("%s = %d %s, want 200 %s", path, rec.Code, got, want)
+		}
+	}
+
+	req := localRequest("/api/whoami")
+	req.Host = "evil.example"
+	rec := httptest.NewRecorder()
+	p.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("a foreign Host got %d from /api/whoami, want 403", rec.Code)
+	}
+}
+
+// /p/<id> is a portfolio's prefix, and the page reads it off its own address.
+// A dashboard of one project has none: a tab left there by a portfolio on the
+// same port goes to the project, as the page's own router used to send it. Not
+// a 301, which the browser would keep for the next portfolio.
+func TestAPortfoliosAddressOnASingleProjectOpensTheProject(t *testing.T) {
+	s := portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})
+	for path, want := range map[string]string{
+		"/p/demo/":                    "/",
+		"/p/mi%20app/cost/budget":     "/",
+		"/p/demo/?token=abc&status=x": "/?token=abc&status=x",
+	} {
+		resp := get(t, s, path)
+		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != want {
+			t.Errorf("%s = %d to %q, want 302 to %q", path, resp.StatusCode, resp.Header.Get("Location"), want)
+		}
 	}
 }

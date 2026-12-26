@@ -1,15 +1,19 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/Guria-Studio/orch/internal/notify"
 	"github.com/Guria-Studio/orch/internal/providers"
 )
 
@@ -18,7 +22,8 @@ import (
 const (
 	EventAgentStalled = "agent_stalled"
 	EventAgentLooping = "agent_looping"
-	// EventAgentResumed follows an agent_stalled when the log grows again, so
+	// EventAgentResumed closes an agent_stalled or an agent_waiting when the
+	// log grows again, and an agent_looping when its call stops coming up, so
 	// the last event says whether the agent is still stuck (#533).
 	EventAgentResumed = "agent_resumed"
 )
@@ -31,6 +36,10 @@ const (
 	// loopWindow and loopRepeats: an attempt is looping when one tool call
 	// (tool and target) fills loopRepeats of its last loopWindow calls.
 	loopWindow, loopRepeats = 20, 5
+	// loopOver: a loop has ended when its call fills at most loopOver of the
+	// last loopWindow. Well under loopRepeats, so that a call that comes and
+	// goes around the limit is one loop and not many.
+	loopOver = 2
 )
 
 // agentWatch is what the watch remembers about one running attempt.
@@ -45,13 +54,16 @@ type agentWatch struct {
 	base, prev *liveSample
 	stalled    bool      // reported since the agent last showed work
 	waitingAt  time.Time // when agent_waiting was last recorded; zero when not waiting
-	looped     bool      // reported for this attempt
+	loop       *toolCall // the call of the loop reported and not over, nil when none
+	// loopedVague: a repeated vague call was recorded for the attempt. That is
+	// its own flag, so ordinary edits do not use up the report of a real loop.
+	loopedVague bool
 }
 
 // WatchAgents reads every running attempt's log, at most every watchInterval,
 // and records agent_looping when the agent keeps making the same tool call
-// (once per attempt) and, when the log has been silent for
-// watch.stall_after_s, one of:
+// (once per loop) and, when the log has been silent for watch.stall_after_s,
+// one of:
 //
 //   - agent_waiting: with watch.liveness on, its process group still uses CPU
 //     or moves data, or files grow in its worktree or watch.data_dirs. The
@@ -60,9 +72,19 @@ type agentWatch struct {
 //   - agent_stalled: no sign of life for stall_after_s. Recorded once, again
 //     only after the agent showed work and then stopped.
 //
-// agent_resumed closes either when the log grows again. An agent that has
-// exited is not watched: its task stays in flight while the local verify runs
-// (#992). Called from the run loop, which owns inFlight.
+// Only what the current attempt wrote is read (InFlight.LogFrom).
+//
+// agent_stalled and agent_looping are also sent to the notification
+// channels, once per episode, from one goroutine per call so that a webhook
+// that does not answer never holds the loop. A repeated call that writes a
+// file or a to-do list, or that has no known target, reads the same and may be
+// other work: it is recorded once per attempt with vague set, which no reader
+// takes for a loop (project.IsLoop), and sends nothing.
+//
+// agent_resumed closes a silence when the log grows again, and a loop when its
+// call stops coming up. An agent that has exited is not watched: its task stays
+// in flight while the local verify runs (#992). Called from the run loop, which
+// owns inFlight.
 //
 // ponytail: a 64 KiB tail read per attempt every 30 s, and for a silent one a
 // /proc scan and a walk of its worktree; at a few parallel tasks that is
@@ -82,6 +104,7 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 		}
 	}
 	stallAfter := time.Duration(cfg.StallAfterS) * time.Second
+	var stuck []notify.AgentStuck
 	for pid, e := range s.inFlight {
 		if e.Spawned.Exited() {
 			// The task is in flight until its work is verified, but there
@@ -93,13 +116,19 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 			w = &agentWatch{since: now, lastActive: now}
 			s.watches[pid] = w
 		}
-		tail, size, err := readTail(e.Dispatch.LogPath, watchTail)
+		tail, size, err := readTail(e.Dispatch.LogPath, watchTail, e.LogFrom)
 		if err != nil {
 			continue
 		}
+		if e.LogFrom < 0 {
+			tail = nil // whose calls these are is not known
+		}
+		resumed := false
 		if size != w.size {
-			if w.stalled || !w.waitingAt.IsZero() {
-				s.recordResumed(ctx, e, now.Sub(w.since))
+			if resumed = w.stalled || !w.waitingAt.IsZero(); resumed {
+				silent := now.Sub(w.since)
+				s.recordResumed(ctx, e, fmt.Sprintf("its log grew after %s of silence", silent.Round(time.Second)),
+					map[string]any{"silent_s": int(silent.Seconds())})
 			}
 			w.size, w.since, w.lastActive = size, now, now
 			w.stalled, w.waitingAt, w.base, w.prev = false, time.Time{}, nil, nil
@@ -113,23 +142,52 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 			w.prev = &cur
 		}
 		if silent := now.Sub(w.since); cfg.StallAfterS > 0 && silent >= stallAfter {
-			s.judgeSilence(ctx, e, w, now, silent, stallAfter)
+			if doing, ok := s.judgeSilence(ctx, e, w, tail, now, silent, stallAfter); ok {
+				stuck = append(stuck, stuckMessage(e, doing, silent, false))
+			}
 		}
-		if call, n := repeatedCall(tail); !w.looped && n >= loopRepeats {
-			w.looped = true
-			s.recordWatch(ctx, e, EventAgentLooping,
-				fmt.Sprintf("it made the same call %d times in its last %d: %s", n, loopWindow, call),
-				map[string]any{"call": call, "repeats": n})
+		if w.loop != nil {
+			if n, over := loopEnded(tail, *w.loop); over {
+				if !resumed { // the end of the silence says it already
+					why := "it no longer repeats the same call: " + w.loop.String()
+					s.recordResumed(ctx, e, why, map[string]any{"reason": why})
+				}
+				w.loop = nil
+			} else if resumed && n > loopOver {
+				// The event that closed the silence is now the task's last and
+				// says all is well. Not news, so no message.
+				s.recordLoop(ctx, e, *w.loop, n)
+			}
 		}
+		if call, n := repeatedCall(tail, false); w.loop == nil && n >= loopRepeats {
+			w.loop = &call
+			s.recordLoop(ctx, e, call, n)
+			stuck = append(stuck, stuckMessage(e, call.full(), now.Sub(e.StartedAt), true))
+		} else if call, n := repeatedCall(tail, true); w.loop == nil && !w.loopedVague && n >= loopRepeats {
+			w.loopedVague = true
+			s.recordLoop(ctx, e, call, n)
+		}
+	}
+	// Nothing waits for this goroutine when the run ends: a message decided in
+	// the last moments before `orch run` exits can be lost, which is accepted.
+	if notifier := s.Notify; notifier != nil && len(stuck) > 0 {
+		s.sends.Add(1)
+		go func() {
+			defer s.sends.Done()
+			for _, m := range stuck {
+				notifier.AgentStuck(ctx, m)
+			}
+		}()
 	}
 }
 
 // judgeSilence decides what a log silent for stallAfter or more means: the
-// agent is waiting on work that shows (#524), or it is stuck.
-func (s *Scheduler) judgeSilence(ctx context.Context, e *InFlight, w *agentWatch, now time.Time, silent, stallAfter time.Duration) {
+// agent is waiting on work that shows (#524), or it is stuck. It reports
+// whether this is a new stall, and the last call the agent made before it.
+func (s *Scheduler) judgeSilence(ctx context.Context, e *InFlight, w *agentWatch, tail []byte, now time.Time, silent, stallAfter time.Duration) (string, bool) {
 	if idle := now.Sub(w.lastActive); idle >= stallAfter {
 		if w.stalled {
-			return
+			return "", false
 		}
 		w.stalled, w.waitingAt = true, time.Time{}
 		what := fmt.Sprintf("its log has been silent for %s", silent.Round(time.Second))
@@ -137,26 +195,35 @@ func (s *Scheduler) judgeSilence(ctx context.Context, e *InFlight, w *agentWatch
 			what += fmt.Sprintf(", and its processes and files for %s", idle.Round(time.Second))
 		}
 		s.recordWatch(ctx, e, EventAgentStalled, what, map[string]any{"silent_s": int(silent.Seconds())})
-		return
+		last := ""
+		if calls := toolCalls(tail); len(calls) > 0 {
+			last = calls[len(calls)-1].full()
+		}
+		return last, true
 	}
 	if !w.waitingAt.IsZero() && now.Sub(w.waitingAt) < stallAfter {
-		return
+		return "", false
 	}
 	w.stalled, w.waitingAt = false, now
 	ev := evidence(*w.base, *w.prev)
 	s.logger().Info("the agent is silent but working: "+ev.String(), "task", e.Task.ID)
 	if s.Backend == nil {
-		return
+		return "", false
 	}
 	extra := ev.extra()
 	extra["attempt"], extra["reason"], extra["silent_s"] = e.Attempt, ev.String(), int(silent.Seconds())
 	if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventAgentWaiting, e.Task.ID, string(e.Route.Backend), extra); err != nil {
 		s.logger().Error("recording the agent watch event failed", "task", e.Task.ID, "err", err)
 	}
+	return "", false
 }
 
 func (s *Scheduler) recordWatch(ctx context.Context, e *InFlight, event, what string, extra map[string]any) {
-	s.logger().Warn("the agent may be stuck: "+what+"; `orch task stop --id ID` ends the attempt", "task", e.Task.ID)
+	if extra["vague"] == true {
+		s.logger().Info("the agent repeats a call, which may be ordinary work: "+what, "task", e.Task.ID)
+	} else {
+		s.logger().Warn("the agent may be stuck: "+what+"; `orch task stop --id ID` ends the attempt", "task", e.Task.ID)
+	}
 	if s.Backend == nil {
 		return
 	}
@@ -166,36 +233,118 @@ func (s *Scheduler) recordWatch(ctx context.Context, e *InFlight, event, what st
 	}
 }
 
-// repeatedCall is the tool call that comes up most often among the last
-// loopWindow calls of the log's last attempt, and how often.
-func repeatedCall(tail []byte) (string, int) {
-	var calls []string
+// recordLoop records agent_looping for a call made n times.
+func (s *Scheduler) recordLoop(ctx context.Context, e *InFlight, call toolCall, n int) {
+	extra := map[string]any{"call": call.String(), "repeats": n}
+	if call.vague() {
+		extra["vague"] = true
+	}
+	s.recordWatch(ctx, e, EventAgentLooping,
+		fmt.Sprintf("it made the same call %d times in its last %d: %s", n, loopWindow, call), extra)
+}
+
+// stuckMessage is the message for a stalled or looping attempt.
+func stuckMessage(e *InFlight, doing string, lasted time.Duration, looping bool) notify.AgentStuck {
+	model := e.Route.CLIModel
+	if model == "" {
+		model = e.Task.Model
+	}
+	return notify.AgentStuck{TaskID: e.Task.ID, Model: model, Doing: doing, For: lasted, Looping: looping}
+}
+
+// toolCall is one tool call of the log, its target whole.
+type toolCall struct{ tool, target string }
+
+// String is the call cut as the activity shows it: what the event records and
+// what the loop check compares.
+func (c toolCall) String() string { return c.tool + " " + providers.Bound(c.target) }
+
+// full is the call uncut, for a message: cleaning comes before cutting.
+func (c toolCall) full() string { return c.tool + " " + c.target }
+
+// writes says the tool writes a file or a to-do list (Edit, Write, TodoWrite,
+// apply_patch), by the words of its name: letters inside one are not enough,
+// as "patch" in dispatch.
+func (c toolCall) writes() bool {
+	var words strings.Builder
+	var last rune
+	for _, r := range c.tool {
+		if unicode.IsUpper(r) && unicode.IsLower(last) {
+			words.WriteByte(' ')
+		}
+		words.WriteRune(unicode.ToLower(r))
+		last = r
+	}
+	return slices.ContainsFunc(strings.FieldsFunc(words.String(), func(r rune) bool {
+		return strings.ContainsRune(" _-./", r)
+	}), func(word string) bool {
+		return slices.Contains([]string{"edit", "write", "patch", "todo", "multiedit", "todowrite"}, word)
+	})
+}
+
+// vague says the call's text does not tell one piece of work from another: it
+// writes, or the parser knows no target of it and it is only the tool's name.
+func (c toolCall) vague() bool { return c.target == "" || c.writes() }
+
+// toolCalls are the tool calls of the log's last attempt, in order.
+func toolCalls(tail []byte) []toolCall {
+	var calls []toolCall
 	for _, line := range strings.Split(string(tail), "\n") {
-		for _, st := range providers.ActivityOf([]byte(line)) {
+		for _, st := range providers.FullActivityOf([]byte(line)) {
 			switch st.Kind {
 			case providers.StepStart:
 				calls = calls[:0]
 			case providers.StepTool:
-				calls = append(calls, st.Tool+" "+st.Detail)
+				calls = append(calls, toolCall{st.Tool, st.Detail})
 			}
 		}
 	}
-	if len(calls) > loopWindow {
-		calls = calls[len(calls)-loopWindow:]
-	}
-	counts := map[string]int{}
-	best, most := "", 0
+	return calls
+}
+
+// lastCalls are the last loopWindow tool calls of the log's last attempt.
+func lastCalls(tail []byte) []toolCall {
+	calls := toolCalls(tail)
+	return calls[max(len(calls)-loopWindow, 0):]
+}
+
+// loopEnded is how often a loop's call still comes up among the last calls,
+// and whether the loop is over. It is not while fewer than loopRepeats other
+// calls can be seen: one long output pushes the rest out of the tail.
+func loopEnded(tail []byte, loop toolCall) (int, bool) {
+	calls := lastCalls(tail)
+	n := 0
 	for _, c := range calls {
-		if counts[c]++; counts[c] > most {
-			best, most = c, counts[c]
+		if c.String() == loop.String() {
+			n++
+		}
+	}
+	return n, n <= loopOver && len(calls)-n >= loopRepeats
+}
+
+// repeatedCall is the tool call that comes up most often among the last
+// loopWindow calls of the log's last attempt, and how often; vague picks the
+// vague calls, or the others.
+func repeatedCall(tail []byte, vague bool) (toolCall, int) {
+	counts := map[string]int{}
+	best, most := toolCall{}, 0
+	for _, c := range lastCalls(tail) {
+		if c.vague() != vague {
+			continue
+		}
+		key := c.String()
+		if counts[key]++; counts[key] > most {
+			best, most = c, counts[key]
 		}
 	}
 	return best, most
 }
 
-// readTail is the last n bytes of path and its size. A log not written yet
-// is empty, not an error.
-func readTail(path string, n int64) ([]byte, int64, error) {
+// readTail is the last n bytes of path from offset from on, and the file's
+// whole size. When n cuts into what follows from, the line it cuts is dropped:
+// half a line can be half a token. A log not written yet is empty, not an
+// error.
+func readTail(path string, n, from int64) ([]byte, int64, error) {
 	f, err := os.Open(path) // #nosec G304 -- the engine's own log path
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, 0, nil
@@ -208,24 +357,49 @@ func readTail(path string, n int64) ([]byte, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	off := max(info.Size()-n, 0)
-	buf := make([]byte, info.Size()-off)
+	size := info.Size()
+	if from < 0 || from > size { // unknown, or a log that was emptied since
+		from = 0
+	}
+	off := min(max(size-n, from), size)
+	cut := off > from && off < size
+	if cut {
+		off-- // to see whether the tail begins a line
+	}
+	buf := make([]byte, size-off)
 	_, err = f.ReadAt(buf, off)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, 0, err
 	}
-	return buf, info.Size(), nil
+	if cut {
+		_, buf, _ = bytes.Cut(buf, []byte("\n"))
+	}
+	return buf, size, nil
 }
 
-// recordResumed notes that a stalled agent's log grew again. It is not a
-// warning: the stall it closes was the warning.
-func (s *Scheduler) recordResumed(ctx context.Context, e *InFlight, silent time.Duration) {
-	s.logger().Info("the agent is writing again after a silence", "task", e.Task.ID, "silent", silent.Round(time.Second))
+// logSize is where an attempt about to start will begin writing in its task's
+// log, or -1 when that cannot be known.
+func logSize(path string) int64 {
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return 0
+	case err != nil:
+		return -1
+	}
+	return info.Size()
+}
+
+// recordResumed closes what the watch last said of an agent: a silence, whose
+// extra has silent_s, or a loop, whose extra has the reason. It is not a
+// warning: what it closes was the warning.
+func (s *Scheduler) recordResumed(ctx context.Context, e *InFlight, why string, extra map[string]any) {
+	s.logger().Info("the agent is moving again: "+why, "task", e.Task.ID)
 	if s.Backend == nil {
 		return
 	}
-	if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventAgentResumed, e.Task.ID, string(e.Route.Backend),
-		map[string]any{"attempt": e.Attempt, "silent_s": int(silent.Seconds())}); err != nil {
+	extra["attempt"] = e.Attempt
+	if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventAgentResumed, e.Task.ID, string(e.Route.Backend), extra); err != nil {
 		s.logger().Error("recording the agent watch event failed", "task", e.Task.ID, "err", err)
 	}
 }

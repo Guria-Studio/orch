@@ -268,6 +268,15 @@ export type DirList = workspace$0.DirList;
 export type DiscardFacts = workspace$0.DiscardFacts;
 
 /**
+ * DraftList is what List answers: the drafts, oldest first, and where the
+ * drafts file went when it did not parse.
+ */
+export interface DraftList {
+    "drafts": SavedDraft[] | null;
+    "movedTo": string;
+}
+
+/**
  * The result types of Files, Git and Search live in internal/workspace (arch
  * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
  * keep the bound methods' signatures, and so the bindings' shapes, as they
@@ -518,6 +527,34 @@ export interface Listener {
 }
 
 /**
+ * LiveChat is a conversation still running on this Mac, or on a server this
+ * process is attached to: what a page that was loaded again takes it back with.
+ */
+export interface LiveChat {
+    /**
+     * as it is now, under the desktop's id
+     */
+    "chat": Opened;
+    "folder": string;
+    "agentId": string;
+
+    /**
+     * a turn is in progress
+     */
+    "running": boolean;
+}
+
+/**
+ * OpenTarget is the "open-target" event. Server is "" for this machine, and
+ * Task is "" when the project's tasks are what opens.
+ */
+export interface OpenTarget {
+    "server": string;
+    "project": string;
+    "task": string;
+}
+
+/**
  * Opened describes a new conversation (moved to the workspace seam, F8.1).
  */
 export type Opened = workspace$0.Opened;
@@ -636,6 +673,26 @@ export interface Prefs {
 export type PromptBlock = workspace$0.PromptBlock;
 
 /**
+ * QuitAsk is the "quit-asked" event: the page shows the question, calls
+ * Quit.Ack with Round at once and Quit.Answer when the person decides. The
+ * lists are never null. A file with Kept false has no copy of its last text:
+ * quitting loses it.
+ */
+export interface QuitAsk {
+    "round": number;
+    "files": UnsavedFile[] | null;
+    "chats": QuitChat[] | null;
+}
+
+/**
+ * QuitChat names a conversation a quit would stop in the middle of a turn.
+ */
+export interface QuitChat {
+    "agent": string;
+    "folder": string;
+}
+
+/**
  * RemoteFolder is a folder of a server that this Mac added.
  */
 export interface RemoteFolder {
@@ -722,6 +779,20 @@ export interface SavedConversation {
 }
 
 /**
+ * SavedDraft is the unsaved text of one file. Root is the folder as the page
+ * names it (remote://<server>/<path> for one on a server); Root and Path are
+ * the key. Base is the file version the edits started from, and SavedAt, in
+ * RFC3339 UTC, is set by Keep.
+ */
+export interface SavedDraft {
+    "root": string;
+    "path": string;
+    "text": string;
+    "base": string;
+    "savedAt": string;
+}
+
+/**
  * The result types of Files, Git and Search live in internal/workspace (arch
  * 002, C1 and D3) so a remote host answers with the same JSON. These aliases
  * keep the bound methods' signatures, and so the bindings' shapes, as they
@@ -802,6 +873,17 @@ export interface ServerInfo {
      * from host.info
      */
     "notices"?: workspace$0.Notice[] | null;
+}
+
+/**
+ * SettingsNotice says that the settings did not load at this start: all empty
+ * when they did. MovedTo is where the unreadable file is now; it is empty,
+ * with Error set, when it could not be moved.
+ */
+export interface SettingsNotice {
+    "path": string;
+    "movedTo": string;
+    "error": string;
 }
 
 /**
@@ -1069,6 +1151,16 @@ export interface TerminalEvent {
     "offset"?: number;
     "code"?: number | null;
     "reason"?: string;
+}
+
+/**
+ * UnsavedFile is a file with unsaved changes. Kept is false when their last
+ * text is not in the drafts file.
+ */
+export interface UnsavedFile {
+    "root": string;
+    "path": string;
+    "kept": boolean;
 }
 
 /**

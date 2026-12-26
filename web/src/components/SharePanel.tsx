@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useTunnelCapabilities } from "@/hooks/useTunnelCapabilities"
 import { useTunnelStatus } from "@/hooks/useTunnelStatus"
 import { enableTunnel, startTunnel, stopTunnel } from "@/lib/api"
+import { PROJECT_BASE } from "@/lib/base"
 import { cn } from "@/lib/utils"
 import { t, type MessageKey } from "@/i18n"
 import type { TunnelCapabilities, TunnelProvider, TunnelProviderId, TunnelState, TunnelStatus } from "@/lib/types"
@@ -301,7 +302,7 @@ function InstallGuide({ provider, checking, onCheck }: { provider: TunnelProvide
       {guide ? <CommandBlock command={guide.steps.map((s) => s.command).join("\n")} /> : null}
       <div className="flex flex-wrap items-center gap-2">
         <CheckAgain checking={checking} onCheck={onCheck} />
-        <a href="/system/tools" className="inline-flex h-7 items-center rounded-md border px-2.5 text-xs hover:bg-secondary">
+        <a href={`${PROJECT_BASE}/system/tools`} className="inline-flex h-7 items-center rounded-md border px-2.5 text-xs hover:bg-secondary">
           {t("share.all_tools")}
         </a>
       </div>

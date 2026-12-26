@@ -56,6 +56,9 @@ func (u unfilled) Find(context.Context, string, string) ([]workspace.Entry, erro
 func (u unfilled) Read(context.Context, string, string) (workspace.FileContent, error) {
 	return workspace.FileContent{}, u.Err()
 }
+func (u unfilled) Fresh(context.Context, string, workspace.FreshRequest) (workspace.FreshResult, error) {
+	return workspace.FreshResult{}, u.Err()
+}
 func (u unfilled) Image(context.Context, string, string) (string, error) { return "", u.Err() }
 func (u unfilled) Write(context.Context, string, string, string, string) (workspace.WriteResult, error) {
 	return workspace.WriteResult{}, u.Err()
