@@ -89,6 +89,7 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 		Title: task.Title, Description: task.Description, SpecRef: task.SpecRef,
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, d.Req.TaskID, attempt),
 		SkipReview:   skipReview,
+		Withhold:     s.withholdSecrets(d),
 	})
 	out.VerifyFailure, out.E2E, out.Verify = res.Failure, res.E2E, &res
 	out.VerifyBaseMoved = out.VerifyBaseMoved || baseMoved
