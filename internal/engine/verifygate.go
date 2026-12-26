@@ -90,6 +90,7 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, d.Req.TaskID, attempt),
 		SkipReview:   skipReview,
 		Withhold:     s.withholdSecrets(d),
+		BaseCommit:   s.reviewBase(ctx, d.Req.TaskID),
 
 		ClosesPackage: closesPackage, ClosesPhase: closesPhase,
 	}
