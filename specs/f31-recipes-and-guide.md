@@ -549,7 +549,7 @@ Verify: `go test ./internal/dashboard`
 
 ### F31.3.T2 — IDE: the integration view
 
-A section of Delivery for a local-branch project: work branch against `pr_base`, commits
+A section of Quality > Delivery (`Packages.tsx`, loaded lazily) for a local-branch project: work branch against `pr_base`, commits
 and files, the tasks in it, the two commands with *Copy*, and the warning when the branch
 is checked out with changes. Empty, error and older-orch states.
 
@@ -559,6 +559,9 @@ is checked out with changes. Empty, error and older-orch states.
 | `delivery.work.empty` | Nothing joined yet | Todavía no se unió nada | Nada foi unido ainda |
 | `delivery.work.copy_pr` | Copy the PR command | Copiar el comando del PR | Copiar o comando do PR |
 | `delivery.work.error` | Could not read the branch: {error} | No se pudo leer la rama: {error} | Não foi possível ler o branch: {error} |
+| `delivery.work.commits` | {count} commits | {count} commits | {count} commits |
+| `delivery.work.files` | {count} files | {count} archivos | {count} arquivos |
+| `delivery.work.dirty` | The work branch has uncommitted changes: joining tasks can fail | La rama de trabajo tiene cambios sin commit: la unión puede fallar | O branch de trabalho tem mudanças sem commit: a junção pode falhar |
 
 Done when: these tests pass and were seen failing first —
 in `desktop/frontend/src/integration.test.ts`: each state;
@@ -575,8 +578,8 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
   - `desktop/frontend/src/integration.test.ts`
   - `desktop/frontend/src/shell/Integration.tsx`
   - `desktop/frontend/src/shell/Integration.test.tsx`
-  - `desktop/frontend/src/shell/Delivery.tsx`
-  - `desktop/frontend/src/i18n/parts/delivery.ts`
+  - `desktop/frontend/src/shell/Packages.tsx`
+  - `desktop/frontend/src/i18n/parts/integration.ts`
   - `desktop/README.md`
 
 ### F31.3.T3 — "While you were away" says what it cost
