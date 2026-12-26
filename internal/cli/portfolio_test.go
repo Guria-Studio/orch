@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -387,6 +388,11 @@ func TestPortfolioHandler(t *testing.T) {
 
 	if _, _, err := PortfolioHandler(context.Background(), []string{filepath.Join(dir, "nothing-*")}, nil); err == nil {
 		t.Error("a glob that matches nothing must be an error")
+	}
+	// Alone, a malformed one is a typo in the command: it says what is wrong,
+	// not that no folder matched.
+	if _, _, err := PortfolioHandler(context.Background(), []string{filepath.Join(dir, "alph[a")}, nil); !errors.Is(err, filepath.ErrBadPattern) {
+		t.Errorf("a malformed glob alone = %v, want %v", err, filepath.ErrBadPattern)
 	}
 }
 

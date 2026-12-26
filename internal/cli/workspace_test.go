@@ -296,7 +296,7 @@ func TestAFolderAddedOnAServerNeverStopsItsDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := json.Marshal(map[string]any{"clients": map[string][]string{
-		"mac-a": {folder("demo"), folder("{x}"), folder("broken"), folder("gone[1")}}})
+		"mac-a": {folder("demo"), folder("broken"), folder("gone")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,25 +315,37 @@ func TestAFolderAddedOnAServerNeverStopsItsDaemon(t *testing.T) {
 		}
 	}
 	c, stop := workspaceConn(t, home)
-	defer stop()
-	check(c, "demo", "{x}")
+	defer func() { stop() }()
+	check(c, "demo")
 
-	// A second Mac adds two more.
-	added := []string{folder("a[b"), folder("mi app")}
-	var got struct{ Admitted []string }
-	if err := c.Call(t.Context(), wire.MethodFoldersSync, map[string]any{"client": "mac-b", "folders": added}, &got); err != nil {
-		t.Fatalf("folders.sync: %v", err)
+	// A second Mac adds more, one at a time: each did its own harm (two panics
+	// in the routes, and a glob that does not parse). After each, the daemon
+	// starts again over the same registry.
+	want, added := []string{"demo"}, []string{}
+	for _, name := range []string{"mi app", "{x}", "a[b"} {
+		added, want = append(added, folder(name)), append(want, name)
+		slices.Sort(want)
+		var got struct{ Admitted []string }
+		// Not fatal: what stays in the registry matters most at the next start.
+		if err := c.Call(t.Context(), wire.MethodFoldersSync, map[string]any{"client": "mac-b", "folders": added}, &got); err != nil {
+			t.Errorf("folders.sync with %q: %v", name, err)
+		} else if !slices.Equal(got.Admitted, added) {
+			t.Errorf("admitted = %q, want %q", got.Admitted, added)
+		} else {
+			check(c, want...)
+		}
+		stop()
+		c, stop = workspaceConn(t, home)
+		check(c, want...)
 	}
-	if !slices.Equal(got.Admitted, added) {
-		t.Errorf("admitted = %q, want %q", got.Admitted, added)
-	}
-	check(c, "a[b", "demo", "mi app", "{x}")
 
-	// The daemon starts again over the same registry.
+	// Gone, a[b is no longer a folder's name but a glob that does not parse.
+	if err := os.RemoveAll(folder("a[b")); err != nil {
+		t.Fatal(err)
+	}
 	stop()
 	c, stop = workspaceConn(t, home)
-	defer stop()
-	check(c, "a[b", "demo", "mi app", "{x}")
+	check(c, "demo", "mi app", "{x}")
 }
 
 func TestWorkspaceAttachWithNoDaemonNamesTheSocket(t *testing.T) {
