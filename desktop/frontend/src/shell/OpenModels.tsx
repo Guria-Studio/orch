@@ -3,7 +3,8 @@ import { AlertTriangle, RefreshCw } from "lucide-react";
 import { projectBase, type ProjectTasks } from "../api";
 import { fmt, useT } from "../i18n";
 import "../i18n/openModels";
-import { causeWords, hasSmallRoute, idleWarning, stateKey, type OpenModels as Models, type RouterRoutes } from "../openModels";
+import type { Metrics } from "../delivery";
+import { causeWords, hasSmallRoute, idleWarning, paysRows, stateKey, type OpenModels as Models, type PaysRow, type RouterRoutes } from "../openModels";
 import { errorText } from "../taskApi";
 
 // The open models of a project with a small route (F31): whether their servers
@@ -30,7 +31,8 @@ export function OpenModels(props: Props) {
 }
 
 type Problem = { old: boolean; detail: string };
-type Read = { router: RouterRoutes; models: Models };
+// The figures are read beside the models: one failing keeps the other.
+type Read = { router: RouterRoutes; models: Models; metrics: Metrics | null; metricsError: string };
 
 class Refused extends Error {
   constructor(
@@ -69,9 +71,17 @@ function useOpenModels(base: string, scheduler: Scheduler) {
         if (n === seq.current) setData(null);
         return;
       }
-      const models = await getJSON<Models>(`${base}/api/open-models`);
+      let metrics: Metrics | null = null;
+      let metricsError = "";
+      const [models] = await Promise.all([
+        getJSON<Models>(`${base}/api/open-models`),
+        getJSON<Metrics>(`${base}/api/agent-metrics`).then(
+          (m) => void (metrics = m),
+          (err) => void (metricsError = errorText(err)),
+        ),
+      ]);
       if (n !== seq.current) return;
-      setData({ router, models });
+      setData((before) => ({ router, models, metrics: metrics ?? before?.metrics ?? null, metricsError }));
       setProblem(null);
     } catch (err) {
       if (n === seq.current) setProblem({ old: err instanceof Refused && err.status === 404, detail: errorText(err) });
@@ -109,6 +119,7 @@ function View({ project, onSelect, scheduler = timers }: Props) {
         ))}
       {data && <Servers models={data.models} />}
       {data && <Handovers models={data.models} onSelect={onSelect} />}
+      {data && <Pays data={data} />}
     </section>
   );
 }
@@ -166,5 +177,75 @@ function Handovers({ models, onSelect }: { models: Models; onSelect: (taskId: st
         </ul>
       )}
     </div>
+  );
+}
+
+function Pays({ data }: { data: Read }) {
+  const t = useT();
+  const rows = data.metrics && paysRows(data.metrics, data.router);
+  const th = "border-b border-line px-2 py-1.5 text-right align-bottom font-medium";
+  const td = "border-b border-line px-2 py-1.5 text-right align-top tabular-nums";
+  return (
+    <div className="border-t border-line pt-3">
+      <h4 className="text-xs font-medium">{t("delivery.pays.title")}</h4>
+      {data.metricsError && (
+        <p role="alert" className="mt-1 break-words text-red-300">
+          {t("delivery.pays.error", { error: data.metricsError })}
+        </p>
+      )}
+      {data.metrics && !rows && <p className={`mt-1 ${note}`}>{t("delivery.open.old")}</p>}
+      {rows && rows.length === 0 && <p className="mt-1">{t("delivery.pays.empty")}</p>}
+      {rows && rows.length > 0 && (
+        <>
+          <div className="mt-1 overflow-x-auto">
+            <table className="w-full border-separate border-spacing-0 text-xs">
+              <thead className="text-2xs text-muted-fg">
+                <tr>
+                  <th className="border-b border-line px-2 py-1.5 text-left align-bottom font-medium">{t("delivery.pays.model")}</th>
+                  {(["cost", "time", "handed", "finished", "first_try"] as const).map((c) => (
+                    <th key={c} className={th}>
+                      {t(`delivery.pays.${c}`)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.model}>
+                    <td className="max-w-56 border-b border-line px-2 py-1.5 align-top break-words">
+                      <span className="font-mono text-2xs break-all">{r.model}</span>
+                      {r.open && <span className="ml-1.5 rounded border border-accent/50 px-1 text-3xs text-accent-soft">{t("delivery.pays.open")}</span>}
+                      {r.note && <span className="block text-2xs text-amber-300">{t(`delivery.pays.${r.note}`)}</span>}
+                    </td>
+                    <td className={td}>
+                      <Cost row={r} />
+                    </td>
+                    <td className={td}>{r.agentS === null ? "–" : fmt.duration(r.agentS * 1000)}</td>
+                    <td className={td}>{fmt.number(r.handed)}</td>
+                    <td className={td}>{fmt.number(r.finished)}</td>
+                    <td className={td}>{r.firstTry === null ? "–" : fmt.percent(r.firstTry)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className={`mt-1 ${note}`}>{t("delivery.pays.note")}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+// What a finished task cost, saying how much of it is an estimate and when it
+// is incomplete.
+function Cost({ row }: { row: PaysRow }) {
+  const t = useT();
+  const all = row.cost !== null && row.estimated > 0 && row.cost - row.estimated < 0.005;
+  return (
+    <>
+      <span className="block font-semibold">{row.cost === null ? (row.noPrice ? "" : "–") : fmt.usd(row.cost)}</span>
+      {row.cost !== null && row.estimated > 0 && <span className={`block ${note}`}>{all ? t("delivery.pays.estimated") : t("delivery.pays.part_estimated", { cost: fmt.usd(row.estimated) })}</span>}
+      {row.noPrice && <span className="block text-2xs text-amber-300">{t("delivery.pays.no_price")}</span>}
+    </>
   );
 }

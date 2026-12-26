@@ -15,17 +15,22 @@ const routes = { routes: [{ key: "pi/small", backend: "pi", cli_model: "local/qw
 const server = { server: "http://10.0.0.2:8000", state: "up", routes: ["pi/small"], running: 0, pending: 2, idle_s: 900 };
 const answer = { servers: [server], handovers: [{ task: "T4", from: "pi/small", to: "claude/sonnet", cause: "verify", at: "2026-12-26T09:00:00Z" }] };
 
+const figures = { attempts: 14, tasks: 12, done_tasks: 12, first_attempt: 9, first_attempt_rate: 0.75, handed_over: 3, cost_per_finished_usd: 0.4, estimated_per_finished_usd: 0.1, agent_s_per_finished: 90, unpriced_attempts: 0 };
+const paid = { total: figures, by_route: [{ ...figures, key: "pi/local/qwen" }], by_tier: [] };
+
 let models: () => Response;
+let metrics: () => Response;
 let router: unknown;
 const fetched: string[] = [];
 function stub() {
   router = routes;
+  metrics = () => json(paid);
   fetched.length = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       fetched.push(url);
-      return url.endsWith("/api/router") ? json(router) : models();
+      return url.endsWith("/api/router") ? json(router) : url.endsWith("/api/agent-metrics") ? metrics() : models();
     }),
   );
 }
@@ -108,7 +113,7 @@ describe("the open models panel", () => {
 
   it("is a section of the Delivery view", async () => {
     stub();
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url.endsWith("/api/router") ? routes : url.endsWith("/api/packages") ? [] : answer)));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => json(url.endsWith("/api/router") ? routes : url.endsWith("/api/packages") ? [] : url.endsWith("/api/agent-metrics") ? paid : answer)));
     render(<Packages project={project} onSelect={() => {}} />);
     expect(await screen.findByRole("heading", { name: "Open models" })).toBeTruthy();
   });
@@ -134,5 +139,53 @@ describe("the open models panel", () => {
     await act(async () => tick());
     await flush();
     expect(asks()).toBe(2);
+  });
+});
+
+describe("does the open model pay off", () => {
+  const cells = () => screen.getAllByRole("cell").map((c) => c.textContent);
+
+  it("says per model what a finished task cost and took, and how many went to a stronger one", async () => {
+    stub();
+    models = () => json(answer);
+    await mount();
+    expect(screen.getByRole("heading", { name: "Does the open model pay off?" })).toBeTruthy();
+    expect(screen.getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["Model", "Cost per finished task", "Agent time per finished task", "Sent to a stronger model", "Finished", "Right the first time"]);
+    expect(cells()).toEqual(["pi/local/qwenOpen model", "$0.40$0.10 of it estimated", "1m 30s", "3", "12", "75%"]);
+    expect(screen.getByText(/counts on the model it started on/)).toBeTruthy();
+  });
+
+  it("says too few tasks, no price, and estimated", async () => {
+    stub();
+    models = () => json(answer);
+    metrics = () => json({ ...paid, by_route: [{ ...figures, key: "pi/local/qwen", done_tasks: 4, unpriced_attempts: 1, estimated_per_finished_usd: 0.4 }] });
+    await mount();
+    expect(cells().slice(0, 2)).toEqual(["pi/local/qwenOpen modelToo few tasks to compare", "$0.40estimatedno price"]);
+  });
+
+  it("has an empty, an old-orch and an error state, and keeps the servers", async () => {
+    stub();
+    models = () => json(answer);
+    metrics = () => json({ total: { ...figures, attempts: 0 }, by_route: [], by_tier: [] });
+    await mount();
+    expect(screen.getByText("No attempts recorded yet")).toBeTruthy();
+    cleanup();
+    metrics = () => json({ total: { attempts: 1 }, by_route: [{ key: "pi/x" }], by_tier: [] });
+    await mount();
+    expect(screen.getByText("This server's orch is too old for this view")).toBeTruthy();
+    cleanup();
+    metrics = () => json({ detail: "could not read the project's metrics" }, 500);
+    await mount();
+    expect(screen.getByRole("alert").textContent).toBe("Could not read the figures: could not read the project's metrics");
+    expect(screen.getByText("Server answering")).toBeTruthy();
+  });
+
+  it("is said in Spanish", async () => {
+    stub();
+    models = () => json(answer);
+    await mount();
+    act(() => setLanguage("es"));
+    expect(screen.getByRole("heading", { name: "¿Conviene el modelo abierto?" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Pasaron a un modelo más fuerte" })).toBeTruthy();
   });
 });
