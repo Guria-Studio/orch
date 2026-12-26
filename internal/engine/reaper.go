@@ -288,6 +288,15 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	s.slots.Release(entry.Task.ID)
 	entry.Lock.Release()
 
+	// What this attempt made of the line comments that wait, if any.
+	switch {
+	case stopped || serverDown || handover != "" || sendBack || failingOver || land.conflict != nil || !out.Result.Success:
+	case agentBlocked || verifyFailed || guardBlocked || out.NotCommitted != "" || land.block != "" || noPR != "":
+		s.noteReview(ctx, entry.Task.ID, state.NoteKindReviewWorked)
+	default:
+		s.noteReview(ctx, entry.Task.ID, state.NoteKindReviewPushed)
+	}
+
 	switch {
 	case stopped:
 		return s.finishStopped(ctx, entry, hold)

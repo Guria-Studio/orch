@@ -186,6 +186,9 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 	acted := 0
 	green := map[string]state.TaskRuntime{}
 	for _, row := range pending {
+		if s.commentsWaiting(ctx, row.ID) {
+			continue // line comments came after this row was read
+		}
 		if row.PRURL == "" {
 			// Defensive: a row with no PR has no CI to ask about, and
 			// asking `gh` about an empty URL is an error per tick forever.
@@ -392,6 +395,10 @@ func (p *CIPoller) mergeGreen(ctx context.Context, s *Scheduler, row state.TaskR
 		return false, false
 	}
 	if p.semanticBlocked(ctx, s, row) {
+		delete(p.merges, row.ID)
+		return true, false
+	}
+	if s.commentsWaiting(ctx, row.ID) {
 		delete(p.merges, row.ID)
 		return true, false
 	}

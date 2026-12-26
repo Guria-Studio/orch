@@ -74,6 +74,11 @@ func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 		return "", fmt.Errorf("%s is not accepted, and nothing was merged: reading %s from the forge failed, so what it holds is unknown. "+
 			"Check the connection and `%s auth status`, then accept again: %w", taskID, t.PRURL, forgeCLI(s.VCS.Provider), err)
 	}
+	if head.State != vcs.PRMerged {
+		if err := commentsWaiting(t); err != nil {
+			return "", err
+		}
+	}
 	if head.State != vcs.PRClosed { // a closed PR's refusal is the forge's
 		if err := s.leftBehind(ctx, t, head); err != nil {
 			return "", err
@@ -254,6 +259,9 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 	}
 	// A task that blocked itself can still have its agent at work.
 	if err := s.notDispatched(ctx, t.ID); err != nil {
+		return "", err
+	}
+	if err := commentsWaiting(t); err != nil {
 		return "", err
 	}
 	task := model.Task{ID: t.ID}

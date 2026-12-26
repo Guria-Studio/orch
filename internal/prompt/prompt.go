@@ -50,6 +50,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Guria-Studio/orch/internal/knowledge"
@@ -562,15 +563,50 @@ func renderNotesBlock(notes []string) string {
 }
 
 // ReviewComments is the newest batch of line comments in a task's trail.
-func ReviewComments(comments []json.RawMessage) []state.ReviewComment {
+// Review is the newest batch of review comments and what became of it.
+type Review struct {
+	Comments []state.ReviewComment
+	// Pending: no attempt has worked on it yet.
+	Pending bool
+	// Continue: no attempt has worked on it yet, and it goes on over the
+	// task's branch. PR is the one open on that branch.
+	Continue bool
+	PR       string
+	// Waiting: its work is not published.
+	Waiting bool
+}
+
+// LatestReview reads the trail for the newest batch.
+func LatestReview(comments []json.RawMessage) Review {
+	var worked, pushed bool
 	for i := len(comments) - 1; i >= 0; i-- {
 		var c struct {
-			Kind   string                `json:"kind"`
-			Review []state.ReviewComment `json:"review"`
+			Kind     string                `json:"kind"`
+			Review   []state.ReviewComment `json:"review"`
+			Continue bool                  `json:"continue"`
+			PR       string                `json:"pr"`
 		}
-		if json.Unmarshal(comments[i], &c) == nil && c.Kind == state.NoteKindReview {
-			return c.Review
+		if json.Unmarshal(comments[i], &c) != nil {
+			continue
 		}
+		switch {
+		case c.Kind == state.NoteKindReviewWorked:
+			worked = true
+		case c.Kind == state.NoteKindReviewPushed:
+			pushed = true
+		case c.Kind == state.NoteKindReview && len(c.Review) > 0:
+			pending := !worked && !pushed
+			return Review{Comments: c.Review, Pending: pending, Continue: c.Continue && pending, PR: c.PR, Waiting: !pushed}
+		}
+	}
+	return Review{}
+}
+
+// ReviewComments is the newest batch of review comments in the trail while no
+// attempt has worked on it: what an agent is still asked to do.
+func ReviewComments(comments []json.RawMessage) []state.ReviewComment {
+	if r := LatestReview(comments); r.Pending {
+		return r.Comments
 	}
 	return nil
 }
@@ -584,7 +620,17 @@ func reviewBlock(batch []state.ReviewComment) string {
 	if len(batch) == 0 {
 		return ""
 	}
-	oneLine := func(s string) string { return strings.ReplaceAll(lineBreaks.Replace(s), "\n", " ") }
+	// Control and direction characters would rewrite what a person reads in
+	// the log of the prompt, or hide what the agent is told.
+	clean := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
+				return -1
+			}
+			return r
+		}, lineBreaks.Replace(s))
+	}
+	oneLine := func(s string) string { return strings.ReplaceAll(clean(s), "\n", " ") }
 	var b strings.Builder
 	for _, c := range batch {
 		side := ""
@@ -595,7 +641,7 @@ func reviewBlock(batch []state.ReviewComment) string {
 		if c.Code != "" {
 			fmt.Fprintf(&b, "  the line: %s\n", oneLine(c.Code))
 		}
-		fmt.Fprintf(&b, "  comment:\n    %s\n", strings.ReplaceAll(lineBreaks.Replace(strings.TrimSpace(c.Text)), "\n", "\n    "))
+		fmt.Fprintf(&b, "  comment:\n    %s\n", strings.ReplaceAll(strings.TrimSpace(clean(c.Text)), "\n", "\n    "))
 	}
 	return "Review comments (from the person running orch, on lines of this task's change.\n" +
 		"Do what each one asks; where they and the description disagree, follow them.\n" +
@@ -832,7 +878,8 @@ func isOperatorNote(raw json.RawMessage) bool {
 	var c struct {
 		Kind string `json:"kind"`
 	}
-	return json.Unmarshal(raw, &c) == nil && (isOperatorKind(c.Kind) || c.Kind == state.NoteKindReview)
+	return json.Unmarshal(raw, &c) == nil && (isOperatorKind(c.Kind) || c.Kind == state.NoteKindReview ||
+		c.Kind == state.NoteKindReviewWorked || c.Kind == state.NoteKindReviewPushed)
 }
 
 // isOperatorKind: a note the operator wrote for the task's agent, or their

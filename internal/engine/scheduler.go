@@ -1107,10 +1107,14 @@ func (s *Scheduler) completedDeps(ctx context.Context, task model.Task) []model.
 func (s *Scheduler) taskWorktree(ctx context.Context, task model.Task) (string, string, error) {
 	path, ok := s.retryWorktree[task.ID]
 	delete(s.retryWorktree, task.ID)
-	switch {
-	case ok && fileExists(path):
+	if ok && fileExists(path) {
+		s.keepCommentsPR(ctx, task.ID)
 		return path, "", nil
-	case s.ciRetryPR[task.ID] != "":
+	}
+	if path, ok, err := s.continueWorktree(ctx, task); ok || err != nil {
+		return path, "", err
+	}
+	if s.ciRetryPR[task.ID] != "" {
 		path, err := s.Worktree.Recreate(ctx, task.ID)
 		return path, "", err
 	}

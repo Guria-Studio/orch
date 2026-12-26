@@ -368,8 +368,18 @@ No orch command of an agent, MCP tool or screen writes `hooks.yaml`.
   `{"comments":[{"path","line","side":"new"|"old","code","text"}]}`: operator, this
   machine, same origin (`operatorWrite`); 1 to 30 comments, text up to 1,000 characters,
   code up to 200. 409 for a running task. It writes one note of kind `review_comments`
-  and sends the task back. The prompt has its own block with the newest batch whole;
-  these notes are not among the 5 operator notes, nor an agent's report.
+  and sends the task back. The prompt has its own block with the newest batch whole,
+  without control or direction characters; these notes are not among the 5 operator
+  notes, nor an agent's report. MCP `orch_context` carries the same batch.
+  - **Work not merged.** The next attempt goes on over the task's branch, here or on
+    origin, whichever is ahead (diverged: the task is blocked and neither moves), and
+    pushes to the open PR. Until then orch does not merge it: CI is not polled and
+    Accept refuses. The pre-PR guard reads the whole branch.
+  - **Merged, PR closed, or no branch left.** It starts from the base, and in the last
+    two the answer says that the agent will not have that code.
+  - **Ends** once an attempt has worked on the batch (published, or blocked after the
+    agent finished): no later attempt gets the checkout or the comments from it. Accept
+    waits until something is published. A plain Send back is unchanged.
 - **Packages.** `GET /api/packages`: `[{id, phase, title, tasks:[{id, title, status,
   findings:{blocking, minor}, review_unavailable, review_fallback, e2e, cost_usd}],
   closer_task, verdict}]`. `verdict` is the line starting `Verdict:` of the closing

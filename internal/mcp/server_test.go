@@ -809,3 +809,26 @@ func TestContextCarriesTheOperatorNotes(t *testing.T) {
 		t.Errorf("a task with no notes = %+v, want an empty list", got.Task)
 	}
 }
+
+func TestContextCarriesTheWaitingLineComments(t *testing.T) {
+	cs, _, backend := newTestSession(t)
+	ctx := context.Background()
+	note := func(n state.Note) {
+		t.Helper()
+		if err := backend.AddNote(ctx, "F0.T1", n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note(state.Note{Author: "operator", Kind: state.NoteKindReview, Body: "x",
+		Review: []state.ReviewComment{{Path: "a.go", Line: 2, Side: "new", Text: "rename it"}}})
+	var got contextOut
+	call(t, cs, "orch_context", map[string]any{"task_id": "F0.T1"}, &got)
+	if got.Task == nil || len(got.Task.ReviewComments) != 1 || got.Task.ReviewComments[0].Text != "rename it" {
+		t.Fatalf("task = %+v, want the waiting comments", got.Task)
+	}
+	note(state.Note{Author: "orch", Kind: state.NoteKindReviewPushed, Body: "x"})
+	call(t, cs, "orch_context", map[string]any{"task_id": "F0.T1"}, &got)
+	if got.Task == nil || got.Task.ReviewComments == nil || len(got.Task.ReviewComments) != 0 {
+		t.Errorf("worked on = %+v, want an empty list", got.Task)
+	}
+}

@@ -427,6 +427,11 @@ func (r StateRecorder) TaskEvents(ctx context.Context, taskID string) ([]project
 	return r.Backend.Events(ctx, taskID, 0)
 }
 
+// AddNote writes a note on a task without moving it.
+func (r StateRecorder) AddNote(ctx context.Context, taskID string, note state.Note) error {
+	return r.Backend.AddNote(ctx, taskID, note)
+}
+
 // TaskPR reads the pull request URL recorded for a task; "" when it has none.
 func (r StateRecorder) TaskPR(ctx context.Context, taskID string) (string, error) {
 	t, err := r.Backend.Task(ctx, taskID)
