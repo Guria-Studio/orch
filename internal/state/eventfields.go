@@ -112,7 +112,8 @@ var EventFields = map[string]EventSpec{
 	"reconciled":     written("pid", "reason"),
 	"sprint_done": written("total", "done", "blocked", "todo", "backlog",
 		"in_progress", "dispatched", "mode"),
-	"run_ended": written("reason", "detail"),
+	"run_ended":   written("reason", "detail"),
+	"run_started": written("only_small", "stop_after_s"),
 
 	// Python's; kept so an old database still loads.
 	"resume_adopt":     {},

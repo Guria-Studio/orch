@@ -97,6 +97,7 @@ var iconByEvent = map[string]string{
 	"queue_merged":       "QUEUE",
 	"queue_ejected":      "QUEUE",
 	"run_ended":          "END",
+	"run_started":        "RUN",
 	"budget_pause":       "BUDGET",
 	"budget_resumed":     "BUDGET",
 	"route_paused":       "ROUTE",

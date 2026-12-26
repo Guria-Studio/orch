@@ -212,16 +212,20 @@ func TestRunMethodsRunOnAServer(t *testing.T) {
 	}
 }
 
-// InitOrch is not filled on a server yet: it answers remote.protocol.
-func TestInitOrchOnAServerStaysUnfilled(t *testing.T) {
+// A server has orch.init: InitOrch runs the orch of the server, which here is
+// this test binary playing it (fakeServerOrch). A server without the method
+// answers remote.protocol: internal/workspace/remote's TestInitOnAServer.
+func TestInitOrchOnAServer(t *testing.T) {
 	p, s, _, id := searchServers(t)
 	root, err := s.AddFolder(id, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	p.router = newRouter(&orchHost{}, s)
-	_, err = p.InitOrch(root)
-	wantRunCode(t, err, "remote.protocol")
+	out, err := p.InitOrch(root)
+	if err != nil || !strings.Contains(out, "fake orch: init") {
+		t.Errorf("InitOrch = %q, %v; want the server's orch init", out, err)
+	}
 }
 
 // A server id nobody saved is refused, and so is a folder that is not one

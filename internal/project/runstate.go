@@ -34,6 +34,9 @@ type RunInfo struct {
 	OthersLive bool
 	// Others is the runs, beside this one, whose process is at work.
 	Others []LiveRun
+	// OnlySmall and StopAfterS are RunWire's.
+	OnlySmall  bool
+	StopAfterS int
 }
 
 // LiveRun names a run at work.
@@ -57,13 +60,18 @@ type RunWire struct {
 	EndReason string `json:"end_reason,omitempty"`
 	EndedAt   string `json:"ended_at,omitempty"`
 	EndDetail string `json:"end_detail,omitempty"`
+	// OnlySmall and StopAfterS are the limits the run was started with
+	// (--small, --stop-after), absent for a plain run.
+	OnlySmall  bool `json:"only_small,omitempty"`
+	StopAfterS int  `json:"stop_after_s,omitempty"`
 }
 
 // OnTheWire is i as a client reads it. It is live while an agent of another run
 // works: with --task-locks the newest run may end first, and an end beside
 // "live" would say two things about one project.
 func (i RunInfo) OnTheWire() RunWire {
-	w := RunWire{RunID: i.RunID, Status: RunLive, Mode: i.Mode, StartedAt: i.StartedAt, UpdatedAt: i.UpdatedAt}
+	w := RunWire{RunID: i.RunID, Status: RunLive, Mode: i.Mode, StartedAt: i.StartedAt, UpdatedAt: i.UpdatedAt,
+		OnlySmall: i.OnlySmall, StopAfterS: i.StopAfterS}
 	if i.State == RunLive || i.OthersLive {
 		return w
 	}
@@ -98,6 +106,10 @@ const lockBeforeRun = time.Minute
 // Where nothing proves a run is over, it is live.
 func JudgeRun(run Run, end RunEnd, ev RunEvidence) RunInfo {
 	info := RunInfo{RunID: run.RunID, StartedAt: run.StartedAt, UpdatedAt: run.UpdatedAt, Mode: run.Mode}
+	info.OnlySmall, _ = end.Options["only_small"].(bool)
+	if s, ok := end.Options["stop_after_s"].(float64); ok {
+		info.StopAfterS = int(s)
+	}
 	for _, d := range ev.Dispatches {
 		if d.RunID != run.RunID && ev.Alive(d) {
 			info.OthersLive = true
