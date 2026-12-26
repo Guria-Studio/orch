@@ -102,7 +102,7 @@ The tasks are written on the recommendations.
 |---|---|---|---|---|
 | 1 | The number of the cap (`supervision.max_handovers`; 0 is no cap) | 3 | If nearly every small task fails, the plan or the model is wrong | One number in F29.1.T2 |
 | 2 | The default target, with nothing written | Any Claude Sonnet route, then Codex; with none, block and say what to set | Works with no config | Explicit only: F29.3.T2 drops the last step, and most projects block until they set it |
-| 3 | Read a pi route's server from pi's `models.json` (`baseUrl`, `api`, `apiKey`) | Yes | The address is written in one place; tunnel URLs change | No: each route needs `server:` or gets no pause |
+| 3 | Read a pi route's server address (`baseUrl`) from pi's `models.json` | Yes | The address is written in one place; tunnel URLs change | No: each route needs `server:` or gets no pause |
 
 ## Contracts
 
@@ -138,7 +138,6 @@ pi/qwen-local:
   tier: cheap
   task_size: small
   server: http://127.0.0.1:8080/v1   # optional
-  server_key_env: LLAMA_API_KEY      # optional: name of the variable with its key
 ```
 
 - `server` is an `http` or `https` URL with no user or password in it, or `none` (never
@@ -146,22 +145,21 @@ pi/qwen-local:
   `/models` answers.
 - Without it, a `pi` route takes `providers.<provider>.baseUrl` from `models.json` in
   `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`), where `<provider>` is `cli_model` up to
-  the first `/`. Only `baseUrl`, `api` and `apiKey` are read. No server: no file, no such
+  the first `/`. Of that provider only `baseUrl` is taken, and `api` is looked at to know
+  whether the address has a `/models`. No server: no file, no such
   provider, no `baseUrl`, a value with `$`, or an `api` that is written and does not start
   with `openai` (those have no `/models` under the base).
 - Other backends have a server only when `server` says so.
-- **The key**, for the probe only, never stored or printed: the variable named by
-  `server_key_env`; else pi's `apiKey` when it is a literal, `$NAME` or `${NAME}`. A
-  `!command` value is not run.
 - **Probe:** `GET <server, without userinfo and trailing slash>/models`, 5 s, no
-  redirects followed, `Authorization: Bearer <key>` when there is a key.
+  redirects followed, no `Authorization` header.
 
 | Answer | Means |
 |---|---|
-| 2xx | up |
-| 401 or 403, with a key sent | up, but rejects the key: pause, saying so |
-| 401 or 403, with no key to send | up: orch cannot tell, and the agent's own failure will (`permission`) |
+| 2xx, 401 or 403 | up: something answered |
 | anything else, an error, a timeout | down |
+
+A probe cannot tell whether the server accepts the agent's key. A rejected one shows
+when the agent runs (F29.2.T3).
 
 Every probe runs off the run loop.
 
@@ -402,10 +400,11 @@ Verify: `make web && go test ./internal/state ./internal/providers ./internal/da
 
 Add `Config.Supervision` with the keys, defaults and known-key list of *Config keys*; a
 `small_attempts` below 1 is 1, a `max_handovers` below 0 is 0. Add `RouteEntry.Server`
-and `ServerKeyEnv` with the validation of *Route fields*. The frozen config goldens in
+with the validation of *Route fields*. The frozen config goldens in
 `internal/config/testdata/` must not move: follow what the Go-only `watch` block does.
 Document them in `docs/CONFIG.md`, saying that the behaviour arrives with F29, and in one
-line: a server behind a public tunnel needs a key.
+line: a server behind a public tunnel needs a key, set in the agent's own
+configuration; orch never reads it.
 
 Done when: these tests pass and were seen failing first —
 in `internal/config/config_test.go`: the defaults with no block, each key read, the two
@@ -415,7 +414,7 @@ errors for `ftp://x`, `http://u:p@x` and `x:8080`.
 Verify: `go test ./internal/config ./internal/router ./internal/model`
 
 - **Model**: claude/sonnet
-- **Estimate**: 3h
+- **Estimate**: 2h
 - **Reason**: Two declarations with validation, in code that has many like them.
 - **Dependencies**:
 - **Files**:
@@ -484,25 +483,24 @@ Verify: `go test ./internal/cli ./internal/doctor`
 ### F29.2.T1 — A route's server, its probe and its redaction
 
 New file `internal/providers/server.go`, as in *Route fields*:
-`ServerFor(route model.RouteEntry, piDir string, env func(string) string) (Server, bool)`
-with `Server{URL, Key string}`; `Probe(ctx, client, Server) (ProbeResult, error)` with
-`up`, `badKey`, `down`; `RedactServer(url) string`; `ScrubServer(text, url) string`.
-`Probe` returns errors already scrubbed.
+`ServerURL(route model.RouteEntry, piDir string) string` ("" is none);
+`Probe(ctx, client, url string) error` (nil is up); `RedactServer(url) string`;
+`ScrubServer(text, url) string`. `Probe` returns errors already scrubbed.
 
 Done when: these tests pass and were seen failing first —
 in `internal/providers/server_test.go`, with a temporary `models.json` and an
 `httptest` server: `server` wins over `models.json`; `none`; pi without file, provider
 or `baseUrl`; a `$` value; an `api` of `anthropic-messages`; another backend with no
-`server`; the key from each source, and `!command` not run; every row of the probe
-table; a redirect is not followed; and one URL with a key in its userinfo, its path and
-its query, of which `RedactServer`, `ScrubServer` over a `*url.Error` and over a message
-that repeats the parts, and `Probe`'s error show none.
+`server`; every row of the probe table; a redirect is not followed; no `Authorization`
+header arrives, also for an address with userinfo; and one URL with a secret in its
+userinfo, its path and its query, of which `RedactServer`, `ScrubServer` over a
+`*url.Error` and over a message that repeats the parts, and `Probe`'s error show none.
 
 Verify: `go test ./internal/providers`
 
 - **Model**: claude/sonnet
-- **Estimate**: 3h
-- **Reason**: Four pure functions with their cases listed.
+- **Estimate**: 2h
+- **Reason**: Four small pure functions with their cases listed.
 - **Dependencies**: F29.1.T2
 - **Files**:
   - `internal/providers/server.go`
@@ -520,7 +518,8 @@ dispatched on this tick; no attempt, no event, lock released, defer reason
 `server-down:<redacted>`, `route_paused` with every route of that server, and
 `ServerDown`.
 
-**While paused**, probe every 15 s. Two ups in a row resume it: `route_resumed`,
+**While paused** with reason `down`, probe every 15 s (the other two reasons are timed,
+F29.2.T3). Two ups in a row resume it: `route_resumed`,
 `ServerBack`, and the tasks dispatch on the next refill. Anything else starts the count
 again. A server paused again within 10 minutes of resuming writes its event but sends no
 second `ServerDown`.
@@ -531,8 +530,8 @@ first probe finds out. Two processes (`--task-locks`) each probe and notify.
 
 Done when: these tests pass and were seen failing first —
 in `internal/engine/pause_test.go`, with a fake probe and clock: down from the start
-dispatches nothing and uses no attempt; a slow probe does not block a tick; `badKey`
-pauses with its reason; two ups resume; up, down, up does not; every route paused keeps
+dispatches nothing and uses no attempt; a slow probe does not block a tick; two ups
+resume; up, down, up does not; every route paused keeps
 the run open; a route with no server never probes; no event or log line holds the URL's
 path.
 
@@ -559,26 +558,38 @@ is never reclassified.
 
 | Case | What orch does |
 |---|---|
-| The probe is not up | `server_down`; pause the server (event written after the attempt's outcome) |
+| The message holds a 401 or 403 status, `unauthorized`, `forbidden` or `invalid api key` | `server_down`; pause the server at once, reason `key` |
+| The probe is not up | `server_down`; pause the server, reason `down` |
 | Up, and the message holds `econnrefused`, `connection refused`, `connection error`, `enotfound` or `fetch failed` | `server_down` |
 | Up, and the failure is `transient` by a 5xx (`internal server error`, `bad gateway`, `service unavailable`, `gateway timeout`, a 500/502/503/504 status), or the message holds `out of memory` | `server_down` |
 | Else | as today |
+
+First row that applies. A pause here writes `route_paused` after the attempt's outcome,
+and sends `ServerDown`. A rejected key is the server's problem, not the task's, so it
+never ends as `permission` on a route with a server. The attempt's recorded reason is
+then `the server rejects the key`, in place of the agent's message, which may repeat part
+of a secret; a filesystem `permission denied` does not match the row.
 
 A `server_down` attempt is not a failure of the task: no `handleFailure`, no retry note,
 no hand-over, no try counted; it keeps its worktree (*The worktree of a failed attempt*)
 and goes back in the retry queue with **the same attempt number** and route, 15 s later.
 
 Three `server_down` in a row on one server with the probe up pause it with reason
-`failing`. A probe cannot resume that one, since it was already answering: after 10
-minutes it resumes by itself (`route_resumed`), with the count left at two, so one more
-such failure pauses it again. A successful or otherwise-failed attempt on the server sets
-the count to zero.
+`failing`.
+
+**Resuming `key` and `failing`.** A probe cannot resume them, since the server was already
+answering: after 10 minutes the server resumes by itself (`route_resumed`) and the tasks
+try again. For `failing` the count is left at two, so one more such failure pauses it
+again; `key` pauses again at the first. A successful or otherwise-failed attempt on the
+server sets the count to zero.
 
 No capture of pi against a closed port is needed: the markers above are the test input.
 
 Done when: these tests pass and were seen failing first —
 in `internal/engine/pause_classify_test.go`: each row; the same attempt number and the
-worktree kept; a commit that fails blocks; three in a row pause with `failing`, ten
+worktree kept; a commit that fails blocks; a 401 pauses at once with `key`, spends no
+attempt, hands nothing over, records none of the message, and ten minutes resume it;
+three in a row pause with `failing`, ten
 minutes resume it and one more pauses; a success resets the count; the event holds no
 part of a URL from the message.
 
