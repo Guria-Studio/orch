@@ -171,6 +171,21 @@ func TestToolsListIsEveryTool(t *testing.T) {
 	}
 }
 
+// Approving what leaves the machine or what runs on it is the person's: no
+// tool does it (F30).
+func TestNoToolApproves(t *testing.T) {
+	cs, _, _ := newTestSession(t)
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	for _, tool := range res.Tools {
+		if strings.Contains(tool.Name, "approv") || strings.Contains(tool.Name, "hook") {
+			t.Errorf("tool %s", tool.Name)
+		}
+	}
+}
+
 // ---- the start -> finish cycle --------------------------------------------
 
 // TestStartFinishCycle walks the path an agent actually takes, and checks the

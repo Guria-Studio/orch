@@ -148,6 +148,9 @@ lifted. What the agent may touch:
   `~/bin` and not the home directory. Neither is `~/.orch/run` (where the
   remote workspace daemon keeps the token its clients present), anything in
   it or above it (`~/.orch`), even when `sandbox_allow` or `PATH` names it.
+  The same holds for your two [personal files](#personal-files),
+  `~/.orch/approvals.json` and `~/.orch/hooks.yaml`, and for a symlink that
+  leads to any of them.
 
 **`sandbox_allow`** lists extra paths a sandboxed agent may read and write
 (`~/` is `$HOME`): a hook in your `~/.claude/settings.json` that runs a script
@@ -2056,6 +2059,71 @@ run.
 
 ---
 
+## Personal files
+
+Two files in your home say what may be sent or run in your name on this
+machine. They are yours: no project holds them, and no project config can set
+what is in them (a `hooks` key in `config.yaml` is an unknown key).
+
+| File | Holds | Written by | Refused when |
+|---|---|---|---|
+| `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks` | not a regular file, not yours, any permission for group or others (it is written 0600) |
+| `~/.orch/hooks.yaml` | your commands | you, in an editor | not a regular file, not yours, writable by group or others, does not parse |
+
+Both are also refused when `~/.orch` is not yours or is writable by group or
+others, or when `HOME` is not an absolute path. A refused file approves
+nothing, orch says why, and `orch approve` does not overwrite it.
+`approvals.json` inside the project it would approve counts for nothing.
+
+**`orch approve`** shows what you are about to approve and writes only when you
+type `yes`. It refuses with no terminal and when `ORCH_TASK_ID` is set, and no
+flag skips that.
+
+- `orch approve ocr` shows the project's folder, its `origin` and the sentence
+  `Open Code Review will send this project's code to <OpenRouter | the provider
+  <name> of your OCR settings> (model <id>).`, from `verify.ocr_provider` and
+  `verify.review_model`. The approval is for that folder, with symlinks
+  resolved: another clone, or the same one moved, asks again, and so does
+  another provider, model or `origin`. The `origin` is kept without user or
+  password, as it is written: changing it from ssh to https asks again. An
+  address with a query or one that cannot be taken apart is kept as a digest.
+- `orch approve hooks` shows each hook's events, command and timeout, and
+  whether it is approved or new or changed. orch does not run hooks yet
+  (F30.3.T2).
+
+### `hooks.yaml`
+
+```yaml
+hooks:
+  - events: [needs_attention, run_ended]
+    command: ["/usr/local/bin/my-notify", "--quiet"]
+    timeout_s: 30        # default 30, at most 300
+```
+
+The events are `needs_attention`, `agent_cut`, `task_handed_over`,
+`server_down`, `server_back` and `run_ended`. An entry is skipped, with a
+warning, when `command[0]` is not an absolute path, it names no event, or one
+is unknown. An unknown key makes the file not parse.
+
+A hook's approval covers its events, argv, timeout and the content of every
+argv element that is an absolute path to a file, so a script named by its full
+path is covered too (`["/bin/sh", "/Users/me/x.sh"]`). **Not covered**: a
+script named by a relative path, and the files a script calls.
+
+### What an approval is worth
+
+These checks stop accidents and a cloned repository's settings, **not a hostile
+agent running as the same user**, which without a sandbox (macOS has none) can
+fake a terminal, unset the variable or write the file.
+
+With `dispatch.sandbox` (Linux), the agent's own process cannot open either
+file. That does not reach code the agent leaves behind to be run later outside
+the sandbox: your project's `verify.commands`, `verify.e2e` and `verify.app`
+run unconfined, as do git hooks or tool settings in a folder the sandbox lets
+the agent write (its CLI's config, `~/.cache`).
+
+---
+
 ## Keys that are ignored
 
 orch carries on. It does **not** fail: a config written by an older version
@@ -2146,7 +2214,8 @@ orch's own state outside the project is under `~/.orch/`: the update check's
 cache (`update-check.json`) and the agent CLIs' latest versions
 (`cli-versions.json`), `install_id` only when telemetry is on
 ([`TELEMETRY.md`](TELEMETRY.md)), `credentials` after `orch cloud login` /
-`orch cloud setup`, and the desktop app's `bin/`, `workspace/` and `run/`.
+`orch cloud setup`, your [personal files](#personal-files) (`approvals.json`
+after `orch approve`), and the desktop app's `bin/`, `workspace/` and `run/`.
 Those are not announced on each write; `ORCH_NO_UPDATE_CHECK=1` stops the two
 caches.
 

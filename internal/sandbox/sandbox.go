@@ -139,10 +139,11 @@ func For(o Options) Policy {
 // privateHome are $HOME paths no policy may open, whatever asked for them
 // (a PATH entry, sandbox_allow): ~/.orch/run holds the token that lets a
 // process drive the remote workspace daemon, which runs unconfined
-// (internal/workspace/daemon, TokenPath). A rule on it, on anything inside
-// it or on a directory above it (~/.orch) is dropped; Landlock has no deny
-// rule, so it must never be covered at all.
-var privateHome = []string{".orch/run"}
+// (internal/workspace/daemon, TokenPath), and the two personal files say what
+// may be sent or run in the person's name (internal/approvals). A rule on one,
+// on anything inside it or on a directory above it (~/.orch) is dropped;
+// Landlock has no deny rule, so it must never be covered at all.
+var privateHome = []string{".orch/run", ".orch/approvals.json", ".orch/hooks.yaml"}
 
 // clean drops empty, relative and too-wide paths and duplicates, keeping the
 // first occurrence's order so the argv is stable.
@@ -154,13 +155,29 @@ func clean(paths []string, home string) []string {
 			continue
 		}
 		p = filepath.Clean(p)
-		if p == "/" || (home != "" && home != "/" && isWithin(home, p)) || seen[p] || private(p, home) {
+		// The launcher follows a symlink when it opens a rule's path, so
+		// where it leads counts as much as its name.
+		if seen[p] || forbidden(p, home) || forbidden(resolve(p), resolve(home)) {
 			continue
 		}
 		seen[p] = true
 		out = append(out, p)
 	}
 	return out
+}
+
+// forbidden reports whether no policy may hold a rule on p.
+func forbidden(p, home string) bool {
+	return p == "/" || (home != "" && home != "/" && isWithin(home, p)) || private(p, home)
+}
+
+// resolve follows the symlinks of p; a path that cannot be resolved (it does
+// not exist) is as it is.
+func resolve(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	return p
 }
 
 // private reports whether a rule on p would reach one of privateHome: p is

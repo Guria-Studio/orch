@@ -116,7 +116,7 @@ func newRootCmd(version string) (*cobra.Command, *projectFlags) {
 		newInstallSkillsCmd(flags), newDoctorCmd(flags))
 	group("run",
 		newRunCmd(flags), newEstimateCmd(flags), newTaskCmd(flags),
-		newResetCmd(flags), newValidateCmd(flags))
+		newResetCmd(flags), newValidateCmd(flags), newApproveCmd(flags))
 	group("follow",
 		newStatusCmd(flags), newExplainCmd(flags), newTasksCmd(flags), newTUICmd(flags), newWaitCmd(flags),
 		newDashboardCmd(flags), newEventsCmd(flags), newLogsCmd(flags), newGraphCmd(flags),
