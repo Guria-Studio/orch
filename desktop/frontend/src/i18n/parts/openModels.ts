@@ -32,7 +32,7 @@ export const en = {
   "delivery.pays.no_price": "no price",
   "delivery.pays.estimated": "estimated",
   "delivery.pays.part_estimated": "{cost} of it estimated",
-  "delivery.pays.note": "Each task counts on the model it started on, with everything spent on it, on the stronger model too",
+  "delivery.pays.note": "Each task counts on the model it started on, with everything spent on it, on the stronger model too, reviews included",
   "delivery.pays.empty": "No attempts recorded yet",
   "delivery.pays.error": "Could not read the figures: {error}",
 };
@@ -66,7 +66,7 @@ export const es: Shape<typeof en> = {
   "delivery.pays.no_price": "sin precio",
   "delivery.pays.estimated": "estimado",
   "delivery.pays.part_estimated": "{cost} de eso estimado",
-  "delivery.pays.note": "Cada tarea cuenta en el modelo en el que empezó, con todo lo que se gastó en ella, también en el modelo más fuerte",
+  "delivery.pays.note": "Cada tarea cuenta en el modelo en el que empezó, con todo lo que se gastó en ella, también en el modelo más fuerte, con las revisiones",
   "delivery.pays.empty": "Todavía no hay intentos registrados",
   "delivery.pays.error": "No se pudieron leer las cifras: {error}",
 };
@@ -100,7 +100,7 @@ export const pt: Shape<typeof en> = {
   "delivery.pays.no_price": "sem preço",
   "delivery.pays.estimated": "estimado",
   "delivery.pays.part_estimated": "{cost} disso estimado",
-  "delivery.pays.note": "Cada tarefa conta no modelo em que começou, com tudo o que se gastou nela, também no modelo mais forte",
+  "delivery.pays.note": "Cada tarefa conta no modelo em que começou, com tudo o que se gastou nela, também no modelo mais forte, com as revisões",
   "delivery.pays.empty": "Ainda não há tentativas registradas",
   "delivery.pays.error": "Não foi possível ler os números: {error}",
 };

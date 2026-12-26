@@ -8,11 +8,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/config"
@@ -21,6 +23,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/findings"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
+	"github.com/Guria-Studio/orch/internal/ocrtool"
 	"github.com/Guria-Studio/orch/internal/preflight"
 	"github.com/Guria-Studio/orch/internal/pricing"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -233,7 +236,7 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	used := usedBackends(run.Tasks, run.Router, paths.TasksJSON())
 	warnMissingPermissions(os.Stderr, paths.Root, used)
 	warnMissingToolchain(os.Stderr, paths.Root, cfg, used)
-	warnReviewer(os.Stderr, cfg, used)
+	noteReviewer(ctx, os.Stderr, paths.Root, cfg, used)
 	if !opts.isolated {
 		noteOutdatedCLIs(ctx, os.Stderr, used, cliLatest(cfg))
 	}
@@ -258,6 +261,34 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		return withSilentExitCode(code)
 	}
 	return nil
+}
+
+// ocrApproved is whether Open Code Review is sent this project's code. The
+// run's own wiring says why an approval could not be read.
+func ocrApproved(ctx context.Context, root string, cfg config.Config) bool {
+	return approvals.ValidOCR(cfg.Verify.OCRProvider, cfg.Verify.ReviewModel) == nil && doctor.OCRApproved(ctx, root, cfg, nil)
+}
+
+// noteReviewer is warnReviewer, and for Open Code Review says where the code
+// goes, or how to approve it (F30). Whatever OCR cannot review goes to another
+// provider, so it warns too when there is none.
+func noteReviewer(ctx context.Context, w io.Writer, root string, cfg config.Config, used []string) {
+	if !doctor.OCRReviews(cfg) {
+		warnReviewer(w, cfg, used)
+		return
+	}
+	v := cfg.Verify
+	approved := ocrApproved(ctx, root, cfg)
+	if approved {
+		_, _ = fmt.Fprintf(w, "note: %s\n", approvals.OCRSentence(v.OCRProvider, v.ReviewModel))
+	} else {
+		_, _ = fmt.Fprintln(w, "note: Open Code Review is not approved for this project on this machine, "+
+			"so it is sent nothing: run `orch approve ocr`.")
+	}
+	if !approved || !doctor.OCRUsable(ocrtool.CheckOCR(ctx, os.Environ())) {
+		cfg.Verify.Reviewer = ""
+		warnReviewer(w, cfg, used)
+	}
 }
 
 // reportRunSummary prints the summary of the run that just ended, and posts
@@ -385,9 +416,14 @@ func notePreflight(ctx context.Context, w io.Writer, p *project.Project, run *en
 		Only: opts.only, MaxTasks: opts.maxTasks, OnlySmall: opts.small, Providers: states,
 		WorktreeMode: opts.worktreeMode || p.Config.Dispatch.WorktreeMode,
 	}
-	writePreflight(w, awaitPreflight(w, time.After(preflightSlow), func() []preflight.Problem {
+	problems := awaitPreflight(w, time.After(preflightSlow), func() []preflight.Problem {
 		return preflight.Check(ctx, src)
-	}))
+	})
+	// noteReviewer says how to approve; the line here would say it again.
+	if doctor.OCRReviews(p.Config) && !ocrApproved(ctx, p.Paths.Root, p.Config) {
+		problems = slices.DeleteFunc(problems, func(pr preflight.Problem) bool { return pr.Code == preflight.CodeOCRNotReady })
+	}
+	writePreflight(w, problems)
 }
 
 // preflightSlow is how long the check may take before `orch run` says what it
@@ -415,6 +451,7 @@ func writePreflight(w io.Writer, problems []preflight.Problem) {
 		preflight.CodeModelNotListed:       "no key in this environment, or the model is gone",
 		preflight.CodeReviewModelNotListed: "no key in this environment, or the model is gone",
 		preflight.CodeBaseDirty:            "commit or stash them, or a finished task may not land",
+		preflight.CodeOCRNotReady:          "until then another AI reviews and spends its quota, or nobody does",
 	}
 	for _, p := range problems {
 		detail := p.Detail

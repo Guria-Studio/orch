@@ -244,3 +244,28 @@ func TestCheckBaseDirty(t *testing.T) {
 	git("switch", "-qc", "other")
 	check("the base checked out nowhere")
 }
+
+// F30: Open Code Review that would be sent nothing is said, with doctor's words.
+func TestCheckOCRNotReady(t *testing.T) {
+	fakeCLIs(t, map[string]string{"claude": "exit 0"})
+	t.Setenv("HOME", t.TempDir())
+	src := source(todo("T-1", "claude/sonnet"))
+	src.Root = t.TempDir()
+	src.Config.Verify.Enabled, src.Config.Verify.Review = true, true
+	src.Config.Verify.Reviewer, src.Config.Verify.ReviewModel = "ocr", "vendor/model-1"
+
+	problems := Check(context.Background(), src)
+	if len(problems) != 1 || problems[0].Code != CodeOCRNotReady {
+		t.Fatalf("problems = %+v, want ocr_not_ready", problems)
+	}
+	for _, want := range []string{"orch approve ocr", "ocr is not installed"} {
+		if !strings.Contains(problems[0].Detail, want) {
+			t.Errorf("detail lacks %q: %s", want, problems[0].Detail)
+		}
+	}
+
+	src.Config.Verify.Reviewer = "claude"
+	if g := got(Check(context.Background(), src)); len(g) != 0 {
+		t.Errorf("another reviewer: %q", g)
+	}
+}

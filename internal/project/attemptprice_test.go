@@ -8,6 +8,19 @@ import (
 	"github.com/Guria-Studio/orch/internal/pricing"
 )
 
+func TestPriceAttemptReviews(t *testing.T) {
+	row := func(model string, cost float64) any {
+		return map[string]any{"cli_model": model, "cost_usd": cost, "tokens_in": 100.0}
+	}
+	e := Event{EventType: "verify_passed", Extra: map[string]any{"review_spend": []any{
+		row("haiku", 0.25), row("haiku", 0.5), row("an-invented-model", 0),
+	}}}
+	got := PriceAttempt(e, pricing.Load("")).Extra
+	if got["priced_usd"] != 0.75 || got["unpriced_reviews"] != 1 {
+		t.Errorf("reviews = %v", got)
+	}
+}
+
 func TestPriceAttempt(t *testing.T) {
 	prices := pricing.Load("")
 	outcome := func(model string, cost float64, in float64) Event {

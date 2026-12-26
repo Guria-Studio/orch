@@ -74,6 +74,18 @@ nowhere, or has no heading for the ref's `#anchor`, dispatches with a prompt
 that says so. `orch atomize` warns about unpushed specs and `orch validate`
 reports every dangling `specRef` as a `spec.missing` warning.
 
+A spec, a review checklist or a knowledge rule goes into what a provider is
+sent. orch never reads one from `.git` or from a secret file (`.env` files
+other than templates, private keys, credential files), and reviewers do not
+follow a path written outside the repository. A symbolic link that leaves the
+repository is followed when it is yours: the base branch has it, or your own
+checkout holds it untracked (a `specs` folder linked to your notes, say). It
+is refused when the task added or changed it. What a review goes without is in
+its record (`brief_left_out`); what a task's prompt goes without is a
+`warning:` in the run's output. Spec titles in reports and exports, and the
+lesson lists of the CLI and the dashboard, are sent nowhere and read as they
+are.
+
 ### `state`
 
 ```yaml
@@ -1274,6 +1286,13 @@ files*). Then, for each task:
 - **Findings.** `critical` and `high` send the task back; `medium`, `low` and
   no severity are kept as minor.
 
+`orch run` says where the code goes, or that `orch approve ocr` is missing.
+`orch doctor` (`verify.reviewer`) says the same, warns when `ocr` is missing,
+old or another program, and says whether a key is set: it has `ocr` review
+nothing (`--from HEAD --to HEAD`, in an empty repository), which sends nothing
+and costs nothing. It does not check that the key works; with an `api_key_cmd`
+in those settings, that command runs.
+
 A run uses `--effort low`. Its cost is not part of orch's spend or budgets. OCR
 keeps each conversation, with code, under `~/.orch/ocr/sessions`; orch removes
 its own after every run. What an orch that was killed left there, and its
@@ -2157,8 +2176,10 @@ route it lands on.
 
 **A small task stays in its files.** With `verify.enabled`, an attempt on a small
 route whose task lists `files` fails the verify when its change touches another
-path; a rename counts as both its names, and an entry may be a file, a directory
-or a glob. Also allowed: the lockfiles of `package.json`, `go.mod`, `Cargo.toml`
+path; a rename counts as both its names. An entry may be a file, a directory or a
+glob (`**` for any depth); `.`, `./` and `**` are the whole project, and a line or
+an anchor after a path is ignored. A list with only words in it, none a path, is
+not checked. Also allowed: the lockfiles of `package.json`, `go.mod`, `Cargo.toml`
 and `pyproject.toml`, new files whose name says they are tests (`_test.go`,
 `.test.`, `.spec.`, `test_*.py`), and what orch itself leaves in the worktree
 (`.orch-ci-feedback.md`, `.orch-package.diff`, `.orch/knowledge/`,

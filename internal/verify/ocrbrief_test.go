@@ -162,3 +162,16 @@ func TestOCRSecondReviewersCutFile(t *testing.T) {
 		t.Errorf("second %q, not read %v, unavailable %q", res.SecondReviewer, res.NotRead, res.ReviewUnavailable)
 	}
 }
+
+// git quotes a name outside ASCII in the diff's header.
+func TestOCRSecondReviewersCutFileWithAQuotedName(t *testing.T) {
+	r := newOCRRig(t)
+	r.git("config", "core.quotePath", "true")
+	r.commit(map[string]string{"bigé.go": "package a\n" + strings.Repeat("// filler line filler line filler line\n", 8000)})
+	r.set("preview.json", `{"files":[{"path":"store.go","will_review":true},{"path":"bigé.go","will_review":false,"exclude_reason":"too_large"}]}`)
+	res := r.verify()
+	want := contract.UnreadFile{File: "bigé.go", Reason: "too_large, and cut from claude's diff"}
+	if len(res.NotRead) != 1 || res.NotRead[0] != want {
+		t.Errorf("not read %v, unavailable %q", res.NotRead, res.ReviewUnavailable)
+	}
+}

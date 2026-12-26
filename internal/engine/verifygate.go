@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/contract"
 	bundle "github.com/Guria-Studio/orch/internal/evidence"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
@@ -260,9 +262,35 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 	if manifest != "" {
 		extra["evidence"] = manifest
 	}
+	if rows, ok := s.reviewSpend(ctx, entry); ok {
+		extra["review_spend"] = rows
+	}
 	if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, event, id, string(entry.Route.Backend), extra); err != nil {
 		s.logger().Error("recording the verify result failed", "task", id, "err", err)
 	}
+}
+
+// reviewSpend is what the reviews of entry's attempt cost, one spend row each;
+// false when they cannot be read, and the event then says nothing of them.
+func (s *Scheduler) reviewSpend(ctx context.Context, entry *InFlight) ([]map[string]any, bool) {
+	b, ok := s.Backend.(interface {
+		AllSpend(context.Context, time.Time) ([]state.Spend, error)
+	})
+	if !ok || entry.Spawned == nil {
+		return nil, false
+	}
+	spent, err := b.AllSpend(ctx, entry.Spawned.StartedAt.Truncate(time.Second))
+	if err != nil {
+		s.logger().Error("reading what the review cost failed", "task", entry.Task.ID, "err", err)
+		return nil, false
+	}
+	rows := []map[string]any{}
+	for _, row := range spent {
+		if task, _, ok := state.ReviewedTask(row.TaskID); ok && task == entry.Task.ID {
+			rows = append(rows, costFields(row))
+		}
+	}
+	return rows, true
 }
 
 // recordEvidence writes a verified attempt's evidence manifest into the

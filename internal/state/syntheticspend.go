@@ -25,15 +25,22 @@ func ReviewSpendID(taskID string, attempt int) string {
 	return fmt.Sprintf("%s%s%d", taskID, reviewSpendInfix, attempt)
 }
 
+// ReviewedTask is the task and attempt a review's spend row names; false for
+// any other task id.
+func ReviewedTask(spendID string) (task string, attempt int, ok bool) {
+	i := strings.LastIndex(spendID, reviewSpendInfix)
+	if i <= 0 {
+		return "", 0, false
+	}
+	attempt, err := strconv.Atoi(spendID[i+len(reviewSpendInfix):])
+	if err != nil {
+		return "", 0, false
+	}
+	return spendID[:i], attempt, true
+}
+
 // IsSyntheticSpend reports whether a spend row's task id is one of the above.
 func IsSyntheticSpend(taskID string) bool {
-	if strings.HasPrefix(taskID, summarySpendPrefix) {
-		return true
-	}
-	i := strings.LastIndex(taskID, reviewSpendInfix)
-	if i <= 0 {
-		return false
-	}
-	_, err := strconv.Atoi(taskID[i+len(reviewSpendInfix):])
-	return err == nil
+	_, _, review := ReviewedTask(taskID)
+	return review || strings.HasPrefix(taskID, summarySpendPrefix)
 }

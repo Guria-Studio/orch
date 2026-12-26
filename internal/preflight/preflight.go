@@ -9,8 +9,10 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/doctor"
 	"github.com/Guria-Studio/orch/internal/estimate"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -26,6 +28,7 @@ const (
 	CodeModelNotListed       = "model_not_listed"
 	CodeReviewModelNotListed = "review_model_not_listed"
 	CodeBaseDirty            = "base_dirty"
+	CodeOCRNotReady          = "ocr_not_ready"
 )
 
 // Problem is one thing that would stop the run. Route is the router key, ""
@@ -93,7 +96,18 @@ func Check(ctx context.Context, src Source) []Problem {
 		out = append(out, Problem{Code: CodeReviewModelNotListed,
 			Detail: fmt.Sprintf("verify.review_model: %s does not list %s", reviewer, reviewModel)})
 	}
-	// F30's OCR reviewer comes with stage 3: ocr_not_ready is checked here.
+	// The run's and `orch doctor`'s own check of Open Code Review (F30), so
+	// the three say one thing.
+	if doctor.OCRReviews(src.Config) {
+		names := make([]string, len(writers))
+		for i, b := range writers {
+			names[i] = string(b)
+		}
+		onPath := func(cli string) bool { return router.OnPath(model.Backend(cli)) }
+		if c := doctor.CheckRunReviewer(ctx, src.Root, src.Config, names, onPath); c.Status != doctor.StatusOK {
+			out = append(out, Problem{Code: CodeOCRNotReady, Detail: strings.TrimSpace(c.Detail + " " + c.Remediation)})
+		}
+	}
 	if src.WorktreeMode && src.Config.VCS.Provider == config.VCSProviderLocal {
 		base := cmp.Or(src.Config.Dispatch.BaseBranch, "main")
 		if at := worktree.DirtyCheckout(ctx, src.Root, base); at != "" {

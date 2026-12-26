@@ -144,7 +144,7 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 			checks = append(checks, doctor.CheckCLIVersions(cmd.Context(), backends, cliLatest(cfg))...)
 			checks = append(checks, doctor.CheckBudgetPreset(budget.ResolvePath(paths.Root, paths.ConfigYAML, cfg.BudgetsConfig), cfg.BudgetsPreset, cfg.TypicalDispatchToken,
 				dispatchSizes(cmd.Context(), paths, cfg))...)
-			checks = append(checks, doctor.CheckOrphanWorktrees(paths.Root))
+			checks = append(checks, doctor.CheckOrphanWorktrees(paths.Root, cfg.Dispatch.BaseBranch, cfg.VCS.PRBase))
 			checks = append(checks, doctor.CheckVCSReadiness(paths.Root, doctor.VCSConfig{
 				WorktreeMode: cfg.Dispatch.WorktreeMode,
 				AutoPR:       cfg.VCS.AutoPR,
@@ -165,7 +165,7 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 			used := usedBackends(tasks, rtr, paths.TasksJSON())
 			checks = append(checks, doctor.CheckPermissions(used, paths.Root, agySettingsPath(), doctor.CodexExecHelp)...)
 			checks = append(checks, doctor.CheckClaudeToolchain(paths.Root, cfg, slices.Contains(used, "claude")))
-			checks = append(checks, doctor.CheckReviewer(cfg, used, cliOnPath))
+			checks = append(checks, doctor.CheckRunReviewer(cmd.Context(), paths.Root, cfg, used, cliOnPath))
 			checks = append(checks, doctor.CheckRetry(cfg))
 			if c, ok := doctor.CheckHandover(cfg, rtr); ok {
 				checks = append(checks, c)

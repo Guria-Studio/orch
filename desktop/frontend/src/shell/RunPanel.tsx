@@ -306,6 +306,8 @@ function Summary({ s }: { s: RunSummary }) {
           ? t("runfeed.spent_of", { spent: fmt.usd(s.spentUSD), estimate: fmt.usd(s.estimateUSD) })
           : t("runfeed.spent", { spent: fmt.usd(s.spentUSD) })}
       </span>
+      {s.unpriced > 0 && <span>{t("runfeed.unpriced", { count: s.unpriced })}</span>}
+      {s.incomplete && <span>{t("runfeed.incomplete")}</span>}
       {left && <span>{t("runfeed.left", { time: left })}</span>}
       {s.waitingBudget > 0 && <span className="text-yellow-400">{t("runfeed.budget_waiting", { count: s.waitingBudget })}</span>}
     </div>

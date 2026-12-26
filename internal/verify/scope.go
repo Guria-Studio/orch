@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/contract"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
@@ -38,15 +42,16 @@ func (v Verifier) outsideScope(ctx context.Context, req contract.VerifyRequest) 
 		return ""
 	}
 	prefix = strings.TrimSpace(prefix)
-	var outside []string
+	var outside, changed []string
 	fields := strings.Split(out, "\x00")
 	for i := 0; i+1 < len(fields); i += 2 {
 		status, file := fields[i], fields[i+1]
+		changed = append(changed, strings.TrimPrefix(file, prefix))
 		if rel, ok := strings.CutPrefix(file, prefix); !ok || !allowed(req.ScopeFiles, rel, status == "A") {
 			outside = append(outside, "`"+file+"`")
 		}
 	}
-	if len(outside) == 0 {
+	if len(outside) == 0 || !pathList(req.ScopeFiles, req.Dir, changed) {
 		return ""
 	}
 	return "This task is limited to its file list (" + strings.Join(req.ScopeFiles, ", ") + "), and your change touches " +
@@ -67,10 +72,46 @@ func allowed(list []string, file string, added bool) bool {
 		strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py")):
 		return true
 	}
-	// An entry is a path, a directory, or a glob.
 	return slices.ContainsFunc(list, func(entry string) bool {
-		entry = strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(entry, "./"), "/**"), "/")
-		ok, _ := path.Match(entry, file) // a malformed glob matches nothing
-		return ok || entry == file || strings.HasPrefix(file, entry+"/")
+		entry, all := listed(entry)
+		// MatchPath knows a path, "dir/" and `**`; a directory written with no
+		// slash holds its files too.
+		return all || entry != "" && (guard.MatchPath(entry, file) || strings.HasPrefix(file, strings.TrimSuffix(entry, "/")+"/"))
+	})
+}
+
+// lineOrAnchor ends an entry that names a place in a file.
+var lineOrAnchor = regexp.MustCompile(`(#.*|(:\d+(-\d+)?)+)$`)
+
+// namedFile is a Dockerfile or a Makefile, which may be yet to be made.
+var namedFile = regexp.MustCompile(`^[A-Z][a-z]+file$`)
+
+// listed is a file list's entry as a repository path or glob; all reports one
+// that names the whole project. The atomizer copies what a spec writes between
+// backticks.
+func listed(entry string) (path string, all bool) {
+	entry = strings.Trim(strings.TrimSpace(entry), "`")
+	switch entry {
+	case ".", "./", "/", "**":
+		return "", true
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(lineOrAnchor.ReplaceAllString(entry, ""), "./"), "/"), false
+}
+
+// pathList reports whether any entry can be a path: one that looks like it, or
+// names something in dir or in the change. A list of only words is no list.
+func pathList(list []string, dir string, changed []string) bool {
+	return slices.ContainsFunc(list, func(entry string) bool {
+		entry, all := listed(entry)
+		switch {
+		case all:
+			return true
+		case entry == "":
+			return false
+		case !strings.ContainsAny(entry, " \t") && (strings.ContainsAny(entry, "/.*") || namedFile.MatchString(entry)):
+			return true
+		}
+		_, err := os.Stat(filepath.Join(dir, entry))
+		return err == nil || slices.Contains(changed, entry)
 	})
 }
