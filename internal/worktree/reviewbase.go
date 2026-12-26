@@ -55,8 +55,6 @@ func (m *Manager) Forget(taskID string) {
 	defer m.mu.Unlock()
 	delete(m.base, taskID)
 	delete(m.start, taskID)
-	delete(m.originOf, taskID)
-	delete(m.distrusted, taskID)
 }
 
 // noteBase records what taskID's work is compared against: what origin has for
@@ -224,21 +222,18 @@ func (m *Manager) standing(base string) string {
 // bounded by lsRemoteTimeout. An
 // origin that did not answer is not asked again for originRetry.
 func (m *Manager) askOrigin(taskID string, refs ...string) (string, error) {
-	if m.origin.url == "" {
-		return "", errNoOrigin
-	}
-	m.mu.Lock()
-	until, distrusted := m.unreachable, m.distrusted[taskID]
-	m.mu.Unlock()
-	if distrusted {
-		return "", errOriginChanged
+	if err := m.trustedOrigin(); err != nil {
+		return "", err
 	}
 	m.originMoved()
 	if m.addressOf(m.origin.url) != m.origin.again {
-		slog.Warn("worktree: git now rewrites origin's address (url.<base>.insteadOf) otherwise than when the run "+
-			"started; going on with what orch last knew", "task_id", taskID, "origin", shown(m.origin.url))
+		m.warnOnce("worktree: git now rewrites origin's address (url.<base>.insteadOf) otherwise than when the run "+
+			"started; going on with what orch last knew", "origin", shown(m.origin.url))
 		return "", errOriginChanged
 	}
+	m.mu.Lock()
+	until := m.unreachable
+	m.mu.Unlock()
 	if m.now().Before(until) {
 		return "", errOriginDown
 	}

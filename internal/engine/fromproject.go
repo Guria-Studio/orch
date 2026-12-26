@@ -259,6 +259,7 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	if r.worktreeMode {
 		wm := worktree.NewManager(paths.Root, !r.noPush)
 		wm.Setup = cfg.Dispatch.WorktreeSetup
+		wm.ApprovedOrigin = approvedOrigin(paths.Root)
 		wtManager = NewWorktreeManager(wm)
 		scheduler.Worktree = wtManager
 		if opts.Verifier != nil {
@@ -500,4 +501,22 @@ func ocrApproval(root string, warnings io.Writer) func(context.Context, string, 
 		return nil
 	}
 	return approvals.NewReader(path, root, func(msg string) { _, _ = fmt.Fprintln(warnings, "note:", msg) }).OCR
+}
+
+// approvedOrigin is the local origin the person approved for root, "" when
+// there is none or the file cannot be read: it then approves nothing.
+func approvedOrigin(root string) string {
+	path, err := approvals.Path()
+	if err != nil {
+		return ""
+	}
+	key, err := approvals.ProjectKey(root)
+	if err != nil || approvals.Outside(path, key) != nil {
+		return ""
+	}
+	file, err := approvals.Load(path)
+	if err != nil {
+		return ""
+	}
+	return file.Origins[key].ID
 }

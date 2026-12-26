@@ -11,13 +11,18 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"strings"
 )
 
 // originAddress is origin as git would fetch it: url after the person's
 // insteadOf rewrites, again what git makes of url itself, which a rewrite added
 // later would change.
-type originAddress struct{ url, again string }
+type originAddress struct {
+	url, again string
+	// self is an address that leads back to this repository.
+	self bool
+}
 
 // Origin names an address without holding it, which may carry a credential.
 type Origin struct {
@@ -49,6 +54,7 @@ func isLocalAddress(url string) bool {
 var (
 	errNoOrigin      = errors.New("the repository had no origin when the run started")
 	errOriginChanged = errors.New("origin is not what it was")
+	errOriginLocal   = errors.New("origin is not an address orch trusts to answer for the remote")
 )
 
 // addressOf is what git would fetch from for name, a remote or a URL.
@@ -65,53 +71,96 @@ func (m *Manager) readOrigin() originAddress {
 		return originAddress{}
 	}
 	url := m.addressOf("origin")
-	return originAddress{url: url, again: m.addressOf(url)}
+	return originAddress{url: url, again: m.addressOf(url), self: isLocalAddress(url) && m.leadsHere(url)}
 }
 
-// originMoved reports that origin no longer is the address read at the start,
-// and says so once.
+// leadsHere reports a local address whose git directory is this repository's
+// own, a worktree of it included.
+func (m *Manager) leadsHere(url string) bool {
+	path := strings.TrimPrefix(url, "file://")
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(m.root, path)
+	}
+	common := func(dir string) string {
+		out, err := m.run("", "git", "-C", dir, "rev-parse", "--git-common-dir")
+		if err != nil {
+			return ""
+		}
+		got := strings.TrimSpace(out)
+		if !filepath.IsAbs(got) {
+			got = filepath.Join(dir, got)
+		}
+		real, err := filepath.EvalSymlinks(got)
+		if err != nil {
+			return ""
+		}
+		return real
+	}
+	theirs := common(path)
+	return theirs != "" && theirs == common(m.root)
+}
+
+// warnOnce says something of origin once in the Manager's life.
+func (m *Manager) warnOnce(msg string, args ...any) {
+	m.mu.Lock()
+	said := m.warned[msg]
+	m.warned[msg] = true
+	m.mu.Unlock()
+	if !said {
+		slog.Warn(msg, args...)
+	}
+}
+
+// originMoved reports that origin no longer is the address read at the start.
 func (m *Manager) originMoved() bool {
 	now := m.addressOf("origin")
 	if now == m.origin.url {
 		return false
 	}
-	m.mu.Lock()
-	warned := m.warnedMoved
-	m.warnedMoved = true
-	m.mu.Unlock()
-	if !warned {
-		slog.Warn("worktree: origin changed during this run; orch keeps asking the address it read when it started, "+
-			"and the next run takes the new one", "was", shown(m.origin.url), "now", shown(now))
-	}
+	m.warnOnce("worktree: origin changed during this run; orch keeps asking the address it read when it started, "+
+		"and the next run takes the new one", "was", shown(m.origin.url), "now", shown(now))
 	return true
 }
 
-// TaskOrigin is where taskID's base is asked: what an earlier dispatch
-// recorded, else the address of this run.
-func (m *Manager) TaskOrigin(taskID string) Origin {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if o, ok := m.originOf[taskID]; ok {
-		return o
-	}
-	return m.origin.named()
+// Origin is the address read at the start, without credentials, its name, and
+// whether it leads back to this repository; all empty with no origin.
+func (m *Manager) Origin() (url string, o Origin, self bool) {
+	return shown(m.origin.url), m.origin.named(), m.origin.self
 }
 
-// RestoreOrigin takes the address an earlier run recorded for taskID. An
-// origin that has turned into a local path since is not asked for that task:
-// that is how an agent would answer for the remote.
-func (m *Manager) RestoreOrigin(taskID string, was Origin) {
+// KnownOrigin is what earlier dispatches of the project recorded: whether one
+// asked an address that was not on this machine, and the last one's name. An
+// origin that has turned into a local path since is how an agent would answer
+// for the remote, for every task, unless a person approved it.
+func (m *Manager) KnownOrigin(wasRemote bool, lastID string) {
 	now := m.origin.named()
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if was.ID == "" || m.originOf[taskID].ID != "" {
-		return
+	m.localSuspect = now.Local && wasRemote && now.ID != m.ApprovedOrigin
+	suspect := m.localSuspect
+	m.mu.Unlock()
+	if !suspect && lastID != "" && now.ID != "" && lastID != now.ID {
+		m.warnOnce("worktree: origin is not the address the last dispatch asked", "origin", shown(m.origin.url))
 	}
-	m.originOf[taskID] = was
-	if was.ID != now.ID && now.Local && !was.Local {
-		m.distrusted[taskID] = true
-		slog.Warn("worktree: origin is now a local path, and was not when the task was dispatched; orch does not ask it "+
-			"about this task and compares with what it last knew; `orch task set --status todo` starts over",
-			"task_id", taskID, "origin", shown(m.origin.url))
+}
+
+// trustedOrigin says why origin is not asked, nil when it is.
+func (m *Manager) trustedOrigin() error {
+	if m.origin.url == "" {
+		return errNoOrigin
 	}
+	if m.origin.self {
+		m.warnOnce("worktree: origin is this repository itself, so it says nothing of the remote; orch compares with "+
+			"what it last knew", "origin", shown(m.origin.url))
+		return errOriginLocal
+	}
+	m.mu.Lock()
+	suspect := m.localSuspect
+	m.mu.Unlock()
+	if suspect {
+		m.warnOnce("worktree: origin is now a local path, and was not before; orch does not ask it and compares with "+
+			"what it last knew. If you moved it there on purpose, run `orch approve origin` in the project",
+			"origin", shown(m.origin.url))
+		return errOriginLocal
+	}
+	return nil
 }

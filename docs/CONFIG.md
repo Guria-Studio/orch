@@ -1178,14 +1178,18 @@ on `origin`, and `orch task salvage --accept` and Accept compare against the
 recorded base too. A task whose commits change nothing against the base is
 **review unavailable**, not a pass. `origin` is asked at the address it had when the
 run started, after your `url.<base>.insteadOf` rewrites: a change of origin,
-yours too, is taken by the next run. For a task already dispatched, an origin
-that has since become a local path is not asked at all, and what orch last knew
-stands, with a warning. A land you remove from the work branch moves no base any
-more. An agent that rewrites the rest of the git configuration (how ssh or a
-credential helper is run), commits on the work branch itself or writes orch's
-database can still mislead the comparison. `dispatch.sandbox` (Linux only) does
-not stop any of these: the git common directory and the database directory stay
-writable to the agent.
+yours too, is taken by the next run. An origin that leads back to this repository is never
+asked. When an earlier run asked a remote and `origin` is now a local path, orch
+does not ask it for any task and says so; if you moved it there on purpose, run
+`orch approve origin` once. A land you remove from the work branch moves no base any
+more. An agent that writes the rest of the git
+configuration (`core.sshCommand`, a credential helper) can make orch run its
+command, outside the sandbox, and not only mislead the comparison; one that runs
+unsandboxed can also create a real bare repository on this machine, or serve
+one. It can commit on the work branch itself or write orch's database.
+`dispatch.sandbox` (Linux only) does not stop the writes to the git
+configuration, the branch or the database: the git common directory and the
+database directory stay writable to the agent.
 
 **The task's app and E2E.** After the commands pass, `app.start` brings up
 the app of the task's worktree, and verify waits up to `ready_timeout_s` for
@@ -2428,7 +2432,7 @@ what is in them (a `hooks` key in `config.yaml` is an unknown key).
 
 | File | Holds | Written by | Refused when |
 |---|---|---|---|
-| `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks` | not a regular file, not yours, any permission for group or others (it is written 0600) |
+| `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks`, `orch approve origin` | not a regular file, not yours, any permission for group or others (it is written 0600) |
 | `~/.orch/hooks.yaml` | your commands | you, in an editor | not a regular file, not yours, writable by group or others, does not parse |
 
 Both are also refused when `~/.orch` is not yours or is writable by group or
@@ -2451,6 +2455,8 @@ flag skips that.
   http, https, ssh, git and file URLs, `host:path` and local paths are kept
   readable; any other address (a remote helper's `name::address`, one with a
   query) is kept as a digest.
+- `orch approve origin` lets orch ask a local `origin` what the remote has, for
+  this project, until the address changes.
 - `orch approve hooks` shows each hook's events, command and timeout, and
   whether it is approved or new or changed. From a folder inside a project
   that holds your `~/.orch`, it refuses. A hook whose program was removed is

@@ -288,3 +288,38 @@ func TestAnOriginTheAgentRedirectedIsNotAsked(t *testing.T) {
 		t.Errorf("base = %q, want %q", got, want)
 	}
 }
+
+// Run 1's agent leaves origin pointing at this repository: in run 2 a new task,
+// with nothing recorded, does not take it for the remote.
+func TestAnOriginLeftByAnEarlierRunIsNotAsked(t *testing.T) {
+	f, v, root := pushFixture(t)
+	want := strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	gitRun(t, root, "remote", "set-url", "origin", root)
+	f.s.Worktree = NewWorktreeManager(worktree.NewManager(root, true)) // the next run's
+	f.answers(t, okResponse(), agentGit+"echo mine > mine.txt && g add -A && g commit -qm mine && g update-ref refs/heads/main HEAD")
+	f.runOnce(t)
+	if got := seenBase(t, v); got != want {
+		t.Errorf("base = %q, want %q", got, want)
+	}
+}
+
+// What an earlier dispatch of any task asked is remembered for them all.
+func TestARemoteOriginOfAnEarlierDispatchIsRemembered(t *testing.T) {
+	f, _, root := pushFixture(t)
+	ctx := context.Background()
+	db, _, err := state.Open(ctx, filepath.Join(f.s.Opts.StateDir, "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	b := state.NewSQLite(db, "testproj", root)
+	f.s.Backend = NewStateRecorder(b)
+	if err := project.RecordEvent(ctx, b, "OTHER", EventDispatch, map[string]any{"origin_id": "x", "origin_local": false}); err != nil {
+		t.Fatal(err)
+	}
+	k := f.s.Worktree.(baseKeeper)
+	f.s.learnHistory(ctx, k)
+	if got := f.s.Worktree.(baseKeeper).Published("C-1"); got != nil {
+		t.Errorf("a local origin was asked: %v", got)
+	}
+}

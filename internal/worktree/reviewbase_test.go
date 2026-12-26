@@ -191,31 +191,72 @@ func TestOriginIsAskedAtTheAddressOfTheStart(t *testing.T) {
 	}
 }
 
-// An origin that became a local path since a task was dispatched is not asked
-// about it; a person's reset starts over.
-func TestAnOriginTurnedLocalIsNotAskedForThatTask(t *testing.T) {
-	repo, _ := originRepo(t)
+// An origin that became a local path is not asked, unless a person approved it;
+// one that is this repository never.
+func TestAnOriginTurnedLocalIsNotAsked(t *testing.T) {
+	repo, origin := originRepo(t)
 	m := NewManager(repo, true)
-	m.RestoreOrigin("T1", Origin{ID: "somewhere else"})
+	m.KnownOrigin(true, "another")
 	if got := m.Published("T1"); got != nil {
 		t.Errorf("Published = %v", got)
 	}
-	if got := m.TaskOrigin("T1"); got.ID != "somewhere else" {
-		t.Errorf("the next dispatch records %+v", got)
+	_, id, self := m.Origin()
+	if self || !id.Local {
+		t.Errorf("origin = %+v, self %v", id, self)
 	}
-	m.RestoreOrigin("T2", Origin{ID: "another path", Local: true})
-	if got := m.Published("T2"); len(got) != 1 {
-		t.Errorf("a path moved to another path: %v", got)
-	}
-	m.Forget("T1")
+	m.ApprovedOrigin = id.ID
+	m.KnownOrigin(true, "another")
 	if got := m.Published("T1"); len(got) != 1 {
-		t.Errorf("after the reset: %v", got)
+		t.Errorf("approved: %v", got)
 	}
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	runGit(t, repo, "worktree", "add", "-q", "--detach", wt)
+	for _, here := range []string{repo, wt, "file://" + repo, "."} {
+		runGit(t, repo, "remote", "set-url", "origin", here)
+		if got := NewManager(repo, true).Published("T1"); got != nil {
+			t.Errorf("origin %s: Published = %v", here, got)
+		}
+	}
+	runGit(t, repo, "remote", "set-url", "origin", origin)
+
 	for url, want := range map[string]bool{"/a/b": true, "../b": true, "file:///a": true, "./a:b": true,
 		"git@host:o/r": false, "https://host/o/r": false, "ssh://host/r": false} {
 		if isLocalAddress(url) != want {
 			t.Errorf("isLocalAddress(%q) = %v", url, !want)
 		}
+	}
+}
+
+// A land a person takes off the branch moves no base any more, so what a
+// sibling had already merged of it is that sibling's change again.
+func TestASiblingThatMergedARemovedLandIsChargedWithIt(t *testing.T) {
+	repo := newTestRepo(t)
+	first := strings.TrimSpace(runGit(t, repo, "rev-parse", "main"))
+	m := NewManager(repo, false)
+	a, _, err := m.Create("A", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := m.Create("B", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh(t, a, "echo a > a; git add a; git commit -qm A")
+	sh(t, b, "echo b > b; git add b; git commit -qm B")
+	landed, err := m.LandLocally("A", "main", "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.MergeBase("B", "main"); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "reset", "-q", "--hard", first) // the person removes it
+	m.Lands("main", []string{landed.Commit})
+	base, _ := m.Commits("B")
+	got := strings.Fields(runGit(t, b, "diff", "--name-only", "--merge-base", base))
+	if strings.Join(got, " ") != "a b" {
+		t.Errorf("B's change = %v, want a and b", got)
 	}
 }
 

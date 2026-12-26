@@ -990,7 +990,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath)
 	}
 	d.BaseCommit, d.StartCommit = s.dispatchCommits(task.ID) // before the agent can move a ref
-	d.OriginID, d.OriginLocal = s.dispatchOrigin(task.ID)
+	d.OriginID, d.OriginLocal = s.dispatchOrigin()
 	logFrom := logSize(d.LogPath) // before the child appends to it
 	server := serverOf(route)     // as the child finds it
 	sp, err := Spawn(ctx, sr)

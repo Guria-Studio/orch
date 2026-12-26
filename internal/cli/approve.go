@@ -17,6 +17,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/hooks"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // approveAtTerminal reports whether a person can be reading what `orch
@@ -61,6 +62,9 @@ func newApproveCmd(flags *projectFlags) *cobra.Command {
 	}
 	sub("ocr", "Let Open Code Review send this project's code to its provider", func(c *cobra.Command) error {
 		return approveOCR(c, flags)
+	})
+	sub("origin", "Let orch ask this project's origin, a local path, what the remote has", func(c *cobra.Command) error {
+		return approveOrigin(c, flags)
 	})
 	sub("hooks", "Let the hooks of ~/.orch/hooks.yaml run, as they are now", func(c *cobra.Command) error {
 		return approveHooks(c, flags)
@@ -141,6 +145,41 @@ func approveOCR(c *cobra.Command, flags *projectFlags) error {
 		return err
 	}
 	_, err = fmt.Fprintln(out, "Approved.")
+	return err
+}
+
+func approveOrigin(c *cobra.Command, flags *projectFlags) error {
+	paths, err := config.ResolvePaths(flags.root, flags.id, flags.configPath)
+	if err != nil {
+		return err
+	}
+	key, err := approvals.ProjectKey(paths.Root)
+	if err != nil {
+		return err
+	}
+	path, err := approvals.Path()
+	if err != nil {
+		return err
+	}
+	url, origin, self := worktree.NewManager(paths.Root, false).Origin()
+	switch {
+	case origin.ID == "":
+		return errors.New("this project has no origin")
+	case self:
+		return errors.New("origin is this repository itself: it cannot answer for a remote")
+	case !origin.Local:
+		return errors.New("origin is not a local path: orch asks it as it is")
+	}
+	_, _ = fmt.Fprintf(c.OutOrStdout(), "Project: %s\nOrigin:  %s\n\norch will take this folder's answer for what the remote has: "+
+		"what it holds is not reviewed again.\nIt holds for this project until the origin changes.\n\n",
+		approvals.Printable(key), approvals.Printable(url))
+	if err := saidYes(c); err != nil {
+		return err
+	}
+	if err := approvals.ApproveOrigin(path, key, origin.ID, time.Now()); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(c.OutOrStdout(), "Approved.")
 	return err
 }
 

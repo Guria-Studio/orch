@@ -85,6 +85,8 @@ func shownStderr(stderr string) string {
 // underlying git commands are not synchronized against each other beyond
 // what git itself serializes (its own index/ref locks).
 type Manager struct {
+	// ApprovedOrigin names the local origin a person approved, "" for none.
+	ApprovedOrigin string
 	// now stamps a salvage branch's name.
 	now func() time.Time
 
@@ -105,12 +107,11 @@ type Manager struct {
 	base, seen, lands map[string]string
 	// unreachable is until when origin is not asked again.
 	unreachable time.Time
-	// origin is the address read when the Manager was made; originOf the one
-	// recorded for a task; distrusted the tasks it is not asked about.
-	origin      originAddress
-	originOf    map[string]Origin
-	distrusted  map[string]bool
-	warnedMoved bool
+	// origin is the address read when the Manager was made; localSuspect that
+	// it turned local since earlier dispatches; warned what was said once.
+	origin       originAddress
+	localSuspect bool
+	warned       map[string]bool
 	// gone are lands a person has taken off the branch.
 	gone map[string]bool
 	// merged is the last clean merge MergeBase committed for a task.
@@ -141,8 +142,7 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		lands:       map[string]string{},
 		setupEnv:    map[string][]string{},
 		merged:      map[string]baseMerge{},
-		originOf:    map[string]Origin{},
-		distrusted:  map[string]bool{},
+		warned:      map[string]bool{},
 		gone:        map[string]bool{},
 	}
 	m.origin = m.readOrigin()
