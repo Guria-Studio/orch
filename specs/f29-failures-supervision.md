@@ -368,7 +368,7 @@ key by `cause`; without one, or with `attempt`, it reads as today.
 | `runfeed.ev.escalate_timeout` | Handed over: out of time | Traspasada: se acabó el tiempo | Repassada: o tempo acabou |
 | `runfeed.ev.escalate_stalled` | Cut: silent agent, handed over | Cortada: agente en silencio, traspasada | Cortada: agente em silêncio, repassada |
 | `runfeed.ev.escalate_looping` | Cut: repeating itself, handed over | Cortada: en bucle, traspasada | Cortada: em loop, repassada |
-| `runfeed.ev.escalate_ci` | Handed over: CI kept failing | Traspasada: el CI siguió fallando | Repassada: o CI continuou falhando |
+| `runfeed.ev.escalate_ci` | Handed over: CI kept failing | Traspasada: la CI siguió fallando | Repassada: a CI continuou falhando |
 
 Done when: these tests pass and were seen failing first —
 in `internal/state/eventtypes_test.go` and `eventfields_test.go`: the three types are in
@@ -1102,7 +1102,7 @@ the screens are as today.
 | `tasks.handover.why.timeout` | it ran out of time | se le acabó el tiempo | o tempo acabou |
 | `tasks.handover.why.stalled` | cut while silent | cortada por silencio | cortada por silêncio |
 | `tasks.handover.why.looping` | cut while repeating itself | cortada en bucle | cortada em loop |
-| `tasks.handover.why.ci` | CI kept failing | el CI siguió fallando | o CI continuou falhando |
+| `tasks.handover.why.ci` | CI kept failing | la CI siguió fallando | a CI continuou falhando |
 | `tasks.handover.why.other` | it could not do it | no pudo con ella | não conseguiu fazê-la |
 
 Done when: these tests pass and were seen failing first —
@@ -1200,6 +1200,67 @@ Verify: `cd desktop/frontend && pnpm typecheck && pnpm test`
   - `desktop/frontend/src/shell/Home.tsx`
   - `desktop/frontend/src/i18n/parts/home.ts`
   - `desktop/README.md`
+
+### F29.8.T7 — The words of a hand-over and a stopped server where a task is told
+
+The web page of a task, the receipt and the published page have no words for what F29
+adds. Add them; no event and no field changes.
+
+In `web/src/pages/TaskPage.tsx`, an `escalate`, a `route_paused`, a `route_resumed` and a
+`handover_capped` of the task have their own words in its history. An `escalate` with no
+`cause`, with `attempt` or with an unknown one reads `task.ev.escalate`; the others read
+`task.ev.escalate_<cause>`. The line under the words: `from_route → route` for `escalate`
+and `handover_capped`, the `server` for the two of a route. A raw `reason` code (`down`,
+`key`, `failing`) is never shown.
+
+| Web key | en | es | pt |
+|---|---|---|---|
+| `task.ev.escalate` | moved the task to another model | pasó la tarea a otro modelo | passou a tarefa para outro modelo |
+| `task.ev.escalate_verify` | handed the task over: its checks kept failing | traspasó la tarea: sus controles siguieron fallando | repassou a tarefa: as verificações continuaram falhando |
+| `task.ev.escalate_failed` | handed the task over: it kept failing | traspasó la tarea: siguió fallando | repassou a tarefa: continuou falhando |
+| `task.ev.escalate_timeout` | handed the task over: it ran out of time | traspasó la tarea: se quedó sin tiempo | repassou a tarefa: o tempo acabou |
+| `task.ev.escalate_stalled` | handed the task over: its agent went silent | traspasó la tarea: su agente dejó de responder | repassou a tarefa: o agente parou de responder |
+| `task.ev.escalate_looping` | handed the task over: its agent repeated the same call | traspasó la tarea: su agente repetía la misma llamada | repassou a tarefa: o agente repetia a mesma chamada |
+| `task.ev.escalate_ci` | handed the task over: CI kept failing | traspasó la tarea: la CI siguió fallando | repassou a tarefa: a CI continuou falhando |
+| `task.ev.route_paused` | says the model server does not answer; its tasks wait | avisa que el servidor del modelo no responde; sus tareas esperan | avisa que o servidor do modelo não responde; as tarefas esperam |
+| `task.ev.route_resumed` | says the model server answers again | avisa que el servidor del modelo volvió a responder | avisa que o servidor do modelo voltou a responder |
+| `task.ev.handover_capped` | reached the cap of hand-overs; blocked the task | llegó al tope de traspasos; bloqueó la tarea | chegou ao limite de repasses; bloqueou a tarefa |
+
+In `internal/receipt/summary.go` and in `internal/publish/snapshot/translate.go`, the
+classes `server_down` and `stuck`. The published page is read by a client: it names no
+server, no route and no model.
+
+| Where | en | es | pt |
+|---|---|---|---|
+| receipt, `class.server_down` | its model server did not answer | el servidor de su modelo no respondió | o servidor do modelo não respondeu |
+| receipt, `class.stuck` | its agent was stuck and was stopped | su agente quedó trabado y se lo detuvo | o agente travou e foi interrompido |
+| snapshot, `FailureServerDown` | The AI model was not available. | El modelo de IA no estaba disponible. | O modelo de IA não estava disponível. |
+| snapshot, `FailureStuck` | The agent stopped making progress and was stopped. | El agente dejó de avanzar y se lo detuvo. | O agente parou de avançar e foi interrompido. |
+
+Done when: these tests pass and were seen failing first —
+in `web/src/pages/TaskPage.test.tsx`: each cause, an `escalate` written before F29, an
+unknown cause, a paused route that shows its server and not `down`; in
+`internal/receipt/summary_test.go` and `internal/publish/snapshot/translate_test.go`:
+both classes in the three languages, and that every failure class of `providers` has
+words in both tables.
+
+Verify: `go test ./internal/receipt ./internal/publish/...`,
+`cd web && pnpm test && pnpm exec tsc -b`
+
+- **Model**: claude/sonnet
+- **Estimate**: 2h
+- **Reason**: Words in three places that already have a table each.
+- **Dependencies**: F29.1.T1, F29.8.T1
+- **Files**:
+  - `web/src/pages/TaskPage.tsx`
+  - `web/src/pages/TaskPage.test.tsx`
+  - `web/src/i18n/en.ts`
+  - `web/src/i18n/es.ts`
+  - `web/src/i18n/pt.ts`
+  - `internal/receipt/summary.go`
+  - `internal/receipt/summary_test.go`
+  - `internal/publish/snapshot/translate.go`
+  - `internal/publish/snapshot/translate_test.go`
 
 ## F29.9 — Package: the manuals
 
