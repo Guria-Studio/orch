@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/pyfmt"
@@ -139,5 +140,28 @@ func TestPidHintFromExtra(t *testing.T) {
 				t.Errorf("pidHintFromExtra(%v) = %q, want %q", c.extra, got, c.want)
 			}
 		})
+	}
+}
+
+// Two attempts can fail their verify in one second: each keeps its event, and
+// the same one written again is still one.
+func TestTwoVerifyFailuresOfOneSecondAreBothKept(t *testing.T) {
+	ctx := context.Background()
+	b := newBackend(t)
+	const ts = "2026-09-01T10:30:00Z"
+	for _, attempt := range []int{1, 2, 2} {
+		if err := b.AppendEvent(ctx, "run-1", Event{
+			EventType: "verify_failed", TaskID: "T1", TS: ts, Extra: map[string]any{"attempt": attempt},
+		}); err != nil {
+			t.Fatalf("AppendEvent: %v", err)
+		}
+	}
+	var got int
+	if err := b.db.write.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM events WHERE event_type = 'verify_failed'`).Scan(&got); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if got != 2 {
+		t.Errorf("%d verify_failed rows, want 2", got)
 	}
 }
