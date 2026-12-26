@@ -131,3 +131,20 @@ func TestComputeMetricsByReviewer(t *testing.T) {
 		t.Errorf("with no review, by_reviewer = %#v, want an empty list", none)
 	}
 }
+
+// A model server's failure (F29) is not the model's: the attempt counts in no
+// figure of its route.
+func TestComputeMetricsLeavesOutAServersFailures(t *testing.T) {
+	row := func(task, result, class string) state.Attempt {
+		return state.Attempt{TaskID: task, Attempt: 1, Backend: "pi", Model: "local", Tier: "cheap", Result: result, FailureClass: class}
+	}
+	m := ComputeMetrics([]state.Attempt{
+		row("T1", "fail", "server_down"), row("T1", "success", ""),
+		row("T2", "fail", "server_down"),
+	}, []state.TaskRuntime{{ID: "T1", Status: model.StatusDone}, {ID: "T2", Status: model.StatusTodo}})
+
+	got := m.Total
+	if got.Attempts != 1 || got.Tasks != 1 || got.FirstAttempt != 1 || got.RetriesPerDone != 0 {
+		t.Errorf("total = %+v, want one task done at its first attempt", got)
+	}
+}

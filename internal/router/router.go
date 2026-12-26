@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -220,7 +221,23 @@ func validateEntry(path, key string, e model.RouteEntry) error {
 			"entry %s field `task_size` must be %s (leave it out for the normal size), got %s",
 			pyfmt.Quote(key), pyfmt.Quote(model.TaskSizeSmall), pyfmt.Quote(*e.TaskSize))}
 	}
+	// The value is left out of the message: it may hold a password or a key.
+	if e.Server != nil && !validServer(*e.Server) {
+		return &FormatError{Path: path, Msg: fmt.Sprintf(
+			"entry %s field `server` must be an http or https URL with no user or password in it, or %s",
+			pyfmt.Quote(key), pyfmt.Quote(model.ServerNone))}
+	}
 	return nil
+}
+
+// validServer reports whether a route's server can be probed, or says not to.
+func validServer(s string) bool {
+	if s == model.ServerNone {
+		return true
+	}
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") &&
+		u.Hostname() != "" && u.User == nil
 }
 
 // Keys returns the route keys sorted, so every listing and error message is

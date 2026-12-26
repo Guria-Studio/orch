@@ -1,0 +1,83 @@
+import type { Task } from "./api";
+import type { RunEvent } from "./runFeed";
+
+// What happened in a project while the person was away: the rows of
+// /api/events?limit=1000 after `since`, against the tasks of /api/tasks. Pure.
+
+/** The limit to ask /api/events for, which is also the most it serves. */
+export const EVENTS_LIMIT = 1000;
+
+export type Away = {
+  /** Task ids, each once per list, in the order of their first row. */
+  done: string[];
+  handed: string[];
+  blocked: string[];
+  /** Model servers paused or resumed; back is what its latest row says. */
+  servers: { server: string; back: boolean }[];
+  /** The run stopped at the hand-over cap. */
+  capped: boolean;
+  /** The latest run that ended; reason is run_ended's, "" when it names none. */
+  end: { reason: string } | null;
+  /** The rows were cut before reaching back to since. */
+  partial: boolean;
+};
+
+const FINISHING = new Set(["success", "ci_success", "ci_no_checks", "pr_merged", "pr_auto_merged", "queue_merged", "merged_locally", "salvage_accepted"]);
+
+const str = (e: RunEvent, k: string) => {
+  const v = e.raw?.extra?.[k];
+  return typeof v === "string" ? v : "";
+};
+
+export function away(events: readonly RunEvent[], tasks: readonly Pick<Task, "id" | "status">[], since: number): Away {
+  const status = new Map(tasks.map((x) => [x.id, x.status]));
+  const done = new Set<string>();
+  const handed = new Set<string>();
+  const blocked = new Set<string>();
+  const servers = new Map<string, boolean>();
+  let capped = false;
+  let end: Away["end"] = null;
+  let oldest = Infinity;
+
+  // By instant, not by spelling: a row may say Z or +00:00. One whose time does
+  // not parse cannot be placed, so it counts for nothing.
+  const rows = events.map((e) => [Date.parse(e.ts), e] as const).filter(([at]) => Number.isFinite(at));
+  rows.sort((a, b) => a[0] - b[0]);
+  for (const [at, e] of rows) {
+    oldest = Math.min(oldest, at);
+    if (at <= since) continue;
+    const id = e.task_id ?? "";
+    if (status.get(id) === "done" && FINISHING.has(e.event_type)) done.add(id);
+    if (status.get(id) === "blocked") blocked.add(id);
+    switch (e.event_type) {
+      case "escalate": {
+        // No cause: a row from before hand-overs. "attempt": the third try.
+        const cause = str(e, "cause");
+        if (cause && cause !== "attempt" && id) handed.add(id);
+        break;
+      }
+      case "route_paused":
+      case "route_resumed": {
+        const server = str(e, "server");
+        if (server) servers.set(server, e.event_type === "route_resumed");
+        break;
+      }
+      case "handover_capped":
+        capped = true;
+        break;
+      case "run_ended":
+        end = { reason: str(e, "reason") };
+        break;
+    }
+  }
+
+  return {
+    done: [...done],
+    handed: [...handed],
+    blocked: [...blocked],
+    servers: [...servers].map(([server, back]) => ({ server, back })),
+    capped,
+    end,
+    partial: events.length >= EVENTS_LIMIT && !(oldest <= since),
+  };
+}

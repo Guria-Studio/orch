@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -15,7 +16,7 @@ import (
 // nonRetryable are the failure classes a retry cannot help with.
 //
 // TIMEOUT: the task outran its estimate; running it again just burns the same
-// wall clock. PERMISSION: credentials do not fix themselves. BUDGET: retrying
+// wall clock, unless the project wrote retry.timeout.max_attempts. PERMISSION: credentials do not fix themselves. BUDGET: retrying
 // spends more of the thing that ran out. ID_SPOOF: the agent called
 // task-finish.sh with someone else's id, and a retry invites it to try again.
 var nonRetryable = map[providers.Failure]bool{
@@ -33,6 +34,11 @@ type RetryItem struct {
 	// EarliestAt is when the backoff expires. The refill loop skips an item
 	// whose time has not come rather than sleeping — the loop already ticks.
 	EarliestAt time.Time
+	// Ask says semi mode has not been asked about this hand-over yet.
+	Ask bool
+	// Started runs when the item's agent has started: a red CI's dispatch is
+	// counted then, not when it is queued.
+	Started func(context.Context)
 }
 
 // RetryDecision is what the reaper concluded about a failed dispatch.
@@ -79,7 +85,8 @@ type RetryInput struct {
 func DecideRetry(in RetryInput) RetryDecision {
 	no := RetryDecision{Route: in.Route, Attempt: in.Attempt}
 
-	if nonRetryable[in.Failure] || in.Failure == "" {
+	timeoutAsked := in.Failure == providers.FailureTimeout && in.Cfg.Retry.Timeout.MaxAttempts != nil
+	if nonRetryable[in.Failure] && !timeoutAsked || in.Failure == "" {
 		return no
 	}
 
@@ -87,13 +94,15 @@ func DecideRetry(in RetryInput) RetryDecision {
 	// target that actually resolves, and only for classes where promoting to
 	// another model is the right move. VERSION_DRIFT is excluded because it
 	// already has the fallback path — escalating as well would double-swap.
+	// A small route's escalation_model is only where its task is handed over
+	// to (F29, handover.go), never an attempt-3 model.
 	escalationKey := ""
-	if in.Route.EscalationModel != nil {
+	if in.Route.EscalationModel != nil && !in.Route.SmallTasks() {
 		escalationKey = *in.Route.EscalationModel
 	}
 	_, escalationResolves := in.Routes[escalationKey]
 	hasEscalation := escalationKey != "" && escalationResolves &&
-		in.Failure != providers.FailureVersionDrift
+		in.Failure != providers.FailureVersionDrift && !timeoutAsked
 
 	// The third attempt still counts against budget.per_dispatch_usd. A task
 	// that has already spent its cap does not get promoted to a pricier
@@ -147,6 +156,12 @@ const (
 // the local verify's last rejection when one is still standing.
 func (s *Scheduler) failureNote(entry *InFlight, out Outcome) string {
 	var b strings.Builder
+	// The log and the message may quote what was set aside.
+	if s.setAside[entry.Task.ID] {
+		fmt.Fprintf(&b, "Attempt %d (%s %s) failed, and %s. You start without it: do not bring it back.\n",
+			entry.Attempt, entry.Route.Backend, entry.Route.CLIModel, setAsideNote)
+		return b.String()
+	}
 	fmt.Fprintf(&b, "Attempt %d (%s %s) failed. Failure class: %s.\nMessage: %s\n",
 		entry.Attempt, entry.Route.Backend, entry.Route.CLIModel, out.Failure, truncateReason(out.Result.ErrorMessage))
 	if tail := logTail(ReadLog(out.LogPath)); tail != "" {

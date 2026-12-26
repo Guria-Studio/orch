@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, FileText, GitMerge, GitPullRequest, LoaderCircle } from "lucide-react";
 import { projectBase, type ProjectRef, type ProjectTasks, type Task } from "../api";
 import { Git } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import { StatusDot } from "./bits";
+import { shownModel } from "../handover";
+import { ModelName, StatusDot } from "./bits";
 import { statusLabel } from "../board";
 import { fmt, hasKey, t as tr, useT, type MessageKey } from "../i18n";
 import { Markdown } from "./Code";
@@ -372,7 +373,8 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
             ))}
           </select>
         </dd>
-        {prop(t("tasks.props.model"), <span className="font-mono text-xs">{task.model || "—"}</span>)}
+        {prop(t("tasks.props.model"), <ModelName task={task} className="font-mono text-xs" />)}
+        {shownModel(task).note && <dd className="col-span-2 text-xs text-muted-fg">{shownModel(task).note}</dd>}
         {isSmall(task) && prop(t("tasks.size.label"), t("tasks.size.small"))}
         {prop(t("tasks.props.phase"), <span className="tabular-nums">{task.phase}</span>)}
         {prop(t("tasks.props.estimate"), <span className="tabular-nums">{task.estimate_hours ? fmt.unit(task.estimate_hours, "hour") : "—"}</span>)}
@@ -423,7 +425,7 @@ export function TaskProperties({ project, task, onOpenTask, onChanged, servers }
           <h3 className="flex items-center gap-1.5 text-xs font-medium text-emerald-400">
             <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" /> {t("tasks.props.agent_working")}
           </h3>
-          <p className="font-mono text-xs text-muted-fg">{task.model}</p>
+          <ModelName task={task} className="font-mono text-xs text-muted-fg" />
         </section>
       )}
 

@@ -38,6 +38,12 @@ func watchFixture(t *testing.T) (*reapFixture, string) {
 	log := filepath.Join(t.TempDir(), "C-1.log")
 	f.s.inFlight[idleChild(t)] = &InFlight{Task: task("C-1", 1, "claude/opus"), Attempt: 1,
 		Route: model.RouteEntry{Backend: model.BackendClaude}, Spawned: &Spawned{}, Dispatch: Dispatch{LogPath: log, Cwd: t.TempDir()}}
+	// The worktree is checked out well before the fork, as for a real attempt.
+	before := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(attemptOf(f).Dispatch.Cwd, before, before); err != nil {
+		t.Fatal(err)
+	}
+	attemptOf(f).StartedAt = time.Now()
 	return f, log
 }
 
@@ -740,8 +746,9 @@ func TestAWebhookThatNeverAnswersDoesNotHoldTheLoop(t *testing.T) {
 	f, log := watchFixture(t)
 	n := &heldNotifier{entered: make(chan string, 2), release: make(chan struct{})}
 	f.s.Notify = n
-	f.s.inFlight[idleChild(t)] = &InFlight{Task: task("C-2", 1, "claude/opus"), Attempt: 1,
-		Route: model.RouteEntry{Backend: model.BackendClaude}, Spawned: &Spawned{}, Dispatch: Dispatch{LogPath: log, Cwd: t.TempDir()}}
+	cwd := t.TempDir()
+	f.s.inFlight[idleChild(t)] = &InFlight{Task: task("C-2", 1, "claude/opus"), Attempt: 1, StartedAt: time.Now(),
+		Route: model.RouteEntry{Backend: model.BackendClaude}, Spawned: &Spawned{}, Dispatch: Dispatch{LogPath: log, Cwd: cwd}}
 	write(t, log, strings.Repeat(toolLine("a", "make build"), loopRepeats))
 
 	looked := make(chan struct{})

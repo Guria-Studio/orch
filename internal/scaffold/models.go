@@ -3,6 +3,7 @@ package scaffold
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"slices"
@@ -20,9 +21,18 @@ import (
 // give one — and keeps every packaged route.
 type ModelLists map[model.Backend][]string
 
-// discoverTimeout bounds a CLI's list; a variable so a test can cut off the
-// one that hangs without racing the ones that answer.
+// discoverTimeout bounds a CLI's list where a person waits for it (init and
+// start, before a question); a variable so a test can cut off the one that
+// hangs without racing the ones that answer.
 var discoverTimeout = func(model.Backend) time.Duration { return 5 * time.Second }
+
+// patientTimeout bounds it for a command nobody waits on in a screen (doctor,
+// router refresh): a list that takes 2 s can take many times that on a loaded
+// machine.
+var patientTimeout = func(model.Backend) time.Duration { return time.Minute }
+
+// ListFailures is, per installed CLI asked for its models, why it gave none.
+type ListFailures map[model.Backend]error
 
 // DiscoverModels asks each installed CLI that has a model list (opencode,
 // agy, codex; see providers.ModelLister) for it, all at once, each cut off at
@@ -30,8 +40,36 @@ var discoverTimeout = func(model.Backend) time.Duration { return 5 * time.Second
 // out of lists and named in failed, by router.BackendPreference: init goes on
 // with its packaged routes and says so.
 func DiscoverModels(ctx context.Context, installed func(model.Backend) bool) (lists ModelLists, failed []model.Backend) {
+	lists, why := discover(ctx, installed, discoverTimeout)
+	return lists, why.Backends()
+}
+
+// DiscoverModelsForChoice is DiscoverModels keeping why each list is missing,
+// for ParseModelChoices to say.
+func DiscoverModelsForChoice(ctx context.Context, installed func(model.Backend) bool) (ModelLists, ListFailures) {
+	return discover(ctx, installed, discoverTimeout)
+}
+
+// DiscoverModelsPatiently is DiscoverModelsForChoice for a command nobody
+// waits on in a screen.
+func DiscoverModelsPatiently(ctx context.Context, installed func(model.Backend) bool) (ModelLists, ListFailures) {
+	return discover(ctx, installed, patientTimeout)
+}
+
+// Backends is the CLIs that failed, by router.BackendPreference.
+func (f ListFailures) Backends() []model.Backend {
+	var out []model.Backend
+	for _, b := range router.BackendPreference {
+		if f[b] != nil {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func discover(ctx context.Context, installed func(model.Backend) bool, limit func(model.Backend) time.Duration) (lists ModelLists, why ListFailures) {
 	got := make([][]string, len(router.BackendPreference))
-	asked := make([]bool, len(router.BackendPreference))
+	errs := make([]error, len(router.BackendPreference))
 	var wg sync.WaitGroup
 	for i, b := range router.BackendPreference {
 		p, err := providers.Get(b)
@@ -42,31 +80,33 @@ func DiscoverModels(ctx context.Context, installed func(model.Backend) bool) (li
 		if !ok {
 			continue
 		}
-		asked[i] = true
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got[i] = listModels(ctx, l, discoverTimeout(b))
+			got[i], errs[i] = listModels(ctx, l, limit(b))
 		}()
 	}
 	wg.Wait()
 	for i, b := range router.BackendPreference {
 		switch {
-		case !asked[i]:
-		case len(got[i]) == 0:
-			failed = append(failed, b)
-		default:
+		case errs[i] != nil:
+			if why == nil {
+				why = ListFailures{}
+			}
+			why[b] = errs[i]
+		case len(got[i]) > 0:
 			if lists == nil {
 				lists = ModelLists{}
 			}
 			lists[b] = got[i]
 		}
 	}
-	return lists, failed
+	return lists, why
 }
 
-// listModels runs one CLI's model list; nil on any failure, or past timeout.
-func listModels(ctx context.Context, l providers.ModelLister, timeout time.Duration) []string {
+// listModels runs one CLI's model list. The error says which of the ways it
+// gave none, and names the command.
+func listModels(ctx context.Context, l providers.ModelLister, timeout time.Duration) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	argv := l.ModelsArgv()
@@ -74,17 +114,62 @@ func listModels(ctx context.Context, l providers.ModelLister, timeout time.Durat
 	// A child that leaves a grandchild holding stdout must not hold init.
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer
-	if _, ok := l.(providers.StderrModelLister); ok {
+	_, onStderr := l.(providers.StderrModelLister)
+	if onStderr {
 		cmd.Stderr = &stderr
 	}
 	out, err := cmd.Output()
+	command := "`" + strings.Join(argv, " ") + "`"
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) && err != nil {
+		return nil, fmt.Errorf("%s took longer than %d s to list its models (%s)", argv[0], int(timeout.Seconds()), command)
+	}
 	if err != nil {
-		return nil
+		said := stderr.String()
+		var exit *exec.ExitError
+		if !onStderr && errors.As(err, &exit) {
+			said = string(exit.Stderr)
+		}
+		if line := lastLine(said); line != "" {
+			return nil, fmt.Errorf("%s failed: %w: %s", command, err, line)
+		}
+		return nil, fmt.Errorf("%s failed: %w", command, err)
 	}
 	if stderr.Len() > 0 {
 		out = stderr.Bytes()
 	}
-	return l.ParseModels(out)
+	ids := l.ParseModels(out)
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%s listed no model orch can read", command)
+	}
+	return ids, nil
+}
+
+// lastLine is the last line of text that says something, at most 200 bytes.
+func lastLine(text string) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	line := strings.TrimSpace(lines[len(lines)-1])
+	if len(line) > 200 {
+		line = strings.ToValidUTF8(line[:200], "")
+	}
+	return line
+}
+
+// noList is why there is no list of b's models to choose from.
+func noList(b model.Backend, why ListFailures) error {
+	if err := why[b]; err != nil {
+		return err
+	}
+	p, err := providers.Get(b)
+	if err != nil {
+		return fmt.Errorf("orch knows no CLI named %s", b)
+	}
+	if _, ok := p.(providers.ModelLister); !ok {
+		return fmt.Errorf("%s has no command that lists its models; its routes are the packaged ones", b)
+	}
+	if !router.OnPath(b) {
+		return fmt.Errorf("%s is not installed (not on PATH)", b)
+	}
+	return fmt.Errorf("this command does not use %s, so its models were not listed", b)
 }
 
 // Available is r without the routes whose CLI listed its models but not the
@@ -154,7 +239,7 @@ func WithChosen(r router.Router, chosen map[model.Backend]string) router.Router 
 
 // ParseModelChoices reads --model CLI=MODEL values: each MODEL must be one
 // its CLI listed, and each CLI named once.
-func ParseModelChoices(values []string, lists ModelLists) (map[model.Backend]string, error) {
+func ParseModelChoices(values []string, lists ModelLists, why ListFailures) (map[model.Backend]string, error) {
 	out := map[model.Backend]string{}
 	for _, v := range values {
 		cli, id, ok := strings.Cut(v, "=")
@@ -173,7 +258,7 @@ func ParseModelChoices(values []string, lists ModelLists) (map[model.Backend]str
 		}
 		listed, ok := lists[b]
 		if !ok {
-			return nil, fmt.Errorf("--model %s: %s listed no models here (not installed, or it cannot list them)", v, cli)
+			return nil, fmt.Errorf("--model %s: %w", v, noList(b, why))
 		}
 		if !slices.Contains(listed, id) {
 			return nil, fmt.Errorf("--model %s: %s does not list %q; it lists %s", v, cli, id, strings.Join(listed, ", "))

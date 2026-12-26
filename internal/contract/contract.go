@@ -75,6 +75,13 @@ type Outcome struct {
 	// NotCommitted is why the agent's work could not be committed, so that it
 	// is neither verified nor published, and its worktree is left as it is.
 	NotCommitted string
+	// ServerPause is why this attempt pauses its route's server at once, ""
+	// when it does not, and ServerErr what the server's probe answered (F29).
+	ServerPause string
+	ServerErr   error
+	// ServerOver says the attempt failed as its server would and is still the
+	// task's own failure: it did so too many times in a row.
+	ServerOver bool
 }
 
 // ShouldRetryWithFallback reports whether the reap loop should swap in the
@@ -240,4 +247,8 @@ type VerifyRequest struct {
 	// re-verify after the base moved (#522) re-checks the combination, and
 	// the agent's diff it would read is the one already reviewed.
 	SkipReview bool
+	// Withhold, when set, is asked before the change is sent to a reviewer,
+	// with what would be sent: the diff, uncut, and what the task asked for.
+	// Anything but "" keeps it from being sent, and is the ReviewUnavailable.
+	Withhold func(ctx context.Context, diff, brief string) string
 }

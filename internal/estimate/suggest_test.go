@@ -85,3 +85,26 @@ func TestSuggestRoutes(t *testing.T) {
 		t.Errorf("hard: retries dominate, want claude/claude-opus suggested, got %+v", s)
 	}
 }
+
+// A model server's failure (F29) says nothing about the route's model.
+func TestSuggestRoutesLeavesOutAServersFailures(t *testing.T) {
+	spend := func(ts string) state.Spend {
+		return state.Spend{TS: ts, TaskID: "T1", Backend: "pi", Model: "local", Attempt: 1, DurationS: 60}
+	}
+	got := SuggestRoutes(SuggestInput{
+		Tasks:  []model.Task{{ID: "T1", Model: "work"}},
+		Routes: router.Router{},
+		Spend:  []state.Spend{spend("2026-10-01T00:01:00Z"), spend("2026-10-01T00:02:00Z")},
+		Events: []state.Event{
+			{EventType: "fail", TaskID: "T1", TS: "2026-10-01T00:01:00Z", Extra: map[string]any{"failure_class": "server_down"}},
+			{EventType: "success", TaskID: "T1", TS: "2026-10-01T00:02:00Z"},
+		},
+		Prices: pricing.Load(""),
+	})
+	if len(got) != 1 || len(got[0].Routes) != 1 {
+		t.Fatalf("kinds = %+v", got)
+	}
+	if r := got[0].Routes[0]; r.Attempts != 1 || r.FirstTry != 1 || r.MeanAttempts != 1 {
+		t.Errorf("route = %+v, want one attempt that succeeded first", r)
+	}
+}

@@ -105,13 +105,25 @@ interface TimelineItem {
   comment: boolean
 }
 
+/** The line under a hand-over's or a route's words: the routes or the server, never a reason code. */
+function routeLine(type: string, extra: Record<string, unknown>): string | undefined {
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined)
+  if (type === "route_paused" || type === "route_resumed") return str(extra.server)
+  const to = type === "escalate" ? extra.to_route : extra.route
+  return [str(extra.from_route), str(to)].filter(Boolean).join(" → ") || undefined
+}
+
+const ROUTE_EVENTS = new Set(["escalate", "handover_capped", "route_paused", "route_resumed"])
+
 /** What an event says, in words; the type itself for one this page does not know. */
 function eventItem(e: FormattedEvent): TimelineItem {
   const extra = (e.raw?.extra ?? {}) as Record<string, unknown>
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined)
   // A repeated call that may be ordinary work has its own words and is no warning.
   const type = e.event_type === "agent_looping" && extra.vague === true ? "agent_looping_vague" : e.event_type
-  const key = `task.ev.${type}` as MessageKey
+  // A hand-over has words for its cause; with none, or one this page does not know, the plain ones.
+  const caused = `task.ev.escalate_${str(extra.cause)}` as MessageKey
+  const key = type === "escalate" && t(caused) !== caused ? caused : (`task.ev.${type}` as MessageKey)
   const known = t(key) !== key
   const who = AGENT_EVENTS.has(e.event_type)
     ? e.backend || "agent"
@@ -128,7 +140,7 @@ function eventItem(e: FormattedEvent): TimelineItem {
     verb: known
       ? t(key, { attempt: String(extra.attempt ?? ""), model: String(extra.cli_model ?? e.backend ?? "") })
       : e.event_type.replaceAll("_", " "),
-    body: str(extra.reason) ?? str(extra.error) ?? str(extra.detail) ?? str(extra.note),
+    body: ROUTE_EVENTS.has(e.event_type) ? routeLine(e.event_type, extra) : str(extra.reason) ?? str(extra.error) ?? str(extra.detail) ?? str(extra.note),
     dot: DOT[type] ?? "bg-status-running",
     muted: who === "orch",
     operator: false,

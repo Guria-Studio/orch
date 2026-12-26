@@ -55,6 +55,7 @@ import { RightSidebar } from "./shell/RightSidebar";
 import { folderChats, Sidebar } from "./shell/Sidebar";
 import { Rail } from "./shell/Rail";
 import { railAttention } from "./attention";
+import { useAbsence } from "./absence";
 import { useSidebarSnapshot } from "./sidebarSnapshot";
 import { homeTitle, useServers, type SessionsRequest } from "./shell/Servers";
 import { StatusBar } from "./shell/StatusBar";
@@ -179,6 +180,7 @@ export default function App() {
   const list = shown.projects;
   const workspaces = useMemo(() => toWorkspaces(shown.projects, shown.unavailable, remoteFolders), [shown, remoteFolders]);
   const localWorkspaces = useMemo(() => workspaces.filter((w) => hostOf(w.root) === "local"), [workspaces]);
+  const { absence, dismiss: dismissAway } = useAbsence(workspaces.flatMap((w) => (w.project ? [projectBase(w.project)] : [])));
   // The quota is this Mac's CLIs': the usage store asks only the local projects.
   const usageProjectIds = useMemo(() => workspaces.flatMap((w) => (w.project && !w.project.server ? [w.project.project_id] : [])).join("\n"), [workspaces]);
   useEffect(() => usageStore.setProjects(usageProjectIds ? usageProjectIds.split("\n") : []), [usageProjectIds]);
@@ -846,6 +848,8 @@ export default function App() {
           onOpenFolder={openTasks}
           onOpenTask={(project, task) => open({ kind: "task", project, task })}
           onOpenChat={(id) => open({ kind: "chat", id })}
+          absence={absence}
+          onDismissAway={dismissAway}
           servers={servers.servers}
           onConnectServer={connectServer}
           onManageServers={() => manageServers()}

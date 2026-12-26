@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { AttentionItem } from "../attention";
+import { serverDownDetail, type AttentionItem } from "../attention";
 import { useT } from "../i18n";
 import { usePopover } from "./usePopover";
 
@@ -72,12 +72,13 @@ export function AttentionButton({ items, onOpenTask, onOpenProject }: Props) {
         <div role="group" aria-label={t("agentsPanel.attention.title")} className="absolute left-full top-0 z-50 ml-2 flex max-h-[calc(100vh-12rem)] w-64 flex-col overflow-y-auto rounded-md border bg-popover p-1 text-xs shadow-md">
           <div className="px-2 py-1 font-medium">{t("agentsPanel.attention.title")}</div>
           {items.map((it, i) => {
-            const key = `${it.projectBase}/${it.taskId}/${it.reason}`;
+            const key = `${it.projectBase}/${it.taskId}/${it.reason}/${it.detail}`;
             const body = (
               <>
                 <span className="text-muted-foreground">{it.taskId ? `${it.projectName} · ${it.taskId}` : it.projectName}</span>
                 {it.title && <span>{it.title}</span>}
                 <span className="text-muted-foreground">{t(`agentsPanel.attention.reason.${it.reason}`)}</span>
+                {it.reason === "server_down" && <span className="break-all text-muted-foreground">{serverDownDetail(it.detail, t)}</span>}
               </>
             );
             if (!it.taskId && !onOpenProject)

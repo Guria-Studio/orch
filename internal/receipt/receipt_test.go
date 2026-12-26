@@ -218,3 +218,17 @@ func TestMergedLocally(t *testing.T) {
 		t.Errorf("markdown lacks the local merge:\n%s", md)
 	}
 }
+
+// A model server's failure (F29) is no failed attempt of the run's, so
+// `orch bench` does not count it against the model.
+func TestAServersFailureIsNoFailedAttempt(t *testing.T) {
+	events := []state.Event{
+		{RunID: "r1", EventType: "dispatch", TaskID: "A", Backend: "pi", TS: "2026-09-10T10:00:00Z"},
+		{RunID: "r1", EventType: "fail", TaskID: "A", Backend: "pi", TS: "2026-09-10T10:01:00Z", Extra: map[string]any{"failure_class": "server_down"}},
+		{RunID: "r1", EventType: "dispatch", TaskID: "A", Backend: "pi", TS: "2026-09-10T10:02:00Z"},
+		{RunID: "r1", EventType: "success", TaskID: "A", Backend: "pi", TS: "2026-09-10T10:03:00Z"},
+	}
+	if r := Build(events, nil, nil, nil, pricing.Table{}, "r1"); r.FailedAttempts != 0 {
+		t.Errorf("failed attempts = %d, want 0", r.FailedAttempts)
+	}
+}

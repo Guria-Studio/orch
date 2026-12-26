@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -140,6 +141,91 @@ func (n *Notifier) AgentStuck(ctx context.Context, a AgentStuck) {
 	}
 	n.send(ctx, fmt.Sprintf("%s orch: task `%s` (%s) looks stuck: %s for %s%s — stop it with `orch task stop --id %s` (without `--hold` the task is dispatched again at once)",
 		icon, a.TaskID, a.Model, how, a.For.Round(time.Second), doing, a.TaskID))
+}
+
+// ServerDown announces a model server whose routes' tasks now wait for it
+// (Go only, as the three below). reason is `down`, `key` or `failing`.
+func (n *Notifier) ServerDown(ctx context.Context, server string, routes []string, reason string) {
+	problem := "is not answering"
+	switch reason {
+	case "key":
+		problem = "rejects the key"
+	case "failing":
+		problem = "keeps failing"
+	}
+	names := make([]string, len(routes))
+	for i, r := range routes {
+		names[i] = quoted(r)
+	}
+	n.send(ctx, fmt.Sprintf(":electric_plug: orch: model server %s %s; tasks of %s wait for it",
+		quotedServer(server), problem, strings.Join(names, ", ")))
+}
+
+// ServerBack announces a model server that answers again.
+func (n *Notifier) ServerBack(ctx context.Context, server string, waited time.Duration) {
+	n.send(ctx, fmt.Sprintf(":white_check_mark: orch: model server %s answers again after %s",
+		quotedServer(server), waited.Round(time.Second)))
+}
+
+// HandedOver announces a task that goes to another route: from which, to
+// which, why and how long the attempt had run. A cause with no words of its
+// own, as the third-attempt escalation's, reads as a failure.
+func (n *Notifier) HandedOver(ctx context.Context, task, from, to, cause string, after time.Duration) {
+	why := "it kept failing"
+	switch cause {
+	case "verify":
+		why = "its checks kept failing"
+	case "timeout":
+		why = "it ran out of time"
+	case "stalled":
+		why = "it went silent"
+	case "looping":
+		why = "it was repeating the same call"
+	case "ci":
+		why = "its CI kept failing"
+	}
+	// A hand-over with no attempt running, as after a red CI, has no time.
+	if after >= time.Second/2 {
+		why += " after " + after.Round(time.Second).String()
+	}
+	n.send(ctx, fmt.Sprintf(":arrow_right: orch: task %s goes from %s to %s: %s",
+		quoted(task), quoted(from), quoted(to), why))
+}
+
+// HandoverCapped announces the run's cap on hand-overs: task stays where it
+// was, blocked, and nothing else starts.
+func (n *Notifier) HandoverCapped(ctx context.Context, task string, count int, handed []string) {
+	var names []string
+	for _, id := range handed {
+		if name := quoted(id); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	text := fmt.Sprintf(":octagonal_sign: orch: hand-over cap reached (%d in this run): task %s is blocked and the run starts no more tasks",
+		count, quoted(task))
+	if len(names) > 0 {
+		text += ". Handed over: " + strings.Join(names, ", ") + ". A new `orch run` goes on"
+	}
+	n.send(ctx, text)
+}
+
+// quoted is a name in backticks. Names come from files people and agents
+// write, so it is cleaned and cut like a block reason, and holds no backtick
+// that would end the quoting.
+func quoted(name string) string {
+	return "`" + strings.ReplaceAll(firstLine(name, reasonMaxChars), "`", "") + "`"
+}
+
+// quotedServer is a model server as a channel may see it: scheme, host and
+// port. Its user, path and query may hold a key, so anything that does not
+// read as an http(s) address is not shown at all.
+func quotedServer(server string) string {
+	server, _, _ = strings.Cut(strings.TrimSpace(server), "\n")
+	u, err := url.Parse(strings.TrimSpace(server))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return quoted("")
+	}
+	return quoted(u.Scheme + "://" + u.Host)
 }
 
 // BudgetAlert announces a provider whose budget window is near its cap, or

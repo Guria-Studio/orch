@@ -461,6 +461,8 @@ func (f *fakeAttention) LastEventByTask(_ context.Context, ids []string) (map[st
 	return nil, f.lastErr
 }
 
+func (f *fakeAttention) ServerEvents(context.Context, time.Time) ([]Event, error) { return nil, nil }
+
 // A nil list asks LastEventByTask for every task, so a project with nothing
 // left must not pass one.
 func TestReadAttentionAsksOnlyForTasksThatAreNotDone(t *testing.T) {
@@ -485,5 +487,174 @@ func TestReadAttentionAsksOnlyForTasksThatAreNotDone(t *testing.T) {
 	}
 	if err := read(&fakeAttention{lastErr: broken}, open); !errors.Is(err, broken) {
 		t.Errorf("a failed read of the events = %v, want %v", err, broken)
+	}
+}
+
+// A server the live run paused is one item, whatever its routes and however
+// many tasks wait for it.
+// A route_paused of a key that was still wrong names when its pause began.
+func TestAttentionKeepsTheTimeAKeyPauseBegan(t *testing.T) {
+	event := func(kind, at string, extra map[string]any) Event {
+		extra["server"] = "http://a:1"
+		return Event{EventType: kind, RunID: "r1", TaskID: "T1", TS: at, Extra: extra}
+	}
+	const began, again = "2026-12-26T10:00:00Z", "2026-12-26T10:10:00Z"
+	got := Attention(AttentionInput{
+		Run: &RunInfo{RunID: "r1", StartedAt: began, State: RunLive},
+		ServerEvents: []Event{
+			event("route_paused", began, map[string]any{"reason": "key"}),
+			event("route_resumed", again, map[string]any{}),
+			event("route_paused", again, map[string]any{"reason": "key", "since": began}),
+		},
+	})
+	if len(got) != 1 || got[0].Since != began {
+		t.Errorf("items = %+v, want one since %s", got, began)
+	}
+}
+
+func TestAttentionOfAPausedServer(t *testing.T) {
+	const server = "http://127.0.0.1:8080"
+	paused := func(task, at, reason string) Event {
+		return Event{EventType: "route_paused", RunID: "r1", TaskID: task, TS: at, Extra: map[string]any{
+			"server": server, "routes": []any{"pi/qwen-local", "pi/devstral"}, "reason": reason,
+		}}
+	}
+	resumed := Event{EventType: "route_resumed", TaskID: "T1", TS: at3, Extra: map[string]any{"server": server}}
+	waiting := []model.Task{
+		{ID: "T1", Title: "Login", Status: model.StatusTodo},
+		{ID: "T2", Title: "Logout", Status: model.StatusTodo},
+	}
+	live := &RunInfo{RunID: "r1", StartedAt: at1, State: RunLive}
+	item := func(words string) []AttentionItem {
+		return []AttentionItem{{TaskID: "T1", Title: "Login", Reason: AttentionServerDown, Since: at2,
+			Detail: server + words + ": pi/qwen-local, pi/devstral"}}
+	}
+
+	cases := []struct {
+		name   string
+		run    *RunInfo
+		events []Event
+		want   []AttentionItem
+	}{
+		{name: "down", run: live, events: []Event{paused("T1", at2, "down")}, want: item(" (down)")},
+		{name: "rejects the key", run: live, events: []Event{paused("T1", at2, "key")}, want: item(" (key)")},
+		{name: "keeps failing", run: live, events: []Event{paused("T1", at2, "failing")}, want: item(" (failing)")},
+		{name: "a reason of a newer orch is not shown", run: live, events: []Event{paused("T1", at2, "melted")}, want: item("")},
+		{name: "paused twice keeps its first time", run: live,
+			events: []Event{paused("T1", at2, "down"), paused("T2", at3, "down")}, want: item(" (down)")},
+		{name: "paused in the second the run started", run: &RunInfo{RunID: "r1", StartedAt: at2, State: RunLive},
+			events: []Event{paused("T1", at2, "down")}, want: item(" (down)")},
+		{name: "the latest run ended and the writer lives", run: &RunInfo{RunID: "r2", StartedAt: at3, State: RunFinished,
+			Others: []LiveRun{{RunID: "r1", StartedAt: at1}}},
+			events: []Event{paused("T1", at2, "down")}, want: item(" (down)")},
+		{name: "resumed", run: live, events: []Event{paused("T1", at2, "down"), resumed}},
+		{name: "a dead run", run: &RunInfo{RunID: "r1", StartedAt: at1, State: RunStopped}, events: []Event{paused("T1", at2, "down")}},
+		{name: "no run", events: []Event{paused("T1", at2, "down")}},
+		{name: "the writer started before the latest run", run: &RunInfo{RunID: "r2", StartedAt: at3, State: RunLive,
+			Others: []LiveRun{{RunID: "r1", StartedAt: at1}}},
+			events: []Event{paused("T1", at2, "down")}, want: item(" (down)")},
+		{name: "only an agent of the writer lives", run: &RunInfo{RunID: "r2", StartedAt: at1, State: RunFinished, OthersLive: true},
+			events: []Event{paused("T1", at2, "down")}},
+		{name: "written by a run that is over", run: &RunInfo{RunID: "r2", StartedAt: at3, State: RunLive},
+			events: []Event{paused("T1", at2, "down")}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Attention(AttentionInput{Tasks: waiting, Run: tc.run, ServerEvents: tc.events, Now: attentionNow})
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("items = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("two servers", func(t *testing.T) {
+		other := paused("T2", at3, "key")
+		other.Extra = map[string]any{"server": "http://127.0.0.1:8081", "routes": []any{"pi/other"}, "reason": "key"}
+		got := Attention(AttentionInput{Tasks: waiting, Run: live, ServerEvents: []Event{paused("T1", at2, "down"), other}, Now: attentionNow})
+		want := append([]AttentionItem{{TaskID: "T2", Title: "Logout", Reason: AttentionServerDown, Since: at3,
+			Detail: "http://127.0.0.1:8081 (key): pi/other"}}, item(" (down)")...)
+		if !slices.Equal(got, want) {
+			t.Errorf("items = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("between a question and a block", func(t *testing.T) {
+		tasks := []model.Task{
+			{ID: "A", Status: model.StatusBlocked, Comments: []json.RawMessage{comment("", "tests fail", at3)}},
+			{ID: "B", Status: model.StatusBlocked, Comments: []json.RawMessage{
+				comment("", questionReason("B"), at1), comment(state.NoteKindQuestion, "Which region?", at1)}},
+		}
+		got := Attention(AttentionInput{Tasks: tasks, Run: live, ServerEvents: []Event{paused("A", at2, "down")}, Now: attentionNow})
+		var order []AttentionReason
+		for _, i := range got {
+			order = append(order, i.Reason)
+		}
+		if want := []AttentionReason{AttentionQuestion, AttentionServerDown, AttentionBlocked}; !slices.Equal(order, want) {
+			t.Errorf("order = %q, want %q", order, want)
+		}
+	})
+}
+
+// The rows come from the database.
+func TestReadAttentionReadsThePausedServers(t *testing.T) {
+	ctx := context.Background()
+	b, _ := runDB(t)
+	tasks := []model.Task{{ID: "T1", Title: "Login", Status: model.StatusTodo}}
+	if err := b.Bootstrap(ctx, tasks); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []Event{
+		{EventType: "route_paused", TaskID: "T1", TS: at1, Extra: map[string]any{"server": "http://a:1", "routes": []string{"pi/a"}, "reason": "down"}},
+		{EventType: "route_paused", TaskID: "T1", TS: at2, Extra: map[string]any{"server": "http://b:1", "routes": []string{"pi/b"}, "reason": "key"}},
+		{EventType: "route_resumed", TaskID: "T1", TS: at3, Extra: map[string]any{"server": "http://a:1"}},
+	} {
+		if err := b.AppendEvent(ctx, "r1", e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ReadAttention(ctx, b, tasks, &RunInfo{RunID: "r1", StartedAt: at1, State: RunLive}, attentionNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []AttentionItem{{TaskID: "T1", Title: "Login", Reason: AttentionServerDown, Since: at2,
+		Detail: "http://b:1 (key): pi/b"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("items = %+v, want %+v", got, want)
+	}
+}
+
+// With --task-locks a run that began before the latest one keeps its pause
+// while it lives, and loses it when it ends, paused or not.
+func TestReadAttentionOfAnOlderRunsPause(t *testing.T) {
+	ctx := context.Background()
+	b, stateDir := runDB(t)
+	tasks := []model.Task{{ID: "T1", Title: "Login", Status: model.StatusTodo}}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(b.Bootstrap(ctx, tasks))
+	now := state.FormatTS(time.Now())
+	end := func(run string) {
+		must(b.AppendEvent(ctx, run, Event{EventType: "run_ended", TS: now, Extra: because("finished")}))
+	}
+	must(b.StartRun(ctx, "a", "auto"))
+	must(b.AppendEvent(ctx, "a", Event{EventType: "route_paused", TaskID: "T1", TS: now,
+		Extra: map[string]any{"server": "http://a:1", "routes": []string{"pi/a"}, "reason": "down"}}))
+	must(b.StartRun(ctx, "b", "auto"))
+	end("b")
+	items := func() int {
+		got, err := ReadAttention(ctx, b, tasks, readRun(t, b, stateDir), time.Now())
+		must(err)
+		return len(got)
+	}
+	if n := items(); n != 1 {
+		t.Errorf("with the writer live: %d items, want the server", n)
+	}
+	end("a")
+	if n := items(); n != 0 {
+		t.Errorf("with the writer over: %d items, want none", n)
 	}
 }

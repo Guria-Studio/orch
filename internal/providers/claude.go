@@ -119,6 +119,7 @@ func (c ClaudeProvider) Parse(exitCode int, output []byte) Result {
 		Stdout:              withoutStreamEvents(text),
 		Text:                asString(env["result"]),
 		ErrorMessage:        errMsg,
+		ErrorStructured:     !success,
 		PermissionDenials:   claudeDenials(env),
 		Quota:               claudeQuota(text),
 	}

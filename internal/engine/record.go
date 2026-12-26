@@ -29,7 +29,9 @@ const (
 	EventIDSpoof  = "id_spoof_detected"
 	EventRetry    = "retry"
 	EventEscalate = "escalate"
-	EventBlock    = "block"
+	// causeAttempt is the cause of the third-attempt escalation.
+	causeAttempt = "attempt"
+	EventBlock   = "block"
 	// EventBudgetPause marks the run parking until a provider window resets.
 	EventBudgetPause = "budget_pause"
 	// EventBudgetResumed marks the end of that wait, once, with the seconds
@@ -67,6 +69,15 @@ const (
 	// effort or service tier than its route asked for (#580): which fields,
 	// both sides, and a one-line detail. Go only.
 	EventModelMismatch = "model_mismatch"
+
+	// EventRoutePaused marks a model server that is down, rejects its key or
+	// keeps failing: the routes on it wait. EventRouteResumed marks the end of
+	// that wait. Both carry the task that found it. Go only.
+	EventRoutePaused  = "route_paused"
+	EventRouteResumed = "route_resumed"
+	// EventHandoverCapped marks a task not handed to another route because the
+	// run reached supervision.max_handovers. Go only.
+	EventHandoverCapped = "handover_capped"
 
 	// EventBranchSalvaged marks a push that replaced commits on origin, kept
 	// on a salvage branch here. Go only.
@@ -413,6 +424,11 @@ func (r StateRecorder) TaskComments(ctx context.Context, taskID string) ([]json.
 		return nil, err
 	}
 	return t.Comments, nil
+}
+
+// TaskEvents reads a task's events, oldest first, for its hand-over.
+func (r StateRecorder) TaskEvents(ctx context.Context, taskID string) ([]project.Event, error) {
+	return r.Backend.Events(ctx, taskID, 0)
 }
 
 // AddNote writes a note on a task without moving it.

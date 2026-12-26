@@ -15,6 +15,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
@@ -31,6 +32,8 @@ type recordedEvent struct {
 }
 
 type fakeBackend struct {
+	// appendErr fails the writing of an escalate event.
+	appendErr   error
 	mu          sync.Mutex
 	events      []recordedEvent
 	finishes    []Outcome
@@ -46,6 +49,25 @@ type fakeBackend struct {
 	statusErrCalls int
 	// notes is every Transition's note, "<task>=<status>: <note>".
 	notes []string
+	// eventsErr makes TaskEvents fail, and eventReads counts its calls.
+	eventsErr  error
+	eventReads int
+}
+
+func (b *fakeBackend) TaskEvents(_ context.Context, taskID string) ([]project.Event, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.eventReads++
+	if b.eventsErr != nil {
+		return nil, b.eventsErr
+	}
+	var out []project.Event
+	for _, e := range b.events {
+		if e.taskID == taskID {
+			out = append(out, project.Event{EventType: e.eventType, TaskID: taskID, Extra: e.extra})
+		}
+	}
+	return out, nil
 }
 
 func newFakeBackend() *fakeBackend {
@@ -132,6 +154,9 @@ func (b *fakeBackend) AppendEngineEvent(_ context.Context, _, eventType, taskID,
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.appendErr != nil && eventType == EventEscalate {
+		return b.appendErr
+	}
 	b.events = append(b.events, recordedEvent{
 		eventType: eventType, taskID: taskID, backend: backend, extra: extra,
 	})
@@ -786,6 +811,10 @@ func (w *recordingWorktree) callList() []string {
 	return append([]string(nil), w.calls...)
 }
 
+func (w *recordingWorktree) RemoveIndexLock(context.Context, string, time.Time) (bool, error) {
+	return false, nil
+}
+
 func (w *recordingWorktree) CommitPending(context.Context, string) error {
 	w.record("commit")
 	return nil
@@ -823,6 +852,8 @@ func (w *recordingWorktree) Create(_ context.Context, taskID, _ string, setupEnv
 	}
 	return path, w.salvageBranch, nil
 }
+func (w *recordingWorktree) UndoMerge(context.Context, string) error { return nil }
+
 func (w *recordingWorktree) Recreate(_ context.Context, taskID string) (string, error) {
 	w.record("recreate")
 	path := filepath.Join(w.dir, taskID)
@@ -1528,6 +1559,15 @@ func (n *recordingNotifier) AgentStuck(_ context.Context, a notify.AgentStuck) {
 	defer n.mu.Unlock()
 	n.stuck = append(n.stuck, a)
 }
+
+func (n *recordingNotifier) ServerDown(context.Context, string, []string, string) {}
+
+func (n *recordingNotifier) ServerBack(context.Context, string, time.Duration) {}
+
+func (n *recordingNotifier) HandedOver(context.Context, string, string, string, string, time.Duration) {
+}
+
+func (n *recordingNotifier) HandoverCapped(context.Context, string, int, []string) {}
 
 func (n *recordingNotifier) stuckList() []notify.AgentStuck {
 	n.mu.Lock()

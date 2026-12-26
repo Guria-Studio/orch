@@ -202,6 +202,23 @@ func TestIncrementCIAttemptsReturnsTheNewCount(t *testing.T) {
 	}
 }
 
+func TestSetCIAttemptsWritesTheCounter(t *testing.T) {
+	ctx := context.Background()
+	b := ciSeeded(t, "T1")
+	if _, err := b.IncrementCIAttempts(ctx, "T1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetCIAttempts(ctx, "T1", 0); err != nil {
+		t.Fatalf("SetCIAttempts: %v", err)
+	}
+	if got, err := b.IncrementCIAttempts(ctx, "T1"); err != nil || got != 1 {
+		t.Errorf("counted %d (%v) after 0 was written, want 1", got, err)
+	}
+	if err := b.SetCIAttempts(ctx, "NOPE", 0); !errors.Is(err, ErrTaskNotFound) {
+		t.Errorf("on a missing task = %v, want ErrTaskNotFound", err)
+	}
+}
+
 // An UPDATE whose WHERE matches nothing succeeds, so every one of these would
 // report success for a task id that does not exist. That is issue #81, the bug
 // `Transition` was fixed for in #107 — and there are four more writes here to

@@ -397,8 +397,9 @@ poller de CI. Un check de CI verde la marca `done` (y también la fusiona, si
 moverse se reintenta durante un par de minutos, y un PR atrasado respecto de su
 base se actualiza primero, así las dependientes parten de una base que tiene el
 código; un merge que nunca entra se informa con el error del propio gh en el
-evento `pr_auto_merge_failed` y en la nota de la tarea); uno rojo recibe un
-reintento con los logs del fallo adjuntos y después pasa a `blocked`. Un rojo
+evento `pr_auto_merge_failed` y en la nota de la tarea); uno rojo vuelve a su
+agente con los logs del fallo, una vez por defecto, y después pasa a `blocked`
+— o, en una ruta pequeña, a una más fuerte (*Timeouts y CI en rojo*, en §9). Un rojo
 causado por GitHub al no arrancar nunca el job (billing de Actions, el límite
 de gasto) se bloquea de inmediato con esa razón, sin gastar el reintento. Un PR
 que choca con su base se pone al día sobre el trabajo guardado de la tarea:
@@ -854,6 +855,101 @@ pi/qwen:
   tier: cheap
   task_size: small
 ```
+
+**Cuando el servidor del modelo está apagado.** Un servidor que no responde no
+es una falla de la tarea. `orch run` le pregunta antes de despachar; mientras no
+responde, las tareas de sus rutas esperan, no gastan intentos y no se pasan a
+otra ruta, las demás rutas siguen, y te llega una notificación. Cuando vuelve a
+responder se despachan, con otra notificación. Un intento que muere por culpa
+del servidor tampoco cuenta contra la tarea. Tú enciendes el servidor, o
+corriges su clave; en orch no hay nada que hacer. La dirección es el `server:`
+de la ruta; una ruta `pi` sin él la toma del `models.json` de pi, y orch lee ahí
+la dirección, nunca la clave. `server: none` apaga la comprobación.
+
+**Cuando un modelo pequeño no puede con su tarea.** Tiene dos pruebas (una
+verificación local que falla o un intento fallido), y después la tarea pasa a
+una ruta más fuerte. Un timeout la pasa de inmediato; un límite de uso o un
+error de permisos no. El destino es el `escalation_model` de la ruta, si no
+`supervision.handover_to`, si no una ruta de Claude Sonnet, si no una de Codex.
+Sin ninguna de ellas la tarea queda bloqueada, y el mensaje dice cuál de las dos
+claves configurar. El siguiente agente trabaja sobre lo que dejó el anterior. La
+tarea se queda en su ruta nueva, incluso después de reiniciar o de devolverla a
+`todo`. Una corrida traspasa como máximo 3 tareas (`supervision.max_handovers`;
+0 es sin tope): la siguiente queda bloqueada, no empieza nada más, los agentes
+en marcha terminan, la corrida acaba `stuck` y te avisa. Un `orch run` nuevo
+cuenta desde cero.
+
+```yaml
+# config.yaml
+supervision:
+  handover_to: [claude/sonnet, codex/gpt-5.4]
+```
+
+**Devolver una tarea a su ruta.** Edita su modelo, con la clave de la ruta
+pequeña aunque `tasks.json` todavía la nombre:
+
+```bash
+orch task edit --id F1.T3 --model pi/qwen
+```
+
+**Un agente atascado.** Un agente está atascado cuando no da señales de vida
+durante `watch.stall_after_s` (10 minutos por defecto), o está en bucle: hace la
+misma llamada 5 veces sin que cambie ningún archivo de su worktree entre ellas.
+Correr los tests, editar y volver a correrlos no es un bucle.
+
+- En una ruta pequeña orch detiene a ese agente y traspasa la tarea,
+  conservando su trabajo. Tu webhook recibe `task F1.T3 goes from pi/qwen to
+  claude/sonnet: it went silent after 12m0s` (o `it was repeating the same
+  call`) en vez de "looks stuck", y `orch events F1.T3` muestra `cut by orch: …`
+  con lo que estaba haciendo el agente.
+- orch no detiene a un agente antes de que su modelo haya escrito algo, ni por
+  silencio con `watch.liveness: false`. En una ruta con `server` propio (un
+  modelo local calcula allí, así que el agente parece parado) espera el doble de
+  `stall_after_s`. En ambos casos el timeout igual termina el intento.
+- Un agente cuyo comando solo espera (ssh, un contenedor, un trabajo remoto, una
+  descarga fuera de su worktree) parece en silencio y se corta: en un proyecto
+  así, sube `watch.stall_after_s` o apaga `cut_stuck_small`.
+- La tarea queda bloqueada, diciendo por qué, cuando no hay ruta a la que
+  pasarla, cuando se llegó al límite de traspasos, o cuando su trabajo no se
+  puede commitear (el agente dejó a medias un merge suyo; el worktree se
+  conserva).
+- Una tarea marcada como hecha o bloqueada mientras corría el agente se queda así,
+  y una cuyo servidor de modelos está apagado lo espera.
+- En cualquier otra ruta orch solo te avisa. Para que en las pequeñas también
+  solo avise, pon `supervision.cut_stuck_small: false`; con
+  `watch.enabled: false` orch ni avisa ni detiene.
+
+**Timeouts y CI en rojo.** Un timeout no se reintenta salvo que escribas
+`retry.timeout.max_attempts` (el primer despacho cuenta).
+
+- Un PR con el CI en rojo vuelve a su agente con los logs del fallo, una vez por
+  defecto. `retry.ci_failed.max_attempts` dice cuántas veces; sin escribirlo lo
+  dice `vcs.ci_max_retries`. Con `ci_failed.max_attempts: 0` no se devuelve
+  nada, mientras que `ci_max_retries: 0` sigue siendo una vez.
+- Si después sigue en rojo, la tarea queda bloqueada. En una ruta pequeña en vez
+  de eso se traspasa, sobre el mismo PR y con los logs del CI, y la ruta más
+  fuerte tiene la misma cantidad de intentos. Con límite 0 queda bloqueada, sin
+  traspaso.
+- Un PR que choca con su base no es motivo de traspaso: la tarea sigue en su
+  ruta.
+- Un PR en rojo o en conflicto que no puede volver a su agente queda bloqueado,
+  así no deja la corrida abierta.
+
+**Esperar en vez de mirar.** `orch wait` vuelve cuando algo necesita tu atención
+o termina la corrida, así un script o un agente de chat no tiene que consultar
+cada tanto:
+
+```bash
+orch run > run.log 2>&1 &
+orch wait --json
+```
+
+Sale con `0` cuando la corrida terminó y no queda nada por hacer, `3` cuando
+algo necesita atención (una pregunta, una tarea bloqueada, un servidor apagado,
+un agente atascado), `4` cuando la corrida terminó de otra forma y `5` cuando
+pasó `--timeout`. Para volver a esperar, pasa el `at` del último resultado como
+`--since`, o vuelve al instante con el mismo ítem. Todas las opciones y los
+códigos de salida están en [`CLI.md`](CLI.md).
 
 ```bash
 # ¿Cada task.model resuelve a una entrada del router?

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -957,5 +958,44 @@ func TestShowMasksCredentials(t *testing.T) {
 	}
 	if got.Notifications.Slack != "(set)" || got.Dashboard.Token != "(set)" || got.Notifications.Discord != "" {
 		t.Errorf("got %+v, want (set) for the two that are set and the other empty", got)
+	}
+}
+
+// F29: the supervision block. Every key is optional, and a config without the
+// block, or with a key left empty, gets the defaults.
+func TestSupervision(t *testing.T) {
+	defaults := Supervision{SmallAttempts: 2, MaxHandovers: defaultMaxHandovers, CutStuckSmall: true}
+	cases := []struct {
+		name, yaml string
+		want       Supervision
+	}{
+		{"no block", "spec_root: specs\n", defaults},
+		{"keys with no value", "supervision:\n  handover_to:\n  small_attempts:\n  max_handovers:\n  cut_stuck_small:\n", defaults},
+		{"each key read",
+			"supervision:\n  handover_to: [codex/b, claude/a]\n  small_attempts: 4\n  max_handovers: 7\n  cut_stuck_small: false\n",
+			Supervision{HandoverTo: []string{"codex/b", "claude/a"}, SmallAttempts: 4, MaxHandovers: 7, CutStuckSmall: false}},
+		{"a max_handovers of 0 is kept: no cap", "supervision:\n  max_handovers: 0\n",
+			Supervision{SmallAttempts: 2, MaxHandovers: 0, CutStuckSmall: true}},
+		{"small_attempts 0 is 1", "supervision:\n  small_attempts: 0\n",
+			Supervision{SmallAttempts: 1, MaxHandovers: defaultMaxHandovers, CutStuckSmall: true}},
+		{"below the minimums", "supervision:\n  small_attempts: -3\n  max_handovers: -1\n",
+			Supervision{SmallAttempts: 1, MaxHandovers: 0, CutStuckSmall: true}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.yaml")
+			write(t, path, c.yaml)
+			res, err := Load(path, dir)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := res.Config.Supervision; !reflect.DeepEqual(got, c.want) {
+				t.Errorf("supervision = %#v, want %#v", got, c.want)
+			}
+			if len(res.Warnings) != 0 {
+				t.Errorf("warnings: %v", res.Warnings)
+			}
+		})
 	}
 }

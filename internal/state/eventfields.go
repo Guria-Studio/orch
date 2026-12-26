@@ -36,8 +36,15 @@ var EventFields = map[string]EventSpec{
 	"operator_stop": withOutcome("hold", "stopped", "exit_code", "pid", "requested_by", "attempt"),
 
 	"retry": written("attempt", "reason", "cli_model", "failure_class"),
+	// The record of a hand-over. A row without cause was written before F29:
+	// cause and what follows it are not on old rows, and ci_attempts and
+	// pr_url only come with cause "ci".
 	"escalate": written("attempt", "from_route", "to_route", "from_cli_model",
-		"to_cli_model", "failure_class", "reason"),
+		"to_cli_model", "failure_class", "reason", "cause", "after_s", "doing",
+		"ci_attempts", "pr_url"),
+	"route_paused":    written("server", "routes", "reason", "since"),
+	"route_resumed":   written("server", "routes", "waited_s"),
+	"handover_capped": written("from_route", "route", "cause", "count", "after_s"),
 
 	"block":             written("reason"),
 	"provider_skip":     written("reason"),
@@ -70,7 +77,7 @@ var EventFields = map[string]EventSpec{
 		"findings", "base_moved", "review_unavailable", "review_duration_s", "evidence"),
 	"e2e_report": written("attempt", "passed", "failed", "flaky", "skipped", "report"),
 
-	"agent_stalled": written("attempt", "reason", "silent_s"),
+	"agent_stalled": written("attempt", "reason", "silent_s", "cut_after_s"),
 	// vague, when true: the call may be different work (project.IsLoop).
 	"agent_looping": written("attempt", "reason", "call", "repeats", "vague"),
 	// silent_s closes a silence, reason a loop.

@@ -50,6 +50,10 @@ var severityByEvent = map[string]string{
 	// run_ended's severity depends on its reason: runSeverity.
 	"budget_pause":   "warn",
 	"budget_resumed": "info",
+	// A model server down or back, and the hand-over cap (F29).
+	"route_paused":    "warn",
+	"route_resumed":   "info",
+	"handover_capped": "err",
 }
 
 // runSeverity colours a run_ended by why the run ended. A reason a newer orch
@@ -93,6 +97,9 @@ var iconByEvent = map[string]string{
 	"run_ended":          "END",
 	"budget_pause":       "BUDGET",
 	"budget_resumed":     "BUDGET",
+	"route_paused":       "ROUTE",
+	"route_resumed":      "ROUTE",
+	"handover_capped":    "ESC",
 }
 
 // eventPayload is one formatted event.

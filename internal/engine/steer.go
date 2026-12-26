@@ -53,6 +53,11 @@ func (r *Runner) takeStopRequests(ctx context.Context) {
 		}
 		for _, e := range events {
 			r.requestCursor = e.ID
+			// Someone, perhaps another process, moved the task's route: what
+			// was read of it is read again.
+			if e.EventType == EventEscalate || e.EventType == project.EventTaskEdited {
+				delete(s.handovers, e.TaskID)
+			}
 			// The run's own answers carry `stopped`; requests carry who
 			// asked.
 			if e.EventType != project.EventOperatorStop || e.Extra["requested_by"] == nil {

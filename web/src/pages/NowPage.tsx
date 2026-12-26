@@ -241,6 +241,19 @@ function BudgetWaitRow({ id, title, wait, now }: { id: string; title: string; wa
   )
 }
 
+const SERVER_REASON_KEYS: Record<string, MessageKey> = {
+  down: "now.server_reason.down",
+  key: "now.server_reason.key",
+  failing: "now.server_reason.failing",
+}
+
+// A server_down detail is "<server> (<reason>): <routes>": the reason is a code,
+// said here in words. A text of another shape is shown as it is.
+function serverDownDetail(detail: string): string {
+  const m = /^(\S+) \((down|key|failing)\): (.*)$/.exec(detail)
+  return m ? `${m[1]} (${t(SERVER_REASON_KEYS[m[2]])}): ${m[3]}` : detail
+}
+
 // One row of the server's list (needs_attention). What the row needs beyond the
 // item (a block's reason, a budget's reset) comes from the payload's other
 // lists, by task id.
@@ -254,6 +267,16 @@ function NeedsRow({ item, data, now }: { item: NowAttentionItem; data: Now; now:
           <span className="whitespace-normal">{t("now.run_died_detail")}</span>
         </AttentionRow>
       )
+    case "server_down": {
+      // One per server, not per task: no task link, and the whole line in the
+      // title, since it names the routes and truncates.
+      const words = t("now.server_down", { detail: serverDownDetail(item.detail) })
+      return (
+        <AttentionRow title={<span title={words}>{words}</span>} tone="text-status-failed">
+          {null}
+        </AttentionRow>
+      )
+    }
     case "blocked": {
       // The item dates the block itself; the older row dates the task's newest
       // event, so it only fills what the item leaves empty.
@@ -293,7 +316,8 @@ function NeedsRow({ item, data, now }: { item: NowAttentionItem; data: Now; now:
 function needsCount({ items, total }: NonNullable<Now["needs_attention"]>, waiting: BudgetWaiting[]): number {
   const urgent = items.filter((i) => i.reason !== "budget_wait").length
   if (urgent < items.length || total <= items.length) return urgent
-  const listed = new Set(items.map((i) => i.task_id))
+  // A server's item names the task that found it, and lists no wait of it.
+  const listed = new Set(items.filter((i) => i.reason !== "server_down").map((i) => i.task_id))
   return Math.max(urgent, total - waiting.filter((w) => !listed.has(w.task_id)).length)
 }
 
@@ -555,7 +579,7 @@ export function NowPage() {
                 {needs ? (
                   <>
                     {needs.items.map((item) => (
-                      <NeedsRow key={`${item.reason}-${item.task_id}`} item={item} data={data} now={now} />
+                      <NeedsRow key={`${item.reason}-${item.task_id}-${item.detail}`} item={item} data={data} now={now} />
                     ))}
                     {unlisted > 0 ? <li className="px-3.5 py-2.5 text-xs text-muted-foreground">{t("now.more", { count: unlisted })}</li> : null}
                   </>

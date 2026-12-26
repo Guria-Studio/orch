@@ -97,6 +97,8 @@ func runHermetic(m *testing.M) int {
 		"XDG_STATE_HOME":  filepath.Join(home, ".local", "state"),
 		"APPDATA":         filepath.Join(home, "AppData", "Roaming"),
 		"LOCALAPPDATA":    filepath.Join(home, "AppData", "Local"),
+		// The skills read it before HOME.
+		"CODEX_HOME": filepath.Join(home, ".codex"),
 	}
 	for k, v := range env {
 		if err := os.Setenv(k, v); err != nil {
@@ -164,4 +166,12 @@ func TestTheRealHomeIsRefused(t *testing.T) {
 		}
 	}()
 	_ = settingsPath()
+}
+
+// The codex home is the tests' own too: a CODEX_HOME in the person's
+// environment would win over the temporary HOME.
+func TestCodexHomeIsTheTests(t *testing.T) {
+	if got, want := os.Getenv("CODEX_HOME"), filepath.Join(os.Getenv("HOME"), ".codex"); got != want {
+		t.Errorf("CODEX_HOME = %q, want %q", got, want)
+	}
 }

@@ -151,6 +151,9 @@ var goOnlyEventTypes = map[string]bool{
 	// A wait on a provider's budget is over. A type of its own, not a
 	// budget_pause with another field: the dedup hash does not cover extra.
 	"budget_resumed": true,
+	// A model server that is down pauses its routes, one that answers again
+	// resumes them, and the cap that stops a run from handing over more (F29).
+	"route_paused": true, "route_resumed": true, "handover_capped": true,
 }
 
 // The four names the plan's FR-STATE-7 listed are not event types.

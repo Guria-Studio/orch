@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -74,6 +75,10 @@ func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime) Metrics
 	byTask := map[string][]state.Attempt{}
 	var order []string
 	for _, a := range attempts {
+		// A model server's failure (F29) is not the model's.
+		if a.FailureClass == string(providers.FailureServerDown) {
+			continue
+		}
 		if _, ok := byTask[a.TaskID]; !ok {
 			order = append(order, a.TaskID)
 		}

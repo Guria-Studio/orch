@@ -7,10 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/prompt"
 	"github.com/Guria-Studio/orch/internal/providers"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 // completion is one finished child, posted by its supervising goroutine.
@@ -41,9 +43,11 @@ type completion struct {
 // on a reaper that is busy.
 //
 // recorded is closed once the dispatch's own record was written, or failed.
-func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int, recorded <-chan struct{}) {
+func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int, server string, downs int, logFrom int64, recorded <-chan struct{}) {
 	exitCode, reason, timedOut := sp.Wait(d.Timeout)
 	duration := time.Since(sp.StartedAt)
+	// What a cut agent left running is ended before anything reads its work.
+	sp.survivors = sp.endCut()
 
 	out := Outcome{
 		PID:       pid,
@@ -52,7 +56,14 @@ func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned,
 		TimedOut:  timedOut,
 		LogPath:   d.LogPath,
 	}
-	out.Result = d.Provider.Parse(exitCode, []byte(ReadLog(d.LogPath)))
+	log := ReadLog(d.LogPath)
+	// The log keeps every attempt. On a route with a server only this one's
+	// part is read: an earlier attempt's error must not be taken for this
+	// one's, again and again.
+	if server != "" && logFrom > 0 && logFrom <= int64(len(log)) {
+		log = log[logFrom:]
+	}
+	out.Result = d.Provider.Parse(exitCode, []byte(log))
 	if err := readSessionFacts(d, &out.Result); err != nil {
 		s.logger().Warn("could not read the CLI's session record", "task", d.Req.TaskID, "err", err)
 	}
@@ -68,11 +79,18 @@ func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned,
 			out.Failure = providers.Classify(out.Result)
 		}
 	}
+	failed := !out.Result.Success
 	s.reportedDoneOutcome(d, &out)
 	s.silentExitOutcome(d, &out)
+	// Only an attempt whose CLI failed: one that exited well is never the
+	// server's failure.
+	if failed && !out.Result.Success {
+		s.classifyServer(server, downs, &out)
+	}
 	<-recorded
 	s.recordExit(d, attempt, out)
 	s.recordVerifyStart(d, attempt, out)
+	s.failOpenOperation(d, &out)
 	s.verifyOutcome(task, d, attempt, &out, false)
 	s.guardOutcome(d, &out)
 
@@ -174,6 +192,26 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		out.Result.ErrorMessage = "stopped by the operator"
 		out.Failure = ""
 	}
+	// A cut agent's process that would not die may still be writing: nothing
+	// is set aside, committed or handed over under it. With none left, its
+	// lock goes first: git does nothing in the worktree with it.
+	var stillRunning string
+	if !stopped && entry.cut != nil {
+		if len(entry.Spawned.survivors) > 0 {
+			stillRunning = survived(entry.cut.reason, entry.Spawned.survivors)
+		} else if s.Worktree != nil && s.Opts.WorktreeMode {
+			s.dropIndexLock(ctx, entry)
+		}
+	}
+	// Before anything reads or keeps the work.
+	setAside := stillRunning == "" && s.setOpenAside(ctx, entry, &out)
+	// After the open operation: the hand-over and its words are the cut's.
+	cut := !stopped && s.cutFailed(ctx, entry, &out)
+	// A CLI's message can quote a token it met, and it becomes the reason in
+	// events, notes and the next prompt.
+	if what := guard.Secret(out.Result.ErrorMessage); what != "" {
+		out.Result.ErrorMessage = "the error message is withheld: it holds " + what
+	}
 	s.spentUSD[entry.Task.ID] += out.Result.CostUSD
 
 	d := entry.Dispatch
@@ -190,6 +228,12 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		}
 	}
 
+	// The operator's stop wins over what the server did.
+	if !stopped {
+		s.countServer(ctx, entry, out)
+	}
+	serverDown := !stopped && out.Failure == providers.FailureServerDown
+
 	s.recordE2E(ctx, entry, out.E2E)
 
 	// The agent may have blocked the task itself (orch_block, task-block.sh)
@@ -197,11 +241,10 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// state backend is asked rather than the wrapper believed — the same rule
 	// handleFailure applies to a done — and a blocked task's branch is not
 	// published: tidied as a failure, it is committed locally and no further.
-	agentBlocked := !stopped && out.Result.Success && s.taskStatusIs(ctx, entry.Task.ID, model.StatusBlocked)
+	agentBlocked := !stopped && (out.Result.Success || serverDown || entry.cut != nil) && s.taskStatusIs(ctx, entry.Task.ID, model.StatusBlocked)
 	// Work the local verify failed is not published either. While the agent
 	// has send-backs left its worktree is kept as it is, for the retry.
 	verifyFailed := !stopped && !agentBlocked && out.Result.Success && out.VerifyFailure != ""
-	sendBack := verifyFailed && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
 	// Work the pre-PR guard refused is blocked, not sent back: a secret the
 	// agent already committed stays in the branch's history.
 	guardBlocked := !stopped && !agentBlocked && !verifyFailed && out.Result.Success && out.GuardBlock != ""
@@ -210,9 +253,6 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		entry.ReviewUnavailable = out.Verify.ReviewUnavailable
 	}
 	entry.VerifyNote = verifyNote(out.Verify)
-	if !stopped && !agentBlocked && out.Result.Success {
-		s.recordVerify(ctx, entry, out.Verify, out.VerifyBaseMoved, sendBack)
-	}
 	tidyOut := out
 	if agentBlocked || verifyFailed || guardBlocked {
 		tidyOut.Result.Success = false
@@ -223,14 +263,73 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	}
 	s.noteExhausted(entry.Route.Backend, out)
 	failover, failingOver := s.failoverFor(ctx, entry, out)
+	var handover string
+	if !stopped && !agentBlocked && !failingOver && !serverDown {
+		handover = s.handoverCause(ctx, entry, out, verifyFailed)
+	}
+	// A cut attempt is handed over at once, whatever else its log says.
+	if cut {
+		handover, failingOver = entry.cut.cause, false
+	}
+	sendBack := verifyFailed && handover == "" && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
+	if !stopped && !agentBlocked && out.Result.Success {
+		sentOn := sendBack
+		if verifyFailed && handover != "" {
+			_, _, sentOn = s.handoverTarget(ctx, entry.Route, entry.Task.Model)
+			sentOn = sentOn && !s.atCap()
+		}
+		s.recordVerify(ctx, entry, out.Verify, out.VerifyBaseMoved, sentOn)
+	}
+	// The next agent of a task handed over, or out of time, finds the work
+	// where this one left it (F29).
+	keepWork := !setAside && !stopped && !agentBlocked && s.Worktree != nil && s.Opts.WorktreeMode &&
+		(handover != "" || !out.Result.Success && out.Failure == providers.FailureTimeout)
+	// A conflict attempt that ended unresolved, however it did, is left
+	// mid-merge: committing it would publish its markers. The next agent is
+	// given the merge to solve.
+	midMerge := !setAside && out.NotCommitted == "" && entry.Conflict != nil && !agentBlocked && !out.Result.Success &&
+		s.Worktree != nil && s.Opts.WorktreeMode
+	if midMerge {
+		s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
+		s.conflictRetry[entry.Task.ID] = entry.Conflict
+	}
+	var uncommitted string
 	var prOpened bool
 	var noPR string
 	if !stopped && !agentBlocked && !verifyFailed && !guardBlocked && !failingOver && out.NotCommitted == "" && out.Result.Success {
 		s.captureLessons(ctx, entry)
 	}
 	var land localLand
+	// Work that could not be set aside or committed blocks the task with that,
+	// whatever else the attempt did.
+	if out.NotCommitted != "" && (cut || !out.Result.Success) {
+		uncommitted = out.NotCommitted
+		if cut {
+			uncommitted = entry.cut.reason + "; " + uncommitted
+		}
+	}
 	switch {
-	case sendBack || failingOver || out.NotCommitted != "":
+	case stillRunning != "":
+	case setAside || midMerge || sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
+	case keepWork:
+		if uncommitted = s.commitWork(ctx, entry.Task.ID, entry.Dispatch.Cwd); uncommitted != "" {
+			if cut {
+				uncommitted = entry.cut.reason + "; " + uncommitted
+			}
+			break
+		}
+		if !s.workToSetAside(ctx, entry.Task.ID, entry.Dispatch.Cwd) {
+			s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
+			break
+		}
+		// Removed with its commits unpushed, the next worktree starts clean
+		// and keeps them on a salvage branch.
+		s.removeWorktree(ctx, entry.Task.ID)
+		s.setAside[entry.Task.ID] = true
+		out.Result.ErrorMessage = withSetAside(out.Result.ErrorMessage)
+		if out.VerifyFailure != "" {
+			out.VerifyFailure = setAsideNote
+		}
 	case s.Opts.LocalMerge && s.Worktree != nil && tidyOut.Result.Success:
 		land = s.landLocally(ctx, entry)
 	default:
@@ -248,6 +347,14 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		return s.finishStopped(ctx, entry, hold)
 	case agentBlocked:
 		return s.keepAgentBlock(ctx, entry)
+	case stillRunning != "":
+		return s.blockTask(ctx, entry, truncateReason(stillRunning), out)
+	case serverDown:
+		return s.waitForServer(ctx, entry, out)
+	case uncommitted != "":
+		return s.blockTask(ctx, entry, truncateReason(uncommitted), out)
+	case handover != "":
+		return s.handOver(ctx, entry, out, handover)
 	case sendBack:
 		return s.sendBack(ctx, entry, out)
 	case verifyFailed:
@@ -286,13 +393,21 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 // cleanly. The database already says blocked, with the agent's own note, so
 // only the queue and the operator are told.
 func (s *Scheduler) keepAgentBlock(ctx context.Context, entry *InFlight) error {
-	s.logger().Info("the sub-agent blocked the task and exited cleanly; keeping it blocked",
-		"task", entry.Task.ID)
+	why := "blocked by the agent"
+	if entry.cut != nil {
+		// Who blocked it is not known: a person can, while the agent runs.
+		why = "blocked while its agent was running; " + entry.cut.reason
+		s.logger().Info("the task was blocked while its agent was running, and the agent was cut; keeping it blocked",
+			"task", entry.Task.ID)
+	} else {
+		s.logger().Info("the sub-agent blocked the task and exited cleanly; keeping it blocked",
+			"task", entry.Task.ID)
+	}
 	if err := s.Queue.MarkBlocked(entry.Task.ID); err != nil {
 		s.logger().Error("mark blocked failed", "task", entry.Task.ID, "err", err)
 	}
 	if s.Notify != nil {
-		s.Notify.Blocked(ctx, entry.Task.ID, "blocked by the agent")
+		s.Notify.Blocked(ctx, entry.Task.ID, why)
 	}
 	return nil
 }
@@ -323,6 +438,9 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 	// from a branch that never reached the remote would produce a PR that
 	// cannot be reviewed and a task waiting on CI that will never run.
 	if out.Result.Success {
+		if why := s.unresolvedMarkers(ctx, id); why != "" {
+			return false, why
+		}
 		if err := s.push(ctx, s.Worktree, id, string(entry.Route.Backend)); err != nil {
 			s.logger().Error("worktree: push failed", "task", id, "err", err)
 			if s.prExpected() {
@@ -424,6 +542,9 @@ type localLand struct {
 func (s *Scheduler) landLocally(ctx context.Context, entry *InFlight) localLand {
 	id, base := entry.Task.ID, s.baseBranch()
 	if why := s.commitWork(ctx, id, entry.Dispatch.Cwd); why != "" {
+		return localLand{block: why}
+	}
+	if why := s.unresolvedMarkers(ctx, id); why != "" {
 		return localLand{block: why}
 	}
 	if reason := s.landCollisions(ctx, entry); reason != "" {
@@ -568,10 +689,16 @@ func (s *Scheduler) handleFailure(ctx context.Context, entry *InFlight, out Outc
 		}, out)
 	}
 
+	// The attempts of the route the task is on: from its hand-over, and on a
+	// small route the tries, which other dispatches do not use (F29).
+	attempt := entry.Attempt - s.attemptBase[entry.Task.ID]
+	if entry.Route.SmallTasks() && countsAsTry(entry.Route, out.Failure) {
+		attempt = s.tries[entry.Task.ID]
+	}
 	decision := DecideRetry(RetryInput{
 		Task:     entry.Task,
 		Route:    entry.Route,
-		Attempt:  entry.Attempt,
+		Attempt:  attempt,
 		Failure:  out.Failure,
 		Reason:   reason,
 		SpentUSD: s.spentUSD[entry.Task.ID],
@@ -582,6 +709,7 @@ func (s *Scheduler) handleFailure(ctx context.Context, entry *InFlight, out Outc
 	if !decision.Retry {
 		return s.blockTask(ctx, entry, reason, out)
 	}
+	decision.Attempt = entry.Attempt + 1
 	return s.queueRetry(ctx, entry, decision, out)
 }
 
@@ -589,6 +717,9 @@ func (s *Scheduler) handleFailure(ctx context.Context, entry *InFlight, out Outc
 func (s *Scheduler) queueRetry(ctx context.Context, entry *InFlight, d RetryDecision, out Outcome) error {
 	// The escalate event goes BEFORE the retry event, so a timeline reader
 	// sees the promotion that explains the new route.
+	if d.Escalated {
+		d.Route = s.handed(d.Route)
+	}
 	if d.Escalated && s.Backend != nil {
 		if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventEscalate, entry.Task.ID,
 			string(d.Route.Backend), map[string]any{
@@ -599,8 +730,16 @@ func (s *Scheduler) queueRetry(ctx context.Context, entry *InFlight, d RetryDeci
 				"to_cli_model":   d.Route.CLIModel,
 				"failure_class":  string(out.Failure),
 				"reason":         truncateReason(out.Result.ErrorMessage),
+				// The cause is what makes it remembered.
+				"cause":   causeAttempt,
+				"after_s": int(out.Duration.Seconds()),
 			}); err != nil {
 			s.logger().Error("recording the escalation failed", "task", entry.Task.ID, "err", err)
+		} else {
+			s.rememberHandover(entry.Task.ID, &project.Handover{
+				From: entry.Task.Model, To: d.ToRouteKey, Cause: causeAttempt,
+				At: state.FormatTS(s.now()), AfterS: int(out.Duration.Seconds()),
+			})
 		}
 	}
 
@@ -630,6 +769,7 @@ func (s *Scheduler) queueRetry(ctx context.Context, entry *InFlight, d RetryDeci
 		Route:      d.Route,
 		Attempt:    d.Attempt,
 		EarliestAt: s.now().Add(d.Backoff),
+		Ask:        d.Escalated,
 	})
 	return nil
 }
@@ -758,8 +898,121 @@ func (s *Scheduler) CleanupWorktrees(ctx context.Context) {
 		s.logger().Warn("worktree: left in place, its task is still running", "task", e.Task.ID, "worktree", e.Dispatch.Cwd)
 		s.disown(e.Task.ID)
 	}
+	s.abortQueuedMerges(ctx)
 	if err := s.Worktree.RemoveAll(ctx); err != nil {
 		s.logger().Error("worktree: cleanup failed", "err", err)
+	}
+}
+
+// operationWorktree is a worktree manager that knows a git operation left open
+// in a task's worktree, and sets such work aside.
+type operationWorktree interface {
+	OpenOperation(ctx context.Context, taskID string) (string, error)
+	SetAsideOpen(ctx context.Context, taskID, base string) (string, []string, error)
+}
+
+func openOperationFailure(op string) string {
+	return "the agent left a " + op + " open in its worktree"
+}
+
+// failOpenOperation fails an attempt that ended with a git operation open,
+// whatever its exit code, before anything verifies or commits its work.
+func (s *Scheduler) failOpenOperation(d Dispatch, out *Outcome) {
+	wt, ok := s.Worktree.(operationWorktree)
+	if !ok || !s.Opts.WorktreeMode {
+		return
+	}
+	op, err := wt.OpenOperation(context.Background(), d.Req.TaskID)
+	if err != nil {
+		s.logger().Warn("worktree: looking for an open git operation failed", "task", d.Req.TaskID, "err", err)
+		return
+	}
+	if op != "" && out.Result.Success {
+		out.Result.Success = false
+		out.Result.ErrorMessage = openOperationFailure(op)
+	}
+}
+
+// setOpenAside sets aside the work of an attempt that ended with a git
+// operation open, and reports whether there was one: the worktree is gone, and
+// the next attempt starts a new worktree, from the PR's branch when the task
+// has one, else from the base. When it cannot be kept, the
+// worktree stays and out says why.
+func (s *Scheduler) setOpenAside(ctx context.Context, entry *InFlight, out *Outcome) bool {
+	wt, ok := s.Worktree.(operationWorktree)
+	if !ok || !s.Opts.WorktreeMode {
+		return false
+	}
+	id := entry.Task.ID
+	op, kept, err := wt.SetAsideOpen(ctx, id, s.baseBranch())
+	if err != nil {
+		out.Result.Success = false
+		out.NotCommitted = err.Error()
+		// Nothing to wait for a server with: the task blocks.
+		if out.Failure == providers.FailureServerDown {
+			out.Failure = providers.FailureOther
+		}
+		s.disown(id)
+		return false
+	}
+	if op == "" {
+		return false
+	}
+	out.Result.Success = false
+	out.Result.ErrorMessage = openOperationFailure(op)
+	// The rules of any failed attempt apply. A server that is down has
+	// nothing to wait with: the worktree is gone.
+	if out.Failure == "" || out.Failure == providers.FailureServerDown {
+		out.Failure = providers.FailureOther
+	}
+	s.setAside[id] = true
+	delete(s.retryWorktree, id)
+	delete(s.conflictRetry, id)
+	if len(kept) > 0 {
+		on := "its work was set aside on " + strings.Join(kept, ", ")
+		out.Result.ErrorMessage += "; " + on
+		if n, ok := s.Backend.(noteAdder); ok {
+			body := openOperationFailure(op) + "; " + on + " (`orch task salvage --id " + id + "`)"
+			if err := n.AddNote(ctx, id, state.Note{Author: "orch", Body: body}); err != nil {
+				s.logger().Error("recording the note failed", "task", id, "err", err)
+			}
+		}
+	}
+	return true
+}
+
+// mergingWorktree is a worktree manager that can undo the merge of the base a
+// task's agent was to resolve.
+type mergingWorktree interface {
+	AbortMerge(ctx context.Context, taskID, base string) (bool, error)
+}
+
+// abortQueuedMerges undoes the merges left for an attempt this run will not
+// start: the next run knows nothing of them, and a worktree mid-merge blocks
+// its task. That run does the task again in a new worktree, keeping the finished
+// work on a salvage branch, so the task's note says how to take it instead.
+// What a failed attempt had resolved, uncommitted, goes with the merge.
+func (s *Scheduler) abortQueuedMerges(ctx context.Context) {
+	wt, ok := s.Worktree.(mergingWorktree)
+	if !ok {
+		return
+	}
+	for id, conflict := range s.conflictRetry {
+		if s.inFlightIDs()[id] {
+			continue
+		}
+		aborted, err := wt.AbortMerge(ctx, id, s.baseBranch())
+		if err != nil {
+			s.logger().Warn("worktree: aborting the queued merge failed", "task", id, "err", err)
+		}
+		if n, ok := s.Backend.(noteAdder); ok && aborted {
+			body := "the run ended before this task's conflict with " + conflict.Base + " was resolved. Its next run starts " +
+				"again from the PR's branch if the task has an open PR, else from " + conflict.Base + "; the finished work is kept: `orch task salvage --id " + id + "` lists it, and " +
+				"`--accept <branch>` takes it without paying for another attempt, leaving the conflict to resolve when you merge it."
+			if err := n.AddNote(ctx, id, state.Note{Author: "orch", Body: body}); err != nil {
+				s.logger().Error("recording the note failed", "task", id, "err", err)
+			}
+		}
 	}
 }
 
