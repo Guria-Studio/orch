@@ -202,10 +202,11 @@ export function SettingsNotice(): $CancellablePromise<$models.SettingsNotice> {
  * StartRun is bound: it starts `orch run` for the project at root on its host
  * and answers the run's state (FR-36). A project whose files name commands the
  * person has not allowed is refused with run.untrusted_commands, which the
- * window asks about (runtrust.go).
+ * window asks about (runtrust.go). opts limits the run (F31.2); a host too old
+ * for them answers run.options_unsupported and starts nothing.
  */
-export function StartRun(root: string): $CancellablePromise<workspace$0.RunState> {
-    return $Call.ByID(4222857651, root);
+export function StartRun(root: string, opts: workspace$0.RunOptions): $CancellablePromise<workspace$0.RunState> {
+    return $Call.ByID(4222857651, root, opts);
 }
 
 /**

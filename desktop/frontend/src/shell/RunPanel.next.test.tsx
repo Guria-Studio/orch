@@ -110,7 +110,7 @@ describe("RunPanel before a run", () => {
   it("does not block Start run, and goes once the run does", async () => {
     await mount(some);
     fireEvent.click(screen.getByRole("button", { name: "Start run" }));
-    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root, { small: false, stop_after_s: 0 });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(await screen.findByRole("button", { name: "Stop run" })).toBeTruthy();
     expect(line()).toBeNull();

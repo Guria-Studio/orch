@@ -28,9 +28,10 @@ type runParams struct {
 
 func (c *conn) runHandlers() map[string]wire.Handler {
 	return map[string]wire.Handler{
-		wire.MethodRunStart:  c.runStart,
-		wire.MethodRunStop:   c.runStop,
-		wire.MethodRunAttach: c.runAttach,
+		wire.MethodRunStart:     c.runStart,
+		wire.MethodRunStartWith: c.runStartWith,
+		wire.MethodRunStop:      c.runStop,
+		wire.MethodRunAttach:    c.runAttach,
 	}
 }
 
@@ -85,6 +86,19 @@ func (c *conn) runStart(ctx context.Context, params json.RawMessage) (any, error
 		return nil, err
 	}
 	return c.d.host.Orch().RunStart(workspace.WithTrustedRun(ctx, p.Trusted), p.Root)
+}
+
+// runStartWith is run.start_with {root, trusted, small, stop_after_s}:
+// run.start with options, refused as it is.
+func (c *conn) runStartWith(ctx context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		runParams
+		workspace.RunOptions
+	}
+	if err := decode(params, &p); err != nil {
+		return nil, err
+	}
+	return c.d.host.Orch().RunStartWith(workspace.WithTrustedRun(ctx, p.Trusted), p.Root, p.RunOptions)
 }
 
 // runStop is run.stop {root, now}: SIGTERM to the run holding the

@@ -343,7 +343,7 @@ func TestRunMethodsRefuseAFolderNoClientAdded(t *testing.T) {
 	// run.start (F7.2.T1), run.stop (F7.2.T2) and run.attach (F7.2.T3) are
 	// filled: a folder no client added is refused before anything starts, is
 	// signalled or is tailed.
-	for _, m := range []string{wire.MethodRunStart, wire.MethodRunStop, wire.MethodRunAttach} {
+	for _, m := range []string{wire.MethodRunStart, wire.MethodRunStartWith, wire.MethodRunStop, wire.MethodRunAttach} {
 		err := c.Call(ctxT(t), m, map[string]any{"root": f.home}, nil)
 		if code, _ := workspace.CodeOf(err); code != "files.not_added" {
 			t.Errorf("%s on a folder not added = %v, want files.not_added", m, err)

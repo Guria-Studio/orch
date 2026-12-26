@@ -54,6 +54,29 @@ func (o orch) RunStart(ctx context.Context, root string) (workspace.RunState, er
 	return st, nil
 }
 
+// RunStartWith is run.start_with {root, trusted, small, stop_after_s}. With
+// no option it is run.start; with one, a server without the method starts
+// nothing.
+func (o orch) RunStartWith(ctx context.Context, root string, opts workspace.RunOptions) (workspace.RunState, error) {
+	if opts == (workspace.RunOptions{}) {
+		return o.RunStart(ctx, root)
+	}
+	params := struct {
+		runCallParams
+		workspace.RunOptions
+	}{runCallParams{Root: root, Trusted: workspace.TrustedRun(ctx)}, opts}
+	var st workspace.RunState
+	if err := o.c.callWithin(ctx, runDeadline, wire.MethodRunStartWith, params, &st); err != nil {
+		var rerr *wire.Error
+		if errors.As(err, &rerr) && rerr.Code == wire.CodeMethodNotFound {
+			return workspace.RunState{}, workspace.NewCoded("run.options_unsupported",
+				"nothing was started: the orch of this server is too old to start a run with options: upgrade it")
+		}
+		return workspace.RunState{}, err
+	}
+	return st, nil
+}
+
 // RunStop is run.stop {root, now}.
 func (o orch) RunStop(ctx context.Context, root string, now bool) (workspace.RunState, error) {
 	var st workspace.RunState
@@ -126,6 +149,14 @@ func errorsIsStreamClosed(err error) bool { return errors.Is(err, wire.ErrStream
 // The Link's Orch goes to the connection of the moment (remote.offline while
 // there is none). An attachment does not survive the connection: the page
 // attaches again from the offset of its last event.
+
+func (o linkOrch) RunStartWith(ctx context.Context, root string, opts workspace.RunOptions) (workspace.RunState, error) {
+	cl, err := o.l.client()
+	if err != nil {
+		return workspace.RunState{}, err
+	}
+	return newOrch(cl).RunStartWith(ctx, root, opts)
+}
 
 func (o linkOrch) RunStart(ctx context.Context, root string) (workspace.RunState, error) {
 	cl, err := o.l.client()

@@ -50,7 +50,7 @@ describe("RunPanel", () => {
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "Start run" }));
     expect(await screen.findByRole("button", { name: "Stop run" })).toBeTruthy();
-    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root, { small: false, stop_after_s: 0 });
     expect(screen.getByText("Running")).toBeTruthy();
   });
 
@@ -100,7 +100,7 @@ describe("RunPanel's Start run with a project", () => {
     const sheet = await screen.findByRole("dialog", { name: "Before the run" });
     expect(h.projects.StartRun).not.toHaveBeenCalled();
     fireEvent.click(within(sheet).getByRole("button", { name: "Start" }));
-    await vi.waitFor(() => expect(h.projects.StartRun).toHaveBeenCalledWith(root));
+    await vi.waitFor(() => expect(h.projects.StartRun).toHaveBeenCalledWith(root, { small: false, stop_after_s: 0 }));
     expect(screen.queryByRole("dialog")).toBeNull();
     vi.unstubAllGlobals();
   });
@@ -126,7 +126,7 @@ describe("RunPanel asked to confirm a run", () => {
     const dialog = screen.getByRole("alertdialog", { name: "Start the run?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
     await vi.waitFor(() => expect(h.projects.StartRun).toHaveBeenCalledTimes(1));
-    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root, { small: false, stop_after_s: 0 });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(handled).toHaveBeenCalledTimes(1);
   });
@@ -158,7 +158,7 @@ describe("RunPanel of a project on this Mac", () => {
     expect(screen.getByText("on this Mac")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Start run" }));
     expect(await screen.findByRole("button", { name: "Stop run" })).toBeTruthy();
-    expect(h.projects.StartRun).toHaveBeenCalledWith(local);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(local, { small: false, stop_after_s: 0 });
   });
 
   it("reports nothing when no run has written a log yet", async () => {
@@ -368,7 +368,7 @@ describe("RunPanel's activity feed and summary", () => {
     expect([state(), button("Stop run")]).toEqual(["Died", null]);
     await startFromSheet();
     await pass(100);
-    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root, { small: false, stop_after_s: 0 });
     expect(state()).toBe("Running");
     expect(button("Stop run")).toBeTruthy();
     fireEvent.click(button("View log")!);

@@ -190,6 +190,14 @@ func (o *Orch) RunStart(ctx context.Context, root string) (workspace.RunState, e
 	return o.runs.Start(ctx, root)
 }
 
+// RunStartWith is RunStart with options.
+func (o *Orch) RunStartWith(ctx context.Context, root string, opts workspace.RunOptions) (workspace.RunState, error) {
+	if o.runs == nil {
+		return workspace.RunState{}, ErrNotImplemented()
+	}
+	return o.runs.StartWith(ctx, root, opts)
+}
+
 // RunStop signals the run holding a project's lock (runstop.go); a host
 // built without Runs answers "not implemented".
 func (o *Orch) RunStop(ctx context.Context, root string, now bool) (workspace.RunState, error) {

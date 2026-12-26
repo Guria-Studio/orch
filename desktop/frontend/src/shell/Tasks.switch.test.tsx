@@ -104,6 +104,6 @@ describe("Tasks when the project beside it changes", () => {
     expect(toasts.snapshot().visible[0]).toMatchObject({ kind: "error", code: "run.untrusted_commands" });
     expect(question()).toBeNull();
     expect(h.projects.TrustRunCommands).not.toHaveBeenCalled();
-    expect(h.projects.StartRun.mock.calls).toEqual([[app.root]]);
+    expect(h.projects.StartRun.mock.calls).toEqual([[app.root, { small: false, stop_after_s: 0 }]]);
   });
 });

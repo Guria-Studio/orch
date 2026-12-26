@@ -47,6 +47,15 @@ type RecipeOptions struct {
 	WorkBranch  string `json:"workBranch"`
 }
 
+// RunOptions is what a run is started with besides its project: `orch run`'s
+// --small and --stop-after (F31.2). The zero value is a plain run.
+type RunOptions struct {
+	Small bool `json:"small"`
+	// StopAfterS is the seconds after which the run starts nothing more; 0
+	// is no limit.
+	StopAfterS int `json:"stop_after_s"`
+}
+
 // PiModel is one of pi's models.
 type PiModel struct {
 	ID      string `json:"id"`
@@ -73,6 +82,9 @@ type Orch interface {
 	RecipeModels(ctx context.Context) (RecipeModels, error)
 	InitWithRecipe(ctx context.Context, root string, opts RecipeOptions) (string, error)
 	RunStart(ctx context.Context, root string) (RunState, error)
+	// RunStartWith is RunStart with options. A server or an orch from before
+	// them answers run.options_unsupported and starts nothing.
+	RunStartWith(ctx context.Context, root string, opts RunOptions) (RunState, error)
 	RunStop(ctx context.Context, root string, now bool) (RunState, error)
 	RunAttach(ctx context.Context, root string, from int64, sink func(OutChunk)) (func(), error)
 }
