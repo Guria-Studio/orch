@@ -403,6 +403,60 @@ func TestAProjectSeesItsPathWithoutThePrefix(t *testing.T) {
 	}
 }
 
+// The "p" of /p/ can come escaped too: ServeMux matches it all the same. What
+// the project sees is what follows its own segment, and never another one's.
+func TestAnEscapedPrefixIsStillThePrefix(t *testing.T) {
+	s := portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})
+	s.mux = http.NewServeMux()
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, "%s|%s", r.URL.Path, r.URL.EscapedPath())
+	})
+	p := newPortfolio(t, PortfolioOptions{Projects: []PortfolioProject{{ID: "demo", Server: s}}})
+	for path, want := range map[string]string{
+		"/%70/demo/a%2Fb":        "/a/b|/a%2Fb",
+		"/p/%64emo/a%2Fb":        "/a/b|/a%2Fb",
+		"/%70/demo/%2F%64emo":    "//demo|/%2F%64emo",
+		"/%70/demo/":             "/|/",
+		"/p/demo/%2F":            "//|/%2F",
+		"/%70/%64emo/x/%2E%2E/y": "/x/../y|/x/%2E%2E/y",
+	} {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(path))
+		if got := rec.Body.String(); rec.Code != http.StatusOK || got != want {
+			t.Errorf("%s = %d %q to %q; the project should see %q", path, rec.Code, got, rec.Header().Get("Location"), want)
+		}
+	}
+	// Whatever is asked, nothing panics and no redirect leaves this server. A
+	// CONNECT is the odd one: ServeMux does not clean its path.
+	for _, first := range []string{"p", "%70", "%50", "P"} {
+		for _, id := range []string{"demo", "%64emo", "ghost", "", ".", "%2F", "demo%2F"} {
+			for _, rest := range []string{"", "/", "//", "/%2F", "/..", "/%2E%2E/", "/?a=/b"} {
+				for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodConnect} {
+					req := localRequest("/")
+					req.Method = method
+					u, err := url.Parse("/" + first + "/" + id + rest)
+					if err != nil {
+						t.Fatal(err)
+					}
+					req.URL = u
+					rec := httptest.NewRecorder()
+					func() {
+						defer func() {
+							if e := recover(); e != nil {
+								t.Errorf("%s %s panicked: %v", method, u, e)
+							}
+						}()
+						p.Handler().ServeHTTP(rec, req)
+					}()
+					if loc, err := url.Parse(rec.Header().Get("Location")); err != nil || loc.Host != "" {
+						t.Errorf("%s %s redirects to %q", method, u, rec.Header().Get("Location"))
+					}
+				}
+			}
+		}
+	}
+}
+
 // The live events reach the browser through a listener, a flush at a time.
 func TestTheEventStreamOfAProjectWhoseFolderHasASpace(t *testing.T) {
 	st := &fakeState{}

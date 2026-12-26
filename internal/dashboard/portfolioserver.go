@@ -231,49 +231,58 @@ func (p *Portfolio) Projects() []string {
 // handleProject hands /p/<id>/… to that project's server, whose own gate
 // judges it. An id nobody opened is a 404, not the SPA.
 func (p *Portfolio) handleProject(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("project_id")
+	id, below := belowProject(r)
 	s := p.byID[id]
 	if s == nil {
-		p.own(http.HandlerFunc(p.handleUnknownProject)).ServeHTTP(w, r)
+		p.own(unknownProject(id)).ServeHTTP(w, r)
 		return
 	}
-	s.Handler().ServeHTTP(w, belowProject(r, id))
+	s.Handler().ServeHTTP(w, below)
 }
 
-// belowProject is r with /p/<id> taken off its path. http.StripPrefix would
-// want the id spelled one way in both the decoded and the escaped path, and
-// answers 404 when it is not: R&D is R%26D in the second as the pages escape
-// it. So the escaped one is cut at the end of its own segment.
-func belowProject(r *http.Request, id string) *http.Request {
+// belowProject is the id in r's path, and r with /p/<id> taken off it.
+// http.StripPrefix would want the prefix spelled one way in both the decoded
+// and the escaped path, and answers 404 when it is not: R&D is R%26D in the
+// second as the pages escape it, and the p can come as %70. So the escaped
+// path, which is what the mux matched, is cut at its slashes.
+//
+// The id is not r.PathValue: a CONNECT is matched with its path uncleaned, and
+// for /p//x net/http records no value and PathValue panics.
+func belowProject(r *http.Request) (string, *http.Request) {
+	_, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+	segment, rest, _ := strings.Cut(rest, "/")
+	id, err := url.PathUnescape(segment)
+	if err != nil { // not from EscapedPath
+		id = segment
+	}
 	r2 := new(http.Request)
 	*r2 = *r
 	r2.URL = new(url.URL)
 	*r2.URL = *r.URL
 	r2.URL.Path = strings.TrimPrefix(r.URL.Path, "/p/"+id)
 	if r.URL.RawPath != "" {
-		// EscapedPath and not RawPath: it is what the mux matched.
-		_, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/p/"), "/")
 		r2.URL.RawPath = "/" + rest
 	}
-	return r2
+	return id, r2
 }
 
 // handleProjectRoot redirects /p/<id> to /p/<id>/, spelled as it was asked.
 func (p *Portfolio) handleProjectRoot(w http.ResponseWriter, r *http.Request) {
-	if p.byID[r.PathValue("project_id")] == nil {
-		p.handleUnknownProject(w, r)
+	if id := r.PathValue("project_id"); p.byID[id] == nil {
+		unknownProject(id)(w, r)
 		return
 	}
 	http.Redirect(w, r, r.URL.EscapedPath()+"/", http.StatusMovedPermanently) // #nosec G710 -- the mux matched /p/<id>: it stays on this server
 }
 
-func (p *Portfolio) handleUnknownProject(w http.ResponseWriter, r *http.Request) {
-	// The id is echoed because this is the operator's own surface and the
-	// likely cause is a typo or a glob that did not match — the reticence
-	// writePlain shows on the gated routes is about not confirming which
-	// routes exist to an unauthenticated caller, which does not apply here.
-	writePlain(w, http.StatusNotFound,
-		fmt.Sprintf("no project %q in this portfolio", r.PathValue("project_id")))
+func unknownProject(id string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		// The id is echoed because this is the operator's own surface and the
+		// likely cause is a typo or a glob that did not match — the reticence
+		// writePlain shows on the gated routes is about not confirming which
+		// routes exist to an unauthenticated caller, which does not apply here.
+		writePlain(w, http.StatusNotFound, fmt.Sprintf("no project %q in this portfolio", id))
+	}
 }
 
 func (p *Portfolio) handlePortfolio(w http.ResponseWriter, r *http.Request) {
