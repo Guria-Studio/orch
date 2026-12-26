@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/Guria-Studio/orch/internal/atomize"
 )
 
 // SpecRefCheck is what a task's specRef resolves to inside one directory: a
@@ -150,6 +152,20 @@ func HasAnchor(markdown, anchor string) bool {
 // CheckSpecRef resolves it: the anchor's heading down to the next heading of
 // the same level or higher, or the whole file without an anchor. "" when the
 // file or the anchor is not there (#539: what the reviewer is shown).
+//
+// A task's section is what `orch atomize` reads as that task: a heading of its
+// own level ends it only when atomize ends the task there, so `### Contract`
+// is part of it. A higher heading that is no header of the format ends it only
+// after the task's first field bullet, as a `## Notes` that follows the fields
+// does: before them, what comes under it is still the task's, code and all.
+//
+// Where code starts and ends has two readings. atomize, like HasAnchor, goes in
+// or out at every ``` line and knows no ~~~; Markdown pairs the fences. They
+// part on a fence inside another, or on one that never closes. So the header
+// that ends a task counts when either puts it outside code, or one stray fence
+// would run a task into the next ones, and any other heading only when both do,
+// or a comment in a script would cut the task. An anchor that is not a task has
+// the first reading alone.
 func SpecSection(dir, specRoot, specRef string) (string, error) {
 	file, anchor, _ := strings.Cut(specRef, "#")
 	if file == "" {
@@ -162,27 +178,79 @@ func SpecSection(dir, specRoot, specRef string) (string, error) {
 	if strings.TrimSpace(anchor) == "" {
 		return string(data), nil
 	}
-	var out []string
-	level, inFence := 0, false
-	for _, line := range strings.Split(string(data), "\n") {
+	var (
+		lines        = strings.Split(string(data), "\n")
+		start, level int
+		isTask       bool
+		inFence      bool      // as atomize reads it
+		fence        codeFence // as Markdown does, from the section's heading on
+		marks        atomize.TaskEnds
+		field        bool // the task has given one
+	)
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") {
 			inFence = !inFence
 		}
-		if !inFence && headingLine.MatchString(line) {
-			n := len(trimmed) - len(strings.TrimLeft(trimmed, "#"))
-			switch {
-			case level > 0 && n <= level:
-				return strings.Join(out, "\n"), nil
-			case level == 0 && HasAnchor(line, anchor):
-				level = n
-			}
+		var header, quoted bool
+		if !inFence {
+			header, quoted = marks.Read(line)
 		}
-		if level > 0 {
-			out = append(out, line)
+		n := 0
+		if !inFence && headingLine.MatchString(line) {
+			n = len(trimmed) - len(strings.TrimLeft(trimmed, "#"))
+		}
+		if level == 0 {
+			if n > 0 && HasAnchor(line, anchor) {
+				start, level = i, n
+				isTask = packageID.MatchString(strings.TrimSpace(anchor)) && atomize.EndsTask(line)
+			}
+			continue
+		}
+		ends := n > 0 && n <= level
+		if isTask {
+			inCode := fence.holds(line)
+			// Code to Markdown; headingLine takes a tab for a space.
+			tabbed := strings.HasPrefix(strings.TrimLeft(line, " "), "\t")
+			ends = header || inFence && !inCode && atomize.EndsTask(line) ||
+				field && n > 0 && n < level && !inCode && !tabbed
+			field = field || !inFence && !inCode && !quoted && atomize.IsField(line)
+		}
+		if ends {
+			return strings.Join(lines[start:i], "\n"), nil
 		}
 	}
-	return strings.Join(out, "\n"), nil
+	if level == 0 {
+		return "", nil
+	}
+	return strings.Join(lines[start:], "\n"), nil
+}
+
+// codeFence follows the fenced code blocks of a Markdown file: its value is
+// the fence that is open, or "".
+type codeFence string
+
+// holds reads the file's next line and says it is part of a fenced block, the
+// two fences included. A fence closes with the same character, at least as
+// many times, and nothing after it. Its indent is not looked at, since a list
+// moves it, as `orch atomize` does.
+func (f *codeFence) holds(line string) bool {
+	line = strings.TrimSpace(line)
+	if *f != "" {
+		if strings.HasPrefix(line, string(*f)) && strings.Trim(line, string((*f)[:1])) == "" {
+			*f = ""
+		}
+		return true
+	}
+	for _, char := range []string{"`", "~"} {
+		info := strings.TrimLeft(line, char)
+		// A backtick after a run of them closes code inside the line.
+		if n := len(line) - len(info); n >= 3 && (char == "~" || !strings.Contains(info, char)) {
+			*f = codeFence(line[:n])
+			return true
+		}
+	}
+	return false
 }
 
 // continuesID says the text right after a matched prefix is still part of the

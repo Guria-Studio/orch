@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -10,6 +12,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Guria-Studio/orch/internal/atomize"
+	"github.com/Guria-Studio/orch/internal/graph"
+	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/prompt"
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/skills"
 )
@@ -406,3 +411,196 @@ func TestTheOrchSpecE2ETaskAtomizesCleanly(t *testing.T) {
 		t.Errorf("E2E task = %+v", task)
 	}
 }
+
+// The small task orch-spec shows (F28) comes right after the format example. It
+// is what a planner copies for a small route, so it has to parse whole and draw
+// no advice on one.
+func TestTheOrchSpecSmallExampleFitsASmallRoute(t *testing.T) {
+	s, ok := skills.Get("orch-spec")
+	if !ok {
+		t.Fatal("orch-spec is not embedded")
+	}
+	_, rest, _ := strings.Cut(s.Content, "```markdown\n") // the format example
+	rest, _, _ = strings.Cut(rest, "## End-to-end tests for a phase with screens")
+	example, ok := fencedBlock(rest, "markdown")
+	if !ok {
+		t.Fatal("orch-spec has no second ```markdown example, for a small task")
+	}
+	res := atomize.ParseText(example, filepath.Join("specs", "f3-prices.md"), "specs", "sample-project")
+	if len(res.Warnings) != 0 {
+		t.Errorf("the small example produces parser warnings: %v", res.Warnings)
+	}
+	if len(res.Tasks) != 1 {
+		t.Fatalf("parsed %d tasks, want one: %+v", len(res.Tasks), res.Tasks)
+	}
+	p := res.Tasks[0]
+	task := model.Task{ID: p.ID, Model: p.Model, Files: p.Files, EstimateHours: p.EstimateHours}
+	small := func(m string) bool { return m == "pi/local-small" }
+	if !small(task.Model) || len(task.Files) != 2 {
+		t.Errorf("small example = model %q, files %v; want pi/local-small and two files", task.Model, task.Files)
+	}
+	if advice := graph.Advise([]model.Task{task}, small); len(advice) != 0 {
+		t.Errorf("the small example draws advice on a small route: %+v", advice)
+	}
+	for _, want := range []string{"Done when:", "Verify:"} {
+		if !strings.Contains(p.Description, want) {
+			t.Errorf("small example's description has no %q line: %q", want, p.Description)
+		}
+	}
+}
+
+// What orch-spec says about a small route has to be what orch does (F28): the
+// field and the limits `orch validate` advises on. The steps and the rows are
+// compared whole, because a rule that is reversed or gone still leaves the text
+// around it.
+func TestOrchSpecSizesATaskByItsRoute(t *testing.T) {
+	s, ok := skills.Get("orch-spec")
+	if !ok {
+		t.Fatal("orch-spec is not embedded")
+	}
+	_, rest, ok := strings.Cut(s.Content, "### Order of decision")
+	if !ok {
+		t.Fatal("orch-spec has no order of decision")
+	}
+	order, rest, ok := strings.Cut(rest, "### Two layers")
+	if !ok {
+		t.Fatal("orch-spec has no two layers after the order of decision")
+	}
+	wantOrder := strings.Join([]string{
+		"1. Separate the work by behaviour, and look at how hard each part is.",
+		"2. Give design, integration and security, and the files that join the slice (shared types, router, registry, entry point), to a Claude or Codex route without `task_size`. Filling a stub in a file the skeleton left does not make that file shared.",
+		"Pick the cheapest model that gets it right (`tier: premium` for design or security; a tier is a price, not a size) and say why in `Reason`.",
+		"3. Give the mechanical, well-defined work to a route with `task_size: small`, when `.orchestrator/model_router.yaml` has one. If it cannot be cut into pieces that each pass their own `Verify` within a small task's limits, give it whole to a route without `task_size`.",
+		"4. Size each task by its route: a small route takes small tasks, a route without the field takes normal ones. Never guess from the model's name, its price, its `tier` or whether its weights are open.",
+		"5. `orch-tasks` applies the spec and runs `orch validate`: split here each task it calls too big.",
+	}, " ")
+	// Where a line wraps is not part of a rule.
+	if got := oneLine(order); got != wantOrder {
+		t.Errorf("order of decision =\n%s\nwant\n%s", got, wantOrder)
+	}
+
+	var rows []string
+	for _, line := range strings.Split(rest, "\n") {
+		if strings.HasPrefix(line, "|") {
+			rows = append(rows, oneLine(line))
+		}
+	}
+	wantRows := []string{
+		"| | Every task | Small route | Any other route |",
+		"|---|---|---|---|",
+		"| Verification | one `Verify:` command in the description; with nothing to test, say so | the same | the same |",
+		"| End | when it passes, finish: no more tests | the same | the same |",
+		"| Signatures, paths, an example to imitate | present | complete | only what it cannot find itself |",
+		"| Of the spec, what the agent reads | its section first | only its section | more if it needs it |",
+		fmt.Sprintf("| Files to write | exact paths | up to %d, tests included | no new limit |", graph.SmallMaxFiles),
+		"| Reading in all | — | about 15,000 tokens | no new limit |",
+		fmt.Sprintf("| Estimate | never empty | 0.5–%d h | 1–4 h, never above 8 h |", graph.SmallMaxHours),
+	}
+	if !reflect.DeepEqual(rows, wantRows) {
+		t.Errorf("table =\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(wantRows, "\n"))
+	}
+
+	for _, want := range []string{"Normal tasks do not shrink", `no "as above"`} {
+		if !strings.Contains(oneLine(s.Content), want) {
+			t.Errorf("orch-spec does not say %q", want)
+		}
+	}
+}
+
+// The limits of a small task (F28) are copied by hand into the docs and the
+// skill, each in its language's way of writing a thousand. The table of
+// orch-spec has its own test above.
+func TestTheDocsSayTheSmallTaskLimitsOrchHas(t *testing.T) {
+	files, hours := graph.SmallMaxFiles, graph.SmallMaxHours
+	thousands := func(n int, sep string) string { return fmt.Sprintf("%d%s%03d", n/1000, sep, n%1000) }
+	section, whole := thousands(prompt.DescriptionMax, ","), thousands(prompt.PromptMax, ",")
+	dotted := thousands(prompt.DescriptionMax, ".")
+
+	for path, wants := range map[string][]string{
+		"internal/skills/orch-spec/SKILL.md": {"keep the section under " + section + " characters"},
+		"docs/CONFIG.md":                     {"whole, up to " + section + " characters", "over its limit of " + whole},
+		"docs/CLI.md": {
+			fmt.Sprintf("`size.files` (more than %d files)", files),
+			fmt.Sprintf("`size.estimate` (over %d h)", hours),
+		},
+		"docs/PREFLIGHT.md": {
+			fmt.Sprintf("names more than %d files", files),
+			fmt.Sprintf("the estimate is over %d h", hours),
+		},
+		"docs/MANUAL.en.md": {
+			fmt.Sprintf("more than %d files or estimates over %d h", files, hours),
+			"up to " + section + " characters",
+		},
+		"docs/MANUAL.es.md": {
+			fmt.Sprintf("más de %d archivos o tiene una estimación de más de %d h", files, hours),
+			"hasta " + dotted + " caracteres",
+		},
+		"docs/MANUAL.pt.md": {
+			fmt.Sprintf("mais de %d arquivos ou tem estimativa acima de %d h", files, hours),
+			"até " + dotted + " caracteres",
+		},
+	} {
+		data, err := os.ReadFile(filepath.Join("..", "..", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Where a line wraps is not part of the sentence.
+		text := oneLine(string(data))
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not say %q", path, want)
+			}
+		}
+	}
+}
+
+// The examples are what a planner copies, so each of their tasks carries the
+// `Verify:` command the rules ask for.
+func TestEveryOrchSpecExampleTaskHasItsVerifyCommand(t *testing.T) {
+	s, ok := skills.Get("orch-spec")
+	if !ok {
+		t.Fatal("orch-spec is not embedded")
+	}
+	want := map[string]string{
+		"F1.1.T1": "pnpm vitest run src/api/session.test.ts",
+		"F1.2.T1": "pnpm vitest run src/auth/types.test.ts",
+		"F1.3.T1": "pnpm vitest run src/api/session.test.ts",
+		"F3.1.T1": "pnpm vitest run src/format/price.test.ts",
+		"F2.9.T1": "pnpm playwright test tests/e2e/checkout.spec.ts",
+	}
+	rest, found := s.Content, 0
+	for {
+		example, ok := fencedBlock(rest, "markdown")
+		if !ok {
+			break
+		}
+		_, rest, _ = strings.Cut(rest, "```markdown\n"+example)
+		for _, task := range atomize.ParseText(example, "example.md", ".", "").Tasks {
+			found++
+			line := "\n\nVerify: `" + want[task.ID] + "`. When it passes, finish; add no"
+			if !strings.Contains(task.Description, line) || !strings.HasSuffix(oneLine(task.Description), "add no more tests.") {
+				t.Errorf("%s: description does not end with its Verify paragraph:\n%s", task.ID, task.Description)
+			}
+		}
+	}
+	if found != len(want) {
+		t.Errorf("found %d example tasks, want %d", found, len(want))
+	}
+}
+
+// Advice leaves `orch validate` at exit 0, so orch-tasks has to say to read it,
+// and how to shorten the files of a task that atomize will not touch.
+func TestOrchTasksSaysHowToFixAdvice(t *testing.T) {
+	s, ok := skills.Get("orch-tasks")
+	if !ok {
+		t.Fatal("orch-tasks is not embedded")
+	}
+	for _, want := range []string{"still exit 0", "shorten its list too", "orch task edit --id F1.1.T1 --files"} {
+		if !strings.Contains(oneLine(s.Content), want) {
+			t.Errorf("orch-tasks does not say %q", want)
+		}
+	}
+}
+
+// oneLine is s with every run of spaces and newlines as one space.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

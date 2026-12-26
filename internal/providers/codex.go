@@ -70,6 +70,11 @@ func (CodexProvider) Argv(req Request) []string {
 	for _, dir := range req.WritableDirs {
 		argv = append(argv, "--add-dir", dir)
 	}
+	// A small route (F28): codex leaves its list of skills, the project's too,
+	// out of the instructions it sends.
+	if req.Route.SmallTasks() {
+		argv = append(argv, "-c", "skills.include_instructions=false")
+	}
 	return argv
 }
 

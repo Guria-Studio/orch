@@ -24,6 +24,9 @@ func (ACPProvider) PromptDelivery() PromptDelivery { return PromptStdin }
 // Argv returns `orch acp run [--config <path>] --agent <cli_model>
 // [--effort <effort>]`: the run's config, so the bridge finds acp.agents
 // where the run did.
+//
+// A small route (F28) changes nothing: skills belong to the agent behind the
+// bridge, and `orch acp run` has no option for them.
 func (ACPProvider) Argv(req Request) []string {
 	argv := []string{"orch", "acp", "run"}
 	if req.ConfigPath != "" {

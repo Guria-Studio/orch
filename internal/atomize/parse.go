@@ -1,8 +1,9 @@
 // Package atomize ports orchestrator/atomize.py: parsing markdown specs
 // (docs/SPEC-FORMAT.md) into tasks, and merging them non-destructively into
-// an existing tasks.json. See parse.go (parser), merge.go (merge rules),
-// diff.go (human-readable diff), write.go (Apply/backup) and atomize.go
-// (the top-level Atomize entry point).
+// an existing tasks.json. See parse.go (parser), dropped.go (what the parser
+// did not read in a task), merge.go (merge rules), diff.go (human-readable
+// diff), write.go (Apply/backup) and atomize.go (the top-level Atomize entry
+// point).
 package atomize
 
 import (
@@ -129,6 +130,64 @@ func unreadHeader(line string) (unreadLine, bool) {
 		title = titlePlaceholder
 	}
 	return unreadLine{form: fmt.Sprintf("%s %s — %s", headerForms[dots].hashes, id, title), why: why, sure: sure}, true
+}
+
+// IsField says line is a bullet that gives a task one of its fields, as
+// ParseText reads it. A bold label that names no field is not one.
+func IsField(line string) bool {
+	m := reFieldBullet.FindStringSubmatch(line)
+	if m == nil {
+		return false
+	}
+	_, ok := fieldMap[strings.ToLower(strings.TrimSpace(m[1]))]
+	return ok
+}
+
+// TaskEnds reads the lines of one spec in order and says which end the task
+// above them, as ParseText does: unlike EndsTask it knows the `~~~` fences and
+// HTML comments, where ParseText passes over a malformed header. The lines of
+// a ``` fence are not for it. The zero value is the start of a file.
+type TaskEnds struct{ tilde, comment bool }
+
+// Read takes the next line. quoted says it is in such a fence or comment.
+func (e *TaskEnds) Read(line string) (ends, quoted bool) {
+	if rePhase.MatchString(line) || rePackage.MatchString(line) || reTask.MatchString(line) {
+		return true, false
+	}
+	if e.quotes(line) {
+		return false, true
+	}
+	h, ok := unreadHeader(line)
+	return ok && h.sure, false
+}
+
+// quotes takes the marks of a line that is no well-formed header, and says
+// whether it is one or is inside what they open.
+func (e *TaskEnds) quotes(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	switch {
+	case e.comment:
+		e.comment = !strings.Contains(trimmed, "-->")
+	case strings.HasPrefix(trimmed, "~~~"):
+		e.tilde = !e.tilde
+	case strings.HasPrefix(trimmed, "<!--"):
+		e.comment = !strings.Contains(trimmed, "-->")
+	default:
+		return e.tilde
+	}
+	return true
+}
+
+// EndsTask says line ends the task above it: it is the header of a phase, a
+// package or a task, or surely meant to be one. ParseText keeps any other
+// heading in the task. It reads the line alone, not the fence it may be in, nor
+// the HTML comment: ParseText passes over a malformed header inside one.
+func EndsTask(line string) bool {
+	if rePhase.MatchString(line) || rePackage.MatchString(line) || reTask.MatchString(line) {
+		return true
+	}
+	h, ok := unreadHeader(line)
+	return ok && h.sure
 }
 
 // fieldMap ports _FIELD_MAP: lower-cased ES/EN bullet labels to the
@@ -289,6 +348,9 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 	var currentTask *ParsedTask
 	taskState := "desc" // "desc" | "fields" | "files"
 	var descBuf []string
+	// The lines of the current task and of each one in result.Tasks.
+	var taskLines []taskLine
+	var linesOf [][]taskLine
 
 	flush := func() {
 		if currentTask == nil {
@@ -296,8 +358,10 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 		}
 		currentTask.Description = finalizeDescription(descBuf)
 		result.Tasks = append(result.Tasks, *currentTask)
+		linesOf = append(linesOf, taskLines)
 		currentTask = nil
 		descBuf = nil
+		taskLines = nil
 		taskState = "desc"
 	}
 
@@ -313,7 +377,9 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 	inFence := false
 	// A header quoted in a ~~~ fence or in an HTML comment is not reported as
 	// unread. Neither hides a header the patterns match, as before.
-	inTilde, inComment := false, false
+	var marks TaskEnds
+	// The same for the lines a task's warning is about, with its own end.
+	var quoted quote
 	// Warnings and ParsedTask.Line count from the body, as Python did; the
 	// unread-header warning names the line of the file.
 	bodyStart := len(splitLines(text[:len(text)-len(body)]+"x")) - 1
@@ -327,6 +393,8 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 		if inFence {
 			continue
 		}
+
+		isQuoted := quoted.holds(line)
 
 		if m := rePhase.FindStringSubmatch(line); m != nil {
 			flush()
@@ -379,18 +447,11 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 				SourceFile:  sourcePath, Line: lineno,
 			}
 			taskState = "desc"
+			quoted.taskBegins()
 			continue
 		}
 
-		trimmed := strings.TrimSpace(line)
-		switch {
-		case inComment:
-			inComment = !strings.Contains(trimmed, "-->")
-		case strings.HasPrefix(trimmed, "~~~"):
-			inTilde = !inTilde
-		case strings.HasPrefix(trimmed, "<!--"):
-			inComment = !strings.Contains(trimmed, "-->")
-		case !inTilde:
+		if !marks.quotes(line) {
 			if h, ok := unreadHeader(line); ok {
 				ignored := "; se ignora con sus campos"
 				if !h.sure {
@@ -411,6 +472,8 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 			// Free text at phase/package level has no destination field.
 			continue
 		}
+		taskLines = append(taskLines, taskLine{no: bodyStart + lineno, text: line, state: taskState, quoted: isQuoted})
+		thisLine := &taskLines[len(taskLines)-1]
 
 		if m := reFieldBullet.FindStringSubmatch(line); m != nil {
 			taskState = "fields"
@@ -422,6 +485,7 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 					"%s:%d: campo desconocido '**%s**' en task %s", name, lineno, m[1], currentTask.ID))
 				continue
 			}
+			thisLine.read = true
 			switch key {
 			case "model":
 				currentTask.Model = value
@@ -445,6 +509,7 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 		if taskState == "files" {
 			if m := reFileBullet.FindStringSubmatch(line); m != nil {
 				currentTask.Files = append(currentTask.Files, m[1])
+				thisLine.read = true
 				continue
 			}
 			// A non-file, non-blank line ends the Files sub-bullet run;
@@ -460,6 +525,16 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 		}
 	}
 	flush()
+
+	ids := map[string]bool{}
+	for _, t := range result.Tasks {
+		ids[t.ID] = true
+	}
+	for i, t := range result.Tasks {
+		if line, what := dropped(linesOf[i], ids); what != "" {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("%s:%d: task %s: %s", name, line, t.ID, what))
+		}
+	}
 	return result
 }
 

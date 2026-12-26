@@ -223,6 +223,47 @@ func TestASureHeaderEndsTheTaskAbove(t *testing.T) {
 	}
 }
 
+// TestEndsTaskIsWhatTheParserDoes: the section a prompt quotes ends where
+// EndsTask says (F28), so it has to say what ParseText does with the line.
+func TestEndsTaskIsWhatTheParserDoes(t *testing.T) {
+	tests := []struct {
+		line string
+		want bool
+	}{
+		{"# F2 — Phase", true},
+		{"## F1.2 — Package", true},
+		{"### F1.1.T2 — Task", true},
+		{"### F1.1.T2: Task", true},
+		{"### F1.1.T2", true},
+		{"###F1.1.T2 — Task", true},
+		{"  ### F1.1.T2 — Task", true},
+		{"## F1.1.T2 — Task", true},
+		{"### Contract", false},
+		{"## Notes", false},
+		{"# Appendix", false},
+		{"# F1 score", false},
+		{"#### F1.1.T2 — Task", false},
+		{"\t### F1.1.T2 — Task", false},
+		{"F1.1.T2 — Task", false},
+		{"text", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			if got := EndsTask(tt.line); got != tt.want {
+				t.Errorf("EndsTask = %v, want %v", got, tt.want)
+			}
+			r := ParseText("### F1.1.T1 — One\n\n"+tt.line+"\nafter\n", "f1.md", ".", "")
+			if len(r.Tasks) == 0 {
+				t.Fatal("ParseText read no task")
+			}
+			if ended := !strings.Contains(r.Tasks[0].Description, "after"); ended != tt.want {
+				t.Errorf("ParseText ended the task = %v, want %v", ended, tt.want)
+			}
+		})
+	}
+}
+
 // The patterns match these, so the task is created, with an empty title.
 func TestParseReportsATaskWithoutATitle(t *testing.T) {
 	for _, line := range []string{"### F1.1.T2: ", "### F1.1.T2 — ", "### F1.1.T2 -\t"} {

@@ -59,6 +59,10 @@ func HeadlessEnv(b model.Backend) []string {
 // There is no working-directory flag. Python sets `PWD` in the child's
 // environment on top of the usual working directory; that is the engine's
 // half of the contract, not the argv's.
+//
+// A small route (F28) changes nothing: gemini turns skills off only in its
+// settings files, which are the person's or the project's, and orch does not
+// edit them.
 func (GeminiProvider) Argv(req Request) []string {
 	argv := []string{
 		"gemini",

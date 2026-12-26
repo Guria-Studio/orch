@@ -1,15 +1,20 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"slices"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/graph"
+	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/router"
 )
@@ -37,6 +42,9 @@ type validatePayload struct {
 	Errors   []graph.Problem     `json:"errors"`
 	Summary  validateSummaryJSON `json:"summary"`
 	ExitCode int                 `json:"exit_code"`
+	// Advice (F28) is Go only. It is not in Errors, not in Summary and not in
+	// ExitCode, and with none the key is absent.
+	Advice []graph.Problem `json:"advice,omitempty"`
 }
 
 // newValidateCmd ports `orch validate` (orchestrator/orch.py's
@@ -54,6 +62,12 @@ type validatePayload struct {
 // from the working tree or from the base ref a task's worktree starts from.
 // It is the first check that emits a warning, so it is what makes exit 1
 // reachable.
+//
+// Go only too: graph.Advise (F28), what is worth a look before a run — a task
+// too big for its small route, a task with no estimate. It has its own list,
+// which the counts and the exit code leave out. It is also the one check that
+// goes by the database's statuses (withLastStatuses): no other needs a
+// database.
 //
 // Deliberately NOT ported, all Python-only checks with no Go home yet:
 // `preflight.validate_config_shape` (config.yaml key/type shape),
@@ -80,7 +94,7 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 				return withExitCode(2, err)
 			}
 
-			var problems []graph.Problem
+			var problems, advice []graph.Problem
 
 			cfg, cfgErr := config.Load(paths.ConfigYAML, paths.Root)
 			if cfgErr != nil {
@@ -93,10 +107,12 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 			}
 
 			var routerKeys []string
+			smallRoute := func(string) bool { return false }
 			rtr, routerErr := router.Load(paths.RouterYAML())
 			switch {
 			case routerErr == nil:
 				routerKeys = rtr.Keys()
+				smallRoute = rtr.SmallTasks
 			case errors.Is(routerErr, os.ErrNotExist):
 				problems = append(problems, graph.Problem{
 					Field:       "model_router.yaml",
@@ -122,8 +138,13 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 					routes = routerKeys
 				}
 				problems = append(problems, graph.Validate(tf.Tasks, routes)...)
+				current := tf.Tasks
 				if cfgErr == nil {
 					problems = append(problems, specProblems(paths.Root, cfg.Config.SpecRoot, cfg.Config.Dispatch.BaseBranch, tf.Tasks)...)
+					current = withLastStatuses(cmd.Context(), paths, cfg.Config, tf.Tasks)
+				}
+				for _, a := range graph.Advise(current, smallRoute) {
+					advice = append(advice, a.Problem())
 				}
 			case errors.Is(tasksErr, os.ErrNotExist):
 				problems = append(problems, graph.Problem{
@@ -143,6 +164,7 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 			}
 
 			payload := buildValidatePayload(paths, problems)
+			payload.Advice = advice
 
 			if asJSON {
 				if err := printCompactJSON(cmd.OutOrStdout(), payload); err != nil {
@@ -161,6 +183,26 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().BoolVar(&checkFiles, "files", false,
 		"Also check that parent dirs of each task.files[] entry exist + are writable (not implemented yet)")
 	return cmd
+}
+
+// withLastStatuses is a copy of tasks with the status the last run left in the
+// database, which is where `done` is written; tasks.json keeps the status it
+// was saved with (review checklist rule 30). With no database, or one that
+// cannot be read, the tasks come back as they are: a static check does not
+// fail, or say anything, because of it.
+func withLastStatuses(ctx context.Context, paths config.Paths, cfg config.Config, tasks []model.Task) []model.Task {
+	statuses, err := project.LastStatuses(ctx, paths, cfg)
+	if err != nil {
+		slog.Debug("validate: the statuses of the last run could not be read", "err", err)
+		return tasks
+	}
+	out := slices.Clone(tasks)
+	for i := range out {
+		if status, ok := statuses[out[i].ID]; ok {
+			out[i].Status = status
+		}
+	}
+	return out
 }
 
 // buildValidatePayload groups problems by kind and computes the exit code,
@@ -210,20 +252,45 @@ func renderValidateReport(cmd *cobra.Command, payload validatePayload) error {
 		payload.Summary.Errors, payload.Summary.Warnings, payload.Summary.Total); err != nil {
 		return err
 	}
-	if len(payload.Errors) == 0 {
-		return nil
+	if len(payload.Errors) > 0 {
+		if err := renderValidateProblems(out, payload.Errors); err != nil {
+			return err
+		}
 	}
+	if len(payload.Advice) > 0 {
+		return renderValidateAdvice(out, payload.Advice)
+	}
+	return nil
+}
+
+func renderValidateProblems(out io.Writer, problems []graph.Problem) error {
 	w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 	if _, err := fmt.Fprintln(w, "SEVERITY\tKIND\tTASK\tFIELD\tMESSAGE"); err != nil {
 		return err
 	}
-	for _, p := range payload.Errors {
+	for _, p := range problems {
 		taskID := "—"
 		if p.TaskID != nil {
 			taskID = *p.TaskID
 		}
 		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
 			p.Severity, p.Kind, taskID, p.Field, p.Message); err != nil {
+			return err
+		}
+	}
+	return w.Flush()
+}
+
+func renderValidateAdvice(out io.Writer, advice []graph.Problem) error {
+	if _, err := fmt.Fprintf(out, "%d advice (exit code unchanged)\n", len(advice)); err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	if _, err := fmt.Fprintln(w, "KIND\tTASK\tFIELD\tMESSAGE"); err != nil {
+		return err
+	}
+	for _, p := range advice {
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Kind, *p.TaskID, p.Field, p.Message); err != nil {
 			return err
 		}
 	}

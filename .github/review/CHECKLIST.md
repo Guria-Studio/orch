@@ -267,7 +267,9 @@ These apply to files under `cmd/` and `internal/`.
     `model.Task`, follow that slice back to where it was loaded. If it came
     from `model.LoadTasksFile` without a `project.Hydrate` between, that is a
     finding — unless a comment says why the authored value is the one wanted
-    (`orch validate` and `orch atomize` legitimately want the file's).
+    (`orch atomize` legitimately wants the file's, and so does
+    `orch validate`, except for its advice, which overlays
+    `project.LastStatuses`).
 
 31. **A file under `.orch/knowledge/` is read by every later agent.** Rules
     and lessons there are pasted into the dispatch prompt of each task whose

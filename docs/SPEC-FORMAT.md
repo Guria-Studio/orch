@@ -4,9 +4,16 @@ Este documento describe el formato de specs markdown que el módulo
 `orchestrator.atomize` sabe parsear para generar / actualizar `tasks.json`.
 
 El parser vive en `internal/atomize/parse.go`. Regla de oro: **si algo no
-matchea el formato, se ignora silenciosamente**, excepto dos casos que emiten
-warning: los campos con label desconocido dentro de una task y los headers que
-parecen de fase, paquete o task y no se pudieron leer (ver *Limitaciones*).
+matchea el formato, se ignora**, y sólo emite warning lo que parece escrito para
+ser leído (ver *Limitaciones*):
+
+- un header que parece de fase, paquete o task;
+- un campo con label desconocido dentro de una task;
+- dentro de una task, una línea que parece un campo y no lo es, un campo
+  repetido, un path de `Files` que no se tomó, una estimación que no empieza con
+  un número y un título de task en negrita.
+
+Un warning no cambia lo que se lee ni el exit code.
 
 ---
 
@@ -58,7 +65,7 @@ Cualquier otro label emite warning y se ignora.
 ### Parseo de valores
 
 - **Estimación**: soporta `8h`, `1.5h`, `30m`, `2d` (donde `d` = 8h laborales).
-  Sin unidad se asume horas. Basura → `0.0`.
+  Sin unidad se asume horas. Basura → `0.0`; si no está vacía, con warning.
 - **Dependencies**: lista separada por `,` o `;`. NO se valida que existan.
 - **Files**: dos formatos:
   - Inline: `- **Files**: \`lib/x.dart\``
@@ -197,8 +204,48 @@ con `specRef = "<file>.md#<id>"`.
   no es un header: ni warning ni corte.
 - Una task con separador pero sin título (`### F1.1.T2: `) se crea igual, con
   el título vacío, y emite un warning.
-- No soporta parseo de fields dentro de code blocks (`triple backticks`
-  con `- **Campo**` adentro se parsean igual — evitalo).
+- Lo que una task tiene y no se leyó emite **un solo warning por task**, con la
+  línea del archivo de cada problema y la forma correcta:
+
+  ```
+  f1.md:18: task F1.1.T2: no se leyó: línea 18 (campo Model), línea 19 (campo Estimate), línea 22 (archivo src/a.go). Forma correcta: '- **Model**: valor'; los archivos, uno por línea entre backticks
+  ```
+
+  Se avisa de:
+  - **un campo mal escrito**, con un label de la tabla de arriba: los dos puntos
+    dentro de la negrita (`- **Model:** x`), negrita sin dos puntos
+    (`**Estimate** 2h`), negrita sin bullet (`**Model**: x`), bullet sin negrita
+    (`- Model: x`), una nota entre el label y los dos puntos (`- **Files** (new):`)
+    o un espacio no separable, que el warning nombra porque no se ve;
+  - **un campo repetido**: el segundo reemplaza al primero (`Files` se suma).
+    Suele ser un header que no se leyó, por ejemplo un `####`, y dos tasks quedan
+    en una;
+  - **un path que no se tomó**: un bullet de `Files` que no es sólo un path entre
+    backticks (`- src/a.go`, o un path con una nota detrás), los paths que siguen
+    —ese bullet corta la lista— y, en un `Files` de una sola línea, los que están
+    fuera de los backticks (`` `src/a.go`, src/b.go ``), salvo entre paréntesis.
+    Sin backticks, un path es lo que lleva `/` o una extensión conocida; si no hay
+    nada más, también una palabra con un punto (`go.sum`, `.env.example`);
+  - **una estimación que no empieza con un número** (`~2h`, o un comentario HTML
+    delante). La vacía no: de esa avisa `orch validate`;
+  - **un título de task en negrita** (`**F1.1.T3 — Título**`) solo en su línea,
+    si el archivo no define esa task.
+- Ante la duda no se avisa. La negrita sin dos puntos y el bullet sin negrita
+  también son como empieza una frase, así que cuentan sólo si siguen con un valor
+  de ese campo (`**Files** under src/` no lo es) o, con dos puntos, justo debajo
+  de otro campo; tras un header del documento (`## Decisiones`), también la
+  negrita con dos puntos. Un campo mal escrito en la descripción no se avisa si
+  la task sí lo da más abajo. En `Files`, un texto sin ningún path (`ninguno`)
+  tampoco. Nada de esto se avisa dentro de bloques de código, de comentarios HTML
+  ni de citas; un comentario o un bloque `~~~` sin cerrar llega hasta el próximo
+  header de task.
+- El preview muestra 10 warnings: primero los de una task que falta (header sin
+  leer, título en negrita, ID duplicado) y después el resto. `--list` los muestra
+  todos.
+- Lo que está en un bloque de triple backticks se saltea entero: no se leen
+  headers ni campos y no pasa a la description. Si falta el cierre, se saltea el
+  resto del archivo. Un bloque `~~~` o un comentario HTML no esconde nada: un
+  header o un campo adentro se lee igual — evitalo.
 - El parser es tolerante: labels desconocidos → warning + skip. NO falla.
 - Si dos specs definen la misma task ID, gana el que se procesó último
   (walking lexicográfico → el "más nuevo" en orden alfabético).

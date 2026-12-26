@@ -35,6 +35,9 @@ const (
 	TierCheap    Tier = "cheap"
 )
 
+// TaskSizeSmall is the one value of a route's task_size (F28).
+const TaskSizeSmall = "small"
+
 // RouteEntry is one row from model_router.yaml, ported from RouteEntry in
 // orchestrator/models.py. Field names/tags mirror the YAML keys the Python
 // router reads (see orchestrator/model_router.yaml's header comment) so
@@ -70,6 +73,11 @@ type RouteEntry struct {
 	// so a Fast mode set globally in ~/.codex/config.toml is not forced on
 	// every one: "default" is the standard tier. Nil leaves codex's config.
 	ServiceTier *string `yaml:"service_tier,omitempty"`
+	// TaskSize is the size of task this route takes (F28): TaskSizeSmall for
+	// a model that only does small, well-defined work. Nil is the normal
+	// size. It is not Tier, which is about price: a cheap model can be able.
+	// Only a person writes it; orch never infers it from a model's name.
+	TaskSize *string `yaml:"task_size,omitempty"`
 
 	// Failover names other ROUTE KEYS, in order, that a dispatch moves to
 	// when this route's provider runs out of quota (#439): a rate-limit
@@ -78,4 +86,9 @@ type RouteEntry struct {
 	// EscalationModel, a key that is not a route is a load error in
 	// internal/router. Empty keeps the plain rate-limit backoff.
 	Failover []string `yaml:"failover,omitempty"`
+}
+
+// SmallTasks reports whether the route takes small tasks only.
+func (e RouteEntry) SmallTasks() bool {
+	return e.TaskSize != nil && *e.TaskSize == TaskSizeSmall
 }

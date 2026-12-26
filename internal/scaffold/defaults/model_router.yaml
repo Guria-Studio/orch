@@ -24,6 +24,11 @@
 #                         ~/.codex/config.toml's: `default` keeps a global
 #                         Fast mode off orch's dispatches. A tier the model
 #                         does not offer is dropped by codex, which says so.
+#   task_size           : (optional) small. The route takes small tasks only,
+#                         for a model that executes and does not plan. It is
+#                         not `tier`, which is about price. Leave it out for
+#                         the normal size. orch never writes it: only you know
+#                         what a model can handle.
 #
 # Routing rules:
 #   claude/*               → claude CLI (Anthropic-native)

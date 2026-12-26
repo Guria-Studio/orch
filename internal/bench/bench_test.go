@@ -129,6 +129,85 @@ func TestPrepareModelFlagAndMissingRoute(t *testing.T) {
 	}
 }
 
+// A route's task_size says what its model can handle, so it follows the model;
+// service_tier is its provider's (codex's), so it does not follow a task to
+// another one.
+func TestPrepareSizeFollowsTheModelAndServiceTierTheProvider(t *testing.T) {
+	const routes = `
+claude/small:
+  backend: claude
+  cli_model: haiku
+  tier: cheap
+  task_size: small
+claude/big:
+  backend: claude
+  cli_model: opus
+  tier: premium
+codex/mini:
+  backend: codex
+  cli_model: mini
+  tier: cheap
+  service_tier: flex
+  task_size: small
+codex/full:
+  backend: codex
+  cli_model: full
+  tier: premium
+  service_tier: priority
+`
+	// "model size service_tier" of each route of the copy.
+	for _, tt := range []struct {
+		name, provider, model string
+		want                  map[string]string
+	}{
+		{"the model of the same tier", "codex", "", map[string]string{
+			"claude/small": "mini small -", "claude/big": "full - -",
+			"codex/mini": "mini small flex", "codex/full": "full - priority"}},
+		{"to a provider with no size or service tier", "claude", "", map[string]string{
+			"claude/small": "haiku small -", "claude/big": "opus - -",
+			"codex/mini": "haiku small -", "codex/full": "opus - -"}},
+		{"--model of a small route", "codex", "mini", map[string]string{
+			"claude/small": "mini small -", "claude/big": "mini small -",
+			"codex/mini": "mini small flex", "codex/full": "mini small priority"}},
+		{"--model of a normal route", "codex", "full", map[string]string{
+			"claude/small": "full - -", "claude/big": "full - -",
+			"codex/mini": "full - flex", "codex/full": "full - priority"}},
+		{"--model no route runs", "codex", "other", map[string]string{
+			"claude/small": "other - -", "claude/big": "other - -",
+			"codex/mini": "other - flex", "codex/full": "other - priority"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := sourceProject(t)
+			write(t, filepath.Join(src, ".orchestrator", "model_router.yaml"), routes, 0o600)
+			models := map[string]string{}
+			if tt.model != "" {
+				models[tt.provider] = tt.model
+			}
+			dst := t.TempDir()
+			if err := Prepare(src, dst, tt.provider, models); err != nil {
+				t.Fatal(err)
+			}
+			rtr, err := router.Load(filepath.Join(dst, ".orchestrator", "model_router.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for key, want := range tt.want {
+				e := rtr[key]
+				size, service := "-", "-"
+				if e.TaskSize != nil {
+					size = *e.TaskSize
+				}
+				if e.ServiceTier != nil {
+					service = *e.ServiceTier
+				}
+				if got := e.CLIModel + " " + size + " " + service; got != want {
+					t.Errorf("route %s = %q, want %q", key, got, want)
+				}
+			}
+		})
+	}
+}
+
 type fakeDB struct {
 	tasks  []state.TaskRuntime
 	events []state.Event

@@ -67,6 +67,10 @@ export type Task = {
   // The tool calls the CLI refused the latest attempt without asking (an
   // orch older than the field never sends it).
   permission_denials?: { backend: string; calls: string[]; at: string };
+  // "small" when the task's route takes small tasks only, and what is worth a
+  // look before running it (an orch older than the fields never sends them).
+  task_size?: "small";
+  advice?: { kind: string; value: number; limit: number }[];
 };
 
 // A task's comment as orch stores it: free-form, usually these keys.

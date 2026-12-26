@@ -215,6 +215,11 @@ func validateEntry(path, key string, e model.RouteEntry) error {
 				pyfmt.Quote(key), pyfmt.Quote(*e.ServiceTier))}
 		}
 	}
+	if e.TaskSize != nil && *e.TaskSize != model.TaskSizeSmall {
+		return &FormatError{Path: path, Msg: fmt.Sprintf(
+			"entry %s field `task_size` must be %s (leave it out for the normal size), got %s",
+			pyfmt.Quote(key), pyfmt.Quote(model.TaskSizeSmall), pyfmt.Quote(*e.TaskSize))}
+	}
 	return nil
 }
 
@@ -227,6 +232,13 @@ func (r Router) Keys() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// SmallTasks reports whether the route under key takes small tasks only
+// (`task_size: small`). A key with no route does not: Validate is what
+// refuses it.
+func (r Router) SmallTasks(key string) bool {
+	return r[key].SmallTasks()
 }
 
 // Validate fails fast when any task references a model the router lacks.

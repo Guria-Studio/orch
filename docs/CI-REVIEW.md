@@ -1,5 +1,31 @@
 # CI review
 
+## Status
+
+**The Gemini review is off since 2026-12-26**: there are no credits for it.
+
+- The "PR review" workflow is disabled by hand on GitHub. Its last run was on
+  2026-12-13. The workflow file and the scripts stay in the repository.
+- `main` requires `go-test`, `go-lint` and `fork-review`, and a branch must
+  contain the head of `main`. `develop` requires `go-test`, `go-lint` and
+  `desktop-test`. `gemini-review` is not required.
+- The auto-merge policy is in the same workflow, so no PR arms auto-merge.
+
+The rest of this page describes the design, as it works when the workflow is
+on. To turn it on again, make sure the `GEMINI_API_KEY` secret holds a key
+with credit ([Setup](#setup)), then:
+
+```bash
+gh workflow enable "PR review" --repo Guria-Studio/orch
+gh api -X POST repos/Guria-Studio/orch/branches/main/protection/required_status_checks/contexts \
+  -f 'contexts[]=gemini-review'
+```
+
+`ORCH_AUTOMERGE` is still `on`, so eligible PRs arm auto-merge again too. See
+[The switch](#the-switch).
+
+---
+
 Every pull request from a branch of this repository gets an automated review
 from Gemini, while the workflow is enabled and the key has quota; fork PRs
 are gated by a maintainer instead ([Pull requests from forks](#pull-requests-from-forks)).
@@ -185,7 +211,7 @@ below.
 
 ## When the review blocks a merge
 
-`gemini-review` is a required check on `main`, so a red one stops the merge.
+When `gemini-review` is a required check on `main`, a red one stops the merge.
 It turns red only for a finding under one of the **merge-blocking rules** of
 `.github/review/CHECKLIST.md`: rules **0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 17, 18, 19, 22 and 31**, each as
 the checklist words it:
@@ -228,7 +254,7 @@ checklist too.
 
 ### Measure, then keep or turn off
 
-The review stays required while it earns it. Over the **next 30 PRs merged
+When required, the review stays so while it earns it. Over the **next 30 PRs merged
 after these changes**, measure the same way the report did (the
 `review-json-*` artifacts make it a script, not an archaeology dig):
 
@@ -365,7 +391,7 @@ gh api -X PUT repos/Guria-Studio/orch/branches/main/protection \
 {
   "required_status_checks": {
     "strict": true,
-    "contexts": ["go-test", "go-lint", "gemini-review"]
+    "contexts": ["go-test", "go-lint", "fork-review"]
   },
   "enforce_admins": false,
   "required_pull_request_reviews": null,
@@ -384,7 +410,8 @@ they are actually written today:
 | --- | --- |
 | `go-test` | the `go-test` job in `.github/workflows/go.yml` |
 | `go-lint` | the `go-lint` job in the same file — it is `go-lint`, not `lint` |
-| `gemini-review` | a check run this workflow publishes through the API; there is no job by that name |
+| `fork-review` | a check run `.github/workflows/fork-gate.yml` publishes (see [Pull requests from forks](#pull-requests-from-forks)) |
+| `gemini-review` | not required now ([Status](#status)). A check run `review.yml` publishes through the API; there is no job by that name |
 
 `parity` (Go against Python on the same project) and `smoke` (the Python wheel)
 were jobs until G7.5 archived the Python line on `python-legacy`; neither
@@ -405,7 +432,7 @@ job does not look at the base branch, so an eligible PR into an unprotected
 `develop` would be merged the moment it is opened (`mergeStateStatus` is
 `CLEAN` when nothing is required), before any check ran. Its required checks
 are `go-test`, `go-lint` and `desktop-test` (`main` requires `go-test`,
-`go-lint` and `gemini-review`):
+`go-lint` and `fork-review`):
 
 ```bash
 gh api -X PUT repos/Guria-Studio/orch/branches/develop/protection \
@@ -422,9 +449,8 @@ gh api -X PUT repos/Guria-Studio/orch/branches/develop/protection \
 JSON
 ```
 
-`gemini-review` still runs and comments on every PR into `develop`; it is just
-not required there, so a red review on a task branch is read, not a wall. It is
-required on the PR from `develop` into `main`.
+When the workflow is on, `gemini-review` comments on every PR into `develop`;
+it is not required there, so a red review on a task branch is read, not a wall.
 
 `strict` is off here: several task branches are open against `develop` at
 once, and requiring each to be up to date would hold an armed PR until someone
@@ -440,11 +466,7 @@ fails, `desktop-test` fails rather than being skipped. `desktop-macos`
 changed.
 
 `fork-review` (see [Pull requests from forks](#pull-requests-from-forks)) is
-not required on either branch yet, and does not run yet. GitHub runs
-`fork-gate.yml` only from `main`, and blocks `pull_request_target` in a
-public repository until an Actions policy allows it. The check appears once
-that policy exists (see [Settings it needs](#settings-it-needs)). It becomes
-required after it has been seen working on a real PR.
+required on `main`, not on `develop`.
 
 ### 2. Let PRs merge themselves
 
@@ -492,9 +514,10 @@ gh pr merge <N> --disable-auto           # right now, this PR only
 
 ### Worth knowing
 
-- A `neutral` conclusion does **not** satisfy a required check. A missing
-  `GEMINI_API_KEY` therefore blocks merges rather than waving them through —
-  the right way round, but it does make the key load-bearing.
+- A `neutral` conclusion does **not** satisfy a required check. While
+  `gemini-review` is required, a missing `GEMINI_API_KEY` therefore blocks
+  merges rather than waving them through — the right way round, but it does
+  make the key load-bearing.
 - `enforce_admins: false` leaves you a way out when the reviewer is wrong and
   the fix is urgent. It also means "no direct pushes to `main`" holds for
   everyone *except* admins; set it to `true` if you want that literally, and
@@ -530,7 +553,7 @@ its jobs. Two things follow, and the second is the one the gate is for.
 
 ### The gate
 
-> **Not running yet.** Two things stand between the gate and a PR:
+> **Running.** The gate depends on two things:
 >
 > - Since 2025-12-08 GitHub takes a `pull_request_target` workflow only from
 >   the **default branch** (`main`), whatever the PR's base. A change to the
@@ -542,11 +565,6 @@ its jobs. Two things follow, and the second is the one the gate is for.
 >   it. Only the run page's annotation does: "GitHub restricts
 >   `pull_request_target` on public repositories by default". The policy is
 >   the first command under [Settings it needs](#settings-it-needs).
->
-> Meanwhile fork PRs are covered by the repository setting
-> that makes every external contributor's workflow run wait for approval (on),
-> by the `policy` job never arming auto-merge on a fork, and by a maintainer
-> reading and merging each one by hand.
 
 `.github/workflows/fork-gate.yml` publishes a **`fork-review`** check on every
 PR. Its rules are `.github/review/fork-gate.sh`, tested by
@@ -554,7 +572,7 @@ PR. Its rules are `.github/review/fork-gate.sh`, tested by
 
 | PR | `fork-review` |
 |---|---|
-| from a branch of this repository | success — the author has write access and the Gemini review covers it |
+| from a branch of this repository | success — the author has write access |
 | from a fork, without `maintainer-reviewed` | **failure**, "Waiting for a maintainer review" |
 | from a fork, `maintainer-reviewed` applied by someone with write or admin access | success |
 | from a fork, the label applied by anyone else | failure, and the label is removed |
@@ -622,7 +640,7 @@ gh label create maintainer-reviewed --repo Guria-Studio/orch \
   --color 0E8A16 --description "A maintainer read this fork PR's latest commit"
 
 # fork-review required on both branches, beside the existing checks
-# (not applied yet: run these once the gate is verified).
+# (applied on main, not on develop).
 gh api -X POST repos/Guria-Studio/orch/branches/develop/protection/required_status_checks/contexts \
   -f 'contexts[]=fork-review'
 gh api -X POST repos/Guria-Studio/orch/branches/main/protection/required_status_checks/contexts \
@@ -633,10 +651,8 @@ gh api -X PUT repos/Guria-Studio/orch/actions/permissions/fork-pr-contributor-ap
   -f approval_policy=all_external_contributors
 ```
 
-`fork-review` is **not required yet**: it will be, on both branches, once the
-gate has been verified on a real PR (the two `required_status_checks/contexts`
-calls above are that step). Until then the gate is advisory: a red check on the
-PR that says it has not been reviewed.
+`fork-review` is **required on `main`** and not on `develop`, where the gate is
+advisory: a red check on the PR that says it has not been reviewed.
 
 ---
 

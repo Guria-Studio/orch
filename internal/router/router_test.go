@@ -146,6 +146,10 @@ func TestLoadRejectsMalformedFiles(t *testing.T) {
 		{"an invalid effort", "k:\n  backend: agy\n  cli_model: m\n  tier: cheap\n  effort: extreme\n", "effort"},
 		{"an unknown service_tier", "k:\n  backend: codex\n  cli_model: m\n  tier: standard\n  service_tier: turbo\n", "service_tier"},
 		{"a service_tier on a non-codex route", "k:\n  backend: claude\n  cli_model: m\n  tier: standard\n  service_tier: default\n", "codex routes only"},
+		{"an unknown task_size", "pi/qwen:\n  backend: pi\n  cli_model: m\n  tier: cheap\n  task_size: big\n",
+			"entry 'pi/qwen' field `task_size` must be 'small' (leave it out for the normal size), got 'big'"},
+		{"a quoted empty task_size", "pi/qwen:\n  backend: pi\n  cli_model: m\n  tier: cheap\n  task_size: \"\"\n",
+			"entry 'pi/qwen' field `task_size` must be 'small' (leave it out for the normal size), got ''"},
 		{
 			// FR-D-8. A dangling escalation would be discovered at attempt 3
 			// of a failing task, which is the worst possible moment.
@@ -903,6 +907,106 @@ func TestLoadReadsACodexServiceTier(t *testing.T) {
 	}
 	if got := r["codex/x"].ServiceTier; got == nil || *got != "default" {
 		t.Errorf("service_tier = %v, want default", got)
+	}
+}
+
+// F28: a route says it takes small tasks with `task_size: small`, and only
+// with that: a cheap tier is not a size.
+func TestSmallTasks(t *testing.T) {
+	r := loadString(t, `
+pi/small:
+  backend: pi
+  cli_model: m
+  tier: cheap
+  task_size: small
+pi/normal:
+  backend: pi
+  cli_model: m
+  tier: cheap
+pi/empty:
+  backend: pi
+  cli_model: m
+  tier: cheap
+  task_size:
+`)
+	cases := []struct {
+		name, key string
+		want      bool
+	}{
+		{"task_size: small", "pi/small", true},
+		{"no task_size", "pi/normal", false},
+		{"task_size with no value", "pi/empty", false},
+		{"a key with no route", "pi/unknown", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := r.SmallTasks(c.key); got != c.want {
+				t.Errorf("Router.SmallTasks(%q) = %v, want %v", c.key, got, c.want)
+			}
+			if got := r[c.key].SmallTasks(); got != c.want {
+				t.Errorf("RouteEntry.SmallTasks() of %q = %v, want %v", c.key, got, c.want)
+			}
+		})
+	}
+	if e := r["pi/empty"]; e.TaskSize != nil {
+		t.Errorf("an empty task_size loaded as %q, want no field", *e.TaskSize)
+	}
+}
+
+// Pointing a small route at another model leaves its size alone: a person
+// wrote it, and only a person takes it out.
+func TestSetRouteKeepsTheTaskSize(t *testing.T) {
+	path := writeRouter(t, "pi/qwen:\n  backend: pi\n  cli_model: old\n  tier: cheap\n  task_size: small # measured\n")
+	if err := SetRoute(path, "pi/qwen", model.BackendOpencode, "new"); err != nil {
+		t.Fatal(err)
+	}
+	want := "pi/qwen:\n  backend: opencode\n  cli_model: new\n  tier: cheap\n  task_size: small # measured\n"
+	if got := read(t, path); got != want {
+		t.Errorf("file:\n%s\nwant:\n%s", got, want)
+	}
+	r, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.SmallTasks("pi/qwen") {
+		t.Error("the route is no longer small")
+	}
+}
+
+// Only a person knows what a model can handle, so nothing orch infers, and
+// nothing it ships, is a small route.
+func TestOrchNeverMakesARouteSmall(t *testing.T) {
+	entry, err := InferEntry("pi/qwen", model.TierCheap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.TaskSize != nil {
+		t.Errorf("InferEntry wrote task_size %q", *entry.TaskSize)
+	}
+
+	path := writeRouter(t, "")
+	added, _, err := AddMissing(path, []string{"pi/qwen"}, model.TierCheap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(added, []string{"pi/qwen"}) {
+		t.Fatalf("added = %v, want pi/qwen", added)
+	}
+	if body := read(t, path); strings.Contains(body, "task_size") {
+		t.Errorf("AddMissing wrote a task_size:\n%s", body)
+	}
+
+	packaged, err := Load(filepath.Join("..", "scaffold", "defaults", "model_router.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(packaged) == 0 {
+		t.Fatal("the packaged router has no routes")
+	}
+	for _, key := range packaged.Keys() {
+		if packaged[key].TaskSize != nil || packaged.SmallTasks(key) {
+			t.Errorf("packaged route %s has a task_size", key)
+		}
 	}
 }
 

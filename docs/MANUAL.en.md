@@ -320,7 +320,8 @@ orch estimate
 `orch validate` runs the same checks Python's preflight did that have a
 Go home today: config/router/tasks load, schema, dependency cycles, and
 unresolved model routes. Exit code `0` clean, `2` if it found at least one
-error.
+error. It also prints advice about task size and missing estimates.
+Advice does not change the exit code.
 
 ```bash
 $ orch validate --help
@@ -805,6 +806,27 @@ claude/sonnet:
   cli_model: sonnet
   tier: standard
   failover: [codex/gpt-5.4, gemini/gemini-2.5-flash]
+```
+
+**Small tasks.** A route with `task_size: small` is meant for small tasks. It
+is for a model that carries out a well-defined task and does not plan, such
+as an open-weight one. On that route `orch validate` prints advice for each task
+that names more than 3 files or estimates over 1 h, and the task runs all
+the same. The prompt of a small task carries its section of the spec, whole
+and up to 8,000 characters, and tells the agent not to open the file. A
+longer section stays in its file, and the agent is told to read only that
+section. The CLI starts with skills off wherever it can: pi, codex, opencode
+and claude turn off every skill; muse turns off only the ones it takes from
+other CLIs; gemini, agy and acp have no switch that orch can use. A task that
+needs a skill of the project belongs on a route without `task_size`. The full
+table is in [`CONFIG.md`](CONFIG.md#model_routeryaml--the-routes).
+
+```yaml
+pi/qwen:
+  backend: pi
+  cli_model: ollama/qwen3-coder   # one that `pi --list-models` shows
+  tier: cheap
+  task_size: small
 ```
 
 ```bash
