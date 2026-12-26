@@ -266,12 +266,78 @@ What the question does not cover, today:
   `uv.toml` / `pyproject.toml` (index, sources). Opening a cloned repository
   and starting a registry agent in it is therefore not as safe as starting it
   in a folder you wrote.
-- **The orch CLI trusts the repository's config, as it always has**: `orch
-  run` (a route with `backend: acp`) and `orch acp run` run `acp.agents` as
-  written, like every other command a project's config names (the verify
-  and E2E commands, for one). Run orch only in repositories you trust.
+- **The orch CLI in a terminal trusts the repository's config, as it always
+  has**: `orch run` and `orch acp run`, typed there by you or by an agent, run
+  `acp.agents` as written, like every other command a project's config names
+  (the verify and E2E commands, for one). A run started from the window is
+  asked about: see the next section. Run orch in a terminal only in
+  repositories you trust.
 - Files the command runs are trusted by name, not by content (no hashing):
   see above.
+
+### Commands a project runs
+
+`orch run` executes commands that the project's own files name, with your
+permissions, and a cloned repository's files are its author's. So the first
+time the window would start a run of a project that names any (*Start run*, or
+an Estimate's *Run*), nothing starts: the window shows the folder, where the
+commands run (this Mac or the server), how many there are and every one of them
+under its config key, in a box that scrolls and cuts nothing, with *Cancel*
+focused. What does not print is shown as an escape, as in the section above.
+*Allow and start* keeps the answer and starts the run; *Cancel*, Escape or a
+click outside starts nothing (the coded error `run.untrusted_commands`). A
+project whose files name no command is not asked about. One made by `orch init`
+has `verify.enabled: true`, so it is asked about once.
+
+In the list, each only when a run would execute it:
+
+- `dispatch.worktree_setup`, with worktrees on;
+- the local verify's `verify.commands`, `verify.app` and `verify.e2e`; without
+  `verify.commands`, `verify.detected`: a sentence saying that orch runs the
+  checks it detects in each task's copy of the repository, and the ones it
+  detects in the folder now;
+- the `run` of `semantic_checks` of kind `command`;
+- every command in `acp.agents`, whether or not a task is routed to it now.
+
+`knowledge.curate_every` makes a run end by sending an agent to curate the
+project's lessons, in a worktree of its own. That is not another command: with
+it set, `dispatch.worktree_setup` and the semantic checks are in the list even
+with worktrees off, and an ACP agent's command is there through `acp.agents`.
+
+The answer is the SHA-256 of that list, kept in `desktop.json` (`trustedRuns`)
+by folder: symlinks resolved, and a linked worktree under its repository, as
+for the agents. One list is kept per folder. A command added, removed or
+changed makes another list, which is asked about again; another folder with the
+same config is asked on its own. To forget an answer, delete its entry from
+`desktop.json` while the app is closed.
+
+The refusal is made by the host that would start the run, not by the window
+(`local.Runs.Start`): it reads the list right before starting, and starts only
+when the start carries that list's hash. The window can allow only the hash it
+was last shown for that folder (`TrustRunCommands`). When the list cannot be
+read, or is over 64 KiB, nothing starts and there is no question
+(`run.commands_unknown`). For a folder on a server the server's daemon does
+this, with the server's copy of the config, and the answer is kept in this Mac's
+`desktop.json` under the folder's qualified name (`remote://<server>/…`): each
+Mac asks for itself, and the same path on another server is asked about on its
+own. A daemon of another version of orch starts no run at all
+(`remote.version_mismatch`), so an older one cannot skip the question.
+
+What the question does not cover, today:
+
+- **The files the commands call.** Allowing covers the command lines and not
+  the scripts, `package.json` or Makefile behind them, which are not checked: a
+  `git pull` can change what `pnpm test` does without a new question.
+- **A config changed after the question.** `orch run` reads the config again
+  when it starts, and `orch acp run` once more for each task an ACP agent does;
+  a file changed in between is not asked about until the next start.
+- **What verify detects later.** Without `verify.commands`, allowing allows
+  whatever checks each task's copy of the repository holds when it is verified.
+- **ACP agents of orch's own registry**, which are not in the list, and what the
+  agents themselves run: their hooks (`.claude/settings.json`), their MCP
+  servers, and git hooks.
+- **Runs not started from the window**: `orch run` in a terminal, the window's
+  own included, asks nothing.
 
 ### What the window lets in
 

@@ -3,7 +3,9 @@ import type { Shape } from "./shape";
 // The run panel's activity feed and summary (shell/RunPanel.tsx, runFeed.ts,
 // runSummary.ts): the header over a run, and what each of orch.db's events
 // and each `orch run` log line it knows says, in words. A log line it does
-// not know shows its own (English) message.
+// not know shows its own (English) message. And the question before a
+// project's own commands first run (shell/RunTrustPrompt.tsx), with the
+// refusals it comes from.
 export const en = {
   "runfeed.title_started": "Run · started at {time}",
   "runfeed.title_tip": "Run {run}",
@@ -102,6 +104,17 @@ export const en = {
   "runfeed.log.quota_failover": "The provider is out of quota; trying another",
   "runfeed.log.draining": "Stopping: letting the work in flight finish",
   "runfeed.log.tasks_changed": "tasks.json changed; the run picked it up",
+  "runtrust.title": "Run this project's commands?",
+  "runtrust.body": "A run of {folder} executes the commands below {where}, with your permissions. They come from the project's own files: allow them only if you trust where this project came from.",
+  "runtrust.count": { one: "1 command", other: "{count} commands" },
+  "runtrust.list": "Commands",
+  "runtrust.detected": "orch also runs the checks it detects in each task's copy of the repository: install, lint, typecheck, test and build",
+  "runtrust.covers": "You allow these command lines, not the files they call: orch does not check those, so a git pull can change what `pnpm test` does without a new question.",
+  "runtrust.remembered": "orch remembers your answer for this folder and asks again when a command changes.",
+  "runtrust.allow": "Allow and start",
+  "runtrust.cancel": "Cancel",
+  "code.run.untrusted_commands": "Nothing was started: this project's files name commands you have not allowed. Start the run again to see them.",
+  "code.run.commands_unknown": "Nothing was started: orch could not list the commands this project's files name. {detail}",
 };
 
 export const es = {
@@ -202,6 +215,17 @@ export const es = {
   "runfeed.log.quota_failover": "El proveedor no tiene cuota; probando con otro",
   "runfeed.log.draining": "Deteniendo: dejando terminar el trabajo en curso",
   "runfeed.log.tasks_changed": "tasks.json cambió; la ejecución lo tomó",
+  "runtrust.title": "¿Ejecutar los comandos de este proyecto?",
+  "runtrust.body": "Una ejecución de {folder} lanza los comandos de abajo {where}, con tus permisos. Vienen de los archivos del propio proyecto: permítelos solo si confías en el origen de este proyecto.",
+  "runtrust.count": { one: "1 comando", other: "{count} comandos" },
+  "runtrust.list": "Comandos",
+  "runtrust.detected": "orch también ejecuta las comprobaciones que detecta en la copia del repositorio de cada tarea: install, lint, typecheck, test y build",
+  "runtrust.covers": "Permites estas líneas de comando, no los archivos que llaman: orch no los revisa, así que un git pull puede cambiar lo que hace `pnpm test` sin una nueva pregunta.",
+  "runtrust.remembered": "orch recuerda tu respuesta para esta carpeta y vuelve a preguntar cuando un comando cambia.",
+  "runtrust.allow": "Permitir e iniciar",
+  "runtrust.cancel": "Cancelar",
+  "code.run.untrusted_commands": "No se inició nada: los archivos de este proyecto nombran comandos que no has permitido. Inicia la ejecución otra vez para verlos.",
+  "code.run.commands_unknown": "No se inició nada: orch no pudo listar los comandos que nombran los archivos de este proyecto. {detail}",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -302,4 +326,15 @@ export const pt = {
   "runfeed.log.quota_failover": "O provedor está sem cota; tentando outro",
   "runfeed.log.draining": "Parando: deixando terminar o trabalho em andamento",
   "runfeed.log.tasks_changed": "tasks.json mudou; a execução o adotou",
+  "runtrust.title": "Executar os comandos deste projeto?",
+  "runtrust.body": "Uma execução de {folder} roda os comandos abaixo {where}, com as suas permissões. Eles vêm dos arquivos do próprio projeto: permita apenas se você confia na origem deste projeto.",
+  "runtrust.count": { one: "1 comando", other: "{count} comandos" },
+  "runtrust.list": "Comandos",
+  "runtrust.detected": "O orch também roda as verificações que detecta na cópia do repositório de cada tarefa: install, lint, typecheck, test e build",
+  "runtrust.covers": "Você permite estas linhas de comando, não os arquivos que elas chamam: o orch não os verifica, então um git pull pode mudar o que `pnpm test` faz sem uma nova pergunta.",
+  "runtrust.remembered": "O orch lembra sua resposta para esta pasta e pergunta de novo quando um comando muda.",
+  "runtrust.allow": "Permitir e iniciar",
+  "runtrust.cancel": "Cancelar",
+  "code.run.untrusted_commands": "Nada foi iniciado: os arquivos deste projeto citam comandos que você não permitiu. Inicie a execução de novo para vê-los.",
+  "code.run.commands_unknown": "Nada foi iniciado: o orch não conseguiu listar os comandos que os arquivos deste projeto citam. {detail}",
 } satisfies Shape<typeof en>;

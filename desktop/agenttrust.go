@@ -43,6 +43,9 @@ type Trust struct {
 	// TrustedAgents is, by folder, the acp.agents commands the person
 	// allowed, by agent id, exactly as they were when allowed.
 	TrustedAgents map[string]map[string][]string `json:"trustedAgents,omitempty"`
+	// TrustedRuns is, by folder, the hash of the commands the person allowed
+	// a run of the project there to execute (runtrust.go).
+	TrustedRuns map[string]string `json:"trustedRuns,omitempty"`
 }
 
 // agentCommandText is argv as the window shows it and TrustAgentCommand

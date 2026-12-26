@@ -29,8 +29,9 @@ type Settings struct {
 	// Remote is this Mac's servers and what it opened on them (settings.go);
 	// absent from an older file, which loads with it empty.
 	Remote
-	// Trust is the folders' own agent commands the person allowed
-	// (agenttrust.go); absent from an older file, which trusts none.
+	// Trust is the folders' own agent commands (agenttrust.go) and run
+	// commands (runtrust.go) the person allowed; absent from an older file,
+	// which trusts none.
 	Trust
 }
 
@@ -121,6 +122,9 @@ type Projects struct {
 	router   *router
 	emit     func(name string, data any)
 	attaches runAttaches
+	// askedRuns is, by root as the page names it, the hash of the commands
+	// its last refused run was shown with (runtrust.go); guarded by mu.
+	askedRuns map[string]string
 	// repos is what Clone and CreateNew run on this Mac (newproject.go);
 	// nil is defaultRepos. Tests swap it.
 	repos workspace.Repos
