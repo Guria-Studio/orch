@@ -550,11 +550,27 @@ esa revisión puede hacerla [Open Code Review](https://github.com/alibaba/open-c
 un programa libre (`ocr`) que llama a un modelo de tu elección a través de
 OpenRouter. Si no lo usas no pierdes nada.
 
-**Qué sale de tu computadora.** El código del cambio, y otros archivos del
-proyecto que el revisor abre mientras lo lee, van al proveedor (por defecto
-OpenRouter) con **tu** clave. OpenRouter lo cobra en tu cuenta, y ese dinero
-**no** entra en el gasto ni en los presupuestos de orch. Ponle a la clave un
-límite de crédito en OpenRouter antes de usarla.
+**Qué sale de tu computadora.** Al proveedor (por defecto OpenRouter), con
+**tu** clave, van:
+
+- el cambio: tus archivos antes y después de la tarea;
+- el título y la descripción de la tarea, su sección del spec, la lista de
+  control de la revisión y las reglas de tu proyecto (las tres últimas como
+  estaban antes de empezar la tarea, para que un cambio no escriba sus propias
+  instrucciones);
+- cualquier otro archivo del proyecto que el revisor decida abrir mientras lee,
+  cambiado o no.
+
+**Quedan fuera** de la copia con la que trabaja: los archivos de
+`guard.protected_paths`, los `.env`, las claves privadas y archivos de
+credenciales, `.gitignore`, `.gitattributes`, la carpeta `.opencodereview/` y
+todo lo que git no sigue. Un cambio que parece llevar un secreto conocido, o que
+toca un archivo protegido o con aspecto de secreto, no se envía a nadie, ni a
+este ni a otro revisor, y la tarea queda marcada como no revisada.
+
+OpenRouter lo cobra en tu cuenta, y ese dinero **no** entra en el gasto ni en
+los presupuestos de orch. Ponle a la clave un límite de crédito en OpenRouter
+antes de usarla.
 
 **Para activarlo**, en este orden:
 
@@ -573,7 +589,10 @@ límite de crédito en OpenRouter antes de usarla.
 
    Es una configuración de `ocr` que solo usa orch. No lee la clave que hayas
    puesto para tu propio uso de `ocr`.
-3. En `.orchestrator/config.yaml` del proyecto:
+3. Dile al proyecto que lo use. En esa misma pantalla pulsa *Usar en este
+   proyecto*, escribe el *Modelo de OpenRouter* y pulsa *Guardar* (*Dejar de
+   usarlo* lo deshace; ninguno de los dos aprueba nada). O edita
+   `.orchestrator/config.yaml` del proyecto:
 
    ```yaml
    verify:
@@ -587,7 +606,11 @@ límite de crédito en OpenRouter antes de usarla.
    pedirla. Para un proyecto en un servidor, ejecuta el comando allí.
 
 **Qué hace con el resultado.** Los hallazgos críticos o altos devuelven la
-tarea a su agente. El resto se muestra como menor.
+tarea a su agente. El resto se muestra como menor. OCR no lee todos los
+archivos (los de tests y los tipos que no conoce, por ejemplo): el dashboard y
+la aplicación de escritorio dicen cuántos no leyó y los nombran. Cuando se salta
+un archivo que alguien tiene que leer, como uno muy grande, otra IA revisa
+también el cambio, y la pantalla dice cuál.
 
 **Cuando no puede correr** (no está instalado, no está aprobado, no hay clave,
 el servicio está caído, o el modelo es el mismo que escribió la tarea), revisa
@@ -596,8 +619,16 @@ escribió, y la tarea dice por qué OCR no corrió. **Eso gasta tu cuota con ese
 proveedor en cada tarea** hasta que OCR vuelva a funcionar. Si nadie puede
 revisar, la tarea no falla, pero queda marcada como no revisada.
 
-Un cambio que parece llevar un secreto, o que toca un archivo protegido, no se
-envía a ningún revisor.
+`orch run` y `orch doctor` lo dicen antes de gastar nada, en inglés. Una corrida empieza con una de estas dos líneas:
+
+```
+note: Open Code Review will send this project's code to OpenRouter (model <id>).
+note: Open Code Review is not approved for this project on this machine, so it is sent nothing: run `orch approve ocr`.
+```
+
+`orch doctor` avisa en `verify.reviewer` qué falta y cómo
+arreglarlo: sin aprobar, `ocr is not installed`, otro programa llamado `ocr`,
+versión vieja o `no key is set`. No comprueba que la clave funcione.
 
 #### Tests de punta a punta
 
