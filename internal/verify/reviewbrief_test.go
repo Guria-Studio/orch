@@ -63,10 +63,6 @@ func TestReviewBriefRefuses(t *testing.T) {
 			commitAll(t, dir)
 			return "", "", ".orch/review.md: a link that leads outside the repository"
 		},
-		"a checklist outside": func(t *testing.T, dir string) (string, string, string) {
-			outside(t, dir, private)
-			return "../outside.md", "", "../outside.md: outside the repository"
-		},
 		"a secret checklist": func(t *testing.T, dir string) (string, string, string) {
 			write(t, filepath.Join(dir, ".env"), private)
 			return ".env", "", ".env: a secret file"
@@ -85,10 +81,6 @@ func TestReviewBriefRefuses(t *testing.T) {
 			write(t, filepath.Join(dir, ".env"), spec)
 			symlink(t, filepath.Join(dir, "specs", "f1.md"), "../.env")
 			return "", "f1.md#load", "specs/f1.md: a secret file"
-		},
-		"a spec outside": func(t *testing.T, dir string) (string, string, string) {
-			outside(t, dir, spec)
-			return "", "../outside.md#load", "../outside.md: outside the repository"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -255,5 +247,37 @@ func TestVerifyCountsTheCommitsAsStored(t *testing.T) {
 	res := v.Verify(context.Background(), engine.VerifyRequest{TaskID: "T-1", Dir: dir})
 	if res.Diff == nil || res.Diff.Files != 1 {
 		t.Errorf("diff %+v", res.Diff)
+	}
+}
+
+// sharedFolder is a folder beside root with a checklist and a spec.
+func sharedFolder(t *testing.T, beside, mark string) {
+	t.Helper()
+	dir := filepath.Join(filepath.Dir(beside), "shared")
+	write(t, filepath.Join(dir, "review.md"), mark+"-CHECKLIST\n")
+	write(t, filepath.Join(dir, "f1.md"), "## Load {#load}\n"+mark+"-SPEC\n")
+}
+
+// A path out of the repository that the person wrote is their choice, and is
+// read from their checkout, whatever sits beside the task's worktree.
+func TestReviewBriefFollowsAPersonsPathOutside(t *testing.T) {
+	root, dir := taskWorktree(t)
+	sharedFolder(t, root, "THEIRS")
+	sharedFolder(t, dir, private)
+	sent, res := reviewedFrom(t, dir, root, "../shared/review.md", "../../shared/f1.md#load")
+	if !strings.Contains(sent, "THEIRS-CHECKLIST") || !strings.Contains(sent, "THEIRS-SPEC") ||
+		strings.Contains(sent, private) || len(res.BriefLeftOut) != 0 {
+		t.Errorf("left out %v, sent %s", res.BriefLeftOut, sent)
+	}
+}
+
+// A file that only the worktree's side of such a path has is the task's.
+func TestReviewBriefRefusesAPathOutsideOnlyTheWorktreeHas(t *testing.T) {
+	root, dir := taskWorktree(t)
+	sharedFolder(t, dir, private)
+	sent, res := reviewedFrom(t, dir, root, "../shared/review.md", "")
+	want := contract.UnreadFile{File: "../shared/review.md", Reason: "outside the repository"}
+	if strings.Contains(sent, private) || len(res.BriefLeftOut) != 1 || res.BriefLeftOut[0] != want {
+		t.Errorf("left out %v, sent %s", res.BriefLeftOut, sent)
 	}
 }
