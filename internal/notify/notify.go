@@ -184,8 +184,12 @@ func (n *Notifier) HandedOver(ctx context.Context, task, from, to, cause string,
 	case "ci":
 		why = "its CI kept failing"
 	}
-	n.send(ctx, fmt.Sprintf(":arrow_right: orch: task %s goes from %s to %s: %s after %s",
-		quoted(task), quoted(from), quoted(to), why, after.Round(time.Second)))
+	// A hand-over with no attempt running, as after a red CI, has no time.
+	if after >= time.Second/2 {
+		why += " after " + after.Round(time.Second).String()
+	}
+	n.send(ctx, fmt.Sprintf(":arrow_right: orch: task %s goes from %s to %s: %s",
+		quoted(task), quoted(from), quoted(to), why))
 }
 
 // HandoverCapped announces the run's cap on hand-overs: task stays where it

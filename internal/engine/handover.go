@@ -237,13 +237,13 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 	if s.atCap() {
 		return s.capRun(ctx, entry, out, key, route.Backend, cause)
 	}
-	if err := s.recordHandover(ctx, entry.Task, route.Backend, key, cause, int(out.Duration.Seconds()), map[string]any{
+	if err := s.recordHandover(ctx, entry.Task, route.Backend, key, cause, int(out.Duration.Seconds()), withDoing(entry, map[string]any{
 		"attempt":        entry.Attempt + 1,
 		"from_cli_model": entry.Route.CLIModel,
 		"to_cli_model":   route.CLIModel,
 		"failure_class":  string(out.Failure),
 		"reason":         why,
-	}); err != nil {
+	})); err != nil {
 		return s.blockTask(ctx, entry, truncateReason("the hand-over could not be recorded: "+err.Error()), out)
 	}
 	s.startAfresh(id)

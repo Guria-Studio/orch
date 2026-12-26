@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // PurgeOrphanBranch best-effort deletes the local branch for taskID's
@@ -835,6 +836,29 @@ func (m *Manager) verifyWorktree(taskID, wt string) error {
 		return fmt.Errorf("worktree: the worktree for %s no longer exists (resolved to %s instead of %s)", taskID, top, wt)
 	}
 	return nil
+}
+
+// RemoveIndexLock removes the index.lock of taskID's worktree when it was
+// written at since or later, and reports whether it did. The caller knows that
+// whoever wrote it is gone: a git that is alive would lose its lock.
+func (m *Manager) RemoveIndexLock(taskID string, since time.Time) (bool, error) {
+	wt := m.WorktreePath(taskID)
+	if err := m.verifyWorktree(taskID, wt); err != nil {
+		return false, err
+	}
+	dir, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return false, err
+	}
+	lock := filepath.Join(strings.TrimSpace(dir), "index.lock")
+	info, err := os.Lstat(lock)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && info.ModTime().Before(since) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, os.Remove(lock)
 }
 
 // Push is PushKeeping for a caller with nobody to tell what was kept.

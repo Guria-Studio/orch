@@ -23,6 +23,15 @@ func TestParseProcStat(t *testing.T) {
 	}
 }
 
+func TestParseProcEntry(t *testing.T) {
+	line := []byte("4242 (node (worker) 1) Z 4200 4243 4242 0 -1 4194560 1250 0 0 0 310 45 7 3 20 0 11 0 1234 1000000 5000 18446744073709551615 0 0 0 0 0 0 0 4096 0 0 0 0 17 3 0 0 0 0 0\n")
+	p, ok := parseProcEntry(4242, line)
+	want := procInfo{PID: 4242, PPID: 4200, PGID: 4243, CPU: 3650 * time.Millisecond, Start: "1234", Zombie: true}
+	if !ok || p != want {
+		t.Fatalf("parseProcEntry = %+v %v, want %+v", p, ok, want)
+	}
+}
+
 func TestParseProcIO(t *testing.T) {
 	r, w := parseProcIO([]byte("rchar: 170000000\nwchar: 163000000\nsyscr: 10\nread_bytes: 0\n"))
 	if r != 170_000_000 || w != 163_000_000 {

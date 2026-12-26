@@ -17,8 +17,9 @@ import (
 	"github.com/Guria-Studio/orch/internal/providers"
 )
 
-// Events the agent watch records about a running attempt (#487). Neither
-// stops it: they say what the operator would otherwise learn at the timeout.
+// Events the agent watch records about a running attempt (#487): they say what
+// the operator would otherwise learn at the timeout. Only a small task's agent
+// is also stopped (cut.go).
 const (
 	EventAgentStalled = "agent_stalled"
 	EventAgentLooping = "agent_looping"
@@ -54,6 +55,8 @@ type agentWatch struct {
 	// evidence; prev the last one, which the next is compared with.
 	base, prev *liveSample
 	stalled    bool      // reported since the agent last showed work
+	doing      string    // the last call before the stall reported
+	answered   bool      // the model has written something in this attempt
 	waitingAt  time.Time // when agent_waiting was last recorded; zero when not waiting
 	loop       *toolCall // the call of the loop reported and not over, nil when none
 	// loopedVague: a repeated vague call was recorded for the attempt. That is
@@ -113,9 +116,9 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 	stallAfter := time.Duration(cfg.StallAfterS) * time.Second
 	var stuck []notify.AgentStuck
 	for pid, e := range s.inFlight {
-		if e.Spawned.Exited() {
+		if e.Spawned.Exited() || e.cut != nil {
 			// The task is in flight until its work is verified, but there
-			// is no agent left to be stuck (#992).
+			// is no agent left to be stuck (#992), or orch is ending it.
 			continue
 		}
 		w := s.watches[pid]
@@ -131,6 +134,7 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 			tail = nil // whose calls these are is not known
 		}
 		calls, changed := s.sinceChange(w, e, tail, size)
+		w.answered = w.answered || modelAnswered(tail)
 		resumed := false
 		if size != w.size {
 			if resumed = w.stalled || !w.waitingAt.IsZero(); resumed {
@@ -150,7 +154,12 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 			w.prev = &cur
 		}
 		if silent := now.Sub(w.since); cfg.StallAfterS > 0 && silent >= stallAfter {
-			if doing, ok := s.judgeSilence(ctx, e, w, tail, now, silent, stallAfter); ok {
+			doing, ok := s.judgeSilence(ctx, e, w, tail, now, silent, stallAfter)
+			if ok {
+				w.doing = doing
+			}
+			cut := s.cutsSilence(e, w, now, stallAfter) && s.cutStuck(pid, e, causeStalled, w.doing, silent)
+			if ok && !cut {
 				stuck = append(stuck, stuckMessage(e, doing, silent, false))
 			}
 		}
@@ -176,7 +185,9 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 		if call, n := repeatedCall(calls, false); w.loop == nil && n >= loopRepeats {
 			w.loop = &call
 			s.recordLoop(ctx, e, call, n)
-			stuck = append(stuck, stuckMessage(e, call.full(), now.Sub(e.StartedAt), true))
+			if !s.cutStuck(pid, e, causeLooping, call.full(), 0) {
+				stuck = append(stuck, stuckMessage(e, call.full(), now.Sub(e.StartedAt), true))
+			}
 		} else if call, n := repeatedCall(tail, true); w.loop == nil && !w.loopedVague && n >= loopRepeats {
 			w.loopedVague = true
 			s.recordLoop(ctx, e, call, n)
@@ -233,7 +244,12 @@ func (s *Scheduler) judgeSilence(ctx context.Context, e *InFlight, w *agentWatch
 		if s.Opts.Cfg.Watch.Liveness {
 			what += fmt.Sprintf(", and its processes and files for %s", idle.Round(time.Second))
 		}
-		s.recordWatch(ctx, e, EventAgentStalled, what, map[string]any{"silent_s": int(silent.Seconds())})
+		extra := map[string]any{"silent_s": int(silent.Seconds())}
+		if e.Server != "" && s.Opts.Cfg.Watch.Liveness && s.cuts(e) {
+			what += fmt.Sprintf("; its route has its own server, so orch cuts it only after %s of silence", serverStalls*stallAfter)
+			extra["cut_after_s"] = int((serverStalls * stallAfter).Seconds())
+		}
+		s.recordWatch(ctx, e, EventAgentStalled, what, extra)
 		last := ""
 		if calls := toolCalls(tail); len(calls) > 0 {
 			last = calls[len(calls)-1].full()

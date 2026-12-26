@@ -219,12 +219,20 @@ func TestParsePSTime(t *testing.T) {
 	}
 }
 
-// TestParsePSGroup: `ps -A -o pgid=,time=` lines, padded as ps pads them;
-// only the agent's group counts.
+// TestParsePSGroup: `ps -A -o pid=,ppid=,pgid=,state=,time=,lstart=` lines,
+// padded as ps pads them. The agent's processes are its group and, by parent
+// pid, what they started in groups of their own (pi's commands), and no one
+// else's; a zombie's CPU counts and the zombie does not.
 func TestParsePSGroup(t *testing.T) {
-	out := []byte("    1   2:41.07\n  812   0:01.50\n  812   1:00.25\n  9000   0:09.00\n")
-	got := parsePSGroup(out, 812)
-	if got.Procs != 2 || got.CPU != 61750*time.Millisecond || !got.HasCPU || got.HasIO {
-		t.Fatalf("parsePSGroup = %+v, want 2 procs, 61.75 s of CPU, no I/O", got)
+	const at = " Sat Dec 26 15:00:00 2026\n"
+	out := []byte("    1     0     1 Ss    2:41.07" + at +
+		"  812   700   812 Ss    0:01.50" + at +
+		"  813   812   812 S     1:00.25" + at +
+		"  900   813   900 R     0:02.00" + at +
+		"  901   900   900 Z     0:01.00" + at +
+		" 9000     1  9000 R     0:09.00" + at)
+	got := sumProcs(agentProcs(parsePS(out), 812))
+	if got.Procs != 3 || got.CPU != 64750*time.Millisecond || !got.HasCPU || got.HasIO {
+		t.Fatalf("procs = %+v, want 3 live, 64.75 s of CPU, no I/O", got)
 	}
 }

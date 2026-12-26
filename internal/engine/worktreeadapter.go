@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/collide"
 	"github.com/Guria-Studio/orch/internal/worktree"
@@ -26,6 +27,9 @@ type WorktreeManager interface {
 	// attempt's unpushed work under, or "" when there was none (#620).
 	Create(ctx context.Context, taskID, baseBranch string, setupEnv []string, deps ...string) (string, string, error)
 	CommitPending(ctx context.Context, taskID string) error
+	// RemoveIndexLock removes the index.lock of taskID's worktree when it
+	// was written since since, and reports whether it did.
+	RemoveIndexLock(ctx context.Context, taskID string, since time.Time) (bool, error)
 	Push(ctx context.Context, taskID string) error
 	Remove(ctx context.Context, taskID string) error
 	Recreate(ctx context.Context, taskID string) (string, error)
@@ -70,6 +74,10 @@ func (a managerAdapter) Create(_ context.Context, taskID, baseBranch string, set
 //
 // "Nothing to commit" is not an error: an agent that made no changes is a
 // legitimate outcome, and Manager reports it as (false, nil).
+func (a managerAdapter) RemoveIndexLock(_ context.Context, taskID string, since time.Time) (bool, error) {
+	return a.m.RemoveIndexLock(taskID, since)
+}
+
 func (a managerAdapter) CommitPending(_ context.Context, taskID string) error {
 	_, err := a.m.CommitPending(taskID, fmt.Sprintf("%s: orch auto-commit", taskID))
 	return err
