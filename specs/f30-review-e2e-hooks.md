@@ -23,16 +23,16 @@ task, E2E tests run when a package or a phase closes, and each person can have a
 run when something happens. It builds on F29: its events, notifications, hand-over and
 `orch wait` exist when this stage starts.
 
-## Decisions for the owner
+## Agreed decisions
 
-The tasks are written for the recommendation in each row.
+Accepted by the owner on 2026-12-26. The manuals say what each one costs.
 
-| # | Question | Recommendation | If you choose otherwise |
-|---|---|---|---|
-| 1 | Each task is to be reviewed by a second tool, Open Code Review (OCR). When it cannot run (not installed, not approved, no key, service down), should another AI review instead? | Yes, as orch does today when a reviewer cannot run. **This may spend your Claude or Codex quota on every task** until OCR works again. Each task says why OCR did not run. | The task is marked "not reviewed" and nothing is spent. A change with only tests is still reviewed by another AI. |
-| 2 | An end-to-end (E2E) test drives the finished app. When an agent edits a test that has just failed, should a person look at it? | Yes: the task stops. If you accept the change, orch checks that same work again without running the agent, and publishes it only if the checks pass; your yes covers only those contents of those files. This is for projects that turn on E2E by moment (`verify.e2e_smoke`), where **ordinary tasks no longer run E2E**: it runs when a package or a phase closes. | Also in projects that run E2E in every task: some repairs that pass today will stop and wait. |
-| 3 | When does the full E2E suite run before the code reaches `main`? | **This differs from what was agreed** ("end of phase and before `main`"): orch runs it when a phase closes, and before `main` it is left to the project's CI. **orch does not check that such a CI exists or runs E2E.** | orch also runs the full suite on the last task of every run, and runs get longer. |
-| 4 | May comments on lines of a change that is already merged into the work branch reopen its task? | Yes: the same task runs again and adds a new commit. **The package's smoke flows and its final verdict were about the old code and have to run again**: nothing reruns them by itself, you send the closing task back. | Merged tasks are read-only and you write a new task. |
+| # | Agreed | What it costs |
+|---|---|---|
+| 1 | Each task is reviewed by Open Code Review (OCR). When it cannot run (not installed, not approved, no key, service down), another AI reviews instead, as orch does today, and each task says why OCR did not run. | **This may spend your Claude or Codex quota on every task** until OCR works again. |
+| 2 | An end-to-end (E2E) test drives the finished app. When an agent edits a test that has just failed, the task stops for a person. If you accept the change, orch checks that same work again without running the agent, and publishes it only if the checks pass; your yes covers only those contents of those files. This is for projects that turn on E2E by moment (`verify.e2e_smoke`). | The task waits for you. In those projects **ordinary tasks no longer run E2E**: it runs when a package or a phase closes. |
+| 3 | The full E2E suite runs when a phase closes. Before the code reaches `main` it is left to the project's CI. This replaces "end of phase and before `main`". | **orch does not check that such a CI exists or runs E2E.** |
+| 4 | Comments on lines of a change already merged into the work branch reopen its task: the same task runs again and adds a new commit. | **The package's smoke flows and its final verdict were about the old code and have to run again**: nothing reruns them by itself, you send the closing task back. |
 
 ## Facts
 
@@ -421,8 +421,8 @@ tasks outside the chain too; a merge conflict there goes back to its agent.
 
 ### F30.1.T1 — Capture OCR's real output
 
-**The owner provides, before this task runs** (if any is missing, block the task and say
-which):
+**The one thing still asked of the owner.** None of this is decided. The owner provides it before this task
+runs (if any is missing, block the task and say which):
 
 1. `ocr` 1.11.1 or later, installed by them (`brew install open-code-review`).
 2. `OPENROUTER_API_KEY` in the environment of the run. A key made for this, with a credit
