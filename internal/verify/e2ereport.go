@@ -22,6 +22,8 @@ const maxAttachmentBytes = 100 << 20
 
 // E2EReport is one E2E run of one task attempt.
 type E2EReport struct {
+	// root is Playwright's rootDir in the repository, which File is under.
+	root       string
 	TaskID     string    `json:"task_id"`
 	StartedAt  time.Time `json:"started_at"`
 	DurationMS int64     `json:"duration_ms"`
@@ -81,6 +83,9 @@ type E2EAttachment struct {
 // playwrightReport is the part of Playwright's JSON reporter output orch
 // reads (testdata/playwright/<version>/report.json is a real one).
 type playwrightReport struct {
+	Config struct {
+		RootDir string `json:"rootDir"`
+	} `json:"config"`
 	Suites []pwSuite `json:"suites"`
 	Errors []struct {
 		Message string `json:"message"`
@@ -159,6 +164,7 @@ func collectE2E(reportPath, worktree, artifactsDir, taskID, appURL string) (*E2E
 	for _, e := range pw.Errors {
 		rep.Errors = append(rep.Errors, strings.TrimSpace(ansi.ReplaceAllString(e.Message, "")))
 	}
+	rep.root = relTo(worktree, pw.Config.RootDir)
 	for _, s := range pw.Suites {
 		rep.walk(s, nil, worktree, artifactsDir)
 	}

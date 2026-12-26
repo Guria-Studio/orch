@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,9 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/knowledge"
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
@@ -72,6 +75,16 @@ func (s *server) learn(_ context.Context, _ *mcpsdk.CallToolRequest, in learnIn)
 		Message: "recorded " + l.Path + "; it is committed with your work and later tasks touching its area get it in their prompt"}, nil
 }
 
+// checkout says whose dir's lessons are: what an agent reads of them goes to
+// its provider, so what its task changed is not trusted.
+func (s *server) checkout(dir string) guard.Checkout {
+	base := s.opts.Project.Config.Dispatch.BaseBranch
+	if ref := project.BaseRef(dir, base); ref != "" {
+		base = ref
+	}
+	return guard.Checkout{Base: base, Own: s.opts.ProjectRoot, Outside: true}
+}
+
 type knowledgeSearchIn struct {
 	Query  string `json:"query" jsonschema:"words to look for; rephrase and search again if nothing fits"`
 	TaskID string `json:"task_id,omitempty" jsonschema:"search the lessons your task's worktree has; defaults to ORCH_TASK_ID"`
@@ -95,7 +108,10 @@ func (s *server) knowledgeSearch(ctx context.Context, _ *mcpsdk.CallToolRequest,
 	if limit < 1 {
 		limit = 5
 	}
-	lessons, err := knowledge.Load(s.taskDir(task))
+	lessons, refused, err := knowledge.LoadForProvider(s.taskDir(task), s.checkout(s.taskDir(task)))
+	for _, no := range refused {
+		slog.Warn("mcp: a lesson is left out", "file", no.File, "reason", no.Why)
+	}
 	if err != nil {
 		return nil, knowledgeSearchOut{}, fmt.Errorf("reading the lessons: %w", err)
 	}

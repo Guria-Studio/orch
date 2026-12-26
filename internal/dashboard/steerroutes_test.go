@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -264,5 +265,52 @@ func TestAnsweredQuestionStaysWithTheOperator(t *testing.T) {
 		if body := rec.Body.String(); !strings.Contains(body, "8080 please") {
 			t.Errorf("the operator's %s lost the answer: %s", name, body)
 		}
+	}
+}
+
+// TestLineComments: the route's gates and limits, and what it writes.
+func TestLineComments(t *testing.T) {
+	const path = "/api/task/T-1/comments"
+	one := `{"path":"a.go","line":2,"side":"new","code":"x","text":"%s"}`
+	body := func(n int, text string) string {
+		return `{"comments":[` + strings.TrimSuffix(strings.Repeat(fmt.Sprintf(one, text)+",", n), ",") + `]}`
+	}
+	for _, c := range []struct {
+		name, body, remote, origin string
+		profile                    Profile
+		status                     int
+	}{
+		{"stakeholder", body(1, "x"), "127.0.0.1:50000", "", ProfileStakeholder, http.StatusForbidden},
+		{"cross-origin", body(1, "x"), "127.0.0.1:50000", "https://evil.example", ProfileOperator, http.StatusForbidden},
+		{"not loopback", body(1, "x"), "192.168.1.20:50000", "", ProfileOperator, http.StatusForbidden},
+		{"none", `{"comments":[]}`, "127.0.0.1:50000", "", ProfileOperator, http.StatusBadRequest},
+		{"31", body(31, "x"), "127.0.0.1:50000", "", ProfileOperator, http.StatusBadRequest},
+		{"long text", body(1, strings.Repeat("x", 1001)), "127.0.0.1:50000", "", ProfileOperator, http.StatusBadRequest},
+		{"running", body(1, "x"), "127.0.0.1:50000", "", ProfileOperator, http.StatusConflict},
+		{"30 long ones", body(30, strings.Repeat("あ", 1000)), "127.0.0.1:50000", "", ProfileOperator, http.StatusOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			token := ""
+			if c.profile == ProfileStakeholder {
+				token = "test-token-stakeholder"
+			}
+			s, backend := newSteerServer(t, c.profile, token)
+			if c.status == http.StatusOK {
+				if err := backend.Transition(context.Background(), "T-1", model.StatusDone, state.Note{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rec := steerPost(t, s, path, c.body, c.remote, c.origin)
+			if rec.Code != c.status {
+				t.Fatalf("status = %d, want %d: %.200s", rec.Code, c.status, rec.Body.String())
+			}
+			got, err := backend.Task(context.Background(), "T-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := len(prompt.ReviewComments(got.Comments)); (n > 0) != (c.status == http.StatusOK) {
+				t.Errorf("%d comments written", n)
+			}
+		})
 	}
 }

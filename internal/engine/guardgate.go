@@ -8,6 +8,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 // guardOutcome runs the pre-PR guard (#484) on a clean exit's diff, from the
@@ -32,7 +33,7 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 			"task", id, "err", err)
 		diff = ""
 	}
-	found, err := s.scanWork(ctx, d.Cwd, diff)
+	found, err := s.scanWork(ctx, id, d.Cwd, diff)
 	if err != nil {
 		// A push would publish commits nobody read.
 		s.logger().Error("reading the task's commits failed; its work is not pushed", "task", id, "err", err)
@@ -47,7 +48,8 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 	}
 	if len(blocked) > 0 {
 		out.GuardBlock = "the pre-PR guard kept this work from being pushed (guard.* in config.yaml): " +
-			strings.Join(blocked, "; ") + "; the work is committed in the task's local branch, so take them out of its history before unblocking it"
+			strings.Join(blocked, "; ") + "; the work is committed in the task's local branch, and deleting it in a new commit is not enough: " +
+			"rewrite the commit that holds it before unblocking the task"
 	}
 }
 
@@ -71,7 +73,7 @@ func (s *Scheduler) withholdSecrets(d Dispatch) func(context.Context, string, st
 		if err != nil {
 			own = "" // as the guard does: the commits are still read
 		}
-		found, err := s.scanWork(ctx, d.Cwd, own)
+		found, err := s.scanWork(ctx, id, d.Cwd, own)
 		if err != nil {
 			s.logger().Error("reading the task's commits failed; its work is not sent for review", "task", id, "err", err)
 			return secretWithheld
@@ -85,13 +87,18 @@ func (s *Scheduler) withholdSecrets(d Dispatch) func(context.Context, string, st
 }
 
 // scanWork scans diff, a task's net work, and, where a push would publish
-// them, each commit of dir's branch that no remote has yet.
-func (s *Scheduler) scanWork(ctx context.Context, dir, diff string) ([]guard.Finding, error) {
+// them, each commit of dir's branch that is neither in the base nor on origin.
+// Both are commits orch read itself, as the agent can make any ref.
+func (s *Scheduler) scanWork(ctx context.Context, taskID, dir, diff string) ([]guard.Finding, error) {
 	var revs []string
 	if !s.Opts.LocalMerge && fileExists(filepath.Join(dir, ".git")) {
-		// --ignore-missing: a base branch that is only on the remote is no ref
-		// here, and --remotes already leaves its commits out.
-		revs = []string{"HEAD", "--ignore-missing", "--not", s.baseBranch(), "--remotes"}
+		// --ignore-missing: origin has branches this clone never fetched.
+		revs = []string{"HEAD", "--ignore-missing", "--not"}
+		if base := s.reviewBase(ctx, taskID); base != "" {
+			revs = append(append(revs, base), s.Worktree.(baseKeeper).Published(taskID)...)
+		} else {
+			revs = append(revs, s.baseBranch(), "--remotes")
+		}
 	}
 	return project.ScanWithHistory(ctx, dir, diff, s.Opts.Cfg.Guard, revs...)
 }
@@ -107,7 +114,7 @@ func (s *Scheduler) workToSetAside(ctx context.Context, taskID, dir string) bool
 	diff, err := s.Worktree.Diff(ctx, taskID)
 	var found []guard.Finding
 	if err == nil {
-		found, err = s.scanWork(ctx, dir, diff)
+		found, err = s.scanWork(ctx, taskID, dir, diff)
 	}
 	if err != nil {
 		s.logger().Warn("reading the failed attempt's work failed; it is set aside", "task", taskID, "err", err)
@@ -115,6 +122,36 @@ func (s *Scheduler) workToSetAside(ctx context.Context, taskID, dir string) bool
 	}
 	blocked, _ := guard.Sort(found, g.Mode)
 	return len(blocked) > 0
+}
+
+// asideWorktree is a worktree manager that can take a task's branch back to
+// what was pushed, keeping what it held.
+type asideWorktree interface {
+	SetAside(ctx context.Context, taskID string) (string, error)
+}
+
+// setWorkAside removes the task's worktree and keeps its work off the branch,
+// which the next attempt may go on over.
+func (s *Scheduler) setWorkAside(ctx context.Context, taskID string) {
+	w, ok := s.Worktree.(asideWorktree)
+	if !ok {
+		s.removeWorktree(ctx, taskID)
+		return
+	}
+	aside, err := w.SetAside(ctx, taskID)
+	if err != nil {
+		s.logger().Error("setting the failed attempt's work aside failed; the guard still keeps it from being pushed",
+			"task", taskID, "err", err)
+	}
+	if aside == "" {
+		return
+	}
+	if n, ok := s.Backend.(noteAdder); ok {
+		note := state.Note{Author: "orch", Body: "the failed attempt's work was set aside, and is on the branch " + aside + " here"}
+		if err := n.AddNote(ctx, taskID, note); err != nil {
+			s.logger().Error("noting where the work was set aside failed", "task", taskID, "branch", aside, "err", err)
+		}
+	}
 }
 
 // setAsideNote is what a reason says of work set aside. It never quotes it.

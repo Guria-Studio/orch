@@ -181,6 +181,12 @@ func splitDiff(diff string) []string {
 // `diff --git a/x b/x` header.
 func diffFileName(chunk string) string {
 	first, _, _ := strings.Cut(chunk, "\n")
+	// A name git quotes, one outside ASCII for instance: `"b/big\303\251.go"`.
+	if i := strings.LastIndex(first, ` "b/`); i >= 0 {
+		if name, err := strconv.Unquote(first[i+1:]); err == nil {
+			return strings.TrimPrefix(name, "b/")
+		}
+	}
 	if i := strings.LastIndex(first, " b/"); i >= 0 {
 		return first[i+len(" b/"):]
 	}

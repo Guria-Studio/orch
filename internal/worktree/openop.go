@@ -206,7 +206,7 @@ func (m *Manager) setAside(taskID, base, what string) ([]string, error) {
 	if _, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
 		return kept, nil
 	}
-	only := []string{"git", "rev-list", "--count", "refs/heads/" + branch, "--not", "--remotes"}
+	only := append([]string{"git", "rev-list", "--count", "--ignore-missing", "refs/heads/" + branch, "--not"}, m.Published(taskID)...)
 	if _, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", base); err == nil {
 		only = append(only, base)
 	}

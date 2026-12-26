@@ -1,7 +1,8 @@
 import { ShieldCheck } from "lucide-react"
+import { UnreadFiles } from "@/components/UnreadFiles"
 import { useTaskEvidence } from "@/hooks/useTests"
 import { t, type MessageKey } from "@/i18n"
-import type { Evidence } from "@/lib/evidence"
+import { evidenceSuiteKey, type Evidence } from "@/lib/evidence"
 import { attachmentUrl } from "@/lib/tests"
 
 const VERDICT: Record<Evidence["verdict"], MessageKey> = {
@@ -30,6 +31,7 @@ export function TaskEvidence({ taskId }: { taskId: string }) {
   if (!data) return null
   const run = { run_id: data.run_id, task_id: data.task_id, attempt: data.attempt }
   const e2e = data.e2e
+  const suite = evidenceSuiteKey(data)
   return (
     <section aria-labelledby="task-evidence" className="space-y-3 rounded-lg border px-4 py-3">
       <h2 id="task-evidence" className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -64,6 +66,7 @@ export function TaskEvidence({ taskId }: { taskId: string }) {
         </ul>
       ) : null}
       {data.review ? <p className="text-xs">{reviewLine(data.review)}</p> : null}
+      {data.review ? <UnreadFiles notRead={data.review.not_read} second={data.review.second_reviewer} /> : null}
       {data.diff ? (
         <p className="text-xs text-muted-foreground">
           {t("evidence.diff", { files: data.diff.files, insertions: data.diff.insertions, deletions: data.diff.deletions })}
@@ -73,6 +76,7 @@ export function TaskEvidence({ taskId }: { taskId: string }) {
         <div className="space-y-2">
           <p className="text-xs">
             E2E: {t("tests.passed_count", { count: e2e.passed })} · {t("tests.failed_count", { count: e2e.failed })}
+            {suite ? ` · ${t(suite)}` : ""}
           </p>
           {(e2e.walkthroughs ?? []).map((w) => (
             <div key={w.title} className="space-y-1.5">

@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Play, ShieldCheck } from "lucide-react";
 import { projectBase, type ProjectRef } from "../api";
 import { fmt, useT, type MessageKey } from "../i18n";
+import { UnreadFiles } from "./UnreadFiles";
 import { errorText } from "../taskApi";
-import { fileURL, findingCounts, kindOf, readEvidence, traceCommand, type Artifact, type E2ERun, type Evidence } from "../testRuns";
+import { fileURL, findingCounts, kindOf, readEvidence, suiteKey, traceCommand, type Artifact, type E2ERun, type Evidence } from "../testRuns";
 
 // A task's evidence block (web/src/components/TaskEvidence.tsx) and what it
 // shares with the Quality page's Tests view (TestsView.tsx): the project read,
@@ -139,6 +140,7 @@ export function TaskEvidence({ project, taskId }: { project: ProjectRef; taskId:
   const review = data.review;
   const counts = review ? findingCounts(review) : undefined;
   const e2e = data.e2e;
+  const suite = suiteKey(e2e?.suite);
   return (
     <section aria-labelledby="task-evidence" className="space-y-3 rounded-[10px] border border-line-strong px-4 py-3">
       <h2 id="task-evidence" className="flex items-center gap-1.5 text-xs font-medium text-muted-fg">
@@ -182,11 +184,14 @@ export function TaskEvidence({ project, taskId }: { project: ProjectRef; taskId:
               }`}
         </p>
       )}
+      {review?.review_fallback && <p className={`${note} break-words`}>{t("delivery.fallback", { reason: review.review_fallback })}</p>}
+      {review && <UnreadFiles notRead={review.not_read} second={review.second_reviewer} />}
       {data.diff && <p className={note}>{t("evidence.diff", { files: data.diff.files, insertions: data.diff.insertions, deletions: data.diff.deletions })}</p>}
       {e2e && (
         <div className="space-y-2">
           <p className="text-xs">
-            E2E: {t("tests.passed_count", { count: e2e.passed })} · {t("tests.failed_count", { count: e2e.failed })}
+            E2E: {suite && `${t(suite)} · `}
+            {t("tests.passed_count", { count: e2e.passed })} · {t("tests.failed_count", { count: e2e.failed })}
           </p>
           {(e2e.walkthroughs ?? []).map((w, i) => {
             const steps = w.steps ?? [];

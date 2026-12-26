@@ -112,13 +112,16 @@ type DiscardFacts struct {
 // value-style, like GitStatus: Error is the English sentence, ErrorCode the
 // code the page translates and Params the values the sentence embeds.
 type TaskSource struct {
-	Kind         string            `json:"kind"` // "worktree" | "branch" | "remote" | "none"
-	Root         string            `json:"root"` // worktree root when Kind == "worktree"
-	Ref          string            `json:"ref"`  // orch/<id> | origin/orch/<id>
-	WorktreeGone bool              `json:"worktreeGone"`
-	Error        string            `json:"error,omitempty"`
-	ErrorCode    string            `json:"errorCode,omitempty"`
-	Params       map[string]string `json:"params,omitempty"`
+	Kind         string `json:"kind"` // "worktree" | "branch" | "remote" | "none"
+	Root         string `json:"root"` // worktree root when Kind == "worktree"
+	Ref          string `json:"ref"`  // orch/<id> | origin/orch/<id>
+	WorktreeGone bool   `json:"worktreeGone"`
+	// Commit is the full sha of a merged task's commit on the base: the task
+	// has no branch left, so Ref is empty.
+	Commit    string            `json:"commit,omitempty"`
+	Error     string            `json:"error,omitempty"`
+	ErrorCode string            `json:"errorCode,omitempty"`
+	Params    map[string]string `json:"params,omitempty"`
 }
 
 // TaskDiffEntry is one changed file.

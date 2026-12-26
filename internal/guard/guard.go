@@ -6,6 +6,7 @@ package guard
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -249,3 +250,34 @@ func isEnvFile(file string) bool {
 	}
 	return true
 }
+
+// SecretFile reports whether file names one that usually holds secrets: an
+// environment file other than a template, a private key, a credential file.
+// Its text is copied nowhere and its change is sent to no Open Code Review.
+func SecretFile(file string) bool {
+	name := strings.ToLower(path.Base(file))
+	switch name {
+	case ".env.example", ".env.sample", ".env.template":
+		return false
+	case ".env", ".envrc", "id_rsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk",
+		".netrc", ".npmrc", ".pgpass", ".git-credentials", "credentials":
+		return true
+	}
+	if strings.HasPrefix(name, ".env.") {
+		return true
+	}
+	// prod.env is one; example.env and app.sample.env are templates.
+	if stem, ok := strings.CutSuffix(name, ".env"); ok {
+		return !slices.Contains([]string{"example", "sample", "template"}, stem[strings.LastIndexByte(stem, '.')+1:])
+	}
+	return slices.Contains([]string{".pem", ".key", ".p12", ".pfx"}, path.Ext(name))
+}
+
+// GitAsStored is the environment a git command that reads a change for a
+// secret scan runs with: replace refs and grafts, which the task's agent can
+// write, would show it other content and other history than a push sends.
+var GitAsStored = []string{"GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=" + os.DevNull}
+
+// GitAsStoredArgs go before the subcommand with GitAsStored: the graft
+// variable makes git print a deprecation hint into every error.
+var GitAsStoredArgs = []string{"-c", "advice.graftFileDeprecated=false"}

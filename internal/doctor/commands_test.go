@@ -42,6 +42,10 @@ func TestUnresolvedCommands(t *testing.T) {
 			cfg:  config.Config{Verify: config.Verify{Enabled: true, App: config.VerifyApp{Start: "tue"}}},
 			want: []string{`verify.app.start: "tue" not found on PATH`},
 		},
+		"a smoke command on a typo": {
+			cfg:  config.Config{Verify: config.Verify{Enabled: true, E2E: []string{"true"}, E2ESmoke: []string{"true", "tue --grep @smoke"}}},
+			want: []string{`verify.e2e_smoke[1]: "tue" not found on PATH`},
+		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

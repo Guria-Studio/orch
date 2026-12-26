@@ -29,6 +29,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/contract"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -50,6 +51,8 @@ type Verifier struct {
 	// Base is the branch tasks start from; the review reads the diff against
 	// it (origin/<Base> when there is one, as the worktree started there).
 	Base string
+	// commit is the request's BaseCommit, set by Verify.
+	commit string
 	// RequireTests sends back a change that touches no test file
 	// (dispatch.tdd).
 	RequireTests bool
@@ -59,6 +62,9 @@ type Verifier struct {
 	// SpecRoot is spec_root, where the task's specRef is looked for; the
 	// reviewer is shown the task's section of the spec (#539).
 	SpecRoot string
+	// Root is the person's own checkout, which a task's worktree was made
+	// from.
+	Root string
 	// Once runs the review, normally an engine.OneShot: with its State set
 	// the review's spend is
 	// recorded under state.ReviewSpendID, with its Gate a reviewer over its budget
@@ -73,6 +79,15 @@ type Verifier struct {
 	Off func(ctx context.Context, backend string) bool
 	// Now is the clock the review is timed with; nil is time.Now.
 	Now func() time.Time
+	// Protected is guard.protected_paths: Open Code Review is given none of
+	// them, and no reviewer is sent a change that touches one.
+	Protected []string
+	// Approved says whether this person approved this provider and model for
+	// this project (internal/approvals); nil approves nothing.
+	Approved func(ctx context.Context, provider, model string) bool
+	// KillGrace is how long Open Code Review has to end after SIGTERM; zero
+	// is a few seconds.
+	KillGrace time.Duration
 }
 
 // Verify checks the work in dir, a task's worktree with the agent's work
@@ -88,6 +103,7 @@ type Verifier struct {
 // counted as reviewed either (#539). A gate that blocks on its own breakage
 // teaches people to turn it off.
 func (v Verifier) Verify(ctx context.Context, req contract.VerifyRequest) contract.VerifyResult {
+	v.commit = req.BaseCommit
 	res := v.check(ctx, req)
 	// What was checked, for the task's evidence (#520), passed or not.
 	res.HeadSHA, res.BaseSHA, res.Diff = v.describe(ctx, req.TaskID, req.Dir)
@@ -97,6 +113,9 @@ func (v Verifier) Verify(ctx context.Context, req contract.VerifyRequest) contra
 // check is Verify without the description of the change.
 func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) contract.VerifyResult {
 	timeout := time.Duration(v.Cfg.TimeoutS) * time.Second
+	if res, stop := v.guardTests(ctx, req); stop {
+		return res
+	}
 	changed := v.changedFiles(ctx, req.TaskID, req.Dir)
 	if v.RequireTests {
 		if failure := requireTests(changed); failure != "" {
@@ -115,12 +134,22 @@ func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) contrac
 			return contract.VerifyResult{Failure: commandFailed(c.command, err, out, ""), Commands: ran}
 		}
 	}
-	res := v.e2e(ctx, req, timeout)
+	var res contract.VerifyResult
+	// By moment, work that closes nothing runs no E2E and needs no app.
+	if !v.Cfg.E2EByMoment() || req.ClosesPackage || req.ClosesPhase {
+		res = v.e2e(ctx, req, timeout)
+	}
 	res.Commands = append(ran, res.Commands...)
 	if res.Failure != "" || !v.Cfg.Review || req.SkipReview {
 		return res
 	}
-	res.Failure = v.review(ctx, req, timeout, &res, v.rules(req.TaskID, req.Dir, changed))
+	review := v.review
+	if v.Cfg.Reviewer == reviewerOCR {
+		review = v.ocrReview
+	}
+	rules, refused := v.rules(req.TaskID, req.Dir, changed, v.checkout(ctx, req.Dir))
+	leftOut(&res, refused...)
+	res.Failure = review(ctx, req, timeout, &res, rules)
 	return res
 }
 
@@ -196,6 +225,7 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 			return contract.VerifyResult{Failure: failure, Probes: probes}
 		}
 	}
+	commands, key, suite := v.suite(req)
 	report := ""
 	if v.Cfg.E2EReport != "" {
 		// A report left by an earlier attempt must not pass for this one's.
@@ -208,31 +238,59 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 	}
 	env = withVar(env, "ORCH_E2E_VIDEO="+video)
 	res := contract.VerifyResult{Probes: probes}
-	for _, c := range v.Cfg.E2E {
+	byMoment, skipped := v.Cfg.E2EByMoment(), false
+	for _, c := range commands {
 		if out, err := timed(&res.Commands, c, kindE2E, func() (string, error) { return run(ctx, req.Dir, env, c, timeout) }); notFound(err) {
-			skipNotFound(req.TaskID, "verify.e2e", c, out)
+			skipNotFound(req.TaskID, key, c, out)
+			skipped = true
 		} else if err != nil {
 			res.Failure = commandFailed(c, err, out, " against the running app")
+			res.E2EFailed = byMoment
 			break
 		}
 	}
-	if report == "" || len(v.Cfg.E2E) == 0 {
+	res.E2ERan = byMoment && len(commands) > 0 && !skipped && res.Failure == ""
+	if report == "" || len(commands) == 0 {
 		return res
 	}
 	rep, err := collectE2E(report, req.Dir, req.ArtifactsDir, req.TaskID, appURL)
 	if err != nil {
 		slog.Warn("verify: the E2E report could not be read; keeping the command's verdict", "task", req.TaskID, "err", err)
+		if res.E2ERan {
+			v.checkFailedRan(ctx, req, suite, nil, &res)
+		}
 		return res
 	}
 	res.E2E = &contract.E2ESummary{
 		Passed: rep.Stats.Passed, Failed: rep.Stats.Failed, Flaky: rep.Stats.Flaky, Skipped: rep.Stats.Skipped,
 		Report: filepath.Join(req.ArtifactsDir, ReportFile),
+		Suite:  suite,
 	}
 	if res.Failure != "" && (rep.Stats.Failed > 0 || len(rep.Errors) > 0) {
 		// The report says it better than the command's output.
 		res.Failure = "orch's local verify ran the E2E tests. " + rep.failureSummary()
 	}
+	if res.E2EFailed {
+		res.E2EFailedTests = rep.failedTests()
+	}
+	if res.E2ERan {
+		v.checkFailedRan(ctx, req, suite, rep, &res)
+	}
 	return res
+}
+
+// suite is the E2E commands this work gets, the config key they come from and
+// the name recorded for the run. Without verify.e2e_smoke they are
+// verify.e2e, unnamed. With it, the full suite (ClosesPhase) is verify.e2e,
+// or the smoke flows when that is empty; a package's closer runs the smoke.
+func (v Verifier) suite(req contract.VerifyRequest) (commands []string, key, name string) {
+	switch {
+	case !v.Cfg.E2EByMoment():
+		return v.Cfg.E2E, "verify.e2e", ""
+	case req.ClosesPhase && len(v.Cfg.E2E) > 0:
+		return v.Cfg.E2E, "verify.e2e", contract.SuiteFull
+	}
+	return v.Cfg.E2ESmoke, "verify.e2e_smoke", contract.SuiteSmoke
 }
 
 // expandURL has the shell expand verify.app.url with the task's environment,
@@ -438,9 +496,10 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 		return ""
 	}
 	if strings.TrimSpace(diff) == "" {
+		res.ReviewUnavailable = v.emptyChange(ctx, req)
 		return ""
 	}
-	brief := v.taskBrief(req)
+	brief, noSpec := v.taskBrief(req)
 	if req.Withhold != nil {
 		if why := req.Withhold(ctx, diff, brief); why != "" {
 			res.ReviewUnavailable = why
@@ -449,7 +508,9 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 		}
 	}
 	diff, cut := ci.TruncateDiff(diff, maxDiffBytes)
-	prompt := ci.BuildPromptFor(brief, withRules(checklist(dir, v.Cfg.Checklist), rules), diff, cut)
+	list, noList := checklist(dir, v.Cfg.Checklist, v.checkout(ctx, dir))
+	leftOut(res, append(noSpec, noList...)...)
+	prompt := ci.BuildPromptFor(brief, withRules(list, rules), diff, cut)
 	now := v.Now
 	if now == nil {
 		now = time.Now
@@ -491,7 +552,7 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 		reviewer = next
 	}
 	for _, f := range verdict.Findings {
-		res.Findings = append(res.Findings, contract.VerifyFinding(f))
+		res.Findings = append(res.Findings, contract.VerifyFinding{Severity: f.Severity, File: f.File, Line: f.Line, Title: f.Title, Detail: f.Detail})
 	}
 	if !verdict.Blocks() {
 		return ""
@@ -618,19 +679,49 @@ func (v Verifier) reviewer(ctx context.Context, writer model.Backend) (model.Bac
 	return next, gaps
 }
 
+// checkout says whose dir's files are: what differs from the base is the
+// task's.
+func (v Verifier) checkout(ctx context.Context, dir string) guard.Checkout {
+	return guard.Checkout{Base: v.baseRef(ctx, dir), Own: v.Root, Outside: true}
+}
+
 // taskBrief is what the reviewer checks the change against: the task's title,
 // description and its section of the spec, read from the task's worktree.
-func (v Verifier) taskBrief(req contract.VerifyRequest) string {
+func (v Verifier) taskBrief(req contract.VerifyRequest) (string, []contract.UnreadFile) {
+	section, err := project.SpecSection(req.Dir, v.SpecRoot, req.SpecRef, v.checkout(context.Background(), req.Dir))
+	var refused []contract.UnreadFile
+	if err != nil {
+		slog.Warn("verify: reading the task's spec failed; reviewing without it", "task", req.TaskID, "err", err)
+		var no *guard.Refused
+		if errors.As(err, &no) {
+			refused = append(refused, unread(no))
+		}
+	}
+	return briefOf(req, section), refused
+}
+
+// unread is a refused file as the record says it.
+func unread(r *guard.Refused) contract.UnreadFile {
+	return contract.UnreadFile{File: r.File, Reason: r.Why}
+}
+
+// leftOut adds to res the files a reviewer's brief goes without, each once.
+func leftOut(res *contract.VerifyResult, files ...contract.UnreadFile) {
+	for _, f := range files {
+		if !slices.Contains(res.BriefLeftOut, f) {
+			res.BriefLeftOut = append(res.BriefLeftOut, f)
+		}
+	}
+}
+
+// briefOf is the task as a reviewer is told of it, with its spec's section.
+func briefOf(req contract.VerifyRequest, section string) string {
 	var b strings.Builder
 	if req.Title != "" {
 		fmt.Fprintf(&b, "**%s** (%s)\n\n", req.Title, req.TaskID)
 	}
 	if d := strings.TrimSpace(req.Description); d != "" {
 		b.WriteString(d + "\n\n")
-	}
-	section, err := project.SpecSection(req.Dir, v.SpecRoot, req.SpecRef)
-	if err != nil {
-		slog.Warn("verify: reading the task's spec failed; reviewing without it", "task", req.TaskID, "err", err)
 	}
 	if section = strings.TrimSpace(section); section != "" {
 		if len(section) > maxSpecBytes {
@@ -652,14 +743,25 @@ func (v Verifier) diff(ctx context.Context, dir string) (string, error) {
 // baseRef is origin/<Base> when the clone has it, as the worktree started
 // there, and <Base> otherwise.
 func (v Verifier) baseRef(ctx context.Context, dir string) string {
+	if v.commit != "" {
+		return v.commit // read by orch itself; no ref stands for it
+	}
 	base := v.Base
 	if base == "" {
 		base = "main"
 	}
-	if _, err := run(ctx, dir, nil, "git rev-parse --verify --quiet "+shellQuote("origin/"+base+"^{commit}"), time.Minute); err == nil {
+	if _, err := gitAsStored(ctx, dir, "rev-parse --verify --quiet "+shellQuote("origin/"+base+"^{commit}")); err == nil {
 		return "origin/" + base
 	}
 	return base
+}
+
+// gitAsStored runs a git command of the check in dir, as the objects are
+// stored: a replace ref or a graft, which the task's agent can write, would
+// show another change.
+func gitAsStored(ctx context.Context, dir, command string) (string, error) {
+	quiet := "git " + strings.Join(guard.GitAsStoredArgs, " ") + " "
+	return run(ctx, dir, append(os.Environ(), guard.GitAsStored...), quiet+command, time.Minute)
 }
 
 // scope keeps the packages a change touches (#498): each changed file
@@ -702,13 +804,13 @@ const maxTopFiles = 5
 // repository, no base).
 func (v Verifier) describe(ctx context.Context, taskID, dir string) (head, base string, diff *contract.DiffStat) {
 	ref := v.baseRef(ctx, dir)
-	if out, err := run(ctx, dir, nil, "git rev-parse HEAD", time.Minute); err == nil {
+	if out, err := gitAsStored(ctx, dir, "rev-parse HEAD"); err == nil {
 		head = strings.TrimSpace(out)
 	}
-	if out, err := run(ctx, dir, nil, "git merge-base HEAD "+shellQuote(ref), time.Minute); err == nil {
+	if out, err := gitAsStored(ctx, dir, "merge-base HEAD "+shellQuote(ref)); err == nil {
 		base = strings.TrimSpace(out)
 	}
-	out, err := run(ctx, dir, nil, "git diff --numstat --merge-base "+shellQuote(ref)+" --", time.Minute)
+	out, err := gitAsStored(ctx, dir, "diff --numstat --merge-base "+shellQuote(ref)+" --")
 	if err != nil {
 		slog.Debug("verify: the change could not be counted", "task", taskID, "err", err)
 		return head, base, nil
@@ -739,10 +841,24 @@ func (v Verifier) describe(ctx context.Context, taskID, dir string) (head, base 
 	return head, base, diff
 }
 
+// emptyChange is why there was nothing to review although the task has commits
+// beyond its base, "" when it has none.
+func (v Verifier) emptyChange(ctx context.Context, req contract.VerifyRequest) string {
+	if v.commit == "" {
+		return ""
+	}
+	out, err := run(ctx, req.Dir, nil, "git rev-list --count "+shellQuote(v.commit)+"..HEAD", time.Minute)
+	if err != nil || strings.TrimSpace(out) == "0" {
+		return ""
+	}
+	slog.Warn("verify: the task's commits change nothing against the base; nothing was reviewed", "task", req.TaskID)
+	return "the task has commits, but they change nothing against its base"
+}
+
 // changedFiles is what the task changed against its base, as git prints the
 // paths; nil when nothing changed or the change cannot be listed.
 func (v Verifier) changedFiles(ctx context.Context, taskID, dir string) []string {
-	out, err := run(ctx, dir, nil, "git diff --name-only --merge-base "+shellQuote(v.baseRef(ctx, dir))+" --", time.Minute)
+	out, err := gitAsStored(ctx, dir, "diff --name-only --merge-base "+shellQuote(v.baseRef(ctx, dir))+" --")
 	if err != nil {
 		slog.Warn("verify: listing the changed files failed; checking every package, and not for tests", "task", taskID, "err", err)
 		return nil
@@ -794,35 +910,52 @@ func IsTestFile(p string) bool {
 	return false
 }
 
+// checklists are the files a checklist is looked for in, in order.
+func checklists(configured string) []string {
+	if configured != "" {
+		return []string{configured}
+	}
+	return []string{".orch/review.md", ".github/orch-review.md"}
+}
+
 // checklist is the configured file, else .orch/review.md, else
 // .github/orch-review.md, read from the task's worktree so it is the one on
-// the task's branch; else the built-in checklist.
-func checklist(dir, configured string) string {
-	candidates := []string{".orch/review.md", ".github/orch-review.md"}
-	if configured != "" {
-		candidates = []string{configured}
-	}
-	for _, c := range candidates {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path.Clean(c)))) // #nosec G304 -- a checklist path in the operator's own repository
+// the task's branch; else the built-in checklist. With it, the files that may
+// not be read (guard.ReadRepoFile).
+func checklist(dir, configured string, from guard.Checkout) (string, []contract.UnreadFile) {
+	var refused []contract.UnreadFile
+	for _, c := range checklists(configured) {
+		b, err := guard.ReadRepoFile(dir, path.Clean(c), from)
+		var no *guard.Refused
+		if errors.As(err, &no) {
+			slog.Warn("verify: a checklist is left out", "file", no.File, "reason", no.Why)
+			refused = append(refused, unread(no))
+		}
 		if err == nil && strings.TrimSpace(string(b)) != "" {
-			return string(b)
+			return string(b), refused
 		}
 	}
-	return ci.BuiltinChecklist
+	return ci.BuiltinChecklist, refused
 }
 
 // rules are the operator's rules whose area covers one of changed, read from
-// the task's worktree; none when Rules is off or they cannot be read.
-func (v Verifier) rules(taskID, dir string, changed []string) []knowledge.Lesson {
+// the task's worktree; none when Rules is off or they cannot be read. With
+// them, the files that may not be read.
+func (v Verifier) rules(taskID, dir string, changed []string, from guard.Checkout) ([]knowledge.Lesson, []contract.UnreadFile) {
 	if !v.Rules || len(changed) == 0 {
-		return nil
+		return nil, nil
 	}
-	all, err := knowledge.Load(dir)
+	all, no, err := knowledge.LoadForProvider(dir, from)
 	if err != nil {
 		slog.Warn("verify: reading the project's rules failed; reviewing without them", "task", taskID, "err", err)
-		return nil
+		return nil, nil
 	}
-	return knowledge.Rules(all, changed)
+	var refused []contract.UnreadFile
+	for _, r := range no {
+		slog.Warn("verify: a rule is left out", "task", taskID, "file", r.File, "reason", r.Why)
+		refused = append(refused, unread(r))
+	}
+	return knowledge.Rules(all, changed), refused
 }
 
 // withRules appends rules to the review's checklist (#505): the reviewer is

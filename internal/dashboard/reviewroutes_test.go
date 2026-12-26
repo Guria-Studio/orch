@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/prompt"
 	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
@@ -205,5 +208,161 @@ func TestParseDiffCutsAHugeFile(t *testing.T) {
 	if len(got) != 1 || !got[0].Truncated || len(got[0].Patch) != diffPatchLimit || got[0].Additions != 3000 {
 		t.Errorf("parseDiff = truncated %v, patch %d bytes, +%d; want cut at %d, counts whole",
 			got[0].Truncated, len(got[0].Patch), got[0].Additions, diffPatchLimit)
+	}
+}
+
+// mergedRepo makes the project a repository where T-1's work is one commit on
+// main with no orch/T-1 left, as a local merge leaves it, and main moved on.
+// It returns that commit.
+func mergedRepo(t *testing.T, root string) string {
+	t.Helper()
+	withTaskBranch(t, root)
+	gitIn(t, root, "merge", "-q", "--squash", "orch/T-1")
+	gitIn(t, root, "commit", "-q", "-m", "T-1\n\nTask: `T-1`")
+	commit, err := runGit(context.Background(), root, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "branch", "-q", "-D", "orch/T-1")
+	writeFile(t, filepath.Join(root, "after.txt"), "later still\n")
+	gitIn(t, root, "add", "after.txt")
+	gitIn(t, root, "commit", "-q", "-m", "after")
+	return strings.TrimSpace(commit)
+}
+
+// ago keeps two events of one task apart: the log drops a same-second twin.
+func mergedEvent(t *testing.T, backend state.Backend, id, commit string, ago ...time.Duration) {
+	t.Helper()
+	err := backend.AppendEvent(context.Background(), "", state.Event{
+		EventType: project.EventMergedLocally, TaskID: id, TS: state.FormatTS(time.Now().Add(-append(ago, 0)[0])),
+		Extra: map[string]any{"base": "main", "commit": commit},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func decodeDiff(t *testing.T, rec *httptest.ResponseRecorder) taskDiff {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("diff = %d: %s", rec.Code, rec.Body)
+	}
+	var got taskDiff
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// TestTaskDiffOfAMergedTaskIsItsCommit: F30.4.T1. The branch is gone, so the
+// newest merged_locally event's commit against its parent is the change.
+func TestTaskDiffOfAMergedTaskIsItsCommit(t *testing.T) {
+	s, backend := newSteerServer(t, ProfileOperator, "")
+	commit := mergedRepo(t, s.paths.Root)
+	mergedEvent(t, backend, "T-1", strings.Repeat("a", 40), time.Hour) // an older merge, superseded
+	mergedEvent(t, backend, "T-1", commit)
+
+	got := decodeDiff(t, reviewGet(t, s, "/api/task/T-1/diff"))
+	if got.Commit != commit || got.Branch != commit[:7] || got.Base == "" {
+		t.Errorf("commit %q branch %q base %q, want %s", got.Commit, got.Branch, got.Base, commit)
+	}
+	if len(got.Files) != 2 || got.Files[0].Path != "app.go" || got.Files[1].Path != "notes.md" {
+		t.Errorf("files %+v, want app.go and notes.md only", got.Files)
+	}
+}
+
+// The newest merge is the newest in time, not the last one written.
+func TestTaskDiffOfAMergedTaskTakesTheNewestInTime(t *testing.T) {
+	s, backend := newSteerServer(t, ProfileOperator, "")
+	commit := mergedRepo(t, s.paths.Root)
+	mergedEvent(t, backend, "T-1", commit)
+	mergedEvent(t, backend, "T-1", strings.Repeat("a", 40), time.Hour) // imported later, older
+
+	if got := decodeDiff(t, reviewGet(t, s, "/api/task/T-1/diff")); got.Commit != commit {
+		t.Errorf("commit = %q, want %s", got.Commit, commit)
+	}
+}
+
+func TestTaskDiffOfABranchIgnoresAnEarlierMerge(t *testing.T) {
+	s, backend := newSteerServer(t, ProfileOperator, "")
+	commit := mergedRepo(t, s.paths.Root)
+	mergedEvent(t, backend, "T-1", commit)
+	// The task was reopened: its branch is the change again.
+	gitIn(t, s.paths.Root, "checkout", "-q", "-b", "orch/T-1")
+	writeFile(t, filepath.Join(s.paths.Root, "again.txt"), "again\n")
+	gitIn(t, s.paths.Root, "add", "again.txt")
+	gitIn(t, s.paths.Root, "commit", "-q", "-m", "again")
+	gitIn(t, s.paths.Root, "checkout", "-q", "main")
+
+	got := decodeDiff(t, reviewGet(t, s, "/api/task/T-1/diff"))
+	if got.Branch != "orch/T-1" || got.Commit != "" || len(got.Files) != 1 || got.Files[0].Path != "again.txt" {
+		t.Errorf("diff = %+v, want the branch's again.txt", got)
+	}
+}
+
+func TestTaskDiffOfAMergedTaskWhenItCannotBeShown(t *testing.T) {
+	t.Run("no event", func(t *testing.T) {
+		s, _ := newSteerServer(t, ProfileOperator, "")
+		mergedRepo(t, s.paths.Root)
+		if rec := reviewGet(t, s, "/api/task/T-1/diff"); rec.Code != http.StatusNotFound {
+			t.Errorf("= %d: %s", rec.Code, rec.Body)
+		}
+	})
+	for name, commit := range map[string]string{
+		"commit not here": strings.Repeat("a", 40),
+		"nothing merged":  "",
+		"not a hash":      "main",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, backend := newSteerServer(t, ProfileOperator, "")
+			mergedRepo(t, s.paths.Root)
+			mergedEvent(t, backend, "T-1", commit)
+			if rec := reviewGet(t, s, "/api/task/T-1/diff"); rec.Code != http.StatusNotFound {
+				t.Errorf("= %d: %s", rec.Code, rec.Body)
+			}
+		})
+	}
+	t.Run("shallow clone without the parent", func(t *testing.T) {
+		s, backend := newSteerServer(t, ProfileOperator, "")
+		commit := mergedRepo(t, s.paths.Root)
+		mergedEvent(t, backend, "T-1", commit)
+		// What a clone of depth 2 keeps: the merge, but not what it sat on.
+		writeFile(t, filepath.Join(s.paths.Root, ".git", "shallow"), commit+"\n")
+		rec := reviewGet(t, s, "/api/task/T-1/diff")
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "parent") {
+			t.Errorf("= %d: %s", rec.Code, rec.Body)
+		}
+	})
+}
+
+// A stakeholder allowed api_task_diff sees branches, as before: merged work
+// is not added to that.
+func TestTaskDiffOfAMergedTaskIsNotAddedForStakeholders(t *testing.T) {
+	s, backend := newSteerServer(t, ProfileStakeholder, "test-token-stakeholder")
+	s.cfg.StakeholderRoutes = append(s.cfg.StakeholderRoutes, "api_task_diff")
+	mergedEvent(t, backend, "T-1", mergedRepo(t, s.paths.Root))
+	if rec := reviewGet(t, s, "/api/task/T-1/diff"); rec.Code != http.StatusNotFound {
+		t.Errorf("stakeholder diff of a merged task = %d, want 404: %s", rec.Code, rec.Body)
+	}
+}
+
+// Neither diff runs a program the repository configures.
+func TestTaskDiffRunsNoProgramOfTheRepository(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		s, backend := newSteerServer(t, ProfileOperator, "")
+		root := s.paths.Root
+		if merged {
+			mergedEvent(t, backend, "T-1", mergedRepo(t, root))
+		} else {
+			withTaskBranch(t, root)
+		}
+		ran := filepath.Join(t.TempDir(), "ran")
+		writeFile(t, filepath.Join(root, ".git", "info", "attributes"), "* diff=evil\n")
+		gitIn(t, root, "config", "diff.evil.textconv", "touch '"+ran+"'; cat")
+		gitIn(t, root, "config", "diff.evil.command", "touch '"+ran+"'; true")
+		decodeDiff(t, reviewGet(t, s, "/api/task/T-1/diff"))
+		if _, err := os.Stat(ran); err == nil {
+			t.Errorf("merged=%v: the diff ran the repository's program", merged)
+		}
 	}
 }

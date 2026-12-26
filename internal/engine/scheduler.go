@@ -17,6 +17,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/config"
 	bundle "github.com/Guria-Studio/orch/internal/evidence"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
@@ -310,6 +311,10 @@ type Scheduler struct {
 	// stopping holds the children the operator asked to stop, by pid, and
 	// whether to hold their task after (#356).
 	stopping map[int]bool
+	// attempts reads how each attempt ran, for the check of an approved test
+	// change; the runner sets it.
+	attempts AttemptStore
+
 	// unverified is the finished work a dead run left behind, by task, until
 	// the ready set reaches it (#1006).
 	unverified map[string]unverifiedWork
@@ -751,6 +756,18 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		return s.resumeVerify(ctx, task, route, u, lock), nil
 	}
 
+	// (1a') A person approved the tests the last attempt changed: its work is
+	// checked again, with no agent.
+	if s.verifies() {
+		if approval, ok := s.e2eApproval(ctx, task.ID); ok {
+			if a, ok := s.lastSuccess(ctx, task.ID); ok {
+				delete(s.retryWorktree, task.ID)
+				delete(s.verifyAttempts, task.ID)
+				return s.resumeApproved(ctx, task, route, approval, a, lock), nil
+			}
+		}
+	}
+
 	// (1b) A provider the operator turned off: the task waits, like a capped
 	// budget, and goes once it is back on.
 	if s.Providers != nil && s.providerOff(ctx, task, backend) {
@@ -844,6 +861,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	var retried bool // it runs in the worktree of an earlier attempt
 	if s.Worktree != nil && s.Opts.WorktreeMode {
 		_, retried = s.retryWorktree[task.ID]
+		s.takeKeptBase(ctx, task.ID)
 		created, salvaged, err := s.taskWorktree(ctx, task)
 		if err != nil {
 			release()
@@ -883,6 +901,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// instructions — Python renders it at the same point, for the same
 	// reason.
 	rules, lessons := s.lessonsFor(ctx, task, workdir)
+	trail := s.taskComments(ctx, task.ID)
 	// The prompt names the route the task runs on.
 	prompted := task
 	prompted.Model = s.keyOf(ctx, task)
@@ -896,9 +915,11 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		ReportFindings: s.Opts.Cfg.ReportFindings.Enabled,
 		ComposeProject: s.composeProject(task.ID),
 		Spec:           specState,
-		OperatorNotes:  s.operatorNotes(ctx, task.ID),
+		OperatorNotes:  prompt.OperatorNotes(trail),
+		ReviewComments: prompt.ReviewComments(trail),
 		TDD:            s.Opts.Cfg.Dispatch.TDD,
 		FeedbackFile:   feedbackFileIn(workdir),
+		PackageDiff:    s.packageDiff(ctx, task, workdir),
 		LastFailure:    s.lastFailure[task.ID],
 		Conflict:       s.conflictRetry[task.ID],
 		SalvageBranch:  salvageBranch,
@@ -907,7 +928,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		Learn:          s.Opts.Cfg.Knowledge.Enabled,
 		// The size of an attempt is that of the route that runs it.
 		Small:   route.SmallTasks(),
-		Section: s.smallTaskSection(task, route, specState, workdir),
+		Section: s.smallTaskSection(ctx, task, route, specState, workdir),
 	})
 	conflict, lastFailure := s.conflictRetry[task.ID], s.lastFailure[task.ID]
 	delete(s.conflictRetry, task.ID)
@@ -955,8 +976,9 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	if s.Opts.Cfg.Dispatch.Sandbox {
 		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath)
 	}
-	logFrom := logSize(d.LogPath) // before the child appends to it
-	server := serverOf(route)     // as the child finds it
+	d.BaseCommit, d.StartCommit = s.dispatchCommits(task.ID) // before the agent can move a ref
+	logFrom := logSize(d.LogPath)                            // before the child appends to it
+	server := serverOf(route)                                // as the child finds it
 	sp, err := Spawn(ctx, sr)
 	if err != nil {
 		release()
@@ -1154,10 +1176,14 @@ func (s *Scheduler) completedDeps(ctx context.Context, task model.Task) []model.
 func (s *Scheduler) taskWorktree(ctx context.Context, task model.Task) (string, string, error) {
 	path, ok := s.retryWorktree[task.ID]
 	delete(s.retryWorktree, task.ID)
-	switch {
-	case ok && fileExists(path):
+	if ok && fileExists(path) {
+		s.keepCommentsPR(ctx, task.ID)
 		return path, "", nil
-	case s.ciRetryPR[task.ID] != "":
+	}
+	if path, ok, err := s.continueWorktree(ctx, task); ok || err != nil {
+		return path, "", err
+	}
+	if s.ciRetryPR[task.ID] != "" {
 		path, err := s.Worktree.Recreate(ctx, task.ID)
 		return path, "", err
 	}
@@ -1181,7 +1207,9 @@ func feedbackFileIn(workdir string) string {
 	return ""
 }
 
-func (s *Scheduler) operatorNotes(ctx context.Context, taskID string) []string {
+// taskComments is this task's trail, where the operator left what the prompt
+// carries to its agent.
+func (s *Scheduler) taskComments(ctx context.Context, taskID string) []json.RawMessage {
 	if s.Comments == nil {
 		return nil
 	}
@@ -1190,7 +1218,7 @@ func (s *Scheduler) operatorNotes(ctx context.Context, taskID string) []string {
 		s.logger().Warn("reading the operator's notes for the prompt", "task", taskID, "err", err)
 		return nil
 	}
-	return prompt.OperatorNotes(comments)
+	return comments
 }
 
 // checkBudget consults the guardrail, and fails OPEN.
@@ -1353,7 +1381,7 @@ func (s *Scheduler) logger() *slog.Logger {
 // for a ref without an anchor, which names a whole file, and for one that
 // leaves the project: that file's text does not go in a prompt. A spec that
 // cannot be read costs the section, never the dispatch.
-func (s *Scheduler) smallTaskSection(task model.Task, route model.RouteEntry, specState prompt.SpecState, workdir string) string {
+func (s *Scheduler) smallTaskSection(ctx context.Context, task model.Task, route model.RouteEntry, specState prompt.SpecState, workdir string) string {
 	file, anchor, _ := strings.Cut(task.SpecRef, "#")
 	if !route.SmallTasks() || specState != prompt.SpecUnchecked || strings.TrimSpace(anchor) == "" || !filepath.IsLocal(file) {
 		return ""
@@ -1362,12 +1390,42 @@ func (s *Scheduler) smallTaskSection(task model.Task, route model.RouteEntry, sp
 	if specRoot == "" {
 		specRoot = prompt.DefaultSpecRoot
 	}
-	section, err := project.SpecSection(workdir, specRoot, task.SpecRef)
+	section, err := project.SpecSection(workdir, specRoot, task.SpecRef, s.promptCheckout(ctx, task.ID, workdir))
+	var no *guard.Refused
+	if errors.As(err, &no) {
+		s.warnRefused(ctx, task.ID, no)
+		return ""
+	}
 	if err != nil {
 		s.logger().Warn("reading the task's section of the spec failed; the prompt names the file instead", "task", task.ID, "err", err)
 		return ""
 	}
 	return section
+}
+
+// promptCheckout says whose the files of workdir are for taskID's prompt: the
+// person's, but for what an earlier attempt changed, against the commit
+// recorded for the task; a ref only when none is, as the agent can move one.
+// A path the person wrote that leaves the repository is read as they wrote it.
+func (s *Scheduler) promptCheckout(ctx context.Context, taskID, workdir string) guard.Checkout {
+	base := s.reviewBase(ctx, taskID)
+	if base == "" {
+		base = project.BaseRef(workdir, s.baseBranch())
+	}
+	if base == "" {
+		base = s.baseBranch()
+	}
+	return guard.Checkout{Base: base, Own: s.Opts.Cwd, Outside: true}
+}
+
+// warnRefused tells the person, in the run's output, of a file a task's
+// prompt goes without.
+func (s *Scheduler) warnRefused(ctx context.Context, taskID string, no *guard.Refused) {
+	if s.Notices == nil {
+		s.logger().WarnContext(ctx, no.Error()+"; the prompt goes without it", "task", taskID)
+		return
+	}
+	_, _ = fmt.Fprintf(s.Notices, "warning: %s: %s; the prompt goes without it\n", taskID, no.Error())
 }
 
 // PromptPathFor is where a task's rendered prompt goes:

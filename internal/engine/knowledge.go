@@ -25,7 +25,10 @@ func (s *Scheduler) lessonsFor(ctx context.Context, task model.Task, workdir str
 	if specRoot == "" {
 		specRoot = prompt.DefaultSpecRoot
 	}
-	rules, lessons, err := knowledge.ForTaskWithRules(ctx, s.Knowledge, workdir, task, specRoot, s.Opts.Cfg.Knowledge.Prompt())
+	rules, lessons, refused, err := knowledge.ForTaskWithRules(ctx, s.Knowledge, workdir, task, specRoot, s.Opts.Cfg.Knowledge.Prompt(), s.promptCheckout(ctx, task.ID, workdir))
+	for _, no := range refused {
+		s.warnRefused(ctx, task.ID, no)
+	}
 	if err != nil {
 		s.logger().Warn("reading the project knowledge for the prompt failed; dispatching without it", "task", task.ID, "err", err)
 		return nil, nil

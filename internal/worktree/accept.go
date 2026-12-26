@@ -71,8 +71,8 @@ func (m *Manager) Preview(taskID string) (string, error) {
 	if _, err := staged("add", "-A"); err != nil {
 		return "", err
 	}
-	// Accept removes the feedback file before it commits.
-	if _, err := staged("rm", "--cached", "--quiet", "--force", "--ignore-unmatch", "--", FeedbackFile); err != nil {
+	// Accept removes orch's files for the agent before it commits.
+	if _, err := staged("rm", "--cached", "--quiet", "--force", "--ignore-unmatch", "--", FeedbackFile, PackageDiffFile); err != nil {
 		return "", err
 	}
 	tree, err := staged("write-tree")

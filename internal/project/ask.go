@@ -121,14 +121,16 @@ func (s Steer) Answer(ctx context.Context, taskID, answer string) (StopResult, e
 }
 
 // WithoutQuestions is a task's comments without its agents' questions and the
-// operator's answers, which quote them: what a client's view of the task gets.
+// operator's answers, which quote them, and without the line comments, which
+// quote code: what a client's view of the task gets.
 func WithoutQuestions(comments []json.RawMessage) []json.RawMessage {
 	kept := make([]json.RawMessage, 0, len(comments))
 	for _, c := range comments {
 		var k struct {
 			Kind string `json:"kind"`
 		}
-		if json.Unmarshal(c, &k) == nil && (k.Kind == state.NoteKindQuestion || k.Kind == state.NoteKindAnswer) {
+		if json.Unmarshal(c, &k) == nil && (k.Kind == state.NoteKindQuestion || k.Kind == state.NoteKindAnswer ||
+			k.Kind == state.NoteKindReview || k.Kind == state.NoteKindReviewPushed) {
 			continue
 		}
 		kept = append(kept, c)

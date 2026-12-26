@@ -2,7 +2,7 @@ import { useState } from "react";
 import { AlertTriangle, FlaskConical } from "lucide-react";
 import { type ProjectRef, type ProjectTasks } from "../api";
 import { fmt, useT, type MessageKey } from "../i18n";
-import { artifacts, byAttention, reportPath, runKey, type E2EReport, type E2ERun, type E2EStatus, type E2ETest, type TestsResponse } from "../testRuns";
+import { artifacts, byAttention, reportPath, runKey, suiteKey, type E2EReport, type E2ERun, type E2EStatus, type E2ETest, type TestsResponse } from "../testRuns";
 import { Artifacts, note, useProjectJSON } from "./TaskEvidence";
 
 // The Quality page's Tests view (web/src/pages/TestsPage.tsx: every E2E run the
@@ -55,6 +55,7 @@ export function TestsView({ project, onSelect }: { project: ProjectTasks; onSele
         <span className="px-4 pt-3 pb-2 text-xs font-medium text-muted-fg">{t("tests.runs")}</span>
         {runs.map((r) => {
           const key = runKey(r);
+          const suite = suiteKey(r.suite);
           return (
             <button
               key={key}
@@ -71,6 +72,7 @@ export function TestsView({ project, onSelect }: { project: ProjectTasks; onSele
               </span>
               <span className="truncate text-xs">{title.get(r.task_id) ?? ""}</span>
               <span className="text-2xs text-muted-fg">
+                {suite && `${t(suite)} · `}
                 {t("tests.passed_count", { count: r.passed })} · {t("tests.failed_count", { count: r.failed })}
                 {r.flaky > 0 && ` · ${t("tests.flaky_count", { count: r.flaky })}`}
               </span>
@@ -105,6 +107,7 @@ function RunReport({ project, run, title, onSelect }: { project: ProjectRef; run
   const tests = data.tests ?? [];
   const errors = data.errors ?? [];
   const stats = data.stats ?? run;
+  const suite = suiteKey(run.suite);
   return (
     <section aria-label={`${run.task_id} — ${t("tests.attempt", { n: run.attempt })}`} className="min-w-0 flex-1 space-y-4 overflow-y-auto p-5 text-[13px] select-text">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
@@ -113,6 +116,7 @@ function RunReport({ project, run, title, onSelect }: { project: ProjectRef; run
           <span className="truncate text-[15px] font-semibold">{title || t("tests.open_task")}</span>
         </button>
         <span className={note}>{t("tests.attempt", { n: run.attempt })}</span>
+        {suite && <span className={note}>{t(suite)}</span>}
         <span className="text-xs text-emerald-400">{t("tests.passed_count", { count: stats.passed })}</span>
         <span className={`text-xs ${stats.failed > 0 ? "text-red-400" : "text-muted-fg"}`}>{t("tests.failed_count", { count: stats.failed })}</span>
         {stats.flaky > 0 && <span className="text-xs text-amber-300">{t("tests.flaky_count", { count: stats.flaky })}</span>}

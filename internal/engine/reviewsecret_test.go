@@ -99,6 +99,10 @@ func TestAChangeWithASecretIsNotSentToTheReviewer(t *testing.T) {
 					Base: "main", SpecRoot: "specs", Once: reviewer},
 				Opts: SchedulerOptions{Cfg: cfg, WorktreeMode: true, BaseBranch: base, StateDir: t.TempDir()},
 			}
+			if tc.base != "" {
+				// Only with no recorded base is the base read by its name.
+				s.Worktree = struct{ WorktreeManager }{m}
+			}
 			task := model.Task{ID: "C-1", Title: tc.title, Description: tc.description, SpecRef: "s.md"}
 			out := Outcome{Result: providers.Result{Success: true}}
 			d := Dispatch{Cwd: dir}

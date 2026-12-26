@@ -100,6 +100,11 @@ type Manager struct {
 	mu     sync.Mutex
 	active map[string]string // task id -> worktree path
 	start  map[string]string // task id -> the commit Create handed the agent
+	// base is each task's review base, a commit orch read; seen what origin
+	// last said a branch is at; lands the lands orch made, parent to commit.
+	base, seen, lands map[string]string
+	// unreachable is until when origin is not asked again.
+	unreachable time.Time
 	// merged is the last clean merge MergeBase committed for a task.
 	merged map[string]baseMerge
 	// setupEnv is the environment each task's setup ran with, for the
@@ -123,6 +128,9 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		timeout:     defaultTimeout,
 		active:      map[string]string{},
 		start:       map[string]string{},
+		base:        map[string]string{},
+		seen:        map[string]string{},
+		lands:       map[string]string{},
 		setupEnv:    map[string][]string{},
 		merged:      map[string]baseMerge{},
 	}
@@ -183,21 +191,39 @@ func (m *Manager) Exists(taskID string) bool {
 // that's a different failure than "git ran and objected" and rule 19 wants
 // the context to say which.
 func (m *Manager) run(taskID string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), m.timeout)
+	return m.runWith(nil, taskID, args...)
+}
+
+// runWith is run with env added to the command's environment.
+func (m *Manager) runWith(env []string, taskID string, args ...string) (string, error) {
+	return m.runWithin(m.timeout, env, taskID, args...)
+}
+
+// runWithin is runWith bounded by timeout.
+func (m *Manager) runWithin(timeout time.Duration, env []string, taskID string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	// #nosec G204 -- args are this package's own fixed git subcommands plus
 	// caller-supplied task IDs/branch names/messages, not arbitrary input.
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Dir = m.root
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A session of its own has no terminal, so nothing under git (ssh, a
+	// credential helper) can stop to ask on one; and the timeout takes the
+	// whole group, or a child still holding the pipes keeps Run waiting.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
-	if err == nil {
+	// ErrWaitDelay comes only after an exit 0: something git's hooks left
+	// running still holds the pipes.
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return stdout.String(), nil
 	}
 

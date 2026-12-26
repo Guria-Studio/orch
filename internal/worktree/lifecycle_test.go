@@ -1588,3 +1588,92 @@ func TestCommitPendingWantsTheTasksBranch(t *testing.T) {
 		})
 	}
 }
+
+// A task sent back after its PR was squash-merged and the branch deleted
+// there: the next attempt starts from the merged work, pushes, and keeps no
+// salvage of what the base already holds (F30.4.T6).
+func TestCreateAfterASquashMergeAndADeletedBranch(t *testing.T) {
+	for name, pruned := range map[string]bool{"tracking ref left": false, "tracking ref pruned": true} {
+		t.Run(name, func(t *testing.T) {
+			root := newTestRepo(t)
+			remote := newBareRemote(t, root)
+			runGit(t, root, "push", "-q", "origin", "main")
+			m := NewManager(root, true)
+			attempt := func(file string) {
+				t.Helper()
+				wt, salvage, err := m.Create("T1", "main")
+				// A ref pruned beforehand leaves nothing to tell that the
+				// commits were pushed: they are kept, which loses nothing.
+				if err != nil || salvage != "" && !pruned {
+					t.Fatalf("Create = salvage %q, %v", salvage, err)
+				}
+				if err := os.WriteFile(filepath.Join(wt, file), []byte(file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := m.CommitPending("T1", file); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.Push("T1"); err != nil {
+					t.Fatalf("Push: %v", err)
+				}
+			}
+			attempt("first.txt")
+			// The forge squash-merges and deletes the branch.
+			squash := strings.TrimSpace(runGit(t, remote, "-c", "user.email=f@f", "-c", "user.name=f",
+				"commit-tree", "orch/T1^{tree}", "-p", "main", "-m", "squash"))
+			runGit(t, remote, "update-ref", "refs/heads/main", squash)
+			runGit(t, remote, "update-ref", "-d", "refs/heads/orch/T1")
+			if pruned {
+				runGit(t, root, "update-ref", "-d", "refs/remotes/origin/orch/T1")
+			}
+			attempt("second.txt")
+			runGit(t, remote, "cat-file", "-e", "orch/T1:first.txt")
+		})
+	}
+}
+
+// Reopen checks out the branch a blocked attempt left, as it is: with no
+// remote its commits are the only copy, and none is set aside.
+func TestReopenChecksOutTheKeptBranch(t *testing.T) {
+	root := newTestRepo(t)
+	m := NewManager(root, false)
+	wt, _, err := m.Create("T1", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, "work.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CommitPending("T1", "work"); err != nil {
+		t.Fatal(err)
+	}
+	head, err := m.Tip("T1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Remove("T1"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := NewManager(root, false).Reopen("T1", "main", nil)
+	if err != nil {
+		t.Fatalf("Reopen: %v", err)
+	}
+	if now, err := m.Tip("T1"); err != nil || now != head {
+		t.Errorf("branch at %q, %v; want %q", now, err, head)
+	}
+	if _, err := os.Stat(filepath.Join(got, "work.txt")); err != nil {
+		t.Errorf("the unpushed work is not there: %v", err)
+	}
+	if out := runGit(t, root, "branch", "--list", "*salvage*"); strings.TrimSpace(out) != "" {
+		t.Errorf("salvage branches: %s", out)
+	}
+	blobs, err := m.Blobs("T1", head, []string{"work.txt", "gone.txt"})
+	want := strings.TrimSpace(runGit(t, root, "rev-parse", head+":work.txt"))
+	if err != nil || blobs["work.txt"] != want || blobs["gone.txt"] != "" || len(blobs) != 2 {
+		t.Errorf("Blobs = %v, %v", blobs, err)
+	}
+	if _, err := NewManager(root, false).Reopen("T2", "main", nil); err == nil {
+		t.Error("Reopen of a task with no branch worked")
+	}
+}

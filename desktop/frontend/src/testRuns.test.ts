@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artifacts, byAttention, fileURL, findingCounts, kindOf, readEvidence, reportPath, traceCommand, type E2ETest } from "./testRuns";
+import { artifacts, byAttention, fileURL, findingCounts, kindOf, readEvidence, reportPath, suiteKey, traceCommand, type E2ETest } from "./testRuns";
 
 const test = (title: string, status: E2ETest["status"], extra: Partial<E2ETest> = {}): E2ETest => ({ title, file: "a.spec.ts", line: 1, status, duration_ms: 10, retries: 0, ...extra });
 const run = { run_id: "run 1", task_id: "F1-001", attempt: 2 };
@@ -86,5 +86,29 @@ describe("findingCounts", () => {
 
   it("counts no minor findings when the list arrives as null", () => {
     expect(findingCounts({ blocking: 0, findings: null })).toEqual({ blocking: 0, minor: 0 });
+  });
+});
+
+describe("suiteKey", () => {
+  it("labels the two suites", () => {
+    expect([suiteKey("smoke"), suiteKey("full")]).toEqual(["tests.suite_smoke", "tests.suite_full"]);
+  });
+
+  it("has no label for an old run, or a suite it does not know", () => {
+    expect([suiteKey(undefined), suiteKey(""), suiteKey("nightly"), suiteKey("toString")]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe("the newer fields of the evidence", () => {
+  const manifest = (over: object) => ({ version: 1, task_id: "T1", run_id: "r", attempt: 1, verdict: "passed", checks: [], ...over });
+
+  it("keeps the suite and why the first reviewer did not run", () => {
+    const e = readEvidence(manifest({ e2e: { passed: 3, failed: 0, suite: "smoke" }, review: { blocking: 0, findings: [], review_fallback: "no key" } }));
+    expect([e?.e2e?.suite, e?.review?.review_fallback]).toEqual(["smoke", "no key"]);
+  });
+
+  it("reads a manifest without them as before", () => {
+    const e = readEvidence(manifest({ e2e: { passed: 3, failed: 0 }, review: { blocking: 0, findings: [] } }));
+    expect([e?.e2e?.suite, e?.review?.review_fallback]).toEqual([undefined, undefined]);
   });
 });

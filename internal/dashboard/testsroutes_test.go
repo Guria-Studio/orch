@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/contract"
 	"github.com/Guria-Studio/orch/internal/engine"
 	"github.com/Guria-Studio/orch/internal/evidence"
 	"github.com/Guria-Studio/orch/internal/state"
@@ -41,6 +42,25 @@ func TestTestsListsTheCollectedRunsNewestFirst(t *testing.T) {
 		if got.Runs[i] != want[i] {
 			t.Errorf("run %d = %+v, want %+v", i, got.Runs[i], want[i])
 		}
+	}
+}
+
+// A run names its suite as the event does; an old event names none, and the
+// field is then absent from the answer (F30.4.T3).
+func TestTestsNamesTheSuiteOfARun(t *testing.T) {
+	smoke := e2eEvent(2, "run-1", "C-1", 2, 3, 0)
+	smoke.Extra["suite"] = contract.SuiteSmoke
+	s := newReadServer(t, &fakeState{events: []state.Event{e2eEvent(1, "run-1", "C-1", 1, 3, 0), smoke}})
+
+	var got struct {
+		Runs []map[string]any `json:"runs"`
+	}
+	decode(t, get(t, s, "/api/tests"), &got)
+	if len(got.Runs) != 2 || got.Runs[0]["suite"] != "smoke" {
+		t.Fatalf("runs = %v, want the newest to say smoke", got.Runs)
+	}
+	if v, there := got.Runs[1]["suite"]; there {
+		t.Errorf("an old run says suite %v, want no field", v)
 	}
 }
 

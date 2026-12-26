@@ -63,3 +63,26 @@ func TestDiffIgnoresTextconv(t *testing.T) {
 		t.Errorf("Diff = %q, %v", diff, err)
 	}
 }
+
+// A replace ref shows a diff other content than a push sends.
+func TestDiffIgnoresReplacedObjects(t *testing.T) {
+	project := newTestRepo(t)
+	m := NewManager(project, false)
+	wt, _, err := m.Create("T-1", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"a.txt": "the line\n", "b.txt": "another\n"} {
+		if err := os.WriteFile(filepath.Join(wt, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, wt, "add", "-A")
+	runGit(t, wt, "commit", "-qm", "a")
+	runGit(t, wt, "replace", strings.TrimSpace(runGit(t, wt, "rev-parse", "HEAD:a.txt")), strings.TrimSpace(runGit(t, wt, "rev-parse", "HEAD:b.txt")))
+
+	diff, err := m.Diff("T-1")
+	if err != nil || !strings.Contains(diff, "+the line") {
+		t.Errorf("Diff = %q, %v", diff, err)
+	}
+}

@@ -236,6 +236,18 @@ describe("TaskDiffTab", () => {
     expect(screen.getByTestId("taskdiff-header").textContent).toContain("because the worktree is gone");
   });
 
+  it("says a merged task is merged into the base, never a branch", async () => {
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    git.TaskDiff.mockResolvedValue({ ...list([{ status: "M", path: "a.txt" }]), baseRef: "main", source: { kind: "branch", ref: "", worktreeGone: true, commit } });
+
+    render(<TaskDiffTab root="/r" task="T1" />);
+    await screen.findByText("a.txt");
+
+    const header = screen.getByTestId("taskdiff-header");
+    expect(header.textContent).toBe("Merged into main, commit 0123456");
+    expect(header.firstElementChild!.getAttribute("title")).toBe(commit);
+  });
+
   it("says the worktree is gone for a branch read from origin", async () => {
     git.TaskDiff.mockResolvedValue({ ...list([{ status: "M", path: "a.txt" }]), source: { kind: "remote", ref: "origin/orch/T1", worktreeGone: true } });
 

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // loopRun is one attempt watched a tick at a time: its log grows by what each
@@ -173,6 +175,7 @@ func TestWhatCountsAsAChange(t *testing.T) {
 			}
 		}, false},
 		"orch's feedback file": {func(_ *testing.T, r *loopRun) { r.file(CIFeedbackFile, "failed") }, true},
+		"orch's package diff":  {func(_ *testing.T, r *loopRun) { r.file(worktree.PackageDiffFile, "diff") }, true},
 		"node_modules":         {func(_ *testing.T, r *loopRun) { r.file("node_modules/x/i.js", "1") }, true},
 		".git":                 {func(_ *testing.T, r *loopRun) { r.file(".git/index", "1") }, true},
 		"behind a link":        {func(t *testing.T, _ *loopRun) { write(t, filepath.Join(outside, "n"), "1") }, true},
