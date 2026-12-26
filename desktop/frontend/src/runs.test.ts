@@ -77,6 +77,67 @@ describe("output", () => {
   });
 });
 
+// The buttons offer what the header says: the server's word on the run
+// (/api/now's run.status) when it gives one, the count of tasks in progress
+// without it.
+describe("the server's word", () => {
+  type State = ReturnType<typeof initRunPanel>;
+  type Action = Parameters<typeof runReducer>[1];
+  const run = (p: State, ...actions: Action[]) => actions.reduce(runReducer, p);
+  const server = (runId: string, live: boolean | null): Action => ({ type: "server", runId, live });
+  const count = (running: boolean): Action => ({ type: "dashboard", running });
+  const stop: Action = { type: "stop" };
+  const logged = out({ data: b64("abc") });
+
+  it("offers Start run for a run that died with a task in progress, and follows the one started", () => {
+    let p = run(initRunPanel("/p", true), server("r1", false), logged);
+    expect(buttons(p)).toEqual(["start"]);
+    p = run(p, { type: "started", replaced: "r1" });
+    expect([buttons(p), text(p)]).toEqual([["stop"], ""]);
+    // The last run's row, read again, says nothing of the new one.
+    p = run(p, logged, server("r1", false), count(true));
+    expect([buttons(p), text(p)]).toEqual([["stop"], "abc"]);
+    p = run(p, server("r2", true));
+    expect([buttons(p), text(p)]).toEqual([["stop"], "abc"]);
+    expect(buttons(run(p, server("r2", false)))).toEqual(["start"]);
+  });
+
+  it("stops a live run with no task in progress, and stays stopping while it is live", () => {
+    let p = run(initRunPanel("/p"), server("r1", true));
+    expect(buttons(p)).toEqual(["stop"]);
+    p = run(p, stop, count(true), count(false), server("r1", true));
+    expect([p.running, p.stopping, buttons(p)]).toEqual([true, true, ["stopNow"]]);
+    p = run(p, server("r1", false));
+    expect([p.running, p.stopping, buttons(p)]).toEqual([false, false, ["start"]]);
+  });
+
+  it("keeps the log through a run and clears it for another", () => {
+    let p = run(initRunPanel("/p"), logged, server("r1", true));
+    expect(text(p)).toBe("abc");
+    p = run(p, count(true), count(false), count(true), server("r1", true));
+    expect(text(p)).toBe("abc");
+    p = run(p, server("r1", false), count(false), count(true));
+    expect(text(p)).toBe("abc");
+    p = run(p, server("r2", true));
+    expect([text(p), p.offset]).toEqual(["", 0]);
+    expect(text(run(p, logged, server("r2", true), server("r2", false)))).toBe("abc");
+  });
+
+  it("keeps the log when a Stop is answered running with no task in progress", () => {
+    const p = run(initRunPanel("/p"), logged, server("r1", true), stop, count(true));
+    expect(text(p)).toBe("abc");
+  });
+
+  it("goes by the count, as before, when the server gives no status", () => {
+    let p = run(initRunPanel("/p", true), server("r1", null), logged);
+    expect(buttons(p)).toEqual(["stop"]);
+    p = run(p, count(false), server("r2", null));
+    expect([buttons(p), text(p)]).toEqual([["start"], "abc"]);
+    p = run(p, count(true));
+    expect([buttons(p), text(p)]).toEqual([["stop"], ""]);
+  });
+});
+
 describe("guardRun", () => {
   const info = (over: Partial<ServerInfo>): ServerInfo => ({
     id: "ab12cd34", name: "box", target: "u@h", state: "connected", step: "", progress: 0, lastContact: "", os: "", arch: "", home: "", ...over,
