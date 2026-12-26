@@ -273,7 +273,7 @@ func TestOCRToolSaysWhatIsInstalled(t *testing.T) {
 	brew := "echo brew >> " + ran
 
 	fakeTools(t, nil)
-	if got := s.OCRTool(context.Background()); got.Installed || got.Brew || got.Minimum != "1.11.1" {
+	if got := s.OCRTool(context.Background()); got.Installed || got.Brew || got.Minimum != "1.15.1" {
 		t.Fatalf("nothing there: %+v", got)
 	}
 	fakeTools(t, map[string]string{"brew": brew, "ocr": "echo \"$*\" >> " + ran + "; echo open-code-review 1.10.0 darwin/arm64"})

@@ -185,7 +185,7 @@ Order, inside the existing review step (after commands and E2E):
    prefix. They are the same when equal, or when the writer is `claude` with an alias
    (`sonnet`, `opus`, `haiku`, `fable`) that the review model's name holds beside
    `claude`.
-3. **`ocr` on PATH, at least the version F30.1.T1 pins** (never below 1.11.1).
+3. **`ocr` on PATH, at least the version F30.1.T1 pins** (1.15.1, the version captured; never below 1.11.1).
 4. **The change does not touch `.opencodereview/`.**
 5. **No secret**: `guard.Secret` finds nothing in the whole diff, before it is cut
    (added, removed and context lines), nor in the `--background` text.
@@ -451,7 +451,7 @@ tasks outside the chain too; a merge conflict there goes back to its agent.
 **The one thing still asked of the owner.** None of this is decided. The owner provides it before this task
 runs (if any is missing, block the task and say which):
 
-1. `ocr` 1.11.1 or later, installed by them (`brew install open-code-review`).
+1. `ocr` 1.15.1 or later, installed by them (`brew install open-code-review`).
 2. `OPENROUTER_API_KEY` in the environment of the run. A key made for this, with a credit
    limit, is the simplest cap.
 3. A model id. Proposed: `deepseek/deepseek-v3.2`, about US$0.26 per million input tokens
@@ -593,9 +593,9 @@ Verify: `go test ./internal/doctor ./internal/cli`
 In *Personal settings* (Settings, "Review and hooks"), one group for OCR, always there and
 closed to "Set up" / "Not now"; open in a project whose config says `reviewer: ocr`. No
 badge and no notice anywhere else. It says first that OCR is optional. Set up asks the
-window for the state (`Personal.OCRTool`: `verify.CheckOCR`, which runs only
-`ocr version` with `OCR_NO_UPDATE=1`, a clean environment and a short limit; 1.11.1 is the
-minimum until F30.1.T1 pins another): not installed, too old, installed, or could not be
+window for the state (`Personal.OCRTool`: `ocrtool.CheckOCR`, which runs only
+`ocr version` with `OCR_NO_UPDATE=1`, a clean environment and a short limit; 1.15.1, the version captured, is the
+minimum): not installed, too old, installed, or could not be
 checked. Only a program whose first line begins with `open-code-review` is OCR: another
 `ocr` on the PATH is named with its path, and gets none of these commands. Install (`brew install open-code-review`, shown), the key
 (`ocr config provider`) and the connection test (`ocr llm test`, which says it may cost)
@@ -628,21 +628,21 @@ says `ocr`. A project on a server gets the commands to run there.
 | `personal.ocr_server` | Run there: | Ejecutá allí: | Execute lá: |
 
 Done when: these tests pass and were seen failing first —
-in `internal/verify/ocrcheck_test.go`, with a fake `ocr`: the version as 1.15.1 prints it,
+in `internal/ocrtool/ocrtool_test.go`, with a fake `ocr`: the version as 1.15.1 prints it,
 older, not installed, another program, an error, no version, a clean environment, a hang;
 in `desktop/personal_test.go`, with a fake `ocr` and `brew`: the state; reading the
 settings runs neither;
 in `desktop/frontend/src/ocr.test.ts`: each state above, and nothing run without a click.
 
-Verify: `go test ./internal/verify && cd desktop && go test ./... && cd frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
+Verify: `go test ./internal/ocrtool && cd desktop && go test ./... && cd frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
 
 - **Model**: claude/sonnet
 - **Estimate**: 3h
 - **Reason**: An optional tool installed and configured only by the person's own clicks.
 - **Dependencies**: F30.4.T12
 - **Files**:
-  - `internal/verify/ocrcheck.go`
-  - `internal/verify/ocrcheck_test.go`
+  - `internal/ocrtool/ocrtool.go`
+  - `internal/ocrtool/ocrtool_test.go`
   - `desktop/personal.go`
   - `desktop/personal_test.go`
   - `desktop/frontend/src/ocr.test.ts`

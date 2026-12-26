@@ -15,7 +15,7 @@ const opened = vi.hoisted(() => vi.fn());
 vi.mock("@wailsio/runtime", () => ({ Browser: { OpenURL: opened }, Clipboard: { SetText: vi.fn() } }));
 
 const state = (over = {}) => ({ server: false, commands: [], ocr: null, hooks: [], hooksPath: "/h/.orch/hooks.yaml", ignored: "", warnings: [], ...over });
-const tool = (over = {}) => ({ installed: true, version: "1.15.1", minimum: "1.11.1", tooOld: false, problem: "", other: "", brew: true, ...over });
+const tool = (over = {}) => ({ installed: true, version: "1.15.1", minimum: "1.15.1", tooOld: false, problem: "", other: "", brew: true, ...over });
 const run = vi.fn();
 const show = (over = {}, found = tool()) => {
   api.Read.mockResolvedValue(state(over));
@@ -80,8 +80,8 @@ describe("Open Code Review in Settings", () => {
   });
 
   it.each([
-    [{ version: "1.9.0", tooOld: true }, "Version 1.9.0 is too old (1.11.1 or newer). Update it with: brew upgrade open-code-review"],
-    [{ version: "1.9.0", tooOld: true, brew: false }, "Version 1.9.0 is too old (1.11.1 or newer)."],
+    [{ version: "1.9.0", tooOld: true }, "Version 1.9.0 is too old (1.15.1 or newer). Update it with: brew upgrade open-code-review"],
+    [{ version: "1.9.0", tooOld: true, brew: false }, "Version 1.9.0 is too old (1.15.1 or newer)."],
     [{ version: "", problem: "`ocr version` printed no version number" }, "Could not check it: `ocr version` printed no version number"],
   ])("says plainly what is wrong (%o)", async (over, words) => {
     show({}, tool(over));

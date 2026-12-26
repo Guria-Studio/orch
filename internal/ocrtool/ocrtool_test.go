@@ -1,4 +1,4 @@
-package verify
+package ocrtool
 
 import (
 	"context"
@@ -29,7 +29,8 @@ func TestCheckOCR(t *testing.T) {
 		{name: "as 1.15.1 prints it", body: "echo open-code-review 1.15.1 darwin/arm64; echo https://github.com/alibaba/open-code-review", version: "1.15.1"},
 		{name: "a number only after the first line", body: "echo open-code-review; echo 9.9.9", failed: true},
 		{name: "new enough", body: "echo open-code-review v1.15.2", version: "1.15.2"},
-		{name: "the minimum", body: "echo open-code-review 1.11.1", version: "1.11.1"},
+		{name: "the minimum", body: "echo open-code-review 1.15.1", version: "1.15.1"},
+		{name: "one before the minimum", body: "echo open-code-review 1.15.0", version: "1.15.0", tooOld: true},
 		{name: "older", body: "echo open-code-review 1.9.20", version: "1.9.20", tooOld: true},
 		{name: "exits with an error", body: "echo open-code-review 1.15.2; exit 1", failed: true},
 		{name: "says no version", body: "echo open-code-review dev", failed: true},
