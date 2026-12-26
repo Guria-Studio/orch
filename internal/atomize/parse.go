@@ -132,6 +132,18 @@ func unreadHeader(line string) (unreadLine, bool) {
 	return unreadLine{form: fmt.Sprintf("%s %s — %s", headerForms[dots].hashes, id, title), why: why, sure: sure}, true
 }
 
+// EndsTask says line ends the task above it: it is the header of a phase, a
+// package or a task, or surely meant to be one. ParseText keeps any other
+// heading in the task. It reads the line alone, not the fence it may be in, nor
+// the HTML comment: ParseText passes over a malformed header inside one.
+func EndsTask(line string) bool {
+	if rePhase.MatchString(line) || rePackage.MatchString(line) || reTask.MatchString(line) {
+		return true
+	}
+	h, ok := unreadHeader(line)
+	return ok && h.sure
+}
+
 // fieldMap ports _FIELD_MAP: lower-cased ES/EN bullet labels to the
 // ParsedTask field they set.
 var fieldMap = map[string]string{

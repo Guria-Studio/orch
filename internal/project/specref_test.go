@@ -4,7 +4,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/Guria-Studio/orch/internal/atomize"
 )
 
 func TestHasAnchor(t *testing.T) {
@@ -32,6 +35,146 @@ func TestHasAnchor(t *testing.T) {
 		if got := HasAnchor(spec, tt.anchor); got != tt.want {
 			t.Errorf("HasAnchor(%q) = %v, want %v", tt.anchor, got, tt.want)
 		}
+	}
+}
+
+// TestSpecSection: a small task's agent is told that the section is whole and
+// not to open the file (F28), and the reviewer judges against it, so a line
+// that only looks like a heading must not cut it.
+func TestSpecSection(t *testing.T) {
+	const (
+		head = "# F1 — P\n\n## F1.1 — K\n\n"
+		one  = "### F1.1.T1 — One\n\nBefore.\n\n"
+		sign = "\nThen `func Load(n int) error`.\n\n"
+		two  = "### F1.1.T2 — Two\n\nOther.\n"
+	)
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	tests := []struct {
+		name, anchor           string
+		before, section, after string
+	}{
+		{"up to the next task", "F1.1.T1", head, one + sign, two},
+		{"up to the end of the file", "F1.1.T2", head + one, two, ""},
+		{"up to the next package", "F1.1.T1", head, one + sign, "## F1.2 — K\n\nx\n"},
+		{"no such task", "F1.1.T3", head + one + two, "", ""},
+		{"no anchor", "", "", head + one + two, ""},
+
+		// Code is not a heading.
+		{"a backtick fence", "F1.1.T1", head, one + "```sh\n# install\n```\n" + sign, two},
+		{"a tilde fence", "F1.1.T1", head, one + "~~~sh\n# install\n~~~\n" + sign, two},
+		{"a longer fence around another", "F1.1.T1", head, one + "````md\n```\n# install\n```\n# more\n````\n" + sign, two},
+		{"a task in a fence", "F1.1.T1", head, one + "```md\n### F1.1.T9 — An example\n```\n" + sign, two},
+		{"a fence around the other kind", "F1.1.T1", head, one + "~~~md\n```sh\n# install\n~~~\n" + sign, two},
+		{"a fence line with text does not close", "F1.1.T1", head, one + "```md\n```sh\n# install\n```\n" + sign, two},
+		{"a longer line closes", "F1.1.T1", head, one + "```sh\n# install\n`````\n" + sign, two},
+		{"a fence in a list", "F1.1.T1", head, one + "1. Run:\n\n     ```sh\n# install\n     ```\n" + sign, two},
+		{"code in a line is not a fence", "F1.1.T1", head, one + "```make test``` runs it.\n" + sign, two},
+		{"code indented with a tab", "F1.1.T1", head, one + "\t# install\n" + sign, two},
+		{"code indented with four spaces", "F1.1.T1", head, one + "    # install\n" + sign, two},
+		{"CRLF", "F1.1.T1", crlf(head), crlf(one + "~~~sh\n# install\n~~~\n" + sign), crlf(two)},
+
+		// A task ends where `orch atomize` ends it, or at a higher heading.
+		{"a lower heading", "F1.1.T1", head, one + "#### Contract\n" + sign, two},
+		{"a heading of its level without an id", "F1.1.T1", head, one + "### Contract\n" + sign, two},
+		{"one that only looks like an id", "F1.1.T1", head, one + "### F1 score\n" + sign, two},
+		{"a task without a title", "F1.1.T1", head, one + sign, "### F1.1.T3\n\nx\n"},
+		{"a task with its hashes glued", "F1.1.T1", head, one + sign, "###F1.1.T3 — Three\n\nx\n"},
+		{"a higher heading without an id", "F1.1.T1", head, one + sign, "## Notes\n\nx\n"},
+		{"an indented heading", "F1.1.T1", head, one + sign, "   ## Notes\n\nx\n"},
+
+		// Any other anchor ends at the next heading of its level or higher.
+		{"a slug", "the-contract", head, "### The contract\n" + sign, "### Notes\n\nx\n"},
+		{"an explicit id", "c", head, "### Contract {#c}\n" + sign, "### Notes\n\nx\n"},
+		{"a task's id on another heading", "F9.1.T1", head, "### Contract {#F9.1.T1}\n" + sign, "### Notes\n\nx\n"},
+		{"a package", "F1.2", head, "## F1.2 — K\n" + sign, "## Notes\n\nx\n"},
+		// It keeps the reading it always had, where every ``` line goes in or out
+		// of code, ~~~ is no fence, and a tab before a # is an indent.
+		{"a package with a fence in a fence", "F1.2", head, "## F1.2 — K\n\n```markdown\n```sh\nmake\n```\n## Config\n```\n" + sign, "## Notes\n\nx\n"},
+		{"a package with a tilde fence", "F1.2", head, "## F1.2 — K\n\n~~~sh\n", "# install\n~~~\n" + sign},
+		{"a slug with code after a tab", "the-contract", head, "### The contract\n\n", "\t# install\n" + sign},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "f1.md"), []byte(tt.before+tt.section+tt.after), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			want := tt.section
+			if tt.after != "" {
+				// The line break before the heading that ends it is not kept.
+				want = strings.TrimSuffix(want, "\n")
+			}
+			got, err := SpecSection(dir, "", "f1.md#"+tt.anchor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("SpecSection(%q) = %q\nwant %q", tt.anchor, got, want)
+			}
+		})
+	}
+}
+
+// TestSpecSectionOfEveryTask: atomize goes in or out of code at every ``` line
+// and does not know ~~~, so one stray fence makes it and Markdown read the rest
+// of the file differently. It still reads the four tasks here, and each has to
+// keep its own section.
+func TestSpecSectionOfEveryTask(t *testing.T) {
+	const (
+		one = "### F1.1.T1 — One\n\nWrite the README:\n\n"
+		end = "\nThe end of one.\n\n"
+	)
+	rest := []string{
+		"### F1.1.T2 — Two\n\nTwo.\n\n",
+		"### F1.1.T3 — Three\n\n```go\nfunc Three()\n```\n\n",
+		"### F1.1.T4 — Four\n\nFour.\n",
+	}
+	tests := []struct{ name, first string }{
+		{"a fence in a fence of the same length", one + "```markdown\n# App\n```bash\nnpm i\n```\nDone.\n```\n" + end},
+		{"and a heading after the inner one", one + "```markdown\n# App\n```bash\nnpm i\n```\n## Config\n```\n" + end},
+		{"a tilde fence that never closes", one + "~~~sh\nnpm i\n" + end},
+		{"a tilde fence around a backtick one", one + "~~~md\n```sh\nnpm i\n```\n~~~\n" + end},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "f1.md")
+			sections := append([]string{tt.first}, rest...)
+			spec := "# F1 — P\n\n## F1.1 — K\n\n" + strings.Join(sections, "")
+			if err := os.WriteFile(path, []byte(spec), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tasks := atomize.ParseText(spec, path, dir, "").Tasks
+			if len(tasks) != len(sections) {
+				t.Fatalf("atomize read %d tasks, want %d", len(tasks), len(sections))
+			}
+			for i, task := range tasks {
+				want := sections[i]
+				if i < len(sections)-1 {
+					want = strings.TrimSuffix(want, "\n")
+				}
+				if got, err := SpecSection(dir, "", task.SpecRef); err != nil || got != want {
+					t.Errorf("SpecSection(%s) = %q, %v\nwant %q", task.SpecRef, got, err, want)
+				}
+			}
+		})
+	}
+}
+
+// TestSpecSectionOfATaskInATildeFence: atomize and HasAnchor read that task, so
+// it has a section.
+func TestSpecSectionOfATaskInATildeFence(t *testing.T) {
+	const spec = "~~~md\n### F1.1.T1 — An example\n\nText.\n~~~\n"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f1.md"), []byte(spec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !HasAnchor(spec, "F1.1.T1") {
+		t.Error("HasAnchor = false, want true")
+	}
+	want := strings.TrimPrefix(spec, "~~~md\n")
+	if got, err := SpecSection(dir, "", "f1.md#F1.1.T1"); err != nil || got != want {
+		t.Errorf("SpecSection = %q, %v, want %q", got, err, want)
 	}
 }
 
