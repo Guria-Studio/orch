@@ -67,6 +67,8 @@ export function AttentionButton({ items, onOpenTask, onOpenProject }: Props) {
         <span aria-hidden="true">!</span>
       </button>
       {open && (
+        // 12rem: the title strip and the three rail buttons above this one
+        // (168 px), and 24 px to spare. A new one above it changes the number.
         <div role="group" aria-label={t("agentsPanel.attention.title")} className="absolute left-full top-0 z-50 ml-2 flex max-h-[calc(100vh-12rem)] w-64 flex-col overflow-y-auto rounded-md border bg-popover p-1 text-xs shadow-md">
           <div className="px-2 py-1 font-medium">{t("agentsPanel.attention.title")}</div>
           {items.map((it, i) => {

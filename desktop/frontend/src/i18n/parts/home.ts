@@ -127,7 +127,7 @@ export const pt = {
   "home.attention.looping": "em loop: o agente repete a mesma chamada",
   "home.attention.run_died": "a execução morreu com trabalho pendente",
   "home.attention.other": "precisa de atenção",
-  "home.attention.more": "mais {n} não exibidos",
+  "home.attention.more": "mais {n} sem mostrar",
 
   "home.working.title": "Trabalhando",
   "home.working.none": "Nenhum agente está trabalhando.",
