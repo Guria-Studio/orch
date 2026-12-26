@@ -519,7 +519,7 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 		reviewer = next
 	}
 	for _, f := range verdict.Findings {
-		res.Findings = append(res.Findings, contract.VerifyFinding(f))
+		res.Findings = append(res.Findings, contract.VerifyFinding{Severity: f.Severity, File: f.File, Line: f.Line, Title: f.Title, Detail: f.Detail})
 	}
 	if !verdict.Blocks() {
 		return ""

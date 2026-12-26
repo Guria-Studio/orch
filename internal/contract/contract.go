@@ -138,6 +138,9 @@ type VerifyResult struct {
 	// is not failed for it, and not counted as reviewed either (#539).
 	// DescribeReviewGaps words it; ShortReviewReason leaves the details out.
 	ReviewUnavailable string
+	// ReviewFallback says why Open Code Review did not run when another
+	// provider reviewed in its place.
+	ReviewFallback string
 	// ReviewDurationS is how long the review took, every try included and
 	// completed or not; 0 when none was asked for.
 	ReviewDurationS float64
@@ -224,6 +227,11 @@ type VerifyFinding struct {
 	Line     int    `json:"line,omitempty"`
 	Title    string `json:"title"`
 	Detail   string `json:"detail,omitempty"`
+	// Level and Category are Open Code Review's own words for a finding
+	// (critical, high, medium, low; security, bug, …), "" from another
+	// reviewer or when it gave none.
+	Level    string `json:"level,omitempty"`
+	Category string `json:"category,omitempty"`
 }
 
 // E2ESummary is an E2E run in counts, and where its full report is.
