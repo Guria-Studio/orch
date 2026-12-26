@@ -23,19 +23,19 @@ describe("AttentionButton", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 
-  it("names the count: 2 tasks need you", () => {
+  it("names the count: 2 need you", () => {
     mount();
-    expect(screen.getByRole("button", { name: "2 tasks need you" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "2 need you" })).toBeTruthy();
   });
 
   it("names a single task in the singular", () => {
     mount(items.slice(0, 1));
-    expect(screen.getByRole("button", { name: "1 task needs you" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "1 needs you" })).toBeTruthy();
   });
 
   it("a click opens the list with project, task id, title and reason", () => {
     mount();
-    fireEvent.click(screen.getByRole("button", { name: "2 tasks need you" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 need you" }));
     expect(screen.getByText("Alpha · F1.T1")).toBeTruthy();
     expect(screen.getByText("Wire the thing")).toBeTruthy();
     expect(screen.getByText("Question pending")).toBeTruthy();
@@ -46,7 +46,7 @@ describe("AttentionButton", () => {
 
   it("Enter on an item calls onOpenTask with its projectBase and task id and closes", () => {
     const onOpenTask = mount();
-    fireEvent.click(screen.getByRole("button", { name: "2 tasks need you" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 need you" }));
     fireEvent.keyDown(screen.getByRole("button", { name: /Beta/ }), { key: "Enter" });
     expect(onOpenTask).toHaveBeenCalledTimes(1);
     expect(onOpenTask).toHaveBeenCalledWith("beta", "F2.T3");
@@ -55,7 +55,7 @@ describe("AttentionButton", () => {
 
   it("Esc closes and focuses the dot", () => {
     mount();
-    const dot = screen.getByRole("button", { name: "2 tasks need you" });
+    const dot = screen.getByRole("button", { name: "2 need you" });
     fireEvent.click(dot);
     expect(screen.getByText("Wire the thing")).toBeTruthy();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
@@ -65,7 +65,7 @@ describe("AttentionButton", () => {
 
   it("arrow keys move between items", () => {
     mount();
-    fireEvent.click(screen.getByRole("button", { name: "2 tasks need you" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 need you" }));
     const first = screen.getByRole("button", { name: /Alpha/ });
     const second = screen.getByRole("button", { name: /Beta/ });
     expect(document.activeElement).toBe(first);
@@ -132,7 +132,35 @@ describe("AttentionButton reasons and a died run", () => {
 describe("AttentionButton with a cut list", () => {
   it("says there are more than it counts", () => {
     mount([{ ...items[0], more: true }]);
-    const dot = screen.getByRole("button", { name: "1+ tasks need you" });
+    const dot = screen.getByRole("button", { name: "1+ need you" });
     expect(dot.textContent).toBe("1+!");
+  });
+});
+
+describe("AttentionButton with more rows than the window holds", () => {
+  it("scrolls inside its own list, and the arrows do not move the page", () => {
+    const scrolled = vi.fn(function (this: Element) {});
+    Element.prototype.scrollIntoView = scrolled;
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "2 need you" }));
+    const list = screen.getByRole("group");
+    expect(list.className).toContain("overflow-y-auto");
+    expect(list.className).toMatch(/max-h-\[calc\(100vh-/);
+
+    focus.mockClear();
+    scrolled.mockClear();
+    fireEvent.keyDown(screen.getByRole("button", { name: /Alpha/ }), { key: "ArrowDown" });
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+    expect(scrolled.mock.contexts[0]).toBe(screen.getByRole("button", { name: /Beta/ }));
+    focus.mockRestore();
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it("words a reason it does not know in neutral terms", () => {
+    mount([{ ...items[0], reason: "other" }]);
+    fireEvent.click(screen.getByRole("button", { name: "1 needs you" }));
+    expect(screen.getByText("Needs attention")).toBeTruthy();
   });
 });

@@ -2,13 +2,17 @@ import { projectBase, type AttentionReason, type NeedsAttention, type Project, t
 
 // docs/arch/005-orca-style-sidebar.md C6 and decision D9. Signatures from F12.1.
 export type { AttentionReason } from "./api";
-export type AttentionItem = { projectBase: string; projectName: string; projectRoot: string; taskId: string; title: string; reason: AttentionReason; at: string; detail: string; more?: boolean }; // more: urgent items may be missing
+export type AttentionItem = { projectBase: string; projectName: string; projectRoot: string; taskId: string; title: string; reason: ShownReason; at: string; detail: string; more?: boolean }; // more: urgent items may be missing
 export type OperatorReason = "question" | "stalled" | "looping";
+// "other": a reason a newer server has and this app does not.
+export type ShownReason = AttentionReason | "other";
 
 // What needs a person is decided by the server (internal/project/attention.go),
-// whose list each project carries. Its reasons, the most urgent first.
-const URGENCY: AttentionReason[] = ["run_died", "question", "blocked", "stalled", "looping", "ci_failing", "budget_wait"];
-export const byUrgency = (a: AttentionReason, b: AttentionReason): number => URGENCY.indexOf(a) - URGENCY.indexOf(b);
+// whose list each project carries. Its reasons, the most urgent first; one
+// this app does not know goes last among the urgent ones.
+const URGENCY: ShownReason[] = ["run_died", "question", "blocked", "stalled", "looping", "ci_failing", "other", "budget_wait"];
+export const byUrgency = (a: ShownReason, b: ShownReason): number => URGENCY.indexOf(a) - URGENCY.indexOf(b);
+export const shownReason = (r: string): ShownReason => URGENCY.find((known) => known === r) ?? "other";
 
 // Unparseable timestamps sort last, so a bad value never throws the order off.
 const millis = (s: string): number => {
@@ -25,10 +29,11 @@ export const newestFirst = (a: string, b: string): number => {
 const mayHideUrgent = (list: NeedsAttention) => list.total > list.items.length && !list.items.some((i) => i.reason === "budget_wait");
 
 // Fallback for older servers, which send no list: the page's own rules for
-// one task, by precedence question > stalled > ci_failing.
-function olderServerReason(t: Task): "question" | "stalled" | "ci_failing" | null {
+// one task, by precedence question > stalled > looping > ci_failing.
+function olderServerReason(t: Task): OperatorReason | "ci_failing" | null {
   if (t.status === "blocked" && t.question) return "question";
   if (t.status === "in-progress" && t.stalled) return "stalled";
+  if (t.status === "in-progress" && t.looping) return "looping";
   return t.ci_status === "failure" && t.status !== "done" ? "ci_failing" : null;
 }
 
@@ -53,7 +58,7 @@ export function railAttention(projects: ProjectTasks[]): AttentionItem[] {
       const more = mayHideUrgent(p.needs_attention) ? { more: true } : {};
       for (const i of p.needs_attention.items) {
         if (i.reason === "budget_wait") continue;
-        items.push({ ...where, taskId: i.task_id, title: i.title, reason: i.reason, at: i.since, detail: i.detail, ...more });
+        items.push({ ...where, taskId: i.task_id, title: i.title, reason: shownReason(i.reason), at: i.since, detail: i.detail, ...more });
       }
       continue;
     }

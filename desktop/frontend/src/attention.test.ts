@@ -173,3 +173,23 @@ describe("a list the server cut", () => {
     expect(needsOperator(t, cut([item("A", "budget_wait")]))).toBeNull();
   });
 });
+
+describe("a reason from a newer server", () => {
+  it("sorts last among the urgent ones, as other", () => {
+    const p = served([item("N", "brand_new" as AttentionReason), item("", "run_died"), item("C", "ci_failing")]);
+    expect(railAttention([p]).map((i) => [i.taskId, i.reason])).toEqual([
+      ["", "run_died"],
+      ["C", "ci_failing"],
+      ["N", "other"],
+    ]);
+  });
+});
+
+describe("a looping task in /api/tasks", () => {
+  it("is read by the page's rules", () => {
+    const t = task({ id: "T1", status: "in-progress", looping: true });
+    expect(needsOperator(t, project({ tasks: [t] }))).toBe("looping");
+    expect(needsOperator(t, project({ tasks: [t], needs_attention: { items: [], total: 60 } }))).toBe("looping");
+    expect(railAttention([project({ tasks: [t] })]).map((i) => i.reason)).toEqual(["looping"]);
+  });
+});

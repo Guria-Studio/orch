@@ -17,8 +17,14 @@ export function AttentionButton({ items, onOpenTask, onOpenProject }: Props) {
   const wasOpen = useRef(false);
   const picked = useRef(false);
 
+  // Focus without scrolling the page; the row comes into view in the list.
+  const show = (row: HTMLButtonElement | null | undefined) => {
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: "nearest" });
+  };
+
   useEffect(() => {
-    if (open) rows.current.find(Boolean)?.focus();
+    if (open) show(rows.current.find(Boolean));
     else if (wasOpen.current && !picked.current) dot.current?.focus();
     wasOpen.current = open;
     picked.current = false;
@@ -37,7 +43,7 @@ export function AttentionButton({ items, onOpenTask, onOpenProject }: Props) {
   const move = (from: number, step: number) => {
     const buttons = rows.current.slice(0, items.length).filter((b) => b !== null);
     const at = buttons.indexOf(rows.current[from]!);
-    buttons[(at + step + buttons.length) % buttons.length]?.focus();
+    show(buttons[(at + step + buttons.length) % buttons.length]);
   };
   const row = "flex flex-col items-start rounded px-2 py-1 text-left";
 
@@ -61,7 +67,7 @@ export function AttentionButton({ items, onOpenTask, onOpenProject }: Props) {
         <span aria-hidden="true">!</span>
       </button>
       {open && (
-        <div role="group" aria-label={t("agentsPanel.attention.title")} className="absolute left-full top-0 z-50 ml-2 flex w-64 flex-col rounded-md border bg-popover p-1 text-xs shadow-md">
+        <div role="group" aria-label={t("agentsPanel.attention.title")} className="absolute left-full top-0 z-50 ml-2 flex max-h-[calc(100vh-12rem)] w-64 flex-col overflow-y-auto rounded-md border bg-popover p-1 text-xs shadow-md">
           <div className="px-2 py-1 font-medium">{t("agentsPanel.attention.title")}</div>
           {items.map((it, i) => {
             const key = `${it.projectBase}/${it.taskId}/${it.reason}`;

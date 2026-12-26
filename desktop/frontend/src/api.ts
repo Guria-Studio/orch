@@ -62,6 +62,7 @@ export type Task = {
   max_attempts?: number;
   merged_locally?: boolean;
   stalled?: boolean;
+  looping?: boolean; // its agent keeps making the same call
   question?: { text: string; options?: string[] };
   // The tool calls the CLI refused the latest attempt without asking (an
   // orch older than the field never sends it).

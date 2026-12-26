@@ -26,4 +26,11 @@ describe("Home's attention list", () => {
     expect(onOpenFolder).toHaveBeenCalledWith("/code/orch");
     expect(onOpenTask).not.toHaveBeenCalled();
   });
+
+  it("says how many the server left out", async () => {
+    const now = { run: null, working: [], needs_attention: { items: [{ task_id: "T-1", title: "One", reason: "blocked", since: "", detail: "" }], total: 8 } };
+    vi.stubGlobal("fetch", async (url: string) => ({ ok: url.endsWith("/now"), json: async () => now }));
+    render(<Home workspaces={[workspace]} conversations={[]} chatOrder={[]} onInit={vi.fn()} onOpenFolder={vi.fn()} onOpenTask={vi.fn()} onOpenChat={vi.fn()} />);
+    expect(await screen.findByText("7 more not shown")).toBeTruthy();
+  });
 });

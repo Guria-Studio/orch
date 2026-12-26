@@ -28,6 +28,8 @@ export const en = {
   "home.attention.question": "question pending",
   "home.attention.looping": "looping: the agent repeats the same call",
   "home.attention.run_died": "the run died with work left",
+  "home.attention.other": "needs attention",
+  "home.attention.more": "{n} more not shown",
 
   "home.working.title": "Working",
   "home.working.none": "No agent is working.",
@@ -75,6 +77,8 @@ export const es = {
   "home.attention.question": "pregunta pendiente",
   "home.attention.looping": "en bucle: el agente repite la misma llamada",
   "home.attention.run_died": "la ejecución murió con trabajo pendiente",
+  "home.attention.other": "requiere atención",
+  "home.attention.more": "{n} más sin mostrar",
 
   "home.working.title": "Trabajando",
   "home.working.none": "Ningún agente está trabajando.",
@@ -122,6 +126,8 @@ export const pt = {
   "home.attention.question": "pergunta pendente",
   "home.attention.looping": "em loop: o agente repete a mesma chamada",
   "home.attention.run_died": "a execução morreu com trabalho pendente",
+  "home.attention.other": "precisa de atenção",
+  "home.attention.more": "mais {n} não exibidos",
 
   "home.working.title": "Trabalhando",
   "home.working.none": "Nenhum agente está trabalhando.",
