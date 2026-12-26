@@ -69,8 +69,9 @@ type fakeState struct {
 	inFlight    []state.Dispatch
 	inFlightErr error
 	// runEnds is how each run ended, by run id; a run not in it has no events.
-	runEnds   map[string]state.RunEnd
-	runEndErr error
+	runEnds      map[string]state.RunEnd
+	runEndErr    error
+	serverEvents []state.Event
 	// eventAsks counts the calls of LastEventByTask.
 	eventAsks int
 	// allEventAsks counts the calls of AllEvents.
@@ -100,6 +101,8 @@ func (f *fakeState) Events(_ context.Context, taskID string, n int) ([]state.Eve
 	}
 	return out, nil
 }
+
+func (f *fakeState) Runs(context.Context) ([]state.Run, error) { return f.runs, nil }
 
 func (f *fakeState) LatestRun(context.Context) (state.Run, error) {
 	if f.runsErr != nil {
@@ -223,6 +226,10 @@ func (f *fakeState) appendEvent(e state.Event) {
 
 func (f *fakeState) CountDoneLastNDays(_ context.Context, _ int) (int, error) {
 	return f.done7d, f.done7dErr
+}
+
+func (f *fakeState) ServerEvents(context.Context, time.Time) ([]state.Event, error) {
+	return f.serverEvents, nil
 }
 
 func (f *fakeState) LastEventByTask(_ context.Context, taskIDs []string) (map[string]state.Event, error) {
@@ -840,4 +847,80 @@ func TestTaskDetailServesTheDatabasesComments(t *testing.T) {
 func (f *fakeState) LatestQuota(_ context.Context, backend string) (state.ProviderQuota, bool, error) {
 	q, ok := f.quotas[backend]
 	return q, ok, nil
+}
+
+// handedOver is T-1 handed over from the route testTasksJSON names, with the
+// values as the database returns them.
+func handedOver() state.Event {
+	return state.Event{TaskID: "T-1", EventType: "escalate", TS: "2026-09-16T10:20:00Z", Extra: map[string]any{
+		"from_route": "claude/sonnet", "to_route": "claude/opus", "cause": "stalled", "after_s": float64(612),
+		"ci_attempts": float64(2), "pr_url": "https://example.test/pr/1",
+	}}
+}
+
+var wantHandover = map[string]any{
+	"from": "claude/sonnet", "to": "claude/opus", "cause": "stalled",
+	"at": "2026-09-16T10:20:00Z", "after_s": float64(612),
+}
+
+// handoverCases are what both routes that name a task's route must agree on.
+var handoverCases = []struct {
+	name   string
+	events []state.Event
+	want   map[string]any
+}{
+	{"after an escalate", []state.Event{handedOver()}, wantHandover},
+	{"with none", []state.Event{{TaskID: "T-1", EventType: "dispatch", TS: "2026-09-16T10:00:00Z"}}, nil},
+	{"after the model is edited", []state.Event{handedOver(), {
+		TaskID: "T-1", EventType: "task_edited", TS: "2026-09-16T10:30:00Z", Extra: map[string]any{"fields": []any{"model"}},
+	}}, nil},
+}
+
+// checkHandover fails when row's handover is not want, or is there at all
+// when want is nil.
+func checkHandover(t *testing.T, where string, row, want map[string]any) {
+	t.Helper()
+	got, present := row["handover"]
+	switch {
+	case row == nil:
+		t.Errorf("%s: no T-1", where)
+	case want == nil && present:
+		t.Errorf("%s: handover = %v, want no key", where, got)
+	case want != nil && !reflect.DeepEqual(got, want):
+		t.Errorf("%s: handover = %v, want %v", where, got, want)
+	}
+}
+
+func TestATaskSaysWhoHasItNow(t *testing.T) {
+	for _, tt := range handoverCases {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeState{events: tt.events}
+			s := newReadServer(t, f)
+			var list struct {
+				Tasks []map[string]any `json:"tasks"`
+			}
+			decode(t, get(t, s, "/api/tasks"), &list)
+			// One read of the log for the whole list, none per task.
+			if f.allEventAsks != 1 {
+				t.Errorf("the log was read %d times for the list, want once", f.allEventAsks)
+			}
+			var detail map[string]any
+			decode(t, get(t, s, "/api/task/T-1"), &detail)
+			var row map[string]any
+			for _, r := range list.Tasks {
+				if r["id"] == "T-1" {
+					row = r
+				} else {
+					if _, ok := r["handover"]; ok {
+						t.Errorf("%v: handover = %v, want no key", r["id"], r["handover"])
+					}
+				}
+			}
+			checkHandover(t, "list", row, tt.want)
+			checkHandover(t, "detail", detail, tt.want)
+			if row["model"] != "claude/sonnet" {
+				t.Errorf("model = %v, want the one in tasks.json", row["model"])
+			}
+		})
+	}
 }

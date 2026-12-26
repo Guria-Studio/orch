@@ -37,6 +37,33 @@ describe("Home's attention list", () => {
   });
 });
 
+describe("Home with a paused model server", () => {
+  it("lists it beside the task's own item, with the reason in words in the tooltip", async () => {
+    const item = (reason: string, detail: string) => ({ task_id: "T-1", title: "One", reason, since: "", detail });
+    const now = { run: null, working: [], needs_attention: { items: [item("server_down", "http://a:1 (key): pi/a"), item("blocked", "no token")], total: 2 } };
+    vi.stubGlobal("fetch", async (url: string) => ({ ok: url.endsWith("/now"), json: async () => now }));
+    const errors = vi.spyOn(console, "error");
+    setLanguage("es");
+    render(<Home workspaces={[workspace]} conversations={[]} chatOrder={[]} onInit={vi.fn()} onOpenFolder={vi.fn()} onOpenTask={vi.fn()} onOpenChat={vi.fn()} />);
+    expect(await screen.findByTitle("http://a:1 (rechaza la clave): pi/a")).toHaveProperty("textContent", "servidor del modelo no disponible");
+    expect(screen.getByText("bloqueada: no token")).toBeTruthy();
+    expect(errors).not.toHaveBeenCalled(); // two rows of one task need two keys
+    errors.mockRestore();
+  });
+});
+
+describe("Home with a task that was handed over", () => {
+  it("shows the route its agent has now, with the same words as the task page", async () => {
+    const d = (task_id: string, handover?: object) => ({ task_id, title: task_id, provider: "claude", model: "pi/small", attempt: 1, max_attempts: 0, started_at: "", stalled: false, handover });
+    const now = { run: null, working: [d("T-1", { from: "pi/small", to: "claude/sonnet", cause: "timeout", at: "", after_s: 60 }), d("T-2")] };
+    vi.stubGlobal("fetch", async (url: string) => ({ ok: url.endsWith("/now"), json: async () => now }));
+    render(<Home workspaces={[workspace]} conversations={[]} chatOrder={[]} onInit={vi.fn()} onOpenFolder={vi.fn()} onOpenTask={vi.fn()} onOpenChat={vi.fn()} />);
+    expect(await screen.findByText("claude/sonnet")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Handed over" }).getAttribute("title")).toBe("From pi/small: it ran out of time, after 1m");
+    expect(screen.queryByText("pi/small")).toBeNull(); // T-2 is as before: no model
+  });
+});
+
 // The run that ended is told by the system's notice too (desktop/notices.go):
 // Home must not say under it that nothing needs the person.
 describe("Home with nothing on the list, after a run that ended", () => {

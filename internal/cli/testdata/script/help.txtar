@@ -17,6 +17,7 @@ stdout '^  status .*quick'
 stdout '^  explain .*plain words'
 stdout '^  tasks .*every task'
 stdout '^  tui .*while a run'
+stdout '^  wait .*Wait until'
 
 # Plumbing the task scripts and the sandbox launcher call is hidden from the
 # list.

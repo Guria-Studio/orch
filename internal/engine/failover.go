@@ -48,8 +48,11 @@ func (s *Scheduler) isExhausted(b model.Backend) bool {
 func (s *Scheduler) nextFailover(route model.RouteEntry) (model.RouteEntry, bool) {
 	for i, key := range route.Failover {
 		next, ok := s.Routes[key]
-		if !ok || s.isExhausted(next.Backend) {
+		if !ok || s.isExhausted(next.Backend) || route.Handed && next.SmallTasks() {
 			continue
+		}
+		if route.Handed {
+			next = s.handed(next)
 		}
 		if len(next.Failover) == 0 {
 			next.Failover = route.Failover[i+1:]

@@ -604,3 +604,22 @@ func TestOrchTasksSaysHowToFixAdvice(t *testing.T) {
 
 // oneLine is s with every run of spaces and newlines as one space.
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// The two places where following the supervision loop word by word would say
+// all went well when it did not: a run that refused to start leaves the one
+// before it to be read, and handling an item of an ended run resumes nothing.
+func TestOrchSkillSupervisionDoesNotReportAnotherRunAsDone(t *testing.T) {
+	s, ok := skills.Get("orch")
+	if !ok {
+		t.Fatal("orch is not embedded")
+	}
+	text := oneLine(s.Content)
+	for _, want := range []string{
+		"If it is not your run, do not act on the exit code:",
+		"if `run.status` is `ended`, start `orch run` again, then call `orch wait`",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the orch skill no longer says %q", want)
+		}
+	}
+}

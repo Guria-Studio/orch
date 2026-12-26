@@ -1,0 +1,52 @@
+# orch wait: the exit codes and the shape of --json, on runs `orch run` really
+# made. No task is ready in them, so nothing is dispatched.
+
+# Nothing ran yet: an error, and no database is made.
+! exec orch wait --grace 0 --project-root done-proj
+stderr 'never had one'
+! stdout .
+! exists done-proj/.orchestrator/state
+
+# A finished run with nothing to see: 0.
+exec orch run --project-root done-proj
+exec orch wait --grace 0 --project-root done-proj
+stdout '^run ended finished$'
+! stderr .
+exec orch wait --grace 0 --json --project-root done-proj
+stdout '^\{"reason":"run_ended","at":"[0-9T:-]+Z","run":\{"run_id":"[^"]+","status":"ended",.*"end_reason":"finished".*\},"needs_attention":\{"items":\[\],"total":0\}\}$'
+
+# A blocked task: 3, though the run finished.
+exec orch run --project-root blocked-proj
+! exec orch wait --grace 0 --project-root blocked-proj
+stdout '^F0\.1\.T1  blocked'
+! stdout '^run '
+! exec orch wait --grace 0 --json --project-root blocked-proj
+stdout '^\{"reason":"attention","at":"[^"]+","run":\{.*\},"needs_attention":\{"items":\[\{"task_id":"F0\.1\.T1",.*\}\],"total":1\}\}$'
+
+# Already reported, so --since skips it; the run is over, so the end still says
+# it, and not with 0.
+! exec orch wait --grace 0 --since 2100-01-01T00:00:00Z --project-root blocked-proj
+stdout '^run ended finished\nF0\.1\.T1  blocked'
+
+# A run of the Python line, its process long gone, in a database that line
+# wrote: wait does not migrate it, and says what does.
+! exec orch wait --timeout 1ns --project-root billing-api --project-id billing-api
+stderr 'schema version 5.*`orch status --project-root billing-api --project-id billing-api`'
+! stdout .
+exec orch status --project-root billing-api --project-id billing-api
+! exec orch wait --grace 0 --project-root billing-api --project-id billing-api
+stdout .
+
+# Not an orch project.
+! exec orch wait --project-root empty
+stderr 'missing tasks.json'
+
+-- empty/.keep --
+-- done-proj/tasks.json --
+{"meta":{},"phases":[],"tasks":[{"id":"F0.1.T1","phase":0,"title":"One","model":"claude/sonnet","status":"done","dependencies":[]}]}
+-- done-proj/scripts/task-start.sh --
+#!/bin/sh
+-- blocked-proj/tasks.json --
+{"meta":{},"phases":[],"tasks":[{"id":"F0.1.T1","phase":0,"title":"One","model":"claude/sonnet","status":"blocked","dependencies":[]}]}
+-- blocked-proj/scripts/task-start.sh --
+#!/bin/sh

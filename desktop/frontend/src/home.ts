@@ -1,4 +1,4 @@
-import { projectBase, type NeedsAttention, type NeedsAttentionItem, type ProjectRun, type ProjectTasks } from "./api";
+import { projectBase, type Handover, type NeedsAttention, type NeedsAttentionItem, type ProjectRun, type ProjectTasks } from "./api";
 import { byUrgency, newestFirst, shownReason, type ShownReason } from "./attention";
 import type { CiConfig } from "./delivery";
 import type { Quota } from "./shell/Usage";
@@ -14,6 +14,7 @@ export type NowDispatch = {
   phase: number;
   provider: string;
   model: string;
+  handover?: Handover | null;
   attempt: number;
   max_attempts: number; // config.yaml's retry.max_attempts; 0 when unset
   started_at: string;
@@ -65,12 +66,13 @@ const time = (iso: string) => Date.parse(iso) || 0;
 // What needs a person, across projects. The list is the server's
 // (needs_attention): by urgency, then newest first, a budget wait last. A
 // server older than it gets olderServerAttention.
-export type AttentionKind = "run_died" | "question" | "blocked" | "stalled" | "looping" | "ci" | "other" | "budget";
+export type AttentionKind = "run_died" | "question" | "server_down" | "blocked" | "stalled" | "looping" | "ci" | "other" | "budget";
 // taskId is "" for a run that died: it opens the folder.
 export type Attention = Where & { projectRoot: string; kind: AttentionKind; detail: string; resetAt?: string; at: string };
 const REASON: Record<AttentionKind, ShownReason> = {
   run_died: "run_died",
   question: "question",
+  server_down: "server_down",
   blocked: "blocked",
   stalled: "stalled",
   looping: "looping",
@@ -161,9 +163,10 @@ export const unfinishedRuns = (list: ProjectNow[]): ProjectTasks[] =>
 
 // The agents at work across projects, newest first. A stalled or looping one
 // that Needs attention shows is there instead.
-export type Working = Where & { provider: string; attempt: number; maxAttempts: number; startedAt: string };
+export type Working = Where & { model: string; handover?: Handover | null; provider: string; attempt: number; maxAttempts: number; startedAt: string };
 export function workingNow(list: ProjectNow[]): Working[] {
-  const shown = new Set(needsAttention(list).map((a) => `${a.projectBase}/${a.taskId}`));
+  // A paused server's item is not about the agent of the task that found it.
+  const shown = new Set(needsAttention(list).flatMap((a) => (a.kind === "server_down" ? [] : [`${a.projectBase}/${a.taskId}`])));
   return list
     .flatMap(({ project: p, now }) =>
       (now?.working ?? [])
@@ -175,6 +178,8 @@ export function workingNow(list: ProjectNow[]): Working[] {
           taskId: d.task_id,
           title: d.title || d.task_id,
           provider: d.provider,
+          model: d.model,
+          handover: d.handover,
           attempt: d.attempt,
           maxAttempts: d.max_attempts,
           startedAt: d.started_at,

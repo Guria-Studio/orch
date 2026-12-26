@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 // The two reads sprint health is built from: how fast the project is going,
@@ -76,6 +77,46 @@ func (b *SQLite) CountDoneLastNDays(ctx context.Context, days int) (int, error) 
 		return 0, fmt.Errorf("count tasks done in the last %d days: %w", days, err)
 	}
 	return n, nil
+}
+
+// serverEventsQuery is ServerEvents' one query, on its own so that a test can
+// ask SQLite how it runs it.
+func serverEventsQuery(projectID string, since time.Time) (string, []any) {
+	// +id: ordering by the bare column would make SQLite walk the whole log in
+	// id order instead of searching it by time.
+	return `SELECT id, run_id, event_type, task_id, COALESCE(backend, ''), ts, COALESCE(extra_json, '{}')
+	   FROM events
+	  WHERE project_id = ? AND ts >= ? AND event_type IN ('route_paused', 'route_resumed')
+	  ORDER BY +id`, []any{projectID, FormatTS(since)}
+}
+
+// ServerEvents is the project's route_paused and route_resumed rows from since
+// on, oldest first: what says which model servers are paused.
+func (b *SQLite) ServerEvents(ctx context.Context, since time.Time) ([]Event, error) {
+	q, args := serverEventsQuery(b.projectID, since)
+	rows, err := b.db.read.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query the paused servers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []Event
+	for rows.Next() {
+		var (
+			e     Event
+			extra string
+		)
+		if err := rows.Scan(&e.ID, &e.RunID, &e.EventType, &e.TaskID,
+			&e.Backend, &e.TS, &extra); err != nil {
+			return nil, fmt.Errorf("scan event row: %w", err)
+		}
+		e.Extra = decodeExtra(extra)
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate the paused servers: %w", err)
+	}
+	return out, nil
 }
 
 // LastEventByTask returns the newest event for each of the given task ids.

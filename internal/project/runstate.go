@@ -32,6 +32,14 @@ type RunInfo struct {
 	// OthersLive says an agent of another run is alive: with --task-locks
 	// several runs work on one project, and the newest may end first.
 	OthersLive bool
+	// Others is the runs, beside this one, whose process is at work.
+	Others []LiveRun
+}
+
+// LiveRun names a run at work.
+type LiveRun struct {
+	RunID     string
+	StartedAt string
 }
 
 // RunWire is a run as a client reads it: the same names and the same rule from
@@ -154,6 +162,8 @@ func JudgeRun(run Run, end RunEnd, ev RunEvidence) RunInfo {
 // RunInfoReader is the slice of the backend ReadRun needs.
 type RunInfoReader interface {
 	RunReader
+	// Runs is every run of the project.
+	Runs(ctx context.Context) ([]Run, error)
 	RunEnd(ctx context.Context, runID string) (RunEnd, error)
 	InFlightDispatches(ctx context.Context) ([]Dispatch, error)
 }
@@ -194,7 +204,37 @@ func ReadRun(ctx context.Context, r RunInfoReader, stateDir string) (*RunInfo, e
 		}
 		info = JudgeRun(run, end, ev)
 	}
+	if info.Others, err = otherLiveRuns(ctx, r, run.RunID, ev); err != nil {
+		return nil, err
+	}
 	return &info, nil
+}
+
+// otherLiveRuns is which runs beside latest have their process at work. Only
+// one that names a live pid is asked for its end, so the runs long over cost no
+// query of their own.
+func otherLiveRuns(ctx context.Context, r RunInfoReader, latest string, ev RunEvidence) ([]LiveRun, error) {
+	runs, err := r.Runs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []LiveRun
+	for _, run := range runs {
+		if run.RunID == latest || run.ParentPID == 0 {
+			continue
+		}
+		if alive, _ := ev.Process(run.ParentPID); !alive {
+			continue
+		}
+		end, err := r.RunEnd(ctx, run.RunID)
+		if err != nil {
+			return nil, err
+		}
+		if JudgeRun(run, end, ev).State == RunLive {
+			out = append(out, LiveRun{RunID: run.RunID, StartedAt: run.StartedAt})
+		}
+	}
+	return out, nil
 }
 
 // probeProcess is RunEvidence.Process on this machine. The start time is asked

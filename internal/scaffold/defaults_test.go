@@ -80,6 +80,9 @@ var leftOutOfScaffold = map[string]string{ // #nosec G101 -- config key names an
 	"watch.liveness":                   "advanced",
 	"watch.min_cpu_pct":                "advanced",
 	"radar":                            "advanced",
+	"supervision.small_attempts":       "F29: the scaffold writes no supervision block",
+	"supervision.max_handovers":        "F29: the scaffold writes no supervision block",
+	"supervision.cut_stuck_small":      "F29: the scaffold writes no supervision block",
 }
 
 // The defaults live twice: config.Defaults(), which a config without a key

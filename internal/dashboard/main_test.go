@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -17,5 +18,17 @@ func TestMain(m *testing.M) {
 	if !testing.Verbose() {
 		slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}
-	os.Exit(m.Run())
+	// The skills page reads CODEX_HOME, or ~/.codex without it: not this
+	// machine's.
+	codex, err := os.MkdirTemp("", "orch-test-codex-")
+	if err == nil {
+		err = os.Setenv("CODEX_HOME", codex)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tests: no codex home:", err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(codex)
+	os.Exit(code)
 }

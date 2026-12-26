@@ -97,6 +97,23 @@ exec orch task salvage --id T-2 --accept orch/T-2-salvage-20261022T213000Z --pro
 stderr 'debug.js:1: console.log'
 stdout '^T-2: done'
 
+# Conflict markers are the person's to decide on: accepted, and named.
+exec git checkout -q -b orch/T-3-salvage-20261022T213000Z main
+cp $WORK/marked.txt marked.txt
+exec git add marked.txt
+exec git commit -q -m 'markers'
+exec git checkout -q main
+exec orch task salvage --id T-3 --accept orch/T-3-salvage-20261022T213000Z --project-root $WORK/sproj
+stderr 'conflict markers'
+stderr 'marked.txt'
+stdout '^T-3: done'
+
+-- marked.txt --
+<<<<<<< HEAD
+a
+=======
+b
+>>>>>>> main
 -- key.txt --
 -----BEGIN PRIVATE KEY-----
 -- dotenv --
@@ -106,7 +123,7 @@ console.log("x")
 -- deliverable.md --
 # Search and filters
 -- sproj/tasks.json --
-{"tasks":[{"id":"T-1","phase":1,"title":"document the filters","model":"claude/haiku","status":"blocked","dependencies":[],"estimateHours":1.0,"files":[],"specRef":"","reason":"close failed"},{"id":"T-2","phase":1,"title":"other","model":"claude/haiku","status":"todo","dependencies":[],"estimateHours":1.0,"files":[],"specRef":"","reason":""}]}
+{"tasks":[{"id":"T-1","phase":1,"title":"document the filters","model":"claude/haiku","status":"blocked","dependencies":[],"estimateHours":1.0,"files":[],"specRef":"","reason":"close failed"},{"id":"T-2","phase":1,"title":"other","model":"claude/haiku","status":"todo","dependencies":[],"estimateHours":1.0,"files":[],"specRef":"","reason":""},{"id":"T-3","phase":1,"title":"third","model":"claude/haiku","status":"todo","dependencies":[],"estimateHours":1.0,"files":[],"specRef":"","reason":""}]}
 -- sproj/.orchestrator/config.yaml --
 dispatch:
   worktree_mode: true

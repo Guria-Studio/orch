@@ -175,6 +175,10 @@ func (p *CIPoller) semanticBlocked(ctx context.Context, s *Scheduler, row state.
 	if len(block) == 0 {
 		return false
 	}
+	if s.capped {
+		// Not merged, and not sent back to an agent that would never start.
+		return true
+	}
 	s.recordCollisions(ctx, row.ID, row.LastBackend, collideAtMerge, block, true, nil)
 	reason := collisionReason(block)
 	s.logger().Warn("semantic collision with the base; not merging", "task", row.ID, "pr", row.PRURL, "reason", reason)
@@ -183,7 +187,12 @@ func (p *CIPoller) semanticBlocked(ctx context.Context, s *Scheduler, row state.
 		return true
 	}
 	task, ok := s.Queue.Task(row.ID)
-	route, routed := s.Routes[task.Model]
+	_, route, routed, err := s.currentRoute(ctx, task)
+	if err != nil {
+		// Still not to be merged, whether or not this was the last try.
+		p.unsent(ctx, s, row, reason, "its route is not known: "+err.Error())
+		return true
+	}
 	if !ok || !routed {
 		s.logger().Warn("semantic collision: the task or its route is not in this run; blocking", "task", row.ID)
 		p.block(ctx, s, row, reason, false)
@@ -196,18 +205,19 @@ func (p *CIPoller) semanticBlocked(ctx context.Context, s *Scheduler, row state.
 		merge, err = p.Worktree.MergeBase(ctx, row.ID, base)
 	}
 	if err != nil {
-		s.logger().Warn("semantic collision: merging the base for the agent failed; blocking", "task", row.ID, "err", err)
 		p.dropWorktree(ctx, s, row.ID)
-		p.block(ctx, s, row, reason, false)
+		p.unsent(ctx, s, row, reason, "merging the base for the agent failed: "+err.Error())
 		return true
 	}
 	if err := writeFeedback(wtPath, "Semantic collision with "+base+" — please fix", collisionFeedback(base, block)); err != nil {
 		s.logger().Error("writing the collision feedback failed; the retry runs without it", "task", row.ID, "err", err)
 	}
-	if !requeueOnPR(ctx, s, row, task, route, wtPath, "semantic collision with the base; sent to the agent") {
+	if err := reopenOnPR(ctx, s, row, task, route, wtPath, "semantic collision with the base; sent to the agent"); err != nil {
 		p.dropWorktree(ctx, s, row.ID)
-		return false
+		p.unsent(ctx, s, row, reason, err.Error())
+		return true
 	}
+	p.sent(row.ID)
 	if len(merge.Conflicts) > 0 {
 		s.conflictRetry[row.ID] = &prompt.Conflict{Base: base, Files: merge.Conflicts, Commits: merge.Commits}
 	}

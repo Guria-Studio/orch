@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -325,5 +326,60 @@ func TestDecideRetryIsPure(t *testing.T) {
 	}
 	if in.Attempt != 1 {
 		t.Error("DecideRetry mutated its input")
+	}
+}
+
+// A small route never escalates by attempt number: its escalation_model is the
+// hand-over's target (F29).
+func TestDecideRetrySmallRouteNeverEscalates(t *testing.T) {
+	in := retryInput(providers.FailureTransient, 2)
+	in.Route.TaskSize = strp(model.TaskSizeSmall)
+	in.Route.EscalationModel = strp("claude/bigger")
+	in.Routes["claude/bigger"] = route(model.BackendClaude, "opus-4-8", true)
+	if got := DecideRetry(in); got.Retry || got.Escalated {
+		t.Errorf("decision = %+v, want no third attempt", got)
+	}
+}
+
+// F29.4.T1: retry.timeout is read only when max_attempts is written; it
+// counts the dispatches of a task whose attempt timed out, the first one
+// included.
+func TestDecideRetryReadsRetryTimeout(t *testing.T) {
+	escalating := "claude/big"
+	for name, tt := range map[string]struct {
+		rule config.RetryRule
+		// retried lists the attempts that get another one.
+		retried []int
+		wait    time.Duration
+	}{
+		"unwritten":           {},
+		"only a backoff":      {rule: config.RetryRule{BackoffSeconds: f64p(9)}},
+		"0 gives none":        {rule: config.RetryRule{MaxAttempts: intp(0)}},
+		"1 gives none":        {rule: config.RetryRule{MaxAttempts: intp(1)}},
+		"3 gives two":         {rule: config.RetryRule{MaxAttempts: intp(3)}, retried: []int{1, 2}, wait: 5 * time.Second},
+		"3 with its own wait": {rule: config.RetryRule{MaxAttempts: intp(3), BackoffSeconds: f64p(9)}, retried: []int{1, 2}, wait: 9 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var retried []int
+			for attempt := 1; attempt <= 4; attempt++ {
+				in := retryInput(providers.FailureTimeout, attempt)
+				in.Cfg.Retry.Timeout = tt.rule
+				// A timeout never changes the model.
+				in.Route.EscalationModel = &escalating
+				in.Routes[escalating] = route(model.BackendClaude, "big", false)
+				got := DecideRetry(in)
+				if !got.Retry {
+					continue
+				}
+				retried = append(retried, attempt)
+				if got.Backoff != tt.wait || got.Escalated || got.Route.CLIModel != "opus" {
+					t.Errorf("attempt %d: backoff %s, escalated %v, model %s; want %s on the same route",
+						attempt, got.Backoff, got.Escalated, got.Route.CLIModel, tt.wait)
+				}
+			}
+			if !slices.Equal(retried, tt.retried) {
+				t.Errorf("retried after attempts %v, want %v", retried, tt.retried)
+			}
+		})
 	}
 }

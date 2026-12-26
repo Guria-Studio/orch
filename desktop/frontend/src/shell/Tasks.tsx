@@ -11,7 +11,7 @@ import { awaitingCI, blockedLine, delivery, denials, type Delivery } from "../ta
 import { adviceLines, isSmall } from "../taskSize";
 import { postJSON, replyMessage, taskBase } from "../taskApi";
 import { refuseOffline, toast, toastError } from "../toasts";
-import { StatusDot } from "./bits";
+import { ModelName, StatusDot } from "./bits";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 // The graph is a canvas with its own gestures: a lazy chunk, off the main entry.
@@ -309,7 +309,7 @@ function TaskCard({ task, selected, onSelect, actions }: { task: Task; selected:
           <span className="ml-auto">{ago(task.last_updated)}</span>
         </div>
         <div className="text-[13px] leading-snug">{task.title}</div>
-        {task.model && <div className="mt-1.5 truncate font-mono text-3xs text-muted-fg">{task.model}</div>}
+        {task.model && <ModelName task={task} className="mt-1.5 font-mono text-3xs text-muted-fg" />}
         {blocked && (
           <div title={blocked.full} className="mt-1.5 truncate text-2xs text-red-300/90">
             {blocked.line}
@@ -391,7 +391,9 @@ function TaskTable({ tasks, selected, onSelect }: ViewProps) {
                     </div>
                   </td>
                   <td className="w-14 border-b border-line px-2 py-1.5 text-2xs tabular-nums text-muted-fg">{x.phase}</td>
-                  <td className="w-36 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">{x.model}</td>
+                  <td className="w-36 border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">
+                    {x.model && <ModelName task={x} className="max-w-32" />}
+                  </td>
                   <td className="w-32 truncate border-b border-line px-2 py-1.5 font-mono text-3xs text-muted-fg">{x.dependencies.join(", ")}</td>
                   <td className="w-16 border-b border-line px-2 py-1.5 text-right text-2xs tabular-nums text-muted-fg/70">{ago(x.last_updated)}</td>
                 </tr>

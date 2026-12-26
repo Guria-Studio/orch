@@ -7,6 +7,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/pricing"
+	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/state"
 )
@@ -108,12 +109,17 @@ func SuggestRoutes(in SuggestInput) []KindRoutes {
 		at   int64
 	}
 	succeeded := map[key]bool{}
+	// serverDown are the attempts a model server failed (F29): not the
+	// route's to answer for.
+	serverDown := map[key]bool{}
 	for _, e := range in.Events {
-		if e.EventType != "success" {
-			continue
-		}
-		if at, ok := state.ParseTS(e.TS); ok {
+		at, ok := state.ParseTS(e.TS)
+		switch {
+		case !ok:
+		case e.EventType == "success":
 			succeeded[key{e.TaskID, at.Unix()}] = true
+		case e.Extra["failure_class"] == string(providers.FailureServerDown):
+			serverDown[key{e.TaskID, at.Unix()}] = true
 		}
 	}
 
@@ -122,6 +128,9 @@ func SuggestRoutes(in SuggestInput) []KindRoutes {
 	for _, s := range in.Spend {
 		if _, known := kindOf[s.TaskID]; !known {
 			continue // a task no longer in tasks.json has no kind
+		}
+		if at, ok := state.ParseTS(s.TS); ok && serverDown[key{s.TaskID, at.Unix()}] {
+			continue
 		}
 		if _, seen := byTask[s.TaskID]; !seen {
 			order = append(order, s.TaskID)

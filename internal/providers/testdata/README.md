@@ -384,6 +384,16 @@ Python; noted because the discarded text is what an operator needs.
 
 ---
 
+## Searches and paged reads: no capture
+
+No claude, opencode or muse capture has a search (`Grep`, `grep`) or a read
+past the start of a file (`offset`). `TestActivityOfTellsSearchesAndPagesApart`
+puts those calls into the tool line of `claude/2.1.301/stream-success.jsonl`,
+`opencode/1.18.32/tools.json` and `muse/1.4.12/success.jsonl`. For muse the
+keys of such a result are a guess (`pattern`, `path`, `offset`): the only real
+result captured is `bash`'s. codex needs none: it reads and searches through
+shell commands.
+
 ## What is left synthetic, and why
 
 Every success path in this tree is now a real capture. What remains

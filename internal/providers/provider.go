@@ -149,6 +149,12 @@ type Result struct {
 	// empty string is the None.
 	ErrorMessage string
 
+	// ErrorStructured says ErrorMessage is the error the CLI reports as such,
+	// not a line of its output or a reason of orch's own. Only then is it read
+	// for what it says about the route's model server (F29): a line of output
+	// may be anything the agent's tools printed.
+	ErrorStructured bool
+
 	// Estimated marks a run whose backend reported activity but no token
 	// usage, so downstream spend rows can tell missing telemetry apart from
 	// genuinely zero-cost work. opencode sets it when a run reported no

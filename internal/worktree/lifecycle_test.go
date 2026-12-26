@@ -1113,6 +1113,50 @@ func TestMergeBase(t *testing.T) {
 // does not have: MergeBase runs the setup again, with the task's own
 // environment, so the verify after it does not fail on a missing module.
 // A base that leaves every lockfile alone does not pay for an install.
+func TestUndoMergeDropsOnlyOrchsOwnMerge(t *testing.T) {
+	root := newTestRepo(t)
+	newBareRemote(t, root)
+	runGit(t, root, "push", "-q", "origin", "main")
+	m := NewManager(root, true)
+	wt, _, err := m.Create("T1", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := func(dir, file string) string {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(file+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, dir, "add", "-A")
+		runGit(t, dir, "commit", "-q", "-m", file)
+		return runGit(t, dir, "rev-parse", "HEAD")
+	}
+	work := commit(wt, "work.txt")
+	commit(root, "base.txt")
+	runGit(t, root, "push", "-q", "origin", "main")
+
+	if got, err := m.MergeBase("T1", "main"); err != nil || !got.Moved {
+		t.Fatalf("merge = %+v, %v", got, err)
+	}
+	if err := m.UndoMerge("T1"); err != nil {
+		t.Fatal(err)
+	}
+	if head := runGit(t, wt, "rev-parse", "HEAD"); head != work {
+		t.Errorf("head = %s, want the work %s", head, work)
+	}
+
+	// Work committed on top of the merge keeps the merge with it.
+	if _, err := m.MergeBase("T1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	more := commit(wt, "more.txt")
+	if err := m.UndoMerge("T1"); err != nil {
+		t.Fatal(err)
+	}
+	if head := runGit(t, wt, "rev-parse", "HEAD"); head != more {
+		t.Errorf("head = %s, want %s left alone", head, more)
+	}
+}
+
 func TestMergeBaseRerunsSetupWhenALockfileChanged(t *testing.T) {
 	root := newTestRepo(t)
 	newBareRemote(t, root)

@@ -18,7 +18,7 @@ type Step struct {
 }
 
 // The kinds of Step. StepStart opens an attempt (claude's `init`, codex's
-// `thread.started`; opencode has none), so a reader of a log that several
+// `thread.started`, pi's `session`; opencode has none), so a reader of a log that several
 // attempts appended to can show the last one alone.
 const (
 	StepStart = "start"
@@ -40,8 +40,8 @@ func ActivityOf(line []byte) []Step {
 }
 
 // FullActivityOf reads one line of a dispatch log — claude's stream-json, codex's
-// `--json`, opencode's `--format json` — into the steps it records. The
-// formats do not share a `type` value that means different things, so the
+// `--json`, opencode's `--format json`, pi's `--mode json` — into the steps
+// it records. The formats do not share a `type` value that means different things, so the
 // line says which CLI wrote it; gemini and agy write one object at the end
 // and yield nothing until then. A line that is not a JSON object yields
 // nothing: stderr, or the partial line a tail started in.
@@ -93,6 +93,16 @@ func FullActivityOf(line []byte) []Step {
 		if part, ok := asObject(obj["part"]); ok && asString(part["reason"]) == "stop" {
 			return []Step{{Kind: StepEnd, Detail: "stop"}}
 		}
+	// pi. A call shows when it starts; its updates and a good end are nothing.
+	case "session":
+		return []Step{{Kind: StepStart}}
+	case "tool_execution_start":
+		args, _ := asObject(obj["args"])
+		return []Step{{Kind: StepTool, Tool: asString(obj["toolName"]), Detail: piTarget(args)}}
+	case "tool_execution_end":
+		if pyTruthy(obj["isError"]) {
+			return piToolError(obj)
+		}
 	// codex and opencode both
 	case "error":
 		return []Step{{Kind: StepError, Detail: errorText(obj)}}
@@ -114,7 +124,7 @@ func claudeSteps(obj map[string]any) []Step {
 			steps = append(steps, textStep(asString(block["text"]))...)
 		case "tool_use":
 			input, _ := asObject(block["input"])
-			steps = append(steps, Step{Kind: StepTool, Tool: asString(block["name"]), Detail: toolTarget(input)})
+			steps = append(steps, Step{Kind: StepTool, Tool: asString(block["name"]), Detail: callTarget(input)})
 		}
 	}
 	return steps
@@ -190,7 +200,7 @@ func museSteps(pt string, obj map[string]any) []Step {
 	case pt == "tool.result":
 		facts, _ := asObject(payload["correlation_facts"])
 		result, _ := decodeObject([]byte(asString(payload["text"])))
-		target := toolTarget(result)
+		target := callTarget(result)
 		if asString(facts["outcome"]) == "failure" {
 			return []Step{{Kind: StepError, Detail: strings.TrimSpace(target + ": " + asString(result["output"]))}}
 		}
@@ -214,7 +224,43 @@ func opencodeTool(obj map[string]any) []Step {
 	if asString(st["status"]) == "error" {
 		return []Step{{Kind: StepError, Detail: asString(part["tool"]) + ": " + asString(st["error"])}}
 	}
-	return []Step{{Kind: StepTool, Tool: asString(part["tool"]), Detail: toolTarget(input)}}
+	return []Step{{Kind: StepTool, Tool: asString(part["tool"]), Detail: callTarget(input)}}
+}
+
+// piTarget is callTarget on one line.
+func piTarget(args map[string]any) string {
+	return strings.Join(strings.Fields(callTarget(args)), " ")
+}
+
+// callTarget is toolTarget with what tells two searches or two reads apart,
+// which the engine takes for one call otherwise (F29.5): a search's pattern
+// (its path alone is the same for every search) and the line a read past the
+// start begins at.
+func callTarget(input map[string]any) string {
+	target := toolTarget(input)
+	if pattern := asString(input["pattern"]); pattern != "" && asString(input["command"]) == "" {
+		target = pattern
+		for _, key := range []string{"file_path", "filePath", "path"} {
+			if path := asString(input[key]); path != "" {
+				target += " in " + path
+				break
+			}
+		}
+	}
+	// With no target there is nothing to tell apart: it stays unknown.
+	if offset := toInt(input["offset"]); offset > 1 && target != "" {
+		target += ":" + pyStr(offset)
+	}
+	return target
+}
+
+func piToolError(obj map[string]any) []Step {
+	result, _ := asObject(obj["result"])
+	detail := piText(result)
+	if detail == "" {
+		detail = "tool failed"
+	}
+	return []Step{{Kind: StepError, Detail: asString(obj["toolName"]) + ": " + detail}}
 }
 
 // toolTarget is the one input field that says what a tool call was about,

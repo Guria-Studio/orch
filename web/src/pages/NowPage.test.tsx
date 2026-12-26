@@ -623,3 +623,72 @@ describe("formatElapsed", () => {
   })
 
 })
+
+describe("NowPage: a model server that is down", () => {
+  const detail = "http://127.0.0.1:8080 (down): pi/qwen-local"
+  const items = [
+    item("question", "F4.T1", "Choose the currency"),
+    item("server_down", "F2.T3", "DELETE /items/{id}", detail),
+    item("server_down", "F2.T3", "DELETE /items/{id}", "http://127.0.0.1:8081 (failing): pi/devstral"),
+    item("blocked", "F2.T3", "DELETE /items/{id}", "needs a product decision"),
+  ]
+
+  beforeEach(() => {
+    state.onboarding = { complete: true, items: [] }
+    state.receipt = undefined
+    state.now = { ...base(), needs_attention: { items, total: 4 } }
+  })
+  afterEach(() => setLanguage("en"))
+
+  it.each([
+    ["en", "Model server not available: ", "is not answering", "keeps failing"],
+    ["es", "Servidor del modelo no disponible: ", "no responde", "sigue fallando"],
+    ["pt", "Servidor do modelo indisponível: ", "não responde", "continua falhando"],
+  ] as const)("says it in %s, in the server's order", (lang, words, down, failing) => {
+    setLanguage(lang)
+    const { container } = renderPage()
+    const text = container.textContent ?? ""
+    const line = `${words}http://127.0.0.1:8080 (${down}): pi/qwen-local`
+    expect(text).toContain(line)
+    expect(text).toContain(`(${failing}): pi/devstral`)
+    expect(text.indexOf(line)).toBeGreaterThan(text.indexOf("Choose the currency"))
+    expect(text.indexOf(line)).toBeLessThan(text.indexOf("needs a product decision"))
+    expect(text).not.toMatch(/server_down|\((down|failing)\)/)
+  })
+
+  it.each([
+    ["en", "rejects the key"],
+    ["es", "rechaza la clave"],
+    ["pt", "recusa a chave"],
+  ] as const)("says a rejected key in %s", (lang, words) => {
+    setLanguage(lang)
+    state.now = { ...base(), needs_attention: { items: [item("server_down", "F2.T3", "", "http://a:1 (key): pi/a, pi/b")], total: 1 } }
+    renderPage()
+    expect(document.body.textContent).toContain(`http://a:1 (${words}): pi/a, pi/b`)
+  })
+
+  it("shows a detail of another shape as it is", () => {
+    state.now = { ...base(), needs_attention: { items: [item("server_down", "F2.T3", "", "http://a:1: pi/a")], total: 1 } }
+    renderPage()
+    expect(within(attentionSection()).getByTitle("Model server not available: http://a:1: pi/a")).toBeInTheDocument()
+  })
+
+  it("counts each server, two found by one task, under keys of their own", () => {
+    const errors = vi.spyOn(console, "error")
+    renderPage()
+    const section = attentionSection()
+    expect(within(section).getByText("4")).toBeInTheDocument()
+    expect(within(section).getByTitle("Model server not available: http://127.0.0.1:8080 (is not answering): pi/qwen-local")).toBeInTheDocument()
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("same key")
+    errors.mockRestore()
+  })
+
+  it("does not take a server's task as listed when counting budget waits", () => {
+    const many = Array.from({ length: 50 }, (_, i) => item("ci_failing", `T${i}`, `Task ${i}`))
+    many[0] = item("server_down", "F3.T1", "Cursor pagination", detail)
+    state.now = { ...base(), needs_attention: { items: many, total: 60 } }
+    renderPage()
+    // base()'s F3.T1 waits for a budget and is one of the ten left out.
+    expect(within(attentionSection()).getByText("59")).toBeInTheDocument()
+  })
+})

@@ -128,7 +128,7 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 				return routeBackend(rtr, key)
 			}))
 			// Ask only the CLIs this router uses: each is a process, bounded.
-			lists, _ := scaffold.DiscoverModels(cmd.Context(), func(b model.Backend) bool {
+			lists, _ := scaffold.DiscoverModelsPatiently(cmd.Context(), func(b model.Backend) bool {
 				for _, e := range rtr {
 					if e.Backend == b {
 						return router.OnPath(b)
@@ -160,6 +160,9 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 			checks = append(checks, doctor.CheckClaudeToolchain(paths.Root, cfg, slices.Contains(used, "claude")))
 			checks = append(checks, doctor.CheckReviewer(cfg, used, cliOnPath))
 			checks = append(checks, doctor.CheckRetry(cfg))
+			if c, ok := doctor.CheckHandover(cfg, rtr); ok {
+				checks = append(checks, c)
+			}
 			checks = append(checks, doctor.CheckBudgetCoverage(budget.ResolvePath(paths.Root, paths.ConfigYAML, cfg.BudgetsConfig), cfg.BudgetsPreset, used))
 			checks = append(checks, doctor.CheckReadiness(hydrateForDoctor(context.Background(), paths, cfg, tasks))...)
 			checks = append(checks, doctor.CheckComposeIsolation(paths.Root, cfg.Dispatch.IsolateCompose))

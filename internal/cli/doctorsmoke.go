@@ -74,10 +74,11 @@ func runSmoke(cmd *cobra.Command, only string, models []string, asJSON, keep boo
 		return withExitCode(2, err)
 	}
 	var lists scaffold.ModelLists
+	var why scaffold.ListFailures
 	if !fake {
-		lists, _ = scaffold.DiscoverModels(ctx, func(b model.Backend) bool { return slices.Contains(backends, b) })
+		lists, why = scaffold.DiscoverModelsPatiently(ctx, func(b model.Backend) bool { return slices.Contains(backends, b) })
 	}
-	chosen, err := scaffold.ParseModelChoices(models, lists)
+	chosen, err := scaffold.ParseModelChoices(models, lists, why)
 	if err != nil {
 		return withExitCode(2, err)
 	}

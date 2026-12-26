@@ -1,14 +1,22 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, CirclePause, CircleX, Clock, Hourglass, MessageCircleQuestion, Play, Repeat, Server, Sparkles } from "lucide-react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import type { Absence } from "../absence";
+import { AlertTriangle, CirclePause, CircleX, Clock, Hourglass, MessageCircleQuestion, Play, Repeat, Server, Sparkles, Unplug } from "lucide-react";
 import { ago, canInitOrch, projectBase, type Workspace } from "../api";
 import type { Conversation } from "../chat";
 import type { CiResponse } from "../delivery";
+import { serverDownDetail } from "../attention";
 import { attentionHidden, engine, forge, homeConversations, needsAttention, quotaChips, unfinishedRuns, workingNow, type Attention, type Engine, type Now, type ProjectNow } from "../home";
+import { shownModel } from "../handover";
 import { useT } from "../i18n";
+import { ModelName } from "./bits";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { hostTone, needsAnswer, type HostTone, type ServerInfo } from "../servers";
 import { mergeQuotas, type Quota } from "./Usage";
 import { until } from "./usageRings";
 import { cliName } from "./usageSpend";
+
+// Out of the main bundle: it shows only after an absence.
+const AwayCard = lazy(() => import("./Away").then((m) => ({ default: m.AwayCard })));
 
 // The home screen, an IDE's welcome page for the work: each folder's status
 // (is orch running it, where its PRs go), the provider quota once, what needs
@@ -24,6 +32,8 @@ type Props = {
   onOpenFolder: (root: string) => void;
   onOpenTask: (project: string, task: string) => void; // project: its projectBase
   onOpenChat: (id: string) => void;
+  absence?: Absence | null; // the card of what happened while away (absence.ts)
+  onDismissAway?: () => void;
   // The saved servers, with a Connect for an offline one; their management
   // lives in Settings > Servers (onManageServers, onAddServer opens its add
   // dialog).
@@ -97,6 +107,14 @@ export function Home(props: Props) {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8 text-[13px]">
+        {props.absence && (
+          <ErrorBoundary fallback={() => null}>
+            <Suspense fallback={null}>
+              <AwayCard absence={props.absence} workspaces={workspaces} onOpenTask={props.onOpenTask} onDismiss={() => props.onDismissAway?.()} />
+            </Suspense>
+          </ErrorBoundary>
+        )}
+
         <section aria-label={t("home.folders")}>
           <ul className="divide-y divide-line rounded-lg border border-line bg-card">
             {workspaces.map((w) => (
@@ -164,7 +182,7 @@ export function Home(props: Props) {
           ) : (
             <ul>
               {attention.map((a) => (
-                <li key={`${a.projectBase}/${a.taskId}`}>
+                <li key={`${a.projectBase}/${a.taskId}/${a.kind}/${a.detail}`}>
                   <button type="button" onClick={() => (a.taskId ? props.onOpenTask(a.projectBase, a.taskId) : props.onOpenFolder(a.projectRoot))} className={row} title={a.title}>
                     <AttentionIcon kind={a.kind} />
                     <Where project={a.projectName} task={a.taskId} />
@@ -190,6 +208,7 @@ export function Home(props: Props) {
                     <Play className="size-3.5 shrink-0 text-emerald-400" />
                     <Where project={d.projectName} task={d.taskId} />
                     <span className="min-w-0 flex-1 truncate">{d.title}</span>
+                    {shownModel(d).note && <ModelName task={d} className="max-w-28 shrink-0 font-mono text-3xs text-muted-fg" />}
                     <span className="shrink-0 text-xs text-muted-fg tabular-nums">
                       {[
                         cliName(d.provider),
@@ -351,6 +370,7 @@ function AttentionIcon({ kind }: { kind: Attention["kind"] }) {
   if (kind === "stalled") return <Hourglass className={`${cls} text-yellow-400`} />;
   if (kind === "looping") return <Repeat className={`${cls} text-yellow-400`} />;
   if (kind === "question") return <MessageCircleQuestion className={`${cls} text-yellow-400`} />;
+  if (kind === "server_down") return <Unplug className={`${cls} text-red-400`} />;
   if (kind === "run_died") return <CircleX className={`${cls} text-red-400`} />;
   if (kind === "other") return <AlertTriangle className={`${cls} text-muted-fg`} />;
   return <Clock className={`${cls} text-muted-fg`} />;
@@ -360,7 +380,7 @@ function AttentionText({ a }: { a: Attention }) {
   const t = useT();
   let text: string;
   if (a.kind === "ci") text = t("home.attention.ci");
-  else if (a.kind === "stalled" || a.kind === "looping" || a.kind === "question" || a.kind === "run_died" || a.kind === "other") text = t(`home.attention.${a.kind}`);
+  else if (a.kind === "stalled" || a.kind === "looping" || a.kind === "question" || a.kind === "server_down" || a.kind === "run_died" || a.kind === "other") text = t(`home.attention.${a.kind}`);
   else if (a.kind === "blocked") text = a.detail ? t("home.attention.blocked", { reason: a.detail }) : t("home.attention.blocked_plain");
   else {
     const reset = a.resetAt ? Date.parse(a.resetAt) : NaN;
@@ -369,7 +389,7 @@ function AttentionText({ a }: { a: Attention }) {
     else text = Number.isNaN(reset) ? t("home.attention.budget_plain", { provider }) : t("home.attention.budget", { provider, time: until(reset / 1000, Date.now()) });
   }
   return (
-    <span className="max-w-[50%] shrink-0 truncate" title={text}>
+    <span className="max-w-[50%] shrink-0 truncate" title={a.kind === "server_down" ? serverDownDetail(a.detail, t) : text}>
       {text}
     </span>
   );

@@ -204,6 +204,40 @@ orch migrate               # import + backs up the old state dir first
 `orch migrate` is deprecated the day it ships — it exists only to carry
 history forward once, not as a command you run repeatedly.
 
+## Supervising a run
+
+To know when a run finishes or gets stuck, do not poll and do not set up a
+cron job. Start the run (`orch run > run.log 2>&1 &`), then call `orch wait --json`: it
+prints nothing until something needs attention or the run ends, and it writes
+nothing.
+
+First check that `run` is the one you just started (`run.started_at` is not
+before you started it). If it is not your run, do not act on the exit code: if
+`run.log` shows that `orch run` refused, tell the user what it says; if it has
+not started yet, call `orch wait` again.
+
+Then act on the exit code:
+
+| Exit | Means | Do |
+| --- | --- | --- |
+| 0 | the run finished, nothing needs attention | tell the user; stop calling |
+| 3 | something needs attention (`needs_attention.items`) | handle it or ask the user; if `run.status` is `ended`, start `orch run` again, then call `orch wait` with `--since` (handling alone resumes nothing) |
+| 4 | the run is over and not clean: it did not finish (`run.end_reason`: stopped, stuck, failed, died, or none), or tasks still need attention (`needs_attention.items`, all of them, whatever `--since`) | tell the user; stop calling until a run is started again |
+| 5 | `--timeout` passed | call again |
+| 1, 2, 130 | error or never ran, not an orch project, interrupted | read the message; do not loop |
+
+What needs attention stays until someone deals with it, so from the second
+call on pass the `at` of the last result, or the same item wakes you at once,
+every time:
+
+```bash
+orch wait --json                                  # first call
+orch wait --json --since 2026-01-02T15:04:05Z     # then: the "at" you got
+```
+
+Use that call's `at` next, also after a timeout. If your tool limits how long a
+command may run, add `--timeout` below that limit.
+
 ## When the user asks about the dashboard / client page
 
 ```bash

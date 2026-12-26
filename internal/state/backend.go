@@ -66,6 +66,8 @@ type Backend interface {
 	// IncrementCIAttempts bumps the retry counter and returns its new value —
 	// the number of the attempt that just started.
 	IncrementCIAttempts(ctx context.Context, taskID string) (int, error)
+	// SetCIAttempts writes it: 0 for the target of a red CI's hand-over.
+	SetCIAttempts(ctx context.Context, taskID string, n int) error
 	// RecordSpend appends a completed dispatch's cost, de-duplicated.
 	RecordSpend(ctx context.Context, s Spend) error
 
@@ -104,6 +106,9 @@ type Backend interface {
 	// LastEventByTask returns the newest event per task id. A nil list means
 	// every task; an empty one means none, and asks nothing of the database.
 	LastEventByTask(ctx context.Context, taskIDs []string) (map[string]Event, error)
+	// ServerEvents returns the route_paused and route_resumed rows from since
+	// on, oldest first.
+	ServerEvents(ctx context.Context, since time.Time) ([]Event, error)
 	// LatestEventID is the id of the newest event, or 0 for a project with
 	// none — where a live tail starts.
 	LatestEventID(ctx context.Context) (int64, error)
@@ -703,7 +708,7 @@ func (b *SQLite) AppendEvent(ctx context.Context, runID string, e Event) error {
 	// The hash is of the spelling the caller handed in and the ts column holds
 	// the canonical one, so a replayed import still dedups against rows hashed
 	// before migration 015.
-	hash := eventDedupHash(b.projectID, e.TS, e.TaskID, e.EventType, runID, pidHintFromExtra(extra))
+	hash := eventDedupHash(b.projectID, e.TS, e.TaskID, e.EventType, runID, eventHint(e.EventType, extra))
 
 	_, err = b.db.write.ExecContext(ctx,
 		`INSERT OR IGNORE INTO events

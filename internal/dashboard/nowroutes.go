@@ -64,8 +64,10 @@ type nowDispatch struct {
 	Provider string `json:"provider"`
 	// Model is the task's route in tasks.json; the dispatch row keeps only the
 	// backend.
-	Model   string `json:"model"`
-	Attempt int    `json:"attempt"`
+	Model string `json:"model"`
+	// Handover is who has the task instead, absent when Model does.
+	Handover *handoverPayload `json:"handover,omitempty"`
+	Attempt  int              `json:"attempt"`
 	// MaxAttempts is config.yaml's retry.max_attempts; 0 when unset.
 	MaxAttempts int    `json:"max_attempts"`
 	StartedAt   string `json:"started_at"`
@@ -136,9 +138,13 @@ func (s *Server) handleNow(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			t = model.Task{ID: d.TaskID}
 		}
+		handover := view.Handovers[d.TaskID]
+		if s.clientView(r) {
+			handover = nil
+		}
 		out.Working = append(out.Working, nowDispatch{
 			TaskID: d.TaskID, Title: titleOr(t), Phase: t.Phase,
-			Provider: d.Backend, Model: t.Model,
+			Provider: d.Backend, Model: t.Model, Handover: handover,
 			Attempt: d.Attempt, MaxAttempts: limits.Retry.MaxAttempts,
 			StartedAt: d.StartedAt, Stalled: view.Stalled[d.TaskID], Looping: view.Looping[d.TaskID],
 			Waiting: view.Waiting[d.TaskID],
@@ -220,6 +226,7 @@ func (s *Server) runSpend(ctx context.Context, run project.RunInfo) *float64 {
 // could not be read. As a project.AttentionReader it gives that answer again,
 // so a page that needs it for more than the attention asks for it once.
 type newestEvents struct {
+	state StateReader
 	project.StatusReader
 	events map[string]project.Event
 	err    error
@@ -237,7 +244,11 @@ func (s *Server) readNewestEvents(ctx context.Context, tasks []model.Task) newes
 		}
 	}
 	events, err := s.state.LastEventByTask(ctx, open)
-	return newestEvents{StatusReader: s.state, events: events, err: err}
+	return newestEvents{state: s.state, StatusReader: s.state, events: events, err: err}
+}
+
+func (n newestEvents) ServerEvents(ctx context.Context, since time.Time) ([]project.Event, error) {
+	return n.state.ServerEvents(ctx, since)
 }
 
 // needsAttention is what needs a person, as it goes on the wire. nil when it

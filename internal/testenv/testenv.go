@@ -17,8 +17,8 @@ import (
 // backend's CLI, and the two launchers that download and run an ACP agent.
 var CLIs = []string{"claude", "codex", "opencode", "gemini", "agy", "muse", "pi", "npx", "uvx"}
 
-// Run is m.Run with CLIs taken off PATH, for a TestMain. A test that wants
-// one of them puts its own fake on PATH.
+// Run is m.Run with CLIs taken off PATH and pi's agent folder moved away, for a
+// TestMain. A test that wants one of the CLIs puts its own fake on PATH.
 func Run(m interface{ Run() int }) int {
 	restore, err := HideCLIs()
 	if err != nil {
@@ -26,7 +26,35 @@ func Run(m interface{ Run() int }) int {
 		return 1
 	}
 	defer restore()
+	restorePi, err := hidePiAgentDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "testenv: hiding pi's agent folder:", err)
+		return 1
+	}
+	defer restorePi()
 	return m.Run()
+}
+
+// hidePiAgentDir points PI_CODING_AGENT_DIR at an empty folder, so that no
+// test reads the models.json of this machine's pi, which holds keys (F29).
+func hidePiAgentDir() (restore func(), err error) {
+	old, had := os.LookupEnv("PI_CODING_AGENT_DIR")
+	dir, err := os.MkdirTemp("", "orch-test-pi-")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Setenv("PI_CODING_AGENT_DIR", dir); err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, err
+	}
+	return func() {
+		if had {
+			_ = os.Setenv("PI_CODING_AGENT_DIR", old)
+		} else {
+			_ = os.Unsetenv("PI_CODING_AGENT_DIR")
+		}
+		_ = os.RemoveAll(dir)
+	}, nil
 }
 
 // HideCLIs replaces every PATH directory that holds one of CLIs with a

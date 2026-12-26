@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"runtime"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -686,7 +686,7 @@ func TestATaskHeldByTheBudgetIsWorkLeft(t *testing.T) {
 	if f.r.workIsDone(ctx) {
 		t.Error("the work is done with a task waiting for its provider's budget")
 	}
-	if stuck := f.r.permanentlyStuck(); len(stuck) != 0 {
+	if stuck := f.r.permanentlyStuck(context.Background()); len(stuck) != 0 {
 		t.Errorf("stuck = %v while C-1 only waits for the budget", stuck)
 	}
 }
@@ -1996,5 +1996,276 @@ func TestRunTakesATaskAddedWhileItRuns(t *testing.T) {
 	}
 	if f.s.Dispatched() != 2 {
 		t.Errorf("dispatched = %d, want 2", f.s.Dispatched())
+	}
+}
+
+// sqliteRun puts f on a real database.
+func sqliteRun(t *testing.T, f *capFix) (*state.SQLite, StateRecorder) {
+	t.Helper()
+	ctx := context.Background()
+	db, _, err := state.Open(ctx, filepath.Join(t.TempDir(), "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	real := state.NewSQLite(db, "p", t.TempDir())
+	if err := real.Bootstrap(ctx, f.s.Queue.AllTasks()); err != nil {
+		t.Fatal(err)
+	}
+	rec := NewStateRecorder(real)
+	f.s.Backend = rec
+	f.r.Dispatches, f.r.Attempts, f.r.Statuses = real, real, rec
+	return real, rec
+}
+
+// Ctrl-C with a retry waiting: the next run has to find the task.
+func TestAStoppedRunLeavesItsQueuedRetryForTheNextRun(t *testing.T) {
+	ctx := context.Background()
+	f := cappedFixture(t, 1, 5, SchedulerOptions{})
+	f.s.Opts.Cfg.Retry.Transient.MaxAttempts = nil
+	f.s.Opts.Cfg.Supervision.SmallAttempts = 3
+	_, rec := sqliteRun(t, f)
+	if _, err := f.s.Refill(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.DrainWait(ctx, drainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	f.s.StartDraining() // what the first Ctrl-C does
+	if _, err := f.run(t); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := rec.TaskStatus(ctx, "C-1"); err != nil || len(f.s.RetryQueue()) != 1 || st != model.StatusTodo {
+		t.Errorf("queued %d, C-1 is %q (%v), want 1 and todo", len(f.s.RetryQueue()), st, err)
+	}
+}
+
+// An orch that is killed while a retry waits leaves the task in progress with
+// no dispatch row, and so did the releases before this one.
+func TestTheNextRunStartsWhatOrchLeftInProgress(t *testing.T) {
+	ctx := context.Background()
+	f := cappedFixture(t, 1, 5, SchedulerOptions{})
+	f.answers(t, okResponse(), "true")
+	_, rec := sqliteRun(t, f)
+	if err := rec.Transition(ctx, "C-1", model.StatusInProgress, "dispatched to claude/opus"); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Queue.Hydrate(map[string]model.Status{"C-1": model.StatusInProgress})
+	if _, err := f.run(t); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := rec.TaskStatus(ctx, "C-1"); err != nil || st != model.StatusDone {
+		t.Errorf("C-1 is %q (%v), want done", st, err)
+	}
+}
+
+func TestOnlyWhatOrchPutInProgressIsTakenBack(t *testing.T) {
+	ctx := context.Background()
+	dispatched := state.Note{Author: "orch", Body: "dispatched to claude/opus"}
+	earlier := dispatched
+	earlier.At = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		taskLocks bool
+		moves     []state.Note
+		want      model.Status
+	}{
+		"orch dispatched it":         {moves: []state.Note{dispatched}, want: model.StatusTodo},
+		"a person set it":            {moves: []state.Note{{Author: "operator"}}, want: model.StatusInProgress},
+		"set by hand as orch":        {moves: []state.Note{{Author: "orch"}}, want: model.StatusInProgress},
+		"a person set it after orch": {moves: []state.Note{earlier, {Author: "operator"}}, want: model.StatusInProgress},
+		"another orch may hold it":   {taskLocks: true, moves: []state.Note{dispatched}, want: model.StatusInProgress},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := cappedFixture(t, 1, 5, SchedulerOptions{UseTaskLocks: tc.taskLocks})
+			_, rec := sqliteRun(t, f)
+			for _, note := range tc.moves {
+				if err := rec.Backend.Transition(ctx, "C-1", model.StatusInProgress, note); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.s.Queue.Hydrate(map[string]model.Status{"C-1": model.StatusInProgress})
+			var logs bytes.Buffer
+			f.s.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			f.r.reclaimStranded(ctx)
+			if st, err := rec.TaskStatus(ctx, "C-1"); err != nil || st != tc.want {
+				t.Errorf("C-1 is %q (%v), want %q", st, err, tc.want)
+			}
+			warned, want := strings.Count(logs.String(), "level=WARN"), 0
+			if tc.want == model.StatusInProgress {
+				want = 1
+			}
+			if warned != want || (want == 1 && (!strings.Contains(logs.String(), "orch reset") || !strings.Contains(logs.String(), "C-1"))) {
+				t.Errorf("%d warnings, want %d naming C-1 and orch reset:\n%s", warned, want, logs.String())
+			}
+		})
+	}
+}
+
+const reclaimPR = "https://github.com/o/r/pull/7"
+
+// inProgressByOrch is C-1 as a dispatch left it, on a real database.
+func inProgressByOrch(t *testing.T) (*capFix, *state.SQLite, StateRecorder) {
+	t.Helper()
+	f := cappedFixture(t, 1, 5, SchedulerOptions{})
+	f.answers(t, okResponse(), "true")
+	real, rec := sqliteRun(t, f)
+	if err := rec.Transition(context.Background(), "C-1", model.StatusInProgress, dispatchNote+"claude/opus"); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Queue.Hydrate(map[string]model.Status{"C-1": model.StatusInProgress})
+	return f, real, rec
+}
+
+// An agent that exited without reporting done stays in progress while its PR's
+// CI runs, with no dispatch row.
+func TestATaskWaitingOnCIIsNotTakenBack(t *testing.T) {
+	ctx := context.Background()
+	for _, verdict := range []string{CIStatusPending, CIStatusSuccess} {
+		t.Run(verdict, func(t *testing.T) {
+			f, real, rec := inProgressByOrch(t)
+			if err := real.SetTaskPR(ctx, "C-1", reclaimPR); err != nil {
+				t.Fatal(err)
+			}
+			if err := real.SetTaskCIStatus(ctx, "C-1", verdict); err != nil {
+				t.Fatal(err)
+			}
+			f.r.CI = &CIPoller{Provider: &fakeVCS{}, Backend: real}
+			f.r.reclaimStranded(ctx)
+			if st, err := rec.TaskStatus(ctx, "C-1"); err != nil || st != model.StatusInProgress {
+				t.Errorf("C-1 is %q (%v), want in-progress", st, err)
+			}
+		})
+	}
+}
+
+// Work its agent finished, whose push, PR or landing never got recorded.
+func TestFinishedWorkIsNotTakenBack(t *testing.T) {
+	ctx := context.Background()
+	f, real, rec := inProgressByOrch(t)
+	if err := real.RecordAttempt(ctx, state.Attempt{TaskID: "C-1", Attempt: 1, Backend: "claude", Result: "success"}); err != nil {
+		t.Fatal(err)
+	}
+	f.r.reclaimStranded(ctx)
+	if st, err := rec.TaskStatus(ctx, "C-1"); err != nil || st != model.StatusInProgress {
+		t.Errorf("C-1 is %q (%v), want in-progress", st, err)
+	}
+}
+
+type unreadableRows struct{ *state.SQLite }
+
+func (unreadableRows) Task(context.Context, string) (state.TaskRuntime, error) {
+	return state.TaskRuntime{}, errors.New("database is locked")
+}
+
+func TestNothingIsTakenBackWhenTheTasksCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	f, real, rec := inProgressByOrch(t)
+	f.r.Attempts = unreadableRows{real}
+	var logs bytes.Buffer
+	f.s.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	f.r.reclaimStranded(ctx)
+	if st, err := rec.TaskStatus(ctx, "C-1"); err != nil || st != model.StatusInProgress {
+		t.Errorf("C-1 is %q (%v), want in-progress", st, err)
+	}
+	if !strings.Contains(logs.String(), "level=WARN") {
+		t.Errorf("no warning:\n%s", logs.String())
+	}
+}
+
+// blindOnce fails the first listing of the PRs to poll.
+type blindOnce struct {
+	*state.SQLite
+	read bool
+}
+
+func (b *blindOnce) TasksWithPendingCI(ctx context.Context) ([]state.TaskRuntime, error) {
+	if !b.read {
+		b.read = true
+		return nil, errors.New("database is locked")
+	}
+	return b.SQLite.TasksWithPendingCI(ctx)
+}
+
+// todoWithPR is C-1 released to todo with its PR's CI still to be read.
+func todoWithPR(t *testing.T) (*capFix, *state.SQLite, StateRecorder) {
+	t.Helper()
+	f, real, rec := inProgressByOrch(t)
+	ctx := context.Background()
+	if err := real.SetTaskPR(ctx, "C-1", reclaimPR); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Transition(ctx, "C-1", model.StatusTodo, "released"); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Queue.Hydrate(map[string]model.Status{"C-1": model.StatusTodo})
+	return f, real, rec
+}
+
+func TestATaskWithAnUnreadPRIsNotDispatchedFromTheBase(t *testing.T) {
+	ctx := context.Background()
+	f, real, rec := todoWithPR(t)
+	v := &fakeVCS{status: map[string]vcs.CIState{reclaimPR: vcs.CISuccess}}
+	f.r.CI = &CIPoller{Provider: v, Backend: &blindOnce{SQLite: real}, PollInterval: time.Millisecond}
+	if _, err := f.run(t); err != nil {
+		t.Fatal(err)
+	}
+	attempts, err := real.Attempts(ctx)
+	if err != nil || len(attempts) != 0 {
+		t.Errorf("%d dispatches (%v), want none", len(attempts), err)
+	}
+	if st, err := rec.TaskStatus(ctx, "C-1"); err != nil || st != model.StatusDone {
+		t.Errorf("C-1 is %q (%v), want done", st, err)
+	}
+}
+
+// A red verdict that stayed on a todo task is never polled: it is left for a
+// person, and does not hold the run.
+func TestATaskWithARedPRIsNotDispatchedFromTheBase(t *testing.T) {
+	ctx := context.Background()
+	f, real, _ := todoWithPR(t)
+	if err := real.SetTaskCIStatus(ctx, "C-1", CIStatusFailure); err != nil {
+		t.Fatal(err)
+	}
+	f.r.CI = &CIPoller{Provider: &fakeVCS{}, Backend: real}
+	var logs bytes.Buffer
+	if _, err := f.run(t); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	if attempts, err := real.Attempts(ctx); err != nil || len(attempts) != 0 {
+		t.Errorf("%d dispatches (%v), want none", len(attempts), err)
+	}
+}
+
+// A person's send back, or move to todo, drops the PR: the task is dispatched.
+func TestAPersonsReturnToTodoIsDispatched(t *testing.T) {
+	ctx := context.Background()
+	for name, back := range map[string]func(project.Steer) error{
+		"send back": func(s project.Steer) error { _, err := s.SendBack(ctx, "C-1", "again"); return err },
+		"task set": func(s project.Steer) error {
+			return s.Backend.Transition(ctx, "C-1", model.StatusTodo, state.Note{Author: "operator"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, real, _ := inProgressByOrch(t)
+			if err := real.SetTaskPR(ctx, "C-1", reclaimPR); err != nil {
+				t.Fatal(err)
+			}
+			if err := real.Transition(ctx, "C-1", model.StatusDone, state.Note{Author: "claude"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := back(project.Steer{Backend: real, StateDir: t.TempDir()}); err != nil {
+				t.Fatal(err)
+			}
+			f.s.Queue.Hydrate(map[string]model.Status{"C-1": model.StatusTodo})
+			f.r.CI = &CIPoller{Provider: &fakeVCS{}, Backend: real}
+			f.r.holdOpenPRs()
+			if n, err := f.s.Refill(ctx); err != nil || n != 1 {
+				t.Errorf("dispatched %d (%v), want 1", n, err)
+			}
+			if _, err := f.s.DrainWait(ctx, drainTimeout); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
