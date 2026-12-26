@@ -573,6 +573,9 @@ func appendComment(existing string, note Note, to model.Status, at string) (stri
 	if len(note.Options) > 0 {
 		fields["options"] = note.Options
 	}
+	if len(note.Review) > 0 {
+		fields["review"] = note.Review
+	}
 	entry, err := json.Marshal(fields)
 	if err != nil {
 		return "", err

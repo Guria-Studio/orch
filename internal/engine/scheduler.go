@@ -749,6 +749,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// instructions — Python renders it at the same point, for the same
 	// reason.
 	rules, lessons := s.lessonsFor(ctx, task, workdir)
+	trail := s.taskComments(ctx, task.ID)
 	promptPath, warnings, err := prompt.Write(task, s.completedDeps(ctx, task), task.SpecRef, prompt.Options{
 		RunID:       s.Opts.RunID,
 		StateDir:    s.Opts.StateDir,
@@ -759,7 +760,8 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		ReportFindings: s.Opts.Cfg.ReportFindings.Enabled,
 		ComposeProject: s.composeProject(task.ID),
 		Spec:           specState,
-		OperatorNotes:  s.operatorNotes(ctx, task.ID),
+		OperatorNotes:  prompt.OperatorNotes(trail),
+		ReviewComments: prompt.ReviewComments(trail),
 		TDD:            s.Opts.Cfg.Dispatch.TDD,
 		FeedbackFile:   feedbackFileIn(workdir),
 		LastFailure:    s.lastFailure[task.ID],
@@ -1032,7 +1034,9 @@ func feedbackFileIn(workdir string) string {
 	return ""
 }
 
-func (s *Scheduler) operatorNotes(ctx context.Context, taskID string) []string {
+// taskComments is this task's trail, where the operator left what the prompt
+// carries to its agent.
+func (s *Scheduler) taskComments(ctx context.Context, taskID string) []json.RawMessage {
 	if s.Comments == nil {
 		return nil
 	}
@@ -1041,7 +1045,7 @@ func (s *Scheduler) operatorNotes(ctx context.Context, taskID string) []string {
 		s.logger().Warn("reading the operator's notes for the prompt", "task", taskID, "err", err)
 		return nil
 	}
-	return prompt.OperatorNotes(comments)
+	return comments
 }
 
 // checkBudget consults the guardrail, and fails OPEN.

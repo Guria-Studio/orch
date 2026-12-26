@@ -78,6 +78,23 @@ type Note struct {
 	// kept as a list so neither they nor the question have to be parsed out
 	// of the body.
 	Options []string
+	// Review are the line comments of a NoteKindReview note.
+	Review []ReviewComment
+}
+
+// NoteKindReview is the `kind` of a batch of the operator's comments on lines
+// of a task's change: the prompt has a block for the newest one, and a
+// client's view of the task leaves them out, since they quote code.
+const NoteKindReview = "review_comments"
+
+// ReviewComment is one comment on one line of a diff.
+type ReviewComment struct {
+	Path string `json:"path"`
+	// Line is the new file's number, or with Side "old" the removed one's.
+	Line int    `json:"line"`
+	Side string `json:"side"`
+	Code string `json:"code,omitempty"`
+	Text string `json:"text"`
 }
 
 // NoteKindOperator is the `kind` of a note the operator wrote for a task's

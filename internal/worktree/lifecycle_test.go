@@ -1544,3 +1544,44 @@ func TestCommitPendingWantsTheTasksBranch(t *testing.T) {
 		})
 	}
 }
+
+// A task sent back after its PR was squash-merged and the branch deleted
+// there: the next attempt starts from the merged work, pushes, and keeps no
+// salvage of what the base already holds (F30.4.T6).
+func TestCreateAfterASquashMergeAndADeletedBranch(t *testing.T) {
+	for name, pruned := range map[string]bool{"tracking ref left": false, "tracking ref pruned": true} {
+		t.Run(name, func(t *testing.T) {
+			root := newTestRepo(t)
+			remote := newBareRemote(t, root)
+			runGit(t, root, "push", "-q", "origin", "main")
+			m := NewManager(root, true)
+			attempt := func(file string) {
+				t.Helper()
+				wt, salvage, err := m.Create("T1", "main")
+				if err != nil || salvage != "" {
+					t.Fatalf("Create = salvage %q, %v", salvage, err)
+				}
+				if err := os.WriteFile(filepath.Join(wt, file), []byte(file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := m.CommitPending("T1", file); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.Push("T1"); err != nil {
+					t.Fatalf("Push: %v", err)
+				}
+			}
+			attempt("first.txt")
+			// The forge squash-merges and deletes the branch.
+			squash := strings.TrimSpace(runGit(t, remote, "-c", "user.email=f@f", "-c", "user.name=f",
+				"commit-tree", "orch/T1^{tree}", "-p", "main", "-m", "squash"))
+			runGit(t, remote, "update-ref", "refs/heads/main", squash)
+			runGit(t, remote, "update-ref", "-d", "refs/heads/orch/T1")
+			if pruned {
+				runGit(t, root, "update-ref", "-d", "refs/remotes/origin/orch/T1")
+			}
+			attempt("second.txt")
+			runGit(t, remote, "cat-file", "-e", "orch/T1:first.txt")
+		})
+	}
+}

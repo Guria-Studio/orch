@@ -80,7 +80,7 @@ func (m *Manager) clearLeftoverBranch(taskID, start string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("worktree: checking whether %s holds work to keep: %w", branch, err)
 	}
-	if n := strings.TrimSpace(out); n != "0" {
+	if n := strings.TrimSpace(out); n != "0" && !m.holds(taskID, start, branch) {
 		salvage := m.salvageName(taskID)
 		if _, err := m.run(taskID, "git", "branch", "-m", branch, salvage); err != nil {
 			return "", fmt.Errorf("worktree: keeping the earlier attempt's work on %s: %w", branch, err)
@@ -94,6 +94,39 @@ func (m *Manager) clearLeftoverBranch(taskID, start string) (string, error) {
 	}
 	slog.Info("worktree: deleted a leftover branch from an earlier attempt", "task_id", taskID, "branch", branch)
 	return "", nil
+}
+
+// holds reports that merging branch into start would change nothing: its
+// work is there already, as after a squash merge.
+func (m *Manager) holds(taskID, start, branch string) bool {
+	tree, conflicts, err := m.mergeTree(taskID, start, branch)
+	if err != nil || len(conflicts) > 0 {
+		return false
+	}
+	out, err := m.run(taskID, "git", "rev-parse", "--verify", start+"^{tree}")
+	return err == nil && strings.TrimSpace(out) == tree
+}
+
+// forgetDeletedBranch drops the remote-tracking ref of a task branch origin no
+// longer has (a forge deletes a merged one): --force-with-lease would expect
+// it there and refuse the next attempt's push. Origin not answering changes
+// nothing.
+func (m *Manager) forgetDeletedBranch(taskID string) {
+	ref := "refs/remotes/origin/" + m.BranchName(taskID)
+	if !m.pushEnabled {
+		return
+	}
+	if _, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", ref); err != nil {
+		return
+	}
+	heads, err := m.run(taskID, "git", "ls-remote", "--heads", "origin", "refs/heads/"+m.BranchName(taskID))
+	if err != nil || strings.TrimSpace(heads) != "" {
+		return
+	}
+	args := []string{"git", "update-ref", "-d", ref}
+	if err := m.runBestEffort(taskID, args...); err != nil {
+		logGitWarning(taskID, args, err)
+	}
 }
 
 func (m *Manager) salvageName(taskID string) string {
@@ -186,6 +219,7 @@ func (m *Manager) CreateWithEnv(taskID, baseBranch string, setupEnv []string, de
 	}
 
 	start := m.startPoint(taskID, baseBranch)
+	m.forgetDeletedBranch(taskID)
 	salvage, err := m.clearLeftoverBranch(taskID, start)
 	if err != nil {
 		return "", "", errors.Join(err, cleanupErr)
