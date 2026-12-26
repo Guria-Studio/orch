@@ -30,7 +30,7 @@ const (
 var (
 	frontmatter = regexp.MustCompile(`(?s)\A---\r?\n.*?\r?\n---\r?\n`)
 	firstHeader = regexp.MustCompile(`(?m)^#\s+(.+?)\s*$`)
-	phasePrefix = regexp.MustCompile(`^F\d+\s*[—–-]\s*`)
+	phasePrefix = regexp.MustCompile(`^F\d+\s*[—–:-]\s*`)
 	nonSlug     = regexp.MustCompile(`[^a-z0-9]+`)
 )
 

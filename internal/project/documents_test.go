@@ -58,3 +58,17 @@ func TestPortalDocuments(t *testing.T) {
 		t.Error("no updated_at")
 	}
 }
+
+func TestPortalDocumentsDropsAPhaseNumberWrittenWithAColon(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "f3.md"), []byte("# F3: Pagos\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := PortalDocuments(root, []string{"f3.md"})
+	if err != nil {
+		t.Fatalf("PortalDocuments: %v", err)
+	}
+	if len(docs) != 1 || docs[0].Title != "Pagos" {
+		t.Errorf("docs = %+v, want one titled Pagos", docs)
+	}
+}
