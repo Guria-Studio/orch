@@ -35,20 +35,34 @@ func prow(id string, inProgress, blocked, done int) map[string]any {
 	return map[string]any{"project_id": id, "project_name": id, "in_progress": inProgress, "blocked": blocked, "done": done}
 }
 
+// listRow is a row of a server that sends its latest run and what needs a person.
+func listRow(id string, run map[string]any, items ...map[string]any) map[string]any {
+	row := prow(id, 0, 0, 3)
+	row["run"] = run
+	row["needs_attention"] = map[string]any{"items": append([]map[string]any{}, items...), "total": len(items)}
+	return row
+}
+
+func blockedItem(task string) map[string]any {
+	return map[string]any{"task_id": task, "title": "Title " + task, "reason": "blocked", "since": "2026-12-25T10:00:00Z", "detail": ""}
+}
+
 type watchRig struct {
 	f       *fakePortfolios
 	servers []ServerInfo
 	notices []Notice
+	lang    string
 	label   string
 	w       *watcher
 }
 
 func newWatchRig(servers ...ServerInfo) *watchRig {
-	r := &watchRig{f: &fakePortfolios{remote: map[string][]map[string]any{}, stale: map[string]bool{}}, servers: servers}
+	r := &watchRig{lang: "en", f: &fakePortfolios{remote: map[string][]map[string]any{}, stale: map[string]bool{}}, servers: servers}
 	r.w = &watcher{
 		local: r.f, bridge: r.f,
 		servers: func() []ServerInfo { return r.servers },
 		notice:  func(n Notice) { r.notices = append(r.notices, n) },
+		lang:    func() string { return r.lang },
 		label:   func(l string) { r.label = l },
 	}
 	return r
@@ -108,7 +122,7 @@ func TestWatchSameIDOnTwoServersAreTwoRows(t *testing.T) {
 		[]portfolioRow{{ServerID: "s1", ID: "app"}},
 		[]portfolioRow{{ServerID: "s2", ID: "app"}},
 	)
-	if got := changes(rows, []portfolioRow{{ServerID: "s1", ID: "app", Blocked: 1}, {ServerID: "s2", ID: "app"}}); len(got) != 1 {
+	if got := changes(rows, []portfolioRow{{ServerID: "s1", ID: "app", Blocked: 1}, {ServerID: "s2", ID: "app"}}, "en"); len(got) != 1 {
 		t.Errorf("changes over two servers = %+v, want one", got)
 	}
 }
@@ -167,5 +181,112 @@ func TestWatchLocalOnlyUnchanged(t *testing.T) {
 	r.w.poll()
 	if len(r.notices) != 1 || r.notices[0].Body != "1 blocked task(s)" || r.label != "1" {
 		t.Errorf("notices = %+v label = %q", r.notices, r.label)
+	}
+}
+
+// What was already true when the app starts, or when a server connects for the
+// first time, is no news.
+func TestWatchFirstReadingRaisesNothing(t *testing.T) {
+	r := newWatchRig(srvInfo("s1", "Dev box"))
+	over := map[string]any{"run_id": "r1", "status": "ended", "end_reason": "died"}
+	r.f.local = []map[string]any{listRow("api", over, blockedItem("T1")), prow("old", 0, 2, 0)}
+	r.f.remote["s1"] = r.f.local
+	r.setState("s1", remote.StateOffline)
+	r.w.poll()
+	r.setState("s1", remote.StateConnected)
+	r.w.poll()
+	r.w.poll()
+	if len(r.notices) != 0 {
+		t.Errorf("notices = %+v, want none", r.notices)
+	}
+}
+
+// A notice names the server, and its target tells the project from the one
+// with the same id on this Mac.
+func TestWatchNoticeOfAServer(t *testing.T) {
+	r := newWatchRig(srvInfo("s1", "Dev box"))
+	live, over := map[string]any{"run_id": "r1", "status": "live"}, map[string]any{"run_id": "r1", "status": "ended", "end_reason": "stuck"}
+	r.f.local = []map[string]any{listRow("api", live)}
+	r.f.remote["s1"] = []map[string]any{listRow("api", live)}
+	r.w.poll()
+	r.f.remote["s1"] = []map[string]any{listRow("api", over, blockedItem("T1"))}
+	r.w.poll()
+	want := []Notice{
+		{Title: "api needs you", Body: "T1 is blocked: Title T1 (on Dev box)", Target: OpenTarget{Server: "s1", Project: "api", Task: "T1"}},
+		{Title: "api", Body: "The run is stuck. Tasks done: 3 (on Dev box)", Target: OpenTarget{Server: "s1", Project: "api"}},
+	}
+	if !slices.Equal(r.notices, want) {
+		t.Errorf("notices =\n%+v\nwant\n%+v", r.notices, want)
+	}
+}
+
+// A server that was away is compared with its last reading: what changed
+// meanwhile is raised once, and what it had already is not.
+func TestWatchServerThatWasAwayRaisesTheChangesOnce(t *testing.T) {
+	r := newWatchRig(srvInfo("s1", "Dev box"))
+	r.f.remote["s1"] = []map[string]any{listRow("api", nil, blockedItem("T1"))}
+	r.w.poll()
+	r.setState("s1", remote.StateOffline)
+	r.f.remote["s1"] = []map[string]any{listRow("api", nil, blockedItem("T1"), blockedItem("T2"))}
+	r.w.poll()
+	r.setState("s1", remote.StateConnected)
+	r.w.poll()
+	r.w.poll()
+	if len(r.notices) != 1 || r.notices[0].Target.Task != "T2" {
+		t.Errorf("notices = %+v, want one, of T2", r.notices)
+	}
+}
+
+// A project the server could not read for a moment is compared with its last
+// good reading.
+func TestWatchReadingThatFailedIsSkipped(t *testing.T) {
+	r := newWatchRig()
+	r.f.local = []map[string]any{listRow("api", nil, blockedItem("T1"))}
+	r.w.poll()
+	r.f.local = []map[string]any{prow("api", 0, 1, 3)} // no list
+	r.w.poll()
+	r.f.local = []map[string]any{listRow("api", nil, blockedItem("T1"), blockedItem("T2"))}
+	r.w.poll()
+	if len(r.notices) != 1 || r.notices[0].Target.Task != "T2" {
+		t.Errorf("notices = %+v, want one, of T2", r.notices)
+	}
+}
+
+// The readings go on while the notices are off, so turning them on again does
+// not raise what happened meanwhile.
+func TestWatchNoticesOffAndOn(t *testing.T) {
+	r := newWatchRig()
+	system := &fakeSystem{quiet: true}
+	r.w.notice = system.sender()
+	r.f.local = []map[string]any{listRow("api", nil)}
+	r.w.poll()
+	r.f.local = []map[string]any{listRow("api", nil, blockedItem("T1"))}
+	r.w.poll()
+	system.quiet = false
+	r.w.poll()
+	if len(system.sent) != 0 || system.asked != 0 {
+		t.Fatalf("sent %d and asked %d times, want nothing of what happened while they were off", len(system.sent), system.asked)
+	}
+	r.f.local = []map[string]any{listRow("api", nil, blockedItem("T1"), blockedItem("T2"))}
+	r.w.poll()
+	if len(system.sent) != 1 || system.sent[0].Body != "T2 is blocked: Title T2" {
+		t.Errorf("sent %+v, want one, of T2", system.sent)
+	}
+}
+
+// Another language raises nothing by itself; the next notice is in it.
+func TestWatchLanguageChanged(t *testing.T) {
+	r := newWatchRig()
+	r.f.local = []map[string]any{listRow("api", nil, blockedItem("T1"))}
+	r.w.poll()
+	r.lang = "es"
+	r.w.poll()
+	if len(r.notices) != 0 {
+		t.Fatalf("the language raised %+v", r.notices)
+	}
+	r.f.local = []map[string]any{listRow("api", nil, blockedItem("T1"), blockedItem("T2"))}
+	r.w.poll()
+	if len(r.notices) != 1 || r.notices[0].Title != "api te necesita" {
+		t.Errorf("notices = %+v, want one in Spanish", r.notices)
 	}
 }

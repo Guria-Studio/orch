@@ -545,6 +545,16 @@ export interface LiveChat {
 }
 
 /**
+ * OpenTarget is the "open-target" event. Server is "" for this machine, and
+ * Task is "" when the project's tasks are what opens.
+ */
+export interface OpenTarget {
+    "server": string;
+    "project": string;
+    "task": string;
+}
+
+/**
  * Opened describes a new conversation (moved to the workspace seam, F8.1).
  */
 export type Opened = workspace$0.Opened;

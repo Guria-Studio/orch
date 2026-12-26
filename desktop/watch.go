@@ -12,9 +12,9 @@ import (
 	"os"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/remote"
-	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
 // portfolioRow is the part of /api/portfolio's project row the app reads.
@@ -24,12 +24,27 @@ type portfolioRow struct {
 	InProgress int    `json:"in_progress"`
 	Blocked    int    `json:"blocked"`
 	Done       int    `json:"done"`
+	// Reason is why the server could not read the project, "" when it could.
+	Reason string `json:"reason"`
+	// Both are nil from a server older than them, and when a read failed on
+	// the server. Run is nil too for a project that never ran.
+	NeedsAttention *project.NeedsAttention `json:"needs_attention"`
+	Run            *portfolioRun           `json:"run"`
 
 	// ServerID and Server say which server's portfolio the row came from
 	// (its id and display name); both are empty for this machine's. Rows
 	// are keyed by server, so one project id on two servers is two rows.
 	ServerID string `json:"-"`
 	Server   string `json:"-"`
+	// overRun is the last run known to be over (remember, notices.go).
+	overRun string
+}
+
+// portfolioRun is a project's latest run. Status is live or ended.
+type portfolioRun struct {
+	ID        string `json:"run_id"`
+	Status    string `json:"status"`
+	EndReason string `json:"end_reason"`
 }
 
 // readPortfolio asks the in-process portfolio for its rows.
@@ -61,45 +76,6 @@ func readPortfolioAt(h http.Handler, path string) ([]portfolioRow, error) {
 	return body.Projects, nil
 }
 
-// Notice is one thing worth a system notification.
-type Notice struct{ Title, Body string }
-
-// changes compares two readings: a project with more blocked tasks than
-// before needs a person; one whose tasks all finished is news. The first
-// reading (prev nil) only sets the baseline.
-func changes(prev, cur []portfolioRow) []Notice {
-	if prev == nil {
-		return nil
-	}
-	key := func(r portfolioRow) string { return r.ServerID + "\x00" + r.ID }
-	before := map[string]portfolioRow{}
-	for _, r := range prev {
-		before[key(r)] = r
-	}
-	var out []Notice
-	for _, r := range cur {
-		b, seen := before[key(r)]
-		if !seen {
-			continue
-		}
-		name := r.Name
-		if name == "" {
-			name = r.ID
-		}
-		on := ""
-		if r.Server != "" {
-			on = " (on " + r.Server + ")"
-		}
-		if r.Blocked > b.Blocked {
-			out = append(out, Notice{Title: name + " needs you", Body: fmt.Sprintf("%d blocked task(s)", r.Blocked) + on})
-		}
-		if b.InProgress > 0 && r.InProgress == 0 && r.Done > b.Done {
-			out = append(out, Notice{Title: name, Body: fmt.Sprintf("Run finished: %d task(s) done", r.Done) + on})
-		}
-	}
-	return out
-}
-
 // trayLabel is the number of tasks running across projects, or nothing.
 func trayLabel(rows []portfolioRow) string {
 	n := 0
@@ -125,12 +101,13 @@ type watcher struct {
 	bridge  http.Handler
 	servers func() []ServerInfo
 	notice  func(Notice)
+	lang    func() string // the notices' language
 	label   func(string)
 	// findings, when set, gets each tick's readings: the agents' queued
 	// reports about orch are read from them (findings.go).
 	findings func([]findingSource)
-	// last is the previous reading of each source: "" for this machine,
-	// else a server id.
+	// last is what the next reading of each source is compared with
+	// (remember, notices.go): "" for this machine, else a server id.
 	last map[string][]portfolioRow
 }
 
@@ -148,10 +125,10 @@ func (w *watcher) poll() {
 		}
 		got = true
 		all = append(all, rows...)
-		for _, n := range changes(w.last[src], rows) {
+		for _, n := range changes(w.last[src], rows, w.lang()) {
 			w.notice(n)
 		}
-		w.last[src] = rows
+		w.last[src] = remember(w.last[src], rows)
 	}
 	rows, err := readPortfolio(w.local)
 	read("", rows, err)
@@ -186,25 +163,10 @@ func (w *watcher) poll() {
 }
 
 // watch reads the portfolios on every tick (watchInterval in production),
-// for the tray label, the notifications and the agents' reports about orch
+// for the tray label, the notices and the agents' reports about orch
 // (findings, when not nil).
-func watch(local, bridge http.Handler, servers func() []ServerInfo, tick <-chan time.Time, notifier *notifications.NotificationService, setLabel func(string), quiet func() bool, findings func([]findingSource)) {
-	asked := false
-	seq := 0
-	w := &watcher{local: local, bridge: bridge, servers: servers, label: setLabel, findings: findings}
-	w.notice = func(n Notice) {
-		if quiet() {
-			return // turned off on the Settings page
-		}
-		if !asked {
-			asked = true
-			_, _ = notifier.RequestNotificationAuthorization()
-		}
-		seq++
-		_ = notifier.SendNotification(notifications.NotificationOptions{
-			ID: fmt.Sprintf("orch-%d", seq), Title: n.Title, Body: n.Body,
-		})
-	}
+func watch(local, bridge http.Handler, servers func() []ServerInfo, tick <-chan time.Time, notice func(Notice), lang func() string, setLabel func(string), findings func([]findingSource)) {
+	w := &watcher{local: local, bridge: bridge, servers: servers, notice: notice, lang: lang, label: setLabel, findings: findings}
 	for range tick {
 		w.poll()
 	}

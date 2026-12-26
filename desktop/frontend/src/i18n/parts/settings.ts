@@ -62,7 +62,7 @@ export const en = {
 
   "settings.notifications.hint": "orch checks the folders every 15 seconds.",
   "settings.notifications.system": "System notifications",
-  "settings.notifications.system_hint": "When a project has blocked tasks that need you, and when a run finishes.",
+  "settings.notifications.system_hint": "When something in a project needs you, and when a run ends.",
 
   "settings.about.file": "Settings file",
   "settings.about.not_on_path": "No orch found (none bundled with the app, none on PATH): conversations run without orch's tools.",
@@ -182,7 +182,7 @@ export const es = {
 
   "settings.notifications.hint": "orch revisa las carpetas cada 15 segundos.",
   "settings.notifications.system": "Notificaciones del sistema",
-  "settings.notifications.system_hint": "Cuando un proyecto tiene tareas bloqueadas que te necesitan, y cuando termina un run.",
+  "settings.notifications.system_hint": "Cuando algo en un proyecto te necesita, y cuando termina una ejecución.",
 
   "settings.about.file": "Archivo de ajustes",
   "settings.about.not_on_path": "No se encontró orch (ni incluido con la app ni en el PATH): las conversaciones corren sin las herramientas de orch.",
@@ -302,7 +302,7 @@ export const pt = {
 
   "settings.notifications.hint": "O orch verifica as pastas a cada 15 segundos.",
   "settings.notifications.system": "Notificações do sistema",
-  "settings.notifications.system_hint": "Quando um projeto tem tarefas bloqueadas que precisam de você, e quando um run termina.",
+  "settings.notifications.system_hint": "Quando algo em um projeto precisa de você, e quando uma execução termina.",
 
   "settings.about.file": "Arquivo de ajustes",
   "settings.about.not_on_path": "Nenhum orch encontrado (nem incluído no app, nem no PATH): as conversas rodam sem as ferramentas do orch.",
