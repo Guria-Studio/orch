@@ -287,10 +287,20 @@ type Scheduler struct {
 	unverified map[string]unverifiedWork
 	// takenOver counts them once started, for their inFlight keys.
 	takenOver int
+	// approved are the tasks of a route with a server that the operator said
+	// to dispatch, until they are: the server may make them wait a tick more.
+	approved map[string]bool
 	// slots numbers the running tasks for ORCH_TASK_SLOT (#343).
 	slots *TaskSlots
 	// now is the clock, injectable so the backoff tests do not wait.
 	now func() time.Time
+	// servers is what this run knows of the routes' model servers (pause.go).
+	servers serverGate
+	// probe asks one of them; nil is providers.Probe.
+	probe func(ctx context.Context, server string) error
+	// spawnProbe runs a probe off the loop; nil starts a goroutine. Tests run
+	// it inline.
+	spawnProbe func(func())
 }
 
 // Notifier is the side channel the engine announces bad news on. An
@@ -399,6 +409,7 @@ func NewScheduler(q *TaskQueue, routes map[string]model.RouteEntry, opts Schedul
 		landConflicts:  make(map[string]int),
 		exhausted:      make(map[model.Backend]time.Time),
 		stopping:       make(map[int]bool),
+		approved:       make(map[string]bool),
 		slots:          NewTaskSlots(),
 		now:            time.Now,
 	}
@@ -429,6 +440,9 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 	}
 
 	started := 0
+	// Before anything that may dispatch: a server that answered or came back
+	// lets its tasks go on this very tick.
+	s.pollServers(ctx)
 
 	// (1) Retries first. A task marked for retry must not wait behind a
 	// newly-ready peer (FR-D-4), and its backoff is checked passively: an
@@ -472,13 +486,20 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 		}
 		route = s.routeFor(route)
 
-		if s.Opts.Mode == ModeSemi && s.Gate != nil && IsCritical(task, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
+		if s.Opts.Mode == ModeSemi && s.Gate != nil && !s.approved[task.ID] && IsCritical(task, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
+			// The operator is not asked about a task that cannot go yet.
+			if s.serverHolds(ctx, task, route) {
+				continue
+			}
 			stop, dispatch := s.askOperator(task)
 			if stop {
 				break
 			}
 			if !dispatch {
 				continue
+			}
+			if serverOf(route) != "" {
+				s.approved[task.ID] = true
 			}
 		}
 
@@ -620,6 +641,13 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// (1b) A provider the operator turned off: the task waits, like a capped
 	// budget, and goes once it is back on.
 	if s.Providers != nil && s.providerOff(ctx, task, backend) {
+		lock.Release()
+		return false, nil
+	}
+
+	// (1b') A route whose model server does not answer: the task waits, with
+	// no attempt spent.
+	if s.serverHolds(ctx, task, route) {
 		lock.Release()
 		return false, nil
 	}
@@ -851,6 +879,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	}
 	delete(s.deferReasons, task.ID)
 	delete(s.radarSeen, task.ID)
+	delete(s.approved, task.ID)
 
 	// One supervisor per child, posting to the reaper when it finishes. It
 	// starts at once, so a slow database never delays the task's timeout;

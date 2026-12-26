@@ -175,6 +175,7 @@ func endedBy(reason string, err error) (runEnd, int, error) {
 // the end with the state backend's RunEnd, not off the newest event.
 func (r *Runner) Run(ctx context.Context) (int, error) {
 	end, code, err := r.walk(ctx)
+	r.Scheduler.stopProbes()
 	r.endBudgetWait(ctx)
 	r.recordRunEnded(ctx, end)
 	return code, err
@@ -657,10 +658,15 @@ func (r *Runner) stallSummary(ctx context.Context) string {
 	for _, row := range rows {
 		parts = append(parts, "CI on "+row.ID+" ("+row.PRURL+")")
 	}
-	for _, item := range s.RetryQueue() {
-		parts = append(parts, "a retry of "+item.Task.ID+" due "+item.EarliestAt.UTC().Format(time.RFC3339))
-	}
 	reasons := s.DeferReasons()
+	for _, item := range s.RetryQueue() {
+		part := "a retry of " + item.Task.ID + " due " + item.EarliestAt.UTC().Format(time.RFC3339)
+		// A due retry that waits for its model server says which.
+		if reason := reasons[item.Task.ID]; strings.HasPrefix(reason, deferServer) {
+			part += " (" + reason + ")"
+		}
+		parts = append(parts, part)
+	}
 	for _, t := range s.Queue.Ready(ReadyOpts{Only: s.Opts.Only, Deferred: s.deferred, Waiting: s.retryQueueIDs()}) {
 		reason := reasons[t.ID]
 		switch {

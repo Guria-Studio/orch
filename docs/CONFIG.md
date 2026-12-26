@@ -1870,9 +1870,7 @@ The size belongs to the route, not to the task. When a `failover` or an
 route it lands on.
 
 **`server` (F29).** Where the model server of the route answers, so that orch can
-tell a server that is down from a task that failed. orch checks the value now;
-**the behaviour arrives with F29**, which will probe `<server>/models` and hold
-the route's tasks while nothing answers.
+tell a server that is down from a task that failed.
 
 ```yaml
 pi/qwen:
@@ -1903,6 +1901,20 @@ A server with no `/models` (404, 405 or 501) counts as answering, so a tunnel
 that answers 404 for a server that is gone is not seen as down; ngrok says so in
 a header, and that one is. Other 4xx, a 5xx, a redirect or no answer is down.
 `server: none` turns the check off.
+
+**The pause.** Before a dispatch, `orch run` asks `GET <server>/models` (5 s, no
+redirects, no key) unless the server answered well in the last 10 s; the task
+waits for the answer, off the run loop. A 2xx, a 401 or a 403 is up, as is the
+case above. Anything else pauses every route with that address (a final slash makes no difference):
+their tasks wait, spending no attempt, and are not handed to another route; the
+other routes go on. The run stays open, records `route_paused` and notifies. It
+asks again every 15 s, and two good answers in a row resume the routes
+(`route_resumed`, and another notification). A server paused again within 10
+minutes of resuming is recorded but not announced a second time. The address is
+printed only as `scheme://host[:port]`. Nothing is kept between runs: a new run
+asks again. In semi mode the operator is asked about a task once its server
+answers. `orch estimate` asks nothing. `model_router.yaml` is read when the run
+starts, so a changed `server` needs a new run.
 
 A server behind a public tunnel needs a key, set in the agent's own configuration; orch never reads it.
 
