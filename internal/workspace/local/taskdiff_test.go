@@ -567,7 +567,7 @@ func revParse(t *testing.T, proj, ref string) string {
 func wantMerged(t *testing.T, g tdG, proj, commit string, files map[string]string) workspace.TaskDiffList {
 	t.Helper()
 	l := g.TaskDiff(proj, "T1")
-	if l.Error != "" || l.Source.Kind != "branch" || !l.Source.WorktreeGone || l.Head != commit || l.MergeBase != revParse(t, proj, commit+"^") {
+	if l.Error != "" || l.Source.Kind != "branch" || !l.Source.WorktreeGone || l.Source.Commit != commit || l.Source.Ref != "" || l.Head != commit || l.MergeBase != revParse(t, proj, commit+"^") {
 		t.Fatalf("TaskDiff = %+v; want the merged commit %s against its parent", l, commit)
 	}
 	if got := statusOf(l); !maps.Equal(got, files) {
@@ -586,6 +586,9 @@ func TestTaskDiffOfAMergedTask(t *testing.T) {
 	commitAs(t, proj, "later.txt", "later, about Task: `T1` in passing")
 
 	l := wantMerged(t, g, proj, commit, map[string]string{"seed/mod.txt": "M", "new.txt": "A"})
+	if l.BaseRef != "main" { // not pushed: origin/main does not have it
+		t.Errorf("BaseRef = %q; want main", l.BaseRef)
+	}
 	sides, err := g.TaskDiffFile(proj, "T1", workspace.TaskDiffEntry{Status: "M", Path: "seed/mod.txt"}, l.MergeBase, l.Head)
 	if err != nil || sides.Base.Text != "one\n" || sides.Head.Text != "two\n" {
 		t.Errorf("sides = %+v, %v; want one then two", sides, err)
@@ -600,7 +603,9 @@ func TestTaskDiffOfATaskMergedOnOrigin(t *testing.T) {
 	commit := commitAs(t, proj, "new.txt", "T one (#9)\r\n\r\nTask: `T1`\r\nSpec: s")
 	sh(t, proj, "push", "-q", "origin", "main")
 	sh(t, proj, "reset", "-q", "--hard", before)
-	wantMerged(t, g, proj, commit, map[string]string{"new.txt": "A"})
+	if l := wantMerged(t, g, proj, commit, map[string]string{"new.txt": "A"}); l.BaseRef != "origin/main" {
+		t.Errorf("BaseRef = %q; want origin/main", l.BaseRef)
+	}
 }
 
 // A merge commit is read against the base it was merged into, whatever the

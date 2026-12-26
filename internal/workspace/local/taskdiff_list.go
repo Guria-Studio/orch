@@ -37,9 +37,9 @@ const (
 	mergedLogMaxOut     = 1 << 20
 )
 
-// merged is whether src is a task already merged: its branch is gone and Ref
-// is the full sha of its commit on the base (mergedSource).
-func merged(src workspace.TaskSource) bool { return fullSha.MatchString(src.Ref) }
+// merged is whether src is a task already merged: its branch is gone and
+// Commit is its commit on the base (mergedSource).
+func merged(src workspace.TaskSource) bool { return src.Commit != "" }
 
 // mergedSource is a task with neither a worktree nor a branch: the newest
 // commit on the base, local or origin's (a local merge is only on the first
@@ -88,7 +88,7 @@ func (g *GitService) mergedSource(ctx context.Context, projectRoot, taskID, base
 		if parent == "" {
 			return noSource("git.task_commit_no_parent", "the parent of the commit that merged task "+taskID+" is not in this repository (a shallow clone?)", "task", taskID)
 		}
-		return workspace.TaskSource{Kind: "branch", Ref: sha, WorktreeGone: true}
+		return workspace.TaskSource{Kind: "branch", Commit: sha, WorktreeGone: true}
 	}
 	return workspace.TaskSource{}
 }
@@ -103,7 +103,7 @@ func headRef(src workspace.TaskSource) string {
 		return "refs/remotes/" + src.Ref // src.Ref is origin/orch/<id>
 	}
 	if merged(src) {
-		return src.Ref
+		return src.Commit
 	}
 	return localRef(src.Ref)
 }
@@ -203,6 +203,17 @@ func (g *GitService) taskDiffList(ctx context.Context, projectRoot string, src w
 		if err != nil {
 			return fail(err)
 		}
+		// A merged task's base is the one that holds its commit: a local
+		// merge is not on origin until pushed.
+		if sha != "" && merged(src) {
+			mb, err := g.git(ctx, dir, true, gitReadTimeout, taskDiffShaMaxOut, nil, "merge-base", sha, src.Commit)
+			if err != nil {
+				return fail(err)
+			}
+			if strings.TrimSpace(string(mb.Stdout)) != src.Commit {
+				continue
+			}
+		}
 		if sha != "" {
 			list.BaseRef, baseSha = c.name, sha
 			break
@@ -215,6 +226,9 @@ func (g *GitService) taskDiffList(ctx context.Context, projectRoot string, src w
 	headSha, err := g.resolveCommit(ctx, dir, headRef(src))
 	if err != nil {
 		return fail(err)
+	}
+	if headSha == "" && merged(src) {
+		return fail(errListFailed("rev-parse"))
 	}
 	if headSha == "" { // the branch went away since branchSource saw it
 		task := strings.TrimPrefix(strings.TrimPrefix(src.Ref, "origin/"), "orch/")

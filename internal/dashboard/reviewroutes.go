@@ -138,19 +138,24 @@ func (s *Server) handleTaskDiff(w http.ResponseWriter, r *http.Request) {
 var commitHash = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
 // mergedCommit is the commit of the task's newest merged_locally event; false
-// when it has none.
+// when it has none. Newest in time, as AllEvents orders: an imported row can be
+// written after a later one.
 func (s *Server) mergedCommit(ctx context.Context, id string) (string, bool, error) {
-	events, err := s.state.AllEvents(ctx, 0)
+	events, err := s.state.Events(ctx, id, 0)
 	if err != nil {
 		return "", false, fmt.Errorf("reading the event log: %w", err)
 	}
-	for i := len(events) - 1; i >= 0; i-- {
-		if e := events[i]; e.TaskID == id && e.EventType == project.EventMergedLocally {
-			commit, _ := e.Extra["commit"].(string)
-			return commit, true, nil
+	commit, found, newest := "", false, time.Time{}
+	for _, e := range events {
+		if e.EventType != project.EventMergedLocally {
+			continue
+		}
+		if at, _ := project.ParseTS(e.TS); !found || !at.Before(newest) {
+			commit, _ = e.Extra["commit"].(string)
+			found, newest = true, at
 		}
 	}
-	return "", false, nil
+	return commit, found, nil
 }
 
 // runGit runs git in dir and returns its stdout.
