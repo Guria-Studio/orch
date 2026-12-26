@@ -278,6 +278,7 @@ function StateChips({ task }: { task: Task }) {
       {advice.length > 0 && (
         <span className={`${chip} border-amber-500/40 text-amber-300`} title={advice.join("\n")}>
           <TriangleAlert className="size-3" strokeWidth={1.75} /> {t("tasks.advice.chip")}
+          <span className="sr-only">{advice.join(" ")}</span>
         </span>
       )}
     </>

@@ -54,6 +54,8 @@ describe.each([
     const at = within(of("T1"));
     expect(at.getByText("Small")).toBeTruthy();
     expect(at.getByText("Review").getAttribute("title")).toBe(sentences);
+    // A title alone is not heard on the card's button: the reason is in its text too.
+    expect(at.getByText(sentences.replace("\n", " ")).className).toBe("sr-only");
   });
 
   it("shows only the one the task has", async () => {
