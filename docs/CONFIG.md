@@ -1773,8 +1773,8 @@ default_timeout_multiplier: 1.5  # timeout = estimateHours × this
 
 `.orchestrator/model_router.yaml` maps each `tasks.json` model key to a
 backend CLI, its `cli_model`, a `tier` (premium | standard | cheap), and
-optionally `fallback_cli_model`, `escalation_model`, `failover`, `effort`
-and `service_tier`. The field list is in the packaged file's header
+optionally `fallback_cli_model`, `escalation_model`, `failover`, `effort`,
+`service_tier` and `task_size`. The field list is in the packaged file's header
 (`internal/scaffold/defaults/model_router.yaml`); `orch router` maintains it.
 
 **`effort` per backend (#576).** The reasoning effort the route's CLI runs at;
@@ -1814,6 +1814,71 @@ failover. A target without a `failover` of its own continues down the rest of
 the list. The spend row, the `dispatch`/`retry` events and the dashboard name
 the backend that ran. An entry that is not a route, or the route itself, is a
 load error. Without `failover` nothing changes.
+
+**`task_size` (F28).** `task_size: small` says that the route takes small tasks
+only. It is for a model that executes a well-defined task and does not plan, such
+as an open-weight one:
+
+```yaml
+pi/qwen:
+  backend: pi
+  cli_model: ollama/qwen3-coder   # one that `pi --list-models` shows
+  tier: cheap
+  task_size: small
+```
+
+`small` is the only value; any other is a load error, and an empty `task_size:`
+is the same as no field. It is not `tier`: a tier says what a route costs, and a
+cheap model can be able to do a normal task. orch never writes the field, neither
+in a packaged route nor in one it infers, because only you know what a model can
+handle. A route without it takes normal tasks and works as before.
+
+The size belongs to the route, not to the task. When a `failover` or an
+`escalation_model` moves a task to another route, that attempt has the size of the
+route it lands on.
+
+**A small task's prompt carries its section of the spec (F28).** On a small route
+the prompt has the task's own section of the spec, whole, up to 8,000 characters,
+and tells the agent not to open the file. A longer section stays in its file, and
+so does one that would take the whole prompt over its limit of 24,000: the agent
+is then told to read only that section. If you edited the task's description after
+`orch atomize`, the description goes in front of the section, and nothing tells
+the agent which of the two is right. So to change something in a task, or to take
+it out, edit the spec too; otherwise the prompt has both versions, or the old one.
+
+**A small route runs with skills off (F28).** Skills cost a model context on every
+request, and a small task has what it needs in its own text. So a route with
+`task_size: small` launches its CLI with every skill off, where the CLI can do it:
+yours, the ones the CLI brings and **the project's own too**. A task that needs a
+skill of the project goes on a route without `task_size`, where nothing changes.
+
+| Backend | Skills off | What orch adds to the launch | Checked on |
+|---|---|---|---|
+| `pi` | all | `--no-skills` | 1.7.0 |
+| `codex` | all | `-c skills.include_instructions=false` | 0.180.0 |
+| `opencode` | all | a last rule in the `permissions` of `OPENCODE_CONFIG_CONTENT`: `{"action":"skill","resource":"*","effect":"deny"}` | 2.5.1 |
+| `claude` | all | `--disable-slash-commands --disallowedTools Workflow` | 2.1.358 |
+| `muse` | some | `--no-foreign-personal-context`: the skills and personal rules it takes from other CLIs. Its own skills and its built-in ones stay on | 1.5.5, its `--help` only |
+| `gemini` | none | nothing: only its settings files turn skills off, and orch does not edit them | 0.72.0, its documentation |
+| `agy` | none | nothing: it documents no option for it | 1.6.4, its documentation |
+| `acp` | none | nothing: it depends on the agent behind the bridge | — |
+
+The four that say *all* were measured: the CLI ran against a local server, and the
+request it sent had no skill in it. A small route on the other four still runs its
+task, with the skills the table says stay on.
+
+What stays on: the MCP servers, where the CLI has them, and the project's
+`CLAUDE.md` or `AGENTS.md`. On claude, your permission rules, environment and
+hooks stay too; it also loses the `Workflow` tool, whose description grows when
+skills are off. The skill files stay on disk, so an agent could still open one by
+its path.
+
+An `OPENCODE_CONFIG_CONTENT` of your own is kept, and orch's rule goes after yours,
+because opencode applies the last one that matches. The rules of a single agent go
+after all of these, so a skill that `agents.build.permissions` (or the older
+`agent.build.permission`) allows, in your `opencode.json` or the project's, stays
+on. If the `permissions` of your `OPENCODE_CONFIG_CONTENT` is not a list, the
+dispatch fails and says so.
 
 **Where a new project's routes come from (#397).** `orch init` and `orch
 start` begin from orch's packaged routes for the CLIs on PATH, and ask each

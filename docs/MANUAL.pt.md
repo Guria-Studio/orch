@@ -329,7 +329,9 @@ orch estimate
 `orch validate` roda os checks do preflight do Python que já têm um
 lugar em Go hoje: carregamento de config/router/tasks, schema, ciclos de
 dependência e rotas de modelo não resolvidas. Exit code `0` limpo, `2` se
-encontrou pelo menos um erro.
+encontrou pelo menos um erro. Também imprime conselhos (`advice`) sobre o
+tamanho das tarefas e as estimativas que faltam. Os conselhos não mudam o
+exit code.
 
 ```bash
 $ orch validate --help
@@ -826,6 +828,27 @@ claude/sonnet:
   cli_model: sonnet
   tier: standard
   failover: [codex/gpt-5.4, gemini/gemini-2.5-flash]
+```
+
+**Tarefas pequenas.** Uma rota com `task_size: small` é para tarefas pequenas.
+Serve para um modelo que executa uma tarefa bem definida e não planeja, como
+um de pesos abertos. Nessa rota, o `orch validate` imprime conselhos para cada tarefa que
+cita mais de 3 arquivos ou tem estimativa acima de 1 h, e a tarefa roda mesmo
+assim. O prompt de uma tarefa pequena leva a seção dela da spec inteira, até
+8.000 caracteres, e diz ao agente para não abrir o arquivo. Uma seção maior
+fica no arquivo, e o agente é instruído a ler só essa seção. A CLI inicia com
+as skills desligadas onde pode: pi, codex, opencode e claude desligam todas;
+muse desliga só as que pega de outras CLIs; gemini, agy e acp não têm um
+interruptor que o orch consiga usar. Uma tarefa que precisa de uma skill do
+projeto vai para uma rota sem `task_size`. A tabela completa está em
+[`CONFIG.md`](CONFIG.md#model_routeryaml--the-routes).
+
+```yaml
+pi/qwen:
+  backend: pi
+  cli_model: ollama/qwen3-coder   # um que `pi --list-models` mostra
+  tier: cheap
+  task_size: small
 ```
 
 ```bash

@@ -55,9 +55,19 @@ const opencodeConfigVar = "OPENCODE_CONFIG_CONTENT"
 // servers from its own config, never from .mcp.json. The server inherits the
 // agent's environment, ORCH_PROJECT_ROOT included, which names the project
 // from a worktree outside it.
-func (OpencodeProvider) Env(_ Request, env []string) ([]string, error) {
+//
+// A small route (F28) also gets a rule that denies every skill, the project's
+// too: opencode does not list a skill it may not load.
+func (OpencodeProvider) Env(req Request, env []string) ([]string, error) {
+	if req.Route.SmallTasks() {
+		return opencodeEnv(env, true, opencodeNoSkills)
+	}
 	return opencodeEnv(env, true)
 }
+
+// opencodeNoSkills is the entry of opencode's `permissions` that denies every
+// skill.
+var opencodeNoSkills = map[string]any{"action": "skill", "resource": "*", "effect": "deny"}
 
 // OpencodeEnvWithoutOrchMCP turns orch's MCP server off, the dispatch's and
 // one in the user's opencode.json alike, for a run that must not change
@@ -66,14 +76,17 @@ func OpencodeEnvWithoutOrchMCP(env []string) ([]string, error) {
 	return opencodeEnv(env, false)
 }
 
-// opencodeEnv is OPENCODE_CONFIG_CONTENT with mcp.orch set, on or off, and
-// everything else the operator's own value holds — permissions, other MCP
-// servers — kept as written, byte for byte. A value it cannot read is an
-// error, never dropped.
+// opencodeEnv is OPENCODE_CONFIG_CONTENT with mcp.orch set, on or off, rules
+// added to `permissions`, and everything else the operator's own value holds —
+// permissions, other MCP servers — kept as written, byte for byte. The rules go
+// after the operator's, because opencode applies the last one that matches, and
+// they win over an older `permission` key too. They do not win over the
+// permissions of a single agent, in any opencode.json: opencode puts those after
+// all the global ones. A value it cannot read is an error, never dropped.
 //
 // cfg only checks the value. Encoding it again would sort its keys, and in
 // opencode's `permission` the last pattern that matches wins.
-func opencodeEnv(env []string, enabled bool) ([]string, error) {
+func opencodeEnv(env []string, enabled bool, rules ...any) ([]string, error) {
 	cfg := map[string]any{}
 	raw := ""
 	for _, kv := range env {
@@ -97,6 +110,11 @@ func opencodeEnv(env []string, enabled bool) ([]string, error) {
 			return nil, fmt.Errorf("%s in the environment has an \"mcp\" that is not an object: fix or unset it", opencodeConfigVar)
 		}
 	}
+	if v, ok := cfg["permissions"]; ok && len(rules) > 0 {
+		if _, isList := v.([]any); !isList {
+			return nil, fmt.Errorf("%s in the environment has a \"permissions\" that is not a list: fix or unset it", opencodeConfigVar)
+		}
+	}
 	orch, err := json.Marshal(map[string]any{"type": "local", "command": []string{"orch", "mcp"}, "enabled": enabled})
 	if err != nil {
 		return nil, fmt.Errorf("encoding %s: %w", opencodeConfigVar, err)
@@ -112,7 +130,34 @@ func opencodeEnv(env []string, enabled bool) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encoding %s: %w", opencodeConfigVar, err)
 	}
-	return []string{opencodeConfigVar + "=" + before + mcpBefore + string(orch) + mcpAfter + after}, nil
+	out := before + mcpBefore + string(orch) + mcpAfter + after
+	if len(rules) > 0 {
+		if out, err = appendPermissions(out, rules); err != nil {
+			return nil, fmt.Errorf("encoding %s: %w", opencodeConfigVar, err)
+		}
+	}
+	return []string{opencodeConfigVar + "=" + out}, nil
+}
+
+// appendPermissions is obj with rules at the end of its `permissions` list,
+// created when there is none. obj's `permissions`, when it has one, is a list.
+func appendPermissions(obj string, rules []any) (string, error) {
+	added, err := json.Marshal(rules)
+	if err != nil {
+		return "", err
+	}
+	before, list, after, err := cutJSONKey(obj, "permissions")
+	if err != nil {
+		return "", err
+	}
+	if list == "" {
+		return before + string(added) + after, nil
+	}
+	head := list[:len(list)-1] // everything but the final `]`
+	if strings.TrimSpace(head[1:]) != "" {
+		head += ","
+	}
+	return before + head + string(added[1:]) + after, nil
 }
 
 // cutJSONKey cuts obj, the text of a valid JSON object, around key's value:

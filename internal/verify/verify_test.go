@@ -301,6 +301,31 @@ func TestVerifyReviewSeesTheTask(t *testing.T) {
 	}
 }
 
+// The reviewer reads the section a small task's prompt carries (F28): a task's
+// subheadings, of its own level or higher, and its code are part of it.
+func TestVerifyReviewReadsTheWholeSectionOfATask(t *testing.T) {
+	dir := branchWithWork(t)
+	write(t, filepath.Join(dir, "specs", "f1.md"), "### F1.1.T1 — Store\n\n### Contract\n\n~~~sh\n# install\n~~~\n\n"+
+		"## Limits\n\nAt most ten rows.\n\n- **Model**: claude/opus\n\n### F1.1.T2 — Other\n\nnot this task\n")
+	fakeReviewer(t, "0", []byte(approveAnswer))
+	seen := recordReviews(t, "")
+	v := verify.Verifier{Cfg: config.Verify{Review: true, Reviewer: "claude", TimeoutS: 30}, Base: "main", SpecRoot: "specs", Once: engine.OneShot{}}
+
+	res := v.Verify(context.Background(), engine.VerifyRequest{TaskID: "T-1", Writer: model.BackendCodex, Dir: dir, SpecRef: "f1.md#F1.1.T1"})
+	got := reviews(t, seen)
+	if res.Failure != "" || len(got) != 1 {
+		t.Fatalf("Verify = %q with %d reviews, want one pass", res.Failure, len(got))
+	}
+	for _, want := range []string{"### Contract", "# install", "## Limits", "At most ten rows."} {
+		if !strings.Contains(got[0], want) {
+			t.Errorf("the review's prompt lacks %q:\n%s", want, got[0])
+		}
+	}
+	if strings.Contains(got[0], "not this task") {
+		t.Errorf("the review's prompt carries another task's section:\n%s", got[0])
+	}
+}
+
 // #539: an answer that does not parse is asked again once; a second one that
 // does not either is "review unavailable", said in the result, never an
 // approval.

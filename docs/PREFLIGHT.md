@@ -102,6 +102,24 @@ Static whole-graph analysis. No dispatch, no subprocess probes (that's `orch doc
 - **`preset.sanity`** — active budget preset provider windows must fit ≥ 2× typical dispatch tokens (warns otherwise; dispatches would serialize).
 - **`files.writable`** (opt-in `--files`) — parent dirs of `task.files[]` exist + writable.
 
+It also gives **advice**, in a list of its own: the task runs as it is, but look at it before the run.
+
+- **`size.files`** — the task's route has `task_size: small` and the task names more than 3 files.
+- **`size.estimate`** — the task's route has `task_size: small` and the estimate is over 1 h.
+- **`estimate.missing`** — the task has no estimate, on any route, so its agent gets the default time limit.
+
+A `done` task gets no advice. Its status is the one the last run left in the project's database, which `orch validate` reads without creating, migrating or changing it. With no database, or one that cannot be read, it is the one in `tasks.json`. Nothing else in the report depends on the database.
+
+```
+$ orch validate
+orch validate · project=my-app
+0 error(s) · 0 warning(s) · 0 total
+2 advice (exit code unchanged)
+KIND              TASK   FIELD          MESSAGE
+size.files        F1.T2  files          names 5 files; a task for a small route names up to 3
+estimate.missing  F1.T3  estimateHours  has no estimate; its agent gets the default time limit
+```
+
 ### Usage
 
 ```bash
@@ -117,7 +135,7 @@ orch validate --files
 
 ### Exit codes
 
-Same 0/1/2 convention as doctor.
+Same 0/1/2 convention as doctor. Advice never changes it: a project with only advice exits 0. In `--json` advice is the `advice` key, absent when there is none, and `errors` and `summary` leave it out.
 
 ### Cycle reporting
 

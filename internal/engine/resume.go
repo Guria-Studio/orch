@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -230,6 +231,7 @@ func (s *Scheduler) resumeVerify(ctx context.Context, task model.Task, route mod
 			"task", task.ID, "times", takeovers, "of", maxTakeovers)
 	}
 
+	route.TaskSize = s.sizeOfAttempt(task, u.attempt)
 	d, out := exitedDispatch(u.row, u.attempt, route)
 	d.Cwd, d.Req.Cwd, d.Req.ConfigPath = cwd, cwd, s.Opts.ConfigPath
 	d.Env = withEnv(childEnv(os.Environ(), s.Opts.Cwd, s.Opts.ProjectID), s.taskEnv(task.ID))
@@ -307,10 +309,47 @@ func (s *Scheduler) checkWork(ctx context.Context, ad worktreeAdopter, taskID, c
 	return ""
 }
 
+// sizeOfAttempt is the task_size of the route a ran on (F28). The attempt's row
+// keeps what that route asked for and not its key or its size, so this looks
+// for a route that asks for the same: the task's own, then the ones it names,
+// then any other. Two routes can share a model and differ in the rest, so a
+// match of everything goes first, and one on a route's own model before one on
+// a fallback. The last pass is for a router edited since. With no route left
+// that runs the model, the attempt is of normal size.
+func (s *Scheduler) sizeOfAttempt(task model.Task, a state.Attempt) *string {
+	own := s.Routes[task.Model]
+	keys := append([]string{task.Model}, own.Failover...)
+	if own.EscalationModel != nil {
+		keys = append(keys, *own.EscalationModel)
+	}
+	keys = append(keys, slices.Sorted(maps.Keys(s.Routes))...)
+
+	runs := func(r model.RouteEntry) bool { return r.CLIModel == a.Model }
+	fallsBack := func(r model.RouteEntry) bool { return r.FallbackCLIModel != nil && *r.FallbackCLIModel == a.Model }
+	// The row holds "" for what a route leaves unset.
+	same := func(p *string, kept string) bool { return p == nil && kept == "" || p != nil && *p == kept }
+	asks := func(r model.RouteEntry) bool {
+		return string(r.Tier) == a.Tier && same(r.Effort, a.Effort) && same(r.ServiceTier, a.ServiceTier)
+	}
+	for _, match := range []func(model.RouteEntry) bool{
+		func(r model.RouteEntry) bool { return runs(r) && asks(r) },
+		func(r model.RouteEntry) bool { return fallsBack(r) && asks(r) },
+		func(r model.RouteEntry) bool { return runs(r) || fallsBack(r) },
+	} {
+		for _, key := range keys {
+			if r, ok := s.Routes[key]; ok && string(r.Backend) == a.Backend && match(r) {
+				return r.TaskSize
+			}
+		}
+	}
+	return nil
+}
+
 // exitedDispatch rebuilds a finished attempt from its rows, on the route it
-// ran on; route fills in what the attempt does not keep. The spend row it
-// leads to is the one already written, so the duration has to come back to the
-// nanosecond: it is part of what tells a duplicate.
+// ran on; route fills in what the attempt does not keep, its size included (see
+// sizeOfAttempt). The spend row it leads to is the one already written, so the
+// duration has to come back to the nanosecond: it is part of what tells a
+// duplicate.
 func exitedDispatch(row state.Dispatch, a state.Attempt, route model.RouteEntry) (Dispatch, Outcome) {
 	route.Backend, route.CLIModel, route.Tier = model.Backend(a.Backend), a.Model, model.Tier(a.Tier)
 	route.Effort, route.ServiceTier = nil, nil

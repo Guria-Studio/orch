@@ -64,8 +64,8 @@ stdout '\{"task_id":"F11.1.T3","field":"specRef","kind":"spec.missing","message"
 
 -- sproj/tasks.json --
 {"meta":{},"phases":[],"tasks":[
-  {"id":"H-1","phase":0,"title":"gone","model":"claude-sonnet-4-6","dependencies":[],"specRef":"gone.md#H-1"},
-  {"id":"H-2","phase":0,"title":"wrong anchor","model":"claude-sonnet-4-6","dependencies":[],"specRef":"f10.md#F10.9.T9"}
+  {"id":"H-1","phase":0,"title":"gone","model":"claude-sonnet-4-6","dependencies":[],"estimateHours":1,"specRef":"gone.md#H-1"},
+  {"id":"H-2","phase":0,"title":"wrong anchor","model":"claude-sonnet-4-6","dependencies":[],"estimateHours":1,"specRef":"f10.md#F10.9.T9"}
 ]}
 -- sproj/scripts/task-start.sh --
 #!/usr/bin/env bash

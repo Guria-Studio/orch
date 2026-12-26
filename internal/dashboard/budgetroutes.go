@@ -6,6 +6,8 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/router"
 )
 
@@ -75,6 +77,10 @@ type routeRow struct {
 	CLIModel    string `json:"cli_model"`
 	Tier        string `json:"tier"`
 	MaxParallel int    `json:"max_parallel"`
+	// TaskSize is "small" for a route that takes small tasks only, and
+	// SkillsOff what its CLI then leaves out (providers.SkillsOff).
+	TaskSize  string `json:"task_size,omitempty"`
+	SkillsOff string `json:"skills_off,omitempty"`
 }
 
 type routerPayload struct {
@@ -109,7 +115,11 @@ func (s *Server) handleRouter(w http.ResponseWriter, _ *http.Request) {
 		if n, ok := cfg.Concurrency.PerProvider[string(e.Backend)]; ok && n > 0 {
 			max = n
 		}
-		out.Routes = append(out.Routes, routeRow{Key: key, Backend: string(e.Backend), CLIModel: e.CLIModel, Tier: string(e.Tier), MaxParallel: max})
+		row := routeRow{Key: key, Backend: string(e.Backend), CLIModel: e.CLIModel, Tier: string(e.Tier), MaxParallel: max}
+		if e.SmallTasks() {
+			row.TaskSize, row.SkillsOff = model.TaskSizeSmall, providers.SkillsOff(e.Backend)
+		}
+		out.Routes = append(out.Routes, row)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

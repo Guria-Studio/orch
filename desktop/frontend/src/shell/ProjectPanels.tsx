@@ -5,11 +5,13 @@ import type { Listener } from "../../bindings/github.com/Guria-Studio/orch/deskt
 import { projectBase, type ProjectTasks } from "../api";
 import { errorText } from "../coded";
 import { relInRoot } from "../composer";
+import { parseRoot } from "../hosts";
 import { t as tr, useT, type MessageKey } from "../i18n";
 import { toastError } from "../toasts";
 import { changedValues, configValues, editedSections, fieldKind, MASKED, type Effective } from "../projectConfig";
 import { postJSON } from "../taskApi";
 import { sharedPort } from "../shares";
+import { RouteList } from "./RouteList";
 import { ShareDialog, SharingStrip, useShares, type ShareDialogState } from "./Shares";
 
 // Two views of the folder itself: its local servers (the status bar's Ports
@@ -177,6 +179,7 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
   const [state, setState] = useState<{ data: Effective | null; error: string }>({ data: null, error: "" });
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [reads, setReads] = useState(0); // Refresh, for the list of routes
   const load = useCallback(async () => {
     try {
       const res = await fetch(`${url}/effective`);
@@ -209,7 +212,7 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
       setSaving(false);
     }
   };
-  const rel = relInRoot(project.root, data.path);
+  const rel = relInRoot(parseRoot(project.root).path, data.path);
   const warnings = [...(data.error ? [data.error] : []), ...(data.warnings ?? [])];
   const button = "flex h-6 shrink-0 items-center gap-1 rounded border border-line-strong px-2 text-2xs text-muted-fg hover:bg-white/10 hover:text-fg disabled:opacity-50";
   return (
@@ -221,7 +224,7 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
             {rel ?? data.path}
           </p>
         </div>
-        <button type="button" aria-label={t("common.refresh")} title={t("common.refresh")} onClick={() => void load()} className="flex size-6 shrink-0 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg">
+        <button type="button" aria-label={t("common.refresh")} title={t("common.refresh")} onClick={() => { void load(); setReads((n) => n + 1); }} className="flex size-6 shrink-0 items-center justify-center rounded text-muted-fg hover:bg-white/10 hover:text-fg">
           <RotateCw className="size-3.5" />
         </button>
         {rel && (
@@ -250,6 +253,7 @@ export function ProjectSettings({ project, onOpenFile }: { project: ProjectTasks
         </section>
       ))}
       <p className="text-2xs leading-relaxed text-muted-fg">{t("shell.config.rest")}</p>
+      <RouteList project={project} onOpenFile={onOpenFile} reads={reads} />
       <div className="sticky bottom-0 -mx-3 mt-auto flex items-center gap-2 border-t border-line bg-card px-3 py-2">
         <span className="min-w-0 flex-1 text-2xs text-muted-fg">{dirty ? t("shell.config.unsaved", { count: Object.keys(changed).length }) : ""}</span>
         <button type="button" disabled={!dirty || saving} onClick={() => setDraft({})} className={button}>

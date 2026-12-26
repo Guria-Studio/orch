@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/prompt"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
@@ -749,6 +751,9 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		Knowledge:      lessons,
 		Rules:          rules,
 		Learn:          s.Opts.Cfg.Knowledge.Enabled,
+		// The size of an attempt is that of the route that runs it.
+		Small:   route.SmallTasks(),
+		Section: s.smallTaskSection(task, route, specState, workdir),
 	})
 	conflict := s.conflictRetry[task.ID]
 	delete(s.conflictRetry, task.ID)
@@ -1174,6 +1179,29 @@ func (s *Scheduler) logger() *slog.Logger {
 		return s.Log
 	}
 	return slog.Default()
+}
+
+// smallTaskSection is the task's own section of its spec, read where the agent
+// will run, for the prompt of an attempt on a route that takes small tasks only
+// (F28). "" on any other route, when the preflight did not find the section,
+// for a ref without an anchor, which names a whole file, and for one that
+// leaves the project: that file's text does not go in a prompt. A spec that
+// cannot be read costs the section, never the dispatch.
+func (s *Scheduler) smallTaskSection(task model.Task, route model.RouteEntry, specState prompt.SpecState, workdir string) string {
+	file, anchor, _ := strings.Cut(task.SpecRef, "#")
+	if !route.SmallTasks() || specState != prompt.SpecUnchecked || strings.TrimSpace(anchor) == "" || !filepath.IsLocal(file) {
+		return ""
+	}
+	specRoot := s.Opts.Cfg.SpecRoot
+	if specRoot == "" {
+		specRoot = prompt.DefaultSpecRoot
+	}
+	section, err := project.SpecSection(workdir, specRoot, task.SpecRef)
+	if err != nil {
+		s.logger().Warn("reading the task's section of the spec failed; the prompt names the file instead", "task", task.ID, "err", err)
+		return ""
+	}
+	return section
 }
 
 // PromptPathFor is where a task's rendered prompt goes:

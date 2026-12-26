@@ -13,6 +13,27 @@ import (
 // (R-001, B-003, ...) in the diff output. Ports _looks_new_format.
 var reNewFormatID = regexp.MustCompile(`^F\d+\.\d+\.T\d+$`)
 
+// reLosesATask matches the parser's warnings about a task that is written in a
+// spec and is not in the result: its header was not read, its title is in bold
+// instead of a header, or another task has its id.
+var reLosesATask = regexp.MustCompile(`encabezado no reconocido '(?:.*; se ignora con sus campos.*Forma correcta: '### ` +
+	`|[\s\p{Zs}]*#+[\s\p{Zs}]*[Ff][\d.]+[Tt]\d)` +
+	`|\(título de \S+ en negrita\)|^task \S+ duplicada — `)
+
+// lostTasksFirst orders warnings for a preview that cuts them, so that one
+// about a field never hides one about a whole task.
+func lostTasksFirst(warnings []string) []string {
+	var lost, others []string
+	for _, w := range warnings {
+		if reLosesATask.MatchString(w) {
+			lost = append(lost, w)
+		} else {
+			others = append(others, w)
+		}
+	}
+	return append(lost, others...)
+}
+
 // RenderDiff renders diff as human-readable, deterministic plain text —
 // the CLI's "--apply not passed" preview and the body of a dry-run report.
 // It follows the same section layout as Python's render_diff (rich-colored
@@ -28,7 +49,7 @@ func RenderDiff(diff MergeDiff, parse ParseResult) string {
 
 	if len(parse.Warnings) > 0 {
 		fmt.Fprintf(&b, "Parser warnings: %d\n", len(parse.Warnings))
-		shown := parse.Warnings
+		shown := lostTasksFirst(parse.Warnings)
 		if len(shown) > 10 {
 			shown = shown[:10]
 		}

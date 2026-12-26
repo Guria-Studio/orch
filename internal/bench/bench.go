@@ -8,6 +8,7 @@
 package bench
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -192,7 +193,8 @@ func resetTasks(path string) error {
 }
 
 // routeAll points every route at provider, keeping the route keys (tasks and
-// escalation_model name them) and each route's tier.
+// escalation_model name them) and each route's tier. The task_size goes with the
+// model and the service_tier with the provider.
 func routeAll(path, provider, cliModel string) error {
 	rtr, err := router.Load(path)
 	if err != nil {
@@ -202,21 +204,22 @@ func routeAll(path, provider, cliModel string) error {
 	out := make(map[string]model.RouteEntry, len(rtr))
 	for _, key := range rtr.Keys() {
 		entry := rtr[key]
-		if entry.Backend != target {
-			m := cliModel
-			if m == "" {
-				m = modelFor(rtr, target, entry.Tier)
+		moved := entry.Backend != target
+		if moved || cliModel != "" && cliModel != entry.CLIModel {
+			from, ok := routeOf(rtr, target, cliModel, entry.Tier)
+			if moved {
+				if cliModel == "" && !ok {
+					return fmt.Errorf("route %s: the router has no %s route to take a model from; pass --model %s=<cli_model>",
+						key, provider, provider)
+				}
+				entry.Backend = target
+				entry.FallbackCLIModel = nil
+				entry.Agent, entry.Effort, entry.ServiceTier = nil, nil, nil
 			}
-			if m == "" {
-				return fmt.Errorf("route %s: the router has no %s route to take a model from; pass --model %s=<cli_model>",
-					key, provider, provider)
-			}
-			entry.Backend = target
-			entry.CLIModel = m
-			entry.FallbackCLIModel = nil
-			entry.Agent, entry.Effort = nil, nil
-		} else if cliModel != "" {
-			entry.CLIModel = cliModel
+			entry.CLIModel = cmp.Or(cliModel, from.CLIModel)
+			// The size is the model's: nil when no route says it, as in the
+			// engine's sizeOfAttempt.
+			entry.TaskSize = from.TaskSize
 		}
 		out[key] = entry
 	}
@@ -230,23 +233,25 @@ func routeAll(path, provider, cliModel string) error {
 	return nil
 }
 
-// modelFor is the cli_model of a route already on backend: the same tier if
-// there is one, else the first in key order.
-func modelFor(rtr router.Router, backend model.Backend, tier model.Tier) string {
-	fallback := ""
+// routeOf is the route on backend that a model is taken from: one that runs
+// cliModel, or any of them when cliModel is "". The same tier if there is one,
+// else the first in key order.
+func routeOf(rtr router.Router, backend model.Backend, cliModel string, tier model.Tier) (model.RouteEntry, bool) {
+	var fallback model.RouteEntry
+	found := false
 	for _, key := range rtr.Keys() {
 		e := rtr[key]
-		if e.Backend != backend {
+		if e.Backend != backend || cliModel != "" && e.CLIModel != cliModel {
 			continue
 		}
 		if e.Tier == tier {
-			return e.CLIModel
+			return e, true
 		}
-		if fallback == "" {
-			fallback = e.CLIModel
+		if !found {
+			fallback, found = e, true
 		}
 	}
-	return fallback
+	return fallback, found
 }
 
 // Collect reads one run of a copy into a Result: the counts, time and spend

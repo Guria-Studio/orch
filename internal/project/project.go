@@ -113,12 +113,26 @@ func Load(ctx context.Context, backend StatusReader, tasksJSON string) ([]model.
 // moves a task. It is for callers that want definitions only and no database
 // near them (validate, doctor, the router, a rewrite of the file, Bootstrap's
 // seed). Anything that shows or decides on a status reads Tasks or Load
-// instead (review checklist rule 30).
+// instead (review checklist rule 30). validate's advice does, and has
+// LastStatuses for it.
 //
 // It is the front ends' only way to read the file (#550,
 // TestFrontEndsGoThroughProject).
 func Definitions(tasksJSON string) (model.TasksFile, error) {
 	return model.LoadTasksFile(tasksJSON)
+}
+
+// LastStatuses is what the last run left in the project's database, by task id,
+// read without opening the project: no database is created, migrated or changed
+// (state.ReadStatuses says what SQLite may do next to one that a run has open).
+// A project with no database has none, and that is not an error.
+//
+// It is for `orch validate`, a static check that must work on a project that
+// never ran and must not change one that did: its advice skips the tasks that
+// are done, and a run writes that only in the database. A caller with the
+// project open has Statuses, and one that shows tasks has Tasks.
+func LastStatuses(ctx context.Context, paths config.Paths, cfg config.Config) (map[string]model.Status, error) {
+	return state.ReadStatuses(ctx, paths.SQLitePath(cfg), paths.ID)
 }
 
 // Project is an opened project: where it lives, its config, and its database.

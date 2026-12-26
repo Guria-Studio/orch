@@ -503,7 +503,8 @@ var defaultsDivergedFromPython = map[string]string{
 		"gemini-3.8-flash-medium, both run against agy 1.4.2 (router/testdata/packaged.golden.json edited to match). " +
 		"#388: the header documents the optional `effort` field, which codex now honours. " +
 		"#416: and codex's optional `service_tier`. " +
-		"#576: and that codex routes take the efforts above high its model catalog lists",
+		"#576: and that codex routes take the efforts above high its model catalog lists. " +
+		"F28: and the optional `task_size: small`, which no packaged route sets",
 }
 
 // The three packaged defaults started as copies of Python's, so they get the

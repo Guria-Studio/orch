@@ -150,6 +150,14 @@ export const en = {
   "tasks.steer.unblocked": "Unblocked.",
   "tasks.steer.note_added": "Note added.",
 
+  "tasks.size.small": "Small",
+  "tasks.size.label": "Task size",
+  "tasks.advice.chip": "Review",
+  "tasks.advice.title": "Before running it",
+  "tasks.advice.files": "Names {value} files; a small task names up to {limit}.",
+  "tasks.advice.estimate": "Estimated at {value}; a small task takes up to {limit}.",
+  "tasks.advice.missing": "No estimate: its agent gets the default time limit.",
+
   "tasks.props.title": "Properties",
   "tasks.props.status": "Status",
   "tasks.props.model": "Model",
@@ -323,6 +331,14 @@ export const es = {
   "tasks.steer.unblocked": "Desbloqueada.",
   "tasks.steer.note_added": "Nota agregada.",
 
+  "tasks.size.small": "Pequeña",
+  "tasks.size.label": "Tamaño de tarea",
+  "tasks.advice.chip": "Revisar",
+  "tasks.advice.title": "Antes de ejecutarla",
+  "tasks.advice.files": "Nombra {value} archivos; una tarea pequeña nombra hasta {limit}.",
+  "tasks.advice.estimate": "Estimada en {value}; una tarea pequeña toma hasta {limit}.",
+  "tasks.advice.missing": "Sin estimación: su agente recibe el límite de tiempo por defecto.",
+
   "tasks.props.title": "Propiedades",
   "tasks.props.status": "Estado",
   "tasks.props.model": "Modelo",
@@ -495,6 +511,14 @@ export const pt = {
   "tasks.steer.answered": "Respondida.",
   "tasks.steer.unblocked": "Desbloqueada.",
   "tasks.steer.note_added": "Nota adicionada.",
+
+  "tasks.size.small": "Pequena",
+  "tasks.size.label": "Tamanho da tarefa",
+  "tasks.advice.chip": "Revisar",
+  "tasks.advice.title": "Antes de executá-la",
+  "tasks.advice.files": "Nomeia {value} arquivos; uma tarefa pequena nomeia até {limit}.",
+  "tasks.advice.estimate": "Estimada em {value}; uma tarefa pequena leva até {limit}.",
+  "tasks.advice.missing": "Sem estimativa: o agente recebe o limite de tempo padrão.",
 
   "tasks.props.title": "Propriedades",
   "tasks.props.status": "Status",

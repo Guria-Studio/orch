@@ -118,6 +118,11 @@ func TestRouterSuggest(t *testing.T) {
 	if err != nil || !strings.Contains(out, "-   backend: codex") || !strings.Contains(out, "+   cli_model: claude-sonnet-4-6") {
 		t.Fatalf("--apply: err=%v\n%s", err, out)
 	}
+	// SetRoute writes the backend and the model only: the last line names what
+	// still describes the model that left.
+	if !strings.Contains(out, "Review each one's tier and task_size") {
+		t.Errorf("--apply does not say to review the task_size:\n%s", out)
+	}
 	want := "# hand-written\nwork:\n  backend: claude\n  cli_model: claude-sonnet-4-6\n  tier: standard\n"
 	if after, _ := os.ReadFile(routerPath); string(after) != want { // #nosec G304 -- t.TempDir()
 		t.Errorf("router after --apply:\n%s", after)
