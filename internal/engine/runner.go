@@ -175,6 +175,7 @@ func endedBy(reason string, err error) (runEnd, int, error) {
 // the end with the state backend's RunEnd, not off the newest event.
 func (r *Runner) Run(ctx context.Context) (int, error) {
 	end, code, err := r.walk(ctx)
+	r.Scheduler.stopProbes()
 	r.endBudgetWait(ctx)
 	r.recordRunEnded(ctx, end)
 	return code, err
@@ -220,6 +221,7 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 	// starts it.
 	stoppedBy := "the operator quit"
 
+	s.checkHandovers(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -295,7 +297,7 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 		// ready, no retries", so a task whose model has no route — or whose
 		// backend this binary cannot drive — keeps the ready set non-empty
 		// and the loop never ends and never says why.
-		if stuck := r.permanentlyStuck(); len(stuck) > 0 {
+		if stuck := r.permanentlyStuck(ctx); len(stuck) > 0 {
 			return endedBy(endStuck, fmt.Errorf(
 				"nothing can be dispatched and nothing is running: %s. "+
 					"Check the model_router.yaml entries and the concurrency caps for these tasks",
@@ -337,7 +339,14 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 		// run left with a PR waiting on CI ticks on, so the stall check
 		// below sees it.
 		waiting := false
-		if !s.Draining() && len(s.InFlight()) == 0 && r.waitsForProvider() {
+		switch {
+		case s.Draining() || len(s.InFlight()) > 0:
+		case s.probing():
+			// A server's answer is on its way, and it is dated when asked:
+			// after a long sleep it would be stale, and asked again for ever.
+			// A wait for a budget is not over.
+			waiting = true
+		case r.waitsForProvider():
 			slept, err := r.sleepWhileCapped(ctx)
 			if slept {
 				continue
@@ -521,6 +530,7 @@ func (r *Runner) reloadTasks(ctx context.Context) bool {
 	}
 	s.logger().Info("tasks.json changed; this run takes it", "tasks", len(tasks), "new", added)
 	r.adoptStatuses(ctx)
+	s.checkHandovers(ctx)
 	return true
 }
 
@@ -657,10 +667,15 @@ func (r *Runner) stallSummary(ctx context.Context) string {
 	for _, row := range rows {
 		parts = append(parts, "CI on "+row.ID+" ("+row.PRURL+")")
 	}
-	for _, item := range s.RetryQueue() {
-		parts = append(parts, "a retry of "+item.Task.ID+" due "+item.EarliestAt.UTC().Format(time.RFC3339))
-	}
 	reasons := s.DeferReasons()
+	for _, item := range s.RetryQueue() {
+		part := "a retry of " + item.Task.ID + " due " + item.EarliestAt.UTC().Format(time.RFC3339)
+		// A due retry that waits for its model server says which.
+		if reason := reasons[item.Task.ID]; strings.HasPrefix(reason, deferServer) {
+			part += " (" + reason + ")"
+		}
+		parts = append(parts, part)
+	}
 	for _, t := range s.Queue.Ready(ReadyOpts{Only: s.Opts.Only, Deferred: s.deferred, Waiting: s.retryQueueIDs()}) {
 		reason := reasons[t.ID]
 		switch {
@@ -690,7 +705,7 @@ func (r *Runner) stallSummary(ctx context.Context) string {
 //
 // Returns nothing while anything is in flight or queued for retry — that is
 // progress, however slow.
-func (r *Runner) permanentlyStuck() []string {
+func (r *Runner) permanentlyStuck(ctx context.Context) []string {
 	s := r.Scheduler
 	if len(s.InFlight()) > 0 || len(s.RetryQueue()) > 0 {
 		return nil
@@ -702,7 +717,7 @@ func (r *Runner) permanentlyStuck() []string {
 
 	var stuck []string
 	for _, task := range ready {
-		reason := dispatchBlocker(task, s)
+		reason := dispatchBlocker(ctx, task, s)
 		if reason == "" {
 			// At least one task can still go; the run is not stuck.
 			return nil
@@ -714,10 +729,14 @@ func (r *Runner) permanentlyStuck() []string {
 
 // dispatchBlocker names why a task can never be dispatched, or "" when it
 // can.
-func dispatchBlocker(task model.Task, s *Scheduler) string {
-	route, ok := s.Routes[task.Model]
+func dispatchBlocker(ctx context.Context, task model.Task, s *Scheduler) string {
+	key, route, ok, err := s.currentRoute(ctx, task)
+	if err != nil {
+		// The next tick reads again.
+		return ""
+	}
 	if !ok {
-		return "no route for model " + pyfmt.Quote(task.Model)
+		return "no route for model " + pyfmt.Quote(key)
 	}
 	backend := string(route.Backend)
 	if !s.Sems.Knows(backend) {

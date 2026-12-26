@@ -99,12 +99,13 @@ func (MuseProvider) Parse(exitCode int, output []byte) Result {
 	}
 
 	r := Result{
-		ExitCode:     exitCode,
-		Success:      success,
-		Stdout:       string(output),
-		Text:         asString(terminal["text"]),
-		ErrorMessage: errMsg,
-		Quota:        museQuota(usage),
+		ExitCode:        exitCode,
+		Success:         success,
+		Stdout:          string(output),
+		Text:            asString(terminal["text"]),
+		ErrorMessage:    errMsg,
+		ErrorStructured: !success && asString(terminal["reason"]) != "",
+		Quota:           museQuota(usage),
 	}
 	models, _ := usage["models"].([]any)
 	for _, m := range models {

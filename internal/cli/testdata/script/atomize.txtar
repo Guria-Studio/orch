@@ -48,6 +48,16 @@ stdout 'SIN CAMBIOS \(2\)'
 stdout '\-\-apply pasado pero no hay cambios que aplicar\.'
 ! stdout 'backlog'
 
+# A model atomize changes is put on the event log, which ends a hand-over from
+# the old one (F29).
+cp atomizeproj/spec-moved.md atomizeproj/specs/spec.md
+exec orch atomize --apply --project-root atomizeproj --project-id atomizeproj
+exec orch events F0.1.T1 --json --project-root atomizeproj --project-id atomizeproj
+stdout 'task_edited'
+stdout 'atomize'
+exec orch events F0.1.T2 --json --project-root atomizeproj --project-id atomizeproj
+! stdout 'task_edited'
+
 ! exec orch atomize --file nonexistent.md --project-root atomizeproj --project-id atomizeproj
 stderr 'spec file not found'
 
@@ -106,6 +116,23 @@ exit 0
 Body text for the first task.
 
 - **Modelo**: claude-sonnet-4-6
+- **Estimación**: 2h
+
+### F0.1.T2 — Second task
+
+- **Modelo**: claude-opus-4-7
+- **Estimación**: 1h
+- **Dependencies**: F0.1.T1
+-- atomizeproj/spec-moved.md --
+# F0 — Foundation
+
+## F0.1 — Package: core
+
+### F0.1.T1 — First task
+
+Body text for the first task.
+
+- **Modelo**: claude-opus-4-7
 - **Estimación**: 2h
 
 ### F0.1.T2 — Second task

@@ -12,7 +12,6 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/atomize"
 	"github.com/Guria-Studio/orch/internal/model"
-	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/vcs"
 )
@@ -253,12 +252,9 @@ func runAtomizeFromIssues(cmd *cobra.Command, flags *projectFlags, o atomizeIssu
 		_, err := fmt.Fprintln(out, "--apply pasado pero no hay cambios que aplicar.")
 		return err
 	}
-	backupPath, err := project.MutateTasks(paths.StateDir(), o.tasksPath, !o.noBackup, func(tf *model.TasksFile) error {
-		*tf, _ = atomize.MergeTasks(*tf, parse.Tasks)
-		return nil
-	})
+	_, backupPath, err := writeMerged(cmd.Context(), paths, cfg, o.tasksPath, !o.noBackup, parse.Tasks)
 	if err != nil {
-		return fmt.Errorf("write %s: %w", o.tasksPath, err)
+		return err
 	}
 	if _, err := fmt.Fprintf(out, "✓ Escrito: %s\n", o.tasksPath); err != nil {
 		return err

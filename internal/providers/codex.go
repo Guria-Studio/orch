@@ -3,6 +3,7 @@ package providers
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/model"
@@ -158,6 +159,7 @@ func (CodexProvider) Parse(exitCode int, output []byte) Result {
 		Stdout:              text,
 		Text:                codexText(events),
 		ErrorMessage:        errMsg,
+		ErrorStructured:     !success && slices.ContainsFunc(events, isCodexError),
 		SessionID:           codexSessionID(events),
 		// A dropped tier is the one tier fact the log states (#580).
 		EffectiveServiceTier: tier,

@@ -11,6 +11,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/prompt"
 	"github.com/Guria-Studio/orch/internal/providers"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 // completion is one finished child, posted by its supervising goroutine.
@@ -41,7 +42,7 @@ type completion struct {
 // on a reaper that is busy.
 //
 // recorded is closed once the dispatch's own record was written, or failed.
-func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int, recorded <-chan struct{}) {
+func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int, server string, downs int, logFrom int64, recorded <-chan struct{}) {
 	exitCode, reason, timedOut := sp.Wait(d.Timeout)
 	duration := time.Since(sp.StartedAt)
 
@@ -52,7 +53,14 @@ func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned,
 		TimedOut:  timedOut,
 		LogPath:   d.LogPath,
 	}
-	out.Result = d.Provider.Parse(exitCode, []byte(ReadLog(d.LogPath)))
+	log := ReadLog(d.LogPath)
+	// The log keeps every attempt. On a route with a server only this one's
+	// part is read: an earlier attempt's error must not be taken for this
+	// one's, again and again.
+	if server != "" && logFrom > 0 && logFrom <= int64(len(log)) {
+		log = log[logFrom:]
+	}
+	out.Result = d.Provider.Parse(exitCode, []byte(log))
 	if err := readSessionFacts(d, &out.Result); err != nil {
 		s.logger().Warn("could not read the CLI's session record", "task", d.Req.TaskID, "err", err)
 	}
@@ -68,8 +76,14 @@ func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned,
 			out.Failure = providers.Classify(out.Result)
 		}
 	}
+	failed := !out.Result.Success
 	s.reportedDoneOutcome(d, &out)
 	s.silentExitOutcome(d, &out)
+	// Only an attempt whose CLI failed: one that exited well is never the
+	// server's failure.
+	if failed && !out.Result.Success {
+		s.classifyServer(server, downs, &out)
+	}
 	<-recorded
 	s.recordExit(d, attempt, out)
 	s.recordVerifyStart(d, attempt, out)
@@ -190,6 +204,12 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		}
 	}
 
+	// The operator's stop wins over what the server did.
+	if !stopped {
+		s.countServer(ctx, entry, out)
+	}
+	serverDown := !stopped && out.Failure == providers.FailureServerDown
+
 	s.recordE2E(ctx, entry, out.E2E)
 
 	// The agent may have blocked the task itself (orch_block, task-block.sh)
@@ -197,7 +217,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// state backend is asked rather than the wrapper believed — the same rule
 	// handleFailure applies to a done — and a blocked task's branch is not
 	// published: tidied as a failure, it is committed locally and no further.
-	agentBlocked := !stopped && out.Result.Success && s.taskStatusIs(ctx, entry.Task.ID, model.StatusBlocked)
+	agentBlocked := !stopped && (out.Result.Success || serverDown) && s.taskStatusIs(ctx, entry.Task.ID, model.StatusBlocked)
 	// Work the local verify failed is not published either. While the agent
 	// has send-backs left its worktree is kept as it is, for the retry.
 	verifyFailed := !stopped && !agentBlocked && out.Result.Success && out.VerifyFailure != ""
@@ -230,7 +250,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	}
 	var land localLand
 	switch {
-	case sendBack || failingOver || out.NotCommitted != "":
+	case sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
 	case s.Opts.LocalMerge && s.Worktree != nil && tidyOut.Result.Success:
 		land = s.landLocally(ctx, entry)
 	default:
@@ -248,6 +268,8 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		return s.finishStopped(ctx, entry, hold)
 	case agentBlocked:
 		return s.keepAgentBlock(ctx, entry)
+	case serverDown:
+		return s.waitForServer(ctx, entry, out)
 	case sendBack:
 		return s.sendBack(ctx, entry, out)
 	case verifyFailed:
@@ -589,6 +611,9 @@ func (s *Scheduler) handleFailure(ctx context.Context, entry *InFlight, out Outc
 func (s *Scheduler) queueRetry(ctx context.Context, entry *InFlight, d RetryDecision, out Outcome) error {
 	// The escalate event goes BEFORE the retry event, so a timeline reader
 	// sees the promotion that explains the new route.
+	if d.Escalated {
+		d.Route = s.handed(d.Route)
+	}
 	if d.Escalated && s.Backend != nil {
 		if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventEscalate, entry.Task.ID,
 			string(d.Route.Backend), map[string]any{
@@ -599,8 +624,16 @@ func (s *Scheduler) queueRetry(ctx context.Context, entry *InFlight, d RetryDeci
 				"to_cli_model":   d.Route.CLIModel,
 				"failure_class":  string(out.Failure),
 				"reason":         truncateReason(out.Result.ErrorMessage),
+				// The cause is what makes it remembered.
+				"cause":   causeAttempt,
+				"after_s": int(out.Duration.Seconds()),
 			}); err != nil {
 			s.logger().Error("recording the escalation failed", "task", entry.Task.ID, "err", err)
+		} else {
+			s.rememberHandover(entry.Task.ID, &project.Handover{
+				From: entry.Task.Model, To: d.ToRouteKey, Cause: causeAttempt,
+				At: state.FormatTS(s.now()), AfterS: int(out.Duration.Seconds()),
+			})
 		}
 	}
 
@@ -630,6 +663,7 @@ func (s *Scheduler) queueRetry(ctx context.Context, entry *InFlight, d RetryDeci
 		Route:      d.Route,
 		Attempt:    d.Attempt,
 		EarliestAt: s.now().Add(d.Backoff),
+		Ask:        d.Escalated,
 	})
 	return nil
 }

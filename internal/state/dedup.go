@@ -47,6 +47,19 @@ func spendDedupHash(projectID, ts, taskID, backend, model string, costUSD, durat
 	}, "|"))
 }
 
+// eventHint is what the hash covers after the run id: the pid, and for a model
+// server's events, which carry none, the server. One task can pause or resume
+// two servers in one second. Both types are Go only, so no other preimage
+// moves.
+func eventHint(eventType string, extra map[string]any) string {
+	if eventType == "route_paused" || eventType == "route_resumed" {
+		if server, ok := extra["server"].(string); ok {
+			return server
+		}
+	}
+	return pidHintFromExtra(extra)
+}
+
 // pidHintFromExtra reproduces Python's `(entry.extra or {}).get("pid", "")`
 // followed by f-string interpolation.
 //
