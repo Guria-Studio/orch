@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -309,7 +310,7 @@ func newTaskSetCmd(flags *projectFlags) *cobra.Command {
 			if err != nil {
 				return withExitCode(1, err)
 			}
-			note := project.Note{Author: "operator", Body: "manual set via orch task set"}
+			note := project.Note{Author: noteAuthor("", project.OperatorAuthor), Body: "manual set via orch task set"}
 			if err := p.SetStatus(ctx, id, st, note); err != nil {
 				return steerErr(id, err)
 			}
@@ -322,4 +323,24 @@ func newTaskSetCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().StringVar(&status, "status", "", "Set the task status (e.g. done, in-progress, blocked)")
 	_ = cmd.MarkFlagRequired("id")
 	return cmd
+}
+
+// inRunEnv marks what an `orch run` starts: agents, reviewers, the project's
+// commands (verify, app.start, worktree_setup, semantic_checks), hooks and
+// git's own hooks all inherit it.
+const inRunEnv = "ORCH_IN_RUN"
+
+// noteAuthor is who a status change typed at the CLI is by: flag when given,
+// "agent" when what typed it was started by orch (a task's environment, a hook,
+// a run), else person. Only a person's move to todo counts as a reset.
+func noteAuthor(flag, person string) string {
+	if flag != "" {
+		return flag
+	}
+	for _, mark := range []string{"ORCH_TASK_ID", "ORCH_HOOK_EVENT", inRunEnv} {
+		if os.Getenv(mark) != "" {
+			return "agent"
+		}
+	}
+	return person
 }

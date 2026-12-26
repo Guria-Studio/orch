@@ -118,6 +118,11 @@ type SchedulerOptions struct {
 	// task already started (a failed attempt, a CI failure) do not count.
 	// Zero means no cap.
 	MaxTasks int
+	// OnlySmall starts only the tasks whose route takes small tasks (F31).
+	OnlySmall bool
+	// StopAfter is how long from the start of the run it starts tasks; zero
+	// means no limit.
+	StopAfter time.Duration
 	// StateDir is where logs and task locks live.
 	StateDir string
 	// DBDir is the directory holding orch.db, which a sandboxed agent must be
@@ -237,6 +242,10 @@ type Scheduler struct {
 	// draining is set when the operator answers "quit": no new dispatches,
 	// but the children already running are left to finish.
 	draining bool
+	// deadline is when StopAfter runs out, zero with none.
+	deadline time.Time
+	// notSmall are the tasks OnlySmall left alone.
+	notSmall map[string]bool
 
 	// done carries finished children from their supervising goroutines to
 	// Reap. Buffered to the global ceiling so a supervisor never blocks on a
@@ -474,7 +483,7 @@ func (s *Scheduler) Dispatched() int { return s.dispatched }
 // skipped rather than waited on, so a project with 300 ready tasks does not
 // turn one tick into a stall. The next tick retries it.
 func (s *Scheduler) Refill(ctx context.Context) (int, error) {
-	if s.draining || s.capped {
+	if s.closed() {
 		return 0, nil
 	}
 
@@ -521,7 +530,7 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 				continue
 			}
 		}
-		if s.draining {
+		if s.closed() {
 			break
 		}
 
@@ -544,6 +553,10 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 			// skips rather than blocks so one bad row cannot end a run.
 			s.logger().Error("route missing at dispatch time",
 				"task", task.ID, "model", task.Model)
+			continue
+		}
+		if s.left(task.ID, route) {
+			s.deferReasons[task.ID] = reasonNotSmall
 			continue
 		}
 		// The gate judges the route the task would run on.
@@ -631,7 +644,7 @@ func (s *Scheduler) drainRetryQueue(ctx context.Context) (int, error) {
 		switch {
 		// No --max-tasks check: a retry, CI's included, is another
 		// attempt at a task already started, not a new one (#346).
-		case s.draining, item.EarliestAt.After(now):
+		case s.closed() && !s.capped, item.EarliestAt.After(now), s.left(item.Task.ID, s.routeFor(item.Route)):
 			remaining = append(remaining, item)
 			continue
 		case s.finishedElsewhere(ctx, item.Task.ID):
@@ -977,8 +990,9 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath)
 	}
 	d.BaseCommit, d.StartCommit = s.dispatchCommits(task.ID) // before the agent can move a ref
-	logFrom := logSize(d.LogPath)                            // before the child appends to it
-	server := serverOf(route)                                // as the child finds it
+	d.OriginID, d.OriginLocal = s.dispatchOrigin()
+	logFrom := logSize(d.LogPath) // before the child appends to it
+	server := serverOf(route)     // as the child finds it
 	sp, err := Spawn(ctx, sr)
 	if err != nil {
 		release()
@@ -1185,6 +1199,9 @@ func (s *Scheduler) taskWorktree(ctx context.Context, task model.Task) (string, 
 	}
 	if s.ciRetryPR[task.ID] != "" {
 		path, err := s.Worktree.Recreate(ctx, task.ID)
+		return path, "", err
+	}
+	if path, ok, err := s.owedWorktree(ctx, task); ok || err != nil {
 		return path, "", err
 	}
 	return s.Worktree.Create(ctx, task.ID, s.baseBranch(), s.taskEnv(task.ID), s.depsToMerge(ctx, task)...)
@@ -1436,7 +1453,7 @@ func PromptPathFor(stateDir, taskID string) string {
 
 // startableReady is the ready set less what --max-tasks holds back.
 func (s *Scheduler) startableReady(opts ReadyOpts) []model.Task {
-	ready := slices.DeleteFunc(s.Queue.Ready(opts), func(t model.Task) bool { return s.held[t.ID] })
+	ready := slices.DeleteFunc(s.Queue.Ready(opts), func(t model.Task) bool { return s.held[t.ID] || s.notSmall[t.ID] })
 	if !s.capReached() {
 		return ready
 	}

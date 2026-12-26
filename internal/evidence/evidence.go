@@ -69,10 +69,12 @@ type Manifest struct {
 	VerifiedAt time.Time `json:"verified_at"`
 	Verdict    string    `json:"verdict"`
 	Checks     []Check   `json:"checks"`
-	Probes     []Probe   `json:"probes,omitempty"`
-	Review     *Review   `json:"review,omitempty"`
-	Diff       *Diff     `json:"diff,omitempty"`
-	E2E        *E2E      `json:"e2e,omitempty"`
+	// ScopeUnchecked says why a small task's file list was not checked.
+	ScopeUnchecked string  `json:"scope_unchecked,omitempty"`
+	Probes         []Probe `json:"probes,omitempty"`
+	Review         *Review `json:"review,omitempty"`
+	Diff           *Diff   `json:"diff,omitempty"`
+	E2E            *E2E    `json:"e2e,omitempty"`
 }
 
 // Check is one command the verify ran, with its kind (tests, lint, e2e, …).
@@ -184,7 +186,7 @@ func Build(stateDir string, a Attempt, res contract.VerifyResult) Manifest {
 	m := Manifest{
 		Version: Version, TaskID: a.TaskID, Title: a.Title, RunID: a.RunID, Attempt: a.Attempt,
 		HeadSHA: res.HeadSHA, BaseSHA: res.BaseSHA, VerifiedAt: a.At.UTC(),
-		Verdict: verdict(res), Checks: []Check{},
+		Verdict: verdict(res), Checks: []Check{}, ScopeUnchecked: res.ScopeUnchecked,
 	}
 	for _, c := range res.Commands {
 		m.Checks = append(m.Checks, Check(c))

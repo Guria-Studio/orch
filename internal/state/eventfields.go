@@ -17,6 +17,8 @@ func written(fields ...string) EventSpec { return EventSpec{Fields: fields, Writ
 var outcomeFields = []string{
 	"permission_denials", "quota", "effective_model", "effective_effort",
 	"effective_service_tier", "recovered",
+	"cli_model", "cost_usd", "tokens_in", "tokens_out", "cache_read_tokens",
+	"cache_creation_tokens", "reasoning_tokens",
 }
 
 func withOutcome(fields ...string) EventSpec {
@@ -29,10 +31,11 @@ func withOutcome(fields ...string) EventSpec {
 // page. AppendEvent does not refuse a field, because an old binary's rows must
 // still load. A field added to an event is added here.
 var EventFields = map[string]EventSpec{
-	"dispatch":      written("pid", "cli_model", "attempt", "effort", "service_tier"),
-	"success":       withOutcome("attempt", "cost_usd", "duration_s"),
-	"fail":          withOutcome("attempt", "reason", "exit_code", "failure_class"),
-	"timeout":       withOutcome("attempt", "reason", "exit_code", "failure_class"),
+	"dispatch": written("pid", "cli_model", "attempt", "effort", "service_tier"),
+	"success":  withOutcome("attempt", "duration_s"),
+	// verdict: the row that says the task is blocked, beside the outcome.
+	"fail":          withOutcome("attempt", "reason", "exit_code", "failure_class", "verdict"),
+	"timeout":       withOutcome("attempt", "reason", "exit_code", "failure_class", "verdict"),
 	"operator_stop": withOutcome("hold", "stopped", "exit_code", "pid", "requested_by", "attempt"),
 
 	"retry": written("attempt", "reason", "cli_model", "failure_class"),
@@ -72,12 +75,12 @@ var EventFields = map[string]EventSpec{
 
 	"verify_started": written("attempt", "agent_exited_at", "agent_duration_s"),
 	"verify_passed": written("attempt", "commands", "reviewer", "review_model",
-		"review_fallback", "not_read", "second_reviewer", "brief_left_out",
-		"findings", "base_moved", "review_unavailable", "review_duration_s", "evidence", "e2e_ran"),
+		"review_fallback", "not_read", "second_reviewer", "brief_left_out", "scope_unchecked",
+		"findings", "base_moved", "review_unavailable", "review_duration_s", "evidence", "e2e_ran", "review_spend"),
 	"verify_failed": written("attempt", "reason", "sent_back",
-		"review_fallback", "not_read", "second_reviewer", "brief_left_out",
+		"review_fallback", "not_read", "second_reviewer", "brief_left_out", "scope_unchecked",
 		"findings", "base_moved", "review_unavailable", "review_duration_s", "evidence",
-		"e2e_failed", "head_sha", "needs_person", "e2e_failed_tests", "suite"),
+		"e2e_failed", "head_sha", "needs_person", "e2e_failed_tests", "suite", "review_spend"),
 	"e2e_report":   written("attempt", "passed", "failed", "flaky", "skipped", "report", "suite"),
 	"e2e_approved": written("head_sha", "files", "accepted_by", "pid"),
 
@@ -109,7 +112,8 @@ var EventFields = map[string]EventSpec{
 	"reconciled":     written("pid", "reason"),
 	"sprint_done": written("total", "done", "blocked", "todo", "backlog",
 		"in_progress", "dispatched", "mode"),
-	"run_ended": written("reason", "detail"),
+	"run_ended":   written("reason", "detail"),
+	"run_started": written("only_small", "stop_after_s"),
 
 	// Python's; kept so an old database still loads.
 	"resume_adopt":     {},

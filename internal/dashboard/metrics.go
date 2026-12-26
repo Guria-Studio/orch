@@ -45,11 +45,11 @@ func (b *spendBucket) add(s project.Spend, cost float64) {
 	b.tokensIn += s.TokensIn
 	b.tokensOut += s.TokensOut
 	b.cost += cost
-	if s.TaskID != "" {
+	if task := project.SpendTask(s.TaskID); task != "" {
 		if b.taskIDs == nil {
 			b.taskIDs = map[string]bool{}
 		}
-		b.taskIDs[s.TaskID] = true
+		b.taskIDs[task] = true
 	}
 }
 

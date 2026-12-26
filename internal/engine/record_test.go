@@ -204,6 +204,82 @@ func TestRecordFinishSuccess(t *testing.T) {
 	}
 }
 
+// Every event that ends an attempt says what the attempt cost, the failed ones
+// included, with the same figures as its spend row.
+func TestEveryOutcomeCarriesItsCost(t *testing.T) {
+	spent := providers.Result{
+		CostUSD: 0.25, TokensIn: 1000, TokensOut: 200,
+		CacheReadTokens: 30, CacheCreationTokens: 40, ReasoningTokens: 50,
+	}
+	ok := spent
+	ok.Success = true
+	for want, out := range map[string]Outcome{
+		EventSuccess:              {Result: ok},
+		EventFail:                 {Result: spent},
+		EventTimeout:              {Result: spent, TimedOut: true},
+		project.EventOperatorStop: {Result: spent, Stopped: true},
+	} {
+		d := recordDispatch("B-020")
+		ev := outcomeEvent("run-1", d, out, "2026-09-11T18:31:00Z", 1)
+		if ev.EventType != want {
+			t.Fatalf("type %q, want %q", ev.EventType, want)
+		}
+		for key, v := range map[string]any{
+			"cli_model": d.Req.Route.CLIModel, "cost_usd": 0.25, "tokens_in": 1000, "tokens_out": 200,
+			"cache_read_tokens": 30, "cache_creation_tokens": 40, "reasoning_tokens": 50,
+		} {
+			if ev.Extra[key] != v {
+				t.Errorf("%s: %s = %v, want %v", want, key, ev.Extra[key], v)
+			}
+		}
+		if err := checkEventFields(ev.EventType, ev.Extra); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// The verify event says what its reviews cost, from their spend rows, so a
+// reader adds them to the attempts'. Only this task's, of this attempt.
+func TestVerifyEventCarriesTheReviewSpend(t *testing.T) {
+	ctx := context.Background()
+	b := openBackend(t)
+	started := time.Date(2026, 9, 11, 18, 30, 0, 0, time.UTC)
+	for _, row := range []struct {
+		task  string
+		after time.Duration
+		cost  float64
+	}{
+		{state.ReviewSpendID("B-020", 1), time.Minute, 0.25},
+		{state.ReviewSpendID("B-020", 1), 2 * time.Minute, 0.5},
+		{state.ReviewSpendID("B-020", 1), -time.Hour, 9}, // an earlier attempt's
+		{state.ReviewSpendID("B-021", 1), time.Minute, 9},
+		{"B-020", time.Minute, 9}, // the agent's own
+	} {
+		if err := b.RecordSpend(ctx, state.Spend{TS: utcSecond(started.Add(row.after)), TaskID: row.task, Backend: "codex", Model: "m", CostUSD: row.cost, TokensIn: 7}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Scheduler{Backend: NewStateRecorder(b), verifyAttempts: map[string]int{}}
+	entry := &InFlight{Task: model.Task{ID: "B-020"}, Spawned: &Spawned{StartedAt: started}}
+	s.recordVerify(ctx, entry, &VerifyResult{Reviewer: "codex"}, false, false)
+
+	events, err := b.Events(ctx, "B-020", 0)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("Events = %v, %v", events, err)
+	}
+	if err := checkEventFields(events[0].EventType, events[0].Extra); err != nil {
+		t.Error(err)
+	}
+	rows, _ := events[0].Extra["review_spend"].([]any)
+	if len(rows) != 2 {
+		t.Fatalf("review_spend = %v, want this attempt's two reviews", events[0].Extra["review_spend"])
+	}
+	first, _ := rows[0].(map[string]any)
+	if first["cli_model"] != "m" || !numericEquals(first["cost_usd"], 0.25) || !numericEquals(first["tokens_in"], 7) {
+		t.Errorf("row = %v", first)
+	}
+}
+
 // #231: the denied tools reach the outcome event, success or not — it is the
 // one place `orch events` and the dashboard can show why an agent that
 // "succeeded" did nothing.

@@ -112,7 +112,7 @@ func newRootCmd(version string) (*cobra.Command, *projectFlags) {
 		}
 	}
 	group("start",
-		newStartCmd(flags), newInitCmd(flags), newAtomizeCmd(flags),
+		newStartCmd(flags), newInitCmd(flags), newRecipeCmd(flags), newAtomizeCmd(flags),
 		newInstallSkillsCmd(flags), newDoctorCmd(flags))
 	group("run",
 		newRunCmd(flags), newEstimateCmd(flags), newTaskCmd(flags),

@@ -109,7 +109,7 @@ func (r *outsideRun) expect(t *testing.T, want string) {
 	t.Helper()
 	for r.lines.Scan() {
 		line := r.lines.Text()
-		if strings.HasPrefix(line, "helper PATH=") {
+		if strings.HasPrefix(line, "helper PATH=") || strings.HasPrefix(line, "helper args=") {
 			continue
 		}
 		if line != want {

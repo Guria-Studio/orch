@@ -143,6 +143,9 @@ type RunEnd struct {
 	// reconciled events do not count: a later sweep writes them too, and their
 	// time is the clean-up's and not the death's.
 	LastTS string
+	// Options is the extra of the run's run_started event, nil for a run with
+	// no limits or of an older orch.
+	Options map[string]any
 }
 
 // RunEnd reads how a run ended without loading its history: both queries walk
@@ -170,6 +173,18 @@ func (b *SQLite) RunEnd(ctx context.Context, runID string) (RunEnd, error) {
 		return RunEnd{}, fmt.Errorf("read the last event of run %q: %w", runID, err)
 	}
 	out.LastTS = canonicalTS(out.LastTS)
+
+	var options string
+	err = b.db.read.QueryRowContext(ctx,
+		`SELECT COALESCE(extra_json, '{}') FROM events INDEXED BY idx_events_run_ts
+		  WHERE run_id = ? AND project_id = ? AND event_type = 'run_started'
+		  ORDER BY id LIMIT 1`, runID, b.projectID).Scan(&options)
+	switch {
+	case err == nil:
+		out.Options = decodeExtra(options)
+	case !errors.Is(err, sql.ErrNoRows):
+		return RunEnd{}, fmt.Errorf("read the options of run %q: %w", runID, err)
+	}
 
 	var (
 		e     Event

@@ -54,6 +54,10 @@ func TestRunSaysWhereTheCodeGoes(t *testing.T) {
 					t.Errorf("stderr lacks %q:\n%s", w, out)
 				}
 			}
+			// The note says it; preflight's line would say it twice.
+			if n := strings.Count(out, "approve ocr"); n > 1 {
+				t.Errorf("stderr says how to approve %d times:\n%s", n, out)
+			}
 			for _, n := range tc.not {
 				if strings.Contains(out, n) {
 					t.Errorf("stderr has %q:\n%s", n, out)

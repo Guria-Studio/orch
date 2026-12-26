@@ -33,9 +33,22 @@ func (h *orchHost) Init(_ context.Context, root string) (string, error) {
 	h.calls = append(h.calls, "init "+root)
 	return "initialized", nil
 }
+func (h *orchHost) RecipeModels(context.Context) (workspace.RecipeModels, error) {
+	return workspace.RecipeModels{}, nil
+}
+func (h *orchHost) InitWithRecipe(_ context.Context, root string, _ workspace.RecipeOptions) (string, error) {
+	h.calls = append(h.calls, "init "+root)
+	return "initialized", nil
+}
 func (h *orchHost) RunStart(_ context.Context, root string) (workspace.RunState, error) {
 	h.calls = append(h.calls, "start "+root)
 	return workspace.RunState{Running: true, PID: 42}, nil
+}
+func (h *orchHost) RunStartWith(ctx context.Context, root string, opts workspace.RunOptions) (workspace.RunState, error) {
+	if opts != (workspace.RunOptions{}) {
+		h.calls = append(h.calls, fmt.Sprintf("options %+v", opts))
+	}
+	return h.RunStart(ctx, root)
 }
 func (h *orchHost) RunStop(_ context.Context, root string, now bool) (workspace.RunState, error) {
 	h.calls = append(h.calls, "stop "+root)
@@ -67,7 +80,7 @@ func TestRunMethodsRouteALocalRoot(t *testing.T) {
 	}
 	root := t.TempDir()
 
-	st, err := p.StartRun(root)
+	st, err := p.StartRun(root, workspace.RunOptions{})
 	if err != nil || !st.Running || st.PID != 42 {
 		t.Fatalf("StartRun = %+v, %v", st, err)
 	}
@@ -158,14 +171,14 @@ func TestRunMethodsRunOnAServer(t *testing.T) {
 		}
 	}
 
-	st, err := p.StartRun(root)
+	st, err := p.StartRun(root, workspace.RunOptions{})
 	if err != nil || !st.Running || st.PID <= 0 {
 		t.Fatalf("StartRun = %+v, %v", st, err)
 	}
 	pid := st.PID // a failed StopRun leaves st.PID 0, and kill(0) is this process group
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 
-	_, err = p.StartRun(root)
+	_, err = p.StartRun(root, workspace.RunOptions{})
 	wantRunCode(t, err, "run.already_running")
 
 	if err := p.AttachRunOutput(root, 0); err != nil {
@@ -199,16 +212,20 @@ func TestRunMethodsRunOnAServer(t *testing.T) {
 	}
 }
 
-// InitOrch is not filled on a server yet: it answers remote.protocol.
-func TestInitOrchOnAServerStaysUnfilled(t *testing.T) {
+// A server has orch.init: InitOrch runs the orch of the server, which here is
+// this test binary playing it (fakeServerOrch). A server without the method
+// answers remote.protocol: internal/workspace/remote's TestInitOnAServer.
+func TestInitOrchOnAServer(t *testing.T) {
 	p, s, _, id := searchServers(t)
 	root, err := s.AddFolder(id, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	p.router = newRouter(&orchHost{}, s)
-	_, err = p.InitOrch(root)
-	wantRunCode(t, err, "remote.protocol")
+	out, err := p.InitOrch(root)
+	if err != nil || !strings.Contains(out, "fake orch: init") {
+		t.Errorf("InitOrch = %q, %v; want the server's orch init", out, err)
+	}
 }
 
 // A server id nobody saved is refused, and so is a folder that is not one
@@ -219,7 +236,7 @@ func TestRunMethodsRefuseAnUnknownServer(t *testing.T) {
 	p.router = newRouter(host, s)
 
 	unknown := workspace.QualifyRoot("0badc0de", "/srv/app")
-	_, err := p.StartRun(unknown)
+	_, err := p.StartRun(unknown, workspace.RunOptions{})
 	if err == nil {
 		t.Fatal("StartRun on an unknown server answered")
 	}
@@ -236,7 +253,7 @@ func TestRunMethodsRefuseAnUnknownServer(t *testing.T) {
 		t.Fatal("InitOrch on an unknown server answered")
 	}
 	// A known server, a folder nobody added there.
-	_, err = p.StartRun(workspace.QualifyRoot(id, "/srv/other"))
+	_, err = p.StartRun(workspace.QualifyRoot(id, "/srv/other"), workspace.RunOptions{})
 	wantRunCode(t, err, "files.not_added")
 	if len(host.calls) != 0 {
 		t.Fatalf("a host got %v for a refused root", host.calls)
@@ -300,7 +317,7 @@ func TestRunMethodsRunALocalProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st, err := p.StartRun(root)
+	st, err := p.StartRun(root, workspace.RunOptions{})
 	if err != nil || !st.Running || st.PID <= 0 {
 		t.Fatalf("StartRun = %+v, %v", st, err)
 	}
@@ -313,7 +330,7 @@ func TestRunMethodsRunALocalProject(t *testing.T) {
 		t.Errorf("kept awake for %v, want the run's pid %d", started, st.PID)
 	}
 	p.awake.release()
-	_, err = p.StartRun(root)
+	_, err = p.StartRun(root, workspace.RunOptions{})
 	wantRunCode(t, err, "run.already_running")
 	if started, _ := awake.snapshot(); !slices.Equal(started, []int{st.PID, st.PID}) {
 		t.Errorf("kept awake for %v, want the run found going held again", started)

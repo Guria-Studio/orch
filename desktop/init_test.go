@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
 // A folder that is not an orch project can be made one from the window: the
@@ -60,5 +62,53 @@ func TestInitOrch(t *testing.T) {
 
 	if _, err := p.InitOrch(plain); err == nil || !strings.Contains(err.Error(), "already") {
 		t.Errorf("InitOrch twice: %v", err)
+	}
+}
+
+// F31.1.T4: init with a recipe, from the window.
+func TestInitOrchWithRecipe(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(os.Getenv("HOME"), ".config"))
+	bin := t.TempDir()
+	args := filepath.Join(bin, "args")
+	fake := filepath.Join(bin, "orch")
+	script := "#!/bin/sh\necho \"$@\" > '" + args + "'\necho '{\"opencode\":[\"openrouter/a/b\"],\"errors\":[]}'\n"
+	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil { // #nosec G306 -- a test binary that must run
+		t.Fatal(err)
+	}
+	defer func(c string) { orchCommand = c }(orchCommand)
+	orchCommand = fake
+
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "landing")
+	if err := os.MkdirAll(plain, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	p := newProjects(Settings{})
+	defer func() { _ = p.ServiceShutdown() }()
+	if err := p.Add(plain); err != nil {
+		t.Fatal(err)
+	}
+
+	other := filepath.Join(dir, "other")
+	_, err := p.InitOrchWithRecipe(other, workspace.RecipeOptions{Recipe: "simple"})
+	if code, params := codeOf(err); code != "files.not_added" || params["root"] != other {
+		t.Errorf("a folder nobody added: %v (code %q)", err, code)
+	}
+	if _, err := os.Stat(args); err == nil {
+		t.Fatal("orch ran")
+	}
+
+	if _, err := p.InitOrchWithRecipe(plain, workspace.RecipeOptions{Recipe: "economic", Exec: "openrouter/a/b"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "init " + plain + " --project-name landing --recipe economic --exec openrouter/a/b"
+	if b, _ := os.ReadFile(args); strings.TrimSpace(string(b)) != want { // #nosec G304 -- the test's own file
+		t.Errorf("orch ran with %q", b)
+	}
+
+	got, err := p.RecipeModels(plain)
+	if err != nil || !slices.Equal(got.Opencode, []string{"openrouter/a/b"}) {
+		t.Errorf("models = %+v, %v", got, err)
 	}
 }

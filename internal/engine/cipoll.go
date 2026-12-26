@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -748,7 +749,7 @@ func (p *CIPoller) ciFailed(ctx context.Context, s *Scheduler, row state.TaskRun
 	// never actually start: it would just sit until the process exits. Same
 	// unresolved failure, so it is left pending CI for the next run rather
 	// than spending a retry — or blocking the task — on nothing (#248).
-	if s.Draining() || s.capped || s.setBack(row.ID) {
+	if s.closed() || s.setBack(row.ID) {
 		return
 	}
 	var to *ciTarget
@@ -757,6 +758,10 @@ func (p *CIPoller) ciFailed(ctx context.Context, s *Scheduler, row state.TaskRun
 		if to, sendBack = p.ciSpentOn(ctx, s, row); !sendBack {
 			return
 		}
+	}
+
+	if s.leftRed(ctx, row.ID, to) {
+		return
 	}
 
 	// The logs are what makes the retry worth anything — without them the
@@ -963,11 +968,15 @@ const conflictBlockReason = "the PR conflicts with its base branch, so CI will n
 func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskRuntime) bool {
 	// The same guards as ciFailed: a retry outstanding has not pushed yet,
 	// and one queued while draining would never start.
-	if s.inFlightIDs()[row.ID] || s.retryQueueIDs()[row.ID] || s.Draining() || s.capped || s.setBack(row.ID) {
+	if s.inFlightIDs()[row.ID] || s.retryQueueIDs()[row.ID] {
 		return false
 	}
-	if _, running := p.reverifying[row.ID]; running {
+	// A verify already running is work that finishes, also past --stop-after.
+	if _, running := p.reverifying[row.ID]; running && !s.Draining() && !s.setBack(row.ID) {
 		return p.collectReverify(ctx, s, row)
+	}
+	if s.closed() || s.setBack(row.ID) || s.leftRed(ctx, row.ID, nil) {
+		return false
 	}
 	if p.Worktree == nil {
 		p.block(ctx, s, row, conflictBlockReason+": worktree mode is off; set dispatch.worktree_mode", false)
@@ -1066,6 +1075,23 @@ type pendingReverify struct {
 	base   string
 	// queue: the merge queue started it, not a conflict.
 	queue bool
+}
+
+// verifying reports a re-verify whose answer is still to be acted on: one of
+// a PR that settled, or of a task a person took back, is not.
+func (p *CIPoller) verifying(ctx context.Context, s *Scheduler) bool {
+	if p == nil || len(p.reverifying) == 0 {
+		return false
+	}
+	rows, err := p.Backend.TasksWithPendingCI(ctx)
+	if err != nil {
+		s.logger().Warn("could not list tasks waiting on CI; not waiting for a verify", "err", err)
+		return false
+	}
+	return slices.ContainsFunc(rows, func(row state.TaskRuntime) bool {
+		_, running := p.reverifying[row.ID]
+		return running && !s.setBack(row.ID)
+	})
 }
 
 // startReverify runs the local verify on the worktree the base was just

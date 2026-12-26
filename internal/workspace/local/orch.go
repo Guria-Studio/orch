@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
@@ -97,6 +98,10 @@ func (o *Orch) HTTP(ctx context.Context, r workspace.HTTPRequest) (workspace.HTT
 		return finish(r, method, rec)
 	}
 
+	// What the handler looks up is for the host's runs.
+	if o.env != nil {
+		ctx = router.WithEnv(ctx, o.env)
+	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://"+stampedHost+r.Path, bytes.NewReader(r.Body))
 	if err != nil {
 		return workspace.HTTPResponse{}, workspace.NewCoded("remote.protocol", "orch.http: "+err.Error(), "detail", "request")
@@ -188,6 +193,14 @@ func (o *Orch) RunStart(ctx context.Context, root string) (workspace.RunState, e
 		return workspace.RunState{}, ErrNotImplemented()
 	}
 	return o.runs.Start(ctx, root)
+}
+
+// RunStartWith is RunStart with options.
+func (o *Orch) RunStartWith(ctx context.Context, root string, opts workspace.RunOptions) (workspace.RunState, error) {
+	if o.runs == nil {
+		return workspace.RunState{}, ErrNotImplemented()
+	}
+	return o.runs.StartWith(ctx, root, opts)
 }
 
 // RunStop signals the run holding a project's lock (runstop.go); a host

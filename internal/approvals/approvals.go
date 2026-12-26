@@ -40,6 +40,14 @@ type File struct {
 	OCR map[string]OCR `json:"ocr,omitempty"`
 	// Hooks maps a HookHash to when it was approved.
 	Hooks map[string]string `json:"hooks,omitempty"`
+	// Origins is the local origin a project may be asked at, by ProjectKey.
+	Origins map[string]Approved `json:"origins,omitempty"`
+}
+
+// Approved names what was approved and when.
+type Approved struct {
+	ID string `json:"id"`
+	At string `json:"at"`
 }
 
 // OCR is what Open Code Review may do for one project.
@@ -205,6 +213,20 @@ func ApproveOCR(path, key string, e OCR, at time.Time) error {
 			f.OCR = map[string]OCR{}
 		}
 		f.OCR[key] = e
+	})
+}
+
+// ApproveOrigin writes the approval of the origin named id for the project with
+// this ProjectKey.
+func ApproveOrigin(path, key, id string, at time.Time) error {
+	if err := Outside(path, key); err != nil {
+		return err
+	}
+	return update(path, func(f *File) {
+		if f.Origins == nil {
+			f.Origins = map[string]Approved{}
+		}
+		f.Origins[key] = Approved{ID: id, At: at.UTC().Format(time.RFC3339)}
 	})
 }
 

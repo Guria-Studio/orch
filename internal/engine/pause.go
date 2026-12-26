@@ -12,7 +12,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -132,15 +131,9 @@ type serverGate struct {
 }
 
 // serverOf is the address the route's model server is probed and remembered
-// by, "" when it has none. A final slash is not another server.
+// by, "" when it has none.
 func serverOf(route model.RouteEntry) string {
-	server := providers.ServerURL(route, providers.PiAgentDir())
-	u, err := url.Parse(server)
-	if err != nil {
-		return server
-	}
-	u.Path, u.RawPath = strings.TrimRight(u.Path, "/"), strings.TrimRight(u.RawPath, "/")
-	return u.String()
+	return providers.ServerKey(route, providers.PiAgentDir())
 }
 
 func (s *Scheduler) serverState(server string) *serverState {

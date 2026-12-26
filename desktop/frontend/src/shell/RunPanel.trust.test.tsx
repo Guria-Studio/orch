@@ -75,7 +75,7 @@ describe("RunPanel on a project whose commands were not allowed", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Allow and start" }));
     expect(await screen.findByRole("button", { name: "Stop run" })).toBeTruthy();
     expect(h.projects.TrustRunCommands).toHaveBeenCalledExactlyOnceWith(root, "h1");
-    expect(h.projects.StartRun.mock.calls).toEqual([[root], [root]]);
+    expect(h.projects.StartRun.mock.calls).toEqual([[root, { small: false, stop_after_s: 0 }], [root, { small: false, stop_after_s: 0 }]]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(toasts.snapshot().visible).toEqual([]);
   });
@@ -205,7 +205,7 @@ describe("RunPanel whose project changes before the answer", () => {
     expect(toasts.snapshot().visible[0]).toMatchObject({ kind: "error", code: "run.untrusted_commands" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(h.projects.TrustRunCommands).not.toHaveBeenCalled();
-    expect(h.projects.StartRun.mock.calls).toEqual([[from.root]]);
+    expect(h.projects.StartRun.mock.calls).toEqual([[from.root, { small: false, stop_after_s: 0 }]]);
   }
   const both = [
     ["a server's to this Mac's", devbox, mac],

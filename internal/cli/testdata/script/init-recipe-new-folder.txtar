@@ -1,0 +1,61 @@
+# F31.1.T3: Economic or Own in an empty folder. init prints one "First:" line;
+# run it and nothing else, and the first task is dispatched.
+
+[!exec:git] skip
+[!exec:sh] skip
+
+env ORCH_FAKE_PROVIDER=$WORK/fake
+chmod 0755 $WORK/bin/claude
+chmod 0755 $WORK/bin/opencode
+chmod 0755 $WORK/bin/pi
+env PATH=$WORK/bin:$PATH
+env GIT_AUTHOR_NAME=orch GIT_COMMITTER_NAME=orch
+env GIT_AUTHOR_EMAIL=orch@example.com GIT_COMMITTER_EMAIL=orch@example.com
+
+mkdir $WORK/eco
+cd $WORK/eco
+exec orch init --recipe economic --exec openrouter/qwen/qwen3-coder --review z-ai/glm-4.6 --project-name eco --no-permissions
+stdout '^First: .*git init && git add -A && git commit -m "orch init" && git branch orch/work$'
+cp stdout $WORK/eco.out
+# Before it, doctor says the same, as an error.
+! exec orch doctor
+stdout 'git branch orch/work'
+exec sh $WORK/first.sh $WORK/eco.out
+exec orch run --max-tasks 1 --skip-update-check
+exec orch events
+stdout 'F0.T1'
+stdout 'opencode'
+
+mkdir $WORK/own
+cd $WORK/own
+# A repository with no commit: the line has no git init.
+exec git init -q --initial-branch=main .
+exec orch init --recipe own --exec mine/qwen3-coder --review glm-4.6 --ocr-provider lab --project-name own --no-permissions
+stdout '^First: each task branches from orch/work, which has no commit yet: git add -A && git commit -m "orch init" && git branch orch/work$'
+cp stdout $WORK/own.out
+exec sh $WORK/first.sh $WORK/own.out
+exec orch run --max-tasks 1 --skip-update-check
+exec orch events
+stdout 'F0.T1'
+stdout 'pi'
+
+-- first.sh --
+# The commands of init's "First:" line, as printed.
+line=$(sed -n 's/^First: .*yet: \(git .*\)$/\1/p' "$1")
+[ -n "$line" ] && eval "$line"
+-- bin/claude --
+#!/bin/sh
+exit 0
+-- bin/opencode --
+#!/bin/sh
+[ "$1" = models ] && echo openrouter/qwen/qwen3-coder && echo openrouter/z-ai/glm-4.6
+exit 0
+-- bin/pi --
+#!/bin/sh
+printf 'provider model context max-out thinking images\nmine qwen3-coder 32.8K 4.1K no no\n' >&2
+-- fake/claude/_default.out --
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0,"usage":{"input_tokens":1,"output_tokens":1}}
+-- fake/opencode/_default.out --
+{"type":"step_finish","part":{"type":"step-finish","reason":"stop","cost":0,"tokens":{"input":1,"output":1,"reasoning":0,"cache":{"read":0,"write":0}}}}
+-- fake/pi/_default.out --
+{"type":"agent_end","messages":[]}

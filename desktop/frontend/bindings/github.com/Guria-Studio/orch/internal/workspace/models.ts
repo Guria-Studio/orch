@@ -600,6 +600,14 @@ export interface PathList {
 }
 
 /**
+ * PiModel is one of pi's models.
+ */
+export interface PiModel {
+    "id": string;
+    "context": string;
+}
+
+/**
  * PromptBlock is one part of a message the window sends: Kind "text" (Text),
  * "resource_link" (Path: a file or folder relative to the conversation's
  * folder, an @-mention) or "image" (MimeType, Data in base64). The window
@@ -624,10 +632,46 @@ export interface PromptBlock {
 }
 
 /**
+ * RecipeModels is `orch recipe models --json`: a CLI that is missing or gives
+ * no list is absent, with its line in Errors.
+ */
+export interface RecipeModels {
+    "opencode"?: string[] | null;
+    "pi"?: PiModel[] | null;
+    "errors": string[] | null;
+}
+
+/**
+ * RecipeOptions is a recipe of `orch init` and its choices; an empty one is
+ * left to the recipe.
+ */
+export interface RecipeOptions {
+    "recipe": string;
+    "exec": string;
+    "review": string;
+    "ocrProvider": string;
+    "workBranch": string;
+}
+
+/**
  * Resolution is what to do with a dropped item whose name is taken in the
  * destination folder: "keep_both", "replace" or "skip".
  */
 export type Resolution = string;
+
+/**
+ * RunOptions is what a run is started with besides its project: `orch run`'s
+ * --small and --stop-after (F31.2). The zero value is a plain run.
+ */
+export interface RunOptions {
+    "small": boolean;
+
+    /**
+     * StopAfterS is the seconds after which the run starts nothing more; 0
+     * is no limit.
+     */
+    "stop_after_s": number;
+}
 
 /**
  * RunState is a project's `orch run`, as run.start and run.stop answer it.

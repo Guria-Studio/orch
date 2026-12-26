@@ -47,14 +47,20 @@ func spendDedupHash(projectID, ts, taskID, backend, model string, costUSD, durat
 	}, "|"))
 }
 
-// eventHint is what the hash covers after the run id: the pid, and for a model
-// server's events, which carry none, the server. One task can pause or resume
-// two servers in one second. Both types are Go only, so no other preimage
-// moves.
+// eventHint is what the hash covers after the run id: the pid, and for events
+// that carry none, what tells two of one second apart. A model server's events
+// use the server, since one task can pause or resume two; a verify_failed uses
+// the attempt, since two attempts can fail their verify in one second. All
+// three types are Go only, so no Python preimage moves.
 func eventHint(eventType string, extra map[string]any) string {
 	if eventType == "route_paused" || eventType == "route_resumed" {
 		if server, ok := extra["server"].(string); ok {
 			return server
+		}
+	}
+	if eventType == "verify_failed" {
+		if attempt, ok := extra["attempt"]; ok && attempt != nil {
+			return hintOf(attempt)
 		}
 	}
 	return pidHintFromExtra(extra)
@@ -73,6 +79,11 @@ func pidHintFromExtra(extra map[string]any) string {
 	if !ok || v == nil {
 		return ""
 	}
+	return hintOf(v)
+}
+
+// hintOf renders a value of extra for the preimage.
+func hintOf(v any) string {
 	switch n := v.(type) {
 	case string:
 		return n

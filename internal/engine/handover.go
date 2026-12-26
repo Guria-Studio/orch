@@ -6,13 +6,12 @@ package engine
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
-	"strings"
 
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/providers"
+	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -88,7 +87,7 @@ func (s *Scheduler) handoverTarget(ctx context.Context, from model.RouteEntry, f
 	if from.EscalationModel != nil {
 		written = []string{*from.EscalationModel}
 	}
-	for _, list := range [][]string{written, s.Opts.Cfg.Supervision.HandoverTo, s.defaultTargets()} {
+	for _, list := range [][]string{written, s.Opts.Cfg.Supervision.HandoverTo, router.DefaultHandover(s.Routes)} {
 		usable := slices.DeleteFunc(slices.Clone(list), func(key string) bool {
 			route, ok := s.Routes[key]
 			return !ok || route.SmallTasks() || key == fromKey
@@ -104,23 +103,6 @@ func (s *Scheduler) handoverTarget(ctx context.Context, from model.RouteEntry, f
 		return pick, s.handed(s.routeFor(s.handed(s.Routes[pick]))), true
 	}
 	return "", model.RouteEntry{}, false
-}
-
-// defaultTargets are the routes a small task goes to when none is written:
-// the router's claude sonnet ones, then its codex ones, each by key, and none
-// on a server of its own.
-func (s *Scheduler) defaultTargets() []string {
-	var sonnet, codex []string
-	for _, key := range slices.Sorted(maps.Keys(s.Routes)) {
-		switch route := s.Routes[key]; {
-		case serverOf(route) != "": // a server of its own is never a default
-		case route.Backend == model.BackendClaude && strings.Contains(route.CLIModel, "sonnet"):
-			sonnet = append(sonnet, key)
-		case route.Backend == model.BackendCodex:
-			codex = append(codex, key)
-		}
-	}
-	return append(sonnet, codex...)
 }
 
 // canTake reports whether backend is turned on and within its budget.

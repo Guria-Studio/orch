@@ -37,20 +37,15 @@ func (s *Server) metricRoutes() []route {
 // allow-list does not name it.
 func (s *Server) handleAgentMetrics(w http.ResponseWriter, r *http.Request) {
 	if s.state == nil {
-		writeJSON(w, http.StatusOK, project.ComputeMetrics(nil, nil))
+		writeJSON(w, http.StatusOK, project.ComputeMetrics(nil, nil, project.MetricsSources{}))
 		return
 	}
-	attempts, err := s.state.Attempts(r.Context())
+	m, err := project.ReadMetrics(r.Context(), s.state, s.paths)
 	if err != nil {
-		s.failRead(w, "attempts", err)
+		s.failRead(w, "metrics", err)
 		return
 	}
-	tasks, err := project.Runtime(r.Context(), s.state)
-	if err != nil {
-		s.failRead(w, "tasks", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, project.ComputeMetrics(attempts, tasks))
+	writeJSON(w, http.StatusOK, m)
 }
 
 // metricsPayload is `/api/metrics`'s body.

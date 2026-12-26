@@ -1,11 +1,17 @@
 package project
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/pricing"
 	"github.com/Guria-Studio/orch/internal/providers"
+	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -60,23 +66,91 @@ type MetricsRow struct {
 	// ModelMismatches are attempts whose CLI reported running another
 	// model, effort or service tier than their route asked for (#580).
 	ModelMismatches int `json:"model_mismatches"`
+	// Whether a route pays off (F31). HandedOver are the tasks an escalate
+	// event with a cause moved away from this route, whether or not they have
+	// an attempt on it. CostPerFinished is every dispatch of every one of the
+	// route's tasks, finished or not, over the finished ones, priced as
+	// `orch status` prices them; EstimatedPerFinished the part of it that
+	// pricing.yaml priced because nothing was billed. AgentSPerFinished is the
+	// same over the attempts' durations. All 0 with nothing finished.
+	// UnpricedAttempts are the dispatches neither a bill nor the table can
+	// price.
+	HandedOver           int     `json:"handed_over"`
+	CostPerFinished      float64 `json:"cost_per_finished_usd"`
+	EstimatedPerFinished float64 `json:"estimated_per_finished_usd"`
+	AgentSPerFinished    float64 `json:"agent_s_per_finished"`
+	UnpricedAttempts     int     `json:"unpriced_attempts"`
 
 	retries int
 	cost    float64
+	// spent and agentS are of every task's dispatches, finished or not.
+	spent  pricing.Sum
+	agentS float64
+}
+
+// MetricsSources is what the figures of whether a route pays off read beside
+// the attempts.
+type MetricsSources struct {
+	Spend  []Spend
+	Events []Event
+	// Routes turns the router key an event names into its backend/model.
+	Routes router.Router
+	Prices pricing.Table
+}
+
+// MetricsReader is the part of the state backend the metrics read.
+type MetricsReader interface {
+	StatusReader
+	Attempts(ctx context.Context) ([]Attempt, error)
+	AllSpend(ctx context.Context, since time.Time) ([]Spend, error)
+	AllEvents(ctx context.Context, n int) ([]Event, error)
+}
+
+// ReadMetrics reads what the metrics need and computes them: what `orch
+// metrics` and the dashboard both call. A router that does not load leaves a
+// hand-over under the key its event names.
+func ReadMetrics(ctx context.Context, r MetricsReader, paths config.Paths) (Metrics, error) {
+	attempts, err := r.Attempts(ctx)
+	if err != nil {
+		return Metrics{}, fmt.Errorf("read attempts: %w", err)
+	}
+	tasks, err := Runtime(ctx, r)
+	if err != nil {
+		return Metrics{}, fmt.Errorf("read tasks: %w", err)
+	}
+	src := MetricsSources{Prices: pricing.Load(paths.Root)}
+	if src.Spend, err = r.AllSpend(ctx, time.Time{}); err != nil {
+		return Metrics{}, fmt.Errorf("read spend: %w", err)
+	}
+	if src.Events, err = r.AllEvents(ctx, 0); err != nil {
+		return Metrics{}, fmt.Errorf("read events: %w", err)
+	}
+	if routes, err := router.Load(paths.RouterYAML()); err == nil {
+		src.Routes = routes
+	}
+	return ComputeMetrics(attempts, tasks, src), nil
 }
 
 // ComputeMetrics derives the figures from every attempt, oldest first, and
 // every task's runtime row.
-func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime) Metrics {
+func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime, src MetricsSources) Metrics {
 	done := map[string]bool{}
 	for _, t := range tasks {
 		done[t.ID] = t.Status == model.StatusDone
 	}
 	byTask := map[string][]state.Attempt{}
 	var order []string
+	// A spend row has no failure class: a server's failure is known by its
+	// task and exact duration.
+	type dispatch struct {
+		task    string
+		seconds float64
+	}
+	serverDown := map[dispatch]bool{}
 	for _, a := range attempts {
 		// A model server's failure (F29) is not the model's.
 		if a.FailureClass == string(providers.FailureServerDown) {
+			serverDown[dispatch{a.TaskID, a.DurationS}] = true
 			continue
 		}
 		if _, ok := byTask[a.TaskID]; !ok {
@@ -94,12 +168,33 @@ func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime) Metrics
 		return m[key]
 	}
 	routeOf := func(a state.Attempt) string { return a.Backend + "/" + a.Model }
+	spend := map[string][]state.Spend{}
+	for _, row := range src.Spend {
+		if serverDown[dispatch{row.TaskID, row.DurationS}] {
+			continue
+		}
+		// A task's reviews are part of what it cost.
+		id := row.TaskID
+		if task, _, ok := state.ReviewedTask(id); ok {
+			id = task
+		}
+		spend[id] = append(spend[id], row)
+	}
 
 	for _, id := range order {
 		as := byTask[id]
 		taskRows := []*MetricsRow{total, group(routes, routeOf(as[0])), group(tiers, as[0].Tier)}
 		for _, r := range taskRows {
 			r.Tasks++
+			for _, a := range as {
+				r.agentS += a.DurationS
+			}
+			for _, row := range spend[id] {
+				r.spent.Add(src.Prices, row.CostUSD, row.Model, row.Tokens())
+				if unpriced(row, src.Prices) {
+					r.UnpricedAttempts++
+				}
+			}
 			if done[id] {
 				r.DoneTasks++
 				r.retries += len(as) - 1
@@ -143,6 +238,25 @@ func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime) Metrics
 				r.FindingsIgnored += ignored
 			}
 		}
+	}
+
+	// The tasks each row's route handed over, once each.
+	handed := map[*MetricsRow]map[string]bool{}
+	for _, h := range Handovers(src.Events) {
+		key, rows := h.From, []*MetricsRow{total}
+		if route, ok := src.Routes[h.From]; ok {
+			key = string(route.Backend) + "/" + route.CLIModel
+			rows = append(rows, group(tiers, string(route.Tier)))
+		}
+		for _, r := range append(rows, group(routes, key)) {
+			if handed[r] == nil {
+				handed[r] = map[string]bool{}
+			}
+			handed[r][h.Task] = true
+		}
+	}
+	for r, ids := range handed {
+		r.HandedOver = len(ids)
 	}
 
 	out := Metrics{Total: *finish(total), ByRoute: []MetricsRow{}, ByTier: []MetricsRow{}, ByReviewer: []MetricsRow{}}
@@ -194,6 +308,9 @@ func finish(r *MetricsRow) *MetricsRow {
 		r.FirstAttemptRate = float64(r.FirstAttempt) / float64(r.DoneTasks)
 		r.RetriesPerDone = float64(r.retries) / float64(r.DoneTasks)
 		r.CostPerDone = r.cost / float64(r.DoneTasks)
+		r.CostPerFinished = r.spent.Total() / float64(r.DoneTasks)
+		r.EstimatedPerFinished = r.spent.Estimated / float64(r.DoneTasks)
+		r.AgentSPerFinished = r.agentS / float64(r.DoneTasks)
 	}
 	if r.Verified > 0 {
 		r.SendBackRate = float64(r.SentBack) / float64(r.Verified)
@@ -202,4 +319,16 @@ func finish(r *MetricsRow) *MetricsRow {
 		r.CIFailRate = float64(r.CIFailedAfterVerify) / float64(r.CIAfterVerify)
 	}
 	return r
+}
+
+// SpendTask is the task a spend row is part of: a review's row is its task's,
+// and an AI summary's is no task's ("").
+func SpendTask(id string) string {
+	if task, _, ok := state.ReviewedTask(id); ok {
+		return task
+	}
+	if state.IsSyntheticSpend(id) {
+		return ""
+	}
+	return id
 }

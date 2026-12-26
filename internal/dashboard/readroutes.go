@@ -162,8 +162,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows := make([]eventPayload, 0, len(events))
+	prices := s.pricing()
 	for _, e := range events {
-		rows = append(rows, formatEvent(e))
+		rows = append(rows, formatEvent(project.PriceAttempt(e, prices)))
 	}
 	writeJSON(w, http.StatusOK, eventsPayload{Events: rows, Count: len(rows)})
 }

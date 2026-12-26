@@ -111,7 +111,10 @@ func (v Verifier) Verify(ctx context.Context, req contract.VerifyRequest) contra
 }
 
 // check is Verify without the description of the change.
-func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) contract.VerifyResult {
+func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) (result contract.VerifyResult) {
+	// Said whatever else the verify answers.
+	unchecked := ""
+	defer func() { result.ScopeUnchecked = unchecked }()
 	timeout := time.Duration(v.Cfg.TimeoutS) * time.Second
 	if res, stop := v.guardTests(ctx, req); stop {
 		return res
@@ -121,6 +124,11 @@ func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) contrac
 		if failure := requireTests(changed); failure != "" {
 			return contract.VerifyResult{Failure: failure}
 		}
+	}
+	failure, why := v.outsideScope(ctx, req)
+	unchecked = why
+	if failure != "" {
+		return contract.VerifyResult{Failure: failure}
 	}
 	if len(changed) > 0 {
 		// A project's own verify script can scope itself to the change (#498).

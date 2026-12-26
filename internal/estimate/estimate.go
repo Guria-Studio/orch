@@ -43,6 +43,8 @@ type Input struct {
 	// Only and MaxTasks are `orch run`'s flags, with the same meaning.
 	Only     string
 	MaxTasks int
+	// Skip is the tasks the run does not start: what depends on them waits.
+	Skip map[string]bool
 	// TypicalTokens is config.yaml's typical_dispatch_tokens, the no-history
 	// guess for an attempt's input.
 	TypicalTokens int
@@ -132,6 +134,10 @@ func Compute(in Input) Estimate {
 	return out
 }
 
+// RunSet is the ids of the tasks a run of in would dispatch: in.Tasks,
+// in.Only and in.MaxTasks are read.
+func RunSet(in Input) []string { return runSet(in) }
+
 // runSet is the tasks a run would dispatch, in the order it would: todo (or
 // in-progress, which a new run re-dispatches) tasks whose dependencies are
 // done or become done during the run, wave by wave in (phase, id) order, as
@@ -145,7 +151,7 @@ func runSet(in Input) []string {
 		case model.StatusDone:
 			done[t.ID] = true
 		case model.StatusTodo, model.StatusInProgress:
-			if in.Only == "" || matchGlob(in.Only, t.ID) {
+			if !in.Skip[t.ID] && (in.Only == "" || matchGlob(in.Only, t.ID)) {
 				pending = append(pending, t)
 			}
 		}
