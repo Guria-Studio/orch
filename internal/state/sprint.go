@@ -78,6 +78,38 @@ func (b *SQLite) CountDoneLastNDays(ctx context.Context, days int) (int, error) 
 	return n, nil
 }
 
+// ServerEvents is the project's route_paused and route_resumed rows, oldest
+// first: what says which model servers are paused.
+func (b *SQLite) ServerEvents(ctx context.Context) ([]Event, error) {
+	rows, err := b.db.read.QueryContext(ctx,
+		`SELECT id, run_id, event_type, task_id, COALESCE(backend, ''), ts, COALESCE(extra_json, '{}')
+		   FROM events
+		  WHERE project_id = ? AND event_type IN ('route_paused', 'route_resumed')
+		  ORDER BY id`, b.projectID)
+	if err != nil {
+		return nil, fmt.Errorf("query the paused servers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []Event
+	for rows.Next() {
+		var (
+			e     Event
+			extra string
+		)
+		if err := rows.Scan(&e.ID, &e.RunID, &e.EventType, &e.TaskID,
+			&e.Backend, &e.TS, &extra); err != nil {
+			return nil, fmt.Errorf("scan event row: %w", err)
+		}
+		e.Extra = decodeExtra(extra)
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate the paused servers: %w", err)
+	}
+	return out, nil
+}
+
 // LastEventByTask returns the newest event for each of the given task ids.
 //
 // One query, not one per id: the caller is the sprint page asking about every

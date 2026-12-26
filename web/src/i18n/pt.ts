@@ -136,6 +136,7 @@ export const pt = {
   "now.run_died": "A execução morreu",
   "now.run_died_detail": "O processo não existe mais. Iniciar uma execução continua de onde parou.",
   "now.question": "O agente fez uma pergunta. Abra a tarefa para lê-la.",
+  "now.server_down": "Servidor do modelo fora do ar: {detail}",
   "now.looping": "Em loop: a mesma chamada várias vezes. `orch task stop` encerra a tentativa.",
   "now.ci_failing": "A CI falhou no pull request.",
   "now.waiting_budget_unknown": "Aguardando a renovação de uma janela de orçamento",

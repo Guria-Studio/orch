@@ -623,3 +623,50 @@ describe("formatElapsed", () => {
   })
 
 })
+
+describe("NowPage: a model server that is down", () => {
+  const detail = "http://127.0.0.1:8080 (is not answering): pi/qwen-local"
+  const items = [
+    item("question", "F4.T1", "Choose the currency"),
+    item("server_down", "F2.T3", "DELETE /items/{id}", detail),
+    item("server_down", "F2.T3", "DELETE /items/{id}", "http://127.0.0.1:8081 (keeps failing): pi/devstral"),
+    item("blocked", "F2.T3", "DELETE /items/{id}", "needs a product decision"),
+  ]
+
+  beforeEach(() => {
+    state.onboarding = { complete: true, items: [] }
+    state.receipt = undefined
+    state.now = { ...base(), needs_attention: { items, total: 4 } }
+  })
+  afterEach(() => setLanguage("en"))
+
+  it.each([
+    ["en", "Model server down: "],
+    ["es", "Servidor del modelo caído: "],
+    ["pt", "Servidor do modelo fora do ar: "],
+  ] as const)("says it in %s, in the server's order", (lang, words) => {
+    setLanguage(lang)
+    const { container } = renderPage()
+    const text = container.textContent ?? ""
+    expect(text).toContain(words + detail)
+    expect(text.indexOf(words + detail)).toBeGreaterThan(text.indexOf("Choose the currency"))
+    expect(text.indexOf(words + detail)).toBeLessThan(text.indexOf("needs a product decision"))
+    expect(text).not.toContain("server_down")
+  })
+
+  it("counts each server and keeps the whole line in its title", () => {
+    renderPage()
+    const section = attentionSection()
+    expect(within(section).getByText("4")).toBeInTheDocument()
+    expect(within(section).getByTitle(`Model server down: ${detail}`)).toBeInTheDocument()
+  })
+
+  it("does not take a server's task as listed when counting budget waits", () => {
+    const many = Array.from({ length: 50 }, (_, i) => item("ci_failing", `T${i}`, `Task ${i}`))
+    many[0] = item("server_down", "F3.T1", "Cursor pagination", detail)
+    state.now = { ...base(), needs_attention: { items: many, total: 60 } }
+    renderPage()
+    // base()'s F3.T1 waits for a budget and is one of the ten left out.
+    expect(within(attentionSection()).getByText("59")).toBeInTheDocument()
+  })
+})

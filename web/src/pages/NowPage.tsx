@@ -254,6 +254,16 @@ function NeedsRow({ item, data, now }: { item: NowAttentionItem; data: Now; now:
           <span className="whitespace-normal">{t("now.run_died_detail")}</span>
         </AttentionRow>
       )
+    case "server_down": {
+      // One per server, not per task: no task link, and the whole line in the
+      // title, since it names the routes and truncates.
+      const words = t("now.server_down", { detail: item.detail })
+      return (
+        <AttentionRow title={<span title={words}>{words}</span>} tone="text-status-failed">
+          {null}
+        </AttentionRow>
+      )
+    }
     case "blocked": {
       // The item dates the block itself; the older row dates the task's newest
       // event, so it only fills what the item leaves empty.
@@ -293,7 +303,8 @@ function NeedsRow({ item, data, now }: { item: NowAttentionItem; data: Now; now:
 function needsCount({ items, total }: NonNullable<Now["needs_attention"]>, waiting: BudgetWaiting[]): number {
   const urgent = items.filter((i) => i.reason !== "budget_wait").length
   if (urgent < items.length || total <= items.length) return urgent
-  const listed = new Set(items.map((i) => i.task_id))
+  // A server's item names the task that found it, and lists no wait of it.
+  const listed = new Set(items.filter((i) => i.reason !== "server_down").map((i) => i.task_id))
   return Math.max(urgent, total - waiting.filter((w) => !listed.has(w.task_id)).length)
 }
 
@@ -555,7 +566,7 @@ export function NowPage() {
                 {needs ? (
                   <>
                     {needs.items.map((item) => (
-                      <NeedsRow key={`${item.reason}-${item.task_id}`} item={item} data={data} now={now} />
+                      <NeedsRow key={`${item.reason}-${item.task_id}-${item.detail}`} item={item} data={data} now={now} />
                     ))}
                     {unlisted > 0 ? <li className="px-3.5 py-2.5 text-xs text-muted-foreground">{t("now.more", { count: unlisted })}</li> : null}
                   </>

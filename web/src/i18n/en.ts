@@ -132,6 +132,7 @@ export const en = {
   "now.run_died": "The run died",
   "now.run_died_detail": "Its process is gone. Starting a run goes on from where it was.",
   "now.question": "Its agent asked a question. Open the task to read it.",
+  "now.server_down": "Model server down: {detail}",
   "now.looping": "Looping: same call over and over. `orch task stop` ends the attempt.",
   "now.ci_failing": "CI failed on its pull request.",
   "now.waiting_budget_unknown": "Waiting for a budget window to reset",

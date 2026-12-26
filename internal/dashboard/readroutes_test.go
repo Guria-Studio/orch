@@ -225,6 +225,8 @@ func (f *fakeState) CountDoneLastNDays(_ context.Context, _ int) (int, error) {
 	return f.done7d, f.done7dErr
 }
 
+func (f *fakeState) ServerEvents(context.Context) ([]state.Event, error) { return nil, nil }
+
 func (f *fakeState) LastEventByTask(_ context.Context, taskIDs []string) (map[string]state.Event, error) {
 	f.askedForEvents = taskIDs
 	f.eventAsks++

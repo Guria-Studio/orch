@@ -136,6 +136,7 @@ export const es = {
   "now.run_died": "La corrida murió",
   "now.run_died_detail": "Su proceso ya no existe. Al iniciar una corrida se continúa desde donde quedó.",
   "now.question": "Su agente hizo una pregunta. Abre la tarea para leerla.",
+  "now.server_down": "Servidor del modelo caído: {detail}",
   "now.looping": "En bucle: la misma llamada una y otra vez. `orch task stop` termina el intento.",
   "now.ci_failing": "La CI falló en su pull request.",
   "now.waiting_budget_unknown": "Esperando que se renueve una ventana de presupuesto",

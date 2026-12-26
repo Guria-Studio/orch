@@ -260,12 +260,14 @@ absent when nothing says it:
 `needs_attention` is what needs a person, the most urgent first:
 `{"items": [...], "total": n}`, with at most 50 items and the full count in
 `total`. Each item has `task_id`, `title`, `reason`, `since` and `detail`. A
-task has at most one item, the first reason of this table that applies:
+task has at most one item, the first reason of this table that applies,
+`server_down` apart:
 
 | `reason` | What it means | `since` | `detail` |
 |---|---|---|---|
 | `run_died` | The run's process is gone, it never said how it ended, and a task is still todo, in progress or blocked. It is about the run, so `task_id` and `title` are empty. It stays until the next run starts. | the run's last event; the clean-up of another run can still correct it, so tell a new one by `run.run_id` | empty |
 | `question` | The task is blocked on a question of its agent. `orch task answer --id <task>` shows it and answers it. | when it was asked | empty: the text of a question never goes in this answer |
+| `server_down` | A model server the live run paused: the tasks of its routes wait for it. One item per server, not per task: `task_id` and `title` are the task that found it, which may have an item of its own. Gone once the server answers again or the run ends. | when it was paused | `<server> (<what is wrong>): <routes>`, the server as scheme, host and port |
 | `blocked` | The task is blocked for another reason. | when it was blocked | why |
 | `stalled` | The task's agent is running and shows no sign of life. | when orch noticed | what it saw |
 | `looping` | The task's agent is running and keeps making the same call. | when orch noticed | the call, and how often |

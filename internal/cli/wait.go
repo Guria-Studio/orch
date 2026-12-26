@@ -48,9 +48,9 @@ func newWaitCmd(flags *projectFlags) *cobra.Command {
 			"writes nothing to the project and prints nothing while it waits, so whoever\n" +
 			"supervises a run does not have to poll: start the run, call orch wait, act on\n" +
 			"its exit code and call it again.\n\n" +
-			"What needs attention: a task blocked or asking a question, an agent stalled or\n" +
-			"looping, a failing CI, a run that died with work left. Waiting for a budget\n" +
-			"window does not.\n\n" +
+			"What needs attention: a task blocked or asking a question, a model server\n" +
+			"that is down, an agent stalled or looping, a failing CI, a run that died with\n" +
+			"work left. Waiting for a budget window does not.\n\n" +
 			"An item stays until someone deals with it, so a second orch wait reports it\n" +
 			"again at once. To be told only what is new, pass --since the \"at\" of the\n" +
 			"last --json result:\n\n" +

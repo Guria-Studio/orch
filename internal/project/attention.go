@@ -26,6 +26,9 @@ const (
 	AttentionRunDied AttentionReason = "run_died"
 	// AttentionQuestion is a task blocked on its agent's question.
 	AttentionQuestion AttentionReason = "question"
+	// AttentionServerDown is a model server the live run paused: the tasks of
+	// its routes wait for it. It is one item per server.
+	AttentionServerDown AttentionReason = "server_down"
 	// AttentionBlocked is a task blocked for any other reason.
 	AttentionBlocked AttentionReason = "blocked"
 	// AttentionStalled is an agent that shows no sign of life.
@@ -42,8 +45,8 @@ const (
 
 // attentionOrder is the reasons from the most urgent to the least.
 var attentionOrder = []AttentionReason{
-	AttentionRunDied, AttentionQuestion, AttentionBlocked, AttentionStalled,
-	AttentionLooping, AttentionCIFailing, AttentionBudgetWait,
+	AttentionRunDied, AttentionQuestion, AttentionServerDown, AttentionBlocked,
+	AttentionStalled, AttentionLooping, AttentionCIFailing, AttentionBudgetWait,
 }
 
 const (
@@ -80,12 +83,17 @@ type AttentionInput struct {
 	Last map[string]Event
 	// Run is the latest run, nil when the project never ran.
 	Run *RunInfo
-	Now time.Time
+	// ServerEvents is the project's route_paused and route_resumed rows,
+	// oldest first.
+	ServerEvents []Event
+	Now          time.Time
 }
 
 // Attention lists what needs a person, the most urgent first: at most one
-// item per task, and one for a run that died with work left. Within a reason
-// the newest goes first, then by task id. It is pure.
+// item per task, one for a run that died with work left, and one per paused
+// server of a live run, which names the task that found it: that task may have
+// an item of its own too. Within a reason the newest goes first, then by task
+// id. It is pure.
 func Attention(in AttentionInput) []AttentionItem {
 	var items []AttentionItem
 	workLeft := false
@@ -101,6 +109,7 @@ func Attention(in AttentionInput) []AttentionItem {
 		item.TaskID, item.Title = t.ID, t.Title
 		items = append(items, item)
 	}
+	items = append(items, serverAttention(in)...)
 	if workLeft && in.Run != nil && in.Run.State == RunDied {
 		items = append(items, AttentionItem{Reason: AttentionRunDied, Since: since(in.Run.EndedAt)})
 	}
@@ -109,8 +118,69 @@ func Attention(in AttentionInput) []AttentionItem {
 			cmp.Compare(slices.Index(attentionOrder, a.Reason), slices.Index(attentionOrder, b.Reason)),
 			cmp.Compare(b.Since, a.Since), // one spelling, so text order is time order
 			cmp.Compare(a.TaskID, b.TaskID),
+			cmp.Compare(a.Detail, b.Detail), // two servers one task found
 		)
 	})
+	return items
+}
+
+// runsNow says whether some run of the project is at work.
+func runsNow(run *RunInfo) bool {
+	return run != nil && (run.State == RunLive || run.OthersLive)
+}
+
+// serverProblems words route_paused's reason as the notification does: a
+// person never reads the code. A reason of a newer orch is left out.
+var serverProblems = map[string]string{
+	"down":    "is not answering",
+	"key":     "rejects the key",
+	"failing": "keeps failing",
+}
+
+// serverAttention is one item per server paused since the run started and not
+// resumed. A pause from before is of a run that is over: the new one probes
+// again. The first pause of a server dates it, so another run that finds the
+// same one does not make it new. The server is redacted where it is written.
+func serverAttention(in AttentionInput) []AttentionItem {
+	if !runsNow(in.Run) {
+		return nil
+	}
+	started, _ := ParseTS(in.Run.StartedAt)
+	paused := map[string]Event{}
+	for _, e := range in.ServerEvents {
+		server, _ := e.Extra["server"].(string)
+		at, ok := ParseTS(e.TS)
+		if server == "" || !ok || at.Before(started) {
+			continue
+		}
+		switch _, held := paused[server]; {
+		case e.EventType == "route_resumed":
+			delete(paused, server)
+		case e.EventType == "route_paused" && !held:
+			paused[server] = e
+		}
+	}
+	var items []AttentionItem
+	for server, e := range paused {
+		detail := server
+		reason, _ := e.Extra["reason"].(string)
+		if problem := serverProblems[reason]; problem != "" {
+			detail += " (" + problem + ")"
+		}
+		list, _ := e.Extra["routes"].([]any)
+		routes := make([]string, 0, len(list))
+		for _, r := range list {
+			if name, ok := r.(string); ok {
+				routes = append(routes, name)
+			}
+		}
+		item := AttentionItem{TaskID: e.TaskID, Reason: AttentionServerDown, Since: since(e.TS),
+			Detail: detailLine(detail + ": " + strings.Join(routes, ", "))}
+		if i := slices.IndexFunc(in.Tasks, func(t model.Task) bool { return t.ID == e.TaskID }); i >= 0 {
+			item.Title = in.Tasks[i].Title
+		}
+		items = append(items, item)
+	}
 	return items
 }
 
@@ -216,11 +286,15 @@ func CapAttention(items []AttentionItem) NeedsAttention {
 type AttentionReader interface {
 	StatusReader
 	LastEventByTask(ctx context.Context, taskIDs []string) (map[string]Event, error)
+	// ServerEvents is the project's route_paused and route_resumed rows,
+	// oldest first.
+	ServerEvents(ctx context.Context) ([]Event, error)
 }
 
 // ReadAttention is Attention over a project's database. tasks are hydrated,
 // run is ReadRun's. Many projects ask this every few seconds, so of the event
-// log it reads only the open tasks' part, through its index (migration 018).
+// log it reads only the open tasks' part, through its index (migration 018),
+// and, while a run is live, the rows of the paused servers.
 func ReadAttention(ctx context.Context, r AttentionReader, tasks []model.Task, run *RunInfo, now time.Time) ([]AttentionItem, error) {
 	rows, err := Runtime(ctx, r)
 	if err != nil {
@@ -240,5 +314,11 @@ func ReadAttention(ctx context.Context, r AttentionReader, tasks []model.Task, r
 	if err != nil {
 		return nil, fmt.Errorf("read the last event of each task: %w", err)
 	}
-	return Attention(AttentionInput{Tasks: tasks, CI: ci, Last: last, Run: run, Now: now}), nil
+	in := AttentionInput{Tasks: tasks, CI: ci, Last: last, Run: run, Now: now}
+	if runsNow(run) {
+		if in.ServerEvents, err = r.ServerEvents(ctx); err != nil {
+			return nil, fmt.Errorf("read the paused servers: %w", err)
+		}
+	}
+	return Attention(in), nil
 }

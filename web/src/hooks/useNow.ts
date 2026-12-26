@@ -21,7 +21,7 @@ export interface NowRun {
 }
 
 /** Why something needs a person, the most urgent first; budget_wait only informs. */
-export type AttentionReason = "run_died" | "question" | "blocked" | "stalled" | "looping" | "ci_failing" | "budget_wait"
+export type AttentionReason = "run_died" | "question" | "server_down" | "blocked" | "stalled" | "looping" | "ci_failing" | "budget_wait"
 
 export interface NowAttentionItem {
   /** "" for the run's own item, as is title. */
