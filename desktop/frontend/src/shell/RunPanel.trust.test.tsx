@@ -118,6 +118,13 @@ describe("RunPanel on a project whose commands were not allowed", () => {
     expect(text).not.toMatch(/[\u202E\u200B\n]/);
   });
 
+  it("names the folder whose start asked, whatever folder the refusal names", async () => {
+    h.projects.StartRun.mockReset().mockRejectedValue(refusal(commands, "/Users/me/other"));
+    const { dialog } = await press();
+    expect(dialog.textContent).toContain(root);
+    expect(dialog.textContent).not.toContain("/Users/me/other");
+  });
+
   it("a long list is shown whole", async () => {
     const many = Array.from({ length: 300 }, (_, i) => ({ key: `verify.commands[${i}]`, command: `step-${i} ${"x".repeat(150)}` }));
     h.projects.StartRun.mockReset().mockRejectedValue(refusal(many));
@@ -166,5 +173,100 @@ describe("RunPanel on a project whose commands were not allowed", () => {
     await vi.waitFor(() => expect(toasts.snapshot().visible).toHaveLength(1));
     expect(h.projects.TrustRunCommands).not.toHaveBeenCalled();
     expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Tasks keeps one panel when the project beside it changes, so a start can be
+// refused after the panel shows another project, on another machine: that
+// question would name the wrong one, and allowing it would start the first.
+describe("RunPanel whose project changes before the answer", () => {
+  const mac = { root, server: "local" };
+  const devbox = { root: "remote://ab12cd34/srv/app", server: "ab12cd34" };
+  const panel = (at: typeof mac) => <RunPanel running={false} {...at} />;
+  let refuse: () => Promise<void>;
+
+  // Start run on from, whose host has not answered yet.
+  async function pressed(from: typeof mac) {
+    h.projects.StartRun.mockReset()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            refuse = () => act(async () => reject(refusal(commands, from.root)));
+          }),
+      )
+      .mockResolvedValue({ running: true, pid: 4242 });
+    const view = render(panel(from));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    return view;
+  }
+  async function nothingAllowed(from: typeof mac) {
+    await vi.waitFor(() => expect(toasts.snapshot().visible).toHaveLength(1));
+    expect(toasts.snapshot().visible[0]).toMatchObject({ kind: "error", code: "run.untrusted_commands" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(h.projects.TrustRunCommands).not.toHaveBeenCalled();
+    expect(h.projects.StartRun.mock.calls).toEqual([[from.root]]);
+  }
+  const both = [
+    ["a server's to this Mac's", devbox, mac],
+    ["this Mac's to a server's", mac, devbox],
+  ] as const;
+
+  it.each(both)("from %s, then the refusal: nothing is asked", async (_, from, to) => {
+    const { rerender } = await pressed(from);
+    rerender(panel(to));
+    await refuse();
+    await nothingAllowed(from);
+  });
+
+  it.each(both)("the refusal, then from %s: the question goes with its project", async (_, from, to) => {
+    const { rerender } = await pressed(from);
+    await refuse();
+    expect((await question()).textContent).toContain(from === mac ? "on this Mac" : "on devbox");
+    rerender(panel(to));
+    await nothingAllowed(from);
+  });
+
+  it("the panel gone, then the refusal: the start ends, and nothing is asked", async () => {
+    const { unmount } = await pressed(mac);
+    unmount();
+    await refuse();
+    await nothingAllowed(mac);
+  });
+
+  it("there and back, then the refusal: it is this project's question again", async () => {
+    const { rerender } = await pressed(devbox);
+    rerender(panel(mac));
+    rerender(panel(devbox));
+    await refuse();
+    const dialog = await question();
+    expect(dialog.textContent).toContain("/srv/app");
+    expect(dialog.textContent).toContain("on devbox");
+  });
+});
+
+describe("RunPanel's Start run pressed twice", () => {
+  it("asks once, with no error behind the question", async () => {
+    render(<RunPanel root={root} server="local" running={false} />);
+    await act(async () => {});
+    const start = screen.getByRole("button", { name: "Start run" });
+    fireEvent.click(start);
+    fireEvent.click(start);
+    const dialog = await question();
+    fireEvent.click(start); // the keyboard can still reach it behind the question
+    await act(async () => {});
+    expect(screen.queryByRole("alertdialog")).toBe(dialog);
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(1);
+    expect(toasts.snapshot().visible).toEqual([]);
+  });
+
+  it("starts again after a no", async () => {
+    const { dialog } = await press();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await gone();
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    expect(await screen.findByRole("button", { name: "Stop run" })).toBeTruthy();
+    expect(h.projects.StartRun).toHaveBeenCalledTimes(2);
   });
 });

@@ -219,9 +219,11 @@ folder's own command, nothing starts: the window shows the folder, the agent
 and the exact command, word for word (each word that is not plain is
 single-quoted), with *Cancel* focused. Nothing in the question can hide or
 reorder characters: a control character, a newline, a zero-width or bidi
-formatting character (U+202E, U+2066…), a space other than U+0020 or a byte
-that is not UTF-8 is shown as an escape (`$'evil\u202etxt.sh'`), in the
-command, the folder's path and the agent id alike. When the folder's id is
+formatting character (U+202E, U+2066…), one that draws nothing (a variation
+selector such as U+FE0F, a Hangul filler, the empty Braille pattern U+2800), a
+space other than U+0020 or a byte that is not UTF-8 is shown as an escape
+(`$'evil\u202etxt.sh'`), in the command, the folder's path and the agent id
+alike. When the folder's id is
 also one of orch's own registry agents (say `gemini`), the question says the
 folder replaces it. When the command runs a file in the folder — a program
 given by a path (`./scripts/acp.sh`) or a later word naming a file there
@@ -287,7 +289,9 @@ focused. What does not print is shown as an escape, as in the section above.
 *Allow and start* keeps the answer and starts the run; *Cancel*, Escape or a
 click outside starts nothing (the coded error `run.untrusted_commands`). A
 project whose files name no command is not asked about. One made by `orch init`
-has `verify.enabled: true`, so it is asked about once.
+has `verify.enabled: true`, so it is asked about at its first run, and again
+when orch detects a new check in its folder: the first `package.json`, a
+lockfile, a lint script.
 
 In the list, each only when a run would execute it:
 
@@ -314,7 +318,11 @@ same config is asked on its own. To forget an answer, delete its entry from
 The refusal is made by the host that would start the run, not by the window
 (`local.Runs.Start`): it reads the list right before starting, and starts only
 when the start carries that list's hash. The window can allow only the hash it
-was last shown for that folder (`TrustRunCommands`). When the list cannot be
+was last shown for that folder (`TrustRunCommands`), and an answer is for the
+project whose start asked: showing another one, or closing the panel, before
+answering is a *Cancel*. The dashboard API that the window and the daemons
+serve starts no run of its own: *Curate now*, which is one, is only in `orch
+dashboard`. When the list cannot be
 read, or is over 64 KiB, nothing starts and there is no question
 (`run.commands_unknown`). For a folder on a server the server's daemon does
 this, with the server's copy of the config, and the answer is kept in this Mac's
@@ -337,7 +345,13 @@ What the question does not cover, today:
   agents themselves run: their hooks (`.claude/settings.json`), their MCP
   servers, and git hooks.
 - **Runs not started from the window**: `orch run` in a terminal, the window's
-  own included, asks nothing.
+  own included, asks nothing. Neither does an `orch dashboard` opened in one of
+  the app's browser tabs, whose *Run* step and *Curate now* start a run: that
+  page is the terminal's orch, not the app's.
+- **Another version of orch.** With no bundled orch, or one that fails its
+  checksum, a local run is the `orch` on your PATH (see [Which orch the app
+  runs](#which-orch-the-app-runs)), while the list is the app's own: when their
+  versions differ, that orch can execute a command the list does not name.
 
 ### What the window lets in
 

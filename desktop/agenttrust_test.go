@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,6 +80,37 @@ func TestFolderAgentCommandNeedsTrust(t *testing.T) {
 	}
 }
 
+// invisible are characters that print as nothing, or as a blank, and that are
+// not in the Unicode categories for that: variation selectors, the combining
+// grapheme joiner, the Hangul fillers and the empty Braille pattern.
+var invisible = []rune{0xfe0f, 0xfe00, 0x034f, 0x3164, 0x115f, 0x1160, 0xffa0, 0x180b, 0x17b4, 0xe0100, 0x2800}
+
+// The answer kept is the command, not its text: one allowed when the window
+// wrote a character of it in another way is still allowed.
+func TestAnAllowedCommandStaysAllowedHoweverItIsWritten(t *testing.T) {
+	dir := canonical(t.TempDir())
+	argv := []string{"./agent\ufe0f", "--acp", "\u2800"}
+	b, err := json.Marshal(map[string]any{"trustedAgents": map[string]any{dir: map[string]any{"mine": argv}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Projects{settings: s}
+	if !p.agentTrusted(dir, "mine", argv) {
+		t.Errorf("agentTrusted(%+q) = false, want the answer in %s kept", argv, b)
+	}
+	if p.agentTrusted(dir, "mine", []string{"./agent", "--acp", ""}) {
+		t.Error("a command that only looks the same was allowed with it")
+	}
+}
+
 func TestAgentCommandText(t *testing.T) {
 	for _, tc := range []struct {
 		argv []string
@@ -114,6 +147,18 @@ func TestAgentCommandText(t *testing.T) {
 			if r != ' ' && !unicode.IsPrint(r) {
 				t.Errorf("agentCommandText(%q) = %q holds %U, which does not print", tc.argv, got, r)
 			}
+		}
+	}
+	// Characters that Go calls printable and that draw nothing: `test<U+FE0F>.sh`
+	// is another file than test.sh. The page's visible() has the same list.
+	for _, r := range invisible {
+		argv := []string{"test" + string(r) + ".sh"}
+		want := fmt.Sprintf(`$'test\u%04x.sh'`, r)
+		if r > 0xffff {
+			want = fmt.Sprintf(`$'test\U%08x.sh'`, r)
+		}
+		if got := agentCommandText(argv); got != want {
+			t.Errorf("agentCommandText(%+q) = %+q, want %s", argv, got, want)
 		}
 	}
 	// Different commands never read the same.

@@ -124,8 +124,10 @@ func errNotAProject(root string) error {
 // allowed. Otherwise it is run.untrusted_commands {folder, hash, commands},
 // commands being the JSON of the list, for the caller to show and ask; or, for
 // a list that cannot be read or shown whole, run.commands_unknown {folder,
-// detail}, which no hash lifts. Every run.start goes through here, so neither
-// the page nor a client of the daemon can leave the question out.
+// detail}, which no hash lifts. Every run.start goes through here, whoever
+// asks for it: the page or a client of the daemon. It cannot see a run that
+// something else they serve starts by itself; TestOnlyOneWayToStartARun, in
+// desktop/, looks for one.
 //
 // The run reads the config again when it starts, and `orch acp run` once more
 // for each task it does: what changes after this look is not covered.

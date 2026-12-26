@@ -2,8 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,7 +16,10 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/Guria-Studio/orch/internal/engine"
+	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
@@ -267,14 +275,89 @@ func TestARunOnAServerIsAskedAboutPerServer(t *testing.T) {
 	runAsks(t, p, root, "make test", "make evil")
 }
 
-// The question lives in local.Runs.Start. A second way to run `orch run` from
-// the window or the seam would go around it, so there is none: one place
-// starts the process, and one bound method asks for it.
+// runDoors are the dashboard's routes that end in a run of the project, or in
+// the planning that goes before one, outside local.Runs.Start.
+var runDoors = []string{"/api/knowledge/curate", "/api/knowledge/curate/estimate", "/api/flow/run", "/api/flow/plan", "/api/flow/apply"}
+
+// curatable makes the project in dir one whose curation would start: a lesson
+// to curate, the script a run asks for, and a route to a provider that is not
+// a real CLI.
+func curatable(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv(engine.FakeProviderEnv, t.TempDir())
+	if _, err := knowledge.Add(dir, knowledge.Lesson{Title: "Run the migrations first", Body: "The API tests need the schema."}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for rel, text := range map[string]string{
+		"scripts/task-start.sh":           "",
+		".orchestrator/model_router.yaml": "claude/haiku: {backend: claude, cli_model: haiku, tier: cheap}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The window's own dashboard API, on this Mac and through a server's daemon,
+// starts no run: `orch dashboard` in a terminal can curate the lessons, which
+// is a run of the project in process and never comes to local.Runs.Start.
+func TestTheDashboardAPIStartsNoRun(t *testing.T) {
+	refused := func(t *testing.T, do func(path string) *httptest.ResponseRecorder) {
+		t.Helper()
+		for _, path := range runDoors {
+			if rec := do(path); rec.Code != http.StatusNotFound {
+				t.Errorf("POST %s = %d %s; want 404", path, rec.Code, rec.Body)
+			}
+		}
+	}
+	t.Run("this Mac", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "p")
+		projectNaming(t, dir, "make test")
+		curatable(t, dir)
+		p := runTrustProjects(t, dir)
+		if len(savedRuns(t, p)) != 0 {
+			t.Fatal("the project's commands were allowed before the test")
+		}
+		refused(t, func(path string) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(http.MethodPost, "/p/p"+path, strings.NewReader("{}"))
+			r.Host, r.RemoteAddr = "localhost", "127.0.0.1:50000"
+			rec := httptest.NewRecorder()
+			p.ServeHTTP(rec, r)
+			return rec
+		})
+		// The same server does answer the operator's writes.
+		r := httptest.NewRequest(http.MethodGet, "/p/p/api/knowledge", nil)
+		r.Host, r.RemoteAddr = "localhost", "127.0.0.1:50000"
+		rec := httptest.NewRecorder()
+		if p.ServeHTTP(rec, r); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Run the migrations first") {
+			t.Errorf("GET /api/knowledge = %d %s; want the lesson", rec.Code, rec.Body)
+		}
+	})
+	t.Run("a server", func(t *testing.T) {
+		env := newBridgeEnv(t)
+		curatable(t, filepath.Join(env.pipe.home, "parity-project"))
+		refused(t, func(path string) *httptest.ResponseRecorder {
+			return env.do(http.MethodPost, "/p/"+env.projID+path, []byte("{}"))
+		})
+	})
+}
+
+// The question lives in local.Runs.Start, so what the window and the daemon
+// serve must reach a run through it and nowhere else. Three things are looked
+// at: who starts an `orch run` process, who calls run.start, and what
+// cli.PortfolioHandler, the dashboard both serve, reaches inside internal/cli,
+// where a run can also start in process (runProject). It reads names and not
+// types, and knows the ways to run a project that exist today (startsARun): a
+// new one, under another name, is for whoever adds it to put there.
 func TestOnlyOneWayToStartARun(t *testing.T) {
 	spawn, start := regexp.MustCompile(`"run",\s*"--project-root"`), regexp.MustCompile(`\.RunStart\(`)
+	runner := regexp.MustCompile(`"github\.com/Guria-Studio/orch/internal/(engine|verify)"`)
 	got := map[string][]string{}
 	repo := os.DirFS("..")
-	for _, dir := range []string{"desktop", "internal/workspace", "internal/dashboard"} {
+	for _, dir := range []string{"desktop", "internal/workspace", "internal/dashboard", "internal/project"} {
 		err := fs.WalkDir(repo, dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -289,11 +372,10 @@ func TestOnlyOneWayToStartARun(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if spawn.Match(b) {
-				got["spawn"] = append(got["spawn"], path)
-			}
-			if start.Match(b) {
-				got["start"] = append(got["start"], path)
+			for name, re := range map[string]*regexp.Regexp{"spawn": spawn, "start": start, "runner": runner} {
+				if re.Match(b) {
+					got[name] = append(got[name], path)
+				}
 			}
 			return nil
 		})
@@ -309,4 +391,123 @@ func TestOnlyOneWayToStartARun(t *testing.T) {
 	if !slices.Equal(got["start"], want) {
 		t.Errorf("RunStart is called in %v, want %v", got["start"], want)
 	}
+	if len(got["runner"]) > 0 {
+		t.Errorf("%v import the engine or verify, which execute the project's commands", got["runner"])
+	}
+
+	cli := parseCLI(t)
+	if way := cli.wayToARun("PortfolioHandler"); way != nil {
+		t.Errorf("the dashboard the window and the daemon serve reaches a run that asks nothing: %s", strings.Join(way, " → "))
+	}
+	// The search does see one: `orch dashboard`, which keeps the curation.
+	if cli.wayToARun("newDashboardCmd") == nil {
+		t.Error("no way from `orch dashboard` to a run: the search finds nothing, so it proves nothing")
+	}
+}
+
+// cliDecls are internal/cli's package-level declarations by name; a type's
+// include its methods, which whoever holds a value of it can call.
+type cliDecls map[string][]ast.Node
+
+func parseCLI(t *testing.T) cliDecls {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("..", "internal", "cli", "*.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("internal/cli: %d files, %v", len(files), err)
+	}
+	decls := cliDecls{}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				name := d.Name.Name
+				if d.Recv != nil {
+					typ := d.Recv.List[0].Type
+					if star, ok := typ.(*ast.StarExpr); ok {
+						typ = star.X
+					}
+					name = typ.(*ast.Ident).Name // internal/cli has no generic type
+				}
+				decls[name] = append(decls[name], d)
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					switch spec := spec.(type) {
+					case *ast.TypeSpec:
+						decls[spec.Name.Name] = append(decls[spec.Name.Name], spec)
+					case *ast.ValueSpec:
+						for _, n := range spec.Names {
+							decls[n.Name] = append(decls[n.Name], spec)
+						}
+					}
+				}
+			}
+		}
+	}
+	return decls
+}
+
+// wayToARun is the chain of declarations from one named from to one that
+// starts a run (startsARun), each naming the next; nil when there is none.
+func (c cliDecls) wayToARun(from string) []string {
+	seen, queue := map[string]bool{from: true}, [][]string{{from}}
+	for len(queue) > 0 {
+		way := queue[0]
+		queue = queue[1:]
+		for _, decl := range c[way[len(way)-1]] {
+			if startsARun(decl) {
+				return way
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.SelectorExpr: // x.Name: Name is another package's, or a member of x
+					ast.Inspect(n.X, func(x ast.Node) bool {
+						if id, ok := x.(*ast.Ident); ok && !seen[id.Name] && c[id.Name] != nil {
+							seen[id.Name] = true
+							queue = append(queue, append(slices.Clone(way), id.Name))
+						}
+						return true
+					})
+					return false
+				case *ast.Ident:
+					if !seen[n.Name] && c[n.Name] != nil {
+						seen[n.Name] = true
+						queue = append(queue, append(slices.Clone(way), n.Name))
+					}
+				}
+				return true
+			})
+		}
+	}
+	return nil
+}
+
+// startsARun: decl builds the engine's run of a project, or a command line of
+// some orch's `run`.
+func startsARun(decl ast.Node) bool {
+	found := false
+	ast.Inspect(decl, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			x, ok := n.X.(*ast.Ident)
+			found = found || ok && x.Name == "engine" && n.Sel.Name == "FromProject"
+		case *ast.CallExpr:
+			fun, ok := n.Fun.(*ast.SelectorExpr)
+			if !ok || !strings.HasPrefix(fun.Sel.Name, "Command") {
+				return true
+			}
+			for _, a := range n.Args {
+				lit, ok := a.(*ast.BasicLit)
+				found = found || ok && lit.Value == `"run"`
+			}
+		}
+		return true
+	})
+	return found
 }

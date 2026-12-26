@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { visible } from "../agentTrust";
 import { parseRoot } from "../hosts";
 import { useT } from "../i18n";
@@ -7,8 +7,11 @@ import { DETECTED, type RunTrustAsk } from "../runTrust";
 
 /**
  * The run panel's question, one at a time: ask shows it and resolves with the
- * person's answer. A newer question answers the older one no, and so does
- * leaving the panel or its project.
+ * person's answer. It is about root, the project whose start asked: the panel
+ * is kept when the project beside it changes, so ask answers no at once when
+ * the panel shows another one by then or is gone, and a question that is open
+ * is answered no when either happens. question.folder is that root, whatever
+ * the refusal said, so what is shown and what is allowed are the same folder.
  */
 export function useRunTrust(root: string) {
   const [question, setQuestion] = useState<RunTrustAsk | null>(null);
@@ -19,17 +22,26 @@ export function useRunTrust(root: string) {
     setQuestion(null);
     r?.(allow);
   }, []);
+  const shown = useRef<string | null>(null); // the panel's root now, null once it is gone
   const ask = useCallback(
     (q: RunTrustAsk) => {
+      if (shown.current !== root) return Promise.resolve(false);
       answer(false);
       return new Promise<boolean>((r) => {
         resolve.current = r;
-        setQuestion(q);
+        setQuestion({ ...q, folder: root });
       });
     },
-    [answer],
+    [root, answer],
   );
-  useEffect(() => () => answer(false), [root, answer]);
+  // Layout: a refusal cannot arrive between the panel's new root and this.
+  useLayoutEffect(() => {
+    shown.current = root;
+    return () => {
+      shown.current = null;
+      answer(false);
+    };
+  }, [root, answer]);
   return { question, ask, answer };
 }
 
@@ -43,7 +55,7 @@ export function useRunTrust(root: string) {
 export function RunTrustPrompt({ question: q, where, onAnswer }: { question: RunTrustAsk; where: string; onAnswer: (allow: boolean) => void }) {
   const t = useT();
   const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => cancel.current?.focus(), [q]);
+  useLayoutEffect(() => cancel.current?.focus(), [q]); // before the question is seen: no key reaches what is behind it
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       e.preventDefault();

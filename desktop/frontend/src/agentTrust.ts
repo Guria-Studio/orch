@@ -20,13 +20,15 @@ export type TrustAsk = { folder: string; agent: string; command: string; files?:
 
 /**
  * s for display: each character that does not print (controls, newlines,
- * zero-width and bidi formatting characters such as U+202E, spaces other
- * than U+0020, private-use, lone surrogates, unassigned) written as an
- * escape, the way desktop/agenttrust.go writes a command: \n, \x1b, \u202e.
+ * zero-width and bidi formatting characters such as U+202E, variation
+ * selectors and the others Unicode has programs ignore, the empty Braille
+ * pattern, spaces other than U+0020, private-use, lone surrogates,
+ * unassigned) written as an escape, the way desktop/agenttrust.go writes a
+ * command: \n, \x1b, \u202e.
  * A folder's name or an agent id cannot hide or reorder what the prompt says.
  */
 export function visible(s: string): string {
-  return s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Cn}]|[^\S ]/gu, (c) => {
+  return s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Cn}\p{Default_Ignorable_Code_Point}\u2800]|[^\S ]/gu, (c) => {
     if (c === "\n") return "\\n";
     if (c === "\t") return "\\t";
     if (c === "\r") return "\\r";
