@@ -148,6 +148,10 @@ Open Code Review will send this project's code to OpenRouter (model deepseek/dee
 program reviews in its place and spends its quota; the task says why `ocr` did
 not run. orch cannot approve it for you.
 
+`orch run` says at its start where Open Code Review sends the code, or that you
+still have to run `orch approve ocr`. `orch doctor` says which is missing: the
+program, the key or the approval.
+
 ## Own
 
 ### 1. A server with a key
@@ -267,6 +271,22 @@ warning: pi/qwen3-coder: pi does not list myserver/qwen3-coder — no key in thi
 
 If `orch doctor` says claude agents will be refused orch's tools, run
 `orch claude-permissions`, which shows the rules and asks before it writes them.
+
+## Small tasks only, or for a limited time
+
+```sh
+orch run --small
+orch run --stop-after 2h
+```
+
+`--small` starts only the tasks whose route has `task_size: small`, the ones for
+the open model. The others, and what depends on them, wait, and the run names
+them when it ends. `--stop-after` starts nothing new after that long; what is
+already running finishes. You can use both together.
+
+In the desktop app, both are in the *Before the run* sheet that opens before a
+run starts, as *Only small tasks* and *Stop starting tasks after (hours)*,
+together with what would stop the run.
 
 ## Where the work goes, and the pull request
 
