@@ -238,7 +238,7 @@ export function canSend(c: Pick<Conversation, "root">, s: ServersState): CanAct 
   return canAct(c.root, s);
 }
 
-function reduce(state: State, a: Action): State {
+export function reduce(state: State, a: Action): State {
   switch (a.type) {
     case "add":
       return { ...state, [a.conversation.id]: a.conversation };
@@ -275,8 +275,14 @@ function reduce(state: State, a: Action): State {
       if (!c) return state;
       // The note only where something may be missing: a turn running, one that
       // ended meanwhile, or a message whose turn nobody saw end.
-      const last = c.items.findLast((it) => it.kind === "user");
-      const cut = a.patch.busy || c.turnOver || (!!last && !last.end);
+      let unended = false; // the last question's turn
+      for (let i = c.items.length - 1; i >= 0; i--) {
+        const it = c.items[i];
+        if (it.kind !== "user") continue;
+        unended = !it.end;
+        break;
+      }
+      const cut = a.patch.busy || c.turnOver || unended;
       const items: Item[] = a.note && cut ? [...c.items, { kind: "note", text: a.note }] : c.items;
       // A turn that ended while Live was on its way is over, whatever it says.
       return { ...state, [a.id]: { ...c, ...a.patch, busy: !!a.patch.busy && !c.turnOver, items } };
