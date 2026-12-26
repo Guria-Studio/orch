@@ -133,6 +133,9 @@ func formatEvent(e project.Event) eventPayload {
 			severity, ok = "info", true
 		}
 	}
+	if etype == "agent_looping" && !project.IsLoop(e) {
+		severity = "info"
+	}
 	if !ok {
 		severity = "muted"
 	}
@@ -204,6 +207,10 @@ func eventTail(etype string, extra map[string]any) string {
 		if d := formatDuration(extra["silent_s"]); d != "" {
 			return " (silent " + d + ")"
 		}
+		// A loop that ended had no silence: it says why.
+		if r := extraString(extra, "reason"); r != "" {
+			return " (" + r + ")"
+		}
 		return ""
 	case "agent_waiting":
 		if r := extraString(extra, "reason"); r != "" {
@@ -211,10 +218,14 @@ func eventTail(etype string, extra map[string]any) string {
 		}
 		return ""
 	case "agent_looping":
-		if c := extraString(extra, "call"); c != "" {
-			return " (" + c + ")"
+		c := strings.TrimSpace(extraString(extra, "call"))
+		if c == "" {
+			return ""
 		}
-		return ""
+		if extra["vague"] == true {
+			c += "; may be ordinary work"
+		}
+		return " (" + c + ")"
 	case "files_overlap", "branch_conflict":
 		if w := extraString(extra, "with"); w != "" {
 			return " (with " + w + ")"

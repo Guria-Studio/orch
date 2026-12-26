@@ -6,8 +6,9 @@ import type { FreshRequest, FreshResult } from "./models";
 import { realScheduler, type Scheduler } from "./toasts";
 
 export const FRESH_POLL_MS = 2_000;
-/** How long a root whose call failed is left alone. */
+/** How long a root whose call failed is left alone: doubled for each failure in a row, up to the most. */
 export const FRESH_RETRY_MS = 10_000;
+export const FRESH_RETRY_MAX_MS = 300_000;
 /** The most files and folders of one call, the same as in Go (local.MaxFreshFiles, MaxFreshDirs). */
 export const FRESH_FILES = 32;
 export const FRESH_DIRS = 256;
@@ -22,51 +23,57 @@ type FileSub = {
   toldGone: boolean;
 };
 type DirSub = { onChanged: () => void };
-// epoch moves when a watcher joins: the answer of a call sent before does not set the stamp.
-type Item<S> = { stamp: string; epoch: number; misses: number; subs: Set<S> };
-type Root = { files: Map<string, Item<FileSub>>; dirs: Map<string, Item<DirSub>>; retry?: () => void };
-type Sent<S> = Map<string, { item: Item<S>; epoch: number }>;
+type Item<S> = { stamp: string; misses: number; subs: Set<S> };
+// skipFiles: the last call ran out of time on the files, so the next one asks about folders alone.
+type Root = { files: Map<string, Item<FileSub>>; dirs: Map<string, Item<DirSub>>; retry?: () => void; skipFiles?: boolean };
+type Sent<S> = Map<string, Item<S>>;
 
 // A trailing "~" says only that the stamp is young; the file is the same.
 const bare = (stamp: string) => stamp.replace(/~$/, "");
 
-// Moves the first n entries to the end.
-function rotate<V>(map: Map<string, V>, n: number) {
-  for (const [key, value] of [...map].slice(0, n)) {
-    map.delete(key);
-    map.set(key, value);
+// A watcher's own code failing must not stop the poller, nor the items after it.
+function guarded<T>(fn: () => T): T | undefined {
+  try {
+    return fn();
+  } catch (err) {
+    console.error(err);
   }
 }
 
-// The next items of a call. Past the cap, they go to the end, so each gets its turn.
-function take<S>(map: Map<string, Item<S>>, cap: number): [string, Item<S>][] {
-  const picked = [...map].slice(0, cap);
-  if (map.size > cap) rotate(map, cap);
-  return picked;
+// The items a call looked at go to the end, so the next call starts after them
+// and each gets its turn. By one when it looked at none, so that an item that
+// takes all of a call's time cannot hold the rest.
+function moveOn<S>(map: Map<string, Item<S>>, sent: Sent<S>, seen: number) {
+  for (const [path, item] of [...sent].slice(0, seen || 1)) {
+    if (map.get(path) !== item) continue;
+    map.delete(path);
+    map.set(path, item);
+  }
 }
 
 export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh; scheduler: Scheduler; visibility: Visibility }) {
   const roots = new Map<string, Root>();
   // Roots whose call has not answered; kept apart from roots, so registering again does not ask twice.
   const inFlight = new Set<string>();
+  // Failed calls in a row per root, also kept apart: a call that hangs on the
+  // other side holds a connection's slot, so registering again must not ask sooner.
+  const failures = new Map<string, number>();
   let timer: (() => void) | undefined;
   let unwatchVisibility: (() => void) | undefined;
 
   const poll = (key: string) => {
     const root = roots.get(key);
     if (!root || root.retry || inFlight.has(key)) return;
-    const files: Sent<FileSub> = new Map();
-    const dirs: Sent<DirSub> = new Map();
+    const skip = root.skipFiles && root.dirs.size > 0;
+    const files: Sent<FileSub> = new Map(skip ? [] : [...root.files].slice(0, FRESH_FILES));
+    const dirs: Sent<DirSub> = new Map([...root.dirs].slice(0, FRESH_DIRS));
     const req: FreshRequest = {
-      files: take(root.files, FRESH_FILES).map(([path, item]) => {
-        files.set(path, { item, epoch: item.epoch });
+      files: [...files].map(([path, item]) => {
         const [first] = item.subs;
-        return { path, version: first.held(), stamp: item.stamp };
+        // Go answers by the stamp alone, so a version that cannot be had is no loss.
+        return { path, version: guarded(first.held) ?? "", stamp: item.stamp };
       }),
-      dirs: take(root.dirs, FRESH_DIRS).map(([path, item]) => {
-        dirs.set(path, { item, epoch: item.epoch });
-        return { path, stamp: item.stamp };
-      }),
+      dirs: [...dirs].map(([path, item]) => ({ path, stamp: item.stamp })),
     };
     inFlight.add(key);
     let call: Promise<FreshResult>;
@@ -78,6 +85,7 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
     call.then(
       (res) => {
         inFlight.delete(key);
+        failures.delete(key);
         answered(key, files, dirs, res);
       },
       () => {
@@ -89,10 +97,9 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
 
   const answered = (key: string, files: Sent<FileSub>, dirs: Sent<DirSub>, res: FreshResult) => {
     for (const change of res?.files ?? []) {
-      const sent = files.get(change.path);
+      const item = files.get(change.path);
       // Unregistered meanwhile (or registered anew): the answer is dropped.
-      if (!sent || roots.get(key)?.files.get(change.path) !== sent.item) continue;
-      const item = sent.item;
+      if (!item || roots.get(key)?.files.get(change.path) !== item) continue;
       if (change.gone) {
         item.stamp = ""; // asked about until it is back
         // Many tools save by writing a new file and renaming it: one miss is not a deletion.
@@ -100,49 +107,56 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
         for (const sub of [...item.subs]) {
           if (sub.toldGone) continue;
           sub.toldGone = true;
-          sub.on("gone");
+          guarded(() => sub.on("gone"));
         }
         continue;
       }
       item.misses = 0;
       let allHold = true;
       for (const sub of [...item.subs]) {
-        const held = sub.held();
+        const held = guarded(sub.held);
+        if (held === undefined) {
+          allHold = false; // ask again: it has not heard this one
+          continue;
+        }
         const back = sub.toldGone;
         sub.toldGone = false;
-        const moved = held ? change.version !== held : sub.base !== undefined && bare(sub.base) !== bare(change.stamp);
+        // With no version to compare, the stamp is all there is. A first one still young ("~") may be
+        // of an edit made after the tab loaded the file.
+        const moved = held ? change.version !== held : sub.base === undefined ? change.stamp !== bare(change.stamp) : bare(sub.base) !== bare(change.stamp);
         // A read that fails leaves held() where it was: the stamp is not kept, and the next tick says it again.
         if (held && change.version !== held) allHold = false;
-        else sub.base = change.stamp;
-        if (back || moved) sub.on("changed");
+        sub.base = change.stamp;
+        if (back || moved) guarded(() => sub.on("changed"));
       }
-      if (allHold && item.epoch === sent.epoch) item.stamp = change.stamp;
+      if (allHold) item.stamp = change.stamp;
     }
     for (const change of res?.dirs ?? []) {
-      const sent = dirs.get(change.path);
-      if (!sent || roots.get(key)?.dirs.get(change.path) !== sent.item) continue;
-      const item = sent.item;
+      const item = dirs.get(change.path);
+      if (!item || roots.get(key)?.dirs.get(change.path) !== item) continue;
       if (change.gone) {
         item.stamp = ""; // its parent's change removes the row
         continue;
       }
-      if (item.epoch === sent.epoch) item.stamp = change.stamp;
-      for (const sub of [...item.subs]) sub.onChanged();
+      item.stamp = change.stamp;
+      for (const sub of [...item.subs]) guarded(sub.onChanged);
     }
-    // Out of time: the same order again would leave out the same last items.
     const root = roots.get(key);
-    if (res?.truncated && root) {
-      if (root.files.size <= FRESH_FILES) rotate(root.files, Math.ceil(files.size / 2));
-      if (root.dirs.size <= FRESH_DIRS) rotate(root.dirs, Math.ceil(dirs.size / 2));
-    }
+    if (!root) return;
+    // Only after a call that carried files, so they are never left out twice in a row.
+    root.skipFiles = files.size > 0 && dirs.size > 0 && res?.dirsSeen === 0;
+    moveOn(root.files, files, res?.filesSeen);
+    moveOn(root.dirs, dirs, res?.dirsSeen);
   };
 
   // No toast: an older server has no such call, and a lost one says so itself.
   const failed = (key: string) => {
+    const before = failures.get(key) ?? 0;
+    failures.set(key, before + 1);
     const root = roots.get(key);
     if (!root || !visibility.visible()) return;
     // The wait only ends here: the next tick asks.
-    root.retry = scheduler.after(FRESH_RETRY_MS, () => (root.retry = undefined));
+    root.retry = scheduler.after(Math.min(FRESH_RETRY_MS * 2 ** before, FRESH_RETRY_MAX_MS), () => (root.retry = undefined));
   };
 
   const askAll = () => {
@@ -153,8 +167,8 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
     if (timer || !roots.size || !visibility.visible()) return;
     timer = scheduler.after(FRESH_POLL_MS, () => {
       timer = undefined;
-      askAll();
       arm();
+      askAll();
     });
   };
 
@@ -169,8 +183,8 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
 
   const shownOrHidden = () => {
     if (!visibility.visible()) return rest();
-    askAll();
     arm();
+    askAll();
   };
 
   function watch<S>(key: string, path: string, of: (root: Root) => Map<string, Item<S>>, sub: S) {
@@ -183,14 +197,13 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
     if (item) {
       // The new watcher has not heard the kept stamp: ask without it.
       item.stamp = "";
-      item.epoch++;
     } else {
-      map.set(path, (item = { stamp: "", epoch: 0, misses: 0, subs: new Set() }));
+      map.set(path, (item = { stamp: "", misses: 0, subs: new Set() }));
     }
     item.subs.add(sub);
     if (first && visibility.visible()) {
-      poll(key);
       arm();
+      poll(key);
     }
     const mine = item;
     const home = root;

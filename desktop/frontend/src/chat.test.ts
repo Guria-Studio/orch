@@ -216,3 +216,21 @@ describe("show events", () => {
     expect(c.items).toHaveLength(1);
   });
 });
+
+describe("a conversation taken back after a reload", () => {
+  const rejoined = async (end?: { at: number; reason: string }) => {
+    const { reduce } = await import("./chat");
+    const had: Conversation = { ...base, busy: false, dormant: true, items: [{ kind: "user", text: "q", ...(end ? { end } : {}) }] };
+    return reduce({ [had.id]: had }, { type: "rejoin", id: had.id, patch: { dormant: false, busy: false }, note: "cut" })[had.id].items.slice(1);
+  };
+
+  // The page was not listening (the crash screen) when the turn ended.
+  it("notes an idle one whose last question has no end", async () => {
+    expect(await rejoined()).toEqual([{ kind: "note", text: "cut" }]);
+  });
+
+  it("notes nothing where the question was answered or stopped", async () => {
+    expect(await rejoined({ at: 1, reason: "end_turn" })).toEqual([]);
+    expect(await rejoined({ at: 1, reason: "cancelled" })).toEqual([]);
+  });
+});

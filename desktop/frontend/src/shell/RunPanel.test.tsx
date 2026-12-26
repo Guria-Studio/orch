@@ -184,11 +184,11 @@ describe("RunPanel of a project on this Mac", () => {
 describe("RunPanel's activity feed and summary", () => {
   const project = { project_id: "app", server: "ab12cd34" };
   const started = "2026-12-22T15:40:00Z";
-  const api = (events: unknown[] = []) =>
+  const api = (events: unknown[] = [], run: Record<string, unknown> = {}) =>
     vi.fn(async (url: string) => {
       const u = String(url);
       const body = u.startsWith("/r/ab12cd34/p/app/api/now")
-        ? { run: { run_id: "9a2c5b4c-run", started_at: started, status: "live" }, summary: { total: 12, done: 5 }, waiting_for_budget: [{ task_id: "A" }, { task_id: "B" }] }
+        ? { run: { run_id: "9a2c5b4c-run", started_at: started, status: "live", ...run }, summary: { total: 12, done: 5 }, waiting_for_budget: [{ task_id: "A" }, { task_id: "B" }] }
         : u.startsWith("/r/ab12cd34/p/app/api/estimate")
           ? { tasks: ["C", "D"], cost_usd: 3.25, wall_s: 420 }
           : u.startsWith("/r/ab12cd34/p/app/api/events")
@@ -204,7 +204,10 @@ describe("RunPanel's activity feed and summary", () => {
     await act(async () => {});
     return onOpenTask;
   }
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it("titles the run by when it started, the run id in its tooltip, the server by name", async () => {
     vi.stubGlobal("fetch", api());
@@ -216,12 +219,12 @@ describe("RunPanel's activity feed and summary", () => {
   });
 
   it("sums the run up: progress, spent against the estimate, time left, budget waits", async () => {
-    vi.stubGlobal("fetch", api([success]));
+    vi.stubGlobal("fetch", api([success], { spent_usd: 1.5 }));
     await mountFeed();
     const bar = await screen.findByRole("progressbar");
     expect([bar.getAttribute("aria-valuenow"), bar.getAttribute("aria-valuemax")]).toEqual(["5", "12"]);
     expect(screen.getByText("5/12 tasks done")).toBeTruthy();
-    expect(screen.getByText("$1.20 spent of ≈ $4.45")).toBeTruthy();
+    expect(screen.getByText("$1.50 spent of ≈ $4.75")).toBeTruthy();
     expect(screen.getByText("≈ 7m left")).toBeTruthy();
     expect(screen.getByText("2 tasks waiting for budget")).toBeTruthy();
   });
@@ -251,6 +254,134 @@ describe("RunPanel's activity feed and summary", () => {
     const feed = screen.getByRole("list", { name: "Run activity" });
     expect(await within(feed).findByText("Finished")).toBeTruthy();
     expect(within(feed).getByRole("button", { name: "F1.3.T1" })).toBeTruthy();
+  });
+
+  // The header's state word, beside where the run is.
+  const state = () => screen.getByText("on devbox").nextElementSibling?.textContent;
+  async function mountEnded(run: Record<string, unknown>, running = false) {
+    vi.stubGlobal("fetch", api([], run));
+    render(<RunPanel root={root} server="ab12cd34" running={running} project={project} />);
+    await act(async () => {});
+    await act(async () => {});
+    await screen.findByRole("progressbar");
+  }
+
+  it.each([
+    ["finished", "Finished"],
+    ["stopped", "Stopped"],
+    ["stuck", "Stuck"],
+    ["failed", "Failed"],
+    ["died", "Died"],
+  ])("says a run that ended %s is %s", async (reason, word) => {
+    await mountEnded({ status: "ended", end_reason: reason });
+    expect(state()).toBe(word);
+    expect(screen.queryByTestId("run-end-detail")).toBeNull();
+  });
+
+  it("shows the end's detail below", async () => {
+    await mountEnded({ status: "ended", end_reason: "stuck", end_detail: "T-1: no route" });
+    expect(screen.getByTestId("run-end-detail").textContent).toBe("T-1: no route");
+  });
+
+  it("reads as before with no reason", async () => {
+    await mountEnded({ status: "ended" });
+    expect(state()).toBe("Stopped");
+  });
+
+  it("takes the server's word over the count of tasks in progress", async () => {
+    await mountEnded({ status: "ended", end_reason: "died" }, true);
+    expect(state()).toBe("Died");
+    cleanup();
+    await mountEnded({ status: "live" }, false);
+    expect(state()).toBe("Running");
+  });
+
+  it("counts tasks in progress when the server gives no status", async () => {
+    await mountEnded({ status: undefined }, true);
+    expect(state()).toBe("Running");
+  });
+
+  it("keeps reading a live run with no task in progress, and says how it ended", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const run: Record<string, unknown> = { status: "live" };
+    const fetch = api([], run);
+    vi.stubGlobal("fetch", fetch);
+    const panel = (running: boolean) => <RunPanel root={root} server="ab12cd34" running={running} project={project} />;
+    const { rerender } = render(panel(true));
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await pass(100);
+    rerender(panel(false)); // the PR waits on CI: nothing in progress, the run live
+    await pass(100);
+    expect(state()).toBe("Running");
+    // One failed read does not end the polling.
+    fetch.mockImplementationOnce(async () => new Response("", { status: 500 }));
+    await pass(5_000);
+    Object.assign(run, { status: "ended", end_reason: "failed" });
+    await pass(10_000);
+    expect(state()).toBe("Failed");
+    const reads = fetch.mock.calls.length;
+    await pass(60_000);
+    expect(fetch.mock.calls.length).toBe(reads);
+  });
+
+  it("does not give a run just started the last one's end", async () => {
+    const run: Record<string, unknown> = { status: "ended", end_reason: "failed", end_detail: "boom" };
+    await mountEnded(run);
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    await screen.findByRole("button", { name: "Stop run" });
+    await act(async () => {});
+    expect(state()).toBe("Running");
+    expect(screen.queryByTestId("run-end-detail")).toBeNull();
+  });
+
+  const button = (name: string) => screen.queryByRole("button", { name });
+  const panel = (running: boolean) => <RunPanel root={root} server="ab12cd34" running={running} project={project} />;
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  it("starts again after a run that died with a task in progress, and follows the new run", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const run: Record<string, unknown> = { status: "ended", end_reason: "died" };
+    vi.stubGlobal("fetch", api([], run));
+    render(panel(true));
+    await pass(100);
+    expect([state(), button("Stop run")]).toEqual(["Died", null]);
+    fireEvent.click(button("Start run")!);
+    await pass(100);
+    expect(h.projects.StartRun).toHaveBeenCalledWith(root);
+    expect(state()).toBe("Running");
+    expect(button("Stop run")).toBeTruthy();
+    fireEvent.click(button("View log")!);
+    await output("new run\n", 0);
+    Object.assign(run, { run_id: "new-run", status: "live", end_reason: undefined });
+    await pass(5_000);
+    expect(state()).toBe("Running");
+    expect(screen.getByRole("log").textContent).toContain("new run");
+    Object.assign(run, { status: "ended", end_reason: "finished" });
+    await pass(5_000);
+    expect(state()).toBe("Finished");
+    expect(button("Start run")).toBeTruthy();
+  });
+
+  it("stops a live run with no task in progress", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const run: Record<string, unknown> = { status: "live" };
+    vi.stubGlobal("fetch", api([], run));
+    render(panel(false));
+    await output("before the first answer\n", 0);
+    await pass(100);
+    fireEvent.click(button("View log")!);
+    expect(screen.getByRole("log").textContent).toContain("before the first answer");
+    expect(button("Start run")).toBeNull();
+    fireEvent.click(button("Stop run")!);
+    await pass(10_000);
+    expect(h.projects.StopRun).toHaveBeenCalledWith(root, false);
+    expect(state()).toBe("Stopping…");
+    expect(button("Stop now")).toBeTruthy();
+    expect(screen.getByRole("log").textContent).toContain("before the first answer");
+    Object.assign(run, { status: "ended", end_reason: "stopped" });
+    await pass(5_000);
+    expect(state()).toBe("Stopped");
+    expect([button("Stop now"), button("Start run") !== null]).toEqual([null, true]);
   });
 
   it("View log shows the raw output and hides it again", async () => {

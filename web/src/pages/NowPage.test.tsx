@@ -529,6 +529,47 @@ describe("NowPage: what needs you, from the server's list", () => {
   })
 })
 
+describe("NowPage: nothing on the list, after a run that ended", () => {
+  const nothing = { items: [], total: 0 }
+
+  beforeEach(() => {
+    state.onboarding = { complete: true, items: [] }
+    state.receipt = undefined
+  })
+  afterEach(() => setLanguage("en"))
+
+  it.each(["stuck", "failed"])("does not say that nothing needs you when it ended %s", (end_reason) => {
+    state.now = { ...ended({ end_reason }), needs_attention: nothing }
+    renderPage()
+    expect(within(attentionSection()).getByText(/No task is waiting for you, but the run stopped before it finished/)).toBeInTheDocument()
+    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument()
+  })
+
+  it.each(["finished", "stopped", undefined])("says so when it ended %s", (end_reason) => {
+    state.now = { ...ended({ end_reason }), needs_attention: nothing }
+    renderPage()
+    expect(within(attentionSection()).getByText(/Nothing needs you/)).toBeInTheDocument()
+  })
+
+  it("says so when what the run left was done since", () => {
+    const now = ended({ end_reason: "stuck" })
+    state.now = { ...now, needs_attention: nothing, summary: { ...now.summary, done: now.summary.total } }
+    renderPage()
+    expect(within(attentionSection()).getByText(/Nothing needs you/)).toBeInTheDocument()
+  })
+
+  it.each([
+    ["es", /Ninguna tarea te espera, pero la corrida/],
+    ["pt", /Nenhuma tarefa espera por você, mas a execução/],
+  ] as const)("says it in %s", (lang, words) => {
+    setLanguage(lang)
+    state.now = { ...ended({ end_reason: "failed" }), needs_attention: nothing }
+    const { container } = renderPage()
+    expect(screen.getByText(words)).toBeInTheDocument()
+    expect(englishLeaks(visibleText(container), lang)).toEqual([])
+  })
+})
+
 describe("NowPage without needs_attention", () => {
   beforeEach(() => {
     state.onboarding = { complete: true, items: [] }

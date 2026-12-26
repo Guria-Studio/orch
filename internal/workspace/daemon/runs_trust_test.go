@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/wire"
 )
 
 // trustOrch records the trusted hash of the context RunStart gets.
@@ -41,5 +42,22 @@ func TestRunStartCarriesTheTrustedHash(t *testing.T) {
 		if seen := wait(t, got, "run.start on the server"); seen != hash {
 			t.Errorf("the server's context holds %q, want %q", seen, hash)
 		}
+	}
+}
+
+// A daemon from before the question would ignore `trusted` and start the run.
+// It is never asked: across builds only the frozen control set is served, in
+// both directions, so run.start is refused before anything runs.
+func TestRunStartIsRefusedAcrossBuilds(t *testing.T) {
+	got := make(chan string, 1)
+	f := startDaemon(t, withBuild("build-old"), func(d *Daemon) {
+		d.host = trustHost{Host: d.host, orch: trustOrch{Orch: d.host.Orch(), got: got}}
+	})
+	other := dialBuild(t, f.sock, "build-new")
+	if err := other.Call(ctxT(t), wire.MethodRunStart, runParams{Root: t.TempDir(), Trusted: "3b1f"}, nil); !isCode(err, "remote.version_mismatch") {
+		t.Errorf("run.start from a client of another build = %v, want remote.version_mismatch", err)
+	}
+	if len(got) != 0 {
+		t.Error("run.start reached the server's host")
 	}
 }

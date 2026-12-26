@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createFileWatch, FRESH_DIRS, FRESH_FILES, FRESH_POLL_MS, FRESH_RETRY_MS, type Fresh } from "./fileWatch";
+import { createFileWatch, FRESH_DIRS, FRESH_FILES, FRESH_POLL_MS, FRESH_RETRY_MAX_MS, FRESH_RETRY_MS, type Fresh } from "./fileWatch";
 import type { FreshFileChange, FreshRequest, FreshResult } from "./models";
 
 const flush = () => new Promise<void>((ok) => setTimeout(ok, 0));
@@ -8,6 +8,7 @@ function fakeScheduler() {
   let now = 0;
   const tasks = new Set<{ at: number; fn: () => void }>();
   return {
+    now: () => now,
     after(ms: number, fn: () => void) {
       const task = { at: now + ms, fn };
       tasks.add(task);
@@ -47,7 +48,7 @@ function fakeVisibility() {
   };
 }
 
-const answer = (part: Partial<FreshResult> = {}): FreshResult => ({ files: [], dirs: [], truncated: false, ...part });
+const answer = (part: Partial<FreshResult> = {}): FreshResult => ({ files: [], dirs: [], truncated: false, filesSeen: 0, dirsSeen: 0, ...part });
 const file = (path: string, stamp: string, version: string): FreshFileChange => ({ path, stamp, version, gone: false });
 const gone = (path: string): FreshFileChange => ({ path, stamp: "", version: "", gone: true });
 
@@ -59,7 +60,8 @@ function bed() {
   const queue: (FreshResult | Promise<FreshResult>)[] = [];
   const fresh = vi.fn((root: string, req: FreshRequest) => {
     calls.push({ root, req: structuredClone(req) });
-    return Promise.resolve(queue.shift() ?? answer());
+    const seen = { filesSeen: req.files?.length ?? 0, dirsSeen: req.dirs?.length ?? 0 };
+    return Promise.resolve(queue.shift() ?? answer(seen));
   });
   const watch = createFileWatch({ fresh, scheduler, visibility });
   const last = () => calls[calls.length - 1].req;
@@ -92,7 +94,7 @@ describe("when it asks", () => {
     await b.tick();
     const tick = b.calls.slice(before);
     expect(tick.map((c) => c.root)).toEqual(["/a", "/b"]);
-    expect(paths(tick[0].req.dirs)).toEqual(["", "lib"]);
+    expect(paths(tick[0].req.dirs).sort()).toEqual(["", "lib"]); // one call for both; their order moves with each answer
     expect(b.scheduler.pending()).toBe(1); // one timer for the window
   });
 
@@ -229,13 +231,104 @@ describe("the caps", () => {
     expect(FRESH_FILES).toBe(32);
   });
 
-  it("changes the order after a truncated answer, so the last items are not always left out", async () => {
+  // A slow disk: each call looks at only the first few items of each list.
+  it.each([
+    { folders: 40, seen: 9, polls: 5 },
+    { folders: 256, seen: 20, polls: 13 },
+  ])("asks about each of $folders folders when a call looks at $seen", async ({ folders, seen, polls }) => {
     const b = bed();
-    ["a", "b", "c", "d"].forEach((d) => b.watch.watchDir("/r", d, noop));
+    b.fresh.mockImplementation((root, req) => {
+      b.calls.push({ root, req: structuredClone(req) });
+      return Promise.resolve(answer({ truncated: true, dirsSeen: Math.min(seen, req.dirs!.length) }));
+    });
+    for (let i = 0; i < folders; i++) b.watch.watchDir("/a", `d${i}`, noop);
     await b.scheduler.advance(0);
+    const before = b.calls.length;
+    await b.tick(polls);
+    const looked = b.calls.slice(before).flatMap((c) => paths(c.req.dirs).slice(0, seen));
+    expect(new Set(looked).size).toBe(folders);
+  });
+
+  it("moves each list on by its own count", async () => {
+    const b = bed();
+    for (const x of ["a", "b", "c"]) {
+      b.watch.watchFile("/r", `f${x}`, () => "v", noop);
+      b.watch.watchDir("/r", `d${x}`, noop);
+    }
+    await b.scheduler.advance(0);
+    await b.tick();
+    const before = { files: paths(b.last().files), dirs: paths(b.last().dirs) };
+    b.queue.push(answer({ truncated: true, filesSeen: 2, dirsSeen: 1 }));
+    await b.tick(2);
+    const moved = (list: string[], n: number) => [...list.slice(n), ...list.slice(0, n)];
+    expect(paths(b.last().files)).toEqual(moved(before.files, 2));
+    expect(paths(b.last().dirs)).toEqual(moved(before.dirs, 1));
+  });
+
+  it("moves on by one when a list was not looked at, so its first item cannot hold the rest", async () => {
+    const b = bed();
+    ["a", "b", "c"].forEach((d) => b.watch.watchDir("/r", d, noop));
+    await b.scheduler.advance(0);
+    await b.tick();
+    const [first, ...rest] = paths(b.last().dirs);
     b.queue.push(answer({ truncated: true }));
     await b.tick(2);
-    expect(paths(b.last().dirs)).toEqual(["c", "d", "a", "b"]);
+    expect(paths(b.last().dirs)).toEqual([...rest, first]);
+  });
+});
+
+describe("failures in a row", () => {
+  // Every call fails until works is set; at holds when each call was made.
+  function failing() {
+    const b = bed();
+    const at: number[] = [];
+    const state = { works: false };
+    b.fresh.mockImplementation(() => {
+      at.push(b.scheduler.now());
+      return state.works ? Promise.resolve(answer({ dirsSeen: 1 })) : Promise.reject(new Error("dead disk"));
+    });
+    return { ...b, at, state };
+  }
+
+  it("waits 10, 20, 40 s and on, 5 minutes at most, and starts again after a good answer", async () => {
+    const b = failing();
+    b.watch.watchDir("/a", "", noop);
+    await b.scheduler.advance(910_000);
+    expect(b.at).toEqual([0, 10_000, 30_000, 70_000, 150_000, 310_000, 610_000, 910_000]);
+    expect(FRESH_RETRY_MAX_MS).toBe(300_000);
+
+    b.state.works = true;
+    await b.scheduler.advance(FRESH_RETRY_MAX_MS);
+    b.state.works = false;
+    b.at.length = 0;
+    await b.scheduler.advance(FRESH_POLL_MS);
+    const [failed] = b.at;
+    await b.scheduler.advance(FRESH_RETRY_MS);
+    expect(b.at).toEqual([failed, failed + FRESH_RETRY_MS]);
+  });
+
+  it("asks at once when the window shows during a long wait", async () => {
+    const b = failing();
+    b.watch.watchDir("/a", "", noop);
+    await b.scheduler.advance(70_000); // the wait is now 80 s
+    b.visibility.set(false);
+    b.at.length = 0;
+    b.visibility.set(true);
+    expect(b.at).toEqual([70_000]);
+  });
+
+  it("keeps counting when the root is registered again", async () => {
+    const b = failing();
+    const stop = b.watch.watchDir("/a", "", noop);
+    await b.scheduler.advance(0);
+    stop();
+    b.watch.watchDir("/a", "", noop);
+    await b.scheduler.advance(0);
+    b.at.length = 0;
+    await b.scheduler.advance(19_999);
+    expect(b.at).toEqual([]);
+    await b.scheduler.advance(1);
+    expect(b.at).toEqual([20_000]);
   });
 });
 
@@ -333,6 +426,8 @@ describe("files", () => {
     await b.say(file("x", "5:10", "v1"));
     await b.say(gone("x"));
     await b.say(file("x", "5:10", "v1"));
+    // Without the old stamp: a file moved back with the same time and size is told.
+    expect(b.last().files).toEqual([{ path: "x", version: "v1", stamp: "" }]);
     await b.say(gone("x"));
     expect(b.heard).toEqual([]);
   });
@@ -350,6 +445,7 @@ describe("files", () => {
 
   it("goes by the stamp when the tab holds no version, without its ~", async () => {
     const b = heldFile("");
+    await b.say(file("x", "5:10", ""));
     await b.say(file("x", "5:10~", ""));
     await b.say(file("x", "5:10", ""));
     expect(b.heard).toEqual([]);
@@ -357,6 +453,22 @@ describe("files", () => {
     await b.say(file("x", "6:10", ""));
     expect(b.heard).toEqual(["changed"]);
     await b.say(file("x", "6:10", ""));
+    expect(b.heard).toEqual(["changed"]);
+  });
+
+  it("says changed for a young first stamp when the tab holds no version: it may have changed since the tab loaded it", async () => {
+    const b = heldFile("");
+    await b.say(file("x", "5:10~", ""));
+    await b.say(file("x", "5:10", ""));
+    expect(b.heard).toEqual(["changed"]);
+  });
+
+  it("says changed once when a file grows past what a read returns", async () => {
+    const b = heldFile("v1");
+    await b.say(file("x", "5:10", "v1"));
+    await b.say(file("x", "6:2000000", ""));
+    b.state.held = ""; // the tab read it again, and shows it cut
+    await b.say(file("x", "6:2000000", ""));
     expect(b.heard).toEqual(["changed"]);
   });
 
@@ -385,5 +497,56 @@ describe("files", () => {
     release(answer({ files: [file("x", "6:10", "v2")], dirs: [{ path: "lib", stamp: "h", gone: false }] }));
     await b.scheduler.advance(0);
     expect(heard).not.toHaveBeenCalled();
+  });
+});
+
+describe("a watcher that throws", () => {
+  const broken = () => {
+    throw new Error("boom");
+  };
+
+  it.each([
+    { what: "held()", held: broken, on: noop },
+    { what: "its callback", held: () => "v1", on: broken },
+  ])("in $what, does not take the other items with it, nor the next polls", async ({ held, on }) => {
+    const log = vi.spyOn(console, "error").mockImplementation(noop);
+    const b = bed();
+    const heard = vi.fn();
+    const changed = vi.fn();
+    b.watch.watchFile("/a", "bad", held, on);
+    b.watch.watchFile("/a", "good", () => "v1", heard);
+    b.watch.watchDir("/a", "lib", broken);
+    b.watch.watchDir("/a", "src", changed);
+    b.watch.watchDir("/b", "", noop);
+    await b.scheduler.advance(0);
+    b.queue.push(
+      answer({ files: [file("bad", "6:1", "v2"), file("good", "6:1", "v2")], dirs: [{ path: "lib", stamp: "h", gone: false }, { path: "src", stamp: "h", gone: false }], filesSeen: 2, dirsSeen: 2 }),
+    );
+    await b.tick();
+    expect(heard).toHaveBeenCalledWith("changed");
+    expect(changed).toHaveBeenCalledTimes(1);
+    const before = b.calls.length;
+    await b.tick(2);
+    expect(b.calls.length).toBe(before + 4); // two roots, two ticks
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+});
+
+describe("files that use up every call", () => {
+  it("leaves them out of the next call when no folder was looked at, once", async () => {
+    const b = bed();
+    b.watch.watchFile("/a", "x", () => "v", noop);
+    b.watch.watchDir("/a", "lib", noop);
+    await b.scheduler.advance(0);
+    const starved = () => answer({ truncated: true, filesSeen: 1, dirsSeen: 0 });
+    b.queue.push(starved(), starved());
+    await b.tick();
+    await b.tick();
+    expect(paths(b.last().files)).toEqual([]);
+    expect(paths(b.last().dirs)).toEqual(["lib"]);
+    // Still no folder looked at: the files get their turn again all the same.
+    await b.tick();
+    expect(paths(b.last().files)).toEqual(["x"]);
   });
 });

@@ -303,40 +303,33 @@ func str(s *string) string {
 func TestNowSaysHowARunEnded(t *testing.T) {
 	const absent = "(absent)"
 	tests := []struct {
-		name string
-		pid  int
-		end  state.RunEnd
-		// elsewhere: another run's dispatch is alive.
-		elsewhere                          bool
+		name                               string
+		pid                                int
+		end                                state.RunEnd
 		status, reason, endedAt, endDetail string
 	}{
-		{"finished", goneProcess, ended("run_ended", map[string]any{"reason": "finished", "detail": ""}), false,
+		{"finished", goneProcess, ended("run_ended", map[string]any{"reason": "finished", "detail": ""}),
 			"ended", "finished", runEnd, absent},
-		{"stopped", goneProcess, ended("run_ended", map[string]any{"reason": "stopped", "detail": "signal: interrupt"}), false,
+		{"stopped", goneProcess, ended("run_ended", map[string]any{"reason": "stopped", "detail": "signal: interrupt"}),
 			"ended", "stopped", runEnd, "signal: interrupt"},
-		{"stuck", goneProcess, ended("run_ended", map[string]any{"reason": "stuck", "detail": "no route for T-1"}), false,
+		{"stuck", goneProcess, ended("run_ended", map[string]any{"reason": "stuck", "detail": "no route for T-1"}),
 			"ended", "stuck", runEnd, "no route for T-1"},
-		{"failed", goneProcess, ended("run_ended", map[string]any{"reason": "failed", "detail": "disk full"}), false,
+		{"failed", goneProcess, ended("run_ended", map[string]any{"reason": "failed", "detail": "disk full"}),
 			"ended", "failed", runEnd, "disk full"},
-		{"an older orch's finished run", 0, ended("sprint_done", nil), false,
+		{"an older orch's finished run", 0, ended("sprint_done", nil),
 			"ended", "finished", runEnd, absent},
-		{"its process is gone and it never said", goneProcess, state.RunEnd{LastTS: runLast}, false,
+		{"its process is gone and it never said", goneProcess, state.RunEnd{LastTS: runLast},
 			"ended", "died", runLast, absent},
-		{"nothing says how it ended", 0, state.RunEnd{LastTS: runLast}, false,
+		{"nothing says how it ended", 0, state.RunEnd{LastTS: runLast},
 			"ended", absent, absent, absent},
-		{"a reason this orch does not know", goneProcess, ended("run_ended", map[string]any{"reason": "paused", "detail": "later"}), false,
+		{"a reason this orch does not know", goneProcess, ended("run_ended", map[string]any{"reason": "paused", "detail": "later"}),
 			"ended", absent, runEnd, "later"},
-		{"finished, with another run's agent at work", goneProcess, ended("run_ended", map[string]any{"reason": "stopped", "detail": "signal"}), true,
-			"live", absent, absent, absent},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := &fakeState{
 				runs:    []state.Run{{RunID: "run-1", StartedAt: runStart, UpdatedAt: runStart, Mode: "auto", Status: "live", ParentPID: tt.pid}},
 				runEnds: map[string]state.RunEnd{"run-1": tt.end},
-			}
-			if tt.elsewhere {
-				f.inFlight = []state.Dispatch{{RunID: "run-0", TaskID: "T-1", Backend: "claude", PID: os.Getpid(), Attempt: 1}}
 			}
 			run := readNow(t, newReadServer(t, f)).Run
 			if run == nil {
@@ -534,12 +527,15 @@ func TestALoopingAgentIsShownWhereTheOperatorLooks(t *testing.T) {
 	const why = "it made the same call 5 times in its last 20: Read a.go"
 	looping := event("agent_looping", "2026-09-16T10:20:00Z", map[string]any{"reason": why})
 	resumed := event("agent_resumed", "2026-09-16T10:25:00Z", nil)
+	// Edits of one file: on record, and no loop (project.IsLoop).
+	vague := event("agent_looping", "2026-09-16T10:20:00Z", map[string]any{"reason": "it made the same call 5 times in its last 20: Edit a.go", "vague": true})
 	for _, tt := range []struct {
 		name   string
 		events []state.Event
 		want   bool
 	}{
 		{"looping last", []state.Event{looping}, true},
+		{"a call that may be ordinary work", []state.Event{vague}, false},
 		{"resumed after", []state.Event{looping, resumed}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -562,7 +558,8 @@ func TestALoopingAgentIsShownWhereTheOperatorLooks(t *testing.T) {
 				t.Error("a looping agent is shown stalled")
 			}
 			item := project.AttentionItem{TaskID: "T-1", Title: "Scaffold", Reason: project.AttentionLooping, Since: looping.TS, Detail: why}
-			if now.NeedsAttention == nil || slices.Contains(now.NeedsAttention.Items, item) != tt.want {
+			ofT1 := func(i project.AttentionItem) bool { return i.TaskID == "T-1" }
+			if now.NeedsAttention == nil || slices.Contains(now.NeedsAttention.Items, item) != tt.want || slices.ContainsFunc(now.NeedsAttention.Items, ofT1) != tt.want {
 				t.Errorf("needs_attention = %+v, want T-1 looping in it: %v", now.NeedsAttention, tt.want)
 			}
 

@@ -14,8 +14,9 @@ import (
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
-// What needs a person, decided once: the CLI, the MCP server, the dashboard
-// and the desktop all show this list and none has rules of its own.
+// What needs a person, decided once: the MCP server, the dashboard and the
+// desktop show this list and none has rules of its own. The CLI does not show
+// it.
 
 // AttentionReason is why something needs a person.
 type AttentionReason string
@@ -137,10 +138,10 @@ func taskAttention(t model.Task, ci string, last Event, now time.Time) Attention
 		}
 		return AttentionItem{Reason: AttentionBlocked}
 	case model.StatusInProgress:
-		switch last.EventType {
-		case "agent_stalled":
+		if last.EventType == "agent_stalled" {
 			return fromLast(AttentionStalled)
-		case "agent_looping":
+		}
+		if IsLoop(last) {
 			return fromLast(AttentionLooping)
 		}
 	}
@@ -156,6 +157,13 @@ func taskAttention(t model.Task, ci string, last Event, now time.Time) Attention
 		}
 	}
 	return AttentionItem{}
+}
+
+// IsLoop says whether e reports an agent stuck in a loop. A vague one does not:
+// its call reads the same for different work (five edits of one file), so it is
+// on record and is no alert. An event from before the field counts as a loop.
+func IsLoop(e Event) bool {
+	return e.EventType == "agent_looping" && e.Extra["vague"] != true
 }
 
 // commentedAt is when an entry of a task's comments was written.

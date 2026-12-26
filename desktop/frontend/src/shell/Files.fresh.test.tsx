@@ -60,6 +60,8 @@ beforeEach(async () => {
       return now.stamp === f.stamp ? [] : [{ path: f.path, ...now, gone: false }];
     }),
     truncated: false,
+    filesSeen: 0,
+    dirsSeen: req.dirs?.length ?? 0,
     dirs: (req.dirs ?? []).flatMap((d) => {
       const stamp = JSON.stringify(listings[d.path]);
       return stamp === d.stamp ? [] : [{ path: d.path, stamp, gone: false }];
@@ -113,7 +115,7 @@ describe("the file tree follows the disk", () => {
 
   it("does not ask about a folded folder", async () => {
     await open("/work/folded");
-    expect(asked()).toEqual(["", "lib"]);
+    expect(asked().sort()).toEqual(["", "lib"]);
 
     await toggle("lib");
     await pass(2_000);
@@ -121,16 +123,16 @@ describe("the file tree follows the disk", () => {
     expect(asked()).toEqual([""]);
   });
 
-  it("does not spin the Refresh button while it lists again", async () => {
+  it("does not wait for its own listings before the Refresh button stops", async () => {
     await open("/work/spin");
-    let release = () => {};
-    api.List.mockImplementationOnce(() => new Promise((ok) => (release = () => ok([entry("lib/x.go")]))));
+    api.List.mockImplementationOnce(() => new Promise(() => {})); // lib's, asked by the poll, never answers
     listings.lib = [entry("lib/x.go"), entry("lib/y.go")];
     await pass(2_000);
 
-    expect(busy()).toBe("false");
-    release();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
     await pass();
+
+    expect(busy()).toBe("false");
   });
 
   it("keeps the selection and a name being typed", async () => {
@@ -158,6 +160,20 @@ describe("the file tree follows the disk", () => {
 
     expect(row("x.go")).toBeTruthy();
     expect(screen.queryByTitle(/boom/)).toBeNull();
+  });
+
+  it.each([
+    { gone: "a file", path: "a.go", rows: [entry("lib", true), entry("b.go")] },
+    { gone: "the folder around it", path: "x.go", rows: [entry("a.go"), entry("b.go")] },
+  ])("keeps the tree in the Tab order when $gone with the focus is deleted", async ({ path, rows }) => {
+    await open(`/work/focus/${path}`);
+    act(() => row(path).focus());
+
+    listings[""] = rows;
+    await pass(2_000);
+
+    expect(screen.queryByRole("treeitem", { name: path })).toBeNull();
+    expect(screen.getAllByRole("treeitem").filter((r) => r.tabIndex === 0)).toHaveLength(1);
   });
 
   it("does not let a slow listing undo a newer one", async () => {

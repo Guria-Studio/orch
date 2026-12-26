@@ -35,10 +35,10 @@ import (
 // Returns a close func for the backends that did open, so a caller that fails
 // afterwards does not leak file handles.
 // Each project is served what `orch dashboard` serves it
-// (projectDashboardOptions). operator keeps the operator actions — task
-// writes, a curation, sending a finding: the desktop app is the operator at
-// their own machine. The command serves the portfolio without them, as
-// before (withoutOperatorActions).
+// (projectDashboardOptions), less what runs the project. operator keeps the
+// operator actions — task writes, sending a finding: the desktop app is the
+// operator at their own machine. The command serves the portfolio without
+// them, as before (withoutOperatorActions).
 func openPortfolio(ctx context.Context, patterns []string, static http.Handler, warn warnFunc, operator bool) (
 	[]dashboard.PortfolioProject, []dashboard.UnavailableProject, func(), error,
 ) {
@@ -202,14 +202,10 @@ func openPortfolioProject(ctx context.Context, root string, static http.Handler,
 // portfolioProjectOptions is a portfolio project's dashboard options:
 // projectDashboardOptions, what `orch dashboard` gives the same project, less
 // the operator actions when operator is false (the command, not the desktop).
-//
-// Curate finds the project again through flags naming exactly this one —
-// root, id and config as opened here — which is `orch dashboard` run in it
-// with no flags, without depending on the portfolio process's working
-// directory or environment.
+// Neither runs the project: a run is started by `orch run`, which the desktop
+// and its daemon start only after asking about the commands it executes.
 func portfolioProjectOptions(p *project.Project, static http.Handler, portal fs.FS, operator bool) dashboard.Options {
-	flags := &projectFlags{root: p.Paths.Root, id: p.Paths.ID, configPath: p.Paths.ConfigYAML}
-	opts := projectDashboardOptions(p, flags, static, portal)
+	opts := projectDashboardOptions(p, static, portal)
 	if !operator {
 		withoutOperatorActions(&opts)
 	}

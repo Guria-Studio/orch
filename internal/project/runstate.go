@@ -34,6 +34,38 @@ type RunInfo struct {
 	OthersLive bool
 }
 
+// RunWire is a run as a client reads it: the same names and the same rule from
+// the dashboard, the MCP server and `orch tui`.
+type RunWire struct {
+	RunID string `json:"run_id"`
+	// Status is RunLive or RunEnded, as judged: the run's row says live for
+	// ever, also for a run that crashed (#533).
+	Status    string `json:"status"`
+	Mode      string `json:"mode"`
+	StartedAt string `json:"started_at"`
+	UpdatedAt string `json:"updated_at"`
+	// How the run ended, each absent when nothing says it, and all three while
+	// Status is live. EndReason is finished, stopped, stuck, failed or died.
+	EndReason string `json:"end_reason,omitempty"`
+	EndedAt   string `json:"ended_at,omitempty"`
+	EndDetail string `json:"end_detail,omitempty"`
+}
+
+// OnTheWire is i as a client reads it. It is live while an agent of another run
+// works: with --task-locks the newest run may end first, and an end beside
+// "live" would say two things about one project.
+func (i RunInfo) OnTheWire() RunWire {
+	w := RunWire{RunID: i.RunID, Status: RunLive, Mode: i.Mode, StartedAt: i.StartedAt, UpdatedAt: i.UpdatedAt}
+	if i.State == RunLive || i.OthersLive {
+		return w
+	}
+	w.Status, w.EndedAt, w.EndDetail = RunEnded, i.EndedAt, i.Detail
+	if i.State != RunEnded {
+		w.EndReason = i.State
+	}
+	return w
+}
+
 // RunEvidence is what a run is judged by, besides its row and its events.
 type RunEvidence struct {
 	// LockPID and LockStarted are what the run lock file says (ReadRunLock).

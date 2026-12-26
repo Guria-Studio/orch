@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type LazyExoticComponent, type ReactNode } from "react";
 import { BadgeCheck, Bot, Columns2, PanelRightClose, FileImage, Globe, Puzzle, Settings as SettingsIcon, SquareTerminal, FileText, ListTodo, MessageSquare, MessageSquarePlus, PanelRight, Sparkles, X, GitCompare } from "lucide-react";
 import { ChatService, Servers as ServersApi } from "../bindings/github.com/Guria-Studio/orch/desktop";
 import { NOT_READ, remoteFolders as remoteFoldersStore, useRemoteFolders } from "./remoteFolders";
@@ -59,6 +59,7 @@ import { homeTitle, useServers, type SessionsRequest } from "./shell/Servers";
 import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabItem } from "./shell/TabBar";
 import { Tasks } from "./shell/Tasks";
+import { useNotices } from "./shell/useNotices";
 import { NewThread, Thread } from "./shell/Thread";
 import { AgentLogo } from "./shell/AgentPicker";
 import { brandFor } from "./agentBrand";
@@ -71,17 +72,33 @@ import { QuickOpen } from "./shell/QuickOpen";
 import { withAgentTrust } from "./agentTrust";
 import type { RemoteTab, TaskWorktree } from "./models";
 
+// A rejected lazy() stays rejected, so a failed one swaps itself for a new one
+// (as Tasks.tsx does): Reload this pane then loads the view again.
+function retryingLazy<P extends object>(load: () => Promise<ComponentType<P>>, swap: (next: LazyExoticComponent<ComponentType<P>>) => void) {
+  const make = (): LazyExoticComponent<ComponentType<P>> =>
+    lazy(() =>
+      load().then(
+        (view) => ({ default: view }),
+        (err: unknown) => {
+          swap(make());
+          throw err;
+        },
+      ),
+    );
+  return make();
+}
+
 // Settings loads when first opened, out of the main bundle
 // (scripts/chunk-budget.mjs; bundle.test.ts keeps it out).
-const SettingsPage = lazy(() => import("./shell/Settings").then((m) => ({ default: m.SettingsPage })));
+let SettingsPage = retryingLazy(() => import("./shell/Settings").then((m) => m.SettingsPage), (next) => { SettingsPage = next; });
 // The Quality page (CI, Review, Tests) too: a folder's verification views,
 // opened from the sidebar, kept out of the main bundle.
-const Quality = lazy(() => import("./shell/Quality").then((m) => ({ default: m.Quality })));
+let Quality = retryingLazy(() => import("./shell/Quality").then((m) => m.Quality), (next) => { Quality = next; });
 // Skills and a file's git diff are tabs, never on screen at first paint: lazy
 // too, to keep the main entry within its budget once the pane tree is in it
 // (F20.1.T2, specs/f20-split-panes.md D21).
-const SkillsView = lazy(() => import("./shell/Skills").then((m) => ({ default: m.SkillsView })));
-const GitDiffView = lazy(() => import("./shell/GitDiff").then((m) => ({ default: m.GitDiffView })));
+let SkillsView = retryingLazy(() => import("./shell/Skills").then((m) => m.SkillsView), (next) => { SkillsView = next; });
+let GitDiffView = retryingLazy(() => import("./shell/GitDiff").then((m) => m.GitDiffView), (next) => { GitDiffView = next; });
 // What a tab shows once its folder is not served (#980): rare, so lazy.
 const MissingFolder = lazy(() => import("./shell/MissingFolder").then((m) => ({ default: m.MissingFolder })));
 
@@ -192,8 +209,6 @@ export default function App() {
     setLayout((l) => panes.rekey(l, retarget));
   };
   // A file tab with unsaved changes asks first (the tab's ×, middle-click, ⌘W).
-  // ponytail: quitting the window does not ask yet; that needs Wails'
-  // ShouldQuit hook on the Go side asking the window.
   const dirty = useSyncExternalStore(subscribeDrafts, dirtyKeys);
   const [closing, setClosing] = useState("");
   const close = (key: string) => (dirty.has(key) ? setClosing(key) : setLayout((l) => panes.close(l, key)));
@@ -204,6 +219,16 @@ export default function App() {
   };
 
   const projectOf = (base: string) => list.find((p) => projectBase(p) === base) ?? null; // a task tab names its project by projectBase
+  const openTask = (project: string, id: string) => open({ kind: "task", project, task: id });
+  const openTasks = (root: string) => {
+    setPickedRoot(root);
+    open({ kind: "tasks", root });
+  };
+  const openProject = (base: string) => {
+    const p = projectOf(base);
+    if (p) openTasks(p.root);
+  };
+  useNotices(list, openTask, openProject);
   const taskTab = current?.kind === "task" ? current : null;
   const taskProject = taskTab ? projectOf(taskTab.project) : null;
   const task = taskProject?.tasks.find((t) => t.id === taskTab!.task) ?? null;
@@ -800,10 +825,7 @@ export default function App() {
           conversations={Object.values(conversations)}
           chatOrder={chatOrder}
           onInit={setInitRoot}
-          onOpenFolder={(root) => {
-            setPickedRoot(root);
-            open({ kind: "tasks", root });
-          }}
+          onOpenFolder={openTasks}
           onOpenTask={(project, task) => open({ kind: "task", project, task })}
           onOpenChat={(id) => open({ kind: "chat", id })}
           servers={servers.servers}
@@ -927,7 +949,8 @@ export default function App() {
             onView={openView}
             onSettings={setup}
             attention={railAttention(list)}
-            onOpenTask={(project, task) => open({ kind: "task", project, task })}
+            onOpenTask={openTask}
+            onOpenProject={openProject}
           />
           {leftOpen && (
             <Sidebar

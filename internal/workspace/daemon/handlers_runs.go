@@ -75,7 +75,10 @@ func (c *conn) runAttach(ctx context.Context, params json.RawMessage) (any, erro
 }
 
 // runStart is run.start {root, trusted}: admitted through the folder registry,
-// refused with run.already_running when the project's lock is held.
+// refused with run.already_running when the project's lock is held and with
+// run.untrusted_commands when trusted is not the hash of the commands the
+// server's copy of the project names. A client of another build never gets
+// here (control.go), so none that leaves trusted out starts a run unasked.
 func (c *conn) runStart(ctx context.Context, params json.RawMessage) (any, error) {
 	var p runParams
 	if err := decode(params, &p); err != nil {

@@ -4,13 +4,15 @@
       "attempt",
       "call",
       "reason",
-      "repeats"
+      "repeats",
+      "vague"
     ],
     "written": true
   },
   "agent_resumed": {
     "fields": [
       "attempt",
+      "reason",
       "silent_s"
     ],
     "written": true

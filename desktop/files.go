@@ -96,8 +96,8 @@ func (f *Files) Read(root, rel string) (FileContent, error) {
 // Fresh is bound: which of the files and folders of req changed in root since
 // the stamps req carries, on this Mac or on the server of a remote root. The
 // answer holds only those; the page sends back the stamps it got. One call
-// looks at 32 files and 256 folders at most, for 5 seconds at most
-// (local.Files.Fresh).
+// looks at 32 files and 256 folders at most, and starts on none after 5
+// seconds; a read already started then is not interrupted (local.Files.Fresh).
 func (f *Files) Fresh(root string, req workspace.FreshRequest) (workspace.FreshResult, error) {
 	if h, p, remote, err := f.router.folder(root); err != nil {
 		return workspace.FreshResult{}, err

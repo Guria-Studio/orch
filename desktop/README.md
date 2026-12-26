@@ -3,8 +3,8 @@
 orch's desktop app: conversations with ACP agents (Claude, Codex, Gemini,
 OpenCode… — any agent in `acp.agents` or orch's ACP registry) in each
 project, the projects' tasks beside them, a tray icon with the number of
-running tasks, and system notifications when a project gets a blocked task or
-finishes a run.
+running tasks, and system notifications when something in a project needs you
+or a run ends.
 
 It is its own Go module, so the `orch` CLI stays free of cgo and of Wails, and
 a standard [Wails v3](https://v3.wails.io) project:
@@ -60,7 +60,40 @@ agents row sits under the panel's search.
 Closing the window (the red button, or ⌘W with no tab open) hides it and orch
 keeps running: *Open orch* in the tray menu or the Dock icon brings the window
 back as you left it. Opening orch again shows that same window instead of
-starting a second copy. *Quit orch* in the tray menu or ⌘Q ends it.
+starting a second copy.
+
+*Quit orch* in the tray menu or ⌘Q ends it, and orch asks first when a file has
+unsaved changes or a conversation on this Mac is in the middle of a turn:
+
+- Unsaved text is kept and is back the next time (see below). Files whose text
+  could not be kept are listed apart: save them first or it is lost.
+- Quitting stops the reply of a conversation in the middle of a turn; you can
+  continue the conversation next time (an agent that cannot resume its session
+  starts without the earlier context, and the thread says so). Conversations on servers go on, since quitting only detaches from
+  them, and so does a run started with *Start run*.
+- A window that does not answer does not hold the quit: after 3 seconds
+  without showing the question, orch quits.
+- When the question comes from a logout or a shutdown, macOS may report that
+  orch interrupted it: answer, then log out again.
+
+orch looks at your projects every 15 seconds, on this Mac and in the folders you
+added on the connected servers, and raises a system notification for what is new:
+
+- Something needs you: a task asks a question, is blocked or fails its CI, its
+  agent stalled or keeps making the same call, or a run died with work left.
+  Several at once in a project come as one. A task that waits for budget raises
+  none, and from a server with an older orch only blocked tasks raise one.
+- A run ended: finished, stopped, stuck, failed or died, and the tasks done.
+
+They are in the app's language (English, Spanish or Portuguese) and name the
+server the project is on. Clicking one shows the window and opens the task, or
+the project's *Tasks* when it is about the run or several tasks. If orch was
+quit meanwhile, the click only starts it. macOS shows them only for the packaged
+app (`wails3 dev` makes one too), and *Settings > Notifications* turns them off.
+
+macOS asks once whether orch may show notifications, soon after there is a
+project to follow; what comes up before you answer is not shown. If you said no,
+allow them in *System Settings > Notifications > orch*.
 
 1. Add your projects: **+** in the sidebar (or ⌘O) opens the *Add project*
    menu. Its header picks where (this Mac or a saved server, remembered; an
@@ -178,11 +211,11 @@ starting a second copy. *Quit orch* in the tray menu or ⌘Q ends it.
 12. *Settings > Language* switches the app between English, Español and Português (Brazil) at once, no restart; *System* (the default) follows the Mac's preferred languages (es… → Spanish, pt… → Portuguese, anything else → English). The choice is saved in `desktop.json` (`language`); the messages live in `frontend/src/i18n/` (English is the source, a missing translation fails `tsc`).
 13. Conversations survive a restart: each is a JSON file under `orch/conversations/` beside `desktop.json` (its transcript, title, folder, agent and ACP session id; image data is left out), written when a message is sent and when a turn ends (`chat_store.go`). They show in the sidebar at launch with no agent started; the next message starts the agent again and continues its session with ACP `session/load` when the agent advertises `loadSession`, else (or when the load fails) in a new session, and the thread says the earlier context is gone. A page that is loaded again while the app keeps running takes back the local conversations still running, without starting them again (`ChatService.Live`); where a turn was running or ended unseen, a note says that part of what the agent wrote may be missing. The **×** beside the tabs deletes the conversation and its file.
 
-14. A project's *Tasks* view has the run panel on top, for a folder on this Mac as for one on a server: *Start run* runs `orch run --project-root <folder>` detached (on this Mac with the app's own orch, see [Which orch the app runs](#which-orch-the-app-runs); it keeps going if the app quits). Below it, an activity feed says what the run did, newest first: orch.db's events of the run (started, finished with time and cost, failed, blocked, PR opened and waiting on CI, merged, waiting for budget, the calls the agent's CLI denied) and the log lines that add to them (a dependency already merged, waiting on CI), in the app's language, each task a chip that opens it, warnings and errors marked, repeats of the same thing one row naming every task; a line the feed has no words for shows as written, without its date and level. The header says when the run started (its id in the tooltip), tasks done as a bar, what the run spent against the estimate, the time left and the tasks waiting for a provider's budget. *View log* shows the raw output (logs under `~/.orch/workspace/runs/<project-id>/`), and *Stop run* / *Stop now* stop whichever run holds the project's lock, however it was started. *Plan* (the header, and the empty task list) opens a new conversation whose first message asks the agent to follow orch's planning pipeline, the `orch-plan` skill (PRD → architecture → specs → tasks, stopping for you at each gate; `orch install-skills --all` installs the skills). It starts like any other conversation, so a folder's own agent command is asked about first.
+14. A project's *Tasks* view has the run panel on top, for a folder on this Mac as for one on a server: *Start run* runs `orch run --project-root <folder>` detached (on this Mac with the app's own orch, see [Which orch the app runs](#which-orch-the-app-runs); it keeps going if the app quits). Below it, an activity feed says what the run did, newest first: orch.db's events of the run (started, finished with time and cost, failed, blocked, PR opened and waiting on CI, merged, waiting for budget, the calls the agent's CLI denied) and the log lines that add to them (a dependency already merged, waiting on CI), in the app's language, each task a chip that opens it, warnings and errors marked, repeats of the same thing one row naming every task; a line the feed has no words for shows as written, without its date and level. The header says when the run started (its id in the tooltip), tasks done as a bar, what the run spent against the estimate, the time left and the tasks waiting for a provider's budget; once the run is over, how it ended: finished, stopped, stuck, failed or died. *View log* shows the raw output (logs under `~/.orch/workspace/runs/<project-id>/`), and *Stop run* / *Stop now* stop whichever run holds the project's lock, however it was started. *Plan* (the header, and the empty task list) opens a new conversation whose first message asks the agent to follow orch's planning pipeline, the `orch-plan` skill (PRD → architecture → specs → tasks, stopping for you at each gate; `orch install-skills --all` installs the skills). It starts like any other conversation, so a folder's own agent command is asked about first.
 
     Its cards (and the list's rows) say what the column does not (`frontend/src/taskCard.ts`): a task whose agent finished but whose PR's checks still run shows *Waiting on CI* with a border that does not read as done, and stays in the list without *Show done* (the run log's `waiting on CI`); *CI failed*, *CI passed* and *Merged here* likewise. A blocked task shows why in one line, the whole reason on hover, and *Unblock* (the task page's). Tool calls the CLI refused the latest attempt without asking (the outcome event's `permission_denials`, now in `/api/tasks`) mark the card *Permissions denied*, the calls on hover. For claude, *Allow…* opens a dialog with the calls and the rules orch proposes for them, all checked: one `Bash(<program>:*)` per program a command ran (`cd` and other builtins, and programs that run other commands such as `sudo`, `xargs`, `env` or `bash`, give none), other tools by name, never `Bash(*)` (`doctor.DeniedCallRules`). *Allow* adds the ones left checked to `permissions.allow` in the folder's `.claude/settings.json`, creating it if needed, keeping every other key and rule and adding no duplicate (`claudeperms.go`, through the editor's file seam, so a server's folder is written on the server). Other backends get the marker without *Allow…*. Empty kanban columns are left out.
 
-15. The middle is a tree of panes, as VS Code's *Split Editor* but for as many panes as you need (`frontend/src/paneTree.ts`, geometry in `paneGeometry.ts`, focus in `paneFocus.ts`). ⌘\ (Ctrl+\ off a Mac) always splits: the active tab moves to a new pane on the right (a lone tab stays, and the new pane opens a *New tab* page). The split button at the end of a pane's tabs offers *Split right* and *Split down*. Dragging a tab onto an edge of a pane (a band along its left, right, top or bottom side) splits that pane there with the tab in the new half; dragging it onto a strip moves it. *Move to next pane* (a tab's right-click menu) moves it to the next pane in reading order, wrapping to the first; a terminal keeps its shell when it moves. Splitting toward the same axis as the parent adds a sibling with equal shares, so ⌘\ twice gives three equal panes in a row, never a nested row. Each pane has its own tabs and its own *Close split*: its tabs join the pane they are merged into, after that pane's tabs, and it gives its space to that pane. Closing a pane's last tab does the same. A pane's name is *Tabs* alone, *Left pane* / *Right pane* or *Top pane* / *Bottom pane* when there are two, and *Pane n of N* beyond that. New tabs open in the pane used last (a thin accent line marks it), and a tab that is already open is focused where it is, never opened twice. Each divider between panes is dragged to resize, or focused and moved with ← →; no pane goes below 240 px to make room for a split or a resize. An error while a pane draws stays in that pane (*Reload this pane*; a terminal has its own box), and one outside every pane shows the same in the whole window (*Reload the window*): both keep the unsaved text, and a local terminal ends with the window's reload, as when its tab is closed.
+15. The middle is a tree of panes, as VS Code's *Split Editor* but for as many panes as you need (`frontend/src/paneTree.ts`, geometry in `paneGeometry.ts`, focus in `paneFocus.ts`). ⌘\ (Ctrl+\ off a Mac) always splits: the active tab moves to a new pane on the right (a lone tab stays, and the new pane opens a *New tab* page). The split button at the end of a pane's tabs offers *Split right* and *Split down*. Dragging a tab onto an edge of a pane (a band along its left, right, top or bottom side) splits that pane there with the tab in the new half; dragging it onto a strip moves it. *Move to next pane* (a tab's right-click menu) moves it to the next pane in reading order, wrapping to the first; a terminal keeps its shell when it moves. Splitting toward the same axis as the parent adds a sibling with equal shares, so ⌘\ twice gives three equal panes in a row, never a nested row. Each pane has its own tabs and its own *Close split*: its tabs join the pane they are merged into, after that pane's tabs, and it gives its space to that pane. Closing a pane's last tab does the same. A pane's name is *Tabs* alone, *Left pane* / *Right pane* or *Top pane* / *Bottom pane* when there are two, and *Pane n of N* beyond that. New tabs open in the pane used last (a thin accent line marks it), and a tab that is already open is focused where it is, never opened twice. Each divider between panes is dragged to resize, or focused and moved with ← →; no pane goes below 240 px to make room for a split or a resize. An error while a pane draws stays in that pane (*Reload this pane*; a terminal has its own box), and one outside every pane shows the same in the whole window (*Reload the window*): both keep the unsaved text of your files, but not a message typed and not sent, a queued follow-up or unsaved project settings. A terminal ends as soon as the error takes it off the screen, before any button is pressed: in its own box, only that one; with the whole window, every local terminal and every shell opened in a server's folder, while a server's home terminal goes on.
 
 Keyboard focus: ⌘1–⌘9 focus the Nth pane in reading order (top to bottom, left to right; a key past the last pane does nothing), and ⌃⌘ + ← → ↑ ↓ focus the neighbour across that edge, the pane whose side overlaps the focused one the most, nothing at the window's edge. These keys take no other modifier: ⌘⇧4 and ⌥⌘4 are not pane keys. ⌃` still opens a terminal, and ⌃\ keeps its meaning off a Mac.
 
@@ -238,9 +271,11 @@ folder's own command, nothing starts: the window shows the folder, the agent
 and the exact command, word for word (each word that is not plain is
 single-quoted), with *Cancel* focused. Nothing in the question can hide or
 reorder characters: a control character, a newline, a zero-width or bidi
-formatting character (U+202E, U+2066…), a space other than U+0020 or a byte
-that is not UTF-8 is shown as an escape (`$'evil\u202etxt.sh'`), in the
-command, the folder's path and the agent id alike. When the folder's id is
+formatting character (U+202E, U+2066…), one that draws nothing (a variation
+selector such as U+FE0F, a Hangul filler, the empty Braille pattern U+2800), a
+space other than U+0020 or a byte that is not UTF-8 is shown as an escape
+(`$'evil\u202etxt.sh'`), in the command, the folder's path and the agent id
+alike. When the folder's id is
 also one of orch's own registry agents (say `gemini`), the question says the
 folder replaces it. When the command runs a file in the folder — a program
 given by a path (`./scripts/acp.sh`) or a later word naming a file there
@@ -285,12 +320,90 @@ What the question does not cover, today:
   `uv.toml` / `pyproject.toml` (index, sources). Opening a cloned repository
   and starting a registry agent in it is therefore not as safe as starting it
   in a folder you wrote.
-- **The orch CLI trusts the repository's config, as it always has**: `orch
-  run` (a route with `backend: acp`) and `orch acp run` run `acp.agents` as
-  written, like every other command a project's config names (the verify
-  and E2E commands, for one). Run orch only in repositories you trust.
+- **The orch CLI in a terminal trusts the repository's config, as it always
+  has**: `orch run` and `orch acp run`, typed there by you or by an agent, run
+  `acp.agents` as written, like every other command a project's config names
+  (the verify and E2E commands, for one). A run started from the window is
+  asked about: see the next section. Run orch in a terminal only in
+  repositories you trust.
 - Files the command runs are trusted by name, not by content (no hashing):
   see above.
+
+### Commands a project runs
+
+`orch run` executes commands that the project's own files name, with your
+permissions, and a cloned repository's files are its author's. So the first
+time the window would start a run of a project that names any (*Start run*, or
+an Estimate's *Run*), nothing starts: the window shows the folder, where the
+commands run (this Mac or the server), how many there are and every one of them
+under its config key, in a box that scrolls and cuts nothing, with *Cancel*
+focused. What does not print is shown as an escape, as in the section above.
+*Allow and start* keeps the answer and starts the run; *Cancel*, Escape or a
+click outside starts nothing (the coded error `run.untrusted_commands`). A
+project whose files name no command is not asked about. One made by `orch init`
+has `verify.enabled: true`, so it is asked about at its first run, and again
+when orch detects a new check in its folder: the first `package.json`, a
+lockfile, a lint script.
+
+In the list, each only when a run would execute it:
+
+- `dispatch.worktree_setup`, with worktrees on;
+- the local verify's `verify.commands`, `verify.app` and `verify.e2e`; without
+  `verify.commands`, `verify.detected`: a sentence saying that orch runs the
+  checks it detects in each task's copy of the repository, and the ones it
+  detects in the folder now;
+- the `run` of `semantic_checks` of kind `command`;
+- every command in `acp.agents`, whether or not a task is routed to it now.
+
+`knowledge.curate_every` makes a run end by sending an agent to curate the
+project's lessons, in a worktree of its own. That is not another command: with
+it set, `dispatch.worktree_setup` and the semantic checks are in the list even
+with worktrees off, and an ACP agent's command is there through `acp.agents`.
+
+The answer is the SHA-256 of that list, kept in `desktop.json` (`trustedRuns`)
+by folder: symlinks resolved, and a linked worktree under its repository, as
+for the agents. One list is kept per folder. A command added, removed or
+changed makes another list, which is asked about again; another folder with the
+same config is asked on its own. To forget an answer, delete its entry from
+`desktop.json` while the app is closed.
+
+The refusal is made by the host that would start the run, not by the window
+(`local.Runs.Start`): it reads the list right before starting, and starts only
+when the start carries that list's hash. The window can allow only the hash it
+was last shown for that folder (`TrustRunCommands`), and an answer is for the
+project whose start asked: showing another one, or closing the panel, before
+answering is a *Cancel*. The dashboard API that the window and the daemons
+serve starts no run of its own: *Curate now*, which is one, is only in `orch
+dashboard`. When the list cannot be
+read, or is over 64 KiB, nothing starts and there is no question
+(`run.commands_unknown`). For a folder on a server the server's daemon does
+this, with the server's copy of the config, and the answer is kept in this Mac's
+`desktop.json` under the folder's qualified name (`remote://<server>/…`): each
+Mac asks for itself, and the same path on another server is asked about on its
+own. A daemon of another version of orch starts no run at all
+(`remote.version_mismatch`), so an older one cannot skip the question.
+
+What the question does not cover, today:
+
+- **The files the commands call.** Allowing covers the command lines and not
+  the scripts, `package.json` or Makefile behind them, which are not checked: a
+  `git pull` can change what `pnpm test` does without a new question.
+- **A config changed after the question.** `orch run` reads the config again
+  when it starts, and `orch acp run` once more for each task an ACP agent does;
+  a file changed in between is not asked about until the next start.
+- **What verify detects later.** Without `verify.commands`, allowing allows
+  whatever checks each task's copy of the repository holds when it is verified.
+- **ACP agents of orch's own registry**, which are not in the list, and what the
+  agents themselves run: their hooks (`.claude/settings.json`), their MCP
+  servers, and git hooks.
+- **Runs not started from the window**: `orch run` in a terminal, the window's
+  own included, asks nothing. Neither does an `orch dashboard` opened in one of
+  the app's browser tabs, whose *Run* step and *Curate now* start a run: that
+  page is the terminal's orch, not the app's.
+- **Another version of orch.** With no bundled orch, or one that fails its
+  checksum, a local run is the `orch` on your PATH (see [Which orch the app
+  runs](#which-orch-the-app-runs)), while the list is the app's own: when their
+  versions differ, that orch can execute a command the list does not name.
 
 ### What the window lets in
 

@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"regexp"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/state"
@@ -87,6 +89,43 @@ func TestTaskColumn(t *testing.T) {
 	for _, c := range cases {
 		if got := taskColumn(c.in); got != c.want {
 			t.Errorf("taskColumn(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// How a run ended is in its event's extra, which a table does not show: the
+// project-wide one says it beside the event's name, and adds no column.
+func TestEventsSayWhyARunEnded(t *testing.T) {
+	ctx := context.Background()
+	paths, cfg := onboardingProject(t)
+	b, closeDB, err := openBackend(ctx, paths, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []state.Event{
+		{EventType: "fail", TaskID: "T1", Backend: "claude", TS: "2026-10-18T10:00:00Z", Extra: map[string]any{"reason": "exit 1"}},
+		{EventType: "run_ended", TS: "2026-10-18T10:00:01Z", Extra: map[string]any{"reason": "stopped", "detail": "signal: interrupt"}},
+		{EventType: "run_ended", TS: "2026-10-18T10:00:02Z"}, // nothing says why
+	} {
+		if err := b.(*state.SQLite).AppendEvent(ctx, "run-1", e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := closeDB(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runOrch(t, "", "events", "--project-root", paths.Root, "--project-id", paths.ID)
+	if err != nil {
+		t.Fatalf("orch events: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		`(?m)^TS +TASK +EVENT +BACKEND +RUN$`,
+		`(?m)^2026-10-18T10:00:00Z +T1 +fail +claude +run-1$`,
+		`(?m)^2026-10-18T10:00:01Z +— +run_ended \(stopped\) +run-1$`,
+		`(?m)^2026-10-18T10:00:02Z +— +run_ended +run-1$`,
+	} {
+		if !regexp.MustCompile(want).MatchString(out) {
+			t.Errorf("no line matches %s in\n%s", want, out)
 		}
 	}
 }

@@ -31,7 +31,8 @@ type FreshRequest struct {
 
 // FreshFile is a file that is shown. The caller keeps the Stamp an answer gave
 // and sends it back without reading it, except for a trailing "~" (see
-// FreshFileChange); "" is no stamp yet, and always gets an answer.
+// FreshFileChange). "" is no stamp yet: the file is answered when the call
+// looks at it, unless it is left out (it leaves the folder or cannot be read).
 type FreshFile struct {
 	Path string `json:"path"` // relative to the folder
 	// Version is the version the caller shows. It does not change the answer,
@@ -51,6 +52,11 @@ type FreshDir struct {
 type FreshResult struct {
 	Files []FreshFileChange `json:"files"`
 	Dirs  []FreshDirChange  `json:"dirs"`
+	// FilesSeen and DirsSeen are how many items of each list of the request the
+	// call looked at, from the first one on: changed, unchanged, gone or left
+	// out. They tell an unchanged item from one the call never reached.
+	FilesSeen int `json:"filesSeen"`
+	DirsSeen  int `json:"dirsSeen"`
 	// Truncated: some items were not looked at, being past a cap or past the
 	// call's time. They are not in the answer, changed or not.
 	Truncated bool `json:"truncated"`

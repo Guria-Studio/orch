@@ -765,6 +765,13 @@ function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; 
       cancelled = true;
     };
   }, [root, read, dropped.n, online, reading]);
+  // A row that had the focus and is no longer listed would leave the tree with no row in the Tab order.
+  useEffect(() => {
+    const prefix = rel ? `${rel}/` : "";
+    if (!entries || !focus.startsWith(prefix)) return;
+    const name = focus.slice(prefix.length).split("/")[0];
+    if (name && !entries.some((e) => e.name === name)) setFocus("");
+  }, [entries]); // eslint-disable-line react-hooks/exhaustive-deps -- only a new listing can remove the row
   // A change on disk lists this folder again, saying nothing: a failure keeps the listing on screen.
   useEffect(() => {
     if (!online) return;

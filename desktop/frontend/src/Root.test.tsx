@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The window's last boundary (F25.3.T2): App throws, the window says so
@@ -25,12 +25,32 @@ const h = vi.hoisted(() => {
   const module = (prefix: string) =>
     new Proxy({}, { has: () => true, get: (_, k) => (typeof k === "string" && k !== "then" ? service(prefix + k) : undefined) });
   const app = { broken: true, mounts: 0 };
-  return { calls, answers, module, app };
+  const dialog = { broken: false };
+  const handlers: Record<string, (e: { data: unknown }) => void> = {};
+  return { calls, answers, module, app, dialog, handlers };
 });
 
 vi.mock("../bindings/github.com/Guria-Studio/orch/desktop", () => h.module(""));
+vi.mock("@wailsio/runtime", async (original) => {
+  const real = await original<typeof import("@wailsio/runtime")>();
+  const On = (name: string, fn: (e: { data: unknown }) => void) => {
+    h.handlers[name] = fn;
+    return () => delete h.handlers[name];
+  };
+  return { ...real, Events: { ...real.Events, On } };
+});
+vi.mock("./shell/QuitDialog", async (original) => {
+  const { QuitDialog } = await original<typeof import("./shell/QuitDialog")>();
+  return {
+    QuitDialog: () => {
+      if (h.dialog.broken) throw new Error("the question blew up");
+      return <QuitDialog />;
+    },
+  };
+});
 vi.mock("./App", () => ({
   default: () => {
+    h.app.mounts++;
     if (h.app.broken) throw new Error("the window blew up");
     return <p>the app</p>;
   },
@@ -44,6 +64,8 @@ let drafts: typeof import("./draftStore");
 
 beforeEach(async () => {
   h.app.broken = true;
+  h.app.mounts = 0;
+  h.dialog.broken = false;
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.resetModules();
@@ -69,7 +91,7 @@ describe("a render error outside every pane", () => {
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toContain("The window could not be shown");
     expect(alert.textContent).toContain("the window blew up");
-    expect(alert.textContent).toContain("Your unsaved changes are kept.");
+    expect(alert.textContent).toContain("The unsaved text of your files is kept.");
 
     h.app.broken = false;
     await drafts.draftStore.restore();
@@ -107,8 +129,32 @@ describe("a render error outside every pane", () => {
   it("shows the message again when the app still throws", async () => {
     await drafts.draftStore.restore();
     render(<Root />);
+    const before = h.app.mounts;
     reload();
-    await new Promise((r) => setTimeout(r, 0));
+    await waitFor(() => expect(h.app.mounts).toBeGreaterThan(before));
     expect(screen.getByRole("alert").textContent).toContain("the window blew up");
+  });
+});
+
+describe("the question before quitting", () => {
+  const asked = () => act(async () => h.handlers["quit-asked"]({ data: { round: 1, files: [], chats: [{ agent: "claude", folder: "/w/a" }] } }));
+
+  it("shows while the app's boundary shows its fallback", async () => {
+    render(<Root />);
+    await asked();
+    expect(await screen.findByRole("alertdialog", { name: "Quit orch?" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("the window blew up");
+    expect(h.calls).toContain("Quit.Ack [1]");
+  });
+
+  it("is not acked when its dialog throws, and the window stays", async () => {
+    h.dialog.broken = true;
+    h.app.broken = false;
+    render(<Root />);
+    await asked();
+    await vi.waitFor(() => expect(console.warn).toHaveBeenCalledWith("orch: a view failed to render", expect.objectContaining({ message: "the question blew up" })));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByText("the app")).toBeTruthy();
+    expect(h.calls.filter((c) => c.startsWith("Quit."))).toEqual([]);
   });
 });

@@ -50,19 +50,7 @@ type nowPayload struct {
 
 // nowRun is a run on the wire, here and in a portfolio row.
 type nowRun struct {
-	RunID     string `json:"run_id"`
-	StartedAt string `json:"started_at"`
-	UpdatedAt string `json:"updated_at"`
-	Mode      string `json:"mode"`
-	// Status is live or ended. A run row says live until the next run rewrites
-	// it, so this is project.ReadRun's judgement: a run that crashed reads
-	// ended (#533).
-	Status string `json:"status"`
-	// How the run ended, each absent when nothing says it, and all three while
-	// Status is live. EndReason is finished, stopped, stuck, failed or died.
-	EndReason string `json:"end_reason,omitempty"`
-	EndedAt   string `json:"ended_at,omitempty"`
-	EndDetail string `json:"end_detail,omitempty"`
+	project.RunWire
 	// SpentUSD is what the run cost so far (runSpend), in /api/now only; absent
 	// when it could not be read.
 	SpentUSD *float64 `json:"spent_usd,omitempty"`
@@ -124,8 +112,8 @@ func (s *Server) handleNow(w http.ResponseWriter, r *http.Request) {
 		s.failRead(w, "now", err)
 		return
 	}
-	if out.Run = runOnTheWire(run); run != nil {
-		out.Run.SpentUSD = s.runSpend(ctx, *run)
+	if run != nil {
+		out.Run = &nowRun{RunWire: run.OnTheWire(), SpentUSD: s.runSpend(ctx, *run)}
 	}
 
 	dispatches, err := s.state.InFlightDispatches(ctx)
@@ -178,30 +166,6 @@ func (s *Server) handleNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// The statuses of a run on the wire.
-const (
-	runStatusLive  = "live"
-	runStatusEnded = "ended"
-)
-
-// runOnTheWire is run as a client reads it, nil for a project that never ran.
-// It is live while an agent of another run works: with --task-locks the newest
-// run may end first.
-func runOnTheWire(run *project.RunInfo) *nowRun {
-	if run == nil {
-		return nil
-	}
-	out := &nowRun{RunID: run.RunID, StartedAt: run.StartedAt, UpdatedAt: run.UpdatedAt, Mode: run.Mode, Status: runStatusLive}
-	if run.State == project.RunLive || run.OthersLive {
-		return out
-	}
-	out.Status, out.EndedAt, out.EndDetail = runStatusEnded, run.EndedAt, run.Detail
-	if run.State != project.RunEnded {
-		out.EndReason = run.State
-	}
-	return out
 }
 
 // runSpend is what run cost: the spend rows dated from its start to its end,

@@ -15,21 +15,6 @@ import (
 // runStatusIn takes no arguments: the tool answers for the latest run.
 type runStatusIn struct{}
 
-// runStatusRun is the header of the latest run.
-type runStatusRun struct {
-	RunID string `json:"run_id"`
-	// Status is "live" or "ended", judged by project.ReadRun: the row says
-	// "live" for ever.
-	Status    string `json:"status"`
-	Mode      string `json:"mode"`
-	StartedAt string `json:"started_at"`
-	UpdatedAt string `json:"updated_at"`
-	// How the run ended, each absent when nothing says it.
-	EndReason string `json:"end_reason,omitempty"`
-	EndedAt   string `json:"ended_at,omitempty"`
-	EndDetail string `json:"end_detail,omitempty"`
-}
-
 // runningTask is one dispatch of the run that is still being worked on: the
 // task, the provider it went to, and which attempt it is on.
 type runningTask struct {
@@ -42,7 +27,7 @@ type runningTask struct {
 
 type runStatusOut struct {
 	// Run is nil when the project has never recorded a run.
-	Run *runStatusRun `json:"run"`
+	Run *project.RunWire `json:"run"`
 	// Working is the latest run's dispatches still being worked on, in task
 	// order.
 	Working []runningTask `json:"working"`
@@ -76,7 +61,8 @@ func (s *server) runStatus(ctx context.Context, _ *mcpsdk.CallToolRequest, _ run
 	if run == nil {
 		return nil, out, nil
 	}
-	out.Run = runOnTheWire(*run)
+	wire := run.OnTheWire()
+	out.Run = &wire
 
 	// In-flight rows span every run; a dispatch left over from an earlier
 	// run is the reconciler's business, not this run's. A live run owns all of
@@ -100,21 +86,4 @@ func (s *server) runStatus(ctx context.Context, _ *mcpsdk.CallToolRequest, _ run
 		})
 	}
 	return nil, out, nil
-}
-
-// runOnTheWire is run as a client reads it. Its status stays "live" while an
-// agent of another run works: with --task-locks the newest run may end first.
-func runOnTheWire(run project.RunInfo) *runStatusRun {
-	out := &runStatusRun{
-		RunID: run.RunID, Status: "ended", Mode: run.Mode,
-		StartedAt: run.StartedAt, UpdatedAt: run.UpdatedAt,
-		EndedAt: run.EndedAt, EndDetail: run.Detail,
-	}
-	if run.State == project.RunLive || run.OthersLive {
-		out.Status = "live"
-	}
-	if run.State != project.RunLive && run.State != project.RunEnded {
-		out.EndReason = run.State
-	}
-	return out
 }

@@ -123,8 +123,8 @@ export function FindMentions(root: string, query: string): $CancellablePromise<$
  * Fresh is bound: which of the files and folders of req changed in root since
  * the stamps req carries, on this Mac or on the server of a remote root. The
  * answer holds only those; the page sends back the stamps it got. One call
- * looks at 32 files and 256 folders at most, for 5 seconds at most
- * (local.Files.Fresh).
+ * looks at 32 files and 256 folders at most, and starts on none after 5
+ * seconds; a read already started then is not interrupted (local.Files.Fresh).
  */
 export function Fresh(root: string, req: workspace$0.FreshRequest): $CancellablePromise<workspace$0.FreshResult> {
     return $Call.ByID(3525349171, root, req);
