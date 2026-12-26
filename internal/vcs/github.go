@@ -405,6 +405,29 @@ func isAllDigits(s string) bool {
 	return err == nil
 }
 
+// PRHead reads the PR's state and head commit as GitHub has them now.
+func (p *GitHubProvider) PRHead(prURL string) (PRHead, error) {
+	if err := checkBinary("gh"); err != nil {
+		return PRHead{}, err
+	}
+	out, err := run("gh", nil, "pr", "view", prURL, "--json", "state,headRefOid")
+	if err != nil {
+		return PRHead{}, fmt.Errorf("gh pr view %s: %w", prURL, err)
+	}
+	var view struct {
+		State      string `json:"state"`
+		HeadRefOid string `json:"headRefOid"`
+	}
+	if err := json.Unmarshal([]byte(out), &view); err != nil {
+		return PRHead{}, fmt.Errorf("parsing gh pr view output for %s: %w", prURL, err)
+	}
+	st, ok := githubPRStates[view.State]
+	if !ok {
+		return PRHead{}, fmt.Errorf("gh pr view %s: unrecognized state %q", prURL, view.State)
+	}
+	return PRHead{State: st, SHA: view.HeadRefOid}, nil
+}
+
 // mergeQueueQuery asks whether a branch has GitHub's merge queue on.
 const mergeQueueQuery = `query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){mergeQueue(branch:$branch){id url}}}`
 

@@ -40,6 +40,10 @@ var ErrNoPR = errors.New("the task has no PR to merge")
 // Accept merges the task's work. With a forge (vcs.provider github or
 // gitlab) that is its PR, squashed, now: the operator has read the change.
 // Which merge it is depends on the provider, and only here.
+//
+// It merges nothing it cannot account for: in local mode what the guard
+// blocks, with a forge a branch holding commits the PR lacks, or a PR whose
+// head it cannot read. The task is done only once the PR is merged.
 func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 	t, err := s.Backend.Task(ctx, taskID)
 	if err != nil {
@@ -51,12 +55,55 @@ func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 	if t.PRURL == "" {
 		return "", fmt.Errorf("%s: %w", taskID, ErrNoPR)
 	}
+	if err := s.notDispatched(ctx, taskID); err != nil {
+		return "", err
+	}
 	p := s.Provider
 	if p == nil {
 		p = vcs.NewProvider(s.VCS)
 	}
-	if err := p.MergePR(t.PRURL, true, false); err != nil {
-		return "", fmt.Errorf("merging %s: %w", t.PRURL, err)
+	heads, ok := p.(vcs.HeadReader)
+	if !ok {
+		return "", fmt.Errorf("%s: this provider cannot read a PR's head; nothing was merged", taskID)
+	}
+	head, err := heads.PRHead(t.PRURL)
+	if err != nil {
+		return "", fmt.Errorf("%s is not accepted, and nothing was merged: reading %s from the forge failed, so what it holds is unknown. "+
+			"Check the connection and `%s auth status`, then accept again: %w", taskID, t.PRURL, forgeCLI(s.VCS.Provider), err)
+	}
+	if head.State != vcs.PRClosed { // a closed PR's refusal is the forge's
+		if err := s.leftBehind(ctx, t, head); err != nil {
+			return "", err
+		}
+	}
+	if head.State != vcs.PRMerged {
+		mergeErr := p.MergePR(t.PRURL, true, false)
+		// Read back either way: a merge queue or auto-merge takes it without
+		// merging, and somebody else may have merged it a moment ago.
+		after, err := heads.PRHead(t.PRURL)
+		switch {
+		case err == nil && after.State == vcs.PRMerged:
+		case mergeErr != nil:
+			return "", fmt.Errorf("merging %s: %w", t.PRURL, mergeErr)
+		case err != nil:
+			return "", fmt.Errorf("the merge of %s was asked for, but whether it happened could not be read, so %s was not marked done; accept again: %w",
+				t.PRURL, taskID, err)
+		default:
+			return fmt.Sprintf("%s: %s is queued to merge and not merged yet, so the task stays %s. Accept it again once it has merged",
+				taskID, t.PRURL, t.Status), nil
+		}
+	}
+	first, err := MarkMerged(ctx, s.Backend, taskID, t.PRURL, OperatorAuthor)
+	if err != nil {
+		return "", fmt.Errorf("the PR is merged, but recording it failed: %w", err)
+	}
+	// success, as the run's poller writes for a PR merged outside it: the
+	// column has no "merged", and it stops the poller watching the row.
+	if err := s.Backend.SetTaskCIStatus(ctx, taskID, "success"); err != nil {
+		return "", fmt.Errorf("the PR is merged, but recording it failed: %w", err)
+	}
+	if !first {
+		return fmt.Sprintf("%s accepted: %s was already merged and recorded", taskID, t.PRURL), nil
 	}
 	if err := s.Backend.AppendEvent(ctx, "", state.Event{
 		EventType: EventPRMerged,
@@ -68,6 +115,84 @@ func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 	}
 	return fmt.Sprintf("%s accepted: %s merged", taskID, t.PRURL), nil
 }
+
+func forgeCLI(provider string) string {
+	if provider == "gitlab" {
+		return "glab"
+	}
+	return "gh"
+}
+
+// notDispatched refuses while the task's agent is at work: what it has not
+// committed or pushed yet would be left out of the merge.
+func (s Steer) notDispatched(ctx context.Context, taskID string) error {
+	rows, err := s.Backend.InFlightDispatches(ctx)
+	if err != nil {
+		return fmt.Errorf("reading the running dispatches: %w", err)
+	}
+	for _, d := range rows {
+		if d.TaskID == taskID && DispatchAlive(d) {
+			return fmt.Errorf("%s is running: %w; stop it first", taskID, ErrRunOwnsTask)
+		}
+	}
+	return nil
+}
+
+// leftBehind is the error when orch/<id> here holds commits the PR does not,
+// which the Changes tab shows and a merge would leave out, or when that
+// cannot be told.
+func (s Steer) leftBehind(ctx context.Context, t state.TaskRuntime, head vcs.PRHead) error {
+	if s.Root == "" {
+		return nil
+	}
+	base := s.baseBranch()
+	m := worktree.NewManager(s.Root, false)
+	branch := m.BranchName(t.ID)
+	n, err := m.Unpushed(t.ID, head.SHA, base)
+	if err != nil {
+		return fmt.Errorf("%s is not accepted, and nothing was merged: %s could not be compared with the head of %s. "+
+			"Run `git fetch origin %s` and accept again: %w", t.ID, branch, t.PRURL, branch, err)
+	}
+	if n == 0 {
+		return nil
+	}
+	left := fmt.Sprintf("%s has %d commit(s) that the PR's head (%.7s) does not have", branch, n, head.SHA)
+	read := fmt.Sprintf("`git log %.7s..%s`", head.SHA, branch)
+	if head.State == vcs.PRMerged {
+		return fmt.Errorf("%s is not marked done: %s is already merged, but %s. Read them with %s; publish them with "+
+			"`git push -u origin %s` and `%s`, or delete the branch to drop them, then accept again",
+			t.ID, t.PRURL, left, read, branch, newPR(s.VCS.Provider, branch, base))
+	}
+	// Pushing publishes every commit, so they pass the guard first.
+	blocked, _, err := GuardBranch(ctx, s.Root, head.SHA, "refs/heads/"+branch, s.Guard)
+	if err != nil {
+		return fmt.Errorf("%s is not accepted, and nothing was merged: %s, and checking them failed: %w", t.ID, left, err)
+	}
+	if len(blocked) > 0 {
+		return fmt.Errorf("%s is not accepted, and nothing was merged: %s, and the pre-PR guard (guard.* in config.yaml) found in them\n%s\n"+
+			"Take that out of the branch's history, not only its last commit, before pushing it, then accept again",
+			t.ID, left, indented(blocked))
+	}
+	return fmt.Errorf("%s is not accepted, and nothing was merged: %s, so merging would leave them out. "+
+		"Read them with %s, push them with `git push origin %s`, let CI run and accept again", t.ID, left, read, branch)
+}
+
+// newPR is the command that opens a PR from branch.
+func newPR(provider, branch, base string) string {
+	if provider == "gitlab" {
+		return fmt.Sprintf("glab mr create --source-branch %s --target-branch %s", branch, base)
+	}
+	return fmt.Sprintf("gh pr create --head %s --base %s", branch, base)
+}
+
+func (s Steer) baseBranch() string {
+	if s.BaseBranch == "" {
+		return "main"
+	}
+	return s.BaseBranch
+}
+
+func indented(lines []string) string { return "    " + strings.Join(lines, "\n    ") }
 
 // acceptLocally lands the task as the run does in local mode (#455): its
 // pending work committed, then orch/<id> squash-merged into the base with
@@ -87,11 +212,31 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 			task = tf.Tasks[i]
 		}
 	}
-	base := s.BaseBranch
-	if base == "" {
-		base = "main"
-	}
+	base := s.baseBranch()
 	m := worktree.NewManager(s.Root, false)
+	// The guard reads what is about to be merged, pending work included,
+	// before anything is committed or removed.
+	preview, err := m.Preview(t.ID)
+	if err != nil {
+		return "", fmt.Errorf("reading %s's work: %w", t.ID, err)
+	}
+	blocked, warned, err := GuardBranch(ctx, s.Root, "refs/heads/"+base, preview, s.Guard)
+	if err != nil {
+		return "", err
+	}
+	if len(blocked) > 0 {
+		where := ""
+		if m.Exists(t.ID) {
+			where = " (in " + m.WorktreePath(t.ID) + ")"
+		}
+		return "", fmt.Errorf("%s is not accepted, and nothing was changed: the pre-PR guard (guard.* in config.yaml) found\n%s\n"+
+			"Take it out of the history of %s%s, not only its last commit, and accept it again",
+			t.ID, indented(blocked), m.BranchName(t.ID), where)
+	}
+	warning := ""
+	if len(warned) > 0 {
+		warning = "\nwarning: the pre-PR guard found, in " + m.BranchName(t.ID) + ":\n" + indented(warned)
+	}
 	if m.Exists(t.ID) {
 		if err := os.Remove(filepath.Join(m.WorktreePath(t.ID), CIFeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", fmt.Errorf("removing the feedback file: %w", err)
@@ -123,9 +268,9 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 		return "", fmt.Errorf("the work is on %s, but recording it failed: %w", base, err)
 	}
 	if res.Commit == "" {
-		return fmt.Sprintf("%s accepted: nothing to merge, %s already has its work", t.ID, base), nil
+		return fmt.Sprintf("%s accepted: nothing to merge, %s already has its work%s", t.ID, base, warning), nil
 	}
-	return fmt.Sprintf("%s accepted: merged into %s as %.7s", t.ID, base, res.Commit), nil
+	return fmt.Sprintf("%s accepted: merged into %s as %.7s%s", t.ID, base, res.Commit, warning), nil
 }
 
 // PRText is a task's PR title and body, and its local squash commit's

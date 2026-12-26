@@ -626,7 +626,11 @@ motivo. En modo local (`vcs.provider: local`) no hay PR: Aceptar hace commit de
 lo que la tarea dejó en su worktree y fusiona con squash `orch/<id>` en la base
 aquí, como hace la corrida, y luego marca la tarea como hecha; si el trabajo
 choca con la base no cambia nada y el error nombra los archivos, para que la
-devuelvas. Una sesión de cliente no ve la pestaña salvo que `api_task_diff`
+devuelvas. Aceptar no fusiona nada de lo que no pueda dar cuenta: en modo
+local, trabajo en el que el guard previo al PR encuentra algo puesto en
+`block`; con una forja, una rama con commits que el PR no tiene, o un PR cuyo
+head no se puede leer. La tarea queda hecha solo cuando el merge ocurrió, no
+cuando apenas quedó en cola. Una sesión de cliente no ve la pestaña salvo que `api_task_diff`
 esté en `dashboard.stakeholder_routes`.
 
 Cuando un agente necesita una decisión que solo tú puedes tomar (una elección

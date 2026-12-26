@@ -2,6 +2,7 @@ package vcs
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -115,6 +116,38 @@ func (p *GitLabProvider) CIStatus(prURL string) (CIState, error) {
 // ErrPRStateUnsupported as "unknown" and keeps polling CI as before.
 func (p *GitLabProvider) PRState(string) (PRState, error) {
 	return "", ErrPRStateUnsupported
+}
+
+// PRHead reads the MR's state and head commit (`sha`). Only "merged" and
+// "closed" settle it: any other spelling is taken for open, so a task is
+// never finished on a guess.
+func (p *GitLabProvider) PRHead(prURL string) (PRHead, error) {
+	if err := checkBinary("glab"); err != nil {
+		return PRHead{}, err
+	}
+	iid := iidFromURL(prURL)
+	if iid == "" {
+		return PRHead{}, fmt.Errorf("%q is not a merge request URL", prURL)
+	}
+	out, err := run("glab", p.env(), "mr", "view", iid, "--output", "json")
+	if err != nil {
+		return PRHead{}, fmt.Errorf("glab mr view %s: %w", iid, err)
+	}
+	var view struct {
+		State string `json:"state"`
+		SHA   string `json:"sha"`
+	}
+	if err := json.Unmarshal([]byte(out), &view); err != nil {
+		return PRHead{}, fmt.Errorf("parsing glab mr view output for %s: %w", prURL, err)
+	}
+	head := PRHead{State: PROpen, SHA: view.SHA}
+	switch view.State {
+	case "merged":
+		head.State = PRMerged
+	case "closed":
+		head.State = PRClosed
+	}
+	return head, nil
 }
 
 type gitlabJob struct {
