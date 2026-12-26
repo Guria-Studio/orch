@@ -117,3 +117,13 @@ func TestPiIsRegistered(t *testing.T) {
 		t.Error("pi's startup update checks and telemetry are not turned off")
 	}
 }
+
+func TestPiContexts(t *testing.T) {
+	got := PiContexts(piFixture(t, "0.73.1/list-models.txt"))
+	if got["anthropic/claude-haiku-4-5"] != "200K" {
+		t.Errorf("context = %q", got["anthropic/claude-haiku-4-5"])
+	}
+	if _, header := got["provider/model"]; header || len(got) != len(PiProvider{}.ParseModels(piFixture(t, "0.73.1/list-models.txt"))) {
+		t.Errorf("%d rows", len(got))
+	}
+}

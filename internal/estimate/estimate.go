@@ -132,6 +132,10 @@ func Compute(in Input) Estimate {
 	return out
 }
 
+// RunSet is the ids of the tasks a run of in would dispatch: in.Tasks,
+// in.Only and in.MaxTasks are read.
+func RunSet(in Input) []string { return runSet(in) }
+
 // runSet is the tasks a run would dispatch, in the order it would: todo (or
 // in-progress, which a new run re-dispatches) tasks whose dependencies are
 // done or become done during the run, wave by wave in (phase, id) order, as

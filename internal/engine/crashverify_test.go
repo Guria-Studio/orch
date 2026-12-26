@@ -203,7 +203,7 @@ func TestAnAttemptIsPaidForWhenItsAgentExits(t *testing.T) {
 	if got := f.events(t, EventSuccess); len(got) != 1 {
 		t.Errorf("success events = %+v, want one", got)
 	}
-	if m := project.ComputeMetrics(after, nil); m.Total.Attempts != 1 || m.Total.Verified != 1 {
+	if m := project.ComputeMetrics(after, nil, project.MetricsSources{}); m.Total.Attempts != 1 || m.Total.Verified != 1 {
 		t.Errorf("metrics = %+v, want one attempt, verified", m.Total)
 	}
 }
