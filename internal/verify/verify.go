@@ -440,8 +440,16 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 	if strings.TrimSpace(diff) == "" {
 		return ""
 	}
+	brief := v.taskBrief(req)
+	if req.Withhold != nil {
+		if why := req.Withhold(ctx, diff, brief); why != "" {
+			res.ReviewUnavailable = why
+			slog.Warn("verify: the work is not reviewed", "task", taskID, "reason", why)
+			return ""
+		}
+	}
 	diff, cut := ci.TruncateDiff(diff, maxDiffBytes)
-	prompt := ci.BuildPromptFor(v.taskBrief(req), withRules(checklist(dir, v.Cfg.Checklist), rules), diff, cut)
+	prompt := ci.BuildPromptFor(brief, withRules(checklist(dir, v.Cfg.Checklist), rules), diff, cut)
 	now := v.Now
 	if now == nil {
 		now = time.Now

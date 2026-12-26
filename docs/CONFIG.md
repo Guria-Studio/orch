@@ -1080,6 +1080,8 @@ a note and verifies nothing.
    on PATH` — `orch run` prints it as a warning before the first dispatch, and
    the dashboard's Tools page lists it.
 2. **Review.** With `review: true`, after the commands pass, a provider reads
+   (unless [`guard.secrets: block`](#guard--new-484) finds a secret in it, and
+   then nobody does; `warn` and `off` send it anyway)
    the task's diff against the base, read-only, and applies the checklist,
    the same review `orch ci review` runs, plus what the task asked for: its
    title, description and its section of the spec (`specRef`, read from the
@@ -1503,6 +1505,17 @@ take a leaked secret out of its history before unblocking it. `warn` lets the
 work through and lists the findings in the PR body. A finding names the file,
 the line and the kind of thing found, never the matched text. Files outside
 the task's `files` list are already named in the PR body for every task.
+
+The guard runs after the local review, so with `secrets: block` it also decides
+what the reviewer may see: a change it would block for a secret, or a task whose
+title, description or spec section holds a key in a known format, is not sent
+to any reviewer. The project's commands still run, and the work is recorded as
+[review unavailable](#verify--new) with `the change looks like it holds a
+secret, so it was not sent for review`. A secret only in the task's text does
+not block the task. A line the change removes is not read, so a key being
+deleted still reaches the reviewer. With `warn` or `off` the review runs as for
+any change: the diff, secret included, goes to the reviewer. `orch ci review`
+does not check; in CI the code is already on the remote.
 
 ### `watch` — new (#487)
 
