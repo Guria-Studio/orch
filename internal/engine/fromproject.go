@@ -362,7 +362,7 @@ func (r *ProjectRun) progressReporter(s *Scheduler, gate *budget.Gate) *Progress
 		Reload:   reloadProgress(paths.ConfigYAML, paths.Root),
 		Build: func(ctx context.Context, now time.Time) (notify.Progress, error) {
 			// The queue's tasks: tasks.json as this run last took it.
-			scope := ProgressScope{Only: r.opts.Only, MaxTasks: r.opts.MaxTasks, Started: s.dispatchedIDs}
+			scope := ProgressScope{Only: r.opts.Only, MaxTasks: r.opts.MaxTasks, OnlySmall: r.opts.OnlySmall, Started: s.dispatchedIDs}
 			p, err := ProgressOf(ctx, r.Project, s.Queue.AllTasks(), scope, usage, now)
 			if r.opts.TaskLocks {
 				// Other instances report on the same project; the ETA is this one's.
