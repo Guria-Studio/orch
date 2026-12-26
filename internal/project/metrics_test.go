@@ -1,6 +1,10 @@
 package project
 
 import (
+	"github.com/Guria-Studio/orch/internal/pricing"
+	"github.com/Guria-Studio/orch/internal/router"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/model"
@@ -29,7 +33,7 @@ func TestComputeMetrics(t *testing.T) {
 		{ID: "T3", Status: model.StatusTodo},
 		{ID: "T4", Status: model.StatusDone}, // done before attempts were kept: no data
 	}
-	m := ComputeMetrics(attempts, tasks)
+	m := ComputeMetrics(attempts, tasks, MetricsSources{})
 
 	tot := m.Total
 	if tot.Attempts != 5 || tot.Tasks != 3 || tot.DoneTasks != 2 || tot.FirstAttempt != 1 {
@@ -71,7 +75,7 @@ func TestComputeMetricsCountsModelMismatches(t *testing.T) {
 		{TaskID: "T3", Attempt: 1, Backend: "codex", Model: "gpt-6-luna", Result: "success", EffectiveModel: "gpt-6-luna"},
 		{TaskID: "T4", Attempt: 1, Backend: "claude", Model: "sonnet", Result: "success"},
 	}
-	m := ComputeMetrics(attempts, nil)
+	m := ComputeMetrics(attempts, nil, MetricsSources{})
 	if m.Total.ModelMismatches != 2 {
 		t.Errorf("total mismatches = %d, want 2", m.Total.ModelMismatches)
 	}
@@ -105,7 +109,7 @@ func TestComputeMetricsByReviewer(t *testing.T) {
 		{TaskID: "T4", Attempt: 1, Backend: "claude", Model: "sonnet", Tier: "standard", Result: "success", Verify: "pass", Review: "unavailable", Reviewer: "gemini", CI: "failure"},
 	}
 	tasks := []state.TaskRuntime{{ID: "T1", Status: model.StatusDone}, {ID: "T2", Status: model.StatusDone}}
-	m := ComputeMetrics(attempts, tasks)
+	m := ComputeMetrics(attempts, tasks, MetricsSources{})
 
 	if len(m.ByReviewer) != 2 || m.ByReviewer[0].Key != "codex" || m.ByReviewer[1].Key != "gemini" {
 		t.Fatalf("reviewers = %+v", m.ByReviewer)
@@ -127,7 +131,7 @@ func TestComputeMetricsByReviewer(t *testing.T) {
 			t.Errorf("%s carries figures that are not a reviewer's: %+v", r.Key, r)
 		}
 	}
-	if none := ComputeMetrics(attempts[4:5], nil).ByReviewer; none == nil || len(none) != 0 {
+	if none := ComputeMetrics(attempts[4:5], nil, MetricsSources{}).ByReviewer; none == nil || len(none) != 0 {
 		t.Errorf("with no review, by_reviewer = %#v, want an empty list", none)
 	}
 }
@@ -141,7 +145,7 @@ func TestComputeMetricsLeavesOutAServersFailures(t *testing.T) {
 	m := ComputeMetrics([]state.Attempt{
 		row("T1", "fail", "server_down"), row("T1", "success", ""),
 		row("T2", "fail", "server_down"),
-	}, []state.TaskRuntime{{ID: "T1", Status: model.StatusDone}, {ID: "T2", Status: model.StatusTodo}})
+	}, []state.TaskRuntime{{ID: "T1", Status: model.StatusDone}, {ID: "T2", Status: model.StatusTodo}}, MetricsSources{})
 
 	got := m.Total
 	if got.Attempts != 1 || got.Tasks != 1 || got.FirstAttempt != 1 || got.RetriesPerDone != 0 {
@@ -151,23 +155,61 @@ func TestComputeMetricsLeavesOutAServersFailures(t *testing.T) {
 
 // F31: does a route pay off. Its tasks are those whose first attempt ran on
 // it, and everything spent on them is its cost, wherever it ran.
+// TestComputeMetricsSaysWhatAFinishedTaskOfARouteCost (F31): cost comes from
+// the spend rows, priced as `orch status` prices them, and hand-overs from the
+// escalate events.
 func TestComputeMetricsSaysWhatAFinishedTaskOfARouteCost(t *testing.T) {
-	on := func(task, backend, model, result string, cost, seconds float64) state.Attempt {
-		return state.Attempt{TaskID: task, Backend: backend, Model: model, Result: result, CostUSD: cost, DurationS: seconds}
+	prices := pricedAt(t, "models:\n  open: {input: 0, output: 0}\n  sonnet: {input: 2, output: 0}\n")
+	on := func(task, backend, model, result string, seconds float64) state.Attempt {
+		return state.Attempt{TaskID: task, Backend: backend, Model: model, Result: result, DurationS: seconds}
+	}
+	paid := func(task, model string, cost float64, tokensIn int) state.Spend {
+		return state.Spend{TaskID: task, Model: model, CostUSD: cost, TokensIn: tokensIn}
 	}
 	attempts := []state.Attempt{
 		// T1: finished on the open model.
-		on("T1", "pi", "open", "success", 1, 10),
+		on("T1", "pi", "open", "success", 10),
 		// T2: handed over, finished on the other route.
-		on("T2", "pi", "open", "fail", 2, 20),
-		on("T2", "claude", "sonnet", "success", 3, 30),
+		on("T2", "pi", "open", "fail", 20),
+		on("T2", "claude", "sonnet", "success", 30),
 		// T3: blocked, and its cost still counts.
-		on("T3", "pi", "open", "fail", 4, 40),
+		on("T3", "pi", "open", "fail", 40),
 		// T4: planned on sonnet, which finishes nothing.
-		on("T4", "claude", "sonnet", "fail", 5, 50),
-		on("T4", "claude", "sonnet", "timeout", 0, 60),
-		// A server's failure is left out, as everywhere.
+		on("T4", "claude", "sonnet", "fail", 50),
+		on("T4", "claude", "sonnet", "timeout", 60),
+		// A server's failure is left out, as everywhere, its spend row too.
 		{TaskID: "T1", Backend: "pi", Model: "open", Result: "fail", FailureClass: "server_down", DurationS: 1000},
+	}
+	src := MetricsSources{
+		Prices: prices,
+		Spend: []state.Spend{
+			paid("T1", "open", 1, 0),
+			{TaskID: "T1", Backend: "pi", Model: "open", CostUSD: 100, DurationS: 1000},
+			paid("T2", "open", 2, 0),
+			// No bill: priced from the table.
+			paid("T2", "sonnet", 0, 1_000_000),
+			// Priced at 0 on purpose, with and without tokens.
+			paid("T3", "open", 0, 500),
+			paid("T3", "open", 0, 0),
+			paid("T4", "sonnet", 5, 0),
+			// Neither a record nor the table: no price for the model, or no tokens.
+			paid("T4", "nobody-knows", 0, 100),
+			paid("T4", "sonnet", 0, 0),
+		},
+		Routes: router.Router{
+			"qwen":       {Backend: model.BackendPi, CLIModel: "open", Tier: "cheap"},
+			"qwen-spare": {Backend: model.BackendPi, CLIModel: "open", Tier: "cheap"},
+		},
+		Events: []state.Event{
+			// Between two keys of one CLI and model: still a hand-over.
+			handed("T1", "qwen", "qwen-spare", "failed"),
+			handed("T2", "qwen", "sonnet", "verify"),
+			handed("T2", "qwen", "sonnet", "verify"),
+			// Written before F29: no cause, so not counted.
+			handed("T3", "qwen", "sonnet", ""),
+			// A route the router no longer has is listed under its key.
+			handed("T4", "gone", "sonnet", "attempt"),
+		},
 	}
 	tasks := []state.TaskRuntime{
 		{ID: "T1", Status: model.StatusDone},
@@ -175,32 +217,48 @@ func TestComputeMetricsSaysWhatAFinishedTaskOfARouteCost(t *testing.T) {
 		{ID: "T3", Status: model.StatusBlocked},
 		{ID: "T4", Status: model.StatusTodo},
 	}
-	m := ComputeMetrics(attempts, tasks)
+	m := ComputeMetrics(attempts, tasks, src)
 
 	type figures struct {
-		handed         int
-		cost, seconds  float64
-		unpriced, done int
+		handed                   int
+		cost, estimated, seconds float64
+		unpriced, done           int
 	}
 	of := func(r MetricsRow) figures {
-		return figures{r.HandedOver, r.CostPerFinished, r.AgentSPerFinished, r.UnpricedAttempts, r.DoneTasks}
+		return figures{r.HandedOver, r.CostPerFinished, r.EstimatedPerFinished, r.AgentSPerFinished, r.UnpricedAttempts, r.DoneTasks}
 	}
-	if len(m.ByRoute) != 2 {
-		t.Fatalf("routes = %+v", m.ByRoute)
+	rows := map[string]MetricsRow{}
+	for _, r := range m.ByRoute {
+		rows[r.Key] = r
 	}
-	// pi/open: (1+2+3+4) and (10+20+30+40) over its two finished tasks.
-	if got, want := of(m.ByRoute[1]), (figures{1, 5, 50, 0, 2}); got != want {
+	// pi/open: T1's 1, T2's 2+2 estimated, T3's 0, over two finished tasks.
+	if got, want := of(rows["pi/open"]), (figures{2, 2.5, 1, 50, 0, 2}); got != want {
 		t.Errorf("pi/open = %+v, want %+v", got, want)
 	}
-	// claude/sonnet: nothing finished, so nothing to divide by.
-	if got, want := of(m.ByRoute[0]), (figures{0, 0, 0, 1, 0}); got != want {
-		t.Errorf("claude/sonnet = %+v, want %+v", got, want)
+	if got := rows["claude/sonnet"]; got.HandedOver != 0 || got.CostPerFinished != 0 || got.UnpricedAttempts != 2 {
+		t.Errorf("claude/sonnet = %+v, want nothing handed over, no cost per finished, 2 unpriced", got)
 	}
-	if got, want := of(m.Total), (figures{1, 7.5, 105, 1, 2}); got != want {
-		t.Errorf("total = %+v, want %+v", got, want)
+	if got := rows["gone"]; got.HandedOver != 1 || got.Tasks != 0 {
+		t.Errorf("gone = %+v, want the one hand-over", got)
 	}
-	// The old figure still counts finished tasks only.
-	if got := m.ByRoute[1].CostPerDone; got != 3 {
-		t.Errorf("cost_per_done_usd = %v, want 3", got)
+	if got := m.Total; got.HandedOver != 3 || got.UnpricedAttempts != 2 {
+		t.Errorf("total = %+v, want 3 handed over and 2 unpriced", got)
 	}
+}
+
+func handed(task, from, to, cause string) state.Event {
+	extra := map[string]any{"from_route": from, "to_route": to}
+	if cause != "" {
+		extra["cause"] = cause
+	}
+	return state.Event{EventType: "escalate", TaskID: task, Extra: extra}
+}
+
+func pricedAt(t *testing.T, yaml string) pricing.Table {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pricing.yaml"), []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return pricing.Load(dir)
 }

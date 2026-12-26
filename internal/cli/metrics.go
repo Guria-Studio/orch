@@ -31,15 +31,10 @@ func newMetricsCmd(flags *projectFlags) *cobra.Command {
 				return err
 			}
 			defer func() { _ = p.Close() }()
-			attempts, err := p.Backend.Attempts(cmd.Context())
+			m, err := project.ReadMetrics(cmd.Context(), p.Backend, p.Paths)
 			if err != nil {
 				return err
 			}
-			tasks, err := project.Runtime(cmd.Context(), p.Backend)
-			if err != nil {
-				return err
-			}
-			m := project.ComputeMetrics(attempts, tasks)
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(m)
 			}
@@ -98,14 +93,15 @@ func writePays(w io.Writer, m project.Metrics) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ROUTE\tHANDED OVER\tCOST/FINISHED\tAGENT TIME/FINISHED\tUNPRICED ATTEMPTS")
+	_, _ = fmt.Fprintln(tw, "ROUTE\tHANDED OVER\tCOST/FINISHED\tOF IT ESTIMATED\tAGENT TIME/FINISHED\tUNPRICED ATTEMPTS")
 	row := func(name string, r project.MetricsRow) {
-		cost, spent := "-", "-"
+		cost, estimated, spent := "-", "-", "-"
 		if r.DoneTasks > 0 {
 			cost = fmt.Sprintf("$%.2f", r.CostPerFinished)
+			estimated = fmt.Sprintf("$%.2f", r.EstimatedPerFinished)
 			spent = time.Duration(r.AgentSPerFinished * float64(time.Second)).Round(time.Second).String()
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%d\n", name, r.HandedOver, cost, spent, r.UnpricedAttempts)
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%d\n", name, r.HandedOver, cost, estimated, spent, r.UnpricedAttempts)
 	}
 	row("total", m.Total)
 	for _, r := range m.ByRoute {
