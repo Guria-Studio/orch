@@ -91,7 +91,7 @@ type FindingsEvent struct {
 func init() { application.RegisterEvent[FindingsEvent]("findings") }
 
 // findingSource is one portfolio a tick read: this Mac's (serverID "") or a
-// connected server's, and its project rows.
+// connected server's, and its rows of the folders this Mac added there.
 type findingSource struct {
 	serverID, server string
 	rows             []portfolioRow
