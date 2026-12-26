@@ -266,6 +266,9 @@ type Scheduler struct {
 	// feedback file saying what failed: the one the poller rebuilt for a CI
 	// retry, or the one a failed local verify kept.
 	retryWorktree map[string]string
+	// setAside are the tasks whose failed attempt's work was not carried on:
+	// no prompt of theirs names the branch that keeps it.
+	setAside map[string]bool
 	// conflictRetry is the merge a conflict retry's agent resolves, by task,
 	// for its prompt (#438).
 	conflictRetry map[string]*prompt.Conflict
@@ -416,6 +419,7 @@ func NewScheduler(q *TaskQueue, routes map[string]model.RouteEntry, opts Schedul
 		ciRetryPR:      make(map[string]string),
 		retryWorktree:  make(map[string]string),
 		conflictRetry:  make(map[string]*prompt.Conflict),
+		setAside:       make(map[string]bool),
 		verifyAttempts: make(map[string]int),
 		verifyRejected: make(map[string]string),
 		verifyFindings: make(map[string][]VerifyFinding),
@@ -811,7 +815,9 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 			return false, nil
 		}
 		workdir = created
-		salvageBranch = salvaged
+		if !s.setAside[task.ID] {
+			salvageBranch = salvaged
+		}
 		if ad, ok := s.Worktree.(worktreeAdopter); ok {
 			if err := ad.Define(ctx, task.ID, definitionOf(task)); err != nil {
 				s.logger().Warn("noting what the agent is asked failed; if orch dies, the next run starts the task over", "task", task.ID, "err", err)

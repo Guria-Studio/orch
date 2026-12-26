@@ -105,11 +105,13 @@ func (s *Scheduler) handoverTarget(ctx context.Context, from model.RouteEntry, f
 }
 
 // defaultTargets are the routes a small task goes to when none is written:
-// the router's claude sonnet ones, then its codex ones, each by key.
+// the router's claude sonnet ones, then its codex ones, each by key, and none
+// on a server of its own.
 func (s *Scheduler) defaultTargets() []string {
 	var sonnet, codex []string
 	for _, key := range slices.Sorted(maps.Keys(s.Routes)) {
 		switch route := s.Routes[key]; {
+		case serverOf(route) != "": // a server of its own is never a default
 		case route.Backend == model.BackendClaude && strings.Contains(route.CLIModel, "sonnet"):
 			sonnet = append(sonnet, key)
 		case route.Backend == model.BackendCodex:
@@ -165,6 +167,9 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 	why := truncateReason(out.Result.ErrorMessage)
 	if cause == causeVerify {
 		why = verifyBlockReason(out.VerifyFailure)
+		if s.setAside[id] {
+			why = withSetAside(why)
+		}
 	}
 	key, route, ok := s.handoverTarget(ctx, entry.Route, entry.Task.Model)
 	if !ok {
@@ -191,7 +196,7 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 	}
 	s.attemptBase[id] = entry.Attempt
 
-	if cause == causeVerify {
+	if cause == causeVerify && !s.setAside[id] {
 		s.keepRejection(id, out)
 		if err := writeFeedback(entry.Dispatch.Cwd, "Local verify failed — please fix", out.VerifyFailure); err != nil {
 			s.logger().Error("writing the verify feedback failed; the next agent runs without it", "task", id, "err", err)

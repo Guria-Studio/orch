@@ -691,6 +691,8 @@ func requeueOnPR(ctx context.Context, s *Scheduler, row state.TaskRuntime, task 
 		s.logger().Error("CI re-dispatch: resetting to todo failed", "task", row.ID, "err", err)
 		return false
 	}
+	// The attempts are numbered from 1 again, so a hand-over counts from there.
+	delete(s.attemptBase, row.ID)
 	s.retryQueue = append(s.retryQueue, RetryItem{
 		Task:    task,
 		Route:   route,

@@ -240,7 +240,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	s.noteExhausted(entry.Route.Backend, out)
 	failover, failingOver := s.failoverFor(ctx, entry, out)
 	var handover string
-	if !stopped && !agentBlocked && !guardBlocked && !failingOver && !serverDown {
+	if !stopped && !agentBlocked && !failingOver && !serverDown {
 		handover = s.handoverCause(ctx, entry, out, verifyFailed)
 	}
 	sendBack := verifyFailed && handover == "" && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
@@ -255,6 +255,14 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// where this one left it (F29).
 	keepWork := !stopped && !agentBlocked && s.Worktree != nil && s.Opts.WorktreeMode &&
 		(handover != "" || !out.Result.Success && out.Failure == providers.FailureTimeout)
+	// A conflict attempt that failed is left mid-merge: committing it would
+	// publish its markers. The next agent is given the merge to solve.
+	midMerge := entry.Conflict != nil && !stopped && !agentBlocked && !serverDown && !out.Result.Success &&
+		s.Worktree != nil && s.Opts.WorktreeMode
+	if midMerge {
+		s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
+		s.conflictRetry[entry.Task.ID] = entry.Conflict
+	}
 	var uncommitted string
 	var prOpened bool
 	var noPR string
@@ -263,10 +271,22 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	}
 	var land localLand
 	switch {
-	case sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
+	case midMerge || sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
 	case keepWork:
-		if uncommitted = s.commitWork(ctx, entry.Task.ID, entry.Dispatch.Cwd); uncommitted == "" {
+		if uncommitted = s.commitWork(ctx, entry.Task.ID, entry.Dispatch.Cwd); uncommitted != "" {
+			break
+		}
+		if !s.workToSetAside(ctx, entry.Task.ID, entry.Dispatch.Cwd) {
 			s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
+			break
+		}
+		// Removed with its commits unpushed, the next worktree starts clean
+		// and keeps them on a salvage branch.
+		s.removeWorktree(ctx, entry.Task.ID)
+		s.setAside[entry.Task.ID] = true
+		out.Result.ErrorMessage = withSetAside(out.Result.ErrorMessage)
+		if out.VerifyFailure != "" {
+			out.VerifyFailure = setAsideNote
 		}
 	case s.Opts.LocalMerge && s.Worktree != nil && tidyOut.Result.Success:
 		land = s.landLocally(ctx, entry)

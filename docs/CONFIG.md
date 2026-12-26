@@ -1466,7 +1466,9 @@ guard:
 
 The pre-PR guard reads the diff of a task's own work (not what its dependency
 merges brought in) after its agent exits cleanly, after the local
-[`verify`](#verify--new) passes, and before orch pushes it. Worktree mode only.
+[`verify`](#verify--new) passes, and before orch pushes it. Worktree mode only. Where the branch is
+pushed, it also reads every commit no remote has yet for secrets: one a later
+commit deletes is still published by the push.
 
 - **`secrets`**: private keys, known token formats (GitHub, AWS, Slack,
   Anthropic, OpenAI, Google, Stripe live) on added lines, and any `.env` /
@@ -1612,10 +1614,14 @@ and a new run starts the count over.
 
 **Where it goes**, the first that applies: the small route's `escalation_model`;
 `handover_to`; a `claude` route whose `cli_model` says `sonnet`, then a `codex`
-one. Among several, the first whose provider is on and within its budget. With
+one, neither with a `server` of its own. Among several, the first whose provider is on and within its budget. With
 none, the task is blocked, saying to set one of the two keys. From then on no
 `failover` of that task goes to a small route. The target has its own attempts
-and time, and the next agent works on what the last one left.
+and time, and the next agent works on what the last one left. Work in which
+the guard finds something it blocks is not carried: the next agent starts
+without it, and it stays on the local salvage branch. An attempt that was
+resolving a merge and failed is not committed: the next agent gets the merge
+to resolve.
 
 ### `radar` — new (#482)
 

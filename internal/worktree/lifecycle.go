@@ -326,6 +326,9 @@ func (m *Manager) keepUncommitted(taskID, wt string) error {
 	if branch = strings.TrimSpace(branch); branch != m.BranchName(taskID) {
 		return refuse(fmt.Errorf("it is on %s", branch))
 	}
+	if err := m.unresolved(taskID, wt); err != nil {
+		return refuse(err)
+	}
 	if _, err := m.run(taskID, "git", "-C", wt, "add", "-A"); err != nil {
 		return refuse(err)
 	}
@@ -610,6 +613,10 @@ func (m *Manager) CommitPending(taskID, message string) (bool, error) {
 		return false, fmt.Errorf("worktree: committing the work of %s: %w", taskID, err)
 	}
 
+	if err := m.unresolved(taskID, wt); err != nil {
+		return false, err
+	}
+
 	if _, err := m.run(taskID, "git", "-C", wt, "add", "-A"); err != nil {
 		return false, err
 	}
@@ -629,6 +636,55 @@ func (m *Manager) CommitPending(taskID, message string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// unresolved is an error when wt holds a merge nobody finished: a file that
+// is unmerged, or that a merge in progress touched, still carries conflict
+// markers neither side has. `git add -A` would take them for the resolution.
+func (m *Manager) unresolved(taskID, wt string) error {
+	list := func(args ...string) ([]string, error) {
+		out, err := m.run(taskID, append([]string{"git", "-C", wt}, args...)...)
+		return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), err
+	}
+	files, err := list("diff", "--name-only", "-z", "--diff-filter=U")
+	if err != nil {
+		return err
+	}
+	sides := []string{"HEAD"}
+	if _, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); err == nil {
+		sides = append(sides, "MERGE_HEAD")
+		// Resolved in the index is not resolved in the file: a marker
+		// added with `git add` is no longer unmerged.
+		changed, err := list("diff", "--name-only", "-z", "--diff-filter=d", "HEAD")
+		if err != nil {
+			return err
+		}
+		files = append(files, changed...)
+	}
+	slices.Sort(files)
+	var marked []string
+	for _, file := range slices.Compact(files) {
+		data, err := os.ReadFile(filepath.Join(wt, file)) // #nosec G304 -- a path git listed, in the task's worktree
+		if err != nil || !conflictMarked(string(data)) {
+			continue // deleted, or a submodule: nothing to read
+		}
+		// One side that already reads like this is a file about markers.
+		if !slices.ContainsFunc(sides, func(side string) bool {
+			was, err := m.run(taskID, "git", "-C", wt, "show", side+":"+file)
+			return err == nil && conflictMarked(was)
+		}) {
+			marked = append(marked, file)
+		}
+	}
+	if len(marked) > 0 {
+		return fmt.Errorf("worktree: the merge in %s is not resolved: conflict markers in %s", wt, strings.Join(marked, ", "))
+	}
+	return nil
+}
+
+func conflictMarked(content string) bool {
+	content = "\n" + content
+	return strings.Contains(content, "\n<<<<<<< ") && strings.Contains(content, "\n>>>>>>> ")
 }
 
 // verifyWorktree confirms wt is still git's registered worktree for taskID,

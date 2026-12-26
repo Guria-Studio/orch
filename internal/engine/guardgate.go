@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/guard"
+	"github.com/Guria-Studio/orch/internal/project"
 )
 
 // guardOutcome runs the pre-PR guard (#484) on a clean exit's diff, from the
@@ -27,7 +29,14 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 		s.logger().Warn("reading the task's diff failed; the pre-PR guard did not run", "task", id, "err", err)
 		return
 	}
-	blocked, warned := guard.Sort(guard.Scan(diff, g.ProtectedPaths...), g.Mode)
+	found, err := s.scanWork(ctx, d.Cwd, diff)
+	if err != nil {
+		// A push would publish commits nobody read.
+		s.logger().Error("reading the task's commits failed; its work is not pushed", "task", id, "err", err)
+		out.GuardBlock = "the pre-PR guard could not read the task's commits, so nothing was pushed: " + err.Error()
+		return
+	}
+	blocked, warned := guard.Sort(found, g.Mode)
 	out.GuardWarnings = append(out.GuardWarnings, warned...)
 	if len(out.GuardWarnings) > 0 {
 		s.logger().Warn("the pre-PR guard found debug leftovers or secrets it only warns about",
@@ -37,6 +46,48 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 		out.GuardBlock = "the pre-PR guard kept this work from being pushed (guard.* in config.yaml): " +
 			strings.Join(blocked, "; ") + "; the work is committed in the task's local branch, so take them out of its history before unblocking it"
 	}
+}
+
+// scanWork scans diff, a task's net work, and, where a push would publish
+// them, each commit of dir's branch that no remote has yet.
+func (s *Scheduler) scanWork(ctx context.Context, dir, diff string) ([]guard.Finding, error) {
+	var revs []string
+	if !s.Opts.LocalMerge && fileExists(filepath.Join(dir, ".git")) {
+		revs = []string{"HEAD", "--not", s.baseBranch(), "--remotes"}
+	}
+	return project.ScanWithHistory(ctx, dir, diff, s.Opts.Cfg.Guard, revs...)
+}
+
+// workToSetAside reports whether the work a failed attempt committed holds
+// what the guard blocks: the next agent must not start from it, nor a push
+// publish it.
+func (s *Scheduler) workToSetAside(ctx context.Context, taskID, dir string) bool {
+	g := s.Opts.Cfg.Guard
+	if g.Mode(guard.RuleSecrets) != "block" && (g.Mode(guard.RuleProtected) != "block" || len(g.ProtectedPaths) == 0) {
+		return false
+	}
+	diff, err := s.Worktree.Diff(ctx, taskID)
+	var found []guard.Finding
+	if err == nil {
+		found, err = s.scanWork(ctx, dir, diff)
+	}
+	if err != nil {
+		s.logger().Warn("reading the failed attempt's work failed; it is set aside", "task", taskID, "err", err)
+		return true
+	}
+	blocked, _ := guard.Sort(found, g.Mode)
+	return len(blocked) > 0
+}
+
+// setAsideNote is what a reason says of work set aside. It never quotes it.
+const setAsideNote = "its work was set aside: the guard found a secret or a protected file in it"
+
+func withSetAside(reason string) string {
+	tail := "; " + setAsideNote
+	if r := []rune(reason); len(r)+len(tail) > reasonLimit {
+		reason = string(r[:reasonLimit-len(tail)])
+	}
+	return reason + tail
 }
 
 // guardSection names, for the PR body, what the guard warned about.
