@@ -165,7 +165,7 @@ export function Tasks({
         </div>
       </div>
       {/* A project's own: this view is kept when the project beside it changes, the panel (its output, state and questions) is not. */}
-      <RunArea key={root} root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} project={p} onOpenTask={onSelect} />
+      <RunArea key={root} root={root} server={p.server ?? host} running={p.in_progress > 0} confirmRun={confirmRun} onConfirmHandled={onConfirmHandled} project={p} onOpenTask={onSelect} tasks={p.tasks} />
       <div className="min-h-0 flex-1">
         {p.tasks.length === 0 ? (
           <Empty title={t("tasks.empty.title")}>

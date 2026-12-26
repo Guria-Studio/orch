@@ -2,9 +2,10 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ScrollText } from "lucide-react";
 import { Events } from "@wailsio/runtime";
 import { Projects, Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
-import type { ProjectRef } from "../api";
+import type { ProjectRef, Task } from "../api";
 import { causeOf, type CodeParams } from "../coded";
 import { hostLabel, hostOf } from "../hosts";
+import { nextRun, type NextRun } from "../nextRun";
 import { codedToast, toasts } from "../toasts";
 import { fmt, useLanguage, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
@@ -42,7 +43,9 @@ import { useRunData } from "./useRunData";
 // left, tasks a provider's budget holds. Whether the run goes on, for the
 // header and the buttons alike, is the server's word (run.status), or the count
 // of tasks in progress without it (runs.ts); a run that is over and says how it
-// ended shows that, its detail below.
+// ended shows that, its detail below. While no run goes, a line under the
+// header counts the todo tasks a run would start from and names the ones with
+// advice (nextRun.ts); it only informs.
 
 const END: Record<string, { key: MessageKey; fg: string }> = {
   finished: { key: "runfeed.end.finished", fg: "text-emerald-400" },
@@ -60,6 +63,7 @@ export function RunPanel({
   onConfirmHandled,
   project,
   onOpenTask,
+  tasks,
 }: {
   root: string;
   server: string;
@@ -68,6 +72,7 @@ export function RunPanel({
   onConfirmHandled?: () => void;
   project?: ProjectRef; // whose dashboard API the feed and the header read
   onOpenTask?: (taskId: string) => void;
+  tasks?: readonly Task[]; // the project's, for the line before a run
 }) {
   const t = useT();
   const lang = useLanguage();
@@ -162,6 +167,7 @@ export function RunPanel({
   const rows = useMemo(() => buildFeed({ events, lines, offsetMin: offset }), [events, lines, offset, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const live = panel.running;
   const summary = summarize(data.now, data.estimate, events, live);
+  const next = !live && tasks ? nextRun(tasks) : null;
   // A run row read before this panel started a run says nothing of the new one.
   const said = run && run.run_id !== panel.replaced ? run : null;
   const reason = live ? undefined : said?.end_reason;
@@ -205,6 +211,7 @@ export function RunPanel({
           {said.end_detail}
         </p>
       )}
+      {next && <Next next={next} onOpenTask={onOpenTask} />}
       {asking && (
         <div
           role="alertdialog"
@@ -238,6 +245,38 @@ export function RunPanel({
         </pre>
       )}
     </section>
+  );
+}
+
+const MAX_REVIEW = 5;
+
+// The todo tasks, how many are small, and the advised ones, each a chip that
+// opens it, as the feed's are.
+function Next({ next, onOpenTask }: { next: NextRun; onOpenTask?: (taskId: string) => void }) {
+  const t = useT();
+  const more = next.review.length - MAX_REVIEW;
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs tabular-nums text-muted-fg">
+      <span>{t("runfeed.next.todo", { count: next.todo, small: next.small })}</span>
+      {next.review.length > 0 && (
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span>{t("runfeed.next.review")}</span>
+          {next.review.slice(0, MAX_REVIEW).map(({ id }) => (
+            <button
+              key={id}
+              type="button"
+              disabled={!onOpenTask}
+              onClick={() => onOpenTask?.(id)}
+              title={t("runfeed.open_task", { task: id })}
+              className="rounded border border-line-strong bg-card px-1 font-mono text-3xs leading-4 text-fg/90 enabled:hover:border-accent/60 enabled:hover:text-fg"
+            >
+              {id}
+            </button>
+          ))}
+          {more > 0 && <span>+{more}</span>}
+        </span>
+      )}
+    </div>
   );
 }
 
