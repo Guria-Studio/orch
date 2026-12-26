@@ -1222,8 +1222,8 @@ and `handover_capped`, the `server` for the two of a route. A raw `reason` code 
 | `task.ev.escalate_stalled` | handed the task over: its agent went silent | traspasó la tarea: su agente dejó de responder | repassou a tarefa: o agente parou de responder |
 | `task.ev.escalate_looping` | handed the task over: its agent repeated the same call | traspasó la tarea: su agente repetía la misma llamada | repassou a tarefa: o agente repetia a mesma chamada |
 | `task.ev.escalate_ci` | handed the task over: CI kept failing | traspasó la tarea: la CI siguió fallando | repassou a tarefa: a CI continuou falhando |
-| `task.ev.route_paused` | says the model server does not answer; its tasks wait | avisa que el servidor del modelo no responde; sus tareas esperan | avisa que o servidor do modelo não responde; as tarefas esperam |
-| `task.ev.route_resumed` | says the model server answers again | avisa que el servidor del modelo volvió a responder | avisa que o servidor do modelo voltou a responder |
+| `task.ev.route_paused` | says the model server is not available; its tasks wait | avisa que el servidor del modelo no está disponible; sus tareas esperan | avisa que o servidor do modelo não está disponível; as tarefas esperam |
+| `task.ev.route_resumed` | resumed the tasks of the model server | retomó las tareas del servidor del modelo | retomou as tarefas do servidor do modelo |
 | `task.ev.handover_capped` | reached the cap of hand-overs; blocked the task | llegó al tope de traspasos; bloqueó la tarea | chegou ao limite de repasses; bloqueou a tarefa |
 
 In `internal/receipt/summary.go` and in `internal/publish/snapshot/translate.go`, the
@@ -1232,7 +1232,7 @@ server, no route and no model.
 
 | Where | en | es | pt |
 |---|---|---|---|
-| receipt, `class.server_down` | its model server did not answer | el servidor de su modelo no respondió | o servidor do modelo não respondeu |
+| receipt, `class.server_down` | its model server was not available | el servidor de su modelo no estaba disponible | o servidor do modelo não estava disponível |
 | receipt, `class.stuck` | its agent was stuck and was stopped | su agente quedó trabado y se lo detuvo | o agente travou e foi interrompido |
 | snapshot, `FailureServerDown` | The AI model was not available. | El modelo de IA no estaba disponible. | O modelo de IA não estava disponível. |
 | snapshot, `FailureStuck` | The agent stopped making progress and was stopped. | El agente dejó de avanzar y se lo detuvo. | O agente parou de avançar e foi interrompido. |

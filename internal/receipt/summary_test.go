@@ -281,9 +281,9 @@ func TestSummarySaysAStoppedServerAndAStuckAgent(t *testing.T) {
 		class providers.Failure
 		want  string
 	}{
-		{"en", providers.FailureServerDown, "B stopped: its model server did not answer."},
-		{"es", providers.FailureServerDown, "B se detuvo: el servidor de su modelo no respondió."},
-		{"pt", providers.FailureServerDown, "B parou: o servidor do modelo não respondeu."},
+		{"en", providers.FailureServerDown, "B stopped: its model server was not available."},
+		{"es", providers.FailureServerDown, "B se detuvo: el servidor de su modelo no estaba disponible."},
+		{"pt", providers.FailureServerDown, "B parou: o servidor do modelo não estava disponível."},
 		{"en", providers.FailureStuck, "B stopped: its agent was stuck and was stopped."},
 		{"es", providers.FailureStuck, "B se detuvo: su agente quedó trabado y se lo detuvo."},
 		{"pt", providers.FailureStuck, "B parou: o agente travou e foi interrompido."},

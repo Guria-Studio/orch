@@ -155,8 +155,8 @@ describe("TaskPage", () => {
       ["route_paused", { server: "http://127.0.0.1:8080", routes: ["pi/qwen-local"], reason: "down" }],
       ["route_resumed", { server: "http://127.0.0.1:8081", waited_s: 30 }],
     )
-    expect((await row("says the model server does not answer; its tasks wait")).getByText("http://127.0.0.1:8080")).toBeInTheDocument()
-    expect((await row("says the model server answers again")).getByText("http://127.0.0.1:8081")).toBeInTheDocument()
+    expect((await row("says the model server is not available; its tasks wait")).getByText("http://127.0.0.1:8080")).toBeInTheDocument()
+    expect((await row("resumed the tasks of the model server")).getByText("http://127.0.0.1:8081")).toBeInTheDocument()
     expect(screen.queryByText("down")).not.toBeInTheDocument()
   })
 
@@ -170,8 +170,8 @@ describe("TaskPage", () => {
 
   it("draws these events when their fields are missing or odd", async () => {
     history(["route_paused", null], ["route_resumed", { server: 7, reason: "failing" }], ["escalate", { cause: 3 }])
-    expect(await screen.findByText("says the model server does not answer; its tasks wait")).toBeInTheDocument()
-    expect(screen.getByText("says the model server answers again")).toBeInTheDocument()
+    expect(await screen.findByText("says the model server is not available; its tasks wait")).toBeInTheDocument()
+    expect(screen.getByText("resumed the tasks of the model server")).toBeInTheDocument()
     expect(screen.getByText("moved the task to another model")).toBeInTheDocument()
     expect(screen.queryByText("failing")).not.toBeInTheDocument()
     expect(screen.queryByText(/→|undefined/)).not.toBeInTheDocument()
