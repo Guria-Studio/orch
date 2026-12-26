@@ -138,3 +138,26 @@ func TestAFailedRunNamesItsFailedTests(t *testing.T) {
 		t.Errorf("failed = %v, tests = %q", res.E2EFailed, res.E2EFailedTests)
 	}
 }
+
+// A test whose file a person approved as it is need not run: without that, an
+// approved change that skips or renames a test could never pass.
+func TestAnApprovedFileNeedNotRunItsTest(t *testing.T) {
+	const shop = "tests/shop.spec.ts"
+	for name, other := range map[string]bool{"what was approved": false, "another content": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newGuardRepo(t)
+			r.write(shop, "test('pays')\n")
+			r.commit("the shop's test")
+			blob := r.git("rev-parse", "HEAD:"+shop)
+			if other {
+				blob = strings.Repeat("0", 40)
+			}
+			res := r.run(passedCard("skipped"), func(_ *verify.Verifier, q *engine.VerifyRequest) {
+				q.E2EApproved = map[string]string{shop: blob}
+			})
+			if other != (len(res.NeedsPerson) > 0) || other == res.E2ERan {
+				t.Errorf("Verify = %q, ran %v, needs %v", res.Failure, res.E2ERan, res.NeedsPerson)
+			}
+		})
+	}
+}

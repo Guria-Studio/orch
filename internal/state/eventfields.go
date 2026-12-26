@@ -76,7 +76,8 @@ var EventFields = map[string]EventSpec{
 	"verify_failed": written("attempt", "reason", "sent_back",
 		"findings", "base_moved", "review_unavailable", "review_duration_s", "evidence",
 		"e2e_failed", "head_sha", "needs_person", "e2e_failed_tests", "suite"),
-	"e2e_report": written("attempt", "passed", "failed", "flaky", "skipped", "report", "suite"),
+	"e2e_report":   written("attempt", "passed", "failed", "flaky", "skipped", "report", "suite"),
+	"e2e_approved": written("head_sha", "files", "accepted_by", "pid"),
 
 	"agent_stalled": written("attempt", "reason", "silent_s"),
 	// vague, when true: the call may be different work (project.IsLoop).

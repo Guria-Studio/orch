@@ -102,6 +102,9 @@ const maxFailedTests = contract.MaxFailedTests
 // and every test that failed since the last good pass, by suite.
 func (s *Scheduler) fillE2EMark(req *VerifyRequest, id string) {
 	req.E2EMarked, req.E2EFailedHead, _ = s.e2eMark(id)
+	if approval, ok := s.e2eApproval(context.Background(), id); ok {
+		req.E2EApproved = approval.Files
+	}
 	events, ok := s.Backend.(TaskEventReader)
 	if !ok || !req.E2EMarked {
 		return

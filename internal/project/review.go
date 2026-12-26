@@ -45,11 +45,20 @@ var ErrNoPR = errors.New("the task has no PR to merge")
 // mode nothing the guard blocks, with a forge not while the branch here holds
 // commits the PR lacks, and only the head it has checked. The task is done
 // only once the PR is merged.
-func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
+func (s Steer) Accept(ctx context.Context, taskID string) (msg string, err error) {
 	t, err := s.Backend.Task(ctx, taskID)
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", taskID, err)
 	}
+	// A task that waits for a person over a test is checked again, not merged.
+	if msg, handled, err := s.acceptTests(ctx, t); handled {
+		return msg, err
+	}
+	defer func() {
+		if err == nil && s.Root != "" {
+			worktree.NewManager(s.Root, false).ForgetHanded(taskID)
+		}
+	}()
 	if s.VCS.Provider == "local" {
 		return s.acceptLocally(ctx, t)
 	}

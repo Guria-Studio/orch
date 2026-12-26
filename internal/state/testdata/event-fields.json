@@ -148,6 +148,15 @@
     ],
     "written": true
   },
+  "e2e_approved": {
+    "fields": [
+      "accepted_by",
+      "files",
+      "head_sha",
+      "pid"
+    ],
+    "written": true
+  },
   "e2e_report": {
     "fields": [
       "attempt",

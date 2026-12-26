@@ -20,7 +20,7 @@ import (
 // differs from where the branch left the base. One left as it was at
 // failedHead, a commit HEAD descends from, is not the repair's doing. So a
 // base that moved or was merged is no edit, and the task's own test is free.
-func (v Verifier) changedTests(ctx context.Context, dir, failedHead string) ([]string, error) {
+func (v Verifier) changedTests(ctx context.Context, dir, failedHead string, approved map[string]string) ([]string, error) {
 	fork, err := run(ctx, dir, nil, "git merge-base HEAD "+shellQuote(v.baseRef(ctx, dir)), time.Minute)
 	if err != nil {
 		return nil, fmt.Errorf("finding where the branch left the base: %w: %s", err, tail(fork))
@@ -55,6 +55,7 @@ func (v Verifier) changedTests(ctx context.Context, dir, failedHead string) ([]s
 		case base[file] == head[file]:
 		case !isConfig(file) && (base[file] == "" || !isTest(file)):
 		case failed != nil && failed[file] == head[file]:
+		case approvedAs(approved, file, head[file]):
 		default:
 			hits = append(hits, file)
 		}
@@ -69,6 +70,17 @@ func (v Verifier) changedTests(ctx context.Context, dir, failedHead string) ([]s
 	}
 	slices.Sort(hits)
 	return hits, nil
+}
+
+// approvedAs says whether file is, in entry of its tree, the content a person
+// let through; "" in approved is its removal.
+func approvedAs(approved map[string]string, file, entry string) bool {
+	blob, ok := approved[file]
+	fields := strings.Fields(entry)
+	if blob == "" {
+		return ok && len(fields) == 0
+	}
+	return len(fields) == 3 && fields[2] == blob
 }
 
 // tree is every file of a commit: its path, and its mode and blob.
@@ -92,7 +104,7 @@ func (v Verifier) guardTests(ctx context.Context, req contract.VerifyRequest) (r
 	if !req.E2EMarked || !v.Cfg.E2EByMoment() {
 		return res, false
 	}
-	files, err := v.changedTests(ctx, req.Dir, req.E2EFailedHead)
+	files, err := v.changedTests(ctx, req.Dir, req.E2EFailedHead, req.E2EApproved)
 	if err != nil {
 		res.Failure = fmt.Sprintf("orch could not check whether the E2E tests changed since one failed: %v\n", err)
 		return res, true

@@ -263,6 +263,9 @@ type VerifyRequest struct {
 	// at, "" when unknown. Both are zero without verify.e2e_smoke.
 	E2EMarked     bool
 	E2EFailedHead string
+	// E2EApproved are the changed test files a person let through, by path:
+	// the blob they saw, "" for a removed file. Only those contents pass.
+	E2EApproved map[string]string
 	// E2EFailedSmoke and E2EFailedFull are the tests that failed since the last
 	// good pass, by the suite they failed in: the mark ends only with a pass
 	// that shows them as passed.

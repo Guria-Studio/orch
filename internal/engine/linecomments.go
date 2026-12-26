@@ -58,6 +58,13 @@ func (s *Scheduler) goesOnBranch(ctx context.Context, taskID string) bool {
 	return r.Continue && (r.PR == "" || s.commentsPR(ctx, taskID) != "" || s.VCS == nil)
 }
 
+// publishesNothing reports that no attempt's work ever leaves this machine:
+// no PR is opened and there is no remote.
+func (s *Scheduler) publishesNothing() bool {
+	w, ok := s.Worktree.(interface{ HasRemote() bool })
+	return ok && !s.prExpected() && !w.HasRemote()
+}
+
 // commentsPR is the PR a push goes to for a task with line comments pending,
 // when it is still open. A run that did not check the branch out, one that
 // harvests a dead run's work, has no other record of it.
@@ -75,6 +82,10 @@ func (s *Scheduler) commentsPR(ctx context.Context, taskID string) string {
 // notePublished ends the pending batch of line comments, if there is one:
 // work done over it is pushed or landed.
 func (s *Scheduler) notePublished(ctx context.Context, taskID string) {
+	// What was handed out to work on is behind it now.
+	if w, ok := s.Worktree.(interface{ ForgetHanded(taskID string) }); ok {
+		w.ForgetHanded(taskID)
+	}
 	n, ok := s.Backend.(noteAdder)
 	if !ok || !s.commentsWaiting(ctx, taskID) {
 		return

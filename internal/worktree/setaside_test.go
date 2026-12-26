@@ -34,7 +34,9 @@ func TestSetAsideTakesTheBranchBack(t *testing.T) {
 	}
 	commit(wt, "bad.txt")
 
-	if err := m.SetAside("T1"); err != nil {
+	// Another process, or orch after a restart, knows what was handed out.
+	m = NewManager(root, false)
+	if _, err := m.SetAside("T1"); err != nil {
 		t.Fatalf("SetAside: %v", err)
 	}
 	if got := runGit(t, root, "ls-tree", "--name-only", "orch/T1"); !strings.Contains(got, "earlier.txt") || strings.Contains(got, "bad.txt") {
@@ -49,5 +51,13 @@ func TestSetAsideTakesTheBranchBack(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no salvage branch with the work: %v", salvage)
+	}
+	// A branch made afresh forgets it.
+	runGit(t, root, "branch", "-D", "orch/T1")
+	if _, _, err := m.Create("T1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if out := runGit(t, root, "for-each-ref", "refs/orch/"); strings.TrimSpace(out) != "" {
+		t.Errorf("left behind: %s", out)
 	}
 }

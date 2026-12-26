@@ -78,6 +78,18 @@ func (v Verifier) checkFailedRan(ctx context.Context, req contract.VerifyRequest
 		files = append(files, file)
 		return false
 	})
+	// A person who approved the change to a test's file has said it need not
+	// run as it did, as long as the report shows what ran.
+	if len(missing) > 0 && rep != nil && len(req.E2EApproved) > 0 {
+		if head, err := tree(ctx, req.Dir, "HEAD"); err == nil {
+			excused := func(file string) bool { return approvedAs(req.E2EApproved, file, head[file]) }
+			missing = slices.DeleteFunc(missing, func(name string) bool {
+				file, _, _ := strings.Cut(name, " › ")
+				return excused(file)
+			})
+			files = slices.DeleteFunc(files, excused)
+		}
+	}
 	if len(missing) == 0 {
 		return
 	}

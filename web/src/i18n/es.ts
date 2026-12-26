@@ -326,6 +326,7 @@ export const es = {
   "task.ev.retry": "programó un reintento",
   "task.ev.verify_started": "empezó",
   "task.ev.verify_failed": "falló",
+  "task.ev.e2e_approved": "Cambio de test E2E aprobado",
   "task.ev.verify_passed": "pasó",
   "task.ev.files_overlap": "avisa que esta tarea comparte archivos con otra en curso",
   "task.ev.branch_conflict": "avisa que este PR choca con otro abierto",
