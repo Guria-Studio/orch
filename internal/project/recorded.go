@@ -26,6 +26,10 @@ type Recorded struct {
 	// Base is what the work is compared against, Start the commit the agent
 	// got; "" for work an older orch dispatched.
 	Base, Start string
+	// OriginID names the address the base was asked at, OriginLocal one on
+	// this machine.
+	OriginID    string
+	OriginLocal bool
 	// Reset is that a person moved the task back to todo since.
 	Reset bool
 }
@@ -50,6 +54,8 @@ func RecordedCommits(ctx context.Context, r RecordedReader, taskID string) (Reco
 			return v
 		}
 		out := Recorded{Base: read("base_commit"), Start: read("start_commit")}
+		out.OriginID, _ = e.Extra["origin_id"].(string)
+		out.OriginLocal, _ = e.Extra["origin_local"].(bool)
 		task, err := r.Task(ctx, taskID)
 		if err != nil {
 			return Recorded{}, err

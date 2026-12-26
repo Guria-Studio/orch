@@ -274,3 +274,17 @@ func TestTheRemoteBaseIsAskedAgain(t *testing.T) {
 		t.Errorf("after the branch moved back: base = %q, want %q", got, taken)
 	}
 }
+
+// An agent that points origin at the local repository, keeping pushes going
+// where they did, answers for the remote no more than before.
+func TestAnOriginTheAgentRedirectedIsNotAsked(t *testing.T) {
+	f, v, root := pushFixture(t)
+	want := strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	real := strings.TrimSpace(gitText(t, root, "remote", "get-url", "origin"))
+	f.answers(t, okResponse(), agentGit+"echo mine > mine.txt && g add -A && g commit -qm mine && g update-ref refs/heads/main HEAD"+
+		" && g config remote.origin.pushurl '"+real+"' && g config remote.origin.url '"+root+"'")
+	f.runOnce(t)
+	if got := seenBase(t, v); got != want {
+		t.Errorf("base = %q, want %q", got, want)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 type baseKeeper interface {
@@ -18,7 +19,9 @@ type baseKeeper interface {
 	Published(taskID string) []string
 	Forget(taskID string)
 	Refresh(taskID, baseBranch string)
-	Landed(commit string)
+	Lands(baseBranch string, commits []string)
+	TaskOrigin(taskID string) worktree.Origin
+	RestoreOrigin(taskID string, was worktree.Origin)
 }
 
 func (a managerAdapter) Commits(taskID string) (string, string) { return a.m.Commits(taskID) }
@@ -29,7 +32,13 @@ func (a managerAdapter) ResolveBase(taskID, baseBranch string) { a.m.ResolveBase
 func (a managerAdapter) Published(taskID string) []string      { return a.m.Published(taskID) }
 func (a managerAdapter) Forget(taskID string)                  { a.m.Forget(taskID) }
 func (a managerAdapter) Refresh(taskID, baseBranch string)     { a.m.Refresh(taskID, baseBranch) }
-func (a managerAdapter) Landed(commit string)                  { a.m.Landed(commit) }
+func (a managerAdapter) Lands(baseBranch string, commits []string) {
+	a.m.Lands(baseBranch, commits)
+}
+func (a managerAdapter) TaskOrigin(taskID string) worktree.Origin { return a.m.TaskOrigin(taskID) }
+func (a managerAdapter) RestoreOrigin(taskID string, was worktree.Origin) {
+	a.m.RestoreOrigin(taskID, was)
+}
 
 // DispatchedCommits is project.RecordedCommits on the run's database.
 func (r StateRecorder) DispatchedCommits(ctx context.Context, taskID string) (project.Recorded, error) {
@@ -66,9 +75,7 @@ func (s *Scheduler) learnLands(ctx context.Context, k baseKeeper) {
 		s.logger().Warn("reading what orch merged failed; a task's base may be older, and its change larger", "err", err)
 		return
 	}
-	for _, c := range commits {
-		k.Landed(c)
-	}
+	k.Lands(s.baseBranch(), commits)
 }
 
 type dispatched interface {
@@ -94,6 +101,7 @@ func (s *Scheduler) takeKeptBase(ctx context.Context, taskID string) {
 		k.Forget(taskID)
 	default:
 		k.RestoreCommits(taskID, got.Base, got.Start)
+		k.RestoreOrigin(taskID, worktree.Origin{ID: got.OriginID, Local: got.OriginLocal})
 	}
 }
 
@@ -142,5 +150,16 @@ func (s *Scheduler) restoreBase(ctx context.Context, k baseKeeper, taskID string
 		return false
 	}
 	k.RestoreCommits(taskID, got.Base, got.Start)
+	k.RestoreOrigin(taskID, worktree.Origin{ID: got.OriginID, Local: got.OriginLocal})
 	return true
+}
+
+// dispatchOrigin names, for the dispatch event, where taskID's base is asked.
+func (s *Scheduler) dispatchOrigin(taskID string) (id string, local bool) {
+	k, ok := s.Worktree.(baseKeeper)
+	if !ok || !s.Opts.WorktreeMode {
+		return "", false
+	}
+	o := k.TaskOrigin(taskID)
+	return o.ID, o.Local
 }

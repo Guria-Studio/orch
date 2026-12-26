@@ -154,3 +154,89 @@ func TestAnUnreachableOriginIsNotAskedForAMinute(t *testing.T) {
 		t.Errorf("after a minute: Published = %v", got)
 	}
 }
+
+// originRepo is a repo with a pushed origin.
+func originRepo(t *testing.T) (repo, origin string) {
+	t.Helper()
+	repo = newTestRepo(t)
+	origin = filepath.Join(t.TempDir(), "origin.git")
+	runGit(t, repo, "init", "-q", "--bare", origin)
+	runGit(t, repo, "remote", "add", "origin", origin)
+	runGit(t, repo, "push", "-q", "origin", "main")
+	return repo, origin
+}
+
+// A person's insteadOf keeps working, one added after the run started is not
+// followed, and an origin changed in the middle of a run blocks nothing.
+func TestOriginIsAskedAtTheAddressOfTheStart(t *testing.T) {
+	repo, origin := originRepo(t)
+	want := strings.TrimSpace(runGit(t, repo, "rev-parse", "main"))
+	runGit(t, repo, "config", "url."+filepath.Dir(origin)+"/.insteadOf", "mine:")
+	runGit(t, repo, "remote", "set-url", "origin", "mine:origin.git")
+	m := NewManager(repo, true)
+	if got := m.Published("T1"); len(got) != 1 || got[0] != want {
+		t.Fatalf("through insteadOf: Published = %v", got)
+	}
+	runGit(t, repo, "remote", "set-url", "origin", t.TempDir())
+	if got := m.Published("T1"); len(got) != 1 || got[0] != want {
+		t.Errorf("after origin changed: Published = %v, want the address of the start", got)
+	}
+	other, _ := originRepo(t)
+	commit(t, other, "o", "o")
+	runGit(t, other, "push", "-q", "origin", "main")
+	theirs := strings.TrimSpace(runGit(t, other, "remote", "get-url", "origin"))
+	runGit(t, repo, "config", "url."+theirs+".insteadOf", origin)
+	if got := m.Published("T1"); got != nil {
+		t.Errorf("a rewrite added during the run was followed: %v", got)
+	}
+}
+
+// An origin that became a local path since a task was dispatched is not asked
+// about it; a person's reset starts over.
+func TestAnOriginTurnedLocalIsNotAskedForThatTask(t *testing.T) {
+	repo, _ := originRepo(t)
+	m := NewManager(repo, true)
+	m.RestoreOrigin("T1", Origin{ID: "somewhere else"})
+	if got := m.Published("T1"); got != nil {
+		t.Errorf("Published = %v", got)
+	}
+	if got := m.TaskOrigin("T1"); got.ID != "somewhere else" {
+		t.Errorf("the next dispatch records %+v", got)
+	}
+	m.RestoreOrigin("T2", Origin{ID: "another path", Local: true})
+	if got := m.Published("T2"); len(got) != 1 {
+		t.Errorf("a path moved to another path: %v", got)
+	}
+	m.Forget("T1")
+	if got := m.Published("T1"); len(got) != 1 {
+		t.Errorf("after the reset: %v", got)
+	}
+	for url, want := range map[string]bool{"/a/b": true, "../b": true, "file:///a": true, "./a:b": true,
+		"git@host:o/r": false, "https://host/o/r": false, "ssh://host/r": false} {
+		if isLocalAddress(url) != want {
+			t.Errorf("isLocalAddress(%q) = %v", url, !want)
+		}
+	}
+}
+
+// A land a person takes off the branch moves no base any more.
+func TestALandTakenOffTheBranchIsNotFollowed(t *testing.T) {
+	repo := newTestRepo(t)
+	first := strings.TrimSpace(runGit(t, repo, "rev-parse", "main"))
+	commit(t, repo, "a", "a")
+	land := strings.TrimSpace(runGit(t, repo, "rev-parse", "main"))
+	m := NewManager(repo, false)
+	m.RestoreCommits("B", first, "")
+	m.RestoreCommits("C", land, "") // recorded while the land stood
+	m.Lands("main", []string{land})
+	if got, _ := m.Commits("B"); got != land {
+		t.Fatalf("B's base = %s, want %s", got, land)
+	}
+	runGit(t, repo, "reset", "-q", "--hard", first)
+	m.Lands("main", []string{land})
+	for _, id := range []string{"B", "C"} {
+		if got, _ := m.Commits(id); got != first {
+			t.Errorf("%s's base = %s, want %s", id, got, first)
+		}
+	}
+}

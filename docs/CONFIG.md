@@ -1176,11 +1176,16 @@ branch in the middle of a run is counted in the tasks already running that merge
 it; it ends with those tasks. The guard reads the commits that are neither in that base nor
 on `origin`, and `orch task salvage --accept` and Accept compare against the
 recorded base too. A task whose commits change nothing against the base is
-**review unavailable**, not a pass. An agent that rewrites the repository's git
-configuration (`remote.origin.url`) or orch's database, or commits on the work
-branch itself, can still mislead the comparison. `dispatch.sandbox` (Linux only)
-does not stop any of the three: the git common directory and the database
-directory stay writable to the agent.
+**review unavailable**, not a pass. `origin` is asked at the address it had when the
+run started, after your `url.<base>.insteadOf` rewrites: a change of origin,
+yours too, is taken by the next run. For a task already dispatched, an origin
+that has since become a local path is not asked at all, and what orch last knew
+stands, with a warning. A land you remove from the work branch moves no base any
+more. An agent that rewrites the rest of the git configuration (how ssh or a
+credential helper is run), commits on the work branch itself or writes orch's
+database can still mislead the comparison. `dispatch.sandbox` (Linux only) does
+not stop any of these: the git common directory and the database directory stay
+writable to the agent.
 
 **The task's app and E2E.** After the commands pass, `app.start` brings up
 the app of the task's worktree, and verify waits up to `ready_timeout_s` for
