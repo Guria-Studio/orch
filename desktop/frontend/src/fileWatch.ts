@@ -23,19 +23,28 @@ type FileSub = {
   toldGone: boolean;
 };
 type DirSub = { onChanged: () => void };
-// epoch moves when a watcher joins: the answer of a call sent before does not set the stamp.
-type Item<S> = { stamp: string; epoch: number; misses: number; subs: Set<S> };
-type Root = { files: Map<string, Item<FileSub>>; dirs: Map<string, Item<DirSub>>; retry?: () => void };
-type Sent<S> = Map<string, { item: Item<S>; epoch: number }>;
+type Item<S> = { stamp: string; misses: number; subs: Set<S> };
+// skipFiles: the last call ran out of time on the files, so the next one asks about folders alone.
+type Root = { files: Map<string, Item<FileSub>>; dirs: Map<string, Item<DirSub>>; retry?: () => void; skipFiles?: boolean };
+type Sent<S> = Map<string, Item<S>>;
 
 // A trailing "~" says only that the stamp is young; the file is the same.
 const bare = (stamp: string) => stamp.replace(/~$/, "");
+
+// A watcher's own code failing must not stop the poller, nor the items after it.
+function guarded<T>(fn: () => T): T | undefined {
+  try {
+    return fn();
+  } catch (err) {
+    console.error(err);
+  }
+}
 
 // The items a call looked at go to the end, so the next call starts after them
 // and each gets its turn. By one when it looked at none, so that an item that
 // takes all of a call's time cannot hold the rest.
 function moveOn<S>(map: Map<string, Item<S>>, sent: Sent<S>, seen: number) {
-  for (const [path, { item }] of [...sent].slice(0, seen || 1)) {
+  for (const [path, item] of [...sent].slice(0, seen || 1)) {
     if (map.get(path) !== item) continue;
     map.delete(path);
     map.set(path, item);
@@ -55,18 +64,16 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
   const poll = (key: string) => {
     const root = roots.get(key);
     if (!root || root.retry || inFlight.has(key)) return;
-    const files: Sent<FileSub> = new Map();
-    const dirs: Sent<DirSub> = new Map();
+    const skip = root.skipFiles && root.dirs.size > 0;
+    const files: Sent<FileSub> = new Map(skip ? [] : [...root.files].slice(0, FRESH_FILES));
+    const dirs: Sent<DirSub> = new Map([...root.dirs].slice(0, FRESH_DIRS));
     const req: FreshRequest = {
-      files: [...root.files].slice(0, FRESH_FILES).map(([path, item]) => {
-        files.set(path, { item, epoch: item.epoch });
+      files: [...files].map(([path, item]) => {
         const [first] = item.subs;
-        return { path, version: first.held(), stamp: item.stamp };
+        // Go answers by the stamp alone, so a version that cannot be had is no loss.
+        return { path, version: guarded(first.held) ?? "", stamp: item.stamp };
       }),
-      dirs: [...root.dirs].slice(0, FRESH_DIRS).map(([path, item]) => {
-        dirs.set(path, { item, epoch: item.epoch });
-        return { path, stamp: item.stamp };
-      }),
+      dirs: [...dirs].map(([path, item]) => ({ path, stamp: item.stamp })),
     };
     inFlight.add(key);
     let call: Promise<FreshResult>;
@@ -90,10 +97,9 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
 
   const answered = (key: string, files: Sent<FileSub>, dirs: Sent<DirSub>, res: FreshResult) => {
     for (const change of res?.files ?? []) {
-      const sent = files.get(change.path);
+      const item = files.get(change.path);
       // Unregistered meanwhile (or registered anew): the answer is dropped.
-      if (!sent || roots.get(key)?.files.get(change.path) !== sent.item) continue;
-      const item = sent.item;
+      if (!item || roots.get(key)?.files.get(change.path) !== item) continue;
       if (change.gone) {
         item.stamp = ""; // asked about until it is back
         // Many tools save by writing a new file and renaming it: one miss is not a deletion.
@@ -101,37 +107,44 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
         for (const sub of [...item.subs]) {
           if (sub.toldGone) continue;
           sub.toldGone = true;
-          sub.on("gone");
+          guarded(() => sub.on("gone"));
         }
         continue;
       }
       item.misses = 0;
       let allHold = true;
       for (const sub of [...item.subs]) {
-        const held = sub.held();
+        const held = guarded(sub.held);
+        if (held === undefined) {
+          allHold = false; // ask again: it has not heard this one
+          continue;
+        }
         const back = sub.toldGone;
         sub.toldGone = false;
-        const moved = held ? change.version !== held : sub.base !== undefined && bare(sub.base) !== bare(change.stamp);
+        // With no version to compare, the stamp is all there is. A first one still young ("~") may be
+        // of an edit made after the tab loaded the file.
+        const moved = held ? change.version !== held : sub.base === undefined ? change.stamp !== bare(change.stamp) : bare(sub.base) !== bare(change.stamp);
         // A read that fails leaves held() where it was: the stamp is not kept, and the next tick says it again.
         if (held && change.version !== held) allHold = false;
-        else sub.base = change.stamp;
-        if (back || moved) sub.on("changed");
+        sub.base = change.stamp;
+        if (back || moved) guarded(() => sub.on("changed"));
       }
-      if (allHold && item.epoch === sent.epoch) item.stamp = change.stamp;
+      if (allHold) item.stamp = change.stamp;
     }
     for (const change of res?.dirs ?? []) {
-      const sent = dirs.get(change.path);
-      if (!sent || roots.get(key)?.dirs.get(change.path) !== sent.item) continue;
-      const item = sent.item;
+      const item = dirs.get(change.path);
+      if (!item || roots.get(key)?.dirs.get(change.path) !== item) continue;
       if (change.gone) {
         item.stamp = ""; // its parent's change removes the row
         continue;
       }
-      if (item.epoch === sent.epoch) item.stamp = change.stamp;
-      for (const sub of [...item.subs]) sub.onChanged();
+      item.stamp = change.stamp;
+      for (const sub of [...item.subs]) guarded(sub.onChanged);
     }
     const root = roots.get(key);
     if (!root) return;
+    // Only after a call that carried files, so they are never left out twice in a row.
+    root.skipFiles = files.size > 0 && dirs.size > 0 && res?.dirsSeen === 0;
     moveOn(root.files, files, res?.filesSeen);
     moveOn(root.dirs, dirs, res?.dirsSeen);
   };
@@ -154,8 +167,8 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
     if (timer || !roots.size || !visibility.visible()) return;
     timer = scheduler.after(FRESH_POLL_MS, () => {
       timer = undefined;
-      askAll();
       arm();
+      askAll();
     });
   };
 
@@ -170,8 +183,8 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
 
   const shownOrHidden = () => {
     if (!visibility.visible()) return rest();
-    askAll();
     arm();
+    askAll();
   };
 
   function watch<S>(key: string, path: string, of: (root: Root) => Map<string, Item<S>>, sub: S) {
@@ -184,14 +197,13 @@ export function createFileWatch({ fresh, scheduler, visibility }: { fresh: Fresh
     if (item) {
       // The new watcher has not heard the kept stamp: ask without it.
       item.stamp = "";
-      item.epoch++;
     } else {
-      map.set(path, (item = { stamp: "", epoch: 0, misses: 0, subs: new Set() }));
+      map.set(path, (item = { stamp: "", misses: 0, subs: new Set() }));
     }
     item.subs.add(sub);
     if (first && visibility.visible()) {
-      poll(key);
       arm();
+      poll(key);
     }
     const mine = item;
     const home = root;

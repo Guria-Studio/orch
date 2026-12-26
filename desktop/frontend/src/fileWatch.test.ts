@@ -307,6 +307,16 @@ describe("failures in a row", () => {
     expect(b.at).toEqual([failed, failed + FRESH_RETRY_MS]);
   });
 
+  it("asks at once when the window shows during a long wait", async () => {
+    const b = failing();
+    b.watch.watchDir("/a", "", noop);
+    await b.scheduler.advance(70_000); // the wait is now 80 s
+    b.visibility.set(false);
+    b.at.length = 0;
+    b.visibility.set(true);
+    expect(b.at).toEqual([70_000]);
+  });
+
   it("keeps counting when the root is registered again", async () => {
     const b = failing();
     const stop = b.watch.watchDir("/a", "", noop);
@@ -435,6 +445,7 @@ describe("files", () => {
 
   it("goes by the stamp when the tab holds no version, without its ~", async () => {
     const b = heldFile("");
+    await b.say(file("x", "5:10", ""));
     await b.say(file("x", "5:10~", ""));
     await b.say(file("x", "5:10", ""));
     expect(b.heard).toEqual([]);
@@ -442,6 +453,22 @@ describe("files", () => {
     await b.say(file("x", "6:10", ""));
     expect(b.heard).toEqual(["changed"]);
     await b.say(file("x", "6:10", ""));
+    expect(b.heard).toEqual(["changed"]);
+  });
+
+  it("says changed for a young first stamp when the tab holds no version: it may have changed since the tab loaded it", async () => {
+    const b = heldFile("");
+    await b.say(file("x", "5:10~", ""));
+    await b.say(file("x", "5:10", ""));
+    expect(b.heard).toEqual(["changed"]);
+  });
+
+  it("says changed once when a file grows past what a read returns", async () => {
+    const b = heldFile("v1");
+    await b.say(file("x", "5:10", "v1"));
+    await b.say(file("x", "6:2000000", ""));
+    b.state.held = ""; // the tab read it again, and shows it cut
+    await b.say(file("x", "6:2000000", ""));
     expect(b.heard).toEqual(["changed"]);
   });
 
@@ -470,5 +497,56 @@ describe("files", () => {
     release(answer({ files: [file("x", "6:10", "v2")], dirs: [{ path: "lib", stamp: "h", gone: false }] }));
     await b.scheduler.advance(0);
     expect(heard).not.toHaveBeenCalled();
+  });
+});
+
+describe("a watcher that throws", () => {
+  const broken = () => {
+    throw new Error("boom");
+  };
+
+  it.each([
+    { what: "held()", held: broken, on: noop },
+    { what: "its callback", held: () => "v1", on: broken },
+  ])("in $what, does not take the other items with it, nor the next polls", async ({ held, on }) => {
+    const log = vi.spyOn(console, "error").mockImplementation(noop);
+    const b = bed();
+    const heard = vi.fn();
+    const changed = vi.fn();
+    b.watch.watchFile("/a", "bad", held, on);
+    b.watch.watchFile("/a", "good", () => "v1", heard);
+    b.watch.watchDir("/a", "lib", broken);
+    b.watch.watchDir("/a", "src", changed);
+    b.watch.watchDir("/b", "", noop);
+    await b.scheduler.advance(0);
+    b.queue.push(
+      answer({ files: [file("bad", "6:1", "v2"), file("good", "6:1", "v2")], dirs: [{ path: "lib", stamp: "h", gone: false }, { path: "src", stamp: "h", gone: false }], filesSeen: 2, dirsSeen: 2 }),
+    );
+    await b.tick();
+    expect(heard).toHaveBeenCalledWith("changed");
+    expect(changed).toHaveBeenCalledTimes(1);
+    const before = b.calls.length;
+    await b.tick(2);
+    expect(b.calls.length).toBe(before + 4); // two roots, two ticks
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+});
+
+describe("files that use up every call", () => {
+  it("leaves them out of the next call when no folder was looked at, once", async () => {
+    const b = bed();
+    b.watch.watchFile("/a", "x", () => "v", noop);
+    b.watch.watchDir("/a", "lib", noop);
+    await b.scheduler.advance(0);
+    const starved = () => answer({ truncated: true, filesSeen: 1, dirsSeen: 0 });
+    b.queue.push(starved(), starved());
+    await b.tick();
+    await b.tick();
+    expect(paths(b.last().files)).toEqual([]);
+    expect(paths(b.last().dirs)).toEqual(["lib"]);
+    // Still no folder looked at: the files get their turn again all the same.
+    await b.tick();
+    expect(paths(b.last().files)).toEqual(["x"]);
   });
 });
