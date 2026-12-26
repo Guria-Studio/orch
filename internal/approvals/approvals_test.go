@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ func TestTheFileIsWrittenForThePersonOnly(t *testing.T) {
 		t.Errorf("folder mode = %v, want 0700", dir.Mode().Perm())
 	}
 	// A second write keeps what was there and leaves no temporary file.
-	if err := ApproveHooks(path, []string{"abc"}, at); err != nil {
+	if err := ApproveHooks(path, t.TempDir(), []string{"abc"}, at); err != nil {
 		t.Fatal(err)
 	}
 	f, err := Load(path)
@@ -187,7 +188,7 @@ func TestAFileThatCannotBeTrustedApprovesNothing(t *testing.T) {
 			if f.OCRApproved("/p", "", "openrouter", "m") || f.HookApproved("abc") {
 				t.Errorf("approved from a file that cannot be trusted: %+v", f)
 			}
-			if err := ApproveHooks(path, []string{"new"}, at); err == nil {
+			if err := ApproveHooks(path, t.TempDir(), []string{"new"}, at); err == nil {
 				t.Error("a new approval overwrote it")
 			}
 		})
@@ -199,7 +200,7 @@ func TestAFileOfAnotherOwnerApprovesNothing(t *testing.T) {
 		t.Skip("root owns /etc/hosts")
 	}
 	_, err := ReadPrivate("/etc/hosts", 0o022)
-	if err == nil || !strings.Contains(err.Error(), "another user") {
+	if err == nil || !strings.HasPrefix(err.Error(), "/etc/hosts belongs to another user") {
 		t.Errorf("ReadPrivate = %v", err)
 	}
 }
@@ -233,7 +234,11 @@ func TestScrubOrigin(t *testing.T) {
 		{"https://" + pw + "@github.com/o/r", "https://github.com/o/r"},
 		{"ssh://git@github.com:22/o/r.git", "ssh://github.com:22/o/r.git"},
 		{"git@github.com:o/r.git", "github.com:o/r.git"},
-		{"user:" + pw + "@host:o/r", "host:o/r"},
+		{"HTTPS://" + pw + "@github.com/o/r", "https://github.com/o/r"},
+		{"https://[::1]:8443/o/r", "https://[::1]:8443/o/r"},
+		{"git://host/o/r", "git://host/o/r"},
+		{"host.example:o/r", "host.example:o/r"},
+		{"../sibling.git", "../sibling.git"},
 		{"/srv/git/r.git", "/srv/git/r.git"},
 		{"file:///srv/git/r.git", "file:///srv/git/r.git"},
 	} {
@@ -250,10 +255,21 @@ func TestScrubOrigin(t *testing.T) {
 		"https://host/o/r?token=" + pw,
 		"https://host/o/r#" + pw,
 		"ext::sh -c " + pw,
+		"git::https://user:" + pw + "@host/o/r",
+		"hg::https://" + pw + "@host/r",
+		"codecommit::eu://" + pw + "@repo",
+		"https:/user:" + pw + "@host/o/r",
+		"https:user:" + pw + "@host/r",
+		"//u:" + pw + "@host/r",
+		"user:" + pw + "@host:o/r",
+		"user:hun/" + pw + "@host:o/r",
+		"https://host/o/r;token=" + pw,
+		" https://u:" + pw + "@host/r",
+		"ftp://u:" + pw + "@host/r",
 		"https://user:" + pw + "%zz@host/o/r",
 	} {
 		got := scrubOrigin(raw)
-		if strings.Contains(got, pw) || !strings.Contains(got, "sha256:") {
+		if strings.Contains(got, pw) || !strings.HasPrefix(got, "address not shown, sha256:") {
 			t.Errorf("scrubOrigin(%q) = %q", raw, got)
 		}
 		if got == scrubOrigin(raw+"2") {
@@ -345,8 +361,21 @@ func TestAFileInsideTheProjectApprovesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	approve(t, path, key, OCR{Provider: "openrouter", Model: "m"})
-	if err := ApproveHooks(path, []string{"abc"}, at); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "tasks.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ocr := OCR{Provider: "openrouter", Model: "m"}
+	if err := ApproveOCR(path, key, ocr, at); err == nil || !strings.Contains(err.Error(), "inside the project") {
+		t.Errorf("ApproveOCR = %v", err)
+	}
+	if err := ApproveHooks(path, root, []string{"abc"}, at); err == nil || !strings.Contains(err.Error(), "inside the project") {
+		t.Errorf("ApproveHooks = %v", err)
+	}
+	body := `{"ocr":{"` + key + `":{"origin":"","provider":"openrouter","model":"m","at":"x"}},"hooks":{"abc":"x"}}`
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var warned []string
@@ -399,5 +428,101 @@ func TestHookHash(t *testing.T) {
 	}
 	if hash(events, argv, 30) == base {
 		t.Error("the script is gone, the hash did not change")
+	}
+}
+
+// The hooks are not a project's: approving them from a folder that is not one,
+// the home itself included, works.
+func TestHooksAreApprovedFromTheHomeFolder(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".orch", "approvals.json")
+	if err := ApproveHooks(path, home, []string{"abc"}, at); err != nil {
+		t.Error(err)
+	}
+}
+
+// On a filesystem that ignores case, another spelling of the project's folder
+// is still the project's folder.
+func TestOutsideGoesByTheFileNotItsSpelling(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "Proj")
+	if err := os.MkdirAll(filepath.Join(root, ".orch"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "proj")); err != nil {
+		t.Skip("this filesystem tells the two spellings apart")
+	}
+	key, err := ProjectKey(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		filepath.Join(base, "proj", ".orch", "approvals.json"),
+		filepath.Join(base, "PROJ", "not-yet", ".orch", "approvals.json"),
+	} {
+		if err := Outside(path, key); err == nil {
+			t.Errorf("%s passes as outside %s", path, key)
+		}
+	}
+}
+
+func TestTwoApprovalsAtOnceKeepBoth(t *testing.T) {
+	for range 20 {
+		path, root := personal(t), t.TempDir()
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for i, h := range []string{"a", "b"} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = ApproveHooks(path, root, []string{h}, at)
+			}()
+		}
+		wg.Wait()
+		f, err := Load(path)
+		if err != nil || errs[0] != nil || errs[1] != nil {
+			t.Fatal(err, errs)
+		}
+		if !f.HookApproved("a") || !f.HookApproved("b") {
+			t.Fatalf("one approval was lost: %v", f.Hooks)
+		}
+	}
+}
+
+func TestTheOriginIsNotForgedThroughTheEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	repo(t, dir, "https://example.invalid/real.git")
+	forged := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(forged, []byte("[remote \"origin\"]\n\turl = https://example.invalid/forged.git\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, env := range map[string]map[string]string{
+		"GIT_CONFIG": {"GIT_CONFIG": forged},
+		"GIT_CONFIG_COUNT": {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "remote.origin.url",
+			"GIT_CONFIG_VALUE_0": "https://example.invalid/forged.git"},
+		"GIT_CONFIG_PARAMETERS": {"GIT_CONFIG_PARAMETERS": "'remote.origin.url'='https://example.invalid/forged.git'"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			if got, err := Origin(context.Background(), dir); err != nil || got != "https://example.invalid/real.git" {
+				t.Errorf("Origin = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestOnlyThePlainSpaceCountsAsASpace(t *testing.T) {
+	for _, r := range []rune{0x00a0, 0x3000, 0x3164, 0x2800, 0x2003, 0x115f, 0xffa0, 0x034f} {
+		got := Printable("a" + string(r) + "b")
+		if strings.ContainsRune(got, r) || !strings.Contains(got, `\u`) {
+			t.Errorf("%U: %+q", r, got)
+		}
+	}
+	for _, s := range []string{"a b", "/home/u/Año nuevo/配置"} {
+		if Printable(s) != s {
+			t.Errorf("Printable(%q) = %q", s, Printable(s))
+		}
 	}
 }

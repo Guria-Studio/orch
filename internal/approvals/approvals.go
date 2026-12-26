@@ -196,6 +196,9 @@ func ApproveOCR(path, key string, e OCR, at time.Time) error {
 	if err := ValidOCR(e.Provider, e.Model); err != nil {
 		return err
 	}
+	if err := Outside(path, key); err != nil {
+		return err
+	}
 	e.At = at.UTC().Format(time.RFC3339)
 	return update(path, func(f *File) {
 		if f.OCR == nil {
@@ -205,8 +208,19 @@ func ApproveOCR(path, key string, e OCR, at time.Time) error {
 	})
 }
 
-// ApproveHooks writes the approval of these HookHashes.
-func ApproveHooks(path string, hashes []string, at time.Time) error {
+// ApproveHooks writes the approval of these HookHashes. root is where it is
+// asked from: the hooks are no project's, but a file inside the project there
+// is (a HOME set to a checkout) is refused like for OCR.
+func ApproveHooks(path, root string, hashes []string, at time.Time) error {
+	if isProject(root) {
+		key, err := ProjectKey(root)
+		if err != nil {
+			return err
+		}
+		if err := Outside(path, key); err != nil {
+			return err
+		}
+	}
 	return update(path, func(f *File) {
 		if f.Hooks == nil {
 			f.Hooks = map[string]string{}
@@ -215,6 +229,17 @@ func ApproveHooks(path string, hashes []string, at time.Time) error {
 			f.Hooks[h] = at.UTC().Format(time.RFC3339)
 		}
 	})
+}
+
+// isProject reports whether root holds an orch project. The home folder, where
+// a person runs `orch approve hooks` from, holds ~/.orch and is not one.
+func isProject(root string) bool {
+	for _, name := range []string{"tasks.json", ".orchestrator"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // update changes the file and replaces it in one rename, mode 0600. A file
@@ -227,6 +252,17 @@ func update(path string, change func(*File)) (err error) {
 	}
 	if err := checkDir(dir); err != nil {
 		return err
+	}
+	// Two approvals at once would each write what it read: the second waits.
+	// The lock is the folder's own, so it leaves no file, and reading never
+	// asks for it.
+	lock, err := os.Open(dir) // #nosec G304 -- the person's own folder
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()                                    // closing releases it
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil { // #nosec G115 -- a file descriptor fits in an int
+		return fmt.Errorf("lock %s: %w", Printable(dir), err)
 	}
 	f, err := Load(path)
 	if err != nil {
@@ -271,11 +307,10 @@ func Origin(ctx context.Context, root string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", root, "config", "--get", "remote.origin.url") // #nosec G204 -- fixed git arguments; root is the project root
-	// A git hook that runs orch exports these, and they would name another
-	// repository than root's.
+	// GIT_DIR, GIT_CONFIG and their like, exported by a git hook or set on
+	// purpose, would answer for another repository than root's.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return name == "GIT_DIR" || name == "GIT_COMMON_DIR" || name == "GIT_WORK_TREE"
+		return strings.HasPrefix(kv, "GIT_")
 	})
 	out, err := cmd.Output()
 	var exit *exec.ExitError
@@ -288,47 +323,70 @@ func Origin(ctx context.Context, root string) (string, error) {
 	return scrubOrigin(strings.TrimSpace(string(out))), nil
 }
 
-// scrubOrigin takes user and password out of a remote URL, in any spelling
-// git takes. A URL that cannot be taken apart for sure (a malformed one, a
-// query or a fragment, a helper's "name::address") may hold a credential
+var (
+	// A path with none of the characters a credential is written with.
+	originPath = regexp.MustCompile(`^[\p{L}\p{M}\p{N} ._~+/-]*$`)
+	originHost = regexp.MustCompile(`^([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?$`)
+	// [user@]host:path. The user part is dropped, and holds no ':'.
+	scpOrigin = regexp.MustCompile(`^(?:[^@:/\s]+@)?([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\]):([^:@]*)$`)
+)
+
+// scrubOrigin is the origin as it is stored and printed. Only the forms read
+// for sure stay readable: an http, https, ssh, git or file URL with its user
+// part removed, scp-like host:path, and a local path. Anything else (a remote
+// helper's "name::address", a mistyped URL, a query) may hold a credential
 // anywhere, so what is kept of it is a digest.
 func scrubOrigin(raw string) string {
-	digest := func() string {
-		sum := sha256.Sum256([]byte(raw))
-		return "sha256:" + hex.EncodeToString(sum[:])
-	}
-	switch {
-	case raw == "":
+	if raw == "" {
 		return ""
-	case Printable(raw) != raw || strings.Contains(raw, "::") && !strings.Contains(raw, "://"):
-		return digest()
-	case strings.Contains(raw, "://"):
+	}
+	if readable, ok := readOrigin(raw); ok {
+		return readable
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return "address not shown, sha256:" + hex.EncodeToString(sum[:])
+}
+
+func readOrigin(raw string) (string, bool) {
+	if scheme, _, isURL := strings.Cut(raw, "://"); isURL {
+		if !slices.Contains([]string{"http", "https", "ssh", "git", "file"}, strings.ToLower(scheme)) {
+			return "", false
+		}
 		u, err := url.Parse(raw)
-		if err != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
-			u.User == nil && strings.Contains(u.Path, "@") {
-			return digest()
+		if err != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+			u.Host != "" && !originHost.MatchString(u.Host) || !originPath.MatchString(u.Path) {
+			return "", false
 		}
 		u.User = nil
-		return u.String()
+		return u.String(), true
 	}
-	// scp-like, [user@]host:path, or a local path.
-	head, tail, slash := strings.Cut(raw, "/")
-	if i := strings.LastIndex(head, "@"); i >= 0 {
-		head = head[i+1:]
+	if m := scpOrigin.FindStringSubmatch(raw); m != nil {
+		// "https:/host" is a URL with a slash missing, not a host.
+		switch strings.ToLower(m[1]) {
+		case "http", "https", "ssh", "git", "file":
+			return "", false
+		}
+		return m[1] + ":" + m[2], originPath.MatchString(m[2])
 	}
-	if slash {
-		return head + "/" + tail
-	}
-	return head
+	return raw, originPath.MatchString(raw) && !strings.HasPrefix(raw, "//")
+}
+
+// visible reports whether r shows on a terminal as what it is. Of the spaces
+// only the plain one counts: the others, and the letters and symbols that are
+// drawn blank, would hide where a word ends.
+func visible(r rune) bool {
+	const blankBraille = 0x2800
+	return r == ' ' || unicode.IsGraphic(r) && !unicode.IsSpace(r) && r != blankBraille &&
+		!unicode.In(r, unicode.Zs, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // Printable is s as it can be put on a terminal: as it is when every
-// character is visible, else quoted with the others escaped.
+// character is visible, else quoted in ASCII with the others escaped.
 func Printable(s string) string {
-	if strings.IndexFunc(s, func(r rune) bool { return !unicode.IsGraphic(r) }) < 0 {
+	if strings.IndexFunc(s, func(r rune) bool { return !visible(r) }) < 0 {
 		return s
 	}
-	return strconv.Quote(s)
+	return strconv.QuoteToASCII(s)
 }
 
 // HookHash is what a hook's approval is for: its events, argv and timeout,
@@ -445,8 +503,17 @@ func (r *Reader) load() (File, string, bool) {
 
 // Outside refuses a personal file that is inside the project with this key:
 // it would be the project's, not the person's (a CI that sets HOME to the
-// checkout). A file or folder not there yet is judged by where it would be.
+// checkout). Folders are compared as files, not as text, so another spelling
+// of one is the same one; those not there yet are judged by where they would
+// be.
 func Outside(path, key string) error {
+	project, err := os.Stat(key)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	dir, rest := filepath.Dir(path), []string{}
 	for {
 		real, err := filepath.EvalSymlinks(dir)
@@ -460,10 +527,18 @@ func Outside(path, key string) error {
 		rest = append([]string{filepath.Base(dir)}, rest...)
 		dir = filepath.Dir(dir)
 	}
-	if rel, err := filepath.Rel(key, dir); err == nil && filepath.IsLocal(rel) {
-		return fmt.Errorf("%s is inside the project, so it approves nothing", Printable(path))
+	for {
+		info, err := os.Stat(dir)
+		switch {
+		case err == nil && os.SameFile(info, project):
+			return fmt.Errorf("%s is inside the project, so it approves nothing", Printable(path))
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			return err
+		case dir == filepath.Dir(dir):
+			return nil
+		}
+		dir = filepath.Dir(dir)
 	}
-	return nil
 }
 
 // OCR reports whether this provider and model are approved for the project,

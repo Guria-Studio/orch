@@ -2085,8 +2085,10 @@ flag skips that.
   `verify.review_model`. The approval is for that folder, with symlinks
   resolved: another clone, or the same one moved, asks again, and so does
   another provider, model or `origin`. The `origin` is kept without user or
-  password, as it is written: changing it from ssh to https asks again. An
-  address with a query or one that cannot be taken apart is kept as a digest.
+  password, as it is written: changing it from ssh to https asks again. Only
+  http, https, ssh, git and file URLs, `host:path` and local paths are kept
+  readable; any other address (a remote helper's `name::address`, one with a
+  query) is kept as a digest.
 - `orch approve hooks` shows each hook's events, command and timeout, and
   whether it is approved or new or changed. orch does not run hooks yet
   (F30.3.T2).
@@ -2108,13 +2110,20 @@ is unknown. An unknown key makes the file not parse.
 A hook's approval covers its events, argv, timeout and the content of every
 argv element that is an absolute path to a file, so a script named by its full
 path is covered too (`["/bin/sh", "/Users/me/x.sh"]`). **Not covered**: a
-script named by a relative path, and the files a script calls.
+script named by a relative path, a program found through `PATH`
+(`/usr/bin/env x`), the interpreter a script's `#!` line names, and the files a
+script calls. The hash is taken before the hook runs, not as it runs: a file
+changed in between is not seen.
 
 ### What an approval is worth
 
 These checks stop accidents and a cloned repository's settings, **not a hostile
 agent running as the same user**, which without a sandbox (macOS has none) can
-fake a terminal, unset the variable or write the file.
+fake a terminal, unset the variable or write the file. It can also ask the
+remote workspace daemon, which runs unconfined, for a terminal.
+
+A cloned project's own `verify.commands` run as you. An approval guards against
+the project's settings, not against code of it that you already run.
 
 With `dispatch.sandbox` (Linux), the agent's own process cannot open either
 file. That does not reach code the agent leaves behind to be run later outside

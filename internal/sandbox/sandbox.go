@@ -18,6 +18,7 @@
 package sandbox
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -171,25 +172,40 @@ func forbidden(p, home string) bool {
 	return p == "/" || (home != "" && home != "/" && isWithin(home, p)) || private(p, home)
 }
 
-// resolve follows the symlinks of p; a path that cannot be resolved (it does
-// not exist) is as it is.
-func resolve(p string) string {
+// resolve follows the symlinks of p, including those of the folders above a
+// part that does not exist yet and a symlink that leads nowhere yet.
+func resolve(p string) string { return follow(p, 40) }
+
+func follow(p string, links int) string {
 	if real, err := filepath.EvalSymlinks(p); err == nil {
 		return real
 	}
-	return p
+	parent := filepath.Dir(p)
+	if parent == p || links == 0 {
+		return p
+	}
+	if to, err := os.Readlink(p); err == nil {
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(follow(parent, links-1), to)
+		}
+		return follow(to, links-1)
+	}
+	return filepath.Join(follow(parent, links-1), filepath.Base(p))
 }
 
 // private reports whether a rule on p would reach one of privateHome: p is
-// one of them, inside one, or above one.
+// one of them, inside one, or above one, by the name they have under home or
+// by where that leads (a dotfiles folder behind ~/.orch).
 func private(p, home string) bool {
 	if home == "" || home == "/" {
 		return false
 	}
 	for _, rel := range privateHome {
-		dir := filepath.Join(home, rel)
-		if isWithin(p, dir) || isWithin(dir, p) {
-			return true
+		named := filepath.Join(home, rel)
+		for _, dir := range []string{named, resolve(named)} {
+			if isWithin(p, dir) || isWithin(dir, p) {
+				return true
+			}
 		}
 	}
 	return false

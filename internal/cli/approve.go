@@ -63,7 +63,7 @@ func newApproveCmd(flags *projectFlags) *cobra.Command {
 		return approveOCR(c, flags)
 	})
 	sub("hooks", "Let the hooks of ~/.orch/hooks.yaml run, as they are now", func(c *cobra.Command) error {
-		return approveHooks(c)
+		return approveHooks(c, flags)
 	})
 	return cmd
 }
@@ -109,9 +109,6 @@ func approveOCR(c *cobra.Command, flags *projectFlags) error {
 	if err != nil {
 		return err
 	}
-	if err := approvals.Outside(path, key); err != nil {
-		return err
-	}
 	file, err := approvals.Load(path)
 	if err != nil {
 		return err
@@ -147,7 +144,11 @@ func approveOCR(c *cobra.Command, flags *projectFlags) error {
 	return err
 }
 
-func approveHooks(c *cobra.Command) error {
+func approveHooks(c *cobra.Command, flags *projectFlags) error {
+	paths, err := config.ResolvePaths(flags.root, flags.id, flags.configPath)
+	if err != nil {
+		return err
+	}
 	hooksPath, err := hooks.Path()
 	if err != nil {
 		return err
@@ -201,7 +202,7 @@ func approveHooks(c *cobra.Command) error {
 	if err := saidYes(c); err != nil {
 		return err
 	}
-	if err := approvals.ApproveHooks(path, waiting, time.Now()); err != nil {
+	if err := approvals.ApproveHooks(path, paths.Root, waiting, time.Now()); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(out, "Approved.")
@@ -212,7 +213,11 @@ func approveHooks(c *cobra.Command) error {
 func quoted(argv []string) string {
 	out := make([]string, len(argv))
 	for i, a := range argv {
-		out[i] = strconv.Quote(a)
+		if approvals.Printable(a) == a {
+			out[i] = strconv.Quote(a)
+		} else {
+			out[i] = strconv.QuoteToASCII(a)
+		}
 	}
 	return strings.Join(out, " ")
 }

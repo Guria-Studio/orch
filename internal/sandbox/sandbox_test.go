@@ -157,6 +157,48 @@ func TestForNeverOpensThePersonalFiles(t *testing.T) {
 	}
 }
 
+// With ~/.orch a symlink, as a dotfiles folder makes it, naming where it
+// leads opens nothing either, whether the files are there yet or not.
+func TestForNeverOpensThePersonalFilesBehindASymlink(t *testing.T) {
+	for _, made := range []bool{true, false} {
+		home, dots := t.TempDir(), t.TempDir()
+		target := filepath.Join(dots, "orch")
+		if err := os.MkdirAll(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(home, ".orch")); err != nil {
+			t.Fatal(err)
+		}
+		allow := []string{dots, target, filepath.Join(target, "approvals.json"), filepath.Join(target, "hooks.yaml")}
+		if made {
+			for _, f := range allow[2:] {
+				if err := os.WriteFile(f, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		// And one file that is itself a symlink elsewhere.
+		elsewhere := filepath.Join(t.TempDir(), "hooks.yaml")
+		if !made {
+			if err := os.Symlink(elsewhere, filepath.Join(target, "hooks.yaml")); err != nil {
+				t.Fatal(err)
+			}
+			allow = append(allow, elsewhere, filepath.Dir(elsewhere))
+		}
+		for _, path := range allow {
+			o := testOptions(model.BackendClaude)
+			o.Home = home
+			o.Writable = []string{path}
+			p := For(o)
+			for _, got := range append(p.RW, p.RO...) {
+				if got == path {
+					t.Errorf("files there: %v: sandbox_allow %s is in the policy", made, path)
+				}
+			}
+		}
+	}
+}
+
 func TestWrapPutsTheCommandAfterTheDoubleDash(t *testing.T) {
 	got := Wrap("/usr/bin/orch", Policy{RW: []string{"/a"}, RO: []string{"/b"}}, []string{"claude", "-p", "--rw"})
 	want := "/usr/bin/orch sandbox-exec --rw /a --ro /b -- claude -p --rw"
