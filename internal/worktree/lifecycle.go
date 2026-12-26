@@ -993,11 +993,11 @@ func (m *Manager) runSetup(taskID, wtPath string, env []string) error {
 	if err == nil {
 		return nil
 	}
-	tail := strings.TrimSpace(string(out))
+	tail := shown(strings.TrimSpace(string(out)))
 	if len(tail) > 500 {
 		tail = "…" + tail[len(tail)-500:]
 	}
-	return fmt.Errorf("worktree: dispatch.worktree_setup %q failed for %s: %w: %s", m.Setup, taskID, err, tail)
+	return fmt.Errorf("worktree: dispatch.worktree_setup %q failed for %s: %w: %s", shown(m.Setup), taskID, err, tail)
 }
 
 // lockfiles are the installers' lockfiles: a merge that changes one brings
