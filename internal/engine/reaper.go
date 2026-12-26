@@ -854,8 +854,34 @@ func (s *Scheduler) CleanupWorktrees(ctx context.Context) {
 		s.logger().Warn("worktree: left in place, its task is still running", "task", e.Task.ID, "worktree", e.Dispatch.Cwd)
 		s.disown(e.Task.ID)
 	}
+	s.abortQueuedMerges(ctx)
 	if err := s.Worktree.RemoveAll(ctx); err != nil {
 		s.logger().Error("worktree: cleanup failed", "err", err)
+	}
+}
+
+// mergingWorktree is a worktree manager that can undo the merge of the base a
+// task's agent was to resolve.
+type mergingWorktree interface {
+	AbortMerge(ctx context.Context, taskID string) error
+}
+
+// abortQueuedMerges undoes the merges left for an attempt this run will not
+// start: the next run knows nothing of them, and a worktree mid-merge blocks
+// its task. It takes the conflict up again from the task's committed work.
+// What a failed attempt had resolved, uncommitted, goes with the merge.
+func (s *Scheduler) abortQueuedMerges(ctx context.Context) {
+	wt, ok := s.Worktree.(mergingWorktree)
+	if !ok {
+		return
+	}
+	for id := range s.conflictRetry {
+		if s.inFlightIDs()[id] {
+			continue
+		}
+		if err := wt.AbortMerge(ctx, id); err != nil {
+			s.logger().Warn("worktree: aborting the queued merge failed", "task", id, "err", err)
+		}
 	}
 }
 

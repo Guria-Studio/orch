@@ -687,6 +687,20 @@ func conflictMarked(content string) bool {
 	return strings.Contains(content, "\n<<<<<<< ") && strings.Contains(content, "\n>>>>>>> ")
 }
 
+// AbortMerge undoes a merge left in progress in taskID's worktree, and does
+// nothing when there is none.
+func (m *Manager) AbortMerge(taskID string) error {
+	wt := m.WorktreePath(taskID)
+	if !pathExists(wt) || m.verifyWorktree(taskID, wt) != nil {
+		return nil
+	}
+	if _, err := m.run(taskID, "git", "-C", wt, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); err != nil {
+		return nil
+	}
+	_, err := m.run(taskID, "git", "-C", wt, "merge", "--abort")
+	return err
+}
+
 // Marked names the files to which taskID's branch adds a conflict between it
 // and base: markers closed with base's own name, which a merge of base writes,
 // in what differs from their common commit, committed or not. Lines base

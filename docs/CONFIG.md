@@ -1637,7 +1637,8 @@ and time, and the next agent works on what the last one left. Work in which
 the guard finds something it blocks is not carried: the next agent starts
 without it, and it stays on the local salvage branch. An attempt that was
 resolving a merge and ends unresolved, failed, stopped or with its model
-server down, is not committed: the next agent gets the merge to resolve. Work
+server down, is not committed: the next agent gets the merge to resolve. A run that ends before that attempt aborts the merge, and the next
+one takes the task up again from its committed work. Work
 is not published while it adds conflict markers closed with the base branch's
 name, committed or not; markers the base already has, or written under other
 names, are content.
