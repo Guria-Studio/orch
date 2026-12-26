@@ -1,16 +1,20 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"slices"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/graph"
+	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/router"
 )
@@ -61,7 +65,9 @@ type validatePayload struct {
 //
 // Go only too: graph.Advise (F28), what is worth a look before a run — a task
 // too big for its small route, a task with no estimate. It has its own list,
-// which the counts and the exit code leave out.
+// which the counts and the exit code leave out. It is also the one check that
+// goes by the database's statuses (withLastStatuses): no other needs a
+// database.
 //
 // Deliberately NOT ported, all Python-only checks with no Go home yet:
 // `preflight.validate_config_shape` (config.yaml key/type shape),
@@ -132,10 +138,12 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 					routes = routerKeys
 				}
 				problems = append(problems, graph.Validate(tf.Tasks, routes)...)
+				current := tf.Tasks
 				if cfgErr == nil {
 					problems = append(problems, specProblems(paths.Root, cfg.Config.SpecRoot, cfg.Config.Dispatch.BaseBranch, tf.Tasks)...)
+					current = withLastStatuses(cmd.Context(), paths, cfg.Config, tf.Tasks)
 				}
-				for _, a := range graph.Advise(tf.Tasks, smallRoute) {
+				for _, a := range graph.Advise(current, smallRoute) {
 					advice = append(advice, a.Problem())
 				}
 			case errors.Is(tasksErr, os.ErrNotExist):
@@ -175,6 +183,26 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().BoolVar(&checkFiles, "files", false,
 		"Also check that parent dirs of each task.files[] entry exist + are writable (not implemented yet)")
 	return cmd
+}
+
+// withLastStatuses is a copy of tasks with the status the last run left in the
+// database, which is where `done` is written; tasks.json keeps the status it
+// was saved with (review checklist rule 30). With no database, or one that
+// cannot be read, the tasks come back as they are: a static check does not
+// fail, or say anything, because of it.
+func withLastStatuses(ctx context.Context, paths config.Paths, cfg config.Config, tasks []model.Task) []model.Task {
+	statuses, err := project.LastStatuses(ctx, paths, cfg)
+	if err != nil {
+		slog.Debug("validate: the statuses of the last run could not be read", "err", err)
+		return tasks
+	}
+	out := slices.Clone(tasks)
+	for i := range out {
+		if status, ok := statuses[out[i].ID]; ok {
+			out[i].Status = status
+		}
+	}
+	return out
 }
 
 // buildValidatePayload groups problems by kind and computes the exit code,

@@ -108,7 +108,7 @@ It also gives **advice**, in a list of its own: the task runs as it is, but look
 - **`size.estimate`** — the task's route has `task_size: small` and the estimate is over 1 h.
 - **`estimate.missing`** — the task has no estimate, on any route, so its agent gets the default time limit.
 
-A task whose `status` in `tasks.json` is `done` gets no advice.
+A `done` task gets no advice. Its status is the one the last run left in the project's database, which `orch validate` reads without creating, migrating or changing it. With no database, or one that cannot be read, it is the one in `tasks.json`. Nothing else in the report depends on the database.
 
 ```
 $ orch validate

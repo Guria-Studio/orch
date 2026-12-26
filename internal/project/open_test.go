@@ -2,6 +2,8 @@ package project
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -50,6 +52,44 @@ func TestOpenTasksAreHydrated(t *testing.T) {
 	}
 	if defs.Tasks[0].Status != model.StatusTodo {
 		t.Errorf("Definitions status = %q, want the file's todo", defs.Tasks[0].Status)
+	}
+}
+
+// LastStatuses finds the project's database where the config puts it, and its
+// rows by the project's id: two projects can share one file. It opens nothing
+// for writing, so a project with no database is left with none.
+func TestLastStatuses(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	cfg := config.Config{State: config.State{SQLitePath: "shared.db"}}
+	paths, err := config.ResolvePaths(root, "demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := LastStatuses(ctx, paths, cfg); err != nil || len(got) != 0 {
+		t.Errorf("with no database: %v, %v; want no statuses and no error", got, err)
+	}
+	if _, err := os.Stat(paths.StateDir()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the state folder is there after the read (%v)", err)
+	}
+
+	for id, status := range map[string]model.Status{"demo": model.StatusDone, "other": model.StatusBlocked} {
+		p, err := OpenWith(ctx, config.Paths{Root: root, ID: id, Layout: paths.Layout},
+			config.Config{State: config.State{SQLitePath: paths.SQLitePath(cfg)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Backend.Bootstrap(ctx, []model.Task{{ID: "T-1", Status: status}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := LastStatuses(ctx, paths, cfg)
+	if err != nil || len(got) != 1 || got["T-1"] != model.StatusDone {
+		t.Errorf("LastStatuses = %v, %v; want T-1 done", got, err)
 	}
 }
 

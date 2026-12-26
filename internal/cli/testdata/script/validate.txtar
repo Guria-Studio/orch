@@ -89,6 +89,34 @@ cmp stdout want/warned
 stdout '"summary":\{"total":1,"by_kind":\{"router.missing":1\},"errors":1,"warnings":0\},"exit_code":2,"advice":\[\{"task_id":"NOEST",[^\]]*"kind":"estimate.missing",[^\]]*\}\]\}$'
 ! stdout 'size\.'
 
+# None of that opened a database: a project that never ran still has no state
+# folder.
+! exists advice/.orchestrator/state
+! exists quiet/.orchestrator/state
+
+# A run writes `done` only in the database, so there advice goes by it: RAN is
+# done in it and `todo` in tasks.json, and REOPENED the other way round. The
+# file still says what it said, and reading the database leaves no file behind.
+exec orch task set --id RAN --status done --project-root ran --project-id ran
+exec orch task set --id REOPENED --status todo --project-root ran --project-id ran
+exec orch validate --json --project-root ran --project-id ran
+! stderr .
+stdout '"errors":\[\],"summary":\{"total":0,"by_kind":\{\},"errors":0,"warnings":0\},"exit_code":0,"advice":\[\{"task_id":"REOPENED",[^\]]*\}\]\}$'
+! stdout '"task_id":"RAN"'
+exec orch validate --project-root ran --project-id ran
+cmp stdout want/ran
+exists ran/.orchestrator/state/ran/orch.db
+! exists ran/.orchestrator/state/ran/orch.db-wal
+! exists ran/.orchestrator/state/ran/orch.db-shm
+
+# A database that cannot be read is as good as none: the file's status, the
+# same output, and not a word on stderr.
+cp junk.db ran/.orchestrator/state/ran/orch.db
+exec orch validate --project-root ran --project-id ran
+! stderr .
+cmp stdout want/ran-by-the-file
+cmp ran/.orchestrator/state/ran/orch.db junk.db
+
 -- broken/tasks.json --
 {"meta":{},"phases":[],"tasks":[
   {"id":"A","phase":0,"title":"A","model":"claude/claude-sonnet-4-6","dependencies":[]}
@@ -196,3 +224,38 @@ estimate.missing  A     estimateHours  has no estimate; its agent gets the defau
   {"id":"BIG","phase":0,"title":"Too big","model":"pi/qwen","dependencies":[],"estimateHours":1.5,"files":["a.go","b.go","c.go","d.go","e.go"]},
   {"id":"NOEST","phase":0,"title":"No estimate","model":"claude/claude-sonnet-4-6","dependencies":[]}
 ]}
+-- ran/tasks.json --
+{"meta":{},"phases":[],"tasks":[
+  {"id":"RAN","phase":0,"title":"Done by a run","model":"pi/qwen","status":"todo","dependencies":[]},
+  {"id":"REOPENED","phase":0,"title":"Opened again","model":"pi/qwen","status":"done","dependencies":[]}
+]}
+-- ran/scripts/task-start.sh --
+#!/usr/bin/env bash
+exit 0
+-- ran/.orchestrator/config.yaml --
+state:
+  backend: sqlite
+-- ran/.orchestrator/model_router.yaml --
+pi/qwen:
+  backend: pi
+  cli_model: ollama/qwen3-coder
+  tier: cheap
+  task_size: small
+claude/claude-sonnet-4-6:
+  backend: claude
+  cli_model: claude-sonnet-4-6
+  tier: standard
+-- want/ran --
+orch validate · project=ran
+0 error(s) · 0 warning(s) · 0 total
+1 advice (exit code unchanged)
+KIND              TASK      FIELD          MESSAGE
+estimate.missing  REOPENED  estimateHours  has no estimate; its agent gets the default time limit
+-- want/ran-by-the-file --
+orch validate · project=ran
+0 error(s) · 0 warning(s) · 0 total
+1 advice (exit code unchanged)
+KIND              TASK  FIELD          MESSAGE
+estimate.missing  RAN   estimateHours  has no estimate; its agent gets the default time limit
+-- junk.db --
+this is not a database
