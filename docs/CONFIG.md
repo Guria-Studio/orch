@@ -236,8 +236,8 @@ creates, and any task whose estimate is 0. It replaces the 60-second floor such
 a task used to get, which killed it in its first minute. A task with an
 estimate keeps `estimateHours × default_timeout_multiplier`.
 
-A timeout is not retried, since a hung agent would only hang again. The one
-exception: when the agent's log was still growing as the timeout fired (written
+A timeout is not retried unless `retry.timeout.max_attempts` is written, since a
+hung agent would only hang again. The one other exception: when the agent's log was still growing as the timeout fired (written
 in the last quarter of the timeout, at most the last two minutes), the agent
 was working rather than hung, and the task gets one more attempt with twice the
 time. That happens once per task and run.
