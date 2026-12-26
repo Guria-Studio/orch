@@ -197,6 +197,7 @@ func TestIdleTrafficStaysUnderBudget(t *testing.T) {
 		bridge:  b,
 		servers: s.List,
 		notice:  func(n Notice) { t.Errorf("nothing changed, yet a notice: %+v", n) },
+		lang:    func() string { return "en" },
 		label:   func(string) {},
 	}
 
