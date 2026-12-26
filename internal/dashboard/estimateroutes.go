@@ -2,10 +2,12 @@ package dashboard
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/estimate"
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/router"
 )
 
@@ -43,7 +45,18 @@ func (s *Server) handleEstimate(w http.ResponseWriter, r *http.Request) {
 	if rErr != nil {
 		rtr = router.Router{}
 	}
+	// As `orch run --small`.
+	var skip map[string]bool
+	if small, _ := strconv.ParseBool(r.URL.Query().Get("only_small")); small {
+		events, err := s.state.AllEvents(ctx, 0)
+		if err != nil {
+			s.failRead(w, "estimate", err)
+			return
+		}
+		skip = project.NotSmall(view.Tasks, rtr, events)
+	}
 	writeJSON(w, http.StatusOK, estimate.Compute(estimate.Input{
+		Skip:  skip,
 		Tasks: view.Tasks, Routes: rtr, Spend: spend, Prices: s.pricing(),
 		Slots: cfg.Concurrency.GlobalMax, TypicalTokens: cfg.TypicalDispatchToken,
 	}))

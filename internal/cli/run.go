@@ -71,6 +71,10 @@ func newRunCmd(flags *projectFlags) *cobra.Command {
 		"auto dispatches everything ready; semi asks before each critical task")
 	cmd.Flags().IntVar(&opts.maxTasks, "max-tasks", 0,
 		"Start at most this many tasks (their retries do not count); 0 means no limit")
+	cmd.Flags().BoolVar(&opts.small, "small", false,
+		"Start only tasks whose route takes small tasks (task_size: small); the others, and what depends on them, wait")
+	cmd.Flags().DurationVar(&opts.stopAfter, "stop-after", 0,
+		"Start nothing more after this long (90m, 6h); what is running finishes")
 	cmd.Flags().StringVar(&opts.only, "only", "",
 		"Only dispatch tasks whose id matches this glob (dependencies still resolve across the whole DAG)")
 	cmd.Flags().BoolVar(&opts.taskLocks, "task-locks", false,
@@ -91,6 +95,8 @@ type runOptions struct {
 	taskLocks    bool
 	worktreeMode bool
 	noPush       bool
+	small        bool
+	stopAfter    time.Duration
 	// runID names the run; empty means a fresh session id. `orch bench`
 	// picks it up front so it can read the run's receipt while it is going.
 	runID string
@@ -128,6 +134,10 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	default:
 		return withExitCode(1, fmt.Errorf(
 			"--mode %q: expected %q or %q", opts.mode, engine.ModeAuto, engine.ModeSemi))
+	}
+
+	if opts.stopAfter < 0 {
+		return withExitCode(1, fmt.Errorf("--stop-after %s: expected a length of time, such as 90m or 6h", opts.stopAfter))
 	}
 
 	paths, cfg, err := loadProjectConfig(flags)
@@ -181,6 +191,8 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		Mode:         engine.Mode(opts.mode),
 		MaxTasks:     opts.maxTasks,
 		Only:         opts.only,
+		OnlySmall:    opts.small,
+		StopAfter:    opts.stopAfter,
 		TaskLocks:    opts.taskLocks,
 		WorktreeMode: opts.worktreeMode,
 		NoPush:       opts.noPush,
@@ -302,7 +314,11 @@ func noteEstimate(ctx context.Context, w io.Writer, p *project.Project, queue *e
 	for i := range tasks {
 		tasks[i].Status, _ = queue.Status(tasks[i].ID)
 	}
-	e, err := p.EstimateTasks(ctx, tasks, opts.only, opts.maxTasks, nil)
+	estimateOf := p.EstimateTasks
+	if opts.small {
+		estimateOf = p.EstimateSmallTasks
+	}
+	e, err := estimateOf(ctx, tasks, opts.only, opts.maxTasks, nil)
 	if err != nil {
 		return
 	}
@@ -397,7 +413,7 @@ func notePreflight(ctx context.Context, w io.Writer, p *project.Project, run *en
 	}
 	src := preflight.Source{
 		Tasks: tasks, Events: events, Root: p.Paths.Root, Routes: run.Router, Config: p.Config,
-		Only: opts.only, MaxTasks: opts.maxTasks, Providers: states,
+		Only: opts.only, MaxTasks: opts.maxTasks, OnlySmall: opts.small, Providers: states,
 		WorktreeMode: opts.worktreeMode || p.Config.Dispatch.WorktreeMode,
 	}
 	problems := awaitPreflight(w, time.After(preflightSlow), func() []preflight.Problem {
