@@ -342,7 +342,7 @@ const PAGE = 1500; // lines drawn before "show more"
 const bg = (k: string) => (k === "add" ? "bg-emerald-500/10" : k === "del" ? "bg-red-500/10" : "");
 const gutter = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/50");
 
-function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Finding[] }) {
+export function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Finding[] }) {
   const t = useT();
   const hunks = useMemo(() => parsePatch(file.patch ?? ""), [file.patch]);
   // A finding sits under its line when the diff has that line on the new

@@ -3,6 +3,7 @@ import { en } from "./en";
 import { es } from "./es";
 import { pt } from "./pt";
 import type { en as missing } from "./parts/missing";
+import type { en as packages } from "./parts/packages";
 import type { en as quit } from "./parts/quit";
 import type { en as runfeed } from "./parts/runfeed";
 
@@ -14,7 +15,7 @@ import type { en as runfeed } from "./parts/runfeed";
 export type Plural = { one: string; other: string };
 export type Dictionary = Record<keyof typeof en, string | Plural>;
 // The dictionary's keys, and those a lazy chunk adds with it (addMessages).
-export type MessageKey = keyof Dictionary | keyof typeof runfeed | keyof typeof missing | keyof typeof quit;
+export type MessageKey = keyof Dictionary | keyof typeof runfeed | keyof typeof missing | keyof typeof quit | keyof typeof packages;
 export type Vars = Record<string, string | number>;
 
 export type Lang = "en" | "es" | "pt";
