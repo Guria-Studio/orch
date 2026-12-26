@@ -119,6 +119,10 @@ misturá-las — cada tarefa vai para a CLI para a qual o seu modelo é roteado
 
 Você só precisa das CLIs para as quais suas tarefas são de fato roteadas.
 
+Para deixar as tarefas pequenas com um modelo aberto, mais barato, siga o
+[guia de modelos abertos](OPEN-MODELS.pt.md) ([en](OPEN-MODELS.en.md) ·
+[es](OPEN-MODELS.es.md)).
+
 Rode `orch doctor` a qualquer momento para ver o que está realmente
 acessível — veja [§13](#13-quando-algo-falha).
 
