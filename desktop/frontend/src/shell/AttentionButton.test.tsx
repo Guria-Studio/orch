@@ -172,7 +172,7 @@ describe("AttentionButton with paused servers", () => {
     const errors = vi.spyOn(console, "error");
     mount([down("http://a:1 (down): pi/a"), down("http://b:1 (failing): pi/b")]);
     fireEvent.click(screen.getByRole("button", { name: "2 need you" }));
-    expect(screen.getAllByText("Model server down")).toHaveLength(2);
+    expect(screen.getAllByText("Model server not available")).toHaveLength(2);
     expect(screen.getByText("http://a:1 (is not answering): pi/a")).toBeTruthy();
     expect(screen.getByText("http://b:1 (keeps failing): pi/b")).toBeTruthy();
     expect(errors).not.toHaveBeenCalled(); // one task, one reason: still two keys

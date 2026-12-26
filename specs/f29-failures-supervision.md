@@ -362,7 +362,7 @@ key by `cause`; without one, or with `attempt`, it reads as today.
 | `runfeed.ev.route_paused` (reason `down`, or none) | Model server down, waiting | Servidor del modelo caído, esperando | Servidor do modelo fora do ar, aguardando |
 | `runfeed.ev.route_paused_key` | Model server rejects the key, waiting | El servidor del modelo rechaza la clave, esperando | O servidor do modelo recusa a chave, aguardando |
 | `runfeed.ev.route_paused_failing` | Model server keeps failing, waiting | El servidor del modelo sigue fallando, esperando | O servidor do modelo continua falhando, aguardando |
-| `runfeed.ev.route_resumed` | Model server is back | El servidor del modelo volvió | O servidor do modelo voltou |
+| `runfeed.ev.route_resumed` | Going on with the model server | Se retoma el servidor del modelo | Retomando o servidor do modelo |
 | `runfeed.ev.handover_capped` | Hand-over cap reached | Tope de traspasos alcanzado | Limite de repasses atingido |
 | `runfeed.ev.escalate_verify` | Handed over: checks kept failing | Traspasada: las comprobaciones siguieron fallando | Repassada: as verificações continuaram falhando |
 | `runfeed.ev.escalate_failed` | Handed over: the agent kept failing | Traspasada: el agente siguió fallando | Repassada: o agente continuou falhando |
@@ -1001,7 +1001,7 @@ gains `ServerEvents(ctx) ([]Event, error)`: the project's `route_paused` and
 
 | Web key | en | es | pt |
 |---|---|---|---|
-| `now.server_down` | Model server down: {detail} | Servidor del modelo caído: {detail} | Servidor do modelo fora do ar: {detail} |
+| `now.server_down` | Model server not available: {detail} | Servidor del modelo no disponible: {detail} | Servidor do modelo indisponível: {detail} |
 
 Done when: these tests pass and were seen failing first —
 in `internal/project/attention_test.go`: one item for a server with two routes and two
@@ -1035,9 +1035,9 @@ icon and a text per kind (`:350`, `:363`).
 
 | Key | en | es | pt |
 |---|---|---|---|
-| `agentsPanel.attention.reason.server_down` | Model server down | Servidor del modelo caído | Servidor do modelo fora do ar |
-| `home.attention.server_down` | model server down | servidor del modelo caído | servidor do modelo fora do ar |
-| system notice (`desktop/notices.go`) | %s waits: its model server is down | %s espera: el servidor de su modelo está caído | %s está esperando: o servidor do modelo está fora do ar |
+| `agentsPanel.attention.reason.server_down` | Model server not available | Servidor del modelo no disponible | Servidor do modelo indisponível |
+| `home.attention.server_down` | model server not available | servidor del modelo no disponible | servidor do modelo indisponível |
+| system notice (`desktop/notices.go`) | %s waits: its model server is not available | %s espera: el servidor de su modelo no está disponible | %s está esperando: o servidor do modelo não está disponível |
 
 Done when: these tests pass and were seen failing first —
 in `desktop/notices_test.go`, `desktop/frontend/src/attention.test.ts` and
@@ -1178,7 +1178,7 @@ happened. Update `desktop/README.md`: this card, the new mark and the paused ser
 | `home.away.done` | Finished: {count} | Terminadas: {count} | Concluídas: {count} |
 | `home.away.handed` | Handed over: | Traspasadas: | Repassadas: |
 | `home.away.blocked` | Blocked: | Bloqueadas: | Bloqueadas: |
-| `home.away.paused` | Model server down: {server} | Servidor del modelo caído: {server} | Servidor do modelo fora do ar: {server} |
+| `home.away.paused` | Model server not available: {server} | Servidor del modelo no disponible: {server} | Servidor do modelo indisponível: {server} |
 | `home.away.resumed` | Model server was down and came back: {server} | El servidor del modelo cayó y volvió: {server} | O servidor do modelo caiu e voltou: {server} |
 | `home.away.capped` | The run stopped at the hand-over cap | La ejecución paró en el tope de traspasos | A execução parou no limite de repasses |
 | `home.away.run` | The run ended: {reason} | La ejecución terminó: {reason} | A execução terminou: {reason} |

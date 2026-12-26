@@ -45,7 +45,7 @@ describe("Home with a paused model server", () => {
     const errors = vi.spyOn(console, "error");
     setLanguage("es");
     render(<Home workspaces={[workspace]} conversations={[]} chatOrder={[]} onInit={vi.fn()} onOpenFolder={vi.fn()} onOpenTask={vi.fn()} onOpenChat={vi.fn()} />);
-    expect(await screen.findByTitle("http://a:1 (rechaza la clave): pi/a")).toHaveProperty("textContent", "servidor del modelo caído");
+    expect(await screen.findByTitle("http://a:1 (rechaza la clave): pi/a")).toHaveProperty("textContent", "servidor del modelo no disponible");
     expect(screen.getByText("bloqueada: no token")).toBeTruthy();
     expect(errors).not.toHaveBeenCalled(); // two rows of one task need two keys
     errors.mockRestore();

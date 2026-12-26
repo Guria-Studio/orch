@@ -641,9 +641,9 @@ describe("NowPage: a model server that is down", () => {
   afterEach(() => setLanguage("en"))
 
   it.each([
-    ["en", "Model server down: ", "is not answering", "keeps failing"],
-    ["es", "Servidor del modelo caído: ", "no responde", "sigue fallando"],
-    ["pt", "Servidor do modelo fora do ar: ", "não responde", "continua falhando"],
+    ["en", "Model server not available: ", "is not answering", "keeps failing"],
+    ["es", "Servidor del modelo no disponible: ", "no responde", "sigue fallando"],
+    ["pt", "Servidor do modelo indisponível: ", "não responde", "continua falhando"],
   ] as const)("says it in %s, in the server's order", (lang, words, down, failing) => {
     setLanguage(lang)
     const { container } = renderPage()
@@ -670,7 +670,7 @@ describe("NowPage: a model server that is down", () => {
   it("shows a detail of another shape as it is", () => {
     state.now = { ...base(), needs_attention: { items: [item("server_down", "F2.T3", "", "http://a:1: pi/a")], total: 1 } }
     renderPage()
-    expect(within(attentionSection()).getByTitle("Model server down: http://a:1: pi/a")).toBeInTheDocument()
+    expect(within(attentionSection()).getByTitle("Model server not available: http://a:1: pi/a")).toBeInTheDocument()
   })
 
   it("counts each server, two found by one task, under keys of their own", () => {
@@ -678,7 +678,7 @@ describe("NowPage: a model server that is down", () => {
     renderPage()
     const section = attentionSection()
     expect(within(section).getByText("4")).toBeInTheDocument()
-    expect(within(section).getByTitle("Model server down: http://127.0.0.1:8080 (is not answering): pi/qwen-local")).toBeInTheDocument()
+    expect(within(section).getByTitle("Model server not available: http://127.0.0.1:8080 (is not answering): pi/qwen-local")).toBeInTheDocument()
     expect(errors.mock.calls.flat().join(" ")).not.toContain("same key")
     errors.mockRestore()
   })

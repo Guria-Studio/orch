@@ -136,7 +136,7 @@ export const es = {
   "now.run_died": "La corrida murió",
   "now.run_died_detail": "Su proceso ya no existe. Al iniciar una corrida se continúa desde donde quedó.",
   "now.question": "Su agente hizo una pregunta. Abre la tarea para leerla.",
-  "now.server_down": "Servidor del modelo caído: {detail}",
+  "now.server_down": "Servidor del modelo no disponible: {detail}",
   "now.server_reason.down": "no responde",
   "now.server_reason.key": "rechaza la clave",
   "now.server_reason.failing": "sigue fallando",

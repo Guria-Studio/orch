@@ -136,7 +136,7 @@ export const pt = {
   "now.run_died": "A execução morreu",
   "now.run_died_detail": "O processo não existe mais. Iniciar uma execução continua de onde parou.",
   "now.question": "O agente fez uma pergunta. Abra a tarefa para lê-la.",
-  "now.server_down": "Servidor do modelo fora do ar: {detail}",
+  "now.server_down": "Servidor do modelo indisponível: {detail}",
   "now.server_reason.down": "não responde",
   "now.server_reason.key": "recusa a chave",
   "now.server_reason.failing": "continua falhando",

@@ -376,7 +376,7 @@ describe("buildFeed: failures and hand-overs", () => {
   });
 
   it("says that a server is back", () => {
-    for (const [lang, words] of [["en", "Model server is back"], ["es", "El servidor del modelo volvió"], ["pt", "O servidor do modelo voltou"]] as const) {
+    for (const [lang, words] of [["en", "Going on with the model server"], ["es", "Se retoma el servidor del modelo"], ["pt", "Retomando o servidor do modelo"]] as const) {
       setLanguage(lang);
       const r = one("route_resumed", { server, routes: ["pi/qwen-local"], waited_s: 90 });
       expect([rowText(r), r.detail, r.severity]).toEqual([words, server, "info"]);

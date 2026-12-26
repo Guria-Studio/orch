@@ -81,7 +81,7 @@ func TestANewItemGivesItsNoticeInEachLanguage(t *testing.T) {
 		"en": {
 			project.AttentionRunDied:    "The run died with work left",
 			project.AttentionQuestion:   "T1 asks a question: Title T1",
-			project.AttentionServerDown: "T1 waits: its model server is down: Title T1",
+			project.AttentionServerDown: "T1 waits: its model server is not available: Title T1",
 			project.AttentionBlocked:    "T1 is blocked: Title T1",
 			project.AttentionStalled:    "The agent of T1 stalled: Title T1",
 			project.AttentionLooping:    "The agent of T1 is looping: Title T1",
@@ -91,21 +91,21 @@ func TestANewItemGivesItsNoticeInEachLanguage(t *testing.T) {
 		"es": {
 			project.AttentionRunDied:    "La ejecución murió con trabajo pendiente",
 			project.AttentionQuestion:   "T1 hace una pregunta: Title T1",
-			project.AttentionServerDown: "T1 espera: el servidor de su modelo está caído: Title T1",
+			project.AttentionServerDown: "T1 espera: el servidor de su modelo no está disponible: Title T1",
 			project.AttentionBlocked:    "T1 está bloqueada: Title T1",
 			project.AttentionStalled:    "El agente de T1 está detenido: Title T1",
 			project.AttentionLooping:    "El agente de T1 está en bucle: Title T1",
-			project.AttentionCIFailing:  "El CI de T1 está fallando: Title T1",
+			project.AttentionCIFailing:  "La CI de T1 está fallando: Title T1",
 			"from_a_newer_server":       "T1 requiere atención: Title T1",
 		},
 		"pt": {
 			project.AttentionRunDied:    "A execução morreu com trabalho pendente",
 			project.AttentionQuestion:   "T1 faz uma pergunta: Title T1",
-			project.AttentionServerDown: "T1 está esperando: o servidor do modelo está fora do ar: Title T1",
+			project.AttentionServerDown: "T1 está esperando: o servidor do modelo não está disponível: Title T1",
 			project.AttentionBlocked:    "T1 está bloqueada: Title T1",
 			project.AttentionStalled:    "O agente de T1 está parado: Title T1",
 			project.AttentionLooping:    "O agente de T1 está em loop: Title T1",
-			project.AttentionCIFailing:  "O CI de T1 está falhando: Title T1",
+			project.AttentionCIFailing:  "A CI de T1 está falhando: Title T1",
 			"from_a_newer_server":       "T1 precisa de atenção: Title T1",
 		},
 	} {
@@ -197,9 +197,9 @@ func TestAServersItemIsNotTheTasksNorAnotherServers(t *testing.T) {
 
 	got := readings(app(nil), app(nil, one, blocked), app(nil, one, blocked), app(nil, one, two, blocked), app(nil, down("http://a:1 (failing): pi/a, pi/c"), two, blocked))
 	want := [][]string{
-		{"T1 waits: its model server is down, Title T1"},
+		{"T1 waits: its model server is not available, Title T1"},
 		nil,
-		{"T1 waits: its model server is down: Title T1"},
+		{"T1 waits: its model server is not available: Title T1"},
 		nil,
 	}
 	if !slices.EqualFunc(got, want, func(a []Notice, b []string) bool { return slices.Equal(bodies(a), b) }) {

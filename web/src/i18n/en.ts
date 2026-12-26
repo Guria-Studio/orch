@@ -132,7 +132,7 @@ export const en = {
   "now.run_died": "The run died",
   "now.run_died_detail": "Its process is gone. Starting a run goes on from where it was.",
   "now.question": "Its agent asked a question. Open the task to read it.",
-  "now.server_down": "Model server down: {detail}",
+  "now.server_down": "Model server not available: {detail}",
   "now.server_reason.down": "is not answering",
   "now.server_reason.key": "rejects the key",
   "now.server_reason.failing": "keeps failing",
