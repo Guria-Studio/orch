@@ -323,8 +323,9 @@ is read from `Section` and the prompt is today's, byte for byte.
 **Who fills them.** `spawnOne` in `internal/engine/scheduler.go`, where it builds the
 options: `Small` is `route.SmallTasks()`, with the route of this attempt (D3).
 `Section` is `project.SpecSection(workdir, SpecRoot, task.SpecRef)`, only when
-`Small` is true, `specState` is `prompt.SpecUnchecked` and the ref has an anchor:
-without one `SpecSection` returns the whole file. A read error is logged and leaves
+`Small` is true, `specState` is `prompt.SpecUnchecked`, the ref has an anchor
+and its file is inside the project: without an anchor `SpecSection` returns the
+whole file. A read error is logged and leaves
 it empty.
 
 **What `Render` does with `Small`.**
@@ -353,8 +354,11 @@ as today; if it is still over and the section is inside, use the second form bef
 cutting any description.
 
 The section goes through `fence`, as the description does. Update the package
-comment that says specs are never inlined. The reviewer's prompt
-(`internal/verify`) is not touched.
+comment that says specs are never inlined. The code of the reviewer's prompt
+(`internal/verify`) is not touched, but it reads the same `SpecSection`, so its
+section of the spec changes with it: a task's section now keeps the subheadings of
+the task's own level (`### Contract`), and higher ones that come before its fields,
+and a `#` line inside a `~~~` or longer fence no longer cuts it.
 
 Done when: these tests pass and were seen failing first —
 in `internal/prompt/small_test.go`: a section that fits is inside the block with its
