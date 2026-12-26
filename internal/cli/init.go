@@ -175,7 +175,13 @@ func newInitCmd(flags *projectFlags) *cobra.Command {
 			}
 
 			recordInitTemplate(res.Root, opts.Template)
-			printInitResult(cmd, res, opts, discoveryLine(res.Root, opts.Models, failed))
+			// "First:" names the branch tasks will start from, which a recipe
+			// changes.
+			shown := opts
+			if recipe.Executor(rcp.Recipe) != "" {
+				shown.BaseBranch = rcp.BaseBranch()
+			}
+			printInitResult(cmd, res, shown, discoveryLine(res.Root, opts.Models, failed))
 			// Economic and Own decided where finished tasks go.
 			if recipe.Executor(rcp.Recipe) == "" {
 				if err := runLocallyWhenNoForge(res.Root, false, func(format string, a ...any) {

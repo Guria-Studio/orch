@@ -93,8 +93,8 @@ type Request struct {
 	Lists scaffold.ModelLists
 }
 
-// workBranch is the branch tasks land on.
-func (r Request) workBranch() string {
+// BaseBranch is the branch Economic and Own have tasks land on.
+func (r Request) BaseBranch() string {
 	if r.WorkBranch == "" {
 		return DefaultWorkBranch
 	}
@@ -167,7 +167,7 @@ func Apply(req Request) (Report, error) {
 		}
 	}
 	if req.New {
-		if err := makeWorkBranch(&rep, p.root, req.workBranch()); err != nil {
+		if err := makeWorkBranch(&rep, p.root, req.BaseBranch()); err != nil {
 			return rep, err
 		}
 	}
@@ -212,10 +212,14 @@ func resolve(req Request) (want plan, provider, review string, err error) {
 		provider = want.ocrProvider
 	}
 	review = req.Review
+	// OpenRouter's key is what Economic is about, as the wizard offers it.
+	if want.executor == model.BackendOpencode && req.Exec != "" && !strings.HasPrefix(req.Exec, config.DefaultOCRProvider+"/") {
+		return want, "", "", fmt.Errorf("the %s recipe takes one of OpenRouter's models (%s/…), not %s", req.Recipe, config.DefaultOCRProvider, req.Exec)
+	}
 	if provider == config.DefaultOCRProvider {
 		review = strings.TrimPrefix(review, provider+"/")
 	}
-	if err := branchProblem(req.workBranch()); err != nil {
+	if err := branchProblem(req.BaseBranch()); err != nil {
 		return want, "", "", err
 	}
 	switch {
@@ -239,12 +243,12 @@ func Check(req Request) error {
 		return err
 	}
 	cli := string(want.executor)
-	listed := req.Lists[want.executor]
+	listed := Models(want.executor, req.Lists[want.executor])
 	if len(listed) == 0 {
 		if !req.Installed(want.executor) {
 			return fmt.Errorf("%s is not installed", cli)
 		}
-		return fmt.Errorf("%s lists no model: %s", cli, LoginHint(want.executor))
+		return NoModel(want.executor)
 	}
 	models := []string{req.Exec}
 	// OpenRouter's models are the ones opencode lists under it; a server's own
@@ -258,6 +262,24 @@ func Check(req Request) error {
 		}
 	}
 	return nil
+}
+
+// Models are those of b's list that its recipe can use: OpenRouter's for
+// opencode, all of pi's.
+func Models(b model.Backend, listed []string) []string {
+	if b != model.BackendOpencode {
+		return listed
+	}
+	return slices.DeleteFunc(slices.Clone(listed), func(m string) bool { return !strings.HasPrefix(m, config.DefaultOCRProvider+"/") })
+}
+
+// NoModel says the CLI of a recipe lists nothing it can use.
+func NoModel(b model.Backend) error {
+	what := "no model"
+	if b == model.BackendOpencode {
+		what = "no OpenRouter model"
+	}
+	return fmt.Errorf("%s lists %s: %s", b, what, LoginHint(b))
 }
 
 // Executor is the CLI that does the small tasks of a recipe, "" for Simple.
@@ -498,7 +520,7 @@ func planConfig(rep *Report, req Request, want plan, provider, review string, p 
 		rep.left(per, fmt.Sprintf("it is %v", now))
 	}
 
-	branch := req.workBranch()
+	branch := req.BaseBranch()
 	if !req.New {
 		rep.left("vcs.provider", "to have tasks land on a local branch, set by hand: vcs.provider: "+config.VCSProviderLocal)
 		rep.left("dispatch.base_branch", "to have tasks land on a local branch: git branch "+branch+

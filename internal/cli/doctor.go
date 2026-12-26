@@ -151,6 +151,11 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 				Provider:     cfg.VCS.Provider,
 				Host:         cfg.VCS.Host,
 			})...)
+			if cfg.Dispatch.WorktreeMode {
+				if c, ok := doctor.CheckBaseBranch(paths.Root, cfg.Dispatch.BaseBranch); ok {
+					checks = append(checks, c)
+				}
+			}
 			checks = append(checks, doctor.CheckMCPConfig(paths.Root))
 			checks = append(checks, doctor.CheckCIStack(paths.Root))
 			if cfg.VCS.AutoPR && cfg.VCS.Provider != config.VCSProviderLocal {

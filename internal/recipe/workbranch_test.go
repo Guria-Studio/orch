@@ -102,7 +102,7 @@ func TestWorkBranchWithNoCommit(t *testing.T) {
 	if hasBranch(root, "orch/work") {
 		t.Error("a branch was made")
 	}
-	if !strings.Contains(said(rep), "no commit") || !strings.Contains(said(rep), "git branch orch/work") {
+	if !strings.Contains(said(rep), "no commit") {
 		t.Errorf("no warning:\n%s", said(rep))
 	}
 	if cfg := load(t, root).config; cfg.VCS.PRBase != "trunk" {
@@ -111,7 +111,7 @@ func TestWorkBranchWithNoCommit(t *testing.T) {
 
 	// Nor in a folder that is no repository, which leaves pr_base to origin's default.
 	root = project(t)
-	if rep = apply(t, economic(root)); !strings.Contains(said(rep), "git init") {
+	if rep = apply(t, economic(root)); !strings.Contains(said(rep), "no git repository") {
 		t.Errorf("no warning:\n%s", said(rep))
 	}
 	if cfg := load(t, root).config; cfg.VCS.PRBase != "" {

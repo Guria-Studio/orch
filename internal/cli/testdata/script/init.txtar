@@ -143,8 +143,8 @@ stderr 'nextjs-saas'
 
 # ---- the wizard: Enter through it, in a fresh repo (#376) -----------------
 #
-# Three questions — project id, template, the gate — each answered with an
-# empty line. The lines hold a single space: TrimSpace makes them Enter, and a
+# Four questions — project id, template, recipe (F31), the gate — each
+# answered with an empty line. The lines hold a single space: TrimSpace makes them Enter, and a
 # txtar file's trailing blank lines are not something to depend on. It used to
 # refuse the first Enter ("project id: value required") for ever.
 # A repository the way `git init` leaves it: no commit, and a branch that is
@@ -152,7 +152,7 @@ stderr 'nextjs-saas'
 exec git init -q -b trunk fresh-repo
 env PATH=$WORK/bin:$ORCH_BIN_DIR
 cd fresh-repo
-stdin $WORK/enter3.txt
+stdin $WORK/enter4.txt
 exec orch init
 stdout 'project id \(fresh-repo\)'
 stdout 'project root     .*fresh-repo$'
@@ -186,7 +186,7 @@ cd $WORK
 exec git init -q -b main loud-repo
 env PATH=$WORK/bin:$ORCH_BIN_DIR
 cd loud-repo
-stdin $WORK/enter3-yes.txt
+stdin $WORK/enter4-yes.txt
 exec orch init
 stdout '✓ orch project initialized at .*loud-repo$'
 grep 'report_findings:\n  enabled: true' .orchestrator/config.yaml
@@ -230,11 +230,13 @@ exit 1
 -- ocfail/git --
 #!/bin/sh
 PATH=$FULLPATH exec git "$@"
--- enter3.txt --
+-- enter4.txt --
  
  
  
--- enter3-yes.txt --
+ 
+-- enter4-yes.txt --
+ 
  
  
  

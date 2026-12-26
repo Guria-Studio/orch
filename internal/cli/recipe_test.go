@@ -33,6 +33,10 @@ func recipeCLIs(t *testing.T, names ...string) {
 	}
 	for _, name := range names {
 		script := scripts[name]
+		// "-empty" lists nothing; "-free" only a model that is not OpenRouter's.
+		if name == "opencode-free" {
+			name, script = "opencode", "echo opencode/free-model"
+		}
 		name = strings.TrimSuffix(name, "-empty")
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { // #nosec G306 -- a fake CLI must be executable
 			t.Fatal(err)
@@ -150,8 +154,10 @@ func TestInitRefusesARecipe(t *testing.T) {
 			[]string{"--recipe", "own", "--exec", "mine/gone", "--review", "glm", "--ocr-provider", "lab"}, "does not list"},
 		"not installed": {[]string{"claude"}, economicFlags, "opencode is not installed"},
 		// "-empty" is a CLI that lists nothing.
-		"no list":                {[]string{"claude", "opencode-empty"}, economicFlags, "opencode auth login"},
-		"no claude nor codex":    {[]string{"opencode"}, economicFlags, "claude or codex"},
+		"no list":             {[]string{"claude", "opencode-empty"}, economicFlags, "opencode auth login"},
+		"no claude nor codex": {[]string{"opencode"}, economicFlags, "claude or codex"},
+		"a model that is not OpenRouter's": {[]string{"claude", "opencode"},
+			[]string{"--recipe", "economic", "--exec", "opencode/free", "--review", "z-ai/glm-4.6"}, "openrouter/"},
 		"an unknown recipe":      {[]string{"claude"}, []string{"--recipe", "cheap"}, "simple, economic or own"},
 		"a model with no recipe": {[]string{"claude"}, []string{"--exec", "x/y"}, "--recipe"},
 	} {
@@ -213,5 +219,18 @@ func TestRecipeModels(t *testing.T) {
 	got = read()
 	if got.Pi != nil || len(got.Errors) != 1 || !strings.Contains(got.Errors[0], "pi") {
 		t.Errorf("with no pi: %+v", got)
+	}
+}
+
+func TestRecipeModelsAreOpenRouters(t *testing.T) {
+	recipeCLIs(t, "claude", "opencode-free", "pi")
+	out, err := runOrch(t, "", "recipe", "models", "--json")
+	var got recipeModels
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got.Opencode != nil || len(got.Errors) != 1 || !strings.Contains(got.Errors[0], "no OpenRouter model") ||
+		!strings.Contains(got.Errors[0], "opencode auth login") {
+		t.Errorf("models = %+v", got)
 	}
 }

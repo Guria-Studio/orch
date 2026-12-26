@@ -165,8 +165,8 @@ func listedModels(ctx context.Context, b model.Backend) ([]string, map[string]st
 	if l, ok := p.(providers.ModelLister); ok {
 		ids = l.ParseModels(out)
 	}
-	if len(ids) == 0 {
-		return nil, nil, fmt.Errorf("%s lists no model: %s", b, recipe.LoginHint(b))
+	if ids = recipe.Models(b, ids); len(ids) == 0 {
+		return nil, nil, recipe.NoModel(b)
 	}
 	return ids, providers.PiContexts(out), nil
 }

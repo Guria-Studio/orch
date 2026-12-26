@@ -32,17 +32,18 @@ func currentBranch(root string) string {
 
 // makeWorkBranch creates name where HEAD is, or says why it did not.
 func makeWorkBranch(rep *Report, root, name string) error {
-	const commit = `git add -A && git commit -m "orch init" && git branch `
 	has := func(ref string) bool {
 		return gitCommand(root, "rev-parse", "--verify", "--quiet", ref+"^{commit}").Run() == nil
 	}
+	// The line that makes it is worktree.BaseProblem's, which init prints
+	// under "First:" and a run and doctor repeat: one line, said once here.
 	switch {
 	case gitCommand(root, "rev-parse", "--is-inside-work-tree").Run() != nil:
-		rep.Notes = append(rep.Notes, fmt.Sprintf("This is no git repository, so no branch %s was made, and tasks cannot start without it: git init && %s%s", name, commit, name))
+		rep.Notes = append(rep.Notes, fmt.Sprintf("This is no git repository, so no branch %s was made: the line under \"First:\" makes it.", name))
 	case has("refs/heads/" + name):
 		rep.left("branch "+name, "already there: finished tasks land on it as it is")
 	case !has("HEAD"):
-		rep.Notes = append(rep.Notes, fmt.Sprintf("There is no commit yet, so no branch %s was made, and tasks cannot start without it: %s%s", name, commit, name))
+		rep.Notes = append(rep.Notes, fmt.Sprintf("There is no commit yet, so no branch %s was made: the line under \"First:\" makes it.", name))
 	default:
 		if out, err := gitCommand(root, "branch", name).CombinedOutput(); err != nil {
 			return fmt.Errorf("git branch %s: %s", name, strings.TrimSpace(string(out)))

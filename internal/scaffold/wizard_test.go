@@ -492,3 +492,11 @@ func TestWizardWithNoPlannerOffersOnlySimple(t *testing.T) {
 		t.Errorf("recipe %q, %v\n%s", s.opts.Recipe, s.err, s.transcript)
 	}
 }
+
+// A template's config gets the packaged verify block, so review is on there.
+func TestWizardSaysWhatWillReviewATemplate(t *testing.T) {
+	s := runWizard(t, []string{"proj", "", "y"}, Options{Template: "python-api"}, false)
+	if s.err != nil || !strings.Contains(s.transcript, "another one of claude, codex reviews") {
+		t.Errorf("%v\n%s", s.err, s.transcript)
+	}
+}

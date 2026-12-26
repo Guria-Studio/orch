@@ -136,11 +136,15 @@ func whoReviews(template string) string {
 		} `yaml:"verify"`
 	}
 	raw, err := configFor(template)
+	// A config with no verify block gets the packaged one (writer.verify).
+	if err == nil && !reVerifyBlock.Match(raw) {
+		raw, err = packagedDefault("config.yaml")
+	}
 	if err == nil {
 		err = yaml.Unmarshal(raw, &cfg)
 	}
 	if err != nil || !cfg.Verify.Enabled {
-		return "off: this template does not turn verify on"
+		return "off: this template turns verify off"
 	}
 	var installed []string
 	for _, b := range ci.ReviewBackends {
