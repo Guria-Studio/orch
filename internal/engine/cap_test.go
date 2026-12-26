@@ -159,9 +159,15 @@ func TestTheCapLetsThreeThroughAndStopsTheRun(t *testing.T) {
 	code, err := f.run(t)
 	blocked := f.wantCapped(t, 3, code, err)
 
-	// The fifth never started, and stays todo.
-	if status, _ := f.s.Queue.Status("C-5"); blocked != "C-5" && status != model.StatusTodo {
-		t.Errorf("C-5 = %s, want todo", status)
+	// The fifth stays todo, unless a slot was free for it before the cap: then
+	// it failed too, and nothing takes it over.
+	started := slices.ContainsFunc(f.events(EventDispatch), func(e recordedEvent) bool { return e.taskID == "C-5" })
+	want := model.StatusTodo
+	if started {
+		want = model.StatusBlocked
+	}
+	if status, _ := f.s.Queue.Status("C-5"); blocked != "C-5" && status != want {
+		t.Errorf("C-5 = %s, want %s (started: %v)", status, want, started)
 	}
 	// Another run can take every task.
 	for _, id := range f.ids {
