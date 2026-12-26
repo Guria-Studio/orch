@@ -1639,6 +1639,8 @@ an agent that is working:
   files have been looked at twice, 30 seconds or more apart.
 - A loop only by a `vague` repeat, or with files changing between the calls, is
   not cut.
+- **An ACP agent, for a loop**: orch does not read its calls. Silence still cuts
+  it.
 - With `watch.enabled: false` or `cut_stuck_small: false`, never.
 
 **An agent whose command only waits is cut.** An `ssh` command, a container, a
