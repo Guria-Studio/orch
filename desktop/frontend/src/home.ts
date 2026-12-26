@@ -32,6 +32,7 @@ export type Now = {
   attention: Blocker[] | null;
   waiting_for_budget: BudgetWaiting[] | null;
   needs_attention?: NeedsAttention; // absent from an older server, or a failed read
+  summary?: { done: number; total: number }; // the project's tasks
 };
 
 // Whether orch is running the project: "live" while the server judges, from
@@ -146,6 +147,17 @@ export const attentionHidden = (list: ProjectNow[]): number =>
     const served = listOf(x);
     return n + (served ? served.total - served.items.length : 0);
   }, 0);
+
+// The projects whose last run ended stuck or failed with work left: with nothing
+// on the list, nothing goes on there until a person starts a run again. The
+// notice of that end reads the same reason (desktop/notices.go), which an older
+// server does not give.
+export const unfinishedRuns = (list: ProjectNow[]): ProjectTasks[] =>
+  list.flatMap(({ project: p, now }) => {
+    const end = (now ? now.run : p.run)?.end_reason;
+    const left = now?.summary ? now.summary.done < now.summary.total : p.tasks.some((x) => x.status !== "done");
+    return (end === "stuck" || end === "failed") && left ? [p] : [];
+  });
 
 // The agents at work across projects, newest first. A stalled or looping one
 // that Needs attention shows is there instead.

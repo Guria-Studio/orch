@@ -18,6 +18,7 @@ export const en = {
 
   "home.attention.title": "Needs attention",
   "home.attention.none": "Nothing needs you right now.",
+  "home.attention.run_unfinished": "No task is waiting for you, but the run stopped before it finished. It is up to you to start it again.",
   "home.attention.blocked": "blocked: {reason}",
   "home.attention.blocked_plain": "blocked",
   "home.attention.stalled": "stalled: the agent went silent",
@@ -67,6 +68,7 @@ export const es = {
 
   "home.attention.title": "Requiere atención",
   "home.attention.none": "Nada requiere tu atención ahora.",
+  "home.attention.run_unfinished": "Ninguna tarea te espera, pero la ejecución se detuvo antes de terminar. Te toca volver a iniciarla.",
   "home.attention.blocked": "bloqueada: {reason}",
   "home.attention.blocked_plain": "bloqueada",
   "home.attention.stalled": "atascada: el agente dejó de escribir",
@@ -116,6 +118,7 @@ export const pt = {
 
   "home.attention.title": "Precisa de atenção",
   "home.attention.none": "Nada precisa de você agora.",
+  "home.attention.run_unfinished": "Nenhuma tarefa espera por você, mas a execução parou antes de terminar. Cabe a você iniciá-la de novo.",
   "home.attention.blocked": "bloqueada: {reason}",
   "home.attention.blocked_plain": "bloqueada",
   "home.attention.stalled": "travada: o agente parou de escrever",

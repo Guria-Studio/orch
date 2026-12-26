@@ -3,7 +3,7 @@ import { AlertTriangle, CirclePause, CircleX, Clock, Hourglass, MessageCircleQue
 import { ago, canInitOrch, projectBase, type Workspace } from "../api";
 import type { Conversation } from "../chat";
 import type { CiResponse } from "../delivery";
-import { attentionHidden, engine, forge, homeConversations, needsAttention, quotaChips, workingNow, type Attention, type Engine, type Now, type ProjectNow } from "../home";
+import { attentionHidden, engine, forge, homeConversations, needsAttention, quotaChips, unfinishedRuns, workingNow, type Attention, type Engine, type Now, type ProjectNow } from "../home";
 import { useT } from "../i18n";
 import { hostTone, needsAnswer, type HostTone, type ServerInfo } from "../servers";
 import { mergeQuotas, type Quota } from "./Usage";
@@ -90,6 +90,7 @@ export function Home(props: Props) {
   const attention = needsAttention(list);
   const working = workingNow(list);
   const hidden = attentionHidden(list);
+  const unfinished = unfinishedRuns(list);
   const chips = quotaChips(mergeQuotas(Object.values(quotas).map((q) => q?.providers ?? []), Date.now()));
   const chats = homeConversations(props.conversations, props.chatOrder);
 
@@ -152,7 +153,13 @@ export function Home(props: Props) {
 
         <section>
           <h2 className={h2}>{t("home.attention.title")}</h2>
-          {attention.length === 0 ? (
+          {attention.length === 0 && unfinished.length > 0 ? (
+            unfinished.map((p) => (
+              <p key={p.root} className="px-2 text-muted-fg/80">
+                <span className="text-fg">{p.project_name || p.project_id}</span> · {t("home.attention.run_unfinished")}
+              </p>
+            ))
+          ) : attention.length === 0 ? (
             <p className="px-2 text-muted-fg/80">{t("home.attention.none")}</p>
           ) : (
             <ul>
