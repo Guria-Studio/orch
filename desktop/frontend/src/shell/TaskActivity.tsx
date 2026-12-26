@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, LoaderCircle, MessageSquare, Play, Wrench } from "lucide-react";
 import { ago, projectBase, type ProjectRef, type ProjectTasks, type Task, type TaskComment } from "../api";
 import { fmt, hasKey, t as tr, useT } from "../i18n";
+import type { Severity } from "../runFeed";
 import { NOTE_KINDS, taskComments } from "../taskOverview";
 import { taskBase } from "../taskApi";
 
@@ -86,6 +87,29 @@ const GOOD = new Set(["success", "pr_merged", "pr_auto_merged", "ci_success", "v
 const BAD = new Set(["fail", "timeout"]);
 const WARN = new Set(["verify_failed", "block", "ci_blocked", "ci_failure_retry", "ci_conflict_retry", "budget_pause", "agent_stalled", "agent_looping", "model_mismatch", "files_overlap", "branch_conflict", "semantic_collision", "queue_ejected", "issue_close_failed"]);
 
+// An event with no words above has the run panel's feed's, and its weight
+// (runFeed.ts, which has every event orch writes): a run's end, a budget wait
+// that is over. It loads when one shows, so it stays out of the main entry.
+type Feed = typeof import("../runFeed");
+let feed: Feed | null = null;
+const FEED_DOT: Record<Severity, string> = { ok: "bg-emerald-500", info: "bg-sky-500", warn: "bg-yellow-500", err: "bg-red-500", muted: "bg-muted-fg" };
+
+function useEventItems(events: Event[]): Item[] {
+  const [, setLoaded] = useState(false);
+  const missing = events.some((e) => !verbOf(e.event_type));
+  useEffect(() => {
+    if (!missing) return;
+    import("../runFeed").then(
+      (m) => {
+        feed = m;
+        setLoaded(true);
+      },
+      () => {}, // the type's own words stay
+    );
+  }, [missing]);
+  return events.map(eventItem);
+}
+
 type Item = { at: string; who: string; verb: string; body?: string; dot: string; muted: boolean; operator: boolean; comment: boolean };
 
 function eventItem(e: Event): Item {
@@ -102,6 +126,11 @@ function eventItem(e: Event): Item {
         : ["operator_stop", "task_edited", "task_added"].includes(t)
           ? tr("tasks.who.operator")
           : "orch";
+  const said = verbOf(t) ? undefined : feed?.buildFeed({ events: [e], lines: [], offsetMin: 0 })[0];
+  if (feed && said && "key" in said.text) {
+    // A whole sentence, so nobody is named before it.
+    return { at: e.ts, who: "", verb: feed.rowText(said), body: said.detail, dot: FEED_DOT[said.severity], muted: true, operator: false, comment: false };
+  }
   const verb =
     t === "dispatch"
       ? tr("tasks.ev.dispatch", { attempt: String(extra.attempt ?? ""), model: String(extra.cli_model ?? e.backend ?? "") })
@@ -143,10 +172,10 @@ export function TaskActivity({ project, task, compact = false }: { project: Proj
   const t = useT();
   const [tab, setTab] = useState<"all" | "comments" | "agent">("all"); // callers key it by task id
   const live = task.status === "in-progress";
-  const events = useEvents(project, task.id, live, task.last_updated);
+  const events = useEventItems(useEvents(project, task.id, live, task.last_updated));
   const cs = taskComments(task);
   // orch's own comments restate an event the timeline already shows.
-  const timeline = [...events.map(eventItem), ...cs.filter((c) => events.length === 0 || c.author !== "orch").map(commentItem)].sort(
+  const timeline = [...events, ...cs.filter((c) => events.length === 0 || c.author !== "orch").map(commentItem)].sort(
     (a, b) => (Date.parse(a.at) || Infinity) - (Date.parse(b.at) || Infinity),
   );
   const shown = tab === "comments" ? cs.filter((c) => c.author !== "orch").map(commentItem) : timeline;
@@ -194,7 +223,7 @@ function Timeline({ items, compact }: { items: Item[]; compact: boolean }) {
           </span>
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-baseline gap-x-1.5">
-              <span className={`font-medium ${x.muted ? "text-muted-fg" : ""}`}>{x.who}</span>
+              {x.who && <span className={`font-medium ${x.muted ? "text-muted-fg" : ""}`}>{x.who}</span>}
               <span className="text-muted-fg">{x.verb}</span>
               {x.operator && <span className="rounded border border-line-strong px-1 text-[10px] text-muted-fg">{t("tasks.activity.operator_note")}</span>}
               {x.at && (
@@ -272,8 +301,9 @@ function AgentLog({ project, task, live, compact }: { project: ProjectRef; task:
 export function ProjectActivity({ project, onOpenTask }: { project: ProjectTasks; onOpenTask: (id: string) => void }) {
   const t = useT();
   const events = useEvents(project, "", true, "", 30, 10_000);
+  const items = useEventItems(events);
   const titles = new Map(project.tasks.map((x) => [x.id, x.title]));
-  const latest = [...events].reverse();
+  const latest = events.map((e, i) => ({ e, x: items[i] })).reverse();
   return (
     <div className="flex flex-col gap-2 px-3 py-3 text-xs">
       <h2 className="font-medium text-muted-fg">{t("shell.activity.latest", { name: project.project_name || project.project_id })}</h2>
@@ -282,8 +312,7 @@ export function ProjectActivity({ project, onOpenTask }: { project: ProjectTasks
         <p className="py-4 text-center text-muted-fg">{t("shell.activity.none")}</p>
       ) : (
         <ol className="flex flex-col">
-          {latest.map((e, i) => {
-            const x = eventItem(e);
+          {latest.map(({ e, x }, i) => {
             const id = e.task_id ?? "";
             return (
               <li key={`${e.ts}-${i}`}>
@@ -297,7 +326,8 @@ export function ProjectActivity({ project, onOpenTask }: { project: ProjectTasks
                   <span className={`size-1.5 shrink-0 rounded-full ${x.dot}`} />
                   {id && <span className="shrink-0 font-mono text-2xs text-muted-fg">{id}</span>}
                   <span className="min-w-0 flex-1 truncate">
-                    <span className={x.muted ? "text-muted-fg" : ""}>{x.who}</span> <span className="text-muted-fg">{x.verb}</span>
+                    {x.who && <span className={x.muted ? "text-muted-fg" : ""}>{x.who} </span>}
+                    <span className="text-muted-fg">{x.verb}</span>
                   </span>
                   <time dateTime={e.ts} title={fmt.dateTime(e.ts)} className="shrink-0 text-2xs tabular-nums text-muted-fg">
                     {ago(e.ts)}
