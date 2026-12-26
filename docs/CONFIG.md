@@ -2155,6 +2155,16 @@ The size belongs to the route, not to the task. When a `failover` or an
 `escalation_model` moves a task to another route, that attempt has the size of the
 route it lands on.
 
+**A small task stays in its files.** With `verify.enabled`, an attempt on a small
+route whose task lists `files` fails the verify when its change touches another
+path; a rename counts as both its names, and an entry may be a file, a directory
+or a glob. Also allowed: the lockfiles of `package.json`, `go.mod`, `Cargo.toml`
+and `pyproject.toml`, new files whose name says they are tests (`_test.go`,
+`.test.`, `.spec.`, `test_*.py`), and what orch itself leaves in the worktree
+(`.orch-ci-feedback.md`, `.orch-package.diff`, `.orch/knowledge/`,
+`.orchestrator/`). A task with no `files`, and an attempt on any other route, are
+not held to a list.
+
 **`server` (F29).** Where the model server of the route answers, so that orch can
 tell a server that is down from a task that failed.
 

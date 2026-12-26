@@ -115,6 +115,9 @@ func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) contrac
 			return contract.VerifyResult{Failure: failure}
 		}
 	}
+	if failure := v.outsideScope(ctx, req); failure != "" {
+		return contract.VerifyResult{Failure: failure}
+	}
 	if len(changed) > 0 {
 		// A project's own verify script can scope itself to the change (#498).
 		req.Env = withVar(req.Env, "ORCH_CHANGED_FILES="+strings.Join(changed, "\n"))

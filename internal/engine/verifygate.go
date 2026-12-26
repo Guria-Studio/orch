@@ -94,6 +94,9 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 		ClosesPackage: closesPackage, ClosesPhase: closesPhase,
 	}
 	s.fillE2EMark(&req, d.Req.TaskID)
+	if d.Req.Route.SmallTasks() {
+		req.ScopeFiles = task.Files
+	}
 	res := s.Verifier.Verify(ctx, req)
 	out.VerifyFailure, out.E2E, out.Verify = res.Failure, res.E2E, &res
 	out.VerifyBaseMoved = out.VerifyBaseMoved || baseMoved

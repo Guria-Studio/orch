@@ -79,8 +79,7 @@ const (
 	MethodSearchBatch  = "search.batch"  // notification {id, seq, event}
 
 	// F7.1: orch on the server (C10). orch.http is served by the daemon's
-	// in-process portfolio; orch.init and run.* answer remote.protocol
-	// {detail: "not implemented"} until F7.2 and F7.3.
+	// in-process portfolio, and orch.init by its host's orch.
 	MethodOrchHTTP  = "orch.http"  // workspace.HTTPRequest → workspace.HTTPResponse
 	MethodOrchInit  = "orch.init"  // {root} → {output}
 	MethodRunStart  = "run.start"  // {root, trusted} → workspace.RunState; trusted is the hash of the commands the person allowed (F27.3)

@@ -66,3 +66,24 @@ func TestInitRecipeOfAnOlderServer(t *testing.T) {
 		t.Errorf("init: %v", err)
 	}
 }
+
+// Plain init reaches the server too: with no recipe chosen, a remote folder is
+// initialized by its server's orch.
+func TestInitOnAServer(t *testing.T) {
+	c, daemon := wireClient(t)
+	var sent json.RawMessage
+	daemon.Handle(wire.MethodOrchInit, func(_ context.Context, p json.RawMessage) (any, error) {
+		sent = p
+		return map[string]string{"output": "done"}, nil
+	})
+	out, err := c.Orch().Init(ctxT(t), "/srv/app")
+	if err != nil || out != "done" || string(sent) != `{"root":"/srv/app"}` {
+		t.Errorf("init = %q, %v; sent %s", out, err, sent)
+	}
+
+	old, _ := wireClient(t)
+	_, err = old.Orch().Init(ctxT(t), "/srv/app")
+	if code, _ := workspace.CodeOf(err); code != "remote.protocol" {
+		t.Errorf("a server without orch.init: %v", err)
+	}
+}
