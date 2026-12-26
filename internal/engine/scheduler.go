@@ -1184,11 +1184,12 @@ func (s *Scheduler) logger() *slog.Logger {
 // smallTaskSection is the task's own section of its spec, read where the agent
 // will run, for the prompt of an attempt on a route that takes small tasks only
 // (F28). "" on any other route, when the preflight did not find the section,
-// and for a ref without an anchor, which names a whole file. A spec that cannot
-// be read costs the section, never the dispatch.
+// for a ref without an anchor, which names a whole file, and for one that
+// leaves the project: that file's text does not go in a prompt. A spec that
+// cannot be read costs the section, never the dispatch.
 func (s *Scheduler) smallTaskSection(task model.Task, route model.RouteEntry, specState prompt.SpecState, workdir string) string {
-	_, anchor, _ := strings.Cut(task.SpecRef, "#")
-	if !route.SmallTasks() || specState != prompt.SpecUnchecked || strings.TrimSpace(anchor) == "" {
+	file, anchor, _ := strings.Cut(task.SpecRef, "#")
+	if !route.SmallTasks() || specState != prompt.SpecUnchecked || strings.TrimSpace(anchor) == "" || !filepath.IsLocal(file) {
 		return ""
 	}
 	specRoot := s.Opts.Cfg.SpecRoot

@@ -120,6 +120,15 @@ func TestSmallRouteWithoutASectionKeepsTodaysPrompt(t *testing.T) {
 		{name: "a ref without an anchor", ref: "f11.md"},
 		{name: "a ref with an empty anchor", ref: "f11.md# "},
 		{name: "no spec ref"},
+		// The file is there and has the heading, but it is not the project's.
+		{name: "a ref that leaves the project", ref: "../../out.md#F11.1.T1",
+			spec: func(t *testing.T, path string) {
+				t.Helper()
+				out := filepath.Join(filepath.Dir(path), "..", "..", "out.md")
+				if err := os.WriteFile(out, []byte("### F11.1.T1 — Outside\n\nnot the project's\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}},
 		{name: "no such heading", ref: "f11.md#F11.1.T9", state: prompt.SpecAnchorMissing},
 		{name: "no such file", ref: "f12.md#F11.1.T1", state: prompt.SpecFileMissing},
 		{name: "a spec that cannot be read", ref: "f11.md#F11.1.T1", log: "reading the task's section of the spec failed",
