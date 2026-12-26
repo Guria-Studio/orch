@@ -22,7 +22,7 @@ import (
 )
 
 // gitQuiet is what keeps git from the person's global and system settings.
-var gitQuiet = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+var gitQuiet = append([]string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}, guard.GitAsStored...)
 
 // git runs git in dir with stdin and returns its stdout. No GIT_ variable of
 // orch's own environment reaches it: one exported by a hook would answer for

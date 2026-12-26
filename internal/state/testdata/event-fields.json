@@ -488,6 +488,7 @@
     "fields": [
       "attempt",
       "base_moved",
+      "brief_left_out",
       "e2e_failed",
       "e2e_failed_tests",
       "evidence",
@@ -509,6 +510,7 @@
     "fields": [
       "attempt",
       "base_moved",
+      "brief_left_out",
       "commands",
       "e2e_ran",
       "evidence",

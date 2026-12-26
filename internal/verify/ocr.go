@@ -153,7 +153,8 @@ func (v Verifier) ocrReview(ctx context.Context, req contract.VerifyRequest, tim
 	if err != nil {
 		return failed(err)
 	}
-	background := v.taskBrief(req) + "\n" + withRules(checklist(req.Dir, v.Cfg.Checklist), rules)
+	background, leftOut := v.ocrBackground(ctx, req, c)
+	res.BriefLeftOut = leftOut
 	// The whole diff and the whole background, before anything is cut. OCR is
 	// never sent a secret, whatever guard.secrets says of the other reviewers.
 	if !guard.MaySend(sent, background) {
@@ -176,7 +177,8 @@ func (v Verifier) ocrReview(ctx context.Context, req contract.VerifyRequest, tim
 	res.Reviewer, res.ReviewModel = reviewerOCR, v.Cfg.ReviewModel
 	res.Findings, res.NotRead = report.Findings, unread
 	failure := feedback(report.Findings)
-	if !slices.ContainsFunc(unread, func(u contract.UnreadFile) bool { return u.Reason != unreadKept && needsReader(u.Reason) }) {
+	wanted := func(u contract.UnreadFile) bool { return u.Reason != unreadKept && needsReader(u.Reason) }
+	if !slices.ContainsFunc(unread, wanted) {
 		return failure
 	}
 	var second contract.VerifyResult
@@ -190,6 +192,20 @@ func (v Verifier) ocrReview(ctx context.Context, req contract.VerifyRequest, tim
 	res.Findings = append(res.Findings, second.Findings...)
 	if second.Reviewer == "" {
 		res.ReviewUnavailable = "ocr did not read every file; then " + second.ReviewUnavailable
+	} else {
+		// The second reviewer was sent the diff cut to its limit.
+		_, cut := ci.TruncateDiff(diff, maxDiffBytes)
+		var missed []string
+		for i, u := range unread {
+			if wanted(u) && slices.Contains(cut, u.File) {
+				res.NotRead[i].Reason += ", and cut from " + second.Reviewer + "'s diff"
+				missed = append(missed, u.File)
+			}
+		}
+		if len(missed) > 0 {
+			res.ReviewUnavailable = "ocr did not read every file; then " + second.Reviewer +
+				"'s diff was cut and did not hold all of " + strings.Join(missed, ", ")
+		}
 	}
 	return strings.TrimPrefix(failure+"\n"+more, "\n")
 }
@@ -272,7 +288,7 @@ func (v Verifier) runOCR(ctx context.Context, dir string, c ocrChange, brief str
 		return ocrReport{}, nil, err
 	}
 	// Its name tells this run's session folder from any other.
-	tmp, err := os.MkdirTemp("", "orch-ocr-*")
+	tmp, err := os.MkdirTemp("", ocrCopy+"*")
 	if err != nil {
 		return ocrReport{}, nil, err
 	}

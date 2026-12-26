@@ -27,6 +27,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/receipt"
 	"github.com/Guria-Studio/orch/internal/sandbox"
 	"github.com/Guria-Studio/orch/internal/scaffold"
+	"github.com/Guria-Studio/orch/internal/verify"
 )
 
 // newRunCmd ports `orch run` (orchestrator/orch.py's main loop). The loop
@@ -154,6 +155,10 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		return withExitCode(1, err)
 	}
 	defer runLock.Release()
+	// opts.project is bench's copy or doctor's smoke, not the person's run.
+	if opts.project == nil {
+		verify.SweepOCRLeftovers(time.Now())
+	}
 
 	p := opts.project
 	if p == nil {

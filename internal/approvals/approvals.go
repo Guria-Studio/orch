@@ -185,7 +185,7 @@ func ValidOCR(provider, model string) error {
 func OCRSentence(provider, model string) string {
 	to := "OpenRouter"
 	if provider != "openrouter" {
-		to = "the provider " + provider + " of your OCR settings"
+		to = "the provider " + provider + " of orch's own OCR settings"
 	}
 	return fmt.Sprintf("Open Code Review will send this project's code to %s (model %s).", to, model)
 }
