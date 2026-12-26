@@ -883,6 +883,9 @@ editing and running them again is not a loop.
   silence with `watch.liveness: false`. On a route with its own `server` (a local
   model computes there, so the agent looks idle) it waits twice
   `stall_after_s`. In both cases the timeout still ends the attempt.
+- An agent whose command only waits (ssh, a container, a remote job, a download
+  outside its worktree) looks silent and is cut: for such a project raise
+  `watch.stall_after_s` or turn `cut_stuck_small` off.
 - The task is blocked instead, saying why, when there is no route to hand it
   to, at the hand-over limit, or when its work cannot be committed (the agent
   left a merge of its own half done; the worktree is kept).

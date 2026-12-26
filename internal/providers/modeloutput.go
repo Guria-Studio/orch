@@ -36,7 +36,9 @@ func ModelOutput(line []byte) bool {
 		item, ok := asObject(obj["item"])
 		return ok && asString(item["type"]) != "error"
 	case "session_update": // acp
-		update, _ := asObject(obj["update"])
+		// orch writes the whole notification: {"sessionId", "update"}.
+		params, _ := asObject(obj["update"])
+		update, _ := asObject(params["update"])
 		switch asString(update["sessionUpdate"]) {
 		case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
 			return true

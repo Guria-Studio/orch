@@ -906,6 +906,9 @@ Correr los tests, editar y volver a correrlos no es un bucle.
   silencio con `watch.liveness: false`. En una ruta con `server` propio (un
   modelo local calcula allí, así que el agente parece parado) espera el doble de
   `stall_after_s`. En ambos casos el timeout igual termina el intento.
+- Un agente cuyo comando solo espera (ssh, un contenedor, un trabajo remoto, una
+  descarga fuera de su worktree) parece en silencio y se corta: en un proyecto
+  así, sube `watch.stall_after_s` o apaga `cut_stuck_small`.
 - La tarea queda bloqueada, diciendo por qué, cuando no hay ruta a la que
   pasarla, cuando se llegó al límite de traspasos, o cuando su trabajo no se
   puede commitear (el agente dejó a medias un merge suyo; el worktree se

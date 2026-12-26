@@ -1641,6 +1641,12 @@ an agent that is working:
   not cut.
 - With `watch.enabled: false` or `cut_stuck_small: false`, never.
 
+**An agent whose command only waits is cut.** An `ssh` command, a container, a
+remote job or a download outside the worktree does its work where the watch does
+not look, so the agent looks silent. For such a project raise
+`watch.stall_after_s`, add the download's directory to `watch.data_dirs`, or set
+`cut_stuck_small: false`.
+
 A cut ends everything the agent started: its process group, and what runs in
 groups of its own; what ignores SIGTERM gets SIGKILL after 10 seconds, and the
 task is not handed over while one of them is alive (if SIGKILL does not end it,

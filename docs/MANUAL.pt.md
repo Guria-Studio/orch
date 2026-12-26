@@ -909,6 +909,9 @@ os testes, editar e rodar de novo não é loop.
   silêncio com `watch.liveness: false`. Numa rota com `server` próprio (um
   modelo local calcula lá, então o agente parece parado) ele espera o dobro de
   `stall_after_s`. Nos dois casos o timeout ainda encerra a tentativa.
+- Um agente cujo comando só espera (ssh, um contêiner, um job remoto, um
+  download fora do worktree dele) parece em silêncio e é cortado: num projeto
+  assim, aumente `watch.stall_after_s` ou desligue `cut_stuck_small`.
 - A tarefa fica bloqueada, dizendo por quê, quando não há rota para onde
   passar, quando o limite de repasses foi atingido, ou quando o trabalho não
   pode ser commitado (o agente deixou um merge dele pela metade; o worktree é
