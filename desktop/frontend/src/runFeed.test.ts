@@ -163,3 +163,158 @@ describe("buildFeed: lines it has no words for", () => {
     expect(texts(events, log).map((x) => x[1])).toEqual(["Waiting on CI for 2 tasks", "continued", "Started on m", "orch run has made no progress"]);
   });
 });
+
+describe("buildFeed: the fields the engine writes", () => {
+  const at = "2026-12-22T15:41:00Z";
+  const one = (type: string, extra: Record<string, unknown> = {}, task = "T", backend = "claude") => {
+    const [r] = feed([ev(type, task, at, extra, backend)], "");
+    return r;
+  };
+  const clock = (iso: string) => new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
+  const said = (r: ReturnType<typeof one>) => [rowText(r), r.detail];
+
+  it("an escalation shows the routes", () => {
+    expect(one("escalate", { from_route: "claude/sonnet", to_route: "claude/opus" }).detail).toBe("claude/sonnet → claude/opus");
+    expect(one("escalate", { to_route: "claude/opus" }).detail).toBe("→ claude/opus");
+    expect(one("escalate").detail).toBeUndefined();
+  });
+
+  it("a CI retry shows its attempt", () => {
+    expect(said(one("ci_failure_retry", { attempt: 2, pr_url: "u" }))).toEqual(["CI failed; sent back to the agent (retry 2)", undefined]);
+    expect(rowText(one("ci_failure_retry"))).toBe("CI failed; sent back to the agent");
+  });
+
+  it("a conflict says whether the agent got it back, with its reason", () => {
+    expect(said(one("ci_conflict_retry", { agent: true, reason: "conflicts in a.go; sent to the agent" }))).toEqual([
+      "The PR conflicts with its base; sent back to the agent",
+      "conflicts in a.go; sent to the agent",
+    ]);
+    expect(said(one("ci_conflict_retry", { agent: false, reason: "merged main cleanly and pushed" }))).toEqual([
+      "orch brought the PR up to date with its base",
+      "merged main cleanly and pushed",
+    ]);
+  });
+
+  it("a stalled agent and a reconciled dispatch give their reason", () => {
+    expect(one("agent_stalled", { reason: "its log has been silent for 10m0s" }).detail).toBe("its log has been silent for 10m0s");
+    expect(one("reconciled", { reason: "process is gone", pid: 4 }).detail).toBe("process is gone");
+  });
+
+  it("a type with one field for it does not fall back to another", () => {
+    expect(one("fail", { error: "no" }).detail).toBeUndefined();
+    expect(one("pr_auto_merge_failed", { error: "not mergeable" }).detail).toBe("not mergeable");
+    expect(one("model_mismatch", { detail: "asked opus, ran sonnet" }).detail).toBe("asked opus, ran sonnet");
+    expect(one("brand_new_thing", { error: "e" }).detail).toBe("e");
+  });
+
+  it("a pause has no chip and says when the first provider is back", () => {
+    const r = one("budget_pause", { reset_at: "2026-12-22T16:00:00Z", wait_seconds: 1140 }, "-", "all");
+    expect(r.tasks).toEqual([]);
+    expect(rowText(r)).toBe(`Every provider is out of budget; the first one is back at ${clock("2026-12-22T16:00:00Z")}`);
+    expect(rowText(one("budget_pause", {}, "-", "all"))).toBe("Every provider is out of budget; waiting for one to reset");
+  });
+
+  it("a reset on another day names the day", () => {
+    expect(rowText(one("budget_pause", { reset_at: "2026-12-26T16:00:00Z" }, "-", "all"))).toContain("Dec 26");
+  });
+
+  it("a deferred task says when its provider is back", () => {
+    expect(rowText(one("budget_skip", { reset_at: "2026-12-22T16:00:00Z" }))).toBe(`Waiting for claude's budget, back at ${clock("2026-12-22T16:00:00Z")}`);
+    expect(rowText(one("budget_skip", { reset_at: "" }))).toBe("Waiting for claude's budget");
+  });
+
+  it("the end of a wait says how long it took", () => {
+    expect(rowText(one("budget_resumed", { waited_s: 125 }, "-", "all"))).toBe("The wait for budget is over after 2m 5s");
+    expect(rowText(one("budget_resumed", {}, "-", "all"))).toBe("The wait for budget is over");
+  });
+
+  it("the run's end has words per reason, its detail and no chip", () => {
+    const rows = ["finished", "stopped", "stuck", "failed", "new_one"].map((reason) => one("run_ended", { reason, detail: reason === "finished" ? "" : "why" }, "?", ""));
+    expect(rows.map((r) => [rowText(r), r.severity, r.detail, r.tasks.length])).toEqual([
+      ["The run finished", "ok", undefined, 0],
+      ["The run was stopped", "warn", "why", 0],
+      ["The run is stuck", "err", "why", 0],
+      ["The run failed", "err", "why", 0],
+      ["The run ended", "info", "why", 0],
+    ]);
+  });
+
+  it("gives words to the types that showed as raw names", () => {
+    expect(said(one("id_spoof_detected", { reason: "called task-finish.sh 'B-9'" }))).toEqual(["It reported another task's id; the result is not trusted", "called task-finish.sh 'B-9'"]);
+    const alert = one("budget_alert", { level: "near", pct_of_cap: 82.4 }, "budget:claude");
+    expect([...said(alert), alert.tasks]).toEqual(["claude is close to its budget cap", "82%", []]);
+    expect(rowText(one("budget_alert", { level: "capped" }, "budget:claude"))).toBe("claude is out of budget");
+    expect(said(one("spec_ref_warning", { problem: "file_missing", file: "specs/a.md" }))).toEqual(["Its spec file is missing", "specs/a.md"]);
+    expect(said(one("spec_ref_warning", { problem: "anchor_missing", file: "specs/a.md" }))).toEqual(["Its spec file has no heading for the task", "specs/a.md"]);
+    expect(said(one("e2e_report", { passed: 3, failed: 1 }))).toEqual(["E2E tests: 3 passed, 1 failed", undefined]);
+    expect(rowText(one("e2e_report"))).toBe("The E2E tests reported");
+    expect(said(one("salvage_accepted", { from: "orch/T-old" }))).toEqual(["Work from an earlier attempt was accepted", "orch/T-old"]);
+    expect(said(one("task_added", { source: "cli" }))).toEqual(["Task added", "cli"]);
+    expect(said(one("task_edited", { source: "cli", fields: ["model", "title"] }))).toEqual(["Task edited", "model, title"]);
+    expect(said(one("knowledge_edited", { action: "add", lesson: "L-1" }, "?"))).toEqual(["A project lesson changed", "add L-1"]);
+    expect(said(one("knowledge_used", { lessons: ["L-1", "L-2"] }))).toEqual(["Its prompt carried project lessons", "L-1, L-2"]);
+  });
+
+  it("reads denied calls on an outcome only", () => {
+    expect(feed([ev("operator_stop", "T", at, { permission_denials: ["Bash(x)"] })], "").map((r) => r.kind)).toEqual(["operator_stop", "denied"]);
+    expect(feed([ev("block", "T", at, { permission_denials: ["Bash(x)"] })], "").map((r) => r.kind)).toEqual(["block"]);
+  });
+});
+
+describe("buildFeed: one row for a wait", () => {
+  const line = '2026/12/22 15:41:00 INFO every provider is capped; waiting for the window to reset sleeping=30s resets_at=2026-12-22T16:00:00Z';
+  const pause = ev("budget_pause", "-", "2026-12-22T15:41:00Z", { reset_at: "2026-12-22T16:00:00Z" }, "all");
+
+  it("the log line and the event give one row", () => {
+    expect(feed([pause], line).map((r) => [r.kind, r.source])).toEqual([["budget_pause", "event"]]);
+  });
+
+  it("the log line alone still gives one, in the same words", () => {
+    const rows = feed([], line);
+    expect(rows.map((r) => [r.kind, r.severity, r.tasks])).toEqual([["budget_pause", "warn", []]]);
+    expect(rowText(rows[0])).toBe(rowText(feed([pause], "")[0]));
+  });
+
+  it("an event naming a task does not cover a line naming none", () => {
+    const events = [ev("pr_created", "F9.T1", "2026-12-22T15:41:00Z")];
+    expect(feed(events, "2026/12/22 15:42:00 WARN auto-merge failed; the PR is green and still open").map((r) => r.source)).toEqual(["event", "log"]);
+  });
+});
+
+describe("buildFeed: the words that depend on how it happened", () => {
+  const at = "2026-12-22T15:41:00Z";
+  const one = (type: string, extra: Record<string, unknown>) => feed([ev(type, "T", at, extra)], "")[0];
+
+  it("a local conflict speaks of no PR, a failed verify of a clean merge", () => {
+    expect(rowText(one("ci_conflict_retry", { agent: true, local: true }))).toBe("It conflicts with its base; sent back to the agent");
+    expect(rowText(one("ci_conflict_retry", { agent: true, verify_failed: true }))).toBe("Its base merged cleanly but the local verify failed; sent back to the agent");
+  });
+
+  it("only a near alert shows the percent", () => {
+    expect(one("budget_alert", { level: "capped", pct_of_cap: 12 }).detail).toBeUndefined();
+  });
+
+  it("a wait that is no duration still makes a sentence", () => {
+    expect(rowText(one("budget_resumed", { waited_s: -3 }))).toBe("The wait for budget is over");
+  });
+
+  it.each([
+    ["es", ["a las"]],
+    ["pt", ["às"]],
+  ] as const)("a reset on another day reads well in %s", (lang, wrong) => {
+    setLanguage(lang);
+    for (const type of ["budget_pause", "budget_skip"]) {
+      const text = rowText(one(type, { reset_at: "2026-12-26T16:00:00Z" }));
+      expect(text).toContain("26");
+      expect(text).not.toContain(wrong[0]);
+    }
+  });
+
+  it("a looping agent is one row, and its log line alone says so", () => {
+    const line = "2026/12/22 15:41:00 WARN the agent may be stuck: it made the same call 5 times in its last 8: Bash ls; pwd; `orch task stop --id ID` ends the attempt task=T";
+    const loop = ev("agent_looping", "T", at, { call: "Bash ls; pwd" });
+    expect(feed([loop], line).map((r) => [r.kind, r.source])).toEqual([["agent_looping", "event"]]);
+    const [alone] = feed([], line);
+    expect([alone.kind, rowText(alone), alone.detail]).toEqual(["agent_looping", "The agent seems to repeat itself", "it made the same call 5 times in its last 8: Bash ls; pwd"]);
+  });
+});

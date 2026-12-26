@@ -6,9 +6,9 @@ import type { ProjectRef } from "../api";
 import { causeOf, type CodeParams } from "../coded";
 import { parseRoot } from "../hosts";
 import { codedToast, toasts } from "../toasts";
-import { fmt, useLanguage, useT } from "../i18n";
+import { fmt, useLanguage, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
-import { buildFeed, runEvents } from "../runFeed";
+import { buildFeed, own, runEvents } from "../runFeed";
 import { hostOffset, macOffset, parseLog } from "../runLog";
 import { buttons, guardRun, initRunPanel, noRunYet, runCode, runReducer, viewText, type RunOutputEvent } from "../runs";
 import { summarize, type RunSummary } from "../runSummary";
@@ -33,7 +33,18 @@ import { useRunData } from "./useRunData";
 // each task a chip that opens it (onOpenTask); the raw log is behind View
 // log. The header says when the run started (its id in the tooltip) and where
 // it stands (runSummary.ts): tasks done, spent against the estimate, time
-// left, tasks a provider's budget holds.
+// left, tasks a provider's budget holds. Whether the run goes on, for the
+// header and the buttons alike, is the server's word (run.status), or the count
+// of tasks in progress without it (runs.ts); a run that is over and says how it
+// ended shows that, its detail below.
+
+const END: Record<string, { key: MessageKey; fg: string }> = {
+  finished: { key: "runfeed.end.finished", fg: "text-emerald-400" },
+  stopped: { key: "runfeed.end.stopped", fg: "text-muted-fg" },
+  stuck: { key: "runfeed.end.stuck", fg: "text-red-400" },
+  failed: { key: "runfeed.end.failed", fg: "text-red-400" },
+  died: { key: "runfeed.end.died", fg: "text-red-400" },
+};
 
 export function RunPanel({
   root,
@@ -71,7 +82,7 @@ export function RunPanel({
     return off;
   }, []);
 
-  // The dashboard's run state wins, so a run started elsewhere shows as running.
+  // The count of tasks in progress, so a run started elsewhere shows as running.
   useEffect(() => dispatch({ type: "dashboard", running }), [running]);
 
   useEffect(() => {
@@ -92,7 +103,13 @@ export function RunPanel({
     }
   };
 
-  const start = () => act(() => Projects.StartRun(root)).then(() => Projects.AttachRunOutput(root, 0)).catch(() => {});
+  const startRun = async () => {
+    const last = data.now?.run?.run_id;
+    const st = await Projects.StartRun(root);
+    if (st.running && !st.error && !st.errorCode) dispatch({ type: "started", replaced: last });
+    return st;
+  };
+  const start = () => act(startRun).then(() => Projects.AttachRunOutput(root, 0)).catch(() => {});
   const stop = () => {
     dispatch({ type: "stop" });
     return act(() => Projects.StopRun(root, false));
@@ -114,11 +131,13 @@ export function RunPanel({
   };
 
   const [showLog, setShowLog] = useState(false);
-  const data = useRunData(project, panel.running);
+  // The count too: a change in it is read at once, whatever the server last said.
+  const data = useRunData(project, running || panel.running);
   // The log is re-read only when its bytes (or the language of the gap marker) change.
   const text = useMemo(() => viewText(panel, (bytes) => t("remote.run.output.skipped", { bytes: String(bytes) })), [panel.view, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const lines = useMemo(() => parseLog(text), [text]);
   const run = data.now?.run ?? null;
+  useEffect(() => dispatch({ type: "server", runId: run?.run_id, live: run?.status ? run.status === "live" : null }), [run?.run_id, run?.status]);
   const events = useMemo(() => runEvents(data.events, run), [data.events, run?.run_id, run?.started_at]); // eslint-disable-line react-hooks/exhaustive-deps
   const startedAt = run?.started_at ? Date.parse(run.started_at) : undefined;
   const offset = useMemo(() => {
@@ -126,7 +145,12 @@ export function RunPanel({
     return hostOffset(walls, startedAt, Date.now(), macOffset(startedAt));
   }, [lines, startedAt]);
   const rows = useMemo(() => buildFeed({ events, lines, offsetMin: offset }), [events, lines, offset, lang]); // eslint-disable-line react-hooks/exhaustive-deps
-  const summary = summarize(data.now, data.estimate, events, panel.running);
+  const live = panel.running;
+  const summary = summarize(data.now, data.estimate, events, live);
+  // A run row read before this panel started a run says nothing of the new one.
+  const said = run && run.run_id !== panel.replaced ? run : null;
+  const reason = live ? undefined : said?.end_reason;
+  const end = reason ? own(END, reason) : undefined;
   const where = local ? t("runfeed.where_local") : t("runfeed.where", { server: servers.servers.find((s) => s.id === server)?.name || server });
   const title = summary.startedAt ? t("runfeed.title_started", { time: fmt.time(summary.startedAt) }) : t("remote.run.title");
   const tip = [summary.runId && t("runfeed.title_tip", { run: summary.runId }), summary.startedAt && fmt.dateTime(summary.startedAt), !local && server].filter(Boolean).join(" · ");
@@ -141,8 +165,8 @@ export function RunPanel({
           {title}
         </h3>
         <span className="text-muted-fg">{where}</span>
-        <span className={panel.running && !panel.stopping ? "text-emerald-400" : "text-muted-fg"}>
-          {t(panel.stopping ? "remote.run.stopping" : panel.running ? "remote.run.state.running" : "remote.run.state.stopped")}
+        <span className={end?.fg ?? (live && !panel.stopping ? "text-emerald-400" : "text-muted-fg")}>
+          {t(end?.key ?? (!live ? "remote.run.state.stopped" : panel.stopping ? "remote.run.stopping" : "remote.run.state.running"))}
         </span>
         <span className="ml-auto flex gap-1">
           <button
@@ -161,6 +185,11 @@ export function RunPanel({
           ))}
         </span>
       </div>
+      {end && said?.end_detail && (
+        <p data-testid="run-end-detail" className="mt-1 truncate font-mono text-3xs text-muted-fg" title={said.end_detail}>
+          {said.end_detail}
+        </p>
+      )}
       {asking && (
         <div
           role="alertdialog"

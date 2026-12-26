@@ -5,8 +5,9 @@ import type { RunEstimate, RunNow } from "../runSummary";
 
 // What the run panel reads off the project's dashboard API, served
 // in-process (/p/<id>, or /r/<sid>/p/<id> for a server's project): /api/now
-// and the last 1000 events every `every` ms while the run goes, once more
-// when it stops; /api/estimate, heavier (it reads every spend row), only
+// and the last 1000 events every `every` ms while the run goes (the panel's
+// count of tasks in progress, or /api/now's run.status), once more when it
+// stops; /api/estimate, heavier (it reads every spend row), only
 // when the run or its count of done tasks changes. A failed read keeps what
 // the panel had. No project (a test, a folder orch has not described yet):
 // nothing is read, and the feed is the log's alone.
@@ -32,12 +33,17 @@ export function useRunData(project: ProjectRef | undefined, running: boolean, ev
     if (!base) return;
     let cancelled = false;
     let timer: number | undefined;
+    // The last answer's: a run waiting on CI or a budget has no task in progress.
+    let live = false;
     const read = async () => {
       const [n, e] = await Promise.all([getJSON<RunNow>(`${base}/api/now`), getJSON<{ events?: RunEvent[] }>(`${base}/api/events?limit=1000`)]);
       if (cancelled) return;
-      if (n) setNow(n);
+      if (n) {
+        setNow(n);
+        live = n.run?.status === "live";
+      }
       if (e) setEvents(e.events ?? []);
-      if (running) timer = window.setTimeout(read, every);
+      if (running || live) timer = window.setTimeout(read, every);
     };
     void read();
     return () => {

@@ -1,4 +1,24 @@
-import { AlertTriangle, CheckCircle2, Clock, Dot, GitMerge, Hourglass, Info, Play, ShieldAlert, XCircle, type LucideIcon } from "lucide-react";
+import {
+  AlertTriangle,
+  ArchiveRestore,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Dot,
+  FileWarning,
+  Flag,
+  FlaskConical,
+  Gauge,
+  GitMerge,
+  Hourglass,
+  Info,
+  Pencil,
+  Play,
+  ShieldAlert,
+  SquarePlus,
+  XCircle,
+  type LucideIcon,
+} from "lucide-react";
 import { fmt, useT } from "../i18n";
 import { rowText, type FeedRow, type Severity } from "../runFeed";
 
@@ -28,7 +48,18 @@ const KIND_ICON: Record<string, LucideIcon> = {
   dep_merged: GitMerge,
   budget_skip: Hourglass,
   budget_pause: Hourglass,
+  budget_resumed: Hourglass,
+  budget_alert: Gauge,
   denied: ShieldAlert,
+  id_spoof_detected: ShieldAlert,
+  spec_ref_warning: FileWarning,
+  e2e_report: FlaskConical,
+  salvage_accepted: ArchiveRestore,
+  task_added: SquarePlus,
+  task_edited: Pencil,
+  knowledge_edited: BookOpen,
+  knowledge_used: BookOpen,
+  run_ended: Flag,
 };
 
 export function RunFeed({ rows, onOpenTask }: { rows: readonly FeedRow[]; onOpenTask?: (taskId: string) => void }) {
