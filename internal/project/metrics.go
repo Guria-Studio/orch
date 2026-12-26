@@ -170,9 +170,15 @@ func ComputeMetrics(attempts []state.Attempt, tasks []state.TaskRuntime, src Met
 	routeOf := func(a state.Attempt) string { return a.Backend + "/" + a.Model }
 	spend := map[string][]state.Spend{}
 	for _, row := range src.Spend {
-		if !serverDown[dispatch{row.TaskID, row.DurationS}] {
-			spend[row.TaskID] = append(spend[row.TaskID], row)
+		if serverDown[dispatch{row.TaskID, row.DurationS}] {
+			continue
 		}
+		// A task's reviews are part of what it cost.
+		id := row.TaskID
+		if task, _, ok := state.ReviewedTask(id); ok {
+			id = task
+		}
+		spend[id] = append(spend[id], row)
 	}
 
 	for _, id := range order {
