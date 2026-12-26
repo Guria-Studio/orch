@@ -2043,15 +2043,17 @@ When the address in the file changes while a run lives, the new one is asked, a
 pause of the old one ends with `route_resumed`, and an attempt already running is
 judged by the address it started with.
 
-A server with no `/models` (404, 405 or 501) counts as answering, so a tunnel
-that answers 404 for a server that is gone is not seen as down; ngrok says so in
-a header, and that one is. Other 4xx, a 5xx, a redirect or no answer is down.
-`server: none` turns the check off.
+Down is: no answer (refused, timeout, DNS, TLS), ngrok's error header, or a 502,
+503, 504, 520 to 527 or 530, which a proxy or tunnel gives with nothing behind it.
+Any other status is up, so a tunnel that answers 404 for a server that is gone is
+not seen as down. When the environment's proxy applies and the server is down
+through it, it is asked again without (pi may not use the proxy), within the same
+5 s; either answer counts. `server: none` turns the check off.
 
 **The pause.** Before a dispatch, `orch run` asks `GET <server>/models` (5 s, no
 redirects, no key) unless the server answered well in the last 10 s; the task
-waits for the answer, off the run loop. A 2xx, a 401 or a 403 is up, as is the
-case above. Anything else pauses every route with that address (a final slash makes no difference):
+waits for the answer, off the run loop. A server that is down, as above, pauses
+every route with that address (a final slash makes no difference):
 their tasks wait, spending no attempt, and are not handed to another route; the
 other routes go on. The run stays open, records `route_paused` and notifies. It
 asks again every 15 s, and two good answers in a row resume the routes

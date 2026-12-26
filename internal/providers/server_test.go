@@ -177,8 +177,12 @@ func TestProbeAnswers(t *testing.T) {
 		{404, "", true}, {405, "", true}, {501, "", true},
 		// ngrok answering for an agent that is gone.
 		{404, "ERR_NGROK_3200", false}, {200, "ERR_NGROK_3200", false},
-		{301, "", false}, {302, "", false}, {400, "", false}, {410, "", false}, {429, "", false},
-		{500, "", false}, {502, "", false}, {503, "", false}, {530, "", false},
+		// Any other answer is something that answered.
+		{301, "", true}, {302, "", true}, {400, "", true}, {410, "", true}, {429, "", true},
+		{500, "", true}, {505, "", true}, {519, "", true}, {528, "", true},
+		// A proxy or a tunnel with nothing behind it.
+		{502, "", false}, {503, "", false}, {504, "", false}, {520, "", false}, {524, "", false},
+		{527, "", false}, {530, "", false},
 	} {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			if c.ngrok != "" {
@@ -234,8 +238,8 @@ func TestProbeFollowsNoRedirect(t *testing.T) {
 	s := httptest.NewServer(http.RedirectHandler(target.URL+"/models", http.StatusFound))
 	defer s.Close()
 	client := s.Client()
-	if err := Probe(context.Background(), client, s.URL); err == nil {
-		t.Error("a redirect counted as up")
+	if err := Probe(context.Background(), client, s.URL); err != nil {
+		t.Errorf("a redirect is an answer: %v", err)
 	}
 	if followed != 0 {
 		t.Errorf("the redirect was followed %d times", followed)
@@ -374,5 +378,64 @@ func TestProbeErrorShowsNoSecret(t *testing.T) {
 		for e := errors.Unwrap(err); e != nil; e = errors.Unwrap(e) {
 			assertClean(t, c.name+" (unwrapped)", e.Error())
 		}
+	}
+}
+
+// pi may not follow the environment's proxy: down through it is asked again
+// without.
+func TestProbeAsksAgainWithoutTheProxy(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer up.Close()
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer gateway.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	through := func(proxy string) *http.Client {
+		u, err := url.Parse(strings.Replace(proxy, "://", "://"+proxySecret+"@", 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u)}}
+	}
+
+	for name, proxy := range map[string]string{"a 502 of the proxy": gateway.URL, "no proxy there": gone.URL} {
+		if err := Probe(context.Background(), through(proxy), up.URL); err != nil {
+			t.Errorf("%s, server up: %v", name, err)
+		}
+		err := Probe(context.Background(), through(proxy), closed.URL)
+		if err == nil {
+			t.Errorf("%s, server down: up", name)
+			continue
+		}
+		for _, secret := range []string{proxySecret, "proxy-invented", strings.TrimPrefix(proxy, "http://")} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("%s: the error shows %q: %v", name, secret, err)
+			}
+		}
+	}
+	// The proxy reaches what orch cannot: its answer is enough.
+	answers := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer answers.Close()
+	if err := Probe(context.Background(), through(answers.URL), closed.URL); err != nil {
+		t.Errorf("up through the proxy: %v", err)
+	}
+}
+
+// Both asks fit in the one timeout.
+func TestProbeSplitsItsTimeoutWithAProxy(t *testing.T) {
+	var left []time.Duration
+	transport := &http.Transport{Proxy: func(r *http.Request) (*url.URL, error) {
+		if d, ok := r.Context().Deadline(); ok {
+			left = append(left, time.Until(d))
+		}
+		return url.Parse("http://127.0.0.1:1")
+	}}
+	_ = Probe(context.Background(), &http.Client{Transport: transport}, "http://127.0.0.1:1/v1")
+	if len(left) == 0 || left[len(left)-1] > probeTimeout/2 {
+		t.Errorf("deadlines = %v, want the ask through the proxy at most half", left)
 	}
 }
