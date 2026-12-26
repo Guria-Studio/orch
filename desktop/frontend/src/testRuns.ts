@@ -15,6 +15,8 @@ export interface E2ERun {
   failed: number;
   flaky: number;
   skipped: number;
+  /** "smoke" or "full" in a project that runs E2E by moment. */
+  suite?: string;
 }
 
 export interface TestsResponse {
@@ -119,6 +121,9 @@ export function artifacts(test: E2ETest): Artifact[] {
 /** How a kept trace is opened: Playwright's viewer, from the task's worktree. */
 export const traceCommand = (source: string) => `npx playwright show-trace ${source}`;
 
+/** The label of a run's suite; none for an old run or a suite from a newer orch. */
+export const suiteKey = (suite: unknown) => (suite === "smoke" ? "tests.suite_smoke" : suite === "full" ? "tests.suite_full" : undefined);
+
 // ---- Evidence ----
 
 export interface EvidenceReview {
@@ -127,6 +132,8 @@ export interface EvidenceReview {
   findings: { severity: string; title: string }[] | null;
   /** Why a review that was asked for did not happen. */
   unavailable?: string;
+  /** Why the configured reviewer did not run, when this one reviewed. */
+  review_fallback?: string;
 }
 
 /** An E2E test tagged @evidence: its steps, in the client's language, and its video. */
@@ -151,7 +158,7 @@ export interface Evidence {
   probes?: { path: string; status: number; ok: boolean; detail?: string }[] | null;
   review?: EvidenceReview | null;
   diff?: { files: number; insertions: number; deletions: number } | null;
-  e2e?: { passed: number; failed: number; walkthroughs?: Walkthrough[] | null } | null;
+  e2e?: { passed: number; failed: number; suite?: string; walkthroughs?: Walkthrough[] | null } | null;
 }
 
 /** The manifest when this page can read it: one it cannot is no evidence, not a broken page. */

@@ -6,7 +6,7 @@ import type { ProjectRef, ProjectTasks, Task } from "../api";
 import { tokenLines } from "../gitHighlight";
 import { langFor } from "../highlight";
 import { useT } from "../i18n";
-import { placeFindings, verdicts, type Finding, type Verdict } from "../delivery";
+import { needsPerson, placeFindings, verdicts, type Finding, type Verdict } from "../delivery";
 import { foldRuns, highlightPlan, splitPath, type Fold } from "../scm";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
 import { diffProblem, diffTotals, parsePatch, type DiffProblem, type TaskDiff, type TaskDiffFile } from "../taskDiff";
@@ -147,7 +147,7 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
         </IconButton>
       </div>
       <Review project={project} task={task} canAccept={!!diff && !task.merged_locally} onChanged={onChanged} />
-      <Verify verify={verify} loose={placed.loose} />
+      <Verify verify={verify} loose={placed.loose} check={needsPerson(verify, task.status)} />
       {body}
     </div>
   );
@@ -161,6 +161,8 @@ function FindingNote({ f, withFile }: { f: Finding; withFile?: boolean }) {
     <div role="note" className="flex gap-1.5 border-y border-amber-500/30 bg-amber-500/10 px-2 py-1.5 font-sans text-xs leading-snug whitespace-normal select-text">
       <MessageSquareWarning className="mt-0.5 size-3.5 shrink-0 text-amber-300" strokeWidth={1.75} />
       <span className="min-w-0 break-words">
+        {f.level && <span className="mr-1 rounded border border-amber-500/40 px-1 text-3xs text-amber-300">{t(`delivery.level_${f.level}`)}</span>}
+        {f.category && <span className="mr-1 rounded border border-line-strong px-1 text-3xs break-all text-muted-fg">{f.category}</span>}
         {where && <span className="font-mono text-2xs text-muted-fg">{where} · </span>}
         <span className="text-fg/90">{f.title}</span>
         {f.detail && <span className="block text-muted-fg">{f.detail}</span>}
@@ -172,12 +174,15 @@ function FindingNote({ f, withFile }: { f: Finding; withFile?: boolean }) {
 // What the local verify said of each attempt, oldest first, and the latest
 // review's findings that are about no changed file. Nothing when the verify
 // never ran on the task.
-function Verify({ verify, loose }: { verify: Verdict[]; loose: Finding[] }) {
+function Verify({ verify, loose, check }: { verify: Verdict[]; loose: Finding[]; check: string[] }) {
   const t = useT();
   if (verify.length === 0) return null;
   return (
     <section aria-label={t("delivery.verify.title")} className="flex flex-col gap-1.5 border-b border-line px-3 py-2.5">
       <h3 className="text-2xs font-medium text-muted-fg">{t("delivery.verify.title")}</h3>
+      {check.length > 0 && (
+        <p className="max-h-32 overflow-y-auto rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 break-all text-amber-300 select-text">{t("tasks.needs_person", { files: check.join(", ") })}</p>
+      )}
       {verify.map((v, i) => {
         const attempt = String(v.attempt ?? "?");
         return (
@@ -190,6 +195,7 @@ function Verify({ verify, loose }: { verify: Verdict[]; loose: Finding[] }) {
             ) : (
               <p className={v.sentBack ? "text-amber-300" : "text-red-400"}>{t(v.sentBack ? "delivery.verify.sent_back" : "delivery.verify.blocked", { attempt })}</p>
             )}
+            {v.fallback && <p className="text-2xs break-words text-muted-fg select-text">{t("delivery.fallback", { reason: v.fallback })}</p>}
             {v.commands.length > 0 && (
               <ul className="font-mono text-2xs text-muted-fg">
                 {v.commands.map((c, j) => (

@@ -991,7 +991,7 @@ plain text. `review_unavailable` and the read errors show as today.
 | `delivery.fallback` | Another reviewer was used: {reason} | Se usó otro revisor: {reason} | Outro revisor foi usado: {reason} |
 | `tests.suite_smoke` | Smoke flows | Flujos smoke | Fluxos smoke |
 | `tests.suite_full` | Full suite | Suite completa | Suíte completa |
-| `tasks.needs_person` | A test that had failed was changed. Check: {files} | Se cambió un test que había fallado. Revisá: {files} | Um teste que havia falhado foi alterado. Verifique: {files} |
+| `tasks.needs_person` | A test that had failed was changed or did not run. Check: {files} | Una prueba que había fallado se cambió o no se ejecutó. Revisá: {files} | Um teste que havia falhado foi alterado ou não foi executado. Verifique: {files} |
 
 Done when: these tests pass and were seen failing first —
 in `desktop/frontend/src/delivery.test.ts` and `testRuns.test.ts`: with and without each
