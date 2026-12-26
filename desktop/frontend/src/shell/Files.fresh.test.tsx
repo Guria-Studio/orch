@@ -210,7 +210,8 @@ describe("the file tree follows the disk", () => {
 });
 
 describe("the shown file follows the disk", () => {
-  const GONE = "This file was deleted or moved on disk. Its text is still here.";
+  const GONE = "This file was deleted or moved on disk. Its text stays here only until you leave this tab.";
+  const GONE_UNSAVED = "This file was deleted or moved on disk. Your unsaved changes are still here.";
   const DRAFT_ONLY = "The file on disk cannot be shown here. These are your unsaved changes";
   const REMOTE = qualify("s1", "/srv/app");
   const text = (t: string, version = `v:${t}`, more: Partial<FileContent> = {}): FileContent => ({ text: t, version, size: t.length, binary: false, truncated: false, ...more });
@@ -346,6 +347,16 @@ describe("the shown file follows the disk", () => {
     expect(alerts()).toEqual([GONE]);
     expect(screen.getByRole("heading", { name: "Two" }).closest(".overflow-auto")).toBe(scroller);
     expect(scroller.scrollTop).toBe(120);
+    // Unsaved text, which the reader shows too, outlives the tab.
+    cleanup();
+    keepDraft("file:/work/file:a.md", { root: "/work/file", path: "a.md", text: "# Mine", base: "v:# Two" });
+    put("a.md", text("# Two"));
+    await show("a.md");
+    delete files["a.md"];
+    await pass(4_000);
+    expect(screen.getByRole("heading", { name: "Mine" })).toBeTruthy();
+    expect(alerts()).toEqual([GONE_UNSAVED]);
+    dropDraft("file:/work/file:a.md");
   });
 
   it("shows the new text of a file too large to edit, and says when it is gone", async () => {

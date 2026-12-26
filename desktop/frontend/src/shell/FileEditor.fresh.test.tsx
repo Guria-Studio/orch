@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileContent, FreshRequest, WriteResult } from "../models";
 
 // An open file that changes on disk under the editor. The fake Monaco's model
 // has what decides here: a text, a version id that an undo brings back, and
 // setValue, which tells its listeners at once, forgets the undos and sends the
-// cursor to the top, as the real one's does.
+// cursor to the top, as the real one's does. FileEditor.monaco.test.tsx has the
+// real one, for the folds and the focus of a reload.
 const fake = vi.hoisted(() => {
   const make = (uri: string, opened: string) => {
     let id = 1;
@@ -50,7 +51,8 @@ const fake = vi.hoisted(() => {
     };
     return m;
   };
-  return { make, models: [] as ReturnType<typeof make>[], save: () => {} };
+  // focused: how many times an editor was given the focus.
+  return { make, models: [] as ReturnType<typeof make>[], save: () => {}, focused: 0 };
 });
 vi.mock("./monacoSetup", () => ({
   THEME: "t",
@@ -73,7 +75,9 @@ vi.mock("./monacoSetup", () => ({
         revealLineInCenter() {},
         saveViewState: () => ({ line: model.line }),
         restoreViewState: (v: { line: number }) => void (model.line = v.line),
-        focus() {},
+        setModel: () => void (model.line = 1),
+        hasTextFocus: () => false,
+        focus: () => void fake.focused++,
         dispose() {},
       }),
     },
@@ -92,7 +96,8 @@ const ROOT = "/r";
 const PATH = "a.ts";
 const KEY = `file:${ROOT}:${PATH}`;
 const CHANGED = "This file changed on disk. Your unsaved changes are still here.";
-const GONE = "This file was deleted or moved on disk. Its text is still here.";
+const GONE = "This file was deleted or moved on disk. Its text stays here only until you leave this tab.";
+const GONE_UNSAVED = "This file was deleted or moved on disk. Your unsaved changes are still here.";
 const CONFLICT = "This file changed on disk since you opened it. Saving was stopped.";
 const RELOAD = "Reload (drop my changes)";
 const content = (text: string, version = `v:${text}`): FileContent => ({ text, version, size: text.length, binary: false, truncated: false });
@@ -104,6 +109,7 @@ const press = (name: string) => act(async () => void fireEvent.click(screen.getB
 const banners = () => screen.queryAllByRole("alert").map((b) => b.querySelector("span")!.textContent);
 const buttons = () => screen.queryAllByRole("button").map((b) => b.textContent);
 const dot = () => screen.queryByLabelText("Unsaved changes") !== null;
+const saving = () => screen.queryByText("Saving…") !== null;
 
 // A call that answers when it is told to.
 function deferred<T>() {
@@ -334,6 +340,90 @@ describe("FileEditor over a file that changes", () => {
     expect(model().text).toBe("mine");
   });
 
+  it("says of a gone file that unsaved text stays, and that saved text does not", async () => {
+    mount();
+    type("mine");
+    await disk(content("one", "v1"), true);
+    expect(banners()).toEqual([GONE_UNSAVED]);
+    undo();
+    expect(banners()).toEqual([GONE]);
+  });
+
+  // The button goes with its banner, and the focus with the button: without
+  // this the next key, and the next ⌘S, go nowhere.
+  describe("after a button of the banner", () => {
+    const click = async (name: string) => {
+      fake.focused = 0;
+      screen.getByRole("button", { name }).focus();
+      await press(name);
+    };
+    const changed = async (path = PATH) => {
+      mount(content("one", "v1"), path);
+      type("mine");
+      await disk(content("two", "v2"));
+    };
+
+    it("gives the text the focus after Keep mine", async () => {
+      await changed();
+      await click("Keep mine");
+      expect(fake.focused).toBe(1);
+    });
+
+    it("gives the text the focus once Reload has it, unless the person is elsewhere by then", async () => {
+      await changed();
+      const [first, second] = [deferred<FileContent>(), deferred<FileContent>()];
+      api.Read.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      await click(RELOAD);
+      expect(fake.focused).toBe(0);
+      await first.answer(content("two", "v2"));
+      expect(fake.focused).toBe(1);
+
+      type("more");
+      await disk(content("three", "v3"));
+      await click(RELOAD);
+      const other = document.body.appendChild(document.createElement("input"));
+      other.focus();
+      await second.answer(content("three", "v3"));
+      expect(model().text).toBe("three");
+      expect(fake.focused).toBe(0);
+      expect(document.activeElement).toBe(other);
+      other.remove();
+    });
+
+    it("gives the text the focus after Save it again, while it saves", async () => {
+      mount();
+      await disk(content("one", "v1"), true);
+      api.Write.mockReturnValue(deferred<WriteResult>().promise);
+      await click("Save it again");
+      expect(saving()).toBe(true);
+      expect(fake.focused).toBe(1);
+    });
+
+    it("gives the text the focus after Overwrite", async () => {
+      await changed();
+      api.Write.mockResolvedValue({ conflict: true, version: "v2" });
+      await pressSave();
+      await click("Overwrite");
+      expect(fake.focused).toBe(1);
+    });
+
+    it.each(["Save anyway", "Cancel"])("gives the text the focus after %s in a task's worktree", async (name) => {
+      await changed("orch.worktrees/t1/a.ts");
+      api.Write.mockReturnValue(deferred<WriteResult>().promise);
+      await pressSave();
+      await click(name);
+      expect(fake.focused).toBe(1);
+    });
+
+    it("leaves the focus alone when the disk's text comes by itself", async () => {
+      mount();
+      fake.focused = 0;
+      await disk(content("two", "v2"));
+      expect(model().text).toBe("two");
+      expect(fake.focused).toBe(0);
+    });
+  });
+
   it("asks first in a task's worktree, and then still saves a gone file as a new one", async () => {
     mount(content("one", "v1"), "orch.worktrees/t1/a.ts");
     await disk(content("one", "v1"), true);
@@ -454,6 +544,130 @@ describe("FileEditor over a file that changes", () => {
     await second.answer({ conflict: false, version: "v3" });
     expect(draftOf(KEY)).toMatchObject({ text: "more, typed on", base: "v3" });
   });
+
+  // The tab is left while it saves and shown again before the answer.
+  describe("shown again while it saves", () => {
+    const again = async (file: FileContent) => {
+      mount();
+      type("mine");
+      const write = deferred<WriteResult>();
+      api.Write.mockReturnValueOnce(write.promise);
+      await pressSave();
+      cleanup();
+      mount(file);
+      expect(model().text).toBe("mine");
+      return write;
+    };
+
+    it("goes on saving: no banner over its own text on disk, and no second write", async () => {
+      const write = await again(content("mine, read", "v2"));
+      expect(saving()).toBe(true);
+      expect(banners()).toEqual([]);
+      await pressSave();
+      expect(api.Write).toHaveBeenCalledTimes(1);
+
+      await write.answer({ conflict: false, version: "v2" });
+      expect(saving()).toBe(false);
+      expect(banners()).toEqual([]);
+      expect(dot()).toBe(false);
+      expect(draftOf(KEY)).toBeUndefined();
+    });
+
+    it("is clean once the save lands, when the file was read before it", async () => {
+      const write = await again(content("one", "v1"));
+      await write.answer({ conflict: false, version: "v2" });
+      expect(model().text).toBe("mine");
+      expect(model().sets).toEqual([]);
+      expect(dot()).toBe(false);
+      expect(banners()).toEqual([]);
+      type("more");
+      expect(draftOf(KEY)).toMatchObject({ text: "more", base: "v2" });
+    });
+
+    it("keeps what is typed there, on top of the version saved", async () => {
+      const write = await again(content("one", "v1"));
+      type("mine and more");
+      await write.answer({ conflict: false, version: "v2" });
+      expect(dot()).toBe(true);
+      expect(banners()).toEqual([]);
+      expect(draftOf(KEY)).toMatchObject({ text: "mine and more", base: "v2" });
+    });
+
+    it("keeps the text as unsaved when the file has changed again by the answer", async () => {
+      const write = await again(content("theirs", "v3"));
+      await write.answer({ conflict: false, version: "v2" });
+      expect(model().text).toBe("mine");
+      expect(model().sets).toEqual([]);
+      expect(dot()).toBe(true);
+      expect(banners()).toEqual([CHANGED]);
+      expect(draftOf(KEY)).toMatchObject({ text: "mine", base: "v2" });
+    });
+
+    it("shows the save's conflict", async () => {
+      const write = await again(content("theirs", "v3"));
+      await write.answer({ conflict: true, version: "v3" });
+      expect(banners()).toEqual([CONFLICT]);
+      expect(draftOf(KEY)).toMatchObject({ text: "mine", base: "v1" });
+    });
+
+    it("says that the save failed, and can save again", async () => {
+      const write = await again(content("one", "v1"));
+      await write.fail(new Error("connection reset"));
+      expect(toasts.snapshot().visible).toHaveLength(1);
+      expect(saving()).toBe(false);
+      expect(dot()).toBe(true);
+      api.Write.mockResolvedValue({ conflict: false, version: "v2" });
+      await pressSave();
+      expect(api.Write.mock.calls[1]).toEqual([ROOT, PATH, "mine", "v1"]);
+      expect(dot()).toBe(false);
+    });
+
+    it("finds the save's answer also the third time it is shown", async () => {
+      const write = await again(content("one", "v1"));
+      cleanup();
+      mount(content("one", "v1"));
+      expect(saving()).toBe(true);
+      await write.answer({ conflict: false, version: "v2" });
+      expect(saving()).toBe(false);
+      expect(dot()).toBe(false);
+    });
+
+    it("lets the draft go when it was left again by the answer", async () => {
+      const write = await again(content("one", "v1"));
+      cleanup();
+      await write.answer({ conflict: false, version: "v2" });
+      expect(draftOf(KEY)).toBeUndefined();
+    });
+
+    it("goes by the draft as it is once mounted, when the save ended after the first render", () => {
+      keepDraft(KEY, { root: ROOT, path: PATH, text: "mine and more", base: "v1" });
+      const Answer = () => {
+        useEffect(() => keepDraft(KEY, { root: ROOT, path: PATH, text: "mine and more", base: "v2" }), []);
+        return null;
+      };
+      render(<><Answer /><Host start={{ file: content("mine", "v2"), gone: false }} path={PATH} /></>);
+      expect(banners()).toEqual([]);
+      type("mine and more still");
+      expect(draftOf(KEY)).toMatchObject({ base: "v2" });
+    });
+
+    it("is not told of the save of a text that was discarded", async () => {
+      mount();
+      type("mine");
+      const write = deferred<WriteResult>();
+      api.Write.mockReturnValueOnce(write.promise);
+      await pressSave();
+      cleanup();
+      dropDraft(KEY); // closed, and its changes let go
+      mount();
+      expect(saving()).toBe(false);
+      type("other");
+      await write.answer({ conflict: false, version: "v2" });
+      expect(draftOf(KEY)).toMatchObject({ text: "other", base: "v1" }); // so the next save asks
+      cleanup();
+      expect(draftOf(KEY)).toMatchObject({ text: "other", base: "v1" });
+    });
+  });
 });
 
 // The view, the editor and the window's poller over one file in memory.
@@ -499,8 +713,8 @@ describe("a file tab over a disk that moves", () => {
       }),
     }));
   });
-  const open = async () => {
-    const view = render(<FileView root={ROOT} path={PATH} onOpenFile={() => {}} />);
+  const open = async (path = PATH) => {
+    const view = render(<FileView root={ROOT} path={path} onOpenFile={() => {}} />);
     await pass(0);
     await pass();
     return view;
@@ -545,6 +759,58 @@ describe("a file tab over a disk that moves", () => {
     await release();
     await pass(4_000);
     expect(model().text).toBe("theirs");
+    expect(dot()).toBe(false);
+  });
+
+  it("does not report its own save, when the tab is left and shown again before the answer", async () => {
+    const view = await open();
+    type("mine");
+    const release = slow(api.Write);
+    await pressSave();
+    type("mine and more");
+    view.unmount();
+    await open();
+    expect(banners()).toEqual([]);
+    await release();
+    await pass(6_000);
+    expect(banners()).toEqual([]);
+    type("mine and more still");
+    expect(draftOf(KEY)).toMatchObject({ base: "v:mine" });
+    await pressSave();
+    expect(banners()).toEqual([]);
+    expect(text).toBe("mine and more still");
+  });
+
+  it("does not lose a saved text that an agent replaced, when the answer finds the tab shown again", async () => {
+    const view = await open();
+    type("mine");
+    const release = slow(api.Write);
+    await pressSave();
+    write("theirs");
+    view.unmount();
+    await open();
+    await release();
+    await pass(6_000);
+    expect(model().text).toBe("mine");
+    expect(dot()).toBe(true);
+    expect(banners()).toEqual([CHANGED]);
+    cleanup();
+    await open();
+    expect(model().text).toBe("mine");
+    expect(banners()).toEqual([CHANGED]);
+  });
+
+  it("knows a save that ends while the markdown reader is shown", async () => {
+    await open("a.md");
+    await press("Source");
+    type("mine");
+    const release = slow(api.Write);
+    await pressSave();
+    await press("Preview");
+    await release();
+    expect(dirtyKeys().size).toBe(0);
+    await press("Source");
+    expect(model().text).toBe("mine"); // at once, not when the poller tells
     expect(dot()).toBe(false);
   });
 

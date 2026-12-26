@@ -1263,7 +1263,7 @@ function TextView({ root, path, onOpenFile, servers }: { root: string; path: str
   const text = (md && !source && draftOf(tabKey({ kind: "file", root, path }))?.text) || file.text;
   return (
     <div className="flex h-full flex-col">
-      {gone && <Notice text={t("files.editor.gone")} />}
+      {gone && <Notice text={t(draftOf(key) ? "files.editor.gone_unsaved" : "files.editor.gone")} />}
       <div className="relative min-h-0 flex-1 overflow-auto select-text">
         {md && <div className="sticky top-0 z-10 flex justify-end px-4 pt-3">{toggle}</div>}
         {md && !source ? (

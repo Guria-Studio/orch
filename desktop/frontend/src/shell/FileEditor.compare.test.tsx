@@ -73,6 +73,8 @@ vi.mock("./monacoSetup", () => ({
         revealLineInCenter() {},
         saveViewState: () => ({ line: model.line }),
         restoreViewState: (v: { line: number }) => void (model.line = v.line),
+        setModel: () => void (model.line = 1),
+        hasTextFocus: () => false,
         focus: () => void fake.focused.push(host.closest("[inert]") !== null),
         dispose() {},
       }),
@@ -108,12 +110,13 @@ const ROOT = "/r";
 const PATH = "a.ts";
 const KEY = `file:${ROOT}:${PATH}`;
 const CHANGED = "This file changed on disk. Your unsaved changes are still here.";
-const GONE = "This file was deleted or moved on disk. Its text is still here.";
+const GONE = "This file was deleted or moved on disk. Your unsaved changes are still here.";
 const CONFLICT = "This file changed on disk since you opened it. Saving was stopped.";
 const RELOAD = "Reload (drop my changes)";
 const content = (text: string, version = `v:${text}`): FileContent => ({ text, version, size: text.length, binary: false, truncated: false });
 const model = () => fake.models[fake.models.length - 1];
 const type = (text: string) => act(() => model().type(text));
+const undo = () => act(() => model().undo());
 const pressSave = () => act(async () => fake.save());
 const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
 const banners = () => screen.queryAllByRole("alert").map((b) => b.querySelector("span")!.textContent);
@@ -236,6 +239,39 @@ describe("Compare my text with the file on disk", () => {
     expect(shown()).toBe(false);
     expect(model().sets).toEqual([]);
     expect(fake.models).toHaveLength(1);
+  });
+
+  it.each([RELOAD, "Keep mine"])("gives the focus to the text, and not under the diff, after %s", async (name) => {
+    await changed();
+    await compare(content("two", "v2"));
+    api.Read.mockResolvedValueOnce(content("two", "v2"));
+    fake.focused.length = 0;
+    screen.getByRole("button", { name }).focus();
+    await press(name);
+    expect(fake.focused.length).toBeGreaterThan(0);
+    expect(fake.focused).not.toContain(true);
+  });
+
+  // The banner stays over a text that was undone back to clean.
+  it("does not replace the text under the diff, though it was undone to clean", async () => {
+    await changed();
+    undo();
+    expect(dot()).toBe(false);
+    await compare(content("three", "v3"));
+    expect(side("right")).toBe("one");
+    expect(model().text).toBe("one");
+    expect(model().sets).toEqual([]);
+    expect(banners()).toEqual([CHANGED]);
+    expect(buttons()).toEqual([RELOAD, "Keep mine", "Close"]);
+
+    await disk(content("four", "v4"));
+    expect(model().sets).toEqual([]);
+    await press("Close");
+    expect(model().text).toBe("one");
+    expect(banners()).toEqual([CHANGED]);
+    api.Read.mockResolvedValueOnce(content("four", "v4"));
+    await press(RELOAD);
+    expect(model().text).toBe("four");
   });
 
   it("closes for a search result that asks to show a line", async () => {

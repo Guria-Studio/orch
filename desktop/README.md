@@ -142,8 +142,10 @@ allow them in *System Settings > Notifications > orch*.
    seconds while the window is visible; a tab behind another is read again when
    you go back to it.
    - Without unsaved changes, it shows the new text in place: the cursor, the
-     scroll and the folds stay, and the undo history starts again. The markdown
-     reader, the read-only view of a large file and images do the same.
+     scroll and the folds stay, and the undo history starts again. A fold whose
+     lines moved, because text was added or removed above it, opens. The
+     markdown reader, the read-only view of a large file and images follow the
+     file in the same way.
    - With unsaved changes, your text is never touched: a banner says that the
      file changed. *Reload* drops your changes and takes the file's; *Keep
      mine* leaves your text, still unsaved, and the next ⌘S replaces the version
@@ -152,7 +154,8 @@ allow them in *System Settings > Notifications > orch*.
      again and shows it, read-only, beside your text of that moment; after it,
      *Keep mine* accepts the version that was shown.
    - A file that was deleted or moved keeps its text on screen and says so;
-     *Save it again* writes it back.
+     *Save it again* writes it back. Unsaved changes stay, as always; without
+     them, the text is gone once you leave the tab.
    - A PDF does not follow the disk, since the viewer would lose your page:
      close its tab and open it again.
    - A file on a server is not followed while the server is offline.
