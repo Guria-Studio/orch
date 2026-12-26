@@ -85,6 +85,9 @@ func shownStderr(stderr string) string {
 // underlying git commands are not synchronized against each other beyond
 // what git itself serializes (its own index/ref locks).
 type Manager struct {
+	// now stamps a salvage branch's name.
+	now func() time.Time
+
 	root        string
 	pushEnabled bool
 	timeout     time.Duration
@@ -112,6 +115,7 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		abs = root
 	}
 	return &Manager{
+		now:         time.Now,
 		root:        abs,
 		pushEnabled: pushEnabled,
 		timeout:     defaultTimeout,

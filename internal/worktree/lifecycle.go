@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 )
 
 // PurgeOrphanBranch best-effort deletes the local branch for taskID's
@@ -81,8 +80,11 @@ func (m *Manager) clearLeftoverBranch(taskID, start string) (string, error) {
 		return "", fmt.Errorf("worktree: checking whether %s holds work to keep: %w", branch, err)
 	}
 	if n := strings.TrimSpace(out); n != "0" {
-		salvage := m.salvageName(taskID)
-		if _, err := m.run(taskID, "git", "branch", "-m", branch, salvage); err != nil {
+		salvage, err := m.salvageAs(taskID, "", func(name string) error {
+			_, err := m.run(taskID, "git", "branch", "-m", branch, name)
+			return err
+		})
+		if err != nil {
 			return "", fmt.Errorf("worktree: keeping the earlier attempt's work on %s: %w", branch, err)
 		}
 		slog.Warn("worktree: kept an earlier attempt's unpushed commits instead of deleting them; review them with `orch task salvage`",
@@ -96,8 +98,23 @@ func (m *Manager) clearLeftoverBranch(taskID, start string) (string, error) {
 	return "", nil
 }
 
-func (m *Manager) salvageName(taskID string) string {
-	return m.BranchName(taskID) + SalvageMarker + time.Now().UTC().Format("20060102T150405Z")
+// salvageAs makes a salvage branch of taskID with create, which must refuse a
+// name that is taken (`branch`, `branch -m`; never -f or -M), and returns its
+// name: orch/<id>-salvage-<time><kind>, then -02, -03… so that names taken
+// within one second still sort in the order they were made.
+func (m *Manager) salvageAs(taskID, kind string, create func(name string) error) (string, error) {
+	base := m.BranchName(taskID) + SalvageMarker + m.now().UTC().Format("20060102T150405Z") + kind
+	name := base
+	for n := 2; ; n++ {
+		err := create(name)
+		if err == nil {
+			return name, nil
+		}
+		if _, missing := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", "refs/heads/"+name); missing != nil || n > 99 {
+			return "", err // it failed for something else
+		}
+		name = fmt.Sprintf("%s-%02d", base, n)
+	}
 }
 
 // worktreeUsing returns the path of the worktree in `git worktree list
@@ -259,9 +276,11 @@ func (m *Manager) keepLeftWork(taskID string) (string, error) {
 	if strings.TrimSpace(n) == "0" {
 		return "", nil
 	}
-	// Not the name clearLeftoverBranch may take within the same second.
-	salvage := m.salvageName(taskID) + "-head"
-	if _, err := m.run(taskID, "git", "-C", wt, "branch", salvage, "HEAD"); err != nil {
+	salvage, err := m.salvageAs(taskID, "-head", func(name string) error {
+		_, err := m.run(taskID, "git", "-C", wt, "branch", name, "HEAD")
+		return err
+	})
+	if err != nil {
 		return "", fmt.Errorf("worktree: keeping the commits of %s that %s lacks: %w", wt, branch, err)
 	}
 	slog.Warn("worktree: kept an earlier attempt's commits that were not on the task's branch; review them with `orch task salvage`",
@@ -864,9 +883,11 @@ func (m *Manager) keepReplaced(taskID, url, tip string) (Replaced, error) {
 	if names := strings.Fields(have); len(names) > 0 {
 		return Replaced{Branch: names[0], Commit: tip, Commits: count}, nil
 	}
-	// Not the name Create may take within the same second.
-	name := m.salvageName(taskID) + "-remote"
-	if _, err := m.run(taskID, "git", "branch", "--no-track", name, tip); err != nil {
+	name, err := m.salvageAs(taskID, "-remote", func(name string) error {
+		_, err := m.run(taskID, "git", "branch", "--no-track", name, tip)
+		return err
+	})
+	if err != nil {
 		return Replaced{}, err
 	}
 	slog.Warn("worktree: kept the commits a push replaces on origin; review them with `orch task salvage`",

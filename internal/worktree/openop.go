@@ -154,8 +154,11 @@ func (m *Manager) keepWorktreeState(taskID, wt, op, target string) error {
 	} else if _, err := git("merge-base", "--is-ancestor", keep, target); err == nil {
 		return nil
 	}
-	salvage := m.salvageName(taskID) + "-" + keep[:8]
-	if _, err := git("branch", "-f", salvage, keep); err != nil {
+	salvage, err := m.salvageAs(taskID, "-open", func(name string) error {
+		_, err := git("branch", name, keep)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	slog.Warn("worktree: undid a git operation left open; what the worktree held is kept, review it with `orch task salvage`",
