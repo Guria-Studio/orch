@@ -221,7 +221,6 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// Work the local verify failed is not published either. While the agent
 	// has send-backs left its worktree is kept as it is, for the retry.
 	verifyFailed := !stopped && !agentBlocked && out.Result.Success && out.VerifyFailure != ""
-	sendBack := verifyFailed && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
 	// Work the pre-PR guard refused is blocked, not sent back: a secret the
 	// agent already committed stays in the branch's history.
 	guardBlocked := !stopped && !agentBlocked && !verifyFailed && out.Result.Success && out.GuardBlock != ""
@@ -230,9 +229,6 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		entry.ReviewUnavailable = out.Verify.ReviewUnavailable
 	}
 	entry.VerifyNote = verifyNote(out.Verify)
-	if !stopped && !agentBlocked && out.Result.Success {
-		s.recordVerify(ctx, entry, out.Verify, out.VerifyBaseMoved, sendBack)
-	}
 	tidyOut := out
 	if agentBlocked || verifyFailed || guardBlocked {
 		tidyOut.Result.Success = false
@@ -243,6 +239,32 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	}
 	s.noteExhausted(entry.Route.Backend, out)
 	failover, failingOver := s.failoverFor(ctx, entry, out)
+	var handover string
+	if !stopped && !agentBlocked && !failingOver && !serverDown {
+		handover = s.handoverCause(ctx, entry, out, verifyFailed)
+	}
+	sendBack := verifyFailed && handover == "" && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
+	if !stopped && !agentBlocked && out.Result.Success {
+		sentOn := sendBack
+		if verifyFailed && handover != "" {
+			_, _, sentOn = s.handoverTarget(ctx, entry.Route, entry.Task.Model)
+			sentOn = sentOn && !s.atCap()
+		}
+		s.recordVerify(ctx, entry, out.Verify, out.VerifyBaseMoved, sentOn)
+	}
+	// The next agent of a task handed over, or out of time, finds the work
+	// where this one left it (F29).
+	keepWork := !stopped && !agentBlocked && s.Worktree != nil && s.Opts.WorktreeMode &&
+		(handover != "" || !out.Result.Success && out.Failure == providers.FailureTimeout)
+	// A conflict attempt that failed is left mid-merge: committing it would
+	// publish its markers. The next agent is given the merge to solve.
+	midMerge := entry.Conflict != nil && !stopped && !agentBlocked && !serverDown && !out.Result.Success &&
+		s.Worktree != nil && s.Opts.WorktreeMode
+	if midMerge {
+		s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
+		s.conflictRetry[entry.Task.ID] = entry.Conflict
+	}
+	var uncommitted string
 	var prOpened bool
 	var noPR string
 	if !stopped && !agentBlocked && !verifyFailed && !guardBlocked && !failingOver && out.NotCommitted == "" && out.Result.Success {
@@ -250,7 +272,23 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	}
 	var land localLand
 	switch {
-	case sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
+	case midMerge || sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
+	case keepWork:
+		if uncommitted = s.commitWork(ctx, entry.Task.ID, entry.Dispatch.Cwd); uncommitted != "" {
+			break
+		}
+		if !s.workToSetAside(ctx, entry.Task.ID, entry.Dispatch.Cwd) {
+			s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
+			break
+		}
+		// Removed with its commits unpushed, the next worktree starts clean
+		// and keeps them on a salvage branch.
+		s.removeWorktree(ctx, entry.Task.ID)
+		s.setAside[entry.Task.ID] = true
+		out.Result.ErrorMessage = withSetAside(out.Result.ErrorMessage)
+		if out.VerifyFailure != "" {
+			out.VerifyFailure = setAsideNote
+		}
 	case s.Opts.LocalMerge && s.Worktree != nil && tidyOut.Result.Success:
 		land = s.landLocally(ctx, entry)
 	default:
@@ -270,6 +308,10 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		return s.keepAgentBlock(ctx, entry)
 	case serverDown:
 		return s.waitForServer(ctx, entry, out)
+	case uncommitted != "":
+		return s.blockTask(ctx, entry, truncateReason(uncommitted), out)
+	case handover != "":
+		return s.handOver(ctx, entry, out, handover)
 	case sendBack:
 		return s.sendBack(ctx, entry, out)
 	case verifyFailed:
@@ -590,10 +632,16 @@ func (s *Scheduler) handleFailure(ctx context.Context, entry *InFlight, out Outc
 		}, out)
 	}
 
+	// The attempts of the route the task is on: from its hand-over, and on a
+	// small route the tries, which other dispatches do not use (F29).
+	attempt := entry.Attempt - s.attemptBase[entry.Task.ID]
+	if entry.Route.SmallTasks() && countsAsTry(entry.Route, out.Failure) {
+		attempt = s.tries[entry.Task.ID]
+	}
 	decision := DecideRetry(RetryInput{
 		Task:     entry.Task,
 		Route:    entry.Route,
-		Attempt:  entry.Attempt,
+		Attempt:  attempt,
 		Failure:  out.Failure,
 		Reason:   reason,
 		SpentUSD: s.spentUSD[entry.Task.ID],
@@ -604,6 +652,7 @@ func (s *Scheduler) handleFailure(ctx context.Context, entry *InFlight, out Outc
 	if !decision.Retry {
 		return s.blockTask(ctx, entry, reason, out)
 	}
+	decision.Attempt = entry.Attempt + 1
 	return s.queueRetry(ctx, entry, decision, out)
 }
 

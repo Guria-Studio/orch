@@ -23,6 +23,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/providers"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 const (
@@ -105,6 +106,9 @@ type serverState struct {
 	ups       int       // good answers in a row while paused
 	fails     int       // server_down attempts in a row with the probe up
 	announced bool      // this pause's ServerDown was sent
+	// keySince is when the server began to reject its key, until an attempt on
+	// it ends some other way.
+	keySince time.Time
 	// taskID and backend are the task that found the server, which its events
 	// carry.
 	taskID, backend string
@@ -374,7 +378,16 @@ func (s *Scheduler) pauseServer(ctx context.Context, server, reason, taskID, bac
 	}
 	s.logger().Warn("model server paused; the tasks of its routes wait for it",
 		"server", name, "reason", reason, "routes", strings.Join(routes, ", "), "err", detail)
-	s.recordServer(ctx, EventRoutePaused, st, map[string]any{"server": name, "routes": routes, "reason": reason})
+	extra := map[string]any{"server": name, "routes": routes, "reason": reason}
+	if reason == pauseKey {
+		if st.keySince.IsZero() {
+			st.keySince = now
+		} else {
+			// The same pause, after a retry: the attention item keeps its date.
+			extra["since"] = state.FormatTS(st.keySince)
+		}
+	}
+	s.recordServer(ctx, EventRoutePaused, st, extra)
 	if !quiet {
 		s.announcePause(ctx, st)
 	}
@@ -479,7 +492,7 @@ func (s *Scheduler) countServer(ctx context.Context, entry *InFlight, out Outcom
 	reason := out.ServerPause
 	switch {
 	case out.Failure != providers.FailureServerDown:
-		st.fails = 0
+		st.fails, st.keySince = 0, time.Time{}
 		return
 	case reason == "":
 		if st.fails++; st.fails < serverFailsToPause {

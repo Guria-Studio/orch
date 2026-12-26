@@ -89,8 +89,10 @@ func DecideRetry(in RetryInput) RetryDecision {
 	// target that actually resolves, and only for classes where promoting to
 	// another model is the right move. VERSION_DRIFT is excluded because it
 	// already has the fallback path — escalating as well would double-swap.
+	// A small route's escalation_model is only where its task is handed over
+	// to (F29, handover.go), never an attempt-3 model.
 	escalationKey := ""
-	if in.Route.EscalationModel != nil {
+	if in.Route.EscalationModel != nil && !in.Route.SmallTasks() {
 		escalationKey = *in.Route.EscalationModel
 	}
 	_, escalationResolves := in.Routes[escalationKey]
@@ -149,6 +151,12 @@ const (
 // the local verify's last rejection when one is still standing.
 func (s *Scheduler) failureNote(entry *InFlight, out Outcome) string {
 	var b strings.Builder
+	// The log and the message may quote what was set aside.
+	if s.setAside[entry.Task.ID] {
+		fmt.Fprintf(&b, "Attempt %d (%s %s) failed, and %s. You start without it: do not bring it back.\n",
+			entry.Attempt, entry.Route.Backend, entry.Route.CLIModel, setAsideNote)
+		return b.String()
+	}
 	fmt.Fprintf(&b, "Attempt %d (%s %s) failed. Failure class: %s.\nMessage: %s\n",
 		entry.Attempt, entry.Route.Backend, entry.Route.CLIModel, out.Failure, truncateReason(out.Result.ErrorMessage))
 	if tail := logTail(ReadLog(out.LogPath)); tail != "" {

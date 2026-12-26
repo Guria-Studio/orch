@@ -327,3 +327,15 @@ func TestDecideRetryIsPure(t *testing.T) {
 		t.Error("DecideRetry mutated its input")
 	}
 }
+
+// A small route never escalates by attempt number: its escalation_model is the
+// hand-over's target (F29).
+func TestDecideRetrySmallRouteNeverEscalates(t *testing.T) {
+	in := retryInput(providers.FailureTransient, 2)
+	in.Route.TaskSize = strp(model.TaskSizeSmall)
+	in.Route.EscalationModel = strp("claude/bigger")
+	in.Routes["claude/bigger"] = route(model.BackendClaude, "opus-4-8", true)
+	if got := DecideRetry(in); got.Retry || got.Escalated {
+		t.Errorf("decision = %+v, want no third attempt", got)
+	}
+}

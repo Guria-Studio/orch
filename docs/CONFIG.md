@@ -455,7 +455,9 @@ task must have cost less than `budget.per_dispatch_usd`. Nothing else escalates:
 `version_drift` (there `fallback_cli_model` changes the model), not a timeout,
 permission, budget or id-spoof failure, and not a third attempt that is a local
 verify send-back, the answer to a local merge conflict, the longer-timeout
-retry or a `failover`.
+retry or a `failover`. Nor does a `task_size: small` route escalate by attempt
+number: its `escalation_model` is only where its task is
+[handed over](#supervision--new-f29) to.
 
 **The escalation is remembered (F29).** Once a task has escalated, it stays on
 that route: after a restart of the run, a red CI, a merge conflict or a task put
@@ -1200,7 +1202,7 @@ verify:
 
 Work that fails is not pushed. The task goes back to its agent in the same
 worktree, with the failure in `.orch-ci-feedback.md` and the prompt telling it
-to read that file first. After `max_attempts` send-backs, the task is blocked
+to read that file first. After `max_attempts` send-backs (it counts send-backs, not tries), the task is blocked
 with the failure as its reason. Each failed attempt is a `verify_failed` event
 (`sent_back: false` on the one that blocked the task), with the review's
 findings uncut under `findings` (`severity`, `file`, `line`, `title`, `detail`);
@@ -1464,7 +1466,9 @@ guard:
 
 The pre-PR guard reads the diff of a task's own work (not what its dependency
 merges brought in) after its agent exits cleanly, after the local
-[`verify`](#verify--new) passes, and before orch pushes it. Worktree mode only.
+[`verify`](#verify--new) passes, and before orch pushes it. Worktree mode only. Where the branch is
+pushed, it also reads every commit no remote has yet for secrets: one a later
+commit deletes is still published by the push.
 
 - **`secrets`**: private keys, known token formats (GitHub, AWS, Slack,
   Anthropic, OpenAI, Google, Stripe live) on added lines, and any `.env` /
@@ -1565,9 +1569,8 @@ timeout fires first.
 ### `supervision` — new (F29)
 
 What orch does when a [`task_size: small`](#model_routeryaml--the-routes) route
-cannot do its task: hand it to another route. orch reads and checks these keys
-now; **the behaviour arrives with F29**, so none of them changes a run yet. All
-are optional.
+cannot do its task: hand it to another route. All keys are optional.
+`cut_stuck_small` is read and checked but **does not change a run yet**.
 
 ```yaml
 supervision:
@@ -1577,10 +1580,10 @@ supervision:
   cut_stuck_small: true  # default; needs watch.enabled
 ```
 
-| Key | What it will do |
+| Key | What it does |
 |---|---|
 | `handover_to` | The route keys of `model_router.yaml` a small task goes to when its own model cannot do it, tried in order |
-| `small_attempts` | How many times a small route is dispatched for a task before the hand-over. A value below 1 is read as 1 |
+| `small_attempts` | How many failures a small route gets for a task before the hand-over. A value below 1 is read as 1 |
 | `max_handovers` | How many hand-overs one `orch run` makes. At the cap the task is blocked and the run starts no more tasks. 0 means no cap, and a value below 0 is read as 0 |
 | `cut_stuck_small` | Stops a small task's agent that is stuck, and hands the task over. It needs [`watch.enabled`](#watch--new-487) |
 
@@ -1592,7 +1595,40 @@ A target is a route key: one in `handover_to`, or a small route's
 - `orch doctor` warns (`config.handover`), naming the key, when a written target
   is neither a `claude` nor a `codex` route.
 
-At run time a target that is small or is not a route will be skipped.
+At run time a target that is small or is not a route is skipped.
+
+**When a task is handed over.** Only an attempt on a small route does it, once
+per task. A *try* is a failure that counts against that route: a failed local
+verify, or a `transient`, `parser`, `other` or `version_drift` failure (the last
+once no `fallback_cli_model` is left). Conflict and CI dispatches are not tries,
+and a new run starts the count over.
+
+| What happened | What orch does |
+|---|---|
+| A try below `small_attempts` | The same route again |
+| The try that reaches it | Hand-over. `verify.max_attempts` (send-backs) and `retry.<class>.max_attempts` lower the number when they allow fewer |
+| A timeout | Hand-over at once, with no longer attempt first |
+| `rate_limit` | No hand-over: the route's `failover`, else the usual retries and then blocked |
+| `permission`, `budget`, id spoof, blocked by the agent or the guard, stopped by you, `server_down` | As on any route, no hand-over |
+
+**Where it goes**, the first that applies: the small route's `escalation_model`;
+`handover_to`; a `claude` route whose `cli_model` says `sonnet`, then a `codex`
+one, neither with a `server` of its own. Among several, the first whose provider is on and within its budget. With
+none, the task is blocked, saying to set one of the two keys. From then on no
+`failover` of that task goes to a small route. The target has its own attempts
+and time, and the next agent works on what the last one left. Work in which
+the guard finds something it blocks is not carried: the next agent starts
+without it, and it stays on the local salvage branch. An attempt that was
+resolving a merge and failed is not committed: the next agent gets the merge
+to resolve.
+
+**The cap.** One `orch run` hands over at most `max_handovers` tasks. The next
+one is blocked with `hand-over cap reached (<n> in this run)`, and the run starts
+nothing more, not even for a red CI or a conflict: running agents finish, and it
+ends `stuck`, exit 1, waiting for no CI, budget or server. Tasks not started stay
+`todo`, the last lines and the notification name the tasks handed over, and a new
+`orch run` counts from zero. A third-attempt escalation of a normal route does
+not count.
 
 ### `radar` — new (#482)
 
