@@ -524,19 +524,20 @@ func (c *ChatService) openRemote(h workspace.Host, dir, path, spec, resume strin
 	}
 	session := o.ID
 	o.ID = qualifyID(server, session)
-	c.knowRemote(o.ID, &remoteChat{dir: dir, agent: agent, opened: o})
+	c.knowRemote(o.ID, &remoteChat{dir: dir, agent: agent, opened: o}, true)
 	c.rememberTab(server, session, o.Agent)
 	return o, nil
 }
 
-// knowRemote keeps r as remote conversation id, unless it is known already.
-func (c *ChatService) knowRemote(id string, r *remoteChat) {
+// knowRemote keeps r as remote conversation id. One known already is replaced
+// when it was just opened, and kept when it is only attached to again.
+func (c *ChatService) knowRemote(id string, r *remoteChat, opened bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.remote == nil {
 		c.remote = map[string]*remoteChat{}
 	}
-	if c.remote[id] == nil {
+	if opened || c.remote[id] == nil {
 		c.remote[id] = r
 	}
 }
@@ -647,7 +648,7 @@ func (c *ChatService) Attach(id string, from int64) error {
 	// One not opened here was woken from its saved file.
 	if path, err := c.savedPath(id); err == nil {
 		if sv, err := readSaved(path); err == nil {
-			c.knowRemote(id, &remoteChat{dir: sv.Folder, agent: sv.Agent, opened: Opened{Agent: sv.AgentName}})
+			c.knowRemote(id, &remoteChat{dir: sv.Folder, agent: sv.Agent, opened: Opened{Agent: sv.AgentName}}, false)
 		}
 	}
 	detach, err := a.Attach(callCtx(), plain, from, func(ch workspace.ChatChunk) {

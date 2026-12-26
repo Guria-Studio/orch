@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -946,4 +947,32 @@ func TestLiveOnAServer(t *testing.T) {
 	}
 	ev.next(t, "ended")
 	live(c, false, false) // its agent ended on its own
+}
+
+// sameIDHost is a server whose agents.open always answers session s-1.
+type sameIDHost struct{ workspace.Host }
+
+type sameIDAgents struct{ workspace.Agents }
+
+func (sameIDHost) Agents() workspace.Agents { return sameIDAgents{} }
+
+func (sameIDAgents) Open(context.Context, string, string, string) (Opened, error) {
+	return Opened{ID: "s-1", Agent: "fake"}, nil
+}
+
+// What opening answers replaces what was known under that id: a session opened
+// again after its agent ended is live. (orch's daemon never repeats an id.)
+func TestOpenOnAServerReplacesAnEndedConversation(t *testing.T) {
+	c := newChatService()
+	t.Cleanup(func() { _ = c.ServiceShutdown() })
+	const id = "0badc0de:s-1"
+	c.remote = map[string]*remoteChat{id: {ended: true}}
+	c.attached = map[string]func(){id: func() {}}
+	root := workspace.QualifyRoot("0badc0de", "/srv/app")
+	if o, err := c.openRemote(sameIDHost{}, root, "/srv/app", "fake", ""); err != nil || o.ID != id {
+		t.Fatalf("openRemote = %+v, %v", o, err)
+	}
+	if got, err := c.Live(); err != nil || len(got) != 1 || got[0].Chat.ID != id || got[0].Folder != root {
+		t.Errorf("Live = %+v, %v; want %s", got, err, id)
+	}
 }
