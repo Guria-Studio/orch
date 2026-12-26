@@ -32,6 +32,12 @@ describe("AgentGlyphs task glyphs", () => {
     expect(container.querySelector("[data-attention='question']")?.textContent).toBe("!");
   });
 
+  it("a looping glyph is named looping and marked", () => {
+    const { container } = render(<AgentGlyphs agents={[task({ attention: "looping" })]} />);
+    expect(screen.getByRole("img", { name: "Claude looping on T7" })).toBeTruthy();
+    expect(container.querySelector("[data-attention='looping']")?.textContent).toBe("!");
+  });
+
   it("a stalled glyph is named stalled", () => {
     render(<AgentGlyphs agents={[task({ attention: "stalled" })]} />);
     expect(screen.getByRole("img", { name: "Claude stalled on T7" })).toBeTruthy();

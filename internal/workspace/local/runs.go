@@ -42,9 +42,10 @@ import (
 //
 // The run lock (internal/engine/runlock.go) is what says a run is going: a
 // project whose lock is held answers run.already_running {pid, started}
-// from the lock file and starts nothing. run.json beside the logs records
-// {pid, procStart, key, root} of the last run started, for the version GC
-// (C4) and run.stop (F7.2.T2).
+// from the lock file and starts nothing. One whose files name commands the
+// person has not allowed is refused too (runAllowed). run.json beside the
+// logs records {pid, procStart, key, root} of the last run started, for the
+// version GC (C4) and run.stop (F7.2.T2).
 type Runs struct {
 	opts Options
 	// lockWait is how long Start waits for the run to take its lock before
@@ -89,6 +90,10 @@ const (
 	runLockTick = 10 * time.Millisecond
 )
 
+// maxRunCommandBytes caps the JSON of the commands a refusal carries: the
+// person is shown all of them or the run is not started.
+const maxRunCommandBytes = 64 << 10
+
 // NewRuns is the Runs of a host built with opts.
 func NewRuns(opts Options) *Runs {
 	return &Runs{opts: opts, lockWait: runLockWait, tick: runLockTick}
@@ -113,8 +118,49 @@ func errNotAProject(root string) error {
 	return workspace.NewCoded("remote.protocol", root+" is not an orch project (no .orchestrator/)", "detail", "not an orch project")
 }
 
-// Start starts root's run, detached. root must be admitted (Admit) and hold
-// .orchestrator/.
+// runAllowed is nil when root's own files name nothing for the run to
+// execute (RunCommands), or when ctx carries the hash of exactly what they
+// name (workspace.WithTrustedRun): the commands the person was shown and
+// allowed. Otherwise it is run.untrusted_commands {folder, hash, commands},
+// commands being the JSON of the list, for the caller to show and ask; or, for
+// a list that cannot be read or shown whole, run.commands_unknown {folder,
+// detail}, which no hash lifts. Every run.start goes through here, whoever
+// asks for it: the page or a client of the daemon. It cannot see a run that
+// something else they serve starts by itself; TestOnlyOneWayToStartARun, in
+// desktop/, looks for one.
+//
+// The run reads the config again when it starts, and `orch acp run` once more
+// for each task it does: what changes after this look is not covered.
+func runAllowed(ctx context.Context, root string) error {
+	unknown := func(detail string) error {
+		return workspace.NewCoded("run.commands_unknown",
+			"nothing was started: the commands a run of "+root+" would execute are unknown: "+detail,
+			"folder", root, "detail", detail)
+	}
+	commands, err := RunCommands(root)
+	if err != nil {
+		return unknown(strings.TrimPrefix(err.Error(), "run commands: "))
+	}
+	hash := workspace.RunCommandsHash(commands)
+	list, err := json.Marshal(commands)
+	switch {
+	case err != nil:
+		return unknown(err.Error())
+	case len(commands) == 0:
+		return nil
+	case len(list) > maxRunCommandBytes:
+		return unknown(fmt.Sprintf("their list is over %d KiB", maxRunCommandBytes>>10))
+	case hash == workspace.TrustedRun(ctx):
+		return nil
+	}
+	return workspace.NewCoded("run.untrusted_commands",
+		"nothing was started: a run of "+root+" executes commands from the project's files that were not allowed",
+		"folder", root, "hash", hash, "commands", string(list))
+}
+
+// Start starts root's run, detached. root must be admitted (Admit), hold
+// .orchestrator/, and name no command that ctx does not carry as allowed
+// (runAllowed).
 func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, error) {
 	rt, err := Admit(ctx, r.opts.Roots, root)
 	if err != nil {
@@ -143,8 +189,11 @@ func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, erro
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if project.RunLockHeld(stateDir) {
-		pid, started := readLockFile(filepath.Join(stateDir, project.RunLockFile))
+		pid, started := project.ReadRunLock(stateDir)
 		return workspace.RunState{}, ErrRunAlreadyRunning(pid, started)
+	}
+	if err := runAllowed(ctx, root); err != nil {
+		return workspace.RunState{}, err
 	}
 
 	dir := filepath.Join(RunsDir(r.opts.Home), paths.ID)
@@ -207,12 +256,12 @@ func (r *Runs) Start(ctx context.Context, root string) (workspace.RunState, erro
 // (false), or lockWait passes (true: it was started and has not failed).
 //
 // It reads the pid the run writes into the lock file once it holds the
-// flock, and never takes a flock itself: project.RunLockHeld's shared probe,
-// repeated while the run starts, could make the run's own non-blocking
-// LOCK_EX fail and the run refuse to start.
+// flock: that says the holder is this run and not another. It takes no flock
+// itself (project.RunLockHeld): a run that finds the lock taken for an
+// instant asks for it again before it refuses to start
+// (engine.AcquireRunLock), and probing every tick would only make it wait.
 func (r *Runs) waitLocked(stateDir string, pid int, exited <-chan struct{}) bool {
-	lockPath := filepath.Join(stateDir, project.RunLockFile)
-	holds := func() bool { p, _ := readLockFile(lockPath); return p == pid }
+	holds := func() bool { p, _ := project.ReadRunLock(stateDir); return p == pid }
 	deadline := time.NewTimer(r.lockWait)
 	defer deadline.Stop()
 	tick := time.NewTicker(r.tick)
@@ -278,38 +327,14 @@ func safeName(s string) bool {
 	return s != "" && s != "." && s != ".." && !strings.ContainsRune(s, filepath.Separator)
 }
 
-// readLockFile is the pid and start time an `orch run` wrote into its lock
-// (internal/engine/runlock.go: "pid=N\nstarted=T\n"); 0 and "" when absent.
 // RunLockPID is the pid of the `orch run` holding the run lock of the project
 // whose state is in stateDir, or 0 when no run holds it (or it wrote no pid).
 func RunLockPID(stateDir string) int {
 	if !project.RunLockHeld(stateDir) {
 		return 0
 	}
-	pid, _ := readLockFile(filepath.Join(stateDir, project.RunLockFile))
+	pid, _ := project.ReadRunLock(stateDir)
 	return pid
-}
-
-func readLockFile(path string) (pid int, started string) {
-	b, err := os.ReadFile(path) // #nosec G304 -- the project's own state dir
-	if err != nil {
-		return 0, ""
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "pid":
-			if n, err := strconv.Atoi(value); err == nil {
-				pid = n
-			}
-		case "started":
-			started = value
-		}
-	}
-	return pid, started
 }
 
 // writeRunJSON replaces dir/run.json with rec, atomically.

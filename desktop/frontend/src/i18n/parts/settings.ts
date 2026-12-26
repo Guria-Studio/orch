@@ -62,7 +62,7 @@ export const en = {
 
   "settings.notifications.hint": "orch checks the folders every 15 seconds.",
   "settings.notifications.system": "System notifications",
-  "settings.notifications.system_hint": "When a project has blocked tasks that need you, and when a run finishes.",
+  "settings.notifications.system_hint": "When something in a project needs you, and when a run ends.",
 
   "settings.about.file": "Settings file",
   "settings.about.not_on_path": "No orch found (none bundled with the app, none on PATH): conversations run without orch's tools.",
@@ -78,7 +78,7 @@ export const en = {
   "settings.confirm.code_run_hint": "Ask, showing what it writes, before Run sends several lines to a terminal. A block with control characters always asks.",
   "settings.confirm.worktree": "First Source Control change in a task's worktree",
   "settings.confirm.worktree_hint": "Ask once per session before staging, committing or discarding in a worktree whose branch orch also commits and pushes.",
-  "settings.confirm.always": "Closing a file with unsaved edits, discarding a change, deleting a file on a server, starting a run from the chat, sharing a port and removing or upgrading a server always ask.",
+  "settings.confirm.always": "Closing a file with unsaved edits, quitting with unsaved files or a conversation at work, discarding a change, deleting a file on a server, starting a run from the chat, sharing a port and removing or upgrading a server always ask.",
 
   "settings.cli.group": "Command line",
   "settings.cli.path": "orch in your terminals",
@@ -115,6 +115,10 @@ export const en = {
   "settings.updates.check_hint": "Once a day the app asks GitHub (api.github.com) for orch's releases and, when a newer app is out, shows a link to it in the status bar. Nothing about you or your projects is sent, and nothing is downloaded or installed. ORCH_NO_UPDATE_CHECK=1 also turns it off.",
   "settings.updates.off": "Off",
   "settings.updates.on": "Check",
+
+  "settings.moved_aside": "orch could not read its settings and started with empty ones. Your file was not deleted: it is at {path}",
+  "settings.not_moved": "orch could not read its settings at {path}. Fix that file and restart orch: no change is saved until then",
+  "code.settings.unreadable": "orch could not read {path}, so nothing is saved until you restart orch",
 };
 
 export const es = {
@@ -178,7 +182,7 @@ export const es = {
 
   "settings.notifications.hint": "orch revisa las carpetas cada 15 segundos.",
   "settings.notifications.system": "Notificaciones del sistema",
-  "settings.notifications.system_hint": "Cuando un proyecto tiene tareas bloqueadas que te necesitan, y cuando termina un run.",
+  "settings.notifications.system_hint": "Cuando algo en un proyecto te necesita, y cuando termina una ejecución.",
 
   "settings.about.file": "Archivo de ajustes",
   "settings.about.not_on_path": "No se encontró orch (ni incluido con la app ni en el PATH): las conversaciones corren sin las herramientas de orch.",
@@ -194,7 +198,7 @@ export const es = {
   "settings.confirm.code_run_hint": "Preguntar, mostrando lo que escribe, antes de que Ejecutar mande varias líneas a una terminal. Un bloque con caracteres de control siempre pregunta.",
   "settings.confirm.worktree": "Primer cambio de Control de código en el worktree de una tarea",
   "settings.confirm.worktree_hint": "Preguntar una vez por sesión antes de preparar, confirmar o descartar en un worktree cuya rama orch también confirma y sube.",
-  "settings.confirm.always": "Cerrar un archivo con cambios sin guardar, descartar un cambio, borrar un archivo en un servidor, iniciar un run desde el chat, compartir un puerto y quitar o actualizar un servidor siempre preguntan.",
+  "settings.confirm.always": "Cerrar un archivo con cambios sin guardar, salir con archivos sin guardar o una conversación trabajando, descartar un cambio, borrar un archivo en un servidor, iniciar un run desde el chat, compartir un puerto y quitar o actualizar un servidor siempre preguntan.",
 
   "settings.cli.group": "Línea de comandos",
   "settings.cli.path": "orch en tus terminales",
@@ -231,6 +235,10 @@ export const es = {
   "settings.updates.check_hint": "Una vez al día la app le pide a GitHub (api.github.com) las versiones de orch y, cuando hay una app más nueva, muestra un enlace en la barra de estado. No se envía nada sobre ti ni tus proyectos, y no se descarga ni instala nada. ORCH_NO_UPDATE_CHECK=1 también lo apaga.",
   "settings.updates.off": "Desactivado",
   "settings.updates.on": "Comprobar",
+
+  "settings.moved_aside": "orch no pudo leer su configuración y empezó con una vacía. Tu archivo no se borró: está en {path}",
+  "settings.not_moved": "orch no pudo leer su configuración en {path}. Arregla ese archivo y reinicia orch: hasta entonces no se guarda ningún cambio",
+  "code.settings.unreadable": "orch no pudo leer {path}, así que no se guarda nada hasta que reinicies orch",
 } satisfies Shape<typeof en>;
 
 export const pt = {
@@ -294,7 +302,7 @@ export const pt = {
 
   "settings.notifications.hint": "O orch verifica as pastas a cada 15 segundos.",
   "settings.notifications.system": "Notificações do sistema",
-  "settings.notifications.system_hint": "Quando um projeto tem tarefas bloqueadas que precisam de você, e quando um run termina.",
+  "settings.notifications.system_hint": "Quando algo em um projeto precisa de você, e quando uma execução termina.",
 
   "settings.about.file": "Arquivo de ajustes",
   "settings.about.not_on_path": "Nenhum orch encontrado (nem incluído no app, nem no PATH): as conversas rodam sem as ferramentas do orch.",
@@ -310,7 +318,7 @@ export const pt = {
   "settings.confirm.code_run_hint": "Perguntar, mostrando o que escreve, antes que Executar mande várias linhas a um terminal. Um bloco com caracteres de controle sempre pergunta.",
   "settings.confirm.worktree": "Primeira mudança de Controle de código no worktree de uma tarefa",
   "settings.confirm.worktree_hint": "Perguntar uma vez por sessão antes de preparar, fazer commit ou descartar num worktree cujo branch o orch também commita e envia.",
-  "settings.confirm.always": "Fechar um arquivo com edições não salvas, descartar uma mudança, apagar um arquivo num servidor, iniciar um run pelo chat, compartilhar uma porta e remover ou atualizar um servidor sempre perguntam.",
+  "settings.confirm.always": "Fechar um arquivo com edições não salvas, sair com arquivos não salvos ou uma conversa em andamento, descartar uma mudança, apagar um arquivo num servidor, iniciar um run pelo chat, compartilhar uma porta e remover ou atualizar um servidor sempre perguntam.",
 
   "settings.cli.group": "Linha de comando",
   "settings.cli.path": "orch nos seus terminais",
@@ -347,4 +355,8 @@ export const pt = {
   "settings.updates.check_hint": "Uma vez por dia o app pede ao GitHub (api.github.com) as versões do orch e, quando há um app mais novo, mostra um link na barra de status. Nada sobre você ou seus projetos é enviado, e nada é baixado nem instalado. ORCH_NO_UPDATE_CHECK=1 também desliga.",
   "settings.updates.off": "Desligado",
   "settings.updates.on": "Verificar",
+
+  "settings.moved_aside": "O orch não conseguiu ler as configurações e começou com uma vazia. Seu arquivo não foi apagado: está em {path}",
+  "settings.not_moved": "O orch não conseguiu ler as configurações em {path}. Corrija esse arquivo e reinicie o orch: até lá, nenhuma alteração é salva",
+  "code.settings.unreadable": "O orch não conseguiu ler {path}, então nada é salvo até você reiniciar o orch",
 } satisfies Shape<typeof en>;

@@ -494,8 +494,10 @@ func localRequest(h http.Handler, method, path, body string) *httptest.ResponseR
 //
 // Both forms: the desktop app (PortfolioHandler, the operator at their own
 // machine) and `orch dashboard --portfolio`, which withholds the operator
-// actions it always withheld — task writes — and with them the curation
-// (an agent run) and sending a finding (a GitHub issue).
+// actions it always withheld — task writes — and with them sending a finding
+// (a GitHub issue). Neither offers the curation: it is a run of the project,
+// started in process, which would execute the commands the project's files name
+// without the question the desktop and its daemon ask first (local.Runs.Start).
 func TestPortfolioProjectServesWhatOrchDashboardServes(t *testing.T) {
 	for _, form := range []struct {
 		name     string
@@ -563,15 +565,10 @@ func TestPortfolioProjectServesWhatOrchDashboardServes(t *testing.T) {
 				t.Errorf("stakeholder/data.json = %d %s; want the snapshot", rec.Code, rec.Body.String())
 			}
 
-			// Wired in the desktop, and refused here only because the fixture
-			// has no scripts/task-start.sh — nothing is estimated or
-			// dispatched. Off (404) in the command, like a note.
-			rec = localRequest(h, http.MethodPost, "/p/alpha/api/knowledge/curate/estimate", "{}")
-			if form.operator && rec.Code == http.StatusNotFound {
-				t.Errorf("curate estimate = 404 %s; want it wired", rec.Body.String())
-			}
-			if !form.operator && rec.Code != http.StatusNotFound {
-				t.Errorf("curate estimate = %d %s; want 404 in the command", rec.Code, rec.Body.String())
+			for _, path := range []string{"/p/alpha/api/knowledge/curate/estimate", "/p/alpha/api/knowledge/curate"} {
+				if rec := localRequest(h, http.MethodPost, path, "{}"); rec.Code != http.StatusNotFound {
+					t.Errorf("POST %s = %d %s; want 404", path, rec.Code, rec.Body.String())
+				}
 			}
 			rec = localRequest(h, http.MethodPost, "/p/alpha/api/task/T-1/note", `{"note":"x"}`)
 			if wantOK := form.operator; (rec.Code == http.StatusOK) != wantOK {
@@ -585,8 +582,12 @@ func TestPortfolioProjectServesWhatOrchDashboardServes(t *testing.T) {
 // of projectDashboardOptions, because they belong to its one process rather
 // than to a project: a tunnel forwards to one listener, Flow runs this orch
 // binary (which the desktop app is not), the version is the binary's, and
-// neither path sets a Logger.
-var processOnly = map[string]bool{"Tunnel": true, "Flow": true, "Version": true, "Logger": true}
+// neither path sets a Logger. Flow and Curate are also the two that run the
+// project, and with it the commands its files name. In a terminal the person
+// started orch in that project; the desktop app and the daemon serve folders
+// they were only told to list, and start a run through local.Runs.Start alone,
+// which asks about those commands first.
+var processOnly = map[string]bool{"Tunnel": true, "Flow": true, "Curate": true, "Version": true, "Logger": true}
 
 // setOptions names the dashboard.Options fields that are set.
 func setOptions(o dashboard.Options) map[string]bool {
@@ -604,7 +605,7 @@ func setOptions(o dashboard.Options) map[string]bool {
 // given by projectDashboardOptions — so `orch dashboard` and every portfolio
 // project get it alike — or declared process-only above. A field added to
 // Options and wired into `orch dashboard` alone fails here, which is how the
-// portfolio lost Knowledge, Findings, Curate, CLILatest and Snapshot.
+// portfolio lost Knowledge, Findings, CLILatest and Snapshot.
 func TestDashboardOptionsAreSharedWithThePortfolio(t *testing.T) {
 	t.Setenv(update.DisableEnv, "") // Releases and CLILatest are nil when update checks are off
 	root := filepath.Join(t.TempDir(), "alpha")
@@ -620,7 +621,7 @@ func TestDashboardOptionsAreSharedWithThePortfolio(t *testing.T) {
 	defer func() { _ = p.Close() }()
 	static, portal := http.NotFoundHandler(), fstest.MapFS{}
 
-	shared := setOptions(projectDashboardOptions(p, &projectFlags{root: root}, static, portal))
+	shared := setOptions(projectDashboardOptions(p, static, portal))
 	typ := reflect.TypeFor[dashboard.Options]()
 	for i := range typ.NumField() {
 		name := typ.Field(i).Name
@@ -638,7 +639,7 @@ func TestDashboardOptionsAreSharedWithThePortfolio(t *testing.T) {
 
 	command := portfolioProjectOptions(p, static, portal, false)
 	want := maps.Clone(shared)
-	for _, action := range []string{"Steer", "Editor", "Curate"} {
+	for _, action := range []string{"Steer", "Editor"} {
 		delete(want, action)
 	}
 	if got := setOptions(command); !maps.Equal(got, want) {

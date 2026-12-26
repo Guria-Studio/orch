@@ -16,6 +16,7 @@ export function AgentTrustPrompt({ store = trustPrompt }: { store?: TrustStore }
   useEffect(() => {
     if (q) cancel.current?.focus();
   }, [q]);
+  useEffect(() => store.mounted(), [store]);
   if (!q) return null;
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") {

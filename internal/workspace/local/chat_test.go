@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -582,5 +583,44 @@ func TestChatsApproveTheFoldersOwnCommand(t *testing.T) {
 	_ = c.Close(bg, o.ID)
 	if len(asked) != 0 {
 		t.Errorf("a registry agent was asked about: %+v", asked)
+	}
+}
+
+// Opened answers for a held conversation what opening it did, except that it
+// is Resumed; Busy says whether a turn runs; both are ErrNoChat once closed.
+func TestChatsOpenedAndBusy(t *testing.T) {
+	t.Setenv("DESKTOP_FAKE_MODES", "1")
+	root, c := chatProject(t, ChatOptions{})
+	ev := make(chunks, 64)
+	want, err := c.OpenAttached(bg, root, "fake/b", "", ev.sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Opened(want.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.Resumed = true
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Opened = %+v, want %+v", got, want)
+	}
+	if busy, err := c.Busy(want.ID); err != nil || busy {
+		t.Errorf("Busy before a turn = %v, %v", busy, err)
+	}
+	if err := c.Send(bg, want.ID, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	ev.next(t, "permission")
+	if busy, err := c.Busy(want.ID); err != nil || !busy {
+		t.Errorf("Busy during a turn = %v, %v", busy, err)
+	}
+	if err := c.Close(bg, want.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Opened(want.ID); !errors.Is(err, ErrNoChat) {
+		t.Errorf("Opened after Close: %v", err)
+	}
+	if _, err := c.Busy(want.ID); !errors.Is(err, ErrNoChat) {
+		t.Errorf("Busy after Close: %v", err)
 	}
 }

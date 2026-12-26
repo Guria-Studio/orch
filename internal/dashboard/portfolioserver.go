@@ -37,6 +37,10 @@ import (
 // "authenticated". Worth stating because the asymmetry is real: a project
 // whose per-project routes require a token still contributes counters to a row
 // that does not.
+//
+// Bound to loopback, what the portfolio serves itself refuses a foreign Host,
+// as each project's routes do (own): the listener is no boundary for a page
+// that rebinds its domain to it.
 type Portfolio struct {
 	cfg      Config
 	projects []PortfolioProject
@@ -160,14 +164,14 @@ func NewPortfolio(opts PortfolioOptions) (*Portfolio, error) {
 		p.mux.Handle(prefix+"/", http.StripPrefix(prefix, proj.Server.Handler()))
 		// Without this, /p/<id> (no trailing slash) falls through to the SPA
 		// at "/" and renders the portfolio page under a project URL.
-		p.mux.Handle(prefix, http.RedirectHandler(prefix+"/", http.StatusMovedPermanently))
+		p.mux.Handle(prefix, p.own(http.RedirectHandler(prefix+"/", http.StatusMovedPermanently)))
 	}
 
-	p.mux.HandleFunc("GET /api/portfolio", p.handlePortfolio)
+	p.mux.Handle("GET /api/portfolio", p.own(http.HandlerFunc(p.handlePortfolio)))
 	// An id nobody opened is a 404, not the SPA. Registered after the exact
 	// prefixes above, which win on specificity regardless of order.
-	p.mux.HandleFunc("/p/{project_id}/", p.handleUnknownProject)
-	p.mux.Handle("/", opts.Static)
+	p.mux.Handle("/p/{project_id}/", p.own(http.HandlerFunc(p.handleUnknownProject)))
+	p.mux.Handle("/", p.own(opts.Static))
 
 	// The same four timeouts Server sets, and they have to be the same four:
 	// a project's routes run under THIS http.Server once they are delegated,
@@ -188,8 +192,21 @@ func NewPortfolio(opts PortfolioOptions) (*Portfolio, error) {
 	return p, nil
 }
 
-// Handler exposes the mux, for a test that wants the routes without a
-// listener.
+// own is the gate of every route no project serves: foreignHost (#537). No
+// tunnel reaches a portfolio, so there is no relayed Host to let in.
+func (p *Portfolio) own(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if foreignHost(p.cfg.Host, r) {
+			writePlain(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// Handler exposes the mux, for a caller that serves the routes without a
+// listener (the desktop app, a server's daemon) and for tests. Such a caller
+// sends a loopback Host.
 func (p *Portfolio) Handler() http.Handler { return p.mux }
 
 // Ready closes once the listener is open (or has failed to open).

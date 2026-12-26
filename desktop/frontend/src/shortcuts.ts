@@ -48,6 +48,9 @@ export function globalShortcut(e: Keys, mac = true): GlobalShortcut | null {
   return (e.shiftKey ? SHIFT_COMMAND : COMMAND)[k] ?? null;
 }
 
+/** Whether a modal dialog is open, wherever it is mounted: Root has the quit question, the file conflict one a React root of its own. */
+export const modalOpen = (): boolean => document.querySelector('[aria-modal="true"]') !== null;
+
 export const isOpenShortcut = (s: GlobalShortcut): s is OpenShortcut => s !== "quickOpen" && s !== "search" && s !== "splitEditor" && !isFocusShortcut(s);
 
 /**

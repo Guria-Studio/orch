@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -134,6 +135,54 @@ func TestLanguagePref(t *testing.T) {
 	s, _ = loadSettings(path)
 	if got := (&Projects{path: path, settings: s}).Prefs().Language; got != "system" {
 		t.Errorf("hand-edited language = %q, want system", got)
+	}
+}
+
+// The notices speak the page's language, which it tells at start; until then
+// the saved one, and English when that follows the system's, which only the
+// page can resolve. Nothing of it is saved.
+func TestNoticeLanguage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	p := &Projects{path: path}
+	want := func(when, lang string) {
+		t.Helper()
+		if got := p.noticeLanguage(); got != lang {
+			t.Errorf("%s: notices in %q, want %q", when, got, lang)
+		}
+	}
+	want("nothing saved", "en")
+	if err := p.SetLanguage("es"); err != nil {
+		t.Fatal(err)
+	}
+	want("es saved", "es")
+	if err := p.SetLanguage("system"); err != nil {
+		t.Fatal(err)
+	}
+	want("system saved", "en")
+
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SetNoticeLanguage("pt")
+	want("the page says pt", "pt")
+	for _, unknown := range []string{"", "system", "fr", "PT", "es-AR"} {
+		p.SetNoticeLanguage(unknown)
+		want("the page says "+unknown, "pt")
+	}
+	if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, saved) {
+		t.Errorf("SetNoticeLanguage changed desktop.json to %s, %v", now, err)
+	}
+	if err := p.SetLanguage("es"); err != nil {
+		t.Fatal(err)
+	}
+	want("es saved, the page still in pt", "pt")
+	p.SetNoticeLanguage("es")
+	want("the page says es", "es")
+
+	edited := &Projects{path: path, settings: Settings{Prefs: Prefs{Language: "klingon"}}}
+	if got := edited.noticeLanguage(); got != "en" {
+		t.Errorf("a hand-edited language gives notices in %q, want en", got)
 	}
 }
 

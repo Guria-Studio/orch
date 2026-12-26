@@ -501,6 +501,13 @@ func (s *Session) SendBlocks(blocks []acp.ContentBlock) error {
 	return nil
 }
 
+// Busy reports whether a turn is running.
+func (s *Session) Busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.busy
+}
+
 // Answer picks optionID for the pending request id.
 func (s *Session) Answer(id, optionID string) error {
 	s.mu.Lock()

@@ -272,6 +272,7 @@ func rootMethods(root string) []struct {
 		{wire.MethodFilesDuplicate, filesRelParams{Root: root, Rel: "canary.png"}},
 		{wire.MethodFilesPaste, filesPasteParams{Root: root, SrcRel: "canary.png", DirRel: ""}},
 		{wire.MethodFilesTrash, filesRelParams{Root: root, Rel: "canary.png"}},
+		{wire.MethodFilesFresh, filesFreshParams{Root: root, Req: workspace.FreshRequest{Files: []workspace.FreshFile{{Path: "canary.png"}}, Dirs: []workspace.FreshDir{{}}}}},
 		{wire.MethodFilesFind, filesQueryParams{Root: root, Query: "canary"}},
 		{wire.MethodFilesBranch, filesRootParams{Root: root}},
 		{wire.MethodFilesCheckout, filesRootParams{Root: root}},

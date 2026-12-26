@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/budget"
@@ -57,6 +58,10 @@ type InFlight struct {
 	Lock *TaskLock
 	// StartedAt is when the child was forked, for the spend row's duration.
 	StartedAt time.Time
+	// LogFrom is the size the task's log had when this attempt started: every
+	// attempt appends to the one log, and the agent watch reads only what this
+	// one wrote. Negative when not known.
+	LogFrom int64
 	// Dispatch is what was asked of the provider, kept so the reaper can
 	// record the outcome against the same paths and route.
 	Dispatch Dispatch
@@ -245,6 +250,8 @@ type Scheduler struct {
 	// watches and lastWatch are the agent watch's (#487), see WatchAgents.
 	watches   map[int]*agentWatch
 	lastWatch time.Time
+	// sends are the agent watch's messages still going out.
+	sends sync.WaitGroup
 	// procProbe reads an agent's process group for the watch's liveness
 	// (#524); nil is readProcGroup. Tests swap it.
 	procProbe func(pgid int) (procStats, error)
@@ -297,6 +304,9 @@ type Notifier interface {
 	// Stalled announces a live run that has made no progress for a while,
 	// and what it is waiting on (#255).
 	Stalled(ctx context.Context, stalledFor time.Duration, waitingOn string)
+	// AgentStuck announces a running attempt that looks stalled or looping,
+	// once per episode. Nothing is stopped.
+	AgentStuck(ctx context.Context, a notify.AgentStuck)
 	// Progress posts a live run's periodic progress report
 	// (notifications.progress, #625), and reports whether it got anywhere:
 	// false when every channel refused it.
@@ -786,6 +796,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	if s.Opts.Cfg.Dispatch.Sandbox {
 		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath)
 	}
+	logFrom := logSize(d.LogPath) // before the child appends to it
 	sp, err := Spawn(ctx, sr)
 	if err != nil {
 		release()
@@ -821,6 +832,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		Spawned:   sp,
 		Lock:      lock,
 		StartedAt: sp.StartedAt,
+		LogFrom:   logFrom,
 		Dispatch:  d,
 		Conflict:  conflict,
 	}

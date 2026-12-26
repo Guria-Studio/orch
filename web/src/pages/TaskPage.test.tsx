@@ -109,6 +109,20 @@ describe("TaskPage", () => {
     expect(within(props).getByText(/^Running for /)).toBeInTheDocument()
   })
 
+  // Five edits of one file read as one repeated call: on record, no alert.
+  it("does not call a repeated edit a stuck agent", async () => {
+    const at = "2026-10-12T21:40:00Z"
+    const loop = (ts: string, extra: Record<string, unknown>) => ({ ts, task_id: "F6.1.T1", event_type: "agent_looping", backend: "claude", human: "", severity: "warn", raw: { extra } })
+    get.mockImplementation((url: string) =>
+      Promise.resolve({ data: url === "/api/events" ? { count: 2, events: [loop(at, { vague: true }), loop("2026-10-12T21:50:00Z", {})] } : url.includes("/activity") ? { offset: 0, exists: false, steps: [] } : task }),
+    )
+    renderAt([taskPath("F6.1.T1")])
+    const row = (text: string) => screen.getByText(text).closest("li")?.querySelector("span > span")?.className
+    expect(await screen.findByText("notes that the agent repeats a call; it may be ordinary work")).toBeInTheDocument()
+    expect(row("notes that the agent repeats a call; it may be ordinary work")).toContain("bg-status-running")
+    expect(row("says the agent looks stuck: it repeats the same call")).toContain("bg-status-blocked")
+  })
+
   // tasks.json's reason is why the task got its model, not why it is
   // blocked: it reads as a plain section; the blocked alert is the block's
   // own reason, the task's latest comment, and only while it is blocked.

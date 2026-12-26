@@ -32,6 +32,10 @@ const (
 	EventBlock    = "block"
 	// EventBudgetPause marks the run parking until a provider window resets.
 	EventBudgetPause = "budget_pause"
+	// EventBudgetResumed marks the end of that wait, once, with the seconds
+	// it lasted. A type of its own because the log's dedup hash does not
+	// cover the extra fields. Go only.
+	EventBudgetResumed = "budget_resumed"
 	// EventBudgetSkip marks a ready task deferred because its provider is
 	// over the budget window. Written when the task starts waiting, with the
 	// provider and reset estimate, so status and the dashboard can show it.
@@ -52,6 +56,12 @@ const (
 	// Python declares no such type, which internal/state's
 	// goOnlyEventTypes explains.
 	EventSprintDone = "sprint_done"
+	// EventRunEnded says how a run ended: finished, stopped, stuck or failed,
+	// with one line of detail. Exactly one per run, so a run whose process is
+	// gone without it died. An agent the run did not wait for, or a later
+	// run's sweep, can still write under the same run id after it: read it
+	// with the backend's RunEnd, not as the newest event. Go only.
+	EventRunEnded = "run_ended"
 
 	// EventModelMismatch warns that an attempt's CLI ran another model,
 	// effort or service tier than its route asked for (#580): which fields,
@@ -76,7 +86,7 @@ func RecordStart(ctx context.Context, b state.Backend, runID string, d Dispatch,
 		LogPath:    d.LogPath,
 		OutputPath: d.Req.OutputPath,
 		Attempt:    attempt,
-		ProcStart:  project.ProcStart(sp.PID),
+		ProcStart:  project.DispatchProcStart(sp.PID),
 	}); err != nil {
 		return fmt.Errorf("record dispatch for %s: %w", d.Req.TaskID, err)
 	}

@@ -11,9 +11,10 @@ import (
 	"testing/fstest"
 )
 
-// A project with more blocked tasks than at the last reading needs a person;
-// one whose running tasks all finished is news; the first reading is only a
-// baseline, so opening the app does not announce what was already true.
+// From a server with no attention list, a project with more blocked tasks than
+// at the last reading needs a person, and one with no task running says nothing
+// of its run. The first reading is only a baseline, so opening the app does not
+// announce what was already true.
 func TestChanges(t *testing.T) {
 	prev := []portfolioRow{
 		{ID: "a", Name: "Alpha", Blocked: 1, InProgress: 2, Done: 3},
@@ -26,15 +27,12 @@ func TestChanges(t *testing.T) {
 		{ID: "c", Blocked: 1},
 		{ID: "new", Blocked: 5},
 	}
-	got := changes(prev, cur)
-	want := []Notice{
-		{Title: "Alpha needs you", Body: "2 blocked task(s)"},
-		{Title: "b", Body: "Run finished: 1 task(s) done"},
-	}
+	got := changes(prev, cur, "en")
+	want := []Notice{{Title: "Alpha needs you", Body: "2 blocked task(s)", Target: OpenTarget{Project: "a"}}}
 	if !slices.Equal(got, want) {
 		t.Errorf("changes = %+v\nwant %+v", got, want)
 	}
-	if n := changes(nil, cur); n != nil {
+	if n := changes(nil, cur, "en"); n != nil {
 		t.Errorf("first reading = %+v, want no notices", n)
 	}
 }
@@ -148,6 +146,20 @@ func TestProjects(t *testing.T) {
 	}
 	if got := ids(); !slices.Equal(got, []string{"alpha", "beta"}) {
 		t.Errorf("portfolio = %v, want alpha and beta", got)
+	}
+	// The portfolio refuses a Host that is not this machine's, and the window
+	// reads it whatever Host Wails gives its requests.
+	for _, host := range []string{"localhost", "wails.localhost", ""} {
+		req := httptest.NewRequest(http.MethodGet, "/api/portfolio", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		assets(http.NotFoundHandler(), p, nil).ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"alpha"`) {
+			t.Errorf("the window's list, Host %q = %d, want 200 with alpha", host, rec.Code)
+		}
+	}
+	if roots, _ := p.portfolioRoots(); !slices.Equal(roots, []string{alpha, beta}) {
+		t.Errorf("folders = %v, want alpha and beta", roots)
 	}
 	if st := p.Status(); !slices.Equal(st.Paths, []string{alpha, beta}) {
 		t.Errorf("Status = %+v; a folder added twice is kept once", st)

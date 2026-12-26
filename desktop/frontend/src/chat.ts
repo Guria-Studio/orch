@@ -54,6 +54,7 @@ export type Conversation = {
   capabilities?: Capabilities; // what it accepts in a message (images…)
   queue?: QueueState; // follow-ups typed while a turn runs
   dormant?: boolean; // read from disk at launch: no agent runs for it until the next message (chatStore.ts)
+  turnOver?: boolean; // a turn ended while it was still dormant (a reloaded page)
 };
 
 type Action =
@@ -63,6 +64,11 @@ type Action =
   | { type: "event"; ev: ChatEvent }
   | { type: "set"; id: string; patch: Partial<Conversation> }
   | { type: "note"; id: string; text: string }
+  | { type: "cut"; id: string; note: string } // noteCut
+  | { type: "refused"; id: string } // the message just said was not taken
+  // A conversation the Go side still runs, taken back after a reload; added
+  // is the one to show when the window has none.
+  | { type: "rejoin"; id: string; patch: Partial<Conversation>; note?: string; added?: Conversation }
   | { type: "remove"; id: string };
 
 type State = Record<string, Conversation>;
@@ -92,6 +98,17 @@ export const stateOf = (c: Conversation): SessionState => ({ options: c.options,
 export function withState(c: Conversation, raw: unknown): Conversation {
   const st = normalizeState(raw);
   return { ...c, options: st.options, modes: st.modes, usage: st.usage, model: st.model };
+}
+
+// The last request id (a permission's, or a show's that waits) still without
+// an answer, -1 for none. Ids are a counter of each agent process, which the
+// thread outlives: an older one, or a show that never waits, can have the same.
+function waiting(items: Item[], kind: "permission" | "show", id?: string): number {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if ((it.kind === "permission" || (it.kind === "show" && it.shown.wait)) && it.kind === kind && it.id === id && !it.done) return i;
+  }
+  return -1;
 }
 
 // apply folds one event into the conversation's items.
@@ -148,7 +165,7 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
       return { ...c, items };
     }
     case "permission_done": {
-      const i = items.findIndex((it) => it.kind === "permission" && it.id === ev.permission?.id);
+      const i = waiting(items, "permission", ev.permission?.id);
       if (i >= 0) items[i] = { ...(items[i] as Extract<Item, { kind: "permission" }>), done: true, choice: ev.choice };
       return { ...c, items };
     }
@@ -171,7 +188,7 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
     }
     case "show_done": {
       const e = ev as ShowFields & { choice?: string };
-      const i = items.findIndex((it) => it.kind === "show" && it.id === e.show?.id);
+      const i = waiting(items, "show", e.show?.id);
       if (i < 0) return c;
       items[i] = { ...(items[i] as Extract<Item, { kind: "show" }>), done: { outcome: e.outcome || "cancelled", ...(e.choice ? { choice: e.choice } : {}) } };
       return { ...c, items };
@@ -205,13 +222,35 @@ export function apply(c: Conversation, ev: ChatEvent["event"], now = Date.now())
 // applyEvent folds one "chat" event into c, once. A remote conversation's
 // events carry the server's sequence: one at or below the last applied is a
 // replay of what c already shows (a reattach overlaps what was delivered), and
-// is dropped. A local event has no sequence. (ev.gap, the events the server
+// is dropped. A local event has no sequence, nor has what a server sends beside
+// its log at every attach: the state, and the requests that still wait, which
+// are dropped where c shows them already. (ev.gap, the events the server
 // could not deliver, is not surfaced yet: it needs a message in en/es/pt.)
 export function applyEvent(c: Conversation, ev: ChatEvent, now = Date.now()): Conversation {
   const seq = ev.seq ?? 0;
-  if (seq <= 0) return apply(c, ev.event, now);
+  if (seq <= 0) {
+    const { kind, permission } = ev.event;
+    const id = kind === "permission" ? permission?.id : (ev.event as ShowFields).show?.id;
+    if (c.server && (kind === "permission" || kind === "show") && waiting(c.items, kind, id) >= 0) return c;
+    return apply(c, ev.event, now);
+  }
   if (seq <= (c.seq ?? 0)) return c;
   return { ...apply(c, ev.event, now), seq };
+}
+
+// c with note after what it shows, where part of its last question's answer
+// may be missing: that turn has no end here, or sure (the caller knows). Once
+// a question.
+export function noteCut(c: Conversation, note: string, sure = false): Conversation {
+  let cut = sure;
+  for (let i = c.items.length - 1; i >= 0; i--) {
+    const it = c.items[i];
+    if (it.kind === "note" && it.text === note) return c;
+    if (it.kind !== "user") continue;
+    cut ||= !it.end;
+    break;
+  }
+  return cut ? { ...c, items: [...c.items, { kind: "note", text: note }] } : c;
 }
 
 // c ready for a full replay: an empty thread, no sequence, the turn state the
@@ -234,7 +273,7 @@ export function canSend(c: Pick<Conversation, "root">, s: ServersState): CanAct 
   return canAct(c.root, s);
 }
 
-function reduce(state: State, a: Action): State {
+export function reduce(state: State, a: Action): State {
   switch (a.type) {
     case "add":
       return { ...state, [a.conversation.id]: a.conversation };
@@ -250,7 +289,10 @@ function reduce(state: State, a: Action): State {
     }
     case "event": {
       const c = state[a.ev.session];
-      return c ? { ...state, [c.id]: applyEvent(c, a.ev) } : state;
+      if (!c) return state;
+      const next = applyEvent(c, a.ev);
+      const over = c.dormant && (a.ev.event.kind === "turn_end" || a.ev.event.kind === "ended");
+      return { ...state, [c.id]: over ? { ...next, turnOver: true } : next };
     }
     case "set": {
       const c = state[a.id];
@@ -259,6 +301,30 @@ function reduce(state: State, a: Action): State {
     case "note": {
       const c = state[a.id];
       return c ? { ...state, [a.id]: { ...c, items: [...c.items, { kind: "note", text: a.text }] } } : state;
+    }
+    case "cut": {
+      const c = state[a.id];
+      return c ? { ...state, [a.id]: noteCut(c, a.note) } : state;
+    }
+    case "refused": {
+      const c = state[a.id];
+      if (!c) return state;
+      const i = c.items.length - 1;
+      const it = c.items[i];
+      const items: Item[] = it?.kind === "user" && !it.end ? [...c.items.slice(0, i), { ...it, end: { at: Date.now(), reason: "error" } }] : c.items;
+      return { ...state, [a.id]: { ...c, busy: false, items } };
+    }
+    case "rejoin": {
+      const had = state[a.id];
+      // One woken or started meanwhile is newer than what Live answered.
+      if (had && (!had.dormant || had.busy)) return state;
+      const c = had ?? a.added;
+      if (!c) return state;
+      // The note only where something may be missing: a turn running, one that
+      // ended meanwhile, or a message whose turn nobody saw end.
+      const { items } = a.note ? noteCut(c, a.note, a.patch.busy || c.turnOver) : c;
+      // A turn that ended while Live was on its way is over, whatever it says.
+      return { ...state, [a.id]: { ...c, ...a.patch, busy: !!a.patch.busy && !c.turnOver, items } };
     }
     case "remove": {
       const { [a.id]: _gone, ...rest } = state;

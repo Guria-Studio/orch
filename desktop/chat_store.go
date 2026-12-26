@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
 // SavedConversation is a conversation as it is kept between launches: one
@@ -139,13 +141,18 @@ func (c *ChatService) Save(id, title string, items json.RawMessage) error {
 		}
 		sv.Server, sv.Session = server, session
 		if isRemote {
-			sv.Folder, sv.Agent, sv.AgentName = info.dir, info.agent, info.name
+			sv.Folder, sv.Agent, sv.AgentName = info.dir, info.agent, info.opened.Agent
 		}
 	case live != nil:
 		// The session may be a new one since the last save (a resume that
 		// fell back to session/new).
 		name, ver := live.Agent()
-		sv.Folder, sv.Agent, sv.SessionID = live.dir, live.agent, live.ID()
+		sv.Folder, sv.Agent = live.dir, live.agent
+		// Empty once the agent ended on its own: the session saved before is
+		// still the one the next Resume loads.
+		if session := live.ID(); session != "" {
+			sv.SessionID = session
+		}
 		sv.AgentName = strings.TrimSpace(name + " " + ver)
 	case !known:
 		return fmt.Errorf("no conversation %q; open one first", id)
@@ -212,10 +219,21 @@ func (c *ChatService) Saved() ([]SavedConversation, error) {
 // its folder, under the same id. Opened.Resumed says whether the agent
 // continues its earlier session (session/load) or starts a new one without
 // the earlier context: it cannot load sessions, or could not load this one.
+// One that is still running (the page was loaded again) answers as it is, and
+// nothing starts.
 func (c *ChatService) Resume(id string) (Opened, error) {
 	path, err := c.savedPath(id)
 	if err != nil {
 		return Opened{}, err
+	}
+	defer c.resumeLock(id)()
+	dead, _ := c.session(id)
+	if dead != nil {
+		o, err := dead.chats.Opened(dead.id)
+		if !errors.Is(err, local.ErrNoChat) {
+			o.ID = id
+			return o, err
+		}
 	}
 	sv, err := readSaved(path)
 	if err != nil {
@@ -232,6 +250,13 @@ func (c *ChatService) Resume(id string) (Opened, error) {
 			return Opened{}, err
 		}
 		return o, nil
+	}
+	if dead != nil {
+		// Its agent ended on its own: it starts again, as a saved one does.
+		dead.replaced.Store(true)
+		c.mu.Lock()
+		delete(c.sessions, id)
+		c.mu.Unlock()
 	}
 	return c.open(sv.Folder, sv.Agent, id, sv.SessionID)
 }

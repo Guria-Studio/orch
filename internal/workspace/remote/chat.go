@@ -219,8 +219,9 @@ func (c *Client) pumpChat(ctx context.Context, st *wire.Stream, id string, sink 
 		partial = slices.Clone(partial) // let the consumed prefix go
 		_ = st.Consumed(len(ch.Data))   // Recv's own count: it never fails
 		if upTo > acked && ctx.Err() == nil {
-			// Shown: the server may let them go. A failed ack only keeps them
-			// there longer (the cap still bounds them).
+			// Handed to sink: the server may let them go, though a window that
+			// crashed shows none of them (its thread then says so). A failed
+			// ack only keeps them there longer (the cap still bounds them).
 			if err := c.callWithin(ctx, chatDeadline, wire.MethodChatAck, chatAckParams{ID: id, UpTo: upTo}, nil); err == nil {
 				acked = upTo
 			}

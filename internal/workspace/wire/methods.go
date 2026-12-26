@@ -41,6 +41,10 @@ const (
 	MethodFilesTrash   = "files.Trash"   // {root, rel}
 	MethodFilesTrashed = "files.Trashed" // → TrashItem[]
 
+	// F27.2: which of the shown files and folders changed. The daemon keeps
+	// nothing between calls: the caller sends back the stamps it got.
+	MethodFilesFresh = "files.Fresh" // {root, req} → FreshResult
+
 	MethodGitStatus    = "git.Status"    // {root} → GitStatus
 	MethodSearchPaths  = "search.paths"  // {root} → PathList; one bulk, deflated message
 	MethodUploadBegin  = "upload.begin"  // {root, rel, size} → {channel, upload}; DATA up on channel
@@ -79,7 +83,7 @@ const (
 	// {detail: "not implemented"} until F7.2 and F7.3.
 	MethodOrchHTTP  = "orch.http"  // workspace.HTTPRequest → workspace.HTTPResponse
 	MethodOrchInit  = "orch.init"  // {root} → {output}
-	MethodRunStart  = "run.start"  // {root} → workspace.RunState
+	MethodRunStart  = "run.start"  // {root, trusted} → workspace.RunState; trusted is the hash of the commands the person allowed (F27.3)
 	MethodRunStop   = "run.stop"   // {root, now} → workspace.RunState
 	MethodRunAttach = "run.attach" // {root, from} → {channel, start, gap}
 

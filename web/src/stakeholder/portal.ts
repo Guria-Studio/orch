@@ -40,7 +40,7 @@ export function relativeTime(iso: string, lang: Lang, now: number = Date.now()):
 // phaseName drops a leading "F6 — " a tasks.json name may carry: the phase
 // number is the plan's bookkeeping, not what a client reads.
 export function phaseName(name: string): string {
-  return name.replace(/^F\d+\s*[—–-]\s*/, "") || name
+  return name.replace(/^F\d+\s*[—–:-]\s*/, "") || name
 }
 
 export function currentPhase(milestones: StakeholderMilestone[]): StakeholderMilestone | undefined {

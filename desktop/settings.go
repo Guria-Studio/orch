@@ -204,6 +204,32 @@ func (p *Projects) About() About {
 // notificationsOff reports whether the person turned the notifications off.
 func (p *Projects) notificationsOff() bool { return p.Prefs().NotificationsOff }
 
+// SetNoticeLanguage is bound: the page says which language it shows, and the
+// notices use it (notices.go). It is not saved, and a value the notices do not
+// speak changes nothing.
+func (p *Projects) SetNoticeLanguage(lang string) {
+	if _, ok := noticeTexts[lang]; !ok {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.noticeLang = lang
+}
+
+// noticeLanguage is the language of the notices. Until the page has said it,
+// the saved one, and English when that is the system's, which only the page
+// can resolve.
+func (p *Projects) noticeLanguage() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for _, lang := range []string{p.noticeLang, p.settings.Prefs.Language} {
+		if _, ok := noticeTexts[lang]; ok {
+			return lang
+		}
+	}
+	return "en"
+}
+
 // Remote is what desktop.json keeps about servers (arch 002, *Data model*).
 // Absent means empty, so an older file loads unchanged, and a file with
 // none of it saves without these keys. Nothing secret is here: a target is

@@ -86,6 +86,18 @@ func schemaVersion(ctx context.Context, q queryer) (int, error) {
 	return v, nil
 }
 
+// NewerSchemaError is Open's refusal of a database that a newer orch migrated.
+// Nothing is wrong with the file: the way out is to upgrade this binary.
+type NewerSchemaError struct {
+	Version int // the database's user_version
+	Known   int // the newest migration this binary carries
+}
+
+func (e *NewerSchemaError) Error() string {
+	return fmt.Sprintf("orch.db is at schema version %d, newer than this orch knows (%d): "+
+		"upgrade orch (`orch upgrade`) before using this project", e.Version, e.Known)
+}
+
 // migrate applies every migration above the database's current user_version,
 // in order, and returns how many ran. Zero means the database was already
 // current — which is what opening the Python-written fixture must report.
@@ -118,8 +130,7 @@ func applyMigrations(ctx context.Context, db *sql.DB, migrations []migration) (a
 	// user_version, and the next newer binary would re-run migrations that
 	// are already applied (#530).
 	if current > maxV {
-		return 0, fmt.Errorf("orch.db is at schema version %d, newer than this orch knows (%d): "+
-			"upgrade orch (`orch upgrade`) before using this project", current, maxV)
+		return 0, &NewerSchemaError{Version: current, Known: maxV}
 	}
 	for _, m := range migrations {
 		if m.version <= current {

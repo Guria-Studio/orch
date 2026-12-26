@@ -97,26 +97,8 @@ func (b *SQLite) LastEventByTask(ctx context.Context, taskIDs []string) (map[str
 		return map[string]Event{}, nil
 	}
 
-	q := `SELECT e.id, e.run_id, e.event_type, e.task_id, COALESCE(e.backend, ''),
-	             e.ts, COALESCE(e.extra_json, '{}')
-	        FROM events e
-	        JOIN (SELECT task_id, MAX(id) AS max_id
-	                FROM events
-	               WHERE project_id = ?%s
-	               GROUP BY task_id) newest
-	          ON newest.max_id = e.id
-	       WHERE e.project_id = ?`
-	args := []any{b.projectID}
-	filter := ""
-	if taskIDs != nil {
-		filter = " AND task_id IN (" + placeholders(len(taskIDs)) + ")"
-		for _, id := range taskIDs {
-			args = append(args, id)
-		}
-	}
-	args = append(args, b.projectID)
-
-	rows, err := b.db.read.QueryContext(ctx, fmt.Sprintf(q, filter), args...)
+	q, args := lastEventByTaskQuery(b.projectID, taskIDs)
+	rows, err := b.db.read.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query last event per task: %w", err)
 	}
@@ -139,4 +121,25 @@ func (b *SQLite) LastEventByTask(ctx context.Context, taskIDs []string) (map[str
 		return nil, fmt.Errorf("iterate last events: %w", err)
 	}
 	return out, nil
+}
+
+// lastEventByTaskQuery is LastEventByTask's one query, on its own so that a
+// test can ask SQLite how it runs it.
+func lastEventByTaskQuery(projectID string, taskIDs []string) (q string, args []any) {
+	args, filter := []any{projectID}, ""
+	if taskIDs != nil {
+		filter = " AND task_id IN (" + placeholders(len(taskIDs)) + ")"
+		for _, id := range taskIDs {
+			args = append(args, id)
+		}
+	}
+	return `SELECT e.id, e.run_id, e.event_type, e.task_id, COALESCE(e.backend, ''),
+	             e.ts, COALESCE(e.extra_json, '{}')
+	        FROM events e
+	        JOIN (SELECT task_id, MAX(id) AS max_id
+	                FROM events
+	               WHERE project_id = ?` + filter + `
+	               GROUP BY task_id) newest
+	          ON newest.max_id = e.id
+	       WHERE e.project_id = ?`, append(args, projectID)
 }

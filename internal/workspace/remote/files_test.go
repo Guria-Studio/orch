@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"path/filepath"
@@ -147,5 +148,23 @@ func TestFilesReadPastTheDeadlineTimesOutAndCancelsTheHandler(t *testing.T) {
 	wait(t, started, "the handler to start")
 	if got := wait(t, cancelled, "the handler's context to be cancelled"); got != context.Canceled {
 		t.Errorf("handler ctx error = %v, want context.Canceled", got)
+	}
+}
+
+// A server that does not know files.Fresh answers an error, as for any method
+// it does not know, and never what "nothing changed" looks like.
+func TestFilesFreshOfAServerWithoutItIsAnError(t *testing.T) {
+	f := newFake(t, nil)
+	res, err := f.c.Files().Fresh(ctxT(t), "/srv/app", workspace.FreshRequest{Files: []workspace.FreshFile{{Path: "a.txt"}}})
+	var we *wire.Error
+	if !errors.As(err, &we) || we.Code != wire.CodeMethodNotFound {
+		t.Errorf("Fresh = %+v, %v; want the server's \"no method\"", res, err)
+	}
+	if res.Files != nil || res.Dirs != nil || res.Truncated {
+		t.Errorf("Fresh = %+v beside its error; want no result", res)
+	}
+
+	if _, err := (unfilled{"files"}).Fresh(ctxT(t), "/srv/app", workspace.FreshRequest{}); !isCode(err, "remote.protocol") {
+		t.Errorf("Fresh of an unfilled part = %v, want remote.protocol", err)
 	}
 }

@@ -3,10 +3,12 @@
 
 import * as Browser from "./browser.js";
 import * as ChatService from "./chatservice.js";
+import * as Drafts from "./drafts.js";
 import * as Files from "./files.js";
 import * as Findings from "./findings.js";
 import * as Git from "./git.js";
 import * as Projects from "./projects.js";
+import * as Quit from "./quit.js";
 import * as Search from "./search.js";
 import * as Servers from "./servers.js";
 import * as Sidebar from "./sidebar.js";
@@ -16,10 +18,12 @@ import * as Tunnels from "./tunnels.js";
 export {
     Browser,
     ChatService,
+    Drafts,
     Files,
     Findings,
     Git,
     Projects,
+    Quit,
     Search,
     Servers,
     Sidebar,
@@ -42,6 +46,7 @@ export type {
     DesktopUpdate,
     DirList,
     DiscardFacts,
+    DraftList,
     Entry,
     FileContent,
     FindingFailure,
@@ -58,16 +63,22 @@ export type {
     InstallResult,
     InstalledAgent,
     Listener,
+    LiveChat,
+    OpenTarget,
     Opened,
     PathList,
     Prefs,
     PromptBlock,
+    QuitAsk,
+    QuitChat,
     RemoteFolder,
     RemoteTab,
     RunOutputEvent,
     SavedConversation,
+    SavedDraft,
     SearchEvent,
     ServerInfo,
+    SettingsNotice,
     Share,
     ShareCapability,
     ShareFacts,
@@ -86,6 +97,7 @@ export type {
     TaskDiffSides,
     TaskSource,
     TerminalEvent,
+    UnsavedFile,
     UpgradeAsk,
     UsageWindow,
     WorktreeList,

@@ -3,8 +3,8 @@
 orch's desktop app: conversations with ACP agents (Claude, Codex, Gemini,
 OpenCode… — any agent in `acp.agents` or orch's ACP registry) in each
 project, the projects' tasks beside them, a tray icon with the number of
-running tasks, and system notifications when a project gets a blocked task or
-finishes a run.
+running tasks, and system notifications when something in a project needs you
+or a run ends.
 
 It is its own Go module, so the `orch` CLI stays free of cgo and of Wails, and
 a standard [Wails v3](https://v3.wails.io) project:
@@ -31,6 +31,12 @@ cd desktop && wails3 dev
 restarts the app when a `.go` file changes, regenerating the bindings. The app
 runs as `bin/orch.dev.app`, so notifications work in dev too.
 
+A development build runs beside an installed orch: only one copy of each kind
+runs at a time, and neither stops the other. Both use the same `desktop.json`,
+which each reads when it starts, so what one saves replaces what the other
+saved meanwhile. Two `wails3 dev` at once, for example from two worktrees, are
+the same kind: the second app shows the first one's window and exits.
+
 If pnpm answers "This project is configured to use yarn because
 ~/package.json has a packageManager field", a `package.json` in a parent
 folder names another package manager and Corepack refuses: remove that field,
@@ -51,6 +57,46 @@ tooltips name each view and its shortcut, and the current view is highlighted.
 ⌘B hides only the panel beside the rail (the projects), never the rail. The
 agents row sits under the panel's search.
 
+Closing the window (the red button, or ⌘W with no tab and no dialog open) hides
+it and orch keeps running: *Open orch* in the tray menu or the Dock icon brings
+the window back as you left it. Opening orch again shows that same window
+instead of starting a second copy.
+
+*Quit orch* in the tray menu or ⌘Q ends it, and orch asks first when a file has
+unsaved changes or a conversation on this Mac is in the middle of a turn:
+
+- Unsaved text is kept and is back the next time (see below). Files whose text
+  could not be kept are listed apart: save them first or it is lost.
+- Quitting stops the reply of a conversation in the middle of a turn; you can
+  continue the conversation next time (an agent that cannot resume its session
+  starts without the earlier context, and the thread says so). Conversations on servers go on, since quitting only detaches from
+  them, and so does a run started with *Start run*; what was already shown of
+  a reply in progress there is not kept, and the thread says so when you
+  continue it.
+- A window that does not answer does not hold the quit: after 3 seconds
+  without showing the question, orch quits.
+- When the question comes from a logout or a shutdown, macOS may report that
+  orch interrupted it: answer, then log out again.
+
+orch looks at your projects every 15 seconds, on this Mac and in the folders you
+added on the connected servers, and raises a system notification for what is new:
+
+- Something needs you: a task asks a question, is blocked or fails its CI, its
+  agent stalled or keeps making the same call, or a run died with work left.
+  Several at once in a project come as one. A task that waits for budget raises
+  none, and from a server with an older orch only blocked tasks raise one.
+- A run ended: finished, stopped, stuck, failed or died, and the tasks done.
+
+They are in the app's language (English, Spanish or Portuguese) and name the
+server the project is on. Clicking one shows the window and opens the task, or
+the project's *Tasks* when it is about the run or several tasks. If orch was
+quit meanwhile, the click only starts it. macOS shows them only for the packaged
+app (`wails3 dev` makes one too), and *Settings > Notifications* turns them off.
+
+macOS asks once whether orch may show notifications, soon after there is a
+project to follow; what comes up before you answer is not shown. If you said no,
+allow them in *System Settings > Notifications > orch*.
+
 1. Add your projects: **+** in the sidebar (or ⌘O) opens the *Add project*
    menu. Its header picks where (this Mac or a saved server, remembered; an
    offline server is connected when chosen and the actions wait for it), then
@@ -60,7 +106,12 @@ agents row sits under the panel's search.
    *Manage projects* lists them, removes one, or takes a glob such as
    `~/code/*` (every project under `~/code`). A folder that is not an orch
    project shows dimmed with the reason. The list is saved in
-   `orch/desktop.json` under your user config directory.
+   `orch/desktop.json` under your user config directory. It is written
+   through a temporary file and a rename, mode 0600 (a symlinked file stays a
+   link). One that does not load at start is renamed to
+   `desktop.json.broken-<UTC time>` beside it, never overwritten or deleted,
+   and the window says where it is; if it cannot be renamed, nothing is saved
+   until you fix it and restart orch.
 2. The projects' API (`orch dashboard --portfolio`'s `/api/…` and
    `/p/<id>/…`) is served inside the app: there is no listener, nothing is
    reachable from outside the window.
@@ -80,12 +131,58 @@ agents row sits under the panel's search.
    reveal in the Finder, rename, and move to the Trash (`~/.Trash`; nothing is
    deleted for good; a server's file goes to that server's trash, see
    [Remote servers](#remote-servers)). Nothing is overwritten and nothing
-   leaves the project.
+   leaves the project. The expanded folders follow the disk: what an agent or
+   another program creates, renames or deletes shows within about two seconds
+   while the window is visible.
    A text file opens in an editor (Monaco, bundled, nothing from a CDN):
    ⌘S saves, and a save is refused when the file changed on disk since it
    was opened (*Reload* or *Overwrite*). A dot marks a tab with unsaved
    changes and closing it asks; saving inside a task's worktree asks first.
    Binary files and files over 1 MB stay read-only.
+
+   The file tab you are looking at follows the disk too, within about two
+   seconds while the window is visible; a tab behind another is read again when
+   you go back to it.
+   - Without unsaved changes, it shows the new text in place: the cursor, the
+     scroll and the folds stay, and the undo history starts again. A fold whose
+     lines moved, because text was added or removed above it, opens. The
+     markdown reader, the read-only view of a large file and images follow the
+     file in the same way.
+   - With unsaved changes, your text is never touched: a banner says that the
+     file changed. *Reload* drops your changes and takes the file's; *Keep
+     mine* leaves your text, still unsaved, and the next ⌘S replaces the version
+     that was on disk when you chose. If the file changes again, the banner
+     comes back. *Compare*, there and when a save is refused, reads the file
+     again and shows it, read-only, beside your text of that moment; after it,
+     *Keep mine* accepts the version that was shown.
+   - A file that was deleted or moved keeps its text on screen and says so;
+     *Save it again* writes it back. Unsaved changes stay, as always; without
+     them, the text is gone once you leave the tab.
+   - A PDF does not follow the disk, since the viewer would lose your page:
+     close its tab and open it again.
+   - A file on a server is not followed while the server is offline.
+
+   Unsaved text is kept across restarts, also after a crash: while you type,
+   orch copies it (at most twice a second per file) to `orch/drafts.json`
+   beside `desktop.json`, and the next launch opens those files again with
+   your text, still unsaved. Saving or discarding it removes the copy.
+   - The file holds that text **unencrypted**, readable only by your account
+     (mode 0600). Files on servers are included.
+   - Files that usually hold secrets are never copied: `.env` and `.env.*`
+     (except `.env.example`, `.env.sample` and `.env.template`), `.envrc`,
+     `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ecdsa`, `id_ed25519`,
+     `id_ed25519_sk`, `.netrc`, `.npmrc`, `.pgpass`, `.git-credentials` and
+     `credentials`. orch says so when you edit one: save it before you quit.
+   - The limits are 2 MiB of text per file and 16 MiB for all of them. Past
+     them, or when the copy cannot be written, orch says so too.
+   - A file that changed on disk meanwhile is not overwritten unasked: saving
+     asks, as above. One that cannot be shown any more (gone, binary, over
+     1 MB, its server offline) still shows your text, with the reason above it.
+   - A drafts file that does not load is renamed to
+     `drafts.json.broken-<UTC time>`, never overwritten or deleted, and the
+     window says where it is. If you repair it, put it back as `drafts.json`
+     with orch closed: while it runs, the next copy would replace it. One that
+     cannot be read or renamed is left as it is, and the window says so.
 
    Move and copy inside the tree (one batch, one call to `Files.Transfer`):
    - **Drag and drop**: drag a row onto a folder to move it there. Hold
@@ -118,17 +215,17 @@ agents row sits under the panel's search.
 11. The right panel's **Source Control** tab (branch, ahead/behind, a count badge) lists the folder's changes (staged, changes, untracked, conflicts) from the system `git` (`git.go`, argv only, hardened against a repo's own config: no fsmonitor, external diff or textconv), commits what is staged with exactly the message you typed (hooks run; no trailers, `--no-verify` or `--amend`), and stages or unstages a file or a single hunk. A row opens that file's diff as a tab, unified or side by side. *Discard* asks first, showing what is lost (an untracked file goes to the Trash); there is no push, pull, branch switching, stash or history, and nothing like `reset --hard` or `clean` ever runs. Only a repository's top folder is read.
 
 12. *Settings > Language* switches the app between English, Español and Português (Brazil) at once, no restart; *System* (the default) follows the Mac's preferred languages (es… → Spanish, pt… → Portuguese, anything else → English). The choice is saved in `desktop.json` (`language`); the messages live in `frontend/src/i18n/` (English is the source, a missing translation fails `tsc`).
-13. Conversations survive a restart: each is a JSON file under `orch/conversations/` beside `desktop.json` (its transcript, title, folder, agent and ACP session id; image data is left out), written when a message is sent and when a turn ends (`chat_store.go`). They show in the sidebar at launch with no agent started; the next message starts the agent again and continues its session with ACP `session/load` when the agent advertises `loadSession`, else (or when the load fails) in a new session, and the thread says the earlier context is gone. The **×** beside the tabs deletes the conversation and its file.
+13. Conversations survive a restart: each is a JSON file under `orch/conversations/` beside `desktop.json` (its transcript, title, folder, agent and ACP session id; image data is left out), written when a message is sent and when a turn ends (`chat_store.go`). They show in the sidebar at launch with no agent started; the next message starts the agent again and continues its session with ACP `session/load` when the agent advertises `loadSession`, else (or when the load fails) in a new session, and the thread says the earlier context is gone. A page that is loaded again while the app keeps running takes back the conversations still running, on this Mac or on a server it is attached to, without starting them again (`ChatService.Live`); where a turn was running or ended unseen, a note says that part of what the agent wrote may be missing. A conversation on a server gets the same note when the next message continues it and the end of its last turn was never saved. The **×** beside the tabs deletes the conversation and its file.
 
-14. A project's *Tasks* view has the run panel on top, for a folder on this Mac as for one on a server: *Start run* runs `orch run --project-root <folder>` detached (on this Mac with the app's own orch, see [Which orch the app runs](#which-orch-the-app-runs); it keeps going if the app quits). Below it, an activity feed says what the run did, newest first: orch.db's events of the run (started, finished with time and cost, failed, blocked, PR opened and waiting on CI, merged, waiting for budget, the calls the agent's CLI denied) and the log lines that add to them (a dependency already merged, waiting on CI), in the app's language, each task a chip that opens it, warnings and errors marked, repeats of the same thing one row naming every task; a line the feed has no words for shows as written, without its date and level. The header says when the run started (its id in the tooltip), tasks done as a bar, what the run spent against the estimate, the time left and the tasks waiting for a provider's budget. *View log* shows the raw output (logs under `~/.orch/workspace/runs/<project-id>/`), and *Stop run* / *Stop now* stop whichever run holds the project's lock, however it was started. *Plan* (the header, and the empty task list) opens a new conversation whose first message asks the agent to follow orch's planning pipeline, the `orch-plan` skill (PRD → architecture → specs → tasks, stopping for you at each gate; `orch install-skills --all` installs the skills). It starts like any other conversation, so a folder's own agent command is asked about first.
+14. A project's *Tasks* view has the run panel on top, for a folder on this Mac as for one on a server: *Start run* runs `orch run --project-root <folder>` detached (on this Mac with the app's own orch, see [Which orch the app runs](#which-orch-the-app-runs); it keeps going if the app quits). Below it, an activity feed says what the run did, newest first: orch.db's events of the run (started, finished with time and cost, failed, blocked, PR opened and waiting on CI, merged, waiting for budget, the calls the agent's CLI denied) and the log lines that add to them (a dependency already merged, waiting on CI), in the app's language, each task a chip that opens it, warnings and errors marked, repeats of the same thing one row naming every task; a line the feed has no words for shows as written, without its date and level. The header says when the run started (its id in the tooltip), tasks done as a bar, what the run spent against the estimate, the time left and the tasks waiting for a provider's budget; once the run is over, how it ended: finished, stopped, stuck, failed or died. *View log* shows the raw output (logs under `~/.orch/workspace/runs/<project-id>/`), and *Stop run* / *Stop now* stop whichever run holds the project's lock, however it was started. *Plan* (the header, and the empty task list) opens a new conversation whose first message asks the agent to follow orch's planning pipeline, the `orch-plan` skill (PRD → architecture → specs → tasks, stopping for you at each gate; `orch install-skills --all` installs the skills). It starts like any other conversation, so a folder's own agent command is asked about first.
 
     Its cards (and the list's rows) say what the column does not (`frontend/src/taskCard.ts`): a task whose agent finished but whose PR's checks still run shows *Waiting on CI* with a border that does not read as done, and stays in the list without *Show done* (the run log's `waiting on CI`); *CI failed*, *CI passed* and *Merged here* likewise. A blocked task shows why in one line, the whole reason on hover, and *Unblock* (the task page's). Tool calls the CLI refused the latest attempt without asking (the outcome event's `permission_denials`, now in `/api/tasks`) mark the card *Permissions denied*, the calls on hover. For claude, *Allow…* opens a dialog with the calls and the rules orch proposes for them, all checked: one `Bash(<program>:*)` per program a command ran (`cd` and other builtins, and programs that run other commands such as `sudo`, `xargs`, `env` or `bash`, give none), other tools by name, never `Bash(*)` (`doctor.DeniedCallRules`). *Allow* adds the ones left checked to `permissions.allow` in the folder's `.claude/settings.json`, creating it if needed, keeping every other key and rule and adding no duplicate (`claudeperms.go`, through the editor's file seam, so a server's folder is written on the server). Other backends get the marker without *Allow…*. Empty kanban columns are left out.
 
-15. The middle is a tree of panes, as VS Code's *Split Editor* but for as many panes as you need (`frontend/src/paneTree.ts`, geometry in `paneGeometry.ts`, focus in `paneFocus.ts`). ⌘\ (Ctrl+\ off a Mac) always splits: the active tab moves to a new pane on the right (a lone tab stays, and the new pane opens a *New tab* page). The split button at the end of a pane's tabs offers *Split right* and *Split down*. Dragging a tab onto an edge of a pane (a band along its left, right, top or bottom side) splits that pane there with the tab in the new half; dragging it onto a strip moves it. *Move to next pane* (a tab's right-click menu) moves it to the next pane in reading order, wrapping to the first; a terminal keeps its shell when it moves. Splitting toward the same axis as the parent adds a sibling with equal shares, so ⌘\ twice gives three equal panes in a row, never a nested row. Each pane has its own tabs and its own *Close split*: its tabs join the pane they are merged into, after that pane's tabs, and it gives its space to that pane. Closing a pane's last tab does the same. A pane's name is *Tabs* alone, *Left pane* / *Right pane* or *Top pane* / *Bottom pane* when there are two, and *Pane n of N* beyond that. New tabs open in the pane used last (a thin accent line marks it), and a tab that is already open is focused where it is, never opened twice. Each divider between panes is dragged to resize, or focused and moved with ← →; no pane goes below 240 px to make room for a split or a resize.
+15. The middle is a tree of panes, as VS Code's *Split Editor* but for as many panes as you need (`frontend/src/paneTree.ts`, geometry in `paneGeometry.ts`, focus in `paneFocus.ts`). ⌘\ (Ctrl+\ off a Mac) always splits: the active tab moves to a new pane on the right (a lone tab stays, and the new pane opens a *New tab* page). The split button at the end of a pane's tabs offers *Split right* and *Split down*. Dragging a tab onto an edge of a pane (a band along its left, right, top or bottom side) splits that pane there with the tab in the new half; dragging it onto a strip moves it. *Move to next pane* (a tab's right-click menu) moves it to the next pane in reading order, wrapping to the first; a terminal keeps its shell when it moves. Splitting toward the same axis as the parent adds a sibling with equal shares, so ⌘\ twice gives three equal panes in a row, never a nested row. Each pane has its own tabs and its own *Close split*: its tabs join the pane they are merged into, after that pane's tabs, and it gives its space to that pane. Closing a pane's last tab does the same. A pane's name is *Tabs* alone, *Left pane* / *Right pane* or *Top pane* / *Bottom pane* when there are two, and *Pane n of N* beyond that. New tabs open in the pane used last (a thin accent line marks it), and a tab that is already open is focused where it is, never opened twice. Each divider between panes is dragged to resize, or focused and moved with ← →; no pane goes below 240 px to make room for a split or a resize. An error while a pane draws stays in that pane (*Reload this pane*; a terminal has its own box), and one outside every pane shows the same in the whole window (*Reload the window*): both keep the unsaved text of your files, but not a message typed and not sent, a queued follow-up or unsaved project settings. A terminal ends as soon as the error takes it off the screen, before any button is pressed: in its own box, only that one; with the whole window, every local terminal and every shell opened in a server's folder, while a server's home terminal goes on.
 
 Keyboard focus: ⌘1–⌘9 focus the Nth pane in reading order (top to bottom, left to right; a key past the last pane does nothing), and ⌃⌘ + ← → ↑ ↓ focus the neighbour across that edge, the pane whose side overlaps the focused one the most, nothing at the window's edge. These keys take no other modifier: ⌘⇧4 and ⌥⌘4 are not pane keys. ⌃` still opens a terminal, and ⌃\ keeps its meaning off a Mac.
 
-The shape of the panes (their order and sizes, and which tab is in which pane) is kept across restarts, in the window's local storage under `orch.layout`, with the server terminals in it. On launch only the server terminals are restored, each into its saved pane; a pane that waits for a server not yet connected says *Waiting for <server>* until it is. The other tabs are not restored, as before.
+The shape of the panes (their order and sizes, and which tab is in which pane) is kept across restarts, in the window's local storage under `orch.layout`, with the server terminals in it. On launch the server terminals are restored, each into its saved pane; a pane that waits for a server not yet connected says *Waiting for <server>* until it is. The files that had unsaved changes are opened again too (item 5), in the pane in use. The other tabs are not restored, as before.
 
 16. The task graph and each workflow's jobs graph sit on a canvas you can pan and zoom (`frontend/src/shell/graph/`, `frontend/src/canvasView.ts`). Drag the background or a card to pan; the buttons (and the keys) zoom, *Fit* shows the whole drawing, *100 %* returns to actual size, and a minimap in the corner shows where you are and jumps there when clicked. With the canvas focused: ← → ↑ ↓ pan 48 px (⇧ 192 px), `+` / `=` and `-` zoom ×1.2 / ÷1.2 about the centre, `0` is 100 %, `F` fits; Tab onto a card that is out of view pans just enough to show it, and a key typed in a field inside the canvas is left to the field. The wheel: a two-finger swipe pans and a mouse wheel zooms (a pinch zooms too); where the canvas sits in a page that scrolls, the wheel scrolls the page until you click the canvas. ⌘+wheel (Ctrl+wheel off a Mac) is the zoom that always works. Each graph remembers its view (zoom and the point at the centre) per project, so reopening it, or resizing the window, keeps what you were looking at.
 
@@ -180,9 +277,11 @@ folder's own command, nothing starts: the window shows the folder, the agent
 and the exact command, word for word (each word that is not plain is
 single-quoted), with *Cancel* focused. Nothing in the question can hide or
 reorder characters: a control character, a newline, a zero-width or bidi
-formatting character (U+202E, U+2066…), a space other than U+0020 or a byte
-that is not UTF-8 is shown as an escape (`$'evil\u202etxt.sh'`), in the
-command, the folder's path and the agent id alike. When the folder's id is
+formatting character (U+202E, U+2066…), one that draws nothing (a variation
+selector such as U+FE0F, a Hangul filler, the empty Braille pattern U+2800), a
+space other than U+0020 or a byte that is not UTF-8 is shown as an escape
+(`$'evil\u202etxt.sh'`), in the command, the folder's path and the agent id
+alike. When the folder's id is
 also one of orch's own registry agents (say `gemini`), the question says the
 folder replaces it. When the command runs a file in the folder — a program
 given by a path (`./scripts/acp.sh`) or a later word naming a file there
@@ -227,12 +326,90 @@ What the question does not cover, today:
   `uv.toml` / `pyproject.toml` (index, sources). Opening a cloned repository
   and starting a registry agent in it is therefore not as safe as starting it
   in a folder you wrote.
-- **The orch CLI trusts the repository's config, as it always has**: `orch
-  run` (a route with `backend: acp`) and `orch acp run` run `acp.agents` as
-  written, like every other command a project's config names (the verify
-  and E2E commands, for one). Run orch only in repositories you trust.
+- **The orch CLI in a terminal trusts the repository's config, as it always
+  has**: `orch run` and `orch acp run`, typed there by you or by an agent, run
+  `acp.agents` as written, like every other command a project's config names
+  (the verify and E2E commands, for one). A run started from the window is
+  asked about: see the next section. Run orch in a terminal only in
+  repositories you trust.
 - Files the command runs are trusted by name, not by content (no hashing):
   see above.
+
+### Commands a project runs
+
+`orch run` executes commands that the project's own files name, with your
+permissions, and a cloned repository's files are its author's. So the first
+time the window would start a run of a project that names any (*Start run*, or
+an Estimate's *Run*), nothing starts: the window shows the folder, where the
+commands run (this Mac or the server), how many there are and every one of them
+under its config key, in a box that scrolls and cuts nothing, with *Cancel*
+focused. What does not print is shown as an escape, as in the section above.
+*Allow and start* keeps the answer and starts the run; *Cancel*, Escape or a
+click outside starts nothing (the coded error `run.untrusted_commands`). A
+project whose files name no command is not asked about. One made by `orch init`
+has `verify.enabled: true`, so it is asked about at its first run, and again
+when orch detects a new check in its folder: the first `package.json`, a
+lockfile, a lint script.
+
+In the list, each only when a run would execute it:
+
+- `dispatch.worktree_setup`, with worktrees on;
+- the local verify's `verify.commands`, `verify.app` and `verify.e2e`; without
+  `verify.commands`, `verify.detected`: a sentence saying that orch runs the
+  checks it detects in each task's copy of the repository, and the ones it
+  detects in the folder now;
+- the `run` of `semantic_checks` of kind `command`;
+- every command in `acp.agents`, whether or not a task is routed to it now.
+
+`knowledge.curate_every` makes a run end by sending an agent to curate the
+project's lessons, in a worktree of its own. That is not another command: with
+it set, `dispatch.worktree_setup` and the semantic checks are in the list even
+with worktrees off, and an ACP agent's command is there through `acp.agents`.
+
+The answer is the SHA-256 of that list, kept in `desktop.json` (`trustedRuns`)
+by folder: symlinks resolved, and a linked worktree under its repository, as
+for the agents. One list is kept per folder. A command added, removed or
+changed makes another list, which is asked about again; another folder with the
+same config is asked on its own. To forget an answer, delete its entry from
+`desktop.json` while the app is closed.
+
+The refusal is made by the host that would start the run, not by the window
+(`local.Runs.Start`): it reads the list right before starting, and starts only
+when the start carries that list's hash. The window can allow only the hash it
+was last shown for that folder (`TrustRunCommands`), and an answer is for the
+project whose start asked: showing another one, or closing the panel, before
+answering is a *Cancel*. The dashboard API that the window and the daemons
+serve starts no run of its own: *Curate now*, which is one, is only in `orch
+dashboard`. When the list cannot be
+read, or is over 64 KiB, nothing starts and there is no question
+(`run.commands_unknown`). For a folder on a server the server's daemon does
+this, with the server's copy of the config, and the answer is kept in this Mac's
+`desktop.json` under the folder's qualified name (`remote://<server>/…`): each
+Mac asks for itself, and the same path on another server is asked about on its
+own. A daemon of another version of orch starts no run at all
+(`remote.version_mismatch`), so an older one cannot skip the question.
+
+What the question does not cover, today:
+
+- **The files the commands call.** Allowing covers the command lines and not
+  the scripts, `package.json` or Makefile behind them, which are not checked: a
+  `git pull` can change what `pnpm test` does without a new question.
+- **A config changed after the question.** `orch run` reads the config again
+  when it starts, and `orch acp run` once more for each task an ACP agent does;
+  a file changed in between is not asked about until the next start.
+- **What verify detects later.** Without `verify.commands`, allowing allows
+  whatever checks each task's copy of the repository holds when it is verified.
+- **ACP agents of orch's own registry**, which are not in the list, and what the
+  agents themselves run: their hooks (`.claude/settings.json`), their MCP
+  servers, and git hooks.
+- **Runs not started from the window**: `orch run` in a terminal, the window's
+  own included, asks nothing. Neither does an `orch dashboard` opened in one of
+  the app's browser tabs, whose *Run* step and *Curate now* start a run: that
+  page is the terminal's orch, not the app's.
+- **Another version of orch.** With no bundled orch, or one that fails its
+  checksum, a local run is the `orch` on your PATH (see [Which orch the app
+  runs](#which-orch-the-app-runs)), while the list is the app's own: when their
+  versions differ, that orch can execute a command the list does not name.
 
 ### What the window lets in
 
@@ -390,6 +567,13 @@ system folder such as `/etc`, `/usr` or `/var`, or a link to any of them — wit
 a message to add a project folder inside it instead. A folder inside your home
 (`~/code/app`) or under `/srv` or `/opt` is fine. *Open terminal* is the one
 thing that starts in the server's home, and only when you choose it.
+
+**Unsaved edits.** While its server is offline an open file keeps your text,
+read-only, and ⌘S works again once the server is back: it asks when the file
+changed there meanwhile. The text is also kept across restarts, on this Mac, in
+the same unencrypted file as a local file's (*Use*, item 5): the next launch
+opens the tab with it even while the server is offline, and reads the file once
+the server is connected. Nothing of it reaches the server until you save.
 
 **Deleting on a server.** *Move to Trash*, and *Discard* of an untracked file in
 Source Control, move the item into a trash on the server, never to this Mac's:

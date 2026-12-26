@@ -43,14 +43,18 @@ type Trust struct {
 	// TrustedAgents is, by folder, the acp.agents commands the person
 	// allowed, by agent id, exactly as they were when allowed.
 	TrustedAgents map[string]map[string][]string `json:"trustedAgents,omitempty"`
+	// TrustedRuns is, by folder, the hash of the commands the person allowed
+	// a run of the project there to execute (runtrust.go).
+	TrustedRuns map[string]string `json:"trustedRuns,omitempty"`
 }
 
 // agentCommandText is argv as the window shows it and TrustAgentCommand
 // takes it back: the words, each single-quoted for a POSIX shell when it is
 // not plain, so a space or a quote inside one word cannot pass for two. A word
 // with anything that does not print (a control character, a newline, a
-// zero-width or bidi formatting character such as U+202E, a space other than
-// U+0020, a byte that is not UTF-8) is written $'...' with each such character
+// zero-width or bidi formatting character such as U+202E, a variation selector
+// or another character that draws nothing, a space other than U+0020, a byte
+// that is not UTF-8) is written $'...' with each such character
 // as an escape (\n, \x1b, \u202e): what is shown is what runs, character
 // for character, and no two commands read the same.
 func agentCommandText(argv []string) string {
@@ -72,12 +76,19 @@ func plainRune(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:,+@%~", r)
 }
 
-// printable: valid UTF-8 whose every character prints, U+0020 the only space.
+// printable: valid UTF-8 whose every character prints.
 func printable(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	return strings.IndexFunc(s, func(r rune) bool { return r != ' ' && !unicode.IsPrint(r) }) < 0
+	return utf8.ValidString(s) && strings.IndexFunc(s, func(r rune) bool { return !prints(r) }) < 0
+}
+
+// prints: r is seen when it is written, U+0020 the only space. unicode.IsPrint
+// alone counts as letters, marks and symbols some that draw nothing: Unicode's
+// Default_Ignorable_Code_Point (its two tables here, the rest of it being
+// formatting characters, which do not print) and U+2800, the empty Braille
+// pattern. The page's visible() (frontend/src/agentTrust.ts) has the same rule.
+func prints(r rune) bool {
+	return r == ' ' || unicode.IsPrint(r) && r != 0x2800 &&
+		!unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // escapedWord is s in ANSI-C quoting ($'...', bash, zsh and POSIX 2024),
@@ -100,7 +111,7 @@ func escapedWord(s string) string {
 			b.WriteString(`\t`)
 		case r == '\r':
 			b.WriteString(`\r`)
-		case r == ' ' || unicode.IsPrint(r):
+		case prints(r):
 			b.WriteRune(r)
 		case r < 0x80:
 			fmt.Fprintf(&b, `\x%02x`, r)

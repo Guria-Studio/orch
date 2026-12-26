@@ -3,9 +3,12 @@ import { parseRoot } from "./hosts";
 import { canAct, type CanAct, type ServersState } from "./servers";
 
 // The run panel's state (docs/arch/002-remote-workspace.md C12, FR-36..FR-38,
-// FR-33): whether a run is going (from the dashboard's run state, so also when
-// it was started elsewhere), the output the "run-output" events carry, and
-// which buttons to offer. Pure: no timers, no I/O; the component feeds events in.
+// FR-33): whether a run is going (the server's word on it, or the count of
+// tasks in progress when it gives none; either way also when it was started
+// elsewhere), the output the "run-output" events carry, and which buttons to
+// offer. The output is cleared once per new run: when this panel starts one,
+// or when the server names another. Pure: no timers, no I/O; the component
+// feeds events in.
 
 /** The most output kept in the view: the last 1 MiB (the host serves at most that far back). */
 export const maxViewBytes = 1 << 20;
@@ -19,8 +22,16 @@ export type RunButton = "start" | "stop" | "stopNow";
 
 export type RunPanel = {
   root: string;
-  /** From the dashboard's run state; true however the run was started. */
+  /** Whether the run goes on: `said`, or `count` without it. */
   running: boolean;
+  /** The count of tasks in progress, or what starting and stopping last answered. */
+  count: boolean;
+  /** /api/now's run.status is live; null when it gave none. */
+  said: boolean | null;
+  /** The run the server last named; unset until it names one, and after a start. */
+  runId?: string;
+  /** The run on screen when this panel started another: its row says nothing of the new one. */
+  replaced?: string;
   /** A first stop was asked for this run; the next step is *Stop now*. */
   stopping: boolean;
   /** The log offset the next byte is expected at. */
@@ -33,11 +44,15 @@ export type RunPanel = {
 
 export type RunAction =
   | { type: "dashboard"; running: boolean }
+  /** /api/now's run; live is null without a run.status. */
+  | { type: "server"; runId?: string; live: boolean | null }
+  /** This panel started a run; replaced is the run /api/now showed then. */
+  | { type: "started"; replaced?: string }
   | { type: "stop" }
   | { type: "output"; event: RunOutputEvent };
 
 export function initRunPanel(root: string, running = false): RunPanel {
-  return { root, running, stopping: false, offset: 0, view: [], size: 0 };
+  return { root, running, count: running, said: null, stopping: false, offset: 0, view: [], size: 0 };
 }
 
 /** The buttons to offer: Start when idle, Stop run, then Stop now after a first stop. */
@@ -126,12 +141,26 @@ function output(p: RunPanel, e: RunOutputEvent): RunPanel {
   return { ...p, offset, view: t.view, size: t.size };
 }
 
+const noOutput = { offset: 0, view: [], size: 0 };
+
+function server(p: RunPanel, runId: string | undefined, live: boolean | null): RunPanel {
+  if (runId !== undefined && runId === p.replaced) return p;
+  if (live === null) return { ...p, said: null, running: p.count };
+  const another = p.runId !== undefined && runId !== p.runId;
+  return { ...p, ...(another ? noOutput : {}), runId, said: live, running: live, stopping: live && !another && p.stopping };
+}
+
 export function runReducer(p: RunPanel, a: RunAction): RunPanel {
   switch (a.type) {
     case "dashboard":
-      if (a.running === p.running) return p;
-      // A new run starts a new log: its output replaces the last run's.
-      return a.running ? { ...p, running: true, stopping: false, offset: 0, view: [], size: 0 } : { ...p, running: false, stopping: false };
+      if (p.said !== null || a.running === p.running) return { ...p, count: a.running };
+      // Without the server's word a run that begins to count is a new one, and
+      // its output replaces the last run's.
+      return { ...p, ...(a.running ? noOutput : {}), count: a.running, running: a.running, stopping: false };
+    case "server":
+      return server(p, a.runId, a.live);
+    case "started":
+      return { ...p, ...noOutput, count: true, running: true, said: null, runId: undefined, replaced: a.replaced, stopping: false };
     case "stop":
       return p.running ? { ...p, stopping: true } : p;
     case "output":

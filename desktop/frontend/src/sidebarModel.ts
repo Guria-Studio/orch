@@ -1,4 +1,5 @@
 import type { Workspace } from "./api";
+import type { OperatorReason } from "./attention";
 import type { Conversation } from "./chat";
 import { codedText } from "./coded";
 import type { HostId } from "./hosts";
@@ -24,7 +25,7 @@ export type AgentGlyph = {
   brand: string; // brandFor id
   label: string;
   working: boolean;
-  attention: "question" | "stalled" | null;
+  attention: OperatorReason | null;
   taskId?: string;
   conversationId?: string;
 };

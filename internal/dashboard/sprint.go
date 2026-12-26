@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -130,11 +129,12 @@ func blockers(blocked []model.Task, lastEvents map[string]project.Event) []block
 	out := make([]blockerRow, 0, len(blocked))
 	for _, t := range blocked {
 		ev, hasEvent := lastEvents[t.ID]
-		// The last note first: orch_block, task-block.sh and the engine's own
-		// block all write the reason there. The last event is only a
-		// fallback, and only a failure event names one — an agent that
-		// blocked itself and exited cleanly leaves "success" behind.
-		reason := lastNoteBody(t.Comments)
+		// The block's own note first (project.BlockReason): orch_block,
+		// task-block.sh and the engine's own block all write the reason
+		// there. The last event is only a fallback, and only a failure event
+		// names one — an agent that blocked itself and exited cleanly leaves
+		// "success" behind.
+		reason := strings.TrimSpace(project.BlockReason(t.Comments))
 		if reason == "" {
 			reason = extraString(ev.Extra, "reason")
 		}
@@ -163,19 +163,6 @@ func blockers(blocked []model.Task, lastEvents map[string]project.Event) []block
 // failureEvents are the event types whose name is itself a reason to show.
 var failureEvents = map[string]bool{
 	"fail": true, "timeout": true, "block": true, "ci_blocked": true, "id_spoof_detected": true,
-}
-
-// lastNoteBody is the body of a task's most recent comment, whoever wrote it.
-func lastNoteBody(comments []json.RawMessage) string {
-	for i := len(comments) - 1; i >= 0; i-- {
-		var c struct {
-			Body string `json:"body"`
-		}
-		if json.Unmarshal(comments[i], &c) == nil && strings.TrimSpace(c.Body) != "" {
-			return strings.TrimSpace(c.Body)
-		}
-	}
-	return ""
 }
 
 func titleOr(t model.Task) string {

@@ -120,6 +120,17 @@ export function FindMentions(root: string, query: string): $CancellablePromise<$
 }
 
 /**
+ * Fresh is bound: which of the files and folders of req changed in root since
+ * the stamps req carries, on this Mac or on the server of a remote root. The
+ * answer holds only those; the page sends back the stamps it got. One call
+ * looks at 32 files and 256 folders at most, and starts on none after 5
+ * seconds; a read already started then is not interrupted (local.Files.Fresh).
+ */
+export function Fresh(root: string, req: workspace$0.FreshRequest): $CancellablePromise<workspace$0.FreshResult> {
+    return $Call.ByID(3525349171, root, req);
+}
+
+/**
  * Image is bound: rel in root as a data URL for an <img> (where an SVG's
  * scripts never run), or for a PDF the window's viewer. Only the known image
  * types, up to 20 MB.

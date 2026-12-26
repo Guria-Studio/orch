@@ -3,14 +3,19 @@ package dashboard
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -436,6 +441,276 @@ func TestAFailedVelocityReadKeepsTheBlockers(t *testing.T) {
 	if row.VelocityPerDay != 0 || row.ETADate != nil {
 		t.Errorf("velocity = %v, eta = %v; a failed count must not project",
 			row.VelocityPerDay, row.ETADate)
+	}
+}
+
+// ---- the run, and what needs a person ---------------------------------------
+
+// getObject is a JSON object answered at path, by key: these tests tell a key
+// that is absent from one that is null.
+func getObject(t *testing.T, h http.Handler, path string) (map[string]any, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, localRequest(path))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s = %d, want 200: %s", path, rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	return out, rec.Body.String()
+}
+
+// oneProject is a portfolio of one project, and its row by key.
+func oneProject(t *testing.T, st StateReader) (*Portfolio, map[string]any) {
+	t.Helper()
+	p := newPortfolio(t, PortfolioOptions{
+		Projects: []PortfolioProject{{ID: "demo", Server: portfolioServer(t, "demo", ProfileOperator, "", st)}},
+	})
+	return p, portfolioRowOf(t, p)
+}
+
+func portfolioRowOf(t *testing.T, p *Portfolio) map[string]any {
+	t.Helper()
+	body, _ := getObject(t, p.Handler(), "/api/portfolio")
+	rows, _ := body["projects"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("%d rows, want 1", len(rows))
+	}
+	row, _ := rows[0].(map[string]any)
+	return row
+}
+
+// A row and the project's own page answer with the same run and the same
+// list, whatever state the run is in.
+func TestPortfolioRowAnswersWhatTheProjectDoes(t *testing.T) {
+	run := []state.Run{{RunID: "run-1", StartedAt: runStart, UpdatedAt: runStart, Mode: "auto", Status: "live", ParentPID: goneProcess}}
+	for _, tt := range []struct {
+		name  string
+		runs  []state.Run
+		end   state.RunEnd
+		flown []state.Dispatch
+		// want is end_reason, or the status of a run that has none.
+		want  string
+		items int
+	}{
+		{"never ran", nil, state.RunEnd{}, nil, "", 3},
+		{"finished", run, ended("run_ended", map[string]any{"reason": "finished"}), nil, "finished", 3},
+		{"failed", run, ended("run_ended", map[string]any{"reason": "failed", "detail": "disk full"}), nil, "failed", 3},
+		{"died", run, state.RunEnd{LastTS: runLast}, nil, "died", 4},
+		{"live", run, ended("run_ended", map[string]any{"reason": "finished"}),
+			[]state.Dispatch{{RunID: "run-0", TaskID: "T-1", Backend: "claude", PID: os.Getpid()}}, "live", 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p, row := oneProject(t, &fakeState{
+				tasks: []state.TaskRuntime{
+					{ID: "T-1", Status: model.StatusInProgress},
+					{ID: "T-2", Status: model.StatusTodo},
+					{ID: "T-3", Status: model.StatusBlocked},
+				},
+				lastEvents: map[string]state.Event{
+					"T-1": event("agent_stalled", runLast, map[string]any{"reason": "silent for 10m0s"}),
+					// Far ahead: the two answers have two clocks here.
+					"T-2": event("budget_skip", runLast, map[string]any{"reason": "over its cap", "reset_at": "2999-01-01T00:00:00Z"}),
+					"T-3": event("block", runLast, map[string]any{"reason": "no API key"}),
+				},
+				runs: tt.runs, runEnds: map[string]state.RunEnd{"run-1": tt.end}, inFlight: tt.flown,
+				spends: []state.Spend{spend("claude-sonnet-4-6", 10, 10, 1, runStart, "T-1")},
+			})
+			now, _ := getObject(t, p.Handler(), "/p/demo/api/now")
+
+			for _, key := range []string{"run", "needs_attention"} {
+				if _, ok := row[key]; !ok {
+					t.Fatalf("the row has no %q", key)
+				}
+			}
+			nowRun, ran := now["run"].(map[string]any)
+			if ran != (tt.want != "") {
+				t.Fatalf("/api/now run = %v", now["run"])
+			}
+			if ran {
+				if _, ok := nowRun["spent_usd"]; !ok {
+					t.Error("/api/now does not say what the run spent")
+				}
+				delete(nowRun, "spent_usd") // the one key a row leaves out
+				got := nowRun["end_reason"]
+				if got == nil {
+					got = nowRun["status"]
+				}
+				if got != tt.want {
+					t.Errorf("run = %v, want %s", nowRun, tt.want)
+				}
+			}
+			if !reflect.DeepEqual(row["run"], now["run"]) {
+				t.Errorf("run: portfolio %v, project %v", row["run"], now["run"])
+			}
+			if !reflect.DeepEqual(row["needs_attention"], now["needs_attention"]) {
+				t.Errorf("needs_attention: portfolio %v, project %v", row["needs_attention"], now["needs_attention"])
+			}
+			list, _ := row["needs_attention"].(map[string]any)
+			if items, _ := list["items"].([]any); len(items) != tt.items || list["total"] != float64(tt.items) {
+				t.Errorf("needs_attention = %v, want %d items", list, tt.items)
+			}
+		})
+	}
+}
+
+func TestPortfolioRowCapsWhatNeedsAttention(t *testing.T) {
+	var tasks []string
+	for i := range 60 {
+		tasks = append(tasks, fmt.Sprintf(`{"id":"T-%d","phase":0,"title":"Task %d","model":"claude/sonnet","status":"blocked","dependencies":[],"estimateHours":1.0}`, i, i))
+	}
+	root := writeProject(t, "spec_root: specs\n", `{"meta":{"project":"demo"},"tasks":[`+strings.Join(tasks, ",")+`]}`)
+	s, err := New(cfg(ProfileOperator, ""), Options{
+		Static: spaHandler(t),
+		State:  &fakeState{},
+		Paths:  config.Paths{Root: root, ID: "demo", ConfigYAML: filepath.Join(root, "config.yaml")},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	row := portfolioRowOf(t, newPortfolio(t, PortfolioOptions{Projects: []PortfolioProject{{ID: "demo", Server: s}}}))
+	list, _ := row["needs_attention"].(map[string]any)
+	if items, _ := list["items"].([]any); len(items) != 50 || list["total"] != 60.0 {
+		t.Errorf("needs_attention = %d items of %v, want 50 of 60", len(items), list["total"])
+	}
+}
+
+// A list that could not be read has no key, which reads as an older server:
+// an empty one would say that nothing needs a person.
+func TestPortfolioRowLeavesOutWhatItCouldNotRead(t *testing.T) {
+	run := []state.Run{{RunID: "run-1", StartedAt: runStart, ParentPID: goneProcess}}
+	for _, tt := range []struct {
+		name string
+		st   *fakeState
+		// hasRun: the row still has its run.
+		hasRun bool
+	}{
+		{"the newest events", &fakeState{runs: run, lastEventsErr: errBoom}, true},
+		// The list would lack a run that died, which is good news by omission.
+		{"the run", &fakeState{runs: run, runEndErr: errBoom}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.st.tasks = []state.TaskRuntime{{ID: "T-1", Status: model.StatusDone}}
+			_, row := oneProject(t, tt.st)
+			if got, ok := row["needs_attention"]; ok {
+				t.Errorf("needs_attention = %v, want no such key", got)
+			}
+			if got, ok := row["run"]; ok != tt.hasRun {
+				t.Errorf("run = %v (there: %v), want it there: %v", got, ok, tt.hasRun)
+			}
+			if row["available"] != true || row["total"] != 3.0 || row["done"] != 1.0 || row["blocked"] != 1.0 {
+				t.Errorf("available %v, %v total, %v done, %v blocked; want true, 3, 1 and 1",
+					row["available"], row["total"], row["done"], row["blocked"])
+			}
+			if blockers, _ := row["blockers"].([]any); len(blockers) != 1 {
+				t.Errorf("blockers = %v, want T-3", row["blockers"])
+			}
+		})
+	}
+}
+
+// Many projects answer this every few seconds, so the newest events are asked
+// for once, and not for the tasks that are done.
+func TestPortfolioRowAsksForTheNewestEventsOnce(t *testing.T) {
+	st := &fakeState{tasks: []state.TaskRuntime{{ID: "T-1", Status: model.StatusDone}}}
+	oneProject(t, st)
+	if st.eventAsks != 1 || !slices.Equal(st.askedForEvents, []string{"T-2", "T-3"}) {
+		t.Errorf("asked %d times, last for %q; want once for T-2 and T-3", st.eventAsks, st.askedForEvents)
+	}
+}
+
+// An agent's question is for the operator's own views of its task; these three
+// answers also reach whoever reads the portfolio, which asks for no token.
+func TestNoAnswerQuotesAQuestion(t *testing.T) {
+	const question, option, note = "Which bank holds the escrow", "the one in Lisbon", "waiting for the operator's answer"
+	comments := []json.RawMessage{
+		json.RawMessage(`{"author":"claude","at":"` + runStart + `","body":"` + note + `"}`),
+		json.RawMessage(`{"author":"claude","at":"` + runStart + `","kind":"` + state.NoteKindQuestion + `","body":"` + question + `","options":["` + option + `"]}`),
+	}
+	p, row := oneProject(t, &fakeState{tasks: []state.TaskRuntime{{ID: "T-3", Status: model.StatusBlocked, Comments: comments}}})
+	now, _ := getObject(t, p.Handler(), "/p/demo/api/now")
+	sprint, _ := getObject(t, p.Handler(), "/p/demo/api/sprint")
+
+	list, _ := row["needs_attention"].(map[string]any)
+	items, _ := list["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("needs_attention = %v, want the question", list)
+	}
+	if item, _ := items[0].(map[string]any); item["reason"] != "question" || item["detail"] != "" {
+		t.Errorf("item = %v, want a question with no detail", item)
+	}
+	// The reason is the note that goes with the question.
+	pace, _ := now["pace"].(map[string]any)
+	for name, blockers := range map[string]any{
+		"the row's blockers": row["blockers"], "/api/now's attention": now["attention"],
+		"/api/now's pace": pace["blockers"], "/api/sprint's blockers": sprint["blockers"],
+	} {
+		rows, _ := blockers.([]any)
+		if len(rows) != 1 {
+			t.Errorf("%s = %v, want T-3", name, blockers)
+			continue
+		}
+		if b, _ := rows[0].(map[string]any); b["reason"] != note {
+			t.Errorf("%s: reason = %q, want %q", name, b["reason"], note)
+		}
+	}
+	for name, body := range map[string]map[string]any{"the row": row, "/api/now": now, "/api/sprint": sprint} {
+		text, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{question, option} {
+			if strings.Contains(string(text), secret) {
+				t.Errorf("%s quotes %q: %s", name, secret, text)
+			}
+		}
+	}
+}
+
+// ---- the last event --------------------------------------------------------
+
+// A row is asked for every few seconds, for every project: it reads the newest
+// event and never the log.
+func TestPortfolioRowReadsItsLastEventAndNotTheLog(t *testing.T) {
+	st := &fakeState{events: []state.Event{
+		event("dispatch", runStart, nil),
+		{EventType: "block", TaskID: "T-3", TS: runLast},
+	}}
+	_, row := oneProject(t, st)
+	if st.allEventAsks != 0 {
+		t.Errorf("a portfolio request made %d AllEvents calls, want none", st.allEventAsks)
+	}
+	want := map[string]any{"event_type": "block", "task_id": "T-3", "ts": runLast}
+	if !reflect.DeepEqual(row["last_event"], want) {
+		t.Errorf("last_event = %v, want %v", row["last_event"], want)
+	}
+}
+
+// A log that will not answer costs the one section that reads it.
+func TestPortfolioRowSurvivesAnUnreadableLog(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		st   *fakeState
+		// hasLast: the row still has its last event.
+		hasLast bool
+	}{
+		{"the last event", &fakeState{lastEventErr: errBoom}, false},
+		{"the whole log", &fakeState{eventsErr: errBoom}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.st.tasks = []state.TaskRuntime{{ID: "T-1", Status: model.StatusDone}}
+			tt.st.events = []state.Event{event("success", runLast, nil)}
+			_, row := oneProject(t, tt.st)
+			if got := row["last_event"]; (got != nil) != tt.hasLast {
+				t.Errorf("last_event = %v, want it there: %v", got, tt.hasLast)
+			}
+			if row["available"] != true || row["total"] != 3.0 || row["done"] != 1.0 || row["blocked"] != 1.0 {
+				t.Errorf("available %v (%v), %v total, %v done, %v blocked; want true, 3, 1 and 1",
+					row["available"], row["reason"], row["total"], row["done"], row["blocked"])
+			}
+		})
 	}
 }
 

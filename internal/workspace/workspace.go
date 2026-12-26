@@ -115,6 +115,14 @@ type Files interface {
 	List(ctx context.Context, root, rel string) ([]Entry, error)
 	Find(ctx context.Context, root, query string) ([]Entry, error)
 	Read(ctx context.Context, root, rel string) (FileContent, error)
+	// Fresh says which of the files and folders of req changed since the stamps
+	// req carries; the answer holds only those. One call looks at 32 files and
+	// 256 folders at most, and starts on none after 5 seconds; a read already
+	// started then is not interrupted. Truncated says that some were not looked
+	// at, FilesSeen and DirsSeen where the call stopped. A bad item never fails
+	// it: a missing one is Gone, and one that leaves root or cannot be read is
+	// left out.
+	Fresh(ctx context.Context, root string, req FreshRequest) (FreshResult, error)
 	Image(ctx context.Context, root, rel string) (string, error)
 	Write(ctx context.Context, root, rel, text, expected string) (WriteResult, error)
 	Capabilities(ctx context.Context) (Caps, error)

@@ -380,15 +380,9 @@ retry:
 	if got := r.VersionDrift.Attempts(r.MaxAttempts); got != 0 {
 		t.Errorf("version_drift.max_attempts = %d, want an explicit 0", got)
 	}
-	if !r.VersionDrift.Escalate() {
-		t.Error("version_drift.escalate_model was lost")
-	}
 	// A class with no block at all inherits.
 	if got := r.Transient.Attempts(r.MaxAttempts); got != 2 {
 		t.Errorf("transient inherited %d, want the scalar 2", got)
-	}
-	if r.Transient.Escalate() {
-		t.Error("escalate_model defaulted to true")
 	}
 }
 

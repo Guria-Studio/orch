@@ -233,10 +233,45 @@ the project has no `budgets.yaml` — see [`CONFIG.md`](CONFIG.md).
 ### `orch_run_status`
 
 `{}` — the latest run: `run_id`, `status`, `mode`, `started_at`, `updated_at`,
-and `working`, the dispatches of that run still in flight: `task_id`, `title`,
-`backend`, `attempt`, `started_at`. `counts` is every task by status, zeroes
-included, with `total`. `run` is `null` before any run was recorded. Read-only:
-it is how a chat shows what the run is doing right now without a terminal.
+and `working`, the dispatches of that run still being worked on: `task_id`,
+`title`, `backend`, `attempt`, `started_at`. In a live run those are the tasks
+whose agent runs and the ones whose agent finished and orch is verifying; once
+the run is over, only the tasks whose agent outlived it. `counts` is every task
+by status, zeroes included, with `total`. `run` is `null` before any run was
+recorded. Read-only: it is how a chat shows what the run is doing right now
+without a terminal.
+
+`run.status` is `live` or `ended`. It is `live` while the run's process is
+alive, and also while an agent of another run of the project works (with
+`--task-locks` the newest run may end first). Three more fields say how the
+latest run ended. All three are absent while `status` is `live`, and each is
+absent when nothing says it:
+
+- `end_reason`: `finished` (its work is done), `stopped` (somebody stopped it),
+  `stuck` (there is work left and none of it can move), `failed` (an error ended
+  it) or `died` (its process is gone and it never said why). A run of an older
+  orch may be `ended` with no `end_reason`.
+- `ended_at`: when it ended; for a run that died, the time of its last event.
+- `end_detail`: one line with more about it.
+
+`needs_attention` is what needs a person, the most urgent first:
+`{"items": [...], "total": n}`, with at most 50 items and the full count in
+`total`. Each item has `task_id`, `title`, `reason`, `since` and `detail`. A
+task has at most one item, the first reason of this table that applies:
+
+| `reason` | What it means | `since` | `detail` |
+|---|---|---|---|
+| `run_died` | The run's process is gone, it never said how it ended, and a task is still todo, in progress or blocked. It is about the run, so `task_id` and `title` are empty. It stays until the next run starts. | the run's last event; the clean-up of another run can still correct it, so tell a new one by `run.run_id` | empty |
+| `question` | The task is blocked on a question of its agent. `orch task answer --id <task>` shows it and answers it. | when it was asked | empty: the text of a question never goes in this answer |
+| `blocked` | The task is blocked for another reason. | when it was blocked | why |
+| `stalled` | The task's agent is running and shows no sign of life. | when orch noticed | what it saw |
+| `looping` | The task's agent is running and keeps making the same call. | when orch noticed | the call, and how often |
+| `ci_failing` | The CI of the task's pull request failed, and the task is neither done nor blocked. | the task's last change of status | empty |
+| `budget_wait` | The task waits for its provider's budget window to reset. Nobody has to do anything. | when it was held | the guardrail's reason |
+
+Within a reason the newest goes first, then by task id. `detail` is one line of
+at most 200 characters. `since` is empty when nothing says when, and does not
+move while nothing changes, so a client can compare it to know what is new.
 
 ### `orch_events`
 
