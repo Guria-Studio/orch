@@ -377,9 +377,11 @@ No orch command of an agent, MCP tool or screen writes `hooks.yaml`.
     Accept refuses. The pre-PR guard reads the whole branch.
   - **Merged, PR closed, or no branch left.** It starts from the base, and in the last
     two the answer says that the agent will not have that code.
-  - **Ends** once an attempt has worked on the batch (published, or blocked after the
-    agent finished): no later attempt gets the checkout or the comments from it. Accept
-    waits until something is published. A plain Send back is unchanged.
+  - **Pending until published.** A batch is pending until work done over it is pushed to
+    the PR or landed in local mode. Until then every attempt goes on over the branch,
+    with its unpushed commits, and its prompt carries the comments: after a guard block,
+    a failed push or verify, a cut, a hand-over or a dead run too. Accept waits for it. A
+    plain Send back is unchanged.
 - **Packages.** `GET /api/packages`: `[{id, phase, title, tasks:[{id, title, status,
   findings:{blocking, minor}, review_unavailable, review_fallback, e2e, cost_usd}],
   closer_task, verdict}]`. `verdict` is the line starting `Verdict:` of the closing

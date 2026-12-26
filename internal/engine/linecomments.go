@@ -53,22 +53,32 @@ func (s *Scheduler) continueWorktree(ctx context.Context, task model.Task) (stri
 // commentsWaiting reports that a task has line comments whose work is not
 // published: nothing merges or finishes what it had before.
 func (s *Scheduler) commentsWaiting(ctx context.Context, taskID string) bool {
-	return prompt.LatestReview(s.taskComments(ctx, taskID)).Waiting
+	return prompt.LatestReview(s.taskComments(ctx, taskID)).Pending
 }
 
-// noteReview writes what an attempt made of the newest batch of line comments,
-// when there is one that waits.
-func (s *Scheduler) noteReview(ctx context.Context, taskID, kind string) {
-	n, ok := s.Backend.(reviewNoter)
+// commentsPR is the PR a push goes to for a task with line comments pending,
+// when it is still open. A run that did not check the branch out, one that
+// harvests a dead run's work, has no other record of it.
+func (s *Scheduler) commentsPR(ctx context.Context, taskID string) string {
 	r := prompt.LatestReview(s.taskComments(ctx, taskID))
-	if !ok || !r.Waiting || kind == state.NoteKindReviewWorked && !r.Pending {
+	if !r.Continue || r.PR == "" || s.VCS == nil {
+		return ""
+	}
+	if st, err := s.VCS.PRState(r.PR); err == nil && (st == vcs.PRMerged || st == vcs.PRClosed) {
+		return ""
+	}
+	return r.PR
+}
+
+// notePublished ends the pending batch of line comments, if there is one:
+// work done over it is pushed or landed.
+func (s *Scheduler) notePublished(ctx context.Context, taskID string) {
+	n, ok := s.Backend.(reviewNoter)
+	if !ok || !s.commentsWaiting(ctx, taskID) {
 		return
 	}
-	body := "line comments: the work was published"
-	if kind == state.NoteKindReviewWorked {
-		body = "line comments: an attempt worked on them and nothing was published"
-	}
-	if err := n.AddNote(ctx, taskID, state.Note{Author: "orch", Kind: kind, Body: body}); err != nil {
-		s.logger().Error("recording what became of the line comments failed", "task", taskID, "err", err)
+	note := state.Note{Author: "orch", Kind: state.NoteKindReviewPushed, Body: "line comments: the work was published"}
+	if err := n.AddNote(ctx, taskID, note); err != nil {
+		s.logger().Error("recording that the work over the line comments was published failed", "task", taskID, "err", err)
 	}
 }

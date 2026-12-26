@@ -173,7 +173,7 @@ func (m *Manager) run(taskID string, args ...string) (string, error) {
 	// credential helper) can stop to ask on one; and the timeout takes the
 	// whole group, or a child still holding the pipes keeps Run waiting.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
 
@@ -182,7 +182,9 @@ func (m *Manager) run(taskID string, args ...string) (string, error) {
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
-	if err == nil {
+	// ErrWaitDelay comes only after an exit 0: something git's hooks left
+	// running still holds the pipes.
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return stdout.String(), nil
 	}
 

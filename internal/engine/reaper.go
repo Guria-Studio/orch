@@ -288,13 +288,8 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	s.slots.Release(entry.Task.ID)
 	entry.Lock.Release()
 
-	// What this attempt made of the line comments that wait, if any.
-	switch {
-	case stopped || serverDown || handover != "" || sendBack || failingOver || land.conflict != nil || !out.Result.Success:
-	case agentBlocked || verifyFailed || guardBlocked || out.NotCommitted != "" || land.block != "" || noPR != "":
-		s.noteReview(ctx, entry.Task.ID, state.NoteKindReviewWorked)
-	default:
-		s.noteReview(ctx, entry.Task.ID, state.NoteKindReviewPushed)
+	if land.landed {
+		s.notePublished(ctx, entry.Task.ID)
 	}
 
 	switch {
@@ -364,10 +359,13 @@ func (s *Scheduler) keepAgentBlock(ctx context.Context, entry *InFlight) error {
 // finished, so the caller must not mark it done yet — and, when a PR was
 // expected (auto_pr on) but none was opened, why not.
 func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outcome) (prOpened bool, noPR string) {
+	id := entry.Task.ID
 	if s.Worktree == nil {
+		if out.Result.Success {
+			s.notePublished(ctx, id) // the work is where the person reads it
+		}
 		return false, ""
 	}
-	id := entry.Task.ID
 
 	// Commit first: without it the branch is empty and Remove then discards
 	// whatever the agent wrote (Sprint F-6, issue #60). When it fails, nothing
@@ -395,9 +393,16 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 			if s.prExpected() {
 				// A CI retry's PR is kept until a push reaches it, so a retry
 				// whose agent failed first still finds it on the next attempt.
-				noPR = s.openPR(ctx, entry, s.ciRetryPR[id])
+				existing := s.ciRetryPR[id]
+				if existing == "" {
+					existing = s.commentsPR(ctx, id)
+				}
+				noPR = s.openPR(ctx, entry, existing)
 				delete(s.ciRetryPR, id)
 				prOpened = noPR == ""
+			}
+			if noPR == "" {
+				s.notePublished(ctx, id)
 			}
 		}
 	}

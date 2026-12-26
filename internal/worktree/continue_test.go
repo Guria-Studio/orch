@@ -197,9 +197,25 @@ func TestASilentRemoteDoesNotHang(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never"} {
-		if !strings.Contains(string(env), want) {
-			t.Errorf("git's children lack %s", want)
-		}
+	if !strings.Contains(string(env), "GIT_TERMINAL_PROMPT=0") {
+		t.Error("git's children can prompt on a terminal")
+	}
+	// A window the person set up to unlock a key stays theirs to use.
+	if strings.Contains(string(env), "SSH_ASKPASS_REQUIRE=never") {
+		t.Error("git's children cannot open the person's askpass window")
+	}
+}
+
+// A hook that leaves a process behind, holding git's pipes, is not a failure
+// of the git command that ran it.
+func TestAHookThatLeavesAProcessBehind(t *testing.T) {
+	root := newTestRepo(t)
+	hook := filepath.Join(root, ".git", "hooks", "post-checkout")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nsleep 20 &\n"), 0o700); err != nil { // #nosec G306 -- a hook has to be executable
+		t.Fatal(err)
+	}
+	wt, _, err := NewManager(root, false).Create("T1", "main")
+	if err != nil || wt == "" {
+		t.Fatalf("Create = %q, %v", wt, err)
 	}
 }

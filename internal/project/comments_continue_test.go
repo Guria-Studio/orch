@@ -57,7 +57,7 @@ func TestCommentsGoOnOverOpenWork(t *testing.T) {
 	if row.PRURL != commentsPR || row.CIStatus != "" {
 		t.Errorf("pr = %q, ci = %q; want the PR kept and not polled", row.PRURL, row.CIStatus)
 	}
-	if !review.Continue || !review.Waiting || review.PR != commentsPR {
+	if !review.Continue || !review.Pending || review.PR != commentsPR {
 		t.Errorf("review = %+v", review)
 	}
 	if _, review = send(t, steer, "and this"); !review.Continue || len(review.Comments) != 2 {
@@ -76,10 +76,7 @@ func TestCommentsGoOnOverOpenWork(t *testing.T) {
 		}
 		return prompt.LatestReview(taskRow(t, steer.Backend).Comments)
 	}
-	if got := note(state.NoteKindReviewWorked); got.Continue || !got.Waiting {
-		t.Errorf("worked on, not published: %+v", got)
-	}
-	if got := note(state.NoteKindReviewPushed); got.Continue || got.Waiting {
+	if got := note(state.NoteKindReviewPushed); got.Continue || got.Pending {
 		t.Errorf("published: %+v", got)
 	}
 }
@@ -117,7 +114,7 @@ func TestSendBackStartsOverAsBefore(t *testing.T) {
 	if row.Status != model.StatusTodo || row.PRURL != "" || row.CIStatus != "" {
 		t.Errorf("status = %s, pr = %q, ci = %q", row.Status, row.PRURL, row.CIStatus)
 	}
-	if got := prompt.LatestReview(row.Comments); got.Continue || got.Waiting {
+	if got := prompt.LatestReview(row.Comments); got.Continue || got.Pending {
 		t.Errorf("review = %+v", got)
 	}
 }

@@ -562,23 +562,20 @@ func renderNotesBlock(notes []string) string {
 	return b.String()
 }
 
-// ReviewComments is the newest batch of line comments in a task's trail.
-// Review is the newest batch of review comments and what became of it.
+// Review is the newest batch of line comments and what became of it.
 type Review struct {
 	Comments []state.ReviewComment
-	// Pending: no attempt has worked on it yet.
+	// Pending: no work done over it is published yet.
 	Pending bool
-	// Continue: no attempt has worked on it yet, and it goes on over the
-	// task's branch. PR is the one open on that branch.
+	// Continue: it is pending, and every attempt goes on over the task's
+	// branch until it is not. PR is the one open on that branch.
 	Continue bool
 	PR       string
-	// Waiting: its work is not published.
-	Waiting bool
 }
 
 // LatestReview reads the trail for the newest batch.
 func LatestReview(comments []json.RawMessage) Review {
-	var worked, pushed bool
+	pending := true
 	for i := len(comments) - 1; i >= 0; i-- {
 		var c struct {
 			Kind     string                `json:"kind"`
@@ -590,20 +587,17 @@ func LatestReview(comments []json.RawMessage) Review {
 			continue
 		}
 		switch {
-		case c.Kind == state.NoteKindReviewWorked:
-			worked = true
 		case c.Kind == state.NoteKindReviewPushed:
-			pushed = true
+			pending = false
 		case c.Kind == state.NoteKindReview && len(c.Review) > 0:
-			pending := !worked && !pushed
-			return Review{Comments: c.Review, Pending: pending, Continue: c.Continue && pending, PR: c.PR, Waiting: !pushed}
+			return Review{Comments: c.Review, Pending: pending, Continue: c.Continue && pending, PR: c.PR}
 		}
 	}
 	return Review{}
 }
 
-// ReviewComments is the newest batch of review comments in the trail while no
-// attempt has worked on it: what an agent is still asked to do.
+// ReviewComments is the newest batch of review comments in the trail while it
+// is pending: what an agent is still asked to do.
 func ReviewComments(comments []json.RawMessage) []state.ReviewComment {
 	if r := LatestReview(comments); r.Pending {
 		return r.Comments
@@ -879,7 +873,7 @@ func isOperatorNote(raw json.RawMessage) bool {
 		Kind string `json:"kind"`
 	}
 	return json.Unmarshal(raw, &c) == nil && (isOperatorKind(c.Kind) || c.Kind == state.NoteKindReview ||
-		c.Kind == state.NoteKindReviewWorked || c.Kind == state.NoteKindReviewPushed)
+		c.Kind == state.NoteKindReviewPushed)
 }
 
 // isOperatorKind: a note the operator wrote for the task's agent, or their

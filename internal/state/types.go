@@ -94,12 +94,9 @@ type Note struct {
 // client's view of the task leaves them out, since they quote code.
 const NoteKindReview = "review_comments"
 
-// What a run notes about the newest batch: an attempt worked on it and its
-// work was not published, or its work was published.
-const (
-	NoteKindReviewWorked = "review_worked"
-	NoteKindReviewPushed = "review_pushed"
-)
+// NoteKindReviewPushed is what a run notes once work done over the newest
+// batch is published: pushed to its PR, or landed. Until then it is pending.
+const NoteKindReviewPushed = "review_pushed"
 
 // ReviewComment is one comment on one line of a diff.
 type ReviewComment struct {

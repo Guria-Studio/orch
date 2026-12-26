@@ -105,7 +105,7 @@ func (s Steer) Comments(ctx context.Context, taskID string, batch []state.Review
 func (s Steer) goesOn(ctx context.Context, t state.TaskRuntime) (pr, fromBase string, err error) {
 	const lost = "the agent will not have that code"
 	if pr = t.PRURL; pr == "" {
-		if r := prompt.LatestReview(t.Comments); r.Waiting {
+		if r := prompt.LatestReview(t.Comments); r.Pending {
 			pr = r.PR
 		}
 	}
@@ -144,7 +144,7 @@ func (s Steer) goesOn(ctx context.Context, t state.TaskRuntime) (pr, fromBase st
 // been answered by published work.
 func commentsWaiting(t state.TaskRuntime) error {
 	r := prompt.LatestReview(t.Comments)
-	if !r.Waiting {
+	if !r.Pending {
 		return nil
 	}
 	return fmt.Errorf("%s is not accepted, and nothing was merged: %d line comment(s) wait for its agent, so merge after its next attempt publishes",

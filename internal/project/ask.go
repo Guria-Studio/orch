@@ -130,7 +130,7 @@ func WithoutQuestions(comments []json.RawMessage) []json.RawMessage {
 			Kind string `json:"kind"`
 		}
 		if json.Unmarshal(c, &k) == nil && (k.Kind == state.NoteKindQuestion || k.Kind == state.NoteKindAnswer ||
-			k.Kind == state.NoteKindReview || k.Kind == state.NoteKindReviewWorked || k.Kind == state.NoteKindReviewPushed) {
+			k.Kind == state.NoteKindReview || k.Kind == state.NoteKindReviewPushed) {
 			continue
 		}
 		kept = append(kept, c)

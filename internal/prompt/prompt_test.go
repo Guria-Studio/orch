@@ -622,14 +622,12 @@ func TestReviewCommentsTakesTheNewestBatch(t *testing.T) {
 	}
 }
 
-// A batch an attempt worked on is carried no further.
-func TestReviewCommentsWorkedOnAreGone(t *testing.T) {
+// A batch whose work is published is carried no further.
+func TestPublishedReviewCommentsAreGone(t *testing.T) {
 	batch := json.RawMessage(`{"kind":"review_comments","review":[{"path":"a","line":1,"side":"new","text":"x"}]}`)
-	for _, kind := range []string{state.NoteKindReviewWorked, state.NoteKindReviewPushed} {
-		done := json.RawMessage(`{"kind":"` + kind + `"}`)
-		if got := ReviewComments([]json.RawMessage{batch, done}); len(got) != 0 {
-			t.Errorf("after %s the prompt still gets %+v", kind, got)
-		}
+	done := json.RawMessage(`{"kind":"` + state.NoteKindReviewPushed + `"}`)
+	if got := ReviewComments([]json.RawMessage{batch, done}); len(got) != 0 {
+		t.Errorf("after the push the prompt still gets %+v", got)
 	}
 }
 

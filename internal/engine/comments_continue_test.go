@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -37,12 +38,19 @@ func commented(t *testing.T) (*crashFixture, *fakeVCS) {
 	return f, v
 }
 
-func runPR(t *testing.T, f *crashFixture, v *fakeVCS, g config.Guard) *Scheduler {
-	t.Helper()
-	s, r := f.newRun(t, f.runID, nil)
+func opensPRs(f *crashFixture, s *Scheduler, v *fakeVCS) {
 	s.VCS, s.Opts.AutoPR, s.CIRecorder, s.PRs = v, true, f.db, StateRecorder{Backend: f.db}
 	s.Comments = StateRecorder{Backend: f.db}
+}
+
+func runPR(t *testing.T, f *crashFixture, v *fakeVCS, g config.Guard, setup ...func(*Scheduler)) *Scheduler {
+	t.Helper()
+	s, r := f.newRun(t, f.runID, nil)
+	opensPRs(f, s, v)
 	s.Opts.Cfg.Guard = g
+	for _, set := range setup {
+		set(s)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if code, err := r.Run(ctx); err != nil || code != 0 {
@@ -77,7 +85,7 @@ func TestLineCommentsGoOnOverTheBranch(t *testing.T) {
 	if v.created != created || row.PRURL != commentedPR || row.CIStatus != CIStatusPending {
 		t.Errorf("created %d more, pr = %q, ci = %q", v.created-created, row.PRURL, row.CIStatus)
 	}
-	if review.Continue || review.Waiting {
+	if review.Continue || review.Pending {
 		t.Errorf("after the push: %+v", review)
 	}
 }
@@ -101,7 +109,7 @@ func TestLineCommentsGuardTheWholeBranch(t *testing.T) {
 		t.Fatalf("the secret was pushed: %q", files)
 	}
 	row, review := reviewOf(t, f)
-	if row.Status != model.StatusBlocked || review.Continue || !review.Waiting {
+	if row.Status != model.StatusBlocked || !review.Continue || !review.Pending {
 		t.Errorf("status = %s, review = %+v", row.Status, review)
 	}
 }
@@ -137,4 +145,107 @@ func TestAQueuedRetryTakesTheCommentsPR(t *testing.T) {
 	if got := s.ciRetryPR["C-1"]; got != commentedPR {
 		t.Errorf("the push would go to %q", got)
 	}
+}
+
+// A batch waits until work done over it is published: whatever keeps one
+// attempt's work from the PR, the next goes on over the branch.
+func TestCommentsStayUntilTheWorkIsPublished(t *testing.T) {
+	const more = "printf 'more\\n' > second.txt\n"
+	// The first try never ends; the one after it writes the answer.
+	cutOnce := func(f *crashFixture) string {
+		mark := filepath.Join(f.fakeDir, "cut")
+		return "if [ -e '" + mark + "' ]; then " + more + "else touch '" + mark + "'; printf 'half\\n' > half.txt; " +
+			"while true; do echo tick; sleep 0.05; done; fi\n"
+	}
+	short := func(s *Scheduler) { s.Opts.TimeoutMultiplier = 3.0 / 3600 } // of the task's one hour
+	for name, stop := range map[string]func(t *testing.T, f *crashFixture, v *fakeVCS){
+		"the guard blocks it": func(t *testing.T, f *crashFixture, v *fakeVCS) {
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), "printf 'AKIA"+strings.Repeat("Q", 16)+"\\n' > key.txt\n")
+			runPR(t, f, v, config.Guard{Secrets: "block"})
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), more)
+		},
+		"the push fails": func(t *testing.T, f *crashFixture, v *fakeVCS) {
+			hook := filepath.Join(f.remote, "hooks", "pre-receive")
+			if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { // #nosec G306 -- a hook has to be executable
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), "printf 'first\\n' > first.txt\n")
+			runPR(t, f, v, config.Guard{})
+			if err := os.Remove(hook); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), more)
+		},
+		"the verify fails": func(t *testing.T, f *crashFixture, v *fakeVCS) {
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), "echo x >> first.txt\n")
+			runPR(t, f, v, config.Guard{}, func(s *Scheduler) {
+				s.Verifier = &scriptedVerifier{answers: []string{"boom", "boom", "boom", "boom"}}
+			})
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), more)
+		},
+		"it is cut": func(t *testing.T, f *crashFixture, v *fakeVCS) {
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), cutOnce(f))
+			runPR(t, f, v, config.Guard{}, short)
+		},
+		"it is handed over": func(t *testing.T, f *crashFixture, v *fakeVCS) {
+			smallRoutes(f.reapFixture)
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), cutOnce(f))
+			runPR(t, f, v, config.Guard{}, short)
+		},
+		"orch dies": func(t *testing.T, f *crashFixture, v *fakeVCS) {
+			write(t, filepath.Join(f.fakeDir, "C-1.sh"), more)
+			held := newBlockingVerifier()
+			s, _ := f.newRun(t, "run-dies", held)
+			opensPRs(f, s, v)
+			if _, err := s.Refill(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			held.waitStarted(t)
+			t.Cleanup(func() {
+				close(held.release)
+				<-s.done
+			})
+			f.runID = "run-after"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, v := commented(t)
+			created, before := v.created, strings.TrimSpace(gitOut(t, f.remote, "rev-parse", "orch/C-1"))
+
+			stop(t, f, v)
+			row, review := reviewOf(t, f)
+			if _, ran := pushedFile(t, f, "second.txt"); !ran {
+				if !review.Continue || !review.Pending {
+					t.Fatalf("with nothing published: status %s, review %+v", row.Status, review)
+				}
+				if row.Status == model.StatusBlocked {
+					if err := f.db.Transition(context.Background(), "C-1", model.StatusTodo, state.Note{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				runPR(t, f, v, config.Guard{}, func(s *Scheduler) {
+					s.Verifier = &scriptedVerifier{answers: []string{""}}
+				})
+				row, review = reviewOf(t, f)
+			}
+
+			files, _ := remoteBranchFiles(t, f.remote, "orch/C-1")
+			if !strings.Contains(files, "feature.txt") || !strings.Contains(files, "second.txt") {
+				t.Fatalf("status %s; the pushed branch holds %q", row.Status, files)
+			}
+			gitRun(t, f.remote, "merge-base", "--is-ancestor", before, "orch/C-1")
+			if v.created != created || row.PRURL != commentedPR {
+				t.Errorf("created %d more, pr = %q", v.created-created, row.PRURL)
+			}
+			if review.Continue || review.Pending {
+				t.Errorf("after the push: %+v", review)
+			}
+		})
+	}
+}
+
+func pushedFile(t *testing.T, f *crashFixture, name string) (string, bool) {
+	t.Helper()
+	files, _ := remoteBranchFiles(t, f.remote, "orch/C-1")
+	return files, strings.Contains(files, name)
 }
