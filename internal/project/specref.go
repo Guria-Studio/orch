@@ -204,7 +204,7 @@ func SpecSection(dir, specRoot, specRef string) (string, error) {
 			inCode := fence.holds(line)
 			// Code to Markdown; headingLine takes a tab for a space.
 			tabbed := strings.HasPrefix(strings.TrimLeft(line, " "), "\t")
-			ends = atomize.EndsTask(line) && !(inFence && inCode) ||
+			ends = atomize.EndsTask(line) && (!inFence || !inCode) ||
 				n > 0 && n < level && !inCode && !tabbed
 		}
 		if ends {
