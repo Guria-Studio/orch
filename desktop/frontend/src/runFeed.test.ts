@@ -346,7 +346,7 @@ describe("buildFeed: failures and hand-overs", () => {
     ["timeout", "Handed over: out of time", "Traspasada: se acabó el tiempo", "Repassada: o tempo acabou"],
     ["stalled", "Cut: silent agent, handed over", "Cortada: agente en silencio, traspasada", "Cortada: agente em silêncio, repassada"],
     ["looping", "Cut: repeating itself, handed over", "Cortada: en bucle, traspasada", "Cortada: em loop, repassada"],
-    ["ci", "Handed over: CI kept failing", "Traspasada: el CI siguió fallando", "Repassada: o CI continuou falhando"],
+    ["ci", "Handed over: CI kept failing", "Traspasada: la CI siguió fallando", "Repassada: a CI continuou falhando"],
   ])("an escalation for %s says why, with the routes", (cause, en, es, pt) => {
     for (const [lang, words] of [["en", en], ["es", es], ["pt", pt]] as const) {
       setLanguage(lang);
