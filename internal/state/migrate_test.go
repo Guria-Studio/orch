@@ -239,6 +239,33 @@ func TestOpenFreshAppliesEveryMigration(t *testing.T) {
 	}
 }
 
+// A project's folder can be called "50%20off". SQLite decodes %20 in a file:
+// address, so its database was looked for in the folder "50 off": another
+// project's when there was one, and "unable to open database file" when not.
+func TestOpenAFolderWithAPercentInItsName(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "50 off"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"50%20off", "100%", "%25"} {
+		path := filepath.Join(dir, name, "orch.db")
+		db, _, err := Open(t.Context(), path)
+		if err != nil {
+			t.Errorf("Open(%q): %v", path, err)
+			continue
+		}
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("the database of %q is not in it: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "50 off", "orch.db")); err == nil {
+		t.Error(`"50%20off" opened a database in the folder "50 off"`)
+	}
+}
+
 func TestOpenIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "orch.db")

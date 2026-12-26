@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite" // pure-Go driver: cross-compiles without cgo (ADR-G1)
 )
@@ -89,6 +90,11 @@ func Open(ctx context.Context, path string) (*DB, int, error) {
 // takes its write lock on the first write statement, which means two
 // transactions that both start with a read can deadlock and one gets
 // SQLITE_BUSY at commit. Taking the lock at BEGIN turns that into a wait.
+//
+// SQLite decodes %XX in a file: address, so a "%" of the path is escaped: a
+// project in "50%20off" would open the database of the one in "50 off". A "?"
+// or a "#" is not, though it ends the path there: such a project's database is
+// where that put it, next to its folder, and escaping would leave it behind.
 func dsn(path string, writer bool) string {
 	q := url.Values{}
 	q.Add("_pragma", "foreign_keys(1)")
@@ -97,7 +103,7 @@ func dsn(path string, writer bool) string {
 	if writer {
 		q.Set("_txlock", "immediate")
 	}
-	return "file:" + path + "?" + q.Encode()
+	return "file:" + strings.ReplaceAll(path, "%", "%25") + "?" + q.Encode()
 }
 
 // Path is the absolute path of the database file.

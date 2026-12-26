@@ -1059,7 +1059,7 @@ as flags.
 
 | Comando | Para que serve |
 |---|---|
-| `orch dashboard --portfolio "~/clients/*"` | Todos os projetos dos seus clientes num só dashboard, para ver qual precisa de você sem trocar de pasta. |
+| `orch dashboard --portfolio "$HOME/clients/*"` | Todos os projetos dos seus clientes num só dashboard, para ver qual precisa de você sem trocar de pasta. |
 | `orch cloud setup` + `orch publish --to cloud` | Hospeda a página de cada cliente num Cloudflare Worker da sua própria conta, com um link estável que funciona com a sua máquina desligada ([`CLOUD.md`](CLOUD.md)). |
 | `orch report pdf` | A página do cliente como um PDF A4 de uma página, para anexar a um e-mail ou a uma fatura. |
 | `orch notify digest` | O resumo executivo e o progresso de cada fase, impresso ou enviado ao Slack/Discord (`--send`); coloque no cron para um relatório semanal. |

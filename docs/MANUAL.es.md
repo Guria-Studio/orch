@@ -1060,7 +1060,7 @@ los flags.
 
 | Comando | Para qué sirve |
 |---|---|
-| `orch dashboard --portfolio "~/clients/*"` | Todos los proyectos de tus clientes en un solo dashboard, para ver cuál te necesita sin cambiar de carpeta. |
+| `orch dashboard --portfolio "$HOME/clients/*"` | Todos los proyectos de tus clientes en un solo dashboard, para ver cuál te necesita sin cambiar de carpeta. |
 | `orch cloud setup` + `orch publish --to cloud` | Aloja la página de cada cliente en un Cloudflare Worker de tu propia cuenta, con un enlace estable que funciona con tu máquina apagada ([`CLOUD.md`](CLOUD.md)). |
 | `orch report pdf` | La página del cliente como un PDF A4 de una página, para adjuntar a un correo o una factura. |
 | `orch notify digest` | El resumen ejecutivo y el avance de cada fase, impreso o enviado a Slack/Discord (`--send`); ponlo en cron para un informe semanal. |

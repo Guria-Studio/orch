@@ -49,12 +49,17 @@ func openPortfolio(ctx context.Context, patterns []string, static http.Handler, 
 	// served together. A folder named twice is opened once.
 	var matches []string
 	for _, pattern := range patterns {
-		m, err := filepath.Glob(pattern)
+		m, err := PortfolioFolders(pattern)
 		if err != nil {
-			// The only error Glob returns is a malformed pattern, which is a
-			// typo in the operator's command rather than anything about their
-			// projects — so this one does stop the process.
-			return nil, nil, nil, fmt.Errorf("--portfolio %q: %w", pattern, err)
+			// The only error is a malformed pattern. Alone it is a typo in the
+			// operator's command rather than anything about their projects, so
+			// it does stop the process. In a list it is a folder that is gone
+			// ("app [old"): it matches nothing, like any other that is.
+			if len(patterns) == 1 {
+				return nil, nil, nil, fmt.Errorf("--portfolio %q: %w", pattern, err)
+			}
+			warn("%s: no such folder, and as a glob: %v", pattern, err)
+			continue
 		}
 		matches = append(matches, m...)
 	}
@@ -131,6 +136,16 @@ func openPortfolio(ctx context.Context, patterns []string, static http.Handler, 
 			"--portfolio %q matched only files, no project directories", pattern)
 	}
 	return projects, unavailable, closeAll, nil
+}
+
+// PortfolioFolders is what one entry of a portfolio names: the folder of that
+// very name when there is one ("app [old]" is a folder before it is a glob),
+// else what the glob matches.
+func PortfolioFolders(entry string) ([]string, error) {
+	if info, err := os.Stat(entry); err == nil && info.IsDir() {
+		return []string{entry}, nil
+	}
+	return filepath.Glob(entry)
 }
 
 // openPortfolioProject opens one project, or returns the reason it could not.

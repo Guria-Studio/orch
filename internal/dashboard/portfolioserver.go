@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,8 @@ import (
 type Portfolio struct {
 	cfg      Config
 	projects []PortfolioProject
+	// byID is projects by id, what /p/<id>/ is routed by.
+	byID map[string]*Server
 	// unavailable are directories that could not be opened at startup.
 	unavailable []unavailableRow
 
@@ -63,9 +66,10 @@ type Portfolio struct {
 // PortfolioProject is one opened project: its identity and the server that
 // owns its routes.
 type PortfolioProject struct {
-	// ID is the project id, and the path segment under /p/. Must be unique
+	// ID is the project id, and the path segment under /p/, escaped: it is a
+	// folder's name, so it can hold a space, a brace or a "%". Must be unique
 	// across the set — NewPortfolio refuses a duplicate rather than letting
-	// the second registration silently shadow the first.
+	// the second silently shadow the first.
 	ID string
 	// Server serves this project's routes. Never Serve()d: only its
 	// Handler() is used, so it is a bundle of routes plus a gate rather than
@@ -129,6 +133,7 @@ func NewPortfolio(opts PortfolioOptions) (*Portfolio, error) {
 		cfg:   opts.Config,
 		mux:   http.NewServeMux(),
 		log:   log,
+		byID:  make(map[string]*Server, len(opts.Projects)),
 		ready: make(chan struct{}),
 		now:   now,
 	}
@@ -141,7 +146,6 @@ func NewPortfolio(opts PortfolioOptions) (*Portfolio, error) {
 		p.unavailable = append(p.unavailable, unavailableRow(u))
 	}
 
-	seen := map[string]bool{}
 	for _, proj := range opts.Projects {
 		if proj.ID == "" {
 			return nil, errors.New("dashboard: a portfolio project has no id")
@@ -149,28 +153,24 @@ func NewPortfolio(opts PortfolioOptions) (*Portfolio, error) {
 		if proj.Server == nil {
 			return nil, fmt.Errorf("dashboard: project %q has no server", proj.ID)
 		}
-		// A duplicate id would register the same pattern twice, which
-		// http.ServeMux panics on — and even if it did not, the second
-		// project would be unreachable while still appearing in the list.
-		// Refusing at startup names both, which a panic at request time does
-		// not.
-		if seen[proj.ID] {
+		// With a duplicate id one of the two projects would be unreachable
+		// while still appearing in the list.
+		if p.byID[proj.ID] != nil {
 			return nil, fmt.Errorf("dashboard: two portfolio projects share the id %q", proj.ID)
 		}
-		seen[proj.ID] = true
+		p.byID[proj.ID] = proj.Server
 		p.projects = append(p.projects, proj)
-
-		prefix := "/p/" + proj.ID
-		p.mux.Handle(prefix+"/", http.StripPrefix(prefix, proj.Server.Handler()))
-		// Without this, /p/<id> (no trailing slash) falls through to the SPA
-		// at "/" and renders the portfolio page under a project URL.
-		p.mux.Handle(prefix, p.own(http.RedirectHandler(prefix+"/", http.StatusMovedPermanently)))
 	}
 
 	p.mux.Handle("GET /api/portfolio", p.own(http.HandlerFunc(p.handlePortfolio)))
-	// An id nobody opened is a 404, not the SPA. Registered after the exact
-	// prefixes above, which win on specificity regardless of order.
-	p.mux.Handle("/p/{project_id}/", p.own(http.HandlerFunc(p.handleUnknownProject)))
+	// One pattern for every project, and the id looked up: never the id in a
+	// pattern. It is a folder's name, and ServeMux reads "mi app" as a method
+	// and {x} as a wildcard; what it cannot parse panics, which took every
+	// other project down too.
+	p.mux.HandleFunc("/p/{project_id}/", p.handleProject)
+	// Without this, /p/<id> (no trailing slash) falls through to the SPA at
+	// "/" and renders the portfolio page under a project URL.
+	p.mux.Handle("/p/{project_id}", p.own(http.HandlerFunc(p.handleProjectRoot)))
 	p.mux.Handle("/", p.own(opts.Static))
 
 	// The same four timeouts Server sets, and they have to be the same four:
@@ -179,8 +179,8 @@ func NewPortfolio(opts PortfolioOptions) (*Portfolio, error) {
 	// different behaviour depending on which door it came through. The 30s
 	// write timeout included — `/p/<id>/api/events/stream` clears its own
 	// deadline with an http.ResponseController, which reaches the underlying
-	// connection regardless of which server owns it and of the StripPrefix
-	// in between (StripPrefix wraps the handler, not the ResponseWriter).
+	// connection regardless of which server owns it and of handleProject in
+	// between (it changes the request, not the ResponseWriter).
 	p.http = &http.Server{
 		Addr:              opts.Config.Addr(),
 		Handler:           p.mux,
@@ -228,13 +228,61 @@ func (p *Portfolio) Projects() []string {
 	return out
 }
 
-func (p *Portfolio) handleUnknownProject(w http.ResponseWriter, r *http.Request) {
-	// The id is echoed because this is the operator's own surface and the
-	// likely cause is a typo or a glob that did not match — the reticence
-	// writePlain shows on the gated routes is about not confirming which
-	// routes exist to an unauthenticated caller, which does not apply here.
-	writePlain(w, http.StatusNotFound,
-		fmt.Sprintf("no project %q in this portfolio", r.PathValue("project_id")))
+// handleProject hands /p/<id>/… to that project's server, whose own gate
+// judges it. An id nobody opened is a 404, not the SPA.
+func (p *Portfolio) handleProject(w http.ResponseWriter, r *http.Request) {
+	id, below := belowProject(r)
+	s := p.byID[id]
+	if s == nil {
+		p.own(unknownProject(id)).ServeHTTP(w, r)
+		return
+	}
+	s.Handler().ServeHTTP(w, below)
+}
+
+// belowProject is the id in r's path, and r with /p/<id> taken off it.
+// http.StripPrefix would want the prefix spelled one way in both the decoded
+// and the escaped path, and answers 404 when it is not: R&D is R%26D in the
+// second as the pages escape it, and the p can come as %70. So the escaped
+// path, which is what the mux matched, is cut at its slashes.
+//
+// The id is not r.PathValue: a CONNECT is matched with its path uncleaned, and
+// for /p//x net/http records no value and PathValue panics.
+func belowProject(r *http.Request) (string, *http.Request) {
+	_, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+	segment, rest, _ := strings.Cut(rest, "/")
+	id, err := url.PathUnescape(segment)
+	if err != nil { // not from EscapedPath
+		id = segment
+	}
+	r2 := new(http.Request)
+	*r2 = *r
+	r2.URL = new(url.URL)
+	*r2.URL = *r.URL
+	r2.URL.Path = strings.TrimPrefix(r.URL.Path, "/p/"+id)
+	if r.URL.RawPath != "" {
+		r2.URL.RawPath = "/" + rest
+	}
+	return id, r2
+}
+
+// handleProjectRoot redirects /p/<id> to /p/<id>/, spelled as it was asked.
+func (p *Portfolio) handleProjectRoot(w http.ResponseWriter, r *http.Request) {
+	if id := r.PathValue("project_id"); p.byID[id] == nil {
+		unknownProject(id)(w, r)
+		return
+	}
+	http.Redirect(w, r, r.URL.EscapedPath()+"/", http.StatusMovedPermanently) // #nosec G710 -- the mux matched /p/<id>: it stays on this server
+}
+
+func unknownProject(id string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		// The id is echoed because this is the operator's own surface and the
+		// likely cause is a typo or a glob that did not match — the reticence
+		// writePlain shows on the gated routes is about not confirming which
+		// routes exist to an unauthenticated caller, which does not apply here.
+		writePlain(w, http.StatusNotFound, fmt.Sprintf("no project %q in this portfolio", id))
+	}
 }
 
 func (p *Portfolio) handlePortfolio(w http.ResponseWriter, r *http.Request) {
