@@ -73,6 +73,15 @@ type Verifier struct {
 	Off func(ctx context.Context, backend string) bool
 	// Now is the clock the review is timed with; nil is time.Now.
 	Now func() time.Time
+	// Protected is guard.protected_paths: Open Code Review is given none of
+	// them, and no reviewer is sent a change that touches one.
+	Protected []string
+	// Approved says whether this person approved this provider and model for
+	// this project (internal/approvals); nil approves nothing.
+	Approved func(ctx context.Context, provider, model string) bool
+	// KillGrace is how long Open Code Review has to end after SIGTERM; zero
+	// is a few seconds.
+	KillGrace time.Duration
 }
 
 // Verify checks the work in dir, a task's worktree with the agent's work
@@ -127,7 +136,11 @@ func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) contrac
 	if res.Failure != "" || !v.Cfg.Review || req.SkipReview {
 		return res
 	}
-	res.Failure = v.review(ctx, req, timeout, &res, v.rules(req.TaskID, req.Dir, changed))
+	review := v.review
+	if v.Cfg.Reviewer == reviewerOCR {
+		review = v.ocrReview
+	}
+	res.Failure = review(ctx, req, timeout, &res, v.rules(req.TaskID, req.Dir, changed))
 	return res
 }
 
