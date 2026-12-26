@@ -1,0 +1,86 @@
+{
+  "files": [
+    {
+      "path": ".github/a.go",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "will_review": true
+    },
+    {
+      "path": ".vscode/a.go",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "will_review": false,
+      "exclude_reason": "provider_directory"
+    },
+    {
+      "path": "build/a.go",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "will_review": true
+    },
+    {
+      "path": "dist/a.go",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "will_review": false,
+      "exclude_reason": "default_path"
+    },
+    {
+      "path": "node_modules/a.go",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "will_review": false,
+      "exclude_reason": "provider_directory"
+    },
+    {
+      "path": "removed.txt",
+      "status": "deleted",
+      "insertions": 0,
+      "deletions": 1,
+      "will_review": false,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "store.go",
+      "status": "modified",
+      "insertions": 8,
+      "deletions": 0,
+      "will_review": true
+    },
+    {
+      "path": "target/a.go",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "will_review": false,
+      "exclude_reason": "provider_directory"
+    },
+    {
+      "path": "testdata/a.go",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "will_review": false,
+      "exclude_reason": "default_path"
+    },
+    {
+      "path": "vendor/a.go",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "will_review": false,
+      "exclude_reason": "provider_directory"
+    }
+  ],
+  "total_insertions": 16,
+  "total_deletions": 1,
+  "total_files": 10,
+  "reviewable_count": 3,
+  "excluded_count": 7
+}
