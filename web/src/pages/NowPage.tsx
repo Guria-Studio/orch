@@ -241,6 +241,19 @@ function BudgetWaitRow({ id, title, wait, now }: { id: string; title: string; wa
   )
 }
 
+const SERVER_REASON_KEYS: Record<string, MessageKey> = {
+  down: "now.server_reason.down",
+  key: "now.server_reason.key",
+  failing: "now.server_reason.failing",
+}
+
+// A server_down detail is "<server> (<reason>): <routes>": the reason is a code,
+// said here in words. A text of another shape is shown as it is.
+function serverDownDetail(detail: string): string {
+  const m = /^(\S+) \((down|key|failing)\): (.*)$/.exec(detail)
+  return m ? `${m[1]} (${t(SERVER_REASON_KEYS[m[2]])}): ${m[3]}` : detail
+}
+
 // One row of the server's list (needs_attention). What the row needs beyond the
 // item (a block's reason, a budget's reset) comes from the payload's other
 // lists, by task id.
@@ -257,7 +270,7 @@ function NeedsRow({ item, data, now }: { item: NowAttentionItem; data: Now; now:
     case "server_down": {
       // One per server, not per task: no task link, and the whole line in the
       // title, since it names the routes and truncates.
-      const words = t("now.server_down", { detail: item.detail })
+      const words = t("now.server_down", { detail: serverDownDetail(item.detail) })
       return (
         <AttentionRow title={<span title={words}>{words}</span>} tone="text-status-failed">
           {null}

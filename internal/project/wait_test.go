@@ -371,7 +371,7 @@ func setUserVersion(t *testing.T, path, version string) {
 func TestWaitWakesOnceForAPausedServer(t *testing.T) {
 	const s = time.Second
 	run := &project.RunInfo{RunID: "r1", StartedAt: waitTS(-60), State: project.RunLive}
-	paused := []project.Event{{EventType: "route_paused", TaskID: "T1", TS: waitTS(-5),
+	paused := []project.Event{{EventType: "route_paused", RunID: "r1", TaskID: "T1", TS: waitTS(-5),
 		Extra: map[string]any{"server": "http://127.0.0.1:8080", "routes": []any{"pi/a"}, "reason": "down"}}}
 	reading := project.WaitReading{Run: run, Attention: project.Attention(project.AttentionInput{Run: run, ServerEvents: paused, Now: waitStart})}
 	opts := project.WaitOptions{Interval: 10 * s}

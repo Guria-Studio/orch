@@ -241,8 +241,8 @@ func (s *Server) readNewestEvents(ctx context.Context, tasks []model.Task) newes
 	return newestEvents{state: s.state, StatusReader: s.state, events: events, err: err}
 }
 
-func (n newestEvents) ServerEvents(ctx context.Context) ([]project.Event, error) {
-	return n.state.ServerEvents(ctx)
+func (n newestEvents) ServerEvents(ctx context.Context, since time.Time) ([]project.Event, error) {
+	return n.state.ServerEvents(ctx, since)
 }
 
 // needsAttention is what needs a person, as it goes on the wire. nil when it

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"syscall"
 	"testing"
@@ -138,7 +139,7 @@ func TestJudgeRun(t *testing.T) {
 			}
 			c.ev.Alive = alive
 			run := Run{RunID: "r1", StartedAt: runStartTS, UpdatedAt: runStartTS, Mode: "auto", ParentPID: c.parentPID, Status: c.status}
-			if got := JudgeRun(run, c.end, c.ev); got != c.want {
+			if got := JudgeRun(run, c.end, c.ev); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("JudgeRun = %+v, want %+v", got, c.want)
 			}
 		})
@@ -188,7 +189,7 @@ func TestRunOnTheWire(t *testing.T) {
 		{"stopped while another run works", judged(RunStopped, endedAt(endTS), detail("signal: interrupt"), others), live},
 		{"died while another run works", judged(RunDied, endedAt(lastTS), others), live},
 	} {
-		if got := c.run.OnTheWire(); got != c.want {
+		if got := c.run.OnTheWire(); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
 	}
@@ -249,6 +250,8 @@ type fakeRuns struct {
 }
 
 func (f *fakeRuns) LatestRun(context.Context) (state.Run, error) { return f.run, nil }
+
+func (f *fakeRuns) Runs(context.Context) ([]state.Run, error) { return []state.Run{f.run}, nil }
 
 func (f *fakeRuns) RunEnd(context.Context, string) (RunEnd, error) {
 	end := f.ends[0]

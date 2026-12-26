@@ -461,7 +461,7 @@ func (f *fakeAttention) LastEventByTask(_ context.Context, ids []string) (map[st
 	return nil, f.lastErr
 }
 
-func (f *fakeAttention) ServerEvents(context.Context) ([]Event, error) { return nil, nil }
+func (f *fakeAttention) ServerEvents(context.Context, time.Time) ([]Event, error) { return nil, nil }
 
 // A nil list asks LastEventByTask for every task, so a project with nothing
 // left must not pass one.
@@ -495,7 +495,7 @@ func TestReadAttentionAsksOnlyForTasksThatAreNotDone(t *testing.T) {
 func TestAttentionOfAPausedServer(t *testing.T) {
 	const server = "http://127.0.0.1:8080"
 	paused := func(task, at, reason string) Event {
-		return Event{EventType: "route_paused", TaskID: task, TS: at, Extra: map[string]any{
+		return Event{EventType: "route_paused", RunID: "r1", TaskID: task, TS: at, Extra: map[string]any{
 			"server": server, "routes": []any{"pi/qwen-local", "pi/devstral"}, "reason": reason,
 		}}
 	}
@@ -516,20 +516,26 @@ func TestAttentionOfAPausedServer(t *testing.T) {
 		events []Event
 		want   []AttentionItem
 	}{
-		{name: "down", run: live, events: []Event{paused("T1", at2, "down")}, want: item(" (is not answering)")},
-		{name: "rejects the key", run: live, events: []Event{paused("T1", at2, "key")}, want: item(" (rejects the key)")},
-		{name: "keeps failing", run: live, events: []Event{paused("T1", at2, "failing")}, want: item(" (keeps failing)")},
+		{name: "down", run: live, events: []Event{paused("T1", at2, "down")}, want: item(" (down)")},
+		{name: "rejects the key", run: live, events: []Event{paused("T1", at2, "key")}, want: item(" (key)")},
+		{name: "keeps failing", run: live, events: []Event{paused("T1", at2, "failing")}, want: item(" (failing)")},
 		{name: "a reason of a newer orch is not shown", run: live, events: []Event{paused("T1", at2, "melted")}, want: item("")},
 		{name: "paused twice keeps its first time", run: live,
-			events: []Event{paused("T1", at2, "down"), paused("T2", at3, "down")}, want: item(" (is not answering)")},
+			events: []Event{paused("T1", at2, "down"), paused("T2", at3, "down")}, want: item(" (down)")},
 		{name: "paused in the second the run started", run: &RunInfo{RunID: "r1", StartedAt: at2, State: RunLive},
-			events: []Event{paused("T1", at2, "down")}, want: item(" (is not answering)")},
-		{name: "the latest run ended and another lives", run: &RunInfo{RunID: "r2", StartedAt: at1, State: RunFinished, OthersLive: true},
-			events: []Event{paused("T1", at2, "down")}, want: item(" (is not answering)")},
+			events: []Event{paused("T1", at2, "down")}, want: item(" (down)")},
+		{name: "the latest run ended and the writer lives", run: &RunInfo{RunID: "r2", StartedAt: at3, State: RunFinished,
+			Others: []LiveRun{{RunID: "r1", StartedAt: at1}}},
+			events: []Event{paused("T1", at2, "down")}, want: item(" (down)")},
 		{name: "resumed", run: live, events: []Event{paused("T1", at2, "down"), resumed}},
 		{name: "a dead run", run: &RunInfo{RunID: "r1", StartedAt: at1, State: RunStopped}, events: []Event{paused("T1", at2, "down")}},
 		{name: "no run", events: []Event{paused("T1", at2, "down")}},
-		{name: "paused before the run", run: &RunInfo{RunID: "r2", StartedAt: at3, State: RunLive},
+		{name: "the writer started before the latest run", run: &RunInfo{RunID: "r2", StartedAt: at3, State: RunLive,
+			Others: []LiveRun{{RunID: "r1", StartedAt: at1}}},
+			events: []Event{paused("T1", at2, "down")}, want: item(" (down)")},
+		{name: "only an agent of the writer lives", run: &RunInfo{RunID: "r2", StartedAt: at1, State: RunFinished, OthersLive: true},
+			events: []Event{paused("T1", at2, "down")}},
+		{name: "written by a run that is over", run: &RunInfo{RunID: "r2", StartedAt: at3, State: RunLive},
 			events: []Event{paused("T1", at2, "down")}},
 	}
 	for _, tc := range cases {
@@ -540,6 +546,17 @@ func TestAttentionOfAPausedServer(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("two servers", func(t *testing.T) {
+		other := paused("T2", at3, "key")
+		other.Extra = map[string]any{"server": "http://127.0.0.1:8081", "routes": []any{"pi/other"}, "reason": "key"}
+		got := Attention(AttentionInput{Tasks: waiting, Run: live, ServerEvents: []Event{paused("T1", at2, "down"), other}, Now: attentionNow})
+		want := append([]AttentionItem{{TaskID: "T2", Title: "Logout", Reason: AttentionServerDown, Since: at3,
+			Detail: "http://127.0.0.1:8081 (key): pi/other"}}, item(" (down)")...)
+		if !slices.Equal(got, want) {
+			t.Errorf("items = %+v, want %+v", got, want)
+		}
+	})
 
 	t.Run("between a question and a block", func(t *testing.T) {
 		tasks := []model.Task{
@@ -580,8 +597,44 @@ func TestReadAttentionReadsThePausedServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []AttentionItem{{TaskID: "T1", Title: "Login", Reason: AttentionServerDown, Since: at2,
-		Detail: "http://b:1 (rejects the key): pi/b"}}
+		Detail: "http://b:1 (key): pi/b"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("items = %+v, want %+v", got, want)
+	}
+}
+
+// With --task-locks a run that began before the latest one keeps its pause
+// while it lives, and loses it when it ends, paused or not.
+func TestReadAttentionOfAnOlderRunsPause(t *testing.T) {
+	ctx := context.Background()
+	b, stateDir := runDB(t)
+	tasks := []model.Task{{ID: "T1", Title: "Login", Status: model.StatusTodo}}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(b.Bootstrap(ctx, tasks))
+	now := state.FormatTS(time.Now())
+	end := func(run string) {
+		must(b.AppendEvent(ctx, run, Event{EventType: "run_ended", TS: now, Extra: because("finished")}))
+	}
+	must(b.StartRun(ctx, "a", "auto"))
+	must(b.AppendEvent(ctx, "a", Event{EventType: "route_paused", TaskID: "T1", TS: now,
+		Extra: map[string]any{"server": "http://a:1", "routes": []string{"pi/a"}, "reason": "down"}}))
+	must(b.StartRun(ctx, "b", "auto"))
+	end("b")
+	items := func() int {
+		got, err := ReadAttention(ctx, b, tasks, readRun(t, b, stateDir), time.Now())
+		must(err)
+		return len(got)
+	}
+	if n := items(); n != 1 {
+		t.Errorf("with the writer live: %d items, want the server", n)
+	}
+	end("a")
+	if n := items(); n != 0 {
+		t.Errorf("with the writer over: %d items, want none", n)
 	}
 }

@@ -625,11 +625,11 @@ describe("formatElapsed", () => {
 })
 
 describe("NowPage: a model server that is down", () => {
-  const detail = "http://127.0.0.1:8080 (is not answering): pi/qwen-local"
+  const detail = "http://127.0.0.1:8080 (down): pi/qwen-local"
   const items = [
     item("question", "F4.T1", "Choose the currency"),
     item("server_down", "F2.T3", "DELETE /items/{id}", detail),
-    item("server_down", "F2.T3", "DELETE /items/{id}", "http://127.0.0.1:8081 (keeps failing): pi/devstral"),
+    item("server_down", "F2.T3", "DELETE /items/{id}", "http://127.0.0.1:8081 (failing): pi/devstral"),
     item("blocked", "F2.T3", "DELETE /items/{id}", "needs a product decision"),
   ]
 
@@ -641,24 +641,46 @@ describe("NowPage: a model server that is down", () => {
   afterEach(() => setLanguage("en"))
 
   it.each([
-    ["en", "Model server down: "],
-    ["es", "Servidor del modelo caído: "],
-    ["pt", "Servidor do modelo fora do ar: "],
-  ] as const)("says it in %s, in the server's order", (lang, words) => {
+    ["en", "Model server down: ", "is not answering", "keeps failing"],
+    ["es", "Servidor del modelo caído: ", "no responde", "sigue fallando"],
+    ["pt", "Servidor do modelo fora do ar: ", "não responde", "continua falhando"],
+  ] as const)("says it in %s, in the server's order", (lang, words, down, failing) => {
     setLanguage(lang)
     const { container } = renderPage()
     const text = container.textContent ?? ""
-    expect(text).toContain(words + detail)
-    expect(text.indexOf(words + detail)).toBeGreaterThan(text.indexOf("Choose the currency"))
-    expect(text.indexOf(words + detail)).toBeLessThan(text.indexOf("needs a product decision"))
-    expect(text).not.toContain("server_down")
+    const line = `${words}http://127.0.0.1:8080 (${down}): pi/qwen-local`
+    expect(text).toContain(line)
+    expect(text).toContain(`(${failing}): pi/devstral`)
+    expect(text.indexOf(line)).toBeGreaterThan(text.indexOf("Choose the currency"))
+    expect(text.indexOf(line)).toBeLessThan(text.indexOf("needs a product decision"))
+    expect(text).not.toMatch(/server_down|\((down|failing)\)/)
   })
 
-  it("counts each server and keeps the whole line in its title", () => {
+  it.each([
+    ["en", "rejects the key"],
+    ["es", "rechaza la clave"],
+    ["pt", "recusa a chave"],
+  ] as const)("says a rejected key in %s", (lang, words) => {
+    setLanguage(lang)
+    state.now = { ...base(), needs_attention: { items: [item("server_down", "F2.T3", "", "http://a:1 (key): pi/a, pi/b")], total: 1 } }
+    renderPage()
+    expect(document.body.textContent).toContain(`http://a:1 (${words}): pi/a, pi/b`)
+  })
+
+  it("shows a detail of another shape as it is", () => {
+    state.now = { ...base(), needs_attention: { items: [item("server_down", "F2.T3", "", "http://a:1: pi/a")], total: 1 } }
+    renderPage()
+    expect(within(attentionSection()).getByTitle("Model server down: http://a:1: pi/a")).toBeInTheDocument()
+  })
+
+  it("counts each server, two found by one task, under keys of their own", () => {
+    const errors = vi.spyOn(console, "error")
     renderPage()
     const section = attentionSection()
     expect(within(section).getByText("4")).toBeInTheDocument()
-    expect(within(section).getByTitle(`Model server down: ${detail}`)).toBeInTheDocument()
+    expect(within(section).getByTitle("Model server down: http://127.0.0.1:8080 (is not answering): pi/qwen-local")).toBeInTheDocument()
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("same key")
+    errors.mockRestore()
   })
 
   it("does not take a server's task as listed when counting budget waits", () => {

@@ -128,9 +128,9 @@ type StateReader interface {
 	// LastEventByTask is the newest event per task id, which is how a blocked
 	// task explains itself. The sprint panel asks only about the blocked ones.
 	LastEventByTask(ctx context.Context, taskIDs []string) (map[string]project.Event, error)
-	// ServerEvents is the paused and resumed model servers, oldest first: the
-	// attention list reads them while a run is live.
-	ServerEvents(ctx context.Context) ([]project.Event, error)
+	// ServerEvents is the paused and resumed model servers from since on,
+	// oldest first: the attention list reads them while a run is live.
+	ServerEvents(ctx context.Context, since time.Time) ([]project.Event, error)
 	// Events is one task's last n events, oldest first: its own history, which
 	// the rest of the project's log does not push out.
 	Events(ctx context.Context, taskID string, n int) ([]project.Event, error)

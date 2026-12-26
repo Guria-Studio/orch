@@ -83,8 +83,8 @@ type AttentionInput struct {
 	Last map[string]Event
 	// Run is the latest run, nil when the project never ran.
 	Run *RunInfo
-	// ServerEvents is the project's route_paused and route_resumed rows,
-	// oldest first.
+	// ServerEvents is the route_paused and route_resumed rows since the oldest
+	// live run started, oldest first.
 	ServerEvents []Event
 	Now          time.Time
 }
@@ -124,39 +124,58 @@ func Attention(in AttentionInput) []AttentionItem {
 	return items
 }
 
-// runsNow says whether some run of the project is at work.
-func runsNow(run *RunInfo) bool {
-	return run != nil && (run.State == RunLive || run.OthersLive)
+// liveRuns is the runs at work: the latest one, when it is, and the older
+// ones that --task-locks leaves running.
+func liveRuns(run *RunInfo) []LiveRun {
+	if run == nil {
+		return nil
+	}
+	if run.State != RunLive {
+		return run.Others
+	}
+	return append([]LiveRun{{RunID: run.RunID, StartedAt: run.StartedAt}}, run.Others...)
 }
 
-// serverProblems words route_paused's reason as the notification does: a
-// person never reads the code. A reason of a newer orch is left out.
-var serverProblems = map[string]string{
-	"down":    "is not answering",
-	"key":     "rejects the key",
-	"failing": "keeps failing",
+// oldestStart is when the oldest of runs started, the zero time when one does
+// not say.
+func oldestStart(runs []LiveRun) time.Time {
+	var oldest time.Time
+	for i, r := range runs {
+		at, ok := ParseTS(r.StartedAt)
+		if !ok {
+			return time.Time{}
+		}
+		if i == 0 || at.Before(oldest) {
+			oldest = at
+		}
+	}
+	return oldest
 }
 
-// serverAttention is one item per server paused since the run started and not
-// resumed. A pause from before is of a run that is over: the new one probes
+// serverReasons are route_paused's reasons a client can word. One of a newer
+// orch is left out of the detail: a client shows that as it is, and a person
+// never reads a code.
+var serverReasons = map[string]bool{"down": true, "key": true, "failing": true}
+
+// serverAttention is one item per server that a live run paused and nobody
+// resumed. The pause of a run that is over says nothing: the next one probes
 // again. The first pause of a server dates it, so another run that finds the
 // same one does not make it new. The server is redacted where it is written.
 func serverAttention(in AttentionInput) []AttentionItem {
-	if !runsNow(in.Run) {
-		return nil
+	writers := map[string]bool{}
+	for _, r := range liveRuns(in.Run) {
+		writers[r.RunID] = true
 	}
-	started, _ := ParseTS(in.Run.StartedAt)
 	paused := map[string]Event{}
 	for _, e := range in.ServerEvents {
 		server, _ := e.Extra["server"].(string)
-		at, ok := ParseTS(e.TS)
-		if server == "" || !ok || at.Before(started) {
+		if server == "" {
 			continue
 		}
 		switch _, held := paused[server]; {
 		case e.EventType == "route_resumed":
 			delete(paused, server)
-		case e.EventType == "route_paused" && !held:
+		case e.EventType == "route_paused" && !held && writers[e.RunID]:
 			paused[server] = e
 		}
 	}
@@ -164,8 +183,8 @@ func serverAttention(in AttentionInput) []AttentionItem {
 	for server, e := range paused {
 		detail := server
 		reason, _ := e.Extra["reason"].(string)
-		if problem := serverProblems[reason]; problem != "" {
-			detail += " (" + problem + ")"
+		if serverReasons[reason] {
+			detail += " (" + reason + ")"
 		}
 		list, _ := e.Extra["routes"].([]any)
 		routes := make([]string, 0, len(list))
@@ -286,9 +305,9 @@ func CapAttention(items []AttentionItem) NeedsAttention {
 type AttentionReader interface {
 	StatusReader
 	LastEventByTask(ctx context.Context, taskIDs []string) (map[string]Event, error)
-	// ServerEvents is the project's route_paused and route_resumed rows,
-	// oldest first.
-	ServerEvents(ctx context.Context) ([]Event, error)
+	// ServerEvents is the project's route_paused and route_resumed rows from
+	// since on, oldest first.
+	ServerEvents(ctx context.Context, since time.Time) ([]Event, error)
 }
 
 // ReadAttention is Attention over a project's database. tasks are hydrated,
@@ -315,8 +334,8 @@ func ReadAttention(ctx context.Context, r AttentionReader, tasks []model.Task, r
 		return nil, fmt.Errorf("read the last event of each task: %w", err)
 	}
 	in := AttentionInput{Tasks: tasks, CI: ci, Last: last, Run: run, Now: now}
-	if runsNow(run) {
-		if in.ServerEvents, err = r.ServerEvents(ctx); err != nil {
+	if runs := liveRuns(run); len(runs) > 0 {
+		if in.ServerEvents, err = r.ServerEvents(ctx, oldestStart(runs)); err != nil {
 			return nil, fmt.Errorf("read the paused servers: %w", err)
 		}
 	}
