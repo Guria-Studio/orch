@@ -76,12 +76,15 @@ reports every dangling `specRef` as a `spec.missing` warning.
 
 A spec, a review checklist or a knowledge rule goes into what a provider is
 sent. orch never reads one from `.git` or from a secret file (`.env` files
-other than templates, private keys, credential files), and reviewers do not
-follow a path written outside the repository. A symbolic link that leaves the
-repository is followed when it is yours: the base branch has it, or your own
-checkout holds it untracked (a `specs` folder linked to your notes, say). It
-is refused when the task added or changed it. What a review goes without is in
-its record (`brief_left_out`); what a task's prompt goes without is a
+other than templates, private keys, credential files). A path you wrote that
+leaves the repository (`verify.checklist: ../x`, `spec_root: ../shared`, a
+`specRef`) is followed, from your own checkout. A symbolic link that leaves
+the repository is followed when it is yours: the base branch has it, or your
+own checkout holds it untracked (a `specs` folder linked to your notes, say).
+It is refused when the task added or changed it; without
+`dispatch.worktree_mode`, a link you committed and have not pushed to the base
+counts as the task's. What a review goes without is in its record
+(`brief_left_out`); what a task's prompt goes without is a
 `warning:` in the run's output. Spec titles in reports and exports, and the
 lesson lists of the CLI and the dashboard, are sent nowhere and read as they
 are.
