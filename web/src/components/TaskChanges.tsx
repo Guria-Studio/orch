@@ -7,6 +7,7 @@ import { useCI } from "@/hooks/useCI"
 import { t } from "@/i18n"
 import { acceptTask, getTaskDiff, moveTask, sendBackTask, type DiffFile } from "@/lib/api"
 import { statusKey } from "@/lib/status"
+import { UnreadFiles } from "@/components/UnreadFiles"
 import type { FormattedEvent, Task } from "@/lib/types"
 
 type Highlighter = typeof import("@/lib/highlight")
@@ -63,6 +64,8 @@ interface VerifyEntry {
   structured: boolean
   findings: Finding[]
   reviewer?: string
+  notRead: unknown
+  second: unknown
   commands: { command: string; duration_s: number }[]
 }
 
@@ -101,6 +104,8 @@ function verifyEntries(events: FormattedEvent[]): VerifyEntry[] {
         structured,
         findings,
         reviewer: typeof extra.reviewer === "string" && extra.reviewer ? extra.reviewer : undefined,
+        notRead: extra.not_read,
+        second: extra.second_reviewer,
         commands: Array.isArray(extra.commands) ? (extra.commands as VerifyEntry["commands"]) : [],
       }
     })
@@ -359,6 +364,7 @@ export function TaskChanges({ task, events, canAct }: { task: Task; events: Form
               ) : (
                 <p className="text-status-blocked">{t(v.needsPerson.length > 0 ? "changes.verify_needs_person" : v.sentBack ? "changes.verify_sent_back" : "changes.verify_blocked", { attempt })}</p>
               )}
+              <UnreadFiles notRead={v.notRead} second={v.second} />
               {v.commands.length > 0 ? (
                 <ul className="font-mono text-muted-foreground">
                   {v.commands.map((c, j) => (

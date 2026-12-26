@@ -61,6 +61,13 @@ beforeEach(() => {
 describe("TaskChanges", () => {
   // #454: the branch's diff, file by file with its counts; a large file
   // stays collapsed; the review's finding sits under the line it names.
+  it("says which files Open Code Review did not read", async () => {
+    const extra = { attempt: 1, reviewer: "ocr", not_read: [{ file: "a.png", reason: "binary" }] }
+    renderChanges(false, [{ ...events[0], event_type: "verify_passed", raw: { extra } }] as unknown as FormattedEvent[])
+    expect(await screen.findByText("1 file was not read by Open Code Review.")).toBeInTheDocument()
+    expect(screen.getByText("a.png")).toBeInTheDocument()
+  })
+
   it("shows the diff with the review's findings at their line", async () => {
     renderChanges(false)
     expect(await screen.findByText("2 files changed on orch/F1.T2 against origin/main")).toBeInTheDocument()

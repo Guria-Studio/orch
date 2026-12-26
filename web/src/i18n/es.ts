@@ -448,6 +448,8 @@ export const es = {
   "evidence.verdict.failed": "Falló",
   "evidence.verdict.review_unavailable": "Pasó, sin revisión",
   "evidence.reviewed_by": "Revisado por {reviewer}",
+  "evidence.not_read": { one: "Open Code Review no leyó {count} archivo.", other: "Open Code Review no leyó {count} archivos." },
+  "evidence.second_reviewer": "{reviewer} también revisó el cambio.",
   "evidence.no_blocking": "sin hallazgos bloqueantes",
   "evidence.blocking": { one: "{count} hallazgo bloqueante", other: "{count} hallazgos bloqueantes" },
   "evidence.minor": "{count} menores",

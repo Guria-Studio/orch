@@ -263,7 +263,8 @@ folder named after its temporary repository).
 A change with nothing OCR would read goes to the read-only reviewer alone
 (` had no file it reads in this change`), with no paid run. The record lists what OCR did
 not read (`not_read`, file and reason) and who else read the change
-(`second_reviewer`). If the second reviewer was needed and none could, OCR's findings are
+(`second_reviewer`), and the task's review shows both, in the desktop app and the dashboard.
+If the second reviewer was needed and none could, OCR's findings are
 kept, a blocking one still sends the task back, and the work is `review_unavailable`.
 
 **Timeout.** `verify.timeout_s` covers the whole review. At the end OCR's process group

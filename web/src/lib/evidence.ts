@@ -15,6 +15,9 @@ export interface EvidenceReview {
   findings: { severity: string; file?: string; line?: number; title: string }[]
   /** Why a review that was asked for did not happen. */
   unavailable?: string
+  /** Files Open Code Review did not read, and who else read the change. */
+  not_read?: { file: string; reason: string }[]
+  second_reviewer?: string
 }
 
 export interface EvidenceMedia {

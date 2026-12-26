@@ -134,6 +134,9 @@ export interface EvidenceReview {
   unavailable?: string;
   /** Why the configured reviewer did not run, when this one reviewed. */
   review_fallback?: string;
+  /** Files Open Code Review did not read, and who else read the change. */
+  not_read?: { file: string; reason: string }[];
+  second_reviewer?: string;
 }
 
 /** An E2E test tagged @evidence: its steps, in the client's language, and its video. */
