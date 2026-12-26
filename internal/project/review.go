@@ -342,8 +342,19 @@ func (s Steer) guardLocal(ctx context.Context, m *worktree.Manager, taskID, base
 		}
 		return "\nwarning: the pre-PR guard found, in " + branch + ":\n" + indented(warned), nil
 	}
-	root := "git -C " + quoted(s.Root) + " "
+	// Merging publishes a secret as a push does: with one, no command is printed.
+	secrets, _, err := GuardBranch(ctx, s.Root, "refs/heads/"+base, commit,
+		config.Guard{Secrets: s.Guard.Secrets, Debug: "off", Protected: "off"})
+	if err != nil {
+		return "", err
+	}
 	wt := m.WorktreePath(taskID)
+	if len(secrets) > 0 {
+		return "", fmt.Errorf("%s is not accepted, and %s: the pre-PR guard (guard.* in config.yaml) found\n%s\n"+
+			"A secret: take it out of the history of %s (in %s), not only its last commit, rotate it, and accept again",
+			taskID, undone, indented(blocked), branch, wt)
+	}
+	root := "git -C " + quoted(s.Root) + " "
 	var steps []string
 	if pending {
 		in := "git -C " + quoted(wt) + " "
@@ -361,8 +372,8 @@ func (s Steer) guardLocal(ctx context.Context, m *worktree.Manager, taskID, base
 	}
 	steps = append(steps, root+"branch -D "+branch)
 	return "", fmt.Errorf("%s is not accepted, and %s: the pre-PR guard (guard.* in config.yaml) found\n%s\n"+
-		"A secret: take it out of the history of %s (in %s), not only its last commit, rotate it, and accept again. "+
-		"Anything else you have looked at and want: change guard.* and accept again, or merge it by hand and mark the task done. "+
+		"Take it out of the history of %s (in %s), not only its last commit, and accept again. "+
+		"If you have looked at it and want it: change guard.* and accept again, or merge it by hand and mark the task done. "+
 		"This stops at the first command that fails, and deletes nothing before the work is on %s:\n%s",
 		taskID, undone, indented(blocked), branch, wt, base, chained(steps...))
 }
