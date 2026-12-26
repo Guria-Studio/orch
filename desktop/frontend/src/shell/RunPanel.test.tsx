@@ -235,7 +235,7 @@ describe("RunPanel's activity feed and summary", () => {
     vi.stubGlobal("fetch", fetched);
     await mountFeed();
     const asked = fetched.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/api/estimate"));
-    expect(asked.at(-1)).toBe(`/r/ab12cd34/p/app/api/estimate${query}`);
+    expect(asked[asked.length - 1]).toBe(`/r/ab12cd34/p/app/api/estimate${query}`);
   });
 
   it("titles the run by when it started, the run id in its tooltip, the server by name", async () => {
