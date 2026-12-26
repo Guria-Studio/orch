@@ -29,10 +29,10 @@ The tasks are written for the recommendation in each row.
 
 | # | Question | Recommendation | If you choose otherwise |
 |---|---|---|---|
-| 1 | Each task is to be reviewed by a second tool, Open Code Review (OCR). When it cannot run (not installed, not approved, no key, service down), should another AI review instead? | Yes, as orch does today when a reviewer cannot run. **This may spend your Claude or Codex quota on every task** until OCR works again. Each task says why OCR did not run. | The task is marked "not reviewed" and nothing is spent: F30.1.T3 stops before asking anyone else. A change with only tests is still reviewed by another AI. |
-| 2 | An end-to-end (E2E) test drives the finished app. When an agent edits a test that has just failed, should a person look at it? | Yes: the task stops until you accept it. Only in projects that turn on E2E by moment (`verify.e2e_smoke`). | In every project with E2E tests: F30.2.T3 drops the condition, and some repairs that pass today will stop and wait. |
-| 3 | When does the full E2E suite run before the code reaches `main`? | **This differs from what was agreed** ("end of phase and before `main`"): orch runs it when a phase closes, and before `main` it is left to the project's CI. **orch does not check that such a CI exists or runs E2E.** | orch also runs the full suite on the last task of every run: one more rule in F30.2.T2, and runs get longer. |
-| 4 | May comments on lines of a change that is already merged into the work branch reopen its task? | Yes: the same task runs again and adds a new commit. **The package's smoke flows and its final verdict were about the old code and have to run again**: nothing reruns them by itself, you send the closing task back. | Merged tasks are read-only and you write a new task: F30.4.T6 refuses them. |
+| 1 | Each task is to be reviewed by a second tool, Open Code Review (OCR). When it cannot run (not installed, not approved, no key, service down), should another AI review instead? | Yes, as orch does today when a reviewer cannot run. **This may spend your Claude or Codex quota on every task** until OCR works again. Each task says why OCR did not run. | The task is marked "not reviewed" and nothing is spent. A change with only tests is still reviewed by another AI. |
+| 2 | An end-to-end (E2E) test drives the finished app. When an agent edits a test that has just failed, should a person look at it? | Yes: the task stops. If you accept the change, orch checks that same work again without running the agent, and publishes it only if the checks pass; your yes covers only those contents of those files. This is for projects that turn on E2E by moment (`verify.e2e_smoke`), where **ordinary tasks no longer run E2E**: it runs when a package or a phase closes. | Also in projects that run E2E in every task: some repairs that pass today will stop and wait. |
+| 3 | When does the full E2E suite run before the code reaches `main`? | **This differs from what was agreed** ("end of phase and before `main`"): orch runs it when a phase closes, and before `main` it is left to the project's CI. **orch does not check that such a CI exists or runs E2E.** | orch also runs the full suite on the last task of every run, and runs get longer. |
+| 4 | May comments on lines of a change that is already merged into the work branch reopen its task? | Yes: the same task runs again and adds a new commit. **The package's smoke flows and its final verdict were about the old code and have to run again**: nothing reruns them by itself, you send the closing task back. | Merged tasks are read-only and you write a new task. |
 
 ## Facts
 
@@ -99,7 +99,10 @@ untracked files; where range mode reads `rule.json` from.
 
 - **Consent per person.** A project may ask for OCR, but **no code is sent until this
   person approved it for this project on this machine**, in a personal file, after a
-  sentence that names OpenRouter and the model. Agents and the MCP server cannot.
+  sentence that names OpenRouter and the model. No MCP tool or web route approves.
+- **What an approval is worth.** It stops accidents and a cloned repository's settings.
+  **It does not stop a hostile agent running as the same user**: without a sandbox (and
+  macOS has none) a process can fake a terminal, unset `ORCH_TASK_ID` or write the file.
 - **A change with only tests**, which OCR does not read, is reviewed by the read-only
   reviewer.
 - **E2E stops running per task only in a project that sets `verify.e2e_smoke`.** Without
@@ -114,7 +117,8 @@ untracked files; where range mode reads `rule.json` from.
   in its place.
 - A package's closing task depends, directly or through others, on every other task of
   its package; a phase's, on every other task of its phase. No new field in
-  `tasks.json`. It runs on a Claude Sonnet or a Codex route.
+  `tasks.json`. It runs on a Claude Sonnet or a Codex route; an Opus one is accepted
+  with a line of advice.
 - A phase without all its closing tasks keeps today's E2E: every task runs the full
   suite.
 - The closing agent integrates, writes its test and reviews the package's diff in its
@@ -140,7 +144,7 @@ verify:
   ocr_provider: openrouter      # default
   e2e_smoke: ["npx playwright test --grep @smoke"]
   e2e: ["npx playwright test"]  # the full suite
-  e2e_tests: ["tests/e2e/**", "e2e/**", "**/*.e2e.*", "playwright.config.*"]  # default
+  e2e_tests: ["tests/e2e/**", "e2e/**", "**/*.e2e.*", "**/playwright.config.*"]  # default
 ```
 
 `reviewer: ocr` with no `review_model` is a config error naming both keys.
@@ -149,17 +153,21 @@ verify:
 ### The personal file
 
 `~/.orch/approvals.json`, mode 0600, never in a project:
-`{"ocr": {"<project root, symlinks resolved>": {"provider", "model", "at"}},
+`{"ocr": {"<project root, symlinks resolved>": {"origin", "provider", "model", "at"}},
 "hooks": {"<hash>": "<at>"}}`. It is written only by `orch approve ocr|hooks` and by the
 IDE's own window (not an HTTP route, not an MCP tool). `orch approve` shows what is
 approved and reads `yes` from a terminal; with no terminal, or with `ORCH_TASK_ID` set,
-it refuses, and no flag skips that. The sandbox never opens the file.
-**An agent that runs without the sandbox can write any file of the person, this one
-too**; `docs/CONFIG.md` says it.
+it refuses, and no flag skips that. The sandbox never opens the file. These checks stop
+accidents and a cloned repository's settings, **not a hostile agent running as the same
+user**, which without a sandbox (macOS has none) can fake a terminal, unset the variable
+or write the file; `docs/CONFIG.md` says it in these words.
+
+`origin` is the URL of the `origin` remote without user or password, `""` when there is
+none (a value like any other). Another origin at the same path needs a new approval.
 
 The sentence for OCR: `Open Code Review will send this project's code to <OpenRouter |
 the provider <name> of your OCR settings> (model <id>).` A change of provider or model
-needs a new approval.
+needs a new approval, as does a change of origin.
 
 ### The OCR review
 
@@ -208,6 +216,9 @@ is killed and nothing of its output is used; the gap says it could not finish. A
 provider is asked only with half the time left (`verify.go:474`), so after a timeout the
 work is `review_unavailable`: not failed, and not counted as reviewed.
 
+When OCR reviews, the result and the evidence hold `reviewer: ocr` and `review_model`
+the configured id, never empty (the screens print `?` for an empty reviewer).
+
 The report, as a pure function:
 
 | Report | Result |
@@ -246,8 +257,9 @@ run decide the same way. The `e2e_report` event and the evidence gain `suite`: `
 
 `orch validate`, only with `e2e_smoke` set: a **warning** for each package or phase with
 no closing task, saying its tasks each run the full suite; an **error** for a closing
-task whose route is not `codex`, or `claude` with a Sonnet model, or is `task_size:
-small`.
+task whose route is `task_size: small` or whose backend is neither `claude` nor `codex`;
+a line of **advice** (exit code unchanged) for a `claude` closer whose model is not
+Sonnet, such as Opus: what a person writes is respected.
 
 **The package's diff.** Before a closing task is dispatched, orch writes
 `.orch-package.diff` in its worktree: each task of the package, its title, and the diff
@@ -260,17 +272,28 @@ pieces work together, and end the last note with a line starting `Verdict:`.
 
 A `verify_failed` caused by an E2E command gains `e2e_failed` and `head_sha`; this holds
 for the re-verify of `engine/cipoll.go` too, which records no event today. That puts a
-mark on the task. **A block, a send-back and a new run do not end it.** It ends with an
-accept by the person, or with a passed verify that ran E2E (which, by this rule, ran
-with the tests untouched).
+mark on the task. **A block, a send-back, a new run and an accept do not end it.** It ends
+only with a passed verify in which every E2E command of the moment **really ran**
+(recorded as `e2e_ran`): a command that exits 127 is skipped as a pass today
+(`verify/verify.go:211`), and leaves the mark.
 
-With the mark on, the next verify looks first, before any command, for a file that
-matches `e2e_tests`, **exists on the base**, and differs at HEAD both from `head_sha` and
-from the base (so a merge of the base does not count, and a test the task itself added
-is free). One hit: the task blocks, with `needs_person: [files]` on the `verify_failed`,
-no send-back, and a reason that names the files. To approve, the person accepts the
-task; where there is no PR to merge yet, accepting records `e2e_approved` and returns
-the task to the queue.
+With the mark on, the next verify looks first, before any command. A file counts when it
+matches `e2e_tests` and exists on the base, or is named `playwright.config.*`, **new ones
+too** (a new `.ts` config takes over from the base's `.js`). It is a hit when it differs
+at HEAD from the base, unless HEAD descends from `head_sha` and the file is as it was
+there. So a merge of the base does not count, and a test the task itself added is free.
+One hit: the task blocks, with `needs_person: [files]` on the `verify_failed`, no
+send-back, and a reason that names the files.
+
+**Accept.** On a task blocked with `needs_person`, `Steer.Accept` merges nothing, with a
+PR or without one. It records `e2e_approved {head_sha, files: {path: blob}}` (a deleted
+file has an empty blob) for the commit at the head of `orch/<id>`, and returns the task
+to the queue. The next run **starts no agent**: it rebuilds the worktree from that branch
+(`Worktree.Recreate`, not `Create`, which would move the commits to a salvage branch),
+verifies it, and publishes it as any passed work (push to the open PR, or the local
+merge). The guard lets through only those blobs of those files. When the branch no longer
+heads at `head_sha`, the approval is void and the task is blocked again. So a PR that
+lacks the approved commit is never merged by the accept.
 
 ### Hooks
 
@@ -289,7 +312,9 @@ person's own, is writable by group or others, or does not parse. An entry is ski
 with a warning, when `command[0]` is not an absolute path or an event is unknown.
 
 **Approval.** A hook's hash covers its events, argv, timeout and the content of every
-argv element that is an absolute path to a file. A hook whose hash is not approved, new
+argv element that is an absolute path to a file, so a script named by its full path is
+hashed too (`["/bin/sh", "/Users/me/x.sh"]`). **Not covered**: a script named by a
+relative path, and the files a script calls; `docs/CONFIG.md` says so. A hook whose hash is not approved, new
 or changed, **does not run**: `orch run` warns and names `orch approve hooks`. The hash
 is checked again before each run of the hook. `orch run` prints
 `hooks: <n> approved, <m> waiting`. The last result of each hook (event, time,
@@ -338,7 +363,8 @@ No orch command of an agent, MCP tool or screen writes `hooks.yaml`.
   for stakeholders.
 - **Personal settings** (OCR approval, hooks and their last result) reach the IDE through
   its own window methods, for projects on this machine. For a project on a server the
-  IDE shows the command to run there.
+  IDE shows the command to run there, with its path:
+  `orch approve ocr --project-root '<path>'` (or `hooks`).
 
 ## What does not change
 
@@ -374,9 +400,9 @@ that dies. OCR's spend in budgets. E2E runners other than what `verify.e2e` alre
   state the delta of the main chunk.
 - No new dependency. Never open the app: see the *Manual check*.
 
-**Order.** E2E and hooks come first and do not wait for OCR: F30.2.T1, T2, T3, T5, then
-F30.3.T3, with F30.3.T1 and T2 beside them. OCR's tasks (F30.1.T2, T3) come after those
-because they share `verify.go`, `contract.go`, the engine, `cli/run.go` and
+**Order.** E2E and hooks come first and do not wait for OCR: F30.2.T1, T2, T3, T6, T5,
+then F30.3.T3, with F30.3.T1 and T2 beside them. OCR's tasks (F30.1.T2, T3, T4) come
+after those because they share `verify.go`, `contract.go`, the engine, `cli/run.go` and
 `docs/CONFIG.md`; the capture F30.1.T1 blocks only them and the manuals. The IDE chain
 is F30.4.T5, T8, T11, T12. These can start at once: F30.1.T1, F30.2.T1, F30.2.T4,
 F30.4.T1, F30.4.T2 and F30.4.T6. `docs/CLI.md` and `docs/CONFIG.md` get rows from
@@ -466,9 +492,8 @@ file* (`internal/approvals`). `VerifyRequest` gains `WriterModel` (the route's
 `cli_model`), `Verifier` gains the protected paths and a function that answers whether
 this provider and model are approved for the project, and `check` takes the OCR path
 when `Cfg.Reviewer` is `ocr`. `review_fallback` goes into the verify event
-(`state/eventfields.go` and its testdata). Print the sentence in `orch run` and in
-`orch doctor`, which also warns when `ocr` is missing, old or not approved, and makes no
-paid call. Add the keys to `docs/CONFIG.md`.
+(`state/eventfields.go` and its testdata). The evidence holds `reviewer: ocr` and
+`review_model` the configured id. Add the keys to `docs/CONFIG.md`.
 
 Done when: these tests pass and were seen failing first —
 in `internal/verify/ocr_test.go`, with a fake `ocr` script: **not approved runs no
@@ -480,14 +505,14 @@ else; each gap falls back to another fake provider and keeps `review_fallback`, 
 none the work is unreviewed, not failed; a test-only change is reviewed by the other;
 same model, with a claude alias; a secret on a removed line, and one in the task's
 description, run no reviewer; its stderr is in no log and no result; `reviewer: claude`
-never runs `ocr`;
-in `internal/config/config_test.go`: the error with no `review_model`;
-in `internal/doctor/reviewer_test.go`: missing, old, not approved, ready.
+never runs `ocr`; an OCR review records `reviewer: ocr` and the configured model in the
+result and the evidence;
+in `internal/config/config_test.go`: the error with no `review_model`.
 
-Verify: `go test ./internal/verify ./internal/config ./internal/engine ./internal/doctor ./internal/cli ./internal/state`
+Verify: `go test ./internal/verify ./internal/config ./internal/engine ./internal/state`
 
 - **Model**: claude/sonnet
-- **Estimate**: 5h
+- **Estimate**: 4h
 - **Reason**: A new external command inside the gate, with its consent and failure paths.
 - **Dependencies**: F30.1.T2, F30.3.T3
 - **Files**:
@@ -502,17 +527,38 @@ Verify: `go test ./internal/verify ./internal/config ./internal/engine ./interna
   - `internal/engine/fromproject.go`
   - `internal/state/eventfields.go`
   - `internal/state/testdata/event-fields.json`
+  - `docs/CONFIG.md`
+
+### F30.1.T4 — `orch run` and `orch doctor` say where the code goes
+
+When the reviewer is `ocr`, `orch run` prints the sentence of *The personal file*, or how
+to approve. `orch doctor` says the same and warns when `ocr` is missing or old. It makes
+no paid call.
+
+Done when: these tests pass and were seen failing first —
+in `internal/doctor/reviewer_test.go`: missing, old, not approved, ready, and another
+reviewer unchanged;
+in `internal/cli/ocr_notice_test.go`: each line from a run, none for another reviewer.
+
+Verify: `go test ./internal/doctor ./internal/cli`
+
+- **Model**: claude/sonnet
+- **Estimate**: 1h
+- **Reason**: Two places that only inform.
+- **Dependencies**: F30.1.T3
+- **Files**:
   - `internal/doctor/reviewer.go`
   - `internal/doctor/reviewer_test.go`
   - `internal/cli/run.go`
-  - `docs/CONFIG.md`
+  - `internal/cli/ocr_notice_test.go`
 
 ## F30.2 — Package: E2E at the right moment
 
 ### F30.2.T1 — Which task closes a package, and the new commands
 
 `graph.Closes` and the `validate` warnings and error of *E2E by moment*. Add
-`verify.e2e_smoke` (field, known key, its row in `docs/CONFIG.md`), and name it in the
+`verify.e2e_smoke` and `verify.ocr_provider` (default `openrouter`; field, known key, its
+row in `docs/CONFIG.md`), and name it in the
 IDE's trust list (`workspace/local/runcommands.go`, beside `verify.e2e`) and in
 `doctor/commands.go`, so a cloned project's smoke commands are confirmed like the others.
 Nothing runs it yet.
@@ -520,8 +566,9 @@ Nothing runs it yet.
 Done when: these tests pass and were seen failing first —
 in `internal/graph/closes_test.go`: a chain, a fan-in, two loose ends, a package of one
 task, the phase closer, IDs of another form;
-in `internal/cli/validate_closes_test.go`: each warning; the error for an `opus`, a
-`pi` and a small closer, none for sonnet and codex; none of them without the key;
+in `internal/cli/validate_closes_test.go`: each warning; the error for a `pi` and a
+small closer; advice and no error for an `opus` one; neither for sonnet and codex;
+nothing without `e2e_smoke`;
 in `internal/workspace/local/runcommands_test.go`: the smoke commands are listed, and
 change the list;
 in `internal/doctor/commands_test.go`: a missing smoke program is named.
@@ -533,6 +580,7 @@ Verify: `go test ./internal/graph ./internal/cli ./internal/config ./internal/wo
 - **Reason**: A walk over dependencies, its checks and two lists.
 - **Dependencies**:
 - **Files**:
+  - `internal/graph/advice.go`
   - `internal/graph/closes.go`
   - `internal/graph/closes_test.go`
   - `internal/cli/validate.go`
@@ -580,32 +628,29 @@ Verify: `go test ./internal/verify ./internal/engine ./internal/state ./internal
 
 ### F30.2.T3 — A repair does not touch the failing test
 
-As in *A failing E2E test*, only with `e2e_smoke` set. The result gains `E2EFailed` and
-`NeedsPerson`; the engine blocks on `NeedsPerson` without a send-back.
-`collectReverify` (`engine/cipoll.go:806`) records the `verify_failed` with the same
-fields and blocks on `NeedsPerson` without asking the agent again. Add the key
-`e2e_tests`, matched with `guard.MatchPath`. `Steer.Accept` on a marked task with no PR
-records `e2e_approved` and returns it to the queue. The new event goes into the closed
-set, the feeds and their words: en `E2E test change approved`, es
-`Cambio de test E2E aprobado`, pt `Mudança de teste E2E aprovada`.
+As in *A failing E2E test*, only with `e2e_smoke` set, **except Accept** (F30.2.T6). The
+result gains `E2EFailed`, `E2ERan` and `NeedsPerson`; the engine blocks on `NeedsPerson`
+without a send-back. `collectReverify` (`engine/cipoll.go:806`) records the
+`verify_failed` with the same fields and blocks on `NeedsPerson` without asking the agent
+again. Add the key `e2e_tests`, matched with `guard.MatchPath`.
 
 Done when: these tests pass and were seen failing first —
 in `internal/verify/e2eguard_test.go`, on a real temporary repository: a base test
-edited, deleted, renamed, `.skip` added, `playwright.config` changed: each blocks; **a
-test the task added and then edited does not**; a product file and a merge of the base do
-not; no `e2e_smoke` does not;
+edited, deleted, renamed, `.skip` added: each blocks; `playwright.config` changed, **and a
+new `playwright.config.ts` beside the base's `.js`**, also in a subfolder: block; a test
+the task added and then edited does not; a product file and a merge of the base do not;
+an edit redone on a branch started again from the base blocks; no `e2e_smoke` does not;
 in `internal/engine/verifygate_test.go`: blocks with no retry; the mark survives a lint
-failure, a new run, **and a block followed by a send-back that leaves the edit**; a pass
-with E2E and an accept end it;
-in `internal/engine/cipoll_test.go`: a failure found again records the event;
-in `internal/project/review_test.go`: accept with no PR.
+failure, a new run, a block followed by a send-back that leaves the edit, **and a pass
+whose E2E command exited 127**; a pass where every E2E command ran ends it;
+in `internal/engine/cipoll_test.go`: a failure found again records the event.
 
-Verify: `go test ./internal/verify ./internal/engine ./internal/state ./internal/config ./internal/project && cd desktop/frontend && pnpm install --frozen-lockfile && pnpm test`
+Verify: `go test ./internal/verify ./internal/engine ./internal/state ./internal/config`
 
 - **Model**: claude/sonnet
 - **Estimate**: 4h
-- **Reason**: A git comparison, one new block and one approval.
-- **Dependencies**: F30.2.T2, F30.4.T6
+- **Reason**: A git comparison and one new block.
+- **Dependencies**: F30.2.T2
 - **Files**:
   - `internal/verify/e2eguard.go`
   - `internal/verify/e2eguard_test.go`
@@ -618,16 +663,50 @@ Verify: `go test ./internal/verify ./internal/engine ./internal/state ./internal
   - `internal/engine/reaper.go`
   - `internal/engine/cipoll.go`
   - `internal/engine/cipoll_test.go`
-  - `internal/engine/record.go`
+  - `internal/state/eventfields.go`
+  - `internal/state/testdata/event-fields.json`
+  - `docs/CONFIG.md`
+
+### F30.2.T6 — An accepted test change is verified, not redone
+
+The **Accept** paragraph of *A failing E2E test*: `Steer.Accept`, the `e2e_approved`
+event, and a dispatch that verifies the kept commit with no agent, as `resumeVerify`
+does (`engine/resume.go`). The new event goes into the closed set, the feeds and their
+words: en `E2E test change approved`, es `Cambio de test E2E aprobado`, pt
+`Mudança de teste E2E aprovada`.
+
+Done when: these tests pass and were seen failing first —
+in `internal/project/e2eapprove_test.go`: with a PR nothing is merged; with
+`vcs.provider: local` nothing is merged; the blobs recorded;
+in `internal/engine/approved_test.go`, on a real temporary repository: no agent is
+spawned; the published commit holds the approved contents; no salvage branch is made; an
+open PR gets the push and no second PR; a later different content of the same file, and
+another file, block; a branch that moved blocks; a failed check sends back as usual and
+the approval still covers only those blobs.
+
+Verify: `go test ./internal/project ./internal/engine ./internal/verify ./internal/state && cd desktop/frontend && pnpm install --frozen-lockfile && pnpm test`
+
+- **Model**: claude/sonnet
+- **Estimate**: 4h
+- **Reason**: One approval and one dispatch with no agent.
+- **Dependencies**: F30.2.T3, F30.4.T6
+- **Files**:
+  - `internal/project/e2eapprove.go`
+  - `internal/project/e2eapprove_test.go`
   - `internal/project/review.go`
-  - `internal/project/review_test.go`
+  - `internal/engine/approved.go`
+  - `internal/engine/approved_test.go`
+  - `internal/engine/scheduler.go`
+  - `internal/verify/e2eguard.go`
+  - `internal/contract/contract.go`
+  - `internal/engine/verifygate.go`
   - `internal/state/types.go`
   - `internal/state/eventfields.go`
   - `internal/state/testdata/event-fields.json`
+  - `internal/engine/record.go`
   - `internal/dashboard/events.go`
   - `desktop/frontend/src/runFeed.ts`
   - `desktop/frontend/src/i18n/parts/runfeed.ts`
-  - `docs/CONFIG.md`
 
 ### F30.2.T4 — The skills write closing tasks and smoke tests
 
@@ -672,7 +751,7 @@ Verify: `go test ./internal/engine ./internal/prompt`
 - **Model**: claude/sonnet
 - **Estimate**: 3h
 - **Reason**: The closer cannot review what it has to reconstruct.
-- **Dependencies**: F30.2.T3
+- **Dependencies**: F30.2.T6
 - **Files**:
   - `internal/engine/packagediff.go`
   - `internal/engine/packagediff_test.go`
@@ -687,29 +766,35 @@ Verify: `go test ./internal/engine ./internal/prompt`
 ### F30.3.T1 — The personal file and `orch approve`
 
 New package `internal/approvals`: read and write of *The personal file*, and the hash of
-a hook. `orch approve ocr` (reads the project's `verify.ocr_provider` and
+a hook. `internal/hooks` starts here with `Load(path)` and every file rule of *Hooks*.
+`orch approve ocr` (reads the project's `verify.ocr_provider` and
 `verify.review_model`, shows the sentence) and `orch approve hooks` (shows each hook's
-events, argv and whether it is new or changed). Add the key `verify.ocr_provider`
-(default `openrouter`). Add `.orch/approvals.json` and
+events, argv and whether it is new or changed). Put the limit of *The personal file* and
+of the hash in `docs/CONFIG.md`. Add `.orch/approvals.json` and
 `.orch/hooks.yaml` to the sandbox's `privateHome` (`sandbox/sandbox.go:145`). Add both
 commands to `docs/CLI.md`.
 
 Done when: these tests pass and were seen failing first —
-in `internal/approvals/approvals_test.go`: mode 0600; another root, provider or model is
-not approved; the hash changes with argv and with the script's content; a broken file
+in `internal/approvals/approvals_test.go`: mode 0600; another root, origin, provider or model is
+not approved; no origin is a value; a password in the origin is not stored; the hash changes with argv and with the script's content; a broken file
 approves nothing;
 in `internal/cli/approve_test.go`: no terminal, `ORCH_TASK_ID` set, and any answer but
 `yes` write nothing;
 in `internal/sandbox/sandbox_test.go`: `sandbox_allow` cannot open either file;
 in `internal/mcp/server_test.go`: the tool list gains nothing.
 
-Verify: `go test ./internal/config ./internal/approvals ./internal/cli ./internal/sandbox ./internal/mcp`
+in `internal/hooks/config_test.go`: no file; each ignore and skip rule; the timeout's
+default and cap.
+
+Verify: `go test ./internal/hooks ./internal/approvals ./internal/cli ./internal/sandbox ./internal/mcp`
 
 - **Model**: claude/sonnet
-- **Estimate**: 2h
+- **Estimate**: 3h
 - **Reason**: One small store and one command that asks.
 - **Dependencies**: F30.2.T1
 - **Files**:
+  - `internal/hooks/config_test.go`
+  - `internal/hooks/config.go`
   - `internal/approvals/approvals.go`
   - `internal/approvals/approvals_test.go`
   - `internal/cli/approve.go`
@@ -719,20 +804,16 @@ Verify: `go test ./internal/config ./internal/approvals ./internal/cli ./interna
   - `internal/sandbox/sandbox_test.go`
   - `internal/mcp/server_test.go`
   - `docs/CLI.md`
-  - `internal/config/config.go`
-  - `internal/config/load.go`
   - `docs/CONFIG.md`
 
 ### F30.3.T2 — Read and run hooks
 
-New package `internal/hooks`: `Load(path)` with every rule of *Hooks*, and
+In `internal/hooks`,
 `Runner.Fire(event, payload)` / `Runner.Wait()`: only approved hooks, argv, no shell,
 stdin JSON, `ORCH_HOOK_EVENT`, own process group, timeout, 4 at once, output discarded,
 the last result saved (checklist rule 18).
 
 Done when: these tests pass and were seen failing first —
-in `internal/hooks/config_test.go`: no file; each ignore and skip rule; the timeout's
-default and cap;
 in `internal/hooks/run_test.go`, with small scripts: the JSON and the variable; `Fire`
 returns while the script blocks on a file the test controls; a hang is killed with its
 child; exit 1 and a missing program only log; the fifth is dropped; a hook never
@@ -742,12 +823,10 @@ route, project or server is left out.
 Verify: `go test -race ./internal/hooks`
 
 - **Model**: claude/sonnet
-- **Estimate**: 4h
+- **Estimate**: 3h
 - **Reason**: One strict reader and one supervised command.
 - **Dependencies**: F30.3.T1
 - **Files**:
-  - `internal/hooks/config.go`
-  - `internal/hooks/config_test.go`
   - `internal/hooks/run.go`
   - `internal/hooks/run_test.go`
 
@@ -830,11 +909,13 @@ Verify: `go test ./internal/workspace/...`
 
 ### F30.4.T3 — Web: nothing false or blocked on the dashboard
 
-Only two things. On the Tests page a run says whether it was the smoke flows or the full
+Only two things. On the Tests page and in the task's evidence a run says whether it was the smoke flows or the full
 suite (`suite` of the tests route, `smoke|full`, absent for old runs: show nothing), so
-"3 passed" is not read as the whole suite. In the Changes tab, Accept is enabled for a
+"3 passed" is not read as the whole suite. (the evidence manifest's
+`e2e.suite` or `suite`, the same values). In the Changes tab, Accept is enabled for a
 task blocked with `needs_person` (a field of its `verify_failed` event, a list of files),
-also with no PR; the files are in the block reason already.
+also with no PR; the files are in the block reason already. Accept
+there does not merge: it sends the work to be checked again.
 
 | Key | en | es | pt |
 |---|---|---|---|
@@ -843,7 +924,8 @@ also with no PR; the files are in the block reason already.
 
 Done when: these tests pass and were seen failing first —
 in `internal/dashboard/testsroutes_test.go`: `suite`, and absent for an old event;
-in `web/src/lib/tests.test.ts`: the label for each value and none.
+in `web/src/lib/tests.test.ts`: the label for each value and none;
+in `web/src/lib/evidence.test.ts`: the evidence's label, and none for an old manifest.
 
 Verify: `make web && go test ./internal/dashboard && cd web && pnpm test && pnpm lint && pnpm exec tsc -b`
 
@@ -852,6 +934,9 @@ Verify: `make web && go test ./internal/dashboard && cd web && pnpm test && pnpm
 - **Reason**: One label and one button.
 - **Dependencies**: F30.2.T3
 - **Files**:
+  - `web/src/lib/evidence.test.ts`
+  - `web/src/lib/evidence.ts`
+  - `web/src/components/TaskEvidence.tsx`
   - `web/src/pages/TestsPage.tsx`
   - `web/src/lib/tests.ts`
   - `web/src/lib/tests.test.ts`
@@ -1056,12 +1141,15 @@ HTTP route. It shows, when the project's reviewer is `ocr`, the provider, the mo
 whether it is approved, and an Approve button under the sentence; the method approves
 only the provider and model it last showed. It lists each hook: events, command, waiting
 or approved, last result, and an Approve button for a new or changed one. Editing stays
-in the file. A project on a server shows the command to run there.
+in the file. Under both, the limit of an approval
+(`personal.limit`). A project on a server shows the command to run there, with its path
+(`orch approve ocr --project-root '<path>'`).
 
 | Key | en | es | pt |
 |---|---|---|---|
 | `personal.title` | Review and hooks on this Mac | Revisión y hooks en esta Mac | Revisão e hooks neste Mac |
 | `personal.ocr_sentence` | Open Code Review will send this project's code to {provider} (model {model}). | Open Code Review va a enviar el código de este proyecto a {provider} (modelo {model}). | O Open Code Review vai enviar o código deste projeto para {provider} (modelo {model}). |
+| `personal.limit` | Approval stops accidents and a cloned project's settings. It does not stop a hostile agent running as your user. | La aprobación evita accidentes y la configuración de un repo clonado. No frena a un agente hostil que corra con tu usuario. | A aprovação evita acidentes e a configuração de um repositório clonado. Não impede um agente hostil rodando com o seu usuário. |
 | `personal.approve` | Approve | Aprobar | Aprovar |
 | `personal.approved` | Approved | Aprobado | Aprovado |
 | `personal.waiting` | Waiting for your approval | Espera tu aprobación | Aguardando sua aprovação |
@@ -1074,7 +1162,7 @@ in the file. A project on a server shows the command to run there.
 
 Done when: these tests pass and were seen failing first —
 in `desktop/personal_test.go`: approving another model than shown is refused; a server
-folder approves nothing;
+folder approves nothing, and its command holds the quoted path;
 in `desktop/frontend/src/personal.test.ts`: each state above.
 
 Verify: `make web && cd desktop && go test ./... && cd frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
@@ -1114,7 +1202,7 @@ the three files.
 - **Model**: claude/sonnet
 - **Estimate**: 2h
 - **Reason**: One section in three languages.
-- **Dependencies**: F30.1.T3, F30.3.T3, F30.4.T11, F30.4.T12
+- **Dependencies**: F30.1.T4, F30.3.T3, F30.4.T11, F30.4.T12
 - **Files**:
   - `docs/MANUAL.en.md`
   - `docs/MANUAL.es.md`
@@ -1133,7 +1221,8 @@ to 5 spend money.
    and the task is not failed.
 4. Set `verify.e2e_smoke` on a project with two packages: ordinary tasks run no E2E, the
    closers run smoke, the last one the full suite. Break a smoke test and let the agent
-   "fix" the test: the task blocks. Send it back without restoring it: it blocks again.
+   "fix" the test: the task blocks. Send it back without restoring it: it blocks again. Accept: no agent
+   runs, and the same change is checked and published.
 5. Add a hook that writes its input to a file, and one that sleeps 10 minutes. Before
    approving, neither runs. Approve, block a task: the file is written and the run goes
    on. Edit the script: it stops running and the IDE says it is waiting.
