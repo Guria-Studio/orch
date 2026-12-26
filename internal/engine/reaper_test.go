@@ -1684,3 +1684,30 @@ func TestPRBodyHasNoScopeSectionWhenTheWorkStaysInside(t *testing.T) {
 		t.Errorf("PR body flags work that stayed inside the list:\n%s", v.prBody)
 	}
 }
+
+// TestARetryOfAFinishedTaskIsDropped: Accept, or a person, can finish a task
+// while its retry waits out the backoff.
+func TestARetryOfAFinishedTaskIsDropped(t *testing.T) {
+	f := newReapFixture(t,
+		[]model.Task{task("C-1", 1, "claude/opus")},
+		map[string]fakeResponse{"C-1": failResponse("503 service unavailable")},
+		SchedulerOptions{})
+	now := time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC)
+	f.s.now = func() time.Time { return now }
+	f.runOnce(t)
+	f.backend.mu.Lock()
+	f.backend.status["C-1"] = model.StatusDone
+	f.backend.mu.Unlock()
+
+	now = now.Add(time.Hour)
+	started, err := f.s.Refill(context.Background())
+	if err != nil {
+		t.Fatalf("Refill: %v", err)
+	}
+	if started != 0 || len(f.s.RetryQueue()) != 0 {
+		t.Errorf("started = %d, queued = %d; want the retry dropped", started, len(f.s.RetryQueue()))
+	}
+	if got, _ := f.s.Queue.Status("C-1"); got != model.StatusDone {
+		t.Errorf("status = %q, want done", got)
+	}
+}

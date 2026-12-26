@@ -628,6 +628,12 @@ modo local (`vcs.provider: local`) não há PR: Aceitar faz commit do que a
 tarefa deixou no seu worktree e o squash merge de `orch/<id>` na base aqui,
 como a execução faz, e depois marca a tarefa como concluída; se o trabalho
 conflita com a base nada muda e o erro cita os arquivos, para você devolvê-la.
+Aceitar não faz merge enquanto o agente da tarefa ainda está rodando,
+nem do que não consegue explicar: no modo local, trabalho em
+que o guard anterior ao PR encontra algo marcado como `block`; com uma forja,
+uma branch com commits que o PR não tem, ou um PR cujo head não pode ser lido.
+A tarefa fica concluída só quando o merge aconteceu, não quando apenas entrou
+na fila.
 Uma sessão de cliente não vê a aba a menos que `api_task_diff` esteja em
 `dashboard.stakeholder_routes`.
 

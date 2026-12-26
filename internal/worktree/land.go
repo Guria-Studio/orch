@@ -23,6 +23,9 @@ type Landing struct {
 	Conflicts []string
 	// Commits are the base's commits that touched them, "<hash> <subject>".
 	Commits []string
+	// Kept: LandCommit left the task's branch and worktree, which hold work
+	// that is not the commit it was given.
+	Kept bool
 }
 
 // landMu makes the lands of one process take turns.
@@ -48,10 +51,41 @@ var landMu sync.Mutex
 // task's worktree and branch are removed, as a forge deletes a merged branch,
 // so no dependent merges the unsquashed branch on top of its own squash.
 func (m *Manager) LandLocally(taskID, baseBranch, message string) (Landing, error) {
+	return m.land(taskID, baseBranch, m.BranchName(taskID), message, func() (bool, error) {
+		return false, m.dropLanded(taskID)
+	})
+}
+
+// LandCommit is LandLocally of one commit of orch/<taskID>, the one the caller
+// has read: what reached the branch or the worktree since is not merged, and
+// then both are kept (Landing.Kept). Accept's (#454).
+func (m *Manager) LandCommit(taskID, baseBranch, commit, message string) (Landing, error) {
+	return m.land(taskID, baseBranch, commit, message, func() (bool, error) {
+		tip, err := m.Tip(taskID)
+		if err != nil || tip != commit {
+			return true, err
+		}
+		if m.Exists(taskID) {
+			if dirty, err := m.Uncommitted(taskID); err != nil || dirty {
+				return true, err
+			}
+		}
+		return false, m.dropLanded(taskID)
+	})
+}
+
+// Tip is the commit orch/<taskID> is at.
+func (m *Manager) Tip(taskID string) (string, error) {
+	out, err := m.run(taskID, "git", "rev-parse", "--verify", "refs/heads/"+m.BranchName(taskID)+"^{commit}")
+	return strings.TrimSpace(out), err
+}
+
+// land merges branch, a name or a commit, and calls drop once the base holds
+// it; drop reports whether it kept the task's branch.
+func (m *Manager) land(taskID, baseBranch, branch, message string, drop func() (bool, error)) (Landing, error) {
 	landMu.Lock()
 	defer landMu.Unlock()
 
-	branch := m.BranchName(taskID)
 	base, err := m.run(taskID, "git", "rev-parse", "--verify", "refs/heads/"+baseBranch+"^{commit}")
 	if err != nil {
 		return Landing{}, fmt.Errorf("worktree: reading the base %s: %w", baseBranch, err)
@@ -62,7 +96,8 @@ func (m *Manager) LandLocally(taskID, baseBranch, message string) (Landing, erro
 		return Landing{}, fmt.Errorf("worktree: reading %s: %w", branch, err)
 	}
 	if strings.TrimSpace(ahead) == "0" {
-		return Landing{}, m.dropLanded(taskID)
+		kept, err := drop()
+		return Landing{Kept: kept}, err
 	}
 
 	tree, conflicts, err := m.mergeTree(taskID, base, branch)
@@ -97,10 +132,11 @@ func (m *Manager) LandLocally(taskID, baseBranch, message string) (Landing, erro
 	} else if _, err := m.run(taskID, "git", "update-ref", "refs/heads/"+baseBranch, commit, base); err != nil {
 		return Landing{}, fmt.Errorf("worktree: moving %s to %s's work: %w", baseBranch, taskID, err)
 	}
-	if err := m.dropLanded(taskID); err != nil {
+	kept, err := drop()
+	if err != nil {
 		slog.Warn("worktree: the task landed, but removing its branch failed", "task_id", taskID, "error", err)
 	}
-	return Landing{Commit: commit}, nil
+	return Landing{Commit: commit, Kept: kept}, nil
 }
 
 // BranchConflicts names the files on which taskID's branch and otherID's

@@ -112,6 +112,15 @@ func (f *fakeMerge) MergePR(prURL string, _, _ bool) error {
 	return nil
 }
 
+func (f *fakeMerge) MergeHead(prURL, _ string) error { return f.MergePR(prURL, true, false) }
+
+func (f *fakeMerge) PRHead(string) (vcs.PRHead, error) {
+	if len(f.merged) > 0 {
+		return vcs.PRHead{State: vcs.PRMerged}, nil
+	}
+	return vcs.PRHead{State: vcs.PROpen}, nil
+}
+
 // TestAcceptMergesThroughTheCLIsFunction: Accept is project.Steer.Accept,
 // `orch task accept`'s; only the local operator may.
 func TestAcceptMergesThroughTheCLIsFunction(t *testing.T) {
