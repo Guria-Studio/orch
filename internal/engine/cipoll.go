@@ -876,7 +876,7 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 // polls CI again; verified says the local verify passed on it first.
 func (p *CIPoller) pushMerged(ctx context.Context, s *Scheduler, row state.TaskRuntime, base string, verified, queue bool) bool {
 	defer p.dropWorktree(ctx, s, row.ID)
-	if err := p.Worktree.Push(ctx, row.ID); err != nil {
+	if err := s.push(ctx, p.Worktree, row.ID, row.LastBackend); err != nil {
 		s.logger().Warn("conflict retry: pushing the merged base failed; will retry next poll", "task", row.ID, "err", err)
 		return false
 	}
