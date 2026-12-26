@@ -104,9 +104,36 @@ func discover(ctx context.Context, installed func(model.Backend) bool, limit fun
 	return lists, why
 }
 
+// ModelListOutput is what b's model list prints, for a reader that wants more
+// of it than the ids; as patient as DiscoverModelsPatiently.
+func ModelListOutput(ctx context.Context, b model.Backend) ([]byte, error) {
+	p, err := providers.Get(b)
+	if err != nil {
+		return nil, err
+	}
+	l, ok := p.(providers.ModelLister)
+	if !ok {
+		return nil, fmt.Errorf("%s has no command that lists its models", b)
+	}
+	return listOutput(ctx, l, patientTimeout(b))
+}
+
 // listModels runs one CLI's model list. The error says which of the ways it
 // gave none, and names the command.
 func listModels(ctx context.Context, l providers.ModelLister, timeout time.Duration) ([]string, error) {
+	out, err := listOutput(ctx, l, timeout)
+	if err != nil {
+		return nil, err
+	}
+	ids := l.ParseModels(out)
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("`%s` listed no model orch can read", strings.Join(l.ModelsArgv(), " "))
+	}
+	return ids, nil
+}
+
+// listOutput is the list as the CLI printed it.
+func listOutput(ctx context.Context, l providers.ModelLister, timeout time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	argv := l.ModelsArgv()
@@ -137,11 +164,7 @@ func listModels(ctx context.Context, l providers.ModelLister, timeout time.Durat
 	if stderr.Len() > 0 {
 		out = stderr.Bytes()
 	}
-	ids := l.ParseModels(out)
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("%s listed no model orch can read", command)
-	}
-	return ids, nil
+	return out, nil
 }
 
 // lastLine is the last line of text that says something, at most 200 bytes.

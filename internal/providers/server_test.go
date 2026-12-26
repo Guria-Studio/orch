@@ -376,3 +376,22 @@ func TestProbeErrorShowsNoSecret(t *testing.T) {
 		}
 	}
 }
+
+// Open is a server that serves a request with no key.
+func TestServesUnasked(t *testing.T) {
+	for status, want := range map[int]bool{200: true, 204: true, 401: false, 403: false, 404: false, 500: false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		if got := ServesWithoutKey(context.Background(), nil, srv.URL+"/v1"); got != want {
+			t.Errorf("%d: %v, want %v", status, got, want)
+		}
+		srv.Close()
+	}
+	// ngrok's answer is not the server's.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Ngrok-Error-Code", "ERR_NGROK_3200")
+	}))
+	defer srv.Close()
+	if ServesWithoutKey(context.Background(), nil, srv.URL) {
+		t.Error("an ngrok error page counts as the server")
+	}
+}

@@ -208,6 +208,42 @@ func Probe(ctx context.Context, client *http.Client, server string) error {
 		return errors.New("model server: not an http or https URL")
 	}
 	name := RedactServer(server)
+	code, ngrok, err := askModels(ctx, client, u)
+	if errors.Is(err, errRequest) {
+		return fmt.Errorf("model server %s: %w", name, err)
+	}
+	if err != nil {
+		return probeError(name, server, err)
+	}
+	if !ngrok {
+		switch {
+		case code >= 200 && code < 300:
+			return nil
+		case code == http.StatusUnauthorized, code == http.StatusForbidden,
+			code == http.StatusNotFound, code == http.StatusMethodNotAllowed,
+			code == http.StatusNotImplemented:
+			return nil
+		}
+	}
+	return fmt.Errorf("model server %s: answered %d", name, code)
+}
+
+// ServesWithoutKey is whether the server lists its models to a request with no
+// credential: a 2xx. A 401 asks for a key, and the rest do not tell.
+func ServesWithoutKey(ctx context.Context, client *http.Client, server string) bool {
+	u, err := url.Parse(server)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return false
+	}
+	code, ngrok, err := askModels(ctx, client, u)
+	return err == nil && !ngrok && code >= 200 && code < 300
+}
+
+var errRequest = errors.New("the request cannot be built")
+
+// askModels is the GET of u's /models, sending no credential; ngrok is whether
+// ngrok answered in the server's place.
+func askModels(ctx context.Context, client *http.Client, u *url.URL) (code int, ngrok bool, err error) {
 	u.User = nil // the client would send it as Basic auth
 	u.Fragment, u.RawFragment = "", ""
 	if u.RawPath != "" {
@@ -219,7 +255,7 @@ func Probe(ctx context.Context, client *http.Client, server string) error {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return fmt.Errorf("model server %s: the request cannot be built", name)
+		return 0, false, errRequest
 	}
 	if client == nil {
 		client = http.DefaultClient
@@ -229,20 +265,10 @@ func Probe(ctx context.Context, client *http.Client, server string) error {
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := c.Do(req)
 	if err != nil {
-		return probeError(name, server, err)
+		return 0, false, err
 	}
 	_ = resp.Body.Close() // only the status counts
-	if code := resp.Header.Get("Ngrok-Error-Code"); code == "" {
-		switch {
-		case resp.StatusCode >= 200 && resp.StatusCode < 300:
-			return nil
-		case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden,
-			resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusMethodNotAllowed,
-			resp.StatusCode == http.StatusNotImplemented:
-			return nil
-		}
-	}
-	return fmt.Errorf("model server %s: answered %d", name, resp.StatusCode)
+	return resp.StatusCode, resp.Header.Get("Ngrok-Error-Code") != "", nil
 }
 
 // probeError words a failed request. It wraps only the context's own errors:

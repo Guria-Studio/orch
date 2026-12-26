@@ -132,14 +132,33 @@ func (PiProvider) ModelsOnStderr() {}
 // Only providers with a key appear, and a key is not checked.
 func (PiProvider) ParseModels(out []byte) []string {
 	var ids []string
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) != 6 || !isYesNo(f[4]) || !isYesNo(f[5]) {
-			continue // the header, or a message such as "No models available"
-		}
+	for _, f := range piRows(out) {
 		ids = append(ids, f[0]+"/"+f[1])
 	}
 	return ids
+}
+
+// PiContexts is the context column of the same table by `provider/model`, as
+// pi writes it: "128K", "1M".
+func PiContexts(out []byte) map[string]string {
+	contexts := map[string]string{}
+	for _, f := range piRows(out) {
+		contexts[f[0]+"/"+f[1]] = f[2]
+	}
+	return contexts
+}
+
+// piRows is the table's model rows: not the header, nor a message such as "No
+// models available".
+func piRows(out []byte) [][]string {
+	var rows [][]string
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 6 && isYesNo(f[4]) && isYesNo(f[5]) {
+			rows = append(rows, f)
+		}
+	}
+	return rows
 }
 
 func isYesNo(s string) bool { return s == "yes" || s == "no" }
