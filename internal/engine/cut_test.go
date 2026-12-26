@@ -25,8 +25,20 @@ func cutting(f *reapFixture) {
 	f.s.Opts.Cfg.Supervision.CutStuckSmall = true
 }
 
-// start dispatches C-1 and waits until its agent is where script leaves it.
+// answered is a model's first output in a log.
+const answered = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"on it"}]}}` + "\n"
+
+// start dispatches C-1, waits until its agent is where script leaves it and
+// has its model answer.
 func (f *reapFixture) start(t *testing.T) *InFlight {
+	t.Helper()
+	e := f.startQuiet(t)
+	say(t, e, answered)
+	return e
+}
+
+// startQuiet is start with a model that has said nothing yet.
+func (f *reapFixture) startQuiet(t *testing.T) *InFlight {
 	t.Helper()
 	if n, err := f.s.Refill(context.Background()); err != nil || n != 1 {
 		t.Fatalf("Refill = %d, %v", n, err)
@@ -77,10 +89,15 @@ func say(t *testing.T, e *InFlight, lines ...string) {
 }
 
 // silence watches the agent across a silence past watch.stall_after_s.
-func silence(f *reapFixture) {
+func silence(f *reapFixture) { silenceFor(f, 11*time.Minute) }
+
+// silenceFor looks at the agent twice as it goes quiet, a watch interval
+// apart, and once d after the first.
+func silenceFor(f *reapFixture, d time.Duration) {
 	now := time.Now()
 	look(f, now)
-	look(f, now.Add(11*time.Minute))
+	look(f, now.Add(watchInterval))
+	look(f, now.Add(d))
 }
 
 // repeats watches the agent make one call five times.
@@ -154,7 +171,7 @@ func TestALoopingSmallAgentIsCutAndHandedOver(t *testing.T) {
 		t.Errorf("reason = %v, doing = %v", got["reason"], got["doing"])
 	}
 	all := strings.Join(sent(), "\n")
-	if !strings.Contains(all, "repeating the same call after") || strings.Contains(all, "looks stuck") {
+	if !strings.Contains(all, "repeating the same call") || strings.Contains(all, "looks stuck") {
 		t.Errorf("sent %q, want the hand-over and no stuck message", all)
 	}
 }
@@ -230,6 +247,7 @@ func TestWhatDoesNotCutAnAgent(t *testing.T) {
 		e := f.start(t)
 		now := time.Now()
 		look(f, now)
+		look(f, now.Add(watchInterval))
 		write(t, filepath.Join(e.Dispatch.Cwd, "data.csv"), "rows")
 		look(f, now.Add(11*time.Minute))
 		notCut(t, f, e)
@@ -317,10 +335,17 @@ func TestACutAgentThatReportedDoneKeepsItsWork(t *testing.T) {
 func TestACutAgentThatBlockedItsTaskStaysBlocked(t *testing.T) {
 	f := cutSmall(t)
 	f.start(t)
+	notifier, sent := hook(t)
+	f.s.Notify = notifier
 	f.says(model.StatusBlocked)
 	silence(f)
 	f.drain(t)
+	f.s.sends.Wait()
 	f.wantBlockedWithoutHandover(t)
+	// Who blocked it is not known: a person can, while the agent runs.
+	if all := strings.Join(sent(), "\n"); !strings.Contains(all, "blocked while its agent was running; cut by orch") || strings.Contains(all, "by the agent") {
+		t.Errorf("sent %q", all)
+	}
 	if n := len(f.backend.notes); n != 1 { // the dispatch's own
 		t.Errorf("notes = %v, want the agent's reason left alone", f.backend.notes)
 	}
@@ -356,7 +381,7 @@ func TestACutWithTheServerDownIsNotHandedOver(t *testing.T) {
 	f.s.serverState(*small.Server).upAt = time.Now()
 	f.start(t)
 	down.Store(true)
-	silence(f)
+	silenceFor(f, 21*time.Minute)
 	f.drain(t)
 	if got := f.handedOver(); len(got) != 0 {
 		t.Errorf("escalate = %v, want none", got)

@@ -45,6 +45,8 @@ type completion struct {
 func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int, server string, downs int, logFrom int64, recorded <-chan struct{}) {
 	exitCode, reason, timedOut := sp.Wait(d.Timeout)
 	duration := time.Since(sp.StartedAt)
+	// What a cut agent left running is ended before anything reads its work.
+	sp.survivors = sp.endCut()
 
 	out := Outcome{
 		PID:       pid,
@@ -276,10 +278,23 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		s.captureLessons(ctx, entry)
 	}
 	var land localLand
+	// A cut agent's process that would not die may still be writing: nothing
+	// is committed or handed over under it.
+	var stillRunning string
+	if cut && len(entry.Spawned.survivors) > 0 {
+		stillRunning = survived(entry.cut.reason, entry.Spawned.survivors)
+	}
 	switch {
+	case stillRunning != "":
 	case midMerge || sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
 	case keepWork:
+		if cut {
+			s.dropIndexLock(ctx, entry)
+		}
 		if uncommitted = s.commitWork(ctx, entry.Task.ID, entry.Dispatch.Cwd); uncommitted != "" {
+			if cut {
+				uncommitted = entry.cut.reason + "; " + uncommitted
+			}
 			break
 		}
 		if !s.workToSetAside(ctx, entry.Task.ID, entry.Dispatch.Cwd) {
@@ -311,6 +326,8 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		return s.finishStopped(ctx, entry, hold)
 	case agentBlocked:
 		return s.keepAgentBlock(ctx, entry)
+	case stillRunning != "":
+		return s.blockTask(ctx, entry, truncateReason(stillRunning), out)
 	case serverDown:
 		return s.waitForServer(ctx, entry, out)
 	case uncommitted != "":
@@ -355,13 +372,21 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 // cleanly. The database already says blocked, with the agent's own note, so
 // only the queue and the operator are told.
 func (s *Scheduler) keepAgentBlock(ctx context.Context, entry *InFlight) error {
-	s.logger().Info("the sub-agent blocked the task and exited cleanly; keeping it blocked",
-		"task", entry.Task.ID)
+	why := "blocked by the agent"
+	if entry.cut != nil {
+		// Who blocked it is not known: a person can, while the agent runs.
+		why = "blocked while its agent was running; " + entry.cut.reason
+		s.logger().Info("the task was blocked while its agent was running, and the agent was cut; keeping it blocked",
+			"task", entry.Task.ID)
+	} else {
+		s.logger().Info("the sub-agent blocked the task and exited cleanly; keeping it blocked",
+			"task", entry.Task.ID)
+	}
 	if err := s.Queue.MarkBlocked(entry.Task.ID); err != nil {
 		s.logger().Error("mark blocked failed", "task", entry.Task.ID, "err", err)
 	}
 	if s.Notify != nil {
-		s.Notify.Blocked(ctx, entry.Task.ID, "blocked by the agent")
+		s.Notify.Blocked(ctx, entry.Task.ID, why)
 	}
 	return nil
 }

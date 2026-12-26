@@ -259,27 +259,68 @@ func (ev waitEvidence) extra() map[string]any {
 	}
 }
 
-// parsePSGroup sums `ps -A -o pgid=,time=` over the lines of group pgid.
-// time is [[dd-]hh:]mm:ss with optional hundredths, as BSD and procps print
-// it.
-func parsePSGroup(out []byte, pgid int) procStats {
+// procInfo is one process as /proc or ps reports it. Start is its start
+// time, as the system spells it: with the pid it says which process this is,
+// since a pid is used again.
+type procInfo struct {
+	PID, PPID, PGID int
+	CPU             time.Duration
+	Start           string
+	Zombie          bool
+}
+
+// agentProcs are the processes of the agent started as pid: its group, and by
+// parent pid what they started in other groups (pi starts every command in
+// one of its own). One whose parents have all exited is not found.
+func agentProcs(all []procInfo, pid int) []procInfo {
+	in := map[int]bool{}
+	var out []procInfo
+	for more := true; more; {
+		more = false
+		for _, p := range all {
+			if !in[p.PID] && (p.PID == pid || p.PGID == pid || in[p.PPID]) {
+				in[p.PID], more = true, true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// sumProcs is the live processes of ps and the CPU they used; ps reports no
+// I/O.
+func sumProcs(ps []procInfo) procStats {
 	st := procStats{HasCPU: true}
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) != 2 {
-			continue
+	for _, p := range ps {
+		if !p.Zombie {
+			st.Procs++
 		}
-		if g, err := strconv.Atoi(f[0]); err != nil || g != pgid {
-			continue
-		}
-		d, ok := parsePSTime(f[1])
-		if !ok {
-			continue
-		}
-		st.Procs++
-		st.CPU += d
+		st.CPU += p.CPU
 	}
 	return st
+}
+
+// parsePS reads `ps -A -o pid=,ppid=,pgid=,state=,time=,lstart=`. time is
+// [[dd-]hh:]mm:ss with optional hundredths, as BSD and procps print it;
+// lstart is five words.
+func parsePS(out []byte) []procInfo {
+	var procs []procInfo
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 10 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(f[0])
+		ppid, err2 := strconv.Atoi(f[1])
+		pgid, err3 := strconv.Atoi(f[2])
+		d, ok := parsePSTime(f[4])
+		if err1 != nil || err2 != nil || err3 != nil || !ok {
+			continue
+		}
+		procs = append(procs, procInfo{PID: pid, PPID: ppid, PGID: pgid, CPU: d,
+			Start: strings.Join(f[5:], " "), Zombie: strings.HasPrefix(f[3], "Z")})
+	}
+	return procs
 }
 
 // parsePSTime reads ps's cumulative CPU time: "1-02:03:04", "02:03:04",

@@ -806,6 +806,10 @@ func (w *recordingWorktree) callList() []string {
 	return append([]string(nil), w.calls...)
 }
 
+func (w *recordingWorktree) RemoveIndexLock(context.Context, string, time.Time) (bool, error) {
+	return false, nil
+}
+
 func (w *recordingWorktree) CommitPending(context.Context, string) error {
 	w.record("commit")
 	return nil

@@ -264,6 +264,8 @@ type Scheduler struct {
 	// procProbe reads an agent's process group for the watch's liveness
 	// (#524); nil is readProcGroup. Tests swap it.
 	procProbe func(pgid int) (procStats, error)
+	// procList lists the machine's processes for a cut; nil is listProcs.
+	procList func() ([]procInfo, error)
 	// retryWorktree is the worktree a retry runs in, by task, with the
 	// feedback file saying what failed: the one the poller rebuilt for a CI
 	// retry, or the one a failed local verify kept.
