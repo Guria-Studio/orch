@@ -21,7 +21,9 @@ nothing else.**
   should be one of its top-level keys, spelled exactly. A project scaffolded
   without a template starts with no routes; then use the `<backend>/<model>`
   form the router expects (`claude/sonnet`,
-  `codex/gpt-5.6`, `opencode/...`) and `orch-tasks` adds the routes.
+  `codex/gpt-5.6`, `opencode/...`) and `orch-tasks` adds the routes. A route
+  with `task_size: small` takes small tasks only; one without the field takes
+  normal ones.
 - The existing task ids: `orch tasks` and every file already in `specs/`.
 - The project id for the frontmatter: the first line of `orch explain`
   (`Project <id>`). A different `project_id` makes atomize warn on every run.
@@ -35,9 +37,9 @@ the file's path relative to it, so do not nest specs somewhere else.
 
 ## Format
 
-The parser is line-based and forgiving: **anything that does not match is
-dropped without an error**, so a typo loses a task silently. Follow this
-shape exactly.
+The parser is line-based: **what does not match is not read**. `orch atomize`
+warns about what looks like a header, a field or a path, but it cannot catch
+everything, so follow this shape exactly.
 
 ```markdown
 ---
@@ -160,14 +162,78 @@ Everything between the task header and its first field bullet is the
 
 ## Rules for good tasks
 
+### Order of decision
+
+1. Separate the work by behaviour, and look at how hard each part is.
+2. Give design, integration, security and files that several tasks share to a
+   Claude or Codex route.
+3. Give the mechanical, well-defined work to a route with `task_size: small`,
+   when `.orchestrator/model_router.yaml` has one.
+4. Size each task by its route: a small route takes small tasks, a route without
+   the field takes normal ones. Never guess from the model's name, its price,
+   its `tier` or whether its weights are open.
+5. After `orch atomize --apply` (the `orch-tasks` skill), run `orch validate`
+   and split what it names.
+
+### Two layers
+
+What every task needs, and what changes with its route. The numbers are a
+starting point, not a law.
+
+| | Every task | Small route | Any other route |
+|---|---|---|---|
+| Verification | one `Verify:` command in the description | the same | the same |
+| End | when it passes, finish: no more tests | the same | the same |
+| Signatures, paths, an example to imitate | present | complete | brief |
+| What the agent reads | its section first | only its section | more if it needs it |
+| Files to write | exact paths | up to 3, tests included | no new limit |
+| Reading in all | — | about 15,000 tokens | no new limit |
+| Estimate | never empty | 0.5–1 h | 1–4 h, never above 8 h |
+
+Normal tasks do not shrink to the small size: each one pays for its own start,
+reading, check and merge.
+
+A small task's agent sees nothing else of the spec (a section of up to 8,000
+characters goes inside its prompt), so the section must hold everything: no "as
+above" and no rule that is only in the text of the phase. Repeat it in the task.
+
+A small task, for a route `pi/local-small` with `task_size: small`:
+
+```markdown
+# F3 — Prices
+
+## F3.1 — Package: format
+
+### F3.1.T1 — Format a price in cents
+
+In `src/format/price.ts` export `formatPrice(cents: number, currency: string): string`.
+Imitate `formatDate` in `src/format/date.ts`: same `Intl` use, same default locale.
+
+Done when: these tests pass in `src/format/price.test.ts` — 1999 and "USD" give
+"$19.99"; 0 gives "$0.00"; a negative amount keeps its sign.
+
+Verify: `pnpm vitest run src/format/price.test.ts`. When it passes, finish; add no
+more tests.
+
+- **Model**: pi/local-small
+- **Estimate**: 0.5h
+- **Reason**: Mechanical, one function with an example beside it.
+- **Dependencies**:
+- **Files**:
+  - `src/format/price.ts`
+  - `src/format/price.test.ts`
+```
+
+### Every plan
+
 - **A phase is a vertical slice; its first task is the skeleton.** The
   phase delivers one PRD milestone end to end. Its first task wires the
   thinnest path through every layer and owns the files the slice shares;
   the other tasks depend on it and fill in one layer each, in parallel, as
   F1.2.T1 and F1.3.T1 do above. Never a phase of only models or only
   endpoints.
-- **One task = one agent session = one PR.** Aim for 1–4h, never above 8h.
-  Split anything bigger along the architecture's interfaces.
+- **One task = one agent session = one PR.** Split anything bigger than its
+  route takes along the architecture's interfaces.
 - **The description is the whole brief.** What to build, which contract to
   honour (cite the architecture section), and a *Done when* an agent can check
   by running something. "Implement auth" is not a task.
@@ -185,8 +251,8 @@ Everything between the task header and its first field bullet is the
   must, make one depend on the other.
 - **Pick the cheapest model that will get it right.** Each route in
   `model_router.yaml` has a `tier` (`premium`, `standard`, `cheap`): premium
-  for design-heavy or security-sensitive work, cheap for boilerplate, docs and
-  mechanical edits. Say why in `Reason`.
+  for design-heavy or security-sensitive work. A tier is a price and says
+  nothing about size. Say why in `Reason`.
 - **Never renumber a task that has been atomized.** `orch atomize` merges by
   id: a renumbered task becomes a new task *plus* an orphan of the old one,
   with its status and history left behind. Append new ids instead

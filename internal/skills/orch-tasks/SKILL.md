@@ -67,6 +67,16 @@ orch validate               # schema, dependencies, cycles
 `model_router.yaml` has no routes at all it skips the route check and reports
 zero errors, while `orch router validate` still lists every unrouted task.
 
+`orch validate` can also print **advice** and still exit 0, so read it: a task
+too big for its `task_size: small` route, or one with no estimate. Give the
+latter its estimate and split the former, both in the spec, then run steps 1 and
+2 again. `orch atomize` keeps an existing task's files, so for a task already in
+`tasks.json` shorten its list too, or the same advice comes back:
+
+```bash
+orch task edit --id F1.1.T1 --files a,b
+```
+
 If a model does not resolve and the router already has routes, prefer fixing
 the spec: change `Model` to one of its keys and run steps 1–2 again. When the
 router is empty — normal for a project scaffolded without `--template` — or the

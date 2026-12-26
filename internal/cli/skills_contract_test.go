@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -10,6 +11,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Guria-Studio/orch/internal/atomize"
+	"github.com/Guria-Studio/orch/internal/graph"
+	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/router"
 	"github.com/Guria-Studio/orch/internal/skills"
 )
@@ -404,5 +407,94 @@ func TestTheOrchSpecE2ETaskAtomizesCleanly(t *testing.T) {
 	if task.ID != "F2.9.T1" || !reflect.DeepEqual(task.Dependencies, []string{"F2.2.T1", "F2.3.T1"}) || len(task.Files) != 2 ||
 		!strings.Contains(task.Description, "Done when:") || !strings.Contains(task.Description, "orch-e2e") {
 		t.Errorf("E2E task = %+v", task)
+	}
+}
+
+// The small task orch-spec shows (F28) comes right after the format example. It
+// is what a planner copies for a small route, so it has to parse whole and draw
+// no advice on one.
+func TestTheOrchSpecSmallExampleFitsASmallRoute(t *testing.T) {
+	s, ok := skills.Get("orch-spec")
+	if !ok {
+		t.Fatal("orch-spec is not embedded")
+	}
+	_, rest, _ := strings.Cut(s.Content, "```markdown\n") // the format example
+	rest, _, _ = strings.Cut(rest, "## End-to-end tests for a phase with screens")
+	example, ok := fencedBlock(rest, "markdown")
+	if !ok {
+		t.Fatal("orch-spec has no second ```markdown example, for a small task")
+	}
+	res := atomize.ParseText(example, filepath.Join("specs", "f3-prices.md"), "specs", "sample-project")
+	if len(res.Warnings) != 0 {
+		t.Errorf("the small example produces parser warnings: %v", res.Warnings)
+	}
+	if len(res.Tasks) != 1 {
+		t.Fatalf("parsed %d tasks, want one: %+v", len(res.Tasks), res.Tasks)
+	}
+	p := res.Tasks[0]
+	task := model.Task{ID: p.ID, Model: p.Model, Files: p.Files, EstimateHours: p.EstimateHours}
+	small := func(m string) bool { return m == "pi/local-small" }
+	if !small(task.Model) || len(task.Files) != 2 {
+		t.Errorf("small example = model %q, files %v; want pi/local-small and two files", task.Model, task.Files)
+	}
+	if advice := graph.Advise([]model.Task{task}, small); len(advice) != 0 {
+		t.Errorf("the small example draws advice on a small route: %+v", advice)
+	}
+	for _, want := range []string{"Done when:", "Verify:"} {
+		if !strings.Contains(p.Description, want) {
+			t.Errorf("small example's description has no %q line: %q", want, p.Description)
+		}
+	}
+}
+
+// What orch-spec says about a small route has to be what orch does (F28): the
+// field, the limits `orch validate` advises on, and the order in which a plan is
+// cut.
+func TestOrchSpecSizesATaskByItsRoute(t *testing.T) {
+	s, ok := skills.Get("orch-spec")
+	if !ok {
+		t.Fatal("orch-spec is not embedded")
+	}
+	for _, want := range []string{
+		"task_size: small",
+		fmt.Sprintf("| up to %d, tests included |", graph.SmallMaxFiles),
+		fmt.Sprintf("| 0.5–%d h |", graph.SmallMaxHours),
+	} {
+		if !strings.Contains(s.Content, want) {
+			t.Errorf("orch-spec does not say %q", want)
+		}
+	}
+
+	_, order, ok := strings.Cut(s.Content, "### Order of decision")
+	if !ok {
+		t.Fatal("orch-spec has no order of decision")
+	}
+	// Where a line wraps is not part of a step.
+	order = strings.Join(strings.Fields(order), " ")
+	at := 0
+	for _, step := range []string{
+		"1. Separate the work by behaviour",
+		"2. Give design, integration, security",
+		"3. Give the mechanical, well-defined work to a route with `task_size: small`",
+		"4. Size each task by its route",
+		"5. After `orch atomize --apply`",
+	} {
+		i := strings.Index(order[at:], step)
+		if i == -1 {
+			t.Fatalf("step %q is missing or out of order", step)
+		}
+		at += i + len(step)
+	}
+}
+
+// Advice leaves `orch validate` at exit 0, so orch-tasks has to say to read it,
+// and how to shorten the files of a task that atomize will not touch.
+func TestOrchTasksSaysHowToFixAdvice(t *testing.T) {
+	s, ok := skills.Get("orch-tasks")
+	if !ok {
+		t.Fatal("orch-tasks is not embedded")
+	}
+	if !strings.Contains(s.Content, "orch task edit --id F1.1.T1 --files") {
+		t.Error("orch-tasks does not name `orch task edit --files`")
 	}
 }
