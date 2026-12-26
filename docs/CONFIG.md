@@ -1185,7 +1185,10 @@ run started, after your `url.<base>.insteadOf` rewrites: a change of origin,
 yours too, is taken by the next run. An origin that leads back to this repository is never
 asked. When an earlier run asked a remote and `origin` is now a local path, orch
 does not ask it for any task and says so; if you moved it there on purpose, run
-`orch approve origin` once. A land you remove from the work branch moves no base any
+`orch approve origin` once; it takes effect from the next run. Runs of orch
+before v0.41.0 recorded no origin, so they do not count as an earlier run. A
+`::` address (`ext::`, a remote helper) is a program on this machine: it is not
+asked without that approval. A land you remove from the work branch moves no base any
 more. An agent that writes the rest of the git
 configuration (`core.sshCommand`, a credential helper) can make orch run its
 command, outside the sandbox, and not only mislead the comparison; one that runs
