@@ -520,6 +520,159 @@ merges. `orch doctor` does not ask for a remote or `gh`.
 <url>`, `git push -u origin main`, then set `vcs.provider: github` (and
 `gh auth login`). From the next `orch run` on, each task opens a PR as usual.
 
+### Review, E2E tests and your own hooks
+
+The first two are part of the local verify, the check orch makes of a task's
+work before publishing it. It needs `verify.enabled: true` (what `orch init`
+writes) and `dispatch.worktree_mode: true`. Every key is described in
+[`CONFIG.md`](CONFIG.md#verify--new).
+
+#### Review with Open Code Review (optional)
+
+Each task is already reviewed by an AI other than the one that wrote it. If you
+prefer, [Open Code Review](https://github.com/alibaba/open-code-review), a free
+program (`ocr`) that calls a model of your choice through OpenRouter, can do
+that review instead. You lose nothing by not using it.
+
+**What leaves your computer.** The code of the change, and other files of the
+project that the reviewer opens while reading it, go to the provider (by
+default OpenRouter) under **your** key. OpenRouter charges your account for it,
+and that money is **not** counted in orch's spend or budgets. Give the key a
+credit limit on OpenRouter before you use it.
+
+**Turn it on**, in this order:
+
+1. Install `ocr` 1.15.1 or newer. In the desktop app, open *Settings > Review
+   and hooks* and press *Set up*: with Homebrew there is an *Install* button,
+   otherwise a link to the download page. By hand: `brew install
+   open-code-review`, or a binary from the project's releases page.
+2. Give it your key. The same screen has *Set up the key*, which opens a
+   terminal where you type it (orch never sees it), and *Test the connection*,
+   which sends one short message and may cost a fraction of a cent. By hand:
+
+   ```sh
+   mkdir -p -m 700 "$HOME/.orch/ocr"
+   OCR_HOME="$HOME/.orch/ocr" ocr config provider
+   ```
+
+   These are settings of `ocr` that only orch uses. A key you set for your own
+   use of `ocr` is not read.
+3. In the project's `.orchestrator/config.yaml`:
+
+   ```yaml
+   verify:
+     reviewer: ocr
+     review_model: deepseek/deepseek-v3.2   # an OpenRouter model id
+   ```
+
+4. Approve it: *Approve* on that screen, or `orch approve ocr` in the project's
+   folder (type `yes`). Until you do, nothing is sent. The approval is yours and
+   only for that folder; another model, provider or `origin` asks again. For a
+   project on a server, run the command there.
+
+**What it does with the result.** Findings marked critical or high send the
+task back to its agent. The rest are shown as minor.
+
+**When it cannot run** (not installed, not approved, no key, the service is
+down, or the model is the one that wrote the task), another installed AI among
+claude, gemini, codex and opencode, not the writer, reviews instead, and the
+task says why OCR did not run. **This spends your quota with that provider on
+every task** until OCR works again. If nobody can review, the task is not
+failed, but it is marked as not reviewed.
+
+A change that seems to hold a secret, or that touches a protected file, is not
+sent to any reviewer.
+
+#### End-to-end tests
+
+An end-to-end (E2E) test drives your finished app, as a person would. Without
+more setup, every task runs the commands in `verify.e2e`. With
+`verify.e2e_smoke` set, they run by moment instead:
+
+```yaml
+verify:
+  e2e_smoke: ["npx playwright test --grep @smoke"]   # a few quick tests
+  e2e: ["npx playwright test"]                       # the whole suite
+  e2e_report: e2e-report.json                        # Playwright's JSON report
+```
+
+- When a **package** closes (the `F1.2` of a task `F1.2.T3`): the smoke tests.
+- When a **phase** closes: the whole suite.
+- Every other task: no E2E.
+
+A package or phase closes with a *closing task*, one that depends on all the
+others in it. `orch validate` warns about each one that lacks it, and **while a
+phase lacks one, all its tasks keep running the whole `e2e` suite**. It costs
+time and, when a test fails, another attempt of the agent.
+
+Before the code reaches `main`, running the whole suite is the job of **your
+project's CI**. orch does not check that such a CI exists or runs E2E tests.
+
+If a command is not installed, orch skips it with a warning, and the task can
+pass without it: check `orch doctor`. The dashboard's Tests page says for each
+run whether it was the smoke flows or the full suite.
+
+**When an agent changes a test that had just failed** (with `e2e_smoke` set),
+the task stops and waits for you, because a test edited to pass proves nothing. The reason on the task
+names the files. Look at the change, then:
+
+- **Accept** (in the dashboard, the desktop app or `orch task accept --id ID`)
+  if the change to the test is right. This merges nothing: the task goes back to
+  the queue, and the next `orch run` checks the same work again without running
+  an agent, and publishes it if it passes. Your yes covers only the contents of
+  those files as you saw them, once.
+- **Send back** if it is wrong, with a note saying so. The agent works again. If
+  the test is still changed, the task stops again.
+
+orch cannot see everything: a helper file outside your test folders, or a
+change to the script a command runs, goes unnoticed. Without `e2e_report` it
+also cannot tell which tests ran.
+
+#### Comments on lines of a change
+
+In the desktop app, open a task's changes, press *Comment on this line* on the
+lines you mean, and then *Send comments*. The **same task** reopens and its
+agent gets your comments on the next `orch run`. You can do this on merged work
+too:
+
+- Not merged yet: the next attempt goes on over the task's branch and its open
+  PR. Accept waits until that work is published.
+- Already merged: the next attempt starts from the base branch and adds a new
+  commit. The package's smoke tests and final verdict were about the old code:
+  **send its closing task back yourself**.
+
+One send takes up to 30 comments of 1,000 characters. A running task takes
+none (stop it first), and a comment that holds a secret is refused. The *Quality* page's *Delivery* tab shows what each
+package delivered: findings, E2E, cost and the closing agent's verdict.
+
+#### Your own hooks
+
+A hook runs a command of yours when something happens, for example to tell you
+that a task needs you. Hooks live only in **your** `~/.orch/hooks.yaml`; a
+project cannot bring its own.
+
+```yaml
+hooks:
+  - events: [needs_attention, run_ended]
+    command: ["/usr/local/bin/my-notify", "--quiet"]
+```
+
+The command takes its full path and runs without a shell. The events are
+`needs_attention`, `agent_cut`, `task_handed_over`, `server_down`,
+`server_back` and `run_ended`.
+
+A new or changed hook **does not run until you approve it**: `orch approve
+hooks` (type `yes`), or *Settings > Review and hooks* in the desktop app. Read
+what it shows: the command runs as you, with your environment, its secrets
+included. orch sends it no code, titles or notes, only which event happened and
+on what. If it cannot run, `orch run` says how many hooks are waiting, and the
+last result of each is shown in that screen and kept in
+`~/.orch/hooks-status.json`. A hooks file that others can write to, or that
+does not parse, is ignored with a warning. See [`CONFIG.md`](CONFIG.md#hooksyaml).
+
+These approvals stop accidents and a cloned project's settings. They do not
+stop a hostile agent running as your own user.
+
 ---
 
 ## 6. Open the dashboard
