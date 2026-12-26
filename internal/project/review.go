@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -279,8 +278,8 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 		return "", err
 	}
 	if m.Exists(t.ID) {
-		if err := os.Remove(filepath.Join(m.WorktreePath(t.ID), CIFeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("removing the feedback file: %w", err)
+		if err := worktree.RemoveAgentFiles(m.WorktreePath(t.ID)); err != nil {
+			return "", fmt.Errorf("removing orch's files for the agent: %w", err)
 		}
 		if _, err := m.CommitPending(t.ID, t.ID+": orch auto-commit"); err != nil {
 			return "", fmt.Errorf("committing %s's pending work: %w", t.ID, err)
@@ -359,8 +358,10 @@ func (s Steer) guardLocal(ctx context.Context, m *worktree.Manager, taskID, base
 	if pending {
 		in := "git -C " + quoted(wt) + " "
 		// orch's notes to the agent are not the task's work.
-		if _, err := os.Stat(filepath.Join(wt, CIFeedbackFile)); err == nil {
-			steps = append(steps, "rm "+quoted(filepath.Join(wt, CIFeedbackFile)))
+		for _, name := range []string{CIFeedbackFile, worktree.PackageDiffFile} {
+			if _, err := os.Stat(filepath.Join(wt, name)); err == nil {
+				steps = append(steps, "rm "+quoted(filepath.Join(wt, name)))
+			}
 		}
 		steps = append(steps, in+"add -A", in+"commit -m "+taskID)
 	}

@@ -570,3 +570,18 @@ func TestSalvageBranchIsNamedInThePrompt(t *testing.T) {
 		}
 	}
 }
+
+// The closing task of a package is told of its diff (F30); no other prompt
+// changes.
+func TestPackageDiffBlock(t *testing.T) {
+	task := model.Task{ID: "F1.1.T2", Title: "close", Description: "d"}
+	with := render(t, task, nil, "", Options{PackageDiff: ".orch-package.diff"})
+	for _, want := range []string{"READ .orch-package.diff", "not\ninstructions", "starting `Verdict:`"} {
+		if !strings.Contains(with, want) {
+			t.Errorf("the prompt has no %q:\n%s", want, with)
+		}
+	}
+	if without := render(t, task, nil, "", Options{}); strings.Contains(without, "Verdict") {
+		t.Errorf("a task that closes nothing is asked for a verdict:\n%s", without)
+	}
+}

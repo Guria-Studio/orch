@@ -309,7 +309,7 @@ func (m *Manager) keepUncommitted(taskID, wt string) error {
 		return fmt.Errorf("worktree: %s holds uncommitted work that orch will not delete; commit it or remove it, then set the task to todo: %w", wt, err)
 	}
 	// The agent's to read, not work.
-	if err := os.Remove(filepath.Join(wt, FeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := RemoveAgentFiles(wt); err != nil {
 		return refuse(err)
 	}
 	if err := m.nestedRepos(taskID, wt); err != nil {
@@ -995,6 +995,22 @@ func overrideEnv(base, vars []string) []string {
 // FeedbackFile is what orch leaves in a worktree for the agent's next attempt
 // to read. It is never committed.
 const FeedbackFile = ".orch-ci-feedback.md"
+
+// PackageDiffFile is what orch leaves in a closing task's worktree: the diffs
+// of its package, to review. Like FeedbackFile, never part of the work.
+const PackageDiffFile = ".orch-package.diff"
+
+// RemoveAgentFiles removes the files orch left in dir for its agent; one that
+// is not there is not an error.
+func RemoveAgentFiles(dir string) error {
+	var errs []error
+	for _, name := range []string{FeedbackFile, PackageDiffFile} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // SalvageMarker sits between a task's branch name and a timestamp on a branch
 // that keeps an earlier attempt's unpushed work (#391):
