@@ -390,6 +390,11 @@ func (c *ChatService) Close(id string) error {
 		}
 		return c.closeRemote(a, id, plain)
 	}
+	// Forgotten first, so a Resume waiting its turn finds nothing to start;
+	// one already starting an agent is waited for, and closed once started.
+	// Only this call waits: quitting does not come through here.
+	c.forget(id)
+	defer c.resumeLock(id)()
 	c.mu.Lock()
 	s := c.sessions[id]
 	delete(c.sessions, id)

@@ -407,10 +407,12 @@ export default function App() {
             type: "rejoin",
             id,
             patch: livePatch(l),
-            note: l.running ? t("chat.thread.rejoined") : undefined,
+            note: t("chat.thread.rejoined"), // added only where the turn may be cut
             // One with no message sent yet was never saved.
             added: saved.has(id) ? undefined : { id, projectId: l.folder, root: l.folder, agent: l.agentId, agentId: l.agentId, version: "", options: [], title: "", items: [], busy: false },
           });
+          // Live's answer has no usage: the context ring needs the state.
+          void ChatService.State(id).then((st) => dispatch({ type: "set", id, patch: normalizeState(st) }), () => {});
         }
       })
       .catch(() => {});
