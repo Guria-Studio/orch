@@ -139,3 +139,38 @@ func TestNoteProgress(t *testing.T) {
 		})
 	}
 }
+
+// The ETA of a run with --small is about the small tasks: not the normal one,
+// nor what waits for it (F31).
+func TestProgressETAOfARunOfSmallTasks(t *testing.T) {
+	ctx := context.Background()
+	paths, err := config.ResolvePaths(smallProject(t), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, _, err := state.Open(ctx, filepath.Join(t.TempDir(), "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	backend := state.NewSQLite(db, paths.ID, paths.Root)
+	task := func(id, route string, deps ...string) model.Task {
+		return model.Task{ID: id, Title: id, Status: model.StatusTodo, Model: route, Dependencies: deps, EstimateHours: 1}
+	}
+	tasks := []model.Task{task("S-1", "small/a"), task("N-1", "claude/haiku"), task("D-1", "small/a", "N-1")}
+	if err := backend.Bootstrap(ctx, tasks); err != nil {
+		t.Fatal(err)
+	}
+	p := project.New(paths, config.Defaults(), backend)
+	eta := func(small bool) time.Duration {
+		t.Helper()
+		got, err := engine.ProgressOf(ctx, p, tasks, engine.ProgressScope{OnlySmall: small}, nil, time.Now())
+		if err != nil || !got.HasETA {
+			t.Fatalf("ProgressOf = %+v, %v", got, err)
+		}
+		return got.ETA
+	}
+	if whole, small := eta(false), eta(true); small <= 0 || small >= whole {
+		t.Errorf("ETA of the small tasks = %s, of the whole run %s", small, whole)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
@@ -45,10 +46,7 @@ func TestRunStartWithPassesTheOptions(t *testing.T) {
 
 func TestRunStartWithStillAsksAboutCommands(t *testing.T) {
 	f := newRunsFixture(t)
-	cfg := filepath.Join(f.root, ".orchestrator", "config.yaml")
-	if err := os.WriteFile(cfg, []byte("verify:\n  enabled: true\n  commands:\n    test: ./check.sh\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	f.projectConfig(t, verifyLint)
 	_, err := NewWithStart(f.opts, nil).Orch().RunStartWith(context.Background(), f.root, workspace.RunOptions{Small: true})
 	if code, _ := workspace.CodeOf(err); code != "run.untrusted_commands" {
 		t.Errorf("err = %v, want run.untrusted_commands", err)
