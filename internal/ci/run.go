@@ -240,7 +240,9 @@ func Diff(ctx context.Context, dir, base string) (string, error) {
 	defer cancel()
 	// #nosec G204 -- fixed git subcommand; base is a ref from a flag or
 	// GITHUB_BASE_REF, passed as one argument before `--`, never to a shell.
-	cmd := exec.CommandContext(ctx, "git", "diff", "--merge-base", base, "--")
+	args := append(slices.Clone(guard.GitAsStoredArgs), "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--src-prefix=a/", "--dst-prefix=b/", "--merge-base", base, "--")
+	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git arguments; base is one of them, before `--`
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), guard.GitAsStored...)
 	var stderr bytes.Buffer

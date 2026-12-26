@@ -10,7 +10,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Guria-Studio/orch/internal/contract"
 )
@@ -111,7 +110,7 @@ func (v Verifier) changedByBase(ctx context.Context, dir, failedHead string) fun
 	}
 	var trees [2]map[string]string
 	for i, rev := range []string{failedHead, "HEAD"} {
-		fork, err := run(ctx, dir, nil, "git merge-base "+shellQuote(rev)+" "+shellQuote(v.baseRef(ctx, dir)), time.Minute)
+		fork, err := gitAsStored(ctx, dir, "merge-base "+shellQuote(rev)+" "+shellQuote(v.baseRef(ctx, dir)))
 		if err != nil {
 			return never
 		}

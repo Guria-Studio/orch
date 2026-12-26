@@ -3,6 +3,7 @@ package verify
 import (
 	"context"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 )
@@ -12,10 +13,15 @@ import (
 // engine.OneShot cannot live inside it), reaches of the unexported.
 var (
 	ReadyPoll = &readyPoll
-	Checklist = checklist
 	WithRules = withRules
 	Run       = run
 )
+
+// Checklist is checklist's text.
+func Checklist(dir, configured string) string {
+	list, _ := checklist(dir, configured, guard.Checkout{})
+	return list
+}
 
 // Reviewer is v.reviewer.
 func Reviewer(v Verifier, writer model.Backend) model.Backend {
@@ -25,5 +31,6 @@ func Reviewer(v Verifier, writer model.Backend) model.Backend {
 
 // Rules is v.rules.
 func Rules(v Verifier, taskID, dir string, changed []string) []knowledge.Lesson {
-	return v.rules(taskID, dir, changed)
+	rules, _ := v.rules(taskID, dir, changed, guard.Checkout{})
+	return rules
 }
