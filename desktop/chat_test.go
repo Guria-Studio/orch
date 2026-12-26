@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,6 +68,14 @@ func fakeAgent() {
 					_ = f.Close()
 				}
 			}
+			if gate := os.Getenv("DESKTOP_FAKE_GATE"); gate != "" {
+				// A slow start: say through one FIFO we are here, and answer
+				// once the test closes the other.
+				if f, err := os.OpenFile(gate+".here", os.O_WRONLY, 0); err == nil { // #nosec G304 G703 -- the FIFOs the test made
+					_ = f.Close()
+				}
+				_, _ = os.ReadFile(gate + ".go") // #nosec G304 G703
+			}
 			if fifo := os.Getenv("DESKTOP_FAKE_HANG_INIT"); fifo != "" {
 				// Never answer; tell the test (through a FIFO, if named) we
 				// are here, and our pid.
@@ -99,13 +108,13 @@ func fakeAgent() {
 				} `json:"params"`
 			}
 			_ = json.Unmarshal(in.Bytes(), &p)
-			if p.Params.SessionID != "s1" {
+			if p.Params.SessionID != "s1" || os.Getenv("DESKTOP_FAKE_REFUSE_LOAD") != "" {
 				send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32002, "message": "no session " + p.Params.SessionID}})
 				continue
 			}
 			reply(nil)
 		case "session/new":
-			res := map[string]any{"sessionId": "s1", "configOptions": []any{
+			res := map[string]any{"sessionId": cmp.Or(os.Getenv("DESKTOP_FAKE_NEW_SESSION"), "s1"), "configOptions": []any{
 				map[string]any{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
 					"options": []any{map[string]string{"value": "a"}, map[string]string{"value": "b"}}},
 			}}
