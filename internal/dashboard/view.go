@@ -145,10 +145,7 @@ func (s *Server) loadView(ctx context.Context) (projectView, error) {
 // load is skipped on purpose, so the page still opens: no task is small then,
 // and only the advice that holds on any route is left.
 func (s *Server) sizes(tasks []model.Task) (map[string]bool, map[string][]advicePayload) {
-	rtr, err := router.Load(s.paths.RouterYAML())
-	if err != nil {
-		rtr = nil
-	}
+	rtr, _ := router.Load(s.paths.RouterYAML())
 	small := map[string]bool{}
 	for _, t := range tasks {
 		if rtr.SmallTasks(t.Model) {

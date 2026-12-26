@@ -178,7 +178,7 @@ where an agent could still open one by its path.
 **What the window reads** (F28.5.T1 writes it). New optional fields, absent when
 there is nothing to say and absent from an older orch:
 
-    task (/api/tasks, /api/tasks/{id}):  task_size?: "small"
+    task (/api/tasks, /api/task/{id}):  task_size?: "small"
                                          advice?: { kind: string; value: number; limit: number }[]
     route (/api/router):                 task_size?: "small"
                                          skills_off?: "all" | "partial" | "none"   // small routes only
