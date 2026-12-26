@@ -85,6 +85,9 @@ func TestParseReportsAFieldItDidNotRead(t *testing.T) {
 		field("**Estimate** 2h.", "Estimate"),
 		// A note between the label and its colon.
 		field("- **Files** (new):\n  - `src/a.go`\n  - `src/b.go`", "Files"),
+		field("- **Files** (new (v2)):\n  - `src/a.go`", "Files"),
+		field("**Files** — new:\n\n- `src/a.go`", "Files"),
+		field("**Files** [new]:\n- src/a.go", "Files"),
 		field("- **Estimate** (hours): 2", "Estimate"),
 		field("- **Model** (route): claude/sonnet", "Model"),
 		field("- **Files (new):**\n  - `src/a.go`", "Files"),
@@ -195,6 +198,7 @@ func TestParseReportsAPathItDidNotTake(t *testing.T) {
 		{list + "  - n/a", "", "", ""},
 		{list + "  - `a.go`\n\n- No toques `src/b.go`.", "", "", ""},
 		{list + "  - `a.go`\n\n- `src/b.go` es generado.", "", "", ""},
+		{list + "  - `a.go`\n\n- `src/b.go`: no lo toques.", "", "", ""},
 		{list + "  - `a.go`\n\nCorré:\n\n- `make lint`\n- `scripts/x.sh`", "", "", ""},
 		{list + "  - `a.go`\n- **Reason**: x\n  - src/b.go", "", "", ""},
 		{list + "  - `a.go`\n- **Verify**: `make`\n  - src/b.go", "", "", ""},
@@ -345,6 +349,8 @@ func TestParseDoesNotReportAQuotedField(t *testing.T) {
 			}
 		}
 	}
+	// The task does not give a field that only its example has.
+	checkDropped(t, []droppedCase{{"- **Model:** a\n\n~~~\n- **Model**: b\n~~~", "7", "línea 7 (campo Model)", fieldForm("Model")}})
 	// The mark in inline code opens nothing.
 	if got := droppedIn(parseSpec(droppedHead + "Usa `<!--`.\n\n- **Model:** a\n")); len(got) != 1 {
 		t.Errorf("warnings = %q, want one", got)
@@ -362,6 +368,28 @@ func TestAHeaderEndsAnOpenQuote(t *testing.T) {
 	}
 }
 
+// The mark that closes an example with a task in it does not open another.
+func TestAFenceWithAHeaderInsideStillCloses(t *testing.T) {
+	const example = "~~~\n### F1.1.T8 — Ej\n\n### F1.1.T9 — Ej\n- **Model**: a\n~~~\n"
+	warning := func(line, problems, form string) []string {
+		return []string{specName + ":" + line + ": task F1.1.T9: no se leyó: " + problems + ". Forma correcta: " + form}
+	}
+	for text, want := range map[string][]string{
+		example + "- **Model**: real\n- **Estimate**: ~2h\n": warning("13",
+			"línea 13 (campo Model repetido: reemplaza al de la línea 11), línea 14 (campo Estimate sin un número al inicio)",
+			twiceForm+"; "+hoursForm),
+		// The next one is a pair again.
+		example + "~~~\n- **Estimate:** 1h\n~~~\n- **Estimate**: ~2h\n": warning("16",
+			"línea 16 (campo Estimate sin un número al inicio)", hoursForm),
+		// This one opens: nobody closed the first.
+		"~~~\n### F1.1.T9 — Ej\n\n~~~markdown\n- **Model:** a\n~~~\n": nil,
+	} {
+		if got := droppedIn(parseSpec(droppedHead + text)); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q:\nwarnings = %q\n    want %q", text, got, want)
+		}
+	}
+}
+
 // A false warning costs more trust than a missed one.
 func TestParseDoesNotReportASentence(t *testing.T) {
 	const fields = "\n\n- **Model**: a\n- **Estimate**: 2h\n- **Reason**: r\n- **Files**:\n  - `a.go`\n"
@@ -374,6 +402,7 @@ func TestParseDoesNotReportASentence(t *testing.T) {
 		"**Dependencies** F1.1.T2 must land first.",
 		"**Estimate** 0 means there is none.",
 		"**Files** (all of them) are generated.",
+		"**Files** that the test reads:\n\n- `src/a.go`",
 		"**Model** (claude/sonnet) is the one of the route.",
 		"Model: the one of the route.",
 		"- Model names are lower case.",

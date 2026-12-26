@@ -389,7 +389,7 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 				SourceFile:  sourcePath, Line: lineno,
 			}
 			taskState = "desc"
-			quoted = quote{}
+			quoted.taskBegins()
 			continue
 		}
 

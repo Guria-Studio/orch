@@ -29,6 +29,8 @@ var (
 	reDepsValue     = regexp.MustCompile("^`?\\pL+[-.]?\\d[\\w.-]*`?" + valueEnd)
 	// A note in parentheses, and not the group of app/(auth)/page.tsx.
 	reParens = regexp.MustCompile(`(^|\s)\([^)]*\)`)
+	// What is left of **Files** — new: and **Files** [new]: after the label.
+	reLabelNote = regexp.MustCompile(`^(?:[(\[]|[—–-]\s).*:$`)
 
 	// What may follow a path that opens a bullet, when it is not a sentence.
 	rePathNote   = regexp.MustCompile("^[`*]*(?:\\s*$|\\s*[,;:(—–]|\\s+-\\s)")
@@ -90,12 +92,20 @@ func (l taskLine) plain() (text, why string) {
 // quote follows the ~~~ fences and HTML comments of a spec, whose lines are
 // examples for a task's warning. The parser reads a header inside one, so the
 // task it starts begins with none open.
-type quote struct{ tilde, comment bool }
+type quote struct {
+	tilde, comment bool
+	cut            bool // a task began inside a ~~~ fence, whose end is still to come
+}
+
+// taskBegins ends what is open. Of a ~~~ fence it remembers the start: its
+// closing mark does not open another.
+func (q *quote) taskBegins() { *q = quote{cut: q.tilde || q.cut} }
 
 // holds takes the marks of a line and says whether it is inside a quote.
 func (q *quote) holds(line string) bool {
-	if !q.comment && strings.HasPrefix(strings.TrimSpace(line), "~~~") {
-		q.tilde = !q.tilde
+	if mark := strings.TrimSpace(line); !q.comment && strings.HasPrefix(mark, "~~~") {
+		closes := q.tilde || q.cut && strings.Trim(mark, "~") == ""
+		q.tilde, q.cut = !closes, false
 		return true
 	}
 	if q.tilde {
@@ -317,7 +327,7 @@ func looseField(text, next string, own, belowField bool) (key, label string, ok 
 	if !known {
 		return "", "", false
 	}
-	if key == "files" && value == "" {
+	if key == "files" && (value == "" || reLabelNote.MatchString(value)) {
 		if m := reBullet.FindStringSubmatch(next); m != nil && len(listedPaths(m[1], false)) > 0 {
 			return key, label, true
 		}
