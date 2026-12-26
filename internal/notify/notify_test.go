@@ -892,3 +892,11 @@ func TestSupervisionMessagesCleanWhatTheyName(t *testing.T) {
 		})
 	}
 }
+
+// After a red CI no attempt is running, so there is no time to say.
+func TestHandedOverWithNoTimeSaysNone(t *testing.T) {
+	want := ":arrow_right: orch: task `F1.T3` goes from `a` to `b`: its CI kept failing"
+	if got := sentText(t, func(n *Notifier) { n.HandedOver(context.Background(), "F1.T3", "a", "b", "ci", 0) }); got != want {
+		t.Errorf("sent\n  %q\nwant\n  %q", got, want)
+	}
+}
