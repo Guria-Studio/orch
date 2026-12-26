@@ -105,6 +105,11 @@ func (e *OverBudgetError) Error() string {
 
 // VerifyResult is the verdict on one attempt's work.
 type VerifyResult struct {
+	// E2EFailed: an E2E command failed. E2ERan: every E2E command of the
+	// moment ran and passed. NeedsPerson are the E2E test files changed after a
+	// failure: the work is not sent back. All zero without verify.e2e_smoke.
+	E2EFailed, E2ERan bool
+	NeedsPerson       []string
 	// Failure is what failed, written for the agent's next attempt; empty
 	// when the work passes.
 	Failure string
@@ -239,6 +244,11 @@ type VerifyRequest struct {
 	// smoke flows; ClosesPhase is the full suite, which a task also takes when
 	// its phase lacks a closing task or its id says no package.
 	ClosesPackage, ClosesPhase bool
+	// E2EMarked: an E2E run of the task failed and none has passed since, so a
+	// changed E2E test stops the verify. E2EFailedHead is the commit it failed
+	// at, "" when unknown. Both are zero without verify.e2e_smoke.
+	E2EMarked     bool
+	E2EFailedHead string
 	// Title, Description and SpecRef are the task's, for the reviewer to
 	// check the change against (#539).
 	Title, Description, SpecRef string

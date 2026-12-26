@@ -97,6 +97,9 @@ func (v Verifier) Verify(ctx context.Context, req contract.VerifyRequest) contra
 // check is Verify without the description of the change.
 func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) contract.VerifyResult {
 	timeout := time.Duration(v.Cfg.TimeoutS) * time.Second
+	if res, stop := v.guardTests(ctx, req); stop {
+		return res
+	}
 	changed := v.changedFiles(ctx, req.TaskID, req.Dir)
 	if v.RequireTests {
 		if failure := requireTests(changed); failure != "" {
@@ -213,14 +216,18 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 	}
 	env = withVar(env, "ORCH_E2E_VIDEO="+video)
 	res := contract.VerifyResult{Probes: probes}
+	byMoment, skipped := v.Cfg.E2EByMoment(), false
 	for _, c := range commands {
 		if out, err := timed(&res.Commands, c, kindE2E, func() (string, error) { return run(ctx, req.Dir, env, c, timeout) }); notFound(err) {
 			skipNotFound(req.TaskID, key, c, out)
+			skipped = true
 		} else if err != nil {
 			res.Failure = commandFailed(c, err, out, " against the running app")
+			res.E2EFailed = byMoment
 			break
 		}
 	}
+	res.E2ERan = byMoment && len(commands) > 0 && !skipped && res.Failure == ""
 	if report == "" || len(commands) == 0 {
 		return res
 	}

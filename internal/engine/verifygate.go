@@ -85,6 +85,7 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 	}
 	baseMoved := s.Opts.LocalMerge && s.catchUpBase(ctx, d.Req.TaskID)
 	closesPackage, closesPhase := s.e2eMoment(d.Req.TaskID)
+	marked, failedHead, _ := s.e2eMark(d.Req.TaskID)
 	res := s.Verifier.Verify(ctx, VerifyRequest{
 		TaskID: d.Req.TaskID, Attempt: attempt, Writer: d.Req.Route.Backend, Dir: d.Cwd, Env: d.Env,
 		Title: task.Title, Description: task.Description, SpecRef: task.SpecRef,
@@ -92,6 +93,7 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 		SkipReview:   skipReview,
 
 		ClosesPackage: closesPackage, ClosesPhase: closesPhase,
+		E2EMarked: marked, E2EFailedHead: failedHead,
 	})
 	out.VerifyFailure, out.E2E, out.Verify = res.Failure, res.E2E, &res
 	out.VerifyBaseMoved = out.VerifyBaseMoved || baseMoved
@@ -221,6 +223,15 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 		event, extra = EventVerifyFailed, map[string]any{
 			"attempt": s.verifyAttempts[id] + 1, "reason": truncateReason(res.Failure), "sent_back": sentBack,
 		}
+	}
+	if res.E2EFailed {
+		extra["e2e_failed"], extra["head_sha"] = true, res.HeadSHA
+	}
+	if len(res.NeedsPerson) > 0 {
+		extra["needs_person"] = res.NeedsPerson
+	}
+	if res.E2ERan && res.Failure == "" {
+		extra["e2e_ran"] = true
 	}
 	if len(res.Findings) > 0 {
 		extra["findings"] = res.Findings

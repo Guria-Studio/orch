@@ -187,6 +187,9 @@ type Verify struct {
 	// E2ESmoke turns on E2E by moment (F30): the short commands a package's
 	// closing task runs, E2E being the full suite a phase's closing task does.
 	E2ESmoke []string `yaml:"e2e_smoke"`
+	// E2ETests are the E2E test files: with E2ESmoke, one changed after a test
+	// failed stops the task for a person.
+	E2ETests []string `yaml:"e2e_tests"`
 	// E2EReport is the Playwright JSON report the E2E commands write,
 	// relative to the worktree. Set, verify keeps the results and what the
 	// tests left (screenshots, videos, traces) under the state directory.

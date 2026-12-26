@@ -1023,6 +1023,7 @@ verify:
     probes: []          # content checks once it answers; see below (#520)
   e2e: []               # run against the app, with ORCH_APP_URL set
   e2e_smoke: []         # turns on E2E by moment: smoke and full suite at closing tasks
+  e2e_tests: ["tests/e2e/**", "e2e/**", "**/*.e2e.*", "**/playwright.config.*"]  # default; see below
   e2e_report: ""        # Playwright's JSON report, relative to the worktree
   max_attempts: 2
   timeout_s: 600
@@ -1155,6 +1156,22 @@ moment the verify starts, the same way for a first run, a resumed one and the
 re-verify before a merge. `suite` is on the `e2e_report` event and the
 evidence's `e2e`. Without `e2e_smoke` every task runs `e2e`, and there is no
 `suite`.
+
+**A failing E2E test.** Only with `e2e_smoke`. An E2E command that fails marks
+the task. The mark ends only with a passed verify in which every E2E command of
+the moment really ran: a block, a send-back, a new run, an accept, or a command
+that is not found (exit 127) leaves it. While marked, the next verify looks,
+before any command, for a file that matches `e2e_tests` and exists on the base,
+or any `playwright.config.*` (a new one too), that differs from where the branch
+left the base and is not as it was when the test failed. One such file blocks
+the task for you, with no send-back, and the reason says which test failed,
+which files changed, and what to do: if the change is right, commit it on the
+base and set the task to todo; if not, set it to todo and the agent starts over.
+
+What it does not see: a change that is not committed (a file git ignores), a
+helper or fixture outside `e2e_tests`, the `package.json` script a command runs,
+a new test file that carries `test.only` (Playwright's `forbidOnly` covers it),
+and a base ref the agent moved in the worktree.
 
 `ocr_provider` (default `openrouter`) will name the provider of your Open Code
 Review settings that an OCR review goes through; **nothing reads it yet**

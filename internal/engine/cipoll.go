@@ -790,6 +790,7 @@ func (p *CIPoller) startReverify(ctx context.Context, s *Scheduler, row state.Ta
 		SkipReview:   true,
 	}
 	req.ClosesPackage, req.ClosesPhase = s.e2eMoment(row.ID)
+	req.E2EMarked, req.E2EFailedHead, _ = s.e2eMark(row.ID)
 	pending := &pendingReverify{result: make(chan VerifyResult, 1), wtPath: wtPath, base: base}
 	if p.reverifying == nil {
 		p.reverifying = map[string]*pendingReverify{}
@@ -820,6 +821,9 @@ func (p *CIPoller) collectReverify(ctx context.Context, s *Scheduler, row state.
 		return p.pushMerged(ctx, s, row, pending.base, true, pending.queue)
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(res.Failure), "\n")
+	if p.reverifyE2E(ctx, s, row, res) {
+		return true
+	}
 	if p.conflictAttempts[row.ID] >= p.ConflictRetries {
 		p.dropWorktree(ctx, s, row.ID)
 		p.block(ctx, s, row, truncateReason("merging "+pending.base+" into the PR broke the local verify: "+first), false)

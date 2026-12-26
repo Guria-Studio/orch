@@ -201,7 +201,13 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// Work the local verify failed is not published either. While the agent
 	// has send-backs left its worktree is kept as it is, for the retry.
 	verifyFailed := !stopped && !agentBlocked && out.Result.Success && out.VerifyFailure != ""
-	sendBack := verifyFailed && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
+	// An E2E test changed after it failed is a person's to judge.
+	var needsPerson []string
+	var e2eFailed bool
+	if out.Verify != nil {
+		needsPerson, e2eFailed = out.Verify.NeedsPerson, out.Verify.E2EFailed
+	}
+	sendBack := verifyFailed && len(needsPerson) == 0 && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
 	// Work the pre-PR guard refused is blocked, not sent back: a secret the
 	// agent already committed stays in the branch's history.
 	guardBlocked := !stopped && !agentBlocked && !verifyFailed && out.Result.Success && out.GuardBlock != ""
@@ -210,7 +216,9 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		entry.ReviewUnavailable = out.Verify.ReviewUnavailable
 	}
 	entry.VerifyNote = verifyNote(out.Verify)
-	if !stopped && !agentBlocked && out.Result.Success {
+	// An E2E failure is recorded also when the agent blocked itself: it is
+	// what marks the task.
+	if !stopped && (!agentBlocked || e2eFailed) && out.Result.Success {
 		s.recordVerify(ctx, entry, out.Verify, out.VerifyBaseMoved, sendBack)
 	}
 	tidyOut := out
@@ -250,6 +258,8 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		return s.keepAgentBlock(ctx, entry)
 	case sendBack:
 		return s.sendBack(ctx, entry, out)
+	case verifyFailed && len(needsPerson) > 0:
+		return s.blockTask(ctx, entry, s.needsPersonReason(entry.Task.ID, needsPerson), out)
 	case verifyFailed:
 		return s.blockTask(ctx, entry, verifyBlockReason(out.VerifyFailure), out)
 	case guardBlocked:
