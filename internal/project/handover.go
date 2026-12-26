@@ -57,6 +57,28 @@ func newestHandover(events []Event, from func(string) bool) (Handover, bool) {
 	return Handover{}, false
 }
 
+// TaskHandover is one hand-over of the list a person reads.
+type TaskHandover struct {
+	Task, From, To, Cause, At string
+}
+
+// Handovers is every hand-over of the log, oldest first: the `escalate` events
+// with a cause. One with none was written before F29. The open models' list and
+// `orch metrics` count from here, so they cannot disagree.
+func Handovers(events []Event) []TaskHandover {
+	var out []TaskHandover
+	for _, e := range events {
+		h := TaskHandover{
+			Task: e.TaskID, From: text(e.Extra["from_route"]), To: text(e.Extra["to_route"]),
+			Cause: text(e.Extra["cause"]), At: e.TS,
+		}
+		if e.EventType == "escalate" && h.Cause != "" && h.From != "" {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 // editedModel reports whether a task_edited's fields hold model. The list is
 // []any as the database returns it.
 func editedModel(fields any) bool {

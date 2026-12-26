@@ -69,6 +69,18 @@ func ServerURL(route model.RouteEntry, piDir string) string {
 	return p.BaseURL
 }
 
+// ServerKey is ServerURL as a server is told from another: a final slash of
+// its path is not one.
+func ServerKey(route model.RouteEntry, piDir string) string {
+	server := ServerURL(route, piDir)
+	u, err := url.Parse(server)
+	if err != nil {
+		return server
+	}
+	u.Path, u.RawPath = strings.TrimRight(u.Path, "/"), strings.TrimRight(u.RawPath, "/")
+	return u.String()
+}
+
 // PiAgentDir is the directory pi reads models.json from, as pi resolves it
 // (getAgentDir and normalizePath of pi's coding-agent): PI_CODING_AGENT_DIR,
 // with "~" and file:// expanded, else ~/.pi/agent. "" when it cannot be told:
