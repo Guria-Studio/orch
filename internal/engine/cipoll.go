@@ -850,6 +850,7 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 			"ci_attempts":    row.CIAttempts,
 			"pr_url":         row.PRURL,
 		}); err != nil {
+			p.dropWorktree(ctx, s, row.ID)
 			return never("the hand-over could not be recorded: " + err.Error())
 		}
 		s.startAfresh(task.ID)
@@ -868,6 +869,8 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 	// agent is spawned anyway on a task the database still calls done
 	// (#251).
 	if err := reopenOnPR(ctx, s, row, task, route, wtPath, "CI failed; re-dispatching with logs"); err != nil {
+		// Just rebuilt: nothing in it that the next try does not write again.
+		p.dropWorktree(ctx, s, row.ID)
 		p.unsent(ctx, s, row, ciUnsent, err.Error())
 		return false
 	}

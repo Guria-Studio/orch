@@ -175,6 +175,7 @@ type fakeCIWorktree struct {
 	dir         string
 	recreateErr error
 	recreated   []string
+	removed     []string
 	// merge is what MergeBase answers: a branch already up to date unless set.
 	merge             worktree.MergeResult
 	mergeErr, pushErr error
@@ -194,7 +195,10 @@ func (w *fakeCIWorktree) Push(context.Context, string) error {
 	return w.pushErr
 }
 
-func (w *fakeCIWorktree) Remove(context.Context, string) error { return nil }
+func (w *fakeCIWorktree) Remove(_ context.Context, taskID string) error {
+	w.removed = append(w.removed, taskID)
+	return nil
+}
 
 func (w *fakeCIWorktree) Recreate(_ context.Context, taskID string) (string, error) {
 	w.recreated = append(w.recreated, taskID)
@@ -1927,5 +1931,17 @@ func TestAQueueHeadWhosePushIsRefusedIsBlocked(t *testing.T) {
 	}
 	if got, _ := f.s.Queue.Status("Q-1"); got != model.StatusBlocked {
 		t.Errorf("status = %q, want blocked", got)
+	}
+}
+
+// The worktree a failed send-back rebuilt does not stay until the run ends.
+func TestAFailedReopenDropsTheWorktree(t *testing.T) {
+	f := redFixture(t, 0)
+	strict := newStrictBackend(map[string]model.Status{"C-1": model.StatusDone})
+	strict.failTransitionTo = map[model.Status]error{model.StatusTodo: errors.New("database is locked")}
+	f.s.Backend = eventsBackend{strict, f.backend}
+	f.poll(t)
+	if !slices.Equal(f.wt.removed, []string{"C-1"}) {
+		t.Errorf("removed = %v, want C-1", f.wt.removed)
 	}
 }
