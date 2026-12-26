@@ -934,3 +934,48 @@ func TestProjectNameFallsBackToTheID(t *testing.T) {
 		t.Errorf("project_name = %q, want the id as the fallback", got)
 	}
 }
+
+// The page at the portfolio's root asks what it is on before anything else, as
+// it does on a project's: the answer is what keeps it from asking for a project
+// that is not there. A project's own answer does not change under the prefix.
+func TestThePortfolioSaysWhatItIs(t *testing.T) {
+	p := newPortfolio(t, PortfolioOptions{
+		Projects: []PortfolioProject{{ID: "demo", Server: portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})}},
+	})
+	for path, want := range map[string]string{
+		"/api/whoami":        `{"profile":"operator","portfolio":true}`,
+		"/p/demo/api/whoami": `{"profile":"operator"}`,
+	} {
+		rec := httptest.NewRecorder()
+		p.Handler().ServeHTTP(rec, localRequest(path))
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+			t.Errorf("%s = %d %s, want 200 %s", path, rec.Code, got, want)
+		}
+	}
+
+	req := localRequest("/api/whoami")
+	req.Host = "evil.example"
+	rec := httptest.NewRecorder()
+	p.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("a foreign Host got %d from /api/whoami, want 403", rec.Code)
+	}
+}
+
+// /p/<id> is a portfolio's prefix, and the page reads it off its own address.
+// A dashboard of one project has none: a tab left there by a portfolio on the
+// same port goes to the project, as the page's own router used to send it. Not
+// a 301, which the browser would keep for the next portfolio.
+func TestAPortfoliosAddressOnASingleProjectOpensTheProject(t *testing.T) {
+	s := portfolioServer(t, "demo", ProfileOperator, "", &fakeState{})
+	for path, want := range map[string]string{
+		"/p/demo/":                    "/",
+		"/p/mi%20app/cost/budget":     "/",
+		"/p/demo/?token=abc&status=x": "/?token=abc&status=x",
+	} {
+		resp := get(t, s, path)
+		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != want {
+			t.Errorf("%s = %d to %q, want 302 to %q", path, resp.StatusCode, resp.Header.Get("Location"), want)
+		}
+	}
+}

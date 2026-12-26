@@ -25,8 +25,10 @@ import (
 // (G8.2/F3.3), and this type contains no second copy of the access model to
 // drift from the first.
 //
-// The only route it serves itself is `/api/portfolio`: the one question that
-// cannot be answered by any single project.
+// The only data it serves itself is `/api/portfolio`: the one question that
+// cannot be answered by any single project. `/api/whoami` tells the page that
+// this is where it is, so that it asks for nothing of a project here; any other
+// data route is a 404, as on a project's own server.
 //
 // # Operator only, and what that does and does not mean
 //
@@ -163,6 +165,13 @@ func NewPortfolio(opts PortfolioOptions) (*Portfolio, error) {
 	}
 
 	p.mux.Handle("GET /api/portfolio", p.own(http.HandlerFunc(p.handlePortfolio)))
+	p.mux.Handle("GET /api/whoami", p.own(http.HandlerFunc(p.handleWhoami)))
+	// The same rule as a project's server (registerRoutes): a project's route
+	// asked for here is a 404 in JSON and never the page, which would read its
+	// own HTML as the answer.
+	for _, prefix := range notFoundPrefixes {
+		p.mux.Handle(prefix, p.own(http.HandlerFunc(handleAPINotFound)))
+	}
 	// One pattern for every project, and the id looked up: never the id in a
 	// pattern. It is a folder's name, and ServeMux reads "mi app" as a method
 	// and {x} as a wildcard; what it cannot parse panics, which took every
@@ -283,6 +292,10 @@ func unknownProject(id string) http.HandlerFunc {
 		// routes exist to an unauthenticated caller, which does not apply here.
 		writePlain(w, http.StatusNotFound, fmt.Sprintf("no project %q in this portfolio", id))
 	}
+}
+
+func (p *Portfolio) handleWhoami(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, whoamiPayload{Profile: string(p.cfg.Profile), Portfolio: true})
 }
 
 func (p *Portfolio) handlePortfolio(w http.ResponseWriter, r *http.Request) {
