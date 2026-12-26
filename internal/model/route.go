@@ -95,6 +95,10 @@ type RouteEntry struct {
 	Failover []string `yaml:"failover,omitempty"`
 }
 
+// NoHandoverRoute is in the reason of every task blocked because there is no
+// route to hand it to (F29). What the published page says of one goes by it.
+const NoHandoverRoute = "no route to hand it to"
+
 // SmallTasks reports whether the route takes small tasks only.
 func (e RouteEntry) SmallTasks() bool {
 	return e.TaskSize != nil && *e.TaskSize == TaskSizeSmall

@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"strings"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/model"
@@ -115,6 +116,9 @@ func latestBlockSignals(events []state.Event) map[string]blockSignal {
 		default:
 			continue
 		}
+		if reason, _ := e.Extra["reason"].(string); strings.Contains(reason, model.NoHandoverRoute) {
+			sig.kind = "no_route"
+		}
 		at, ok := state.ParseTS(e.TS)
 		if !ok {
 			continue
@@ -141,6 +145,9 @@ func translateReason(lang string, sig blockSignal, hasSignal bool) string {
 		return ciBlockedReason[lang]
 	case "block":
 		return notStartedReason[lang]
+	case "no_route":
+		// Neither a failed attempt nor a broken setup the client can name.
+		return genericBlockedReason[lang]
 	}
 	if phrase, ok := reasonPhrases[lang][sig.class]; ok {
 		return phrase
