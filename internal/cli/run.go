@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/config"
@@ -21,6 +22,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/findings"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
+	"github.com/Guria-Studio/orch/internal/ocrtool"
 	"github.com/Guria-Studio/orch/internal/pricing"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/receipt"
@@ -216,7 +218,7 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	used := usedBackends(run.Tasks, run.Router, paths.TasksJSON())
 	warnMissingPermissions(os.Stderr, paths.Root, used)
 	warnMissingToolchain(os.Stderr, paths.Root, cfg, used)
-	warnReviewer(os.Stderr, cfg, used)
+	noteReviewer(ctx, os.Stderr, paths.Root, cfg, used)
 	if !opts.isolated {
 		noteOutdatedCLIs(ctx, os.Stderr, used, cliLatest(cfg))
 	}
@@ -241,6 +243,29 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		return withSilentExitCode(code)
 	}
 	return nil
+}
+
+// noteReviewer is warnReviewer, and for Open Code Review says where the code
+// goes, or how to approve it (F30). Whatever OCR cannot review goes to another
+// provider, so it warns too when there is none.
+func noteReviewer(ctx context.Context, w io.Writer, root string, cfg config.Config, used []string) {
+	if !doctor.OCRReviews(cfg) {
+		warnReviewer(w, cfg, used)
+		return
+	}
+	v := cfg.Verify
+	// The run's own wiring says why an approval could not be read.
+	approved := approvals.ValidOCR(v.OCRProvider, v.ReviewModel) == nil && doctor.OCRApproved(ctx, root, cfg, nil)
+	if approved {
+		_, _ = fmt.Fprintf(w, "note: %s\n", approvals.OCRSentence(v.OCRProvider, v.ReviewModel))
+	} else {
+		_, _ = fmt.Fprintln(w, "note: Open Code Review is not approved for this project on this machine, "+
+			"so it is sent nothing: run `orch approve ocr`.")
+	}
+	if !approved || !doctor.OCRUsable(ocrtool.CheckOCR(ctx, os.Environ())) {
+		cfg.Verify.Reviewer = ""
+		warnReviewer(w, cfg, used)
+	}
 }
 
 // reportRunSummary prints the summary of the run that just ended, and posts
