@@ -83,8 +83,9 @@ the repository is followed when it is yours: the base branch has it, or your
 own checkout holds it untracked (a `specs` folder linked to your notes, say).
 It is refused when the task added or changed it; without
 `dispatch.worktree_mode`, a link you committed and have not pushed to the base
-counts as the task's. So does a link in a folder where git cannot say (a broken
-or replaced `.git`, a base that is not there). `orch ci review` run by hand
+counts as the task's. So does a link in a task's worktree where git cannot say
+(a broken or replaced `.git`, a base that is not there); in your own checkout a
+base that is not there is compared with `HEAD`. `orch ci review` run by hand
 refuses a checklist that is a link out of the repository. What a review goes
 without is in its record (`brief_left_out`); what a task's prompt goes without
 is a

@@ -81,13 +81,35 @@ func TestReadRepoFileRefusesATaskLinkGitCannotJudge(t *testing.T) {
 		refused(t, work, Checkout{Base: "main", Own: repo})
 	})
 	t.Run("a base id that is not there", func(t *testing.T) {
-		repo, _, _, outside := setup(t)
-		if err := os.Symlink(outside, filepath.Join(repo, "spec.md")); err != nil {
-			t.Fatal(err)
+		repo, work, _, _ := setup(t)
+		git(t, work, "add", "spec.md")
+		git(t, work, "commit", "-qm", "link")
+		refused(t, work, Checkout{Base: "0123456789012345678901234567890123456789", Own: repo})
+	})
+	// Without a worktree, a project whose base is not there (on master, none
+	// configured) keeps its linked folder, tracked or not.
+	t.Run("an unknown base in the person's own checkout", func(t *testing.T) {
+		notes := t.TempDir()
+		put(t, filepath.Join(notes, "f1.md"), "the spec")
+		for _, state := range []string{"tracked", "untracked", "no commits"} {
+			repo := t.TempDir()
+			git(t, repo, "init", "-q", "-b", "master")
+			if state != "no commits" {
+				put(t, filepath.Join(repo, "a.md"), "a")
+				git(t, repo, "add", "a.md")
+				git(t, repo, "commit", "-qm", "a")
+			}
+			if err := os.Symlink(notes, filepath.Join(repo, "specs")); err != nil {
+				t.Fatal(err)
+			}
+			if state == "tracked" {
+				git(t, repo, "add", "specs")
+				git(t, repo, "commit", "-qm", "specs")
+			}
+			if _, err := ReadRepoFile(repo, "specs/f1.md", Checkout{Base: "main", Own: repo}); err != nil {
+				t.Errorf("%s: %v", state, err)
+			}
 		}
-		git(t, repo, "add", "spec.md")
-		git(t, repo, "commit", "-qm", "link")
-		refused(t, repo, Checkout{Base: "0123456789012345678901234567890123456789", Own: repo})
 	})
 	t.Run("the person's links are still read", func(t *testing.T) {
 		repo, work, base, outside := setup(t)

@@ -132,8 +132,8 @@ func links(root, rel string) []string {
 // made reports whether the task added or changed the link at rel, below root,
 // the repository of the folder dir that is being read. What the merge base has
 // is the person's, and so is what git does not track in their checkout. The
-// task can break its worktree's git, so with a checkout of the person's named,
-// whatever git cannot answer is the task's.
+// task can break its worktree's git, so in a folder that is not the person's
+// own, whatever git cannot answer is the task's.
 func (c Checkout) made(dir, root, rel string) bool {
 	if c.Base == "" {
 		return true
@@ -163,14 +163,14 @@ func (c Checkout) made(dir, root, rel string) bool {
 	}
 	fork, err := gitRead(root, "merge-base", "HEAD", c.Base)
 	if err != nil {
-		if c.Own != "" {
+		if !theirs {
 			return true
 		}
 		// No base to compare with: HEAD is what their checkout holds.
 		fork = "HEAD"
 	}
 	before, err := linkAt(root, strings.TrimSpace(fork), rel)
-	if err != nil {
+	if err != nil && !theirs { // a repository with no commits has no HEAD
 		return true
 	}
 	if before == target {
