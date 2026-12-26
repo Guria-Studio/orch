@@ -299,6 +299,10 @@ type Scheduler struct {
 	// stopping holds the children the operator asked to stop, by pid, and
 	// whether to hold their task after (#356).
 	stopping map[int]bool
+	// attempts reads how each attempt ran, for the check of an approved test
+	// change; the runner sets it.
+	attempts AttemptStore
+
 	// unverified is the finished work a dead run left behind, by task, until
 	// the ready set reaches it (#1006).
 	unverified map[string]unverifiedWork
@@ -717,6 +721,18 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// room for another agent do not matter.
 	if u, ok := s.unverified[task.ID]; ok {
 		return s.resumeVerify(ctx, task, route, u, lock), nil
+	}
+
+	// (1a') A person approved the tests the last attempt changed: its work is
+	// checked again, with no agent.
+	if s.verifies() {
+		if approval, ok := s.e2eApproval(ctx, task.ID); ok {
+			if a, ok := s.lastSuccess(ctx, task.ID); ok {
+				delete(s.retryWorktree, task.ID)
+				delete(s.verifyAttempts, task.ID)
+				return s.resumeApproved(ctx, task, route, approval, a, lock), nil
+			}
+		}
 	}
 
 	// (1b) A provider the operator turned off: the task waits, like a capped

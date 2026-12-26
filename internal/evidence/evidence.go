@@ -99,7 +99,13 @@ type Review struct {
 	Blocking    int       `json:"blocking"`
 	Findings    []Finding `json:"findings"`
 	Unavailable string    `json:"unavailable,omitempty"`
-	DurationS   float64   `json:"duration_s,omitempty"`
+	// Fallback says why Open Code Review did not run when Reviewer did.
+	Fallback string `json:"review_fallback,omitempty"`
+	// NotRead are the files Open Code Review did not read, and Second who else
+	// read the change because of them.
+	NotRead   []contract.UnreadFile `json:"not_read,omitempty"`
+	Second    string                `json:"second_reviewer,omitempty"`
+	DurationS float64               `json:"duration_s,omitempty"`
 }
 
 // Finding is a review finding without its detail: the detail is for the
@@ -109,6 +115,9 @@ type Finding struct {
 	File     string `json:"file,omitempty"`
 	Line     int    `json:"line,omitempty"`
 	Title    string `json:"title"`
+	// Level and Category are Open Code Review's, "" from another reviewer.
+	Level    string `json:"level,omitempty"`
+	Category string `json:"category,omitempty"`
 }
 
 // Diff is the change in numbers.
@@ -182,12 +191,12 @@ func Build(stateDir string, a Attempt, res contract.VerifyResult) Manifest {
 		m.Probes = append(m.Probes, Probe(p))
 	}
 	if res.Reviewer != "" || res.ReviewUnavailable != "" {
-		r := &Review{Reviewer: res.Reviewer, Model: res.ReviewModel, Findings: []Finding{}, Unavailable: res.ReviewUnavailable, DurationS: res.ReviewDurationS}
+		r := &Review{Reviewer: res.Reviewer, Model: res.ReviewModel, Findings: []Finding{}, Unavailable: res.ReviewUnavailable, Fallback: res.ReviewFallback, NotRead: res.NotRead, Second: res.SecondReviewer, DurationS: res.ReviewDurationS}
 		for _, f := range res.Findings {
 			if f.Severity == "blocking" {
 				r.Blocking++
 			}
-			r.Findings = append(r.Findings, Finding{Severity: f.Severity, File: f.File, Line: f.Line, Title: f.Title})
+			r.Findings = append(r.Findings, Finding{Severity: f.Severity, File: f.File, Line: f.Line, Title: f.Title, Level: f.Level, Category: f.Category})
 		}
 		m.Review = r
 	}

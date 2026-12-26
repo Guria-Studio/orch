@@ -233,6 +233,9 @@ func validate(cfg *Config) error {
 	if strings.TrimSpace(cfg.Verify.OCRProvider) == "" {
 		cfg.Verify.OCRProvider = DefaultOCRProvider
 	}
+	if cfg.Verify.Reviewer == "ocr" && strings.TrimSpace(cfg.Verify.ReviewModel) == "" {
+		return errors.New("verify.reviewer: ocr needs verify.review_model, the OpenRouter id of the model that reviews")
+	}
 
 	if cfg.Dashboard.Profile == "" {
 		cfg.Dashboard.Profile = "operator"

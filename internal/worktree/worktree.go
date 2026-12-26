@@ -103,8 +103,6 @@ type Manager struct {
 	// setupEnv is the environment each task's setup ran with, for the
 	// reinstall after a base merge changes a lockfile.
 	setupEnv map[string][]string
-	// handed is the tip of the branch Continue checked out, for SetAside.
-	handed map[string]string
 }
 
 // NewManager builds a Manager rooted at root. pushEnabled mirrors Python's
@@ -124,7 +122,6 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		active:      map[string]string{},
 		start:       map[string]string{},
 		setupEnv:    map[string][]string{},
-		handed:      map[string]string{},
 	}
 }
 

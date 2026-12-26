@@ -85,7 +85,7 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 	baseMoved := s.Opts.LocalMerge && s.catchUpBase(ctx, d.Req.TaskID)
 	closesPackage, closesPhase := s.e2eMoment(d.Req.TaskID)
 	req := VerifyRequest{
-		TaskID: d.Req.TaskID, Attempt: attempt, Writer: d.Req.Route.Backend, Dir: d.Cwd, Env: d.Env,
+		TaskID: d.Req.TaskID, Attempt: attempt, Writer: d.Req.Route.Backend, WriterModel: d.Req.Route.CLIModel, Dir: d.Cwd, Env: d.Env,
 		Title: task.Title, Description: task.Description, SpecRef: task.SpecRef,
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, d.Req.TaskID, attempt),
 		SkipReview:   skipReview,
@@ -198,6 +198,7 @@ func (s *Scheduler) reverifyBeforeLand(ctx context.Context, c completion, entry 
 			// The pass stands on the attempt's own review.
 			v.Reviewer, v.ReviewModel, v.ReviewUnavailable, v.Findings, v.ReviewDurationS =
 				reviewed.Reviewer, reviewed.ReviewModel, reviewed.ReviewUnavailable, reviewed.Findings, reviewed.ReviewDurationS
+			v.ReviewFallback, v.NotRead, v.SecondReviewer = reviewed.ReviewFallback, reviewed.NotRead, reviewed.SecondReviewer
 		}
 		s.done <- completion{pid: c.pid, outcome: out}
 	}()
@@ -225,6 +226,15 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 		}
 	}
 	e2eExtra(extra, *res)
+	if res.ReviewFallback != "" {
+		extra["review_fallback"] = res.ReviewFallback
+	}
+	if len(res.NotRead) > 0 {
+		extra["not_read"] = res.NotRead
+	}
+	if res.SecondReviewer != "" {
+		extra["second_reviewer"] = res.SecondReviewer
+	}
 	if res.E2ERan && res.Failure == "" {
 		extra["e2e_ran"] = true
 	}

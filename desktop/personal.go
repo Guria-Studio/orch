@@ -273,6 +273,9 @@ type PersonalOCRTool struct {
 	Other string `json:"other"`
 	// Problem is why an installed ocr could not be checked.
 	Problem string `json:"problem"`
+	// KeyCommand and TestCommand reach orch's own OCR settings.
+	KeyCommand  string `json:"keyCommand"`
+	TestCommand string `json:"testCommand"`
 	// Brew: Homebrew is here to install it with.
 	Brew bool `json:"brew"`
 }
@@ -288,8 +291,28 @@ func (s *Personal) OCRTool(ctx context.Context) PersonalOCRTool {
 	}
 	c := ocrtool.CheckOCR(ctx, env)
 	brew, _ := findCLI(home, "brew")
+	key, test, err := ocrCommands()
+	if err != nil && c.Problem == "" {
+		c.Problem = err.Error()
+	}
 	return PersonalOCRTool{
+		KeyCommand: key, TestCommand: test,
 		Installed: c.Installed, Version: c.Version, Minimum: ocrtool.MinOCRVersion, TooOld: c.TooOld,
 		Problem: approvals.Printable(c.Problem), Other: approvals.Printable(c.Other), Brew: brew != "",
 	}
+}
+
+// ocrCommands are the commands the person runs to set the key and to test it,
+// both against orch's own OCR settings, the ones its reviews read.
+func ocrCommands() (key, test string, err error) {
+	dir, err := ocrtool.Home()
+	if err != nil {
+		return "", "", err
+	}
+	// One that does not show would not be what the person reads.
+	if approvals.Printable(dir) != dir {
+		return "", "", fmt.Errorf("the path of %s has characters that do not show", approvals.Printable(dir))
+	}
+	arg := "'" + strings.ReplaceAll(dir, "'", `'\''`) + "'"
+	return "mkdir -p -m 700 " + arg + " && OCR_HOME=" + arg + " ocr config provider", "OCR_HOME=" + arg + " ocr llm test", nil
 }

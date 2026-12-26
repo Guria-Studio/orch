@@ -234,3 +234,37 @@ func TestVerifySaysWhetherTheE2EFailedOrRan(t *testing.T) {
 		}
 	}
 }
+
+// A person's approval lets through the contents they saw and nothing else.
+func TestOnlyTheApprovedContentsPass(t *testing.T) {
+	const login, cart = "tests/e2e/login.spec.ts", "tests/e2e/cart.spec.ts"
+	for name, c := range map[string]struct {
+		change func(guardRepo)
+		needs  []string
+	}{
+		"what was approved":    {change: func(guardRepo) {}},
+		"a later content":      {change: func(r guardRepo) { r.write(login, "other\n") }, needs: []string{login}},
+		"another file":         {change: func(r guardRepo) { r.write(cart, "other\n") }, needs: []string{cart}},
+		"a removal not seen":   {change: func(r guardRepo) { r.git("rm", "-q", login) }, needs: []string{login}},
+		"an approved removal":  {change: func(r guardRepo) { r.git("rm", "-q", "playwright.config.js") }},
+		"back after a removal": {change: func(r guardRepo) { r.write("web/playwright.config.js", "other\n") }, needs: []string{"web/playwright.config.js"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newGuardRepo(t)
+			r.write(login, "approved\n")
+			r.commit("repair")
+			approved := map[string]string{login: r.git("rev-parse", "HEAD:"+login), "playwright.config.js": "", "web/playwright.config.js": ""}
+			if name == "back after a removal" {
+				r.git("rm", "-q", "web/playwright.config.js")
+				r.commit("removed")
+			}
+			c.change(r)
+			r.commit("after")
+
+			needs, _ := r.verify("", func(_ *verify.Verifier, req *engine.VerifyRequest) { req.E2EApproved = approved })
+			if !slices.Equal(needs, c.needs) {
+				t.Errorf("needs a person for %v, want %v", needs, c.needs)
+			}
+		})
+	}
+}

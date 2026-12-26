@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Guria-Studio/orch/internal/guard"
 )
 
 // The unsaved text of file tabs, kept in one private file of the app's config
@@ -105,18 +107,7 @@ func draftsPath(dev bool) string {
 // holdsSecrets says whether path names a file that usually holds secrets; no
 // copy of its text is made.
 func holdsSecrets(path string) bool {
-	name := strings.ToLower(filepath.Base(path))
-	switch name {
-	case ".env.example", ".env.sample", ".env.template":
-		return false
-	case ".env", ".envrc", "id_rsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk",
-		".netrc", ".npmrc", ".pgpass", ".git-credentials", "credentials":
-		return true
-	}
-	if strings.HasPrefix(name, ".env.") {
-		return true
-	}
-	return slices.Contains([]string{".pem", ".key", ".p12", ".pfx"}, filepath.Ext(name))
+	return guard.SecretFile(filepath.ToSlash(path))
 }
 
 // queue takes the next turn at the file, so that calls reach it one at a time

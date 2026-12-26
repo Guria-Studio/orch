@@ -81,7 +81,13 @@ func (a managerAdapter) PushForward(_ context.Context, taskID string) error {
 	return a.m.PushForward(taskID)
 }
 
-func (a managerAdapter) SetAside(_ context.Context, taskID string) error { return a.m.SetAside(taskID) }
+func (a managerAdapter) SetAside(_ context.Context, taskID string) (string, error) {
+	return a.m.SetAside(taskID)
+}
+
+func (a managerAdapter) ForgetHanded(taskID string) { a.m.ForgetHanded(taskID) }
+
+func (a managerAdapter) HasRemote() bool { return a.m.HasRemote() }
 
 func (a managerAdapter) PushKeeping(_ context.Context, taskID string) (worktree.Replaced, error) {
 	return a.m.PushKeeping(taskID)
@@ -89,6 +95,14 @@ func (a managerAdapter) PushKeeping(_ context.Context, taskID string) (worktree.
 
 func (a managerAdapter) Remove(_ context.Context, taskID string) error {
 	return a.m.Remove(taskID)
+}
+
+func (a managerAdapter) Head(_ context.Context, taskID string) (string, error) {
+	return a.m.Tip(taskID)
+}
+
+func (a managerAdapter) Reopen(_ context.Context, taskID, baseBranch string, setupEnv []string) (string, error) {
+	return a.m.Reopen(taskID, baseBranch, setupEnv)
 }
 
 func (a managerAdapter) Continue(_ context.Context, taskID, baseBranch string, setupEnv []string) (string, bool, error) {

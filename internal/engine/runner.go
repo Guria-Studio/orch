@@ -201,6 +201,8 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 	signals, stop := r.signalSource()
 	defer stop()
 
+	s.attempts = r.Attempts
+
 	// Resume: adopt or clear whatever a previous run left behind before
 	// dispatching anything new, or a crashed orch's rows would hold tasks
 	// in-progress forever and their slots would never come back.

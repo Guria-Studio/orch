@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -297,5 +298,34 @@ func TestOCRToolSaysAnotherProgram(t *testing.T) {
 	got := s.OCRTool(context.Background())
 	if got.Other != filepath.Join(os.Getenv("PATH"), "ocr") || got.Version != "" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// The key and the test go to orch's own OCR settings, and the command shown is
+// the one that runs, whatever HOME is called.
+func TestOCRToolCommandsUseOrchsOwnSettings(t *testing.T) {
+	s, _, _ := personalEnv(t, ocrConfig)
+	home := filepath.Join(t.TempDir(), "o'neil $x")
+	t.Setenv("HOME", home)
+	got := filepath.Join(t.TempDir(), "got")
+	fakeTools(t, map[string]string{"ocr": `echo "$OCR_HOME|$*" >> ` + got})
+	tool := s.OCRTool(context.Background())
+	if err := os.Remove(got); err != nil { // what the check ran
+		t.Fatal(err)
+	}
+	for _, c := range []string{tool.KeyCommand, tool.TestCommand} {
+		cmd := exec.Command("/bin/sh", "-c", c) // #nosec G204 -- against the fake ocr
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH") + ":/bin", "HOME=" + home}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", c, err, out)
+		}
+	}
+	dir := filepath.Join(home, ".orch", "ocr")
+	want := dir + "|config provider\n" + dir + "|llm test\n"
+	if b, err := os.ReadFile(got); err != nil || string(b) != want { // #nosec G304 -- the test's own file
+		t.Fatalf("got %q, %v, want %q", b, err, want)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("%v, %v", info, err)
 	}
 }

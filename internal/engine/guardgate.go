@@ -8,6 +8,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 // guardOutcome runs the pre-PR guard (#484) on a clean exit's diff, from the
@@ -121,7 +122,7 @@ func (s *Scheduler) workToSetAside(ctx context.Context, taskID, dir string) bool
 // asideWorktree is a worktree manager that can take a task's branch back to
 // what was pushed, keeping what it held.
 type asideWorktree interface {
-	SetAside(ctx context.Context, taskID string) error
+	SetAside(ctx context.Context, taskID string) (string, error)
 }
 
 // setWorkAside removes the task's worktree and keeps its work off the branch,
@@ -132,9 +133,19 @@ func (s *Scheduler) setWorkAside(ctx context.Context, taskID string) {
 		s.removeWorktree(ctx, taskID)
 		return
 	}
-	if err := w.SetAside(ctx, taskID); err != nil {
+	aside, err := w.SetAside(ctx, taskID)
+	if err != nil {
 		s.logger().Error("setting the failed attempt's work aside failed; the guard still keeps it from being pushed",
 			"task", taskID, "err", err)
+	}
+	if aside == "" {
+		return
+	}
+	if n, ok := s.Backend.(noteAdder); ok {
+		note := state.Note{Author: "orch", Body: "the failed attempt's work was set aside, and is on the branch " + aside + " here"}
+		if err := n.AddNote(ctx, taskID, note); err != nil {
+			s.logger().Error("noting where the work was set aside failed", "task", taskID, "branch", aside, "err", err)
+		}
 	}
 }
 

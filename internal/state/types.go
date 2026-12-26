@@ -94,6 +94,10 @@ type Note struct {
 // client's view of the task leaves them out, since they quote code.
 const NoteKindReview = "review_comments"
 
+// NoteKindE2EApproval is the `kind` of the move that queues a task whose
+// changed E2E tests a person approved (F30).
+const NoteKindE2EApproval = "e2e_approval"
+
 // NoteKindReviewPushed is what a run notes once work done over the newest
 // batch is published: pushed to its PR, or landed. Until then it is pending.
 const NoteKindReviewPushed = "review_pushed"
@@ -228,7 +232,7 @@ var eventTypes = map[string]bool{
 	// database both binaries write to.
 	"sprint_done": true, "ci_no_checks": true, "pr_merged": true,
 	"budget_alert": true, "spec_ref_warning": true,
-	"operator_stop": true, "verify_started": true, "verify_failed": true, "verify_passed": true, "e2e_report": true, "salvage_accepted": true, "branch_salvaged": true, "task_added": true, "task_edited": true,
+	"operator_stop": true, "e2e_approved": true, "verify_started": true, "verify_failed": true, "verify_passed": true, "e2e_report": true, "salvage_accepted": true, "branch_salvaged": true, "task_added": true, "task_edited": true,
 	"provider_skip": true, "ci_conflict_retry": true, "merged_locally": true,
 	"agent_stalled": true, "agent_looping": true,
 	"agent_resumed": true, "agent_waiting": true,

@@ -402,6 +402,13 @@ func fence(tag, text string) string {
 	return "<" + tag + ">\n" + closing.ReplaceAllString(text, `<\/`+tag+`>`) + "</" + tag + ">\n"
 }
 
+// FenceHeader and Fence are for the other words an agent is handed that are
+// not orch's: a reviewer model's findings.
+const FenceHeader = fenceHeader
+
+// Fence is fence.
+func Fence(tag, text string) string { return fence(tag, text) }
+
 // expand substitutes `{name}` placeholders in one left-to-right pass.
 //
 // Not a chain of strings.ReplaceAll, which would rescan its own output: a task

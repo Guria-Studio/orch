@@ -414,6 +414,16 @@ func (r StateRecorder) TaskStatus(ctx context.Context, taskID string) (model.Sta
 	return t.Status, nil
 }
 
+// HoldDispatch records a task as at work with no agent: the in-flight row and
+// the status, and no dispatch event, since no agent was dispatched.
+func (r StateRecorder) HoldDispatch(ctx context.Context, row state.Dispatch) error {
+	if err := r.Backend.RecordDispatch(ctx, row); err != nil {
+		return err
+	}
+	return r.Backend.Transition(ctx, row.TaskID, model.StatusInProgress,
+		state.Note{Author: "orch", Body: "checking the approved test change", KeepPR: true})
+}
+
 // TaskComments reads a task's comment trail, for the prompt's dependency
 // block. The rows are passed through as the JSON they already are: Python
 // types a comment `list[dict]` with no fixed shape, and the renderer only

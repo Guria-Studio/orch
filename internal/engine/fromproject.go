@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/knowledge"
@@ -252,7 +253,8 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 			scheduler.Verifier = opts.Verifier
 		} else if cfg.Verify.Enabled {
 			scheduler.Verifier = verify.Verifier{Cfg: cfg.Verify, Base: cfg.Dispatch.BaseBranch, E2EVideo: cfg.Evidence.Video, RequireTests: cfg.Dispatch.TDD, Rules: cfg.Knowledge.Enabled, SpecRoot: cfg.SpecRoot,
-				Once: OneShot{State: backend, Gate: budgetGate}, Off: providerTurnedOff(backend)}
+				Once: OneShot{State: backend, Gate: budgetGate}, Off: providerTurnedOff(backend),
+				Protected: cfg.Guard.ProtectedPaths, Approved: ocrApproval(paths.Root, r.stderr)}
 		}
 	} else if cfg.Verify.Enabled {
 		_, _ = fmt.Fprintln(r.stderr, "note: verify.enabled needs dispatch.worktree_mode; the work is not verified before it is published")
@@ -474,4 +476,16 @@ func fileModTime(path string) time.Time {
 // agents unasked; `orch init` and `orch start` write 1 into a new project.
 func conflictRetries(cfg config.Config) int {
 	return cfg.Retry.Conflict.Attempts(0)
+}
+
+// ocrApproval answers the verify whether this person approved Open Code Review
+// for the project at root, read at every question. nil, which approves
+// nothing, when there is no home to hold the answer.
+func ocrApproval(root string, warnings io.Writer) func(context.Context, string, string) bool {
+	path, err := approvals.Path()
+	if err != nil {
+		_, _ = fmt.Fprintln(warnings, "note:", err)
+		return nil
+	}
+	return approvals.NewReader(path, root, func(msg string) { _, _ = fmt.Fprintln(warnings, "note:", msg) }).OCR
 }

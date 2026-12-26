@@ -1587,3 +1587,49 @@ func TestCreateAfterASquashMergeAndADeletedBranch(t *testing.T) {
 		})
 	}
 }
+
+// Reopen checks out the branch a blocked attempt left, as it is: with no
+// remote its commits are the only copy, and none is set aside.
+func TestReopenChecksOutTheKeptBranch(t *testing.T) {
+	root := newTestRepo(t)
+	m := NewManager(root, false)
+	wt, _, err := m.Create("T1", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, "work.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CommitPending("T1", "work"); err != nil {
+		t.Fatal(err)
+	}
+	head, err := m.Tip("T1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Remove("T1"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := NewManager(root, false).Reopen("T1", "main", nil)
+	if err != nil {
+		t.Fatalf("Reopen: %v", err)
+	}
+	if now, err := m.Tip("T1"); err != nil || now != head {
+		t.Errorf("branch at %q, %v; want %q", now, err, head)
+	}
+	if _, err := os.Stat(filepath.Join(got, "work.txt")); err != nil {
+		t.Errorf("the unpushed work is not there: %v", err)
+	}
+	if out := runGit(t, root, "branch", "--list", "*salvage*"); strings.TrimSpace(out) != "" {
+		t.Errorf("salvage branches: %s", out)
+	}
+	blobs, err := m.Blobs("T1", head, []string{"work.txt", "gone.txt"})
+	want := strings.TrimSpace(runGit(t, root, "rev-parse", head+":work.txt"))
+	if err != nil || blobs["work.txt"] != want || blobs["gone.txt"] != "" || len(blobs) != 2 {
+		t.Errorf("Blobs = %v, %v", blobs, err)
+	}
+	if _, err := NewManager(root, false).Reopen("T2", "main", nil); err == nil {
+		t.Error("Reopen of a task with no branch worked")
+	}
+}

@@ -15,7 +15,10 @@ const opened = vi.hoisted(() => vi.fn());
 vi.mock("@wailsio/runtime", () => ({ Browser: { OpenURL: opened }, Clipboard: { SetText: vi.fn() } }));
 
 const state = (over = {}) => ({ server: false, commands: [], ocr: null, hooks: [], hooksPath: "/h/.orch/hooks.yaml", ignored: "", warnings: [], ...over });
-const tool = (over = {}) => ({ installed: true, version: "1.15.1", minimum: "1.15.1", tooOld: false, problem: "", other: "", brew: true, ...over });
+// What Go answers: the folder written out and quoted.
+const KEY = "mkdir -p -m 700 '/h/.orch/ocr' && OCR_HOME='/h/.orch/ocr' ocr config provider";
+const TEST = "OCR_HOME='/h/.orch/ocr' ocr llm test";
+const tool = (over = {}) => ({ installed: true, version: "1.15.1", minimum: "1.15.1", tooOld: false, problem: "", other: "", brew: true, keyCommand: KEY, testCommand: TEST, ...over });
 const run = vi.fn();
 const show = (over = {}, found = tool()) => {
   api.Read.mockResolvedValue(state(over));
@@ -72,9 +75,13 @@ describe("Open Code Review in Settings", () => {
     show();
     await press("Set up");
     await press("Set up the key");
-    expect(run).toHaveBeenLastCalledWith("/work/app", "ocr config provider");
+    expect(run).toHaveBeenLastCalledWith("/work/app", KEY);
     await press("Test the connection");
-    expect(run).toHaveBeenLastCalledWith("/work/app", "ocr llm test");
+    expect(run).toHaveBeenLastCalledWith("/work/app", TEST);
+    // What runs is what is shown.
+    expect(screen.getByText(KEY)).toBeTruthy();
+    expect(screen.getByText(TEST)).toBeTruthy();
+    expect(screen.getByText(/Any model of that list will do/).textContent).toContain("separate from this one");
     expect(screen.getByText(/orch never sees it/).textContent).toContain(".zshrc");
     expect(screen.getByText(/may cost a fraction of a cent/)).toBeTruthy();
   });
@@ -121,7 +128,7 @@ describe("Open Code Review in Settings", () => {
   it("gives a server's commands to run there, with no buttons", async () => {
     show({ server: true, commands: ["orch approve ocr --project-root '/srv/app'"] });
     await press("Set up");
-    for (const c of ["brew install open-code-review", "ocr config provider", "ocr llm test"]) expect(screen.getByText(c)).toBeTruthy();
+    for (const c of ["brew install open-code-review", 'mkdir -p -m 700 "$HOME/.orch/ocr" && OCR_HOME="$HOME/.orch/ocr" ocr config provider', 'OCR_HOME="$HOME/.orch/ocr" ocr llm test']) expect(screen.getByText(c)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Install|key|connection/ })).toBeNull();
     expect(api.OCRTool).not.toHaveBeenCalled();
   });

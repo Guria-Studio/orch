@@ -227,6 +227,7 @@ const EVENTS: Record<string, EventWords> = {
     },
     detail: field("file"),
   },
+  e2e_approved: { severity: "ok", key: "runfeed.ev.e2e_approved" },
   verify_started: { severity: "info", key: "runfeed.ev.verify_started" },
   verify_failed: { severity: "warn", key: "runfeed.ev.verify_failed", detail: reason },
   verify_passed: { severity: "ok", key: "runfeed.ev.verify_passed" },

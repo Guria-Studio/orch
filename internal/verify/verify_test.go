@@ -194,7 +194,7 @@ func TestVerifyReturnsEveryFindingStructured(t *testing.T) {
 	if !strings.Contains(res.Failure, "the review asks for changes") {
 		t.Errorf("Failure = %q, want the review's request", res.Failure)
 	}
-	if len(res.Findings) != 12 || res.Findings[11] != engine.VerifyFinding(findings[11]) {
+	if len(res.Findings) != 12 || res.Findings[11] != (engine.VerifyFinding{Severity: findings[11].Severity, File: findings[11].File, Line: findings[11].Line, Title: findings[11].Title, Detail: findings[11].Detail}) {
 		t.Errorf("Findings = %+v, want all 12", res.Findings)
 	}
 	if res.Reviewer != "claude" || res.ReviewModel != "opus" {

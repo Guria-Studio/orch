@@ -1039,7 +1039,7 @@ verify:
   review: true
   reviewer: ""          # "" = another installed provider than the task's; never the task's own
   review_model: ""      # reviewer's model; "" = its CLI's own default
-  ocr_provider: openrouter  # not used yet; see "Closing tasks" below
+  ocr_provider: openrouter  # with reviewer: ocr; see "Open Code Review" below
   checklist: ""         # "" = .orch/review.md, then .github/orch-review.md, then the built-in one
   app:                  # the task's own app, for E2E; empty start = none
     start: ""           # e.g. docker compose up -d --build
@@ -1145,7 +1145,7 @@ the cause is the machine and not the change, the agent can block the task and
 say so. `e2e` without `app` runs too, for a suite that starts its own server
 (Playwright's `webServer`).
 
-**Closing tasks, `e2e_smoke` and `ocr_provider` (F30).** A package is the
+**Closing tasks and `e2e_smoke` (F30).** A package is the
 `F<n>.<pkg>` of a task id `F<n>.<pkg>.T<n>`, and a phase is the task's
 `phase`. A package's closing task depends, directly or through others, on
 every other task of its package; a phase's, on every other task of its phase.
@@ -1211,9 +1211,55 @@ helper or fixture outside `e2e_tests`, the `package.json` script a command runs,
 a new `test.only` when there is no report,
 and a base ref the agent moved in the worktree.
 
-`ocr_provider` (default `openrouter`) will name the provider of your Open Code
-Review settings that an OCR review goes through; **nothing reads it yet**
-(F30.1.T3).
+#### Open Code Review (`reviewer: ocr`)
+
+```yaml
+verify:
+  reviewer: ocr
+  review_model: deepseek/deepseek-v3.2   # required: an OpenRouter model id
+  ocr_provider: openrouter               # default
+```
+
+[Open Code Review](https://github.com/alibaba/open-code-review) (`ocr`, 1.15.1 or
+newer, optional) reviews the change in place of another AI CLI. `review_model`
+is required with it, and `ocr_provider` names a provider in **orch's own OCR
+settings**, `~/.orch/ocr`: your `~/.opencodereview` is never used, so its MCP
+servers, addresses and rules do not reach orch's runs. Set the key there
+yourself; orch never reads it:
+
+```sh
+OCR_HOME="$HOME/.orch/ocr" ocr config provider
+```
+
+or set `OPENROUTER_API_KEY` in the environment orch runs in (the provider still
+needs its entry in those settings).
+
+Nothing is sent until you run `orch approve ocr` in the project (see *Personal
+files*). Then, for each task:
+
+- **What it reads.** A temporary copy holding two commits, before and after,
+  without `guard.protected_paths`, any `.env*`, private-key and credential
+  files, `.opencodereview/`, `.gitattributes` and `.gitignore`. Its tools can
+  read any other tracked file of the project, changed or not. It does not read
+  test files or file types it does not know; the record lists what it skipped
+  (`not_read`).
+- **What is never sent.** A change that holds a known secret format, on any
+  line of the diff or of the task's text, or that touches a protected or
+  secret-looking file. No other reviewer is asked either: the work is
+  `review_unavailable`.
+- **The second reviewer.** When OCR skips a file that somebody must read (too
+  large, a vendored or ignored directory), another provider reviews the change
+  too (`second_reviewer`).
+- **The fallback.** Not approved, not installed, too old, the writer's own
+  model, a change to `.opencodereview/`, nothing to read, or a run that failed:
+  another installed provider reviews, and `review_fallback` says why. After a
+  timeout there is no time left, and the work is `review_unavailable`.
+- **Findings.** `critical` and `high` send the task back; `medium`, `low` and
+  no severity are kept as minor.
+
+A run uses `--effort low`. Its cost is not part of orch's spend or budgets. OCR
+keeps each conversation, with code, under `~/.orch/ocr/sessions`; orch removes
+its own after every run.
 
 **Content probes (#520).** Answering is not serving: a panel that returns 200
 with "not built" passes the wait above. `app.probes` reads what the app
@@ -2213,7 +2259,8 @@ flag skips that.
 
 - `orch approve ocr` shows the project's folder, its `origin` and the sentence
   `Open Code Review will send this project's code to <OpenRouter | the provider
-  <name> of your OCR settings> (model <id>).`, from `verify.ocr_provider` and
+  <name> of your OCR settings> (model <id>).` (the settings are orch's own,
+  `~/.orch/ocr`), from `verify.ocr_provider` and
   `verify.review_model`. The approval is for that folder, with symlinks
   resolved: another clone, or the same one moved, asks again, and so does
   another provider, model or `origin`. The `origin` is kept without user or
