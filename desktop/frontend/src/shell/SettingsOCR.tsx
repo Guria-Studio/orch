@@ -15,8 +15,10 @@ import { SettingsGroup, StatusBadge } from "./settingsRows";
 const DOWNLOAD = "https://github.com/alibaba/open-code-review/releases";
 const INSTALL = "brew install open-code-review";
 const UPGRADE = "brew upgrade open-code-review";
-const KEY = "ocr config provider";
-const TEST = "ocr llm test";
+// A server's, to be run there; this Mac's come from Go, with the folder written
+// out. OCR_HOME is orch's own OCR settings, the ones its reviews read.
+const SERVER_KEY = 'mkdir -p -m 700 "$HOME/.orch/ocr" && OCR_HOME="$HOME/.orch/ocr" ocr config provider';
+const SERVER_TEST = 'OCR_HOME="$HOME/.orch/ocr" ocr llm test';
 
 type Props = {
   ocr: PersonalOCR | null;
@@ -64,7 +66,7 @@ function Approval({ ocr, held, onApprove }: { ocr: PersonalOCR; held: boolean; o
   );
 }
 
-const Command = ({ children }: { children: string }) => <code className="rounded border border-line bg-bg px-2 py-1 font-mono text-xs select-text">{children}</code>;
+const Command = ({ children }: { children: string }) => <code className="rounded border border-line bg-bg px-2 py-1 font-mono text-xs break-all select-text">{children}</code>;
 const Note = ({ children }: { children: ReactNode }) => <p className="text-xs text-muted-fg">{children}</p>;
 
 function ThisMac({ onRun }: { onRun: (command: string) => void }) {
@@ -111,14 +113,14 @@ function ThisMac({ onRun }: { onRun: (command: string) => void }) {
           {t("personal.ocr_download")}
         </button>
       )}
-      {ours?.installed && (
+      {ours?.installed && ours.keyCommand && (
         <>
           <Note>{t("personal.ocr_key_note")}</Note>
-          <Command>{KEY}</Command>
-          <Press onPress={() => onRun(KEY)}>{t("personal.ocr_key")}</Press>
+          <Command>{ours.keyCommand}</Command>
+          <Press onPress={() => onRun(ours.keyCommand)}>{t("personal.ocr_key")}</Press>
           <Note>{t("personal.ocr_test_note")}</Note>
-          <Command>{TEST}</Command>
-          <Press onPress={() => onRun(TEST)}>{t("personal.ocr_test")}</Press>
+          <Command>{ours.testCommand}</Command>
+          <Press onPress={() => onRun(ours.testCommand)}>{t("personal.ocr_test")}</Press>
         </>
       )}
       {found && (
@@ -137,7 +139,7 @@ function OnServer() {
   return (
     <div className="flex flex-col items-start gap-2 border-t border-line pt-2">
       <p>{t("personal.ocr_server")}</p>
-      {[INSTALL, KEY, TEST].map((c) => (
+      {[INSTALL, SERVER_KEY, SERVER_TEST].map((c) => (
         <Command key={c}>{c}</Command>
       ))}
       <Note>{t("personal.ocr_key_note_server")}</Note>

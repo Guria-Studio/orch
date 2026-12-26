@@ -666,7 +666,9 @@ minimum): not installed, too old, installed, or could not be
 checked. Only a program whose first line begins with `open-code-review` is OCR: another
 `ocr` on the PATH is named with its path, and gets none of these commands. Install (`brew install open-code-review`, shown), the key
 (`ocr config provider`) and the connection test (`ocr llm test`, which says it may cost),
-both with `OCR_HOME="$HOME/.orch/ocr"` so they reach orch's own OCR settings,
+both with `OCR_HOME` set to `ocrtool.Home()` so they reach orch's own OCR settings (the key
+command makes the folder, mode 0700; the screen shows the command that runs, and a server
+gets the `$HOME` form),
 each run on a click in a new terminal tab; with no Homebrew, the download page. orch never
 asks for, reads or shows the key. Approve is F30.4.T12's and shows only when the config
 says `ocr`. A project on a server gets the commands to run there.
@@ -689,8 +691,8 @@ says `ocr`. A project on a server gets the commands to run there.
 | `personal.ocr_install` | Install | Instalar | Instalar |
 | `personal.ocr_download` | Download page | Página de descarga | Página de download |
 | `personal.ocr_key` | Set up the key | Configurar la clave | Configurar a chave |
-| `personal.ocr_key_note` | You type the key in the terminal; orch never sees it. Save it in OCR's own settings: a key exported in .zshrc does not reach the runs started from the IDE. | La clave la escribís en la terminal; orch nunca la ve. Guardala en la configuración de OCR: una clave exportada en .zshrc no llega a las corridas iniciadas desde el IDE. | Você digita a chave no terminal; o orch nunca a vê. Salve-a na configuração do OCR: uma chave exportada no .zshrc não chega às execuções iniciadas pelo IDE. |
-| `personal.ocr_key_note_server` | You type the key in that terminal; orch never sees it. | La clave la escribís en esa terminal; orch nunca la ve. | Você digita a chave nesse terminal; o orch nunca a vê. |
+| `personal.ocr_key_note` | You type the key in the terminal; orch never sees it. Save it in OCR's own settings: a key exported in .zshrc does not reach the runs started from the IDE. Any model of that list will do: orch names its own on each review. A key you already set in OCR for other uses is separate from this one. | La clave la escribís en la terminal; orch nunca la ve. Guardala en la configuración de OCR: una clave exportada en .zshrc no llega a las corridas iniciadas desde el IDE. Sirve cualquier modelo de esa lista: orch indica el suyo en cada revisión. Una clave que ya tengas en OCR para otros usos es aparte de esta. | Você digita a chave no terminal; o orch nunca a vê. Salve-a na configuração do OCR: uma chave exportada no .zshrc não chega às execuções iniciadas pelo IDE. Qualquer modelo dessa lista serve: o orch indica o dele em cada revisão. Uma chave que você já tenha no OCR para outros usos é separada desta. |
+| `personal.ocr_key_note_server` | You type the key in that terminal; orch never sees it. Any model of that list will do: orch names its own on each review. A key you already set in OCR for other uses is separate from this one. | La clave la escribís en esa terminal; orch nunca la ve. Sirve cualquier modelo de esa lista: orch indica el suyo en cada revisión. Una clave que ya tengas en OCR para otros usos es aparte de esta. | Você digita a chave nesse terminal; o orch nunca a vê. Qualquer modelo dessa lista serve: o orch indica o dele em cada revisão. Uma chave que você já tenha no OCR para outros usos é separada desta. |
 | `personal.ocr_test` | Test the connection | Probar la conexión | Testar a conexão |
 | `personal.ocr_test_note` | The test sends one short message to the provider and may cost a fraction of a cent. It is how you know the key works. | La prueba envía un mensaje corto al proveedor y puede costar una fracción de centavo. Así sabés que la clave funciona. | O teste envia uma mensagem curta ao provedor e pode custar uma fração de centavo. É como saber que a chave funciona. |
 | `personal.ocr_server` | Run there: | Ejecutá allí: | Execute lá: |
@@ -711,6 +713,8 @@ Verify: `go test ./internal/ocrtool && cd desktop && go test ./... && cd fronten
 - **Files**:
   - `internal/ocrtool/ocrtool.go`
   - `internal/ocrtool/ocrtool_test.go`
+  - `internal/ocrtool/home.go`
+  - `internal/ocrtool/home_test.go`
   - `desktop/personal.go`
   - `desktop/personal_test.go`
   - `desktop/frontend/src/ocr.test.ts`
