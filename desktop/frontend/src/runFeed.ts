@@ -64,6 +64,9 @@ type Extra = Record<string, unknown>;
 const str = (x: Extra, k: string) => (typeof x[k] === "string" && (x[k] as string).trim() ? (x[k] as string) : undefined);
 const num = (x: Extra, k: string) => (typeof x[k] === "number" && Number.isFinite(x[k]) ? (x[k] as number) : undefined);
 
+// How long a wait lasted, in words; undefined when waited_s is no duration.
+const waited = (x: Extra) => fmt.duration((num(x, "waited_s") ?? NaN) * 1000);
+
 // A reset time in the person's clock, with its day when that is not from's;
 // undefined when there is none.
 function resetTime(iso: string | undefined, from: number | null): string | undefined {
@@ -139,7 +142,15 @@ const EVENTS: Record<string, EventWords> = {
   ci_conflict_retry: {
     severity: "warn",
     // agent false: orch brought the branch up to date and pushed it itself.
-    key: (x) => (x.agent === false ? "runfeed.ev.ci_conflict_resolved" : "runfeed.ev.ci_conflict_retry"),
+    // local: the merge into the base here, with no PR.
+    key: (x) =>
+      x.agent === false
+        ? "runfeed.ev.ci_conflict_resolved"
+        : x.verify_failed === true
+          ? "runfeed.ev.ci_conflict_verify"
+          : x.local === true
+            ? "runfeed.ev.ci_conflict_local"
+            : "runfeed.ev.ci_conflict_retry",
     detail: reason,
   },
   pr_merged: { severity: "ok", key: "runfeed.ev.pr_merged", detail: prURL },
@@ -154,8 +165,8 @@ const EVENTS: Record<string, EventWords> = {
   },
   budget_resumed: {
     severity: "info",
-    key: (x) => (num(x, "waited_s") !== undefined ? "runfeed.ev.budget_resumed" : "runfeed.ev.budget_resumed_unknown"),
-    vars: (x) => ({ time: fmt.duration((num(x, "waited_s") ?? NaN) * 1000) ?? "" }),
+    key: (x) => (waited(x) ? "runfeed.ev.budget_resumed" : "runfeed.ev.budget_resumed_unknown"),
+    vars: (x) => ({ time: waited(x) ?? "" }),
   },
   budget_skip: {
     severity: "warn",
@@ -170,7 +181,7 @@ const EVENTS: Record<string, EventWords> = {
     },
     vars: provider,
     detail: (x) => {
-      const pct = num(x, "pct_of_cap");
+      const pct = str(x, "level") === "near" ? num(x, "pct_of_cap") : undefined;
       return pct ? fmt.percent(pct / 100) : undefined;
     },
   },
@@ -295,6 +306,15 @@ const LOG: LogWords[] = [
   { msg: "the CI retry pushed to its PR; waiting on CI again", kind: "ci_wait_again", severity: "info", key: "runfeed.log.ci_wait_again", detail: (a) => a.pr },
   { msg: "the PR was merged outside orch; finishing the task", kind: "pr_merged", severity: "ok", key: "runfeed.log.merged_outside", detail: (a) => a.pr },
   { msg: "merged locally", kind: "merged_locally", severity: "ok", key: "runfeed.ev.merged_locally", detail: (a) => a.commit },
+  // Before the stall's, whose message it starts with too.
+  {
+    msg: "the agent may be stuck: it made the same call ",
+    prefix: true,
+    kind: "agent_looping",
+    severity: "warn",
+    key: "runfeed.ev.agent_looping",
+    detail: (_, l) => l.msg.slice("the agent may be stuck: ".length).split("; `")[0],
+  },
   {
     msg: "the agent may be stuck: ",
     prefix: true,

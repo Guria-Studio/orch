@@ -204,7 +204,10 @@ describe("RunPanel's activity feed and summary", () => {
     await act(async () => {});
     return onOpenTask;
   }
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it("titles the run by when it started, the run id in its tooltip, the server by name", async () => {
     vi.stubGlobal("fetch", api());
@@ -280,11 +283,53 @@ describe("RunPanel's activity feed and summary", () => {
     expect(screen.getByTestId("run-end-detail").textContent).toBe("T-1: no route");
   });
 
-  it("reads as before with no reason, and while the run goes on", async () => {
+  it("reads as before with no reason", async () => {
     await mountEnded({ status: "ended" });
     expect(state()).toBe("Stopped");
+  });
+
+  it("takes the server's word over the count of tasks in progress", async () => {
+    await mountEnded({ status: "ended", end_reason: "died" }, true);
+    expect(state()).toBe("Died");
     cleanup();
-    await mountEnded({ status: "ended", end_reason: "failed", end_detail: "boom" }, true);
+    await mountEnded({ status: "live" }, false);
+    expect(state()).toBe("Running");
+  });
+
+  it("counts tasks in progress when the server gives no status", async () => {
+    await mountEnded({ status: undefined }, true);
+    expect(state()).toBe("Running");
+  });
+
+  it("keeps reading a live run with no task in progress, and says how it ended", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const run: Record<string, unknown> = { status: "live" };
+    const fetch = api([], run);
+    vi.stubGlobal("fetch", fetch);
+    const panel = (running: boolean) => <RunPanel root={root} server="ab12cd34" running={running} project={project} />;
+    const { rerender } = render(panel(true));
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await pass(100);
+    rerender(panel(false)); // the PR waits on CI: nothing in progress, the run live
+    await pass(100);
+    expect(state()).toBe("Running");
+    // One failed read does not end the polling.
+    fetch.mockImplementationOnce(async () => new Response("", { status: 500 }));
+    await pass(5_000);
+    Object.assign(run, { status: "ended", end_reason: "failed" });
+    await pass(10_000);
+    expect(state()).toBe("Failed");
+    const reads = fetch.mock.calls.length;
+    await pass(60_000);
+    expect(fetch.mock.calls.length).toBe(reads);
+  });
+
+  it("does not give a run just started the last one's end", async () => {
+    const run: Record<string, unknown> = { status: "ended", end_reason: "failed", end_detail: "boom" };
+    await mountEnded(run);
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
+    await screen.findByRole("button", { name: "Stop run" });
+    await act(async () => {});
     expect(state()).toBe("Running");
     expect(screen.queryByTestId("run-end-detail")).toBeNull();
   });

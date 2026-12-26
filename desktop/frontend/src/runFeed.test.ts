@@ -280,3 +280,41 @@ describe("buildFeed: one row for a wait", () => {
     expect(feed(events, "2026/12/22 15:42:00 WARN auto-merge failed; the PR is green and still open").map((r) => r.source)).toEqual(["event", "log"]);
   });
 });
+
+describe("buildFeed: the words that depend on how it happened", () => {
+  const at = "2026-12-22T15:41:00Z";
+  const one = (type: string, extra: Record<string, unknown>) => feed([ev(type, "T", at, extra)], "")[0];
+
+  it("a local conflict speaks of no PR, a failed verify of a clean merge", () => {
+    expect(rowText(one("ci_conflict_retry", { agent: true, local: true }))).toBe("It conflicts with its base; sent back to the agent");
+    expect(rowText(one("ci_conflict_retry", { agent: true, verify_failed: true }))).toBe("Its base merged cleanly but the local verify failed; sent back to the agent");
+  });
+
+  it("only a near alert shows the percent", () => {
+    expect(one("budget_alert", { level: "capped", pct_of_cap: 12 }).detail).toBeUndefined();
+  });
+
+  it("a wait that is no duration still makes a sentence", () => {
+    expect(rowText(one("budget_resumed", { waited_s: -3 }))).toBe("The wait for budget is over");
+  });
+
+  it.each([
+    ["es", ["a las"]],
+    ["pt", ["às"]],
+  ] as const)("a reset on another day reads well in %s", (lang, wrong) => {
+    setLanguage(lang);
+    for (const type of ["budget_pause", "budget_skip"]) {
+      const text = rowText(one(type, { reset_at: "2026-12-26T16:00:00Z" }));
+      expect(text).toContain("26");
+      expect(text).not.toContain(wrong[0]);
+    }
+  });
+
+  it("a looping agent is one row, and its log line alone says so", () => {
+    const line = "2026/12/22 15:41:00 WARN the agent may be stuck: it made the same call 5 times in its last 8: Bash ls; pwd; `orch task stop --id ID` ends the attempt task=T";
+    const loop = ev("agent_looping", "T", at, { call: "Bash ls; pwd" });
+    expect(feed([loop], line).map((r) => [r.kind, r.source])).toEqual([["agent_looping", "event"]]);
+    const [alone] = feed([], line);
+    expect([alone.kind, rowText(alone), alone.detail]).toEqual(["agent_looping", "The agent seems to repeat itself", "it made the same call 5 times in its last 8: Bash ls; pwd"]);
+  });
+});
