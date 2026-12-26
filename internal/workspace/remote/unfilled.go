@@ -23,6 +23,12 @@ func (u unfilled) HTTP(context.Context, workspace.HTTPRequest) (workspace.HTTPRe
 	return workspace.HTTPResponse{}, u.Err()
 }
 func (u unfilled) Init(context.Context, string) (string, error) { return "", u.Err() }
+func (u unfilled) RecipeModels(context.Context) (workspace.RecipeModels, error) {
+	return workspace.RecipeModels{}, u.Err()
+}
+func (u unfilled) InitWithRecipe(context.Context, string, workspace.RecipeOptions) (string, error) {
+	return "", u.Err()
+}
 func (u unfilled) RunStart(context.Context, string) (workspace.RunState, error) {
 	return workspace.RunState{}, u.Err()
 }

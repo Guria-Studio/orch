@@ -600,6 +600,14 @@ export interface PathList {
 }
 
 /**
+ * PiModel is one of pi's models.
+ */
+export interface PiModel {
+    "id": string;
+    "context": string;
+}
+
+/**
  * PromptBlock is one part of a message the window sends: Kind "text" (Text),
  * "resource_link" (Path: a file or folder relative to the conversation's
  * folder, an @-mention) or "image" (MimeType, Data in base64). The window
@@ -621,6 +629,28 @@ export interface PromptBlock {
      */
     "mimeType"?: string;
     "data"?: string;
+}
+
+/**
+ * RecipeModels is `orch recipe models --json`: a CLI that is missing or gives
+ * no list is absent, with its line in Errors.
+ */
+export interface RecipeModels {
+    "opencode"?: string[] | null;
+    "pi"?: PiModel[] | null;
+    "errors": string[] | null;
+}
+
+/**
+ * RecipeOptions is a recipe of `orch init` and its choices; an empty one is
+ * left to the recipe.
+ */
+export interface RecipeOptions {
+    "recipe": string;
+    "exec": string;
+    "review": string;
+    "ocrProvider": string;
+    "workBranch": string;
 }
 
 /**
