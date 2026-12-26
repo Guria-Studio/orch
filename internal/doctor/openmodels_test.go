@@ -59,6 +59,17 @@ func TestOpenServerWarns(t *testing.T) {
 	}
 }
 
+// A public list does not say that completions are open too, and the text says
+// no more than the check saw. A name that only ends like a hosted API's is not it.
+func TestOpenServerSaysWhatItSaw(t *testing.T) {
+	o, _ := fakeServer(t, http.StatusOK, publicIP)
+	c, _ := o.Check(context.Background(), serverRoute("http://notopenrouter.ai/v1"))
+	if c.Status != StatusWarn || !strings.Contains(c.Detail, "list their models to anyone without a key") ||
+		!strings.Contains(c.Remediation, "asks for one to answer") || strings.Contains(c.Remediation, "can use it") {
+		t.Errorf("check = %+v", c)
+	}
+}
+
 // A pi route's server is the one models.json names.
 func TestOpenServerFromPiModels(t *testing.T) {
 	o, _ := fakeServer(t, http.StatusOK, publicIP)
@@ -80,17 +91,19 @@ func TestOpenServerHealthy(t *testing.T) {
 		ip     string
 		asked  int
 	}{
-		"asks for a key":       {"http://models.example.com/v1", http.StatusUnauthorized, publicIP, 1},
-		"forbids":              {"http://models.example.com/v1", http.StatusForbidden, publicIP, 1},
-		"no models list":       {"http://models.example.com/v1", http.StatusNotFound, publicIP, 1},
-		"down":                 {"http://models.example.com/v1", http.StatusBadGateway, publicIP, 1},
-		"loopback":             {"http://127.0.0.1:8000/v1", http.StatusOK, publicIP, 0},
-		"loopback ipv6":        {"http://[::1]:8000/v1", http.StatusOK, publicIP, 0},
-		"localhost":            {"http://localhost:8000/v1", http.StatusOK, publicIP, 0},
-		"private":              {"http://192.168.1.20:8000/v1", http.StatusOK, publicIP, 0},
-		"a tailnet":            {"http://100.101.102.103:8000/v1", http.StatusOK, publicIP, 0},
-		"a name of the LAN":    {"http://gpu.example.com/v1", http.StatusOK, "10.0.0.5", 0},
-		"its key in the query": {"http://models.example.com/v1?key=abc", http.StatusOK, publicIP, 0},
+		"asks for a key":           {"http://models.example.com/v1", http.StatusUnauthorized, publicIP, 1},
+		"forbids":                  {"http://models.example.com/v1", http.StatusForbidden, publicIP, 1},
+		"no models list":           {"http://models.example.com/v1", http.StatusNotFound, publicIP, 1},
+		"down":                     {"http://models.example.com/v1", http.StatusBadGateway, publicIP, 1},
+		"loopback":                 {"http://127.0.0.1:8000/v1", http.StatusOK, publicIP, 0},
+		"loopback ipv6":            {"http://[::1]:8000/v1", http.StatusOK, publicIP, 0},
+		"localhost":                {"http://localhost:8000/v1", http.StatusOK, publicIP, 0},
+		"private":                  {"http://192.168.1.20:8000/v1", http.StatusOK, publicIP, 0},
+		"a tailnet":                {"http://100.101.102.103:8000/v1", http.StatusOK, publicIP, 0},
+		"a name of the LAN":        {"http://gpu.example.com/v1", http.StatusOK, "10.0.0.5", 0},
+		"its key in the query":     {"http://models.example.com/v1?key=abc", http.StatusOK, publicIP, 0},
+		"a hosted API":             {"http://openrouter.ai/api/v1", http.StatusOK, publicIP, 0},
+		"a hosted API's subdomain": {"http://eu.OpenRouter.ai./api/v1", http.StatusOK, publicIP, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o, asked := fakeServer(t, c.status, c.ip)

@@ -30,8 +30,12 @@ type OpenServers struct {
 	Lookup func(context.Context, string) ([]netip.Addr, error)
 }
 
-// Check warns of a server that answers with no key at an address that is not
-// loopback or private. No check when no route has a server.
+// hostedAPIs publish their model list to anyone and ask for a key to answer,
+// so their list says nothing; their subdomains are theirs too.
+var hostedAPIs = []string{"openrouter.ai"}
+
+// Check warns of a server that lists its models with no key at an address that
+// is not loopback or private. No check when no route has a server.
 func (o OpenServers) Check(ctx context.Context, r router.Router) (Check, bool) {
 	const name = "server.open"
 	routes := map[string][]string{} // server -> its routes, sorted
@@ -62,13 +66,13 @@ func (o OpenServers) Check(ctx context.Context, r router.Router) (Check, bool) {
 	}
 	wg.Wait()
 	if len(open) == 0 {
-		return Check{Name: name, Status: StatusOK, Detail: "no model server answers without a key at a public address"}, true
+		return Check{Name: name, Status: StatusOK, Detail: "no model server lists its models without a key at a public address"}, true
 	}
 	slices.Sort(open)
 	return Check{
 		Name: name, Status: StatusWarn,
-		Detail:      "model server(s) answer without a key at a public address: " + strings.Join(open, "; "),
-		Remediation: "If the server is yours, anyone who finds its address can use it: make it ask for a key, or reach it over a private network.",
+		Detail:      "model server(s) at a public address list their models to anyone without a key: " + strings.Join(open, "; "),
+		Remediation: "Check that the server asks for one to answer, or reach it over a private network.",
 	}, true
 }
 
@@ -76,9 +80,9 @@ func (o OpenServers) Check(ctx context.Context, r router.Router) (Check, bool) {
 // internet.
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")
 
-// public is whether server is at an address others can reach and no key of its
-// own guards. A query is taken for that key; a name that does not resolve is
-// not said to be public.
+// public is whether server is one to ask: at an address others can reach, and
+// neither a hosted API's nor one with a query, taken for its key. A name that
+// does not resolve is not said to be public.
 func (o OpenServers) public(ctx context.Context, server string) bool {
 	u, err := url.Parse(server)
 	if err != nil || u.RawQuery != "" {
@@ -86,6 +90,9 @@ func (o OpenServers) public(ctx context.Context, server string) bool {
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	if slices.ContainsFunc(hostedAPIs, func(d string) bool { return host == d || strings.HasSuffix(host, "."+d) }) {
 		return false
 	}
 	var addrs []netip.Addr
