@@ -75,8 +75,8 @@ unsaved changes or a conversation on this Mac is in the middle of a turn:
 - When the question comes from a logout or a shutdown, macOS may report that
   orch interrupted it: answer, then log out again.
 
-orch looks at the projects every 15 seconds, here and on the connected servers,
-and raises a system notification for what is new:
+orch looks at your projects every 15 seconds, on this Mac and in the folders you
+added on the connected servers, and raises a system notification for what is new:
 
 - Something needs you: a task asks a question, is blocked or fails its CI, its
   agent stalled or keeps making the same call, or a run died with work left.
@@ -89,6 +89,10 @@ server the project is on. Clicking one shows the window and opens the task, or
 the project's *Tasks* when it is about the run or several tasks. If orch was
 quit meanwhile, the click only starts it. macOS shows them only for the packaged
 app (`wails3 dev` makes one too), and *Settings > Notifications* turns them off.
+
+macOS asks once whether orch may show notifications, soon after there is a
+project to follow; what comes up before you answer is not shown. If you said no,
+allow them in *System Settings > Notifications > orch*.
 
 1. Add your projects: **+** in the sidebar (or ⌘O) opens the *Add project*
    menu. Its header picks where (this Mac or a saved server, remembered; an

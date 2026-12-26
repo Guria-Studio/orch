@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/remote"
 )
@@ -21,6 +23,7 @@ import (
 type portfolioRow struct {
 	ID         string `json:"project_id"`
 	Name       string `json:"project_name"`
+	Root       string `json:"root"` // remote://<server id><path> on a server
 	InProgress int    `json:"in_progress"`
 	Blocked    int    `json:"blocked"`
 	Done       int    `json:"done"`
@@ -88,8 +91,21 @@ func trayLabel(rows []portfolioRow) string {
 	return fmt.Sprintf("%d", n)
 }
 
-// watchInterval is how often watch reads the portfolios.
+// watchInterval is how often the watcher reads the portfolios.
 const watchInterval = 15 * time.Second
+
+// inFolders is the rows of server's portfolio that are in folders. The
+// portfolio has the folders of every Mac that uses the server, and the window
+// shows only this Mac's (forFolders, frontend/src/api.ts).
+func inFolders(rows []portfolioRow, server string, folders []string) []portfolioRow {
+	var out []portfolioRow
+	for _, r := range rows {
+		if slices.ContainsFunc(folders, func(path string) bool { return workspace.QualifyRoot(server, path) == r.Root }) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 // watcher reads this machine's portfolio and each connected server's
 // (/r/<sid>/api/portfolio through the bridge, a 304 when nothing changed)
@@ -100,9 +116,14 @@ type watcher struct {
 	local   http.Handler
 	bridge  http.Handler
 	servers func() []ServerInfo
+	// folders is the paths of the folders this Mac added on a server.
+	folders func(server string) []string
 	notice  func(Notice)
-	lang    func() string // the notices' language
-	label   func(string)
+	// ask is called at each reading that has a project to follow: it is then
+	// worth asking for the system's permission.
+	ask   func()
+	lang  func() string // the notices' language
+	label func(string)
 	// findings, when set, gets each tick's readings: the agents' queued
 	// reports about orch are read from them (findings.go).
 	findings func([]findingSource)
@@ -118,13 +139,17 @@ func (w *watcher) poll() {
 	}
 	var all []portfolioRow
 	var sources []findingSource
-	got := false
+	got, followed := false, 0
 	read := func(src string, rows []portfolioRow, err error) {
 		if err != nil {
 			return // no projects yet, one being reopened, or offline
 		}
 		got = true
 		all = append(all, rows...)
+		if src != "" {
+			rows = inFolders(rows, src, w.folders(src))
+		}
+		followed += len(rows)
 		for _, n := range changes(w.last[src], rows, w.lang()) {
 			w.notice(n)
 		}
@@ -157,16 +182,16 @@ func (w *watcher) poll() {
 	if got {
 		w.label(trayLabel(all))
 	}
+	if followed > 0 {
+		w.ask()
+	}
 	if w.findings != nil {
 		w.findings(sources)
 	}
 }
 
-// watch reads the portfolios on every tick (watchInterval in production),
-// for the tray label, the notices and the agents' reports about orch
-// (findings, when not nil).
-func watch(local, bridge http.Handler, servers func() []ServerInfo, tick <-chan time.Time, notice func(Notice), lang func() string, setLabel func(string), findings func([]findingSource)) {
-	w := &watcher{local: local, bridge: bridge, servers: servers, notice: notice, lang: lang, label: setLabel, findings: findings}
+// run reads the portfolios on every tick (watchInterval in production).
+func (w *watcher) run(tick <-chan time.Time) {
 	for range tick {
 		w.poll()
 	}

@@ -2,8 +2,12 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"log"
 	"slices"
+	"sync/atomic"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
@@ -139,10 +143,14 @@ func (r portfolioRow) over() string {
 	return r.overRun
 }
 
-func (r portfolioRow) key() [2]string { return [2]string{r.ServerID, r.ID} }
+// projectKey tells a project from the others. Two folders may hold projects of
+// one id, and then the portfolio has the row of one of them.
+type projectKey struct{ server, root, id string }
 
-func byProject(rows []portfolioRow) map[[2]string]portfolioRow {
-	out := make(map[[2]string]portfolioRow, len(rows))
+func (r portfolioRow) key() projectKey { return projectKey{r.ServerID, r.Root, r.ID} }
+
+func byProject(rows []portfolioRow) map[projectKey]portfolioRow {
+	out := make(map[projectKey]portfolioRow, len(rows))
 	for _, r := range rows {
 		out[r.key()] = r
 	}
@@ -283,21 +291,53 @@ func (t noticeText) short(i project.AttentionItem) string {
 	return cmp.Or(i.Title, i.TaskID)
 }
 
-// noticeSender gives the notices to the system, which is asked for its
-// permission before the first one. quiet is the Settings page's switch.
-func noticeSender(quiet func() bool, authorize func() (bool, error), send func(notifications.NotificationOptions) error) func(Notice) {
-	seq := 0
-	return func(n Notice) {
-		if quiet() {
-			return
+// noticeSender gives the notices to the system. ask and send are the
+// watcher's: one goroutine calls both.
+type noticeSender struct {
+	quiet     func() bool // the Settings page's switch
+	authorize func() (bool, error)
+	push      func(notifications.NotificationOptions) error
+	// launched tells this launch's notices from those of the one before.
+	launched time.Time
+
+	asked, failed bool
+	seq           int
+	answered      atomic.Bool
+}
+
+// ask asks the system for its permission, once per launch and not while the
+// notices are off. The answer may take minutes, so it is not waited for.
+func (s *noticeSender) ask() {
+	if s.asked || s.quiet() {
+		return
+	}
+	s.asked = true
+	go func() {
+		ok, err := s.authorize()
+		if err == nil && !ok {
+			err = errors.New("they are not allowed")
 		}
-		if seq == 0 {
-			_, _ = authorize()
+		if err != nil {
+			log.Printf("orch-desktop: asking to show notifications: %v", err)
 		}
-		seq++
-		_ = send(notifications.NotificationOptions{
-			ID: fmt.Sprintf("orch-%d", seq), Title: n.Title, Body: n.Body, Data: n.Target.data(),
-		})
+		s.answered.Store(true)
+	}()
+}
+
+// send raises n. What comes up before the question has an answer is dropped.
+// After a no it is still tried: the person can change it in the system's
+// settings while the app runs.
+func (s *noticeSender) send(n Notice) {
+	if s.quiet() || !s.answered.Load() {
+		return
+	}
+	s.seq++
+	err := s.push(notifications.NotificationOptions{
+		ID: fmt.Sprintf("orch-%d-%d", s.launched.UnixMilli(), s.seq), Title: n.Title, Body: n.Body, Data: n.Target.data(),
+	})
+	if err != nil && !s.failed {
+		s.failed = true
+		log.Printf("orch-desktop: showing a notification: %v (the next failures are not logged)", err)
 	}
 }
 

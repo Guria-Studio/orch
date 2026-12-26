@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,10 +9,12 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"log"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
@@ -309,39 +312,181 @@ func TestANoticeNeverPrintsWhatAnAgentWrote(t *testing.T) {
 	}
 }
 
-// fakeSystem is what a sender asks of the system.
+// fakeSystem is the system's side of the notices. open, when set, holds the
+// question of the permission until it is closed.
 type fakeSystem struct {
-	quiet bool
-	asked int
-	sent  []notifications.NotificationOptions
+	quiet    bool
+	open     chan struct{}
+	denied   bool
+	askErr   error
+	sendErr  error
+	launched time.Time
+	asked    int
+	sent     []notifications.NotificationOptions
 }
 
-func (s *fakeSystem) sender() func(Notice) {
-	return noticeSender(
-		func() bool { return s.quiet },
-		func() (bool, error) { s.asked++; return true, nil },
-		func(o notifications.NotificationOptions) error { s.sent = append(s.sent, o); return nil },
-	)
+func (s *fakeSystem) sender() *noticeSender {
+	return &noticeSender{
+		quiet: func() bool { return s.quiet },
+		authorize: func() (bool, error) {
+			s.asked++
+			if s.open != nil {
+				<-s.open
+			}
+			return !s.denied && s.askErr == nil, s.askErr
+		},
+		push:     func(o notifications.NotificationOptions) error { s.sent = append(s.sent, o); return s.sendErr },
+		launched: s.launched,
+	}
+}
+
+func (s *fakeSystem) titles() []string {
+	out := []string{}
+	for _, o := range s.sent {
+		out = append(out, o.Title)
+	}
+	return out
+}
+
+// captureLog is what fn logs.
+func captureLog(t *testing.T, fn func()) string {
+	t.Helper()
+	var b bytes.Buffer
+	was := log.Writer()
+	log.SetOutput(&b)
+	defer log.SetOutput(was)
+	fn()
+	return b.String()
 }
 
 func TestNoticesAreSentWithTheirTarget(t *testing.T) {
-	s := &fakeSystem{}
-	send := s.sender()
-	if s.asked != 0 {
-		t.Error("the permission is asked before there is a notice")
-	}
-	target := OpenTarget{Server: "s1", Project: "app", Task: "T1"}
-	send(Notice{Title: "App needs you", Body: "T1 is blocked", Target: target})
-	send(Notice{Title: "App", Body: "The run finished"})
-	if len(s.sent) != 2 || s.asked != 1 {
-		t.Fatalf("sent %d and asked %d times, want 2 and 1", len(s.sent), s.asked)
-	}
-	one := s.sent[0]
-	if got, ok := targetOf(one.Data); one.Title != "App needs you" || one.Body != "T1 is blocked" || !ok || got != target {
-		t.Errorf("sent %+v, want the notice with its target", one)
-	}
-	if one.ID == "" || one.ID == s.sent[1].ID {
-		t.Errorf("ids %q and %q: the second would replace the first", one.ID, s.sent[1].ID)
+	synctest.Test(t, func(t *testing.T) {
+		s := &fakeSystem{}
+		sender := s.sender()
+		sender.ask()
+		synctest.Wait()
+		target := OpenTarget{Server: "s1", Project: "app", Task: "T1"}
+		sender.send(Notice{Title: "App needs you", Body: "T1 is blocked", Target: target})
+		sender.send(Notice{Title: "App", Body: "The run finished"})
+		if len(s.sent) != 2 {
+			t.Fatalf("sent %d, want 2", len(s.sent))
+		}
+		one := s.sent[0]
+		if got, ok := targetOf(one.Data); one.Title != "App needs you" || one.Body != "T1 is blocked" || !ok || got != target {
+			t.Errorf("sent %+v, want the notice with its target", one)
+		}
+	})
+}
+
+// The system replaces a notice with another of the same id, also one of the
+// app's launch before that nobody read.
+func TestNoticeIDsAreNotUsedTwice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		seen := map[string]bool{}
+		for range 2 {
+			time.Sleep(time.Second) // the clock of the bubble
+			s := &fakeSystem{launched: time.Now()}
+			sender := s.sender()
+			sender.ask()
+			synctest.Wait()
+			for range 2 {
+				sender.send(Notice{Title: "App"})
+			}
+			for _, o := range s.sent {
+				if o.ID == "" || seen[o.ID] {
+					t.Errorf("the id %q was used before", o.ID)
+				}
+				seen[o.ID] = true
+			}
+		}
+		if len(seen) != 4 {
+			t.Errorf("%d ids for 4 notices", len(seen))
+		}
+	})
+}
+
+// The system may take minutes to answer, or as long as the person does: the
+// watcher goes on, and what comes up meanwhile is not raised.
+func TestThePermissionIsAskedOnceWithoutHoldingTheWatcher(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &fakeSystem{open: make(chan struct{})}
+		sender := s.sender()
+		sender.ask() // must not wait
+		sender.send(Notice{Title: "while it asks"})
+		synctest.Wait()
+		sender.ask()
+		synctest.Wait()
+		if s.asked != 1 || len(s.sent) != 0 {
+			t.Errorf("with the question open: asked %d times and sent %q, want 1 and nothing", s.asked, s.titles())
+		}
+		close(s.open)
+		synctest.Wait()
+		sender.ask()
+		synctest.Wait()
+		sender.send(Notice{Title: "after a yes"})
+		if want := []string{"after a yes"}; s.asked != 1 || !slices.Equal(s.titles(), want) {
+			t.Errorf("after the answer: asked %d times and sent %q, want 1 and %q", s.asked, s.titles(), want)
+		}
+	})
+}
+
+func TestThePermissionIsNotAskedWithTheNoticesOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &fakeSystem{quiet: true}
+		sender := s.sender()
+		sender.ask()
+		synctest.Wait()
+		if s.asked != 0 {
+			t.Error("asked with the notices off")
+		}
+		s.quiet = false
+		sender.ask()
+		synctest.Wait()
+		if s.asked != 1 {
+			t.Errorf("asked %d times once they are on, want 1", s.asked)
+		}
+	})
+}
+
+// A no can be changed in the system's settings while the app runs, so the
+// notices are still tried; what fails is logged once, not at each of them.
+func TestAPermissionOrANoticeThatFailsIsLoggedOnce(t *testing.T) {
+	for name, tt := range map[string]struct {
+		system fakeSystem
+		want   []string
+	}{
+		"a no":                 {fakeSystem{denied: true}, []string{"not allowed"}},
+		"the question fails":   {fakeSystem{askErr: errors.New("ask broke")}, []string{"ask broke"}},
+		"the sending fails":    {fakeSystem{sendErr: errors.New("send broke")}, []string{"send broke"}},
+		"both, one line each":  {fakeSystem{askErr: errors.New("ask broke"), sendErr: errors.New("send broke")}, []string{"ask broke", "send broke"}},
+		"nothing fails, quiet": {fakeSystem{}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &tt.system
+				logged := captureLog(t, func() {
+					sender := s.sender()
+					sender.ask()
+					synctest.Wait()
+					for range 3 {
+						sender.ask()
+						sender.send(Notice{Title: "App"})
+					}
+					synctest.Wait()
+				})
+				if len(s.sent) != 3 {
+					t.Errorf("tried %d notices, want 3", len(s.sent))
+				}
+				if strings.Count(logged, "\n") != len(tt.want) {
+					t.Errorf("logged %q, want %d lines", logged, len(tt.want))
+				}
+				for _, want := range tt.want {
+					if strings.Count(logged, want) != 1 {
+						t.Errorf("logged %q, want %q once", logged, want)
+					}
+				}
+			})
+		})
 	}
 }
 
@@ -431,7 +576,8 @@ func TestMainWiresTheNotices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var clicks, reads []string
+	var clicks []string
+	fields := map[string]string{}
 	at := map[string]token.Pos{}
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch n := n.(type) {
@@ -440,12 +586,15 @@ func TestMainWiresTheNotices(t *testing.T) {
 		case *ast.CallExpr:
 			name := types.ExprString(n.Fun)
 			at[name] = n.Pos()
-			for _, arg := range n.Args {
-				switch name {
-				case "notifier.OnNotificationResponse":
+			if name == "notifier.OnNotificationResponse" {
+				for _, arg := range n.Args {
 					clicks = append(clicks, types.ExprString(arg))
-				case "watch":
-					reads = append(reads, types.ExprString(arg))
+				}
+			}
+		case *ast.CompositeLit:
+			for _, elt := range n.Elts {
+				if kv, ok := elt.(*ast.KeyValueExpr); ok {
+					fields[types.ExprString(n.Type)+"."+types.ExprString(kv.Key)] = types.ExprString(kv.Value)
 				}
 			}
 		}
@@ -454,12 +603,18 @@ func TestMainWiresTheNotices(t *testing.T) {
 	if want := []string{"noticeClicked(keeper.reveal, chat.emit)"}; !slices.Equal(clicks, want) {
 		t.Errorf("a click is given to %q, want %q", clicks, want)
 	}
-	for _, want := range []string{
-		"noticeSender(projects.notificationsOff, notifier.RequestNotificationAuthorization, notifier.SendNotification)",
-		"projects.noticeLanguage",
+	for field, want := range map[string]string{
+		"noticeSender.quiet":     "projects.notificationsOff",
+		"noticeSender.authorize": "notifier.RequestNotificationAuthorization",
+		"noticeSender.push":      "notifier.SendNotification",
+		"noticeSender.launched":  "time.Now()",
+		"watcher.notice":         "notices.send",
+		"watcher.ask":            "notices.ask",
+		"watcher.lang":           "projects.noticeLanguage",
+		"watcher.folders":        "projects.remoteFolderPaths",
 	} {
-		if !slices.Contains(reads, want) {
-			t.Errorf("watch gets %q, want %s among them", reads, want)
+		if fields[field] != want {
+			t.Errorf("main() gives %s %q, want %q", field, fields[field], want)
 		}
 	}
 	// chat.emit is nil until main() sets it.

@@ -192,9 +192,16 @@ func main() {
 
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
-	go watch(projects, bridge, servers.List, ticker.C,
-		noticeSender(projects.notificationsOff, notifier.RequestNotificationAuthorization, notifier.SendNotification),
-		projects.noticeLanguage, func(label string) { tray.SetLabel(label) }, findings.check)
+	notices := &noticeSender{
+		quiet: projects.notificationsOff, authorize: notifier.RequestNotificationAuthorization, push: notifier.SendNotification,
+		launched: time.Now(),
+	}
+	watching := &watcher{
+		local: projects, bridge: bridge, servers: servers.List, folders: projects.remoteFolderPaths,
+		notice: notices.send, ask: notices.ask, lang: projects.noticeLanguage,
+		label: func(label string) { tray.SetLabel(label) }, findings: findings.check,
+	}
+	go watching.run(ticker.C)
 	// Keep awake: a run started outside the app is held at the next tick.
 	awakeTicker := time.NewTicker(watchInterval)
 	defer awakeTicker.Stop()
