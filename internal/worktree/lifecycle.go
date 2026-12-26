@@ -710,7 +710,7 @@ func (m *Manager) PushKeeping(taskID string) (Replaced, error) {
 			return Replaced{}, fmt.Errorf("worktree: %s was not pushed: the commits origin holds there could not be kept: %w", branch, err)
 		}
 	}
-	if _, err := m.run(taskID, "git", "push", "--force-with-lease="+ref+":"+tip, "-u", "origin", branch); err != nil {
+	if _, err := m.run(taskID, "git", "push", "--force-with-lease="+ref+":"+tip, "-u", "origin", ref+":"+ref); err != nil {
 		return Replaced{}, err
 	}
 	return replaced, nil
@@ -811,7 +811,7 @@ func (m *Manager) Diff(taskID string) (string, error) {
 	if wtPath == "" || start == "" {
 		return "", nil
 	}
-	return m.run(taskID, "git", "-C", wtPath, "diff", "--no-color", "--no-ext-diff", start, "HEAD")
+	return m.run(taskID, "git", "-C", wtPath, "diff", "--no-color", "--no-ext-diff", "--no-textconv", start, "HEAD")
 }
 
 // Recreate checks out the already-pushed branch orch/<taskID> into a fresh
