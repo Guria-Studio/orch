@@ -93,3 +93,22 @@ func TestPackagesRefusesAStakeholder(t *testing.T) {
 		t.Errorf("GET /api/packages as a stakeholder = %d %s, want 403", res.StatusCode, body)
 	}
 }
+
+// The specs only give titles here: one that cannot be read costs its titles,
+// not the view.
+func TestPackagesWithASpecThatCannotBeRead(t *testing.T) {
+	const tasks = `{"meta":{"project":"demo"},"tasks":[
+	  {"id":"F2.1.T1","phase":2,"title":"Broken","model":"claude/sonnet","dependencies":[],"specRef":"specs/broken.md#F2.1.T1"},
+	  {"id":"F1.1.T1","phase":1,"title":"Form","model":"claude/sonnet","dependencies":[],"specRef":"specs/f1.md#F1.1.T1"}]}`
+	s := newPackageServer(t, cfg(ProfileOperator, ""), tasks, &fakeState{})
+	// A directory where a spec should be: it is there and cannot be read.
+	if err := os.Mkdir(filepath.Join(s.paths.Root, "specs", "broken.md"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	res := get(t, s, "/api/packages")
+	body := readBody(t, res)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, `"id":"F1.1","phase":1,"title":"Login"`) ||
+		!strings.Contains(body, `"id":"F2.1","phase":2,"title":""`) {
+		t.Errorf("GET /api/packages = %d %s, want 200 with the title that could be read", res.StatusCode, body)
+	}
+}

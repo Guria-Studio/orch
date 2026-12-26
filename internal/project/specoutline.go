@@ -1,6 +1,7 @@
 package project
 
 import (
+	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,13 +28,15 @@ var (
 // SpecOutline reads phase and package titles from the specs the tasks point
 // at. A task with no specRef, or a spec that is not there, contributes
 // nothing; a spec that exists and cannot be read is an error, because that is
-// a broken project rather than an absent spec.
+// a broken project rather than an absent spec. The error comes with the titles
+// of the specs that could be read, for a caller that only shows them.
 //
 // A specRef is tried under spec_root first and then as written, because
 // specs from before bug 12 carry the `specs/` prefix themselves.
 func SpecOutline(projectRoot, specRoot string, tasks []model.Task) (Outline, error) {
 	out := Outline{Phases: map[int]string{}, Packages: map[string]string{}}
 	seen := map[string]bool{}
+	var unread []error
 	for _, t := range tasks {
 		file, _, _ := strings.Cut(t.SpecRef, "#")
 		if file == "" || seen[file] {
@@ -42,7 +45,8 @@ func SpecOutline(projectRoot, specRoot string, tasks []model.Task) (Outline, err
 		seen[file] = true
 		data, _, found, err := readSpec(projectRoot, specRoot, file)
 		if err != nil {
-			return Outline{}, err
+			unread = append(unread, err)
+			continue
 		}
 		if !found {
 			continue
@@ -71,7 +75,7 @@ func SpecOutline(projectRoot, specRoot string, tasks []model.Task) (Outline, err
 			}
 		}
 	}
-	return out, nil
+	return out, errors.Join(unread...)
 }
 
 // PackageKey is graph.PackageKey: the "<phase>.<package>" of a task id, or "".

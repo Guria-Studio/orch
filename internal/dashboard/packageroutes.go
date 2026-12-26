@@ -44,7 +44,8 @@ func (s *Server) packages(r *http.Request) ([]project.Package, error) {
 	}
 	outline, err := project.SpecOutline(s.paths.Root, specRoot, v.Tasks)
 	if err != nil {
-		return nil, err
+		// The specs only give titles here: show the view without them.
+		s.log.Warn("packages: a spec could not be read; its titles are left out", "err", err)
 	}
 	return project.Packages(v.Tasks, events, spend, s.pricing(), outline), nil
 }

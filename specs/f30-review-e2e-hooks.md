@@ -371,9 +371,15 @@ No orch command of an agent, MCP tool or screen writes `hooks.yaml`.
   and sends the task back. The prompt has its own block with the newest batch whole;
   these notes are not among the 5 operator notes, nor an agent's report.
 - **Packages.** `GET /api/packages`: `[{id, phase, title, tasks:[{id, title, status,
-  findings:{blocking, minor}, review_unavailable, review_fallback, e2e, cost_usd}],
-  closer_task, verdict}]`. `verdict` is the line starting `Verdict:` of the closing
-  agent's newest note that has one, never an operator's comment. Diffs are read task by
+  findings:{blocking, minor}, review_unavailable, review_fallback,
+  e2e:{result, suite, counts:{passed, failed, flaky, skipped}}, cost_usd, cost_estimated,
+  cost_partial}], closer_task, verdict}]`. `title` may be `""`; after `status`,
+  `closer_task` and `verdict`, a field the data does not answer is left out, never zero.
+  `result` is `passed|failed|needs_person`, `suite` `smoke|full`. `cost_estimated`: part
+  of the cost is priced from `pricing.yaml`; `cost_partial`: some spend has no price.
+  `verdict` is the line starting `Verdict:` of the closing
+  agent's newest note that has one, never an operator's comment, only while the closer is
+  `done` or `blocked`, and never one older than its newest dispatch. Diffs are read task by
   task with `GET /api/task/{id}/diff`. Operator only, unless the operator adds the route
   for stakeholders.
 - **Personal settings** (OCR approval, hooks and their last result) reach the IDE through
@@ -1116,7 +1122,9 @@ Verify: `make web && go test ./internal/project ./internal/dashboard`
 In the Tasks tab, beside CI and Review, loaded lazily so the main chunk stays in budget.
 It reads `GET …/api/packages`:
 `[{id, phase, title, tasks:[{id, title, status, findings:{blocking, minor},
-review_unavailable, review_fallback, e2e, cost_usd}], closer_task, verdict}]`. Each
+review_unavailable, review_fallback, e2e:{result, suite, counts:{passed, failed, flaky,
+skipped}}, cost_usd, cost_estimated, cost_partial}], closer_task, verdict}]`, as in
+*Packages*: absent fields show nothing. Each
 package shows its tasks, findings, E2E, cost and verdict. A task opens its diff; "Full
 diff" reads `GET …/api/task/{id}/diff` for each task and shows them in one list under the
 task's title, saying which have none. A 404 on `/api/packages` is an older orch.

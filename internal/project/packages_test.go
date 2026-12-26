@@ -235,3 +235,36 @@ func TestPackagesVerdictIsTheClosersOwnAgents(t *testing.T) {
 		})
 	}
 }
+
+// A closing task back at work has no verdict yet: the earlier one was about
+// other work.
+func TestPackagesVerdictOnlyOfAFinishedAttempt(t *testing.T) {
+	note := json.RawMessage(`{"author":"claude/sonnet","body":"Verdict: ready","at":"2026-12-01T10:00:00Z"}`)
+	sent := func(at string) []Event {
+		return []Event{{TaskID: "F1.1.T1", EventType: "dispatch", TS: at}}
+	}
+	for name, tc := range map[string]struct {
+		status model.Status
+		events []Event
+		want   string
+	}{
+		"backlog":                          {model.StatusBacklog, nil, ""},
+		"todo":                             {model.StatusTodo, nil, ""},
+		"running":                          {model.StatusInProgress, nil, ""},
+		"done":                             {model.StatusDone, nil, "Verdict: ready"},
+		"blocked":                          {model.StatusBlocked, nil, "Verdict: ready"},
+		"written after the dispatch":       {model.StatusDone, sent("2026-12-01T09:00:00Z"), "Verdict: ready"},
+		"written in the dispatch second":   {model.StatusDone, sent("2026-12-01T10:00:00Z"), "Verdict: ready"},
+		"older than the newest dispatch":   {model.StatusBlocked, append(sent("2026-12-01T09:00:00Z"), sent("2026-12-01T11:00:00+00:00")...), ""},
+		"a dispatch with no readable time": {model.StatusDone, sent(""), "Verdict: ready"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			closer := pkgTask("F1.1.T1")
+			closer.Status, closer.Comments = tc.status, []json.RawMessage{note}
+			got := Packages([]model.Task{closer}, tc.events, nil, pricing.Load(t.TempDir()), Outline{})
+			if got[0].Verdict != tc.want {
+				t.Errorf("verdict = %q, want %q", got[0].Verdict, tc.want)
+			}
+		})
+	}
+}

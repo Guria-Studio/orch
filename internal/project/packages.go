@@ -7,6 +7,7 @@ package project
 import (
 	"encoding/json"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/Guria-Studio/orch/internal/graph"
@@ -80,6 +81,12 @@ func Packages(tasks []model.Task, events []Event, spend []Spend, prices pricing.
 	}
 	verified := verifiedByTask(events)
 	costs := costByTask(spend, prices)
+	dispatched := map[string]time.Time{}
+	for _, e := range events {
+		if at, ok := state.ParseTS(e.TS); ok && e.EventType == "dispatch" && at.After(dispatched[e.TaskID]) {
+			dispatched[e.TaskID] = at
+		}
+	}
 
 	out := []Package{}
 	for _, u := range graph.Units(tasks) {
@@ -98,8 +105,10 @@ func Packages(tasks []model.Task, events []Event, spend []Spend, prices pricing.
 			row.CostUSD, row.CostEstimated, row.CostPartial = c.usd(), c.sum.Estimated > 0, c.partial
 			p.Tasks = append(p.Tasks, row)
 		}
-		if u.Closer != "" {
-			p.Verdict = verdictLine(byID[u.Closer].Comments)
+		// A closer back at work has no verdict: the last one was about other
+		// work.
+		if c := byID[u.Closer]; c.Status == model.StatusDone || c.Status == model.StatusBlocked {
+			p.Verdict = verdictLine(c.Comments, dispatched[u.Closer])
 		}
 		out = append(out, p)
 	}
@@ -241,11 +250,16 @@ func (c taskCost) usd() *float64 {
 
 // verdictLine is the last line starting "Verdict:" of the newest note an agent
 // wrote that has one. A note of the operator, of orch, or of any kind (a
-// note to the agent, a question, an answer) is not the closer's report.
-func verdictLine(comments []json.RawMessage) string {
+// note to the agent, a question, an answer) is not the closer's report. Any
+// other author passes for the closer's agent: nothing in a note says which
+// task's agent wrote it, as with every note in orch.
+//
+// A note older than since, the task's newest dispatch, is of an earlier
+// attempt. One with no readable time is kept: the data does not tell.
+func verdictLine(comments []json.RawMessage, since time.Time) string {
 	for i := len(comments) - 1; i >= 0; i-- {
 		var c struct {
-			Author, Kind, Body string
+			Author, Kind, Body, At string
 		}
 		if json.Unmarshal(comments[i], &c) != nil || c.Kind != "" || c.Author == OperatorAuthor ||
 			c.Author == prompt.EngineAuthor || strings.HasPrefix(c.Author, prompt.EngineAuthor+"-") {
@@ -254,6 +268,9 @@ func verdictLine(comments []json.RawMessage) string {
 		lines := strings.Split(c.Body, "\n")
 		for n := len(lines) - 1; n >= 0; n-- {
 			if strings.HasPrefix(lines[n], "Verdict:") {
+				if at, ok := state.ParseTS(c.At); ok && at.Before(since) {
+					return ""
+				}
 				return plainLine(lines[n])
 			}
 		}
