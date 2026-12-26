@@ -303,40 +303,33 @@ func str(s *string) string {
 func TestNowSaysHowARunEnded(t *testing.T) {
 	const absent = "(absent)"
 	tests := []struct {
-		name string
-		pid  int
-		end  state.RunEnd
-		// elsewhere: another run's dispatch is alive.
-		elsewhere                          bool
+		name                               string
+		pid                                int
+		end                                state.RunEnd
 		status, reason, endedAt, endDetail string
 	}{
-		{"finished", goneProcess, ended("run_ended", map[string]any{"reason": "finished", "detail": ""}), false,
+		{"finished", goneProcess, ended("run_ended", map[string]any{"reason": "finished", "detail": ""}),
 			"ended", "finished", runEnd, absent},
-		{"stopped", goneProcess, ended("run_ended", map[string]any{"reason": "stopped", "detail": "signal: interrupt"}), false,
+		{"stopped", goneProcess, ended("run_ended", map[string]any{"reason": "stopped", "detail": "signal: interrupt"}),
 			"ended", "stopped", runEnd, "signal: interrupt"},
-		{"stuck", goneProcess, ended("run_ended", map[string]any{"reason": "stuck", "detail": "no route for T-1"}), false,
+		{"stuck", goneProcess, ended("run_ended", map[string]any{"reason": "stuck", "detail": "no route for T-1"}),
 			"ended", "stuck", runEnd, "no route for T-1"},
-		{"failed", goneProcess, ended("run_ended", map[string]any{"reason": "failed", "detail": "disk full"}), false,
+		{"failed", goneProcess, ended("run_ended", map[string]any{"reason": "failed", "detail": "disk full"}),
 			"ended", "failed", runEnd, "disk full"},
-		{"an older orch's finished run", 0, ended("sprint_done", nil), false,
+		{"an older orch's finished run", 0, ended("sprint_done", nil),
 			"ended", "finished", runEnd, absent},
-		{"its process is gone and it never said", goneProcess, state.RunEnd{LastTS: runLast}, false,
+		{"its process is gone and it never said", goneProcess, state.RunEnd{LastTS: runLast},
 			"ended", "died", runLast, absent},
-		{"nothing says how it ended", 0, state.RunEnd{LastTS: runLast}, false,
+		{"nothing says how it ended", 0, state.RunEnd{LastTS: runLast},
 			"ended", absent, absent, absent},
-		{"a reason this orch does not know", goneProcess, ended("run_ended", map[string]any{"reason": "paused", "detail": "later"}), false,
+		{"a reason this orch does not know", goneProcess, ended("run_ended", map[string]any{"reason": "paused", "detail": "later"}),
 			"ended", absent, runEnd, "later"},
-		{"finished, with another run's agent at work", goneProcess, ended("run_ended", map[string]any{"reason": "stopped", "detail": "signal"}), true,
-			"live", absent, absent, absent},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := &fakeState{
 				runs:    []state.Run{{RunID: "run-1", StartedAt: runStart, UpdatedAt: runStart, Mode: "auto", Status: "live", ParentPID: tt.pid}},
 				runEnds: map[string]state.RunEnd{"run-1": tt.end},
-			}
-			if tt.elsewhere {
-				f.inFlight = []state.Dispatch{{RunID: "run-0", TaskID: "T-1", Backend: "claude", PID: os.Getpid(), Attempt: 1}}
 			}
 			run := readNow(t, newReadServer(t, f)).Run
 			if run == nil {

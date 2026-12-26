@@ -116,7 +116,7 @@ func newEventsCmd(flags *projectFlags) *cobra.Command {
 				var line string
 				if taskID == "" {
 					line = fmt.Sprintf("%s\t%s\t%s\t%s\t%s\n",
-						e.TS, taskColumn(e.TaskID), e.EventType, e.Backend, shortRunID(e.RunID))
+						e.TS, taskColumn(e.TaskID), eventColumn(e), e.Backend, shortRunID(e.RunID))
 				} else {
 					line = fmt.Sprintf("%s\t%s\t%s\t%s\n",
 						e.TS, e.EventType, e.Backend, shortRunID(e.RunID))
@@ -149,6 +149,15 @@ func forTask(taskID string) string {
 		return ""
 	}
 	return fmt.Sprintf(" for %q", taskID)
+}
+
+// eventColumn is an event's name in the project-wide table. A run_ended is the
+// same name however the run ended, so its reason goes beside it.
+func eventColumn(e project.Event) string {
+	if reason, _ := e.Extra["reason"].(string); e.EventType == "run_ended" && reason != "" {
+		return e.EventType + " (" + reason + ")"
+	}
+	return e.EventType
 }
 
 // taskColumn renders a run-level row's empty task id.

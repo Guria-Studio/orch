@@ -162,6 +162,38 @@ func TestJudgeRunProbesNothingOfAnEndedRun(t *testing.T) {
 	JudgeRun(Run{RunID: "r1", StartedAt: runStartTS, ParentPID: 100}, runEnded("finished", ""), ev)
 }
 
+// One rule for every client: a run is live or ended, how it ended goes beside
+// "ended" only, and with --task-locks an agent of another run keeps it live.
+func TestRunOnTheWire(t *testing.T) {
+	ended := func(reason, at, detail string) RunWire {
+		return RunWire{RunID: "r1", Status: "ended", Mode: "auto", StartedAt: runStartTS, UpdatedAt: runStartTS,
+			EndReason: reason, EndedAt: at, EndDetail: detail}
+	}
+	live := RunWire{RunID: "r1", Status: "live", Mode: "auto", StartedAt: runStartTS, UpdatedAt: runStartTS}
+	detail := func(d string) func(*RunInfo) { return func(i *RunInfo) { i.Detail = d } }
+	others := func(i *RunInfo) { i.OthersLive = true }
+	for _, c := range []struct {
+		name string
+		run  RunInfo
+		want RunWire
+	}{
+		{"live", judged(RunLive), live},
+		{"live beside another", judged(RunLive, others), live},
+		{"finished", judged(RunFinished, endedAt(endTS)), ended("finished", endTS, "")},
+		{"stopped", judged(RunStopped, endedAt(endTS), detail("signal: interrupt")), ended("stopped", endTS, "signal: interrupt")},
+		{"stuck", judged(RunStuck, endedAt(endTS), detail("no route")), ended("stuck", endTS, "no route")},
+		{"failed", judged(RunFailed, endedAt(endTS), detail("disk full")), ended("failed", endTS, "disk full")},
+		{"died", judged(RunDied, endedAt(lastTS)), ended("died", lastTS, "")},
+		{"over, and nothing says how", judged(RunEnded), ended("", "", "")},
+		{"stopped while another run works", judged(RunStopped, endedAt(endTS), detail("signal: interrupt"), others), live},
+		{"died while another run works", judged(RunDied, endedAt(lastTS), others), live},
+	} {
+		if got := c.run.OnTheWire(); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
 // runDB is a real, empty database in a temporary folder.
 func runDB(t *testing.T) (*state.SQLite, string) {
 	t.Helper()

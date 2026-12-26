@@ -195,7 +195,10 @@ func (s *Server) portfolioRow(ctx context.Context, now time.Time) portfolioProje
 	if run, err := project.ReadRun(ctx, s.state, s.paths.StateDir()); err != nil {
 		s.log.Error("portfolio: run unavailable", "project", s.paths.ID, "err", err)
 	} else {
-		wire := runOnTheWire(run)
+		var wire *nowRun
+		if run != nil {
+			wire = &nowRun{RunWire: run.OnTheWire()}
+		}
 		row.Run = &wire
 		row.NeedsAttention = s.needsAttention(ctx, view.Tasks, run, last, now)
 	}

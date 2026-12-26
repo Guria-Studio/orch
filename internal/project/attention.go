@@ -14,8 +14,9 @@ import (
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
-// What needs a person, decided once: the CLI, the MCP server, the dashboard
-// and the desktop all show this list and none has rules of its own.
+// What needs a person, decided once: the MCP server, the dashboard and the
+// desktop show this list and none has rules of its own. The CLI does not show
+// it.
 
 // AttentionReason is why something needs a person.
 type AttentionReason string

@@ -198,38 +198,6 @@ func TestRunStatusOfARunThatIsOver(t *testing.T) {
 	}
 }
 
-// With --task-locks several runs work on one project: the newest one ending
-// does not leave it idle.
-func TestRunStatusIsLiveWhileAnotherRunWorks(t *testing.T) {
-	ctx := context.Background()
-	cs, _, backend := newTestSession(t)
-	for _, id := range []string{"run-1", "run-2"} {
-		if err := backend.StartRun(ctx, id, "auto"); err != nil {
-			t.Fatalf("StartRun: %v", err)
-		}
-	}
-	latest, err := backend.LatestRun(ctx)
-	if err != nil {
-		t.Fatalf("LatestRun: %v", err)
-	}
-	other := map[string]string{"run-1": "run-2", "run-2": "run-1"}[latest.RunID]
-	if err := backend.RecordDispatch(ctx, state.Dispatch{
-		RunID: other, TaskID: "F0.T1", Backend: "claude", PID: os.Getpid(), StartedAt: state.FormatTS(time.Now()),
-	}); err != nil {
-		t.Fatalf("RecordDispatch: %v", err)
-	}
-	if err := backend.AppendEvent(ctx, latest.RunID, state.Event{
-		EventType: "run_ended", TS: "2026-10-18T11:00:00Z", Extra: map[string]any{"reason": "stopped", "detail": "signal"},
-	}); err != nil {
-		t.Fatalf("AppendEvent: %v", err)
-	}
-	var out runStatusWire
-	call(t, cs, "orch_run_status", map[string]any{}, &out)
-	if out.Run["run_id"] != latest.RunID || out.Run["status"] != "live" || out.Run["end_reason"] != "stopped" {
-		t.Errorf("run = %v, want %s live, saying its own end was stopped", out.Run, latest.RunID)
-	}
-}
-
 // Nobody clears the in-flight rows of a run that died: of those, only the
 // agents still alive are working. A live run owns all of its rows, and one
 // whose agent exited is work it is verifying.

@@ -244,7 +244,8 @@ without a terminal.
 `run.status` is `live` or `ended`. It is `live` while the run's process is
 alive, and also while an agent of another run of the project works (with
 `--task-locks` the newest run may end first). Three more fields say how the
-latest run ended, each absent when nothing says it:
+latest run ended. All three are absent while `status` is `live`, and each is
+absent when nothing says it:
 
 - `end_reason`: `finished` (its work is done), `stopped` (somebody stopped it),
   `stuck` (there is work left and none of it can move), `failed` (an error ended

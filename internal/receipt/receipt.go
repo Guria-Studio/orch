@@ -11,7 +11,6 @@ package receipt
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -253,10 +252,10 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 		case "success":
 			// An agent that blocks its task exits cleanly, so its outcome
 			// event says success; the task's status, moved inside the run,
-			// and its last note say otherwise.
+			// and the note of the block say otherwise.
 			if t := ci[id]; t.Status == model.StatusBlocked && within(t.UpdatedAt, start, end) {
 				b := ref(id)
-				b.Cause, b.Reason = "agent", lastNote(t.Comments)
+				b.Cause, b.Reason = "agent", strings.TrimSpace(project.BlockReason(t.Comments))
 				// The question stays in the operator's views: the summary is
 				// posted to the notification channels.
 				if _, ok := project.OpenQuestion(t.Status, t.Comments); ok {
@@ -398,19 +397,6 @@ func findingsReason(raw any) string {
 func within(ts string, start, end time.Time) bool {
 	t, ok := state.ParseTS(ts)
 	return ok && !t.Before(start) && !t.After(end)
-}
-
-// lastNote is the body of a task's newest comment.
-func lastNote(comments []json.RawMessage) string {
-	for i := len(comments) - 1; i >= 0; i-- {
-		var c struct {
-			Body string `json:"body"`
-		}
-		if json.Unmarshal(comments[i], &c) == nil && strings.TrimSpace(c.Body) != "" {
-			return strings.TrimSpace(c.Body)
-		}
-	}
-	return ""
 }
 
 // latestFinished is the run whose sprint_done is newest.

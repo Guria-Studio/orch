@@ -23,8 +23,8 @@ func summaryRun() *Receipt {
 	return summaryRunWith(note)
 }
 
-// summaryRunWith is summaryRun with dNote as D's last comment.
-func summaryRunWith(dNote json.RawMessage) *Receipt {
+// summaryRunWith is summaryRun with dNotes as D's comments.
+func summaryRunWith(dNotes ...json.RawMessage) *Receipt {
 	ev := func(typ, task, ts string, extra map[string]any) state.Event {
 		return state.Event{RunID: "r", EventType: typ, TaskID: task, Backend: "claude", TS: "2026-09-10T" + ts + "Z", Extra: extra}
 	}
@@ -52,7 +52,7 @@ func summaryRunWith(dNote json.RawMessage) *Receipt {
 		{ID: "A", Status: model.StatusDone, CIStatus: "success", PRURL: "https://github.com/x/y/pull/7"},
 		{ID: "B", Status: model.StatusBlocked, UpdatedAt: "2026-09-10T10:31:00Z"},
 		{ID: "C", Status: model.StatusBlocked, UpdatedAt: "2026-09-10T10:12:00Z"},
-		{ID: "D", Status: model.StatusBlocked, UpdatedAt: "2026-09-10T10:25:00Z", Comments: []json.RawMessage{dNote}},
+		{ID: "D", Status: model.StatusBlocked, UpdatedAt: "2026-09-10T10:25:00Z", Comments: dNotes},
 	}
 	titles := map[string]string{"A": "Login form", "B": "Checkout page", "C": "Search index", "D": "Payments webhook"}
 	return Build(events, nil, tasks, titles, pricing.Table{}, "")
@@ -176,6 +176,20 @@ func TestSummaryRetriesACurationWithCurate(t *testing.T) {
 		}
 	}
 	t.Fatalf("no action names %s", id)
+}
+
+// The summary goes to the notification channels, so a note the operator wrote
+// on the task after it blocked is not its reason.
+func TestSummaryReasonIsNotTheOperatorsNote(t *testing.T) {
+	r := summaryRunWith(
+		json.RawMessage(`{"author":"claude","body":"needs a Stripe test key"}`),
+		json.RawMessage(`{"author":"operator","kind":"operator_note","body":"ask Ana for it"}`),
+	)
+	for _, b := range r.Blocked {
+		if b.TaskID == "D" && (b.Cause != "agent" || b.Reason != "needs a Stripe test key") {
+			t.Errorf("D = %+v, want the reason its agent gave", b)
+		}
+	}
 }
 
 // A task blocked on its agent's question (orch_ask) is the operator's to
