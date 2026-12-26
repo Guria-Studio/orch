@@ -79,4 +79,14 @@ describe("TaskEvidence", () => {
     const { container } = render(<TaskEvidence taskId="F2.T3" />)
     expect(englishLeaks(visibleText(container), lang)).toEqual([])
   })
+
+  it("says which E2E suite ran, and nothing for an old manifest", () => {
+    state.data = { ...manifest, e2e: { ...manifest.e2e!, suite: "smoke" } }
+    const { unmount } = render(<TaskEvidence taskId="F2.T3" />)
+    expect(screen.getByText(/Smoke flows/)).toBeInTheDocument()
+    unmount()
+    state.data = manifest
+    render(<TaskEvidence taskId="F2.T3" />)
+    expect(screen.queryByText(/Smoke flows|Full suite/)).not.toBeInTheDocument()
+  })
 })

@@ -1,0 +1,32 @@
+{
+  "files": [
+    {
+      "path": "gone.go",
+      "status": "deleted",
+      "insertions": 0,
+      "deletions": 2,
+      "will_review": false,
+      "exclude_reason": "deleted"
+    },
+    {
+      "path": "i.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "will_review": false,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "moved2.go",
+      "status": "renamed",
+      "insertions": 0,
+      "deletions": 0,
+      "will_review": true
+    }
+  ],
+  "total_insertions": 0,
+  "total_deletions": 2,
+  "total_files": 3,
+  "reviewable_count": 1,
+  "excluded_count": 2
+}

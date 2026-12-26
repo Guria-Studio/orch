@@ -5,6 +5,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/Guria-Studio/orch/internal/graph"
 	"github.com/Guria-Studio/orch/internal/model"
@@ -20,10 +21,12 @@ import (
 // truth for runtime status, so a queue built with Hydrate starts from what
 // the backend says, not from what tasks.json says.
 //
-// Not safe for concurrent use. The dispatch loop is single-threaded by
-// design — the concurrency is in the child processes, not in the scheduler —
-// and a mutex here would only hide a second scheduler that should not exist.
+// Not safe for concurrent use, Snapshot apart. The dispatch loop is
+// single-threaded by design — the concurrency is in the child processes, not
+// in the scheduler. The lock is for the one reader outside it, a verify
+// starting on its own goroutine: the loop's writes take it, its reads need not.
 type TaskQueue struct {
+	mu     sync.RWMutex
 	byID   map[string]model.Task
 	status map[string]model.Status
 	// order is the ids sorted by (phase, id) once at construction. Ready is
@@ -128,7 +131,9 @@ func (q *TaskQueue) Reload(tasks []model.Task) (int, error) {
 			added++
 		}
 	}
-	*q = *next
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.byID, q.status, q.order = next.byID, next.status, next.order
 	return added, nil
 }
 
@@ -141,6 +146,8 @@ func (q *TaskQueue) Reload(tasks []model.Task) (int, error) {
 // scheduler logs and carries on, and a test can build a queue with no
 // backend at all.
 func (q *TaskQueue) Hydrate(runtime map[string]model.Status) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	for id, st := range runtime {
 		if _, known := q.status[id]; known {
 			q.status[id] = st
@@ -217,6 +224,18 @@ func (q *TaskQueue) AllTasks() []model.Task {
 	out := make([]model.Task, 0, len(q.order))
 	for _, id := range q.order {
 		out = append(out, q.byID[id])
+	}
+	return out
+}
+
+// Snapshot is every task with its current status, in AllTasks' order. Safe
+// from any goroutine.
+func (q *TaskQueue) Snapshot() []model.Task {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	out := q.AllTasks()
+	for i := range out {
+		out[i].Status = q.status[out[i].ID]
 	}
 	return out
 }
@@ -321,6 +340,8 @@ func (q *TaskQueue) mark(id string, st model.Status) error {
 	if _, ok := q.byID[id]; !ok {
 		return fmt.Errorf("unknown task id: %s", pyfmt.Quote(id))
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	q.status[id] = st
 	return nil
 }

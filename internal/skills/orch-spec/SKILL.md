@@ -279,7 +279,8 @@ A phase that ships something a person clicks through ends with **one E2E
 task**, in its own package, depending on the tasks that build those screens.
 Its agent brings the app up, explores it in a browser and leaves Playwright
 specs (the `orch-e2e` skill); orch's local verify then runs those specs on
-every later task.
+every later task (with `verify.e2e_smoke`, when a phase closes, and the
+`@smoke` ones when a package does).
 
 ```markdown
 ## F2.9 — Package: e2e
@@ -307,6 +308,26 @@ more tests.
 
 One E2E task per phase, not per screen, because the flows cross screens; a phase
 with no UI gets none (its integration tests are its tasks' own).
+
+## Closing tasks
+
+Only when `.orchestrator/model_router.yaml` has a route with `task_size: small`,
+or `.orchestrator/config.yaml` has a `verify.e2e_smoke` command; with neither,
+plan as if this section were not here.
+
+End every package with a closing task: it depends, directly or through others,
+on every other task of its package. The last one of a phase depends on every
+other task of the phase too. In a phase with screens that is the E2E task above.
+Give it a Claude Sonnet or Codex route without `task_size`, also when it is the
+only task of its package.
+
+Its description, which is all its agent gets, says to put the package's pieces
+together, to write an integration test of its own, to review the package's
+changes, to end its done note with a line starting `Verdict:` and to block its
+task when it would not accept them.
+
+Only with `verify.e2e_smoke` does it write smoke tests too, and `orch validate`
+check its dependencies and route.
 
 ## Check before handing off
 

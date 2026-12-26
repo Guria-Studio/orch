@@ -1,0 +1,149 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Browser } from "@wailsio/runtime";
+import { Personal } from "../../bindings/github.com/Guria-Studio/orch/desktop";
+import type { PersonalOCR, PersonalOCRTool } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
+import { useT } from "../i18n";
+import { errorText } from "../taskApi";
+import { Press, button } from "./Press";
+import { SettingsGroup, StatusBadge } from "./settingsRows";
+
+// Open Code Review in Settings, the one place for it: optional, what there is
+// of it on this Mac, and its commands. Nothing is installed or configured but
+// by a command the person runs in a terminal tab they see; orch never asks
+// for, reads or shows the key.
+
+const DOWNLOAD = "https://github.com/alibaba/open-code-review/releases";
+const INSTALL = "brew install open-code-review";
+const UPGRADE = "brew upgrade open-code-review";
+// A server's, to be run there; this Mac's come from Go, with the folder written
+// out. OCR_HOME is orch's own OCR settings, the ones its reviews read.
+const SERVER_KEY = 'mkdir -p -m 700 "$HOME/.orch/ocr" && OCR_HOME="$HOME/.orch/ocr" ocr config provider';
+const SERVER_TEST = 'OCR_HOME="$HOME/.orch/ocr" ocr llm test';
+
+type Props = {
+  ocr: PersonalOCR | null;
+  /** The project is on a server: its commands run there. */
+  server: boolean;
+  held: boolean;
+  onApprove: (shown: PersonalOCR) => void;
+  /** Runs command in a terminal tab of this project. */
+  onRun: (command: string) => void;
+};
+
+export function OCRSection({ ocr, server, held, onApprove, onRun }: Props) {
+  const t = useT();
+  // A project that asked for it is shown open: its approval waits there.
+  const [open, setOpen] = useState(ocr !== null);
+  return (
+    <SettingsGroup title={t("personal.ocr_title")}>
+      <div className="flex flex-col items-start gap-2 px-4 py-3 text-[13px]">
+        <p className="text-muted-fg">{t("personal.ocr_optional")}</p>
+        {!server && <p>{t(ocr ? "personal.ocr_is_reviewer" : "personal.ocr_not_reviewer")}</p>}
+        {ocr && <Approval ocr={ocr} held={held} onApprove={onApprove} />}
+        {open && (server ? <OnServer /> : <ThisMac onRun={onRun} />)}
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={button}>
+          {t(open ? "personal.ocr_later" : "personal.ocr_setup")}
+        </button>
+      </div>
+    </SettingsGroup>
+  );
+}
+
+function Approval({ ocr, held, onApprove }: { ocr: PersonalOCR; held: boolean; onApprove: (shown: PersonalOCR) => void }) {
+  const t = useT();
+  if (ocr.problem) return <p className="break-words text-amber-300 select-text">{ocr.problem}</p>;
+  const provider = ocr.provider === "openrouter" ? "OpenRouter" : t("personal.ocr_other", { provider: ocr.provider });
+  return (
+    <>
+      <p className="break-words select-text">{t("personal.ocr_sentence", { provider, model: ocr.model })}</p>
+      <p className="text-xs break-all text-muted-fg select-text">{t("personal.folder", { folder: ocr.folder })}</p>
+      <p className="text-xs break-all text-muted-fg select-text">{t("personal.origin", { origin: ocr.origin || t("personal.no_origin") })}</p>
+      <StatusBadge tone={ocr.approved ? "ok" : "warn"}>{t(ocr.approved ? "personal.approved" : "personal.waiting")}</StatusBadge>
+      <Press disabled={ocr.approved || held} onPress={() => onApprove(ocr)}>
+        {t(ocr.approved ? "personal.approved" : "personal.approve")}
+      </Press>
+    </>
+  );
+}
+
+const Command = ({ children }: { children: string }) => <code className="rounded border border-line bg-bg px-2 py-1 font-mono text-xs break-all select-text">{children}</code>;
+const Note = ({ children }: { children: ReactNode }) => <p className="text-xs text-muted-fg">{children}</p>;
+
+function ThisMac({ onRun }: { onRun: (command: string) => void }) {
+  const t = useT();
+  const [found, setFound] = useState<{ tool: PersonalOCRTool } | { error: string } | null>(null);
+  const asked = useRef(0);
+  const check = useCallback(async () => {
+    const n = ++asked.current;
+    setFound(null);
+    try {
+      const tool = await Personal.OCRTool();
+      if (n === asked.current) setFound({ tool });
+    } catch (err) {
+      if (n === asked.current) setFound({ error: errorText(err) });
+    }
+  }, []);
+  useEffect(() => void check(), [check]);
+
+  const tool = found && "tool" in found ? found.tool : null;
+  // Another program called ocr gets no command of ours.
+  const ours = tool && !tool.other ? tool : null;
+  const words = () => {
+    if (!found) return t("personal.ocr_checking");
+    if ("error" in found) return t("personal.ocr_unchecked", { error: found.error });
+    const { installed, version, minimum, tooOld, problem, brew, other } = found.tool;
+    if (!installed) return t("personal.ocr_missing");
+    if (other) return t("personal.ocr_unchecked", { error: t("personal.ocr_other_program", { path: other }) });
+    if (problem) return t("personal.ocr_unchecked", { error: problem });
+    if (!tooOld) return t("personal.ocr_installed", { version });
+    const old = t("personal.ocr_old", { version, minimum });
+    return brew ? `${old} ${t("personal.ocr_update", { command: UPGRADE })}` : old;
+  };
+  return (
+    <div className="flex flex-col items-start gap-2 border-t border-line pt-2">
+      <p className="break-words select-text">{words()}</p>
+      {ours && !ours.installed && ours.brew && (
+        <>
+          <Command>{INSTALL}</Command>
+          <Press onPress={() => onRun(INSTALL)}>{t("personal.ocr_install")}</Press>
+        </>
+      )}
+      {ours && ((!ours.installed && !ours.brew) || ours.tooOld) && (
+        <button type="button" title={DOWNLOAD} onClick={() => void Browser.OpenURL(DOWNLOAD)} className={button}>
+          {t("personal.ocr_download")}
+        </button>
+      )}
+      {ours?.installed && ours.keyCommand && (
+        <>
+          <Note>{t("personal.ocr_key_note")}</Note>
+          <Command>{ours.keyCommand}</Command>
+          <Press onPress={() => onRun(ours.keyCommand)}>{t("personal.ocr_key")}</Press>
+          <Note>{t("personal.ocr_test_note")}</Note>
+          <Command>{ours.testCommand}</Command>
+          <Press onPress={() => onRun(ours.testCommand)}>{t("personal.ocr_test")}</Press>
+        </>
+      )}
+      {found && (
+        <button type="button" onClick={() => void check()} className={button}>
+          {t("personal.ocr_recheck")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// The approval's command is with the project's others (OnServer in
+// SettingsPersonal).
+function OnServer() {
+  const t = useT();
+  return (
+    <div className="flex flex-col items-start gap-2 border-t border-line pt-2">
+      <p>{t("personal.ocr_server")}</p>
+      {[INSTALL, SERVER_KEY, SERVER_TEST].map((c) => (
+        <Command key={c}>{c}</Command>
+      ))}
+      <Note>{t("personal.ocr_key_note_server")}</Note>
+      <Note>{t("personal.ocr_test_note")}</Note>
+    </div>
+  );
+}

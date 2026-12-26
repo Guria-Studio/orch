@@ -120,6 +120,14 @@ func Secret(text string) string {
 	return ""
 }
 
+// MaySend reports whether texts can be handed to a reviewer: none holds a
+// known secret format on any line. For a diff that is every line that goes
+// out, removed and context ones too, where Scan asks only what the diff
+// publishes.
+func MaySend(texts ...string) bool {
+	return !slices.ContainsFunc(texts, func(t string) bool { return Secret(t) != "" })
+}
+
 // Scan reads a unified diff (`git diff`) and returns what its added lines and
 // changed files hold, in diff order: at most one finding per line. A file the
 // diff adds, changes, deletes or renames that matches one of protected
@@ -240,4 +248,22 @@ func isEnvFile(file string) bool {
 		return false
 	}
 	return true
+}
+
+// SecretFile reports whether file names one that usually holds secrets: an
+// environment file other than a template, a private key, a credential file.
+// Its text is copied nowhere and its change is sent to no Open Code Review.
+func SecretFile(file string) bool {
+	name := strings.ToLower(path.Base(file))
+	switch name {
+	case ".env.example", ".env.sample", ".env.template":
+		return false
+	case ".env", ".envrc", "id_rsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk",
+		".netrc", ".npmrc", ".pgpass", ".git-credentials", "credentials":
+		return true
+	}
+	if strings.HasPrefix(name, ".env.") {
+		return true
+	}
+	return slices.Contains([]string{".pem", ".key", ".p12", ".pfx"}, path.Ext(name))
 }

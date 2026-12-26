@@ -500,7 +500,7 @@ func (b *SQLite) TransitionWith(ctx context.Context, id string, to model.Status,
 			        ci_attempts = CASE WHEN ? THEN 0 ELSE ci_attempts END
 			  WHERE project_id = ? AND task_id = ?`,
 			string(to), comments, at, started, finished,
-			clearPR, clearPR, clearPR, b.projectID, id)
+			clearPR, clearPR || note.HoldCI, clearPR, b.projectID, id)
 		if err != nil {
 			return fmt.Errorf("update %q: %w", id, err)
 		}
@@ -572,6 +572,15 @@ func appendComment(existing string, note Note, to model.Status, at string) (stri
 	}
 	if len(note.Options) > 0 {
 		fields["options"] = note.Options
+	}
+	if len(note.Review) > 0 {
+		fields["review"] = note.Review
+	}
+	if note.Continue {
+		fields["continue"] = true
+	}
+	if note.PR != "" {
+		fields["pr"] = note.PR
 	}
 	entry, err := json.Marshal(fields)
 	if err != nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,11 +45,20 @@ var ErrNoPR = errors.New("the task has no PR to merge")
 // mode nothing the guard blocks, with a forge not while the branch here holds
 // commits the PR lacks, and only the head it has checked. The task is done
 // only once the PR is merged.
-func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
+func (s Steer) Accept(ctx context.Context, taskID string) (msg string, err error) {
 	t, err := s.Backend.Task(ctx, taskID)
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", taskID, err)
 	}
+	// A task that waits for a person over a test is checked again, not merged.
+	if msg, handled, err := s.acceptTests(ctx, t); handled {
+		return msg, err
+	}
+	defer func() {
+		if err == nil && s.Root != "" {
+			worktree.NewManager(s.Root, false).ForgetHanded(taskID)
+		}
+	}()
 	if s.VCS.Provider == "local" {
 		return s.acceptLocally(ctx, t)
 	}
@@ -73,6 +81,11 @@ func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s is not accepted, and nothing was merged: reading %s from the forge failed, so what it holds is unknown. "+
 			"Check the connection and `%s auth status`, then accept again: %w", taskID, t.PRURL, forgeCLI(s.VCS.Provider), err)
+	}
+	if head.State != vcs.PRMerged {
+		if err := commentsWaiting(t); err != nil {
+			return "", err
+		}
 	}
 	if head.State != vcs.PRClosed { // a closed PR's refusal is the forge's
 		if err := s.leftBehind(ctx, t, head); err != nil {
@@ -256,6 +269,9 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 	if err := s.notDispatched(ctx, t.ID); err != nil {
 		return "", err
 	}
+	if err := commentsWaiting(t); err != nil {
+		return "", err
+	}
 	task := model.Task{ID: t.ID}
 	if s.TasksJSON != "" {
 		tf, err := model.LoadTasksFile(s.TasksJSON)
@@ -279,8 +295,8 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 		return "", err
 	}
 	if m.Exists(t.ID) {
-		if err := os.Remove(filepath.Join(m.WorktreePath(t.ID), CIFeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("removing the feedback file: %w", err)
+		if err := worktree.RemoveAgentFiles(m.WorktreePath(t.ID)); err != nil {
+			return "", fmt.Errorf("removing orch's files for the agent: %w", err)
 		}
 		if _, err := m.CommitPending(t.ID, t.ID+": orch auto-commit"); err != nil {
 			return "", fmt.Errorf("committing %s's pending work: %w", t.ID, err)
@@ -359,8 +375,10 @@ func (s Steer) guardLocal(ctx context.Context, m *worktree.Manager, taskID, base
 	if pending {
 		in := "git -C " + quoted(wt) + " "
 		// orch's notes to the agent are not the task's work.
-		if _, err := os.Stat(filepath.Join(wt, CIFeedbackFile)); err == nil {
-			steps = append(steps, "rm "+quoted(filepath.Join(wt, CIFeedbackFile)))
+		for _, name := range []string{CIFeedbackFile, worktree.PackageDiffFile} {
+			if _, err := os.Stat(filepath.Join(wt, name)); err == nil {
+				steps = append(steps, "rm "+quoted(filepath.Join(wt, name)))
+			}
 		}
 		steps = append(steps, in+"add -A", in+"commit -m "+taskID)
 	}

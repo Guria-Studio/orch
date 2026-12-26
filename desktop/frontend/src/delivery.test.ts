@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "./api";
-import { fixedRate, jobGraph, pipelineStages, placeFindings, prLabel, prTasks, verdicts, type CiConfig, type CiWorkflow } from "./delivery";
+import { fixedRate, jobGraph, needsPerson, pipelineStages, placeFindings, prLabel, prTasks, verdicts, type CiConfig, type CiWorkflow } from "./delivery";
 
 const ev = (event_type: string, extra: Record<string, unknown>) => ({ ts: "2026-12-02T10:00:00Z", event_type, raw: { extra } });
 
@@ -23,6 +23,48 @@ describe("verdicts", () => {
       { file: "a.go", line: 12, title: "unchecked error" },
       { file: undefined, line: undefined, title: "no test" },
     ]);
+  });
+});
+
+describe("the newer fields of a verify event", () => {
+  it("reads a finding's level and category, and the verdict's fallback and files", () => {
+    const [v] = verdicts([ev("verify_failed", { review_fallback: "ocr is not installed", needs_person: ["a.spec.ts", "b.spec.ts"], findings: [{ severity: "blocking", level: "critical", category: "security", title: "t" }] })]);
+    expect(v.findings[0]).toMatchObject({ level: "critical", category: "security" });
+    expect(v.fallback).toBe("ocr is not installed");
+    expect(v.needsPerson).toEqual(["a.spec.ts", "b.spec.ts"]);
+  });
+
+  it("has nothing for an older event", () => {
+    const [v] = verdicts([ev("verify_failed", { findings: [{ severity: "blocking", title: "t" }] })]);
+    expect([v.findings[0].level, v.findings[0].category, v.fallback]).toEqual([undefined, undefined, undefined]);
+    expect(v.needsPerson).toEqual([]);
+  });
+
+  it("drops a level it does not know, and what is not a file name", () => {
+    const [v] = verdicts([ev("verify_failed", { needs_person: [1, "", "a.ts"], findings: [{ level: "apocalyptic", title: "t" }] })]);
+    expect(v.findings[0].level).toBeUndefined();
+    expect(v.needsPerson).toEqual(["a.ts"]);
+    expect(verdicts([ev("verify_failed", { needs_person: "a.ts" })])[0].needsPerson).toEqual([]);
+  });
+
+  it("keeps a finding's markup as the text it is", () => {
+    const text = '<img src=x onerror="alert(1)"> **bold**';
+    const [v] = verdicts([ev("verify_failed", { findings: [{ title: text, detail: text, category: text }] })]);
+    expect(v.findings[0]).toMatchObject({ title: text, detail: text, category: text });
+  });
+});
+
+describe("needsPerson", () => {
+  const stopped = ev("verify_failed", { needs_person: ["a.spec.ts"] });
+
+  it("is the newest verdict's files while the task is blocked", () => {
+    expect(needsPerson(verdicts([stopped]), "blocked")).toEqual(["a.spec.ts"]);
+  });
+
+  it("is empty once the task moved on, or a later check ran", () => {
+    expect(needsPerson(verdicts([stopped]), "todo")).toEqual([]);
+    expect(needsPerson(verdicts([stopped, ev("verify_passed", {})]), "blocked")).toEqual([]);
+    expect(needsPerson([], "blocked")).toEqual([]);
   });
 });
 

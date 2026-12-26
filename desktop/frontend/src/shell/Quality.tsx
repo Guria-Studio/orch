@@ -1,21 +1,24 @@
 import { useState } from "react";
-import { FlaskConical, GitPullRequest, ShieldCheck } from "lucide-react";
+import { FlaskConical, GitPullRequest, PackageCheck, ShieldCheck } from "lucide-react";
 import type { Workspace } from "../api";
 import { useT, type MessageKey } from "../i18n";
+import "../i18n/packages";
 import { CIView, ReviewView } from "./Delivery";
+import { Packages } from "./Packages";
 import { TestsView } from "./TestsView";
 import { Empty } from "./Tasks";
 
-type Tab = "ci" | "review" | "tests";
+type Tab = "ci" | "review" | "packages" | "tests";
 
 const tabs: { id: Tab; label: MessageKey; icon: typeof GitPullRequest }[] = [
   { id: "ci", label: "quality.tab.ci", icon: GitPullRequest },
   { id: "review", label: "quality.tab.review", icon: ShieldCheck },
+  { id: "packages", label: "packages.tab", icon: PackageCheck },
   { id: "tests", label: "quality.tab.tests", icon: FlaskConical },
 ];
 
 // One folder's verification, beside its Tasks: the pipeline (CI), the local
-// review and the E2E runs (Tests). They were tabs of Tasks and draw the same
+// review, what each package delivered and the E2E runs (Tests). They were tabs of Tasks and draw the same
 // views with the same props; the views read the project, here or on its
 // server, so a remote folder's work as its Tasks tabs did.
 export function Quality({
@@ -34,7 +37,7 @@ export function Quality({
   if (!p) return <Empty title={t("tasks.no_orch.title", { name: workspace.name })}>{t("quality.no_orch.body")}</Empty>;
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line px-5 py-2.5">
         <h2 className="text-sm font-semibold tracking-tight">{t("quality.title")}</h2>
         <span className="text-2xs text-muted-fg">{workspace.name}</span>
         <div className="ml-auto flex rounded-md border border-line-strong bg-card p-0.5 text-xs">
@@ -56,6 +59,8 @@ export function Quality({
           <CIView project={p} selected={selected} onSelect={onSelect} />
         ) : tab === "review" ? (
           <ReviewView project={p} />
+        ) : tab === "packages" ? (
+          <Packages project={p} onSelect={onSelect} />
         ) : (
           <TestsView project={p} onSelect={onSelect} />
         )}

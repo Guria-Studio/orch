@@ -148,6 +148,9 @@ lifted. What the agent may touch:
   `~/bin` and not the home directory. Neither is `~/.orch/run` (where the
   remote workspace daemon keeps the token its clients present), anything in
   it or above it (`~/.orch`), even when `sandbox_allow` or `PATH` names it.
+  The same holds for your two [personal files](#personal-files),
+  `~/.orch/approvals.json` and `~/.orch/hooks.yaml`, and for a symlink that
+  leads to any of them.
 
 **`sandbox_allow`** lists extra paths a sandboxed agent may read and write
 (`~/` is `$HOME`): a hook in your `~/.claude/settings.json` that runs a script
@@ -1036,7 +1039,7 @@ verify:
   review: true
   reviewer: ""          # "" = another installed provider than the task's; never the task's own
   review_model: ""      # reviewer's model; "" = its CLI's own default
-  ocr_provider: openrouter  # not used yet; see "Closing tasks" below
+  ocr_provider: openrouter  # with reviewer: ocr; see "Open Code Review" below
   checklist: ""         # "" = .orch/review.md, then .github/orch-review.md, then the built-in one
   app:                  # the task's own app, for E2E; empty start = none
     start: ""           # e.g. docker compose up -d --build
@@ -1045,7 +1048,8 @@ verify:
     ready_timeout_s: 120
     probes: []          # content checks once it answers; see below (#520)
   e2e: []               # run against the app, with ORCH_APP_URL set
-  e2e_smoke: []         # turns on the checks of closing tasks; nothing runs it yet
+  e2e_smoke: []         # turns on E2E by moment: smoke and full suite at closing tasks
+  e2e_tests: ["tests/e2e/**", "e2e/**", "**/*.e2e.*", "**/playwright.config.*"]  # default; see below
   e2e_report: ""        # Playwright's JSON report, relative to the worktree
   max_attempts: 2
   timeout_s: 600
@@ -1082,6 +1086,8 @@ a note and verifies nothing.
    on PATH` — `orch run` prints it as a warning before the first dispatch, and
    the dashboard's Tools page lists it.
 2. **Review.** With `review: true`, after the commands pass, a provider reads
+   (unless [`guard.secrets: block`](#guard--new-484) finds a secret in it, and
+   then nobody does; `warn` and `off` send it anyway)
    the task's diff against the base, read-only, and applies the checklist,
    the same review `orch ci review` runs, plus what the task asked for: its
    title, description and its section of the spec (`specRef`, read from the
@@ -1139,7 +1145,7 @@ the cause is the machine and not the change, the agent can block the task and
 say so. `e2e` without `app` runs too, for a suite that starts its own server
 (Playwright's `webServer`).
 
-**Closing tasks, `e2e_smoke` and `ocr_provider` (F30).** A package is the
+**Closing tasks and `e2e_smoke` (F30).** A package is the
 `F<n>.<pkg>` of a task id `F<n>.<pkg>.T<n>`, and a phase is the task's
 `phase`. A package's closing task depends, directly or through others, on
 every other task of its package; a phase's, on every other task of its phase.
@@ -1162,12 +1168,98 @@ closing tasks:
 - **advice** (`e2e.closer_model`, exit code unchanged) for a `claude` closing
   task whose `cli_model` is not Sonnet.
 
-**Not yet: nothing runs `e2e_smoke`.** Running the suite of the moment (smoke
-when a package closes, `e2e` when a phase does, none for other tasks) arrives
-with a later task (F30.2.T2); until then every task runs `e2e`, whatever
-validate says. `ocr_provider` (default `openrouter`) will name the provider of
-your Open Code Review settings that an OCR review goes through; **nothing reads
-it yet** (F30.1.T3).
+**E2E by moment.** With `e2e_smoke` set, a phase has all its closing tasks
+when it has one of its own and each of its packages has one. In such a phase:
+
+| The task | Runs | Recorded `suite` |
+|---|---|---|
+| closes its phase (and maybe its package) | `e2e`, or `e2e_smoke` when `e2e` is empty | `full` (`smoke`) |
+| closes its package only | `e2e_smoke` | `smoke` |
+| any other | no E2E; the app is not started and its probes do not run | none |
+
+In a phase that lacks a closing task, and for a task with an id of another
+form, every task runs `e2e` as before (`e2e_smoke` when `e2e` is empty), and
+`orch run` prints one line saying so. The choice is made by the statuses of the
+moment the verify starts, the same way for a first run, a resumed one and the
+re-verify before a merge. `suite` is on the `e2e_report` event and the
+evidence's `e2e`. Without `e2e_smoke` every task runs `e2e`, and there is no
+`suite`.
+
+**A failing E2E test.** Only with `e2e_smoke`. An E2E command that fails marks
+the task. The mark ends only with a passed verify in which every E2E command of
+the moment really ran: a block, a send-back, a new run, an accept, or a command
+that is not found (exit 127) leaves it. While marked, the next verify looks,
+before any command, for a file that matches `e2e_tests` and exists on the base,
+or any `playwright.config.*` (a new one too), that differs from where the branch
+left the base and is not as it was when the test failed. One such file blocks
+the task for you, with no send-back, and the reason says which test failed,
+which files changed, and what to do: if the change is right, commit it on the
+base and set the task to todo; if not, set it to todo and the agent starts over.
+
+With `e2e_report`, a passing run also has to show as passed (a retry counts,
+a skip does not) every test that failed since the last good pass, told apart by
+file, titles and project: `test.only` elsewhere, a removed test or a report
+that cannot be read blocks the task for you, unless the base changed that file
+since. A test that failed in the full suite and is missing from a smoke run
+keeps the mark without blocking. 50 failed tests are recorded per suite; more
+are not looked for. Only the last report written is read, so several commands
+writing one report file hide each other's tests. **Without `e2e_report` orch
+cannot see which tests ran.**
+
+What it does not see: a change that is not committed (a file git ignores), a
+helper or fixture outside `e2e_tests`, the `package.json` script a command runs,
+a new `test.only` when there is no report,
+and a base ref the agent moved in the worktree.
+
+#### Open Code Review (`reviewer: ocr`)
+
+```yaml
+verify:
+  reviewer: ocr
+  review_model: deepseek/deepseek-v3.2   # required: an OpenRouter model id
+  ocr_provider: openrouter               # default
+```
+
+[Open Code Review](https://github.com/alibaba/open-code-review) (`ocr`, 1.15.1 or
+newer, optional) reviews the change in place of another AI CLI. `review_model`
+is required with it, and `ocr_provider` names a provider in **orch's own OCR
+settings**, `~/.orch/ocr`: your `~/.opencodereview` is never used, so its MCP
+servers, addresses and rules do not reach orch's runs. Set the key there
+yourself; orch never reads it:
+
+```sh
+OCR_HOME="$HOME/.orch/ocr" ocr config provider
+```
+
+or set `OPENROUTER_API_KEY` in the environment orch runs in (the provider still
+needs its entry in those settings).
+
+Nothing is sent until you run `orch approve ocr` in the project (see *Personal
+files*). Then, for each task:
+
+- **What it reads.** A temporary copy holding two commits, before and after,
+  without `guard.protected_paths`, any `.env*`, private-key and credential
+  files, `.opencodereview/`, `.gitattributes` and `.gitignore`. Its tools can
+  read any other tracked file of the project, changed or not. It does not read
+  test files or file types it does not know; the record lists what it skipped
+  (`not_read`).
+- **What is never sent.** A change that holds a known secret format, on any
+  line of the diff or of the task's text, or that touches a protected or
+  secret-looking file. No other reviewer is asked either: the work is
+  `review_unavailable`.
+- **The second reviewer.** When OCR skips a file that somebody must read (too
+  large, a vendored or ignored directory), another provider reviews the change
+  too (`second_reviewer`).
+- **The fallback.** Not approved, not installed, too old, the writer's own
+  model, a change to `.opencodereview/`, nothing to read, or a run that failed:
+  another installed provider reviews, and `review_fallback` says why. After a
+  timeout there is no time left, and the work is `review_unavailable`.
+- **Findings.** `critical` and `high` send the task back; `medium`, `low` and
+  no severity are kept as minor.
+
+A run uses `--effort low`. Its cost is not part of orch's spend or budgets. OCR
+keeps each conversation, with code, under `~/.orch/ocr/sessions`; orch removes
+its own after every run.
 
 **Content probes (#520).** Answering is not serving: a panel that returns 200
 with "not built" passes the wait above. `app.probes` reads what the app
@@ -1536,6 +1628,20 @@ work through and lists the findings in the PR body. A finding names the file,
 the line and the kind of thing found, never the matched text. Files outside
 the task's `files` list are already named in the PR body for every task.
 
+The guard runs after the local review, so with `secrets: block` it also decides
+what the reviewer may see: a change it would block for a secret is not sent to
+any reviewer, and neither is one where a key in a known format is on any line of
+the diff that would be sent (removed and context lines too) or in the task's
+title, description or spec section. The project's commands still run, and the work is recorded as
+[review unavailable](#verify--new) with `the change looks like it holds a
+secret, so it was not sent for review`. A key only on a removed or context
+line, or in the task's text, does not block the task: it is just not reviewed.
+The formats are the guard's own, with no list of exceptions, so a made-up key in
+one of them, in a test fixture next to a changed line, costs that task its
+review. With `warn` or `off` the review runs as for
+any change: the diff, secret included, goes to the reviewer. `orch ci review`
+does not check; in CI the code is already on the remote.
+
 ### `watch` — new (#487)
 
 ```yaml
@@ -1673,8 +1779,16 @@ none, the task is blocked, saying to set one of the two keys. From then on no
 and time, and the next agent works on what the last one left. Work in which
 the guard finds something it blocks is not carried: the next agent starts
 without it, and it stays on the local salvage branch. An attempt that was
-resolving a merge and failed is not committed: the next agent gets the merge
-to resolve.
+resolving a merge and ends unresolved, failed, stopped or with its model
+server down, is not committed: the next agent gets the merge to resolve. A rebase, cherry-pick, revert, bisect or am left open is undone:
+what the worktree held goes to a salvage branch and the task's branch goes on
+as it was before; when that cannot be done the task blocks and names it. A run that ends before that attempt aborts the merge: the task then
+runs again from the base, and its finished work stays on a salvage branch,
+where `orch task salvage --id <id>` lists it and `--accept` takes it without
+paying for another attempt. The task's note says so. Work
+is not published while it adds conflict markers closed with the base branch's
+name, committed or not; markers the base already has, or written under other
+names, are content.
 
 **The cap.** One `orch run` hands over at most `max_handovers` tasks. The next
 one is blocked with `hand-over cap reached (<n> in this run)`, and the run starts
@@ -2149,6 +2263,143 @@ never (the lines to set by hand are printed).
 
 ---
 
+## Personal files
+
+Two files in your home say what may be sent or run in your name on this
+machine. They are yours: no project holds them, and no project config can set
+what is in them (a `hooks` key in `config.yaml` is an unknown key).
+
+| File | Holds | Written by | Refused when |
+|---|---|---|---|
+| `~/.orch/approvals.json` | what you approved | `orch approve ocr`, `orch approve hooks` | not a regular file, not yours, any permission for group or others (it is written 0600) |
+| `~/.orch/hooks.yaml` | your commands | you, in an editor | not a regular file, not yours, writable by group or others, does not parse |
+
+Both are also refused when `~/.orch` is not yours or is writable by group or
+others, or when `HOME` is not an absolute path. A refused file approves
+nothing, orch says why, and `orch approve` does not overwrite it.
+`approvals.json` inside the project it would approve counts for nothing.
+
+**`orch approve`** shows what you are about to approve and writes only when you
+type `yes`. It refuses with no terminal and when `ORCH_TASK_ID` is set, and no
+flag skips that.
+
+- `orch approve ocr` shows the project's folder, its `origin` and the sentence
+  `Open Code Review will send this project's code to <OpenRouter | the provider
+  <name> of your OCR settings> (model <id>).` (the settings are orch's own,
+  `~/.orch/ocr`), from `verify.ocr_provider` and
+  `verify.review_model`. The approval is for that folder, with symlinks
+  resolved: another clone, or the same one moved, asks again, and so does
+  another provider, model or `origin`. The `origin` is kept without user or
+  password, as it is written: changing it from ssh to https asks again. Only
+  http, https, ssh, git and file URLs, `host:path` and local paths are kept
+  readable; any other address (a remote helper's `name::address`, one with a
+  query) is kept as a digest.
+- `orch approve hooks` shows each hook's events, command and timeout, and
+  whether it is approved or new or changed. From a folder inside a project
+  that holds your `~/.orch`, it refuses. A hook whose program was removed is
+  shown as not there and not asked about.
+
+### `hooks.yaml`
+
+Anyone can write their own hooks. Each person's live only on their machine and
+are approved there, and a project never brings any.
+
+A complete one, told when a run ends. Write the script, readable and runnable:
+
+```sh
+#!/bin/sh
+# /Users/me/bin/orch-ended: keeps the event orch sends.
+cat >> "$HOME/orch-ended.log"
+```
+
+name it in `~/.orch/hooks.yaml`:
+
+```yaml
+hooks:
+  - events: [run_ended]
+    command: ["/Users/me/bin/orch-ended"]
+```
+
+then `chmod +x /Users/me/bin/orch-ended`, and in a project, at a terminal, run
+`orch approve hooks`, read what it shows and type `yes`. The next `orch run`
+prints `hooks: 1 approved, 0 waiting`, and the log gets one line when it ends.
+One approval counts in all your projects; change the hook or its script and
+approve it again.
+
+More of the format:
+
+```yaml
+hooks:
+  - events: [needs_attention, run_ended]
+    command: ["/usr/local/bin/my-notify", "--quiet"]
+    timeout_s: 30        # default 30, at most 300
+```
+
+| Event | Fires when | `reason` |
+|---|---|---|
+| `needs_attention` | a task is blocked, also on its CI or its agent's question; the run is stalled; an agent looks stuck; the hand-over cap is reached | `question`, `ci`, `stalled`, `looping` or none |
+| `agent_cut` | an attempt cut as `stalled` or `looping` is handed to another route | the cut |
+| `task_handed_over` | a task is handed to another route | the cause |
+| `server_down`, `server_back` | a model server stops or answers again | `down`, `key`, `failing` |
+| `run_ended` | `orch run`'s run returns, however it ended; `status` says how | |
+
+A killed `orch` runs none. The webhooks and notifications are sent first and
+never wait for a hook. `orch run` never waits for one either, except that
+before it exits it gives those still running their timeout. It says how many
+are approved and how many wait, and each is checked again
+before it runs. `orch bench`, `orch knowledge curate` and `orch doctor`'s smoke
+test run none. An entry is skipped, with a
+warning, when `command[0]` is not an absolute path, it names no event, or one
+is unknown. An unknown key makes the file not parse.
+
+A hook's approval covers its events, argv, timeout and the content of every
+argv element that is an absolute path to a file, so a script named by its full
+path is covered too (`["/bin/sh", "/Users/me/x.sh"]`). **Not covered**: a
+script named by a relative path, a program found through `PATH`
+(`/usr/bin/env x`), the interpreter a script's `#!` line names, and the files a
+script calls. The hash is taken before the hook runs, not as it runs: a file
+changed in between is not seen.
+
+### How a hook runs
+
+- Without a shell, in your home folder, started by its path, in its own
+  process group.
+- **Environment**: orch's own, secrets included, without `ORCH_TASK_ID`,
+  `ORCH_PROJECT_ID` and `ORCH_PROJECT_ROOT`, plus `ORCH_HOOK_EVENT`. Names
+  that come from the project are only in the JSON.
+- **stdin**: one JSON object, `{"version":1,"event","project","project_root",
+  "run_id","task_id","reason","from","to","server","status"}`. A field is left
+  out when it is empty or has characters outside its set. `reason` is one of
+  `question`, `stalled`, `looping`, `verify`, `timeout`, `ci`, `down`, `key`,
+  `failing`; `status` one of `completed`, `failed`, `interrupted`. No title,
+  note, error or finding is sent.
+- Its output is discarded. At most 4 hooks run at once; more are dropped.
+- At `timeout_s` its process group gets SIGTERM. SIGKILL follows when the
+  command itself dies, or 2 seconds later if it does not: what it started
+  gets no more time than it takes. A process that left the group (`setsid`, a
+  daemon) survives the timeout, and what the command leaves running after it
+  exits by itself is not stopped.
+- Each hook's last result (event, time, `ok`, `exit <n>`, `timeout` or
+  `not started`) is kept in `~/.orch/hooks-status.json`.
+
+### What an approval is worth
+
+These checks stop accidents and a cloned repository's settings, **not a hostile
+agent running as the same user**, which without a sandbox (macOS has none) can
+fake a terminal, unset the variable or write the file. It can also ask the
+remote workspace daemon, which runs unconfined, for a terminal.
+
+A cloned project's own `verify.commands` run as you. An approval guards against
+the project's settings, not against code of it that you already run.
+
+With `dispatch.sandbox` (Linux), the agent's own process cannot open either
+file. That does not reach code the agent leaves behind to be run later outside
+the sandbox: your project's `verify.commands`, `verify.e2e` and `verify.app`
+run unconfined, as do git hooks or tool settings in a folder the sandbox lets
+the agent write (its CLI's config, `~/.cache`).
+
+---
+
 ## Keys that are ignored
 
 orch carries on. It does **not** fail: a config written by an older version
@@ -2239,7 +2490,8 @@ orch's own state outside the project is under `~/.orch/`: the update check's
 cache (`update-check.json`) and the agent CLIs' latest versions
 (`cli-versions.json`), `install_id` only when telemetry is on
 ([`TELEMETRY.md`](TELEMETRY.md)), `credentials` after `orch cloud login` /
-`orch cloud setup`, and the desktop app's `bin/`, `workspace/` and `run/`.
+`orch cloud setup`, your [personal files](#personal-files) (`approvals.json`
+after `orch approve`, `hooks-status.json` after a hook runs), and the desktop app's `bin/`, `workspace/` and `run/`.
 Those are not announced on each write; `ORCH_NO_UPDATE_CHECK=1` stops the two
 caches.
 

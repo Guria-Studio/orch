@@ -139,6 +139,16 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		}
 	}
 
+	// The person's own hooks, for their project's run only: not for `orch
+	// bench`'s copy, curate's one task or doctor's smoke. Deferred first, so
+	// that the lock and the database are let go before the wait for them.
+	var ownHooks *runHooks
+	defer func() {
+		if ownHooks != nil {
+			ownHooks.runner.Wait()
+		}
+	}()
+
 	runLock, err := takeRunLock(opts, paths.StateDir())
 	if err != nil {
 		return withExitCode(1, err)
@@ -180,10 +190,19 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		return withExitCode(1, err)
 	}
 
+	if opts.project == nil && opts.tasks == nil && !opts.isolated {
+		if ownHooks = loadRunHooks(os.Stderr, paths.Root); ownHooks != nil {
+			ownHooks.wrap(run, p)
+		}
+	}
+
 	// A typo in a configured command is found here, not mid-task as an exit
 	// 127 verify skips (#440). A warning: the run goes ahead.
 	for _, m := range doctor.UnresolvedCommands(paths.Root, cfg) {
 		_, _ = fmt.Fprintln(os.Stderr, "warning: "+m.Detail+" — fix it in .orchestrator/config.yaml; until then verify skips it")
+	}
+	if note := run.E2ENote(); note != "" {
+		_, _ = fmt.Fprintln(os.Stderr, "note: "+note)
 	}
 	// Not for a run that is not the project's own, which never reports.
 	if opts.project == nil && opts.tasks == nil && !opts.isolated {
@@ -203,10 +222,16 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	}
 
 	code, err := run.Start(ctx)
+	if err == nil {
+		reportRunSummary(ctx, os.Stderr, p, run.Notifier, run.RunID)
+	}
+	// After the webhooks, which never wait for a hook.
+	if ownHooks != nil {
+		ownHooks.ended(code, err)
+	}
 	if err != nil {
 		return withExitCode(1, err)
 	}
-	reportRunSummary(ctx, os.Stderr, p, run.Notifier, run.RunID)
 	noteOutgrownCI(os.Stderr, paths.Root)
 	offerReportFindings(ctx, os.Stderr, p)
 	noteQueuedFindings(ctx, os.Stderr, p)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,12 +83,18 @@ func (s *Scheduler) verifyOutcome(task model.Task, d Dispatch, attempt int, out 
 		return
 	}
 	baseMoved := s.Opts.LocalMerge && s.catchUpBase(ctx, d.Req.TaskID)
-	res := s.Verifier.Verify(ctx, VerifyRequest{
-		TaskID: d.Req.TaskID, Attempt: attempt, Writer: d.Req.Route.Backend, Dir: d.Cwd, Env: d.Env,
+	closesPackage, closesPhase := s.e2eMoment(d.Req.TaskID)
+	req := VerifyRequest{
+		TaskID: d.Req.TaskID, Attempt: attempt, Writer: d.Req.Route.Backend, WriterModel: d.Req.Route.CLIModel, Dir: d.Cwd, Env: d.Env,
 		Title: task.Title, Description: task.Description, SpecRef: task.SpecRef,
 		ArtifactsDir: E2EArtifactsDir(s.Opts.StateDir, s.Opts.RunID, d.Req.TaskID, attempt),
 		SkipReview:   skipReview,
-	})
+		Withhold:     s.withholdSecrets(d),
+
+		ClosesPackage: closesPackage, ClosesPhase: closesPhase,
+	}
+	s.fillE2EMark(&req, d.Req.TaskID)
+	res := s.Verifier.Verify(ctx, req)
 	out.VerifyFailure, out.E2E, out.Verify = res.Failure, res.E2E, &res
 	out.VerifyBaseMoved = out.VerifyBaseMoved || baseMoved
 }
@@ -193,6 +198,7 @@ func (s *Scheduler) reverifyBeforeLand(ctx context.Context, c completion, entry 
 			// The pass stands on the attempt's own review.
 			v.Reviewer, v.ReviewModel, v.ReviewUnavailable, v.Findings, v.ReviewDurationS =
 				reviewed.Reviewer, reviewed.ReviewModel, reviewed.ReviewUnavailable, reviewed.Findings, reviewed.ReviewDurationS
+			v.ReviewFallback, v.NotRead, v.SecondReviewer = reviewed.ReviewFallback, reviewed.NotRead, reviewed.SecondReviewer
 		}
 		s.done <- completion{pid: c.pid, outcome: out}
 	}()
@@ -218,6 +224,19 @@ func (s *Scheduler) recordVerify(ctx context.Context, entry *InFlight, res *Veri
 		event, extra = EventVerifyFailed, map[string]any{
 			"attempt": s.verifyAttempts[id] + 1, "reason": truncateReason(res.Failure), "sent_back": sentBack,
 		}
+	}
+	e2eExtra(extra, *res)
+	if res.ReviewFallback != "" {
+		extra["review_fallback"] = res.ReviewFallback
+	}
+	if len(res.NotRead) > 0 {
+		extra["not_read"] = res.NotRead
+	}
+	if res.SecondReviewer != "" {
+		extra["second_reviewer"] = res.SecondReviewer
+	}
+	if res.E2ERan && res.Failure == "" {
+		extra["e2e_ran"] = true
 	}
 	if len(res.Findings) > 0 {
 		extra["findings"] = res.Findings
@@ -307,23 +326,27 @@ func (s *Scheduler) recordE2E(ctx context.Context, entry *InFlight, e *E2ESummar
 	if e == nil || s.Backend == nil {
 		return
 	}
+	extra := map[string]any{
+		"attempt": entry.Attempt,
+		"passed":  e.Passed, "failed": e.Failed, "flaky": e.Flaky, "skipped": e.Skipped,
+		"report": e.Report,
+	}
+	if e.Suite != "" {
+		extra["suite"] = e.Suite
+	}
 	if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventE2EReport, entry.Task.ID,
-		string(entry.Route.Backend), map[string]any{
-			"attempt": entry.Attempt,
-			"passed":  e.Passed, "failed": e.Failed, "flaky": e.Flaky, "skipped": e.Skipped,
-			"report": e.Report,
-		}); err != nil {
+		string(entry.Route.Backend), extra); err != nil {
 		s.logger().Error("recording the E2E report failed", "task", entry.Task.ID, "err", err)
 	}
 }
 
-// commitWork commits what the agent left in its worktree, minus the feedback
-// file it was given: that is for the agent, not the branch. It returns why it
+// commitWork commits what the agent left in its worktree, minus the files it
+// was given (the feedback, a package's diff): those are not the branch's. It returns why it
 // could not, "" when it could: a branch pushed then lacks the work, and the
 // worktree is the only place that has it.
 func (s *Scheduler) commitWork(ctx context.Context, taskID, workdir string) string {
-	if err := os.Remove(filepath.Join(workdir, CIFeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		s.logger().Error("worktree: removing the feedback file failed", "task", taskID, "err", err)
+	if err := worktree.RemoveAgentFiles(workdir); err != nil {
+		s.logger().Error("worktree: removing orch's files for the agent failed", "task", taskID, "err", err)
 	}
 	if err := s.commitPending(ctx, taskID); err != nil {
 		s.logger().Error("worktree: commit failed; the worktree is left as it is", "task", taskID, "worktree", workdir, "err", err)

@@ -1,6 +1,8 @@
 package sandbox
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -116,6 +118,86 @@ func TestForNeverOpensTheDaemonsRunDirectory(t *testing.T) {
 	}
 	if !covers(p.RO, "/home/u/.orch/bin/k-1/orch") {
 		t.Errorf("orch's own directory is not readable; RO = %v", p.RO)
+	}
+}
+
+// Neither personal file can be opened (F30): not by naming it in
+// sandbox_allow, not by naming a folder above it, and not through a symlink
+// to one of those, which the launcher would follow.
+func TestForNeverOpensThePersonalFiles(t *testing.T) {
+	home, work := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".orch"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{filepath.Join(home, ".orch", "approvals.json"), filepath.Join(home, ".orch", "hooks.yaml")}
+	for _, f := range files {
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	links := map[string]string{"orch": filepath.Join(home, ".orch"), "home": home, "file": files[0]}
+	allow := append([]string{home, filepath.Join(home, ".orch")}, files...)
+	// orch's own OCR settings and sessions, which hold a key command and code.
+	allow = append(allow, filepath.Join(home, ".orch", "ocr"), filepath.Join(home, ".orch", "ocr", "sessions"))
+	for name, to := range links {
+		link := filepath.Join(work, name)
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+		allow = append(allow, link)
+	}
+	for _, path := range allow {
+		o := testOptions(model.BackendClaude)
+		o.Home = home
+		o.Writable = []string{path}
+		p := For(o)
+		for _, got := range append(p.RW, p.RO...) {
+			if got == path {
+				t.Errorf("sandbox_allow %s is in the policy", path)
+			}
+		}
+	}
+}
+
+// With ~/.orch a symlink, as a dotfiles folder makes it, naming where it
+// leads opens nothing either, whether the files are there yet or not.
+func TestForNeverOpensThePersonalFilesBehindASymlink(t *testing.T) {
+	for _, made := range []bool{true, false} {
+		home, dots := t.TempDir(), t.TempDir()
+		target := filepath.Join(dots, "orch")
+		if err := os.MkdirAll(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(home, ".orch")); err != nil {
+			t.Fatal(err)
+		}
+		allow := []string{dots, target, filepath.Join(target, "approvals.json"), filepath.Join(target, "hooks.yaml")}
+		if made {
+			for _, f := range allow[2:] {
+				if err := os.WriteFile(f, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		// And one file that is itself a symlink elsewhere.
+		elsewhere := filepath.Join(t.TempDir(), "hooks.yaml")
+		if !made {
+			if err := os.Symlink(elsewhere, filepath.Join(target, "hooks.yaml")); err != nil {
+				t.Fatal(err)
+			}
+			allow = append(allow, elsewhere, filepath.Dir(elsewhere))
+		}
+		for _, path := range allow {
+			o := testOptions(model.BackendClaude)
+			o.Home = home
+			o.Writable = []string{path}
+			p := For(o)
+			for _, got := range append(p.RW, p.RO...) {
+				if got == path {
+					t.Errorf("files there: %v: sandbox_allow %s is in the policy", made, path)
+				}
+			}
+		}
 	}
 }
 

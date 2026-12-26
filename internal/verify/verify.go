@@ -73,6 +73,15 @@ type Verifier struct {
 	Off func(ctx context.Context, backend string) bool
 	// Now is the clock the review is timed with; nil is time.Now.
 	Now func() time.Time
+	// Protected is guard.protected_paths: Open Code Review is given none of
+	// them, and no reviewer is sent a change that touches one.
+	Protected []string
+	// Approved says whether this person approved this provider and model for
+	// this project (internal/approvals); nil approves nothing.
+	Approved func(ctx context.Context, provider, model string) bool
+	// KillGrace is how long Open Code Review has to end after SIGTERM; zero
+	// is a few seconds.
+	KillGrace time.Duration
 }
 
 // Verify checks the work in dir, a task's worktree with the agent's work
@@ -97,6 +106,9 @@ func (v Verifier) Verify(ctx context.Context, req contract.VerifyRequest) contra
 // check is Verify without the description of the change.
 func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) contract.VerifyResult {
 	timeout := time.Duration(v.Cfg.TimeoutS) * time.Second
+	if res, stop := v.guardTests(ctx, req); stop {
+		return res
+	}
 	changed := v.changedFiles(ctx, req.TaskID, req.Dir)
 	if v.RequireTests {
 		if failure := requireTests(changed); failure != "" {
@@ -115,12 +127,20 @@ func (v Verifier) check(ctx context.Context, req contract.VerifyRequest) contrac
 			return contract.VerifyResult{Failure: commandFailed(c.command, err, out, ""), Commands: ran}
 		}
 	}
-	res := v.e2e(ctx, req, timeout)
+	var res contract.VerifyResult
+	// By moment, work that closes nothing runs no E2E and needs no app.
+	if !v.Cfg.E2EByMoment() || req.ClosesPackage || req.ClosesPhase {
+		res = v.e2e(ctx, req, timeout)
+	}
 	res.Commands = append(ran, res.Commands...)
 	if res.Failure != "" || !v.Cfg.Review || req.SkipReview {
 		return res
 	}
-	res.Failure = v.review(ctx, req, timeout, &res, v.rules(req.TaskID, req.Dir, changed))
+	review := v.review
+	if v.Cfg.Reviewer == reviewerOCR {
+		review = v.ocrReview
+	}
+	res.Failure = review(ctx, req, timeout, &res, v.rules(req.TaskID, req.Dir, changed))
 	return res
 }
 
@@ -196,6 +216,7 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 			return contract.VerifyResult{Failure: failure, Probes: probes}
 		}
 	}
+	commands, key, suite := v.suite(req)
 	report := ""
 	if v.Cfg.E2EReport != "" {
 		// A report left by an earlier attempt must not pass for this one's.
@@ -208,31 +229,59 @@ func (v Verifier) e2e(ctx context.Context, req contract.VerifyRequest, timeout t
 	}
 	env = withVar(env, "ORCH_E2E_VIDEO="+video)
 	res := contract.VerifyResult{Probes: probes}
-	for _, c := range v.Cfg.E2E {
+	byMoment, skipped := v.Cfg.E2EByMoment(), false
+	for _, c := range commands {
 		if out, err := timed(&res.Commands, c, kindE2E, func() (string, error) { return run(ctx, req.Dir, env, c, timeout) }); notFound(err) {
-			skipNotFound(req.TaskID, "verify.e2e", c, out)
+			skipNotFound(req.TaskID, key, c, out)
+			skipped = true
 		} else if err != nil {
 			res.Failure = commandFailed(c, err, out, " against the running app")
+			res.E2EFailed = byMoment
 			break
 		}
 	}
-	if report == "" || len(v.Cfg.E2E) == 0 {
+	res.E2ERan = byMoment && len(commands) > 0 && !skipped && res.Failure == ""
+	if report == "" || len(commands) == 0 {
 		return res
 	}
 	rep, err := collectE2E(report, req.Dir, req.ArtifactsDir, req.TaskID, appURL)
 	if err != nil {
 		slog.Warn("verify: the E2E report could not be read; keeping the command's verdict", "task", req.TaskID, "err", err)
+		if res.E2ERan {
+			v.checkFailedRan(ctx, req, suite, nil, &res)
+		}
 		return res
 	}
 	res.E2E = &contract.E2ESummary{
 		Passed: rep.Stats.Passed, Failed: rep.Stats.Failed, Flaky: rep.Stats.Flaky, Skipped: rep.Stats.Skipped,
 		Report: filepath.Join(req.ArtifactsDir, ReportFile),
+		Suite:  suite,
 	}
 	if res.Failure != "" && (rep.Stats.Failed > 0 || len(rep.Errors) > 0) {
 		// The report says it better than the command's output.
 		res.Failure = "orch's local verify ran the E2E tests. " + rep.failureSummary()
 	}
+	if res.E2EFailed {
+		res.E2EFailedTests = rep.failedTests()
+	}
+	if res.E2ERan {
+		v.checkFailedRan(ctx, req, suite, rep, &res)
+	}
 	return res
+}
+
+// suite is the E2E commands this work gets, the config key they come from and
+// the name recorded for the run. Without verify.e2e_smoke they are
+// verify.e2e, unnamed. With it, the full suite (ClosesPhase) is verify.e2e,
+// or the smoke flows when that is empty; a package's closer runs the smoke.
+func (v Verifier) suite(req contract.VerifyRequest) (commands []string, key, name string) {
+	switch {
+	case !v.Cfg.E2EByMoment():
+		return v.Cfg.E2E, "verify.e2e", ""
+	case req.ClosesPhase && len(v.Cfg.E2E) > 0:
+		return v.Cfg.E2E, "verify.e2e", contract.SuiteFull
+	}
+	return v.Cfg.E2ESmoke, "verify.e2e_smoke", contract.SuiteSmoke
 }
 
 // expandURL has the shell expand verify.app.url with the task's environment,
@@ -440,8 +489,16 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 	if strings.TrimSpace(diff) == "" {
 		return ""
 	}
+	brief := v.taskBrief(req)
+	if req.Withhold != nil {
+		if why := req.Withhold(ctx, diff, brief); why != "" {
+			res.ReviewUnavailable = why
+			slog.Warn("verify: the work is not reviewed", "task", taskID, "reason", why)
+			return ""
+		}
+	}
 	diff, cut := ci.TruncateDiff(diff, maxDiffBytes)
-	prompt := ci.BuildPromptFor(v.taskBrief(req), withRules(checklist(dir, v.Cfg.Checklist), rules), diff, cut)
+	prompt := ci.BuildPromptFor(brief, withRules(checklist(dir, v.Cfg.Checklist), rules), diff, cut)
 	now := v.Now
 	if now == nil {
 		now = time.Now
@@ -483,7 +540,7 @@ func (v Verifier) review(ctx context.Context, req contract.VerifyRequest, timeou
 		reviewer = next
 	}
 	for _, f := range verdict.Findings {
-		res.Findings = append(res.Findings, contract.VerifyFinding(f))
+		res.Findings = append(res.Findings, contract.VerifyFinding{Severity: f.Severity, File: f.File, Line: f.Line, Title: f.Title, Detail: f.Detail})
 	}
 	if !verdict.Blocks() {
 		return ""

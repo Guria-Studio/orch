@@ -271,6 +271,18 @@ func TestTaskDiffOfAMergedTaskIsItsCommit(t *testing.T) {
 	}
 }
 
+// The newest merge is the newest in time, not the last one written.
+func TestTaskDiffOfAMergedTaskTakesTheNewestInTime(t *testing.T) {
+	s, backend := newSteerServer(t, ProfileOperator, "")
+	commit := mergedRepo(t, s.paths.Root)
+	mergedEvent(t, backend, "T-1", commit)
+	mergedEvent(t, backend, "T-1", strings.Repeat("a", 40), time.Hour) // imported later, older
+
+	if got := decodeDiff(t, reviewGet(t, s, "/api/task/T-1/diff")); got.Commit != commit {
+		t.Errorf("commit = %q, want %s", got.Commit, commit)
+	}
+}
+
 func TestTaskDiffOfABranchIgnoresAnEarlierMerge(t *testing.T) {
 	s, backend := newSteerServer(t, ProfileOperator, "")
 	commit := mergedRepo(t, s.paths.Root)

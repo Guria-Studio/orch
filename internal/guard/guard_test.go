@@ -198,3 +198,28 @@ func TestScanFindsAnEnvFileUnderAnOddName(t *testing.T) {
 		}
 	}
 }
+
+// MaySend reads every line it is given, where Scan reads only the added ones.
+func TestMaySend(t *testing.T) {
+	key := "ghp_" + strings.Repeat("A1b2", 9) // made up
+	for _, text := range []string{"-token=" + key, " token=" + key, "@@ -1 +1 @@ " + key, "use " + key} {
+		if MaySend("clean", text) {
+			t.Errorf("a key on %q may be sent", strings.ReplaceAll(text, key, "<key>"))
+		}
+	}
+	if !MaySend("-port=1\n+port=2", "sk-not-a-real-key-only-a-fixture-name-v1", "") {
+		t.Error("text with no key may not be sent")
+	}
+}
+
+func TestSecretFile(t *testing.T) {
+	for file, want := range map[string]bool{
+		".env": true, "a/.env.production": true, ".env.example": false, ".envrc": true,
+		"keys/id_rsa": true, "tls/server.PEM": true, ".npmrc": true, "aws/credentials": true,
+		"keys.go": false, "id_rsa.pub": false,
+	} {
+		if got := SecretFile(file); got != want {
+			t.Errorf("SecretFile(%q) = %v, want %v", file, got, want)
+		}
+	}
+}

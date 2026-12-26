@@ -277,3 +277,38 @@ func TestBuildKeepsTheProbes(t *testing.T) {
 		t.Errorf("probes = %+v, want both, as the verify ran them", m.Probes)
 	}
 }
+
+func TestBuildKeepsWhichSuiteRan(t *testing.T) {
+	res := verified()
+	res.E2E.Suite = contract.SuiteSmoke
+	m := Build(t.TempDir(), Attempt{TaskID: "F2.T3"}, res)
+	if m.E2E == nil || m.E2E.Suite != "smoke" {
+		t.Errorf("e2e = %+v, want the smoke suite", m.E2E)
+	}
+}
+
+func TestBuildKeepsWhatOCRSaysOfAReview(t *testing.T) {
+	res := contract.VerifyResult{
+		Reviewer: "codex", ReviewFallback: "ocr is not installed",
+		Findings: []contract.VerifyFinding{{Severity: "minor", Title: "t", Level: "medium", Category: "bug"}},
+	}
+	data, err := json.Marshal(Build(t.TempDir(), Attempt{TaskID: "F1.T1"}, res))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"level":"medium"`, `"category":"bug"`, `"review_fallback":"ocr is not installed"`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("%s is not in %s", want, data)
+		}
+	}
+	res.ReviewFallback, res.Findings[0].Level, res.Findings[0].Category = "", "", ""
+	data, err = json.Marshal(Build(t.TempDir(), Attempt{TaskID: "F1.T1"}, res))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"level"`, `"category"`, `"review_fallback"`} {
+		if strings.Contains(string(data), key) {
+			t.Errorf("empty %s is written: %s", key, data)
+		}
+	}
+}

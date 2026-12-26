@@ -53,13 +53,14 @@ export function listNotice(l: Pick<TaskDiffList, "truncated">): "truncated" | nu
   return l.truncated ? "truncated" : null;
 }
 
-export type HeaderMode = "live" | "branch" | "branch_gone" | "remote" | "remote_gone";
+export type HeaderMode = "live" | "branch" | "branch_gone" | "remote" | "remote_gone" | "merged";
 
 export type Header = {
   mode: HeaderMode;
   baseRef: string;
   mergeBase: string; // the first 7 characters of the sha
   root: string; // the worktree root, "" unless live
+  commit: string; // the first 7 characters of a merged task's commit, "" otherwise
   canOpenInEditor: boolean;
 };
 
@@ -67,15 +68,16 @@ const SHORT_SHA = 7;
 
 // What the header says: where the changes are read from (the live worktree, or
 // the committed branch, local or on origin, "because the worktree is gone"
-// when it is), the base
+// when it is), or
+// the commit that merged the task into the base; the base
 // ref and the short merge-base. "Open in editor" is for a live source only
 // (FR-28): a committed branch has no folder to open a file from.
 export function headerOf(l: Pick<TaskDiffList, "source" | "baseRef" | "mergeBase">): Header {
   const s = l.source;
   const gone = s.worktreeGone ? "_gone" : "";
-  const mode: HeaderMode = s.kind === "worktree" ? "live" : s.kind === "remote" ? `remote${gone}` : `branch${gone}`;
+  const mode: HeaderMode = s.commit ? "merged" : s.kind === "worktree" ? "live" : s.kind === "remote" ? `remote${gone}` : `branch${gone}`;
   const root = mode === "live" ? s.root : "";
-  return { mode, baseRef: l.baseRef, mergeBase: l.mergeBase.slice(0, SHORT_SHA), root, canOpenInEditor: mode === "live" && root !== "" };
+  return { mode, baseRef: l.baseRef, mergeBase: l.mergeBase.slice(0, SHORT_SHA), commit: (s.commit ?? "").slice(0, SHORT_SHA), root, canOpenInEditor: mode === "live" && root !== "" };
 }
 
 // Whether "open in editor" is offered for a file (FR-28): only from a live

@@ -75,12 +75,38 @@ func (a managerAdapter) CommitPending(_ context.Context, taskID string) error {
 
 func (a managerAdapter) Push(_ context.Context, taskID string) error { return a.m.Push(taskID) }
 
+func (a managerAdapter) Pushes() bool { return a.m.Pushes() }
+
+func (a managerAdapter) PushForward(_ context.Context, taskID string) error {
+	return a.m.PushForward(taskID)
+}
+
+func (a managerAdapter) SetAside(_ context.Context, taskID string) (string, error) {
+	return a.m.SetAside(taskID)
+}
+
+func (a managerAdapter) ForgetHanded(taskID string) { a.m.ForgetHanded(taskID) }
+
+func (a managerAdapter) HasRemote() bool { return a.m.HasRemote() }
+
 func (a managerAdapter) PushKeeping(_ context.Context, taskID string) (worktree.Replaced, error) {
 	return a.m.PushKeeping(taskID)
 }
 
 func (a managerAdapter) Remove(_ context.Context, taskID string) error {
 	return a.m.Remove(taskID)
+}
+
+func (a managerAdapter) Head(_ context.Context, taskID string) (string, error) {
+	return a.m.Tip(taskID)
+}
+
+func (a managerAdapter) Reopen(_ context.Context, taskID, baseBranch string, setupEnv []string) (string, error) {
+	return a.m.Reopen(taskID, baseBranch, setupEnv)
+}
+
+func (a managerAdapter) Continue(_ context.Context, taskID, baseBranch string, setupEnv []string) (string, bool, error) {
+	return a.m.Continue(taskID, baseBranch, setupEnv)
 }
 
 func (a managerAdapter) Recreate(_ context.Context, taskID string) (string, error) {
@@ -129,6 +155,18 @@ func (a managerAdapter) Define(_ context.Context, taskID, definition string) err
 
 func (a managerAdapter) Adopt(_ context.Context, taskID, definition string, setupEnv []string) (string, int, error) {
 	return a.m.Adopt(taskID, definition, setupEnv)
+}
+
+func (a managerAdapter) Marked(_ context.Context, taskID, base string) ([]string, error) {
+	return a.m.Marked(taskID, base)
+}
+
+func (a managerAdapter) AbortMerge(_ context.Context, taskID string) (bool, error) {
+	return a.m.AbortMerge(taskID)
+}
+
+func (a managerAdapter) Settle(_ context.Context, taskID string) error {
+	return a.m.Settle(taskID)
 }
 
 func (a managerAdapter) Disown(taskID string) { a.m.Disown(taskID) }

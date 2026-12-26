@@ -1,3 +1,4 @@
+import type { MessageKey } from "@/i18n"
 import { API_BASE_URL, getToken } from "@/lib/api"
 
 /** One E2E run the local verify collected: a task attempt and its counts. */
@@ -10,6 +11,8 @@ export interface E2ERun {
   failed: number
   flaky: number
   skipped: number
+  /** "smoke" or "full"; absent for an old run. */
+  suite?: string
 }
 
 export interface TestsResponse {
@@ -51,6 +54,13 @@ export interface E2EReport {
   stats: { passed: number; failed: number; flaky: number; skipped: number }
   tests: E2ETest[]
   errors?: string[]
+}
+
+/** The label of the E2E suite a run was, so its counts are not read as the whole suite's; none for an old run. */
+export function suiteKey(suite: string | undefined): MessageKey | undefined {
+  if (suite === "smoke") return "tests.suite_smoke"
+  if (suite === "full") return "tests.suite_full"
+  return undefined
 }
 
 /** A run's identity, as the report and file URLs spell it. */

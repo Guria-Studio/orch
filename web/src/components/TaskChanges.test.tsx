@@ -169,4 +169,56 @@ describe("TaskChanges", () => {
     renderChanges(false)
     expect(await screen.findByRole("alert")).toHaveTextContent("No changes to show: the task's work is on no branch here (orch/F1.T2)")
   })
+
+  // F30.4.T3: a task blocked over a changed test is accepted with no PR, and
+  // what is confirmed and reported says that nothing is merged.
+  const needsPerson = [
+    ...events,
+    {
+      ts: "2026-10-12T22:00:00Z",
+      task_id: "F1.T2",
+      event_type: "verify_failed",
+      raw: { extra: { attempt: 2, sent_back: false, needs_person: ["e2e/a.spec.ts", "e2e/b.spec.ts"] } },
+    },
+  ] as unknown as FormattedEvent[]
+  const blocked = { ...task, status: "blocked", pr_url: "" } as Task
+
+  it("accepts a task that needs a person after confirming, with no PR", async () => {
+    renderChanges(true, needsPerson, blocked)
+    expect(screen.queryByText(/Accept merges|No PR to merge/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }))
+    expect(screen.getByText(/You confirm the test change is right: e2e\/a\.spec\.ts, e2e\/b\.spec\.ts\..*merges nothing/)).toBeInTheDocument()
+    expect(api.acceptTask).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
+    expect(await screen.findByRole("status")).toHaveTextContent("Test change approved. orch will check the work again; nothing was merged.")
+    expect(api.acceptTask).toHaveBeenCalledWith("F1.T2")
+  })
+
+  it("shows what the server answers when that Accept fails", async () => {
+    api.acceptTask.mockRejectedValue(new Error("F1.T2 has no PR"))
+    renderChanges(true, needsPerson, blocked)
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }))
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("F1.T2 has no PR")
+  })
+
+  it("keeps Accept off with no PR unless the latest verify needs a person and the task is blocked", () => {
+    const later = [...needsPerson, { ...needsPerson[0], ts: "2026-10-12T23:00:00Z" }]
+    for (const [evs, shown] of [[later, blocked], [needsPerson, { ...blocked, status: "pending" } as Task]] as const) {
+      const { unmount } = renderChanges(true, evs, shown)
+      expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled()
+      unmount()
+    }
+  })
+
+  it("says a task stopped over a test waits for the person, not that send-backs ran out", async () => {
+    renderChanges(false, needsPerson, blocked)
+    expect(screen.getByText("Verify stopped at attempt 2: a test needs your look, so the task waits for you")).toBeInTheDocument()
+    expect(screen.queryByText(/no send-back was left/)).not.toBeInTheDocument()
+  })
+
+  it("reads an older blocked verdict as before", () => {
+    renderChanges(false, [{ ...events[0], raw: { extra: { attempt: 3, sent_back: false } } }], blocked)
+    expect(screen.getByText("Verify failed attempt 3; no send-back was left, so the task was blocked")).toBeInTheDocument()
+  })
 })

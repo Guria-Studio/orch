@@ -17,6 +17,11 @@ type pusher interface {
 	Push(ctx context.Context, taskID string) error
 }
 
+// forwardPusher is a worktree manager that can push without replacing anything.
+type forwardPusher interface {
+	PushForward(ctx context.Context, taskID string) error
+}
+
 // noteAdder is a backend that can write a note on a task without moving it.
 type noteAdder interface {
 	AddNote(ctx context.Context, taskID string, note state.Note) error
@@ -25,6 +30,11 @@ type noteAdder interface {
 // push publishes a task's branch from wt and, when that replaced commits on
 // origin, says where they are kept: in an event and in a note on the task.
 func (s *Scheduler) push(ctx context.Context, wt pusher, taskID, backend string) error {
+	// Work that goes on over an open branch for line comments must not take off
+	// it what somebody pushed meanwhile.
+	if f, ok := wt.(forwardPusher); ok && s.goesOnBranch(ctx, taskID) {
+		return f.PushForward(ctx, taskID)
+	}
 	k, ok := wt.(keepingPusher)
 	if !ok {
 		return wt.Push(ctx, taskID)

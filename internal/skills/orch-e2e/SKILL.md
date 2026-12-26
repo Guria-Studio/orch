@@ -8,8 +8,9 @@ description: Use when an orch task asks for end-to-end tests of a web app (an E2
 An E2E task tests what a person using the app would notice: they sign in, they
 add to the cart, they pay. Unit tests already cover the functions; this task
 covers the screens. What you leave behind is **specs in the repository**, which
-orch's local verify runs on every later task, so a regression in a flow you
-covered sends that task back to its agent.
+orch's local verify runs on every later task (with `verify.e2e_smoke`, on the
+ones that close a phase or a package), so a regression in a flow you covered
+sends that task back to its agent.
 
 ## 1. Know what to cover
 
@@ -87,6 +88,9 @@ accessibility bug as well as a test that has nothing stable to hold.
   shows as "how it was tested". Write those step titles in the client's
   language (`dashboard.language`); orch does not translate them. Use seeded
   test data, never real customer data: the video shows whatever is on screen.
+- In a project with `verify.e2e_smoke`, tag 1 to 3 tests per package `@smoke`,
+  the ones that show the package works (`{ tag: ['@smoke', '@evidence'] }` for
+  one that is both).
 - Each test sets up its own state (sign up a fresh user, seed through the
   app's API) and depends on no other test's leftovers or order.
 - Cover the failure paths the spec names — a wrong password, an empty cart —
@@ -99,9 +103,13 @@ A spec must fail when its flow is broken: break the flow on purpose once
 (comment out the handler, change the expected text) and watch it go red, then
 restore it. A spec that cannot fail is not covering anything.
 
+Never edit, skip or `fixme` a test to make a failed check pass. When a test
+looks wrong, block your task and say why.
+
 A flow that fails because the app is wrong is not yours to fix in this task
-unless the task says so: keep the test, mark it `test.fixme()` with the reason,
-and name it in your done note so the operator sees it.
+unless the task says so: keep the test. `test.fixme()` is only for a new test of
+a defect this task may not fix: give the reason in it and name it in your done
+note.
 
 ## Reporting back
 

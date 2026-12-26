@@ -68,6 +68,8 @@ type e2eRun struct {
 	Failed  int    `json:"failed"`
 	Flaky   int    `json:"flaky"`
 	Skipped int    `json:"skipped"`
+	// Suite is "smoke" or "full", absent for an old run.
+	Suite string `json:"suite,omitempty"`
 }
 
 type testsPayload struct {
@@ -90,6 +92,7 @@ func (s *Server) handleTests(w http.ResponseWriter, r *http.Request) {
 		if e.EventType != eventE2EReport {
 			continue
 		}
+		suite, _ := e.Extra["suite"].(string)
 		out.Runs = append(out.Runs, e2eRun{
 			RunID:   e.RunID,
 			TaskID:  e.TaskID,
@@ -99,6 +102,7 @@ func (s *Server) handleTests(w http.ResponseWriter, r *http.Request) {
 			Failed:  intExtra(e.Extra["failed"]),
 			Flaky:   intExtra(e.Extra["flaky"]),
 			Skipped: intExtra(e.Extra["skipped"]),
+			Suite:   suite,
 		})
 	}
 	// AllEvents is oldest first, already ordered the way the database means

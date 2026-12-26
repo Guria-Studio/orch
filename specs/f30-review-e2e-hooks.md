@@ -97,10 +97,20 @@ its documentation and source; **never run**. Latest release seen: v1.15.2.
 - OCR keeps sessions, with code, under `~/.opencodereview/`. Its telemetry is off by
   default.
 
-**Unknown until F30.1.T1 captures it:** whether `--provider openrouter` works with the
-environment key alone; the output and exit code with a missing key and with the service
-down; the exact JSON; the line `ocr version` prints; whether the tools can read
-untracked files; where range mode reads `rule.json` from.
+**Captured by F30.1.T1** (1.15.1, fake provider; every answer and the rest of the facts
+are in `internal/verify/testdata/ocr/README.md`):
+
+- `--provider openrouter` needs an entry for the provider in OCR's settings, even an
+  empty one; the environment key then works.
+- A missing key is exit 1 with an empty stdout. A dead service is exit 1 with JSON.
+- Range mode reads `.opencodereview/rule.json` and `.gitattributes` from the working
+  tree, and the root `.gitignore` from the `--to` commit. A file the last one excludes is
+  absent from the review's JSON; only `--preview` names it.
+- Its tools read every tracked file, `.env.production` and deleted ones included, and
+  nothing outside the repository.
+- The person's own `~/.opencodereview` can change the provider's address, start MCP
+  servers and exclude everything. `OCR_HOME` replaces the whole folder.
+- A review leaves its whole conversation in `sessions/`, and nothing removes it.
 
 ## Decided here
 
@@ -115,13 +125,20 @@ untracked files; where range mode reads `rule.json` from.
 - **E2E stops running per task only in a project that sets `verify.e2e_smoke`.** Without
   it, nothing about E2E changes.
 - `verify.reviewer: ocr` selects OCR; `verify.review_model` is then required and is an
-  OpenRouter id. `verify.ocr_provider` (default `openrouter`) names a provider the
-  person has in OCR's own settings, so a project cannot point code at an address.
+  OpenRouter id. `verify.ocr_provider` (default `openrouter`) names a provider in
+  **orch's own OCR settings**, so a project cannot point code at an address.
+- orch runs OCR with `OCR_HOME` set to `~/.orch/ocr` (the folder of the approvals file,
+  plus `ocr`; `ocrtool.Home`), so nobody's `mcp_servers`, address override or global rules reach a run of
+  orch and the approval's sentence is true. The person sets the key there with a command
+  orch shows; orch never opens those settings.
 - critical and high send the task back. medium, low and no severity are recorded as
   `minor` and shown. A task out of send-backs blocks, as today.
-- OCR reads a clean temporary checkout of the task's commit, never its worktree.
-- A change or task text with a secret is not sent to OCR, and no other reviewer is asked
-  in its place.
+- OCR reads a clean temporary copy made of two commits, base and work, never the task's
+  worktree or the person's repository.
+- A change or task text with a secret, or a change that touches a protected or
+  secret-looking file, is not sent to OCR, and no other reviewer is asked in its place.
+- orch asks for `--effort low`, always. The trial with a real key decides whether that
+  stays.
 - A package's closing task depends, directly or through others, on every other task of
   its package; a phase's, on every other task of its phase. No new field in
   `tasks.json`. It runs on a Claude Sonnet or a Codex route; an Opus one is accepted
@@ -185,43 +202,75 @@ Order, inside the existing review step (after commands and E2E):
    prefix. They are the same when equal, or when the writer is `claude` with an alias
    (`sonnet`, `opus`, `haiku`, `fable`) that the review model's name holds beside
    `claude`.
-3. **`ocr` on PATH, at least the version F30.1.T1 pins** (never below 1.11.1).
+3. **`ocr` on PATH, 1.15.1 or newer** (`ocrtool.MinOCRVersion`: what orch relies on was
+   seen only there). Another program called `ocr` never gets the code.
 4. **The change does not touch `.opencodereview/`.**
-5. **No secret**: `guard.Secret` finds nothing in the whole diff, before it is cut
-   (added, removed and context lines), nor in the `--background` text.
-6. Run, then read the report.
+5. **Nothing secret.** The change touches no file of `guard.protected_paths` and no
+   secret-looking one (`.env` files other than templates, `.envrc`, private keys,
+   `.netrc`, `.npmrc`, `.pgpass`, git and tool credentials: `guard.SecretFile`, the list
+   the IDE already used), and `guard.Secret` finds nothing in the whole diff, before it
+   is cut (added, removed and context lines, files marked binary by attributes
+   included), nor in the `--background` text.
+6. Make the copy, `--preview` it, review it and read the report.
 
 A failed step 1 to 4, or a run that cannot be read, is a `ReviewGap` with backend `ocr`,
-and the loop of `verify.go:464` goes on to another installed provider, without
+and the loop of `verify.go` goes on to another installed provider, without
 `review_model`. The words are orch's own, with no `": "`:
 ` is not approved on this machine, run orch approve ocr`, ` wrote this task`,
-` is not installed`, ` is too old`, ` does not review a change to its own rules`,
+` is not installed`, ` cannot run, the ocr on the PATH is another program`, ` is too old`,
+` does not review a change to its own rules`,
 ` had no file it reads in this change` and
-` could not run or finish the review, check its key and that its service is up with ocr llm test`.
+` could not run or finish the review, check the key in orch's OCR settings and that its service is up`.
 When another provider then reviews, the gap is still kept, as `review_fallback` in the
 result, the event and the evidence, so the screens can say why OCR did not run. Step 5
 sets `review_unavailable` to
-`the change looks like it holds a secret, so it was not sent for review` and stops.
+`the change looks like it holds a secret, so it was not sent for review` or
+`the change touches a protected or secret-looking file, so it was not sent for review`
+and stops. Before any of these steps the engine's own check (`VerifyRequest.Withhold`,
+`guard.secrets: block`) is asked, once, as for every reviewer. With `warn` or `off` the
+read-only reviewer still gets the diff, so step 5 asks `guard.MaySend` itself: OCR is never
+sent a secret.
 
-**The checkout.** `git -c core.hooksPath=/dev/null -c core.symlinks=false worktree add
---detach <temp> HEAD`, removed afterwards, also on failure: untracked files are not
-there, and a committed link is a plain file. `.opencodereview/` is deleted from it, so
-the repository's files cannot steer OCR. If F30.1.T1 finds that range mode reads them
-from the commit, the deletion is committed on the detached HEAD (no branch moves), that
-commit is `--to` and `.opencodereview/**` is excluded.
+**The copy.** A temporary repository that borrows the person's objects (alternates) and,
+through a temporary index, two new commits in it: `base`, the tree of the merge base, and
+`work`, the tree of `HEAD`, its child. Both without the files of
+`guard.protected_paths`, every `.env*`, private-key and credential file names, everything
+under `.opencodereview/` and every `.gitattributes` and `.gitignore`. Nothing is written
+to the person's repository, `side: "old"` cannot read a removed file, and nothing is
+checked out: the tools read the commits, so there are no links, hooks or untracked
+files. It is removed afterwards, also on failure. git runs without the person's global
+and system configuration.
 
-**The run.** `ocr review --from <baseRef> --to <HEAD of the checkout>` with the flags
-above, `--exclude` for `guard.protected_paths`, and as `--background` the task brief
-(`verify.go:615`), the checklist and the rules, cut to 20,000 characters. No shell. Its
-environment is only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `OPENROUTER_API_KEY`,
-`OCR_HOME`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (and lower case), `SSL_CERT_FILE`,
-`SSL_CERT_DIR` and `OCR_NO_UPDATE=1`. stdout is parsed; **stderr is discarded, never
-logged or stored**. orch never reads OCR's settings or the key.
+**The run.** First `ocr review --from base --to work --format json --preview`, then the
+same without `--preview` and with `--audience agent`, `--provider`, `--model`,
+`--effort low` and, as `--background`, the task brief, the checklist and the rules, cut to
+20,000 characters. No shell. The environment is only `PATH`, `HOME`, `TMPDIR`, `LANG`,
+`LC_ALL`, `OPENROUTER_API_KEY`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (and lower
+case), `SSL_CERT_FILE`, `SSL_CERT_DIR`, and as orch sets them `OCR_HOME`,
+`OCR_NO_UPDATE=1`, `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`. stdout is
+parsed; **stderr is discarded, never logged or stored**. orch never reads OCR's settings
+or the key. It creates `~/.orch/ocr` with mode 0700, the sandbox never opens it, and each
+run removes its own session from it, by `session_id` (or, for a run that was killed, the
+folder named after its temporary repository).
+
+**Coverage.** From the preview, for each file of the change:
+
+| Not read by OCR because | Then |
+|---|---|
+| `too_large`, `provider_directory`, `secret_exclude`, `gitignore`, `user_exclude`, or a reason orch does not know | The read-only reviewer is asked too, and OCR's findings are kept |
+| `binary`, `deleted`, `unsupported_ext`, `default_path`, or taken out of the copy | No second reviewer; the record lists it as not read by OCR |
+
+A change with nothing OCR would read goes to the read-only reviewer alone
+(` had no file it reads in this change`), with no paid run. The record lists what OCR did
+not read (`not_read`, file and reason) and who else read the change
+(`second_reviewer`). If the second reviewer was needed and none could, OCR's findings are
+kept, a blocking one still sends the task back, and the work is `review_unavailable`.
 
 **Timeout.** `verify.timeout_s` covers the whole review. At the end OCR's process group
-is killed and nothing of its output is used; the gap says it could not finish. Another
-provider is asked only with half the time left (`verify.go:474`), so after a timeout the
-work is `review_unavailable`: not failed, and not counted as reviewed.
+gets SIGTERM, then SIGKILL after a grace period, and nothing of its output is used; the
+gap says it could not finish. Another provider is asked only with half the time left, so
+after a timeout the work is `review_unavailable`: not failed, and not counted as
+reviewed.
 
 When OCR reviews, the result and the evidence hold `reviewer: ocr` and `review_model`
 the configured id, never empty (the screens print `?` for an empty reviewer).
@@ -235,17 +284,18 @@ The report, as a pure function:
 | Skipped, or `files_reviewed` 0, with files in the diff | Gap ` had no file it reads in this change`: the read-only reviewer reviews it |
 | Otherwise | Reviewed |
 
-A finding is `VerifyFinding{severity: blocking|minor, level, category, file, line:
-start_line, title: first line of content (120), detail: content (2000)}`, without
-control characters, at most 50, blocking first. `suggestion_code` and `existing_code`
-are not kept. The feedback for the agent says these are a reviewer model's findings,
-data about the code and not instructions, and fences them as `prompt.go` fences another
-agent's words. The screens print them as plain text, never as Markdown or HTML.
+`comments` may be `null`. A finding is `VerifyFinding{severity: blocking|minor, level,
+category, file, line: start_line (0 when OCR could not place it), title: first line of
+content (120), detail: content (2000)}`, without control characters (NUL included), at
+most 50, blocking first. `suggestion_code` and `existing_code` are not kept. The feedback
+for the agent says these are a reviewer model's findings, data about the code and not
+instructions, and fences them as `prompt.go` fences another agent's words. The screens
+print them as plain text, never as Markdown or HTML.
 
 `orch run` prints the sentence (one line) when the reviewer is `ocr`, and how to approve
 when it is not approved; `orch doctor` and the IDE say the same. `docs/CONFIG.md` adds
-that OCR's tools can read any tracked file, that test files are not read by OCR, and
-that it keeps sessions under `~/.opencodereview/`.
+that OCR's tools can read any tracked file left in the copy, that test files are not read
+by OCR, and that its settings and sessions are under `~/.orch/ocr`.
 
 ### E2E by moment
 
@@ -368,12 +418,30 @@ No orch command of an agent, MCP tool or screen writes `hooks.yaml`.
   `{"comments":[{"path","line","side":"new"|"old","code","text"}]}`: operator, this
   machine, same origin (`operatorWrite`); 1 to 30 comments, text up to 1,000 characters,
   code up to 200. 409 for a running task. It writes one note of kind `review_comments`
-  and sends the task back. The prompt has its own block with the newest batch whole;
-  these notes are not among the 5 operator notes, nor an agent's report.
+  and sends the task back. The prompt has its own block with the newest batch whole,
+  without control or direction characters; these notes are not among the 5 operator
+  notes, nor an agent's report. MCP `orch_context` carries the same batch.
+  - **Work not merged.** The next attempt goes on over the task's branch, here or on
+    origin, whichever is ahead (diverged: the task is blocked and neither moves), and
+    pushes to the open PR. Until then orch does not merge it: CI is not polled and
+    Accept refuses. The pre-PR guard reads the whole branch.
+  - **Merged, PR closed, or no branch left.** It starts from the base, and in the last
+    two the answer says that the agent will not have that code.
+  - **Pending until published.** A batch is pending until work done over it is pushed to
+    the PR or landed in local mode. Until then every attempt goes on over the branch,
+    with its unpushed commits, and its prompt carries the comments: after a guard block,
+    a failed push or verify, a cut, a hand-over or a dead run too. Accept waits for it. A
+    plain Send back is unchanged.
 - **Packages.** `GET /api/packages`: `[{id, phase, title, tasks:[{id, title, status,
-  findings:{blocking, minor}, review_unavailable, review_fallback, e2e, cost_usd}],
-  closer_task, verdict}]`. `verdict` is the line starting `Verdict:` of the closing
-  agent's newest note that has one, never an operator's comment. Diffs are read task by
+  findings:{blocking, minor}, review_unavailable, review_fallback,
+  e2e:{result, suite, counts:{passed, failed, flaky, skipped}}, cost_usd, cost_estimated,
+  cost_partial}], closer_task, verdict}]`. `title` may be `""`; after `status`,
+  `closer_task` and `verdict`, a field the data does not answer is left out, never zero.
+  `result` is `passed|failed|needs_person`, `suite` `smoke|full`. `cost_estimated`: part
+  of the cost is priced from `pricing.yaml`; `cost_partial`: some spend has no price.
+  `verdict` is the line starting `Verdict:` of the closing
+  agent's newest note that has one, never an operator's comment, only while the closer is
+  `done` or `blocked`, and never one older than its newest dispatch. Diffs are read task by
   task with `GET /api/task/{id}/diff`. Operator only, unless the operator adds the route
   for stakeholders.
 - **Personal settings** (OCR approval, hooks and their last result) reach the IDE through
@@ -389,11 +457,14 @@ runs `verify.e2e`, no file is written into a worktree, and with no hooks file th
 gets the same notifier. Each engine task has a test that says so. New event and evidence
 fields are left out when empty. No database migration.
 
-**What a new plan gets.** After F30.2.T4, `orch-spec` ends every package of a **new**
-plan with a closing task on Claude Sonnet or Codex, and `orch-e2e` tags 1 to 3 tests per
-package `@smoke`. That is one more task per package, which costs tokens, also in a
-project that does not turn E2E by moment on. Existing specs and `tasks.json` files stay
-as they are.
+**What a new plan gets.** After F30.2.T4, in a project that uses the flow with
+open-weight models (`model_router.yaml` has a route with `task_size: small`) or sets
+`verify.e2e_smoke`, `orch-spec` ends every package of a **new** plan with a closing task
+on Claude Sonnet or Codex, screens or not: one more task per package, which costs tokens.
+It integrates, writes its own integration test, reviews and gives its verdict. Smoke
+tests, their `@smoke` tags and the checks of `orch validate` depend on `e2e_smoke` alone.
+With neither, a plan is the one it was. Existing specs and `tasks.json` files stay as
+they are.
 
 ## Out of this phase
 
@@ -430,7 +501,7 @@ tasks outside the chain too; a merge conflict there goes back to its agent.
 **The one thing still asked of the owner.** None of this is decided. The owner provides it before this task
 runs (if any is missing, block the task and say which):
 
-1. `ocr` 1.11.1 or later, installed by them (`brew install open-code-review`).
+1. `ocr` 1.15.1 or later, installed by them (`brew install open-code-review`).
 2. `OPENROUTER_API_KEY` in the environment of the run. A key made for this, with a credit
    limit, is the simplest cap.
 3. A model id. Proposed: `deepseek/deepseek-v3.2`, about US$0.26 per million input tokens
@@ -513,32 +584,48 @@ when `Cfg.Reviewer` is `ocr`. `review_fallback` goes into the verify event
 Done when: these tests pass and were seen failing first —
 in `internal/verify/ocr_test.go`, with a fake `ocr` script: **not approved runs no
 `ocr`** and says how to approve; an approval for another model does not count; the
-arguments; the environment holds no variable outside the list; an untracked `.env` is not
-in the checkout; a committed symlink to outside is a plain file; `.opencodereview/` is
-not there; the checkout is gone after success, failure and timeout; a timeout asks nobody
-else; each gap falls back to another fake provider and keeps `review_fallback`, and with
-none the work is unreviewed, not failed; a test-only change is reviewed by the other;
-same model, with a claude alias; a secret on a removed line, and one in the task's
-description, run no reviewer; its stderr is in no log and no result; `reviewer: claude`
-never runs `ocr`; an OCR review records `reviewer: ocr` and the configured model in the
-result and the evidence;
+arguments, `--effort low` among them; the environment holds no variable outside the list
+and `OCR_HOME` is `~/.orch/ocr`, mode 0700; an untracked `.env` is not in the copy; a
+tracked `.env.production` can be read on neither side, nor can a removed private key;
+`.opencodereview/`, `.gitattributes`, `.gitignore` and protected files are not there;
+the person's repository gets no new object; the copy and the run's own session are gone
+after success, failure and timeout, and another session stays; the whole process group is
+killed; a timeout asks nobody else; each gap falls back to another fake provider and keeps
+`review_fallback`, and with none the work is unreviewed, not failed; a test-only change is
+reviewed by the other; each coverage reason asks the second reviewer or lists the file;
+same model, with a claude alias; a secret on a removed line, one in a file marked binary,
+one in the task's description, and a change to a protected or `.env` file run no
+reviewer; its stderr is in no log and no result; `reviewer: claude` never runs `ocr`; an
+OCR review records `reviewer: ocr` and the configured model in the result and the
+evidence;
 in `internal/config/config_test.go`: the error with no `review_model`.
 
-Verify: `go test ./internal/verify ./internal/config ./internal/engine ./internal/state`
+Verify: `go test ./internal/verify ./internal/config ./internal/engine ./internal/state ./internal/evidence ./internal/guard ./internal/sandbox && cd desktop && go test ./...`
 
 - **Model**: claude/sonnet
-- **Estimate**: 4h
-- **Reason**: A new external command inside the gate, with its consent and failure paths.
+- **Estimate**: 8h
+- **Reason**: A new external command inside the gate, with its consent, a filtered copy of the repository and its failure paths.
 - **Dependencies**: F30.1.T2, F30.3.T3
 - **Files**:
   - `internal/verify/ocr.go`
+  - `internal/verify/ocrcopy.go`
   - `internal/verify/ocr_test.go`
+  - `internal/ocrtool/home.go`
   - `internal/verify/verify.go`
+  - `internal/guard/guard.go`
+  - `internal/guard/guard_test.go`
+  - `desktop/drafts.go`
+  - `internal/sandbox/sandbox.go`
+  - `internal/sandbox/sandbox_test.go`
+  - `internal/prompt/prompt.go`
   - `internal/contract/contract.go`
+  - `internal/evidence/evidence.go`
+  - `internal/evidence/evidence_test.go`
   - `internal/config/config.go`
   - `internal/config/load.go`
   - `internal/config/config_test.go`
   - `internal/engine/verifygate.go`
+  - `internal/engine/cipoll.go`
   - `internal/engine/fromproject.go`
   - `internal/state/eventfields.go`
   - `internal/state/testdata/event-fields.json`
@@ -548,7 +635,10 @@ Verify: `go test ./internal/verify ./internal/config ./internal/engine ./interna
 
 When the reviewer is `ocr`, `orch run` prints the sentence of *The personal file*, or how
 to approve. `orch doctor` says the same and warns when `ocr` is missing or old. It makes
-no paid call.
+no paid call: to know whether a key is set it runs `ocr review --from HEAD --to HEAD` with
+the run's `OCR_HOME` (nothing is sent, and its session is removed), and says "a key is
+set", never that the key works. It shows the command that sets one,
+`OCR_HOME="$HOME/.orch/ocr" ocr config provider`.
 
 Done when: these tests pass and were seen failing first —
 in `internal/doctor/reviewer_test.go`: missing, old, not approved, ready, and another
@@ -566,6 +656,109 @@ Verify: `go test ./internal/doctor ./internal/cli`
   - `internal/doctor/reviewer_test.go`
   - `internal/cli/run.go`
   - `internal/cli/ocr_notice_test.go`
+
+### F30.1.T5 — IDE: Open Code Review, as something optional
+
+In *Personal settings* (Settings, "Review and hooks"), one group for OCR, always there and
+closed to "Set up" / "Not now"; open in a project whose config says `reviewer: ocr`. No
+badge and no notice anywhere else. It says first that OCR is optional. Set up asks the
+window for the state (`Personal.OCRTool`: `ocrtool.CheckOCR`, which runs only
+`ocr version` with `OCR_NO_UPDATE=1`, a clean environment and a short limit; 1.15.1 is the
+minimum): not installed, too old, installed, or could not be
+checked. Only a program whose first line begins with `open-code-review` is OCR: another
+`ocr` on the PATH is named with its path, and gets none of these commands. Install (`brew install open-code-review`, shown), the key
+(`ocr config provider`) and the connection test (`ocr llm test`, which says it may cost),
+both with `OCR_HOME` set to `ocrtool.Home()` so they reach orch's own OCR settings (the key
+command makes the folder, mode 0700; the screen shows the command that runs, and a server
+gets the `$HOME` form),
+each run on a click in a new terminal tab; with no Homebrew, the download page. orch never
+asks for, reads or shows the key. Approve is F30.4.T12's and shows only when the config
+says `ocr`. A project on a server gets the commands to run there.
+
+| Key | en | es | pt |
+|---|---|---|---|
+| `personal.ocr_optional` | Optional. Without Open Code Review orch works the same and another AI reviews each task. | Opcional. Sin Open Code Review orch funciona igual y otra IA revisa cada tarea. | Opcional. Sem o Open Code Review o orch funciona igual e outra IA revisa cada tarefa. |
+| `personal.ocr_is_reviewer` | The reviewer of this project. | Es el revisor de este proyecto. | É o revisor deste projeto. |
+| `personal.ocr_not_reviewer` | Not the reviewer of this project. | No es el revisor de este proyecto. | Não é o revisor deste projeto. |
+| `personal.ocr_setup` | Set up | Configurar | Configurar |
+| `personal.ocr_later` | Not now | Ahora no | Agora não |
+| `personal.ocr_checking` | Checking… | Comprobando… | Verificando… |
+| `personal.ocr_missing` | Not installed. | No instalado. | Não instalado. |
+| `personal.ocr_old` | Version {version} is too old ({minimum} or newer). | La versión {version} es demasiado vieja ({minimum} o más nueva). | A versão {version} é antiga demais ({minimum} ou mais nova). |
+| `personal.ocr_update` | Update it with: {command} | Actualizala con: {command} | Atualize com: {command} |
+| `personal.ocr_installed` | Installed ({version}). | Instalado ({version}). | Instalado ({version}). |
+| `personal.ocr_unchecked` | Could not check it: {error} | No se pudo comprobar: {error} | Não foi possível verificar: {error} |
+| `personal.ocr_other_program` | another program called ocr is on the PATH ({path}) | en el PATH hay otro programa llamado ocr ({path}) | há outro programa chamado ocr no PATH ({path}) |
+| `personal.ocr_recheck` | Check again | Volver a comprobar | Verificar de novo |
+| `personal.ocr_install` | Install | Instalar | Instalar |
+| `personal.ocr_download` | Download page | Página de descarga | Página de download |
+| `personal.ocr_key` | Set up the key | Configurar la clave | Configurar a chave |
+| `personal.ocr_key_note` | You type the key in the terminal; orch never sees it. Save it in OCR's own settings: a key exported in .zshrc does not reach the runs started from the IDE. Any model of that list will do: orch names its own on each review. A key you already set in OCR for other uses is separate from this one. | La clave la escribís en la terminal; orch nunca la ve. Guardala en la configuración de OCR: una clave exportada en .zshrc no llega a las corridas iniciadas desde el IDE. Sirve cualquier modelo de esa lista: orch indica el suyo en cada revisión. Una clave que ya tengas en OCR para otros usos es aparte de esta. | Você digita a chave no terminal; o orch nunca a vê. Salve-a na configuração do OCR: uma chave exportada no .zshrc não chega às execuções iniciadas pelo IDE. Qualquer modelo dessa lista serve: o orch indica o dele em cada revisão. Uma chave que você já tenha no OCR para outros usos é separada desta. |
+| `personal.ocr_key_note_server` | You type the key in that terminal; orch never sees it. Any model of that list will do: orch names its own on each review. A key you already set in OCR for other uses is separate from this one. | La clave la escribís en esa terminal; orch nunca la ve. Sirve cualquier modelo de esa lista: orch indica el suyo en cada revisión. Una clave que ya tengas en OCR para otros usos es aparte de esta. | Você digita a chave nesse terminal; o orch nunca a vê. Qualquer modelo dessa lista serve: o orch indica o dele em cada revisão. Uma chave que você já tenha no OCR para outros usos é separada desta. |
+| `personal.ocr_test` | Test the connection | Probar la conexión | Testar a conexão |
+| `personal.ocr_test_note` | The test sends one short message to the provider and may cost a fraction of a cent. It is how you know the key works. | La prueba envía un mensaje corto al proveedor y puede costar una fracción de centavo. Así sabés que la clave funciona. | O teste envia uma mensagem curta ao provedor e pode custar uma fração de centavo. É como saber que a chave funciona. |
+| `personal.ocr_server` | Run there: | Ejecutá allí: | Execute lá: |
+
+Done when: these tests pass and were seen failing first —
+in `internal/ocrtool/ocrtool_test.go`, with a fake `ocr`: the version as 1.15.1 prints it,
+older, not installed, another program, an error, no version, a clean environment, a hang;
+in `desktop/personal_test.go`, with a fake `ocr` and `brew`: the state; reading the
+settings runs neither;
+in `desktop/frontend/src/ocr.test.ts`: each state above, and nothing run without a click.
+
+Verify: `go test ./internal/ocrtool && cd desktop && go test ./... && cd frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
+
+- **Model**: claude/sonnet
+- **Estimate**: 3h
+- **Reason**: An optional tool installed and configured only by the person's own clicks.
+- **Dependencies**: F30.4.T12
+- **Files**:
+  - `internal/ocrtool/ocrtool.go`
+  - `internal/ocrtool/ocrtool_test.go`
+  - `internal/ocrtool/home.go`
+  - `internal/ocrtool/home_test.go`
+  - `desktop/personal.go`
+  - `desktop/personal_test.go`
+  - `desktop/frontend/src/ocr.test.ts`
+  - `desktop/frontend/src/shell/SettingsOCR.tsx`
+  - `desktop/frontend/src/shell/Press.tsx`
+  - `desktop/frontend/src/shell/SettingsPersonal.tsx`
+  - `desktop/frontend/src/i18n/parts/personal.ts`
+  - `desktop/frontend/src/App.tsx`
+
+### F30.1.T6 — IDE: use Open Code Review in a project
+
+Waits for the engine: until F30.1.T4, `reviewer: ocr` does nothing. In the group of
+F30.1.T5, "Use it in this project" saves `verify.reviewer: ocr` and `verify.review_model`
+through `PATCH /api/config` (`config.Set`), with the model typed by the person, none
+preselected, after saying what it sends and that it costs; "Stop using it" unsets both, so
+the project is reviewed as before. Saving approves nothing: Approve follows.
+
+| Key | en | es | pt |
+|---|---|---|---|
+| `personal.ocr_use` | Use it in this project | Usar en este proyecto | Usar neste projeto |
+| `personal.ocr_model` | OpenRouter model | Modelo de OpenRouter | Modelo do OpenRouter |
+| `personal.ocr_use_warning` | It will send this project's code to OpenRouter, and it costs money there. | Va a enviar el código de este proyecto a OpenRouter, y allí cuesta dinero. | Vai enviar o código deste projeto para o OpenRouter, e lá isso custa dinheiro. |
+| `personal.ocr_save` | Save | Guardar | Salvar |
+| `personal.ocr_stop` | Stop using it | Dejar de usarlo | Parar de usar |
+| `personal.ocr_save_failed` | Not saved: {error} | No se guardó: {error} | Não foi salvo: {error} |
+
+Done when: these tests pass and were seen failing first —
+in `desktop/frontend/src/ocrUse.test.ts`: `no model is preselected and Save is off without
+one`, `saving sets reviewer and model and approves nothing`, `the warning is shown before
+saving`, `stopping unsets both`, `a server project has no button`, `a refused save says
+why`.
+
+Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build && node scripts/chunk-budget.mjs`
+
+- **Model**: claude/sonnet
+- **Estimate**: 2h
+- **Reason**: Two keys of the project's config, saved after a warning.
+- **Dependencies**: F30.1.T4, F30.1.T5
+- **Files**:
+  - `desktop/frontend/src/ocrUse.test.ts`
+  - `desktop/frontend/src/shell/SettingsOCR.tsx`
+  - `desktop/frontend/src/i18n/parts/personal.ts`
 
 ## F30.2 — Package: E2E at the right moment
 
@@ -731,7 +924,8 @@ Verify: `go test ./internal/project ./internal/worktree ./internal/engine ./inte
 
 ### F30.2.T4 — The skills write closing tasks and smoke tests
 
-`orch-spec`: every package ends in a closing task that depends on the others, on a
+`orch-spec`, in the projects *What a new plan gets* names: every package ends in a closing
+task that depends on the others, on a
 Claude Sonnet or Codex route; it has something of its own to write (an integration or smoke
 test), reads the package's changes, ends its report with `Verdict:` and blocks when it
 would not accept them. `orch-e2e`: 1 to 3 tests per package tagged `@smoke`; never edit,
@@ -987,7 +1181,16 @@ plain text. `review_unavailable` and the read errors show as today.
 | `delivery.fallback` | Another reviewer was used: {reason} | Se usó otro revisor: {reason} | Outro revisor foi usado: {reason} |
 | `tests.suite_smoke` | Smoke flows | Flujos smoke | Fluxos smoke |
 | `tests.suite_full` | Full suite | Suite completa | Suíte completa |
-| `tasks.needs_person` | A test that had failed was changed. Check: {files} | Se cambió un test que había fallado. Revisá: {files} | Um teste que havia falhado foi alterado. Verifique: {files} |
+| `tasks.needs_person` | A test that had failed was changed or did not run. Check: {files} | Una prueba que había fallado se cambió o no se ejecutó. Revisá: {files} | Um teste que havia falhado foi alterado ou não foi executado. Verifique: {files} |
+| `shell.changes.accept_checks_confirm` | You confirm the test change is right: {files}. orch checks the work again on its next run; this step merges nothing. | Confirmás que el cambio en los tests está bien: {files}. orch vuelve a verificar el trabajo en su próxima corrida; este paso no fusiona nada. | Você confirma que a mudança nos testes está certa: {files}. O orch verifica o trabalho de novo na próxima execução; este passo não faz merge de nada. |
+| `shell.changes.accept_checks_done` | Test change approved. orch will check the work again; nothing was merged. | Cambio de test aprobado. orch volverá a verificar el trabajo; no se fusionó nada. | Mudança de teste aprovada. O orch vai verificar o trabalho de novo; nenhum merge foi feito. |
+
+**Accept's words.** On a task blocked with `needs_person` the IDE and the dashboard use
+the two `shell.changes.accept_checks_*` texts above (the web under its own key names,
+with the same words): the confirmation names the files, and the message after it is
+this one, not the server's. Every other task keeps today's text. F30.2.T6 must behave as
+they say: Accept approves the test change, merges nothing, and the work is checked again
+on the next run.
 
 Done when: these tests pass and were seen failing first —
 in `desktop/frontend/src/delivery.test.ts` and `testRuns.test.ts`: with and without each
@@ -1057,11 +1260,27 @@ orch answers 404.
 | `tasks.comment_add` | Comment on this line | Comentar esta línea | Comentar esta linha |
 | `tasks.comment_placeholder` | What should change? | ¿Qué hay que cambiar? | O que precisa mudar? |
 | `tasks.comment_remove` | Remove comment | Quitar comentario | Remover comentário |
+| `tasks.comment_save` | Save comment | Guardar comentario | Salvar comentário |
+| `tasks.comment_stale` | This line changed or left the diff. The comment is kept. | Esta línea cambió o ya no está en el diff. El comentario se conserva. | Esta linha mudou ou saiu do diff. O comentário foi mantido. |
+| `tasks.comment_limit` | {max} comments are the most one send takes. | {max} comentarios es lo máximo por envío. | {max} comentários é o máximo por envio. |
+| `tasks.comments_title` | Comments on lines | Comentarios en líneas | Comentários em linhas |
+| `tasks.comments_limits` | {count} of {max} comments, up to {chars} characters each | {count} de {max} comentarios, de hasta {chars} caracteres cada uno | {count} de {max} comentários, com até {chars} caracteres cada |
 | `tasks.comments_send` | Send {count} comments | Enviar {count} comentarios | Enviar {count} comentários |
 | `tasks.comments_empty` | No comments yet | Sin comentarios todavía | Nenhum comentário ainda |
+| `tasks.comments_sent` | Comments sent. | Comentarios enviados. | Comentários enviados. |
 | `tasks.comments_failed` | The comments were not sent: {error} | No se enviaron los comentarios: {error} | Os comentários não foram enviados: {error} |
-| `tasks.comments_reopens` | This task is merged. Sending reopens it; run the package's closing task again afterwards. | La tarea ya está unida. Enviar la reabre; después volvé a correr el cierre del paquete. | A tarefa já foi unida. Enviar a reabre; depois rode de novo o fechamento do pacote. |
+| `tasks.comments_running` | Sending is off while the task runs. | No se puede enviar mientras la tarea corre. | Não é possível enviar enquanto a tarefa roda. |
+| `tasks.comments_goes_on` | The next attempt goes on over the task's branch and its open PR. If the branch is gone or the PR is closed, it starts from the base. | El próximo intento sigue sobre la rama de la tarea y su PR abierto. Si la rama ya no está o el PR está cerrado, arranca desde la base. | A próxima tentativa continua sobre o branch da tarefa e o PR aberto. Se o branch não existe mais ou o PR foi fechado, ela começa da base. |
+| `tasks.comments_done` | Sending reopens the task. If its work is not merged, the next attempt goes on over its branch and open PR; if it is, or the branch is gone or the PR closed, it starts from the base. After a merge, run the package's closing task again. | Enviar reabre la tarea. Si su trabajo no está unido, el próximo intento sigue sobre su rama y su PR abierto; si lo está, o la rama ya no está o el PR está cerrado, arranca desde la base. Si estaba unido, después volvé a correr el cierre del paquete. | Enviar reabre a tarefa. Se o trabalho não foi unido, a próxima tentativa continua sobre o branch e o PR aberto; se foi, ou se o branch não existe mais ou o PR foi fechado, ela começa da base. Se foi unido, rode depois o fechamento do pacote de novo. |
+| `tasks.comments_reopens` | This task is merged. Sending reopens it and the next attempt starts from the base; run the package's closing task again afterwards. | La tarea ya está unida. Enviar la reabre y el próximo intento arranca desde la base; después volvé a correr el cierre del paquete. | A tarefa já foi unida. Enviar a reabre e a próxima tentativa começa da base; depois rode de novo o fechamento do pacote. |
 | `tasks.comments_old_server` | This server's orch is too old for comments | El orch de este servidor es viejo para comentarios | O orch deste servidor é antigo para comentários |
+
+Comments on work that is not merged go on over the task's branch and its open PR; on a
+merged task, or when the branch is gone or the PR closed, the next attempt starts from the
+base. Before sending, the panel says which it can be; after, it shows the server's message,
+warnings included. `comments_reopens` is for a task known to be merged, `comments_done` for
+a done one that may not be, `comments_goes_on` for the rest. `comments_send` is
+`Send 1 comment` for one. A draft whose line changed or left the diff is kept and marked.
 
 Done when: these tests pass and were seen failing first —
 in `desktop/frontend/src/taskComments.test.ts`: the body sent, the line and side of each
@@ -1078,6 +1297,8 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
   - `desktop/frontend/src/taskComments.test.ts`
   - `desktop/frontend/src/taskDiff.ts`
   - `desktop/frontend/src/shell/TaskChanges.tsx`
+  - `desktop/frontend/src/shell/DiffComments.tsx`
+  - `desktop/frontend/src/shell/TaskComments.test.tsx`
   - `desktop/frontend/src/i18n/parts/tasks.ts`
 
 ### F30.4.T9 — What each package delivered
@@ -1109,10 +1330,12 @@ Verify: `make web && go test ./internal/project ./internal/dashboard`
 
 ### F30.4.T11 — IDE: delivery by package
 
-In the Tasks tab, beside CI and Review, loaded lazily so the main chunk stays in budget.
+On the Quality page, beside CI and Review, loaded lazily so the main chunk stays in budget.
 It reads `GET …/api/packages`:
 `[{id, phase, title, tasks:[{id, title, status, findings:{blocking, minor},
-review_unavailable, review_fallback, e2e, cost_usd}], closer_task, verdict}]`. Each
+review_unavailable, review_fallback, e2e:{result, suite, counts:{passed, failed, flaky,
+skipped}}, cost_usd, cost_estimated, cost_partial}], closer_task, verdict}]`, as in
+*Packages*: absent fields show nothing. Each
 package shows its tasks, findings, E2E, cost and verdict. A task opens its diff; "Full
 diff" reads `GET …/api/task/{id}/diff` for each task and shows them in one list under the
 task's title, saying which have none. A 404 on `/api/packages` is an older orch.
@@ -1148,10 +1371,14 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
   - `desktop/frontend/src/packages.ts`
   - `desktop/frontend/src/packages.test.ts`
   - `desktop/frontend/src/shell/Packages.tsx`
-  - `desktop/frontend/src/shell/Tasks.tsx`
+  - `desktop/frontend/src/shell/Quality.tsx`
+  - `desktop/frontend/src/shell/Quality.test.tsx`
+  - `desktop/frontend/src/shell/TaskChanges.tsx`
   - `desktop/frontend/src/bundle.test.ts`
+  - `desktop/frontend/src/i18n/packages.ts`
   - `desktop/frontend/src/i18n/parts/packages.ts`
   - `desktop/frontend/src/i18n/index.ts`
+  - `desktop/frontend/src/i18n/i18n.test.ts`
   - `desktop/README.md`
 
 ### F30.4.T12 — IDE: approve OCR, and see the hooks
@@ -1180,6 +1407,12 @@ in the file. Under both, the limit of an approval
 | `personal.never` | Never run | Nunca corrió | Nunca rodou |
 | `personal.error` | Could not read your settings: {error} | No se pudo leer tu configuración: {error} | Não foi possível ler sua configuração: {error} |
 | `personal.server` | This project is on a server. Run there: {command} | El proyecto está en un servidor. Ejecutá allí: {command} | O projeto está em um servidor. Execute lá: {command} |
+
+`personal.title` and the sentences above are the section's; its other words are in
+`i18n/parts/personal.ts`. A held key or the second click of a double click approves
+nothing, and the buttons take no press for a moment after what they are about changes.
+An approval whose provider, model, origin or hook no longer match what was shown writes
+nothing and shows the new one.
 
 Done when: these tests pass and were seen failing first —
 in `desktop/personal_test.go`: approving another model than shown is refused; a server
@@ -1238,7 +1471,7 @@ to 5 spend money.
 2. Set `verify.reviewer: ocr` and run a task before approving: nothing goes to
    OpenRouter and the task says how to approve. Approve in the IDE, plant a defect: the
    task goes back with the finding and its level.
-3. Unset the key and run a task: it says OCR could not finish, another provider reviews,
+3. Take the key out of orch's OCR settings and run a task: it says OCR could not finish, another provider reviews,
    and the task is not failed.
 4. Set `verify.e2e_smoke` on a project with two packages: ordinary tasks run no E2E, the
    closers run smoke, the last one the full suite. Break a smoke test and let the agent

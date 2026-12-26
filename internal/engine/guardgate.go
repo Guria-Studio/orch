@@ -3,10 +3,12 @@ package engine
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 // guardOutcome runs the pre-PR guard (#484) on a clean exit's diff, from the
@@ -46,7 +48,41 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 	}
 	if len(blocked) > 0 {
 		out.GuardBlock = "the pre-PR guard kept this work from being pushed (guard.* in config.yaml): " +
-			strings.Join(blocked, "; ") + "; the work is committed in the task's local branch, so take them out of its history before unblocking it"
+			strings.Join(blocked, "; ") + "; the work is committed in the task's local branch, and deleting it in a new commit is not enough: " +
+			"rewrite the commit that holds it before unblocking the task"
+	}
+}
+
+// secretWithheld is the ReviewUnavailable of work that is not sent to a
+// reviewer for what the guard would block it for.
+const secretWithheld = "the change looks like it holds a secret, so it was not sent for review"
+
+// withholdSecrets keeps a change with a secret away from the reviewer, another
+// provider (guard.secrets: block; warn and off are the person's call, and
+// nothing is asked). It reads the work as the guard will, and every line of
+// what the reviewer would be sent: a removed or a context line, the task's text
+// and the spec's section too, which the guard does not block for. A change that
+// cannot be read is not sent, as it is not pushed.
+func (s *Scheduler) withholdSecrets(d Dispatch) func(context.Context, string, string) string {
+	if s.Opts.Cfg.Guard.Mode(guard.RuleSecrets) != "block" {
+		return nil
+	}
+	return func(ctx context.Context, sent, brief string) string {
+		id := d.Req.TaskID
+		own, err := s.Worktree.Diff(ctx, id)
+		if err != nil {
+			own = "" // as the guard does: the commits are still read
+		}
+		found, err := s.scanWork(ctx, d.Cwd, own)
+		if err != nil {
+			s.logger().Error("reading the task's commits failed; its work is not sent for review", "task", id, "err", err)
+			return secretWithheld
+		}
+		secret := func(f guard.Finding) bool { return f.Rule == guard.RuleSecrets }
+		if !guard.MaySend(sent, brief) || slices.ContainsFunc(found, secret) || slices.ContainsFunc(guard.Scan(sent), secret) {
+			return secretWithheld
+		}
+		return ""
 	}
 }
 
@@ -83,6 +119,36 @@ func (s *Scheduler) workToSetAside(ctx context.Context, taskID, dir string) bool
 	return len(blocked) > 0
 }
 
+// asideWorktree is a worktree manager that can take a task's branch back to
+// what was pushed, keeping what it held.
+type asideWorktree interface {
+	SetAside(ctx context.Context, taskID string) (string, error)
+}
+
+// setWorkAside removes the task's worktree and keeps its work off the branch,
+// which the next attempt may go on over.
+func (s *Scheduler) setWorkAside(ctx context.Context, taskID string) {
+	w, ok := s.Worktree.(asideWorktree)
+	if !ok {
+		s.removeWorktree(ctx, taskID)
+		return
+	}
+	aside, err := w.SetAside(ctx, taskID)
+	if err != nil {
+		s.logger().Error("setting the failed attempt's work aside failed; the guard still keeps it from being pushed",
+			"task", taskID, "err", err)
+	}
+	if aside == "" {
+		return
+	}
+	if n, ok := s.Backend.(noteAdder); ok {
+		note := state.Note{Author: "orch", Body: "the failed attempt's work was set aside, and is on the branch " + aside + " here"}
+		if err := n.AddNote(ctx, taskID, note); err != nil {
+			s.logger().Error("noting where the work was set aside failed", "task", taskID, "branch", aside, "err", err)
+		}
+	}
+}
+
 // setAsideNote is what a reason says of work set aside. It never quotes it.
 const setAsideNote = "its work was set aside: the guard found a secret or a protected file in it"
 
@@ -92,6 +158,31 @@ func withSetAside(reason string) string {
 		reason = string(r[:reasonLimit-len(tail)])
 	}
 	return reason + tail
+}
+
+// markedWorktree is a worktree manager that can name the files where a task's
+// branch adds conflict markers against base.
+type markedWorktree interface {
+	Marked(ctx context.Context, taskID, base string) ([]string, error)
+}
+
+// unresolvedMarkers is why a task's branch must not be published: it adds the
+// markers of an unresolved merge of its base, "" when it does not. An agent
+// that commits the merge itself leaves nothing unmerged.
+func (s *Scheduler) unresolvedMarkers(ctx context.Context, taskID string) string {
+	wt, ok := s.Worktree.(markedWorktree)
+	if !ok {
+		return ""
+	}
+	files, err := wt.Marked(ctx, taskID, s.baseBranch())
+	if err != nil {
+		return "the task's work could not be checked for conflict markers, so it was not published: " + err.Error()
+	}
+	if len(files) == 0 {
+		return ""
+	}
+	return "the task's work adds the conflict markers of an unresolved merge with " + s.baseBranch() +
+		", so it was not published; resolve them in " + strings.Join(files, ", ") + " on the task's branch"
 }
 
 // guardSection names, for the PR body, what the guard warned about.

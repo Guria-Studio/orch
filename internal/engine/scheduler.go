@@ -299,6 +299,10 @@ type Scheduler struct {
 	// stopping holds the children the operator asked to stop, by pid, and
 	// whether to hold their task after (#356).
 	stopping map[int]bool
+	// attempts reads how each attempt ran, for the check of an approved test
+	// change; the runner sets it.
+	attempts AttemptStore
+
 	// unverified is the finished work a dead run left behind, by task, until
 	// the ready set reaches it (#1006).
 	unverified map[string]unverifiedWork
@@ -719,6 +723,18 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		return s.resumeVerify(ctx, task, route, u, lock), nil
 	}
 
+	// (1a') A person approved the tests the last attempt changed: its work is
+	// checked again, with no agent.
+	if s.verifies() {
+		if approval, ok := s.e2eApproval(ctx, task.ID); ok {
+			if a, ok := s.lastSuccess(ctx, task.ID); ok {
+				delete(s.retryWorktree, task.ID)
+				delete(s.verifyAttempts, task.ID)
+				return s.resumeApproved(ctx, task, route, approval, a, lock), nil
+			}
+		}
+	}
+
 	// (1b) A provider the operator turned off: the task waits, like a capped
 	// budget, and goes once it is back on.
 	if s.Providers != nil && s.providerOff(ctx, task, backend) {
@@ -851,6 +867,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// instructions — Python renders it at the same point, for the same
 	// reason.
 	rules, lessons := s.lessonsFor(ctx, task, workdir)
+	trail := s.taskComments(ctx, task.ID)
 	// The prompt names the route the task runs on.
 	prompted := task
 	prompted.Model = s.keyOf(ctx, task)
@@ -864,9 +881,11 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		ReportFindings: s.Opts.Cfg.ReportFindings.Enabled,
 		ComposeProject: s.composeProject(task.ID),
 		Spec:           specState,
-		OperatorNotes:  s.operatorNotes(ctx, task.ID),
+		OperatorNotes:  prompt.OperatorNotes(trail),
+		ReviewComments: prompt.ReviewComments(trail),
 		TDD:            s.Opts.Cfg.Dispatch.TDD,
 		FeedbackFile:   feedbackFileIn(workdir),
+		PackageDiff:    s.packageDiff(ctx, task, workdir),
 		LastFailure:    s.lastFailure[task.ID],
 		Conflict:       s.conflictRetry[task.ID],
 		SalvageBranch:  salvageBranch,
@@ -1116,10 +1135,14 @@ func (s *Scheduler) completedDeps(ctx context.Context, task model.Task) []model.
 func (s *Scheduler) taskWorktree(ctx context.Context, task model.Task) (string, string, error) {
 	path, ok := s.retryWorktree[task.ID]
 	delete(s.retryWorktree, task.ID)
-	switch {
-	case ok && fileExists(path):
+	if ok && fileExists(path) {
+		s.keepCommentsPR(ctx, task.ID)
 		return path, "", nil
-	case s.ciRetryPR[task.ID] != "":
+	}
+	if path, ok, err := s.continueWorktree(ctx, task); ok || err != nil {
+		return path, "", err
+	}
+	if s.ciRetryPR[task.ID] != "" {
 		path, err := s.Worktree.Recreate(ctx, task.ID)
 		return path, "", err
 	}
@@ -1143,7 +1166,9 @@ func feedbackFileIn(workdir string) string {
 	return ""
 }
 
-func (s *Scheduler) operatorNotes(ctx context.Context, taskID string) []string {
+// taskComments is this task's trail, where the operator left what the prompt
+// carries to its agent.
+func (s *Scheduler) taskComments(ctx context.Context, taskID string) []json.RawMessage {
 	if s.Comments == nil {
 		return nil
 	}
@@ -1152,7 +1177,7 @@ func (s *Scheduler) operatorNotes(ctx context.Context, taskID string) []string {
 		s.logger().Warn("reading the operator's notes for the prompt", "task", taskID, "err", err)
 		return nil
 	}
-	return prompt.OperatorNotes(comments)
+	return comments
 }
 
 // checkBudget consults the guardrail, and fails OPEN.

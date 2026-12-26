@@ -139,6 +139,8 @@ var goOnlyEventTypes = map[string]bool{
 	"verify_started": true,
 	// The local verify failed an attempt (verify.enabled), or passed it (#463).
 	"verify_failed": true, "verify_passed": true,
+	// A person's approval of the E2E tests a repair changed (F30).
+	"e2e_approved": true,
 	// An attempt's E2E results, collected by the local verify (verify.e2e_report).
 	"e2e_report": true,
 	// Work an earlier attempt committed, accepted with `orch task salvage --accept` (#391).

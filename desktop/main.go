@@ -89,6 +89,7 @@ func main() {
 			application.NewService(drafts),
 			application.NewService(&Quit{quitter: quitting}),
 			application.NewService(notifier),
+			application.NewService(&Personal{projects: projects}),
 		},
 		// guard.go: only the window's own page reaches the bindings and the
 		// API, and the page carries its Content-Security-Policy.

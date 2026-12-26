@@ -114,9 +114,9 @@ describe("the main bundle and Settings", () => {
 });
 
 describe("the main bundle and the Quality page", () => {
-  it("never reaches the Quality page or its CI, Review and Tests views statically: they load when first opened", () => {
+  it("never reaches the Quality page or its CI, Review, Delivery and Tests views statically: they load when first opened", () => {
     const { seen } = reach("./main.tsx");
-    const quality = seen.filter((f) => ["./shell/Quality.tsx", "./shell/Delivery.tsx", "./shell/TestsView.tsx"].includes(f));
+    const quality = seen.filter((f) => ["./shell/Quality.tsx", "./shell/Delivery.tsx", "./shell/TestsView.tsx", "./shell/Packages.tsx", "./packages.ts", "./i18n/packages.ts"].includes(f));
     expect(quality).toEqual([]);
   });
 });

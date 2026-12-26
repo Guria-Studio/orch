@@ -1,3 +1,5 @@
+import { suiteKey } from "@/lib/tests"
+
 /** One check the local verify ran. */
 export interface EvidenceCheck {
   command: string
@@ -53,9 +55,13 @@ export interface Evidence {
     failed: number
     flaky: number
     skipped: number
+    /** "smoke" or "full"; absent in an old manifest. */
+    suite?: string
     /** The attempt's E2E directory under the state dir: e2e/<run>/<task>/attempt-<n>. */
     dir?: string
     media?: EvidenceMedia[]
     walkthroughs?: Walkthrough[]
   }
 }
+
+export const evidenceSuiteKey = (e: Evidence) => suiteKey(e.e2e?.suite)
