@@ -35,6 +35,8 @@ var reasonPhrases = map[string]map[providers.Failure]string{
 		providers.FailureVersionDrift: "El proveedor rechazó la versión de modelo configurada.",
 		providers.FailureTransient:    "Un error temporal del proveedor interrumpió la tarea; se reintentará.",
 		providers.FailureParser:       "No se pudo interpretar la respuesta del agente.",
+		providers.FailureServerDown:   "El modelo de IA no estaba disponible.",
+		providers.FailureStuck:        "El agente dejó de avanzar y se lo detuvo.",
 		providers.FailureOther:        "Ocurrió un problema técnico que requiere revisión del equipo.",
 	},
 	"en": {
@@ -46,6 +48,8 @@ var reasonPhrases = map[string]map[providers.Failure]string{
 		providers.FailureVersionDrift: "The provider rejected the configured model version.",
 		providers.FailureTransient:    "A temporary provider error interrupted the task; it will be retried.",
 		providers.FailureParser:       "The agent's response could not be understood.",
+		providers.FailureServerDown:   "The AI model was not available.",
+		providers.FailureStuck:        "The agent stopped making progress and was stopped.",
 		providers.FailureOther:        "A technical issue occurred that needs the team's review.",
 	},
 	"pt": {
@@ -57,6 +61,8 @@ var reasonPhrases = map[string]map[providers.Failure]string{
 		providers.FailureVersionDrift: "O provedor recusou a versão de modelo configurada.",
 		providers.FailureTransient:    "Um erro temporário do provedor interrompeu a tarefa; ela será tentada de novo.",
 		providers.FailureParser:       "Não foi possível interpretar a resposta do agente.",
+		providers.FailureServerDown:   "O modelo de IA não estava disponível.",
+		providers.FailureStuck:        "O agente parou de avançar e foi interrompido.",
 		providers.FailureOther:        "Ocorreu um problema técnico que precisa de revisão da equipe.",
 	},
 }

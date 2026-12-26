@@ -123,6 +123,60 @@ describe("TaskPage", () => {
     expect(row("says the agent looks stuck: it repeats the same call")).toContain("bg-status-blocked")
   })
 
+  // Draws the page with these events as the task's whole history.
+  const history = (...list: [string, unknown][]) => {
+    const events = list.map(([event_type, extra], i) => ({ ts: `2026-10-12T21:4${i}:00Z`, task_id: "F6.1.T1", event_type, backend: "claude", human: "", severity: "info", raw: { extra } }))
+    get.mockImplementation((url: string) =>
+      Promise.resolve({ data: url === "/api/events" ? { count: events.length, events } : url.includes("/activity") ? { offset: 0, exists: false, steps: [] } : task }),
+    )
+    renderAt([taskPath("F6.1.T1")])
+  }
+  const row = async (verb: string) => within((await screen.findByText(verb)).closest("li")!)
+  const routes = { from_route: "pi/qwen-local", to_route: "claude/sonnet" }
+
+  it.each([
+    ["verify", "handed the task over: its checks kept failing"],
+    ["failed", "handed the task over: it kept failing"],
+    ["timeout", "handed the task over: it ran out of time"],
+    ["stalled", "handed the task over: its agent went silent"],
+    ["looping", "handed the task over: its agent repeated the same call"],
+    ["ci", "handed the task over: CI kept failing"],
+    ["attempt", "moved the task to another model"],
+    ["something-new", "moved the task to another model"],
+    [undefined, "moved the task to another model"],
+  ])("words a hand-over of cause %s and names both routes", async (cause, words) => {
+    history(["escalate", { ...routes, cause, reason: "raw failure text" }])
+    expect((await row(words)).getByText("pi/qwen-local → claude/sonnet")).toBeInTheDocument()
+    expect(screen.queryByText("raw failure text")).not.toBeInTheDocument()
+  })
+
+  it("shows a paused route's server and never its reason code", async () => {
+    history(
+      ["route_paused", { server: "http://127.0.0.1:8080", routes: ["pi/qwen-local"], reason: "down" }],
+      ["route_resumed", { server: "http://127.0.0.1:8081", waited_s: 30 }],
+    )
+    expect((await row("says the model server does not answer; its tasks wait")).getByText("http://127.0.0.1:8080")).toBeInTheDocument()
+    expect((await row("says the model server answers again")).getByText("http://127.0.0.1:8081")).toBeInTheDocument()
+    expect(screen.queryByText("down")).not.toBeInTheDocument()
+  })
+
+  it("words the cap of hand-overs, with or without a target", async () => {
+    history(["handover_capped", { from_route: "pi/qwen-local", route: "claude/sonnet", cause: "stalled", reason: "key" }], ["handover_capped", { from_route: "pi/other", route: "" }])
+    const rows = await screen.findAllByText("reached the cap of hand-overs; blocked the task")
+    expect(within(rows[0].closest("li")!).getByText("pi/qwen-local → claude/sonnet")).toBeInTheDocument()
+    expect(within(rows[1].closest("li")!).getByText("pi/other")).toBeInTheDocument()
+    expect(screen.queryByText("key")).not.toBeInTheDocument()
+  })
+
+  it("draws these events when their fields are missing or odd", async () => {
+    history(["route_paused", null], ["route_resumed", { server: 7, reason: "failing" }], ["escalate", { cause: 3 }])
+    expect(await screen.findByText("says the model server does not answer; its tasks wait")).toBeInTheDocument()
+    expect(screen.getByText("says the model server answers again")).toBeInTheDocument()
+    expect(screen.getByText("moved the task to another model")).toBeInTheDocument()
+    expect(screen.queryByText("failing")).not.toBeInTheDocument()
+    expect(screen.queryByText(/→|undefined/)).not.toBeInTheDocument()
+  })
+
   // tasks.json's reason is why the task got its model, not why it is
   // blocked: it reads as a plain section; the blocked alert is the block's
   // own reason, the task's latest comment, and only while it is blocked.
