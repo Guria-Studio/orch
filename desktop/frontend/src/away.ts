@@ -1,4 +1,5 @@
 import type { Task } from "./api";
+import { spentOf } from "./eventCost";
 import type { RunEvent } from "./runFeed";
 
 // What happened in a project while the person was away: the rows of
@@ -30,11 +31,6 @@ export type Away = {
 
 const FINISHING = new Set(["success", "ci_success", "ci_no_checks", "pr_merged", "pr_auto_merged", "queue_merged", "merged_locally", "salvage_accepted"]);
 
-// The rows that end an attempt; a verdict is the row that blocks the task
-// beside one, and an operator_stop that only asks says no "attempt".
-const endsAttempt = ({ event_type: t, raw }: RunEvent) =>
-  t === "operator_stop" ? raw?.extra?.stopped === "attempt" : (t === "success" || t === "fail" || t === "timeout") && raw?.extra?.verdict !== true;
-
 const str = (e: RunEvent, k: string) => {
   const v = e.raw?.extra?.[k];
   return typeof v === "string" ? v : "";
@@ -63,14 +59,11 @@ export function away(events: readonly RunEvent[], tasks: readonly Pick<Task, "id
     const id = e.task_id ?? "";
     if (status.get(id) === "done" && FINISHING.has(e.event_type)) done.add(id);
     if (status.get(id) === "blocked") blocked.add(id);
-    if (endsAttempt(e)) {
-      // priced_usd and unpriced are the server's, by the metrics' own rule.
-      // A row with neither is an older one: its bill counts, when it has one.
-      const x = e.raw?.extra;
-      const c = x?.priced_usd ?? x?.cost_usd;
-      if (x?.unpriced === true) unpriced++;
-      else if (typeof c === "number" && Number.isFinite(c) && (c > 0 || x?.priced_usd === 0)) cost += c;
-      else incomplete = true;
+    const spent = spentOf(e);
+    if (spent) {
+      cost += spent.cost;
+      unpriced += spent.unpriced;
+      incomplete ||= spent.incomplete;
     }
     switch (e.event_type) {
       case "escalate": {
