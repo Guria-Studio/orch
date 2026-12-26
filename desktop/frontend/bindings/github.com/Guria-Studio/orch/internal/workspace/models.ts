@@ -246,7 +246,8 @@ export interface FreshDirChange {
 /**
  * FreshFile is a file that is shown. The caller keeps the Stamp an answer gave
  * and sends it back without reading it, except for a trailing "~" (see
- * FreshFileChange); "" is no stamp yet, and always gets an answer.
+ * FreshFileChange). "" is no stamp yet: the file is answered when the call
+ * looks at it, unless it is left out (it leaves the folder or cannot be read).
  */
 export interface FreshFile {
     /**
@@ -314,6 +315,14 @@ export interface FreshRequest {
 export interface FreshResult {
     "files": FreshFileChange[] | null;
     "dirs": FreshDirChange[] | null;
+
+    /**
+     * FilesSeen and DirsSeen are how many items of each list of the request the
+     * call looked at, from the first one on: changed, unchanged, gone or left
+     * out. They tell an unchanged item from one the call never reached.
+     */
+    "filesSeen": number;
+    "dirsSeen": number;
 
     /**
      * Truncated: some items were not looked at, being past a cap or past the

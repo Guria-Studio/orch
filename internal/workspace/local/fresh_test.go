@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,6 +76,9 @@ func (b *freshBed) fresh(req workspace.FreshRequest) workspace.FreshResult {
 	}
 	if res.Files == nil || res.Dirs == nil {
 		b.t.Fatalf("Fresh = %#v; want lists that are never null", res)
+	}
+	if !res.Truncated && (res.FilesSeen != len(req.Files) || res.DirsSeen != len(req.Dirs)) {
+		b.t.Fatalf("Fresh saw %d files and %d folders; want all of them, %d and %d", res.FilesSeen, res.DirsSeen, len(req.Files), len(req.Dirs))
 	}
 	return res
 }
@@ -518,6 +522,9 @@ func TestFreshCaps(t *testing.T) {
 	} {
 		b.asked = 0
 		res := b.fresh(workspace.FreshRequest{Files: files[:c.files], Dirs: dirs[:c.dirs]})
+		if res.FilesSeen != c.wantFiles || res.DirsSeen != c.wantDirs {
+			t.Errorf("%s: saw %d files and %d folders; want %d and %d", c.name, res.FilesSeen, res.DirsSeen, c.wantFiles, c.wantDirs)
+		}
 		if len(res.Files) != c.wantFiles || len(res.Dirs) != c.wantDirs || res.Truncated != c.truncated {
 			t.Errorf("%s: %d files, %d folders, truncated %v; want %d, %d, %v", c.name, len(res.Files), len(res.Dirs), res.Truncated, c.wantFiles, c.wantDirs, c.truncated)
 		}
@@ -537,8 +544,8 @@ func TestFreshStopsWhenItsTimeIsUp(t *testing.T) {
 	want := func(name string, ctx context.Context) {
 		t.Helper()
 		res, err := b.f.Fresh(ctx, b.root, req)
-		if err != nil || !res.Truncated || res.Files == nil || len(res.Files) != 0 || res.Dirs == nil || len(res.Dirs) != 0 {
-			t.Errorf("%s: %#v, %v; want Truncated with two empty lists", name, res, err)
+		if err != nil || !res.Truncated || res.Files == nil || len(res.Files) != 0 || res.Dirs == nil || len(res.Dirs) != 0 || res.FilesSeen != 0 || res.DirsSeen != 0 {
+			t.Errorf("%s: %#v, %v; want Truncated, two empty lists and nothing seen", name, res, err)
 		}
 	}
 
@@ -554,23 +561,68 @@ func TestFreshStopsWhenItsTimeIsUp(t *testing.T) {
 	want("past freshTimeout", bg)
 }
 
-// The time can run out between two items: what was looked at is answered.
-func TestFreshKeepsWhatItSawBeforeTheTimeRanOut(t *testing.T) {
+// The time can run out between two items: what was looked at is answered, and
+// the counts say where the call stopped, whatever became of each item.
+func TestFreshSaysHowFarItGot(t *testing.T) {
 	b := newFreshBed(t)
 	b.write("a.txt", "a", time.Hour)
 	b.write("b.txt", "b", time.Hour)
-	ctx, cancel := context.WithCancel(bg)
-	defer cancel()
-	b.f.opts.Clock = func() time.Time { // read once an item: the first one ends the call's time
-		cancel()
-		return b.now
+	b.write("d/1", "", time.Hour)
+	known, _ := b.file("a.txt", "")
+	req := workspace.FreshRequest{
+		// unchanged, left out (the clock is not read for it), gone, changed
+		Files: []workspace.FreshFile{{Path: "a.txt", Stamp: known.Stamp}, {Path: "../x"}, {Path: "nope"}, {Path: "b.txt"}},
+		Dirs:  []workspace.FreshDir{{Path: "d"}, {Path: "nope"}, {Path: ""}},
 	}
-	res, err := b.f.Fresh(ctx, b.root, workspace.FreshRequest{
-		Files: []workspace.FreshFile{{Path: "a.txt"}, {Path: "b.txt"}},
-		Dirs:  []workspace.FreshDir{{Path: ""}},
-	})
-	if err != nil || !res.Truncated || len(res.Files) != 1 || res.Files[0].Path != "a.txt" || len(res.Dirs) != 0 {
-		t.Errorf("Fresh = %+v, %v; want a.txt alone and Truncated", res, err)
+	for _, c := range []struct {
+		clocks              int // the call's time ends as the clock is read for the nth time
+		filesSeen, dirsSeen int
+		files, dirs         int
+	}{
+		{1, 1, 0, 0, 0},
+		{2, 3, 0, 1, 0},
+		{3, 4, 0, 2, 0},
+		{4, 4, 1, 2, 1},
+		{5, 4, 2, 2, 2},
+	} {
+		ctx, cancel := context.WithCancel(bg)
+		left := c.clocks
+		b.f.opts.Clock = func() time.Time {
+			if left--; left == 0 {
+				cancel()
+			}
+			return b.now
+		}
+		res, err := b.f.Fresh(ctx, b.root, req)
+		cancel()
+		if err != nil || !res.Truncated || res.FilesSeen != c.filesSeen || res.DirsSeen != c.dirsSeen || len(res.Files) != c.files || len(res.Dirs) != c.dirs {
+			t.Errorf("stopped at clock %d: %+v, %v; want %d files and %d folders seen, %d and %d answered", c.clocks, res, err, c.filesSeen, c.dirsSeen, c.files, c.dirs)
+		}
+	}
+}
+
+// touchedReader fails the test that reads it.
+type touchedReader struct{ t *testing.T }
+
+func (r touchedReader) Read([]byte) (int, error) {
+	r.t.Error("a file over MaxRead was read")
+	return 0, io.EOF
+}
+
+// A file that was over MaxRead when it was stat'ed is not read at all: a log
+// that grows on screen would cost a megabyte at every call. One that grew over
+// it since is read no further than it takes to know.
+func TestFreshVersionReadsNoMoreThanItNeeds(t *testing.T) {
+	if v, err := freshVersion(touchedReader{t}, MaxRead+1); v != "" || err != nil {
+		t.Errorf("over MaxRead = %q, %v; want no version", v, err)
+	}
+	grew := strings.NewReader(strings.Repeat("x", MaxRead+100))
+	if v, err := freshVersion(grew, 10); v != "" || err != nil || grew.Len() != 99 {
+		t.Errorf("grown since the stat = %q, %v with %d bytes unread; want no version and 99", v, err, grew.Len())
+	}
+	full := strings.Repeat("x", MaxRead)
+	if v, err := freshVersion(strings.NewReader(full), MaxRead); v != FileVersion([]byte(full)) || err != nil {
+		t.Errorf("exactly MaxRead = %q, %v; want its version", v, err)
 	}
 }
 

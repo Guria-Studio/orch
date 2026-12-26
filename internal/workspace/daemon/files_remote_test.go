@@ -324,6 +324,9 @@ func TestFreshAnswersAlikeHereAndOnAServer(t *testing.T) {
 			if err != nil || len(want.Files) != tc.files || len(want.Dirs) != tc.dirs || want.Truncated != tc.truncated {
 				t.Fatalf("here: %+v, %v; want %d files, %d folders, truncated %v", want, err, tc.files, tc.dirs, tc.truncated)
 			}
+			if f, d := min(len(tc.req.Files), local.MaxFreshFiles), min(len(tc.req.Dirs), local.MaxFreshDirs); want.FilesSeen != f || want.DirsSeen != d {
+				t.Errorf("here: saw %d files and %d folders, want %d and %d", want.FilesSeen, want.DirsSeen, f, d)
+			}
 			got, err := c.Files().Fresh(ctxT(t), dir, tc.req)
 			if err != nil || !reflect.DeepEqual(got, want) { // DeepEqual tells null from an empty list
 				t.Errorf("on the server: %#v, %v\nhere: %#v", got, err, want)

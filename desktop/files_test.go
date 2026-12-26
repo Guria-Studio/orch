@@ -518,8 +518,8 @@ func TestFilesFresh(t *testing.T) {
 			Files: []workspace.FreshFile{{Path: "a.txt", Version: first.Files[0].Version, Stamp: first.Files[0].Stamp}},
 			Dirs:  []workspace.FreshDir{{Stamp: first.Dirs[0].Stamp}},
 		}
-		if res, err := f.Fresh(root, known); err != nil || res.Files == nil || len(res.Files) != 0 || res.Dirs == nil || len(res.Dirs) != 0 {
-			t.Errorf("Fresh with the stamps sent back = %#v, %v; want two empty lists", res, err)
+		if res, err := f.Fresh(root, known); err != nil || res.Files == nil || len(res.Files) != 0 || res.Dirs == nil || len(res.Dirs) != 0 || res.FilesSeen != 1 || res.DirsSeen != 1 {
+			t.Errorf("Fresh with the stamps sent back = %#v, %v; want two empty lists, and one file and one folder seen", res, err)
 		}
 		write("two", time.Minute)
 		now, err := f.Read(root, "a.txt")
