@@ -696,6 +696,10 @@ func (s *Scheduler) askOperator(task model.Task) (stop, dispatch bool) {
 	}
 }
 
+// dispatchNote begins the note of the move to in progress that a dispatch
+// makes; reclaimStranded reads it back.
+const dispatchNote = "dispatched to "
+
 // setBack reports whether the operator put id off or skipped it at the
 // question: nothing sends it again this run.
 func (s *Scheduler) setBack(id string) bool {
@@ -958,7 +962,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// process, and a crashed run leaves no task-level trace to reconcile.
 	if s.Backend != nil {
 		if err := s.Backend.Transition(ctx, task.ID, model.StatusInProgress,
-			"dispatched to "+string(route.Backend)+"/"+route.CLIModel); err != nil {
+			dispatchNote+string(route.Backend)+"/"+route.CLIModel); err != nil {
 			s.logger().Error("recording in-progress failed", "task", task.ID, "err", err)
 		}
 	}
