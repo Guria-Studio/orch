@@ -94,6 +94,25 @@ describe("the card of what happened while away", () => {
     expect(region.textContent).toContain("Incomplete: some attempts have no recorded cost");
   });
 
+  it("adds the reviews, so the total is the one orch status gives", async () => {
+    serve({ app: { events: [
+      won("T1", 0.5),
+      ev("verify_passed", "T1", { reviewer: "codex", review_spend: [{}], priced_usd: 0.25 }),
+      ev("verify_failed", "T2", { review_spend: [{}, {}], priced_usd: 0.25, unpriced_reviews: 1 }),
+      ev("verify_passed", "T3", { reviewer: "", review_spend: [] }),
+    ] } });
+    render(<Card absence={absent("app")} workspaces={[ws("app")]} />);
+    const region = await card();
+    expect(region.textContent).toContain("Cost: $1.00Not priced: 1 attempt");
+    expect(region.textContent).not.toContain("Incomplete");
+  });
+
+  it("says the figure is incomplete for a review recorded without its cost", async () => {
+    serve({ app: { events: [won("T1", 0.5), ev("verify_passed", "T1", { reviewer: "codex" })] } });
+    render(<Card absence={absent("app")} workspaces={[ws("app")]} />);
+    expect((await card()).textContent).toContain("Incomplete: some attempts have no recorded cost");
+  });
+
   it("counts the attempts it has no price for, and never says 0 for them", async () => {
     serve({ app: { events: [won("T1"), won("T2")] }, web: { events: [won("W1", 0.5), ev("fail", "W2", { unpriced: true })] } });
     render(<Card absence={absent("app", "web")} workspaces={[ws("app"), ws("web")]} />);

@@ -528,6 +528,7 @@
       "reason",
       "review_duration_s",
       "review_fallback",
+      "review_spend",
       "review_unavailable",
       "second_reviewer",
       "sent_back",
@@ -548,6 +549,7 @@
       "review_duration_s",
       "review_fallback",
       "review_model",
+      "review_spend",
       "review_unavailable",
       "reviewer",
       "second_reviewer"
