@@ -20,6 +20,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/findings"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
+	"github.com/Guria-Studio/orch/internal/preflight"
 	"github.com/Guria-Studio/orch/internal/pricing"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/receipt"
@@ -188,6 +189,10 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 		noteProgress(os.Stderr, cfg)
 	}
 	noteEstimate(ctx, os.Stderr, p, run.Queue, opts)
+	// Not for a run that is not the project's own (a smoke, a curation).
+	if opts.tasks == nil && !opts.isolated {
+		notePreflight(ctx, os.Stderr, p, run, opts)
+	}
 	used := usedBackends(run.Tasks, run.Router, paths.TasksJSON())
 	warnMissingPermissions(os.Stderr, paths.Root, used)
 	warnMissingToolchain(os.Stderr, paths.Root, cfg, used)
@@ -305,4 +310,44 @@ func takeRunLock(opts runOptions, stateDir string) (*engine.RunLock, error) {
 // guardrails, nil when the project has none.
 func newBudgetGate(paths config.Paths, cfg config.Config, spend budget.SpendReader) *budget.Gate {
 	return engine.NewBudgetGate(paths, cfg, spend, os.Stderr)
+}
+
+// notePreflight prints what would stop this run (F31.2.T1) before anything is
+// dispatched. The run goes on. A fake provider needs no CLI, so there is
+// nothing to check under it.
+func notePreflight(ctx context.Context, w io.Writer, p *project.Project, run *engine.ProjectRun, opts runOptions) {
+	if _, fake := engine.FakeProviderDir(); fake {
+		return
+	}
+	tasks := run.Queue.AllTasks()
+	for i := range tasks {
+		tasks[i].Status, _ = run.Queue.Status(tasks[i].ID)
+	}
+	// Without the log a task handed over is checked on its own route.
+	events, err := p.Backend.AllEvents(ctx, 0)
+	if err != nil {
+		events = nil
+	}
+	writePreflight(w, preflight.Check(ctx, preflight.Source{
+		Tasks: tasks, Events: events, Root: p.Paths.Root, Routes: run.Router, Config: p.Config,
+		Only: opts.only, MaxTasks: opts.maxTasks,
+		WorktreeMode: opts.worktreeMode || p.Config.Dispatch.WorktreeMode,
+	}))
+}
+
+// writePreflight prints what would stop the run, each with what to do.
+func writePreflight(w io.Writer, problems []preflight.Problem) {
+	advice := map[string]string{
+		preflight.CodeProgramMissing:       "install it, or give its tasks another route",
+		preflight.CodeModelNotListed:       "no key in this environment, or the model is gone",
+		preflight.CodeReviewModelNotListed: "no key in this environment, or the model is gone",
+		preflight.CodeBaseDirty:            "commit or stash them, or a finished task may not land",
+	}
+	for _, p := range problems {
+		detail := p.Detail
+		if p.Route != "" {
+			detail = p.Route + ": " + detail
+		}
+		_, _ = fmt.Fprintf(w, "warning: %s — %s\n", detail, advice[p.Code])
+	}
 }

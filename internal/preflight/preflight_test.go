@@ -1,0 +1,214 @@
+package preflight
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Guria-Studio/orch/internal/config"
+	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/router"
+)
+
+// fakeCLIs puts shell scripts named after CLIs on PATH, with git and nothing
+// else.
+func fakeCLIs(t *testing.T, scripts map[string]string) {
+	t.Helper()
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("needs /bin/sh")
+	}
+	dir := t.TempDir()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("needs git")
+	}
+	if err := os.Symlink(git, filepath.Join(dir, "git")); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range scripts {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil { // #nosec G306 -- a fake CLI must be executable
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+}
+
+const lists = `echo opencode/listed; echo opencode/reviewer`
+
+func routes() router.Router {
+	small := model.TaskSizeSmall
+	return router.Router{
+		"claude/sonnet":   {Backend: model.BackendClaude, CLIModel: "sonnet"},
+		"opencode/listed": {Backend: model.BackendOpencode, CLIModel: "opencode/listed"},
+		"opencode/small":  {Backend: model.BackendOpencode, CLIModel: "opencode/listed", TaskSize: &small},
+		"opencode/gone":   {Backend: model.BackendOpencode, CLIModel: "opencode/gone"},
+		"codex/unused":    {Backend: model.BackendCodex, CLIModel: "gpt-gone"},
+	}
+}
+
+func todo(id, route string, deps ...string) model.Task {
+	return model.Task{ID: id, Model: route, Status: model.StatusTodo, Dependencies: deps}
+}
+
+func source(tasks ...model.Task) Source {
+	return Source{Tasks: tasks, Routes: routes(), Config: config.Defaults()}
+}
+
+func got(problems []Problem) []string {
+	out := []string{}
+	for _, p := range problems {
+		out = append(out, p.Code+" "+p.Route)
+	}
+	return out
+}
+
+func TestCheckRoutes(t *testing.T) {
+	blocked := todo("T-9", "opencode/gone")
+	blocked.Status = model.StatusBlocked
+	for name, c := range map[string]struct {
+		scripts map[string]string
+		src     Source
+		want    []string
+	}{
+		"healthy": {map[string]string{"opencode": lists, "claude": "exit 0"},
+			source(todo("T-1", "claude/sonnet"), todo("T-2", "opencode/listed")), []string{}},
+		"program missing": {nil, source(todo("T-1", "claude/sonnet"), todo("T-2", "claude/sonnet")),
+			[]string{"program_missing claude/sonnet"}},
+		"model not listed": {map[string]string{"opencode": lists},
+			source(todo("T-1", "opencode/gone"), todo("T-2", "opencode/gone")), []string{"model_not_listed opencode/gone"}},
+		"a list that fails reports nothing": {map[string]string{"opencode": "exit 1"},
+			source(todo("T-1", "opencode/gone")), []string{}},
+		"a list with nothing to read reports nothing": {map[string]string{"opencode": "echo log in first"},
+			source(todo("T-1", "opencode/gone")), []string{}},
+		"a route with no ready task": {map[string]string{"opencode": lists, "claude": "exit 0"},
+			source(blocked, todo("T-1", "claude/sonnet")), []string{}},
+		"no ready task asks nothing": {nil, source(blocked), []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeCLIs(t, c.scripts)
+			if g := got(Check(context.Background(), c.src)); !slices.Equal(g, c.want) {
+				t.Errorf("problems = %q, want %q", g, c.want)
+			}
+		})
+	}
+}
+
+// Only the CLIs of what the run would dispatch are asked, each once.
+func TestCheckAsksEachCLIOnce(t *testing.T) {
+	asked := filepath.Join(t.TempDir(), "asked")
+	script := `echo "$0" >>` + asked + `; echo opencode/listed`
+	fakeCLIs(t, map[string]string{"opencode": script, "codex": script})
+
+	Check(context.Background(), source(todo("T-1", "opencode/listed"), todo("T-2", "opencode/small")))
+
+	raw, err := os.ReadFile(asked) // #nosec G304 -- this test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), "\n"); n != 1 || !strings.Contains(string(raw), "opencode") {
+		t.Errorf("asked:\n%s", raw)
+	}
+}
+
+func TestCheckSelection(t *testing.T) {
+	fakeCLIs(t, map[string]string{"opencode": lists})
+	src := source(todo("T-1", "claude/sonnet"), todo("T-2", "opencode/gone"))
+	src.Only = "T-2"
+	if g := got(Check(context.Background(), src)); !slices.Equal(g, []string{"model_not_listed opencode/gone"}) {
+		t.Errorf("--only: %q", g)
+	}
+	// A small task behind a big one that is not run does not run either.
+	src = source(todo("T-1", "claude/sonnet"), todo("T-2", "opencode/small", "T-1"), todo("T-3", "opencode/small"))
+	src.OnlySmall = true
+	if g := got(Check(context.Background(), src)); len(g) != 0 {
+		t.Errorf("only small: %q", g)
+	}
+}
+
+// A task handed to another route runs there.
+func TestCheckFollowsAHandOver(t *testing.T) {
+	fakeCLIs(t, map[string]string{"opencode": lists})
+	src := source(todo("T-1", "opencode/listed"))
+	src.Events = []project.Event{{TaskID: "T-1", EventType: "escalate",
+		Extra: map[string]any{"from_route": "opencode/listed", "to_route": "claude/sonnet", "cause": "verify"}}}
+	if g := got(Check(context.Background(), src)); !slices.Equal(g, []string{"program_missing claude/sonnet"}) {
+		t.Errorf("problems = %q", g)
+	}
+}
+
+func TestCheckReviewModel(t *testing.T) {
+	for name, c := range map[string]struct {
+		reviewer, model, writer string
+		worktree                bool
+		want                    []string
+	}{
+		"gone":                      {"opencode", "opencode/gone", "claude/sonnet", true, []string{"review_model_not_listed "}},
+		"listed":                    {"opencode", "opencode/reviewer", "claude/sonnet", true, []string{}},
+		"a CLI with no list":        {"claude", "anything", "opencode/listed", true, []string{}},
+		"the reviewer wrote it all": {"opencode", "opencode/gone", "opencode/listed", true, []string{}},
+		"no worktree, no review":    {"opencode", "opencode/gone", "claude/sonnet", false, []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeCLIs(t, map[string]string{"opencode": lists, "claude": "exit 0"})
+			src := source(todo("T-1", c.writer))
+			src.WorktreeMode = c.worktree
+			src.Config.Verify.Enabled, src.Config.Verify.Review = true, true
+			src.Config.Verify.Reviewer, src.Config.Verify.ReviewModel = c.reviewer, c.model
+			if g := got(Check(context.Background(), src)); !slices.Equal(g, c.want) {
+				t.Errorf("problems = %q, want %q", g, c.want)
+			}
+		})
+	}
+}
+
+func TestCheckBaseDirty(t *testing.T) {
+	fakeCLIs(t, map[string]string{"claude": "exit 0"})
+	root := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		// #nosec G204 -- fixed git subcommands on a temp repo.
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@t.test", "-c", "user.name=t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	git("symbolic-ref", "HEAD", "refs/heads/main")
+	write("a", "one")
+	git("add", "a")
+	git("commit", "-qm", "one")
+
+	src := source(todo("T-1", "claude/sonnet"))
+	src.Root, src.WorktreeMode = root, true
+	src.Config.VCS.Provider, src.Config.Dispatch.BaseBranch = config.VCSProviderLocal, "main"
+	check := func(name string, want ...string) {
+		t.Helper()
+		if g := got(Check(context.Background(), src)); !slices.Equal(g, append([]string{}, want...)) {
+			t.Errorf("%s: problems = %q, want %q", name, g, want)
+		}
+	}
+	check("clean")
+	write("untracked", "x")
+	check("an untracked file")
+	write("a", "two")
+	check("a change", "base_dirty ")
+
+	src.WorktreeMode = false
+	check("worktree mode off")
+	src.WorktreeMode, src.Config.VCS.Provider = true, "github"
+	check("a forge")
+	src.Config.VCS.Provider = config.VCSProviderLocal
+	git("switch", "-qc", "other")
+	check("the base checked out nowhere")
+}
