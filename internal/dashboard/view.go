@@ -73,6 +73,8 @@ type projectView struct {
 	// graph.Advise says of each task (F28).
 	Small  map[string]bool
 	Advice map[string][]advicePayload
+	// Handovers is the tasks another route has now (F29).
+	Handovers map[string]*handoverPayload
 }
 
 // loadTasks is the part of the view that does not come from the events:
@@ -132,12 +134,44 @@ func (s *Server) loadView(ctx context.Context) (projectView, error) {
 	v.Stalled, v.Looping, v.Waiting = agentWatchStates(tasks, events)
 	v.Denied = permissionDenials(events)
 	v.Small, v.Advice = s.sizes(tasks)
+	v.Handovers = handovers(tasks, events)
 
 	v.Parallelizable = map[string]bool{}
 	for _, t := range graph.Parallelizable(tasks) {
 		v.Parallelizable[t.ID] = true
 	}
 	return v, nil
+}
+
+// handoverPayload is the route that has a task now, when it is not the one
+// tasks.json names.
+type handoverPayload struct {
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Cause string `json:"cause"`
+	At    string `json:"at"`
+	// AfterS is the seconds from the dispatch of the attempt that ended it.
+	AfterS int `json:"after_s"`
+}
+
+// handovers is, by task id, the hand-over each task is on
+// (project.CurrentHandover), from the log loadView has read. events come
+// oldest first.
+func handovers(tasks []model.Task, events []project.Event) map[string]*handoverPayload {
+	// The two types it reads: a hand-over, and the edit that ends one.
+	moves := map[string][]project.Event{}
+	for _, e := range events {
+		if e.EventType == "escalate" || e.EventType == project.EventTaskEdited {
+			moves[e.TaskID] = append(moves[e.TaskID], e)
+		}
+	}
+	out := map[string]*handoverPayload{}
+	for _, t := range tasks {
+		if h, ok := project.CurrentHandover(t, moves[t.ID]); ok {
+			out[t.ID] = &handoverPayload{From: h.From, To: h.To, Cause: h.Cause, At: h.At, AfterS: h.AfterS}
+		}
+	}
+	return out
 }
 
 // sizes is, by task id, which tasks run on a small route and the advice on
@@ -209,6 +243,8 @@ type taskPayload struct {
 	// Advice what is worth a look before a run; both absent otherwise.
 	TaskSize string          `json:"task_size,omitempty"`
 	Advice   []advicePayload `json:"advice,omitempty"`
+	// Handover is absent for a task on the route Model names.
+	Handover *handoverPayload `json:"handover,omitempty"`
 }
 
 // advicePayload is one graph.Advice of the task it sits in.
@@ -249,6 +285,7 @@ func (v projectView) task(t model.Task) taskPayload {
 		p.TaskSize = model.TaskSizeSmall
 	}
 	p.Advice = v.Advice[t.ID]
+	p.Handover = v.Handovers[t.ID]
 	if q, ok := project.OpenQuestion(t.Status, t.Comments); ok {
 		p.Question = &q
 	}
@@ -469,8 +506,8 @@ func withoutQuestion(p taskPayload, client bool) taskPayload {
 	// The refused calls are command lines from the operator's machine, not
 	// the client's business either.
 	p.PermissionDenials = nil
-	// The size and the advice are about the operator's plan.
-	p.TaskSize, p.Advice = "", nil
+	// The size, the advice and who took over are about the operator's plan.
+	p.TaskSize, p.Advice, p.Handover = "", nil, nil
 	return p
 }
 
