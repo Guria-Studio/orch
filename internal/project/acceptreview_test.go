@@ -2,6 +2,7 @@ package project_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,28 +37,63 @@ func hook(t *testing.T, root, name, script string) {
 	}
 }
 
-// runAdvice runs the indented git commands of a refusal, as a person would.
-func runAdvice(t *testing.T, root string, err error) {
-	t.Helper()
-	n := 0
+// advised returns the command sequences a refusal prints: each indented run of
+// lines that starts with a command and goes on while a line ends in &&.
+func advised(err error) []string {
+	var blocks []string
+	open := false
 	for _, line := range strings.Split(err.Error(), "\n") {
-		cmd, ok := strings.CutPrefix(line, "    ")
-		if !ok || !strings.HasPrefix(cmd, "git ") {
+		cmd, indented := strings.CutPrefix(line, "    ")
+		switch {
+		case open && indented:
+			blocks[len(blocks)-1] += "\n" + cmd
+		case indented && (strings.HasPrefix(cmd, "git ") || strings.HasPrefix(cmd, "rm ")):
+			blocks = append(blocks, cmd)
+		default:
+			open = false
 			continue
 		}
-		n++
-		// #nosec G204 -- the command under test, on the test repo.
-		sh := exec.Command("sh", "-c", cmd)
-		sh.Dir = root
-		sh.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.test",
-			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.test", "GIT_EDITOR=true")
-		if out, runErr := sh.CombinedOutput(); runErr != nil {
-			t.Fatalf("the advised %q failed: %v\n%s", cmd, runErr, out)
-		}
+		open = strings.HasSuffix(cmd, "&&")
 	}
-	if n == 0 {
-		t.Fatalf("no command to run in %q", err)
+	return blocks
+}
+
+// paste runs one printed sequence as a person pasting it would, from a folder
+// that is not the project's. orch is a stand-in that notes its arguments.
+func paste(t *testing.T, block string) (string, error) {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), "orch.log")
+	// #nosec G204 -- the command under test, on the test repo.
+	sh := exec.Command("sh", "-c", `orch() { echo "$*" >> "$ORCHLOG"; }`+"\n"+block)
+	sh.Dir = t.TempDir()
+	sh.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.test",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.test", "GIT_EDITOR=true", "ORCHLOG="+log)
+	out, err := sh.CombinedOutput()
+	ran, _ := os.ReadFile(log) // #nosec G304 -- this test's own file
+	if err != nil {
+		return string(ran), fmt.Errorf("%w\n%s", err, out)
 	}
+	return string(ran), nil
+}
+
+// block is the n-th sequence of a refusal.
+func block(t *testing.T, err error, n int) string {
+	t.Helper()
+	if err == nil || len(advised(err)) <= n {
+		t.Fatalf("no sequence %d in %v", n, err)
+	}
+	return advised(err)[n]
+}
+
+// spaced makes the test's repository live under a path with a space.
+func spaced(t *testing.T) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "my projects ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("TMPDIR", dir)
 }
 
 // TestAcceptLocallyRefusesALiveAgent: a task that blocked itself can still
@@ -106,26 +142,62 @@ func TestAcceptLocallyKeepsWhatCameAfterTheCheck(t *testing.T) {
 }
 
 // TestAcceptGuardRefusalGivesAWayOut: rotate a secret; for work a person
-// wants anyway, commands that merge it.
+// wants anyway, commands that merge it, and delete nothing until it is merged.
 func TestAcceptGuardRefusalGivesAWayOut(t *testing.T) {
-	steer, root := localSteer(t, "flag.go")
-	m := worktree.NewManager(root, false)
-	writeIn(t, m.WorktreePath("T-1"), ".env", "A=1\n")
-	_, err := steer.Accept(context.Background(), "T-1")
-	if err == nil {
-		t.Fatal("Accept merged a .env")
-	}
-	for _, w := range []string{"rotate", "guard.*", "orch task set --id T-1 --status done"} {
-		if !strings.Contains(err.Error(), w) {
-			t.Errorf("error lacks %q: %v", w, err)
+	setup := func(t *testing.T) (root, wt string, err error) {
+		spaced(t)
+		steer, root := localSteer(t, "flag.go")
+		m := worktree.NewManager(root, false)
+		wt = m.WorktreePath("T-1")
+		writeIn(t, wt, ".env", "A=1\n")
+		writeIn(t, wt, worktree.FeedbackFile, "CI logs\n")
+		_, err = steer.Accept(context.Background(), "T-1")
+		if err == nil {
+			t.Fatal("Accept merged a .env")
 		}
+		for _, w := range []string{"rotate", "guard.*", "orch task set --id T-1 --status done"} {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("error lacks %q: %v", w, err)
+			}
+		}
+		if strings.Contains(err.Error(), "--force") {
+			t.Errorf("the advice forces: %v", err)
+		}
+		return root, wt, err
 	}
-	runAdvice(t, root, err)
-	gitOut(t, root, "cat-file", "-e", "main:.env")
-	gitOut(t, root, "cat-file", "-e", "main:flag.go")
-	if m.Exists("T-1") || gitOut(t, root, "branch", "--list", "orch/T-1") != "" {
-		t.Error("the advised commands left the task's worktree or branch")
-	}
+	t.Run("it works, and twice does no harm", func(t *testing.T) {
+		root, wt, refusal := setup(t)
+		ran, err := paste(t, block(t, refusal, 0))
+		if err != nil || !strings.Contains(ran, "task set --id T-1 --status done --project-root "+root) {
+			t.Fatalf("orch ran %q, %v", ran, err)
+		}
+		gitOut(t, root, "cat-file", "-e", "main:.env")
+		gitOut(t, root, "cat-file", "-e", "main:flag.go")
+		if files := gitOut(t, root, "ls-tree", "--name-only", "main"); strings.Contains(files, worktree.FeedbackFile) {
+			t.Error("the CI logs were committed")
+		}
+		if _, err := os.Stat(wt); err == nil || gitOut(t, root, "branch", "--list", "orch/T-1") != "" {
+			t.Error("the advised commands left the task's worktree or branch")
+		}
+		head := gitOut(t, root, "rev-parse", "main")
+		if ran, err := paste(t, block(t, refusal, 0)); err == nil || ran != "" || gitOut(t, root, "rev-parse", "main") != head {
+			t.Errorf("the second time: orch ran %q, %v", ran, err)
+		}
+	})
+	t.Run("a conflict stops it", func(t *testing.T) {
+		root, wt, refusal := setup(t)
+		writeIn(t, root, "flag.go", "other\n")
+		gitOut(t, root, "add", "flag.go")
+		gitOut(t, root, "commit", "-q", "-m", "other")
+		ran, err := paste(t, block(t, refusal, 0))
+		if err == nil || ran != "" {
+			t.Fatalf("orch ran %q, %v; want the sequence to stop at the merge", ran, err)
+		}
+		if _, err := os.Stat(wt); err != nil || gitOut(t, root, "branch", "--list", "orch/T-1") == "" {
+			t.Fatal("the worktree or the branch is gone")
+		}
+		gitOut(t, root, "cat-file", "-e", "orch/T-1:.env")
+	})
 }
 
 func commitIn(t *testing.T, wt, file string) {
@@ -158,67 +230,119 @@ func TestAcceptARewrittenPRBranch(t *testing.T) {
 			t.Errorf("merged head %v, want the one that was checked", fake.shas)
 		}
 	})
-	t.Run("diverged", func(t *testing.T) {
+	diverged := func(t *testing.T, theirs, mine string) (steer project.Steer, root, wt, remote string, err error) {
+		spaced(t)
 		steer, fake, root, wt := forgeSteer(t)
 		fake.head = rewritten(t, root, func(o string) {
 			gitOut(t, o, "commit", "-q", "--amend", "-m", "reworded")
-			commitIn(t, o, "theirs.go")
+			commitIn(t, o, theirs)
 		})
-		remote := filepath.Join(t.TempDir(), "remote.git")
+		remote = filepath.Join(t.TempDir(), "remote.git")
 		gitOut(t, root, "init", "-q", "--bare", remote)
 		gitOut(t, root, "remote", "add", "origin", remote)
 		gitOut(t, root, "push", "-q", "origin", fake.head+":refs/heads/orch/T-1")
-		commitIn(t, wt, "mine.go")
-		_, err := steer.Accept(context.Background(), "T-1")
-		if err == nil || !strings.Contains(err.Error(), "diverged") || !strings.Contains(err.Error(), "1 commit(s)") ||
-			strings.Contains(err.Error(), "--force") {
+		writeIn(t, wt, mine, "mine\n")
+		gitOut(t, wt, "add", "-A")
+		gitOut(t, wt, "commit", "-q", "-m", "mine")
+		_, err = steer.Accept(context.Background(), "T-1")
+		if err == nil || !strings.Contains(err.Error(), "diverged") || strings.Contains(err.Error(), "--force") {
 			t.Fatalf("Accept = %v, want the diverged refusal, with no force", err)
 		}
-		// The first way, to send them: replay and push.
-		send, _, _ := strings.Cut(err.Error(), "To drop them")
-		runAdvice(t, root, errString(send))
+		return steer, root, wt, remote, err
+	}
+	t.Run("diverged, sent", func(t *testing.T) {
+		_, _, wt, remote, refusal := diverged(t, "theirs.go", "mine.go")
+		gitOut(t, wt, "switch", "-q", "-c", "elsewhere")
+		for range 2 {
+			if _, err := paste(t, block(t, refusal, 0)); err != nil {
+				t.Fatal(err)
+			}
+		}
 		gitOut(t, remote, "cat-file", "-e", "orch/T-1:mine.go")
 		gitOut(t, remote, "cat-file", "-e", "orch/T-1:theirs.go")
 	})
-	t.Run("diverged, dropped", func(t *testing.T) {
-		steer, fake, root, wt := forgeSteer(t)
-		fake.head = rewritten(t, root, func(o string) { commitIn(t, o, "theirs.go") })
-		commitIn(t, wt, "mine.go")
-		_, err := steer.Accept(context.Background(), "T-1")
-		if err == nil {
-			t.Fatal("Accept merged over a diverged branch")
+	t.Run("diverged, a conflict stops the send", func(t *testing.T) {
+		_, _, _, remote, refusal := diverged(t, "same.go", "same.go")
+		before := gitOut(t, remote, "rev-parse", "orch/T-1")
+		if _, err := paste(t, block(t, refusal, 0)); err == nil {
+			t.Fatal("a conflicting replay succeeded")
 		}
-		_, drop, _ := strings.Cut(err.Error(), "To drop them")
-		runAdvice(t, root, errString(drop))
+		if gitOut(t, remote, "rev-parse", "orch/T-1") != before {
+			t.Error("it pushed after the replay failed")
+		}
+	})
+	t.Run("diverged, dropped, and the advice pasted again", func(t *testing.T) {
+		steer, root, wt, _, refusal := diverged(t, "theirs.go", "mine.go")
+		gitOut(t, wt, "switch", "-q", "-c", "elsewhere")
+		if _, err := paste(t, block(t, refusal, 1)); err != nil {
+			t.Fatal(err)
+		}
+		kept := gitOut(t, root, "branch", "--list", "--format=%(refname:short)", "orch-left/*")
+		gitOut(t, root, "cat-file", "-e", kept+":mine.go")
 		if _, err := steer.Accept(context.Background(), "T-1"); err != nil {
 			t.Fatalf("Accept after dropping them: %v", err)
 		}
-		gitOut(t, root, "cat-file", "-e", "orch-left/T-1:mine.go")
+		commitIn(t, wt, "newer.go")
+		if _, err := paste(t, block(t, refusal, 1)); err == nil {
+			t.Error("the second paste succeeded")
+		}
+		gitOut(t, root, "cat-file", "-e", "orch/T-1:newer.go")
 	})
 }
 
-type errString string
+// TestAcceptDivergedWithAGuardFinding: one way out, whose push is accepted.
+func TestAcceptDivergedWithAGuardFinding(t *testing.T) {
+	steer, fake, root, wt := forgeSteer(t)
+	fake.head = rewritten(t, root, func(o string) { commitIn(t, o, "theirs.go") })
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	gitOut(t, root, "init", "-q", "--bare", remote)
+	gitOut(t, root, "remote", "add", "origin", remote)
+	gitOut(t, root, "push", "-q", "origin", fake.head+":refs/heads/orch/T-1")
+	steer.Guard.ProtectedPaths = []string{"locked.txt"}
+	commitIn(t, wt, "locked.txt")
+	_, err := steer.Accept(context.Background(), "T-1")
+	if err == nil || !strings.Contains(err.Error(), "locked.txt") || !strings.Contains(err.Error(), "rotate") {
+		t.Fatalf("Accept = %v, want the guard's refusal", err)
+	}
+	if _, err := paste(t, block(t, err, 0)); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(t, remote, "cat-file", "-e", "orch/T-1:locked.txt")
+}
 
-func (e errString) Error() string { return string(e) }
+// TestAcceptTheSameContent: a head with the branch's very content, squashed or
+// rebased over a merge, leaves nothing out.
+func TestAcceptTheSameContent(t *testing.T) {
+	steer, fake, root, wt := forgeSteer(t)
+	commitIn(t, wt, "two.go")
+	fake.head = gitOut(t, root, "commit-tree", "orch/T-1^{tree}", "-p", "main", "-m", "squashed")
+	if _, err := steer.Accept(context.Background(), "T-1"); err != nil || len(fake.merged) != 1 {
+		t.Fatalf("Accept = %v, merges %v; want it merged", err, fake.merged)
+	}
+}
 
 // TestAcceptAMergedPRWithCommitsLeftOut: the advice ends with the task done.
 func TestAcceptAMergedPRWithCommitsLeftOut(t *testing.T) {
 	ctx := context.Background()
+	spaced(t)
 	steer, fake, root, wt := forgeSteer(t)
 	commitIn(t, wt, "mine.go")
 	fake.state = vcs.PRMerged
-	_, err := steer.Accept(ctx, "T-1")
-	if err == nil {
-		t.Fatal("Accept marked done with commits left out")
+	_, refusal := steer.Accept(ctx, "T-1")
+	if _, err := paste(t, block(t, refusal, 0)); err != nil {
+		t.Fatal(err)
 	}
-	runAdvice(t, root, err)
+	commitsAside := gitOut(t, root, "branch", "--list", "--format=%(refname:short)", "orch-left/*")
+	gitOut(t, root, "cat-file", "-e", commitsAside+":mine.go")
+	if _, err := paste(t, block(t, refusal, 0)); err == nil {
+		t.Error("the second paste succeeded")
+	}
 	if _, err := steer.Accept(ctx, "T-1"); err != nil {
 		t.Fatalf("Accept after the advice: %v", err)
 	}
 	if taskRow(t, steer.Backend).Status != model.StatusDone {
 		t.Error("the task is not done")
 	}
-	gitOut(t, root, "cat-file", "-e", "orch-left/T-1:mine.go")
 }
 
 // TestAcceptWarnsOfUncommittedWork: with a forge it merges, and says so.
@@ -254,5 +378,18 @@ func TestAcceptAReopenedTask(t *testing.T) {
 	}
 	if n := eventCount(t, steer.Backend, project.EventPRMerged); n < 1 {
 		t.Errorf("pr_merged events = %d", n)
+	}
+}
+
+// TestAcceptNeverPrintsAPushForASecret: a pasted push publishes it.
+func TestAcceptNeverPrintsAPushForASecret(t *testing.T) {
+	steer, _, _, wt := forgeSteer(t)
+	writeIn(t, wt, "key.txt", fakeKey+"\n")
+	gitOut(t, wt, "add", "-A")
+	gitOut(t, wt, "commit", "-q", "-m", "key")
+	_, err := steer.Accept(context.Background(), "T-1")
+	if err == nil || !strings.Contains(err.Error(), "rotate") || strings.Contains(err.Error(), "push origin") ||
+		strings.Contains(err.Error(), fakeKey) {
+		t.Fatalf("Accept = %v, want the refusal with no push", err)
 	}
 }

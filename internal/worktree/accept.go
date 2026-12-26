@@ -130,6 +130,15 @@ func (m *Manager) Unpushed(taskID, head, base string) (int, error) {
 			return 0, errors.Join(fmt.Errorf("%w: %s", ErrUnknownCommit, head), fetchErr)
 		}
 	}
+	// The head's very content, however it got there (squashed, rebased over a
+	// merge): nothing is left out.
+	trees, err := m.run(taskID, "git", "rev-parse", head+"^{tree}", branch+"^{tree}")
+	if err != nil {
+		return 0, fmt.Errorf("worktree: comparing %s with %s: %w", branch, head, err)
+	}
+	if f := strings.Fields(trees); len(f) == 2 && f[0] == f[1] {
+		return 0, nil
+	}
 	args := []string{"git", "rev-list", "--count", "--cherry-pick", "--right-only", head + "..." + branch}
 	for _, ref := range []string{"refs/remotes/origin/" + base, "refs/heads/" + base} {
 		if _, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", ref); err == nil {

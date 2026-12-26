@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/vcs"
@@ -154,46 +155,67 @@ func (s Steer) leftBehind(ctx context.Context, t state.TaskRuntime, head vcs.PRH
 	n, err := m.Unpushed(t.ID, head.SHA, base)
 	if err != nil {
 		return fmt.Errorf("%s is not accepted, and nothing was merged: %s could not be compared with the head of %s. "+
-			"Run `git fetch origin %s` and accept again: %w", t.ID, branch, t.PRURL, branch, err)
+			"Run `git -C %s fetch origin %s` and accept again: %w", t.ID, branch, t.PRURL, quoted(s.Root), branch, err)
 	}
 	if n == 0 {
 		return nil
 	}
 	left := fmt.Sprintf("%s has %d commit(s) that the PR's head (%.7s) does not have", branch, n, head.SHA)
-	read := fmt.Sprintf("`git log %.7s..%s`", head.SHA, branch)
+	root := "git -C " + quoted(s.Root) + " "
+	read := fmt.Sprintf("`%slog %.7s..%s`", root, head.SHA, branch)
 	// The advice works in the task's worktree, which is made when it is gone.
-	wt, add := m.WorktreePath(t.ID), ""
+	wt := m.WorktreePath(t.ID)
+	in := "git -C " + quoted(wt) + " "
+	var prepare []string
 	if !m.Exists(t.ID) {
-		add = fmt.Sprintf("    git worktree add %s %s\n", quoted(wt), branch)
+		prepare = []string{root + "worktree add " + quoted(wt) + " " + branch}
 	}
-	in := "    git -C " + quoted(wt) + " "
-	drop := fmt.Sprintf("%s%sbranch orch-left/%s\n%sreset --keep %s", add, in, t.ID, in, head.SHA)
+	tip, err := m.Tip(t.ID)
+	if err != nil {
+		return fmt.Errorf("%s is not accepted, and nothing was merged: reading %s: %w", t.ID, branch, err)
+	}
+	// A name of its own for each tip, so that pasting the same advice again
+	// stops at the branch and resets nothing.
+	aside := fmt.Sprintf("orch-left/%s-%.7s", t.ID, tip)
+	drop := chained(append(slices.Clone(prepare), root+"branch "+aside+" "+branch, in+"switch "+branch, in+"reset --keep "+head.SHA)...)
 	if head.State == vcs.PRMerged {
 		return fmt.Errorf("%s is not marked done: %s is already merged, but %s. Read them with %s. A merged PR takes no more "+
-			"commits, so set them aside on orch-left/%s (open a PR from that branch if you want them), and accept again:\n%s",
-			t.ID, t.PRURL, left, read, t.ID, drop)
+			"commits, so set them aside on %s (open a PR from that branch if you want them), and accept again:\n%s",
+			t.ID, t.PRURL, left, read, aside, drop)
 	}
+	// A diverged branch's push is refused: its commits are replayed first.
+	send := chained(root + "push origin " + branch)
+	diverged := ""
+	if m.Diverged(t.ID, head.SHA) {
+		send = chained(append(slices.Clone(prepare), in+"switch "+branch, in+"rebase --autostash "+head.SHA, in+"push origin "+branch)...)
+		diverged = fmt.Sprintf(", and %s has diverged from it: the head has commits the branch here does not", branch)
+	}
+	ways := fmt.Sprintf("To send them (a conflict stops it: resolve it, finish the rebase and push), then let CI run and accept again:\n%s\n"+
+		"To drop them, keeping them on %s, then accept again:\n%s", send, aside, drop)
 	// Pushing publishes every commit, so they pass the guard first.
 	blocked, _, err := GuardBranch(ctx, s.Root, head.SHA, "refs/heads/"+branch, s.Guard)
 	if err != nil {
 		return fmt.Errorf("%s is not accepted, and nothing was merged: %s, and checking them failed: %w", t.ID, left, err)
 	}
 	if len(blocked) > 0 {
-		return fmt.Errorf("%s is not accepted, and nothing was merged: %s, and the pre-PR guard (guard.* in config.yaml) found in them\n%s\n"+
-			"A secret: take it out of the branch's history, not only its last commit, and rotate it. Anything else you have "+
-			"looked at and want: push it yourself with `git push origin %s`, or change guard.*. Then accept again",
-			t.ID, left, indented(blocked), branch)
+		// A push publishes: with a secret in there, none is printed.
+		secrets, _, err := GuardBranch(ctx, s.Root, head.SHA, "refs/heads/"+branch,
+			config.Guard{Secrets: s.Guard.Secrets, Debug: "off", Protected: "off"})
+		if err != nil || len(secrets) > 0 {
+			ways = fmt.Sprintf("To drop them, keeping them here on %s, then accept again:\n%s", aside, drop)
+		}
+		return fmt.Errorf("%s is not accepted, and nothing was merged: %s%s, and the pre-PR guard (guard.* in config.yaml) found in them\n%s\n"+
+			"A secret: take it out of the branch's history, not only its last commit, and rotate it; do not send it. "+
+			"Anything else is yours to send once you have looked.\n%s",
+			t.ID, left, diverged, indented(blocked), ways)
 	}
-	if m.Diverged(t.ID, head.SHA) {
-		return fmt.Errorf("%s is not accepted, and nothing was merged: %s, and %s has diverged from it: the head has commits "+
-			"the branch here does not. Read yours with %s.\nTo send them, replay them on the head (resolve any conflict), "+
-			"push, let CI run and accept again:\n%s%srebase --autostash %s\n%spush origin %s\n"+
-			"To drop them, keeping them on orch-left/%s, then accept again:\n%s",
-			t.ID, left, branch, read, add, in, head.SHA, in, branch, t.ID, drop)
-	}
-	return fmt.Errorf("%s is not accepted, and nothing was merged: %s, so merging would leave them out. "+
-		"Read them with %s, push them with `git push origin %s`, let CI run and accept again", t.ID, left, read, branch)
+	return fmt.Errorf("%s is not accepted, and nothing was merged: %s%s, so merging would leave them out. Read them with %s.\n%s",
+		t.ID, left, diverged, read, ways)
 }
+
+// chained is commands as one sequence to paste: each runs only if the one
+// before it worked.
+func chained(commands ...string) string { return "    " + strings.Join(commands, " &&\n    ") }
 
 // uncommittedWarning says that the task's worktree holds work no commit, and
 // so no PR, has.
@@ -320,22 +342,29 @@ func (s Steer) guardLocal(ctx context.Context, m *worktree.Manager, taskID, base
 		}
 		return "\nwarning: the pre-PR guard found, in " + branch + ":\n" + indented(warned), nil
 	}
-	in := "    git -C " + quoted(s.Root) + " "
-	var steps []string
+	root := "git -C " + quoted(s.Root) + " "
 	wt := m.WorktreePath(taskID)
+	var steps []string
 	if pending {
-		steps = append(steps, "    git -C "+quoted(wt)+" add -A", "    git -C "+quoted(wt)+" commit -m "+taskID)
+		in := "git -C " + quoted(wt) + " "
+		// orch's notes to the agent are not the task's work.
+		if _, err := os.Stat(filepath.Join(wt, CIFeedbackFile)); err == nil {
+			steps = append(steps, "rm "+quoted(filepath.Join(wt, CIFeedbackFile)))
+		}
+		steps = append(steps, in+"add -A", in+"commit -m "+taskID)
 	}
-	steps = append(steps, in+"switch "+base, in+"merge --squash "+branch, in+"commit -m "+taskID)
+	steps = append(steps, root+"switch "+base, root+"diff --cached --quiet", root+"merge --squash "+branch, root+"commit -m "+taskID,
+		"orch task set --id "+taskID+" --status done --project-root "+quoted(s.Root))
+	// Only once the work is on the base; orch does not clean up after this.
 	if m.Exists(taskID) {
-		steps = append(steps, in+"worktree remove --force "+quoted(wt))
+		steps = append(steps, root+"worktree remove "+quoted(wt))
 	}
-	steps = append(steps, in+"branch -D "+branch)
+	steps = append(steps, root+"branch -D "+branch)
 	return "", fmt.Errorf("%s is not accepted, and %s: the pre-PR guard (guard.* in config.yaml) found\n%s\n"+
 		"A secret: take it out of the history of %s (in %s), not only its last commit, rotate it, and accept again. "+
-		"Anything else you have looked at and want: change guard.* and accept again, or merge it by hand,\n%s\n"+
-		"and mark the task done: `orch task set --id %s --status done`",
-		taskID, undone, indented(blocked), branch, wt, strings.Join(steps, "\n"), taskID)
+		"Anything else you have looked at and want: change guard.* and accept again, or merge it by hand and mark the task done. "+
+		"This stops at the first command that fails, and deletes nothing before the work is on %s:\n%s",
+		taskID, undone, indented(blocked), branch, wt, base, chained(steps...))
 }
 
 // PRText is a task's PR title and body, and its local squash commit's

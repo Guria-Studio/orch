@@ -152,7 +152,7 @@ func TestAcceptWithAForge(t *testing.T) {
 	}{
 		{name: "in sync", merges: 1, status: model.StatusDone, events: 1},
 		{name: "unpushed commits", arrange: unpushed, status: model.StatusBlocked,
-			wantErr: []string{"2 commit(s)", "git push origin orch/T-1"}},
+			wantErr: []string{"2 commit(s)", "push origin orch/T-1"}},
 		{name: "unpushed secret is not told to push", status: model.StatusBlocked,
 			arrange: func(t *testing.T, _ *fakeMerger, _, wt string) {
 				writeIn(t, wt, "key.txt", fakeKey+"\n")

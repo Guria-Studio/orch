@@ -522,6 +522,15 @@ func (s *Scheduler) drainRetryQueue(ctx context.Context) (int, error) {
 		case s.draining, item.EarliestAt.After(now):
 			remaining = append(remaining, item)
 			continue
+		case s.taskStatusIs(ctx, item.Task.ID, model.StatusDone):
+			// Accept, or a person, finished it during the wait.
+			if err := s.Queue.MarkDone(item.Task.ID); err != nil {
+				s.logger().Error("marking the finished task done failed", "task", item.Task.ID, "err", err)
+			}
+			delete(s.retryWorktree, item.Task.ID)
+			delete(s.lastFailure, item.Task.ID)
+			delete(s.conflictRetry, item.Task.ID)
+			continue
 		}
 
 		ok, err := s.spawnOne(ctx, item.Task, s.routeFor(item.Route), item.Attempt)
