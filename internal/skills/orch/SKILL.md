@@ -204,6 +204,33 @@ orch migrate               # import + backs up the old state dir first
 `orch migrate` is deprecated the day it ships — it exists only to carry
 history forward once, not as a command you run repeatedly.
 
+## Supervising a run
+
+To know when a run finishes or gets stuck, do not poll and do not set up a
+cron job. Start the run (`orch run &`), then call `orch wait --json`: it
+prints nothing until something needs attention or the run ends, and it writes
+nothing. Act on its exit code, then call it again:
+
+| Exit | Means | Do |
+| --- | --- | --- |
+| 0 | the run finished, nothing needs attention | tell the user; stop calling |
+| 3 | something needs attention (`needs_attention.items`) | handle it or ask the user, then call again with `--since` |
+| 4 | the run ended otherwise (`run.end_reason`: stopped, stuck, failed, died, or none) | tell the user; stop calling until a run is started again |
+| 5 | `--timeout` passed | call again |
+| 1, 2, 130 | error or never ran, not an orch project, interrupted | read the message; do not loop |
+
+What needs attention stays until someone deals with it, so from the second
+call on pass the `at` of the last result, or the same item wakes you at once,
+every time:
+
+```bash
+orch wait --json                                  # first call
+orch wait --json --since 2026-01-02T15:04:05Z     # then: the "at" you got
+```
+
+Use that call's `at` next, also after a timeout. If your tool limits how long a
+command may run, add `--timeout` below that limit.
+
 ## When the user asks about the dashboard / client page
 
 ```bash
