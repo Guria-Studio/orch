@@ -298,7 +298,7 @@ func ListCommand(b model.Backend) string {
 	if b == model.BackendPi {
 		return "pi --list-models"
 	}
-	return "opencode models openrouter"
+	return "opencode models"
 }
 
 func readTarget(root string) (target, error) {

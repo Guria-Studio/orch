@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -250,6 +251,12 @@ func runProject(ctx context.Context, in io.Reader, out io.Writer, flags *project
 	return nil
 }
 
+// ocrApproved is whether Open Code Review is sent this project's code. The
+// run's own wiring says why an approval could not be read.
+func ocrApproved(ctx context.Context, root string, cfg config.Config) bool {
+	return approvals.ValidOCR(cfg.Verify.OCRProvider, cfg.Verify.ReviewModel) == nil && doctor.OCRApproved(ctx, root, cfg, nil)
+}
+
 // noteReviewer is warnReviewer, and for Open Code Review says where the code
 // goes, or how to approve it (F30). Whatever OCR cannot review goes to another
 // provider, so it warns too when there is none.
@@ -259,8 +266,7 @@ func noteReviewer(ctx context.Context, w io.Writer, root string, cfg config.Conf
 		return
 	}
 	v := cfg.Verify
-	// The run's own wiring says why an approval could not be read.
-	approved := approvals.ValidOCR(v.OCRProvider, v.ReviewModel) == nil && doctor.OCRApproved(ctx, root, cfg, nil)
+	approved := ocrApproved(ctx, root, cfg)
 	if approved {
 		_, _ = fmt.Fprintf(w, "note: %s\n", approvals.OCRSentence(v.OCRProvider, v.ReviewModel))
 	} else {
@@ -394,9 +400,14 @@ func notePreflight(ctx context.Context, w io.Writer, p *project.Project, run *en
 		Only: opts.only, MaxTasks: opts.maxTasks, Providers: states,
 		WorktreeMode: opts.worktreeMode || p.Config.Dispatch.WorktreeMode,
 	}
-	writePreflight(w, awaitPreflight(w, time.After(preflightSlow), func() []preflight.Problem {
+	problems := awaitPreflight(w, time.After(preflightSlow), func() []preflight.Problem {
 		return preflight.Check(ctx, src)
-	}))
+	})
+	// noteReviewer says how to approve; the line here would say it again.
+	if doctor.OCRReviews(p.Config) && !ocrApproved(ctx, p.Paths.Root, p.Config) {
+		problems = slices.DeleteFunc(problems, func(pr preflight.Problem) bool { return pr.Code == preflight.CodeOCRNotReady })
+	}
+	writePreflight(w, problems)
 }
 
 // preflightSlow is how long the check may take before `orch run` says what it
@@ -424,6 +435,7 @@ func writePreflight(w io.Writer, problems []preflight.Problem) {
 		preflight.CodeModelNotListed:       "no key in this environment, or the model is gone",
 		preflight.CodeReviewModelNotListed: "no key in this environment, or the model is gone",
 		preflight.CodeBaseDirty:            "commit or stash them, or a finished task may not land",
+		preflight.CodeOCRNotReady:          "until then another AI reviews and spends its quota, or nobody does",
 	}
 	for _, p := range problems {
 		detail := p.Detail

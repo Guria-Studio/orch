@@ -89,3 +89,37 @@ func remove(file string) func(*testing.T, string) {
 func move(from, to string) func(*testing.T, string) {
 	return func(t *testing.T, dir string) { gitIn(t, dir, "mv", from, to) }
 }
+
+// The list is what a spec or a person wrote: globs, anchors, lines, the whole
+// project, or only words.
+func TestSmallTaskFileListSpellings(t *testing.T) {
+	dir := scopeRepo(t)
+	edit("app.go", "pkg/a.go")(t, dir)
+	write(t, filepath.Join(dir, "src", "deep", "x.ts"), "x\n")
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-q", "-m", "work")
+	v := verify.Verifier{Cfg: config.Verify{Commands: []string{"true"}, TimeoutS: 10}, Base: "main"}
+
+	for name, c := range map[string]struct {
+		list []string
+		pass bool
+	}{
+		"globs":                 {[]string{"src/**/*.ts", "**/*.go"}, true},
+		"a tree":                {[]string{"src/**", "app.go", "pkg"}, true},
+		"dot":                   {[]string{"."}, true},
+		"dot slash":             {[]string{"./"}, true},
+		"two stars":             {[]string{"**"}, true},
+		"a line and an anchor":  {[]string{"app.go:12", "pkg/a.go#Foo", "src/deep/x.ts:3-9"}, true},
+		"ticks and slashes":     {[]string{"`app.go`", "/pkg/a.go", "./src/"}, true},
+		"only words":            {[]string{"Clock", "the parser", ""}, true},
+		"words and a path":      {[]string{"Clock", "app.go"}, false},
+		"a file yet to be made": {[]string{"Dockerfile"}, false},
+		"a directory's name":    {[]string{"pkg"}, false},
+		"a narrower glob":       {[]string{"src/*.ts", "app.go", "pkg/"}, false},
+	} {
+		got := v.Verify(context.Background(), contract.VerifyRequest{TaskID: "T-1", Dir: dir, ScopeFiles: c.list}).Failure
+		if (got == "") != c.pass {
+			t.Errorf("%s %v: failure = %q", name, c.list, got)
+		}
+	}
+}

@@ -2176,8 +2176,10 @@ route it lands on.
 
 **A small task stays in its files.** With `verify.enabled`, an attempt on a small
 route whose task lists `files` fails the verify when its change touches another
-path; a rename counts as both its names, and an entry may be a file, a directory
-or a glob. Also allowed: the lockfiles of `package.json`, `go.mod`, `Cargo.toml`
+path; a rename counts as both its names. An entry may be a file, a directory or a
+glob (`**` for any depth); `.`, `./` and `**` are the whole project, and a line or
+an anchor after a path is ignored. A list with only words in it, none a path, is
+not checked. Also allowed: the lockfiles of `package.json`, `go.mod`, `Cargo.toml`
 and `pyproject.toml`, new files whose name says they are tests (`_test.go`,
 `.test.`, `.spec.`, `test_*.py`), and what orch itself leaves in the worktree
 (`.orch-ci-feedback.md`, `.orch-package.diff`, `.orch/knowledge/`,

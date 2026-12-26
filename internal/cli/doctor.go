@@ -144,7 +144,7 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 			checks = append(checks, doctor.CheckCLIVersions(cmd.Context(), backends, cliLatest(cfg))...)
 			checks = append(checks, doctor.CheckBudgetPreset(budget.ResolvePath(paths.Root, paths.ConfigYAML, cfg.BudgetsConfig), cfg.BudgetsPreset, cfg.TypicalDispatchToken,
 				dispatchSizes(cmd.Context(), paths, cfg))...)
-			checks = append(checks, doctor.CheckOrphanWorktrees(paths.Root))
+			checks = append(checks, doctor.CheckOrphanWorktrees(paths.Root, cfg.Dispatch.BaseBranch, cfg.VCS.PRBase))
 			checks = append(checks, doctor.CheckVCSReadiness(paths.Root, doctor.VCSConfig{
 				WorktreeMode: cfg.Dispatch.WorktreeMode,
 				AutoPR:       cfg.VCS.AutoPR,
