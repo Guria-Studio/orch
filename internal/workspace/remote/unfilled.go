@@ -32,6 +32,9 @@ func (u unfilled) InitWithRecipe(context.Context, string, workspace.RecipeOption
 func (u unfilled) RunStart(context.Context, string) (workspace.RunState, error) {
 	return workspace.RunState{}, u.Err()
 }
+func (u unfilled) RunStartWith(context.Context, string, workspace.RunOptions) (workspace.RunState, error) {
+	return workspace.RunState{}, u.Err()
+}
 func (u unfilled) RunStop(context.Context, string, bool) (workspace.RunState, error) {
 	return workspace.RunState{}, u.Err()
 }

@@ -66,7 +66,7 @@ func projectNaming(t *testing.T, dir string, commands ...string) {
 // root's files, and is the hash the window would send back to allow them.
 func runAsks(t *testing.T, p *Projects, root string, commands ...string) string {
 	t.Helper()
-	st, err := p.StartRun(root)
+	st, err := p.StartRun(root, workspace.RunOptions{})
 	if st.PID > 0 {
 		t.Cleanup(func() { _ = syscall.Kill(st.PID, syscall.SIGKILL) })
 	}
@@ -93,7 +93,7 @@ func runAsks(t *testing.T, p *Projects, root string, commands ...string) string 
 // dir is root as a path on this machine, where the run's lock is.
 func runStarts(t *testing.T, p *Projects, root, dir string) {
 	t.Helper()
-	st, err := p.StartRun(root)
+	st, err := p.StartRun(root, workspace.RunOptions{})
 	if err != nil || !st.Running || st.PID <= 0 {
 		t.Fatalf("StartRun(%s) = %+v, %v; want a run and no question", root, st, err)
 	}
@@ -353,7 +353,7 @@ func TestTheDashboardAPIStartsNoRun(t *testing.T) {
 // types, and knows the ways to run a project that exist today (startsARun): a
 // new one, under another name, is for whoever adds it to put there.
 func TestOnlyOneWayToStartARun(t *testing.T) {
-	spawn, start := regexp.MustCompile(`"run",\s*"--project-root"`), regexp.MustCompile(`\.RunStart\(`)
+	spawn, start := regexp.MustCompile(`"run",\s*"--project-root"`), regexp.MustCompile(`\.RunStart(With)?\(`)
 	runner := regexp.MustCompile(`"github\.com/Guria-Studio/orch/internal/(engine|verify)"`)
 	got := map[string][]string{}
 	repo := os.DirFS("..")

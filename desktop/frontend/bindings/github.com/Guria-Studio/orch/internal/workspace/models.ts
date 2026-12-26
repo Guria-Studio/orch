@@ -660,6 +660,20 @@ export interface RecipeOptions {
 export type Resolution = string;
 
 /**
+ * RunOptions is what a run is started with besides its project: `orch run`'s
+ * --small and --stop-after (F31.2). The zero value is a plain run.
+ */
+export interface RunOptions {
+    "small": boolean;
+
+    /**
+     * StopAfterS is the seconds after which the run starts nothing more; 0
+     * is no limit.
+     */
+    "stop_after_s": number;
+}
+
+/**
  * RunState is a project's `orch run`, as run.start and run.stop answer it.
  */
 export interface RunState {

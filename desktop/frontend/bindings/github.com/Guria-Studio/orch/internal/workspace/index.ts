@@ -37,6 +37,7 @@ export type {
     RecipeModels,
     RecipeOptions,
     Resolution,
+    RunOptions,
     RunState,
     SearchEvent,
     SearchFile,

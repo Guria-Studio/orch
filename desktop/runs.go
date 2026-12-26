@@ -72,13 +72,14 @@ func (p *Projects) runOrch(root string) (workspace.Orch, string, error) {
 // StartRun is bound: it starts `orch run` for the project at root on its host
 // and answers the run's state (FR-36). A project whose files name commands the
 // person has not allowed is refused with run.untrusted_commands, which the
-// window asks about (runtrust.go).
-func (p *Projects) StartRun(root string) (workspace.RunState, error) {
+// window asks about (runtrust.go). opts limits the run (F31.2); a host too old
+// for them answers run.options_unsupported and starts nothing.
+func (p *Projects) StartRun(root string, opts workspace.RunOptions) (workspace.RunState, error) {
 	o, path, err := p.runOrch(root)
 	if err != nil {
 		return workspace.RunState{}, err
 	}
-	st, err := o.RunStart(workspace.WithTrustedRun(callCtx(), p.trustedRun(root)), path)
+	st, err := o.RunStartWith(workspace.WithTrustedRun(callCtx(), p.trustedRun(root)), path, opts)
 	err = p.askedRun(root, err)
 	if !strings.HasPrefix(root, remotePrefix) {
 		// This Mac's run, started now or found going: keep the Mac awake

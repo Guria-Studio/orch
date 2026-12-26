@@ -31,13 +31,14 @@ const runsHelperEnv = "ORCH_RUNS_TEST_HELPER"
 // exits; otherwise it returns. The test binary has one TestMain, in
 // init_test.go (package local_test), and it calls this first.
 func RunsTestHelper() {
-	if os.Getenv(runsHelperEnv) == "1" && len(os.Args) == 4 && os.Args[1] == "run" && os.Args[2] == "--project-root" {
+	if os.Getenv(runsHelperEnv) == "1" && len(os.Args) >= 4 && os.Args[1] == "run" && os.Args[2] == "--project-root" {
 		os.Exit(runsHelper(os.Args[3]))
 	}
 }
 
 func runsHelper(root string) int {
 	fmt.Printf("helper PATH=%s\n", os.Getenv("PATH"))
+	fmt.Printf("helper args=%s\n", strings.Join(os.Args[1:], " "))
 	paths, err := config.ResolvePaths(root, "", "")
 	if err != nil {
 		fmt.Println("helper:", err)
