@@ -17,11 +17,6 @@ type eventReader interface {
 
 var _ eventReader = StateRecorder{}
 
-// TaskEvents is every event of a task, oldest first.
-func (r StateRecorder) TaskEvents(ctx context.Context, taskID string) ([]state.Event, error) {
-	return r.Backend.Events(ctx, taskID, 0)
-}
-
 // e2eMark reports whether an E2E test of the task failed with no passed verify
 // since in which the E2E really ran, at which commit and with what reason. No
 // block, send-back, new run or accept ends it: only that pass. Without

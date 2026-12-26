@@ -33,6 +33,8 @@ type RetryItem struct {
 	// EarliestAt is when the backoff expires. The refill loop skips an item
 	// whose time has not come rather than sleeping — the loop already ticks.
 	EarliestAt time.Time
+	// Ask says semi mode has not been asked about this hand-over yet.
+	Ask bool
 }
 
 // RetryDecision is what the reaper concluded about a failed dispatch.
@@ -87,8 +89,10 @@ func DecideRetry(in RetryInput) RetryDecision {
 	// target that actually resolves, and only for classes where promoting to
 	// another model is the right move. VERSION_DRIFT is excluded because it
 	// already has the fallback path — escalating as well would double-swap.
+	// A small route's escalation_model is only where its task is handed over
+	// to (F29, handover.go), never an attempt-3 model.
 	escalationKey := ""
-	if in.Route.EscalationModel != nil {
+	if in.Route.EscalationModel != nil && !in.Route.SmallTasks() {
 		escalationKey = *in.Route.EscalationModel
 	}
 	_, escalationResolves := in.Routes[escalationKey]

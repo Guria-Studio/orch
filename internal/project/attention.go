@@ -193,7 +193,12 @@ func serverAttention(in AttentionInput) []AttentionItem {
 				routes = append(routes, name)
 			}
 		}
-		item := AttentionItem{TaskID: e.TaskID, Reason: AttentionServerDown, Since: since(e.TS),
+		// A retry with a key still wrong names when its pause began.
+		began, _ := e.Extra["since"].(string)
+		if began == "" {
+			began = e.TS
+		}
+		item := AttentionItem{TaskID: e.TaskID, Reason: AttentionServerDown, Since: since(began),
 			Detail: detailLine(detail + ": " + strings.Join(routes, ", "))}
 		if i := slices.IndexFunc(in.Tasks, func(t model.Task) bool { return t.ID == e.TaskID }); i >= 0 {
 			item.Title = in.Tasks[i].Title

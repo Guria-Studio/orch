@@ -1219,3 +1219,38 @@ func TestBootstrapUpdatesEditedDefinitions(t *testing.T) {
 		t.Errorf("status = %q; an edited definition touched the runtime row", got.Status)
 	}
 }
+
+// Two model servers paused, or resumed, by one task in one second are two
+// rows: losing one would leave its server shown as down for ever. No other
+// type's hash reads the server.
+func TestAServersEventsDedupByServer(t *testing.T) {
+	ctx := context.Background()
+	b := seeded(t, "T1")
+	const ts = "2026-09-11T10:00:00Z"
+	for eventType, want := range map[string]int{"route_paused": 2, "route_resumed": 2, "provider_skip": 1} {
+		for _, server := range []string{"http://a:1", "http://b:2", "http://a:1"} {
+			if err := b.AppendEvent(ctx, "run-1", Event{
+				EventType: eventType, TaskID: "T1", TS: ts, Extra: map[string]any{"server": server},
+			}); err != nil {
+				t.Fatalf("AppendEvent: %v", err)
+			}
+		}
+		var got int
+		if err := b.db.write.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM events WHERE event_type = ?`, eventType).Scan(&got); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		if got != want {
+			t.Errorf("%s: %d rows, want %d", eventType, got, want)
+		}
+	}
+
+	var hash string
+	if err := b.db.write.QueryRowContext(ctx,
+		`SELECT dedup_hash FROM events WHERE event_type = 'provider_skip'`).Scan(&hash); err != nil {
+		t.Fatalf("read hash: %v", err)
+	}
+	if want := eventDedupHash(b.projectID, ts, "T1", "provider_skip", "run-1", ""); hash != want {
+		t.Errorf("another type's hash changed: %s, want %s", hash, want)
+	}
+}

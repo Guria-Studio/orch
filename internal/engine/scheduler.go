@@ -78,6 +78,11 @@ type InFlight struct {
 	// VerifyNote is the verify's verdict in one line, for the closing
 	// comment of the task's source issue (#525); "" with no verify.
 	VerifyNote string
+	// LastFailure is the earlier attempt's note this one's prompt carried.
+	LastFailure string
+	// Server is the model server's address the attempt ran against, "" when
+	// its route has none. The route's may have moved since (pi's models.json).
+	Server string
 	// Evidence is the verified attempt's evidence manifest (#520), made the
 	// task's evidence once the work is pushed; nil with no verify.
 	Evidence *bundle.Manifest
@@ -264,6 +269,10 @@ type Scheduler struct {
 	// conflictRetry is the merge a conflict retry's agent resolves, by task,
 	// for its prompt (#438).
 	conflictRetry map[string]*prompt.Conflict
+	// tries counts each task's failures on its small route, and attemptBase
+	// the attempts it had before it was handed over (F29).
+	tries       map[string]int
+	attemptBase map[string]int
 	// verifyAttempts counts each task's local verify send-backs.
 	verifyAttempts map[string]int
 	// verifyRejected is what the local verify last rejected, by task, until
@@ -287,10 +296,25 @@ type Scheduler struct {
 	unverified map[string]unverifiedWork
 	// takenOver counts them once started, for their inFlight keys.
 	takenOver int
+	// approved are the tasks of a route with a server that the operator said
+	// to dispatch, until they are: the server may make them wait a tick more.
+	approved map[string]string // by task id, approvalOf what was approved
 	// slots numbers the running tasks for ORCH_TASK_SLOT (#343).
 	slots *TaskSlots
 	// now is the clock, injectable so the backoff tests do not wait.
 	now func() time.Time
+	// servers is what this run knows of the routes' model servers (pause.go).
+	servers serverGate
+	// handovers is what was read of each task's hand-over, nil for none.
+	handovers map[string]*project.Handover
+	// serverDowns is each task's server_down attempts in a row with the server
+	// answering. A new run starts over.
+	serverDowns map[string]int
+	// probe asks one of them; nil is providers.Probe.
+	probe func(ctx context.Context, server string) error
+	// spawnProbe runs a probe off the loop; nil starts a goroutine. Tests run
+	// it inline.
+	spawnProbe func(func())
 }
 
 // Notifier is the side channel the engine announces bad news on. An
@@ -399,6 +423,7 @@ func NewScheduler(q *TaskQueue, routes map[string]model.RouteEntry, opts Schedul
 		landConflicts:  make(map[string]int),
 		exhausted:      make(map[model.Backend]time.Time),
 		stopping:       make(map[int]bool),
+		approved:       make(map[string]string),
 		slots:          NewTaskSlots(),
 		now:            time.Now,
 	}
@@ -429,6 +454,10 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 	}
 
 	started := 0
+	// Before anything that may dispatch: a server that answered or came back
+	// lets its tasks go on this very tick.
+	s.pollServers(ctx)
+	s.dropStaleApprovals()
 
 	// (1) Retries first. A task marked for retry must not wait behind a
 	// newly-ready peer (FR-D-4), and its backoff is checked passively: an
@@ -462,27 +491,49 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 			break
 		}
 
-		route, ok := s.Routes[task.Model]
+		// One held by its server can wait for hours, and be accepted then.
+		if strings.HasPrefix(s.deferReasons[task.ID], deferServer) && s.finishedElsewhere(ctx, task.ID) {
+			continue
+		}
+
+		key, route, ok, err := s.currentRoute(ctx, task)
+		if err != nil {
+			s.logger().Warn("not dispatching until the task's route is known", "task", task.ID, "err", err)
+			continue
+		}
 		if !ok {
+			if key != task.Model {
+				s.blockAtDispatch(ctx, task, s.Routes[task.Model], noRoute(goneRoute(key)))
+				continue
+			}
 			// Validated at startup (FR-D-6); this is the safety net, and it
 			// skips rather than blocks so one bad row cannot end a run.
 			s.logger().Error("route missing at dispatch time",
 				"task", task.ID, "model", task.Model)
 			continue
 		}
-		route = s.routeFor(route)
+		// The gate judges the route the task would run on.
+		gated := task
+		gated.Model = key
 
-		if s.Opts.Mode == ModeSemi && s.Gate != nil && IsCritical(task, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
-			stop, dispatch := s.askOperator(task)
+		if s.Opts.Mode == ModeSemi && s.Gate != nil && (s.approved[task.ID] == "" || s.approved[task.ID] != approvalOf(task, route)) && IsCritical(gated, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
+			// The operator is not asked about a task that cannot go yet.
+			if s.serverHolds(ctx, task, route) {
+				continue
+			}
+			stop, dispatch := s.askOperator(gated)
 			if stop {
 				break
 			}
 			if !dispatch {
 				continue
 			}
+			if serverOf(route) != "" {
+				s.approved[task.ID] = approvalOf(task, route)
+			}
 		}
 
-		ok, err := s.spawnOne(ctx, task, route, 1)
+		ok, err = s.spawnOne(ctx, task, route, 1)
 		if err != nil {
 			// Reserved for failures that are about the run rather than one
 			// task — an unwritable state directory, say. Anything a single
@@ -496,6 +547,7 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 			s.dispatchedIDs[task.ID] = true
 		}
 	}
+	s.keepAnswersFresh(ctx)
 	return started, nil
 }
 
@@ -510,6 +562,24 @@ func (s *Scheduler) capReached() bool {
 // MaxTasks bounds new tasks; a retry is never one (#346).
 func (s *Scheduler) mayStart(taskID string) bool {
 	return !s.capReached() || s.dispatchedIDs[taskID]
+}
+
+// finishedElsewhere reports whether Accept, or a person, finished a task that
+// was waiting for an attempt, and then forgets what that attempt would have had.
+func (s *Scheduler) finishedElsewhere(ctx context.Context, taskID string) bool {
+	if !s.taskStatusIs(ctx, taskID, model.StatusDone) {
+		return false
+	}
+	if err := s.Queue.MarkDone(taskID); err != nil {
+		s.logger().Error("marking the finished task done failed", "task", taskID, "err", err)
+	}
+	delete(s.retryWorktree, taskID)
+	delete(s.lastFailure, taskID)
+	delete(s.conflictRetry, taskID)
+	delete(s.deferReasons, taskID)
+	delete(s.tries, taskID)
+	delete(s.attemptBase, taskID)
+	return true
 }
 
 // drainRetryQueue dispatches everything whose backoff has expired, and
@@ -530,15 +600,29 @@ func (s *Scheduler) drainRetryQueue(ctx context.Context) (int, error) {
 		case s.draining, item.EarliestAt.After(now):
 			remaining = append(remaining, item)
 			continue
-		case s.taskStatusIs(ctx, item.Task.ID, model.StatusDone):
-			// Accept, or a person, finished it during the wait.
-			if err := s.Queue.MarkDone(item.Task.ID); err != nil {
-				s.logger().Error("marking the finished task done failed", "task", item.Task.ID, "err", err)
-			}
-			delete(s.retryWorktree, item.Task.ID)
-			delete(s.lastFailure, item.Task.ID)
-			delete(s.conflictRetry, item.Task.ID)
+		case s.finishedElsewhere(ctx, item.Task.ID):
 			continue
+		}
+
+		// A hand-over that waited here was never put to the operator.
+		if item.Ask && s.Opts.Mode == ModeSemi && s.Gate != nil {
+			gated := item.Task
+			gated.Model = s.keyOf(ctx, item.Task)
+			if IsCritical(gated, s.Routes, s.Opts.Cfg.Gate.CriticalPaths...) {
+				if s.serverHolds(ctx, item.Task, s.routeFor(item.Route)) {
+					remaining = append(remaining, item)
+					continue
+				}
+				if _, dispatch := s.askOperator(gated); !dispatch {
+					// Deferred, the ready set offers it again; skipped, it
+					// is blocked. After a quit it stays where it is.
+					if status, _ := s.Queue.Status(item.Task.ID); !s.deferred[item.Task.ID] && status == model.StatusTodo {
+						remaining = append(remaining, item)
+					}
+					continue
+				}
+				item.Ask = false
+			}
 		}
 
 		ok, err := s.spawnOne(ctx, item.Task, s.routeFor(item.Route), item.Attempt)
@@ -629,6 +713,13 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// (1b) A provider the operator turned off: the task waits, like a capped
 	// budget, and goes once it is back on.
 	if s.Providers != nil && s.providerOff(ctx, task, backend) {
+		lock.Release()
+		return false, nil
+	}
+
+	// (1b') A route whose model server does not answer: the task waits, with
+	// no attempt spent.
+	if s.serverHolds(ctx, task, route) {
 		lock.Release()
 		return false, nil
 	}
@@ -750,7 +841,10 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// reason.
 	rules, lessons := s.lessonsFor(ctx, task, workdir)
 	trail := s.taskComments(ctx, task.ID)
-	promptPath, warnings, err := prompt.Write(task, s.completedDeps(ctx, task), task.SpecRef, prompt.Options{
+	// The prompt names the route the task runs on.
+	prompted := task
+	prompted.Model = s.keyOf(ctx, task)
+	promptPath, warnings, err := prompt.Write(prompted, s.completedDeps(ctx, task), task.SpecRef, prompt.Options{
 		RunID:       s.Opts.RunID,
 		StateDir:    s.Opts.StateDir,
 		ProjectRoot: workdir,
@@ -774,7 +868,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		Small:   route.SmallTasks(),
 		Section: s.smallTaskSection(task, route, specState, workdir),
 	})
-	conflict := s.conflictRetry[task.ID]
+	conflict, lastFailure := s.conflictRetry[task.ID], s.lastFailure[task.ID]
 	delete(s.conflictRetry, task.ID)
 	delete(s.lastFailure, task.ID)
 	if err != nil {
@@ -821,6 +915,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath)
 	}
 	logFrom := logSize(d.LogPath) // before the child appends to it
+	server := serverOf(route)     // as the child finds it
 	sp, err := Spawn(ctx, sr)
 	if err != nil {
 		release()
@@ -859,9 +954,13 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		LogFrom:   logFrom,
 		Dispatch:  d,
 		Conflict:  conflict,
+
+		LastFailure: lastFailure,
+		Server:      server,
 	}
 	delete(s.deferReasons, task.ID)
 	delete(s.radarSeen, task.ID)
+	delete(s.approved, task.ID)
 
 	// One supervisor per child, posting to the reaper when it finishes. It
 	// starts at once, so a slow database never delays the task's timeout;
@@ -869,7 +968,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// before its own dispatch.
 	recorded := make(chan struct{})
 	defer close(recorded)
-	go s.supervise(sp.PID, task, d, sp, attempt, recorded)
+	go s.supervise(sp.PID, task, d, sp, attempt, server, s.serverDowns[task.ID], logFrom, recorded)
 
 	if s.Backend != nil {
 		if err := s.Backend.RecordDispatchAndEvent(ctx, s.Opts.RunID, d, sp, attempt); err != nil {
@@ -892,6 +991,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 // Marking only the queue — which is what an earlier version of this did —
 // leaves a run that gave up on a task while the database still calls it todo.
 func (s *Scheduler) blockAtDispatch(ctx context.Context, task model.Task, route model.RouteEntry, reason string) {
+	delete(s.approved, task.ID)
 	reason = truncateReason(reason)
 	if err := s.Queue.MarkBlocked(task.ID); err != nil {
 		s.logger().Error("mark blocked failed", "task", task.ID, "err", err)

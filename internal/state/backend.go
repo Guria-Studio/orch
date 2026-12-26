@@ -709,7 +709,7 @@ func (b *SQLite) AppendEvent(ctx context.Context, runID string, e Event) error {
 	// The hash is of the spelling the caller handed in and the ts column holds
 	// the canonical one, so a replayed import still dedups against rows hashed
 	// before migration 015.
-	hash := eventDedupHash(b.projectID, e.TS, e.TaskID, e.EventType, runID, pidHintFromExtra(extra))
+	hash := eventDedupHash(b.projectID, e.TS, e.TaskID, e.EventType, runID, eventHint(e.EventType, extra))
 
 	_, err = b.db.write.ExecContext(ctx,
 		`INSERT OR IGNORE INTO events

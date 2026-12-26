@@ -492,6 +492,26 @@ func TestReadAttentionAsksOnlyForTasksThatAreNotDone(t *testing.T) {
 
 // A server the live run paused is one item, whatever its routes and however
 // many tasks wait for it.
+// A route_paused of a key that was still wrong names when its pause began.
+func TestAttentionKeepsTheTimeAKeyPauseBegan(t *testing.T) {
+	event := func(kind, at string, extra map[string]any) Event {
+		extra["server"] = "http://a:1"
+		return Event{EventType: kind, RunID: "r1", TaskID: "T1", TS: at, Extra: extra}
+	}
+	const began, again = "2026-12-26T10:00:00Z", "2026-12-26T10:10:00Z"
+	got := Attention(AttentionInput{
+		Run: &RunInfo{RunID: "r1", StartedAt: began, State: RunLive},
+		ServerEvents: []Event{
+			event("route_paused", began, map[string]any{"reason": "key"}),
+			event("route_resumed", again, map[string]any{}),
+			event("route_paused", again, map[string]any{"reason": "key", "since": began}),
+		},
+	})
+	if len(got) != 1 || got[0].Since != began {
+		t.Errorf("items = %+v, want one since %s", got, began)
+	}
+}
+
 func TestAttentionOfAPausedServer(t *testing.T) {
 	const server = "http://127.0.0.1:8080"
 	paused := func(task, at, reason string) Event {

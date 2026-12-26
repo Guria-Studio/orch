@@ -458,7 +458,19 @@ task must have cost less than `budget.per_dispatch_usd`. Nothing else escalates:
 `version_drift` (there `fallback_cli_model` changes the model), not a timeout,
 permission, budget or id-spoof failure, and not a third attempt that is a local
 verify send-back, the answer to a local merge conflict, the longer-timeout
-retry or a `failover`.
+retry or a `failover`. Nor does a `task_size: small` route escalate by attempt
+number: its `escalation_model` is only where its task is
+[handed over](#supervision--new-f29) to.
+
+**The escalation is remembered (F29).** Once a task has escalated, it stays on
+that route: after a restart of the run, a red CI, a merge conflict or a task put
+back to `todo`, it is dispatched there, with no `escalation_model` of that route
+and no failover back to a small one. In semi mode a premium target is asked about
+first. **To send a task back**, edit its model: `orch task edit --id <ID>
+--model <route>` (the same route it names now will do), the dashboard, or a new
+`model` in `tasks.json` that `orch atomize --apply` or a run reads. A change in
+`tasks.json` made and undone by hand before orch reads it changes nothing. If the
+route it escalated to leaves `model_router.yaml`, the task blocks.
 
 Every retry the reaper queues — a retry, an escalation, a rate-limit
 failover, a timed-out agent that was still working — tells the next attempt
@@ -1631,9 +1643,9 @@ timeout fires first.
 ### `supervision` — new (F29)
 
 What orch does when a [`task_size: small`](#model_routeryaml--the-routes) route
-cannot do its task: hand it to another route. orch reads and checks these keys
-now; **the behaviour arrives with F29**, so none of them changes a run yet. All
-are optional.
+cannot do its task: hand it to another route. All keys are optional.
+`max_handovers` and `cut_stuck_small` are read and checked but **do not change a
+run yet**.
 
 ```yaml
 supervision:
@@ -1643,10 +1655,10 @@ supervision:
   cut_stuck_small: true  # default; needs watch.enabled
 ```
 
-| Key | What it will do |
+| Key | What it does |
 |---|---|
 | `handover_to` | The route keys of `model_router.yaml` a small task goes to when its own model cannot do it, tried in order |
-| `small_attempts` | How many times a small route is dispatched for a task before the hand-over. A value below 1 is read as 1 |
+| `small_attempts` | How many failures a small route gets for a task before the hand-over. A value below 1 is read as 1 |
 | `max_handovers` | How many hand-overs one `orch run` makes. At the cap the task is blocked and the run starts no more tasks. 0 means no cap, and a value below 0 is read as 0 |
 | `cut_stuck_small` | Stops a small task's agent that is stuck, and hands the task over. It needs [`watch.enabled`](#watch--new-487) |
 
@@ -1658,7 +1670,28 @@ A target is a route key: one in `handover_to`, or a small route's
 - `orch doctor` warns (`config.handover`), naming the key, when a written target
   is neither a `claude` nor a `codex` route.
 
-At run time a target that is small or is not a route will be skipped.
+At run time a target that is small or is not a route is skipped.
+
+**When a task is handed over.** Only an attempt on a small route does it, once
+per task. A *try* is a failure that counts against that route: a failed local
+verify, or a `transient`, `parser`, `other` or `version_drift` failure (the last
+once no `fallback_cli_model` is left). Conflict and CI dispatches are not tries,
+and a new run starts the count over.
+
+| What happened | What orch does |
+|---|---|
+| A try below `small_attempts` | The same route again |
+| The try that reaches it | Hand-over. `verify.max_attempts` (send-backs) and `retry.<class>.max_attempts` lower the number when they allow fewer |
+| A timeout | Hand-over at once, with no longer attempt first |
+| `rate_limit` | No hand-over: the route's `failover`, else the usual retries and then blocked |
+| `permission`, `budget`, id spoof, blocked by the agent or the guard, stopped by you, `server_down` | As on any route, no hand-over |
+
+**Where it goes**, the first that applies: the small route's `escalation_model`;
+`handover_to`; a `claude` route whose `cli_model` says `sonnet`, then a `codex`
+one. Among several, the first whose provider is on and within its budget. With
+none, the task is blocked, saying to set one of the two keys. From then on no
+`failover` of that task goes to a small route. The target has its own attempts
+and time, and the next agent works on what the last one left.
 
 ### `radar` — new (#482)
 
@@ -1946,9 +1979,7 @@ The size belongs to the route, not to the task. When a `failover` or an
 route it lands on.
 
 **`server` (F29).** Where the model server of the route answers, so that orch can
-tell a server that is down from a task that failed. orch checks the value now;
-**the behaviour arrives with F29**, which will probe `<server>/models` and hold
-the route's tasks while nothing answers.
+tell a server that is down from a task that failed.
 
 ```yaml
 pi/qwen:
@@ -1974,11 +2005,53 @@ or when `PI_CODING_AGENT_DIR` is a relative path, which pi resolves in each task
 directory. A `baseUrl` written on one model of the provider is not looked at. Write
 `server:` to say another address, or `server: none` and orch neither reads the file
 for that route nor probes it.
+When the address in the file changes while a run lives, the new one is asked, a
+pause of the old one ends with `route_resumed`, and an attempt already running is
+judged by the address it started with.
 
 A server with no `/models` (404, 405 or 501) counts as answering, so a tunnel
 that answers 404 for a server that is gone is not seen as down; ngrok says so in
 a header, and that one is. Other 4xx, a 5xx, a redirect or no answer is down.
 `server: none` turns the check off.
+
+**The pause.** Before a dispatch, `orch run` asks `GET <server>/models` (5 s, no
+redirects, no key) unless the server answered well in the last 10 s; the task
+waits for the answer, off the run loop. A 2xx, a 401 or a 403 is up, as is the
+case above. Anything else pauses every route with that address (a final slash makes no difference):
+their tasks wait, spending no attempt, and are not handed to another route; the
+other routes go on. The run stays open, records `route_paused` and notifies. It
+asks again every 15 s, and two good answers in a row resume the routes
+(`route_resumed`, and another notification). A server paused again within 10
+minutes of resuming is recorded but not announced a second time, unless it is
+still down 10 minutes later; only a pause that was announced says the server
+answers again. The address is
+printed only as `scheme://host[:port]`. Nothing is kept between runs: a new run
+asks again. In semi mode the operator is asked about a task once its server
+answers, and again if the task or its route changes before it starts.
+`orch estimate` asks nothing. `model_router.yaml` is read when the run starts,
+so a changed `server` needs a new run.
+
+**After a failed attempt.** When an attempt on such a route fails or times out,
+orch reads the error the CLI reports as such and probes the server. A line of the
+output is not read, because it may be your own tests': where a CLI gives no
+structured error (agy never does), only the probe decides. It is the server's failure (`server_down`) when the message is a 401, a
+403, `unauthorized`, `forbidden` or `invalid api key`; when the probe is not up;
+or when the message is a refused, failed or cut connection (`ECONNRESET`,
+`socket hang up`, `terminated`), a 500, 502, 503 or 504, or `out of memory`. A `server_down` attempt is not the task's: it spends no try,
+is not handed over, keeps its worktree and runs again 15 s later with the same
+attempt number. It counts in no success rate of its route, nor as a failed
+attempt in the receipt and `orch bench`. A probe that is not up pauses the
+server at once; so does a rejected key, recorded as `the server rejects the key`
+in place of the agent's message; three `server_down` in a row with the probe up
+pause it as failing. A pause for the key or for failing ends by itself after 10
+minutes: `orch` records `route_resumed` and tries again.
+
+One task gets 5 `server_down` attempts in a row with the server answering. After
+those, such a failure is the task's own: it spends a try and is treated as any
+failure, so a task that always fails that way ends blocked and the run ends.
+Other tasks do not reset the count. While the server does not answer nothing is
+counted, and a rejected key never counts: the route stays paused, resuming every
+10 minutes, until you fix it. After a restart of the run the counts start over.
 
 A server behind a public tunnel needs a key, set in the agent's own configuration; orch never reads it.
 
