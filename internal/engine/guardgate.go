@@ -53,7 +53,9 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 func (s *Scheduler) scanWork(ctx context.Context, dir, diff string) ([]guard.Finding, error) {
 	var revs []string
 	if !s.Opts.LocalMerge && fileExists(filepath.Join(dir, ".git")) {
-		revs = []string{"HEAD", "--not", s.baseBranch(), "--remotes"}
+		// --ignore-missing: a base branch that is only on the remote is no ref
+		// here, and --remotes already leaves its commits out.
+		revs = []string{"HEAD", "--ignore-missing", "--not", s.baseBranch(), "--remotes"}
 	}
 	return project.ScanWithHistory(ctx, dir, diff, s.Opts.Cfg.Guard, revs...)
 }
