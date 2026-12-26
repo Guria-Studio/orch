@@ -229,3 +229,15 @@ func TestSummarySkipsAMergedPR(t *testing.T) {
 		t.Errorf("actions = %+v, want none", a)
 	}
 }
+
+// A task accepted while its retry waited is done, not forgotten.
+func TestAcceptedDuringARetryWaitCountsAsDone(t *testing.T) {
+	ev := func(typ, ts string) state.Event {
+		return state.Event{RunID: "r", EventType: typ, TaskID: "A", TS: "2026-09-10T" + ts + "Z"}
+	}
+	events := []state.Event{ev("dispatch", "10:00:00"), ev("fail", "10:01:00"), ev("retry", "10:01:00"), ev("sprint_done", "10:10:00")}
+	tasks := []state.TaskRuntime{{ID: "A", Status: model.StatusDone, UpdatedAt: "2026-09-10T10:05:00Z"}}
+	if r := Build(events, nil, tasks, nil, pricing.Table{}, "r"); len(r.Done) != 1 || len(r.Blocked) != 0 {
+		t.Errorf("done = %v, blocked = %v; want A done", r.Done, r.Blocked)
+	}
+}

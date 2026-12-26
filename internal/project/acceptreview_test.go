@@ -393,3 +393,34 @@ func TestAcceptNeverPrintsAPushForASecret(t *testing.T) {
 		t.Fatalf("Accept = %v, want the refusal with no push", err)
 	}
 }
+
+// TestAcceptSendsAMergeOfTheBase: sending a diverged branch keeps its merge
+// commits and what they hold, and uncommitted work stays where it is.
+func TestAcceptSendsAMergeOfTheBase(t *testing.T) {
+	steer, fake, root, wt := forgeSteer(t)
+	fake.head = rewritten(t, root, func(o string) { commitIn(t, o, "theirs.go") })
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	gitOut(t, root, "init", "-q", "--bare", remote)
+	gitOut(t, root, "remote", "add", "origin", remote)
+	gitOut(t, root, "push", "-q", "origin", fake.head+":refs/heads/orch/T-1")
+	commitIn(t, root, "base.go")
+	gitOut(t, wt, "merge", "-q", "--no-commit", "--no-ff", "main")
+	writeIn(t, wt, "inmerge.go", "kept\n")
+	gitOut(t, wt, "add", "-A")
+	gitOut(t, wt, "commit", "-q", "-m", "merge main")
+	writeIn(t, wt, "draft.go", "not committed\n")
+
+	_, err := steer.Accept(context.Background(), "T-1")
+	if _, pasteErr := paste(t, block(t, err, 0)); pasteErr != nil {
+		t.Fatal(pasteErr)
+	}
+	gitOut(t, remote, "cat-file", "-e", "orch/T-1:inmerge.go")
+	gitOut(t, remote, "cat-file", "-e", "orch/T-1:theirs.go")
+	if _, err := os.Stat(filepath.Join(wt, "draft.go")); err != nil {
+		t.Errorf("the uncommitted work is gone: %v", err)
+	}
+	fake.head = gitOut(t, remote, "rev-parse", "orch/T-1")
+	if _, err := steer.Accept(context.Background(), "T-1"); err != nil || len(fake.merged) != 1 {
+		t.Fatalf("Accept = %v, merges %v; want it merged", err, fake.merged)
+	}
+}

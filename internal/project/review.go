@@ -187,10 +187,10 @@ func (s Steer) leftBehind(ctx context.Context, t state.TaskRuntime, head vcs.PRH
 	send := chained(root + "push origin " + branch)
 	diverged := ""
 	if m.Diverged(t.ID, head.SHA) {
-		send = chained(append(slices.Clone(prepare), in+"switch "+branch, in+"rebase --autostash "+head.SHA, in+"push origin "+branch)...)
+		send = chained(append(slices.Clone(prepare), in+"switch "+branch, in+"merge --no-edit "+head.SHA, in+"push origin "+branch)...)
 		diverged = fmt.Sprintf(", and %s has diverged from it: the head has commits the branch here does not", branch)
 	}
-	ways := fmt.Sprintf("To send them (a conflict stops it: resolve it, finish the rebase and push), then let CI run and accept again:\n%s\n"+
+	ways := fmt.Sprintf("To send them (a conflict stops it: resolve it, `git add` the files, finish the merge with `git commit --no-edit` in that worktree, and push), then let CI run and accept again:\n%s\n"+
 		"To drop them, keeping them on %s, then accept again:\n%s", send, aside, drop)
 	// Pushing publishes every commit, so they pass the guard first.
 	blocked, _, err := GuardBranch(ctx, s.Root, head.SHA, "refs/heads/"+branch, s.Guard)
