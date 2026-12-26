@@ -15,6 +15,17 @@ describe("AgentTrustPrompt", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  // The start that waits for the answer belongs to the window that crashed.
+  it("answers no when the window goes, so nothing starts that no window shows", async () => {
+    const store = createTrustStore();
+    const { unmount } = render(<AgentTrustPrompt store={store} />);
+    let answer: Promise<boolean> | undefined;
+    act(() => void (answer = store.ask(q)));
+    unmount();
+    expect(store.snapshot()).toBeNull();
+    expect(await answer).toBe(false);
+  });
+
   it("shows the exact command and the folder, with Cancel focused", () => {
     const store = createTrustStore();
     render(<AgentTrustPrompt store={store} />);
