@@ -690,6 +690,17 @@ describe("a file tab over a disk that moves", () => {
     });
     return () => gate.answer();
   };
+  // The next call does nothing until it is released: it works and answers then.
+  const late = (fn: ReturnType<typeof vi.fn>) => {
+    const real = fn.getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+    let release = () => {};
+    const gate = new Promise<void>((ok) => (release = ok));
+    fn.mockImplementationOnce(async (...args: unknown[]) => {
+      await gate;
+      return real(...args);
+    });
+    return release;
+  };
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -798,6 +809,86 @@ describe("a file tab over a disk that moves", () => {
     await open();
     expect(model().text).toBe("mine");
     expect(banners()).toEqual([CHANGED]);
+  });
+
+  // These two write over a version that is not the one the text was typed on.
+  const overwrite = async () => {
+    type("mine");
+    write("theirs");
+    await pressSave();
+    const release = late(api.Write);
+    await press("Overwrite");
+    return release;
+  };
+  const saveAgain = async () => {
+    type("mine");
+    write(null);
+    await pass(6_000);
+    const release = late(api.Write);
+    await press("Save it again");
+    return release;
+  };
+
+  it.each([
+    ["Overwrite", overwrite],
+    ["Save it again", saveAgain],
+  ])("knows its text as saved after %s, when the tab is left and shown again before it lands", async (_name, start) => {
+    const view = await open();
+    const release = await start();
+    view.unmount();
+    await open();
+    expect(model().text).toBe("mine");
+    expect(saving()).toBe(true);
+    await act(async () => release());
+    await pass(4_000);
+    expect(text).toBe("mine");
+    expect(dot()).toBe(false);
+    expect(draftOf(KEY)).toBeUndefined();
+    expect(screen.queryAllByRole("alert")).toEqual([]);
+    write("theirs, later");
+    await pass(4_000);
+    expect(model().text).toBe("theirs, later"); // it follows the disk
+  });
+
+  it("keeps the text as unsaved after Overwrite, when the file has changed again by the answer", async () => {
+    const view = await open();
+    type("mine");
+    write("theirs");
+    await pressSave();
+    const release = slow(api.Write);
+    await press("Overwrite");
+    write("theirs, later");
+    view.unmount();
+    await open();
+    await release();
+    await pass(4_000);
+    expect(model().text).toBe("mine");
+    expect(dot()).toBe(true);
+    expect(banners()).toEqual([CHANGED]);
+  });
+
+  it("reads the file again when its save lands between a failed read and the editor", async () => {
+    const view = await open();
+    const landed = await saveAgain();
+    view.unmount();
+    const read = late(api.Read);
+    render(<FileView root={ROOT} path={PATH} onOpenFile={() => {}} />);
+    await pass(0);
+    await act(async () => {
+      read(); // not there yet
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+      expect(draftOf(KEY)?.text).toBe("mine");
+      landed();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      expect(draftOf(KEY)).toBeUndefined(); // before anything is drawn
+    });
+    await pass(0);
+    expect(model().text).toBe("mine");
+    expect(dot()).toBe(false);
+    expect(screen.queryAllByRole("alert")).toEqual([]);
+    write("theirs");
+    await pass(4_000);
+    expect(model().text).toBe("theirs");
   });
 
   it("knows a save that ends while the markdown reader is shown", async () => {

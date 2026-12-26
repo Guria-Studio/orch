@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Clipboard, Events } from "@wailsio/runtime";
 import { AlertTriangle, ChevronRight, File, Folder, FolderOpen, LoaderCircle, RefreshCw, Search, X } from "lucide-react";
 import { Files } from "../../bindings/github.com/Guria-Studio/orch/desktop";
@@ -1154,6 +1154,7 @@ function TextView({ root, path, onOpenFile, servers }: { root: string; path: str
   const [draftOnly, setDraftOnly] = useState<{ error?: string } | null>(null); // the file stands for one that cannot be shown; error: it did not read
   const [source, setSource] = useState(false);
   const [gone, setGone] = useState(false); // deleted since it was read
+  const [reads, readAgain] = useReducer((n: number) => n + 1, 0);
   // The version last read or saved, known before the next render: the poller can ask in between.
   const held = useRef("");
   const t = useT();
@@ -1189,7 +1190,12 @@ function TextView({ root, path, onOpenFile, servers }: { root: string; path: str
       },
     );
     return () => void (current = false);
-  }, [root, path]);
+  }, [root, path, reads]);
+  // The draft shown in place of the file can go before its editor is there: its
+  // save has landed by then, so there is a file to read.
+  useEffect(() => {
+    if (draftOnly && !draftOf(key)) readAgain();
+  }, [draftOnly, key]);
   // A reveal for a markdown file open on its reader: switch to the source, which takes it.
   useEffect(() => {
     if (!md || source) return;

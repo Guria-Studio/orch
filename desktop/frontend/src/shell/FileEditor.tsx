@@ -36,11 +36,12 @@ const failure = (err: unknown, root: string): ToastInput => {
 // A save that did not go through, said in a toast; the editor is back to idle with its edits.
 const saveFailed = (t: ToastInput): ToastInput => ({ ...t, text: tr("files.editor.save_failed", { error: t.text }) });
 
-// The saves that run, by tab key: the text sent and the version it was typed
-// on. A tab can be left while it saves and shown again before the answer: the
-// editor mounted by then goes on with the save when its text comes from the
-// one sent (its draft has that base), and gets the answer through landed.
-type Running = { text: string; base: string; landed?: (ev: DocEvent) => void };
+// The saves that run, by tab key: the text sent, the version it was typed on
+// and the one it writes over (another one for Overwrite and Save it again). A
+// tab can be left while it saves and shown again before the answer: the editor
+// mounted by then goes on with the save when its text comes from the one sent
+// (its draft has that base), and gets the answer through landed.
+type Running = { text: string; base: string; expected: string; landed?: (ev: DocEvent) => void };
 const running = new Map<string, Running>();
 
 // A text file in Monaco: ⌘S saves through Files.Write, which refuses when the
@@ -142,12 +143,12 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
     const alt = m.getAlternativeVersionId();
     const text = m.getValue();
     const base = docRef.current.version;
-    const run: Running = { text, base };
+    const run: Running = { text, base, expected: expected ?? base };
     running.set(key, run);
     dispatch({ type: "save" });
     let ev: DocEvent = { type: "dismiss" };
     try {
-      ev = writeOutcome(await Files.Write(root, path, text, expected ?? base));
+      ev = writeOutcome(await Files.Write(root, path, text, run.expected));
     } catch (err) {
       toasts.push(saveFailed(failure(err, root)));
     }
@@ -185,7 +186,7 @@ export default function FileEditor({ root, path, file, gone = false, toolbar, on
     dispatch(ev);
     if (ev.type !== "saved") return;
     const at = file.version;
-    if (at === run.base || at === ev.version) {
+    if (at === run.expected || at === ev.version) {
       if (m.getValue() === run.text) savedAlt.current = m.getAlternativeVersionId();
       onDiskRef.current(run.text, ev.version);
     }
