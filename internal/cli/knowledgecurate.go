@@ -17,6 +17,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/engine"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -93,9 +94,13 @@ func curateKnowledge(ctx context.Context, flags *projectFlags, req curateRequest
 		defer func() { _ = closeDB() }()
 		backend = opened
 	}
-	lessons, err := knowledge.Load(paths.Root)
+	// The curator's prompt carries them, so a provider is sent them.
+	lessons, refused, err := knowledge.LoadForProvider(paths.Root, guard.Checkout{Base: baseBranch(cfg), Outside: true})
 	if err != nil {
 		return withExitCode(1, err)
+	}
+	for _, no := range refused {
+		_, _ = fmt.Fprintf(os.Stderr, "warning: %s; the curation goes without it\n", no.Error())
 	}
 	// The operator's rules are not the curator's to merge or delete (#505).
 	lessons = slices.DeleteFunc(lessons, func(l knowledge.Lesson) bool { return l.Kind == knowledge.KindRule })
@@ -290,7 +295,8 @@ func (s curateScope) Verify(ctx context.Context, req engine.VerifyRequest) engin
 		problems = append(problems, fmt.Sprintf("You changed files outside %s/: %s. A curation changes only the lessons: "+
 			"restore them with `git checkout %s -- <file>` and keep your lesson edits.", knowledge.Dir, strings.Join(outside, ", "), ref))
 	}
-	lessons, err := knowledge.Load(req.Dir)
+	// What it says of them goes back to the agent.
+	lessons, _, err := knowledge.LoadForProvider(req.Dir, guard.Checkout{Base: ref})
 	if err != nil {
 		problems = append(problems, "A lesson no longer parses: "+err.Error())
 	}

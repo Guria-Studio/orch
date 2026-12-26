@@ -26,13 +26,13 @@ type baseFiles struct {
 	ctx       context.Context
 	dir, rev  string
 	protected []string
-	leftOut   []contract.UnreadFile
+	refused   []contract.UnreadFile
 	tree      map[string]treeEntry
 }
 
 func (b *baseFiles) refuse(file, why string) {
-	if !slices.ContainsFunc(b.leftOut, func(u contract.UnreadFile) bool { return u.File == file }) {
-		b.leftOut = append(b.leftOut, contract.UnreadFile{File: file, Reason: why})
+	if !slices.ContainsFunc(b.refused, func(u contract.UnreadFile) bool { return u.File == file }) {
+		b.refused = append(b.refused, contract.UnreadFile{File: file, Reason: why})
 	}
 }
 
@@ -72,7 +72,7 @@ func (b *baseFiles) linked(name string) bool {
 }
 
 // read returns the file called name in rev. A file that may not be sent is
-// refused and said in leftOut, as is one that only the worktree has.
+// refused and said in refused, as is one that only the worktree has.
 func (b *baseFiles) read(name string) (string, bool) {
 	clean := path.Clean(filepath.ToSlash(name))
 	switch {
@@ -168,5 +168,5 @@ func (v Verifier) ocrBackground(ctx context.Context, req contract.VerifyRequest,
 		}
 		rules = b.rules(changed)
 	}
-	return brief + "\n" + withRules(list, rules), b.leftOut
+	return brief + "\n" + withRules(list, rules), b.refused
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/engine"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/vcs"
 )
@@ -159,8 +161,12 @@ func runCIReview(cmd *cobra.Command, o ciReviewOptions) error {
 	}
 
 	var notes []string
-	checklist, err := os.ReadFile(o.checklist) // #nosec G304 -- the operator's own checklist path
+	checklist, err := readChecklist(wd, o.checklist)
+	var no *guard.Refused
 	switch {
+	case errors.As(err, &no):
+		checklist = []byte(ci.BuiltinChecklist)
+		notes = append(notes, fmt.Sprintf("The checklist %s was not read (%s): the built-in general checklist was used.", o.checklist, no.Why))
 	case errors.Is(err, fs.ErrNotExist):
 		checklist = []byte(ci.BuiltinChecklist)
 		notes = append(notes, fmt.Sprintf("No checklist at %s: the built-in general checklist was used.", o.checklist))
@@ -215,4 +221,18 @@ func runCIReview(cmd *cobra.Command, o ciReviewOptions) error {
 		return withExitCode(1, fmt.Errorf("orch ci review: %s with --blocking", verdict.Verdict))
 	}
 	return nil
+}
+
+// readChecklist reads the checklist. One inside the checkout is the pull
+// request's to write, so it is read as guard.ReadRepoFile does; a path the
+// workflow names outside it is read as named.
+func readChecklist(wd, name string) ([]byte, error) {
+	path := name
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(wd, path)
+	}
+	if rel, err := filepath.Rel(wd, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return guard.ReadRepoFile(wd, rel, guard.Checkout{})
+	}
+	return os.ReadFile(path) // #nosec G304 -- the operator's own checklist path
 }

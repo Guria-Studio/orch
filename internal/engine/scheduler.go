@@ -17,6 +17,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/budget"
 	"github.com/Guria-Studio/orch/internal/config"
 	bundle "github.com/Guria-Studio/orch/internal/evidence"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/notify"
@@ -926,7 +927,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		Learn:          s.Opts.Cfg.Knowledge.Enabled,
 		// The size of an attempt is that of the route that runs it.
 		Small:   route.SmallTasks(),
-		Section: s.smallTaskSection(task, route, specState, workdir),
+		Section: s.smallTaskSection(ctx, task, route, specState, workdir),
 	})
 	conflict, lastFailure := s.conflictRetry[task.ID], s.lastFailure[task.ID]
 	delete(s.conflictRetry, task.ID)
@@ -1378,7 +1379,7 @@ func (s *Scheduler) logger() *slog.Logger {
 // for a ref without an anchor, which names a whole file, and for one that
 // leaves the project: that file's text does not go in a prompt. A spec that
 // cannot be read costs the section, never the dispatch.
-func (s *Scheduler) smallTaskSection(task model.Task, route model.RouteEntry, specState prompt.SpecState, workdir string) string {
+func (s *Scheduler) smallTaskSection(ctx context.Context, task model.Task, route model.RouteEntry, specState prompt.SpecState, workdir string) string {
 	file, anchor, _ := strings.Cut(task.SpecRef, "#")
 	if !route.SmallTasks() || specState != prompt.SpecUnchecked || strings.TrimSpace(anchor) == "" || !filepath.IsLocal(file) {
 		return ""
@@ -1387,12 +1388,38 @@ func (s *Scheduler) smallTaskSection(task model.Task, route model.RouteEntry, sp
 	if specRoot == "" {
 		specRoot = prompt.DefaultSpecRoot
 	}
-	section, err := project.SpecSection(workdir, specRoot, task.SpecRef)
+	section, err := project.SpecSection(workdir, specRoot, task.SpecRef, s.promptCheckout(ctx, workdir))
+	var no *guard.Refused
+	if errors.As(err, &no) {
+		s.warnRefused(ctx, task.ID, no)
+		return ""
+	}
 	if err != nil {
 		s.logger().Warn("reading the task's section of the spec failed; the prompt names the file instead", "task", task.ID, "err", err)
 		return ""
 	}
 	return section
+}
+
+// promptCheckout says whose the files of workdir are for a task's prompt:
+// the person's, but for what an earlier attempt changed. A path the person
+// wrote that leaves the repository is read as they wrote it.
+func (s *Scheduler) promptCheckout(ctx context.Context, workdir string) guard.Checkout {
+	base := project.BaseRef(workdir, s.baseBranch())
+	if base == "" {
+		base = s.baseBranch()
+	}
+	return guard.Checkout{Base: base, Own: s.Opts.Cwd, Outside: true}
+}
+
+// warnRefused tells the person, in the run's output, of a file a task's
+// prompt goes without.
+func (s *Scheduler) warnRefused(ctx context.Context, taskID string, no *guard.Refused) {
+	if s.Notices == nil {
+		s.logger().WarnContext(ctx, no.Error()+"; the prompt goes without it", "task", taskID)
+		return
+	}
+	_, _ = fmt.Fprintf(s.Notices, "warning: %s: %s; the prompt goes without it\n", taskID, no.Error())
 }
 
 // PromptPathFor is where a task's rendered prompt goes:
