@@ -117,7 +117,7 @@ type serverGate struct {
 // serverOf is the address the route's model server is probed and remembered
 // by, "" when it has none. A final slash is not another server.
 func serverOf(route model.RouteEntry) string {
-	server := providers.ServerURL(route)
+	server := providers.ServerURL(route, providers.PiAgentDir())
 	u, err := url.Parse(server)
 	if err != nil {
 		return server
@@ -216,7 +216,16 @@ func (s *Scheduler) pollServers(ctx context.Context) {
 			waiting = false
 		}
 	}
-	for _, st := range s.servers.states {
+	for url, st := range s.servers.states {
+		// The address left pi's models.json: no route waits for it, and it
+		// would be asked, and shown as down, for the rest of the run.
+		if st.paused != "" && len(s.routesOn(url)) == 0 {
+			// Its end is recorded and not announced: nothing answered.
+			st.announced = false
+			s.resumeServer(ctx, st)
+			delete(s.servers.states, url)
+			continue
+		}
 		switch st.paused {
 		case pauseDown:
 			if !st.checking && !s.now().Before(st.probeAt) {
@@ -391,8 +400,7 @@ func (s *Scheduler) recordServer(ctx context.Context, eventType string, st *serv
 // classifyServer says whether a failed attempt on a route with a server is the
 // server's failure, not the task's. It runs in the supervising goroutine, so it
 // may ask the server and touches no state of the run loop.
-func (s *Scheduler) classifyServer(route model.RouteEntry, out *Outcome) {
-	server := serverOf(route)
+func (s *Scheduler) classifyServer(server string, out *Outcome) {
 	if server == "" {
 		return
 	}
@@ -427,7 +435,7 @@ func containsAny(text string, markers []string) bool {
 // pauses it, or counts it towards failing. Any other end sets the count to
 // zero.
 func (s *Scheduler) countServer(ctx context.Context, entry *InFlight, out Outcome) {
-	server := serverOf(entry.Route)
+	server := entry.Server
 	if server == "" {
 		return
 	}

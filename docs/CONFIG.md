@@ -1896,6 +1896,9 @@ or when `PI_CODING_AGENT_DIR` is a relative path, which pi resolves in each task
 directory. A `baseUrl` written on one model of the provider is not looked at. Write
 `server:` to say another address, or `server: none` and orch neither reads the file
 for that route nor probes it.
+When the address in the file changes while a run lives, the new one is asked, a
+pause of the old one ends with `route_resumed`, and an attempt already running is
+judged by the address it started with.
 
 A server with no `/models` (404, 405 or 501) counts as answering, so a tunnel
 that answers 404 for a server that is gone is not seen as down; ngrok says so in

@@ -80,6 +80,9 @@ type InFlight struct {
 	VerifyNote string
 	// LastFailure is the earlier attempt's note this one's prompt carried.
 	LastFailure string
+	// Server is the model server's address the attempt ran against, "" when
+	// its route has none. The route's may have moved since (pi's models.json).
+	Server string
 	// Evidence is the verified attempt's evidence manifest (#520), made the
 	// task's evidence once the work is pushed; nil with no verify.
 	Evidence *bundle.Manifest
@@ -842,6 +845,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		sr.Sandbox = s.sandboxPolicy(ctx, route.Backend, workdir, promptPath)
 	}
 	logFrom := logSize(d.LogPath) // before the child appends to it
+	server := serverOf(route)     // as the child finds it
 	sp, err := Spawn(ctx, sr)
 	if err != nil {
 		release()
@@ -882,6 +886,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		Conflict:  conflict,
 
 		LastFailure: lastFailure,
+		Server:      server,
 	}
 	delete(s.deferReasons, task.ID)
 	delete(s.radarSeen, task.ID)
@@ -893,7 +898,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// before its own dispatch.
 	recorded := make(chan struct{})
 	defer close(recorded)
-	go s.supervise(sp.PID, task, d, sp, attempt, logFrom, recorded)
+	go s.supervise(sp.PID, task, d, sp, attempt, server, logFrom, recorded)
 
 	if s.Backend != nil {
 		if err := s.Backend.RecordDispatchAndEvent(ctx, s.Opts.RunID, d, sp, attempt); err != nil {

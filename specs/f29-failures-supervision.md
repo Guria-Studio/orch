@@ -523,7 +523,12 @@ dispatched on this tick; no attempt, no event, lock released, defer reason
 F29.2.T3). Two ups in a row resume it: `route_resumed`,
 `ServerBack`, and the tasks dispatch on the next refill. Anything else starts the count
 again. A server paused again within 10 minutes of resuming writes its event but sends no
-second `ServerDown`.
+`ServerDown`; if that pause is still on 10 minutes later, it sends it then. `ServerBack`
+follows only a pause whose `ServerDown` was sent. A semi-mode yes holds only for the task
+definition and effective route it was given for. While a task is ready and waits for
+something else, its server is asked again once the answer is 5 s old, so that a freed slot
+does not go to a task of lower priority. A paused address that no route leads to any more,
+because pi's `models.json` changed, ends with `route_resumed` and no message.
 
 A paused route keeps the run open, as a capped provider does; the others go on. The
 30-minute warning names the server. Nothing is stored: after a crash or a new run, the

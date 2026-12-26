@@ -41,7 +41,7 @@ type completion struct {
 // on a reaper that is busy.
 //
 // recorded is closed once the dispatch's own record was written, or failed.
-func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int, logFrom int64, recorded <-chan struct{}) {
+func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned, attempt int, server string, logFrom int64, recorded <-chan struct{}) {
 	exitCode, reason, timedOut := sp.Wait(d.Timeout)
 	duration := time.Since(sp.StartedAt)
 
@@ -56,7 +56,7 @@ func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned,
 	// The log keeps every attempt. On a route with a server only this one's
 	// part is read: an earlier attempt's error must not be taken for this
 	// one's, again and again.
-	if serverOf(d.Req.Route) != "" && logFrom > 0 && logFrom <= int64(len(log)) {
+	if server != "" && logFrom > 0 && logFrom <= int64(len(log)) {
 		log = log[logFrom:]
 	}
 	out.Result = d.Provider.Parse(exitCode, []byte(log))
@@ -81,7 +81,7 @@ func (s *Scheduler) supervise(pid int, task model.Task, d Dispatch, sp *Spawned,
 	// Only an attempt whose CLI failed: one that exited well is never the
 	// server's failure.
 	if failed && !out.Result.Success {
-		s.classifyServer(d.Req.Route, &out)
+		s.classifyServer(server, &out)
 	}
 	<-recorded
 	s.recordExit(d, attempt, out)
