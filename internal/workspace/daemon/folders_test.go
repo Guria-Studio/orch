@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -297,6 +298,42 @@ func TestFoldersSyncOfANewProjectFolderShowsItInThePortfolio(t *testing.T) {
 	syncFolders(t, c, "mac-a", beta, alpha) // same set
 	if opened, _ := fp.counts(); opened != 2 {
 		t.Errorf("a sync that changed nothing reopened the portfolio (%d opens)", opened)
+	}
+}
+
+// A panic while the projects are opened is one more reason there is none to
+// serve: the registry keeps the folder, so a daemon that let it through would
+// not start again, for any Mac of this server.
+func TestAPanicOpeningThePortfolioDoesNotStopTheDaemon(t *testing.T) {
+	home, folder := t.TempDir(), t.TempDir()
+	r, err := openRegistry(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.sync("mac-a", []string{folder}); err != nil {
+		t.Fatal(err)
+	}
+	var logged strings.Builder
+	d, err := New(Options{
+		Home: home,
+		Portfolio: func(context.Context, []string, func(string, ...any)) (http.Handler, func(), error) {
+			panic("that folder")
+		},
+		Logf: func(format string, args ...any) { fmt.Fprintf(&logged, format+"\n", args...) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	resp, err := d.host.Orch().HTTP(t.Context(), workspace.HTTPRequest{Path: "/api/portfolio"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != http.StatusServiceUnavailable || !strings.Contains(string(resp.Body), "that folder") {
+		t.Errorf("/api/portfolio = %d %q, want 503 and what happened", resp.Status, resp.Body)
+	}
+	if !strings.Contains(logged.String(), "that folder") || !strings.Contains(logged.String(), "folders_test.go") {
+		t.Errorf("the log does not say what panicked and where:\n%s", &logged)
 	}
 }
 

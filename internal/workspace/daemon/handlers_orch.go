@@ -3,7 +3,9 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"sync"
 
@@ -75,7 +77,7 @@ func (p *portfolio) reload(folders []string, force bool) {
 	)
 	if len(folders) > 0 {
 		// Background: the portfolio outlives the folders.sync that opened it.
-		h, closeAll, err = p.open(context.Background(), slices.Clone(folders), p.logf)
+		h, closeAll, err = p.openSafely(context.Background(), slices.Clone(folders))
 		if err != nil {
 			p.logf("portfolio over %d folder(s): %v (orch.http serves no project)", len(folders), err)
 			h, closeAll = nil, nil
@@ -88,6 +90,19 @@ func (p *portfolio) reload(folders []string, force bool) {
 	if old != nil {
 		old()
 	}
+}
+
+// openSafely is open with a panic made its error. The registry holds the
+// folders before they are opened, and every start of the daemon opens them: a
+// panic let through would keep it from starting again, for every Mac.
+func (p *portfolio) openSafely(ctx context.Context, folders []string) (h http.Handler, closeAll func(), err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			p.logf("opening the portfolio panicked: %v\n%s", r, debug.Stack())
+			h, closeAll, err = nil, nil, fmt.Errorf("opening the projects panicked: %v", r)
+		}
+	}()
+	return p.open(ctx, folders, p.logf)
 }
 
 // close releases the portfolio's databases; orch.http then serves no project.
