@@ -4,7 +4,7 @@ import { Events } from "@wailsio/runtime";
 import { Projects, Servers as ServersApi } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { ProjectRef } from "../api";
 import { causeOf, type CodeParams } from "../coded";
-import { parseRoot } from "../hosts";
+import { hostLabel, hostOf } from "../hosts";
 import { codedToast, toasts } from "../toasts";
 import { fmt, useLanguage, useT, type MessageKey } from "../i18n";
 import "../i18n/runfeed";
@@ -13,7 +13,9 @@ import { hostOffset, macOffset, parseLog } from "../runLog";
 import { buttons, guardRun, initRunPanel, noRunYet, runCode, runReducer, viewText, type RunOutputEvent } from "../runs";
 import { summarize, type RunSummary } from "../runSummary";
 import { initialServers, serversReducer, type ServerInfo } from "../servers";
+import { withRunTrust } from "../runTrust";
 import { RunFeed } from "./RunFeed";
+import { RunTrustPrompt, useRunTrust } from "./RunTrustPrompt";
 import { useRunData } from "./useRunData";
 
 // C12's run panel (FR-36..FR-38): start, stop and follow `orch run` of a
@@ -27,6 +29,10 @@ import { useRunData } from "./useRunData";
 // operator here; the panel asks once, "Start the run?", and only its Start
 // calls the panel's own start. Either answer calls onConfirmHandled, so the
 // tab drops the flag and a later Run asks again.
+//
+// Either way to start goes through start, one at a time for a project, and
+// there one whose files name commands nobody allowed yet is asked about first
+// (runTrust.ts).
 //
 // What the run did is an activity feed (runFeed.ts: orch.db's events of the
 // run, off the project's dashboard API, with the log's lines that say more),
@@ -67,13 +73,15 @@ export function RunPanel({
   const lang = useLanguage();
   const [panel, dispatch] = useReducer(runReducer, undefined, () => initRunPanel(root, running));
   const [servers, onServer] = useReducer(serversReducer, initialServers);
-  const local = parseRoot(root).host === "local";
+  const local = hostOf(root) === "local";
   // The toast's code stays the Go side's, for Details; only its wording changes.
   const fail = (code: string | null | undefined, params: CodeParams, fallback: string) =>
     toasts.push({ ...codedToast("error", runCode(code, root), params, fallback), code: code || undefined });
   const failed = (e: unknown) => {
     const c = causeOf(e);
-    fail(c?.code, c?.params ?? null, String((e as Error | null)?.message ?? e));
+    // A refused run's commands (runTrust.ts) are for its question: a toast's
+    // Details would show the whole list, with nothing escaped.
+    fail(c?.code, c?.params ? { ...c.params, commands: undefined } : null, String((e as Error | null)?.message ?? e));
   };
 
   useEffect(() => {
@@ -103,13 +111,20 @@ export function RunPanel({
     }
   };
 
+  const trust = useRunTrust(root);
   const startRun = async () => {
     const last = data.now?.run?.run_id;
-    const st = await Projects.StartRun(root);
+    const st = await withRunTrust(() => Projects.StartRun(root), { ask: trust.ask, trust: (hash) => Projects.TrustRunCommands(root, hash) });
     if (st.running && !st.error && !st.errorCode) dispatch({ type: "started", replaced: last });
     return st;
   };
-  const start = () => act(startRun).then(() => Projects.AttachRunOutput(root, 0)).catch(() => {});
+  const starting = useRef(new Set<string>()); // the roots whose start has not ended, its question included
+  const start = async () => {
+    if (starting.current.has(root)) return;
+    starting.current.add(root);
+    await act(startRun).finally(() => starting.current.delete(root));
+    await Projects.AttachRunOutput(root, 0).catch(() => {});
+  };
   const stop = () => {
     dispatch({ type: "stop" });
     return act(() => Projects.StopRun(root, false));
@@ -151,7 +166,7 @@ export function RunPanel({
   const said = run && run.run_id !== panel.replaced ? run : null;
   const reason = live ? undefined : said?.end_reason;
   const end = reason ? own(END, reason) : undefined;
-  const where = local ? t("runfeed.where_local") : t("runfeed.where", { server: servers.servers.find((s) => s.id === server)?.name || server });
+  const whereIs = (at: string) => (hostOf(at) === "local" ? t("runfeed.where_local") : t("runfeed.where", { server: hostLabel(hostOf(at), servers.servers) }));
   const title = summary.startedAt ? t("runfeed.title_started", { time: fmt.time(summary.startedAt) }) : t("remote.run.title");
   const tip = [summary.runId && t("runfeed.title_tip", { run: summary.runId }), summary.startedAt && fmt.dateTime(summary.startedAt), !local && server].filter(Boolean).join(" · ");
 
@@ -164,7 +179,7 @@ export function RunPanel({
         <h3 className="font-medium" title={tip || undefined}>
           {title}
         </h3>
-        <span className="text-muted-fg">{where}</span>
+        <span className="text-muted-fg">{whereIs(root)}</span>
         <span className={end?.fg ?? (live && !panel.stopping ? "text-emerald-400" : "text-muted-fg")}>
           {t(end?.key ?? (!live ? "remote.run.state.stopped" : panel.stopping ? "remote.run.stopping" : "remote.run.state.running"))}
         </span>
@@ -214,6 +229,7 @@ export function RunPanel({
           </span>
         </div>
       )}
+      {trust.question && <RunTrustPrompt question={trust.question} where={whereIs(trust.question.folder)} onAnswer={trust.answer} />}
       {data.now && <Summary s={summary} />}
       <RunFeed rows={rows} onOpenTask={onOpenTask} />
       {showLog && (

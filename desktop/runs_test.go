@@ -290,6 +290,16 @@ func TestRunMethodsRunALocalProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The project's own files name a command: the first start is refused with
+	// it, holds nothing awake, and only allowing it lets the run go.
+	hash := runAsks(t, p, root, `["desktop-fake-agent"]`)
+	if started, _ := awake.snapshot(); len(started) != 0 {
+		t.Errorf("kept awake for %v after a refused start, want nothing", started)
+	}
+	if err := p.TrustRunCommands(root, hash); err != nil {
+		t.Fatal(err)
+	}
+
 	st, err := p.StartRun(root)
 	if err != nil || !st.Running || st.PID <= 0 {
 		t.Fatalf("StartRun = %+v, %v", st, err)

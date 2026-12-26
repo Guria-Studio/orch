@@ -175,7 +175,9 @@ export function SettingsNotice(): $CancellablePromise<$models.SettingsNotice> {
 
 /**
  * StartRun is bound: it starts `orch run` for the project at root on its host
- * and answers the run's state (FR-36).
+ * and answers the run's state (FR-36). A project whose files name commands the
+ * person has not allowed is refused with run.untrusted_commands, which the
+ * window asks about (runtrust.go).
  */
 export function StartRun(root: string): $CancellablePromise<workspace$0.RunState> {
     return $Call.ByID(4222857651, root);
@@ -194,6 +196,17 @@ export function Status(): $CancellablePromise<$models.Status> {
  */
 export function StopRun(root: string, now: boolean): $CancellablePromise<workspace$0.RunState> {
     return $Call.ByID(728298995, root, now);
+}
+
+/**
+ * TrustRunCommands is bound: allows the runs of root to execute the commands
+ * with that hash (run.untrusted_commands). Only the hash StartRun last refused
+ * for root is taken, so the person never allows a list they were not shown; any
+ * other is refused, as is a folder that is not added, and nothing is saved.
+ * The host checks the list again at the next start.
+ */
+export function TrustRunCommands(root: string, hash: string): $CancellablePromise<void> {
+    return $Call.ByID(521831979, root, hash);
 }
 
 /**

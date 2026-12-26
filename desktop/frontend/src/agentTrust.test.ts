@@ -90,4 +90,12 @@ describe("visible", () => {
     expect(visible("\ud800")).toBe("\\ud800");
     expect(visible("back\\slash")).toBe("back\\slash");
   });
+
+  // Variation selectors, the grapheme joiner, the Hangul fillers and the empty
+  // Braille pattern: letters or marks to Unicode, nothing on the screen. The
+  // same list as desktop/agenttrust_test.go's.
+  it.each([0xfe0f, 0xfe00, 0x034f, 0x3164, 0x115f, 0x1160, 0xffa0, 0x180b, 0x17b4, 0xe0100, 0x2800])("escapes %i, which draws nothing", (cp) => {
+    const escape = cp > 0xffff ? "\\U" + cp.toString(16).padStart(8, "0") : "\\u" + cp.toString(16).padStart(4, "0");
+    expect(visible(`test${String.fromCodePoint(cp)}.sh`)).toBe(`test${escape}.sh`);
+  });
 });
