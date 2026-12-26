@@ -60,7 +60,7 @@ func guardRead(ctx context.Context, dir, what string, args ...string) (string, e
 	ctx, cancel := context.WithTimeout(ctx, guardGitTimeout)
 	defer cancel()
 	// #nosec G204 -- fixed git subcommands; the refs come from git or orch, one argument each.
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append(slices.Clone(guard.GitAsStoredArgs), args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), guard.GitAsStored...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

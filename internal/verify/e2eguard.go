@@ -9,7 +9,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Guria-Studio/orch/internal/contract"
 	"github.com/Guria-Studio/orch/internal/guard"
@@ -21,7 +20,7 @@ import (
 // failedHead, a commit HEAD descends from, is not the repair's doing. So a
 // base that moved or was merged is no edit, and the task's own test is free.
 func (v Verifier) changedTests(ctx context.Context, dir, failedHead string, approved map[string]string) ([]string, error) {
-	fork, err := run(ctx, dir, nil, "git merge-base HEAD "+shellQuote(v.baseRef(ctx, dir)), time.Minute)
+	fork, err := gitAsStored(ctx, dir, "merge-base HEAD "+shellQuote(v.baseRef(ctx, dir)))
 	if err != nil {
 		return nil, fmt.Errorf("finding where the branch left the base: %w: %s", err, tail(fork))
 	}
@@ -36,7 +35,7 @@ func (v Verifier) changedTests(ctx context.Context, dir, failedHead string, appr
 	// Nil when HEAD does not descend from the failure: nothing is excused.
 	var failed map[string]string
 	if failedHead != "" {
-		if _, err := run(ctx, dir, nil, "git merge-base --is-ancestor "+shellQuote(failedHead)+" HEAD", time.Minute); err == nil {
+		if _, err := gitAsStored(ctx, dir, "merge-base --is-ancestor "+shellQuote(failedHead)+" HEAD"); err == nil {
 			if failed, err = tree(ctx, dir, failedHead); err != nil {
 				return nil, err
 			}
@@ -85,7 +84,7 @@ func approvedAs(approved map[string]string, file, entry string) bool {
 
 // tree is every file of a commit: its path, and its mode and blob.
 func tree(ctx context.Context, dir, rev string) (map[string]string, error) {
-	out, err := run(ctx, dir, nil, "git ls-tree -r -z --full-tree "+shellQuote(rev), time.Minute)
+	out, err := gitAsStored(ctx, dir, "ls-tree -r -z --full-tree "+shellQuote(rev))
 	if err != nil {
 		return nil, fmt.Errorf("listing the files of %s: %w: %s", rev, err, tail(out))
 	}

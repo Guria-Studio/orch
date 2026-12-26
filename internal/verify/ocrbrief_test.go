@@ -35,10 +35,6 @@ func TestOCRBriefRefuses(t *testing.T) {
 			write(r.t, filepath.Join(r.dir, ".env"), private+"\n")
 			return ".env", "", ".env: a secret or protected file"
 		},
-		"outside the repository": func(r *ocrRig) (string, string, string) {
-			outside(r, "outside.txt")
-			return "../outside.txt", "", "../outside.txt: outside the repository"
-		},
 		"a link on the base": func(r *ocrRig) (string, string, string) {
 			outside(r, "secrets")
 			r.git("checkout", "-q", "main")
@@ -57,10 +53,6 @@ func TestOCRBriefRefuses(t *testing.T) {
 			r.git("checkout", "-q", "orch/T-1")
 			r.git("merge", "-q", "--no-edit", "main")
 			return "docs/review.md", "", "docs/review.md: a symbolic link"
-		},
-		"a spec outside": func(r *ocrRig) (string, string, string) {
-			outside(r, "notes.md")
-			return "", "../notes.md", "../notes.md: outside the repository"
 		},
 		"a protected file": func(r *ocrRig) (string, string, string) {
 			r.onBase(map[string]string{"private/review.md": private + "\n"})
@@ -160,5 +152,18 @@ func TestOCRSecondReviewersCutFile(t *testing.T) {
 	if res.SecondReviewer != "claude" || len(res.NotRead) != 1 || res.NotRead[0] != want[0] ||
 		res.ReviewUnavailable != "ocr did not read every file; then claude's diff was cut and did not hold all of big.go" {
 		t.Errorf("second %q, not read %v, unavailable %q", res.SecondReviewer, res.NotRead, res.ReviewUnavailable)
+	}
+}
+
+// git quotes a name outside ASCII in the diff's header.
+func TestOCRSecondReviewersCutFileWithAQuotedName(t *testing.T) {
+	r := newOCRRig(t)
+	r.git("config", "core.quotePath", "true")
+	r.commit(map[string]string{"bigé.go": "package a\n" + strings.Repeat("// filler line filler line filler line\n", 8000)})
+	r.set("preview.json", `{"files":[{"path":"store.go","will_review":true},{"path":"bigé.go","will_review":false,"exclude_reason":"too_large"}]}`)
+	res := r.verify()
+	want := contract.UnreadFile{File: "bigé.go", Reason: "too_large, and cut from claude's diff"}
+	if len(res.NotRead) != 1 || res.NotRead[0] != want {
+		t.Errorf("not read %v, unavailable %q", res.NotRead, res.ReviewUnavailable)
 	}
 }

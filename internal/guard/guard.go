@@ -277,3 +277,7 @@ func SecretFile(file string) bool {
 // secret scan runs with: replace refs and grafts, which the task's agent can
 // write, would show it other content and other history than a push sends.
 var GitAsStored = []string{"GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=" + os.DevNull}
+
+// GitAsStoredArgs go before the subcommand with GitAsStored: the graft
+// variable makes git print a deprecation hint into every error.
+var GitAsStoredArgs = []string{"-c", "advice.graftFileDeprecated=false"}

@@ -8,6 +8,7 @@ package verify
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/ci"
 	"github.com/Guria-Studio/orch/internal/contract"
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/knowledge"
 	"github.com/Guria-Studio/orch/internal/project"
 )
@@ -26,13 +28,14 @@ type baseFiles struct {
 	ctx       context.Context
 	dir, rev  string
 	protected []string
-	leftOut   []contract.UnreadFile
+	from      guard.Checkout
+	refused   []contract.UnreadFile
 	tree      map[string]treeEntry
 }
 
 func (b *baseFiles) refuse(file, why string) {
-	if !slices.ContainsFunc(b.leftOut, func(u contract.UnreadFile) bool { return u.File == file }) {
-		b.leftOut = append(b.leftOut, contract.UnreadFile{File: file, Reason: why})
+	if !slices.ContainsFunc(b.refused, func(u contract.UnreadFile) bool { return u.File == file }) {
+		b.refused = append(b.refused, contract.UnreadFile{File: file, Reason: why})
 	}
 }
 
@@ -72,12 +75,18 @@ func (b *baseFiles) linked(name string) bool {
 }
 
 // read returns the file called name in rev. A file that may not be sent is
-// refused and said in leftOut, as is one that only the worktree has.
+// refused and said in refused, as is one that only the worktree has.
 func (b *baseFiles) read(name string) (string, bool) {
 	clean := path.Clean(filepath.ToSlash(name))
 	switch {
 	case path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../"):
-		b.refuse(name, "outside the repository")
+		// The person's own choice: no commit holds it.
+		text, err := guard.ReadRepoFile(b.dir, clean, b.from)
+		var no *guard.Refused
+		if errors.As(err, &no) {
+			b.refuse(name, no.Why)
+		}
+		return string(text), err == nil
 	case secretPath(clean, b.protected):
 		b.refuse(name, "a secret or protected file")
 	case b.linked(clean):
@@ -157,7 +166,7 @@ func (b *baseFiles) rules(changed []string) []knowledge.Lesson {
 
 // ocrBackground is the background of the change c, and what was left out of it.
 func (v Verifier) ocrBackground(ctx context.Context, req contract.VerifyRequest, c ocrChange) (string, []contract.UnreadFile) {
-	b := &baseFiles{ctx: ctx, dir: req.Dir, rev: c.base, protected: v.Protected}
+	b := &baseFiles{ctx: ctx, dir: req.Dir, rev: c.base, protected: v.Protected, from: v.checkout(ctx, req.Dir)}
 	brief := briefOf(req, b.spec(v.SpecRoot, req.SpecRef))
 	list := b.checklist(v.Cfg.Checklist)
 	var rules []knowledge.Lesson
@@ -168,5 +177,5 @@ func (v Verifier) ocrBackground(ctx context.Context, req contract.VerifyRequest,
 		}
 		rules = b.rules(changed)
 	}
-	return brief + "\n" + withRules(list, rules), b.leftOut
+	return brief + "\n" + withRules(list, rules), b.refused
 }

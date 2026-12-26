@@ -106,7 +106,8 @@ func (v Verifier) ocrReview(ctx context.Context, req contract.VerifyRequest, tim
 	}
 	// Asked before any reviewer is chosen, so it is asked once.
 	if req.Withhold != nil {
-		if why := req.Withhold(ctx, diff, v.taskBrief(req)); why != "" {
+		brief, _ := v.taskBrief(req) // what it leaves out, a reviewer that reads it says
+		if why := req.Withhold(ctx, diff, brief); why != "" {
 			res.ReviewUnavailable = why
 			slog.Warn("verify: the work is not reviewed", "task", req.TaskID, "reason", why)
 			return ""
@@ -154,8 +155,8 @@ func (v Verifier) ocrReview(ctx context.Context, req contract.VerifyRequest, tim
 	if err != nil {
 		return failed(err)
 	}
-	background, leftOut := v.ocrBackground(ctx, req, c)
-	res.BriefLeftOut = leftOut
+	background, refused := v.ocrBackground(ctx, req, c)
+	leftOut(res, refused...)
 	// The whole diff and the whole background, before anything is cut. OCR is
 	// never sent a secret, whatever guard.secrets says of the other reviewers.
 	if !guard.MaySend(sent, background) {
@@ -190,6 +191,7 @@ func (v Verifier) ocrReview(ctx context.Context, req contract.VerifyRequest, tim
 		second.ReviewUnavailable = "no time was left for another reviewer"
 	}
 	res.SecondReviewer = second.Reviewer
+	leftOut(res, second.BriefLeftOut...)
 	res.Findings = append(res.Findings, second.Findings...)
 	if second.Reviewer == "" {
 		res.ReviewUnavailable = "ocr did not read every file; then " + second.ReviewUnavailable

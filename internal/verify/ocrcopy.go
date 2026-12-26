@@ -30,7 +30,7 @@ var gitQuiet = append([]string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYST
 func git(ctx context.Context, dir string, env []string, stdin string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git subcommands; refs are resolved ids or orch's base branch
+	cmd := exec.CommandContext(ctx, "git", append(slices.Clone(guard.GitAsStoredArgs), args...)...) // #nosec G204 -- fixed git subcommands; refs are resolved ids or orch's base branch
 	cmd.Dir = dir
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
 	cmd.Env = append(append(cmd.Env, gitQuiet...), env...)
