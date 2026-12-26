@@ -1529,6 +1529,15 @@ func (n *recordingNotifier) AgentStuck(_ context.Context, a notify.AgentStuck) {
 	n.stuck = append(n.stuck, a)
 }
 
+func (n *recordingNotifier) ServerDown(context.Context, string, []string, string) {}
+
+func (n *recordingNotifier) ServerBack(context.Context, string, time.Duration) {}
+
+func (n *recordingNotifier) HandedOver(context.Context, string, string, string, string, time.Duration) {
+}
+
+func (n *recordingNotifier) HandoverCapped(context.Context, string, int) {}
+
 func (n *recordingNotifier) stuckList() []notify.AgentStuck {
 	n.mu.Lock()
 	defer n.mu.Unlock()

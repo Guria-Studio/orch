@@ -313,6 +313,14 @@ type Notifier interface {
 	// (notifications.progress, #625), and reports whether it got anywhere:
 	// false when every channel refused it.
 	Progress(ctx context.Context, p notify.Progress) bool
+	// ServerDown and ServerBack announce a model server whose routes wait,
+	// and its return; server is already redacted.
+	ServerDown(ctx context.Context, server string, routes []string, reason string)
+	ServerBack(ctx context.Context, server string, waited time.Duration)
+	// HandedOver announces a task that goes to another route, and why.
+	HandedOver(ctx context.Context, task, from, to, cause string, after time.Duration)
+	// HandoverCapped announces the run's cap on hand-overs.
+	HandoverCapped(ctx context.Context, task string, count int)
 }
 
 // PRRecorder writes a task's pull request URL. Separate from RecordBackend

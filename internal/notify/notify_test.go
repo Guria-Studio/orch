@@ -335,6 +335,10 @@ func TestDisabledNotifierDoesNothing(t *testing.T) {
 		n.CIBlocked(context.Background(), "T-1", "", 1)
 		n.Stalled(context.Background(), time.Minute, "CI")
 		n.AgentStuck(context.Background(), AgentStuck{TaskID: "T-1"})
+		n.ServerDown(context.Background(), "http://127.0.0.1:1", nil, "down")
+		n.ServerBack(context.Background(), "http://127.0.0.1:1", time.Minute)
+		n.HandedOver(context.Background(), "T-1", "a", "b", "ci", time.Minute)
+		n.HandoverCapped(context.Background(), "T-1", 3)
 		if n.Test(context.Background(), "x") {
 			t.Error("Test reported success with no channels")
 		}
@@ -351,6 +355,10 @@ func TestDisabledNotifierDoesNothing(t *testing.T) {
 		n.CIBlocked(context.Background(), "T-1", "", 1)
 		n.Stalled(context.Background(), time.Minute, "CI")
 		n.AgentStuck(context.Background(), AgentStuck{TaskID: "T-1"})
+		n.ServerDown(context.Background(), "http://127.0.0.1:1", nil, "down")
+		n.ServerBack(context.Background(), "http://127.0.0.1:1", time.Minute)
+		n.HandedOver(context.Background(), "T-1", "a", "b", "ci", time.Minute)
+		n.HandoverCapped(context.Background(), "T-1", 3)
 		if n.Test(context.Background(), "x") {
 			t.Error("Test on nil reported success")
 		}
@@ -773,6 +781,109 @@ func TestEveryMessageIsCleaned(t *testing.T) {
 			}
 			if len(rec.got()) != 2 {
 				t.Errorf("posted %d times, want 2", len(rec.got()))
+			}
+		})
+	}
+}
+
+// ---- Failures and supervision (F29) --------------------------------------
+
+// sentText is the one message send posted to Discord.
+func sentText(t *testing.T, send func(n *Notifier)) string {
+	t.Helper()
+	rec := newRecorder(t, 0)
+	send(&Notifier{DiscordWebhook: rec.discordURL()})
+	sent := rec.got()
+	if len(sent) != 1 {
+		t.Fatalf("posted %d times, want 1", len(sent))
+	}
+	return messageOf(t, sent[0])
+}
+
+func TestServerDownMessage(t *testing.T) {
+	routes := []string{"pi/qwen-local", "pi/devstral"}
+	for reason, problem := range map[string]string{
+		"down":    "is not answering",
+		"key":     "rejects the key",
+		"failing": "keeps failing",
+	} {
+		t.Run(reason, func(t *testing.T) {
+			want := ":electric_plug: orch: model server `http://127.0.0.1:8080` " + problem +
+				"; tasks of `pi/qwen-local`, `pi/devstral` wait for it"
+			got := sentText(t, func(n *Notifier) {
+				n.ServerDown(context.Background(), "http://127.0.0.1:8080", routes, reason)
+			})
+			if got != want {
+				t.Errorf("sent\n  %q\nwant\n  %q", got, want)
+			}
+		})
+	}
+}
+
+func TestServerBackMessage(t *testing.T) {
+	want := ":white_check_mark: orch: model server `https://models.test` answers again after 2m5s"
+	got := sentText(t, func(n *Notifier) {
+		n.ServerBack(context.Background(), "https://models.test", 2*time.Minute+5*time.Second+300*time.Millisecond)
+	})
+	if got != want {
+		t.Errorf("sent\n  %q\nwant\n  %q", got, want)
+	}
+}
+
+func TestHandedOverMessage(t *testing.T) {
+	for cause, why := range map[string]string{
+		"verify":  "its checks kept failing",
+		"failed":  "it kept failing",
+		"timeout": "it ran out of time",
+		"stalled": "it went silent",
+		"looping": "it was repeating the same call",
+		"ci":      "its CI kept failing",
+	} {
+		t.Run(cause, func(t *testing.T) {
+			want := ":arrow_right: orch: task `F1.T3` goes from `pi/qwen-local` to `claude/sonnet`: " + why + " after 10m12s"
+			got := sentText(t, func(n *Notifier) {
+				n.HandedOver(context.Background(), "F1.T3", "pi/qwen-local", "claude/sonnet", cause, 612*time.Second)
+			})
+			if got != want {
+				t.Errorf("sent\n  %q\nwant\n  %q", got, want)
+			}
+		})
+	}
+}
+
+func TestHandoverCappedMessage(t *testing.T) {
+	want := ":octagonal_sign: orch: hand-over cap reached (3 in this run): task `F1.T3` is blocked and the run starts no more tasks"
+	if got := sentText(t, func(n *Notifier) { n.HandoverCapped(context.Background(), "F1.T3", 3) }); got != want {
+		t.Errorf("sent\n  %q\nwant\n  %q", got, want)
+	}
+}
+
+// A name comes from a file a person or an agent wrote, and a server address
+// may hold a key: neither adds a line, closes its backticks or says more of
+// the server than where it is.
+func TestSupervisionMessagesCleanWhatTheyName(t *testing.T) {
+	const id = "F1.T3`\n<!channel> second line"
+	const server = "http://user:hunter2@10.0.0.5:8080/v1/abc?key=xyz\nsecond line"
+	ctx := context.Background()
+	for _, tt := range []struct {
+		name string
+		send func(n *Notifier)
+		want string
+	}{
+		{"server down", func(n *Notifier) { n.ServerDown(ctx, server, []string{id}, "down") },
+			":electric_plug: orch: model server `http://10.0.0.5:8080` is not answering; tasks of `F1.T3` wait for it"},
+		{"server back", func(n *Notifier) { n.ServerBack(ctx, server, time.Second) },
+			":white_check_mark: orch: model server `http://10.0.0.5:8080` answers again after 1s"},
+		{"an address that is none", func(n *Notifier) { n.ServerBack(ctx, "/Users/someone/sock", time.Second) },
+			":white_check_mark: orch: model server `unknown` answers again after 1s"},
+		{"handed over", func(n *Notifier) { n.HandedOver(ctx, id, id, id, "failed", time.Second) },
+			":arrow_right: orch: task `F1.T3` goes from `F1.T3` to `F1.T3`: it kept failing after 1s"},
+		{"capped", func(n *Notifier) { n.HandoverCapped(ctx, id, 1) },
+			":octagonal_sign: orch: hand-over cap reached (1 in this run): task `F1.T3` is blocked and the run starts no more tasks"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sentText(t, tt.send); got != tt.want {
+				t.Errorf("sent\n  %q\nwant\n  %q", got, tt.want)
 			}
 		})
 	}
