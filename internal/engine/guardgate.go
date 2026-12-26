@@ -55,12 +55,12 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 // reviewer for what the guard would block it for.
 const secretWithheld = "the change looks like it holds a secret, so it was not sent for review"
 
-// withholdSecrets keeps a change the guard blocks for a secret away from the
-// reviewer, another provider (guard.secrets: block; warn and off are the
-// person's call, and nothing is asked). It reads the work as the guard will,
-// and what the reviewer would be sent: that also holds the task's text and the
-// spec's section. A change that cannot be read is not sent, as it is not
-// pushed.
+// withholdSecrets keeps a change with a secret away from the reviewer, another
+// provider (guard.secrets: block; warn and off are the person's call, and
+// nothing is asked). It reads the work as the guard will, and every line of
+// what the reviewer would be sent: a removed or a context line, the task's text
+// and the spec's section too, which the guard does not block for. A change that
+// cannot be read is not sent, as it is not pushed.
 func (s *Scheduler) withholdSecrets(d Dispatch) func(context.Context, string, string) string {
 	if s.Opts.Cfg.Guard.Mode(guard.RuleSecrets) != "block" {
 		return nil
@@ -77,7 +77,7 @@ func (s *Scheduler) withholdSecrets(d Dispatch) func(context.Context, string, st
 			return secretWithheld
 		}
 		secret := func(f guard.Finding) bool { return f.Rule == guard.RuleSecrets }
-		if guard.Secret(brief) != "" || slices.ContainsFunc(found, secret) || slices.ContainsFunc(guard.Scan(sent), secret) {
+		if !guard.MaySend(sent, brief) || slices.ContainsFunc(found, secret) || slices.ContainsFunc(guard.Scan(sent), secret) {
 			return secretWithheld
 		}
 		return ""

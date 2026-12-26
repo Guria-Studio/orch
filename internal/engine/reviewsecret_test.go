@@ -32,19 +32,28 @@ func TestAChangeWithASecretIsNotSentToTheReviewer(t *testing.T) {
 	type work struct {
 		title, description, spec, mode, base string
 		commits                              []string // content of app.txt, one commit each
+		before                               string   // testdata/fixture.txt on main
+		after                                []string // and in the branch's commits
 	}
 	key := guardFakeToken
 	for name, tc := range map[string]struct {
 		work
 		sent bool
 	}{
-		"a clean change":                  {work{commits: []string{"fine\n"}}, true},
-		"a key in the change":             {work{commits: []string{"token=" + key + "\n"}}, false},
-		"a key a later commit removes":    {work{commits: []string{"token=" + key + "\n", "fine\n"}}, false},
-		"a key in the title":              {work{title: "use " + key, commits: []string{"fine\n"}}, false},
-		"a key in the description":        {work{description: "use " + key, commits: []string{"fine\n"}}, false},
-		"a key in the spec's section":     {work{spec: "use " + key, commits: []string{"fine\n"}}, false},
-		"commits that cannot be read":     {work{base: "--no-such-option", commits: []string{"fine\n"}}, false},
+		"a clean change":               {work{commits: []string{"fine\n"}}, true},
+		"a key in the change":          {work{commits: []string{"token=" + key + "\n"}}, false},
+		"a key a later commit removes": {work{commits: []string{"token=" + key + "\n", "fine\n"}}, false},
+		"a key in the title":           {work{title: "use " + key, commits: []string{"fine\n"}}, false},
+		"a key in the description":     {work{description: "use " + key, commits: []string{"fine\n"}}, false},
+		"a key in the spec's section":  {work{spec: "use " + key, commits: []string{"fine\n"}}, false},
+		"commits that cannot be read":  {work{base: "--no-such-option", commits: []string{"fine\n"}}, false},
+		"a hard-coded key deleted":     {work{before: "token=" + key + "\n", after: []string{"token=$TOKEN\n"}}, false},
+		"a key on a context line":      {work{before: "token=" + key + "\nport=1\n", after: []string{"token=" + key + "\nport=2\n"}}, false},
+		// Neither is a key to the guard, so neither is one here.
+		"a fixture the guard lets through": {work{
+			before: "a=sk-not-a-real-key-only-a-fixture-name-v1\nb=sk_test_" + strings.Repeat("0", 24) + "\nport=1\n",
+			after:  []string{"a=sk-not-a-real-key-only-a-fixture-name-v1\nb=sk_test_" + strings.Repeat("0", 24) + "\nport=2\n"},
+		}, true},
 		"guard.secrets warn sends it":     {work{mode: "warn", commits: []string{"token=" + key + "\n"}}, true},
 		"guard.secrets off sends it":      {work{mode: "off", commits: []string{"token=" + key + "\n"}}, true},
 		"guard.secrets warn, in the task": {work{mode: "warn", title: "use " + key, commits: []string{"fine\n"}}, true},
@@ -54,6 +63,9 @@ func TestAChangeWithASecretIsNotSentToTheReviewer(t *testing.T) {
 			gitRun(t, root, "init", "-q")
 			gitRun(t, root, "symbolic-ref", "HEAD", "refs/heads/main")
 			write(t, filepath.Join(root, "specs", "s.md"), "# A\n\n"+tc.spec+"\n")
+			if tc.before != "" {
+				write(t, filepath.Join(root, "testdata", "fixture.txt"), tc.before)
+			}
 			gitRun(t, root, "add", "-A")
 			gitRun(t, root, "commit", "-q", "-m", "initial")
 			m := NewWorktreeManager(worktree.NewManager(root, false))
@@ -63,6 +75,11 @@ func TestAChangeWithASecretIsNotSentToTheReviewer(t *testing.T) {
 			}
 			for _, content := range tc.commits {
 				write(t, filepath.Join(dir, "app.txt"), content)
+				gitRun(t, dir, "add", "-A")
+				gitRun(t, dir, "commit", "-q", "-m", "work")
+			}
+			for _, content := range tc.after {
+				write(t, filepath.Join(dir, "testdata", "fixture.txt"), content)
 				gitRun(t, dir, "add", "-A")
 				gitRun(t, dir, "commit", "-q", "-m", "work")
 			}
@@ -90,6 +107,13 @@ func TestAChangeWithASecretIsNotSentToTheReviewer(t *testing.T) {
 			s.verifyOutcome(task, d, 1, &out, false)
 
 			res := out.Verify
+			if tc.before != "" {
+				// Not reviewed is not blocked: the work publishes no secret.
+				s.guardOutcome(d, &out)
+				if out.GuardBlock != "" {
+					t.Errorf("the guard blocked it: %s", out.GuardBlock)
+				}
+			}
 			if res == nil || res.Failure != "" || len(res.Commands) != 1 {
 				t.Fatalf("verify = %+v, not committed %q; want the command run and no failure", res, out.NotCommitted)
 			}
