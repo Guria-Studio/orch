@@ -1036,6 +1036,7 @@ verify:
   review: true
   reviewer: ""          # "" = another installed provider than the task's; never the task's own
   review_model: ""      # reviewer's model; "" = its CLI's own default
+  ocr_provider: openrouter  # provider in your Open Code Review settings (F30)
   checklist: ""         # "" = .orch/review.md, then .github/orch-review.md, then the built-in one
   app:                  # the task's own app, for E2E; empty start = none
     start: ""           # e.g. docker compose up -d --build
@@ -2088,6 +2089,32 @@ and nothing to turn off: offline, it is the packaged router as before.
 so afterwards it is a hint, not a gate: `orch doctor`'s `models.available`
 warns about routes whose model their CLI no longer lists, and never fails a
 run.
+
+## Recipes (F31)
+
+A recipe is a one-time write of the keys and routes above; no file records
+which one a project got, so change a piece where it lives.
+
+| Key | `simple` | `economic` | `own` |
+|---|---|---|---|
+| Planner and closer route | none added | `claude/sonnet`, or a packaged standard `codex` route without claude | same |
+| Small route (`tier: cheap`, `task_size: small`) | none | `opencode`, the model you pick | `pi`, the `provider/model` you pick |
+| `verify.reviewer`, `review_model`, `ocr_provider` | not written: another installed CLI reviews, and with only one nobody does | `ocr`, your model, `openrouter` | `ocr`, your model, your provider's name |
+| `concurrency.per_provider` | — | `opencode: 3` | `pi: 1` |
+| `budgets.yaml`, every preset | — | `opencode` 20000000 tokens a day | no `pi` entry |
+| `vcs.provider`, `dispatch.base_branch` | — | `local`, `orch/work` | same |
+| The sample task | — | on the small route | same |
+
+With neither claude nor codex installed, `economic` and `own` are refused, and
+so is the same model to do and to review. With `economic`, put a credit limit
+on the OpenRouter key: orch cannot check that it has one. Open Code Review
+needs its own setup and `orch approve ocr`; until then another AI reviews.
+
+On an existing project only packaged values are replaced: routes are added,
+never edited; the review keys only when `verify.reviewer` is empty;
+`per_provider` when absent, 2 or 3; a budget entry only where the preset still
+holds the packaged one; `vcs.*`, `dispatch.base_branch` and `tasks.json`
+never (the lines to set by hand are printed).
 
 ---
 

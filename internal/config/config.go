@@ -187,6 +187,10 @@ type Verify struct {
 	// Reviewer that wrote the task gives way to another (#539).
 	Reviewer    string `yaml:"reviewer"`
 	ReviewModel string `yaml:"review_model"`
+	// OCRProvider names the provider, in the person's own Open Code Review
+	// settings, that an OCR review goes through (F30); "openrouter" by
+	// default. A name, so a project cannot point code at an address.
+	OCRProvider string `yaml:"ocr_provider"`
 	// Checklist is the review's markdown checklist, relative to the project
 	// root. Empty means .orch/review.md, then .github/orch-review.md, then
 	// the built-in one.

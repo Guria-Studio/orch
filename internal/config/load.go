@@ -111,6 +111,9 @@ func Defaults() Config {
 	}
 }
 
+// DefaultOCRProvider is verify.ocr_provider when the config names none.
+const DefaultOCRProvider = "openrouter"
+
 // Load reads `path`, deep-merges a project-root `dashboard.yaml` over it when
 // one exists (the H-2 compatibility path), applies defaults, and validates.
 //
@@ -433,7 +436,7 @@ var knownKeys = map[string]bool{
 	"report_findings.enabled": true,
 	"portal.documents":        true,
 	"verify.enabled":          true, "verify.commands": true, "verify.review": true,
-	"verify.reviewer": true, "verify.review_model": true, "verify.checklist": true,
+	"verify.reviewer": true, "verify.review_model": true, "verify.ocr_provider": true, "verify.checklist": true,
 	"verify.max_attempts": true, "verify.timeout_s": true, "verify.e2e": true, "verify.e2e_report": true,
 	"verify.app.start": true, "verify.app.url": true, "verify.app.stop": true,
 	"verify.app.ready_timeout_s": true, "verify.app.probes": true,

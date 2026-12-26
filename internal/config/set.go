@@ -22,7 +22,7 @@ import (
 // leaves the file untouched. The file is edited as a YAML tree, so comments,
 // key order, blank lines and every key it does not touch survive.
 func Set(path, projectRoot string, values map[string]string) error {
-	return edit(path, projectRoot, func(root *yaml.Node) error {
+	return editConfig(path, projectRoot, func(root *yaml.Node) error {
 		for key, raw := range values {
 			t, err := keyType(key)
 			if err != nil {
@@ -41,7 +41,7 @@ func Set(path, projectRoot string, values map[string]string) error {
 // Unset removes each key from the file, so it falls back to its default. A key
 // the file does not set is not an error.
 func Unset(path, projectRoot string, keys []string) error {
-	return edit(path, projectRoot, func(root *yaml.Node) error {
+	return editConfig(path, projectRoot, func(root *yaml.Node) error {
 		for _, key := range keys {
 			if _, err := keyType(key); err != nil {
 				return err
@@ -63,9 +63,21 @@ func IsSecret(key string) bool {
 	return false
 }
 
-// edit loads the file as a node tree, applies change, checks that the result
-// loads, and only then replaces the file.
-func edit(path, projectRoot string, change func(root *yaml.Node) error) error {
+// editConfig is EditYAML for a config.yaml, checked by loading it.
+func editConfig(path, projectRoot string, change func(root *yaml.Node) error) error {
+	if projectRoot == "" {
+		projectRoot = filepath.Dir(path)
+	}
+	return EditYAML(path, change, func(written string) error {
+		_, err := Load(written, projectRoot)
+		return err
+	})
+}
+
+// EditYAML loads the file as a node tree, applies change, checks the result
+// with check, which reads it from another file, and only then replaces the
+// file. Comments, key order and blank lines survive, as with Set.
+func EditYAML(path string, change func(root *yaml.Node) error, check func(written string) error) error {
 	var doc yaml.Node
 	mode := os.FileMode(0o600)
 	b, err := os.ReadFile(path) // #nosec G304 -- the project's own config path
@@ -119,10 +131,7 @@ func edit(path, projectRoot string, change func(root *yaml.Node) error) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if projectRoot == "" {
-		projectRoot = dir
-	}
-	if _, err := Load(tmp.Name(), projectRoot); err != nil {
+	if err := check(tmp.Name()); err != nil {
 		return fmt.Errorf("the change was not saved: %w", err)
 	}
 	if err := os.Chmod(tmp.Name(), mode); err != nil {

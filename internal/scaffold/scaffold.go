@@ -440,6 +440,9 @@ func packagedDefault(name string) ([]byte, error) {
 	return defaults.ReadFile("defaults/" + name)
 }
 
+// PackagedBudgets is the budgets.yaml a new project gets.
+func PackagedBudgets() ([]byte, error) { return packagedDefault("budgets.yaml") }
+
 // config writes `.orchestrator/config.yaml` from the template, or the
 // packaged default.
 func (w *writer) config() {
