@@ -3,8 +3,10 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,10 +22,11 @@ const (
 	// ioMinBytes is the I/O per watch that counts as the agent's processes
 	// working. An idle CLI's keep-alives and polls stay far below it.
 	ioMinBytes = 1 << 20
-	// walkMaxEntries caps one directory walk; past it the walk stops, at
-	// the same place every time, so the totals still compare.
-	walkMaxEntries = 100_000
 )
+
+// walkMaxEntries caps one directory walk; past it the walk stops, at the same
+// place every time, so the totals still compare. A test lowers it.
+var walkMaxEntries = 100_000
 
 // procStats is what the operating system says about one agent's process
 // group: the agent's CLI and everything it started.
@@ -51,6 +54,14 @@ type fileStats struct {
 	Bytes  int64
 	Count  int
 	Newest time.Time
+	// Sig is a sum over every entry's name, and every file's size and time:
+	// what moves when one file changes and the three above do not. Touched is
+	// the newest time of a file or a directory, which a new, removed or
+	// renamed entry moves. Partial says the walk did not see all of dir.
+	// Liveness reads none of the three.
+	Sig     uint64
+	Touched time.Time
+	Partial bool
 }
 
 // sampleLiveness reads e's signs of life: its process group (pgid is the
@@ -95,30 +106,44 @@ func (s *Scheduler) watchedDirs(e *InFlight) []string {
 	return dirs
 }
 
-// walkFiles sums the regular files under dir. It skips .git and orch's own
-// state (the watch's events land in orch.db, which must not read as the
-// agent's work), and what it cannot read.
-func walkFiles(dir, stateDir string) fileStats {
+// walkFiles sums the regular files under dir. It skips .git, the directories
+// named in skip, and orch's own state and feedback file (the watch's events
+// land in orch.db, which must not read as the agent's work), and what it
+// cannot read. It follows no link.
+func walkFiles(dir, stateDir string, skip ...string) fileStats {
 	var out fileStats
 	n := 0
 	errStop := errors.New("stop")
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			// What is gone since it was listed changes the sum by itself.
+			if path == dir || !errors.Is(err, fs.ErrNotExist) {
+				out.Partial = true
+			}
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
 		if n++; n > walkMaxEntries {
+			out.Partial = true
 			return errStop
 		}
 		if d.IsDir() {
-			if path != dir && (d.Name() == ".git" || d.Name() == ".orchestrator" || (stateDir != "" && path == stateDir)) {
+			if path != dir && (d.Name() == ".git" || d.Name() == ".orchestrator" || (stateDir != "" && path == stateDir) || slices.Contains(skip, d.Name())) {
 				return fs.SkipDir
 			}
+		} else if d.Name() == CIFeedbackFile || strings.HasPrefix(d.Name(), "orch.db") {
 			return nil
 		}
 		if !d.Type().IsRegular() {
+			// A directory or a link counts by its name alone.
+			out.Sig += entrySig(path, 0, 0)
+			if d.IsDir() {
+				if info, err := d.Info(); err == nil && info.ModTime().After(out.Touched) {
+					out.Touched = info.ModTime()
+				}
+			}
 			return nil
 		}
 		info, err := d.Info()
@@ -127,17 +152,28 @@ func walkFiles(dir, stateDir string) fileStats {
 		}
 		out.Bytes += info.Size()
 		out.Count++
+		out.Sig += entrySig(path, info.Size(), info.ModTime().UnixNano())
 		if info.ModTime().After(out.Newest) {
 			out.Newest = info.ModTime()
+		}
+		if info.ModTime().After(out.Touched) {
+			out.Touched = info.ModTime()
 		}
 		return nil
 	})
 	if err != nil && !errors.Is(err, errStop) {
 		// The callback returns nothing else; a walk that failed some other
 		// way says nothing about growth.
-		return fileStats{}
+		return fileStats{Partial: true}
 	}
 	return out
+}
+
+// entrySig is one entry's part of fileStats.Sig.
+func entrySig(path string, size, mtime int64) uint64 {
+	h := fnv.New64a()
+	_, _ = fmt.Fprintf(h, "%s\x00%d\x00%d", path, size, mtime) // a hash never fails
+	return h.Sum64()
 }
 
 // active reports whether cur shows work since prev: files that grew, shrank

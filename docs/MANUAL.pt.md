@@ -857,6 +857,74 @@ pi/qwen:
   task_size: small
 ```
 
+**Quando o servidor do modelo está desligado.** Um servidor que não responde
+não é uma falha da tarefa. O `orch run` pergunta a ele antes de despachar;
+enquanto não responde, as tarefas das rotas dele esperam, não gastam tentativas
+e não vão para outra rota, as outras rotas seguem, e você recebe uma
+notificação. Quando ele volta a responder, elas são despachadas, com outra
+notificação. Uma tentativa que morre por causa do servidor também não conta
+contra a tarefa. Você liga o servidor, ou corrige a chave dele; no orch não há
+nada a fazer. O endereço é o `server:` da rota; uma rota `pi` sem ele o pega do
+`models.json` do pi, e o orch lê ali o endereço, nunca a chave. `server: none`
+desliga a checagem.
+
+**Quando um modelo pequeno não dá conta da tarefa.** Ele tem duas tentativas
+que contam (uma verificação local que falha ou uma tentativa que falhou), e
+depois a tarefa passa para uma rota mais forte. Um timeout a passa na hora; um
+limite de uso ou um erro de permissão não. O destino é o `escalation_model` da
+rota, senão `supervision.handover_to`, senão uma rota de Claude Sonnet, senão
+uma de Codex. Sem nenhuma delas a tarefa fica bloqueada, e a mensagem diz qual
+das duas chaves configurar. O próximo agente trabalha sobre o que o anterior
+deixou. A tarefa fica na rota nova, mesmo depois de reiniciar ou de voltar para
+`todo`. Uma execução repassa no máximo 3 tarefas (`supervision.max_handovers`;
+0 é sem limite): a seguinte fica bloqueada, nada mais começa, os agentes em
+andamento terminam, a execução acaba `stuck` e você é avisado. Um novo
+`orch run` conta do zero.
+
+```yaml
+# config.yaml
+supervision:
+  handover_to: [claude/sonnet, codex/gpt-5.4]
+```
+
+**Devolver uma tarefa à rota dela.** Edite o modelo dela, com a chave da rota
+pequena mesmo que o `tasks.json` ainda a cite:
+
+```bash
+orch task edit --id F1.T3 --model pi/qwen
+```
+
+**Um agente travado.** Um agente está travado quando não dá sinal de vida por
+`watch.stall_after_s` (10 minutos por padrão), ou está em loop: faz a mesma
+chamada 5 vezes sem que nenhum arquivo do worktree dele mude entre elas. Rodar
+os testes, editar e rodar de novo não é loop. Numa rota pequena o orch para esse
+agente e repassa a tarefa, guardando o trabalho dele, e diz por quê e depois de
+quanto tempo. Em qualquer outra rota ele só avisa. Para que nas pequenas também
+só avise, use `supervision.cut_stuck_small: false`; com `watch.enabled: false` o
+orch nem avisa nem para.
+
+**Timeouts e CI vermelho.** Um timeout não é repetido a menos que você escreva
+`retry.timeout.max_attempts` (o primeiro despacho conta). `retry.ci_failed` diz
+quantas vezes um PR vermelho volta para o agente; sem escrever, quem diz é
+`vcs.ci_max_retries`, e com `max_attempts: 0` nada volta. Um PR vermelho que não
+pode voltar para o agente fica bloqueado, assim não segura a execução aberta.
+
+**Esperar em vez de olhar.** O `orch wait` retorna quando algo precisa da sua
+atenção ou a execução termina, assim um script ou um agente de chat não precisa
+ficar consultando:
+
+```bash
+orch run > run.log 2>&1 &
+orch wait --json
+```
+
+Ele sai com `0` quando a execução terminou sem nada a fazer, `3` quando algo
+precisa de atenção (uma pergunta, uma tarefa bloqueada, um servidor desligado,
+um agente travado), `4` quando a execução terminou de outra forma e `5` quando o
+`--timeout` passou. Para esperar de novo, passe o `at` do último resultado como
+`--since`, senão ele volta na hora com o mesmo item. Todas as opções e os
+códigos de saída estão em [`CLI.md`](CLI.md).
+
 ```bash
 # Toda task.model resolve para uma entrada do router?
 orch router validate

@@ -397,7 +397,7 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 		if why := s.unresolvedMarkers(ctx, id); why != "" {
 			return false, why
 		}
-		if err := s.Worktree.Push(ctx, id); err != nil {
+		if err := s.push(ctx, s.Worktree, id, string(entry.Route.Backend)); err != nil {
 			s.logger().Error("worktree: push failed", "task", id, "err", err)
 			if s.prExpected() {
 				noPR = "the agent exited cleanly but its work was not pushed, so no PR was opened: " + err.Error()

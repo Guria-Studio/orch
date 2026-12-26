@@ -128,7 +128,7 @@ func newDoctorCmd(flags *projectFlags) *cobra.Command {
 				return routeBackend(rtr, key)
 			}))
 			// Ask only the CLIs this router uses: each is a process, bounded.
-			lists, _ := scaffold.DiscoverModels(cmd.Context(), func(b model.Backend) bool {
+			lists, _ := scaffold.DiscoverModelsPatiently(cmd.Context(), func(b model.Backend) bool {
 				for _, e := range rtr {
 					if e.Backend == b {
 						return router.OnPath(b)

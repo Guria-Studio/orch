@@ -50,14 +50,14 @@ func newRouterRefreshCmd(flags *projectFlags) *cobra.Command {
 			if err != nil {
 				return withExitCode(2, err)
 			}
-			lists, failed := scaffold.DiscoverModels(cmd.Context(), router.OnPath)
+			lists, why := scaffold.DiscoverModelsPatiently(cmd.Context(), router.OnPath)
 			plan, err := scaffold.PlanRefresh(paths.Root, router.OnPath, lists)
 			if err != nil {
 				return withExitCode(2, err)
 			}
 			out := cmd.OutOrStdout()
-			for _, b := range failed {
-				_, _ = fmt.Fprintf(out, "%s: could not list its models\n", b)
+			for _, b := range why.Backends() {
+				_, _ = fmt.Fprintf(out, "%s: could not list its models: %v\n", b, why[b])
 			}
 			for _, k := range plan.Keys {
 				e := plan.Add[k]

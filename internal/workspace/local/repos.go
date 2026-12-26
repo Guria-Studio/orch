@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Guria-Studio/orch/internal/vcs"
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
 
@@ -102,6 +103,7 @@ func errCloneAuth(raw string) error {
 
 func errCloneFailed(raw, detail string) error {
 	shown := shownURL(raw)
+	detail = vcs.HideUserinfo(detail, "xxxxx@") // git quotes the URL it was given
 	return workspace.NewCoded("git.clone_failed", "git could not clone "+shown+": "+detail, "url", shown, "detail", detail)
 }
 
@@ -209,13 +211,21 @@ func checkCloneURL(raw string, protocols []string) error {
 	return nil
 }
 
-// shownURL is raw as an error may show it: a password replaced, at most 200
-// bytes.
+// shownURL is raw as an error may show it: its credentials replaced, at most
+// 200 bytes. A token may be the whole userinfo; ssh's user is a login name and
+// stays. Cut by hand: a URL url.Parse refuses may hold a token too.
 func shownURL(raw string) string {
-	if u, err := url.Parse(raw); err == nil && u.User != nil {
-		if _, has := u.User.Password(); has {
-			u.User = url.UserPassword(u.User.Username(), "xxxxx")
-			raw = u.String()
+	if scheme, rest, ok := strings.Cut(raw, "://"); ok {
+		authority, _, _ := strings.Cut(rest, "/")
+		if at := strings.LastIndex(authority, "@"); at >= 0 {
+			user, _, password := strings.Cut(authority[:at], ":")
+			switch {
+			case !strings.EqualFold(scheme, "ssh"):
+				user = "xxxxx"
+			case password:
+				user += ":xxxxx"
+			}
+			raw = scheme + "://" + user + rest[at:]
 		}
 	}
 	if len(raw) > 200 {

@@ -298,6 +298,8 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 			Worktree:        wtManager,
 			PollInterval:    time.Duration(cfg.VCS.CIPollIntervalS) * time.Second,
 			MaxRetries:      cfg.VCS.CIMaxRetries,
+			CIMaxAttempts:   cfg.Retry.CIFailed.MaxAttempts,
+			CIBackoff:       time.Duration(cfg.Retry.CIFailed.Backoff(0) * float64(time.Second)),
 			ConflictRetries: conflictRetries(cfg),
 			AutoMerge:       cfg.GitHub.AutoMerge,
 			// Python's `gh pr merge --squash --auto`. Without a method gh
