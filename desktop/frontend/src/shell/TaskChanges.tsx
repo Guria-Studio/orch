@@ -11,6 +11,8 @@ import { foldRuns, highlightPlan, splitPath, type Fold } from "../scm";
 import { errorText, postJSON, replyMessage, taskBase } from "../taskApi";
 import { diffProblem, diffTotals, parsePatch, type DiffProblem, type TaskDiff, type TaskDiffFile } from "../taskDiff";
 import { IconButton } from "./bits";
+import { anchor, anchorId, draftsKey, openBox, useDrafts, type Anchor } from "../taskComments";
+import { CommentBox, CommentDrafts, focusBox } from "./DiffComments";
 import { toast, toastError } from "../toasts";
 import { useEvents } from "./TaskActivity";
 
@@ -117,7 +119,7 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
                   <span className="text-emerald-400">+{f.additions}</span> <span className="text-red-400">−{f.deletions}</span>
                 </span>
               </button>
-              {open && <FileDiff file={f} findings={found} />}
+              {open && <FileDiff file={f} findings={found} comments={draftsKey(project, task.id)} />}
             </li>
           );
         })}
@@ -150,6 +152,7 @@ export function TaskChanges({ project, task, onChanged }: { project: ProjectTask
       <Review project={project} task={task} canAccept={!!diff && !task.merged_locally} check={check} onChanged={onChanged} />
       <Verify verify={verify} loose={placed.loose} check={check} />
       {body}
+      <CommentDrafts project={project} task={task} diff={diff} onChanged={onChanged} />
     </div>
   );
 }
@@ -342,8 +345,11 @@ const PAGE = 1500; // lines drawn before "show more"
 const bg = (k: string) => (k === "add" ? "bg-emerald-500/10" : k === "del" ? "bg-red-500/10" : "");
 const gutter = (k: string) => (k === "add" ? "bg-emerald-500/20 text-emerald-200/70" : k === "del" ? "bg-red-500/20 text-red-200/70" : "text-muted-fg/50");
 
-export function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Finding[] }) {
+// comments names the task's drafts; with none the lines take no comments.
+export function FileDiff({ file, findings, comments }: { file: TaskDiffFile; findings: Finding[]; comments?: string }) {
   const t = useT();
+  const { entries } = useDrafts(comments ?? "");
+  const drafts = useMemo(() => new Map(entries.filter((e) => e.path === file.path).map((e) => [e.id, e])), [entries, file.path]);
   const hunks = useMemo(() => parsePatch(file.patch ?? ""), [file.patch]);
   // A finding sits under its line when the diff has that line on the new
   // side; the rest (no line, or a line outside the hunks) head the file.
@@ -358,7 +364,11 @@ export function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Fin
     return { at, rest };
   }, [hunks, findings]);
   // A line with a finding stays out of the folds, like a changed one.
-  const isChange = (i: Item) => i.line.kind !== "context" || at.has(i.line.newNo);
+  const isChange = (i: Item) => {
+    if (i.line.kind !== "context" || at.has(i.line.newNo)) return true;
+    const a = drafts.size ? anchor(file.path, i.line) : null;
+    return !!a && drafts.has(anchorId(a));
+  };
   const plan = useMemo(() => highlightPlan(hunks), [hunks]);
   const [tokens, setTokens] = useState<Tokens>({ old: null, new: null });
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -389,6 +399,10 @@ export function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Fin
   let total = 0;
   let cut = false;
   const rows: React.ReactNode[] = [];
+  // The lines drawn, by side and number: one click and one key handler serve
+  // them all.
+  const anchors = new Map<string, Anchor>();
+  const addLabel = comments ? t("tasks.comment_add") : "";
   const text = (hi: number, li: number, line: GitLine) => {
     const ref = plan.refs[hi]?.[li];
     const toks = ref ? tokens[ref.side]?.[ref.i] : undefined;
@@ -413,14 +427,34 @@ export function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Fin
         cut = true;
         return;
       }
+      const a = comments ? anchor(file.path, line) : null;
+      const spot = a ? `${a.side}:${a.line}` : "";
+      const draft = a ? drafts.get(anchorId(a)) : undefined;
+      const no = line.newNo || line.oldNo || "";
+      const numbers = `w-9 shrink-0 px-1 text-right select-none ${gutter(line.kind)}`;
+      // One line in the Tab order; the arrows move between the rest.
+      const first = anchors.size === 0;
+      if (a) anchors.set(spot, a);
       rows.push(
         <div key={`${hi}:${li}`} className={`flex ${bg(line.kind)}`}>
-          <span className={`w-9 shrink-0 px-1 text-right select-none ${gutter(line.kind)}`}>{line.newNo || line.oldNo || ""}</span>
+          {a ? (
+            <button type="button" data-row={spot} tabIndex={first ? 0 : -1} title={addLabel} aria-label={`${addLabel} (${a.side === "old" ? "−" : ""}${a.line})`} className={`${numbers} cursor-pointer hover:bg-accent/30 focus-visible:bg-accent/40 ${draft?.text ? "font-bold underline" : ""}`}>
+              {no}
+            </button>
+          ) : (
+            <span className={numbers}>{no}</span>
+          )}
           <span className={`w-3.5 shrink-0 text-center select-none ${line.kind === "add" ? "text-emerald-300" : "text-red-300"}`}>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : ""}</span>
           <span className={`pr-3 whitespace-pre ${line.kind === "meta" ? "text-muted-fg/70 italic" : ""}`}>{text(hi, li, line)}</span>
         </div>,
       );
       // Pinned to the panel's width (100cqw), not the widest line's.
+      if (comments && draft && draft.typing !== undefined)
+        rows.push(
+          <div key={`c${draft.id}`} className="sticky left-0 w-[100cqw]">
+            <CommentBox owner={comments} entry={draft} done={(el) => el.closest("[data-rows]")?.querySelector<HTMLElement>(`[data-row="${spot}"]`)?.focus()} />
+          </div>,
+        );
       if (line.kind !== "del")
         (at.get(line.newNo) ?? []).forEach((f, k) =>
           rows.push(
@@ -453,7 +487,25 @@ export function FileDiff({ file, findings }: { file: TaskDiffFile; findings: Fin
       {file.truncated && <p className="border-b border-line px-2 py-1 text-2xs text-amber-300">{t("shell.changes.truncated")}</p>}
       {heading}
       <div className="@container overflow-x-auto py-1 font-mono text-2xs leading-4 select-text">
-        <div className="w-max min-w-full">{rows}</div>
+        <div
+          data-rows
+          className="w-max min-w-full"
+          onClick={(e) => {
+            const a = anchors.get((e.target as HTMLElement).closest<HTMLElement>("[data-row]")?.dataset.row ?? "");
+            if (!a || !comments) return;
+            focusBox(anchorId(a));
+            openBox(comments, a);
+          }}
+          onKeyDown={(e) => {
+            const from = e.target as HTMLElement;
+            if (!from.dataset.row || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+            e.preventDefault();
+            const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-row]")];
+            all[all.indexOf(from) + (e.key === "ArrowUp" ? -1 : 1)]?.focus();
+          }}
+        >
+          {rows}
+        </div>
         {cut && (
           <button type="button" onClick={() => setLimit(limit + PAGE)} className="sticky left-0 mx-2 my-1 rounded border border-line-strong px-2 py-0.5 text-2xs text-muted-fg hover:bg-white/8">
             {t("shell.changes.show_more", { count: Math.max(total - limit, 1) })}

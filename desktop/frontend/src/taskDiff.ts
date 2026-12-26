@@ -17,7 +17,8 @@ export type TaskDiffFile = {
   truncated?: boolean;
 };
 
-export type TaskDiff = { task_id: string; base: string; branch: string; files: TaskDiffFile[] };
+// commit is set for a merged task: the diff is what that commit changed.
+export type TaskDiff = { task_id: string; base: string; branch: string; commit?: string; files: TaskDiffFile[] };
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 

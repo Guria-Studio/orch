@@ -1076,11 +1076,27 @@ orch answers 404.
 | `tasks.comment_add` | Comment on this line | Comentar esta línea | Comentar esta linha |
 | `tasks.comment_placeholder` | What should change? | ¿Qué hay que cambiar? | O que precisa mudar? |
 | `tasks.comment_remove` | Remove comment | Quitar comentario | Remover comentário |
+| `tasks.comment_save` | Save comment | Guardar comentario | Salvar comentário |
+| `tasks.comment_stale` | This line changed or left the diff. The comment is kept. | Esta línea cambió o ya no está en el diff. El comentario se conserva. | Esta linha mudou ou saiu do diff. O comentário foi mantido. |
+| `tasks.comment_limit` | {max} comments are the most one send takes. | {max} comentarios es lo máximo por envío. | {max} comentários é o máximo por envio. |
+| `tasks.comments_title` | Comments on lines | Comentarios en líneas | Comentários em linhas |
+| `tasks.comments_limits` | {count} of {max} comments, up to {chars} characters each | {count} de {max} comentarios, de hasta {chars} caracteres cada uno | {count} de {max} comentários, com até {chars} caracteres cada |
 | `tasks.comments_send` | Send {count} comments | Enviar {count} comentarios | Enviar {count} comentários |
 | `tasks.comments_empty` | No comments yet | Sin comentarios todavía | Nenhum comentário ainda |
+| `tasks.comments_sent` | Comments sent. | Comentarios enviados. | Comentários enviados. |
 | `tasks.comments_failed` | The comments were not sent: {error} | No se enviaron los comentarios: {error} | Os comentários não foram enviados: {error} |
-| `tasks.comments_reopens` | This task is merged. Sending reopens it; run the package's closing task again afterwards. | La tarea ya está unida. Enviar la reabre; después volvé a correr el cierre del paquete. | A tarefa já foi unida. Enviar a reabre; depois rode de novo o fechamento do pacote. |
+| `tasks.comments_running` | Sending is off while the task runs. | No se puede enviar mientras la tarea corre. | Não é possível enviar enquanto a tarefa roda. |
+| `tasks.comments_goes_on` | The next attempt goes on over the task's branch and its open PR. If the branch is gone or the PR is closed, it starts from the base. | El próximo intento sigue sobre la rama de la tarea y su PR abierto. Si la rama ya no está o el PR está cerrado, arranca desde la base. | A próxima tentativa continua sobre o branch da tarefa e o PR aberto. Se o branch não existe mais ou o PR foi fechado, ela começa da base. |
+| `tasks.comments_done` | Sending reopens the task. If its work is not merged, the next attempt goes on over its branch and open PR; if it is, or the branch is gone or the PR closed, it starts from the base. After a merge, run the package's closing task again. | Enviar reabre la tarea. Si su trabajo no está unido, el próximo intento sigue sobre su rama y su PR abierto; si lo está, o la rama ya no está o el PR está cerrado, arranca desde la base. Si estaba unido, después volvé a correr el cierre del paquete. | Enviar reabre a tarefa. Se o trabalho não foi unido, a próxima tentativa continua sobre o branch e o PR aberto; se foi, ou se o branch não existe mais ou o PR foi fechado, ela começa da base. Se foi unido, rode depois o fechamento do pacote de novo. |
+| `tasks.comments_reopens` | This task is merged. Sending reopens it and the next attempt starts from the base; run the package's closing task again afterwards. | La tarea ya está unida. Enviar la reabre y el próximo intento arranca desde la base; después volvé a correr el cierre del paquete. | A tarefa já foi unida. Enviar a reabre e a próxima tentativa começa da base; depois rode de novo o fechamento do pacote. |
 | `tasks.comments_old_server` | This server's orch is too old for comments | El orch de este servidor es viejo para comentarios | O orch deste servidor é antigo para comentários |
+
+Comments on work that is not merged go on over the task's branch and its open PR; on a
+merged task, or when the branch is gone or the PR closed, the next attempt starts from the
+base. Before sending, the panel says which it can be; after, it shows the server's message,
+warnings included. `comments_reopens` is for a task known to be merged, `comments_done` for
+a done one that may not be, `comments_goes_on` for the rest. `comments_send` is
+`Send 1 comment` for one. A draft whose line changed or left the diff is kept and marked.
 
 Done when: these tests pass and were seen failing first —
 in `desktop/frontend/src/taskComments.test.ts`: the body sent, the line and side of each
@@ -1097,6 +1113,8 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
   - `desktop/frontend/src/taskComments.test.ts`
   - `desktop/frontend/src/taskDiff.ts`
   - `desktop/frontend/src/shell/TaskChanges.tsx`
+  - `desktop/frontend/src/shell/DiffComments.tsx`
+  - `desktop/frontend/src/shell/TaskComments.test.tsx`
   - `desktop/frontend/src/i18n/parts/tasks.ts`
 
 ### F30.4.T9 — What each package delivered
