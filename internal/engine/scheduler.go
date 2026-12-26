@@ -78,6 +78,8 @@ type InFlight struct {
 	// VerifyNote is the verify's verdict in one line, for the closing
 	// comment of the task's source issue (#525); "" with no verify.
 	VerifyNote string
+	// LastFailure is the earlier attempt's note this one's prompt carried.
+	LastFailure string
 	// Evidence is the verified attempt's evidence manifest (#520), made the
 	// task's evidence once the work is pushed; nil with no verify.
 	Evidence *bundle.Manifest
@@ -791,7 +793,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		Small:   route.SmallTasks(),
 		Section: s.smallTaskSection(task, route, specState, workdir),
 	})
-	conflict := s.conflictRetry[task.ID]
+	conflict, lastFailure := s.conflictRetry[task.ID], s.lastFailure[task.ID]
 	delete(s.conflictRetry, task.ID)
 	delete(s.lastFailure, task.ID)
 	if err != nil {
@@ -876,6 +878,8 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 		LogFrom:   logFrom,
 		Dispatch:  d,
 		Conflict:  conflict,
+
+		LastFailure: lastFailure,
 	}
 	delete(s.deferReasons, task.ID)
 	delete(s.radarSeen, task.ID)
@@ -887,7 +891,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// before its own dispatch.
 	recorded := make(chan struct{})
 	defer close(recorded)
-	go s.supervise(sp.PID, task, d, sp, attempt, recorded)
+	go s.supervise(sp.PID, task, d, sp, attempt, logFrom, recorded)
 
 	if s.Backend != nil {
 		if err := s.Backend.RecordDispatchAndEvent(ctx, s.Opts.RunID, d, sp, attempt); err != nil {

@@ -12,6 +12,9 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -32,8 +35,38 @@ const (
 	serverQuiet = 10 * time.Minute
 )
 
-// Why a server is paused. Only pauseDown is probed.
-const pauseDown = "down"
+// Why a server is paused. Only pauseDown is probed: with the other two the
+// server was already answering, so they are resumed by time.
+const (
+	pauseDown    = "down"
+	pauseKey     = "key"
+	pauseFailing = "failing"
+)
+
+const (
+	// serverRetryIn is how long a server_down attempt waits to run again.
+	serverRetryIn = 15 * time.Second
+	// serverFailsToPause is the server_down attempts in a row, with the probe
+	// up, that pause a server as failing.
+	serverFailsToPause = 3
+	// serverTimedResume is how long a key or failing pause lasts.
+	serverTimedResume = 10 * time.Minute
+)
+
+// keyRejected is what an attempt on a rejected key records, in place of the
+// agent's message, which may repeat part of the key.
+const keyRejected = "the server rejects the key"
+
+// What an attempt's error message says about its server, in lower case. Only
+// the message is matched, never the output: a tool the agent ran may print any
+// of these about something else.
+var (
+	keyMarkers     = []string{"unauthorized", "forbidden", "invalid api key"}
+	keyStatus      = regexp.MustCompile(`(^|[^\w.])40[13]($|[^\w])`)
+	refusedMarkers = []string{"econnrefused", "connection refused", "connection error", "enotfound", "fetch failed"}
+	failingMarkers = []string{"internal server error", "bad gateway", "service unavailable", "gateway timeout", "out of memory"}
+	failingStatus  = regexp.MustCompile(`(^|[^\w.])50[0234]($|[^\w])`)
+)
 
 // The defer reasons of a task waiting on its server, before the redacted
 // address.
@@ -56,6 +89,7 @@ type serverState struct {
 	resumedAt time.Time // when it last resumed
 	probeAt   time.Time // when a paused server is asked again
 	ups       int       // good answers in a row while paused
+	fails     int       // server_down attempts in a row with the probe up
 	// taskID and backend are the task that found the server, which its events
 	// carry.
 	taskID, backend string
@@ -142,10 +176,7 @@ func (s *Scheduler) startProbe(ctx context.Context, st *serverState) {
 		// One probe at a time per server, and no more servers than routes.
 		g.answers = make(chan probeAnswer, len(s.Routes)+1)
 	}
-	probe := s.probe
-	if probe == nil {
-		probe = func(ctx context.Context, server string) error { return providers.Probe(ctx, nil, server) }
-	}
+	probe := s.prober()
 	spawn := s.spawnProbe
 	if spawn == nil {
 		spawn = func(f func()) { go f() }
@@ -165,8 +196,15 @@ func (s *Scheduler) startProbe(ctx context.Context, st *serverState) {
 	})
 }
 
-// pollServers takes the probes' answers and asks again about the servers that
-// are down. It never blocks.
+func (s *Scheduler) prober() func(context.Context, string) error {
+	if s.probe != nil {
+		return s.probe
+	}
+	return func(ctx context.Context, server string) error { return providers.Probe(ctx, nil, server) }
+}
+
+// pollServers takes the probes' answers, asks again about the servers that are
+// down and resumes those whose timed pause is over. It never blocks.
 func (s *Scheduler) pollServers(ctx context.Context) {
 	for waiting := true; waiting; {
 		select {
@@ -177,8 +215,20 @@ func (s *Scheduler) pollServers(ctx context.Context) {
 		}
 	}
 	for _, st := range s.servers.states {
-		if st.paused == pauseDown && !st.checking && !s.now().Before(st.probeAt) {
-			s.startProbe(ctx, st)
+		switch st.paused {
+		case pauseDown:
+			if !st.checking && !s.now().Before(st.probeAt) {
+				s.startProbe(ctx, st)
+			}
+		case pauseKey, pauseFailing:
+			if s.now().Sub(st.since) < serverTimedResume {
+				continue
+			}
+			if st.paused == pauseFailing {
+				// One more such failure pauses it again.
+				st.fails = serverFailsToPause - 1
+			}
+			s.resumeServer(ctx, st)
 		}
 	}
 }
@@ -239,13 +289,15 @@ func (s *Scheduler) pauseServer(ctx context.Context, server, reason, taskID, bac
 func (s *Scheduler) resumeServer(ctx context.Context, st *serverState) {
 	now := s.now()
 	waited := now.Sub(st.since)
+	// A timed pause ends without the server having said anything.
+	answered := st.paused == pauseDown
 	st.paused, st.ups, st.resumedAt = "", 0, now
 
 	name := providers.RedactServer(st.url)
-	s.logger().Info("model server answers again", "server", name, "waited", waited.Round(time.Second))
+	s.logger().Info("model server resumed; its tasks try again", "server", name, "waited", waited.Round(time.Second))
 	s.recordServer(ctx, EventRouteResumed, st,
 		map[string]any{"server": name, "routes": s.routesOn(st.url), "waited_s": int(waited.Seconds())})
-	if s.Notify != nil {
+	if s.Notify != nil && answered {
 		s.Notify.ServerBack(ctx, name, waited)
 	}
 }
@@ -257,6 +309,109 @@ func (s *Scheduler) recordServer(ctx context.Context, eventType string, st *serv
 	if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, eventType, st.taskID, st.backend, extra); err != nil {
 		s.logger().Error("recording the model server's state failed", "event", eventType, "task", st.taskID, "err", err)
 	}
+}
+
+// classifyServer says whether a failed attempt on a route with a server is the
+// server's failure, not the task's. It runs in the supervising goroutine, so it
+// may ask the server and touches no state of the run loop.
+func (s *Scheduler) classifyServer(route model.RouteEntry, out *Outcome) {
+	server := serverOf(route)
+	if server == "" {
+		return
+	}
+	// A timeout's message is orch's own, with a number of seconds in it.
+	message := ""
+	if !out.TimedOut {
+		message = strings.ToLower(out.Result.ErrorMessage)
+	}
+	switch {
+	case containsAny(message, keyMarkers) || keyStatus.MatchString(message):
+		out.ServerPause = pauseKey
+		out.Result.ErrorMessage = keyRejected
+	default:
+		if err := s.prober()(context.Background(), server); err != nil {
+			out.ServerPause, out.ServerErr = pauseDown, err
+		} else if !containsAny(message, refusedMarkers) && !containsAny(message, failingMarkers) &&
+			!failingStatus.MatchString(message) {
+			return
+		}
+		out.Result.ErrorMessage = providers.ScrubServer(out.Result.ErrorMessage, server)
+	}
+	out.Failure = providers.FailureServerDown
+	// The server's failure is not the provider running out of quota.
+	out.Result.QuotaExhausted = false
+}
+
+func containsAny(text string, markers []string) bool {
+	return slices.ContainsFunc(markers, func(m string) bool { return strings.Contains(text, m) })
+}
+
+// countServer takes what a finished attempt says about its route's server:
+// pauses it, or counts it towards failing. Any other end sets the count to
+// zero.
+func (s *Scheduler) countServer(ctx context.Context, entry *InFlight, out Outcome) {
+	server := serverOf(entry.Route)
+	if server == "" {
+		return
+	}
+	st := s.serverState(server)
+	reason := out.ServerPause
+	switch {
+	case out.Failure != providers.FailureServerDown:
+		st.fails = 0
+		return
+	case reason == "":
+		if st.fails++; st.fails < serverFailsToPause {
+			return
+		}
+		reason = pauseFailing
+	}
+	s.pauseServer(ctx, server, reason, entry.Task.ID, string(entry.Route.Backend), out.ServerErr)
+}
+
+// waitForServer puts a server_down attempt back in line: the same number and
+// route, serverRetryIn later, on top of the work it left. It is no try of the
+// task's, so no retry note, no escalation and no event of a retry.
+func (s *Scheduler) waitForServer(ctx context.Context, entry *InFlight, out Outcome) error {
+	id := entry.Task.ID
+	if s.Worktree != nil && s.Opts.WorktreeMode {
+		cwd := entry.Dispatch.Cwd
+		// commitWork removes the feedback file, which the next agent, a redo
+		// of this one, is still to read.
+		feedbackPath := filepath.Join(cwd, CIFeedbackFile)
+		feedback, feedbackErr := os.ReadFile(feedbackPath) // #nosec G304 -- the engine's own file in its worktree
+		if why := s.commitWork(ctx, id, cwd); why != "" {
+			return s.blockTask(ctx, entry, truncateReason(why), out)
+		}
+		if feedbackErr == nil {
+			if err := os.WriteFile(feedbackPath, feedback, 0o600); err != nil { // #nosec G703 -- the same file, read just above
+				s.logger().Error("keeping the feedback file failed; the next attempt runs without it", "task", id, "err", err)
+			}
+		}
+		s.retryWorktree[id] = cwd
+	}
+	// What this attempt was given, the next one is given again.
+	if entry.LastFailure != "" {
+		s.lastFailure[id] = entry.LastFailure
+	}
+	if entry.Conflict != nil {
+		s.conflictRetry[id] = entry.Conflict
+	}
+	s.logger().Warn("the model server failed, not the task; it runs again", "task", id,
+		"attempt", entry.Attempt, "in", serverRetryIn)
+	if err := s.Queue.MarkTodo(id); err != nil {
+		s.logger().Error("resetting to todo failed", "task", id, "err", err)
+	}
+	if s.Backend != nil {
+		if err := transitionThroughTodo(ctx, s.Backend, id, model.StatusTodo,
+			"its model server failed; the attempt does not count"); err != nil {
+			s.logger().Error("recording todo failed", "task", id, "err", err)
+		}
+	}
+	s.retryQueue = append(s.retryQueue, RetryItem{
+		Task: entry.Task, Route: entry.Route, Attempt: entry.Attempt, EarliestAt: s.now().Add(serverRetryIn),
+	})
+	return nil
 }
 
 // routesOn are the keys of the routes whose server is this one, sorted.

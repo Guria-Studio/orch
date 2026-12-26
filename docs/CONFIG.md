@@ -1916,6 +1916,20 @@ asks again. In semi mode the operator is asked about a task once its server
 answers. `orch estimate` asks nothing. `model_router.yaml` is read when the run
 starts, so a changed `server` needs a new run.
 
+**After a failed attempt.** When an attempt on such a route fails or times out,
+orch reads the CLI's error message (never the rest of its output) and probes the
+server. It is the server's failure (`server_down`) when the message is a 401, a
+403, `unauthorized`, `forbidden` or `invalid api key`; when the probe is not up;
+or when the message is a refused or failed connection, a 500, 502, 503 or 504,
+or `out of memory`. A `server_down` attempt is not the task's: it spends no try,
+is not handed over, keeps its worktree and runs again 15 s later with the same
+attempt number. It counts in no success rate of its route, nor as a failed
+attempt in the receipt and `orch bench`. A probe that is not up pauses the
+server at once; so does a rejected key, recorded as `the server rejects the key`
+in place of the agent's message; three `server_down` in a row with the probe up
+pause it as failing. A pause for the key or for failing ends by itself after 10
+minutes: `orch` records `route_resumed` and tries again.
+
 A server behind a public tunnel needs a key, set in the agent's own configuration; orch never reads it.
 
 **A small task's prompt carries its section of the spec (F28).** On a small route

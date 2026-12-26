@@ -75,6 +75,10 @@ type Outcome struct {
 	// NotCommitted is why the agent's work could not be committed, so that it
 	// is neither verified nor published, and its worktree is left as it is.
 	NotCommitted string
+	// ServerPause is why this attempt pauses its route's server at once, ""
+	// when it does not, and ServerErr what the server's probe answered (F29).
+	ServerPause string
+	ServerErr   error
 }
 
 // ShouldRetryWithFallback reports whether the reap loop should swap in the

@@ -23,6 +23,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/pricing"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
@@ -219,7 +220,8 @@ func Build(events []state.Event, spend []state.Spend, tasks []state.TaskRuntime,
 				outcome[e.TaskID] = "success"
 			}
 		case "success", "block", "ci_blocked", "fail", "timeout":
-			if e.EventType == "fail" || e.EventType == "timeout" {
+			// A model server's failure (F29) is no failed attempt of the task's.
+			if (e.EventType == "fail" || e.EventType == "timeout") && e.Extra["failure_class"] != string(providers.FailureServerDown) {
 				r.FailedAttempts++
 			}
 			if _, ok := outcome[e.TaskID]; !ok {
