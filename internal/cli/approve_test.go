@@ -277,6 +277,19 @@ func TestApproveHooks(t *testing.T) {
 	}
 }
 
+// A program that was removed is said to be gone, and is not asked about.
+func TestApproveHooksSaysAProgramIsNotThere(t *testing.T) {
+	root, home := approveProject(t, "")
+	gone := filepath.Join(t.TempDir(), "gone.sh")
+	hooksFile(t, home, "hooks:\n  - events: [run_ended]\n    command: [\""+gone+"\"]\n")
+	atTerminal(t, true)
+	out, err := runApprove(t, "yes\n", "hooks", "--project-root", root)
+	if err != nil || !strings.Contains(out, "program not there") || strings.Contains(out, "new or changed") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	nothingWritten(t, home)
+}
+
 func TestApproveHooksWithNothingToApprove(t *testing.T) {
 	_, home := approveProject(t, "")
 	atTerminal(t, true)

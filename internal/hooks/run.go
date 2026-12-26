@@ -104,6 +104,8 @@ type Runner struct {
 	deadline func(Hook) (context.Context, context.CancelFunc)
 	// onDrop, for tests, says a run was dropped.
 	onDrop func()
+	// kill signals a process group.
+	kill func(int, syscall.Signal) error
 }
 
 // NewRunner runs hooks (from Load). approved answers for a Hook.Hash and is
@@ -118,6 +120,7 @@ func NewRunner(hooks []Hook, approved func(hash string) bool, statusPath string,
 		hooks: hooks, approved: approved, status: statusPath, log: log,
 		slots: make(chan struct{}, maxRunning), said: map[string]bool{},
 		grace: 2 * time.Second,
+		kill:  syscall.Kill,
 		deadline: func(h Hook) (context.Context, context.CancelFunc) {
 			return context.WithTimeout(context.Background(), h.Timeout())
 		},
@@ -185,7 +188,11 @@ func (r *Runner) run(h Hook, event string, stdin []byte) {
 		defer r.mu.Unlock()
 		if !r.said[hash] {
 			r.said[hash] = true
-			r.log.Warn("hook not run: new or changed, approve it with orch approve hooks", "command", name)
+			why := "new or changed, approve it with orch approve hooks"
+			if Gone(h.Command[0]) {
+				why = "the program is not there"
+			}
+			r.log.Warn("hook not run: "+why, "command", name)
 		}
 		return
 	}
@@ -206,6 +213,12 @@ func (r *Runner) run(h Hook, event string, stdin []byte) {
 	if err := r.keep(hash, Result{Event: event, At: time.Now().UTC().Format(time.RFC3339), Result: result}); err != nil {
 		r.log.Warn("hook result not saved", "error", approvals.Printable(err.Error()))
 	}
+}
+
+// Gone says that there is no file at program.
+func Gone(program string) bool {
+	_, err := os.Stat(program)
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // environment is orch's own, less the variables that name a task or a
@@ -249,7 +262,7 @@ func (r *Runner) exec(h Hook, event string, stdin []byte) string {
 	case <-ended:
 	case <-ctx.Done():
 		group := -cmd.Process.Pid
-		_ = syscall.Kill(group, syscall.SIGTERM)
+		_ = r.kill(group, syscall.SIGTERM)
 		select {
 		case <-ended:
 		case <-time.After(r.grace):
@@ -275,7 +288,7 @@ func (r *Runner) exec(h Hook, event string, stdin []byte) string {
 // It asks until nobody is left, for grace at most: a child being forked as
 // the signal goes out can miss it.
 func (r *Runner) killGroup(group int) {
-	for end := time.Now().Add(r.grace); syscall.Kill(group, syscall.SIGKILL) == nil && time.Now().Before(end); {
+	for end := time.Now().Add(r.grace); r.kill(group, syscall.SIGKILL) == nil && time.Now().Before(end); {
 		time.Sleep(10 * time.Millisecond)
 	}
 }

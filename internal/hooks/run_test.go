@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -348,4 +349,105 @@ func TestWaitHasABound(t *testing.T) {
 	r.Wait()
 	close(release)
 	r.running.Wait()
+}
+
+// What the hook writes goes nowhere: not to orch's own output either.
+func TestAHooksOutputIsDiscarded(t *testing.T) {
+	b := newBench(t)
+	h := b.hook(t, "x", "echo out; echo err >&2")
+	r := b.runner(approving(t, h), h)
+	own, err := os.Create(filepath.Join(b.dir, "own"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = own.Close() }()
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = own, own
+	defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+	r.Fire(NeedsAttention, Payload{})
+	r.Wait()
+	if got := read(t, own.Name()); got != "" {
+		t.Errorf("orch's output got %q", got)
+	}
+	if res := b.result(t, h); res.Result != "ok" {
+		t.Errorf("status = %+v", res)
+	}
+}
+
+// Something the hook leaves running that holds its stdin, unread, does not
+// hold orch.
+func TestWhatKeepsStdinDoesNotHoldTheRun(t *testing.T) {
+	b := newBench(t)
+	release := b.pipe(t, "release")
+	h := b.hook(t, "x", "exec 3<&0\n(read x < "+release+") &\nexit 0")
+	r := b.runner(approving(t, h), h)
+	r.deadline = func(Hook) (context.Context, context.CancelFunc) { return context.Background(), func() {} }
+	r.bound = 20 * time.Second
+	// More than a pipe holds, so that writing it waits for a reader.
+	r.Fire(NeedsAttention, Payload{ProjectRoot: "/" + strings.Repeat("a", 1<<20)})
+	r.Wait()
+	res := b.result(t, h)
+	f, err := os.OpenFile(release, os.O_WRONLY, 0) // lets the child go
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	r.running.Wait()
+	if res.Result != "ok" {
+		t.Errorf("status = %+v", res)
+	}
+}
+
+// One SIGKILL can miss a child that is being forked: it is sent until nobody
+// is left.
+func TestTheGroupIsKilledUntilNobodyIsLeft(t *testing.T) {
+	b := newBench(t)
+	alive := b.pipe(t, "alive")
+	h := b.hook(t, "x", "trap '' TERM\nexec 3>"+alive+"\necho up >&3\nwhile :; do sleep 100; done")
+	r := b.runner(approving(t, h), h)
+	r.bound = 20 * time.Second
+	ctx, timeOut := context.WithCancel(context.Background())
+	defer timeOut()
+	r.deadline = func(Hook) (context.Context, context.CancelFunc) { return ctx, func() {} }
+	var missed, group atomic.Int64
+	r.kill = func(pid int, sig syscall.Signal) error {
+		group.Store(int64(pid))
+		if sig == syscall.SIGKILL && missed.Add(1) == 1 {
+			return nil
+		}
+		return syscall.Kill(pid, sig)
+	}
+	r.Fire(NeedsAttention, Payload{})
+	f, err := os.Open(alive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := bufio.NewReader(f).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	timeOut()
+	r.Wait()
+	res := b.result(t, h)
+	_ = syscall.Kill(int(group.Load()), syscall.SIGKILL) // only if the test fails
+	r.running.Wait()
+	if res.Result != "timeout" {
+		t.Errorf("status = %+v", res)
+	}
+}
+
+// A program that was removed is said to be gone, not changed.
+func TestAProgramThatWasRemovedIsSaidToBeGone(t *testing.T) {
+	b := newBench(t)
+	h := b.hook(t, "x", "exit 0")
+	approved := approving(t, h)
+	if err := os.Remove(h.Command[0]); err != nil {
+		t.Fatal(err)
+	}
+	r := b.runner(approved, h)
+	r.Fire(NeedsAttention, Payload{})
+	r.Wait()
+	if log := b.log.String(); !strings.Contains(log, "the program is not there") || strings.Contains(log, "new or changed") {
+		t.Errorf("log = %s", log)
+	}
 }

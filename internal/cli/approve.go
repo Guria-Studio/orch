@@ -187,7 +187,11 @@ func approveHooks(c *cobra.Command, flags *projectFlags) error {
 			return fmt.Errorf("hook %d: %s", i+1, approvals.Printable(err.Error()))
 		}
 		state := "approved"
-		if !file.HookApproved(hash) {
+		switch {
+		case file.HookApproved(hash):
+		case hooks.Gone(h.Command[0]):
+			state = "not run: program not there"
+		default:
 			state = "new or changed"
 			waiting = append(waiting, hash)
 		}

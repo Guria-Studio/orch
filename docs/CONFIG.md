@@ -2180,8 +2180,11 @@ changed in between is not seen.
   `failing`; `status` one of `completed`, `failed`, `interrupted`. No title,
   note, error or finding is sent.
 - Its output is discarded. At most 4 hooks run at once; more are dropped.
-- At `timeout_s` its process group gets SIGTERM and, 2 seconds later, SIGKILL.
-  What it leaves running after it exits by itself is not stopped.
+- At `timeout_s` its process group gets SIGTERM. SIGKILL follows when the
+  command itself dies, or 2 seconds later if it does not: what it started
+  gets no more time than it takes. A process that left the group (`setsid`, a
+  daemon) survives the timeout, and what the command leaves running after it
+  exits by itself is not stopped.
 - Each hook's last result (event, time, `ok`, `exit <n>`, `timeout` or
   `not started`) is kept in `~/.orch/hooks-status.json`.
 
