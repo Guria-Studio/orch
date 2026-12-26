@@ -125,6 +125,9 @@ type VerifyResult struct {
 	// NotRun are the ones that failed before and a pass did not show as passed;
 	// NeedsPerson then holds their files.
 	E2EFailedTests, NotRun []string
+	// ScopeUnchecked says why a small task's file list was not checked (F31.3),
+	// "" when it was or there is none.
+	ScopeUnchecked string
 	// Failure is what failed, written for the agent's next attempt; empty
 	// when the work passes.
 	Failure string

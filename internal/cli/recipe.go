@@ -99,7 +99,7 @@ func newRecipeAddCmd(flags *projectFlags) *cobra.Command {
 			}
 			opts := scaffold.Options{Recipe: args[0], RecipeExec: f.exec, RecipeReview: f.review,
 				OCRProvider: f.ocrProvider, WorkBranch: f.workBranch}
-			opts.Models, _ = scaffold.DiscoverModelsPatiently(cmd.Context(), router.OnPath)
+			opts.Models, _ = scaffold.DiscoverModelsPatiently(scaffold.WithDir(cmd.Context(), paths.Root), router.OnPath)
 			req := recipeRequest(opts)
 			req.Root = paths.Root
 			if err := recipe.Check(req); err != nil {

@@ -278,6 +278,10 @@ project, not to pass `-p`/`--project-name`, and not to stop or remove another
 compose project's containers. Off, orch leaves `COMPOSE_PROJECT_NAME` and the
 prompt alone.
 
+Everything `orch run` starts (agents, reviewers, your commands and hooks) gets
+**`ORCH_IN_RUN`**: a `todo` typed from there is not a person's reset (`task-status`
+in `docs/CLI.md`).
+
 Every task, isolated or not, also gets **`ORCH_TASK_ID`** and
 **`ORCH_TASK_SLOT`**: a small integer (1, 2, …) no other task running in the
 same `orch run` holds, the lowest free one, given back when the task finishes.
@@ -2224,8 +2228,10 @@ files whose name says they are tests (`_test.go`, `.test.`, `.spec.`,
 and what orch itself leaves in the worktree (`.orch-ci-feedback.md`,
 `.orch-package.diff`, `.orch/knowledge/`, `.orchestrator/`). Only the task's own
 commits count, from where its work started: not what a merge of the base or of a
-dependency brought. Where orch does not know that start, as without a worktree,
-the list is not checked and a warning is logged. A task with no `files`, and an
+dependency brought, nor what the base orch recorded for the task already has
+(without one, the local base or `origin`'s). Where orch does not know that start
+(no worktree) or a squash or rebase left it out of the branch's history, the list
+is not checked: the verify result says so, on the task and in the app. A task with no `files`, and an
 attempt on any other route, are not held to a list.
 
 **`server` (F29).** Where the model server of the route answers, so that orch can

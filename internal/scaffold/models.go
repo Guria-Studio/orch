@@ -34,6 +34,14 @@ var patientTimeout = func(model.Backend) time.Duration { return time.Minute }
 // ListFailures is, per installed CLI asked for its models, why it gave none.
 type ListFailures map[model.Backend]error
 
+type dirKey struct{}
+
+// WithDir has the model lists asked in dir: opencode reads the providers of
+// the configuration of the project it stands in.
+func WithDir(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, dirKey{}, dir)
+}
+
 // DiscoverModels asks each installed CLI that has a model list (opencode,
 // agy, codex; see providers.ModelLister) for it, all at once, each cut off at
 // discoverTimeout. A CLI that fails, hangs or prints nothing readable is left
@@ -137,7 +145,14 @@ func listOutput(ctx context.Context, l providers.ModelLister, timeout time.Durat
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	argv := l.ModelsArgv()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) // #nosec G204 -- a fixed argv from the adapter
+	// ctx's environment, where the CLI and what it starts are (router.WithEnv).
+	bin, err := router.LookPath(ctx, argv[0])
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, bin, argv[1:]...) // #nosec G204 -- a fixed argv from the adapter
+	cmd.Env = router.EnvFrom(ctx)                     // nil is this process's own
+	cmd.Dir, _ = ctx.Value(dirKey{}).(string)         // "" is this process's own
 	// A child that leaves a grandchild holding stdout must not hold init.
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer

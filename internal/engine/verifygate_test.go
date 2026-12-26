@@ -818,7 +818,8 @@ func TestTheVerifyIsToldWhatTheTaskCloses(t *testing.T) {
 func TestVerifyEventKeepsWhatOCRDidNotDo(t *testing.T) {
 	f, _, _, _ := prFixture(t)
 	v := &resultVerifier{results: []VerifyResult{{
-		Reviewer: "ocr", ReviewFallback: "ocr is not installed", SecondReviewer: "codex",
+		ScopeUnchecked: "the file list was not checked: why",
+		Reviewer:       "ocr", ReviewFallback: "ocr is not installed", SecondReviewer: "codex",
 		NotRead:      []contract.UnreadFile{{File: "big.go", Reason: "too_large"}},
 		BriefLeftOut: []contract.UnreadFile{{File: "../notes.md", Reason: "outside the repository"}},
 	}}}
@@ -830,7 +831,7 @@ func TestVerifyEventKeepsWhatOCRDidNotDo(t *testing.T) {
 		t.Errorf("requests %+v, want the writer's model", v.reqs)
 	}
 	event := f.backend.extraOf("C-1", EventVerifyPassed)
-	for _, want := range []string{"review_fallback", "ocr is not installed", "second_reviewer", "codex", "not_read", "big.go", "brief_left_out", "../notes.md"} {
+	for _, want := range []string{"review_fallback", "ocr is not installed", "second_reviewer", "codex", "not_read", "big.go", "brief_left_out", "../notes.md", "scope_unchecked", "was not checked: why"} {
 		if !strings.Contains(event, want) {
 			t.Errorf("the verify_passed event lacks %q: %s", want, event)
 		}

@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Guria-Studio/orch/internal/contract"
 	"github.com/Guria-Studio/orch/internal/guard"
@@ -30,28 +29,54 @@ var lockfiles = []string{
 // outsideScope sends back a change to a path that is not in req.ScopeFiles,
 // "" when there is none or no list. A rename counts as both its names. Only
 // the task's own changes count, and where they cannot be told apart or listed
-// the check passes and logs it: a failure here sends good work to a dearer
-// model.
-func (v Verifier) outsideScope(ctx context.Context, req contract.VerifyRequest) string {
+// the check passes and unchecked says why: a failure here sends good work to a
+// dearer model.
+func (v Verifier) outsideScope(ctx context.Context, req contract.VerifyRequest) (failure, unchecked string) {
 	if len(req.ScopeFiles) == 0 {
-		return ""
+		return "", ""
+	}
+	skip := func(why string, err error) (string, string) {
+		slog.Warn("verify: not checking the task's file list", "task", req.TaskID, "why", why, "err", err)
+		return "", "the file list was not checked: " + why
 	}
 	if req.StartCommit == "" {
-		slog.Warn("verify: where the task's own work starts is unknown; not checking its file list", "task", req.TaskID)
-		return ""
+		return skip("orch does not know where this task's own work starts", nil)
 	}
-	git := func(dir, args string) (string, error) { return run(ctx, dir, nil, "git "+args, time.Minute) }
+	// As stored: a replace ref or a graft would fake the history.
+	git := func(dir, args string) (string, error) { return gitAsStored(ctx, dir, args) }
+	// A squash or a rebase leaves the start off the branch, and then nothing
+	// says which commits are the task's own.
+	if _, err := git(req.Dir, "merge-base --is-ancestor "+shellQuote(req.StartCommit)+" HEAD"); err != nil {
+		return skip("the commit the task started from is not in its history (rewritten by a squash or a rebase)", err)
+	}
+	// Nor is what the base has the task's: a rebase puts landed commits
+	// between the start and HEAD. The base orch read says what that is; the
+	// agent can point a branch at its own work, so their names are asked only
+	// without one.
+	exclude := ""
+	if req.BaseCommit != "" {
+		exclude = " " + shellQuote(req.BaseCommit)
+	} else {
+		base := cmp.Or(v.Base, "main")
+		for _, ref := range []string{"refs/heads/" + base, "refs/remotes/origin/" + base} {
+			if _, err := git(req.Dir, "rev-parse --verify --quiet "+shellQuote(ref)); err == nil {
+				exclude += " " + shellQuote(ref)
+			}
+		}
+	}
+	if exclude != "" {
+		exclude = " --not" + exclude
+	}
 	// -z keeps a name as it is written; --no-renames lists a rename's two.
 	out, err := git(req.Dir, "diff --name-status --no-renames -z --merge-base "+shellQuote(v.baseRef(ctx, req.Dir))+" --")
 	// The commits on the branch's own line since the start: a merge of the
 	// base or of a dependency is not the task's.
-	own, oerr := git(req.Dir, "log --first-parent --no-merges --no-renames --name-only -z --format= "+shellQuote(req.StartCommit)+"..HEAD --")
+	own, oerr := git(req.Dir, "log --first-parent --no-merges --no-renames --name-only -z --format= "+shellQuote(req.StartCommit)+"..HEAD"+exclude+" --")
 	// "" unless the project is below the repository. A worktree is checked at
 	// its top, so the person's own checkout says where the project is.
 	prefix, perr := git(cmp.Or(v.Root, req.Dir), "rev-parse --show-prefix")
-	if err != nil || oerr != nil || perr != nil {
-		slog.Warn("verify: listing the changed files failed; not checking the task's file list", "task", req.TaskID, "err", errors.Join(err, oerr, perr))
-		return ""
+	if err := errors.Join(err, oerr, perr); err != nil {
+		return skip("git could not list what the task changed", err)
 	}
 	prefix = strings.TrimSpace(prefix)
 	mine := map[string]bool{}
@@ -72,10 +97,10 @@ func (v Verifier) outsideScope(ctx context.Context, req contract.VerifyRequest) 
 		}
 	}
 	if len(outside) == 0 || !pathList(req.ScopeFiles, filepath.Join(req.Dir, prefix), changed) {
-		return ""
+		return "", ""
 	}
 	return "This task is limited to its file list (" + strings.Join(req.ScopeFiles, ", ") + "), and your change touches " +
-		strings.Join(outside, ", ") + ". Undo those changes. If the task cannot be done without them, block it and say why.\n"
+		strings.Join(outside, ", ") + ". Undo those changes. If the task cannot be done without them, block it and say why.\n", ""
 }
 
 // allowed reports whether a task with this file list may change file.

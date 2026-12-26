@@ -477,6 +477,97 @@ func TestBudgetsOrchCannotEditWriteNothing(t *testing.T) {
 	}
 }
 
+// linkOut moves root's file to a folder of its own and leaves a link to it.
+func linkOut(t *testing.T, root, rel string) (target string) {
+	t.Helper()
+	path := filepath.Join(root, rel)
+	target = filepath.Join(t.TempDir(), filepath.Base(rel))
+	if err := os.Rename(path, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+// A later file cannot be replaced after others were written: they go back.
+func TestAFailedSecondWriteLeavesNothingWritten(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a read-only folder")
+	}
+	for _, rel := range []string{".orchestrator/config.yaml", ".orchestrator/budgets.yaml"} {
+		root := project(t)
+		dir := filepath.Dir(linkOut(t, root, rel))
+		if err := os.Chmod(dir, 0o500); err != nil { // #nosec G302 -- a folder of this test's own
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // #nosec G302
+		before := files(t, root)
+		if _, err := Apply(existing(economic(root))); err == nil {
+			t.Fatalf("%s: applied into a read-only folder", rel)
+		}
+		for f, was := range files(t, root) {
+			if was != before[f] {
+				t.Errorf("%s: %s was left written", rel, f)
+			}
+		}
+	}
+}
+
+func TestLinkedFilesStayLinks(t *testing.T) {
+	root := project(t)
+	rels := []string{".orchestrator/config.yaml", ".orchestrator/budgets.yaml", ".orchestrator/model_router.yaml", "tasks.json"}
+	targets := map[string]string{}
+	for _, rel := range rels {
+		targets[rel] = linkOut(t, root, rel)
+	}
+	before := files(t, root)
+	apply(t, economic(root))
+	for _, rel := range rels {
+		if info, err := os.Lstat(filepath.Join(root, rel)); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("%s is no longer a link (%v)", rel, err)
+		}
+		if read(t, filepath.Dir(targets[rel]), filepath.Base(rel)) == before[rel] {
+			t.Errorf("%s: the file it leads to was not written", rel)
+		}
+	}
+}
+
+// A write replaces the file, never cuts it short in place: who holds the old
+// one still reads it whole.
+func TestWritesReplaceTheFile(t *testing.T) {
+	root := project(t)
+	const router = ".orchestrator/model_router.yaml"
+	held := filepath.Join(root, "held")
+	if err := os.Link(filepath.Join(root, router), held); err != nil {
+		t.Fatal(err)
+	}
+	before := read(t, root, router)
+	apply(t, economic(root))
+	if read(t, root, "held") != before {
+		t.Error("the router was rewritten in place")
+	}
+}
+
+// Going back removes a file that was not there.
+func TestKeepRemovesWhatWasNotThere(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	restore, err := keep(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("a: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("%s is still there (%v)", path, err)
+	}
+}
+
 // A second run leaves every file as it was and says it changed nothing.
 func TestApplyingTwiceChangesNothing(t *testing.T) {
 	simple := func(root string) Request {

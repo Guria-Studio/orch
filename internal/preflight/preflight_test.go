@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -85,6 +87,8 @@ func TestCheckRoutes(t *testing.T) {
 			source(todo("T-1", "opencode/gone")), []string{}},
 		"a list with nothing to read reports nothing": {map[string]string{"opencode": "echo log in first"},
 			source(todo("T-1", "opencode/gone")), []string{}},
+		"a list that hides models reports nothing": {map[string]string{"codex": `echo '{"models":[{"slug":"other","visibility":"list"}]}'`},
+			source(todo("T-1", "codex/unused")), []string{}},
 		"a route with no ready task": {map[string]string{"opencode": lists, "claude": "exit 0"},
 			source(blocked, todo("T-1", "claude/sonnet")), []string{}},
 		"no ready task asks nothing": {nil, source(blocked), []string{}},
@@ -267,5 +271,141 @@ func TestCheckOCRNotReady(t *testing.T) {
 	src.Config.Verify.Reviewer = "claude"
 	if g := got(Check(context.Background(), src)); len(g) != 0 {
 		t.Errorf("another reviewer: %q", g)
+	}
+}
+
+// A server's daemon has a short PATH and its runs the login one: what is
+// looked up and started is the run's.
+func TestCheckLooksWhereTheRunWould(t *testing.T) {
+	fakeCLIs(t, map[string]string{"claude": "exit 0", "opencode": lists, "ocr": "echo open-code-review v99.0.0"})
+	login := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	fakeCLIs(t, nil) // this process's own: git alone
+	ctx := router.WithEnv(context.Background(), login)
+
+	src := source(todo("T-1", "claude/sonnet"), todo("T-2", "opencode/gone"))
+	src.Root = t.TempDir()
+	src.Config.Verify.Enabled, src.Config.Verify.Review = true, true
+	src.Config.Verify.Reviewer, src.Config.Verify.ReviewModel = "ocr", "vendor/model-1"
+	problems := Check(ctx, src)
+	if g, want := got(problems), []string{"model_not_listed opencode/gone", "ocr_not_ready "}; !slices.Equal(g, want) {
+		t.Fatalf("problems = %q, want %q", g, want)
+	}
+	if strings.Contains(problems[1].Detail, "not installed") {
+		t.Errorf("ocr is on the run's PATH: %s", problems[1].Detail)
+	}
+}
+
+// Everything asked before a run is asked at once and given up on together:
+// what did not answer is not a problem to show.
+func TestCheckIsQuick(t *testing.T) {
+	const hang = "exec /bin/sleep 60"
+	for name, ocr := range map[string]string{
+		"ocr's version": hang,
+		"ocr's key":     `[ "$1" = version ] && echo open-code-review v99.0.0 && exit 0; ` + hang,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeCLIs(t, map[string]string{"opencode": hang, "ocr": ocr})
+			home := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(home, ".orch", "ocr"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			src := source(todo("T-1", "opencode/gone"))
+			src.Root = t.TempDir()
+			src.Config.Verify.Enabled, src.Config.Verify.Review = true, true
+			src.Config.Verify.Reviewer, src.Config.Verify.ReviewModel = "ocr", "vendor/model-1"
+
+			start := time.Now()
+			problems := Check(context.Background(), src)
+			if took := time.Since(start); took > 6*time.Second {
+				t.Errorf("took %s", took)
+			}
+			// Not approved is known without asking anyone.
+			if g := got(problems); !slices.Equal(g, []string{"ocr_not_ready "}) {
+				t.Fatalf("problems = %q", g)
+			}
+			for _, no := range []string{"did not answer", "could not", "failed"} {
+				if strings.Contains(problems[0].Detail, no) {
+					t.Errorf("detail says %q: %s", no, problems[0].Detail)
+				}
+			}
+		})
+	}
+}
+
+// approvedOCR gives this test a HOME with an approval on file, for another
+// project, so that reading the approval asks git for this one's origin.
+func approvedOCR(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	path, err := approvals.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if err := approvals.ApproveOCR(path, other, approvals.OCR{Provider: "openrouter", Model: "vendor/model-1"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeGit is git, but for `git -C <dir> config`, which does what script says.
+func fakeGit(t *testing.T, script string) string {
+	t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("needs git")
+	}
+	return `[ "$3" = config ] && ` + script + `; exec ` + git + ` "$@"`
+}
+
+// An approval that could not be read is not a missing one.
+func TestCheckDoesNotCallAnUnreadApprovalMissing(t *testing.T) {
+	for name, c := range map[string]struct {
+		config string
+		said   bool
+	}{
+		"cut off":         {"exec /bin/sleep 60", false},
+		"git cannot tell": {"exit 2", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			script := fakeGit(t, "{ "+c.config+"; }")
+			approvedOCR(t)
+			fakeCLIs(t, map[string]string{"claude": "exit 0"})
+			git := filepath.Join(os.Getenv("PATH"), "git")
+			if err := os.Remove(git); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(git, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { // #nosec G306 -- a fake git must be executable
+				t.Fatal(err)
+			}
+			src := source(todo("T-1", "claude/sonnet"))
+			src.Root = t.TempDir()
+			src.Config.Verify.Enabled, src.Config.Verify.Review = true, true
+			src.Config.Verify.Reviewer, src.Config.Verify.ReviewModel = "ocr", "vendor/model-1"
+
+			var detail string
+			for _, p := range Check(context.Background(), src) {
+				detail += p.Detail
+			}
+			if strings.Contains(detail, "is not approved") {
+				t.Errorf("detail: %s", detail)
+			}
+			if said := strings.Contains(detail, "could not tell whether Open Code Review is approved"); said != c.said {
+				t.Errorf("said = %v: %s", said, detail)
+			}
+		})
+	}
+}
+
+// opencode reads the project's own configuration: it is asked there.
+func TestCheckAsksForModelsInTheProject(t *testing.T) {
+	fakeCLIs(t, map[string]string{"opencode": `[ -f opencode.json ] && echo opencode/gone; echo opencode/listed`})
+	src := source(todo("T-1", "opencode/gone"))
+	src.Root = t.TempDir()
+	if err := os.WriteFile(filepath.Join(src.Root, "opencode.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if g := got(Check(context.Background(), src)); len(g) != 0 {
+		t.Errorf("problems = %q", g)
 	}
 }

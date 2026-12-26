@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // DirtyCheckout is the folder that has branch checked out with uncommitted
@@ -14,7 +15,9 @@ func DirtyCheckout(ctx context.Context, root, branch string) string {
 	defer cancel()
 	git := func(dir string, args ...string) string {
 		// #nosec G204 -- fixed git subcommands on the project and a folder git named.
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+		cmd.WaitDelay = time.Second // a child that keeps the pipe does not outlive the deadline
+		out, err := cmd.Output()
 		if err != nil {
 			return ""
 		}
