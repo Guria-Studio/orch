@@ -523,7 +523,12 @@ dispatched on this tick; no attempt, no event, lock released, defer reason
 F29.2.T3). Two ups in a row resume it: `route_resumed`,
 `ServerBack`, and the tasks dispatch on the next refill. Anything else starts the count
 again. A server paused again within 10 minutes of resuming writes its event but sends no
-second `ServerDown`.
+`ServerDown`; if that pause is still on 10 minutes later, it sends it then. `ServerBack`
+follows only a pause whose `ServerDown` was sent. A semi-mode yes holds only for the task
+definition and effective route it was given for. While a task is ready and waits for
+something else, its server is asked again once the answer is 5 s old, so that a freed slot
+does not go to a task of lower priority. A paused address that no route leads to any more,
+because pi's `models.json` changed, ends with `route_resumed` and no message.
 
 A paused route keeps the run open, as a capped provider does; the others go on. The
 30-minute warning names the server. Nothing is stored: after a crash or a new run, the
@@ -553,15 +558,18 @@ Verify: `go test ./internal/engine`
 ### F29.2.T3 — Classify after a failure
 
 For a failed or timed-out attempt of a route with a server, in `supervise`
-(`engine/reaper.go:44`, already off the loop). The error message only, never the whole
-output, is matched, lower case. The operator's stop wins, and an attempt that exited well
+(`engine/reaper.go:44`, already off the loop). Only the CLI's own structured error is
+matched, lower case: never the output, and never an error message that is a line of it
+(each adapter says which it is, `providers.Result.ErrorStructured`; agy's never is, so
+there only the probe decides). A status code counts where it is a whole number, so
+`12,403` holds no 403. The operator's stop wins, and an attempt that exited well
 is never reclassified.
 
 | Case | What orch does |
 |---|---|
 | The message holds a 401 or 403 status, `unauthorized`, `forbidden` or `invalid api key` | `server_down`; pause the server at once, reason `key` |
 | The probe is not up | `server_down`; pause the server, reason `down` |
-| Up, and the message holds `econnrefused`, `connection refused`, `connection error`, `enotfound` or `fetch failed` | `server_down` |
+| Up, and the message holds `econnrefused`, `connection refused`, `connection error`, `enotfound`, `fetch failed`, `econnreset` or `socket hang up`, or is `terminated` and no more (the connection cut half way) | `server_down` |
 | Up, and the failure is `transient` by a 5xx (`internal server error`, `bad gateway`, `service unavailable`, `gateway timeout`, a 500/502/503/504 status), or the message holds `out of memory` | `server_down` |
 | Else | as today |
 
@@ -577,6 +585,13 @@ and goes back in the retry queue with **the same attempt number** and route, 15 
 
 Three `server_down` in a row on one server with the probe up pause it with reason
 `failing`.
+
+**The bound of a task.** A task gets 5 `server_down` attempts in a row with the server
+answering without spending a try. From the next one on, such an
+attempt is the task's own failure, with the class its message has and the normal
+treatment, hand-over included. Other tasks' ends do not touch the count; only an end of
+another kind of the same task resets it. An attempt with the probe down never counts, nor
+does one with a rejected key: the server is waited for, and the key is a person's to fix. The count is in memory, so a new run starts it over.
 
 **Resuming `key` and `failing`.** A probe cannot resume them, since the server was already
 answering: after 10 minutes the server resumes by itself (`route_resumed`) and the tasks

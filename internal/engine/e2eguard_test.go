@@ -9,21 +9,7 @@ import (
 	"testing"
 
 	"github.com/Guria-Studio/orch/internal/model"
-	"github.com/Guria-Studio/orch/internal/state"
 )
-
-// TaskEvents is the fake's side of the mark.
-func (b *fakeBackend) TaskEvents(_ context.Context, taskID string) ([]state.Event, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var out []state.Event
-	for _, e := range b.events {
-		if e.taskID == taskID {
-			out = append(out, state.Event{EventType: e.eventType, TaskID: e.taskID, Extra: e.extra})
-		}
-	}
-	return out, nil
-}
 
 // resultVerifier answers each call with the next result, then the last one.
 type resultVerifier struct {

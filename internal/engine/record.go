@@ -29,7 +29,9 @@ const (
 	EventIDSpoof  = "id_spoof_detected"
 	EventRetry    = "retry"
 	EventEscalate = "escalate"
-	EventBlock    = "block"
+	// causeAttempt is the cause of the third-attempt escalation.
+	causeAttempt = "attempt"
+	EventBlock   = "block"
 	// EventBudgetPause marks the run parking until a provider window resets.
 	EventBudgetPause = "budget_pause"
 	// EventBudgetResumed marks the end of that wait, once, with the seconds
@@ -418,6 +420,12 @@ func (r StateRecorder) TaskComments(ctx context.Context, taskID string) ([]json.
 		return nil, err
 	}
 	return t.Comments, nil
+}
+
+// TaskEvents reads a task's events, oldest first, for its hand-over and for
+// the mark a failed E2E test leaves.
+func (r StateRecorder) TaskEvents(ctx context.Context, taskID string) ([]project.Event, error) {
+	return r.Backend.Events(ctx, taskID, 0)
 }
 
 // TaskPR reads the pull request URL recorded for a task; "" when it has none.

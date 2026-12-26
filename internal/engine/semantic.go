@@ -183,7 +183,11 @@ func (p *CIPoller) semanticBlocked(ctx context.Context, s *Scheduler, row state.
 		return true
 	}
 	task, ok := s.Queue.Task(row.ID)
-	route, routed := s.Routes[task.Model]
+	_, route, routed, err := s.currentRoute(ctx, task)
+	if err != nil {
+		s.logger().Warn("semantic collision: the task's route is not known; trying again", "task", row.ID, "err", err)
+		return false
+	}
 	if !ok || !routed {
 		s.logger().Warn("semantic collision: the task or its route is not in this run; blocking", "task", row.ID)
 		p.block(ctx, s, row, reason, false)

@@ -10,25 +10,13 @@ import (
 	"github.com/Guria-Studio/orch/internal/state"
 )
 
-// eventReader reads a task's events back, for the mark an E2E failure leaves.
-type eventReader interface {
-	TaskEvents(ctx context.Context, taskID string) ([]state.Event, error)
-}
-
-var _ eventReader = StateRecorder{}
-
-// TaskEvents is every event of a task, oldest first.
-func (r StateRecorder) TaskEvents(ctx context.Context, taskID string) ([]state.Event, error) {
-	return r.Backend.Events(ctx, taskID, 0)
-}
-
 // e2eMark reports whether an E2E test of the task failed with no passed verify
 // since in which the E2E really ran, at which commit and with what reason. No
 // block, send-back, new run or accept ends it: only that pass. Without
 // verify.e2e_smoke there is no mark. Events that cannot be read leave the task
 // marked with no commit, so a changed test is not let through unseen.
 func (s *Scheduler) e2eMark(id string) (marked bool, head, reason string) {
-	events, ok := s.Backend.(eventReader)
+	events, ok := s.Backend.(TaskEventReader)
 	if !ok || !s.Opts.Cfg.Verify.E2EByMoment() {
 		return false, "", ""
 	}
@@ -114,7 +102,7 @@ const maxFailedTests = contract.MaxFailedTests
 // and every test that failed since the last good pass, by suite.
 func (s *Scheduler) fillE2EMark(req *VerifyRequest, id string) {
 	req.E2EMarked, req.E2EFailedHead, _ = s.e2eMark(id)
-	events, ok := s.Backend.(eventReader)
+	events, ok := s.Backend.(TaskEventReader)
 	if !ok || !req.E2EMarked {
 		return
 	}

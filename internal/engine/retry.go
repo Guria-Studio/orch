@@ -33,6 +33,8 @@ type RetryItem struct {
 	// EarliestAt is when the backoff expires. The refill loop skips an item
 	// whose time has not come rather than sleeping — the loop already ticks.
 	EarliestAt time.Time
+	// Ask says semi mode has not been asked about this hand-over yet.
+	Ask bool
 }
 
 // RetryDecision is what the reaper concluded about a failed dispatch.

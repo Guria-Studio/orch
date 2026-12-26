@@ -177,7 +177,7 @@ func parseGeminiStream(exitCode int, text string) (Result, bool) {
 	if !r.Success {
 		switch {
 		case result.Error != nil && result.Error.Message != "":
-			r.ErrorMessage = result.Error.Message
+			r.ErrorMessage, r.ErrorStructured = result.Error.Message, true
 		case exitCode != 0:
 			r.ErrorMessage = fmt.Sprintf("gemini exited with code %d", exitCode)
 		default:

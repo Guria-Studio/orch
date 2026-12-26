@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Guria-Studio/orch/internal/atomize"
+	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/estimate"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
@@ -191,13 +193,9 @@ func newAtomizeCmd(flags *projectFlags) *cobra.Command {
 
 			// Merged again under the task editor's lock, onto tasks.json as it is
 			// now: an edit that landed since the preview is kept (#531).
-			var written atomize.MergeDiff
-			backupPath, err := project.MutateTasks(paths.StateDir(), tasksPath, !noBackup, func(tf *model.TasksFile) error {
-				*tf, written = atomize.MergeTasks(*tf, parse.Tasks)
-				return nil
-			})
+			written, backupPath, err := writeMerged(cmd.Context(), paths, cfg, tasksPath, !noBackup, parse.Tasks)
 			if err != nil {
-				return fmt.Errorf("write %s: %w", tasksPath, err)
+				return err
 			}
 			if _, err := fmt.Fprintf(out, "✓ Escrito: %s\n", tasksPath); err != nil {
 				return err
@@ -232,6 +230,44 @@ func newAtomizeCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().BoolVar(&allAuthors, "all-authors", false,
 		"With --from-issues: import issues by anyone, not only the repo's collaborators")
 	return cmd
+}
+
+// writeMerged merges parsed into tasks.json as it is now, under the task
+// editor's lock, and records a task_edited for each task whose model that
+// changes: a hand-over from the old model ends with it (F29).
+func writeMerged(ctx context.Context, paths config.Paths, cfg config.Config, tasksPath string, backup bool,
+	parsed []atomize.ParsedTask,
+) (atomize.MergeDiff, string, error) {
+	var written atomize.MergeDiff
+	var moved []string
+	backupPath, err := project.MutateTasks(paths.StateDir(), tasksPath, backup, func(tf *model.TasksFile) error {
+		before := map[string]string{}
+		for _, t := range tf.Tasks {
+			before[t.ID] = t.Model
+		}
+		*tf, written = atomize.MergeTasks(*tf, parsed)
+		for _, t := range tf.Tasks {
+			if old, ok := before[t.ID]; ok && old != t.Model {
+				moved = append(moved, t.ID)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return written, "", fmt.Errorf("write %s: %w", tasksPath, err)
+	}
+	if len(moved) == 0 {
+		return written, backupPath, nil
+	}
+	backend, closeDB, err := openBackend(ctx, paths, cfg)
+	if err != nil {
+		return written, backupPath, fmt.Errorf("%s is saved, but recording the new models failed: %w", tasksPath, err)
+	}
+	defer func() { _ = closeDB() }()
+	if err := project.RecordModelEdits(ctx, backend, "atomize", moved); err != nil {
+		return written, backupPath, fmt.Errorf("%s is saved, but %w", tasksPath, err)
+	}
+	return written, backupPath, nil
 }
 
 // noteNewInBacklog says that the tasks --apply just added are in backlog,

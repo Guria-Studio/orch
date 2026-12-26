@@ -79,7 +79,7 @@ func (PiProvider) Parse(exitCode int, output []byte) Result {
 	if !r.Success {
 		switch {
 		case last != nil && asString(last["errorMessage"]) != "":
-			r.ErrorMessage = asString(last["errorMessage"])
+			r.ErrorMessage, r.ErrorStructured = asString(last["errorMessage"]), true
 		case firstPlainLine(output) != "":
 			r.ErrorMessage = firstPlainLine(output)
 		case n == 0:

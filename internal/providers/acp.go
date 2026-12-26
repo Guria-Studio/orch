@@ -77,7 +77,7 @@ func (ACPProvider) Parse(exitCode int, output []byte) Result {
 	if !r.Success {
 		switch {
 		case res != nil && res.Error != "":
-			r.ErrorMessage = res.Error
+			r.ErrorMessage, r.ErrorStructured = res.Error, true
 		case res != nil:
 			r.ErrorMessage = fmt.Sprintf("the ACP agent ended its turn with %q (exit=%d)", res.StopReason, exitCode)
 		case firstPlainLine(output) != "":
