@@ -96,7 +96,9 @@ starting a second copy. *Quit orch* in the tray menu or ⌘Q ends it.
    reveal in the Finder, rename, and move to the Trash (`~/.Trash`; nothing is
    deleted for good; a server's file goes to that server's trash, see
    [Remote servers](#remote-servers)). Nothing is overwritten and nothing
-   leaves the project.
+   leaves the project. The expanded folders follow the disk: what an agent or
+   another program creates, renames or deletes shows within about two seconds
+   while the window is visible.
    A text file opens in an editor (Monaco, bundled, nothing from a CDN):
    ⌘S saves, and a save is refused when the file changed on disk since it
    was opened (*Reload* or *Overwrite*). A dot marks a tab with unsaved

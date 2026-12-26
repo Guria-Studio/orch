@@ -17,6 +17,7 @@ import { fmt, useT } from "../i18n";
 import { setPathDrag } from "../composer";
 import { errorText as codedErrorText } from "../coded";
 import { codedToast, toast, toastError, toasts } from "../toasts";
+import { fileWatch } from "../fileWatch";
 import { FILES_DRAG_TYPE, moves, normalize, readFilesDrag, refusal, setFilesDrag, transfer, type Move } from "../fileTransfer";
 import { reportTransfer } from "../fileTransferReport";
 import { remoteGuard, type GuardedAction, type ServersState } from "../servers";
@@ -724,27 +725,63 @@ function Highlight({ text, q }: { text: string; q: string }) {
   );
 }
 
+const sameEntries = (a: Entry[], b: Entry[]) => a.length === b.length && a.every((e, i) => e.path === b[i].path && e.name === b[i].name && e.dir === b[i].dir);
+
 function Level({ root, rel, depth, selected, onOpen, dropped }: { root: string; rel: string; depth: number; selected: string; onOpen: (path: string) => void; dropped: Dropped }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState("");
   const { editing, menuPath, openMenu, online, dragStart, dragOver, dragEnd, drop, cut, sel, focus, setFocus, rowClick, reading } = useContext(TreeCtx);
   const t = useT();
   useEffect(() => setEntries(null), [root, rel]);
+  // Reads can finish out of order: one that started before the listing on screen is dropped.
+  const started = useRef(0);
+  const shown = useRef(0);
+  const read = useCallback(
+    (failed: (err: unknown) => void, live: () => boolean) => {
+      const n = ++started.current;
+      const newer = () => live() && n > shown.current;
+      const listing = Files.List(root, rel);
+      listing.then(
+        (e) => {
+          if (!newer()) return;
+          shown.current = n;
+          setError("");
+          // The same listing keeps the old array, so nothing renders again.
+          setEntries((old) => (old && sameEntries(old, e ?? []) ? old : (e ?? [])));
+        },
+        (err) => newer() && failed(err),
+      );
+      return listing;
+    },
+    [root, rel],
+  );
   // Reads again after a drop or a Refresh, without the spinner, so the tree does not blink.
   // While the server is offline nothing is read: the last listing stays, and a read when it connects again refreshes it.
   useEffect(() => {
     if (!online) return;
     let cancelled = false;
-    const listing = Files.List(root, rel);
-    reading(listing);
-    listing.then(
-      (e) => !cancelled && (setError(""), setEntries(e ?? [])),
-      (err) => !cancelled && setError(errorText(err, root)),
-    );
+    reading(read((err) => setError(errorText(err, root)), () => !cancelled));
     return () => {
       cancelled = true;
     };
-  }, [root, rel, dropped.n, online, reading]);
+  }, [root, read, dropped.n, online, reading]);
+  // A row that had the focus and is no longer listed would leave the tree with no row in the Tab order.
+  useEffect(() => {
+    const prefix = rel ? `${rel}/` : "";
+    if (!entries || !focus.startsWith(prefix)) return;
+    const name = focus.slice(prefix.length).split("/")[0];
+    if (name && !entries.some((e) => e.name === name)) setFocus("");
+  }, [entries]); // eslint-disable-line react-hooks/exhaustive-deps -- only a new listing can remove the row
+  // A change on disk lists this folder again, saying nothing: a failure keeps the listing on screen.
+  useEffect(() => {
+    if (!online) return;
+    let cancelled = false;
+    const stop = fileWatch.watchDir(root, rel, () => void read(() => {}, () => !cancelled));
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [root, rel, read, online]);
   const pad = { paddingLeft: 8 + depth * 12 };
   if (!entries && !online) return null; // never listed before the server went away
   if (error && online) return <div className="truncate py-1 text-2xs text-red-400" style={pad} title={error}>{error}</div>;
