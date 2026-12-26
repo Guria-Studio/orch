@@ -154,8 +154,10 @@ pi/qwen-local:
 
 | Answer | Means |
 |---|---|
+| any answer with the header `Ngrok-Error-Code` | down: ngrok answered, not the server |
 | 2xx, 401 or 403 | up: something answered |
-| anything else, an error, a timeout | down |
+| 404, 405 or 501 | up: something answered and has no `/models` |
+| anything else (5xx, a redirect), an error, a timeout | down |
 
 A probe cannot tell whether the server accepts the agent's key. A rejected one shows
 when the agent runs (F29.2.T3).

@@ -1899,6 +1899,11 @@ directory. A `baseUrl` written on one model of the provider is not looked at. Wr
 `server:` to say another address, or `server: none` and orch neither reads the file
 for that route nor probes it.
 
+A server with no `/models` (404, 405 or 501) counts as answering, so a tunnel
+that answers 404 for a server that is gone is not seen as down; ngrok says so in
+a header, and that one is. Other 4xx, a 5xx, a redirect or no answer is down.
+`server: none` turns the check off.
+
 A server behind a public tunnel needs a key, set in the agent's own configuration; orch never reads it.
 
 **A small task's prompt carries its section of the spec (F28).** On a small route

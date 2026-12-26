@@ -197,8 +197,10 @@ func readPiProviders(path string) (map[string]piProvider, error) {
 }
 
 // Probe asks the server for /models; nil is up. A 2xx, a 401 or a 403 is up:
-// something answered. It sends no credential, follows no redirect and reads no
-// body. A nil client is http.DefaultClient. The error names the server only as
+// something answered. So are a 404, a 405 and a 501: a healthy server may have
+// no /models. An answer with Ngrok-Error-Code is down whatever its status: it
+// is ngrok's, not the server's (a gone agent is a 404). It sends no
+// credential, follows no redirect and reads no body. A nil client is http.DefaultClient. The error names the server only as
 // RedactServer does.
 func Probe(ctx context.Context, client *http.Client, server string) error {
 	u, err := url.Parse(server)
@@ -230,10 +232,15 @@ func Probe(ctx context.Context, client *http.Client, server string) error {
 		return probeError(name, server, err)
 	}
 	_ = resp.Body.Close() // only the status counts
-	switch {
-	case resp.StatusCode >= 200 && resp.StatusCode < 300,
-		resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
-		return nil
+	if code := resp.Header.Get("Ngrok-Error-Code"); code == "" {
+		switch {
+		case resp.StatusCode >= 200 && resp.StatusCode < 300:
+			return nil
+		case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden,
+			resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusMethodNotAllowed,
+			resp.StatusCode == http.StatusNotImplemented:
+			return nil
+		}
 	}
 	return fmt.Errorf("model server %s: answered %d", name, resp.StatusCode)
 }

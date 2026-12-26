@@ -169,18 +169,27 @@ func TestPiAgentDir(t *testing.T) {
 func TestProbeAnswers(t *testing.T) {
 	for _, c := range []struct {
 		status int
+		ngrok  string // Ngrok-Error-Code of the answer
 		up     bool
 	}{
-		{200, true}, {204, true}, {299, true}, {401, true}, {403, true},
-		{301, false}, {302, false}, {400, false}, {404, false}, {429, false}, {500, false}, {503, false},
+		{200, "", true}, {204, "", true}, {299, "", true}, {401, "", true}, {403, "", true},
+		// Something answered and has no /models.
+		{404, "", true}, {405, "", true}, {501, "", true},
+		// ngrok answering for an agent that is gone.
+		{404, "ERR_NGROK_3200", false}, {200, "ERR_NGROK_3200", false},
+		{301, "", false}, {302, "", false}, {400, "", false}, {410, "", false}, {429, "", false},
+		{500, "", false}, {502, "", false}, {503, "", false}, {530, "", false},
 	} {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if c.ngrok != "" {
+				w.Header().Set("Ngrok-Error-Code", c.ngrok)
+			}
 			w.WriteHeader(c.status)
 		}))
 		err := Probe(context.Background(), s.Client(), s.URL+"/v1")
 		s.Close()
 		if (err == nil) != c.up {
-			t.Errorf("status %d: Probe = %v, want up %v", c.status, err, c.up)
+			t.Errorf("status %d %s: Probe = %v, want up %v", c.status, c.ngrok, err, c.up)
 		}
 	}
 }
