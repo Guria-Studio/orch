@@ -1,3 +1,4 @@
+import type { ProjectTasks } from "../api";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Personal } from "../../bindings/github.com/Guria-Studio/orch/desktop";
 import type { PersonalHook, PersonalState } from "../../bindings/github.com/Guria-Studio/orch/desktop/models";
@@ -19,7 +20,7 @@ const SETTLE = 600;
 type Load = { state: PersonalState | null; loading: boolean; error: string; notice: "changed" | { failed: string } | null };
 const EMPTY: Load = { state: null, loading: true, error: "", notice: null };
 
-export function PersonalSettings({ folders, root, onTerminal }: { folders: { root: string; name: string }[]; root: string; onTerminal?: (root: string, command: string) => void }) {
+export function PersonalSettings({ folders, root, onTerminal }: { folders: { root: string; name: string; project?: ProjectTasks | null }[]; root: string; onTerminal?: (root: string, command: string) => void }) {
   const t = useT();
   const [picked, setPicked] = useState(root);
   const folder = folders.find((f) => f.root === picked)?.root ?? folders.find((f) => f.root === root)?.root ?? folders[0]?.root ?? "";
@@ -98,7 +99,7 @@ export function PersonalSettings({ folders, root, onTerminal }: { folders: { roo
         </p>
       )}
       {state && (
-        <OCRSection key={folder} ocr={state.server ? null : (state.ocr ?? null)} server={state.server} held={held} onApprove={(shown) => void approve(() => Personal.ApproveOCR(folder, shown))} onRun={(command) => onTerminal?.(folder, command)} />
+        <OCRSection key={folder} project={folders.find((f) => f.root === folder)?.project ?? null} onSaved={() => void read()} ocr={state.server ? null : (state.ocr ?? null)} server={state.server} held={held} onApprove={(shown) => void approve(() => Personal.ApproveOCR(folder, shown))} onRun={(command) => onTerminal?.(folder, command)} />
       )}
       {state?.server && <OnServer commands={state.commands ?? []} />}
       {state && !state.server && (
