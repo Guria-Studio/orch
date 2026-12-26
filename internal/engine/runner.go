@@ -468,14 +468,15 @@ func (r *Runner) pollsCI() bool {
 // it. The poller moves it on: a red PR goes back with its logs, a green one
 // finishes. A person's return to todo drops the PR, so theirs is dispatched.
 // What a person asked for on the PR itself is not held: it goes on over the
-// branch, and the poller leaves it alone.
+// branch, and the poller leaves it alone. An approval that nothing can check,
+// with verify off, is held: its pull request waits for the approved work.
 func (r *Runner) holdOpenPRs() {
 	if !r.pollsCI() || r.Attempts == nil {
 		return
 	}
 	s, told := r.Scheduler, map[string]bool{}
 	s.holdsPR = func(ctx context.Context, id string) bool {
-		if s.commentsOwed(ctx, id) || s.approvalOwed(ctx, id) {
+		if s.approvalOwed(ctx, id) {
 			return false
 		}
 		row, err := r.Attempts.Task(ctx, id)
@@ -487,7 +488,22 @@ func (r *Runner) holdOpenPRs() {
 			return true
 		case row.PRURL == "":
 			return false
-		case row.CIStatus == CIStatusFailure && !told[id]:
+		}
+		// Before the comments: the approval is the later word on the work.
+		if _, approved := s.e2eApproval(ctx, id); approved {
+			// approvalOwed said no: this run does not verify.
+			if !told[id] {
+				told[id] = true
+				s.logger().Warn("not dispatching a task with an approved test change that nothing can check; "+
+					"turn `verify` on, or `orch task set --id "+id+" --status todo` starts it again",
+					"task", id, "pr", row.PRURL)
+			}
+			return true
+		}
+		if s.commentsOwed(ctx, id) {
+			return false
+		}
+		if row.CIStatus == CIStatusFailure && !told[id] {
 			// Not polled: only a person can say what happens to it.
 			told[id] = true
 			s.logger().Warn("not dispatching a task whose pull request is red; `orch task set --id "+id+

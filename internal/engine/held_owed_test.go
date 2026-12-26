@@ -123,8 +123,9 @@ func TestAnApprovedChangeIsPublishedWhateverTheCI(t *testing.T) {
 		t.Run(ci, func(t *testing.T) {
 			c := newChangedTest(t, true)
 			agents, created := c.agents(t), c.v.created
-			setCI(t, c.crashFixture, ci)
 			c.accept(t)
+			// Accept cleared it: a sweep that read the row before writes it after.
+			setCI(t, c.crashFixture, ci)
 			c.pollsCI = true
 
 			c.run(t)
@@ -132,6 +133,26 @@ func TestAnApprovedChangeIsPublishedWhateverTheCI(t *testing.T) {
 			c.wantPublished(t, agents, created)
 		})
 	}
+}
+
+// With verify turned off after the approval nothing can check the approved
+// work, and no agent starts from the base over its pull request. Turned on
+// again, it is checked and published.
+func TestAnApprovalWaitsWhileVerifyIsOff(t *testing.T) {
+	c := newChangedTest(t, true)
+	agents, created := c.agents(t), c.v.created
+	c.accept(t)
+	c.pollsCI = true
+	c.runID = "run-off"
+	c.s.Opts.Cfg.Verify.Enabled = false
+
+	runPR(t, c.crashFixture, c.v, config.Guard{})
+
+	if row := c.row(t); c.agents(t) != agents || row.Status != model.StatusTodo || row.PRURL != commentedPR {
+		t.Fatalf("status %s, pr %q, %d agents ran", row.Status, row.PRURL, c.agents(t)-agents)
+	}
+	c.run(t)
+	c.wantPublished(t, agents, created)
 }
 
 // The next run finds the dead one's row, or only the task left in progress:
