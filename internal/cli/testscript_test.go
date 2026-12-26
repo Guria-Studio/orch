@@ -37,7 +37,21 @@ func TestMain(m *testing.M) {
 // script execs, whose PATH holds the script's fakes, does not go through it.
 type withoutCLIs struct{ m *testing.M }
 
-func (w withoutCLIs) Run() int { return testenv.Run(w.m) }
+// It also gives them a codex home of their own: `install-skills --target codex`
+// writes under CODEX_HOME, or ~/.codex without it. A script's `orch` has the
+// script's environment, with no real home in it.
+func (w withoutCLIs) Run() int {
+	codex, err := os.MkdirTemp("", "orch-test-codex-")
+	if err == nil {
+		defer func() { _ = os.RemoveAll(codex) }()
+		err = os.Setenv("CODEX_HOME", codex)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tests: no codex home:", err)
+		return 1
+	}
+	return testenv.Run(w.m)
+}
 
 // fixtureDir is testdata/parity-project at the repo root — the same real
 // project scripts/parity.sh uses. See its README.md for how it was built.
