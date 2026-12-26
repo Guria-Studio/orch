@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -281,6 +282,10 @@ type Scheduler struct {
 	// nothing more (F29).
 	handedOver []string
 	capped     bool
+	// holdsPR reports a task whose open pull request keeps it off a fresh
+	// dispatch; held is its last answers.
+	holdsPR func(context.Context, string) bool
+	held    map[string]bool
 	// onStart is the Started of the retry being spawned.
 	onStart func(context.Context)
 	// verifyAttempts counts each task's local verify send-backs.
@@ -497,6 +502,15 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 	}) {
 		if !s.mayStart(task.ID) {
 			continue
+		}
+		// One whose finished work waits on the verify is not started again.
+		if _, unverified := s.unverified[task.ID]; !unverified && s.holdsPR != nil {
+			if s.held == nil {
+				s.held = map[string]bool{}
+			}
+			if s.held[task.ID] = s.holdsPR(ctx, task.ID); s.held[task.ID] {
+				continue
+			}
 		}
 		if s.draining {
 			break
@@ -1360,7 +1374,7 @@ func PromptPathFor(stateDir, taskID string) string {
 
 // startableReady is the ready set less what --max-tasks holds back.
 func (s *Scheduler) startableReady(opts ReadyOpts) []model.Task {
-	ready := s.Queue.Ready(opts)
+	ready := slices.DeleteFunc(s.Queue.Ready(opts), func(t model.Task) bool { return s.held[t.ID] })
 	if !s.capReached() {
 		return ready
 	}
