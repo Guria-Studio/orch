@@ -81,7 +81,7 @@ var EventFields = map[string]EventSpec{
 	"e2e_report":   written("attempt", "passed", "failed", "flaky", "skipped", "report", "suite"),
 	"e2e_approved": written("head_sha", "files", "accepted_by", "pid"),
 
-	"agent_stalled": written("attempt", "reason", "silent_s"),
+	"agent_stalled": written("attempt", "reason", "silent_s", "cut_after_s"),
 	// vague, when true: the call may be different work (project.IsLoop).
 	"agent_looping": written("attempt", "reason", "call", "repeats", "vague"),
 	// silent_s closes a silence, reason a loop.

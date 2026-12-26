@@ -80,6 +80,8 @@ type CIBackend interface {
 	// of the event and the column disagreeing, and the arithmetic only ever
 	// showed its off-by-one with ci_max_retries > 1.
 	IncrementCIAttempts(ctx context.Context, taskID string) (int, error)
+	// SetCIAttempts puts the counter back: 0 for the target of a hand-over.
+	SetCIAttempts(ctx context.Context, taskID string, n int) error
 }
 
 // CIWorktree is the slice of internal/worktree the poller needs: bringing a
@@ -88,6 +90,8 @@ type CIBackend interface {
 type CIWorktree interface {
 	Recreate(ctx context.Context, taskID string) (string, error)
 	MergeBase(ctx context.Context, taskID, baseBranch string) (worktree.MergeResult, error)
+	// UndoMerge takes back a merge of the base nothing was added to.
+	UndoMerge(ctx context.Context, taskID string) error
 	Push(ctx context.Context, taskID string) error
 	Remove(ctx context.Context, taskID string) error
 }
@@ -154,11 +158,13 @@ type CIPoller struct {
 	// ponytail: in memory, so a restarted run grants retry.conflict again;
 	// a tasks_runtime column if that ever matters.
 	conflictAttempts map[string]int
-	// sendFails counts the polls that could not send each task back to its
-	// agent, or publish its merge (unsent); staleConflicts, those on which
-	// the forge still called a conflict what the branch already holds. In
-	// memory: a restarted run counts afresh, and ends at the same place.
-	sendFails, staleConflicts map[string]int
+	// sendFails is, per task, the polls in a row that could not send it back
+	// to its agent or publish its merge (unsent); staleConflicts, those on
+	// which the forge still called a conflict what the branch already holds.
+	// In memory: a restarted run counts afresh, and ends at the same place.
+	sendFails, staleConflicts map[string]*failRun
+	// polls numbers the sweeps, so that a failRun knows it is still going.
+	polls int
 	// semanticWarned is the tasks whose warn-mode semantic collisions were
 	// recorded at the merge already, so a merge retry does not repeat them.
 	semanticWarned map[string]bool
@@ -188,6 +194,7 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 		return 0, nil
 	}
 	p.lastPoll = now
+	p.polls++
 
 	pending, err := p.Backend.TasksWithPendingCI(ctx)
 	if err != nil {
@@ -196,6 +203,8 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 
 	acted := 0
 	green := map[string]state.TaskRuntime{}
+	// calm are the PRs read as neither red nor conflicting.
+	var calm []string
 	for _, row := range pending {
 		if s.commentsWaiting(ctx, row.ID) {
 			continue // line comments came after this row was read
@@ -222,6 +231,9 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 			s.logger().Warn("reading CI status failed; will retry next poll",
 				"task", row.ID, "pr", row.PRURL, "err", err)
 			continue
+		}
+		if state != vcs.CIFailure && state != vcs.CIConflict {
+			calm = append(calm, row.ID)
 		}
 		if state != vcs.CINone {
 			delete(p.noChecksSince, row.ID)
@@ -260,6 +272,7 @@ func (p *CIPoller) Poll(ctx context.Context, s *Scheduler) (int, error) {
 	if p.queueOn() {
 		acted += p.processQueue(ctx, s, pending, green)
 	}
+	p.forget(calm)
 	return acted, nil
 }
 
@@ -380,16 +393,6 @@ func (p *CIPoller) ciLimit() int {
 	return p.maxRetries()
 }
 
-// ciAllowance is the count of red CIs at which row's PR is spent: the limit,
-// and on top of it what was gone when a red CI on this same PR handed the task
-// over, so that the target gets exactly the limit.
-func (p *CIPoller) ciAllowance(h *project.Handover, row state.TaskRuntime) int {
-	if h != nil && h.Cause == causeCI && h.PRURL == row.PRURL {
-		return p.ciLimit() + h.CIAttempts
-	}
-	return p.ciLimit()
-}
-
 // ciTarget is where a red CI hands a task over to.
 type ciTarget struct {
 	key   string
@@ -406,14 +409,7 @@ func (p *CIPoller) ciSpentOn(ctx context.Context, s *Scheduler, row state.TaskRu
 		p.ciSpent(ctx, s, row)
 		return nil, false
 	}
-	h, err := s.handoverOf(ctx, task)
-	if err == nil && row.CIAttempts < p.ciAllowance(h, row) {
-		return nil, true
-	}
-	var route model.RouteEntry
-	if err == nil {
-		_, route, ok, err = s.currentRoute(ctx, task)
-	}
+	_, route, ok, err := s.currentRoute(ctx, task)
 	switch {
 	case err != nil:
 		p.unsent(ctx, s, row, ciUnsent, "its route is not known: "+err.Error())
@@ -437,35 +433,83 @@ func (p *CIPoller) ciSpentOn(ctx context.Context, s *Scheduler, row state.TaskRu
 
 // ciSpent is the one exit of a task whose red CI reached its limit.
 func (p *CIPoller) ciSpent(ctx context.Context, s *Scheduler, row state.TaskRuntime) {
+	// The count of a task a red CI handed over is its target's alone, so the
+	// reason says whose each was.
+	if task, ok := s.Queue.Task(row.ID); ok {
+		if h, err := s.handoverOf(ctx, task); err == nil && h != nil && h.Cause == causeCI {
+			p.block(ctx, s, row, fmt.Sprintf("CI failed: %d attempt(s) on %s, the route it was handed over to, after %d on %s",
+				row.CIAttempts, h.To, h.CIAttempts, h.From), false)
+			return
+		}
+	}
 	// "Blocked after 0 CI attempts" says nothing: then the reason is sent.
 	p.block(ctx, s, row, "CI failed", row.CIAttempts > 0)
 }
 
-// How many polls may fail to send a task back, or see a conflict that is no
-// longer there, before the task is blocked. GitHub takes seconds to
-// recompute a PR after a push; ten polls are about five minutes.
+// A PR that cannot be sent back or published, or that the forge keeps calling
+// a conflict it no longer has, blocks its task only after this many polls in a
+// row AND this long since the first: a locked key after sleep is not for good,
+// and GitHub takes seconds to recompute a PR after a push.
 const (
-	sendBackTries      = 3
+	sendBackPolls      = 5
 	staleConflictPolls = 10
+	failingFor         = 15 * time.Minute
 )
 
-// unsent counts a poll that could not do what row's PR needs, and blocks the
-// task at the last try: a red PR must not hold the run for ever. Reports
-// whether it blocked.
-func (p *CIPoller) unsent(ctx context.Context, s *Scheduler, row state.TaskRuntime, what, why string) bool {
-	if p.sendFails == nil {
-		p.sendFails = map[string]int{}
+// failRun is a run of polls that met the same problem.
+type failRun struct {
+	polls, last int // how many, and the sweep that met it last
+	since       time.Time
+}
+
+// failing counts this sweep in the task's run of m, and reports whether it has
+// had both the polls and the time.
+func (p *CIPoller) failing(m *map[string]*failRun, taskID string, polls int, now time.Time) (*failRun, bool) {
+	if *m == nil {
+		*m = map[string]*failRun{}
 	}
-	p.sendFails[row.ID]++
-	s.logger().Warn(what, "task", row.ID, "why", why, "try", p.sendFails[row.ID])
-	if p.sendFails[row.ID] < sendBackTries {
+	r := (*m)[taskID]
+	if r == nil {
+		r = &failRun{since: now}
+		(*m)[taskID] = r
+	}
+	r.polls, r.last = r.polls+1, p.polls
+	return r, r.polls >= polls && now.Sub(r.since) >= failingFor
+}
+
+// forget ends the runs of the calm PRs: their problem is no longer there. One
+// this sweep met anyway, or whose merge is being verified, goes on.
+func (p *CIPoller) forget(calm []string) {
+	for _, id := range calm {
+		delete(p.staleConflicts, id)
+		if _, verifying := p.reverifying[id]; verifying {
+			continue
+		}
+		if r := p.sendFails[id]; r != nil && r.last != p.polls {
+			delete(p.sendFails, id)
+		}
+	}
+}
+
+// unblockHint is how the person goes on from a task the poller gave up on.
+func unblockHint(taskID string) string {
+	return "; fix that, then run it again with `orch task set --id " + taskID + " --status todo`"
+}
+
+// unsent counts a poll that could not do what row's PR needs, and blocks the
+// task once it has had its polls and its time: a red PR must not hold the run
+// for ever. Reports whether it blocked.
+func (p *CIPoller) unsent(ctx context.Context, s *Scheduler, row state.TaskRuntime, what, why string) bool {
+	r, spent := p.failing(&p.sendFails, row.ID, sendBackPolls, s.now())
+	s.logger().Warn(what, "task", row.ID, "why", why, "polls", r.polls)
+	if !spent {
 		return false
 	}
-	p.block(ctx, s, row, truncateReason(what+": "+why), false)
+	p.block(ctx, s, row, keepTail(what+": "+why, unblockHint(row.ID)), false)
 	return true
 }
 
-// sent forgets row's failed tries: it went back, was pushed or is settled.
+// sent forgets row's failed polls: it went back, was pushed or is settled.
 func (p *CIPoller) sent(taskID string) {
 	delete(p.sendFails, taskID)
 	delete(p.staleConflicts, taskID)
@@ -482,6 +526,14 @@ func (p *CIPoller) sent(taskID string) {
 // nothing. A merge that will not go through after mergeMaxAttempts finishes
 // the task anyway, as before, with the PR open and the reason recorded.
 func (p *CIPoller) ciSucceeded(ctx context.Context, s *Scheduler, row state.TaskRuntime) bool {
+	// A count of 0 reads as green at first try (the report's first pass).
+	if task, ok := s.Queue.Task(row.ID); ok && row.CIAttempts == 0 {
+		if h, err := s.handoverOf(ctx, task); err == nil && h != nil && h.Cause == causeCI {
+			if err := p.Backend.SetCIAttempts(ctx, row.ID, 1); err != nil {
+				s.logger().Error("recording the earlier red CI failed", "task", row.ID, "err", err)
+			}
+		}
+	}
 	if !p.AutoMerge {
 		p.semanticBlocked(ctx, s, row) // records only: a person merges
 		p.finishTask(ctx, s, row, CIStatusSuccess, "CI passed")
@@ -696,7 +748,7 @@ func (p *CIPoller) ciFailed(ctx context.Context, s *Scheduler, row state.TaskRun
 	// never actually start: it would just sit until the process exits. Same
 	// unresolved failure, so it is left pending CI for the next run rather
 	// than spending a retry — or blocking the task — on nothing (#248).
-	if s.Draining() || s.capped {
+	if s.Draining() || s.capped || s.setBack(row.ID) {
 		return
 	}
 	var to *ciTarget
@@ -722,21 +774,23 @@ func (p *CIPoller) ciFailed(ctx context.Context, s *Scheduler, row state.TaskRun
 		return
 	}
 
-	// The counter goes up AFTER the re-dispatch is queued. If the process
-	// dies between the two, the task is queued with the count unchanged and
-	// the next run tries again — biased towards retrying once too often
-	// rather than giving up too early, which for CI is the right side.
-	//
-	// The attempt number in the event is the one the write hands back, not
-	// arithmetic on the row we read: the row is a snapshot from the start of
-	// the sweep, and a number computed here could disagree with the column.
+	// The counter goes up when the agent starts (countStart), so a run that
+	// ends first leaves the dispatch unspent.
+	if err := p.Backend.SetTaskCIStatus(ctx, row.ID, CIStatusPending); err != nil {
+		s.logger().Error("resetting CI status failed", "task", row.ID, "err", err)
+	}
+}
+
+// countStart counts the dispatch a red CI asked for, now that it has started.
+//
+// The attempt number in the event is the one the write hands back, not
+// arithmetic on the row: the row is a snapshot from the start of a sweep, and
+// could disagree with the column.
+func (p *CIPoller) countStart(ctx context.Context, s *Scheduler, row state.TaskRuntime) {
 	attempt, err := p.Backend.IncrementCIAttempts(ctx, row.ID)
 	if err != nil {
 		s.logger().Error("incrementing CI attempts failed", "task", row.ID, "err", err)
 		attempt = row.CIAttempts + 1
-	}
-	if err := p.Backend.SetTaskCIStatus(ctx, row.ID, CIStatusPending); err != nil {
-		s.logger().Error("resetting CI status failed", "task", row.ID, "err", err)
 	}
 	p.emit(ctx, s, EventCIFailureRetry, row, map[string]any{
 		"pr_url": row.PRURL, "attempt": attempt,
@@ -799,8 +853,19 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 	}
 
 	if to != nil {
-		// The hand-over comes before the reopening: a run that dies between
-		// the two finds the task on the target.
+		// The target starts its own count. The count goes first: dying before
+		// the hand-over is written leaves the task's route with tries again,
+		// never the target without its own. And the hand-over comes before the
+		// reopening: a run that dies between the two finds the task on the
+		// target.
+		unrecorded := func(err error) bool {
+			p.dropWorktree(ctx, s, row.ID)
+			p.unsent(ctx, s, row, ciUnsent, "the hand-over could not be recorded: "+err.Error())
+			return false
+		}
+		if err := p.Backend.SetCIAttempts(ctx, row.ID, 0); err != nil {
+			return unrecorded(err)
+		}
 		if err := s.recordHandover(ctx, task, to.route.Backend, to.key, causeCI, 0, map[string]any{
 			"attempt":        1,
 			"from_cli_model": route.CLIModel,
@@ -809,7 +874,10 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 			"ci_attempts":    row.CIAttempts,
 			"pr_url":         row.PRURL,
 		}); err != nil {
-			return never("the hand-over could not be recorded: " + err.Error())
+			if back := p.Backend.SetCIAttempts(ctx, row.ID, row.CIAttempts); back != nil {
+				s.logger().Error("putting the CI count back failed", "task", row.ID, "err", back)
+			}
+			return unrecorded(err)
 		}
 		s.startAfresh(task.ID)
 		s.logger().Warn("handing the task over", "task", task.ID, "from", task.Model, "to", to.key, "cause", causeCI)
@@ -817,6 +885,7 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 			s.Notify.HandedOver(ctx, task.ID, task.Model, to.key, causeCI, 0)
 		}
 		route = to.route
+		row.CIAttempts = 0
 	}
 
 	// The backend has to be reopened to `todo` here, not just the in-memory
@@ -827,12 +896,15 @@ func (p *CIPoller) redispatch(ctx context.Context, s *Scheduler, row state.TaskR
 	// agent is spawned anyway on a task the database still calls done
 	// (#251).
 	if err := reopenOnPR(ctx, s, row, task, route, wtPath, "CI failed; re-dispatching with logs"); err != nil {
+		// Just rebuilt: nothing in it that the next try does not write again.
+		p.dropWorktree(ctx, s, row.ID)
 		p.unsent(ctx, s, row, ciUnsent, err.Error())
 		return false
 	}
 	p.sent(row.ID)
 	item := &s.retryQueue[len(s.retryQueue)-1]
-	item.EarliestAt, item.Ask = s.now().Add(p.CIBackoff), to != nil
+	item.EarliestAt = s.now().Add(p.CIBackoff)
+	item.Started = func(ctx context.Context) { p.countStart(ctx, s, row) }
 	p.emit(ctx, s, EventCIRedispatch, row, map[string]any{"pr_url": row.PRURL})
 	return true
 }
@@ -855,6 +927,10 @@ func reopenOnPR(ctx context.Context, s *Scheduler, row state.TaskRuntime, task m
 	if err := s.Queue.MarkTodo(row.ID); err != nil {
 		return fmt.Errorf("resetting the task to todo failed: %w", err)
 	}
+	// The question of a red CI's hand-over is asked until its target has
+	// started once: the count is its own.
+	h, err := s.handoverOf(ctx, task)
+	ask := err == nil && h != nil && h.Cause == causeCI && row.CIAttempts == 0
 	// The attempts are numbered from 1 again, so a hand-over counts from there.
 	delete(s.attemptBase, row.ID)
 	s.retryQueue = append(s.retryQueue, RetryItem{
@@ -865,6 +941,7 @@ func reopenOnPR(ctx context.Context, s *Scheduler, row state.TaskRuntime, task m
 		// point is to get the fix in front of the agent while the logs are
 		// fresh.
 		EarliestAt: s.now(),
+		Ask:        ask,
 	})
 	s.ciRetryPR[row.ID] = row.PRURL
 	s.retryWorktree[row.ID] = wtPath
@@ -886,7 +963,7 @@ const conflictBlockReason = "the PR conflicts with its base branch, so CI will n
 func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskRuntime) bool {
 	// The same guards as ciFailed: a retry outstanding has not pushed yet,
 	// and one queued while draining would never start.
-	if s.inFlightIDs()[row.ID] || s.retryQueueIDs()[row.ID] || s.Draining() || s.capped {
+	if s.inFlightIDs()[row.ID] || s.retryQueueIDs()[row.ID] || s.Draining() || s.capped || s.setBack(row.ID) {
 		return false
 	}
 	if _, running := p.reverifying[row.ID]; running {
@@ -903,6 +980,7 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 		merge, err = p.Worktree.MergeBase(ctx, row.ID, base)
 	}
 	if err != nil {
+		delete(p.staleConflicts, row.ID)
 		p.dropWorktree(ctx, s, row.ID)
 		return p.unsent(ctx, s, row, conflictBlockReason, "merging the base into its worktree failed: "+err.Error())
 	}
@@ -918,14 +996,12 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 			// The branch already holds the base: the forge has not yet
 			// recomputed the PR since the last push. Ask again next poll.
 			p.dropWorktree(ctx, s, row.ID)
-			if p.staleConflicts == nil {
-				p.staleConflicts = map[string]int{}
-			}
-			p.staleConflicts[row.ID]++
-			if p.staleConflicts[row.ID] < staleConflictPolls {
+			delete(p.sendFails, row.ID) // the merge went through
+			if _, spent := p.failing(&p.staleConflicts, row.ID, staleConflictPolls, s.now()); !spent {
 				return false
 			}
-			p.block(ctx, s, row, conflictBlockReason+": the forge still reports a conflict, though the branch holds "+base, false)
+			p.block(ctx, s, row, keepTail(conflictBlockReason+": the forge still reports a conflict, though the branch holds "+base,
+				unblockHint(row.ID)), false)
 			return true
 		}
 		delete(p.staleConflicts, row.ID)
@@ -937,6 +1013,7 @@ func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskR
 		}
 		return p.pushMerged(ctx, s, row, base, false, false)
 	}
+	delete(p.staleConflicts, row.ID)
 
 	files := strings.Join(merge.Conflicts, ", ")
 	if p.conflictAttempts[row.ID] >= p.ConflictRetries {
@@ -1115,6 +1192,10 @@ func (p *CIPoller) pushMerged(ctx context.Context, s *Scheduler, row state.TaskR
 
 // dropWorktree removes a worktree the poller rebuilt and no agent will use.
 func (p *CIPoller) dropWorktree(ctx context.Context, s *Scheduler, taskID string) {
+	// Or the next Recreate keeps orch's own merge on a salvage branch.
+	if err := p.Worktree.UndoMerge(ctx, taskID); err != nil {
+		s.logger().Warn("undoing the merge of the base failed", "task", taskID, "err", err)
+	}
 	if err := p.Worktree.Remove(ctx, taskID); err != nil {
 		s.logger().Warn("conflict retry: removing the worktree failed", "task", taskID, "err", err)
 	}

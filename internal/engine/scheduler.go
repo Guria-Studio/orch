@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +91,8 @@ type InFlight struct {
 	// one: it died while the work was verified, and this run finishes the
 	// attempt (#1006). "" for this run's own.
 	RunID string
+	// cut is set when the watch ended the attempt's agent (F29.6).
+	cut *cutMark
 }
 
 // SchedulerOptions configures one run.
@@ -262,6 +265,8 @@ type Scheduler struct {
 	// procProbe reads an agent's process group for the watch's liveness
 	// (#524); nil is readProcGroup. Tests swap it.
 	procProbe func(pgid int) (procStats, error)
+	// procList lists the machine's processes for a cut; nil is listProcs.
+	procList func() ([]procInfo, error)
 	// retryWorktree is the worktree a retry runs in, by task, with the
 	// feedback file saying what failed: the one the poller rebuilt for a CI
 	// retry, or the one a failed local verify kept.
@@ -281,6 +286,12 @@ type Scheduler struct {
 	// nothing more (F29).
 	handedOver []string
 	capped     bool
+	// holdsPR reports a task whose open pull request keeps it off a fresh
+	// dispatch; held is its last answers.
+	holdsPR func(context.Context, string) bool
+	held    map[string]bool
+	// onStart is the Started of the retry being spawned.
+	onStart func(context.Context)
 	// verifyAttempts counts each task's local verify send-backs.
 	verifyAttempts map[string]int
 	// verifyRejected is what the local verify last rejected, by task, until
@@ -500,6 +511,15 @@ func (s *Scheduler) Refill(ctx context.Context) (int, error) {
 		if !s.mayStart(task.ID) {
 			continue
 		}
+		// One whose finished work waits on the verify is not started again.
+		if _, unverified := s.unverified[task.ID]; !unverified && s.holdsPR != nil {
+			if s.held == nil {
+				s.held = map[string]bool{}
+			}
+			if s.held[task.ID] = s.holdsPR(ctx, task.ID); s.held[task.ID] {
+				continue
+			}
+		}
 		if s.draining {
 			break
 		}
@@ -638,7 +658,9 @@ func (s *Scheduler) drainRetryQueue(ctx context.Context) (int, error) {
 			}
 		}
 
+		s.onStart = item.Started
 		ok, err := s.spawnOne(ctx, item.Task, s.routeFor(item.Route), item.Attempt)
+		s.onStart = nil
 		if err != nil {
 			remaining = append(remaining, item)
 			s.retryQueue = remaining
@@ -694,6 +716,16 @@ func (s *Scheduler) askOperator(task model.Task) (stop, dispatch bool) {
 		// conservative reading: do not dispatch, do not stop the run.
 		return false, false
 	}
+}
+
+// dispatchNote begins the note of the move to in progress that a dispatch
+// makes; reclaimStranded reads it back.
+const dispatchNote = "dispatched to "
+
+// setBack reports whether the operator put id off or skipped it at the
+// question: nothing sends it again this run.
+func (s *Scheduler) setBack(id string) bool {
+	return s.deferred[id] || s.deferReasons[id] == "skipped-by-operator"
 }
 
 // spawnOne applies the gating order and starts one child. Port of
@@ -967,7 +999,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// process, and a crashed run leaves no task-level trace to reconcile.
 	if s.Backend != nil {
 		if err := s.Backend.Transition(ctx, task.ID, model.StatusInProgress,
-			"dispatched to "+string(route.Backend)+"/"+route.CLIModel); err != nil {
+			dispatchNote+string(route.Backend)+"/"+route.CLIModel); err != nil {
 			s.logger().Error("recording in-progress failed", "task", task.ID, "err", err)
 		}
 	}
@@ -994,6 +1026,12 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// starts at once, so a slow database never delays the task's timeout;
 	// recorded only holds back its verify_started, which must not land
 	// before its own dispatch.
+	// Before the dispatch is recorded: what it writes of "the latest attempt"
+	// means the one before.
+	if s.onStart != nil {
+		s.onStart(ctx)
+	}
+
 	recorded := make(chan struct{})
 	defer close(recorded)
 	go s.supervise(sp.PID, task, d, sp, attempt, server, s.serverDowns[task.ID], logFrom, recorded)
@@ -1365,7 +1403,7 @@ func PromptPathFor(stateDir, taskID string) string {
 
 // startableReady is the ready set less what --max-tasks holds back.
 func (s *Scheduler) startableReady(opts ReadyOpts) []model.Task {
-	ready := s.Queue.Ready(opts)
+	ready := slices.DeleteFunc(s.Queue.Ready(opts), func(t model.Task) bool { return s.held[t.ID] })
 	if !s.capReached() {
 		return ready
 	}

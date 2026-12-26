@@ -196,12 +196,17 @@ func readPiProviders(path string) (map[string]piProvider, error) {
 	return file.Providers, nil
 }
 
-// Probe asks the server for /models; nil is up. A 2xx, a 401 or a 403 is up:
-// something answered. So are a 404, a 405 and a 501: a healthy server may have
-// no /models. An answer with Ngrok-Error-Code is down whatever its status: it
-// is ngrok's, not the server's (a gone agent is a 404). It sends no
-// credential, follows no redirect and reads no body. A nil client is http.DefaultClient. The error names the server only as
-// RedactServer does.
+// Probe asks the server for /models; nil is up. Down is no answer (refused,
+// timeout, DNS, TLS), an answer with Ngrok-Error-Code (ngrok's, not the
+// server's), or a 502, 503, 504, 520 to 527 or 530: a proxy or a tunnel with
+// nothing behind it. Any other status is up: something answered, and a route
+// nobody asked to have checked is not held for how it answers /models.
+//
+// It follows the environment's proxy, which pi may not, so a server down
+// through one is asked again without it, within the same probeTimeout; up if
+// either answers. It sends no credential, follows no redirect and reads no
+// body. A nil client is http.DefaultClient. The error names the server only as
+// RedactServer does, and never a proxy.
 func Probe(ctx context.Context, client *http.Client, server string) error {
 	u, err := url.Parse(server)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -227,22 +232,59 @@ func Probe(ctx context.Context, client *http.Client, server string) error {
 	c := *client
 	c.Jar = nil
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	direct := withoutProxy(c.Transport, req)
+	if direct == nil {
+		return ask(&c, req, name, server, false)
+	}
+	first, done := context.WithTimeout(ctx, probeTimeout/2)
+	defer done()
+	err = ask(&c, req.WithContext(first), name, server, true)
+	if err == nil {
+		return nil
+	}
+	c.Transport = direct
+	if ask(&c, req, name, server, false) == nil {
+		return nil
+	}
+	return err
+}
+
+// withoutProxy is transport with no proxy, nil when none applies to req.
+func withoutProxy(transport http.RoundTripper, req *http.Request) *http.Transport {
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	t, ok := transport.(*http.Transport)
+	if !ok || t.Proxy == nil {
+		return nil
+	}
+	if proxy, err := t.Proxy(req); err == nil && proxy == nil {
+		return nil
+	}
+	direct := t.Clone()
+	direct.Proxy = nil
+	direct.DisableKeepAlives = true // this one is used once
+	return direct
+}
+
+// ask sends the request once; nil is up.
+func ask(c *http.Client, req *http.Request, name, server string, proxied bool) error {
 	resp, err := c.Do(req)
 	if err != nil {
+		if proxied && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+			// The transport's words may hold the proxy's address.
+			return fmt.Errorf("model server %s: no answer through the proxy", name)
+		}
 		return probeError(name, server, err)
 	}
 	_ = resp.Body.Close() // only the status counts
-	if code := resp.Header.Get("Ngrok-Error-Code"); code == "" {
-		switch {
-		case resp.StatusCode >= 200 && resp.StatusCode < 300:
-			return nil
-		case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden,
-			resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusMethodNotAllowed,
-			resp.StatusCode == http.StatusNotImplemented:
-			return nil
-		}
+	code := resp.StatusCode
+	gateway := code >= 502 && code <= 504 || code >= 520 && code <= 527 || code == 530
+	if !gateway && resp.Header.Get("Ngrok-Error-Code") == "" {
+		return nil
 	}
-	return fmt.Errorf("model server %s: answered %d", name, resp.StatusCode)
+	return fmt.Errorf("model server %s: answered %d", name, code)
 }
 
 // probeError words a failed request. It wraps only the context's own errors:
