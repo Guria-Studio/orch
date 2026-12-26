@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -133,6 +134,40 @@ func (s *Scheduler) canTake(ctx context.Context, backend model.Backend) bool {
 	return err != nil || decision.OK
 }
 
+// atCap reports whether the run has made every hand-over it may.
+func (s *Scheduler) atCap() bool {
+	limit := s.Opts.Cfg.Supervision.MaxHandovers
+	return limit > 0 && len(s.handedOver) >= limit
+}
+
+// capDetail is how a capped run and its blocked tasks say what happened.
+func (s *Scheduler) capDetail() string {
+	return fmt.Sprintf("%s (%d in this run)", model.HandoverCapReached, len(s.handedOver))
+}
+
+// capRun blocks the task that would be one hand-over too many, and stops the
+// run from starting anything more.
+func (s *Scheduler) capRun(ctx context.Context, entry *InFlight, out Outcome, to string, backend model.Backend, cause string) error {
+	id, count := entry.Task.ID, len(s.handedOver)
+	if s.Backend != nil {
+		if err := s.Backend.AppendEngineEvent(ctx, s.Opts.RunID, EventHandoverCapped, id, string(backend), map[string]any{
+			"from_route": entry.Task.Model, "route": to, "cause": cause,
+			"count": count, "after_s": int(out.Duration.Seconds()),
+		}); err != nil {
+			s.logger().Error("recording the hand-over cap failed", "task", id, "err", err)
+		}
+	}
+	// Once a run, though more of its agents may still ask.
+	if !s.capped {
+		s.capped = true
+		s.logger().Warn("hand-over cap reached; the run starts no more tasks", "task", id, "handed_over", s.handedOver)
+		if s.Notify != nil {
+			s.Notify.HandoverCapped(ctx, id, count, slices.Clone(s.handedOver))
+		}
+	}
+	return s.blockTask(ctx, entry, s.capDetail(), out)
+}
+
 // noRoute is why a task with nowhere to go is blocked. reason is cut so that
 // what to set survives the length a reason is kept at.
 func noRoute(reason string) string {
@@ -175,6 +210,9 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 	if !ok {
 		return s.blockTask(ctx, entry, noRoute(why), out)
 	}
+	if s.atCap() {
+		return s.capRun(ctx, entry, out, key, route.Backend, cause)
+	}
 	if err := s.recordHandover(ctx, entry.Task, route.Backend, key, cause, int(out.Duration.Seconds()), map[string]any{
 		"attempt":        entry.Attempt + 1,
 		"from_cli_model": entry.Route.CLIModel,
@@ -184,6 +222,7 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 	}); err != nil {
 		return s.blockTask(ctx, entry, truncateReason("the hand-over could not be recorded: "+err.Error()), out)
 	}
+	s.handedOver = append(s.handedOver, id)
 	s.logger().Warn("handing the task over", "task", id, "from", entry.Task.Model, "to", key, "cause", cause)
 
 	// The target starts from nothing: its own tries, send-backs, time and

@@ -575,7 +575,7 @@ func (p *CIPoller) ciFailed(ctx context.Context, s *Scheduler, row state.TaskRun
 	// never actually start: it would just sit until the process exits. Same
 	// unresolved failure, so it is left pending CI for the next run rather
 	// than spending a retry — or blocking the task — on nothing (#248).
-	if s.Draining() {
+	if s.Draining() || s.capped {
 		return
 	}
 	if row.CIAttempts >= p.maxRetries() {
@@ -721,7 +721,7 @@ const conflictBlockReason = "the PR conflicts with its base branch, so CI will n
 func (p *CIPoller) ciConflict(ctx context.Context, s *Scheduler, row state.TaskRuntime) bool {
 	// The same guards as ciFailed: a retry outstanding has not pushed yet,
 	// and one queued while draining would never start.
-	if s.inFlightIDs()[row.ID] || s.retryQueueIDs()[row.ID] || s.Draining() {
+	if s.inFlightIDs()[row.ID] || s.retryQueueIDs()[row.ID] || s.Draining() || s.capped {
 		return false
 	}
 	if _, running := p.reverifying[row.ID]; running {

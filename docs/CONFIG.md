@@ -1202,7 +1202,7 @@ verify:
 
 Work that fails is not pushed. The task goes back to its agent in the same
 worktree, with the failure in `.orch-ci-feedback.md` and the prompt telling it
-to read that file first. After `max_attempts` send-backs, the task is blocked
+to read that file first. After `max_attempts` send-backs (it counts send-backs, not tries), the task is blocked
 with the failure as its reason. Each failed attempt is a `verify_failed` event
 (`sent_back: false` on the one that blocked the task), with the review's
 findings uncut under `findings` (`severity`, `file`, `line`, `title`, `detail`);
@@ -1570,8 +1570,7 @@ timeout fires first.
 
 What orch does when a [`task_size: small`](#model_routeryaml--the-routes) route
 cannot do its task: hand it to another route. All keys are optional.
-`max_handovers` and `cut_stuck_small` are read and checked but **do not change a
-run yet**.
+`cut_stuck_small` is read and checked but **does not change a run yet**.
 
 ```yaml
 supervision:
@@ -1622,6 +1621,14 @@ the guard finds something it blocks is not carried: the next agent starts
 without it, and it stays on the local salvage branch. An attempt that was
 resolving a merge and failed is not committed: the next agent gets the merge
 to resolve.
+
+**The cap.** One `orch run` hands over at most `max_handovers` tasks. The next
+one is blocked with `hand-over cap reached (<n> in this run)`, and the run starts
+nothing more, not even for a red CI or a conflict: running agents finish, and it
+ends `stuck`, exit 1, waiting for no CI, budget or server. Tasks not started stay
+`todo`, the last lines and the notification name the tasks handed over, and a new
+`orch run` counts from zero. A third-attempt escalation of a normal route does
+not count.
 
 ### `radar` — new (#482)
 

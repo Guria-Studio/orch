@@ -116,7 +116,7 @@ func latestBlockSignals(events []state.Event) map[string]blockSignal {
 		default:
 			continue
 		}
-		if reason, _ := e.Extra["reason"].(string); strings.Contains(reason, model.NoHandoverRoute) {
+		if reason, _ := e.Extra["reason"].(string); strings.Contains(reason, model.NoHandoverRoute) || strings.Contains(reason, model.HandoverCapReached) {
 			sig.kind = "no_route"
 		}
 		at, ok := state.ParseTS(e.TS)

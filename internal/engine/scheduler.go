@@ -276,6 +276,11 @@ type Scheduler struct {
 	// the attempts it had before it was handed over (F29).
 	tries       map[string]int
 	attemptBase map[string]int
+	// handedOver are the tasks this run took off their small routes, one entry
+	// per hand-over, and capped that it asked for one too many: it starts
+	// nothing more (F29).
+	handedOver []string
+	capped     bool
 	// verifyAttempts counts each task's local verify send-backs.
 	verifyAttempts map[string]int
 	// verifyRejected is what the local verify last rejected, by task, until
@@ -347,7 +352,7 @@ type Notifier interface {
 	// HandedOver announces a task that goes to another route, and why.
 	HandedOver(ctx context.Context, task, from, to, cause string, after time.Duration)
 	// HandoverCapped announces the run's cap on hand-overs.
-	HandoverCapped(ctx context.Context, task string, count int)
+	HandoverCapped(ctx context.Context, task string, count int, handed []string)
 }
 
 // PRRecorder writes a task's pull request URL. Separate from RecordBackend
@@ -453,7 +458,7 @@ func (s *Scheduler) Dispatched() int { return s.dispatched }
 // skipped rather than waited on, so a project with 300 ready tasks does not
 // turn one tick into a stall. The next tick retries it.
 func (s *Scheduler) Refill(ctx context.Context) (int, error) {
-	if s.draining {
+	if s.draining || s.capped {
 		return 0, nil
 	}
 

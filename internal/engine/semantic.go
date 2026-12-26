@@ -175,6 +175,10 @@ func (p *CIPoller) semanticBlocked(ctx context.Context, s *Scheduler, row state.
 	if len(block) == 0 {
 		return false
 	}
+	if s.capped {
+		// Not merged, and not sent back to an agent that would never start.
+		return true
+	}
 	s.recordCollisions(ctx, row.ID, row.LastBackend, collideAtMerge, block, true, nil)
 	reason := collisionReason(block)
 	s.logger().Warn("semantic collision with the base; not merging", "task", row.ID, "pr", row.PRURL, "reason", reason)

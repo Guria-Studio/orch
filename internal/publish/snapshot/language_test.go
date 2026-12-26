@@ -102,6 +102,10 @@ func TestBlockerReasonComesFromWhatBlockedIt(t *testing.T) {
 			{TaskID: "T", EventType: "fail", TS: "2026-09-06T00:00:00Z",
 				Extra: map[string]any{"failure_class": "transient", "reason": "500; " + model.NoHandoverRoute + ": set one"}},
 		}, genericBlockedReason["en"]},
+		{"blocked at the hand-over cap", []state.Event{
+			{TaskID: "T", EventType: "fail", TS: "2026-09-06T00:00:00Z",
+				Extra: map[string]any{"failure_class": "transient", "reason": "hand-over cap reached (3 in this run)"}},
+		}, genericBlockedReason["en"]},
 		{"a person blocked it: nothing in the log says why", nil, genericBlockedReason["en"]},
 	}
 	for _, c := range cases {

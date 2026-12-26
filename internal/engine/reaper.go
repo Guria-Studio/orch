@@ -248,6 +248,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		sentOn := sendBack
 		if verifyFailed && handover != "" {
 			_, _, sentOn = s.handoverTarget(ctx, entry.Route, entry.Task.Model)
+			sentOn = sentOn && !s.atCap()
 		}
 		s.recordVerify(ctx, entry, out.Verify, out.VerifyBaseMoved, sentOn)
 	}
