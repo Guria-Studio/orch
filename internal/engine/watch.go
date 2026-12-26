@@ -17,8 +17,9 @@ import (
 	"github.com/Guria-Studio/orch/internal/providers"
 )
 
-// Events the agent watch records about a running attempt (#487). Neither
-// stops it: they say what the operator would otherwise learn at the timeout.
+// Events the agent watch records about a running attempt (#487): they say what
+// the operator would otherwise learn at the timeout. Only a small task's agent
+// is also stopped (cut.go).
 const (
 	EventAgentStalled = "agent_stalled"
 	EventAgentLooping = "agent_looping"
@@ -113,9 +114,9 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 	stallAfter := time.Duration(cfg.StallAfterS) * time.Second
 	var stuck []notify.AgentStuck
 	for pid, e := range s.inFlight {
-		if e.Spawned.Exited() {
+		if e.Spawned.Exited() || e.cut != nil {
 			// The task is in flight until its work is verified, but there
-			// is no agent left to be stuck (#992).
+			// is no agent left to be stuck (#992), or orch is ending it.
 			continue
 		}
 		w := s.watches[pid]
@@ -150,7 +151,8 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 			w.prev = &cur
 		}
 		if silent := now.Sub(w.since); cfg.StallAfterS > 0 && silent >= stallAfter {
-			if doing, ok := s.judgeSilence(ctx, e, w, tail, now, silent, stallAfter); ok {
+			doing, ok := s.judgeSilence(ctx, e, w, tail, now, silent, stallAfter)
+			if ok && !s.cutStuck(pid, e, causeStalled, doing, silent) {
 				stuck = append(stuck, stuckMessage(e, doing, silent, false))
 			}
 		}
@@ -176,7 +178,9 @@ func (s *Scheduler) WatchAgents(ctx context.Context, now time.Time) {
 		if call, n := repeatedCall(calls, false); w.loop == nil && n >= loopRepeats {
 			w.loop = &call
 			s.recordLoop(ctx, e, call, n)
-			stuck = append(stuck, stuckMessage(e, call.full(), now.Sub(e.StartedAt), true))
+			if !s.cutStuck(pid, e, causeLooping, call.full(), 0) {
+				stuck = append(stuck, stuckMessage(e, call.full(), now.Sub(e.StartedAt), true))
+			}
 		} else if call, n := repeatedCall(tail, true); w.loop == nil && !w.loopedVague && n >= loopRepeats {
 			w.loopedVague = true
 			s.recordLoop(ctx, e, call, n)

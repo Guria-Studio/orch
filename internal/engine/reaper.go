@@ -188,6 +188,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		out.Result.ErrorMessage = "stopped by the operator"
 		out.Failure = ""
 	}
+	cut := !stopped && s.cutFailed(ctx, entry, &out)
 	s.spentUSD[entry.Task.ID] += out.Result.CostUSD
 
 	d := entry.Dispatch
@@ -217,7 +218,7 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// state backend is asked rather than the wrapper believed — the same rule
 	// handleFailure applies to a done — and a blocked task's branch is not
 	// published: tidied as a failure, it is committed locally and no further.
-	agentBlocked := !stopped && (out.Result.Success || serverDown) && s.taskStatusIs(ctx, entry.Task.ID, model.StatusBlocked)
+	agentBlocked := !stopped && (out.Result.Success || serverDown || entry.cut != nil) && s.taskStatusIs(ctx, entry.Task.ID, model.StatusBlocked)
 	// Work the local verify failed is not published either. While the agent
 	// has send-backs left its worktree is kept as it is, for the retry.
 	verifyFailed := !stopped && !agentBlocked && out.Result.Success && out.VerifyFailure != ""
@@ -242,6 +243,10 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	var handover string
 	if !stopped && !agentBlocked && !failingOver && !serverDown {
 		handover = s.handoverCause(ctx, entry, out, verifyFailed)
+	}
+	// A cut attempt is handed over at once, whatever else its log says.
+	if cut {
+		handover, failingOver = entry.cut.cause, false
 	}
 	sendBack := verifyFailed && handover == "" && s.verifyAttempts[entry.Task.ID] < s.verifyMax()
 	if !stopped && !agentBlocked && out.Result.Success {

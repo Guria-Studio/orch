@@ -90,6 +90,8 @@ type InFlight struct {
 	// one: it died while the work was verified, and this run finishes the
 	// attempt (#1006). "" for this run's own.
 	RunID string
+	// cut is set when the watch ended the attempt's agent (F29.6).
+	cut *cutMark
 }
 
 // SchedulerOptions configures one run.

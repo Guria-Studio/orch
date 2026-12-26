@@ -1574,15 +1574,26 @@ doing when its log tells; `agent_waiting`, `agent_resumed` and a vague
 `agent_looping` send nothing.
 `enabled: false` turns the messages off with the watch.
 
-Neither event stops the attempt: `orch task stop --id ID` does, and
-`timeout` still ends it. Keep `stall_after_s` under the task's timeout or the
-timeout fires first.
+**When an agent is stopped.** Only on a
+[`task_size: small`](#model_routeryaml--the-routes) route, and with
+[`supervision.cut_stuck_small`](#supervision--new-f29) on (the default): orch
+ends a stalled agent, or a looping one (never a `vague` repeat, never one that
+is waiting), and hands its task over, keeping its work. The attempt fails with
+class `stuck` and the reason `cut by orch: silent for …` or `cut by orch:
+repeating …`; the `escalate` event carries the cause (`stalled` or `looping`)
+and the last call in `doing`, and you get the hand-over message in place of
+"looks stuck". With no route to hand to, at `max_handovers`, or when the
+hand-over cannot be recorded, the task is blocked. A task the agent had marked
+done or blocked stays so, and a model server that is down is waited for.
+
+On any other route neither event stops the attempt: `orch task stop --id ID`
+does, and `timeout` still ends it. Keep `stall_after_s` under the task's timeout
+or the timeout fires first.
 
 ### `supervision` — new (F29)
 
 What orch does when a [`task_size: small`](#model_routeryaml--the-routes) route
 cannot do its task: hand it to another route. All keys are optional.
-`cut_stuck_small` is read and checked but **does not change a run yet**.
 
 ```yaml
 supervision:
