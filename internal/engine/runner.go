@@ -271,6 +271,7 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 		}
 		// Before any wait: a capped run starts nothing a wait could end in.
 		if s.capped && len(s.InFlight()) == 0 {
+			s.releaseQueued(ctx, "the run reached its cap before this retry started")
 			s.CleanupWorktrees(ctx)
 			detail := s.capDetail()
 			return runEnd{endStuck, detail}, 1, fmt.Errorf("%s: handed over %s; a new `orch run` goes on",
