@@ -208,6 +208,18 @@ func (p *GitLabProvider) CILogs(prURL string) (string, error) {
 }
 
 func (p *GitLabProvider) MergePR(prURL string, squash, auto bool) error {
+	return p.merge(prURL, squash, auto)
+}
+
+// MergeHead is HeadMerger's.
+func (p *GitLabProvider) MergeHead(prURL, sha string) error {
+	if sha == "" {
+		return errNoHead
+	}
+	return p.merge(prURL, true, false, "--sha", sha)
+}
+
+func (p *GitLabProvider) merge(prURL string, squash, auto bool, more ...string) error {
 	if err := checkBinary("glab"); err != nil {
 		return err
 	}
@@ -223,6 +235,7 @@ func (p *GitLabProvider) MergePR(prURL string, squash, auto bool) error {
 	if auto {
 		args = append(args, "--when-pipeline-succeeds")
 	}
+	args = append(args, more...)
 	if _, err := run("glab", p.env(), args...); err != nil {
 		if authErr := checkAuth("glab", p.env()); authErr != nil {
 			return authErr

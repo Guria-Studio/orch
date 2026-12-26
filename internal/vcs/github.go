@@ -465,6 +465,18 @@ func (p *GitHubProvider) MergeQueueActive(prURL, baseBranch string) (bool, error
 }
 
 func (p *GitHubProvider) MergePR(prURL string, squash, auto bool) error {
+	return p.merge(prURL, squash, auto)
+}
+
+// MergeHead is HeadMerger's.
+func (p *GitHubProvider) MergeHead(prURL, sha string) error {
+	if sha == "" {
+		return errNoHead
+	}
+	return p.merge(prURL, true, false, "--match-head-commit", sha)
+}
+
+func (p *GitHubProvider) merge(prURL string, squash, auto bool, more ...string) error {
 	if err := checkBinary("gh"); err != nil {
 		return err
 	}
@@ -475,6 +487,7 @@ func (p *GitHubProvider) MergePR(prURL string, squash, auto bool) error {
 	if auto {
 		args = append(args, "--auto")
 	}
+	args = append(args, more...)
 	_, err := run("gh", nil, args...)
 	if err == nil {
 		return nil

@@ -41,9 +41,10 @@ var ErrNoPR = errors.New("the task has no PR to merge")
 // gitlab) that is its PR, squashed, now: the operator has read the change.
 // Which merge it is depends on the provider, and only here.
 //
-// It merges nothing it cannot account for: in local mode what the guard
-// blocks, with a forge a branch holding commits the PR lacks, or a PR whose
-// head it cannot read. The task is done only once the PR is merged.
+// It merges nothing it cannot account for: never under a live agent, in local
+// mode nothing the guard blocks, with a forge not while the branch here holds
+// commits the PR lacks, and only the head it has checked. The task is done
+// only once the PR is merged.
 func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 	t, err := s.Backend.Task(ctx, taskID)
 	if err != nil {
@@ -62,8 +63,9 @@ func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 	if p == nil {
 		p = vcs.NewProvider(s.VCS)
 	}
-	heads, ok := p.(vcs.HeadReader)
-	if !ok {
+	heads, reads := p.(vcs.HeadReader)
+	merger, merges := p.(vcs.HeadMerger)
+	if !reads || !merges {
 		return "", fmt.Errorf("%s: this provider cannot read a PR's head; nothing was merged", taskID)
 	}
 	head, err := heads.PRHead(t.PRURL)
@@ -76,8 +78,9 @@ func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 			return "", err
 		}
 	}
+	warning := s.uncommittedWarning(taskID)
 	if head.State != vcs.PRMerged {
-		mergeErr := p.MergePR(t.PRURL, true, false)
+		mergeErr := merger.MergeHead(t.PRURL, head.SHA)
 		// Read back either way: a merge queue or auto-merge takes it without
 		// merging, and somebody else may have merged it a moment ago.
 		after, err := heads.PRHead(t.PRURL)
@@ -89,8 +92,8 @@ func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 			return "", fmt.Errorf("the merge of %s was asked for, but whether it happened could not be read, so %s was not marked done; accept again: %w",
 				t.PRURL, taskID, err)
 		default:
-			return fmt.Sprintf("%s: %s is queued to merge and not merged yet, so the task stays %s. Accept it again once it has merged",
-				taskID, t.PRURL, t.Status), nil
+			return fmt.Sprintf("%s: %s is queued to merge and not merged yet, so the task stays %s. Accept it again once it has merged%s",
+				taskID, t.PRURL, t.Status, warning), nil
 		}
 	}
 	first, err := MarkMerged(ctx, s.Backend, taskID, t.PRURL, OperatorAuthor)
@@ -103,7 +106,7 @@ func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 		return "", fmt.Errorf("the PR is merged, but recording it failed: %w", err)
 	}
 	if !first {
-		return fmt.Sprintf("%s accepted: %s was already merged and recorded", taskID, t.PRURL), nil
+		return fmt.Sprintf("%s accepted: %s was already merged and recorded%s", taskID, t.PRURL, warning), nil
 	}
 	if err := s.Backend.AppendEvent(ctx, "", state.Event{
 		EventType: EventPRMerged,
@@ -113,7 +116,7 @@ func (s Steer) Accept(ctx context.Context, taskID string) (string, error) {
 	}); err != nil {
 		return "", fmt.Errorf("the PR is merged, but recording it failed: %w", err)
 	}
-	return fmt.Sprintf("%s accepted: %s merged", taskID, t.PRURL), nil
+	return fmt.Sprintf("%s accepted: %s merged%s", taskID, t.PRURL, warning), nil
 }
 
 func forgeCLI(provider string) string {
@@ -158,10 +161,17 @@ func (s Steer) leftBehind(ctx context.Context, t state.TaskRuntime, head vcs.PRH
 	}
 	left := fmt.Sprintf("%s has %d commit(s) that the PR's head (%.7s) does not have", branch, n, head.SHA)
 	read := fmt.Sprintf("`git log %.7s..%s`", head.SHA, branch)
+	// The advice works in the task's worktree, which is made when it is gone.
+	wt, add := m.WorktreePath(t.ID), ""
+	if !m.Exists(t.ID) {
+		add = fmt.Sprintf("    git worktree add %s %s\n", quoted(wt), branch)
+	}
+	in := "    git -C " + quoted(wt) + " "
+	drop := fmt.Sprintf("%s%sbranch orch-left/%s\n%sreset --keep %s", add, in, t.ID, in, head.SHA)
 	if head.State == vcs.PRMerged {
-		return fmt.Errorf("%s is not marked done: %s is already merged, but %s. Read them with %s; publish them with "+
-			"`git push -u origin %s` and `%s`, or delete the branch to drop them, then accept again",
-			t.ID, t.PRURL, left, read, branch, newPR(s.VCS.Provider, branch, base))
+		return fmt.Errorf("%s is not marked done: %s is already merged, but %s. Read them with %s. A merged PR takes no more "+
+			"commits, so set them aside on orch-left/%s (open a PR from that branch if you want them), and accept again:\n%s",
+			t.ID, t.PRURL, left, read, t.ID, drop)
 	}
 	// Pushing publishes every commit, so they pass the guard first.
 	blocked, _, err := GuardBranch(ctx, s.Root, head.SHA, "refs/heads/"+branch, s.Guard)
@@ -170,20 +180,38 @@ func (s Steer) leftBehind(ctx context.Context, t state.TaskRuntime, head vcs.PRH
 	}
 	if len(blocked) > 0 {
 		return fmt.Errorf("%s is not accepted, and nothing was merged: %s, and the pre-PR guard (guard.* in config.yaml) found in them\n%s\n"+
-			"Take that out of the branch's history, not only its last commit, before pushing it, then accept again",
-			t.ID, left, indented(blocked))
+			"A secret: take it out of the branch's history, not only its last commit, and rotate it. Anything else you have "+
+			"looked at and want: push it yourself with `git push origin %s`, or change guard.*. Then accept again",
+			t.ID, left, indented(blocked), branch)
+	}
+	if m.Diverged(t.ID, head.SHA) {
+		return fmt.Errorf("%s is not accepted, and nothing was merged: %s, and %s has diverged from it: the head has commits "+
+			"the branch here does not. Read yours with %s.\nTo send them, replay them on the head (resolve any conflict), "+
+			"push, let CI run and accept again:\n%s%srebase --autostash %s\n%spush origin %s\n"+
+			"To drop them, keeping them on orch-left/%s, then accept again:\n%s",
+			t.ID, left, branch, read, add, in, head.SHA, in, branch, t.ID, drop)
 	}
 	return fmt.Errorf("%s is not accepted, and nothing was merged: %s, so merging would leave them out. "+
 		"Read them with %s, push them with `git push origin %s`, let CI run and accept again", t.ID, left, read, branch)
 }
 
-// newPR is the command that opens a PR from branch.
-func newPR(provider, branch, base string) string {
-	if provider == "gitlab" {
-		return fmt.Sprintf("glab mr create --source-branch %s --target-branch %s", branch, base)
+// uncommittedWarning says that the task's worktree holds work no commit, and
+// so no PR, has.
+func (s Steer) uncommittedWarning(taskID string) string {
+	m := worktree.NewManager(s.Root, false)
+	if s.Root == "" || !m.Exists(taskID) {
+		return ""
 	}
-	return fmt.Sprintf("gh pr create --head %s --base %s", branch, base)
+	// The preview is the branch itself when nothing is pending.
+	preview, err := m.Preview(taskID)
+	if err != nil || preview == "refs/heads/"+m.BranchName(taskID) {
+		return ""
+	}
+	return "\nwarning: " + m.WorktreePath(taskID) + " holds uncommitted work, which is not in the PR"
 }
+
+// quoted is s as one word of a shell command.
+func quoted(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func (s Steer) baseBranch() string {
 	if s.BaseBranch == "" {
@@ -201,6 +229,10 @@ func indented(lines []string) string { return "    " + strings.Join(lines, "\n  
 func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, error) {
 	if t.Status == model.StatusInProgress {
 		return "", fmt.Errorf("%s is running: %w; stop it first", t.ID, ErrRunOwnsTask)
+	}
+	// A task that blocked itself can still have its agent at work.
+	if err := s.notDispatched(ctx, t.ID); err != nil {
+		return "", err
 	}
 	task := model.Task{ID: t.ID}
 	if s.TasksJSON != "" {
@@ -220,22 +252,9 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 	if err != nil {
 		return "", fmt.Errorf("reading %s's work: %w", t.ID, err)
 	}
-	blocked, warned, err := GuardBranch(ctx, s.Root, "refs/heads/"+base, preview, s.Guard)
-	if err != nil {
+	pending := preview != "refs/heads/"+m.BranchName(t.ID)
+	if _, err := s.guardLocal(ctx, m, t.ID, base, preview, pending, "nothing was changed"); err != nil {
 		return "", err
-	}
-	if len(blocked) > 0 {
-		where := ""
-		if m.Exists(t.ID) {
-			where = " (in " + m.WorktreePath(t.ID) + ")"
-		}
-		return "", fmt.Errorf("%s is not accepted, and nothing was changed: the pre-PR guard (guard.* in config.yaml) found\n%s\n"+
-			"Take it out of the history of %s%s, not only its last commit, and accept it again",
-			t.ID, indented(blocked), m.BranchName(t.ID), where)
-	}
-	warning := ""
-	if len(warned) > 0 {
-		warning = "\nwarning: the pre-PR guard found, in " + m.BranchName(t.ID) + ":\n" + indented(warned)
 	}
 	if m.Exists(t.ID) {
 		if err := os.Remove(filepath.Join(m.WorktreePath(t.ID), CIFeedbackFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -245,8 +264,18 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 			return "", fmt.Errorf("committing %s's pending work: %w", t.ID, err)
 		}
 	}
+	// What is merged is this commit, so this commit is what passes the guard:
+	// a hook of the repository can change what was committed.
+	tip, err := m.Tip(t.ID)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", m.BranchName(t.ID), err)
+	}
+	warning, err := s.guardLocal(ctx, m, t.ID, base, tip, false, "nothing was merged")
+	if err != nil {
+		return "", err
+	}
 	title, body := PRText(task)
-	res, err := m.LandLocally(t.ID, base, title+"\n\n"+body)
+	res, err := m.LandCommit(t.ID, base, tip, title+"\n\n"+body)
 	if err != nil {
 		return "", fmt.Errorf("merging %s into %s: %w", m.BranchName(t.ID), base, err)
 	}
@@ -267,10 +296,46 @@ func (s Steer) acceptLocally(ctx context.Context, t state.TaskRuntime) (string, 
 	}); err != nil {
 		return "", fmt.Errorf("the work is on %s, but recording it failed: %w", base, err)
 	}
+	if res.Kept {
+		warning += "\nwarning: " + m.BranchName(t.ID) + " and its worktree are kept: they hold work that came after the check, which was not merged"
+	}
 	if res.Commit == "" {
 		return fmt.Sprintf("%s accepted: nothing to merge, %s already has its work%s", t.ID, base, warning), nil
 	}
 	return fmt.Sprintf("%s accepted: merged into %s as %.7s%s", t.ID, base, res.Commit, warning), nil
+}
+
+// guardLocal is the pre-PR guard on commit, what local Accept is about to
+// merge: its warnings, or the refusal, which says how a person who has looked
+// merges it by hand. pending: the worktree has work to commit first.
+func (s Steer) guardLocal(ctx context.Context, m *worktree.Manager, taskID, base, commit string, pending bool, undone string) (string, error) {
+	blocked, warned, err := GuardBranch(ctx, s.Root, "refs/heads/"+base, commit, s.Guard)
+	if err != nil {
+		return "", err
+	}
+	branch := m.BranchName(taskID)
+	if len(blocked) == 0 {
+		if len(warned) == 0 {
+			return "", nil
+		}
+		return "\nwarning: the pre-PR guard found, in " + branch + ":\n" + indented(warned), nil
+	}
+	in := "    git -C " + quoted(s.Root) + " "
+	var steps []string
+	wt := m.WorktreePath(taskID)
+	if pending {
+		steps = append(steps, "    git -C "+quoted(wt)+" add -A", "    git -C "+quoted(wt)+" commit -m "+taskID)
+	}
+	steps = append(steps, in+"switch "+base, in+"merge --squash "+branch, in+"commit -m "+taskID)
+	if m.Exists(taskID) {
+		steps = append(steps, in+"worktree remove --force "+quoted(wt))
+	}
+	steps = append(steps, in+"branch -D "+branch)
+	return "", fmt.Errorf("%s is not accepted, and %s: the pre-PR guard (guard.* in config.yaml) found\n%s\n"+
+		"A secret: take it out of the history of %s (in %s), not only its last commit, rotate it, and accept again. "+
+		"Anything else you have looked at and want: change guard.* and accept again, or merge it by hand,\n%s\n"+
+		"and mark the task done: `orch task set --id %s --status done`",
+		taskID, undone, indented(blocked), branch, wt, strings.Join(steps, "\n"), taskID)
 }
 
 // PRText is a task's PR title and body, and its local squash commit's

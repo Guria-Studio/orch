@@ -214,3 +214,18 @@ func TestSummaryAsksToAnswerAQuestion(t *testing.T) {
 	}
 	t.Errorf("no action answers D: %+v", r.Summary("en", false).Actions)
 }
+
+// A PR that Accept merged while the run was live is not asked to be merged.
+func TestSummarySkipsAMergedPR(t *testing.T) {
+	url := "https://github.com/x/y/pull/7"
+	note, _ := json.Marshal(map[string]string{"author": "operator", "body": "PR merged: " + url})
+	events := []state.Event{
+		{RunID: "r", EventType: "success", TaskID: "A", TS: "2026-09-10T10:00:00Z"},
+		{RunID: "r", EventType: "pr_created", TaskID: "A", TS: "2026-09-10T10:01:00Z", Extra: map[string]any{"pr_url": url}},
+	}
+	tasks := []state.TaskRuntime{{ID: "A", Status: model.StatusDone, CIStatus: "success", Comments: []json.RawMessage{note}}}
+	r := Build(events, nil, tasks, nil, pricing.Table{}, "r")
+	if a := r.Summary("en", false).Actions; len(a) != 0 {
+		t.Errorf("actions = %+v, want none", a)
+	}
+}

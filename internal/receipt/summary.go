@@ -80,7 +80,7 @@ func (r *Receipt) SummaryWith(lang string, autoMerge bool, clean func(reason str
 	}
 	if !autoMerge {
 		for _, p := range r.PRs {
-			if p.CIStatus == "success" {
+			if p.CIStatus == "success" && !p.merged {
 				s.Actions = append(s.Actions, Action{Text: fmt.Sprintf(w["merge"], p.URL[strings.LastIndex(p.URL, "/")+1:], p.TaskID, p.URL)})
 			}
 		}

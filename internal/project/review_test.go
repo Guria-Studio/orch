@@ -31,6 +31,13 @@ type fakeMerger struct {
 	headErr error
 	state   vcs.PRState
 	queued  bool
+	// shas are the heads the merges were asked for.
+	shas []string
+}
+
+func (f *fakeMerger) MergeHead(prURL, sha string) error {
+	f.shas = append(f.shas, sha)
+	return f.MergePR(prURL, true, false)
 }
 
 func (f *fakeMerger) PRHead(string) (vcs.PRHead, error) {

@@ -100,7 +100,8 @@ func (m *Manager) Preview(taskID string) (string, error) {
 var ErrUnknownCommit = errors.New("the PR's head commit is not in this repository")
 
 // Unpushed counts the commits of taskID's branch that head lacks, leaving out
-// what base already has: a base merged into the branch here is not the task's
+// those whose patch head already has (the branch of a PR was amended or
+// rebased), and what base already has: a base merged into the branch here is not the task's
 // work. head is a PR's head as the forge gave it, fetched when this clone
 // does not have it. 0 when the task has no branch here.
 func (m *Manager) Unpushed(taskID, head, base string) (int, error) {
@@ -129,10 +130,10 @@ func (m *Manager) Unpushed(taskID, head, base string) (int, error) {
 			return 0, errors.Join(fmt.Errorf("%w: %s", ErrUnknownCommit, head), fetchErr)
 		}
 	}
-	args := []string{"git", "rev-list", "--count", branch, "--not", head}
+	args := []string{"git", "rev-list", "--count", "--cherry-pick", "--right-only", head + "..." + branch}
 	for _, ref := range []string{"refs/remotes/origin/" + base, "refs/heads/" + base} {
 		if _, err := m.run(taskID, "git", "rev-parse", "--verify", "--quiet", ref); err == nil {
-			args = append(args, ref)
+			args = append(args, "^"+ref)
 			break
 		}
 	}
@@ -145,4 +146,11 @@ func (m *Manager) Unpushed(taskID, head, base string) (int, error) {
 		return 0, fmt.Errorf("worktree: comparing %s with %s: %w", branch, head, err)
 	}
 	return n, nil
+}
+
+// Diverged reports that head, which Unpushed has found here, holds commits
+// taskID's branch lacks: a push of the branch would be refused.
+func (m *Manager) Diverged(taskID, head string) bool {
+	_, err := m.run(taskID, "git", "merge-base", "--is-ancestor", head, "refs/heads/"+m.BranchName(taskID))
+	return err != nil
 }

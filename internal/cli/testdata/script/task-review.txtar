@@ -44,7 +44,17 @@ exec git checkout -q main
 stderr '\.env: an environment file'
 stderr 'nothing was changed'
 ! stderr 'hunter2'
+stderr 'orch task set --id T-2 --status done'
 ! exists .env
+
+# The way out it names for work a person wants anyway: merge by hand, then
+# mark the task done.
+exec git merge -q --squash orch/T-2
+exec git -c user.email=t@t -c user.name=t commit -q -m T-2
+exec git branch -D orch/T-2
+exec orch task set --id T-2 --status done --project-root $WORK/rproj
+exec orch tasks --project-root $WORK/rproj --json
+stdout '"id":"T-2"[^}]*"status":"done"'
 
 -- local.yaml --
 dispatch:
