@@ -1574,6 +1574,16 @@ supervision:
 | `max_handovers` | How many hand-overs one `orch run` makes. At the cap the task is blocked and the run starts no more tasks. 0 means no cap, and a value below 0 is read as 0 |
 | `cut_stuck_small` | Stops a small task's agent that is stuck, and hands the task over. It needs [`watch.enabled`](#watch--new-487) |
 
+A target is a route key: one in `handover_to`, or a small route's
+`escalation_model`. These two checks do run now, on projects with a small route:
+
+- `orch validate` reports an **error** when a small route's `escalation_model`
+  is a small route, and when a key of `handover_to` is not a route or is small.
+- `orch doctor` warns (`config.handover`), naming the key, when a written target
+  is neither a `claude` nor a `codex` route.
+
+At run time a target that is small or is not a route will be skipped.
+
 ### `radar` — new (#482)
 
 ```yaml

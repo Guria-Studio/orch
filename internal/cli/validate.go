@@ -16,6 +16,7 @@ import (
 	"github.com/Guria-Studio/orch/internal/graph"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
+	"github.com/Guria-Studio/orch/internal/pyfmt"
 	"github.com/Guria-Studio/orch/internal/router"
 )
 
@@ -129,6 +130,13 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 					Severity: graph.SeverityError,
 				})
 			}
+			// With no router there is nothing to check; with no config, no
+			// handover_to.
+			var handoverTo []string
+			if cfgErr == nil {
+				handoverTo = cfg.Config.Supervision.HandoverTo
+			}
+			problems = append(problems, handoverProblems(rtr, handoverTo)...)
 
 			tf, tasksErr := project.Definitions(paths.TasksJSON())
 			switch {
@@ -183,6 +191,51 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 	cmd.Flags().BoolVar(&checkFiles, "files", false,
 		"Also check that parent dirs of each task.files[] entry exist + are writable (not implemented yet)")
 	return cmd
+}
+
+// handoverProblems reports the written hand-over targets (F29) that a small
+// task cannot go to: a small route's escalation_model that is small too, and a
+// key of supervision.handover_to that is not a route or is small. With no
+// small route nothing is ever handed over, so there is nothing to report. An
+// escalation_model that is not a route does not reach here: router.Load
+// refuses it.
+func handoverProblems(rtr router.Router, handoverTo []string) []graph.Problem {
+	var out []graph.Problem
+	add := func(field, kind, message, remediation string) {
+		out = append(out, graph.Problem{
+			Field: field, Kind: kind, Message: message,
+			Remediation: strPtr(remediation), Severity: graph.SeverityError,
+		})
+	}
+	anySmall := false
+	for _, key := range rtr.Keys() {
+		if !rtr.SmallTasks(key) {
+			continue
+		}
+		anySmall = true
+		if to := rtr[key].EscalationModel; to != nil && rtr.SmallTasks(*to) {
+			add("model_router.yaml", "router.escalation_small",
+				fmt.Sprintf("entry %s has escalation_model %s, which is a task_size: small route",
+					pyfmt.Quote(key), pyfmt.Quote(*to)),
+				"Point escalation_model at a route that is not task_size: small, or remove it.")
+		}
+	}
+	if !anySmall {
+		return nil
+	}
+	const field, kind = "supervision.handover_to", "config.handover_to"
+	for _, key := range handoverTo {
+		if _, ok := rtr[key]; !ok {
+			add(field, kind, fmt.Sprintf("%s names %s, which is not a route in model_router.yaml",
+				field, pyfmt.Quote(key)),
+				"Use a route key of model_router.yaml, or remove it from handover_to.")
+		} else if rtr.SmallTasks(key) {
+			add(field, kind, fmt.Sprintf("%s names %s, which is a task_size: small route",
+				field, pyfmt.Quote(key)),
+				"Use a route that is not task_size: small, or remove it from handover_to.")
+		}
+	}
+	return out
 }
 
 // withLastStatuses is a copy of tasks with the status the last run left in the
