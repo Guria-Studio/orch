@@ -1923,11 +1923,12 @@ answers, and again if the task or its route changes before it starts.
 so a changed `server` needs a new run.
 
 **After a failed attempt.** When an attempt on such a route fails or times out,
-orch reads the CLI's error message (never the rest of its output) and probes the
-server. It is the server's failure (`server_down`) when the message is a 401, a
+orch reads the error the CLI reports as such and probes the server. A line of the
+output is not read, because it may be your own tests': where a CLI gives no
+structured error (agy never does), only the probe decides. It is the server's failure (`server_down`) when the message is a 401, a
 403, `unauthorized`, `forbidden` or `invalid api key`; when the probe is not up;
-or when the message is a refused or failed connection, a 500, 502, 503 or 504,
-or `out of memory`. A `server_down` attempt is not the task's: it spends no try,
+or when the message is a refused, failed or cut connection (`ECONNRESET`,
+`socket hang up`, `terminated`), a 500, 502, 503 or 504, or `out of memory`. A `server_down` attempt is not the task's: it spends no try,
 is not handed over, keeps its worktree and runs again 15 s later with the same
 attempt number. It counts in no success rate of its route, nor as a failed
 attempt in the receipt and `orch bench`. A probe that is not up pauses the
@@ -1935,6 +1936,12 @@ server at once; so does a rejected key, recorded as `the server rejects the key`
 in place of the agent's message; three `server_down` in a row with the probe up
 pause it as failing. A pause for the key or for failing ends by itself after 10
 minutes: `orch` records `route_resumed` and tries again.
+
+One task gets 5 `server_down` attempts in a row with the server answering. After
+those, such a failure is the task's own: it spends a try and is treated as any
+failure, so a task that always fails that way ends blocked and the run ends.
+Other tasks do not reset the count. While the server does not answer nothing is
+counted. After a restart of the run the counts start over.
 
 A server behind a public tunnel needs a key, set in the agent's own configuration; orch never reads it.
 

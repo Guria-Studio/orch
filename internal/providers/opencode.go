@@ -278,6 +278,7 @@ func (OpencodeProvider) Parse(exitCode int, output []byte) Result {
 		Stdout:              text,
 		Text:                opencodeText(events),
 		ErrorMessage:        errMsg,
+		ErrorStructured:     !success && errEvent != nil,
 		Estimated:           estimated,
 	}
 }

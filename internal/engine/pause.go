@@ -50,6 +50,10 @@ const (
 	// serverFailsToPause is the server_down attempts in a row, with the probe
 	// up, that pause a server as failing.
 	serverFailsToPause = 3
+	// serverFreePerTask is the server_down attempts in a row, with the server
+	// answering, that a task is given without spending a try. Without a bound,
+	// a task that only looks like its server's failure runs for ever.
+	serverFreePerTask = 5
 	// serverTimedResume is how long a key or failing pause lasts.
 	serverTimedResume = 10 * time.Minute
 )
@@ -63,11 +67,20 @@ const keyRejected = "the server rejects the key"
 // of these about something else.
 var (
 	keyMarkers     = []string{"unauthorized", "forbidden", "invalid api key"}
-	keyStatus      = regexp.MustCompile(`(^|[^\w.])40[13]($|[^\w])`)
-	refusedMarkers = []string{"econnrefused", "connection refused", "connection error", "enotfound", "fetch failed"}
-	failingMarkers = []string{"internal server error", "bad gateway", "service unavailable", "gateway timeout", "out of memory"}
-	failingStatus  = regexp.MustCompile(`(^|[^\w.])50[0234]($|[^\w])`)
+	keyStatus      = statusCode(`40[13]`)
+	refusedMarkers = []string{"econnrefused", "connection refused", "connection error", "enotfound", "fetch failed",
+		// The connection cut half way, which is how a tunnel fails.
+		"econnreset", "socket hang up"}
+	// The whole message only: the word is in too many others.
+	terminatedError = regexp.MustCompile(`^(\w*error: )?terminated\.?$`)
+	failingMarkers  = []string{"internal server error", "bad gateway", "service unavailable", "gateway timeout", "out of memory"}
+	failingStatus   = statusCode(`50[0234]`)
 )
+
+// statusCode matches code where it is a whole number: "12,403" holds none.
+func statusCode(code string) *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^\w.,]|(^|\D)[.,])` + code + `($|[^\w.,]|[.,]($|\D))`)
+}
 
 // The defer reasons of a task waiting on its server, before the redacted
 // address.
@@ -399,29 +412,38 @@ func (s *Scheduler) recordServer(ctx context.Context, eventType string, st *serv
 
 // classifyServer says whether a failed attempt on a route with a server is the
 // server's failure, not the task's. It runs in the supervising goroutine, so it
-// may ask the server and touches no state of the run loop.
-func (s *Scheduler) classifyServer(server string, out *Outcome) {
+// may ask the server and touches no state of the run loop: downs is the task's
+// serverDowns as it was at the spawn.
+func (s *Scheduler) classifyServer(server string, downs int, out *Outcome) {
 	if server == "" {
 		return
 	}
-	// A timeout's message is orch's own, with a number of seconds in it.
+	// Only the CLI's own error says anything: a line of its output may be a
+	// tool's. A timeout's message is orch's, with a number of seconds in it.
 	message := ""
-	if !out.TimedOut {
+	if !out.TimedOut && out.Result.ErrorStructured {
 		message = strings.ToLower(out.Result.ErrorMessage)
 	}
-	switch {
-	case containsAny(message, keyMarkers) || keyStatus.MatchString(message):
-		out.ServerPause = pauseKey
+	pause, probeErr := "", error(nil)
+	if containsAny(message, keyMarkers) || keyStatus.MatchString(message) {
+		pause = pauseKey
+	} else if err := s.prober()(context.Background(), server); err != nil {
+		pause, probeErr = pauseDown, err
+	} else if !containsAny(message, refusedMarkers) && !containsAny(message, failingMarkers) &&
+		!failingStatus.MatchString(message) && !terminatedError.MatchString(message) {
+		return
+	}
+	if pause == pauseKey {
 		out.Result.ErrorMessage = keyRejected
-	default:
-		if err := s.prober()(context.Background(), server); err != nil {
-			out.ServerPause, out.ServerErr = pauseDown, err
-		} else if !containsAny(message, refusedMarkers) && !containsAny(message, failingMarkers) &&
-			!failingStatus.MatchString(message) {
-			return
-		}
+	} else {
 		out.Result.ErrorMessage = providers.ScrubServer(out.Result.ErrorMessage, server)
 	}
+	// A server that does not answer is waited for, however long it takes.
+	if pause != pauseDown && downs >= serverFreePerTask {
+		out.ServerOver = true
+		return
+	}
+	out.ServerPause, out.ServerErr = pause, probeErr
 	out.Failure = providers.FailureServerDown
 	// The server's failure is not the provider running out of quota.
 	out.Result.QuotaExhausted = false
@@ -432,12 +454,22 @@ func containsAny(text string, markers []string) bool {
 }
 
 // countServer takes what a finished attempt says about its route's server:
-// pauses it, or counts it towards failing. Any other end sets the count to
-// zero.
+// pauses it, or counts it towards failing, and counts it against its task's
+// free attempts. Any other end sets both counts to zero; the task's only its
+// own end does.
 func (s *Scheduler) countServer(ctx context.Context, entry *InFlight, out Outcome) {
 	server := entry.Server
 	if server == "" {
 		return
+	}
+	switch id := entry.Task.ID; {
+	case out.Failure == providers.FailureServerDown && out.ServerPause != pauseDown:
+		if s.serverDowns == nil {
+			s.serverDowns = map[string]int{}
+		}
+		s.serverDowns[id]++
+	case out.Failure != providers.FailureServerDown && !out.ServerOver:
+		delete(s.serverDowns, id)
 	}
 	st := s.serverState(server)
 	reason := out.ServerPause

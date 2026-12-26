@@ -301,6 +301,9 @@ type Scheduler struct {
 	now func() time.Time
 	// servers is what this run knows of the routes' model servers (pause.go).
 	servers serverGate
+	// serverDowns is each task's server_down attempts in a row with the server
+	// answering. A new run starts over.
+	serverDowns map[string]int
 	// probe asks one of them; nil is providers.Probe.
 	probe func(ctx context.Context, server string) error
 	// spawnProbe runs a probe off the loop; nil starts a goroutine. Tests run
@@ -898,7 +901,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	// before its own dispatch.
 	recorded := make(chan struct{})
 	defer close(recorded)
-	go s.supervise(sp.PID, task, d, sp, attempt, server, logFrom, recorded)
+	go s.supervise(sp.PID, task, d, sp, attempt, server, s.serverDowns[task.ID], logFrom, recorded)
 
 	if s.Backend != nil {
 		if err := s.Backend.RecordDispatchAndEvent(ctx, s.Opts.RunID, d, sp, attempt); err != nil {

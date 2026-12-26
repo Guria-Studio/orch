@@ -558,15 +558,18 @@ Verify: `go test ./internal/engine`
 ### F29.2.T3 — Classify after a failure
 
 For a failed or timed-out attempt of a route with a server, in `supervise`
-(`engine/reaper.go:44`, already off the loop). The error message only, never the whole
-output, is matched, lower case. The operator's stop wins, and an attempt that exited well
+(`engine/reaper.go:44`, already off the loop). Only the CLI's own structured error is
+matched, lower case: never the output, and never an error message that is a line of it
+(each adapter says which it is, `providers.Result.ErrorStructured`; agy's never is, so
+there only the probe decides). A status code counts where it is a whole number, so
+`12,403` holds no 403. The operator's stop wins, and an attempt that exited well
 is never reclassified.
 
 | Case | What orch does |
 |---|---|
 | The message holds a 401 or 403 status, `unauthorized`, `forbidden` or `invalid api key` | `server_down`; pause the server at once, reason `key` |
 | The probe is not up | `server_down`; pause the server, reason `down` |
-| Up, and the message holds `econnrefused`, `connection refused`, `connection error`, `enotfound` or `fetch failed` | `server_down` |
+| Up, and the message holds `econnrefused`, `connection refused`, `connection error`, `enotfound`, `fetch failed`, `econnreset` or `socket hang up`, or is `terminated` and no more (the connection cut half way) | `server_down` |
 | Up, and the failure is `transient` by a 5xx (`internal server error`, `bad gateway`, `service unavailable`, `gateway timeout`, a 500/502/503/504 status), or the message holds `out of memory` | `server_down` |
 | Else | as today |
 
@@ -582,6 +585,13 @@ and goes back in the retry queue with **the same attempt number** and route, 15 
 
 Three `server_down` in a row on one server with the probe up pause it with reason
 `failing`.
+
+**The bound of a task.** A task gets 5 `server_down` attempts in a row with the server
+answering (a rejected key included) without spending a try. From the next one on, such an
+attempt is the task's own failure, with the class its message has and the normal
+treatment, hand-over included. Other tasks' ends do not touch the count; only an end of
+another kind of the same task resets it. An attempt with the probe down never counts: a
+server that is off is waited for. The count is in memory, so a new run starts it over.
 
 **Resuming `key` and `failing`.** A probe cannot resume them, since the server was already
 answering: after 10 minutes the server resumes by itself (`route_resumed`) and the tasks

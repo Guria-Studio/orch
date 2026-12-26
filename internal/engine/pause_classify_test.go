@@ -480,7 +480,7 @@ func TestAToolsOutputDoesNotReachTheServerMatch(t *testing.T) {
 			}
 			f := newPauseFixture(t, nil, SchedulerOptions{})
 			out := Outcome{Result: result, Failure: providers.FailureOther}
-			f.s.classifyServer(pausedServer, &out)
+			f.s.classifyServer(pausedServer, 0, &out)
 			if out.Failure != providers.FailureOther || out.ServerPause != "" {
 				t.Errorf("classified %s %q from the message %q", out.Failure, out.ServerPause, out.Result.ErrorMessage)
 			}
