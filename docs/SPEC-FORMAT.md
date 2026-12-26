@@ -214,16 +214,20 @@ con `specRef = "<file>.md#<id>"`.
   Se avisa de:
   - **un campo mal escrito**, con un label de la tabla de arriba: los dos puntos
     dentro de la negrita (`- **Model:** x`), negrita sin dos puntos
-    (`**Estimate** 2h`), negrita sin bullet (`**Model**: x`) o bullet sin negrita
-    (`- Model: x`);
+    (`**Estimate** 2h`), negrita sin bullet (`**Model**: x`), bullet sin negrita
+    (`- Model: x`), una nota entre el label y los dos puntos (`- **Files** (new):`)
+    o un espacio no separable, que el warning nombra porque no se ve;
   - **un campo repetido**: el segundo reemplaza al primero (`Files` se suma).
     Suele ser un header que no se leyó, por ejemplo un `####`, y dos tasks quedan
     en una;
   - **un path que no se tomó**: un bullet de `Files` que no es sólo un path entre
     backticks (`- src/a.go`, o un path con una nota detrás), los paths que siguen
-    —ese bullet corta la lista— y un `Files` en la misma línea sin backticks;
-  - **una estimación que no empieza con un número** (`~2h`). La vacía no: de esa
-    avisa `orch validate`;
+    —ese bullet corta la lista— y, en un `Files` de una sola línea, los que están
+    fuera de los backticks (`` `src/a.go`, src/b.go ``), salvo entre paréntesis.
+    Sin backticks, un path es lo que lleva `/` o una extensión conocida; si no hay
+    nada más, también una palabra con un punto (`go.sum`, `.env.example`);
+  - **una estimación que no empieza con un número** (`~2h`, o un comentario HTML
+    delante). La vacía no: de esa avisa `orch validate`;
   - **un título de task en negrita** (`**F1.1.T3 — Título**`) solo en su línea,
     si el archivo no define esa task.
 - Ante la duda no se avisa. La negrita sin dos puntos y el bullet sin negrita
@@ -233,9 +237,15 @@ con `specRef = "<file>.md#<id>"`.
   negrita con dos puntos. Un campo mal escrito en la descripción no se avisa si
   la task sí lo da más abajo. En `Files`, un texto sin ningún path (`ninguno`)
   tampoco. Nada de esto se avisa dentro de bloques de código, de comentarios HTML
-  ni de citas.
-- No soporta parseo de fields dentro de code blocks (`triple backticks`
-  con `- **Campo**` adentro se parsean igual — evitalo).
+  ni de citas; un comentario o un bloque `~~~` sin cerrar llega hasta el próximo
+  header de task.
+- El preview muestra 10 warnings: primero los de una task que falta (header sin
+  leer, título en negrita, ID duplicado) y después el resto. `--list` los muestra
+  todos.
+- Lo que está en un bloque de triple backticks se saltea entero: no se leen
+  headers ni campos y no pasa a la description. Si falta el cierre, se saltea el
+  resto del archivo. Un bloque `~~~` o un comentario HTML no esconde nada: un
+  header o un campo adentro se lee igual — evitalo.
 - El parser es tolerante: labels desconocidos → warning + skip. NO falla.
 - Si dos specs definen la misma task ID, gana el que se procesó último
   (walking lexicográfico → el "más nuevo" en orden alfabético).

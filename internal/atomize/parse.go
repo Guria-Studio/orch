@@ -320,8 +320,8 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 	// A header quoted in a ~~~ fence or in an HTML comment is not reported as
 	// unread. Neither hides a header the patterns match, as before.
 	inTilde, inComment := false, false
-	// In a comment wherever it starts, for the lines a task's warning is about.
-	hidden := false
+	// The same for the lines a task's warning is about, with its own end.
+	var quoted quote
 	// Warnings and ParsedTask.Line count from the body, as Python did; the
 	// unread-header warning names the line of the file.
 	bodyStart := len(splitLines(text[:len(text)-len(body)]+"x")) - 1
@@ -336,11 +336,7 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 			continue
 		}
 
-		quoted := hidden
-		visible := reInlineFile.ReplaceAllString(line, "")
-		if opens, closes := strings.LastIndex(visible, "<!--"), strings.LastIndex(visible, "-->"); opens != closes {
-			hidden = opens > closes
-		}
+		isQuoted := quoted.holds(line)
 
 		if m := rePhase.FindStringSubmatch(line); m != nil {
 			flush()
@@ -393,6 +389,7 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 				SourceFile:  sourcePath, Line: lineno,
 			}
 			taskState = "desc"
+			quoted = quote{}
 			continue
 		}
 
@@ -425,9 +422,7 @@ func ParseText(text, sourcePath, docsRoot, expectedProjectID string) ParseResult
 			// Free text at phase/package level has no destination field.
 			continue
 		}
-		taskLines = append(taskLines, taskLine{
-			no: bodyStart + lineno, text: strings.TrimRightFunc(line, unicode.IsSpace), state: taskState, quoted: quoted || inTilde,
-		})
+		taskLines = append(taskLines, taskLine{no: bodyStart + lineno, text: line, state: taskState, quoted: isQuoted})
 		thisLine := &taskLines[len(taskLines)-1]
 
 		if m := reFieldBullet.FindStringSubmatch(line); m != nil {

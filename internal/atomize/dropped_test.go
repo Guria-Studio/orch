@@ -82,6 +82,14 @@ func TestParseReportsAFieldItDidNotRead(t *testing.T) {
 		field("**Dependencias** F1.1.T2, F1.1.T3", "Dependencias"),
 		field("- **Model** — claude/sonnet", "Model"),
 		field("**Files**\n\n- `src/a.go`", "Files"),
+		field("**Estimate** 2h.", "Estimate"),
+		// A note between the label and its colon.
+		field("- **Files** (new):\n  - `src/a.go`\n  - `src/b.go`", "Files"),
+		field("- **Estimate** (hours): 2", "Estimate"),
+		field("- **Model** (route): claude/sonnet", "Model"),
+		field("- **Files (new):**\n  - `src/a.go`", "Files"),
+		field("- **Files (new)** `src/a.go`", "Files"),
+		field("- Files (new):\n  - `src/a.go`", "Files"),
 		// No bullet, or one the parser does not take.
 		field("**Model**: claude/sonnet", "Model"),
 		field("**archivos**: `src/a.go`", "archivos"),
@@ -150,6 +158,21 @@ func TestParseReportsAPathItDidNotTake(t *testing.T) {
 		// A long value that goes on in the next line.
 		{"- **Files**: `src/a.go`,\n  `src/b.go`", "8", "línea 8 (archivo src/b.go)", filesForm},
 
+		// A word with a dot, when there is no other.
+		one("  - go.sum", "go.sum"),
+		one("  - schema.prisma", "schema.prisma"),
+		one("  - page.astro", "page.astro"),
+		one("  - .env.example", ".env.example"),
+		one("  - go.sum (nuevo)", "go.sum"),
+		inline("go.sum", "archivo go.sum"),
+
+		// What the parser takes of a value is what is between backticks.
+		inline("`src/a.go`, src/b.go", "archivo src/b.go"),
+		inline("src/a.go, `src/b.go` y src/c.go (antes src/old.go)", "archivos src/a.go, src/c.go"),
+		inline("`src/a.go` src/b.go", "archivo src/b.go"),
+		inline("`src/{a,b}.go`, app/(auth)/page.tsx", "archivo app/(auth)/page.tsx"),
+		inline("src/a.go (reemplaza a src/old.go)", "archivo src/a.go"),
+
 		// The first bullet that is not a path ends the list for the parser.
 		{list + "  - `a.go`\n  - `b.go` (nuevo)\n  - `c.go`\n\n  - d.go\n  - `Makefile`", "9",
 			"línea 9 (archivo b.go), línea 10 (archivo c.go), línea 12 (archivo d.go), línea 13 (archivo Makefile)", filesForm},
@@ -166,6 +189,7 @@ func TestParseReportsAPathItDidNotTake(t *testing.T) {
 
 		// Not a path, or not of the list.
 		{list + "  - `a.go`\n    - usa `x.go`", "", "", ""},
+		{list + "  - `a.go`\n    - fmt.Println", "", "", ""},
 		{list + "- `a.go`\n- `b.go`\n\n- `c.go` es generado.", "", "", ""},
 		{list + "  - `a.go`\n  - ninguno más", "", "", ""},
 		{list + "  - n/a", "", "", ""},
@@ -180,6 +204,11 @@ func TestParseReportsAPathItDidNotTake(t *testing.T) {
 		{"- **Files**:", "", "", ""},
 		{"- **Files**: <!-- src/a.go -->", "", "", ""},
 		{"- **Files**: `src/a.go` (reemplaza a src/old.go)", "", "", ""},
+		{"- **Files**: `src/a.go` — reemplaza a src/old.go", "", "", ""},
+		{"- **Files**: `src/{a,b}.go`", "", "", ""},
+		{list + "  - n.a.", "", "", ""},
+		{list + "  - v1.2", "", "", ""},
+		{list + "  - lo de go.sum", "", "", ""},
 	})
 }
 
@@ -187,7 +216,9 @@ func TestParseReportsAnEstimateItDidNotRead(t *testing.T) {
 	var cases []droppedCase
 	for value, read := range map[string]bool{
 		"~2h": false, "unas 2h": false, "`2h`": false, ".5h": false, "TBD": false,
-		"": true, "<!-- 2h -->": true, "2h": true, "1,5h": true, "2h (con tests)": true, "0": true,
+		// The parser reads the comment.
+		"<!-- x --> 2h": false,
+		"":              true, "<!-- 2h -->": true, "2h": true, "2h <!-- x -->": true, "1,5h": true, "2h (con tests)": true, "0": true,
 	} {
 		c := droppedCase{text: "- **Estimate**: " + value}
 		if !read {
@@ -196,6 +227,24 @@ func TestParseReportsAnEstimateItDidNotRead(t *testing.T) {
 		cases = append(cases, c)
 	}
 	checkDropped(t, cases)
+}
+
+// A special space prints like a plain one, so the line looks right.
+func TestTheDroppedLineSaysItsSpecialSpace(t *testing.T) {
+	const why = ": lleva un espacio especial (U+00A0), escribí uno normal"
+	checkDropped(t, []droppedCase{
+		{"-\u00a0**Model**: claude/sonnet", "7", "línea 7 (campo Model" + why + ")", fieldForm("Model")},
+		{"- **Model**\u00a0: claude/sonnet", "7", "línea 7 (campo Model" + why + ")", fieldForm("Model")},
+		{"- **Files**:\n  -\u00a0`src/a.go`\n  - `src/b.go`", "8",
+			"línea 8 (archivo src/a.go" + why + "), línea 9 (archivo src/b.go)", filesForm},
+		{"- **Files**:\n\u00a0\u00a0- `src/a.go`", "8", "línea 8 (archivo src/a.go" + why + ")", filesForm},
+		{"- **Files**:\n  - `src/a.go`\u00a0", "8", "línea 8 (archivo src/a.go" + why + ")", filesForm},
+		// Here it is not what is wrong.
+		{"- **Files**:\n  - src/a.go\n  - `src/b\u00a0c.go`", "8",
+			"línea 8 (archivo src/a.go), línea 9 (archivo src/b c.go)", filesForm},
+		{"-\u00a0**Model:** claude/sonnet", "7", "línea 7 (campo Model)", fieldForm("Model")},
+		{"- **Model**: a\u00a0b", "", "", ""},
+	})
 }
 
 func TestParseReportsATaskTitleInBold(t *testing.T) {
@@ -302,6 +351,17 @@ func TestParseDoesNotReportAQuotedField(t *testing.T) {
 	}
 }
 
+// Nobody closed it, so it was not a quote of the tasks that follow.
+func TestAHeaderEndsAnOpenQuote(t *testing.T) {
+	for name, mark := range map[string]string{"comment": "<!--", "comment mid-line": "Nota. <!-- x", "tilde fence": "~~~"} {
+		got := droppedIn(parseSpec(droppedHead + mark + "\n- **Model:** a\n\n### F1.1.T2 — Dos\n\n- **Model:** b\n"))
+		want := specName + ":12: task F1.1.T2: no se leyó: línea 12 (campo Model). Forma correcta: '- **Model**: valor'"
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("%s: warnings = %q, want only %q", name, got, want)
+		}
+	}
+}
+
 // A false warning costs more trust than a missed one.
 func TestParseDoesNotReportASentence(t *testing.T) {
 	const fields = "\n\n- **Model**: a\n- **Estimate**: 2h\n- **Reason**: r\n- **Files**:\n  - `a.go`\n"
@@ -313,6 +373,8 @@ func TestParseDoesNotReportASentence(t *testing.T) {
 		"- **Dependencies** between packages are checked.",
 		"**Dependencies** F1.1.T2 must land first.",
 		"**Estimate** 0 means there is none.",
+		"**Files** (all of them) are generated.",
+		"**Model** (claude/sonnet) is the one of the route.",
 		"Model: the one of the route.",
 		"- Model names are lower case.",
 		"- **Verify:** `make test`",
@@ -366,6 +428,9 @@ func TestReportingChangesNoTask(t *testing.T) {
 		}),
 		"- **Files**: src/a.go\n  - `b.go`\n- **Archivos**: `c.go`\n": task(func(p *ParsedTask) {
 			p.Files = []string{"b.go", "c.go"}
+		}),
+		"- **Files**: `a.go`, src/b.go\n- **Model** (route): x\n- **Estimate**: <!-- x --> 2h\n": task(func(p *ParsedTask) {
+			p.Files = []string{"a.go"}
 		}),
 	} {
 		r := parseSpec(droppedHead + text)

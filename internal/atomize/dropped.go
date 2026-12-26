@@ -12,9 +12,11 @@ import (
 // that no pattern above matched. A bullet is any that Markdown has; the parser
 // takes "-" and "*".
 var (
-	// **Model:** x, **Model**: x, **Model** x and **Model: x**.
-	reBoldField     = regexp.MustCompile(`^ {0,3}(?:(?:[-*+]|\d+[.)])\s+)?\*\*\s*([^*:]+?)\s*(?:(:)\s*([^*]*?)\s*)?\*\*\s*(:?)\s*(.*)$`)
-	rePlainField    = regexp.MustCompile("^ {0,3}(?:[-*+]|\\d+[.)])\\s+([^*:`]+?)\\s*:\\s*(.*)$")
+	// **Model:** x, **Model**: x, **Model** x and **Model: x**, with or without
+	// a note after the label: **Files** (new): x.
+	reBoldField = regexp.MustCompile(`^ {0,3}(?:(?:[-*+]|\d+[.)])\s+)?\*\*\s*([^*:(]+?)\s*(?:\([^)*]*\)\s*)?` +
+		`(?:(:)\s*([^*]*?)\s*)?\*\*\s*((?:\([^)]*\)\s*)?:)?\s*(.*)$`)
+	rePlainField    = regexp.MustCompile("^ {0,3}(?:[-*+]|\\d+[.)])\\s+([^*:`(]+?)\\s*(?:\\([^)]*\\)\\s*)?:\\s*(.*)$")
 	reBoldTitle     = regexp.MustCompile(`^ {0,3}\*\*\s*([Ff]\d+\.\d+\.[Tt]\d+)\s*[—\-–:]\s*([^*]*[^*\s])\s*\*\*\s*$`)
 	reBullet        = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])(?:\s+(.*))?$`)
 	reHeading       = regexp.MustCompile(`^ {0,3}#{1,3}\s`)
@@ -25,7 +27,8 @@ var (
 	reModelValue    = regexp.MustCompile("^`?(?:[\\w.:@-]*[/\\d][\\w.:@/-]*`?" + valueEnd + "|[\\w.:@-]*\\w`?$)")
 	reEstimateValue = regexp.MustCompile(`^[^\pL\d]{0,3}\d[\d.,]*(?:\s*[-–]\s*\d[\d.,]*)?\s*(?i:d|h|m|hs|hrs?|min|hours?|horas?|minut[eo]s?|days?|d[ií]as?)?` + valueEnd)
 	reDepsValue     = regexp.MustCompile("^`?\\pL+[-.]?\\d[\\w.-]*`?" + valueEnd)
-	reParens        = regexp.MustCompile(`\([^)]*\)`)
+	// A note in parentheses, and not the group of app/(auth)/page.tsx.
+	reParens = regexp.MustCompile(`(^|\s)\([^)]*\)`)
 
 	// What may follow a path that opens a bullet, when it is not a sentence.
 	rePathNote   = regexp.MustCompile("^[`*]*(?:\\s*$|\\s*[,;:(—–]|\\s+-\\s)")
@@ -35,11 +38,14 @@ var (
 	rePathExt    = regexp.MustCompile(`[^./]\.([A-Za-z][A-Za-z0-9]{0,9})(?::\d[\d-]*)?$`)
 	// Files with no extension that need no slash: Makefile, .gitignore.
 	reNamedFile = regexp.MustCompile(`^(?:[A-Z][a-z]+file|\.[a-z]{5,})$`)
+	// Paths only when there is nothing else: internal/atomize, go.sum, .env.example.
 	reDirectory = regexp.MustCompile(`^[\pL\pN_.@~*-]{2,}(?:/[\pL\pN_.@~*-]{2,})+$`)
+	reDotted    = regexp.MustCompile(`^[\pL\pN_.@~*$()\[\]-]*\.\pL[\pL\pN_-]+$`)
 	reJoinsList = regexp.MustCompile(`^(?:y|and|[&+—–-])?$`)
+	reJoin      = regexp.MustCompile(`[,;]|\s(?:y|and|[&+])\s`)
 )
 
-const valueEnd = `(?:\s*$|\s*[,;(—–]|\s+-\s)`
+const valueEnd = `(?:\.?\s*$|\s*[,;(—–]|\s+-\s)`
 
 // taskLine is a line of a task and what the parser did with it.
 type taskLine struct {
@@ -50,14 +56,56 @@ type taskLine struct {
 	quoted bool   // in a ~~~ fence or an HTML comment, so it is an example
 }
 
-// field is the line as a field that was read.
+// field is the line as a field that was read, with the value the parser got.
 func (l taskLine) field() (key, label, value string, ok bool) {
 	m := reFieldBullet.FindStringSubmatch(l.text)
 	if m == nil || !l.read || l.quoted {
 		return "", "", "", false
 	}
-	label, value = strings.TrimSpace(m[1]), strings.TrimSpace(reInlineComment.ReplaceAllString(m[2], ""))
-	return fieldMap[strings.ToLower(label)], label, value, true
+	label = strings.TrimSpace(m[1])
+	return fieldMap[strings.ToLower(label)], label, m[2], true
+}
+
+// plain is the line as a reader sees it: no comments, and every space a space.
+// why names the special space that kept the parser from reading it, when that
+// is all that is wrong: the line looks right.
+func (l taskLine) plain() (text, why string) {
+	var special rune
+	text = strings.Map(func(r rune) rune {
+		if !unicode.Is(unicode.Zs, r) || r == ' ' {
+			return r
+		}
+		if special == 0 {
+			special = r
+		}
+		return ' '
+	}, reInlineComment.ReplaceAllString(l.text, ""))
+	matches := func(s string) bool { return reFieldBullet.MatchString(s) || reFileBullet.MatchString(s) }
+	if special != 0 && matches(text) && !matches(l.text) {
+		why = fmt.Sprintf(": lleva un espacio especial (%U), escribí uno normal", special)
+	}
+	return strings.TrimRightFunc(text, unicode.IsSpace), why
+}
+
+// quote follows the ~~~ fences and HTML comments of a spec, whose lines are
+// examples for a task's warning. The parser reads a header inside one, so the
+// task it starts begins with none open.
+type quote struct{ tilde, comment bool }
+
+// holds takes the marks of a line and says whether it is inside a quote.
+func (q *quote) holds(line string) bool {
+	if !q.comment && strings.HasPrefix(strings.TrimSpace(line), "~~~") {
+		q.tilde = !q.tilde
+		return true
+	}
+	if q.tilde {
+		return true
+	}
+	inside, visible := q.comment, reInlineFile.ReplaceAllString(line, "")
+	if opens, closes := strings.LastIndex(visible, "<!--"), strings.LastIndex(visible, "-->"); opens != closes {
+		q.comment = opens > closes
+	}
+	return inside
 }
 
 // droppedParts builds a task's warning.
@@ -79,12 +127,12 @@ func (d *droppedParts) add(line int, kind, problem, form string) {
 	}
 }
 
-func (d *droppedParts) addPaths(line int, paths []string) {
+func (d *droppedParts) addPaths(line int, paths []string, why string) {
 	what := "archivo "
 	if len(paths) > 1 {
 		what = "archivos "
 	}
-	d.addToList(line, what+strings.Join(paths, ", "))
+	d.addToList(line, what+strings.Join(paths, ", ")+why)
 }
 
 func (d *droppedParts) addToList(line int, problem string) {
@@ -120,20 +168,23 @@ func (f *filesList) ends(l taskLine) {
 	}
 }
 
-// take gives the paths that l, which was not read, meant for the list. A line
+// take gives the paths that a line which was not read meant for the list. One
 // that is not of the list closes it.
-func (f *filesList) take(l taskLine, text string) []string {
-	bullet, indent := reBullet.FindStringSubmatch(text), indentOf(l.text)
+func (f *filesList) take(text string) []string {
+	bullet, indent := reBullet.FindStringSubmatch(text), indentOf(text)
 	nested := indent > f.indent
 	var paths []string
 	if bullet == nil {
 		if named, only := pathsIn(text); nested && only && !f.bullets {
 			paths = named
 		}
-	} else if m := reFileBullet.FindStringSubmatch(l.text); m != nil && (nested || f.flat) {
+	} else if m := reFileBullet.FindStringSubmatch(text); m != nil && (nested || f.flat) {
 		paths = []string{m[1]}
 	} else if nested || f.flat {
 		paths = listedPaths(bullet[1], nested && indent <= f.path)
+		if indent > f.path && len(paths) == 1 && reDotted.MatchString(paths[0]) && !isPath(paths[0], false) {
+			paths = nil // fmt.Println, a note on the path above
+		}
 	}
 	switch {
 	case len(paths) == 0 && !nested:
@@ -154,11 +205,10 @@ func (f *filesList) take(l taskLine, text string) []string {
 // that is not surely of the list may be a sentence, so it has to open with the
 // path and go on as a note does.
 func listedPaths(text string, sure bool) []string {
-	paths, only := pathsIn(text)
-	if only {
+	if paths, only := pathsIn(withoutNotes(text)); only {
 		return paths
 	}
-	if len(paths) > 0 {
+	if paths, _ := pathsIn(text); len(paths) > 0 {
 		rest, opens := strings.CutPrefix(strings.TrimLeft(text, "`*"), paths[0])
 		if sure || opens && rePathNote.MatchString(rest) {
 			return paths[:1]
@@ -169,9 +219,26 @@ func listedPaths(text string, sure bool) []string {
 	return nil
 }
 
+func withoutNotes(text string) string { return reParens.ReplaceAllString(text, "$1") }
+
+// inlinePaths are the paths in the value of a Files field that the parser did
+// not take: it takes what is between backticks. After one of those, the same
+// item goes on with a note on it, unless it is another path.
+func inlinePaths(value string) []string {
+	const taken = "\x00"
+	var out []string
+	for _, item := range reJoin.Split(reInlineFile.ReplaceAllString(withoutNotes(value), taken), -1) {
+		rest := strings.ReplaceAll(item, taken, " ")
+		if paths, only := pathsIn(rest); only || rest == item {
+			out = append(out, paths...)
+		}
+	}
+	return out
+}
+
 // pathsIn lists the paths text names. only says it holds nothing else, and
-// then a word such as internal/atomize is one too: beside others it may be
-// "client/server".
+// then a word such as internal/atomize or go.sum is one too: beside others it
+// may be "client/server".
 func pathsIn(text string) (paths []string, only bool) {
 	var all []string
 	only = true
@@ -184,7 +251,7 @@ func pathsIn(text string) (paths []string, only bool) {
 		case isPath(word, ticked):
 			paths = append(paths, word)
 			all = append(all, word)
-		case reDirectory.MatchString(word):
+		case reDirectory.MatchString(word) || reDotted.MatchString(word):
 			all = append(all, word)
 		case !reJoinsList.MatchString(word):
 			only = false
@@ -224,7 +291,7 @@ func looksLikeValue(key, value string) bool {
 	case "dependencies":
 		return reDepsValue.MatchString(value)
 	case "files":
-		_, only := pathsIn(reParens.ReplaceAllString(value, ""))
+		_, only := pathsIn(withoutNotes(value))
 		return only
 	}
 	return false
@@ -275,10 +342,10 @@ func dropped(lines []taskLine, ids map[string]bool) (line int, text string) {
 	last := map[string]int{} // the line that gives each field, so far
 	own, belowField := true, false
 	for i, l := range lines {
-		text := strings.TrimRightFunc(reInlineComment.ReplaceAllString(l.text, ""), unicode.IsSpace)
-		if l.text == "" {
+		if strings.TrimSpace(l.text) == "" {
 			continue
 		}
+		text, why := l.plain()
 		if l.quoted || text == "" {
 			list.ends(l)
 			continue
@@ -286,7 +353,8 @@ func dropped(lines []taskLine, ids map[string]bool) (line int, text string) {
 		above := belowField
 		belowField = true
 
-		if key, label, value, ok := l.field(); ok {
+		if key, label, raw, ok := l.field(); ok {
+			value := strings.TrimSpace(reInlineComment.ReplaceAllString(raw, ""))
 			if at, twice := last[key]; twice {
 				what := "reemplaza al"
 				if key == "files" {
@@ -299,13 +367,13 @@ func dropped(lines []taskLine, ids map[string]bool) (line int, text string) {
 			list = filesList{}
 			switch key {
 			case "estimate_hours":
-				if value != "" && !reEstimate.MatchString(value) {
+				if value != "" && !reEstimate.MatchString(raw) {
 					d.add(l.no, "estimate", "campo "+label+" sin un número al inicio", "'- **"+label+"**: 2h'")
 				}
 			case "files":
 				list = filesList{open: true, indent: indentOf(l.text), flat: value == "", path: noPathYet}
-				if paths, _ := pathsIn(value); len(paths) > 0 && !reInlineFile.MatchString(value) {
-					d.addPaths(l.no, paths)
+				if paths := inlinePaths(value); len(paths) > 0 {
+					d.addPaths(l.no, paths, "")
 				}
 			}
 			continue
@@ -328,7 +396,7 @@ func dropped(lines []taskLine, ids map[string]bool) (line int, text string) {
 		}
 		next := ""
 		for _, n := range lines[i+1:] {
-			if next = n.text; next != "" {
+			if next, _ = n.plain(); next != "" {
 				break
 			}
 		}
@@ -339,7 +407,7 @@ func dropped(lines []taskLine, ids map[string]bool) (line int, text string) {
 				if key == "files" {
 					value = "`ruta`"
 				}
-				d.add(l.no, "field", "campo "+label, "'- **"+label+"**: "+value+"'")
+				d.add(l.no, "field", "campo "+label+why, "'- **"+label+"**: "+value+"'")
 			}
 			list = filesList{}
 			continue
@@ -352,7 +420,7 @@ func dropped(lines []taskLine, ids map[string]bool) (line int, text string) {
 		if !list.open {
 			continue
 		}
-		paths := list.take(l, text)
+		paths := list.take(text)
 		if len(paths) == 0 {
 			list.ends(l)
 			continue
@@ -362,7 +430,7 @@ func dropped(lines []taskLine, ids map[string]bool) (line int, text string) {
 			d.addToList(list.cut, "corta la lista de archivos")
 			list.cut = 0
 		}
-		d.addPaths(l.no, paths)
+		d.addPaths(l.no, paths, why)
 	}
 	if len(d.problems) == 0 {
 		return 0, ""
