@@ -83,6 +83,7 @@ func TestTheNextRunDoesNotBringBackWorkSetAside(t *testing.T) {
 func TestADeadlineWithAPRStillOnCIIsNotAFinishedRun(t *testing.T) {
 	f := newCrashFixture(t, nil)
 	v := &fakeVCS{createdPR: commentedPR, status: map[string]vcs.CIState{commentedPR: vcs.CIPending}}
+	f.pollsCI = true
 	write(t, filepath.Join(f.fakeDir, "C-1.sh"), "printf 'new\\n' > feature.txt; sleep 2\n")
 	runPR(t, f, v, config.Guard{}, func(s *Scheduler) { s.Opts.StopAfter = time.Second })
 
