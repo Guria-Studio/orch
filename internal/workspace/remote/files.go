@@ -66,6 +66,16 @@ func (f files) Read(ctx context.Context, root, rel string) (workspace.FileConten
 	return out, nil
 }
 
+// Fresh says which of the server's files and folders of root changed
+// (files.Fresh); stamps and times are the server's. A server without the method
+// answers an error, passed on as it came, and never an empty result.
+func (f files) Fresh(ctx context.Context, root string, req workspace.FreshRequest) (workspace.FreshResult, error) {
+	return call[workspace.FreshResult](ctx, f, wire.MethodFilesFresh, struct {
+		Root string                 `json:"root"`
+		Req  workspace.FreshRequest `json:"req"`
+	}{root, req})
+}
+
 // Browse is the server's directories of path (fs.browse); "" is the SSH
 // user's home. It reads outside any folder the Mac added, for the picker.
 func (f files) Browse(ctx context.Context, path string) (workspace.DirList, error) {

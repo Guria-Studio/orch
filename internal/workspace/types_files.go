@@ -22,6 +22,65 @@ type FileContent struct {
 	Version string `json:"version"`
 }
 
+// FreshRequest is what the window shows of a folder and what it knows of each
+// item, for Files.Fresh to say which of them changed.
+type FreshRequest struct {
+	Files []FreshFile `json:"files"` // at most local.MaxFreshFiles are looked at
+	Dirs  []FreshDir  `json:"dirs"`  // at most local.MaxFreshDirs are looked at
+}
+
+// FreshFile is a file that is shown. The caller keeps the Stamp an answer gave
+// and sends it back without reading it, except for a trailing "~" (see
+// FreshFileChange); "" is no stamp yet, and always gets an answer.
+type FreshFile struct {
+	Path string `json:"path"` // relative to the folder
+	// Version is the version the caller shows. It does not change the answer,
+	// which goes by Stamp alone.
+	Version string `json:"version"`
+	Stamp   string `json:"stamp"`
+}
+
+// FreshDir is a folder whose listing is shown; its Stamp is as FreshFile's.
+type FreshDir struct {
+	Path  string `json:"path"` // relative to the folder; "" is the folder itself
+	Stamp string `json:"stamp"`
+}
+
+// FreshResult holds only the items whose stamp differs from the one sent. Both
+// lists are never null.
+type FreshResult struct {
+	Files []FreshFileChange `json:"files"`
+	Dirs  []FreshDirChange  `json:"dirs"`
+	// Truncated: some items were not looked at, being past a cap or past the
+	// call's time. They are not in the answer, changed or not.
+	Truncated bool `json:"truncated"`
+}
+
+// FreshFileChange is a file whose stamp is not the one sent.
+type FreshFileChange struct {
+	Path string `json:"path"` // as it was sent
+	// Stamp is the file's modification time and size. It ends in "~" while the
+	// file was modified too recently for them to tell two edits apart; the
+	// settled stamp differs from it, so the file is answered once more.
+	Stamp string `json:"stamp"`
+	// Version is the one Read gives; "" when the file is larger than a read
+	// returns. A file that was only touched keeps its version.
+	Version string `json:"version"`
+	// Gone: there is no such file now (or it is a folder). Stamp and Version
+	// are then "", so it is answered at every call until it is back.
+	Gone bool `json:"gone"`
+}
+
+// FreshDirChange is a folder whose stamp is not the one sent.
+type FreshDirChange struct {
+	Path string `json:"path"` // as it was sent
+	// Stamp is a hash of the listing List gives: the names, and which are
+	// folders. A folder too large to list at every call has its modification
+	// time instead, with the "~" of FreshFileChange.
+	Stamp string `json:"stamp"`
+	Gone  bool   `json:"gone"` // there is no such folder now (or it is a file); Stamp is ""
+}
+
 // WriteResult is what a save did.
 type WriteResult struct {
 	// Version is the file's version now: the one written, or on a conflict

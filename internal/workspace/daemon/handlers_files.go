@@ -63,6 +63,11 @@ type filesTransferParams struct {
 	Req  workspace.TransferRequest `json:"req"`
 }
 
+type filesFreshParams struct {
+	Root string                 `json:"root"`
+	Req  workspace.FreshRequest `json:"req"`
+}
+
 func (c *conn) filesHandlers()map[string]wire.Handler {
 	return map[string]wire.Handler{
 		wire.MethodFilesList:      filesCall(c, func(ctx context.Context, f workspace.Files, p filesRelParams) (any, error) { return f.List(ctx, p.Root, p.Rel) }, rootOf[filesRelParams]),
@@ -90,6 +95,9 @@ func (c *conn) filesHandlers()map[string]wire.Handler {
 		wire.MethodFilesTransfer: filesCall(c, func(ctx context.Context, f workspace.Files, p filesTransferParams) (any, error) {
 			return f.Transfer(context.WithoutCancel(ctx), p.Root, p.Req)
 		}, rootOf[filesTransferParams]),
+		wire.MethodFilesFresh: filesCall(c, func(ctx context.Context, f workspace.Files, p filesFreshParams) (any, error) {
+			return f.Fresh(ctx, p.Root, p.Req)
+		}, rootOf[filesFreshParams]),
 		wire.MethodFilesTrash: filesCall(c, func(ctx context.Context, f workspace.Files, p filesRelParams) (any, error) {
 			return gitDone(f.Trash(ctx, p.Root, p.Rel))
 		}, rootOf[filesRelParams]),
@@ -122,6 +130,7 @@ func (p filesRenameParams) root() string { return p.Root }
 func (p filesPasteParams) root() string  { return p.Root }
 
 func (p filesTransferParams) root() string { return p.Root }
+func (p filesFreshParams) root() string    { return p.Root }
 
 // filesCall decodes P, refuses a vanished registered folder, and runs fn on
 // the host's Files.

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
 )
@@ -491,6 +492,61 @@ func TestFilesTransfer(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "script.sh")); !os.IsNotExist(err) {
 		t.Errorf("script.sh is still at the root: %v", err)
 	}
+}
+
+// F27.2.T1: the bound Fresh answers for a folder of this Mac and for one of a
+// server alike, and refuses a folder nobody added.
+func TestFilesFresh(t *testing.T) {
+	check := func(t *testing.T, f *Files, root, disk string) {
+		t.Helper()
+		write := func(body string, age time.Duration) {
+			t.Helper()
+			p, at := filepath.Join(disk, "a.txt"), time.Now().Add(-age)
+			if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(p, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("one", time.Hour)
+		first, err := f.Fresh(root, workspace.FreshRequest{Files: []workspace.FreshFile{{Path: "a.txt"}}, Dirs: []workspace.FreshDir{{}}})
+		if err != nil || len(first.Files) != 1 || first.Files[0].Version == "" || len(first.Dirs) != 1 || first.Dirs[0].Stamp == "" {
+			t.Fatalf("Fresh with no stamps = %+v, %v; want the file and the folder", first, err)
+		}
+		known := workspace.FreshRequest{
+			Files: []workspace.FreshFile{{Path: "a.txt", Version: first.Files[0].Version, Stamp: first.Files[0].Stamp}},
+			Dirs:  []workspace.FreshDir{{Stamp: first.Dirs[0].Stamp}},
+		}
+		if res, err := f.Fresh(root, known); err != nil || res.Files == nil || len(res.Files) != 0 || res.Dirs == nil || len(res.Dirs) != 0 {
+			t.Errorf("Fresh with the stamps sent back = %#v, %v; want two empty lists", res, err)
+		}
+		write("two", time.Minute)
+		now, err := f.Read(root, "a.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := f.Fresh(root, known); err != nil || len(res.Files) != 1 || res.Files[0].Version != now.Version || res.Files[0].Version == first.Files[0].Version || len(res.Dirs) != 0 {
+			t.Errorf("Fresh after an edit = %+v, %v; want a.txt alone at version %s", res, err, now.Version)
+		}
+		_, err = f.Fresh(root+"-not-added", known)
+		if code, _ := codeOf(err); code != "files.not_added" {
+			t.Errorf("Fresh of a folder nobody added = %v, want files.not_added", err)
+		}
+	}
+	t.Run("a local folder", func(t *testing.T) {
+		f, root, _ := filesFixture(t)
+		check(t, f, root, root)
+	})
+	t.Run("a server's folder", func(t *testing.T) {
+		_, s, f, id := folderServer(t)
+		dir := seededDir(t)
+		root, err := s.AddFolder(id, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, f, root, dir)
+	})
 }
 
 func TestFilesRename(t *testing.T) {

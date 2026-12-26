@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Guria-Studio/orch/internal/workspace"
+	"github.com/Guria-Studio/orch/internal/workspace/local"
 	"github.com/Guria-Studio/orch/internal/workspace/remote"
 )
 
@@ -206,6 +208,135 @@ func TestRemoteFilesTransferOutlivesACancelledCall(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(dir, it)); !os.IsNotExist(err) {
 			t.Errorf("%s still in the folder: %v", it, err)
 		}
+	}
+}
+
+// aged sets path's modification time to age ago, for a stamp that does not
+// depend on how fast the test runs.
+func aged(t *testing.T, path string, age time.Duration) {
+	t.Helper()
+	at := time.Now().Add(-age)
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// F27.2.T1: the client's Fresh reports what changed on the server's disk, and
+// nothing once its stamps are sent back.
+func TestRemoteFilesFreshReportsWhatChangedOnTheServer(t *testing.T) {
+	f := startDaemon(t)
+	c, _ := client(t, f)
+	dir := syncedTemp(t, c)
+	files := c.Files()
+	mustWrite(t, filepath.Join(dir, "src", "a.txt"), []byte("one\n"))
+	aged(t, filepath.Join(dir, "src", "a.txt"), time.Hour)
+	fresh := func(req workspace.FreshRequest) workspace.FreshResult {
+		t.Helper()
+		res, err := files.Fresh(ctxT(t), dir, req)
+		if err != nil || res.Truncated || res.Files == nil || res.Dirs == nil {
+			t.Fatalf("Fresh = %#v, %v", res, err)
+		}
+		return res
+	}
+
+	first := fresh(workspace.FreshRequest{Files: []workspace.FreshFile{{Path: "src/a.txt"}}, Dirs: []workspace.FreshDir{{Path: "src"}}})
+	if len(first.Files) != 1 || first.Files[0].Version == "" || len(first.Dirs) != 1 || first.Dirs[0].Stamp == "" {
+		t.Fatalf("Fresh with no stamps = %+v; want the file and the folder", first)
+	}
+	known := workspace.FreshRequest{
+		Files: []workspace.FreshFile{{Path: "src/a.txt", Version: first.Files[0].Version, Stamp: first.Files[0].Stamp}},
+		Dirs:  []workspace.FreshDir{{Path: "src", Stamp: first.Dirs[0].Stamp}},
+	}
+	if res := fresh(known); len(res.Files) != 0 || len(res.Dirs) != 0 {
+		t.Errorf("Fresh with the stamps sent back = %+v; want nothing", res)
+	}
+
+	mustWrite(t, filepath.Join(dir, "src", "a.txt"), []byte("edited on the server\n"))
+	aged(t, filepath.Join(dir, "src", "a.txt"), time.Minute)
+	read, err := files.Read(ctxT(t), dir, "src/a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := fresh(known)
+	if len(res.Files) != 1 || res.Files[0].Path != "src/a.txt" || res.Files[0].Version != read.Version || res.Files[0].Version == first.Files[0].Version || len(res.Dirs) != 0 {
+		t.Errorf("Fresh after an edit on the server = %+v; want src/a.txt alone at version %s", res, read.Version)
+	}
+
+	other := realTemp(t) // never synced
+	mustWrite(t, filepath.Join(other, "a.txt"), []byte("x"))
+	if res, err := files.Fresh(ctxT(t), other, workspace.FreshRequest{Files: []workspace.FreshFile{{Path: "a.txt"}}}); !isCode(err, "files.not_added") {
+		t.Errorf("Fresh of a folder that is not synced = %+v, %v; want files.not_added", res, err)
+	}
+}
+
+// The same calls over this machine's Files and over a server's, on one folder:
+// each answer, and the refusal, is the same on both sides.
+func TestFreshAnswersAlikeHereAndOnAServer(t *testing.T) {
+	f := startDaemon(t)
+	c, _ := client(t, f)
+	dir := syncedTemp(t, c)
+	here := local.NewFiles(local.Options{Roots: func(context.Context) ([]string, []string, error) { return nil, []string{dir}, nil }})
+	outside := realTemp(t)
+	mustWrite(t, filepath.Join(outside, "secret.txt"), []byte("s"))
+	for path, body := range map[string][]byte{
+		"a.txt":      []byte("a"),
+		"big.log":    make([]byte, local.MaxRead+1),
+		"dir/in.txt": []byte("in"),
+		"new.txt":    []byte("new"),
+	} {
+		mustWrite(t, filepath.Join(dir, filepath.FromSlash(path)), body)
+		aged(t, filepath.Join(dir, filepath.FromSlash(path)), time.Hour)
+	}
+	aged(t, filepath.Join(dir, "new.txt"), -time.Hour) // ahead of the clock: unsettled for as long as the test runs
+	for link, to := range map[string]string{"out.txt": filepath.Join(outside, "secret.txt"), "outdir": outside} {
+		if err := os.Symlink(to, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	req := func(paths ...string) (r workspace.FreshRequest) {
+		for _, p := range paths {
+			r.Files = append(r.Files, workspace.FreshFile{Path: p})
+			r.Dirs = append(r.Dirs, workspace.FreshDir{Path: p})
+		}
+		return r
+	}
+	many := make([]string, local.MaxFreshDirs+1)
+	for i := range many {
+		many[i] = "dir"
+	}
+	for _, tc := range []struct {
+		name        string
+		req         workspace.FreshRequest
+		files, dirs int // how many answers
+		truncated   bool
+	}{
+		{"nothing asked", workspace.FreshRequest{}, 0, 0, false},
+		{"files, a large one and an unsettled one", req("a.txt", "big.log", "new.txt"), 3, 3, false}, // gone as folders
+		{"folders", req("dir", ""), 1, 2, false},                                                     // "dir" is gone as a file
+		{"missing", req("nope", "a.txt/x"), 2, 2, false},
+		{"out of the folder", req("../x", filepath.Join(outside, "secret.txt"), "out.txt", "outdir", "outdir/secret.txt"), 0, 0, false},
+		{"one bad among good", req("a.txt", "../x", "dir"), 2, 2, false},
+		{"past both caps", req(many...), local.MaxFreshFiles, local.MaxFreshDirs, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want, err := here.Fresh(ctxT(t), dir, tc.req)
+			if err != nil || len(want.Files) != tc.files || len(want.Dirs) != tc.dirs || want.Truncated != tc.truncated {
+				t.Fatalf("here: %+v, %v; want %d files, %d folders, truncated %v", want, err, tc.files, tc.dirs, tc.truncated)
+			}
+			got, err := c.Files().Fresh(ctxT(t), dir, tc.req)
+			if err != nil || !reflect.DeepEqual(got, want) { // DeepEqual tells null from an empty list
+				t.Errorf("on the server: %#v, %v\nhere: %#v", got, err, want)
+			}
+		})
+	}
+
+	_, errHere := here.Fresh(ctxT(t), outside, req("secret.txt"))
+	_, errThere := c.Files().Fresh(ctxT(t), outside, req("secret.txt"))
+	codeHere, paramsHere := workspace.CodeOf(errHere)
+	codeThere, paramsThere := workspace.CodeOf(errThere)
+	if codeHere != "files.not_added" || codeThere != codeHere || !reflect.DeepEqual(paramsThere, paramsHere) {
+		t.Errorf("a folder nobody added: %q %v here, %q %v on the server; want files.not_added on both", codeHere, paramsHere, codeThere, paramsThere)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/Guria-Studio/orch/internal/workspace"
 	"github.com/Guria-Studio/orch/internal/workspace/local"
 )
 
@@ -90,6 +91,20 @@ func (f *Files) Read(root, rel string) (FileContent, error) {
 		return h.Files().Read(context.Background(), p, rel)
 	}
 	return f.localFiles("").Read(context.Background(), root, rel)
+}
+
+// Fresh is bound: which of the files and folders of req changed in root since
+// the stamps req carries, on this Mac or on the server of a remote root. The
+// answer holds only those; the page sends back the stamps it got. One call
+// looks at 32 files and 256 folders at most, for 5 seconds at most
+// (local.Files.Fresh).
+func (f *Files) Fresh(root string, req workspace.FreshRequest) (workspace.FreshResult, error) {
+	if h, p, remote, err := f.router.folder(root); err != nil {
+		return workspace.FreshResult{}, err
+	} else if remote {
+		return h.Files().Fresh(context.Background(), p, req)
+	}
+	return f.localFiles("").Fresh(context.Background(), root, req)
 }
 
 // Image is bound: rel in root as a data URL for an <img> (where an SVG's
