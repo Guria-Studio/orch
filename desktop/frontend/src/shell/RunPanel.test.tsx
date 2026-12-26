@@ -225,6 +225,19 @@ describe("RunPanel's activity feed and summary", () => {
     vi.unstubAllGlobals();
   });
 
+  // A `--small` run leaves the normal tasks: the header must not count them.
+  it.each([
+    ["a live run of small tasks", { only_small: true }, "?only_small=true"],
+    ["one that ended", { only_small: true, status: "ended" }, ""],
+    ["a run with no such field", {}, ""],
+  ])("asks what is left of %s", async (_, run, query) => {
+    const fetched = api([], run);
+    vi.stubGlobal("fetch", fetched);
+    await mountFeed();
+    const asked = fetched.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/api/estimate"));
+    expect(asked[asked.length - 1]).toBe(`/r/ab12cd34/p/app/api/estimate${query}`);
+  });
+
   it("titles the run by when it started, the run id in its tooltip, the server by name", async () => {
     vi.stubGlobal("fetch", api());
     await mountFeed();

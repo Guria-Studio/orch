@@ -193,6 +193,13 @@ func (r *ProjectRun) Start(ctx context.Context) (code int, err error) {
 	if err := backend.StartRun(ctx, r.RunID, string(opts.Mode)); err != nil {
 		return 0, fmt.Errorf("starting the run: %w", err)
 	}
+	// Best effort: without it the run panel counts the whole project.
+	if opts.OnlySmall || opts.StopAfter > 0 {
+		if err := NewStateRecorder(backend).AppendEngineEvent(ctx, r.RunID, EventRunStarted, "", "",
+			map[string]any{"only_small": opts.OnlySmall, "stop_after_s": int(opts.StopAfter.Seconds())}); err != nil {
+			slog.Warn("could not record the run_started event", "err", err)
+		}
+	}
 
 	scheduler := NewScheduler(r.Queue, r.Router, SchedulerOptions{
 		Mode:              opts.Mode,

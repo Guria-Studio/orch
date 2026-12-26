@@ -251,6 +251,8 @@ var eventTypes = map[string]bool{
 	"issue_closed": true, "issue_close_failed": true,
 	// How a run ended, and a wait on a provider's budget being over.
 	"run_ended": true, "budget_resumed": true,
+	// What a limited run was started with (F31.2).
+	"run_started": true,
 	// A model server that is down or back, and a hand-over the cap stopped
 	// (F29).
 	"route_paused": true, "route_resumed": true, "handover_capped": true,

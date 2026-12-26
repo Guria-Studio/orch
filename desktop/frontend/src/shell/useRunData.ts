@@ -54,16 +54,18 @@ export function useRunData(project: ProjectRef | undefined, running: boolean, ev
 
   const runId = now?.run?.run_id ?? "";
   const done = now?.summary?.done ?? -1;
+  // While a `--small` run lives, what is left of it is the small tasks alone.
+  const small = now?.run?.status === "live" && now.run.only_small === true;
   useEffect(() => {
     if (!base || !runId) return;
     let cancelled = false;
-    void getJSON<RunEstimate>(`${base}/api/estimate`).then((e) => {
+    void getJSON<RunEstimate>(`${base}/api/estimate${small ? "?only_small=true" : ""}`).then((e) => {
       if (!cancelled && e) setEstimate(e);
     });
     return () => {
       cancelled = true;
     };
-  }, [base, runId, done, running]);
+  }, [base, runId, done, running, small]);
 
   return { now, events, estimate };
 }

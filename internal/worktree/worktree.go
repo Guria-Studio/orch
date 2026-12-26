@@ -101,9 +101,10 @@ type Manager struct {
 	active map[string]string // task id -> worktree path
 	start  map[string]string // task id -> the commit Create handed the agent
 	// base is each task's review base, a commit orch read; seen what origin
-	// last said a branch is at; lands, per branch, the lands orch made.
-	base, seen map[string]string
-	lands      map[string]map[string]string
+	// last said a branch is at; lands the lands orch made, parent to commit.
+	base, seen, lands map[string]string
+	// unreachable is until when origin is not asked again.
+	unreachable time.Time
 	// merged is the last clean merge MergeBase committed for a task.
 	merged map[string]baseMerge
 	// setupEnv is the environment each task's setup ran with, for the
@@ -129,7 +130,7 @@ func NewManager(root string, pushEnabled bool) *Manager {
 		start:       map[string]string{},
 		base:        map[string]string{},
 		seen:        map[string]string{},
-		lands:       map[string]map[string]string{},
+		lands:       map[string]string{},
 		setupEnv:    map[string][]string{},
 		merged:      map[string]baseMerge{},
 	}
