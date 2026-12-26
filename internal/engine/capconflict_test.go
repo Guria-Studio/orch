@@ -44,7 +44,7 @@ func TestAConflictQueuedWhenTheRunEndsDoesNotBlockTheNext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprintf("%s", row.Comments); !strings.Contains(got, "orch task salvage --id C-1") {
+	if got := fmt.Sprintf("%s", row.Comments); !strings.Contains(got, "goes on over the task's branch") || strings.Contains(got, "task salvage") {
 		t.Errorf("note = %s", got)
 	}
 

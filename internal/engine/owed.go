@@ -2,12 +2,14 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/providers"
 	"github.com/Guria-Studio/orch/internal/state"
+	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
 // A retry queued by a run that ended before it started is still owed: the next
@@ -45,7 +47,9 @@ func (s *Scheduler) owedRetry(ctx context.Context, taskID string) (string, bool,
 		switch e.EventType {
 		case EventEscalate:
 			cause, _ := e.Extra["cause"].(string)
-			asks = cause != ""
+			// An attempt's own escalation starts from the base in the run
+			// that made it, so the next run does too.
+			asks = cause != "" && cause != causeAttempt
 		case EventVerifyFailed:
 			asks, _ = e.Extra["sent_back"].(bool)
 		case EventTimeout:
@@ -76,6 +80,12 @@ func (s *Scheduler) owedWorktree(ctx context.Context, task model.Task) (string, 
 		return "", false, err
 	}
 	path, found, err := c.Continue(ctx, task.ID, s.baseBranch(), s.taskEnv(task.ID))
+	if err != nil && !unanswered(err) {
+		// Nobody may be there to unblock it: a fresh worktree keeps the
+		// work on a salvage branch and starts from the base.
+		s.logger().Warn("the earlier attempt's work could not be carried on; starting from the base", "task", task.ID, "err", err)
+		return "", false, nil
+	}
 	if err != nil || !found {
 		return "", false, err
 	}
@@ -90,4 +100,11 @@ func (s *Scheduler) owedWorktree(ctx context.Context, task model.Task) (string, 
 		s.lastFailure[task.ID] = "An earlier run ended before this retry started. The last attempt: " + why + "\n"
 	}
 	return path, true, nil
+}
+
+// unanswered reports that origin did not answer: the work may well go on over
+// the branch once it does.
+func unanswered(err error) bool {
+	var git *worktree.Error
+	return errors.As(err, &git) && len(git.Cmd) > 1 && (git.Cmd[1] == "ls-remote" || git.Cmd[1] == "fetch")
 }
