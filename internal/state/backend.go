@@ -457,7 +457,11 @@ func (b *SQLite) TransitionWith(ctx context.Context, id string, to model.Status,
 		if len(notes) == 0 {
 			notes = []Note{{}}
 		}
-		for _, n := range notes {
+		for i, n := range notes {
+			// A person's move back to todo, not the engine's, an agent's, a
+			// CI retry's or a send-back of review comments.
+			n.reset = i == 0 && to == model.StatusTodo && !n.KeepPR && n.Kind == "" &&
+				(n.Author == "operator" || n.Author == "orch-reset")
 			if comments, err = appendComment(comments, n, to, at); err != nil {
 				return fmt.Errorf("append the note for %q: %w", id, err)
 			}
@@ -583,6 +587,9 @@ func appendComment(existing string, note Note, to model.Status, at string) (stri
 	}
 	if note.PR != "" {
 		fields["pr"] = note.PR
+	}
+	if note.reset {
+		fields["reset"] = true
 	}
 	entry, err := json.Marshal(fields)
 	if err != nil {

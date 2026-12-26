@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// The base of a local run is what orch read and landed: a sibling's work
-// merged in is not the task's change, and a ref an agent moved is not the base.
+// The local base of a task is what the branch was at its first dispatch, moved
+// by orch's own lands: a sibling's work merged in is not the task's change.
 func TestTheLocalBaseFollowsOnlyOrchsOwnLands(t *testing.T) {
 	repo := newTestRepo(t)
 	m := NewManager(repo, false)
@@ -40,14 +40,66 @@ func TestTheLocalBaseFollowsOnlyOrchsOwnLands(t *testing.T) {
 		t.Errorf("B's change = %q, want b alone", got)
 	}
 
-	// An agent points main at its own work: a later task is still compared
-	// against what orch landed.
-	sh(t, b, "git update-ref refs/heads/main HEAD")
+	// What someone else puts on the branch: a later task starts from it, and B,
+	// dispatched before, keeps its base and is charged with what it takes in.
+	commit(t, repo, "person", "p")
+	person := strings.TrimSpace(runGit(t, repo, "rev-parse", "main"))
 	if _, _, err := m.Create("C", "main"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := m.Commits("C"); got != landed.Commit {
-		t.Errorf("C's base = %s, want %s", got, landed.Commit)
+	if got, _ := m.Commits("C"); got != person {
+		t.Errorf("C's base = %s, want %s", got, person)
+	}
+	if _, err := m.MergeBase("B", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := m.Commits("B"); got != landed.Commit {
+		t.Errorf("B's base moved past a commit orch did not make: %s, want %s", got, landed.Commit)
+	}
+}
+
+// commit is a person's commit on the branch checked out in repo.
+func commit(t *testing.T, repo, file, body string) {
+	t.Helper()
+	sh(t, repo, "echo "+body+" > "+file)
+	runGit(t, repo, "add", file)
+	runGit(t, repo, "commit", "-qm", file)
+}
+
+// An origin that cannot be reached stops nothing: the task is compared with
+// what orch knows.
+func TestWorkGoesOnWithoutTheOrigin(t *testing.T) {
+	repo := newTestRepo(t)
+	runGit(t, repo, "remote", "add", "origin", filepath.Join(t.TempDir(), "gone.git"))
+	want := strings.TrimSpace(runGit(t, repo, "rev-parse", "main"))
+	m := NewManager(repo, true)
+	if _, _, err := m.Create("T1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := m.Commits("T1"); got != want {
+		t.Errorf("base = %s, want %s", got, want)
+	}
+	if got := m.Published("T1"); got != nil {
+		t.Errorf("Published = %v, want none", got)
+	}
+}
+
+// A tracking ref is not the remote: an agent can make one, and the only copy
+// of an attempt's commits must not be deleted on its word.
+func TestATrackingRefDoesNotMakeWorkPublished(t *testing.T) {
+	repo := newTestRepo(t)
+	m := NewManager(repo, false)
+	wt, _, err := m.Create("T1", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh(t, wt, "echo x > x; git add x; git commit -qm X; git update-ref refs/remotes/origin/zz HEAD")
+	if err := m.Remove("T1"); err != nil {
+		t.Fatal(err)
+	}
+	_, salvaged, err := m.Create("T1", "main")
+	if err != nil || salvaged == "" {
+		t.Errorf("salvaged = %q, %v; want the commit kept", salvaged, err)
 	}
 }
 

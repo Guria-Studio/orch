@@ -860,6 +860,7 @@ func (s *Scheduler) spawnOne(ctx context.Context, task model.Task, route model.R
 	var retried bool // it runs in the worktree of an earlier attempt
 	if s.Worktree != nil && s.Opts.WorktreeMode {
 		_, retried = s.retryWorktree[task.ID]
+		s.takeKeptBase(ctx, task.ID)
 		created, salvaged, err := s.taskWorktree(ctx, task)
 		if err != nil {
 			release()

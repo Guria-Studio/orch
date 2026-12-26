@@ -5,8 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/model"
+	"github.com/Guria-Studio/orch/internal/state"
 	"github.com/Guria-Studio/orch/internal/worktree"
 )
 
@@ -95,11 +97,73 @@ func TestTheDispatchEventKeepsTheCommits(t *testing.T) {
 	f := newCrashFixture(t, nil)
 	f.nextRun(t, nil)
 	rec := NewStateRecorder(f.db)
-	base, start, err := rec.DispatchedCommits(context.Background(), "C-1")
-	if err != nil || !commitID.MatchString(base) || !commitID.MatchString(start) {
-		t.Errorf("commits = %q %q, %v", base, start, err)
+	got, err := rec.DispatchedCommits(context.Background(), "C-1")
+	if err != nil || len(got.Base) != 40 || len(got.Start) != 40 || got.Reset {
+		t.Errorf("commits = %+v, %v", got, err)
 	}
-	if base, _, err := rec.DispatchedCommits(context.Background(), "none"); err != nil || base != "" {
-		t.Errorf("no event: %q, %v", base, err)
+	if got, err := rec.DispatchedCommits(context.Background(), "none"); err != nil || got.Base != "" {
+		t.Errorf("no event: %+v, %v", got, err)
+	}
+}
+
+// What someone else put on the branch while a run goes on is not charged to a
+// task dispatched after it.
+func TestATaskStartsFromTheBranchAsItIs(t *testing.T) {
+	v := &scriptedVerifier{answers: []string{""}}
+	f := newReapFixture(t,
+		[]model.Task{task("C-1", 1, "claude/opus"), task("C-2", 2, "claude/opus")},
+		map[string]fakeResponse{"C-1": okResponse(), "C-2": okResponse()},
+		SchedulerOptions{WorktreeMode: true, BaseBranch: "main", GlobalMax: 1})
+	root := f.s.Opts.Cwd
+	gitRun(t, root, "init", "-q", "-b", "main")
+	write(t, filepath.Join(root, "config.txt"), "port=80\n")
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "commit", "-q", "-m", "initial")
+	f.s.Worktree = NewWorktreeManager(worktree.NewManager(root, false))
+	f.s.Verifier = v
+	f.s.Opts.Cfg.Guard.Protected = "block"
+	f.s.Opts.Cfg.Guard.ProtectedPaths = []string{"secure/**"}
+	// Someone commits a protected file while C-1 works.
+	write(t, filepath.Join(f.fakeDir, "C-1.sh"), agentGit+"echo one > one.txt && mkdir '"+root+"/secure' && cd '"+root+
+		"' && echo p > secure/p && g add secure && g commit -qm person")
+	write(t, filepath.Join(f.fakeDir, "C-2.sh"), "echo two > two.txt")
+	f.runOnce(t)
+	f.runOnce(t)
+	if got, _ := f.s.Queue.Status("C-2"); got != model.StatusDone {
+		t.Fatalf("C-2 = %s: %v", got, f.backend.notes)
+	}
+	if got, want := seenBase(t, v), strings.TrimSpace(gitText(t, root, "rev-parse", "main")); got != want {
+		t.Errorf("C-2's base = %q, want %q", got, want)
+	}
+}
+
+// An agent that moves main and fails is still compared, on its next attempt and
+// in another run, with what main was before it ever ran.
+func TestALaterAttemptKeepsTheFirstBase(t *testing.T) {
+	v := &scriptedVerifier{answers: []string{""}}
+	f, root, _ := landFixture(t, v, false)
+	db, _, err := state.Open(context.Background(), filepath.Join(f.s.Opts.StateDir, "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	real := state.NewSQLite(db, "testproj", root)
+	if err := real.Bootstrap(context.Background(), []model.Task{task("C-1", 1, "claude/opus")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := real.StartRun(context.Background(), f.s.Opts.RunID, "auto"); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Backend = NewStateRecorder(real)
+	want := strings.TrimSpace(gitText(t, root, "rev-parse", "main"))
+	f.answers(t, fakeResponse{out: okResponse().out, exitCode: "1"},
+		agentGit+"echo mine > mine.txt && g add -A && g commit -qm mine && git update-ref refs/heads/main HEAD")
+	f.runOnce(t)
+	f.s.Worktree = NewWorktreeManager(worktree.NewManager(root, false)) // the next run's
+	f.answers(t, okResponse(), "echo more > more.txt")
+	f.s.now = func() time.Time { return time.Now().Add(time.Hour) } // backoff expired
+	f.runOnce(t)
+	if got := seenBase(t, v); got != want {
+		t.Errorf("base = %q, want %q", got, want)
 	}
 }

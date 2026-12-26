@@ -69,6 +69,8 @@ type Note struct {
 	// the SAME PR (#276). Everyone else resetting a task means the old PR is
 	// no longer its work, and the move clears it (#255).
 	KeepPR bool
+	// reset marks a person's move back to todo; the backend sets it.
+	reset bool
 	// HoldCI stops the polling of a kept PR's CI on this move, so nothing
 	// merges its head before new work is pushed.
 	HoldCI bool

@@ -3,9 +3,19 @@ package worktree
 // The base a task's work is reviewed and guarded against is a commit orch
 // reads itself and keeps in memory: every worktree shares one repository, so a
 // task's agent can point main, origin/main or any remote ref at its own work.
-// A commit older than the base only makes the change larger.
+// With push on it is what origin says it has; with none, what the branch was
+// at the task's first dispatch, moved only by orch's own lands. A commit older
+// than the base only makes the change larger.
 
-import "strings"
+import (
+	"log/slog"
+	"strings"
+	"time"
+)
+
+// lsRemoteTimeout bounds asking origin what it has: offline, or behind a VPN
+// that is down, orch goes on with what it last knew.
+const lsRemoteTimeout = 20 * time.Second
 
 // Commits are the base taskID's work is compared against and the commit its
 // own work starts at, each "" when this process has none.
@@ -32,17 +42,27 @@ func (m *Manager) RestoreCommits(taskID, base, start string) {
 // it here: one rebuilt from its PR's branch.
 func (m *Manager) ResolveBase(taskID, baseBranch string) { m.noteBase(taskID, baseBranch, true) }
 
+// Forget drops what taskID's work was compared against: a person reset the
+// task, so its next dispatch reads the base anew.
+func (m *Manager) Forget(taskID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.base, taskID)
+	delete(m.start, taskID)
+}
+
 // noteBase records what taskID's work is compared against: what origin has for
-// baseBranch, asked of origin itself, else the last commit orch saw there or
-// landed. The local ref is read only when there is neither and read is true:
+// baseBranch, asked of origin itself. With no push, or no answer, the task
+// keeps its own, moved by orch's lands; one with none takes the last origin
+// gave, and the local ref is read only when there is neither and read is true:
 // at a dispatch, never after an agent has worked on the task.
 func (m *Manager) noteBase(taskID, baseBranch string, read bool) {
 	sha := m.remoteBase(taskID, baseBranch)
 	m.mu.Lock()
 	if sha != "" {
-		m.trusted[baseBranch] = sha
-	} else {
-		sha = m.trusted[baseBranch]
+		m.seen[baseBranch] = sha
+	} else if sha = m.landedOn(baseBranch, m.base[taskID]); sha == "" {
+		sha = m.seen[baseBranch]
 	}
 	m.mu.Unlock()
 	if sha == "" && read {
@@ -51,9 +71,6 @@ func (m *Manager) noteBase(taskID, baseBranch string, read bool) {
 			return
 		}
 		sha = strings.TrimSpace(out)
-		m.mu.Lock()
-		m.trusted[baseBranch] = sha
-		m.mu.Unlock()
 	}
 	if sha != "" {
 		m.mu.Lock()
@@ -68,9 +85,15 @@ func (m *Manager) remoteBase(taskID, baseBranch string) string {
 	if !m.pushEnabled {
 		return ""
 	}
-	out, err := m.run(taskID, "git", "ls-remote", "origin", "refs/heads/"+baseBranch)
+	out, err := m.askOrigin(taskID, "refs/heads/"+baseBranch)
+	if err != nil {
+		slog.Warn("worktree: origin could not be asked for the base; comparing with what orch last knew: "+
+			"the commit recorded for the task, else what origin last answered, else the local branch",
+			"task_id", taskID, "branch", baseBranch, "err", err)
+		return ""
+	}
 	fields := strings.Fields(out)
-	if err != nil || len(fields) == 0 {
+	if len(fields) == 0 {
 		return ""
 	}
 	has := func() bool {
@@ -85,23 +108,49 @@ func (m *Manager) remoteBase(taskID, baseBranch string) string {
 	return fields[0]
 }
 
-// landed moves the base orch trusts to the commit a land made, when it was
-// made on that base. When something else moved the branch since, the old one
-// stays: what it brought is reviewed again, never taken for the base.
+// landed records a land orch made: commit on top of parent.
 func (m *Manager) landed(baseBranch, parent, commit string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.trusted[baseBranch] == parent {
-		m.trusted[baseBranch] = commit
+	if m.lands[baseBranch] == nil {
+		m.lands[baseBranch] = map[string]string{}
 	}
+	m.lands[baseBranch][parent] = commit
+}
+
+// landedOn is base moved by the lands orch made on it, one after another, ""
+// for "". What something else put on the branch ends the chain: a task that
+// takes it in is charged with it. m.mu is held.
+func (m *Manager) landedOn(baseBranch, base string) string {
+	lands := m.lands[baseBranch]
+	for range len(lands) {
+		next, ok := lands[base]
+		if !ok {
+			break
+		}
+		base = next
+	}
+	return base
+}
+
+// askOrigin is `git ls-remote --heads origin`, bounded by lsRemoteTimeout.
+func (m *Manager) askOrigin(taskID string, refs ...string) (string, error) {
+	return m.runWithin(min(m.timeout, lsRemoteTimeout), nil, taskID,
+		append([]string{"git", "ls-remote", "--heads", "origin"}, refs...)...)
 }
 
 // Published are the commits origin's branches are at, as origin says: what it
 // has is already out, and no ref here can be trusted to say what that is. Nil
-// when it cannot be asked. Those this clone lacks are among them.
+// when there is no origin or it cannot be asked: nothing then counts as
+// published. Those this clone lacks are among them.
 func (m *Manager) Published(taskID string) []string {
-	out, err := m.run(taskID, "git", "ls-remote", "--heads", "origin")
+	if _, err := m.run(taskID, "git", "remote", "get-url", "origin"); err != nil {
+		return nil
+	}
+	out, err := m.askOrigin(taskID)
 	if err != nil {
+		slog.Warn("worktree: origin could not be asked what it has; none of the task's commits counts as published, "+
+			"so all of them are checked and kept", "task_id", taskID, "err", err)
 		return nil
 	}
 	var commits []string
