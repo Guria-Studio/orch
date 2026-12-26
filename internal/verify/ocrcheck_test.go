@@ -28,11 +28,11 @@ func TestCheckOCR(t *testing.T) {
 		// What 1.15.1 printed, seen on 2026-12-26; the address is its second line.
 		{name: "as 1.15.1 prints it", body: "echo open-code-review 1.15.1 darwin/arm64; echo https://github.com/alibaba/open-code-review", version: "1.15.1"},
 		{name: "a number only after the first line", body: "echo open-code-review; echo 9.9.9", failed: true},
-		{name: "new enough", body: "echo ocr version v1.15.2", version: "1.15.2"},
-		{name: "the minimum", body: "echo 1.11.1", version: "1.11.1"},
-		{name: "older", body: "echo ocr 1.9.20", version: "1.9.20", tooOld: true},
-		{name: "exits with an error", body: "echo 1.15.2; exit 1", failed: true},
-		{name: "says no version", body: "echo hello", failed: true},
+		{name: "new enough", body: "echo open-code-review v1.15.2", version: "1.15.2"},
+		{name: "the minimum", body: "echo open-code-review 1.11.1", version: "1.11.1"},
+		{name: "older", body: "echo open-code-review 1.9.20", version: "1.9.20", tooOld: true},
+		{name: "exits with an error", body: "echo open-code-review 1.15.2; exit 1", failed: true},
+		{name: "says no version", body: "echo open-code-review dev", failed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := CheckOCR(context.Background(), fakeOCR(t, tc.body))
@@ -40,6 +40,17 @@ func TestCheckOCR(t *testing.T) {
 				t.Fatalf("got %+v", got)
 			}
 		})
+	}
+}
+
+// Other programs are called ocr, and some print a version.
+func TestCheckOCRAnotherProgram(t *testing.T) {
+	for _, body := range []string{"echo ocr 2.3.4", "echo open-code-reviewer 1.15.2", "echo hello", "true"} {
+		env := fakeOCR(t, body)
+		dir, _, _ := strings.Cut(strings.TrimPrefix(env[0], "PATH="), ":")
+		if got := CheckOCR(context.Background(), env); got != (OCRCheck{Installed: true, Other: filepath.Join(dir, "ocr")}) {
+			t.Fatalf("%s: got %+v", body, got)
+		}
 	}
 }
 
@@ -56,7 +67,7 @@ func TestCheckOCRNotInstalled(t *testing.T) {
 
 func TestCheckOCRRunsOnlyVersionWithACleanEnvironment(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "seen")
-	env := fakeOCR(t, `{ echo "$*"; env; } > `+out+`; echo 1.15.2`)
+	env := fakeOCR(t, `{ echo "$*"; env; } > `+out+`; echo open-code-review 1.15.2`)
 	CheckOCR(context.Background(), env)
 	seen, err := os.ReadFile(out) // #nosec G304 -- the test's own file
 	if err != nil {

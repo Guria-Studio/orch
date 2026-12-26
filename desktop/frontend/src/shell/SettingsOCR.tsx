@@ -84,11 +84,14 @@ function ThisMac({ onRun }: { onRun: (command: string) => void }) {
   useEffect(() => void check(), [check]);
 
   const tool = found && "tool" in found ? found.tool : null;
+  // Another program called ocr gets no command of ours.
+  const ours = tool && !tool.other ? tool : null;
   const words = () => {
     if (!found) return t("personal.ocr_checking");
     if ("error" in found) return t("personal.ocr_unchecked", { error: found.error });
-    const { installed, version, minimum, tooOld, problem, brew } = found.tool;
+    const { installed, version, minimum, tooOld, problem, brew, other } = found.tool;
     if (!installed) return t("personal.ocr_missing");
+    if (other) return t("personal.ocr_unchecked", { error: t("personal.ocr_other_program", { path: other }) });
     if (problem) return t("personal.ocr_unchecked", { error: problem });
     if (!tooOld) return t("personal.ocr_installed", { version });
     const old = t("personal.ocr_old", { version, minimum });
@@ -97,18 +100,18 @@ function ThisMac({ onRun }: { onRun: (command: string) => void }) {
   return (
     <div className="flex flex-col items-start gap-2 border-t border-line pt-2">
       <p className="break-words select-text">{words()}</p>
-      {tool && !tool.installed && tool.brew && (
+      {ours && !ours.installed && ours.brew && (
         <>
           <Command>{INSTALL}</Command>
           <Press onPress={() => onRun(INSTALL)}>{t("personal.ocr_install")}</Press>
         </>
       )}
-      {tool && ((!tool.installed && !tool.brew) || tool.tooOld) && (
+      {ours && ((!ours.installed && !ours.brew) || ours.tooOld) && (
         <button type="button" title={DOWNLOAD} onClick={() => void Browser.OpenURL(DOWNLOAD)} className={button}>
           {t("personal.ocr_download")}
         </button>
       )}
-      {tool?.installed && (
+      {ours?.installed && (
         <>
           <Note>{t("personal.ocr_key_note")}</Note>
           <Command>{KEY}</Command>

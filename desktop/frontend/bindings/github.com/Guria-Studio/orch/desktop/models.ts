@@ -618,6 +618,11 @@ export interface PersonalOCRTool {
     "tooOld": boolean;
 
     /**
+     * Other is the path of an `ocr` that is another program.
+     */
+    "other": string;
+
+    /**
      * Problem is why an installed ocr could not be checked.
      */
     "problem": string;

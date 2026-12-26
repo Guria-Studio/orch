@@ -290,3 +290,12 @@ func TestOCRToolSaysWhatIsInstalled(t *testing.T) {
 		t.Fatalf("ran %q, %v", b, err)
 	}
 }
+
+func TestOCRToolSaysAnotherProgram(t *testing.T) {
+	s, _, _ := personalEnv(t, ocrConfig)
+	fakeTools(t, map[string]string{"ocr": "echo ocr 2.3.4"})
+	got := s.OCRTool(context.Background())
+	if got.Other != filepath.Join(os.Getenv("PATH"), "ocr") || got.Version != "" {
+		t.Fatalf("got %+v", got)
+	}
+}
