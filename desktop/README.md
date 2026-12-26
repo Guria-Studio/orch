@@ -3,8 +3,8 @@
 orch's desktop app: conversations with ACP agents (Claude, Codex, Gemini,
 OpenCode… — any agent in `acp.agents` or orch's ACP registry) in each
 project, the projects' tasks beside them, a tray icon with the number of
-running tasks, and system notifications when a project gets a blocked task or
-finishes a run.
+running tasks, and system notifications when something in a project needs you
+or a run ends.
 
 It is its own Go module, so the `orch` CLI stays free of cgo and of Wails, and
 a standard [Wails v3](https://v3.wails.io) project:
@@ -75,6 +75,25 @@ unsaved changes or a conversation on this Mac is in the middle of a turn:
   without showing the question, orch quits.
 - When the question comes from a logout or a shutdown, macOS may report that
   orch interrupted it: answer, then log out again.
+
+orch looks at your projects every 15 seconds, on this Mac and in the folders you
+added on the connected servers, and raises a system notification for what is new:
+
+- Something needs you: a task asks a question, is blocked or fails its CI, its
+  agent stalled or keeps making the same call, or a run died with work left.
+  Several at once in a project come as one. A task that waits for budget raises
+  none, and from a server with an older orch only blocked tasks raise one.
+- A run ended: finished, stopped, stuck, failed or died, and the tasks done.
+
+They are in the app's language (English, Spanish or Portuguese) and name the
+server the project is on. Clicking one shows the window and opens the task, or
+the project's *Tasks* when it is about the run or several tasks. If orch was
+quit meanwhile, the click only starts it. macOS shows them only for the packaged
+app (`wails3 dev` makes one too), and *Settings > Notifications* turns them off.
+
+macOS asks once whether orch may show notifications, soon after there is a
+project to follow; what comes up before you answer is not shown. If you said no,
+allow them in *System Settings > Notifications > orch*.
 
 1. Add your projects: **+** in the sidebar (or ⌘O) opens the *Add project*
    menu. Its header picks where (this Mac or a saved server, remembered; an
@@ -173,7 +192,7 @@ unsaved changes or a conversation on this Mac is in the middle of a turn:
 12. *Settings > Language* switches the app between English, Español and Português (Brazil) at once, no restart; *System* (the default) follows the Mac's preferred languages (es… → Spanish, pt… → Portuguese, anything else → English). The choice is saved in `desktop.json` (`language`); the messages live in `frontend/src/i18n/` (English is the source, a missing translation fails `tsc`).
 13. Conversations survive a restart: each is a JSON file under `orch/conversations/` beside `desktop.json` (its transcript, title, folder, agent and ACP session id; image data is left out), written when a message is sent and when a turn ends (`chat_store.go`). They show in the sidebar at launch with no agent started; the next message starts the agent again and continues its session with ACP `session/load` when the agent advertises `loadSession`, else (or when the load fails) in a new session, and the thread says the earlier context is gone. A page that is loaded again while the app keeps running takes back the local conversations still running, without starting them again (`ChatService.Live`); where a turn was running or ended unseen, a note says that part of what the agent wrote may be missing. The **×** beside the tabs deletes the conversation and its file.
 
-14. A project's *Tasks* view has the run panel on top, for a folder on this Mac as for one on a server: *Start run* runs `orch run --project-root <folder>` detached (on this Mac with the app's own orch, see [Which orch the app runs](#which-orch-the-app-runs); it keeps going if the app quits). Below it, an activity feed says what the run did, newest first: orch.db's events of the run (started, finished with time and cost, failed, blocked, PR opened and waiting on CI, merged, waiting for budget, the calls the agent's CLI denied) and the log lines that add to them (a dependency already merged, waiting on CI), in the app's language, each task a chip that opens it, warnings and errors marked, repeats of the same thing one row naming every task; a line the feed has no words for shows as written, without its date and level. The header says when the run started (its id in the tooltip), tasks done as a bar, what the run spent against the estimate, the time left and the tasks waiting for a provider's budget. *View log* shows the raw output (logs under `~/.orch/workspace/runs/<project-id>/`), and *Stop run* / *Stop now* stop whichever run holds the project's lock, however it was started. *Plan* (the header, and the empty task list) opens a new conversation whose first message asks the agent to follow orch's planning pipeline, the `orch-plan` skill (PRD → architecture → specs → tasks, stopping for you at each gate; `orch install-skills --all` installs the skills). It starts like any other conversation, so a folder's own agent command is asked about first.
+14. A project's *Tasks* view has the run panel on top, for a folder on this Mac as for one on a server: *Start run* runs `orch run --project-root <folder>` detached (on this Mac with the app's own orch, see [Which orch the app runs](#which-orch-the-app-runs); it keeps going if the app quits). Below it, an activity feed says what the run did, newest first: orch.db's events of the run (started, finished with time and cost, failed, blocked, PR opened and waiting on CI, merged, waiting for budget, the calls the agent's CLI denied) and the log lines that add to them (a dependency already merged, waiting on CI), in the app's language, each task a chip that opens it, warnings and errors marked, repeats of the same thing one row naming every task; a line the feed has no words for shows as written, without its date and level. The header says when the run started (its id in the tooltip), tasks done as a bar, what the run spent against the estimate, the time left and the tasks waiting for a provider's budget; once the run is over, how it ended: finished, stopped, stuck, failed or died. *View log* shows the raw output (logs under `~/.orch/workspace/runs/<project-id>/`), and *Stop run* / *Stop now* stop whichever run holds the project's lock, however it was started. *Plan* (the header, and the empty task list) opens a new conversation whose first message asks the agent to follow orch's planning pipeline, the `orch-plan` skill (PRD → architecture → specs → tasks, stopping for you at each gate; `orch install-skills --all` installs the skills). It starts like any other conversation, so a folder's own agent command is asked about first.
 
     Its cards (and the list's rows) say what the column does not (`frontend/src/taskCard.ts`): a task whose agent finished but whose PR's checks still run shows *Waiting on CI* with a border that does not read as done, and stays in the list without *Show done* (the run log's `waiting on CI`); *CI failed*, *CI passed* and *Merged here* likewise. A blocked task shows why in one line, the whole reason on hover, and *Unblock* (the task page's). Tool calls the CLI refused the latest attempt without asking (the outcome event's `permission_denials`, now in `/api/tasks`) mark the card *Permissions denied*, the calls on hover. For claude, *Allow…* opens a dialog with the calls and the rules orch proposes for them, all checked: one `Bash(<program>:*)` per program a command ran (`cd` and other builtins, and programs that run other commands such as `sudo`, `xargs`, `env` or `bash`, give none), other tools by name, never `Bash(*)` (`doctor.DeniedCallRules`). *Allow* adds the ones left checked to `permissions.allow` in the folder's `.claude/settings.json`, creating it if needed, keeping every other key and rule and adding no duplicate (`claudeperms.go`, through the editor's file seam, so a server's folder is written on the server). Other backends get the marker without *Allow…*. Empty kanban columns are left out.
 

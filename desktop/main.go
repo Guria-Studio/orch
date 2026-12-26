@@ -167,6 +167,7 @@ func main() {
 	// clicked and no window is visible.
 	reveal.set(keeper.reveal)
 	quitting.show = keeper.reveal
+	notifier.OnNotificationResponse(noticeClicked(keeper.reveal, chat.emit))
 
 	// Wails reports a drop with the paths and the drop target's attributes;
 	// the page's file tree turns it into Files.Import.
@@ -191,7 +192,16 @@ func main() {
 
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
-	go watch(projects, bridge, servers.List, ticker.C, notifier, func(label string) { tray.SetLabel(label) }, projects.notificationsOff, findings.check)
+	notices := &noticeSender{
+		quiet: projects.notificationsOff, authorize: notifier.RequestNotificationAuthorization, push: notifier.SendNotification,
+		launched: time.Now(),
+	}
+	watching := &watcher{
+		local: projects, bridge: bridge, servers: servers.List, folders: projects.remoteFolderPaths,
+		notice: notices.send, ask: notices.ask, lang: projects.noticeLanguage,
+		label: func(label string) { tray.SetLabel(label) }, findings: findings.check,
+	}
+	go watching.run(ticker.C)
 	// Keep awake: a run started outside the app is held at the next tick.
 	awakeTicker := time.NewTicker(watchInterval)
 	defer awakeTicker.Stop()

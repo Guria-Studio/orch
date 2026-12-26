@@ -59,6 +59,7 @@ import { homeTitle, useServers, type SessionsRequest } from "./shell/Servers";
 import { StatusBar } from "./shell/StatusBar";
 import { TabBar, type TabItem } from "./shell/TabBar";
 import { Tasks } from "./shell/Tasks";
+import { useNotices } from "./shell/useNotices";
 import { NewThread, Thread } from "./shell/Thread";
 import { AgentLogo } from "./shell/AgentPicker";
 import { brandFor } from "./agentBrand";
@@ -218,6 +219,16 @@ export default function App() {
   };
 
   const projectOf = (base: string) => list.find((p) => projectBase(p) === base) ?? null; // a task tab names its project by projectBase
+  const openTask = (project: string, id: string) => open({ kind: "task", project, task: id });
+  const openTasks = (root: string) => {
+    setPickedRoot(root);
+    open({ kind: "tasks", root });
+  };
+  const openProject = (base: string) => {
+    const p = projectOf(base);
+    if (p) openTasks(p.root);
+  };
+  useNotices(list, openTask, openProject);
   const taskTab = current?.kind === "task" ? current : null;
   const taskProject = taskTab ? projectOf(taskTab.project) : null;
   const task = taskProject?.tasks.find((t) => t.id === taskTab!.task) ?? null;
@@ -814,10 +825,7 @@ export default function App() {
           conversations={Object.values(conversations)}
           chatOrder={chatOrder}
           onInit={setInitRoot}
-          onOpenFolder={(root) => {
-            setPickedRoot(root);
-            open({ kind: "tasks", root });
-          }}
+          onOpenFolder={openTasks}
           onOpenTask={(project, task) => open({ kind: "task", project, task })}
           onOpenChat={(id) => open({ kind: "chat", id })}
           servers={servers.servers}
@@ -941,7 +949,8 @@ export default function App() {
             onView={openView}
             onSettings={setup}
             attention={railAttention(list)}
-            onOpenTask={(project, task) => open({ kind: "task", project, task })}
+            onOpenTask={openTask}
+            onOpenProject={openProject}
           />
           {leftOpen && (
             <Sidebar

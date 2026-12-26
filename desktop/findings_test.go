@@ -479,7 +479,7 @@ func TestFindingsEndToEndOverARealProject(t *testing.T) {
 	f := newFindings(p, p, nil)
 	var events []FindingsEvent
 	f.emit = func(_ string, data any) { events = append(events, data.(FindingsEvent)) }
-	w := &watcher{local: p, label: func(string) {}, notice: func(Notice) {}, findings: f.check}
+	w := &watcher{local: p, label: func(string) {}, notice: func(Notice) {}, ask: func() {}, lang: func() string { return "en" }, findings: f.check}
 	w.poll()
 	if len(events) != 1 || len(events[0].Ask) != 1 || events[0].Ask[0].Title != "run ignores --max-tasks" {
 		t.Fatalf("events = %+v", events)

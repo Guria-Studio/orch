@@ -196,7 +196,10 @@ func TestIdleTrafficStaysUnderBudget(t *testing.T) {
 		local:   http.NotFoundHandler(),
 		bridge:  b,
 		servers: s.List,
+		folders: p.remoteFolderPaths,
+		ask:     func() {},
 		notice:  func(n Notice) { t.Errorf("nothing changed, yet a notice: %+v", n) },
+		lang:    func() string { return "en" },
 		label:   func(string) {},
 	}
 

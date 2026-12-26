@@ -152,6 +152,15 @@ export function SetLanguage(lang: string): $CancellablePromise<void> {
 }
 
 /**
+ * SetNoticeLanguage is bound: the page says which language it shows, and the
+ * notices use it (notices.go). It is not saved, and a value the notices do not
+ * speak changes nothing.
+ */
+export function SetNoticeLanguage(lang: string): $CancellablePromise<void> {
+    return $Call.ByID(2039521992, lang);
+}
+
+/**
  * SetPrefs is bound: checks pr and saves it; a refused one changes nothing.
  */
 export function SetPrefs(pr: $models.Prefs): $CancellablePromise<void> {

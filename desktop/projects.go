@@ -116,6 +116,9 @@ type Projects struct {
 	err      error
 	// notice is what SettingsNotice answers (settingsfile.go).
 	notice SettingsNotice
+	// noticeLang is the language the page shows, "" until it says it
+	// (SetNoticeLanguage).
+	noticeLang string
 
 	// router sends the run methods of a root to its host and emit sends the
 	// "run-output" events; main wires both after the services exist.
