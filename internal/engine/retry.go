@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -35,6 +36,9 @@ type RetryItem struct {
 	EarliestAt time.Time
 	// Ask says semi mode has not been asked about this hand-over yet.
 	Ask bool
+	// Started runs when the item's agent has started: a red CI's dispatch is
+	// counted then, not when it is queued.
+	Started func(context.Context)
 }
 
 // RetryDecision is what the reaper concluded about a failed dispatch.

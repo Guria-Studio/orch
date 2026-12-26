@@ -73,10 +73,14 @@ type Spawned struct {
 	waitOnce sync.Once
 	// exited is set once the child has been waited for. The supervising
 	// goroutine sets it and the run loop reads it.
-	exited   atomic.Bool
-	exitCode int
-	reason   string
-	timedOut bool
+	exited atomic.Bool
+	// cut is set when orch cuts the agent; survivors is what endCut could not
+	// end, written by the supervisor before it reports the attempt.
+	cut       atomic.Pointer[cutProcs]
+	survivors []int
+	exitCode  int
+	reason    string
+	timedOut  bool
 }
 
 // SpawnRequest is what Spawn needs beyond the provider's own argv.

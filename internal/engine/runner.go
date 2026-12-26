@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -209,6 +210,11 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 	if err := r.reconcile(ctx, "startup"); err != nil {
 		s.logger().Warn("startup reconcile failed; continuing", "err", err)
 	}
+	r.reclaimStranded(ctx)
+	r.holdOpenPRs()
+
+	// However the run ends.
+	defer r.releaseQueued(context.WithoutCancel(ctx))
 
 	r.startStopRequests(ctx)
 
@@ -410,6 +416,172 @@ func (r *Runner) drain(ctx context.Context, interrupted bool) (int, error) {
 		return ExitInterrupted, nil
 	}
 	return 0, nil
+}
+
+// busy is the tasks with a dispatch row: an agent, or work not recorded yet.
+func (r *Runner) busy(ctx context.Context) (map[string]bool, error) {
+	ids := map[string]bool{}
+	if r.Dispatches == nil {
+		return ids, nil
+	}
+	rows, err := r.Dispatches.InFlightDispatches(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing in-flight dispatches: %w", err)
+	}
+	for _, row := range rows {
+		ids[row.TaskID] = true
+	}
+	return ids, nil
+}
+
+// releaseQueued puts the retries a run ends without starting back to todo. The
+// database still has a failed attempt's task in progress, which no later run
+// would dispatch; its branch, hand-over and pull request stay as they are.
+func (r *Runner) releaseQueued(ctx context.Context) {
+	s := r.Scheduler
+	if s.Backend == nil || len(s.RetryQueue()) == 0 {
+		return
+	}
+	busy, err := r.busy(ctx)
+	if err != nil {
+		s.logger().Error("releasing the queued retries failed; `orch reset` puts them back", "err", err)
+		return
+	}
+	for _, item := range s.RetryQueue() {
+		id := item.Task.ID
+		if busy[id] || !s.taskStatusIs(ctx, id, model.StatusInProgress) {
+			continue
+		}
+		if err := s.Backend.Transition(ctx, id, model.StatusTodo, "the run ended before this retry started"); err != nil {
+			s.logger().Error("releasing a queued retry failed; `orch reset` puts it back", "task", id, "err", err)
+		}
+	}
+}
+
+// pollsCI reports whether this run reads pull requests' CI.
+func (r *Runner) pollsCI() bool {
+	return r.CI != nil && r.CI.Provider != nil && r.CI.Backend != nil
+}
+
+// holdOpenPRs keeps a todo task off a fresh dispatch while its pull request's
+// CI is not settled: starting from the base would redo the work and push over
+// it. The poller moves it on: a red PR goes back with its logs, a green one
+// finishes. A person's return to todo drops the PR, so theirs is dispatched.
+func (r *Runner) holdOpenPRs() {
+	if !r.pollsCI() || r.Attempts == nil {
+		return
+	}
+	s, told := r.Scheduler, map[string]bool{}
+	s.holdsPR = func(ctx context.Context, id string) bool {
+		row, err := r.Attempts.Task(ctx, id)
+		switch {
+		case errors.Is(err, state.ErrTaskNotFound):
+			return false
+		case err != nil:
+			s.logger().Warn("reading the task's pull request failed; not dispatching it yet", "task", id, "err", err)
+			return true
+		case row.PRURL == "":
+			return false
+		case row.CIStatus == CIStatusFailure && !told[id]:
+			// Not polled: only a person can say what happens to it.
+			told[id] = true
+			s.logger().Warn("not dispatching a task whose pull request is red; `orch task set --id "+id+
+				" --status todo` starts it again, and `--status done` "+
+				"marks it done if you merged the pull request by hand", "task", id, "pr", row.PRURL)
+		}
+		return row.CIStatus == CIStatusPending || row.CIStatus == CIStatusFailure
+	}
+}
+
+// reclaimStranded puts back to todo what orch left in progress with nothing
+// behind it: an orch killed while a retry waited, or a release before 0.39,
+// wrote no more. Other waits have no dispatch row either, so a task stays when
+// its pull request is open, when its last attempt finished its work (the push,
+// the PR or the landing may be what was lost), or when a person moved it there:
+// only the move says who made it. Those are named.
+func (r *Runner) reclaimStranded(ctx context.Context) {
+	s := r.Scheduler
+	if s.Backend == nil || r.Attempts == nil {
+		return
+	}
+	// Read everything first: reclaim nothing on half an answer.
+	stranded, last, err := r.stranded(ctx)
+	if err != nil {
+		s.logger().Warn("looking for tasks left in progress failed; none is taken back", "err", err)
+		return
+	}
+	var left []string
+	for _, row := range stranded {
+		if row.PRURL != "" && row.CIStatus == CIStatusPending && r.pollsCI() {
+			continue // the poller's
+		}
+		a := last[row.ID]
+		// With --task-locks another orch may be waiting to retry it.
+		if s.Opts.UseTaskLocks || row.PRURL != "" || !dispatchedByOrch(row) ||
+			(a.Result == "success" && a.Verify != "fail") {
+			left = append(left, row.ID)
+			continue
+		}
+		if err := s.Backend.Transition(ctx, row.ID, model.StatusTodo, "left in progress by a run that ended; no agent is on it"); err != nil {
+			s.logger().Error("putting a task back to todo failed", "task", row.ID, "err", err)
+			continue
+		}
+		if err := s.Queue.MarkTodo(row.ID); err != nil {
+			s.logger().Error("resetting a task to todo failed", "task", row.ID, "err", err)
+		}
+	}
+	if len(left) > 0 {
+		s.logger().Warn("in progress with no agent of orch's on them, and left alone; if nobody is working on them "+
+			"or waiting on their pull request, `orch reset --requeue` puts them back to todo", "tasks", strings.Join(left, ", "))
+	}
+}
+
+// stranded are the tasks in progress with no dispatch row, and each one's last
+// attempt.
+func (r *Runner) stranded(ctx context.Context) ([]state.TaskRuntime, map[string]state.Attempt, error) {
+	s := r.Scheduler
+	busy, err := r.busy(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var rows []state.TaskRuntime
+	for _, t := range s.Queue.AllTasks() {
+		if st, _ := s.Queue.Status(t.ID); st != model.StatusInProgress || busy[t.ID] {
+			continue
+		}
+		row, err := r.Attempts.Task(ctx, t.ID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading %s: %w", t.ID, err)
+		}
+		if row.Status == model.StatusInProgress {
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) == 0 {
+		return nil, nil, nil
+	}
+	attempts, err := r.Attempts.Attempts(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing attempts: %w", err)
+	}
+	last := map[string]state.Attempt{}
+	for _, a := range attempts { // oldest first
+		last[a.TaskID] = a
+	}
+	return rows, last, nil
+}
+
+// dispatchedByOrch reports whether the task's last move to in progress, which
+// started_at dates, was orch's own dispatch.
+func dispatchedByOrch(row state.TaskRuntime) bool {
+	for _, raw := range row.Comments {
+		var c struct{ Author, Body, At string }
+		if json.Unmarshal(raw, &c) == nil && c.At == row.StartedAt &&
+			c.Author == "orch" && strings.HasPrefix(c.Body, dispatchNote) {
+			return true
+		}
+	}
+	return false
 }
 
 // recordRunEnded writes how the run ended (D2). Run says what may follow it.
@@ -632,7 +804,7 @@ func (r *Runner) ciRows(ctx context.Context) ([]state.TaskRuntime, error) {
 	}
 	var out []state.TaskRuntime
 	for _, row := range rows {
-		if _, ok := r.Scheduler.Queue.Task(row.ID); ok && row.PRURL != "" {
+		if _, ok := r.Scheduler.Queue.Task(row.ID); ok && row.PRURL != "" && !r.Scheduler.setBack(row.ID) {
 			out = append(out, row)
 		}
 	}

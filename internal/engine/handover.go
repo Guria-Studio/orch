@@ -168,7 +168,12 @@ func (s *Scheduler) startAfresh(id string) {
 // noRoute is why a task with nowhere to go is blocked. reason is cut so that
 // what to set survives the length a reason is kept at.
 func noRoute(reason string) string {
-	tail := "; " + model.NoHandoverRoute + ": set escalation_model on the route or supervision.handover_to"
+	return keepTail(reason, "; "+model.NoHandoverRoute+": set escalation_model on the route or supervision.handover_to")
+}
+
+// keepTail appends tail to reason, cut so that tail survives the length a
+// reason is kept at.
+func keepTail(reason, tail string) string {
 	if r := []rune(reason); len(r)+len([]rune(tail)) > reasonLimit {
 		reason = string(r[:reasonLimit-len([]rune(tail))])
 	}
@@ -214,13 +219,13 @@ func (s *Scheduler) handOver(ctx context.Context, entry *InFlight, out Outcome, 
 	if s.atCap() {
 		return s.capRun(ctx, entry, out, key, route.Backend, cause)
 	}
-	if err := s.recordHandover(ctx, entry.Task, route.Backend, key, cause, int(out.Duration.Seconds()), map[string]any{
+	if err := s.recordHandover(ctx, entry.Task, route.Backend, key, cause, int(out.Duration.Seconds()), withDoing(entry, map[string]any{
 		"attempt":        entry.Attempt + 1,
 		"from_cli_model": entry.Route.CLIModel,
 		"to_cli_model":   route.CLIModel,
 		"failure_class":  string(out.Failure),
 		"reason":         why,
-	}); err != nil {
+	})); err != nil {
 		return s.blockTask(ctx, entry, truncateReason("the hand-over could not be recorded: "+err.Error()), out)
 	}
 	s.startAfresh(id)

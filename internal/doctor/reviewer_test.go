@@ -1,9 +1,16 @@
 package doctor
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Guria-Studio/orch/internal/approvals"
 	"github.com/Guria-Studio/orch/internal/config"
 )
 
@@ -110,5 +117,164 @@ func TestReviewerIsABackendsCheck(t *testing.T) {
 	SetSections(checks)
 	if checks[0].Section != "backends" {
 		t.Errorf("section = %q, want backends", checks[0].Section)
+	}
+}
+
+// ocrMachine is a project, a HOME with orch's OCR folder, and a fake `ocr` of
+// this version alone on PATH (none for ""). The fake answers the key probe
+// with probeExit, leaves a session as OCR does, and logs each call.
+func ocrMachine(t *testing.T, version string, probeExit int) (root, home, log string) {
+	t.Helper()
+	home, root = t.TempDir(), t.TempDir()
+	bin := t.TempDir()
+	log = filepath.Join(t.TempDir(), "calls")
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	if err := os.MkdirAll(filepath.Join(home, ".orch", "ocr"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if version == "" {
+		return root, home, log
+	}
+	script := `#!/bin/sh
+if [ "$1" = version ]; then echo "open-code-review v` + version + ` (x)"; exit 0; fi
+echo "$OCR_HOME|$*" >> '` + log + `'
+s="$OCR_HOME/sessions/$(pwd | tr / -)"
+mkdir -p "$s" && echo x > "$s/id.jsonl"
+exit ` + strconv.Itoa(probeExit) + `
+`
+	if err := os.WriteFile(filepath.Join(bin, "ocr"), []byte(script), 0o700); err != nil { // #nosec G306 -- a fake executable
+		t.Fatal(err)
+	}
+	return root, home, log
+}
+
+func approveOCRFor(t *testing.T, root, home string) {
+	t.Helper()
+	key, err := approvals.ProjectKey(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := approvals.OCR{Provider: "openrouter", Model: "vendor/model-1"}
+	if err := approvals.ApproveOCR(filepath.Join(home, ".orch", "approvals.json"), key, entry, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func ocrCfg() config.Config {
+	cfg := reviewCfg("ocr")
+	cfg.Verify.ReviewModel, cfg.Verify.OCRProvider = "vendor/model-1", "openrouter"
+	return cfg
+}
+
+func TestCheckRunReviewerOCR(t *testing.T) {
+	const sentence = "Open Code Review will send this project's code to OpenRouter (model vendor/model-1)."
+	const setKey = `OCR_HOME="$HOME/.orch/ocr" ocr config provider`
+	for _, tc := range []struct {
+		name      string
+		version   string
+		probeExit int
+		approved  bool
+		status    Status
+		detail    []string
+		fix       []string
+	}{
+		{"missing", "", 0, true, StatusWarn,
+			[]string{sentence, "ocr is not installed"}, []string{"brew install open-code-review"}},
+		{"old", "1.14.0", 0, true, StatusWarn,
+			[]string{"ocr 1.14.0 is too old", "1.15.1"}, []string{"brew upgrade open-code-review"}},
+		{"not approved", "1.15.1", 0, false, StatusWarn,
+			[]string{"not approved", "a key is set"}, []string{"orch approve ocr"}},
+		{"no key", "1.15.1", 1, true, StatusWarn,
+			[]string{sentence, "no key is set"}, []string{setKey}},
+		{"the probe says neither", "1.15.1", 3, true, StatusWarn,
+			[]string{"could not tell whether a key is set"}, nil},
+		{"ready", "1.15.1", 0, true, StatusOK,
+			[]string{sentence, "a key is set"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, home, log := ocrMachine(t, tc.version, tc.probeExit)
+			if tc.approved {
+				approveOCRFor(t, root, home)
+			}
+			c := CheckRunReviewer(context.Background(), root, ocrCfg(), []string{"claude"}, installed("claude", "codex", "ocr"))
+			if c.Name != "verify.reviewer" || c.Status != tc.status {
+				t.Fatalf("check = %+v, want %s", c, tc.status)
+			}
+			for _, d := range tc.detail {
+				if !strings.Contains(c.Detail, d) {
+					t.Errorf("detail %q lacks %q", c.Detail, d)
+				}
+			}
+			for _, f := range tc.fix {
+				if !strings.Contains(c.Remediation, f) {
+					t.Errorf("remediation %q lacks %q", c.Remediation, f)
+				}
+			}
+			if !tc.approved && strings.Contains(c.Detail, "will send") {
+				t.Errorf("detail says code is sent when nothing is approved: %q", c.Detail)
+			}
+			calls, _ := os.ReadFile(log)
+			if tc.version != "1.15.1" {
+				if len(calls) != 0 {
+					t.Errorf("an ocr that is not usable was run: %q", calls)
+				}
+				return
+			}
+			want := filepath.Join(home, ".orch", "ocr") + "|review --from HEAD --to HEAD --format json --audience agent --provider openrouter --model vendor/model-1\n"
+			if string(calls) != want {
+				t.Errorf("calls = %q, want %q", calls, want)
+			}
+			if left, _ := os.ReadDir(filepath.Join(home, ".orch", "ocr", "sessions")); len(left) != 0 {
+				t.Errorf("the probe's session is left: %v", left)
+			}
+		})
+	}
+}
+
+// With no settings folder of orch's own there is no key, and doctor makes none.
+func TestCheckRunReviewerOCRWithoutItsFolder(t *testing.T) {
+	root, home, log := ocrMachine(t, "1.15.1", 0)
+	if err := os.RemoveAll(filepath.Join(home, ".orch", "ocr")); err != nil {
+		t.Fatal(err)
+	}
+	c := CheckRunReviewer(context.Background(), root, ocrCfg(), []string{"claude"}, installed("claude", "codex"))
+	if !strings.Contains(c.Detail, "no key is set") {
+		t.Errorf("check = %+v", c)
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Errorf("ocr review ran (%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".orch", "ocr")); !os.IsNotExist(err) {
+		t.Errorf("the folder was made (%v)", err)
+	}
+}
+
+// An OCR that reviews nothing leaves the work to another provider; with none,
+// it merges unreviewed.
+func TestCheckRunReviewerOCRWithNobodyElse(t *testing.T) {
+	root, _, _ := ocrMachine(t, "", 0)
+	c := CheckRunReviewer(context.Background(), root, ocrCfg(), []string{"claude"}, installed("claude"))
+	if !strings.Contains(c.Detail, "merge unreviewed") {
+		t.Errorf("check = %+v", c)
+	}
+}
+
+func TestCheckRunReviewerAnotherReviewerUnchanged(t *testing.T) {
+	root, _, log := ocrMachine(t, "1.15.1", 0)
+	for _, cfg := range []config.Config{reviewCfg("codex"), reviewCfg("")} {
+		onPath := installed("claude", "codex")
+		got := CheckRunReviewer(context.Background(), root, cfg, []string{"claude"}, onPath)
+		if want := CheckReviewer(cfg, []string{"claude"}, onPath); !reflect.DeepEqual(got, want) {
+			t.Errorf("check = %+v, want %+v", got, want)
+		}
+	}
+	off := ocrCfg()
+	off.Verify.Review = false
+	if c := CheckRunReviewer(context.Background(), root, off, nil, installed()); c.Status != StatusSkip {
+		t.Errorf("check = %+v, want skip", c)
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Errorf("ocr ran (%v)", err)
 	}
 }

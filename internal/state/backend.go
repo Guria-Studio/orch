@@ -66,6 +66,8 @@ type Backend interface {
 	// IncrementCIAttempts bumps the retry counter and returns its new value —
 	// the number of the attempt that just started.
 	IncrementCIAttempts(ctx context.Context, taskID string) (int, error)
+	// SetCIAttempts writes it: 0 for the target of a red CI's hand-over.
+	SetCIAttempts(ctx context.Context, taskID string, n int) error
 	// RecordSpend appends a completed dispatch's cost, de-duplicated.
 	RecordSpend(ctx context.Context, s Spend) error
 

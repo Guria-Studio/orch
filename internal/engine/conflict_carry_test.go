@@ -94,6 +94,9 @@ func TestMarkersTheAgentCommittedDoNotLand(t *testing.T) {
 	if got := f.status(t); got != model.StatusBlocked {
 		t.Errorf("status = %s, want blocked", got)
 	}
+	if got := strings.Join(f.backend.notes, "\n"); !strings.Contains(got, "orch task salvage --id C-1 --accept orch/C-1") {
+		t.Errorf("the reason names no way out: %s", got)
+	}
 }
 
 const markerBlock = "printf '<<<<<<< ours\\na\\n=======\\nb\\n>>>>>>> theirs\\n'"
