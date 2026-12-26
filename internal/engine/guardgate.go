@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 
 	"github.com/Guria-Studio/orch/internal/guard"
+	"github.com/Guria-Studio/orch/internal/project"
 )
 
 // guardOutcome runs the pre-PR guard (#484) on a clean exit's diff, from the
@@ -27,7 +29,14 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 		s.logger().Warn("reading the task's diff failed; the pre-PR guard did not run", "task", id, "err", err)
 		return
 	}
-	blocked, warned := guard.Sort(guard.Scan(diff, g.ProtectedPaths...), g.Mode)
+	found, err := s.scanWork(ctx, d.Cwd, diff)
+	if err != nil {
+		// A push would publish commits nobody read.
+		s.logger().Error("reading the task's commits failed; its work is not pushed", "task", id, "err", err)
+		out.GuardBlock = "the pre-PR guard could not read the task's commits, so nothing was pushed: " + err.Error()
+		return
+	}
+	blocked, warned := guard.Sort(found, g.Mode)
 	out.GuardWarnings = append(out.GuardWarnings, warned...)
 	if len(out.GuardWarnings) > 0 {
 		s.logger().Warn("the pre-PR guard found debug leftovers or secrets it only warns about",
@@ -37,6 +46,18 @@ func (s *Scheduler) guardOutcome(d Dispatch, out *Outcome) {
 		out.GuardBlock = "the pre-PR guard kept this work from being pushed (guard.* in config.yaml): " +
 			strings.Join(blocked, "; ") + "; the work is committed in the task's local branch, so take them out of its history before unblocking it"
 	}
+}
+
+// scanWork scans diff, a task's net work, and, where a push would publish
+// them, each commit of dir's branch that no remote has yet.
+func (s *Scheduler) scanWork(ctx context.Context, dir, diff string) ([]guard.Finding, error) {
+	var revs []string
+	if !s.Opts.LocalMerge && fileExists(filepath.Join(dir, ".git")) {
+		// --ignore-missing: a base branch that is only on the remote is no ref
+		// here, and --remotes already leaves its commits out.
+		revs = []string{"HEAD", "--ignore-missing", "--not", s.baseBranch(), "--remotes"}
+	}
+	return project.ScanWithHistory(ctx, dir, diff, s.Opts.Cfg.Guard, revs...)
 }
 
 // guardSection names, for the PR body, what the guard warned about.
