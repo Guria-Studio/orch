@@ -44,7 +44,7 @@ afterEach(() => {
 describe("RunPanel before a run", () => {
   it("says what is to do, and a press on an advised task opens it", async () => {
     const open = await mount(some);
-    expect(line()?.textContent).toBe("To do: 3, 1 small");
+    expect(line()?.textContent).toBe("To do: 3 (small: 1)");
     expect(screen.getByText("Review first:")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "T1" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "T2" }));
@@ -53,7 +53,7 @@ describe("RunPanel before a run", () => {
 
   it("asks for no review when the tasks are only small", async () => {
     await mount([task("T1", { task_size: "small" })]);
-    expect(line()?.textContent).toBe("To do: 1, 1 small");
+    expect(line()?.textContent).toBe("To do: 1 (small: 1)");
     expect(screen.queryByText("Review first:")).toBeNull();
   });
 
@@ -87,7 +87,7 @@ describe("RunPanel before a run", () => {
     const select = vi.fn();
     render(<Tasks workspace={{ root, name: "app", project }} selected="" onSelect={select} onInit={() => {}} />);
     await act(() => vi.dynamicImportSettled()); // the run panel
-    expect(line()?.textContent).toBe("To do: 3, 1 small");
+    expect(line()?.textContent).toBe("To do: 3 (small: 1)");
     fireEvent.click(screen.getByRole("button", { name: "T2" }));
     expect(select).toHaveBeenCalledWith("T2");
   });

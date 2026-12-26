@@ -754,7 +754,7 @@ The count is a pure `src/nextRun.ts`, over the project's tasks. `RunPanel` gets 
 
 | Key | en | es | pt |
 |---|---|---|---|
-| `runfeed.next.todo` | To do: {count}, {small} small | Por hacer: {count}, {small} pequeñas | A fazer: {count}, {small} pequenas |
+| `runfeed.next.todo` | To do: {count} (small: {small}) | Por hacer: {count} (pequeñas: {small}) | A fazer: {count} (pequenas: {small}) |
 | `runfeed.next.review` | Review first: | Revisar antes: | Revisar antes: |
 
 Update `desktop/README.md` for the phase: in item 14 of *Use*, this line and the two
