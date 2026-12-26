@@ -24,7 +24,12 @@
 // the check that the two loaders still agree.
 package config
 
-import "github.com/Guria-Studio/orch/internal/collide"
+import (
+	"slices"
+	"strings"
+
+	"github.com/Guria-Studio/orch/internal/collide"
+)
 
 // Config is the whole of `config.yaml` after defaults are applied.
 //
@@ -167,6 +172,10 @@ type Verify struct {
 	// Reviewer that wrote the task gives way to another (#539).
 	Reviewer    string `yaml:"reviewer"`
 	ReviewModel string `yaml:"review_model"`
+	// OCRProvider names the provider, in the person's own Open Code Review
+	// settings, that an OCR review goes through (F30); "openrouter" by
+	// default. A name, so a project cannot point code at an address.
+	OCRProvider string `yaml:"ocr_provider"`
 	// Checklist is the review's markdown checklist, relative to the project
 	// root. Empty means .orch/review.md, then .github/orch-review.md, then
 	// the built-in one.
@@ -175,6 +184,9 @@ type Verify struct {
 	// it while it runs, with ORCH_APP_URL set.
 	App VerifyApp `yaml:"app"`
 	E2E []string  `yaml:"e2e"`
+	// E2ESmoke turns on E2E by moment (F30): the short commands a package's
+	// closing task runs, E2E being the full suite a phase's closing task does.
+	E2ESmoke []string `yaml:"e2e_smoke"`
 	// E2EReport is the Playwright JSON report the E2E commands write,
 	// relative to the worktree. Set, verify keeps the results and what the
 	// tests left (screenshots, videos, traces) under the state directory.
@@ -183,6 +195,12 @@ type Verify struct {
 	MaxAttempts int `yaml:"max_attempts"`
 	// TimeoutS bounds each command, and the review.
 	TimeoutS int `yaml:"timeout_s"`
+}
+
+// E2EByMoment reports whether verify.e2e_smoke names a command, which is what
+// turns E2E by moment on.
+func (v Verify) E2EByMoment() bool {
+	return slices.ContainsFunc(v.E2ESmoke, func(c string) bool { return strings.TrimSpace(c) != "" })
 }
 
 // VerifyApp is how the local verify runs the task's app: each command through

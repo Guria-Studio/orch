@@ -20,8 +20,8 @@ type UnresolvedCommand struct {
 }
 
 // UnresolvedCommands resolves the first word of every shell command the
-// config holds — verify.commands, verify.app.start/stop and verify.e2e when
-// verify is on, dispatch.worktree_setup when set — and returns those whose
+// config holds — verify.commands, verify.app.start/stop, verify.e2e and
+// verify.e2e_smoke when verify is on, dispatch.worktree_setup when set — and returns those whose
 // program is not on PATH, or, for a path, not in the repository (#440). The
 // run would find them only mid-task, as an exit 127 verify skips (#436).
 //
@@ -40,6 +40,9 @@ func UnresolvedCommands(root string, cfg config.Config) []UnresolvedCommand {
 		all = append(all, entry{"verify.app.start", v.App.Start}, entry{"verify.app.stop", v.App.Stop})
 		for i, c := range v.E2E {
 			all = append(all, entry{fmt.Sprintf("verify.e2e[%d]", i), c})
+		}
+		for i, c := range v.E2ESmoke {
+			all = append(all, entry{fmt.Sprintf("verify.e2e_smoke[%d]", i), c})
 		}
 	}
 	var out []UnresolvedCommand

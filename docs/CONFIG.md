@@ -1013,6 +1013,7 @@ verify:
   review: true
   reviewer: ""          # "" = another installed provider than the task's; never the task's own
   review_model: ""      # reviewer's model; "" = its CLI's own default
+  ocr_provider: openrouter  # not used yet; see "Closing tasks" below
   checklist: ""         # "" = .orch/review.md, then .github/orch-review.md, then the built-in one
   app:                  # the task's own app, for E2E; empty start = none
     start: ""           # e.g. docker compose up -d --build
@@ -1021,6 +1022,7 @@ verify:
     ready_timeout_s: 120
     probes: []          # content checks once it answers; see below (#520)
   e2e: []               # run against the app, with ORCH_APP_URL set
+  e2e_smoke: []         # turns on the checks of closing tasks; nothing runs it yet
   e2e_report: ""        # Playwright's JSON report, relative to the worktree
   max_attempts: 2
   timeout_s: 600
@@ -1113,6 +1115,31 @@ that does not start, or never answers, is sent back like a failing test. If
 the cause is the machine and not the change, the agent can block the task and
 say so. `e2e` without `app` runs too, for a suite that starts its own server
 (Playwright's `webServer`).
+
+**Closing tasks, `e2e_smoke` and `ocr_provider` (F30).** A package is the
+`F<n>.<pkg>` of a task id `F<n>.<pkg>.T<n>`, and a phase is the task's
+`phase`. A package's closing task depends, directly or through others, on
+every other task of its package; a phase's, on every other task of its phase.
+There is no new field in `tasks.json`, and a task with an id of another form
+closes nothing.
+
+`e2e_smoke` is a list of commands like `e2e`: `orch doctor` and `orch run`
+report a program that is not installed, and the IDE asks before running them
+in a cloned project. A non-empty one also makes `orch validate` check the
+closing tasks:
+
+- a **warning** (`e2e.closer_missing`) for each package or phase that has none;
+- an **error** (`e2e.closer_route`) for a closing task whose route has
+  `task_size: small` or whose backend is neither `claude` nor `codex`;
+- **advice** (`e2e.closer_model`, exit code unchanged) for a `claude` closing
+  task whose `cli_model` is not Sonnet.
+
+**Not yet: nothing runs `e2e_smoke`.** Running the suite of the moment (smoke
+when a package closes, `e2e` when a phase does, none for other tasks) arrives
+with a later task (F30.2.T2); until then every task runs `e2e`, whatever
+validate says. `ocr_provider` (default `openrouter`) will name the provider of
+your Open Code Review settings that an OCR review goes through; **nothing reads
+it yet** (F30.1.T3).
 
 **Content probes (#520).** Answering is not serving: a panel that returns 200
 with "not built" passes the wait above. `app.probes` reads what the app

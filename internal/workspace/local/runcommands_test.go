@@ -158,6 +158,30 @@ func TestRunCommands(t *testing.T) {
 	}
 }
 
+// The smoke commands are confirmed like verify.e2e: listed, and a change to
+// them changes the list. A project without the key lists what it did.
+func TestRunCommandsListsTheSmokeCommands(t *testing.T) {
+	const base = "dispatch: {worktree_mode: true}\nverify: {enabled: true, commands: [x], e2e: [full]"
+	list := func(cfg string) []workspace.RunCommand {
+		t.Helper()
+		got, err := RunCommands(runProject(t, cfg, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	without := []workspace.RunCommand{rc("verify.commands[0]", "x"), rc("verify.e2e[0]", "full")}
+	if got := list(base + "}\n"); !reflect.DeepEqual(got, without) {
+		t.Errorf("without e2e_smoke: %q, want %q", got, without)
+	}
+	for _, smoke := range []string{"smoke", "other"} {
+		want := append(slices.Clone(without), rc("verify.e2e_smoke[0]", smoke))
+		if got := list(base + ", e2e_smoke: [" + smoke + "]}\n"); !reflect.DeepEqual(got, want) {
+			t.Errorf("e2e_smoke %s: %q, want %q", smoke, got, want)
+		}
+	}
+}
+
 // What cannot be read is never an empty list.
 func TestRunCommandsErrors(t *testing.T) {
 	detect := "dispatch: {worktree_mode: true}\nverify: {enabled: true}\n"

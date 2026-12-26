@@ -90,6 +90,9 @@ func RunCommands(root string) ([]workspace.RunCommand, error) {
 		for i, c := range v.E2E {
 			add(fmt.Sprintf("verify.e2e[%d]", i), c)
 		}
+		for i, c := range v.E2ESmoke {
+			add(fmt.Sprintf("verify.e2e_smoke[%d]", i), c)
+		}
 	}
 
 	if worktrees {

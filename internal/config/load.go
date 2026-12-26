@@ -97,7 +97,7 @@ func Defaults() Config {
 		Publish:    Publish{IntervalS: 60, To: "dir", Dir: "public", GitBranch: "gh-pages"},
 		Sync:       Sync{IssuesLabel: DefaultSyncIssuesLabel},
 		Portal:     Portal{Documents: append([]string(nil), DefaultPortalDocuments...)},
-		Verify:     Verify{Review: true, MaxAttempts: 2, TimeoutS: 600, App: VerifyApp{ReadyTimeoutS: 120}},
+		Verify:     Verify{Review: true, OCRProvider: DefaultOCRProvider, MaxAttempts: 2, TimeoutS: 600, App: VerifyApp{ReadyTimeoutS: 120}},
 		Update:     Update{CheckCLIs: true},
 		Guard:      Guard{Secrets: "block", Debug: "warn", Protected: "block"},
 		Watch:      Watch{Enabled: true, StallAfterS: 600, Liveness: true, MinCPUPct: 2},
@@ -105,6 +105,9 @@ func Defaults() Config {
 		MergeQueue: MergeQueue{Reverify: "when_base_moved"},
 	}
 }
+
+// DefaultOCRProvider is verify.ocr_provider when the config names none.
+const DefaultOCRProvider = "openrouter"
 
 // Load reads `path`, deep-merges a project-root `dashboard.yaml` over it when
 // one exists (the H-2 compatibility path), applies defaults, and validates.
@@ -219,6 +222,10 @@ func validate(cfg *Config) error {
 	default:
 		return fmt.Errorf("state.backend: %q is not a backend orch knows "+
 			"(the only value is `sqlite`)", cfg.State.Backend)
+	}
+
+	if strings.TrimSpace(cfg.Verify.OCRProvider) == "" {
+		cfg.Verify.OCRProvider = DefaultOCRProvider
 	}
 
 	if cfg.Dashboard.Profile == "" {
@@ -428,6 +435,7 @@ var knownKeys = map[string]bool{
 	"verify.enabled":          true, "verify.commands": true, "verify.review": true,
 	"verify.reviewer": true, "verify.review_model": true, "verify.checklist": true,
 	"verify.max_attempts": true, "verify.timeout_s": true, "verify.e2e": true, "verify.e2e_report": true,
+	"verify.e2e_smoke": true, "verify.ocr_provider": true,
 	"verify.app.start": true, "verify.app.url": true, "verify.app.stop": true,
 	"verify.app.ready_timeout_s": true, "verify.app.probes": true,
 	"evidence.pr_comment": true, "evidence.keep_attempts": true, "evidence.max_bytes_per_task": true,

@@ -69,6 +69,10 @@ type validatePayload struct {
 // goes by the database's statuses (withLastStatuses): no other needs a
 // database.
 //
+// Go only as well: graph.CheckClosers (F30), with verify.e2e_smoke set, the
+// packages and phases with no closing task and the closing tasks whose route
+// does not do.
+//
 // Deliberately NOT ported, all Python-only checks with no Go home yet:
 // `preflight.validate_config_shape` (config.yaml key/type shape),
 // `preflight.validate_preset_sanity` (budgets preset vs typical dispatch
@@ -108,11 +112,13 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 
 			var routerKeys []string
 			smallRoute := func(string) bool { return false }
+			route := func(string) (model.RouteEntry, bool) { return model.RouteEntry{}, false }
 			rtr, routerErr := router.Load(paths.RouterYAML())
 			switch {
 			case routerErr == nil:
 				routerKeys = rtr.Keys()
 				smallRoute = rtr.SmallTasks
+				route = func(key string) (model.RouteEntry, bool) { e, ok := rtr[key]; return e, ok }
 			case errors.Is(routerErr, os.ErrNotExist):
 				problems = append(problems, graph.Problem{
 					Field:       "model_router.yaml",
@@ -145,6 +151,11 @@ func newValidateCmd(flags *projectFlags) *cobra.Command {
 				}
 				for _, a := range graph.Advise(current, smallRoute) {
 					advice = append(advice, a.Problem())
+				}
+				if cfgErr == nil && cfg.Config.Verify.E2EByMoment() {
+					closers, closerAdvice := graph.CheckClosers(tf.Tasks, route)
+					problems = append(problems, closers...)
+					advice = append(advice, closerAdvice...)
 				}
 			case errors.Is(tasksErr, os.ErrNotExist):
 				problems = append(problems, graph.Problem{
