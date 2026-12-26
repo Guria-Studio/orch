@@ -48,6 +48,12 @@ export function globalShortcut(e: Keys, mac = true): GlobalShortcut | null {
   return (e.shiftKey ? SHIFT_COMMAND : COMMAND)[k] ?? null;
 }
 
+// The two trust questions carry aria-modal too, but the shortcuts go on beside them.
+const MODAL = '[aria-modal="true"]:not([aria-labelledby="agent-trust-title"]):not([aria-labelledby="run-trust-title"])';
+
+/** Whether a modal dialog is open, wherever it is mounted: Root has the quit question, the file conflict one a React root of its own. */
+export const modalOpen = (): boolean => document.querySelector(MODAL) !== null;
+
 export const isOpenShortcut = (s: GlobalShortcut): s is OpenShortcut => s !== "quickOpen" && s !== "search" && s !== "splitEditor" && !isFocusShortcut(s);
 
 /**

@@ -66,7 +66,7 @@ import { brandFor } from "./agentBrand";
 import { OPEN_AGENT_SETTINGS_EVENT, rememberOptions, splitSpec } from "./agentPicker";
 import { normalizeState } from "./sessionOptions";
 import { openedWith, worktreeLabel, type Opened } from "./worktrees";
-import { globalShortcut, isFocusShortcut, isOpenShortcut, shortcutTab, type OpenShortcut } from "./shortcuts";
+import { globalShortcut, isFocusShortcut, isOpenShortcut, modalOpen, shortcutTab, type OpenShortcut } from "./shortcuts";
 import { markAllStale } from "./quickOpen";
 import { QuickOpen } from "./shell/QuickOpen";
 import { withAgentTrust } from "./agentTrust";
@@ -611,6 +611,7 @@ export default function App() {
       if (!which) return;
       e.preventDefault();
       e.stopPropagation();
+      if (modalOpen()) return;
       if (which === "quickOpen") setQuickOpen(true);
       else if (which === "splitEditor") splitShortcut.current();
       else if (isFocusShortcut(which))
@@ -663,6 +664,11 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey) return;
       const k = e.key.toLowerCase();
+      if (modalOpen()) {
+        // Taken all the same: left to the File menu's Close (menu.go), ⌘W hides the window with the question in it.
+        if (k === "w") e.preventDefault();
+        return;
+      }
       if (k === "o") {
         // The "Add project" menu, from the sidebar (shown for it); ↵ then browses.
         setLeftOpen(true);
