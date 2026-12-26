@@ -508,7 +508,10 @@ func (s *Scheduler) countServer(ctx context.Context, entry *InFlight, out Outcom
 // task's, so no retry note, no escalation and no event of a retry.
 func (s *Scheduler) waitForServer(ctx context.Context, entry *InFlight, out Outcome) error {
 	id := entry.Task.ID
-	if s.Worktree != nil && s.Opts.WorktreeMode {
+	if s.Worktree != nil && s.Opts.WorktreeMode && entry.Conflict != nil {
+		// Mid-merge: nothing to commit, and nothing of it removed.
+		s.retryWorktree[id] = entry.Dispatch.Cwd
+	} else if s.Worktree != nil && s.Opts.WorktreeMode {
 		cwd := entry.Dispatch.Cwd
 		// commitWork removes the feedback file, which the next agent, a redo
 		// of this one, is still to read.

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Guria-Studio/orch/internal/guard"
 	"github.com/Guria-Studio/orch/internal/model"
 	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/prompt"
@@ -191,6 +192,11 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		out.Failure = ""
 	}
 	cut := !stopped && s.cutFailed(ctx, entry, &out)
+	// A CLI's message can quote a token it met, and it becomes the reason in
+	// events, notes and the next prompt.
+	if what := guard.Secret(out.Result.ErrorMessage); what != "" {
+		out.Result.ErrorMessage = "the error message is withheld: it holds " + what
+	}
 	s.spentUSD[entry.Task.ID] += out.Result.CostUSD
 
 	d := entry.Dispatch
@@ -240,6 +246,17 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 		s.logger().Warn("the CLI denied tool calls; `orch doctor` says how to allow them if the task needs them",
 			"task", entry.Task.ID, "denied", strings.Join(denied, ", "))
 	}
+	// A cut agent's lock goes first: git does nothing in the worktree with it.
+	if cut && len(entry.Spawned.survivors) == 0 && s.Worktree != nil && s.Opts.WorktreeMode {
+		s.dropIndexLock(ctx, entry)
+	}
+	// Before the work is handed over or retried: a git operation the agent
+	// left open is undone, or the task blocks and names it.
+	if wt, ok := s.Worktree.(settlingWorktree); ok && s.Opts.WorktreeMode && out.NotCommitted == "" {
+		if err := wt.Settle(ctx, entry.Task.ID); err != nil {
+			out.NotCommitted = err.Error()
+		}
+	}
 	s.noteExhausted(entry.Route.Backend, out)
 	failover, failingOver := s.failoverFor(ctx, entry, out)
 	var handover string
@@ -263,9 +280,10 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	// where this one left it (F29).
 	keepWork := !stopped && !agentBlocked && s.Worktree != nil && s.Opts.WorktreeMode &&
 		(handover != "" || !out.Result.Success && out.Failure == providers.FailureTimeout)
-	// A conflict attempt that failed is left mid-merge: committing it would
-	// publish its markers. The next agent is given the merge to solve.
-	midMerge := entry.Conflict != nil && !stopped && !agentBlocked && !serverDown && !out.Result.Success &&
+	// A conflict attempt that ended unresolved, however it did, is left
+	// mid-merge: committing it would publish its markers. The next agent is
+	// given the merge to solve.
+	midMerge := entry.Conflict != nil && !agentBlocked && !out.Result.Success &&
 		s.Worktree != nil && s.Opts.WorktreeMode
 	if midMerge {
 		s.retryWorktree[entry.Task.ID] = entry.Dispatch.Cwd
@@ -284,13 +302,13 @@ func (s *Scheduler) finish(ctx context.Context, c completion) error {
 	if cut && len(entry.Spawned.survivors) > 0 {
 		stillRunning = survived(entry.cut.reason, entry.Spawned.survivors)
 	}
+	if cut && out.NotCommitted != "" {
+		uncommitted = entry.cut.reason + "; " + out.NotCommitted
+	}
 	switch {
 	case stillRunning != "":
 	case midMerge || sendBack || failingOver || out.NotCommitted != "" || serverDown && !agentBlocked:
 	case keepWork:
-		if cut {
-			s.dropIndexLock(ctx, entry)
-		}
 		if uncommitted = s.commitWork(ctx, entry.Task.ID, entry.Dispatch.Cwd); uncommitted != "" {
 			if cut {
 				uncommitted = entry.cut.reason + "; " + uncommitted
@@ -417,6 +435,9 @@ func (s *Scheduler) tidyWorktree(ctx context.Context, entry *InFlight, out Outco
 	// from a branch that never reached the remote would produce a PR that
 	// cannot be reviewed and a task waiting on CI that will never run.
 	if out.Result.Success {
+		if why := s.unresolvedMarkers(ctx, id); why != "" {
+			return false, why
+		}
 		if err := s.push(ctx, s.Worktree, id, string(entry.Route.Backend)); err != nil {
 			s.logger().Error("worktree: push failed", "task", id, "err", err)
 			if s.prExpected() {
@@ -518,6 +539,9 @@ type localLand struct {
 func (s *Scheduler) landLocally(ctx context.Context, entry *InFlight) localLand {
 	id, base := entry.Task.ID, s.baseBranch()
 	if why := s.commitWork(ctx, id, entry.Dispatch.Cwd); why != "" {
+		return localLand{block: why}
+	}
+	if why := s.unresolvedMarkers(ctx, id); why != "" {
 		return localLand{block: why}
 	}
 	if reason := s.landCollisions(ctx, entry); reason != "" {
@@ -871,8 +895,50 @@ func (s *Scheduler) CleanupWorktrees(ctx context.Context) {
 		s.logger().Warn("worktree: left in place, its task is still running", "task", e.Task.ID, "worktree", e.Dispatch.Cwd)
 		s.disown(e.Task.ID)
 	}
+	s.abortQueuedMerges(ctx)
 	if err := s.Worktree.RemoveAll(ctx); err != nil {
 		s.logger().Error("worktree: cleanup failed", "err", err)
+	}
+}
+
+// settlingWorktree is a worktree manager that can undo a git operation left
+// open in a task's worktree.
+type settlingWorktree interface {
+	Settle(ctx context.Context, taskID string) error
+}
+
+// mergingWorktree is a worktree manager that can undo the merge of the base a
+// task's agent was to resolve.
+type mergingWorktree interface {
+	AbortMerge(ctx context.Context, taskID string) (bool, error)
+}
+
+// abortQueuedMerges undoes the merges left for an attempt this run will not
+// start: the next run knows nothing of them, and a worktree mid-merge blocks
+// its task. That run does the task again from the base, keeping the finished
+// work on a salvage branch, so the task's note says how to take it instead.
+// What a failed attempt had resolved, uncommitted, goes with the merge.
+func (s *Scheduler) abortQueuedMerges(ctx context.Context) {
+	wt, ok := s.Worktree.(mergingWorktree)
+	if !ok {
+		return
+	}
+	for id, conflict := range s.conflictRetry {
+		if s.inFlightIDs()[id] {
+			continue
+		}
+		aborted, err := wt.AbortMerge(ctx, id)
+		if err != nil {
+			s.logger().Warn("worktree: aborting the queued merge failed", "task", id, "err", err)
+		}
+		if n, ok := s.Backend.(noteAdder); ok && aborted {
+			body := "the run ended before this task's conflict with " + conflict.Base + " was resolved. Its next run starts " +
+				"again from " + conflict.Base + "; the finished work is kept: `orch task salvage --id " + id + "` lists it, and " +
+				"`--accept <branch>` takes it without paying for another attempt, leaving the conflict to resolve when you merge it."
+			if err := n.AddNote(ctx, id, state.Note{Author: "orch", Body: body}); err != nil {
+				s.logger().Error("recording the note failed", "task", id, "err", err)
+			}
+		}
 	}
 }
 

@@ -350,3 +350,16 @@ func TestASignalWithACutInFlight(t *testing.T) {
 		})
 	}
 }
+
+// openPick leaves a cherry-pick open in the worktree. Whatever orch does with it
+// before a hand-over, the cut agent's lock is gone by then.
+const openPick = `git rev-parse HEAD > "$(git rev-parse --git-dir)/CHERRY_PICK_HEAD"; `
+
+func TestTheLockOfACutAgentGoesBeforeItsOpenOperationIsUndone(t *testing.T) {
+	f := leavesWork(t, openPick+lockIt+sleeper)
+	cutting(f)
+	f.start(t)
+	silence(f)
+	f.drain(t)
+	f.wantHandover(t, causeStalled)
+}
