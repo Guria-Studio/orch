@@ -207,15 +207,22 @@ history forward once, not as a command you run repeatedly.
 ## Supervising a run
 
 To know when a run finishes or gets stuck, do not poll and do not set up a
-cron job. Start the run (`orch run &`), then call `orch wait --json`: it
+cron job. Start the run (`orch run > run.log 2>&1 &`), then call `orch wait --json`: it
 prints nothing until something needs attention or the run ends, and it writes
-nothing. Act on its exit code, then call it again:
+nothing.
+
+First check that `run.run_id` is the run you just started (its
+`run.started_at` is not before you started it). If it is not, read `run.log`,
+the output of `orch run`: it may have refused to start, or not have started
+yet.
+
+Then act on the exit code, and call it again:
 
 | Exit | Means | Do |
 | --- | --- | --- |
 | 0 | the run finished, nothing needs attention | tell the user; stop calling |
 | 3 | something needs attention (`needs_attention.items`) | handle it or ask the user, then call again with `--since` |
-| 4 | the run ended otherwise (`run.end_reason`: stopped, stuck, failed, died, or none) | tell the user; stop calling until a run is started again |
+| 4 | the run is over and not clean: it did not finish (`run.end_reason`: stopped, stuck, failed, died, or none), or tasks still need attention (`needs_attention.items`, all of them, whatever `--since`) | tell the user; stop calling until a run is started again |
 | 5 | `--timeout` passed | call again |
 | 1, 2, 130 | error or never ran, not an orch project, interrupted | read the message; do not loop |
 

@@ -47,8 +47,7 @@ func OpenToWatch(ctx context.Context, paths config.Paths, cfg config.Config) (*P
 	}
 	// A newer one goes on to Open, which refuses it and says to upgrade.
 	if version < known {
-		return nil, fmt.Errorf("%s is at schema version %d, older than this orch's %d, and `orch wait` "+
-			"changes nothing: run `orch status` once to upgrade it", path, version, known)
+		return nil, &OlderSchemaError{Path: path, Version: version, Known: known}
 	}
 	return OpenWith(ctx, paths, cfg)
 }
@@ -73,6 +72,28 @@ type WaitReading struct {
 	Attention []AttentionItem
 }
 
+// OlderSchemaError is OpenToWatch's refusal of a database that Open would
+// migrate.
+type OlderSchemaError struct {
+	Path           string
+	Version, Known int
+}
+
+func (e *OlderSchemaError) Error() string {
+	return fmt.Sprintf("%s is at schema version %d, older than this orch's %d, and `orch wait` changes nothing",
+		e.Path, e.Version, e.Known)
+}
+
+// IsNewerSchema says err is Open's refusal of a database a newer orch
+// migrated: no later reading will go better.
+func IsNewerSchema(err error) bool {
+	var newer *state.NewerSchemaError
+	return errors.As(err, &newer)
+}
+
+// waitMaxFailures is how many failed readings in a row end a wait.
+const waitMaxFailures = 5
+
 // WaitResult is how a wait ended, as `orch wait --json` prints it.
 type WaitResult struct {
 	Reason string `json:"reason"`
@@ -94,6 +115,8 @@ type Waiter struct {
 	firstRun string
 	read     bool
 	sawLive  bool
+	// failures is how many readings in a row have failed.
+	failures int
 }
 
 // NewWaiter is a wait that begins at now.
@@ -101,62 +124,90 @@ func NewWaiter(opts WaitOptions, now time.Time) *Waiter {
 	return &Waiter{opts: opts, began: now}
 }
 
-// Look decides over the reading taken at now, nil when the database could not
-// be read yet. It returns the result, or how long to sleep before the next
-// reading. The error is ErrNeverRan.
-//
-// What needs attention is looked at before the run's end. An item dated in the
-// second of now waits for that second to be over (WaitResult.At).
-func (w *Waiter) Look(reading *WaitReading, now time.Time) (*WaitResult, time.Duration, error) {
-	var run *RunInfo
-	var items []AttentionItem
-	if reading != nil {
-		run, items = reading.Run, reading.Attention
-		if !w.read && run != nil {
-			w.firstRun = run.RunID
-		}
-		w.read = true
+// Failed counts a reading that failed with err at now. It returns how long to
+// sleep before the next one, or err when the wait is over: after
+// waitMaxFailures in a row, or when the timeout has come, since a project that
+// cannot be read is not one that was waited for.
+func (w *Waiter) Failed(err error, now time.Time) (time.Duration, error) {
+	w.failures++
+	waited := now.Sub(w.began)
+	if w.failures >= waitMaxFailures || w.opts.Timeout > 0 && waited >= w.opts.Timeout {
+		return 0, err
 	}
+	sleep := w.opts.Interval
+	if w.opts.Timeout > 0 {
+		sleep = min(sleep, w.opts.Timeout-waited)
+	}
+	return sleep, nil
+}
+
+// Look decides over the reading taken at now. It returns the result, or how
+// long to sleep before the next reading. The error is ErrNeverRan.
+//
+// While the run is live, what needs attention wakes the wait, and --since
+// drops what it has been told. Once the run is over everything that needs
+// attention is listed, --since or not, and the exit is 0 only when there is
+// nothing: the caller stops calling then, so it cannot loop. An item dated in
+// the second of now waits for that second to be over (WaitResult.At).
+func (w *Waiter) Look(reading WaitReading, now time.Time) (*WaitResult, time.Duration, error) {
+	w.failures = 0
+	run := reading.Run
+	if !w.read && run != nil {
+		w.firstRun = run.RunID
+	}
+	w.read = true
 	waited := now.Sub(w.began)
 	live := run != nil && (run.State == RunLive || run.OthersLive)
 	w.sawLive = w.sawLive || live
 	// No run has been seen at work, and the one `orch run &` starts may still
 	// come: what the run before left of itself is not reported yet.
 	starting := !w.sawLive && waited < w.opts.Grace && (run == nil || run.RunID == w.firstRun)
+	ended := !live && !starting
 
-	var wake []AttentionItem
-	open := false // an item of the second of now
-	for _, item := range items {
+	var wake, all []AttentionItem
+	open := false // a new item of the second of now
+	second := state.FormatTS(now)
+	for _, item := range reading.Attention {
 		if item.Reason == AttentionBudgetWait || starting && item.Reason == AttentionRunDied {
 			continue
 		}
+		isNew := true
 		if !w.opts.Since.IsZero() {
-			if at, ok := ParseTS(item.Since); !ok || !at.After(w.opts.Since) {
-				continue
-			}
+			// One dated after now was written before the clock went back, and
+			// would be later than every --since until the clock caught up.
+			at, ok := ParseTS(item.Since)
+			isNew = ok && at.After(w.opts.Since) && item.Since <= second
 		}
-		if item.Since == state.FormatTS(now) {
-			open = true
+		if item.Since == second {
+			open = open || isNew
 			continue
 		}
-		wake = append(wake, item)
+		all = append(all, item)
+		if isNew {
+			wake = append(wake, item)
+		}
 	}
 
-	res := &WaitResult{At: state.FormatTS(now.Add(-time.Second)), NeedsAttention: CapAttention(wake)}
+	res := &WaitResult{At: state.FormatTS(now.Add(-time.Second))}
 	if run != nil {
 		wire := run.OnTheWire()
 		res.Run = &wire
 	}
+	listed := wake
+	if ended {
+		listed = all
+	}
+	res.NeedsAttention = CapAttention(listed)
 	switch {
 	case len(wake) > 0:
 		res.Reason, res.Exit = WaitAttention, WaitExitAttention
 		return res, 0, nil
-	case !open && !starting && !live:
+	case !open && ended:
 		if run == nil {
 			return nil, 0, ErrNeverRan
 		}
 		res.Reason, res.Exit = WaitRunEnded, WaitExitEnded
-		if run.State == RunFinished {
+		if run.State == RunFinished && len(all) == 0 {
 			res.Exit = WaitExitFinished
 		}
 		return res, 0, nil

@@ -3,9 +3,11 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -118,18 +120,34 @@ func TestWaitTimesOut(t *testing.T) {
 	}
 }
 
+// setTask moves T1 through statuses with `orch task set`.
+func setTask(t *testing.T, root string, statuses ...string) {
+	t.Helper()
+	for _, to := range statuses {
+		if code := Run("test", []string{"task", "set", "--id", "T1", "--status", to,
+			"--project-root", root, "--project-id", "p"}); code != 0 {
+			t.Fatalf("task set %s: exit %d", to, code)
+		}
+	}
+}
+
+func appendRunEnded(t *testing.T, db state.Backend, reason string) {
+	t.Helper()
+	err := db.AppendEvent(context.Background(), "r1", state.Event{
+		EventType: "run_ended", TS: state.FormatTS(time.Now()), Extra: map[string]any{"reason": reason},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The task is blocked while the command waits: the database is read again, and
 // the next call with --since that result's "at" does not report it again.
 func TestWaitWakesOnABlockAndSinceSkipsIt(t *testing.T) {
 	root, _ := waitProject(t)
 	fakeWaitClock(t, func(_ context.Context, n int) bool {
 		if n == 1 {
-			for _, to := range []string{"in-progress", "blocked"} {
-				if code := Run("test", []string{"task", "set", "--id", "T1", "--status", to,
-					"--project-root", root, "--project-id", "p"}); code != 0 {
-					t.Fatalf("task set %s: exit %d", to, code)
-				}
-			}
+			setTask(t, root, "in-progress", "blocked")
 		}
 		return true
 	})
@@ -142,6 +160,108 @@ func TestWaitWakesOnABlockAndSinceSkipsIt(t *testing.T) {
 	out, code = waitCommand(t, root, "--since", at, "--timeout", "1m")
 	if code != 5 || out != "timeout\n" {
 		t.Errorf("with --since %s: exit %d, stdout %q; want the block not reported again", at, code, out)
+	}
+}
+
+// A task blocked and already reported is still blocked when the run finishes:
+// the end says so.
+func TestWaitEndListsWhatSinceSkips(t *testing.T) {
+	root, db := waitProject(t)
+	setTask(t, root, "in-progress", "blocked")
+	appendRunEnded(t, db, "finished")
+	fakeWaitClock(t, func(context.Context, int) bool { return true })
+	since := state.FormatTS(time.Now().Add(time.Hour))
+	out, code := waitCommand(t, root, "--since", since, "--grace", "0")
+	if code != 4 || !strings.HasPrefix(out, "run ended finished\nT1  blocked") {
+		t.Errorf("exit %d, stdout %q; want 4, the run's line and then T1", code, out)
+	}
+}
+
+func TestWaitSurvivesFailedReadings(t *testing.T) {
+	root, _ := waitProject(t)
+	path := filepath.Join(root, "tasks.json")
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(b []byte) {
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	broken := []byte(`{"tasks":[`)
+
+	// Broken for four readings, then whole again.
+	write(broken)
+	fakeWaitClock(t, func(_ context.Context, n int) bool {
+		if n == 4 {
+			write(good)
+		}
+		return true
+	})
+	if out, code := waitCommand(t, root, "--timeout", "1m"); code != 5 || out != "timeout\n" {
+		t.Errorf("four bad readings: exit %d, output %q; want 5", code, out)
+	}
+
+	write(broken)
+	slept := fakeWaitClock(t, func(context.Context, int) bool { return true })
+	if out, code := waitCommand(t, root); code != 1 || !strings.Contains(out, "tasks.json") || len(*slept) != 4 {
+		t.Errorf("always bad: exit %d after %d sleeps, output %q; want 1 after the fifth reading", code, len(*slept), out)
+	}
+
+	slept = fakeWaitClock(t, func(context.Context, int) bool { return true })
+	out, code := waitCommand(t, root, "--timeout", "15s")
+	if code != 1 || !strings.Contains(out, "tasks.json") || !slices.Equal(*slept, []time.Duration{10 * time.Second, 5 * time.Second}) {
+		t.Errorf("bad at the timeout: exit %d, slept %v, output %q; want the reading's error", code, *slept, out)
+	}
+}
+
+// tasks.json is read at each turn, not once.
+func TestWaitReadsTheTasksFileEachTurn(t *testing.T) {
+	root, _ := waitProject(t)
+	fakeWaitClock(t, func(_ context.Context, n int) bool {
+		if n == 1 {
+			body := `{"meta":{},"phases":[],"tasks":[{"id":"T9","phase":0,"title":"New","model":"m","status":"blocked","dependencies":[]}]}`
+			if err := os.WriteFile(filepath.Join(root, "tasks.json"), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return true
+	})
+	if out, code := waitCommand(t, root, "--timeout", "1m"); code != 3 || !strings.HasPrefix(out, "T9  blocked") {
+		t.Errorf("exit %d, stdout %q; want the task added while waiting", code, out)
+	}
+}
+
+func TestWaitOnADatabaseOfAnotherVersion(t *testing.T) {
+	root, _ := waitProject(t)
+	paths, err := resolveAndValidate(&projectFlags{root: root, id: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := func(v string) {
+		conn, err := sql.Open("sqlite", "file:"+filepath.Join(paths.StateDir(), "orch.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := conn.Exec("PRAGMA user_version = " + v); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	version("17")
+	fakeWaitClock(t, func(context.Context, int) bool { return true })
+	out, code := waitCommand(t, root, "--timeout", "5s")
+	command := "`orch status --project-root " + root + " --project-id p`"
+	if code != 1 || !strings.Contains(out, command) || !strings.Contains(out, "live run of an older orch") {
+		t.Errorf("older, timeout under the grace: exit %d, output %q; want the error, with %s", code, out, command)
+	}
+
+	version("999")
+	slept := fakeWaitClock(t, func(context.Context, int) bool { return true })
+	if out, code := waitCommand(t, root); code != 1 || !strings.Contains(out, "orch upgrade") || len(*slept) != 0 {
+		t.Errorf("newer: exit %d after %d sleeps, output %q; want to fail at once", code, len(*slept), out)
 	}
 }
 

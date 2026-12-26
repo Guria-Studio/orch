@@ -15,8 +15,7 @@ import (
 )
 
 // What needs a person, decided once: the MCP server, the dashboard and the
-// desktop show this list and none has rules of its own. The CLI does not show
-// it.
+// desktop show this list, as `orch wait` does, and none has rules of its own.
 
 // AttentionReason is why something needs a person.
 type AttentionReason string

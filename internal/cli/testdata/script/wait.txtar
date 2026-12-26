@@ -23,10 +23,15 @@ stdout '^F0\.1\.T1  blocked'
 ! exec orch wait --grace 0 --json --project-root blocked-proj
 stdout '^\{"reason":"attention","at":"[^"]+","run":\{.*\},"needs_attention":\{"items":\[\{"task_id":"F0\.1\.T1",.*\}\],"total":1\}\}$'
 
+# Already reported, so --since skips it; the run is over, so the end still says
+# it, and not with 0.
+! exec orch wait --grace 0 --since 2100-01-01T00:00:00Z --project-root blocked-proj
+stdout '^run ended finished\nF0\.1\.T1  blocked'
+
 # A run of the Python line, its process long gone, in a database that line
 # wrote: wait does not migrate it, and says what does.
-! exec orch wait --grace 0 --project-root billing-api --project-id billing-api
-stderr 'schema version 5.*orch status'
+! exec orch wait --timeout 1ns --project-root billing-api --project-id billing-api
+stderr 'schema version 5.*`orch status --project-root billing-api --project-id billing-api`'
 ! stdout .
 exec orch status --project-root billing-api --project-id billing-api
 ! exec orch wait --grace 0 --project-root billing-api --project-id billing-api

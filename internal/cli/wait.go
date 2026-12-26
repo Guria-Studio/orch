@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -54,15 +56,18 @@ func newWaitCmd(flags *projectFlags) *cobra.Command {
 			"last --json result:\n\n" +
 			"  orch wait --json\n" +
 			"  orch wait --json --since 2026-01-02T15:04:05Z\n\n" +
-			"With --since, an item that nothing dates is ignored, and so is one dated\n" +
-			"before that time even if it only needs attention now (a failing CI is dated\n" +
-			"at the task's last move). The run's end is reported either way.\n\n" +
+			"While the run is live, --since ignores an item that nothing dates, and one\n" +
+			"dated before that time even if it only needs attention now (a failing CI is\n" +
+			"dated at the task's last move). Once the run is over, everything that still\n" +
+			"needs attention is listed, --since or not: exit 0 means there is nothing.\n\n" +
 			"Exit codes:\n" +
 			"  0    the run finished and nothing needs attention\n" +
-			"  3    something needs attention\n" +
-			"  4    the run ended otherwise: stopped, stuck, failed, died or ended\n" +
+			"  3    something (new, with --since) needs attention\n" +
+			"  4    the run is over and did not finish (stopped, stuck, failed, died or\n" +
+			"       ended), or it did and something still needs attention\n" +
 			"  5    --timeout passed\n" +
-			"  1    error, or the project never had a run\n" +
+			"  1    error (a project that cannot be read, five times in a row), or the\n" +
+			"       project never had a run\n" +
 			"  2    not an orch project\n" +
 			"  130  interrupted (Ctrl-C or SIGTERM)",
 		Args: cobra.NoArgs,
@@ -88,7 +93,7 @@ func newWaitCmd(flags *projectFlags) *cobra.Command {
 			case opts.Interval < waitMinInterval:
 				return fmt.Errorf("--interval cannot be under %s", waitMinInterval)
 			}
-			return runWait(cmd.Context(), cmd.OutOrStdout(), paths, res.Config, opts, asJSON)
+			return runWait(cmd.Context(), cmd.OutOrStdout(), flags, paths, res.Config, opts, asJSON)
 		},
 	}
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", 0, "Give up after this long; 0 waits for ever")
@@ -102,7 +107,7 @@ func newWaitCmd(flags *projectFlags) *cobra.Command {
 }
 
 // runWait reads the project until project.Waiter says the wait is over.
-func runWait(ctx context.Context, out io.Writer, paths config.Paths, cfg config.Config, opts project.WaitOptions, asJSON bool) error {
+func runWait(ctx context.Context, out io.Writer, flags *projectFlags, paths config.Paths, cfg config.Config, opts project.WaitOptions, asJSON bool) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	interrupted := withSilentExitCode(130)
@@ -115,32 +120,37 @@ func runWait(ctx context.Context, out io.Writer, paths config.Paths, cfg config.
 	}()
 	waiter := project.NewWaiter(opts, waitNow())
 	for {
-		var reading *project.WaitReading
-		var openErr error
+		var reading project.WaitReading
+		var err error
 		if p == nil {
-			p, openErr = project.OpenToWatch(ctx, paths, cfg)
+			p, err = project.OpenToWatch(ctx, paths, cfg)
+			if errors.Is(err, project.ErrNoDatabase) {
+				err = nil // nothing ran: an empty reading
+			}
 		}
 		now := waitNow()
-		var err error
-		switch {
-		case p != nil:
+		if p != nil && err == nil {
 			reading, err = readWait(ctx, p, now)
-		case errors.Is(openErr, project.ErrNoDatabase):
-			reading = &project.WaitReading{}
 		}
 		if ctx.Err() != nil {
 			return interrupted
 		}
-		if err != nil {
-			return err
-		}
 
-		res, sleep, err := waiter.Look(reading, now)
+		var res *project.WaitResult
+		var sleep time.Duration
+		var old *project.OlderSchemaError
+		switch {
+		case project.IsNewerSchema(err):
+			return err
+		case errors.As(err, &old):
+			sleep, err = waiter.Failed(fmt.Errorf("%w: run `%s` once to upgrade it; "+
+				"a live run of an older orch has to end first", err, upgradeCommand(flags)), now)
+		case err != nil:
+			sleep, err = waiter.Failed(err, now)
+		default:
+			res, sleep, err = waiter.Look(reading, now)
+		}
 		if err != nil {
-			// A database that could not be opened says more than "never ran".
-			if openErr != nil && !errors.Is(openErr, project.ErrNoDatabase) {
-				return openErr
-			}
 			return err
 		}
 		if res != nil {
@@ -158,21 +168,39 @@ func runWait(ctx context.Context, out io.Writer, paths config.Paths, cfg config.
 	}
 }
 
+// shellPlain is a word a shell takes as it is.
+var shellPlain = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// upgradeCommand is the `orch status` for the project the flags name.
+func upgradeCommand(f *projectFlags) string {
+	cmd := "orch status"
+	for _, flag := range [][2]string{{"--project-root", f.root}, {"--project-id", f.id}, {"--config", f.configPath}} {
+		name, value := flag[0], flag[1]
+		if value == "" {
+			continue
+		}
+		if !shellPlain.MatchString(value) {
+			value = "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+		}
+		cmd += " " + name + " " + value
+	}
+	return cmd
+}
+
 // readWait is one look at the project; tasks.json is read again each time.
-func readWait(ctx context.Context, p *project.Project, now time.Time) (*project.WaitReading, error) {
+func readWait(ctx context.Context, p *project.Project, now time.Time) (project.WaitReading, error) {
+	var out project.WaitReading
 	tasks, err := p.Tasks(ctx)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	run, err := project.ReadRun(ctx, p.Backend, p.Paths.StateDir())
-	if err != nil {
-		return nil, fmt.Errorf("read the latest run: %w", err)
+	if out.Run, err = project.ReadRun(ctx, p.Backend, p.Paths.StateDir()); err != nil {
+		return out, fmt.Errorf("read the latest run: %w", err)
 	}
-	items, err := project.ReadAttention(ctx, p.Backend, tasks, run, now)
-	if err != nil {
-		return nil, fmt.Errorf("read what needs attention: %w", err)
+	if out.Attention, err = project.ReadAttention(ctx, p.Backend, tasks, out.Run, now); err != nil {
+		return out, fmt.Errorf("read what needs attention: %w", err)
 	}
-	return &project.WaitReading{Run: run, Attention: items}, nil
+	return out, nil
 }
 
 // printWait writes res: the JSON object, or one line per item, or how the run
@@ -181,33 +209,41 @@ func printWait(out io.Writer, res *project.WaitResult, asJSON bool) error {
 	if asJSON {
 		return printCompactJSON(out, res)
 	}
-	var err error
 	switch res.Reason {
 	case project.WaitAttention:
-		for _, item := range res.NeedsAttention.Items {
-			id := item.TaskID
-			if id == "" {
-				id = "run"
-			}
-			line := fmt.Sprintf("%s  %s", id, item.Reason)
-			if item.Detail != "" {
-				line += "  " + item.Detail
-			}
-			if _, err = fmt.Fprintln(out, line); err != nil {
-				return err
-			}
-		}
-		if more := res.NeedsAttention.Total - len(res.NeedsAttention.Items); more > 0 {
-			_, err = fmt.Fprintf(out, "and %d more\n", more)
-		}
+		return printWaitItems(out, res.NeedsAttention)
 	case project.WaitRunEnded:
 		line := "run " + res.Run.Status
 		if res.Run.EndReason != "" {
 			line += " " + res.Run.EndReason
 		}
-		_, err = fmt.Fprintln(out, line)
-	default:
-		_, err = fmt.Fprintln(out, res.Reason)
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			return err
+		}
+		return printWaitItems(out, res.NeedsAttention)
 	}
+	_, err := fmt.Fprintln(out, res.Reason)
 	return err
+}
+
+// printWaitItems writes one line per item.
+func printWaitItems(out io.Writer, n project.NeedsAttention) error {
+	for _, item := range n.Items {
+		id := item.TaskID
+		if id == "" {
+			id = "run"
+		}
+		line := fmt.Sprintf("%s  %s", id, item.Reason)
+		if item.Detail != "" {
+			line += "  " + item.Detail
+		}
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			return err
+		}
+	}
+	if more := n.Total - len(n.Items); more > 0 {
+		_, err := fmt.Fprintf(out, "and %d more\n", more)
+		return err
+	}
+	return nil
 }

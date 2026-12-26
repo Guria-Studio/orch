@@ -113,6 +113,24 @@ func TestWaiter(t *testing.T) {
 		{name: "since keeps what is later", opts: since(-61),
 			looks:  []look{{0, reading(live, blockedAt(waitTS(-60)))}},
 			reason: project.WaitAttention, exit: project.WaitExitAttention, items: 1},
+		{name: "the end lists what since dropped", opts: since(0),
+			looks:  []look{{0, reading(live)}, {10 * s, reading(finished, blockedAt(waitTS(-60)), blockedAt(""))}},
+			reason: project.WaitRunEnded, exit: project.WaitExitEnded, items: 2},
+		{name: "a dead run is listed at the end", opts: since(0),
+			looks:  []look{{0, reading(live)}, {10 * s, reading(died, diedItem)}},
+			reason: project.WaitRunEnded, exit: project.WaitExitEnded, items: 1},
+		{name: "a budget wait does not count at the end", opts: since(0),
+			looks: []look{{0, reading(live)}, {10 * s, reading(finished,
+				project.AttentionItem{Reason: project.AttentionBudgetWait, Since: waitTS(-5)})}},
+			reason: project.WaitRunEnded, exit: project.WaitExitFinished},
+		{name: "new at the end: attention, with everything", opts: since(-30),
+			looks:  []look{{0, reading(live)}, {10 * s, reading(finished, blockedAt(waitTS(-60)), blockedAt(waitTS(5)))}},
+			reason: project.WaitAttention, exit: project.WaitExitAttention, items: 2},
+		{name: "an item from the future is not new", opts: since(-1),
+			looks: []look{{0, reading(live, blockedAt(waitTS(3600)))}}, sleep: 10 * s},
+		{name: "without since a future item still wakes", opts: defaults,
+			looks:  []look{{0, reading(live, blockedAt(waitTS(3600)))}},
+			reason: project.WaitAttention, exit: project.WaitExitAttention, items: 1},
 		{name: "without since an undated item wakes", opts: defaults,
 			looks:  []look{{0, reading(live, blockedAt(""))}},
 			reason: project.WaitAttention, exit: project.WaitExitAttention, items: 1},
@@ -134,10 +152,6 @@ func TestWaiter(t *testing.T) {
 			looks: []look{{0, reading(nil)}}, sleep: 10 * s},
 		{name: "never ran", opts: defaults,
 			looks: []look{{0, reading(nil)}, {15 * s, reading(nil)}}, err: project.ErrNeverRan},
-		{name: "never readable", opts: defaults,
-			looks: []look{{0, nil}, {15 * s, nil}}, err: project.ErrNeverRan},
-		{name: "readable only after the grace began: the old run is not a new one", opts: defaults,
-			looks: []look{{0, nil}, {10 * s, reading(finished)}}, sleep: 5 * s},
 		{name: "timeout", opts: timeout(25 * s),
 			looks:  []look{{0, reading(live)}, {20 * s, reading(live)}, {25 * s, reading(live)}},
 			reason: project.WaitTimeout, exit: project.WaitExitTimeout},
@@ -151,7 +165,7 @@ func TestWaiter(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			w := project.NewWaiter(c.opts, waitStart)
 			for i, l := range c.looks {
-				res, sleep, err := w.Look(l.reading, waitStart.Add(l.at))
+				res, sleep, err := w.Look(*l.reading, waitStart.Add(l.at))
 				if i < len(c.looks)-1 {
 					if res != nil || err != nil {
 						t.Fatalf("look %d ended the wait: %+v, %v", i, res, err)
@@ -179,6 +193,43 @@ func TestWaiter(t *testing.T) {
 	}
 }
 
+// Five failed readings in a row end the wait, a good one starts the count
+// again, and a timeout that arrives on a failed one returns its error.
+func TestWaiterFailedReadings(t *testing.T) {
+	const s = time.Second
+	broken := errors.New("broken")
+	live := project.WaitReading{Run: waitRun("r1", project.RunLive)}
+	w := project.NewWaiter(project.WaitOptions{Interval: 10 * s}, waitStart)
+	now := waitStart
+	fail := func() (time.Duration, error) {
+		now = now.Add(10 * s)
+		return w.Failed(broken, now)
+	}
+	for round := range 2 {
+		for i := range 4 {
+			if sleep, err := fail(); err != nil || sleep != 10*s {
+				t.Fatalf("round %d, failure %d: sleep %v, err %v; want to go on", round, i+1, sleep, err)
+			}
+		}
+		if round == 0 {
+			if _, _, err := w.Look(live, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := fail(); !errors.Is(err, broken) {
+		t.Errorf("fifth failure in a row: err %v", err)
+	}
+
+	w = project.NewWaiter(project.WaitOptions{Interval: 10 * s, Timeout: 14 * s}, waitStart)
+	if sleep, err := w.Failed(broken, waitStart.Add(10*s)); err != nil || sleep != 4*s {
+		t.Errorf("sleep %v, err %v; want what is left of the timeout", sleep, err)
+	}
+	if _, err := w.Failed(broken, waitStart.Add(14*s)); !errors.Is(err, broken) {
+		t.Errorf("at the timeout: err %v, want the reading's", err)
+	}
+}
+
 // Calling wait again with --since the last "at" must neither repeat an item nor
 // lose one written later in the second of the first reading.
 func TestWaiterAtIsTheNextSince(t *testing.T) {
@@ -190,7 +241,7 @@ func TestWaiterAtIsTheNextSince(t *testing.T) {
 			o.Since, _ = project.ParseTS(since)
 		}
 		res, _, err := project.NewWaiter(o, waitStart.Add(at)).Look(
-			&project.WaitReading{Run: run, Attention: items}, waitStart.Add(at))
+			project.WaitReading{Run: run, Attention: items}, waitStart.Add(at))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -255,11 +306,15 @@ func TestOpenToWatchWritesNothing(t *testing.T) {
 			t.Errorf("the state folder was made: %v", err)
 		}
 	})
-	t.Run("older schema", func(t *testing.T) {
+	older := func(t *testing.T, mode os.FileMode) {
 		paths, cfg, path := setUp(t)
 		before := create(t, path, "17")
-		if _, err := project.OpenToWatch(ctx, paths, cfg); err == nil {
-			t.Fatal("an older database was opened, which migrates it")
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		var old *project.OlderSchemaError
+		if _, err := project.OpenToWatch(ctx, paths, cfg); !errors.As(err, &old) || old.Path != path || old.Version != 17 {
+			t.Fatalf("err = %v, want an OlderSchemaError for version 17", err)
 		}
 		after, err := os.ReadFile(path)
 		if err != nil {
@@ -267,6 +322,16 @@ func TestOpenToWatchWritesNothing(t *testing.T) {
 		}
 		if string(after) != string(before) {
 			t.Error("the database changed")
+		}
+	}
+	t.Run("older schema", func(t *testing.T) { older(t, 0o600) })
+	// A plain Open would try to migrate it and fail on the write.
+	t.Run("older schema, read-only file", func(t *testing.T) { older(t, 0o400) })
+	t.Run("newer schema", func(t *testing.T) {
+		paths, cfg, path := setUp(t)
+		create(t, path, "999")
+		if _, err := project.OpenToWatch(ctx, paths, cfg); !project.IsNewerSchema(err) {
+			t.Fatalf("err = %v, want a newer schema", err)
 		}
 	})
 	t.Run("read-only file", func(t *testing.T) {
