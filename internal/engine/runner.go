@@ -208,6 +208,9 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 		s.logger().Warn("startup reconcile failed; continuing", "err", err)
 	}
 
+	// However the run ends.
+	defer r.releaseQueued(context.WithoutCancel(ctx))
+
 	r.startStopRequests(ctx)
 
 	lastReconcile := r.now()
@@ -271,7 +274,6 @@ func (r *Runner) walk(ctx context.Context) (runEnd, int, error) {
 		}
 		// Before any wait: a capped run starts nothing a wait could end in.
 		if s.capped && len(s.InFlight()) == 0 {
-			s.releaseQueued(ctx, "the run reached its cap before this retry started")
 			s.CleanupWorktrees(ctx)
 			detail := s.capDetail()
 			return runEnd{endStuck, detail}, 1, fmt.Errorf("%s: handed over %s; a new `orch run` goes on",
@@ -409,6 +411,46 @@ func (r *Runner) drain(ctx context.Context, interrupted bool) (int, error) {
 		return ExitInterrupted, nil
 	}
 	return 0, nil
+}
+
+// busy is the tasks with a dispatch row: an agent, or work not recorded yet.
+func (r *Runner) busy(ctx context.Context) (map[string]bool, error) {
+	ids := map[string]bool{}
+	if r.Dispatches == nil {
+		return ids, nil
+	}
+	rows, err := r.Dispatches.InFlightDispatches(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing in-flight dispatches: %w", err)
+	}
+	for _, row := range rows {
+		ids[row.TaskID] = true
+	}
+	return ids, nil
+}
+
+// releaseQueued puts the retries a run ends without starting back to todo. The
+// database still has a failed attempt's task in progress, which no later run
+// would dispatch; its branch, hand-over and pull request stay as they are.
+func (r *Runner) releaseQueued(ctx context.Context) {
+	s := r.Scheduler
+	if s.Backend == nil || len(s.RetryQueue()) == 0 {
+		return
+	}
+	busy, err := r.busy(ctx)
+	if err != nil {
+		s.logger().Error("releasing the queued retries failed; `orch reset` puts them back", "err", err)
+		return
+	}
+	for _, item := range s.RetryQueue() {
+		id := item.Task.ID
+		if busy[id] || !s.taskStatusIs(ctx, id, model.StatusInProgress) {
+			continue
+		}
+		if err := s.Backend.Transition(ctx, id, model.StatusTodo, "the run ended before this retry started"); err != nil {
+			s.logger().Error("releasing a queued retry failed; `orch reset` puts it back", "task", id, "err", err)
+		}
+	}
 }
 
 // recordRunEnded writes how the run ended (D2). Run says what may follow it.

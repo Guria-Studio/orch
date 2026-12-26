@@ -1998,3 +1998,44 @@ func TestRunTakesATaskAddedWhileItRuns(t *testing.T) {
 		t.Errorf("dispatched = %d, want 2", f.s.Dispatched())
 	}
 }
+
+// sqliteRun puts f on a real database.
+func sqliteRun(t *testing.T, f *capFix) (*state.SQLite, StateRecorder) {
+	t.Helper()
+	ctx := context.Background()
+	db, _, err := state.Open(ctx, filepath.Join(t.TempDir(), "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	real := state.NewSQLite(db, "p", t.TempDir())
+	if err := real.Bootstrap(ctx, f.s.Queue.AllTasks()); err != nil {
+		t.Fatal(err)
+	}
+	rec := NewStateRecorder(real)
+	f.s.Backend = rec
+	f.r.Dispatches, f.r.Attempts, f.r.Statuses = real, real, rec
+	return real, rec
+}
+
+// Ctrl-C with a retry waiting: the next run has to find the task.
+func TestAStoppedRunLeavesItsQueuedRetryForTheNextRun(t *testing.T) {
+	ctx := context.Background()
+	f := cappedFixture(t, 1, 5, SchedulerOptions{})
+	f.s.Opts.Cfg.Retry.Transient.MaxAttempts = nil
+	f.s.Opts.Cfg.Supervision.SmallAttempts = 3
+	_, rec := sqliteRun(t, f)
+	if _, err := f.s.Refill(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.DrainWait(ctx, drainTimeout); err != nil {
+		t.Fatal(err)
+	}
+	f.s.StartDraining() // what the first Ctrl-C does
+	if _, err := f.run(t); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := rec.TaskStatus(ctx, "C-1"); err != nil || len(f.s.RetryQueue()) != 1 || st != model.StatusTodo {
+		t.Errorf("queued %d, C-1 is %q (%v), want 1 and todo", len(f.s.RetryQueue()), st, err)
+	}
+}

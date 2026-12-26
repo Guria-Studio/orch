@@ -696,20 +696,6 @@ func (s *Scheduler) askOperator(task model.Task) (stop, dispatch bool) {
 	}
 }
 
-// releaseQueued puts the retries a run ends without starting back to todo. The
-// database still has a failed attempt's task in progress, which no later run
-// would dispatch; its branch, hand-over and pull request stay as they are.
-func (s *Scheduler) releaseQueued(ctx context.Context, note string) {
-	for _, item := range s.retryQueue {
-		if s.Backend == nil || !s.taskStatusIs(ctx, item.Task.ID, model.StatusInProgress) {
-			continue
-		}
-		if err := s.Backend.Transition(ctx, item.Task.ID, model.StatusTodo, note); err != nil {
-			s.logger().Error("releasing a queued retry failed; run it again with `orch reset`", "task", item.Task.ID, "err", err)
-		}
-	}
-}
-
 // setBack reports whether the operator put id off or skipped it at the
 // question: nothing sends it again this run.
 func (s *Scheduler) setBack(id string) bool {
