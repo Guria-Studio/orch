@@ -194,17 +194,21 @@ function FileDiff({ file, index, findings, hl }: { file: DiffFile; index: number
 }
 
 /** Accept, Send back with a note, Block with a reason: the CLI's own functions. */
-function ReviewActions({ task }: { task: Task }) {
+function ReviewActions({ task, needsPerson }: { task: Task; needsPerson: string[] }) {
   const queryClient = useQueryClient()
   const [note, setNote] = useState("")
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false)
   const running = statusKey(task.status) === "in_progress"
   // vcs.provider local has no PR: Accept squash-merges the task's branch into
   // the base here, until it has landed.
   const local = useCI().data?.config?.provider === "local"
-  const acceptable = local ? !task.merged_locally && !running : Boolean(task.pr_url)
+  // A task blocked over a changed test (F30): Accept approves the change, with
+  // or without a PR, and merges nothing, so it is confirmed in those words.
+  const checks = needsPerson.length > 0
+  const acceptable = checks || (local ? !task.merged_locally && !running : Boolean(task.pr_url))
   const hint = local
     ? t(task.merged_locally ? "changes.merged_locally" : "changes.hint_local")
     : t(task.pr_url ? "changes.hint" : "changes.no_pr")
@@ -240,7 +244,7 @@ function ReviewActions({ task }: { task: Task }) {
         onChange={(e) => setNote(e.target.value)}
       />
       <div className="flex flex-wrap items-center gap-1.5">
-        <p className="text-xs text-muted-foreground">{hint}</p>
+        {checks ? null : <p className="text-xs text-muted-foreground">{hint}</p>}
         <div className="ml-auto flex flex-wrap gap-1.5">
           <Button
             size="sm"
@@ -254,11 +258,36 @@ function ReviewActions({ task }: { task: Task }) {
           <Button size="sm" variant="outline" disabled={busy || running || note.trim() === ""} onClick={() => run(async () => (await sendBackTask(task.id, note)).message)}>
             {t("changes.send_back")}
           </Button>
-          <Button size="sm" disabled={busy || !acceptable} onClick={() => run(async () => (await acceptTask(task.id)).message)}>
+          <Button
+            size="sm"
+            disabled={busy || !acceptable}
+            onClick={() => (checks ? setConfirming(true) : run(async () => (await acceptTask(task.id)).message))}
+          >
             {t("changes.accept")}
           </Button>
         </div>
       </div>
+      {checks && confirming ? (
+        <div role="dialog" aria-label={t("changes.accept")} className="space-y-2 rounded-md border bg-background px-2.5 py-2">
+          <p className="break-all text-xs">{t("changes.accept_checks_confirm", { files: needsPerson.join(", ") })}</p>
+          <div className="flex justify-end gap-1.5">
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setConfirming(false)
+                // Our words, not the server's: they are in the person's language.
+                void run(async () => (await acceptTask(task.id), t("changes.accept_checks_done")))
+              }}
+            >
+              {t("changes.confirm")}
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {result ? (
         <p className="text-xs" role="status">
           {result}
@@ -294,6 +323,10 @@ export function TaskChanges({ task, events, canAct }: { task: Task; events: Form
   // The diff is the latest attempt's: only the latest verdict's findings are about it.
   const findings = verify.at(-1)?.findings ?? []
   const paths = new Set(data?.files.map((f) => f.path))
+  // The files of a changed or unrun test, from the latest failed verify, while the task is still blocked.
+  const failedVerify = [...events].reverse().find((e) => e.event_type === "verify_failed")
+  const files = (failedVerify?.raw?.extra as Record<string, unknown> | undefined)?.needs_person
+  const needsPerson = statusKey(task.status) === "blocked" && Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : []
   const e2e = [...events].reverse().find((e) => e.event_type === "e2e_report")
   const e2eExtra = (e2e?.raw?.extra ?? {}) as Record<string, unknown>
   const detail = (error as { response?: { data?: { detail?: string } } } | null)?.response?.data?.detail
@@ -302,7 +335,7 @@ export function TaskChanges({ task, events, canAct }: { task: Task; events: Form
 
   return (
     <div className="flex flex-col gap-4">
-      {canAct ? <ReviewActions task={task} /> : null}
+      {canAct ? <ReviewActions key={task.id} task={task} needsPerson={needsPerson} /> : null}
 
       <section aria-labelledby="verify-title" className="space-y-2">
         <h3 id="verify-title" className="text-xs font-medium text-muted-foreground">

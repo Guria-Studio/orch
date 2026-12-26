@@ -104,4 +104,12 @@ describe("TestsPage", () => {
     fireEvent.click(screen.getByTestId("run-F1.T1-1"))
     expect(englishLeaks(visibleText(container), lang)).toEqual([])
   })
+
+  it("says which suite a run was, in the list and over its report", () => {
+    state.runs = { runs: [{ ...run(2, 2, 0), suite: "full" }, run(1, 1, 1)] }
+    render(<TestsPage />)
+    expect(screen.getByTestId("run-F1.T1-2")).toHaveTextContent("Full suite")
+    expect(screen.getByTestId("run-F1.T1-1")).not.toHaveTextContent(/Full suite|Smoke flows/)
+    expect(within(screen.getByRole("region", { name: /F1\.T1/ })).getByText("Full suite")).toBeInTheDocument()
+  })
 })

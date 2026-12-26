@@ -1146,7 +1146,7 @@ Verify: `make web && go test ./internal/project ./internal/dashboard`
 
 ### F30.4.T11 — IDE: delivery by package
 
-In the Tasks tab, beside CI and Review, loaded lazily so the main chunk stays in budget.
+On the Quality page, beside CI and Review, loaded lazily so the main chunk stays in budget.
 It reads `GET …/api/packages`:
 `[{id, phase, title, tasks:[{id, title, status, findings:{blocking, minor},
 review_unavailable, review_fallback, e2e:{result, suite, counts:{passed, failed, flaky,
@@ -1187,10 +1187,14 @@ Verify: `cd desktop/frontend && pnpm install --frozen-lockfile && pnpm typecheck
   - `desktop/frontend/src/packages.ts`
   - `desktop/frontend/src/packages.test.ts`
   - `desktop/frontend/src/shell/Packages.tsx`
-  - `desktop/frontend/src/shell/Tasks.tsx`
+  - `desktop/frontend/src/shell/Quality.tsx`
+  - `desktop/frontend/src/shell/Quality.test.tsx`
+  - `desktop/frontend/src/shell/TaskChanges.tsx`
   - `desktop/frontend/src/bundle.test.ts`
+  - `desktop/frontend/src/i18n/packages.ts`
   - `desktop/frontend/src/i18n/parts/packages.ts`
   - `desktop/frontend/src/i18n/index.ts`
+  - `desktop/frontend/src/i18n/i18n.test.ts`
   - `desktop/README.md`
 
 ### F30.4.T12 — IDE: approve OCR, and see the hooks
