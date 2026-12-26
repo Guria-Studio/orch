@@ -35,6 +35,8 @@ type fakeState struct {
 	attempts   []state.Attempt
 	// quotas answers LatestQuota, which a `source: provider` budget reads.
 	quotas map[string]state.ProviderQuota
+	// providers is what ProviderStates answers.
+	providers []state.ProviderState
 
 	latestErr error
 	sinceErr  error
@@ -245,7 +247,7 @@ func (f *fakeState) LastEventByTask(_ context.Context, taskIDs []string) (map[st
 }
 
 func (f *fakeState) ProviderStates(context.Context) ([]state.ProviderState, error) {
-	return nil, nil
+	return f.providers, nil
 }
 
 func (f *fakeState) FiledFindings(context.Context) ([]state.FiledFinding, error) { return nil, nil }

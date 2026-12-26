@@ -115,6 +115,38 @@ func TestCheckAsksEachCLIOnce(t *testing.T) {
 	}
 }
 
+// A provider the operator turned off is one the run does not use: it is not
+// asked for its models, and nothing is reported of it.
+func TestCheckSkipsAProviderTurnedOff(t *testing.T) {
+	asked := filepath.Join(t.TempDir(), "asked")
+	fakeCLIs(t, map[string]string{"opencode": `echo x >>` + asked + `; ` + lists})
+	src := source(todo("T-1", "opencode/gone"), todo("T-2", "claude/sonnet"))
+	src.Providers = []project.ProviderState{{Backend: "opencode", Disabled: true}, {Backend: "claude", Disabled: true}}
+	if g := got(Check(context.Background(), src)); len(g) != 0 {
+		t.Errorf("turned off: %q", g)
+	}
+
+	// The reviewer's too: verify looks for another.
+	src = source(todo("T-1", "claude/sonnet"))
+	src.WorktreeMode = true
+	src.Config.Verify.Enabled, src.Config.Verify.Review = true, true
+	src.Config.Verify.Reviewer, src.Config.Verify.ReviewModel = "opencode", "opencode/gone"
+	src.Providers = []project.ProviderState{{Backend: "opencode", Disabled: true}}
+	if g := got(Check(context.Background(), src)); !slices.Equal(g, []string{"program_missing claude/sonnet"}) {
+		t.Errorf("reviewer turned off: %q", g)
+	}
+	if _, err := os.Stat(asked); !os.IsNotExist(err) {
+		t.Error("a provider turned off was asked for its models")
+	}
+
+	// Turned back on, it is checked again.
+	src = source(todo("T-1", "opencode/gone"))
+	src.Providers = []project.ProviderState{{Backend: "opencode"}}
+	if g := got(Check(context.Background(), src)); !slices.Equal(g, []string{"model_not_listed opencode/gone"}) {
+		t.Errorf("turned back on: %q", g)
+	}
+}
+
 func TestCheckSelection(t *testing.T) {
 	fakeCLIs(t, map[string]string{"opencode": lists})
 	src := source(todo("T-1", "claude/sonnet"), todo("T-2", "opencode/gone"))

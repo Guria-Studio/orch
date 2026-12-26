@@ -38,6 +38,8 @@ type Problem struct {
 
 // Source is what a check reads.
 type Source struct {
+	// Providers is which the operator turned off or back on.
+	Providers []project.ProviderState
 	// Tasks carry their runtime status.
 	Tasks  []model.Task
 	Events []project.Event
@@ -106,6 +108,13 @@ func Check(ctx context.Context, src Source) []Problem {
 	return out
 }
 
+// off is whether the operator turned b off.
+func (s Source) off(b model.Backend) bool {
+	return slices.ContainsFunc(s.Providers, func(p project.ProviderState) bool {
+		return p.Disabled && model.Backend(p.Backend) == b
+	})
+}
+
 // dispatched is the routes of the tasks the run would dispatch, sorted, and
 // the CLIs that would write them. A task handed over runs on that route; one
 // whose key the router lacks is `orch validate`'s to report.
@@ -130,7 +139,8 @@ func dispatched(src Source) (keys []string, writers []model.Backend) {
 	for _, id := range estimate.RunSet(estimate.Input{Tasks: tasks, Only: src.Only, MaxTasks: src.MaxTasks}) {
 		key := routeOf[id]
 		e, ok := src.Routes[key]
-		if !ok {
+		// A CLI turned off gets no task: neither asked nor reported.
+		if !ok || src.off(e.Backend) {
 			continue
 		}
 		keys = append(keys, key)
@@ -148,7 +158,7 @@ func reviewWith(src Source, writers []model.Backend) (model.Backend, string) {
 	v := src.Config.Verify
 	reviewer := model.Backend(v.Reviewer)
 	if !src.WorktreeMode || !v.Enabled || !v.Review || v.ReviewModel == "" || reviewer == "" ||
-		!slices.ContainsFunc(writers, func(w model.Backend) bool { return w != reviewer }) {
+		src.off(reviewer) || !slices.ContainsFunc(writers, func(w model.Backend) bool { return w != reviewer }) {
 		return "", ""
 	}
 	return reviewer, v.ReviewModel

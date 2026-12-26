@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -328,11 +329,37 @@ func notePreflight(ctx context.Context, w io.Writer, p *project.Project, run *en
 	if err != nil {
 		events = nil
 	}
-	writePreflight(w, preflight.Check(ctx, preflight.Source{
+	// Unread, every provider is checked.
+	states, err := p.Backend.ProviderStates(ctx)
+	if err != nil {
+		states = nil
+	}
+	src := preflight.Source{
 		Tasks: tasks, Events: events, Root: p.Paths.Root, Routes: run.Router, Config: p.Config,
-		Only: opts.only, MaxTasks: opts.maxTasks,
+		Only: opts.only, MaxTasks: opts.maxTasks, Providers: states,
 		WorktreeMode: opts.worktreeMode || p.Config.Dispatch.WorktreeMode,
+	}
+	writePreflight(w, awaitPreflight(w, time.After(preflightSlow), func() []preflight.Problem {
+		return preflight.Check(ctx, src)
 	}))
+}
+
+// preflightSlow is how long the check may take before `orch run` says what it
+// is doing: a CLI's list may take 5 s.
+const preflightSlow = time.Second
+
+// awaitPreflight is check, saying once on w that it is still at it when slow
+// fires first.
+func awaitPreflight(w io.Writer, slow <-chan time.Time, check func() []preflight.Problem) []preflight.Problem {
+	done := make(chan []preflight.Problem, 1)
+	go func() { done <- check() }()
+	select {
+	case problems := <-done:
+		return problems
+	case <-slow:
+		_, _ = fmt.Fprintln(w, "checking what this run needs (asking its CLIs for their models)...")
+		return <-done
+	}
 }
 
 // writePreflight prints what would stop the run, each with what to do.

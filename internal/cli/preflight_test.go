@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/model"
@@ -29,5 +30,36 @@ func TestPreflightLines(t *testing.T) {
 	want := "warning: claude/sonnet: claude is not installed (not on PATH) — install it, or give its tasks another route\n"
 	if out.String() != want {
 		t.Errorf("lines = %q, want %q", out.String(), want)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
+
+// A wait a person would take for a hang is said once; a quick check says
+// nothing.
+func TestPreflightSaysItIsWaiting(t *testing.T) {
+	slow := make(chan time.Time, 1)
+	slow <- time.Time{}
+	var out strings.Builder
+	said := make(chan struct{})
+	w := writerFunc(func(b []byte) (int, error) {
+		out.Write(b)
+		close(said)
+		return len(b), nil
+	})
+	got := awaitPreflight(w, slow, func() []preflight.Problem {
+		<-said // the check is still running when the line is written
+		return []preflight.Problem{{Code: preflight.CodeBaseDirty}}
+	})
+	if want := "checking what this run needs (asking its CLIs for their models)...\n"; out.String() != want || len(got) != 1 {
+		t.Errorf("slow: %q, %d problems", out.String(), len(got))
+	}
+
+	out.Reset()
+	awaitPreflight(&out, nil, func() []preflight.Problem { return nil })
+	if out.Len() != 0 {
+		t.Errorf("quick: %q", out.String())
 	}
 }

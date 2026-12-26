@@ -6,6 +6,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/preflight"
+	"github.com/Guria-Studio/orch/internal/project"
 	"github.com/Guria-Studio/orch/internal/router"
 )
 
@@ -42,8 +43,15 @@ func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
 		rtr = router.Router{}
 	}
 	onlySmall, _ := strconv.ParseBool(r.URL.Query().Get("only_small"))
+	// Unread, every provider is checked.
+	var providers []project.ProviderState
+	if s.state != nil {
+		if states, err := s.state.ProviderStates(ctx); err == nil {
+			providers = states
+		}
+	}
 	writeJSON(w, http.StatusOK, preflight.Check(ctx, preflight.Source{
 		Tasks: view.Tasks, Events: events, Root: s.paths.Root, Routes: rtr, Config: cfg,
-		OnlySmall: onlySmall, WorktreeMode: cfg.Dispatch.WorktreeMode,
+		OnlySmall: onlySmall, Providers: providers, WorktreeMode: cfg.Dispatch.WorktreeMode,
 	}))
 }

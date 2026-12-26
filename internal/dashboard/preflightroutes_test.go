@@ -8,6 +8,7 @@ import (
 
 	"github.com/Guria-Studio/orch/internal/config"
 	"github.com/Guria-Studio/orch/internal/preflight"
+	"github.com/Guria-Studio/orch/internal/state"
 )
 
 func TestPreflightAnswersWhatWouldStopARun(t *testing.T) {
@@ -31,6 +32,17 @@ func TestPreflightAnswersWhatWouldStopARun(t *testing.T) {
 	decode(t, get(t, s, "/api/preflight"), &got)
 	if len(got) != 1 || got[0].Code != preflight.CodeProgramMissing || got[0].Route != "claude/sonnet" {
 		t.Errorf("problems = %+v", got)
+	}
+
+	// Its provider turned off, the run would not use it.
+	s, err = New(cfg(ProfileOperator, ""), Options{Static: spaHandler(t), Paths: paths,
+		State: &fakeState{providers: []state.ProviderState{{Backend: "claude", Disabled: true}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode(t, get(t, s, "/api/preflight"), &got)
+	if len(got) != 0 {
+		t.Errorf("turned off: problems = %+v", got)
 	}
 }
 
